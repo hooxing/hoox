@@ -246,7 +246,7 @@ function AgentInlineEvaluationSession(
     props.isScopeCurrent,
   );
   if (guard.revoked) {
-    return <Alert type="error" showIcon title={t("pleaseReEnterAndRefresh")} />;
+    return <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh2")} />;
   }
   return <AgentInlineEvaluationForm {...props} guard={guard} />;
 }
@@ -409,7 +409,7 @@ function AgentInlineEvaluationForm({
             definitionRevoked ||
             !testableRevisions.some((item) => item.id === selectedRevisionId)
           ) {
-            throw new Error(t("pleaseSelectTheVersionTo"));
+            throw new Error(t("selectVersionToValidate"));
           }
           return write(() =>
             api.launchBatches(selectedSuiteId, {
@@ -430,9 +430,7 @@ function AgentInlineEvaluationForm({
           if (launchedBatch) {
             setSelectedBatchId(launchedBatch.batchId);
             setRevFilter("all");
-            setLaunchNotice(
-              adminNotice("anEvaluationHasBeenInitiated", suiteDetail?.name ?? selectedSuiteId),
-            );
+            setLaunchNotice(adminNotice("evaluationStarted", suiteDetail?.name ?? selectedSuiteId));
           }
           refreshBatches(selectedSuiteId);
         },
@@ -444,7 +442,7 @@ function AgentInlineEvaluationForm({
         setLaunchError(errorNotice(caught));
         return;
       }
-      setLaunchError(errorNotice(caught, adminNotice("failedToLaunchEvaluationPlease")));
+      setLaunchError(errorNotice(caught, adminNotice("evaluationStartError")));
     },
   });
 
@@ -506,7 +504,7 @@ function AgentInlineEvaluationForm({
                 item.batchId === batch.batchId && item.canCancel && isBatchActive(item.status),
             )
           ) {
-            throw new Error(t("thisEvaluationHasBecomeIrrevocable"));
+            throw new Error(t("batchCannotCancel"));
           }
           return write(() => api.cancelBatch(batch.suiteId, batch.batchId));
         },
@@ -528,7 +526,7 @@ function AgentInlineEvaluationForm({
   const revisionFilterOptions = useMemo(() => {
     const revIds = [...new Set(batches.map((batch) => batch.target.revisionId))];
     return [
-      { label: t("allVersions2", batches.length), value: "all" },
+      { label: t("allVersionsCount", batches.length), value: "all" },
       ...revIds.map((revId) => {
         const sample = batches.find((batch) => batch.target.revisionId === revId);
         const rev = revisions.find((item) => item.id === revId);
@@ -544,7 +542,7 @@ function AgentInlineEvaluationForm({
                 : "";
         const concise =
           rev !== undefined
-            ? t("version3", rev.revision, statusLabel ? ` · ${statusLabel}` : "")
+            ? t("versionWithSuffix", rev.revision, statusLabel ? ` · ${statusLabel}` : "")
             : formatRevisionLabel({ info, fallbackStatus: sample?.target.revisionStatus }, t);
         return {
           label: concise,
@@ -581,10 +579,10 @@ function AgentInlineEvaluationForm({
     <div className="agent-eval-panel">
       {/* 草稿温和推荐条（绝不阻挡）；已撤销 Agent 不可普通发布，隐藏此提示 */}
       {latestDraft && !definitionRevoked && (
-        <section className="agent-eval-guide-bar" aria-label={t("draftRecommendedEvaluationTips")}>
+        <section className="agent-eval-guide-bar" aria-label={t("draftEvaluationTipAria")}>
           <div className="agent-eval-guide-copy">
-            <strong>{t("draftVersionToBeReleased", latestDraft.revision)}</strong>
-            <span>{t("theAssessmentIsARecommended", " ", latestDraft.revision)}</span>
+            <strong>{t("draftPendingEvaluateFirst", latestDraft.revision)}</strong>
+            <span>{t("evaluationOptionalNote", " ", latestDraft.revision)}</span>
           </div>
           <Button
             size="small"
@@ -592,14 +590,14 @@ function AgentInlineEvaluationForm({
             title={baselineLockReason}
             onClick={() => onRequestPublish(latestDraft.id)}
           >
-            {t("skipEvaluationAndReleaseIt")}
+            {t("skipEvaluationPublish")}
           </Button>
         </section>
       )}
 
       {/* 区块 A：就地发起评测 */}
       <Card
-        title={t("initiatingALocalEvaluation")}
+        title={t("evaluateHere")}
         extra={
           <Space wrap size={8}>
             {selectedSuiteId && onOpenSuite && (
@@ -613,7 +611,7 @@ function AgentInlineEvaluationForm({
                   })
                 }
               >
-                {t("maintenanceOfTheEvaluationCase")}
+                {t("maintainSuiteCases")}
               </Button>
             )}
             {onOpenEvaluations && (
@@ -622,32 +620,32 @@ function AgentInlineEvaluationForm({
                 type="link"
                 onClick={() => onOpenEvaluations(definitionId, selectedRevisionId || undefined)}
               >
-                {t("allAssessments")}
+                {t("allEvaluationSuites")}
               </Button>
             )}
           </Space>
         }
       >
         <Typography.Paragraph type="secondary" style={{ marginTop: 0, marginBottom: 14 }}>
-          {t("theEvaluationSuiteIsIndependent")}
+          {t("suitesIndependentNote")}
         </Typography.Paragraph>
 
         {activeSuitesError ? (
           <Alert
             type="error"
             showIcon
-            title={displayError(activeSuitesError, t, t("couldNotReadEvaluationSet"))}
+            title={displayError(activeSuitesError, t, t("suitesLoadError"))}
           />
         ) : activeSuitesLoading ? (
-          <Spin aria-label={t("loadingAvailableEvaluation")} />
+          <Spin aria-label={t("loadingSuites")} />
         ) : activeSuites.length === 0 ? (
-          <Empty description={t("noActiveEvaluationOfThe")}>
+          <Empty description={t("noActiveSuites")}>
             {onOpenEvaluations && (
               <Button
                 type="primary"
                 onClick={() => onOpenEvaluations(definitionId, selectedRevisionId || undefined)}
               >
-                {t("goToTheEvaluationCenter2")}
+                {t("createSuiteInEvaluations")}
               </Button>
             )}
           </Empty>
@@ -656,9 +654,9 @@ function AgentInlineEvaluationForm({
             <div className="agent-eval-launch-form">
               <div className="agent-eval-form-row">
                 <div className="eval-field">
-                  <span>{t("chooseAVersionToVerify")}</span>
+                  <span>{t("selectVersionToValidateLabel")}</span>
                   <Select
-                    aria-label={t("chooseAVersionToVerify")}
+                    aria-label={t("selectVersionToValidateLabel")}
                     style={{ width: "100%" }}
                     virtual={false}
                     value={selectedRevisionId || undefined}
@@ -667,7 +665,7 @@ function AgentInlineEvaluationForm({
                       const isCurrent = item.id === currentRevisionId;
                       return {
                         value: item.id,
-                        label: `${formatRevisionLabel({ info, fallbackStatus: item.status }, t)}${isCurrent ? t("currentLine") : ""}`,
+                        label: `${formatRevisionLabel({ info, fallbackStatus: item.status }, t)}${isCurrent ? t("liveParen") : ""}`,
                         title: formatRevisionTooltip(info, t),
                       };
                     })}
@@ -675,9 +673,9 @@ function AgentInlineEvaluationForm({
                   />
                 </div>
                 <div className="eval-field">
-                  <span>{t("selectIndependentEvaluationSetWhich")}</span>
+                  <span>{t("selectSharedSuite")}</span>
                   <Select
-                    aria-label={t("selectIndependentEvaluationSet")}
+                    aria-label={t("selectSuite")}
                     style={{ width: "100%" }}
                     showSearch={{ optionFilterProp: "label" }}
                     virtual={false}
@@ -687,7 +685,7 @@ function AgentInlineEvaluationForm({
                       return {
                         value: suite.suiteId,
                         label: t(
-                          "vExExample",
+                          "suiteOptionLabel",
                           suite.name,
                           suite.contentVersion,
                           suite.caseCount,
@@ -706,13 +704,13 @@ function AgentInlineEvaluationForm({
 
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
-                  {t("realExecutionReminderTheEvaluation")}
+                  {t("realExecutionNotice")}
                 </Typography.Text>
                 <Space size={8} wrap>
                   <span className="agent-eval-concurrency-label">
-                    {t("together")}
+                    {t("concurrency")}
                     <InputNumber
-                      aria-label={t("maximumNumberOfSimultaneouss")}
+                      aria-label={t("maxConcurrency")}
                       size="small"
                       min={1}
                       max={32}
@@ -727,9 +725,9 @@ function AgentInlineEvaluationForm({
                     disabled={!canLaunchSelected || writeLocked}
                     title={
                       suiteDetail && !suiteDetail.permissions.canLaunch
-                        ? t("theCurrentAccountDoesNot2")
+                        ? t("noPermissionRunSuite")
                         : suiteDetail && suiteDetail.caseCount === 0
-                          ? t("theEvaluationIsCurrentlyInoperable")
+                          ? t("suiteHasNoCases")
                           : undefined
                     }
                     onClick={() => {
@@ -738,7 +736,7 @@ function AgentInlineEvaluationForm({
                       launchMutation.mutate();
                     }}
                   >
-                    {t("launchEvaluation")}
+                    {t("startEvaluation")}
                   </Button>
                 </Space>
               </div>
@@ -757,7 +755,7 @@ function AgentInlineEvaluationForm({
                 <Alert
                   type="warning"
                   showIcon
-                  title={t("evaluationPackageVersionUpdatedTo", conflictVersion)}
+                  title={t("suiteContentUpdated", conflictVersion)}
                   action={
                     <Button
                       size="small"
@@ -767,7 +765,7 @@ function AgentInlineEvaluationForm({
                         void suiteDetailQuery.refetch();
                       }}
                     >
-                      {t("refreshTheLatestVersion")}
+                      {t("refreshLatest")}
                     </Button>
                   }
                 />
@@ -782,7 +780,7 @@ function AgentInlineEvaluationForm({
                   <div className="agent-eval-running-head">
                     <strong>
                       {t(
-                        "running",
+                        "runningNow",
                         runningBatch.suiteName,
                         formatRevisionLabel(
                           {
@@ -799,7 +797,7 @@ function AgentInlineEvaluationForm({
                     </strong>
                     <span className="eval-mono">
                       {t(
-                        "via",
+                        "passedSummary",
                         runningBatch.passedCases,
                         runningBatch.totalCases,
                         " ",
@@ -825,83 +823,87 @@ function AgentInlineEvaluationForm({
             </div>
 
             {/* 发起前实时预检摘要 */}
-            <aside className="agent-eval-preview-box" aria-label={t("preInitiationPreTestSummary")}>
+            <aside className="agent-eval-preview-box" aria-label={t("preflightSummaryAria")}>
               <div className="agent-eval-preview-head">
-                <strong>{t("preInitiationPreProspect")}</strong>
+                <strong>{t("preflight")}</strong>
                 {suiteDetail && <Tag className="eval-mono">v{suiteDetail.contentVersion}</Tag>}
               </div>
 
               {suiteDetailQuery.isLoading ? (
-                <Spin size="small" aria-label={t("loadingAssessmentPreChecking")} />
+                <Spin size="small" aria-label={t("loadingPreflight")} />
               ) : suiteDetail && !suiteDetail.permissions.canLaunch ? (
                 <Alert
                   type="warning"
                   showIcon
-                  title={t("currentAccountDoesNotHave")}
-                  description={t("theAdministratorAccountNumberAnd")}
+                  title={t("noPermissionStartEvaluation")}
+                  description={t("needAdminWithWorkspace")}
                 />
               ) : suiteDetail && suiteDetail.caseCount === 0 ? (
                 <Alert
                   type="info"
                   showIcon
-                  title={t("thisEvaluationIsNotAvailable")}
-                  description={t("pleaseGoToMaintainThe")}
+                  title={t("suiteNoValidCases")}
+                  description={t("addCasesFirst")}
                 />
               ) : previewQuery.isFetching ? (
-                <Spin size="small" aria-label={t("preCheckingApprovals")} />
+                <Spin size="small" aria-label={t("preflightingBatch")} />
               ) : previewQuery.isError ? (
                 <Alert type="error" showIcon title={displayError(previewQuery.error, t)} />
               ) : previewQuery.data ? (
                 <>
                   <dl className="agent-eval-preview-dl">
                     <div>
-                      <dt>{t("effectiveUseRunNumber")}</dt>
+                      <dt>{t("validCasesRuns")}</dt>
                       <dd className="eval-mono">
-                        {t("ruleRun", previewQuery.data.totalCases, previewQuery.data.totalRuns)}
+                        {t(
+                          "casesAndRuns",
+                          previewQuery.data.totalCases,
+                          previewQuery.data.totalRuns,
+                        )}
                       </dd>
                     </div>
                     <div>
-                      <dt>{t("methodOfEvaluation")}</dt>
+                      <dt>{t("gradingMethod")}</dt>
                       <dd>
                         {suiteDetail?.contentAccess && suiteDetail.reviewer
                           ? `${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`
-                          : t("determinationsOfCertainty")}
+                          : t("deterministicAssertions")}
                       </dd>
                     </div>
                     <div>
-                      <dt>{t("singleDelayForReference")}</dt>
+                      <dt>{t("referenceLatency")}</dt>
                       <dd className="eval-mono">
                         {previewQuery.data.estimate
                           ? `${formatLatencyMs(previewQuery.data.estimate.averageLatencyMs)} (${formatCoverageBadge(previewQuery.data.estimate.latencyCoverage, t)})`
-                          : t("noHistoricalReferenceAvailable")}
+                          : t("noHistoryYet")}
                       </dd>
                     </div>
                     <div>
-                      <dt>{t("referenceTokenInputOutput")}</dt>
+                      <dt>{t("referenceTokens")}</dt>
                       <dd className="eval-mono">
                         {previewQuery.data.estimate
                           ? formatUsageTokens(previewQuery.data.estimate.runUsage, t)
-                          : t("noHistoricalReferenceAvailable")}
+                          : t("noHistoryYet")}
                       </dd>
                     </div>
                   </dl>
                   {(previewQuery.data.missingTools ?? []).length === 0 ? (
-                    <div className="agent-eval-tool-note is-ok">
-                      {t("theCurrentSelectedVersionHas")}
-                    </div>
+                    <div className="agent-eval-tool-note is-ok">{t("allToolsAssembled")}</div>
                   ) : (
                     <div className="agent-eval-tool-note is-warn" role="note">
-                      {t("toolsMissingEarlyWarning")}
+                      {t("missingToolsWarning")}
                       {(previewQuery.data.missingTools ?? [])
-                        .map((item) => t("impactOnInstance", item.toolName, item.affectedCaseCount))
+                        .map((item) =>
+                          t("missingToolAffects", item.toolName, item.affectedCaseCount),
+                        )
                         .join("、")}
-                      {t("ifYouDonTStop")}
+                      {t("missingToolsNote")}
                     </div>
                   )}
                 </>
               ) : (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t("automaticallyDisplayPreScreenedSummaries")}
+                  {t("preflightAutoShown")}
                 </Typography.Text>
               )}
             </aside>
@@ -912,12 +914,12 @@ function AgentInlineEvaluationForm({
       {/* 区块 B：就地查看当前 Agent 的评测结果 */}
       <Card
         className="agent-eval-card"
-        title={t("currentAgentEvaluationResults")}
+        title={t("currentAgentResults")}
         extra={
           <Space wrap size={10}>
             {batches.length > 0 && revisionFilterOptions.length > 1 && (
               <Segmented
-                aria-label={t("filterApprovalsByVersion")}
+                aria-label={t("filterBatchesByVersion")}
                 size="small"
                 value={revFilter}
                 options={revisionFilterOptions}
@@ -936,22 +938,22 @@ function AgentInlineEvaluationForm({
                   })
                 }
               >
-                {t("multipleVersionsOfTheEvaluation")}
+                {t("compareInEvaluations")}
               </Button>
             )}
           </Space>
         }
       >
         {batchesLoading ? (
-          <Spin aria-label={t("loadingTheCurrentAgentEvaluation")} />
+          <Spin aria-label={t("loadingAgentResults")} />
         ) : visibleBatches.length === 0 ? (
-          <Empty description={t("atPresentAgentDoesNot")} />
+          <Empty description={t("noEvaluationsYet")} />
         ) : (
           <div className="agent-eval-results-split">
             {/* 左栏：近期评测批次 */}
             <div className="agent-eval-batch-col">
               <div className="agent-muted-text" style={{ marginBottom: 8 }}>
-                {t("clickOnTheBatchTo")}
+                {t("clickBatchHint")}
               </div>
               <div className="agent-eval-batch-list">
                 {visibleBatches.map((batch) => {
@@ -1002,7 +1004,7 @@ function AgentInlineEvaluationForm({
                           {batchStatusLabels(t)[batch.status]}
                         </Tag>
                         <span className="agent-muted-text eval-mono">
-                          {t("pass", batch.passedCases, batch.totalCases)}
+                          {t("passedFraction", batch.passedCases, batch.totalCases)}
                         </span>
                       </div>
                       <div className="agent-muted-text eval-mono">
@@ -1042,14 +1044,14 @@ function AgentInlineEvaluationForm({
                           }
                         >
                           {t(
-                            "through",
+                            "passedFractionRate",
                             selectedBatch.passedCases,
                             selectedBatch.totalCases,
                             formatPassRate(selectedBatch.passRate),
                           )}
                         </Tag>
                       </Space>
-                      <span className="agent-muted-text">{t("clickOnAnyExampleTo")}</span>
+                      <span className="agent-muted-text">{t("clickCaseDetailsHint")}</span>
                     </div>
                     <Space wrap size={8}>
                       {selectedBatch.canCancel && (
@@ -1071,7 +1073,7 @@ function AgentInlineEvaluationForm({
                           title={baselineLockReason}
                           onClick={() => onRequestPublish(selectedBatchRevision.id)}
                         >
-                          {t("nextRelease", selectedBatchRevision.revision)}
+                          {t("thenPublishVersion", selectedBatchRevision.revision)}
                         </Button>
                       )}
                     </Space>
@@ -1079,7 +1081,7 @@ function AgentInlineEvaluationForm({
 
                   {selectedBatchMatrixQuery.isLoading ? (
                     <div className="eval-redesign-state">
-                      <Spin aria-label={t("loadingBatchCaseResults")} />
+                      <Spin aria-label={t("loadingBatchResults")} />
                     </div>
                   ) : selectedBatchMatrixQuery.isError ? (
                     <Alert
@@ -1096,18 +1098,15 @@ function AgentInlineEvaluationForm({
                       }
                     />
                   ) : selectedRows.length === 0 ? (
-                    <Empty description={t("noSpecificsHaveBeenProvided")} />
+                    <Empty description={t("batchNoCaseDetails")} />
                   ) : (
                     <div className="eval-redesign-table-wrap">
-                      <table
-                        className="eval-redesign-table"
-                        aria-label={t("articleByArticleResultsOf")}
-                      >
+                      <table className="eval-redesign-table" aria-label={t("batchCaseResults")}>
                         <thead>
                           <tr>
-                            <th>{t("useCaseName")}</th>
+                            <th>{t("caseName")}</th>
                             <th>{t("status")}</th>
-                            <th>{t("rating")}</th>
+                            <th>{t("score")}</th>
                             <th style={{ textAlign: "right" }}>{t("actions")}</th>
                           </tr>
                         </thead>
@@ -1155,7 +1154,7 @@ function AgentInlineEvaluationForm({
                                       if (canOpen) setActiveCaseId(row.caseId);
                                     }}
                                   >
-                                    {t("viewDetails2")}
+                                    {t("viewDetailsPlain")}
                                   </Button>
                                 </td>
                               </tr>
@@ -1378,7 +1377,7 @@ export function AgentPublishModal({
     gcTime: 0,
     mutationFn: () =>
       write(() => {
-        if (targetRevoked) throw new Error(t("unpublishedVersion"));
+        if (targetRevoked) throw new Error(t("revokedNotPublishable"));
         return api.publishRevision(definitionId, revisionId, { expectedGeneration });
       }),
     onSuccess: async (result) => {
@@ -1389,22 +1388,22 @@ export function AgentPublishModal({
       if (isAuthDenied(caught)) {
         return;
       }
-      setSubmitError(errorNotice(caught, adminNotice("theReleaseFailedPleaseTry")));
+      setSubmitError(errorNotice(caught, adminNotice("publishError")));
     },
   });
 
   const modalTitle = targetSummary
     ? isRepublishHistory
-      ? t("confirmReissue", targetSummary.revision)
-      : t("confirmReleaseOfDraftVersion", targetSummary.revision)
-    : t("confirmReleaseVersion");
+      ? t("confirmRepublishVersion", targetSummary.revision)
+      : t("confirmPublishDraftVersion", targetSummary.revision)
+    : t("confirmPublishVersion");
 
   return (
     <Modal
       open={open}
       title={modalTitle}
       width={600}
-      okText={t("confirmRelease")}
+      okText={t("confirmPublish")}
       cancelText={t("cancel")}
       confirmLoading={publishMutation.isPending}
       okButtonProps={{
@@ -1432,8 +1431,8 @@ export function AgentPublishModal({
           </Space>
           <div className="agent-muted-text">
             {targetSummary?.versionNotes?.trim()
-              ? t("versionCaption", targetSummary.versionNotes.trim())
-              : t("noVersionOfTheNote")}
+              ? t("versionNoteLabel", targetSummary.versionNotes.trim())
+              : t("noVersionNote")}
           </div>
         </div>
 
@@ -1441,7 +1440,7 @@ export function AgentPublishModal({
           <Alert
             type="warning"
             showIcon
-            title={t("sandboxTemplatesCurrentlyInEffect")}
+            title={t("browserTemplateBlocksPublish")}
             description={effectiveBrowserBlockedSummary}
             action={
               onOpenSandboxSettings && (
@@ -1461,18 +1460,18 @@ export function AgentPublishModal({
 
         {/* 最近评测结果参考卡片（永不阻挡发布） */}
         {latestEvaluation.isLoading ? (
-          <Spin size="small" aria-label={t("loadingRecentEvaluationResultsReference")} />
+          <Spin size="small" aria-label={t("loadingRecentEvaluation")} />
         ) : targetRevisionBatch ? (
           isBatchActive(targetRevisionBatch.status) ? (
             <Alert
               type="info"
               showIcon
               title={t(
-                "evaluationReferenceHasAnEvaluation",
+                "evaluationRunningNote",
                 targetSummary?.revision ?? "",
                 targetRevisionBatch.suiteName,
               )}
-              description={t("theEvaluationResultsAreUsed")}
+              description={t("evaluationAdvisoryNote")}
             />
           ) : targetRevisionBatch.status === "completed" &&
             targetRevisionBatch.totalCases > 0 &&
@@ -1481,13 +1480,13 @@ export function AgentPublishModal({
               type="success"
               showIcon
               title={t(
-                "evaluationReferenceAllLastPassed",
+                "latestAllPassed",
                 targetRevisionBatch.suiteName,
                 targetRevisionBatch.passedCases,
                 targetRevisionBatch.totalCases,
                 formatPassRate(targetRevisionBatch.passRate),
               )}
-              description={t("theVerificationResultsAreGood")}
+              description={t("validationGoodPublishNow")}
               action={
                 onOpenSuite && (
                   <Button
@@ -1498,7 +1497,7 @@ export function AgentPublishModal({
                       onOpenSuite(targetRevisionBatch.suiteId);
                     }}
                   >
-                    {t("viewDetails2")}
+                    {t("viewDetailsPlain")}
                   </Button>
                 )
               }
@@ -1508,13 +1507,13 @@ export function AgentPublishModal({
               type="warning"
               showIcon
               title={t(
-                "evaluationReferenceLastByInstance",
+                "latestPassedPartial",
                 targetRevisionBatch.suiteName,
                 targetRevisionBatch.passedCases,
                 targetRevisionBatch.totalCases,
                 formatPassRate(targetRevisionBatch.passRate),
               )}
-              description={t("youCanEitherConfirmThe")}
+              description={t("evaluationAdvisoryNote2")}
               action={
                 onOpenSuite && (
                   <Button
@@ -1525,7 +1524,7 @@ export function AgentPublishModal({
                       onOpenSuite(targetRevisionBatch.suiteId);
                     }}
                   >
-                    {t("viewDetails2")}
+                    {t("viewDetailsPlain")}
                   </Button>
                 )
               }
@@ -1535,8 +1534,8 @@ export function AgentPublishModal({
           <Alert
             type="info"
             showIcon
-            title={t("assessmentReferenceNoResultsOf")}
-            description={t("theAssessmentIsARecommended2")}
+            title={t("noEvaluationForVersion")}
+            description={t("evaluationRecommendedNote")}
             action={
               onGoToEvaluations && (
                 <Button
@@ -1547,7 +1546,7 @@ export function AgentPublishModal({
                     onGoToEvaluations();
                   }}
                 >
-                  {t("toEvaluate")}
+                  {t("runEvaluation")}
                 </Button>
               )
             }
@@ -1557,13 +1556,9 @@ export function AgentPublishModal({
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {currentPublishedRevision !== undefined
             ? isRepublishHistory
-              ? t(
-                  "theHistoricalVersionOfWill",
-                  targetSummary?.revision ?? "",
-                  currentPublishedRevision,
-                )
-              : t("replacesVersionOnTheLine", currentPublishedRevision)
-            : t("theReleaseWillTakeEffect")}
+              ? t("republishConsequence", targetSummary?.revision ?? "", currentPublishedRevision)
+              : t("publishReplacesLive", currentPublishedRevision)
+            : t("publishTakesEffect")}
         </Typography.Text>
 
         {submitError && <Alert type="error" showIcon title={submitError} />}

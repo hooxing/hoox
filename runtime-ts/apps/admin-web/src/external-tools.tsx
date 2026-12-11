@@ -39,7 +39,7 @@ export function ExternalToolsPage({
         action={<Button onClick={() => void query.refetch()}>{t("retry")}</Button>}
       />
     );
-  if (!query.data) return <Spin aria-label={t("readingExternalTools")} />;
+  if (!query.data) return <Spin aria-label={t("loadingExternalTools")} />;
   if (httpPreview) return <HttpPreviewPage api={api} />;
   const refresh = async () => {
     await query.refetch();
@@ -75,20 +75,20 @@ export function ExternalToolsPage({
   return (
     <div className="admin-page agent-page-wide workspace-page external-page">
       <WorkspacePageHead
-        title={t("externalTools")}
-        description={t("registersTheMcpServiceAnd")}
+        title={t("navExternalTools")}
+        description={t("externalToolsSubtitle")}
         actions={
           <>
-            <Link to="/external-tools/http-preview">{t("previewOfHttpTools")}</Link>
+            <Link to="/external-tools/http-preview">{t("httpToolPreview")}</Link>
             <Button type="primary" onClick={() => setCreating(`mcp_${crypto.randomUUID()}`)}>
               {t("newMcpDraft")}
             </Button>
           </>
         }
       />
-      <Card title={t("mcpDraft")}>
+      <Card title={t("mcpDrafts")}>
         {query.data.drafts.length === 0 ? (
-          <Typography.Text type="secondary">{t("mcpServerIsNotRegistered")}</Typography.Text>
+          <Typography.Text type="secondary">{t("noMcpServers")}</Typography.Text>
         ) : (
           <ul className="agent-row-list">
             {query.data.drafts.map((d) => (
@@ -101,18 +101,18 @@ export function ExternalToolsPage({
                 </div>
                 <Tag>
                   {d.credentialConfigured
-                    ? t("unavailable6")
-                    : t("noSupportingDocumentsConfigured")}
+                    ? t("credentialConfigured")
+                    : t("credentialNotConfigured")}
                 </Tag>
-                <Button onClick={() => setSelected(d.draftId)}>{t("draftManagement")}</Button>
+                <Button onClick={() => setSelected(d.draftId)}>{t("manageDraft")}</Button>
               </li>
             ))}
           </ul>
         )}
       </Card>
-      <Card title={t("releaseBatch")}>
+      <Card title={t("publishedBatches")}>
         {query.data.batches.length === 0 ? (
-          <Typography.Text type="secondary">{t("thereIsNoPublishedVersion")}</Typography.Text>
+          <Typography.Text type="secondary">{t("noPublishedToolVersions")}</Typography.Text>
         ) : (
           query.data.batches.map((batch) => (
             <BatchPanel key={batch.batchId} api={api} batch={batch} refresh={refresh} />
@@ -165,8 +165,8 @@ function DraftPanel({
     <div className="admin-page agent-page-wide workspace-page external-page">
       <WorkspacePageHead
         title={draft.displayName}
-        description={t("draftRevision", draft.serverName, draft.generation)}
-        parent={{ label: t("externalTools"), onBack: back, disabled: action.pending }}
+        description={t("draftRevisionLabel", draft.serverName, draft.generation)}
+        parent={{ label: t("navExternalTools"), onBack: back, disabled: action.pending }}
         actions={
           <Button
             type="primary"
@@ -185,7 +185,7 @@ function DraftPanel({
               })
             }
           >
-            {t("distributeBatches")}
+            {t("publishWholeBatch")}
           </Button>
         }
       />
@@ -205,21 +205,19 @@ function DraftPanel({
       >
         <div className="agent-fields">
           <strong>{draft.endpoint}</strong>
-          <span>
-            {t("timeoutMillisecondsResponseCapBytes", draft.timeoutMs, draft.maxResponseBytes)}
-          </span>
+          <span>{t("timeoutAndLimit", draft.timeoutMs, draft.maxResponseBytes)}</span>
           <Space wrap>
             <Tag>
               {draft.credentialConfigured
-                ? t("unavailable6")
-                : t("noSupportingDocumentsConfigured")}
+                ? t("credentialConfigured")
+                : t("credentialNotConfigured")}
             </Tag>
             <Button disabled={action.pending} onClick={() => setCredentialEdit("write")}>
-              {draft.credentialConfigured ? t("replaceDocuments") : t("writeDocument")}
+              {draft.credentialConfigured ? t("replaceCredential") : t("writeCredential")}
             </Button>
             {draft.credentialConfigured && (
               <Button disabled={action.pending} onClick={() => setCredentialEdit("clear")}>
-                {t("clearDocuments")}
+                {t("clearCredential")}
               </Button>
             )}
           </Space>
@@ -236,7 +234,7 @@ function DraftPanel({
             >
               <fieldset className="tool-form-fields" disabled={action.pending}>
                 <label htmlFor={`${formId}-credential`} className="agent-field">
-                  <span>{t("newDocumentsWrittenOnly")}</span>
+                  <span>{t("newCredentialWriteOnly")}</span>
                   <input
                     className="tool-credential"
                     id={`${formId}-credential`}
@@ -248,7 +246,7 @@ function DraftPanel({
                   />
                 </label>
                 <Space>
-                  <Button htmlType="submit">{t("saveDocument")}</Button>
+                  <Button htmlType="submit">{t("saveCredential")}</Button>
                   <Button onClick={() => setCredentialEdit(undefined)}>{t("cancel")}</Button>
                 </Space>
               </fieldset>
@@ -257,11 +255,11 @@ function DraftPanel({
           {credentialEdit === "clear" && (
             <Alert
               type="warning"
-              title={t("onceClearedTheSubsequentDraft")}
+              title={t("clearCredentialNote")}
               action={
                 <Space>
                   <Button disabled={action.pending} danger onClick={() => writeCredential(null)}>
-                    {t("confirmClearance")}
+                    {t("confirmClear")}
                   </Button>
                   <Button disabled={action.pending} onClick={() => setCredentialEdit(undefined)}>
                     {t("cancel")}
@@ -272,9 +270,9 @@ function DraftPanel({
           )}
         </div>
       </Card>
-      <Card title={t("detectionAndPublication")}>
+      <Card title={t("checkAndPublish")}>
         <div className="agent-fields">
-          <Typography.Text type="secondary">{t("redetectWhenReleasedNoTool")}</Typography.Text>
+          <Typography.Text type="secondary">{t("recheckOnPublish")}</Typography.Text>
           <Space wrap>
             <Button
               disabled={action.pending || !!credentialEdit}
@@ -285,7 +283,7 @@ function DraftPanel({
                 );
               }}
             >
-              {t("draftDetection")}
+              {t("checkDraft")}
             </Button>
           </Space>
           {report && (
@@ -296,7 +294,7 @@ function DraftPanel({
                   (report.failure
                     ? operationDetail(report.failure.message, report.failure.code, t)
                     : undefined) ??
-                  (report.publishable ? t("allToolsAreDetected") : t("theListOfToolsCannot"))
+                  (report.publishable ? t("allToolsPassedChecks") : t("toolListNotPublishable"))
                 }
               />
               <ul className="agent-row-list">
@@ -304,7 +302,7 @@ function DraftPanel({
                   // biome-ignore lint/suspicious/noArrayIndexKey: 拒绝项可能重名或无名称；整份报告只读且总是整体替换。
                   <li className="agent-row" key={`${index}:${tool.remoteToolName ?? ""}`}>
                     <Tag color={tool.accepted ? "default" : "error"}>
-                      {tool.accepted ? t("through2") : t("reject")}
+                      {tool.accepted ? t("passed") : t("reject")}
                     </Tag>
                     <strong>{tool.remoteToolName ?? t("unnamedTool")}</strong>
                     <span>{tool.accepted ? tool.modelToolName : tool.reasonMessage}</span>
@@ -344,14 +342,14 @@ function BatchPanel({
     <details className="tool-batch">
       <summary>
         <strong>{batch.displayName}</strong>
-        {t("tools4", batch.tools.length, " ")}
+        {t("toolCountSuffix", batch.tools.length, " ")}
         <Tag color={batch.revoked ? "error" : "default"}>
           {batch.revoked ? t("revoked") : t("published")}
         </Tag>
       </summary>
       <div className="agent-fields">
         <Typography.Text type="secondary">
-          {t("draftRevision", batch.endpoint, batch.draftGeneration)}
+          {t("draftRevisionLabel", batch.endpoint, batch.draftGeneration)}
         </Typography.Text>
         <ul className="agent-row-list">
           {batch.tools.map((tool) => (
@@ -370,8 +368,8 @@ function BatchPanel({
         </ul>
         {batch.revoked ? (
           <span>
-            {t("reasonsForWithdrawal")}
-            {batch.revocationReason ?? t("unrecorded")}
+            {t("revokeReasonColon")}
+            {batch.revocationReason ?? t("notRecorded")}
           </span>
         ) : revoking ? (
           <form
@@ -379,7 +377,7 @@ function BatchPanel({
               e.preventDefault();
               const reason = String(new FormData(e.currentTarget).get("reason")).trim();
               if (!reason) {
-                action.setError(t("pleaseStateTheReasonsFor"));
+                action.setError(t("revokeReasonRequired"));
                 return;
               }
               void action.run(async () => {
@@ -390,14 +388,14 @@ function BatchPanel({
             }}
           >
             <fieldset className="tool-form-fields" disabled={action.pending}>
-              <Alert type="warning" title={t("allVersionsInTheBatch")} />
+              <Alert type="warning" title={t("revokeBatchConsequence")} />
               <label htmlFor={`${formId}-reason`} className="agent-field">
-                <span>{t("reasonsForAvoidance")}</span>
+                <span>{t("revokeReasonLabel")}</span>
                 <Input id={`${formId}-reason`} name="reason" maxLength={500} required />
               </label>
               <Space>
                 <Button danger htmlType="submit" loading={action.pending}>
-                  {t("confirmUndo")}
+                  {t("confirmRevoke")}
                 </Button>
                 <Button onClick={() => setRevoking(false)}>{t("cancel")}</Button>
               </Space>
@@ -406,7 +404,7 @@ function BatchPanel({
         ) : (
           <div>
             <Button danger onClick={() => setRevoking(true)}>
-              {t("undoBatch")}
+              {t("revokeBatch")}
             </Button>
           </div>
         )}

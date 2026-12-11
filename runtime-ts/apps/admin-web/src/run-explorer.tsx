@@ -101,7 +101,7 @@ export async function loadTrajectoryPages(
     );
     const thread = sessionEvents[0]?.agentThreadId;
     const main = !thread || thread === "main";
-    const sessionLabel = main ? "" : legacy("subtask", thread);
+    const sessionLabel = main ? "" : legacy("subtaskLabel", thread);
     const sessionTimestamps = sessionEvents
       .map((event) => Date.parse(event.occurredAt))
       .filter(Number.isFinite);
@@ -205,15 +205,15 @@ export async function loadTrajectoryPages(
 
 export const runStatusLabels = (t: AdminTranslate = zh): Readonly<Record<RunStatus, string>> => ({
   queued: t("queued"),
-  running: t("running2"),
-  waiting: t("waitingForAnAnswer"),
+  running: t("running"),
+  waiting: t("waitingForAnswer"),
   succeeded: t("succeeded"),
   failed: t("failed"),
-  cancelled: t("cancelled"),
+  cancelled: t("canceled"),
 });
 
 const runOriginLabels = (t: AdminTranslate = zh): Readonly<Record<RunOrigin, string>> => ({
-  normal: t("workspace"),
+  normal: t("sourceUserApp"),
   evaluation: t("evaluations"),
   playground: "Playground",
   api: "API",
@@ -221,12 +221,12 @@ const runOriginLabels = (t: AdminTranslate = zh): Readonly<Record<RunOrigin, str
 
 const recordKindLabels = (t: AdminTranslate = zh): Readonly<Record<string, string>> => ({
   state: t("status"),
-  reasoning: t("logic"),
-  assistant: t("response"),
-  tool: t("tools2"),
+  reasoning: t("reasoning"),
+  assistant: t("reply"),
+  tool: t("tools"),
   waiting: t("wait"),
   recovery: t("restore"),
-  runtime: t("whenRunning"),
+  runtime: t("runtime"),
   error: t("error"),
 });
 
@@ -256,7 +256,7 @@ export function runStatusLabel(value: string, t: AdminTranslate = zh): string {
 }
 
 export function runOriginLabel(origin: string | null, t: AdminTranslate = zh): string {
-  if (origin === null) return t("unrecorded");
+  if (origin === null) return t("notRecorded");
   return runOriginLabels(t)[origin as RunOrigin] ?? origin;
 }
 
@@ -431,7 +431,7 @@ function extractRunError(
           ? parsedTimeline.message
           : parsedTraj.message,
       location: t(
-        "eventLocation",
+        "occurredAtTurn",
         trajError.sessionLabel
           ? (t === zh ? trajError.sessionLabel : t("trajectorySubtask")) + " · "
           : "",
@@ -446,7 +446,7 @@ function extractRunError(
       code: parsedTimeline.code,
       message: parsedTimeline.message,
       location: t(
-        "locationSequence",
+        "occurredAtSeq",
         timelineError.sequence,
         timelineError.step !== undefined ? t("stepSuffix", timelineError.step) : "",
       ),
@@ -455,7 +455,7 @@ function extractRunError(
 
   if (isErroredRun) {
     return {
-      message: t("ifAnExecutionErrorHas"),
+      message: t("executionErrorExpand"),
     };
   }
 
@@ -478,16 +478,14 @@ function RunRow({
     run.agentDisplayName ??
     (run.agentDefinitionId ? agentNameById.get(run.agentDefinitionId) : undefined) ??
     run.agentDefinitionId ??
-    t("unrecorded2");
+    t("agentNotRecorded");
   const revisionText =
-    run.agentRevisionNumber !== undefined
-      ? t("agentDefinitionsLabel2", run.agentRevisionNumber)
-      : undefined;
+    run.agentRevisionNumber !== undefined ? t("versionN", run.agentRevisionNumber) : undefined;
   const userLabel = run.userEmail ?? run.userDisplayName ?? t("unknownUser");
   return (
     <tr className="run-row-clickable" onClick={() => onOpen(run)}>
-      <td className="run-primary-cell" title={run.userInput ?? t("noUserInputRecordAvailable")}>
-        <div className="run-question">{run.userInput ?? t("noUserInputRecordAvailable")}</div>
+      <td className="run-primary-cell" title={run.userInput ?? t("noUserInputRecorded")}>
+        <div className="run-question">{run.userInput ?? t("noUserInputRecorded")}</div>
         <div className="run-agent-row">
           <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
           {revisionText && <span className="run-inline-pill">{revisionText}</span>}
@@ -513,11 +511,11 @@ function RunRow({
         <div className="run-token-sub eval-mono">
           {run.usage.cacheReadTokens > 0
             ? t(
-                "cache2",
+                "withCacheHit",
                 formatCount(run.usage.cacheReadTokens, t),
                 formatCacheHitRate(metrics.cacheHitRate),
               )
-            : t("cacheHit2")}
+            : t("cacheHitZero")}
         </div>
       </td>
       <td className="run-table-actions">
@@ -722,11 +720,11 @@ export function RunExplorerList({
   return (
     <section
       className="admin-page agent-page-wide workspace-page run-explorer"
-      aria-label={t("runs")}
+      aria-label={t("navRuns")}
     >
       <WorkspacePageHead
-        title={t("runs")}
-        description={t("displayedLogViewUserProblems", page?.items.length ?? 0)}
+        title={t("navRuns")}
+        description={t("recordsShownHint", page?.items.length ?? 0)}
         actions={
           <>
             <Button disabled={busy} onClick={() => void load(filters, false)}>
@@ -739,9 +737,9 @@ export function RunExplorerList({
         <form id="run-filters" className="run-filters-card" onSubmit={submit}>
           <div className="run-filters-main">
             <input
-              aria-label={t("otherOrganiser4")}
+              aria-label={t("searchUserQuestions")}
               className="run-filter-search"
-              placeholder={t("searchForUserQuestionsSession")}
+              placeholder={t("searchRunsPlaceholder")}
               value={search}
               maxLength={200}
               onChange={(event) => setSearch(event.target.value)}
@@ -749,14 +747,14 @@ export function RunExplorerList({
 
             {agentOptions.length > 0 ? (
               <select
-                aria-label={t("filterOnAgentSName")}
+                aria-label={t("filterByAgentName")}
                 value={agentDefinitionId}
                 onChange={(event) => {
                   setAgentDefinitionId(event.target.value);
                   setAgentRevisionId("");
                 }}
               >
-                <option value="">{t("all3")}</option>
+                <option value="">{t("allAgents")}</option>
                 {agentOptions.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}
@@ -766,7 +764,7 @@ export function RunExplorerList({
             ) : (
               <input
                 aria-label="Agent ID"
-                placeholder={t("pressAgentFilter")}
+                placeholder={t("filterByAgent")}
                 value={agentDefinitionId}
                 onChange={(event) => setAgentDefinitionId(event.target.value)}
               />
@@ -777,7 +775,7 @@ export function RunExplorerList({
               value={status}
               onChange={(event) => setStatus(event.target.value as RunStatus | "")}
             >
-              <option value="">{t("allStatus")}</option>
+              <option value="">{t("allStatuses")}</option>
               {runStatuses.map((value) => (
                 <option key={value} value={value}>
                   {runStatusLabels(t)[value]}
@@ -786,7 +784,7 @@ export function RunExplorerList({
             </select>
 
             <select
-              aria-label={t("timeFrame")}
+              aria-label={t("timeRange")}
               value={timePreset}
               onChange={(event) => {
                 const next = event.target.value as TimePreset;
@@ -795,10 +793,10 @@ export function RunExplorerList({
               }}
             >
               <option value="all">{t("allTime")}</option>
-              <option value="24h">{t("recentHours")}</option>
-              <option value="7d">{t("recentDays")}</option>
-              <option value="30d">{t("lastDays")}</option>
-              <option value="custom">{t("customTimePeriod")}</option>
+              <option value="24h">{t("last24HoursOption")}</option>
+              <option value="7d">{t("last7Days")}</option>
+              <option value="30d">{t("last30Days")}</option>
+              <option value="custom">{t("customRange")}</option>
             </select>
 
             <button
@@ -807,11 +805,11 @@ export function RunExplorerList({
               aria-expanded={moreOpen}
               onClick={() => setMoreOpen((prev) => !prev)}
             >
-              {moreOpen ? t("closeTheFilter") : t("moreFilters")}
+              {moreOpen ? t("lessFilters") : t("moreFilters")}
             </button>
 
             <Button autoInsertSpace={false} htmlType="submit" disabled={busy}>
-              {t("question")}
+              {t("search")}
             </Button>
             <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
               {t("reset")}
@@ -830,7 +828,7 @@ export function RunExplorerList({
                   }
                 >
                   <option value="">{t("allSources")}</option>
-                  <option value="normal">{t("workspace")}</option>
+                  <option value="normal">{t("sourceUserApp")}</option>
                   <option value="evaluation">{t("evaluations")}</option>
                   <option value="playground">Playground</option>
                   <option value="api">API</option>
@@ -838,25 +836,25 @@ export function RunExplorerList({
               </label>
 
               <label>
-                {t("space")}
+                {t("workspace")}
                 <input
-                  aria-label={t("space")}
+                  aria-label={t("workspace")}
                   value={tenantId}
                   maxLength={256}
-                  placeholder={t("allSpaces")}
+                  placeholder={t("allWorkspaces")}
                   onChange={(event) => setTenantId(event.target.value)}
                 />
               </label>
 
               {revisionOptions.length > 0 ? (
                 <label>
-                  {t("agentVersion2")}
+                  {t("agentVersion")}
                   <select
-                    aria-label={t("agentVersion2")}
+                    aria-label={t("agentVersion")}
                     value={agentRevisionId}
                     onChange={(event) => setAgentRevisionId(event.target.value)}
                   >
-                    <option value="">{t("allVersions3")}</option>
+                    <option value="">{t("allVersions")}</option>
                     {revisionOptions.map((item) => {
                       const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
                       return (
@@ -869,12 +867,10 @@ export function RunExplorerList({
                 </label>
               ) : (
                 <label>
-                  {t("agentVersion2")}
+                  {t("agentVersion")}
                   <input
                     aria-label="Revision ID"
-                    placeholder={
-                      agentDefinitionId ? t("allVersions3") : t("pleaseSelectAgentFirst")
-                    }
+                    placeholder={agentDefinitionId ? t("allVersions") : t("selectAgentFirst")}
                     disabled={agentOptions.length > 0 && !agentDefinitionId}
                     value={agentRevisionId}
                     onChange={(event) => setAgentRevisionId(event.target.value)}
@@ -885,18 +881,18 @@ export function RunExplorerList({
               {timePreset === "custom" && (
                 <>
                   <label>
-                    {t("createNotEarlierThan")}
+                    {t("createdAfter")}
                     <input
-                      aria-label={t("createNotEarlierThan")}
+                      aria-label={t("createdAfter")}
                       type="datetime-local"
                       value={createdFrom}
                       onChange={(event) => setCreatedFrom(event.target.value)}
                     />
                   </label>
                   <label>
-                    {t("createNotLaterThan")}
+                    {t("createdBefore")}
                     <input
-                      aria-label={t("createNotLaterThan")}
+                      aria-label={t("createdBefore")}
                       type="datetime-local"
                       value={createdTo}
                       onChange={(event) => setCreatedTo(event.target.value)}
@@ -915,9 +911,9 @@ export function RunExplorerList({
         )}
 
         {page === undefined ? (
-          <p className="empty-state">{busy ? t("readingRunningRecords") : t("dataNotAvailable")}</p>
+          <p className="empty-state">{busy ? t("loadingRuns") : t("noDataYet")}</p>
         ) : page.items.length === 0 ? (
-          <p className="empty-state">{t("thereIsNoEligibleRunning")}</p>
+          <p className="empty-state">{t("noMatchingRunRecords")}</p>
         ) : (
           <>
             <div className="run-table-wrap">
@@ -927,22 +923,18 @@ export function RunExplorerList({
                     <th>{t("questionAgent")}</th>
                     <th>{t("status")}</th>
                     <th>{t("createdAt")}</th>
-                    <th>{t("timetime")}</th>
+                    <th>{t("duration")}</th>
                     <th>
-                      {t("tokenTotalInputOutput", " ")}
-                      <Tooltip title={t("totalInputNewInputCache")}>
-                        <button
-                          type="button"
-                          className="run-info"
-                          aria-label={t("tokenStatisticalNote")}
-                        >
+                      {t("tokensTotalInOut", " ")}
+                      <Tooltip title={t("totalInputExplain")}>
+                        <button type="button" className="run-info" aria-label={t("tokenStatsInfo")}>
                           <InfoCircleOutlined />
                         </button>
                       </Tooltip>
                     </th>
                     <th>
-                      {t("operation", " ")}
-                      <Tooltip title={t("clickALineOrView")}>
+                      {t("actionsWithSuffix", " ")}
+                      <Tooltip title={t("rowClickHint")}>
                         <button
                           type="button"
                           className="run-info"
@@ -1015,21 +1007,21 @@ function recordedEventSummary(record: RunTimelineRecordDto, t: AdminTranslate): 
 
 function toolAction(name: unknown, fallback: string, t: AdminTranslate = zh) {
   const labels: Record<string, string> = {
-    web_fetch: t("readWebPage"),
-    web_search: t("otherOrganiser5"),
-    read: t("readFile"),
-    write: t("writeFile"),
-    edit: t("editFile"),
-    bash: t("executeCommand"),
-    run_code: t("runCode"),
-    list_agents: t("viewSubTask"),
-    spawn_agent: t("otherOrganiser6"),
-    publish_artifact: t("publishFile"),
+    web_fetch: t("stepReadWebPage"),
+    web_search: t("stepSearchWeb"),
+    read: t("stepReadFile"),
+    write: t("stepWriteFile"),
+    edit: t("stepEditFile"),
+    bash: t("stepExecCommand"),
+    run_code: t("stepRunCode"),
+    list_agents: t("stepViewSubtask"),
+    spawn_agent: t("stepStartSubtask"),
+    publish_artifact: t("stepPublishFile"),
   };
   if (typeof name === "string" && labels[name]) return labels[name];
   return t === zh && /\p{Script=Han}/u.test(fallback) && !/[a-z_]{2,}/i.test(fallback)
     ? fallback
-    : t("callTool");
+    : t("stepCallTool");
 }
 
 function TimelineRecord({
@@ -1045,10 +1037,10 @@ function TimelineRecord({
   const label = tool
     ? toolAction(record.detail?.name ?? record.detail?.toolName ?? record.event, record.summary, t)
     : record.kind === "assistant"
-      ? t("response")
+      ? t("reply")
       : record.kind === "reasoning"
-        ? t("think")
-        : (recordKindLabels(t)[record.kind] ?? t("implementation"));
+        ? t("stepThinking")
+        : (recordKindLabels(t)[record.kind] ?? t("stepExecution"));
   const info = showContent ? record.detail : undefined;
   const line = (
     <>
@@ -1199,14 +1191,18 @@ export function RunExplorerDetail({
     [detail, trajectorySnapshot, t],
   );
   const agentName =
-    run?.agentDisplayName ?? resolvedAgentName ?? run?.agentDefinitionId ?? t("unrecorded");
+    run?.agentDisplayName ?? resolvedAgentName ?? run?.agentDefinitionId ?? t("notRecorded");
   const revisionNumber = run?.agentRevisionNumber ?? resolvedRevision?.revision;
   const revisionStatus = run?.agentRevisionStatus ?? resolvedRevision?.status;
   const revisionNotes = run?.agentRevisionNotes ?? resolvedRevision?.versionNotes;
   const revisionLabel =
     revisionNumber !== undefined
-      ? t("version3", revisionNumber, revisionNotes?.trim() ? ` · ${revisionNotes.trim()}` : "")
-      : (run?.agentRevisionId ?? t("unrecorded"));
+      ? t(
+          "versionWithSuffix",
+          revisionNumber,
+          revisionNotes?.trim() ? ` · ${revisionNotes.trim()}` : "",
+        )
+      : (run?.agentRevisionId ?? t("notRecorded"));
 
   return (
     <section
@@ -1231,14 +1227,14 @@ export function RunExplorerDetail({
               </button>
             </span>
           }
-          parent={onBack ? { label: t("runs"), onBack } : undefined}
+          parent={onBack ? { label: t("navRuns"), onBack } : undefined}
           actions={
             run !== undefined &&
             run.attempts.length > 0 && (
               <label className="run-attempt-inline">
-                <span>{t("numberImplemented")}</span>
+                <span>{t("executionCount")}</span>
                 <select
-                  aria-label={t("selectExecutionRecord")}
+                  aria-label={t("selectRunRecord")}
                   value={detail?.attemptId ?? ""}
                   onChange={(event) => setAttemptId(event.target.value)}
                 >
@@ -1263,7 +1259,7 @@ export function RunExplorerDetail({
               className="text-button"
               onClick={() => setReload((value) => value + 1)}
             >
-              {t("rereadTracks")}
+              {t("reloadTrace")}
             </button>
           </div>
         )}
@@ -1273,7 +1269,7 @@ export function RunExplorerDetail({
             <div className="run-error-summary-copy">
               <div className="run-error-summary-head">
                 <strong>
-                  {run?.status === "failed" ? t("runExecutionFailed") : t("executeError")}
+                  {run?.status === "failed" ? t("runExecutionError") : t("executionError")}
                 </strong>
                 {extractedError.code && (
                   <>
@@ -1309,7 +1305,7 @@ export function RunExplorerDetail({
                   });
                 }}
               >
-                {t("positionedForErrorLines")}
+                {t("jumpToTraceError")}
               </button>
             )}
           </section>
@@ -1326,19 +1322,19 @@ export function RunExplorerDetail({
               <a
                 href={`${import.meta.env.BASE_URL}runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`}
               >
-                {t("completeRunRecord")}
+                {t("fullRunRecord")}
               </a>
             </div>
           ) : (
-            <section className="run-detail-metrics" aria-label={t("operationalKeyIndicators")}>
+            <section className="run-detail-metrics" aria-label={t("runKeyMetrics")}>
               {[
                 [
-                  t("numberOfCallsModelsTools"),
+                  t("callCountModelTool"),
                   `${formatCount(run.modelCalls, t)} / ${formatCount(run.toolCalls, t)}`,
                 ],
-                [t("timetime"), formatDuration(run.durationMs, t)],
+                [t("duration"), formatDuration(run.durationMs, t)],
                 ["Token", formatCount(usageMetrics.totalTokens, t)],
-                [t("cacheHit"), formatCacheHitRate(usageMetrics.cacheHitRate)],
+                [t("cacheHitRate"), formatCacheHitRate(usageMetrics.cacheHitRate)],
               ].map(([label, value]) => (
                 <span className="run-kpi-card" key={label}>
                   <small>{label}</small>
@@ -1349,13 +1345,13 @@ export function RunExplorerDetail({
           ))}
         {detail?.contentAccess && run?.userInput && (
           <section className="run-question-full">
-            <h3>{t("questions")}</h3>
+            <h3>{t("question")}</h3>
             <p>{run.userInput}</p>
           </section>
         )}
         {detail !== undefined ? (
-          <section aria-label={t("implementationProcess")} className="run-process">
-            <h3>{t("implementationProcess")}</h3>
+          <section aria-label={t("executionProcess")} className="run-process">
+            <h3>{t("executionProcess")}</h3>
             <RunMoreTarget.Provider value={moreTarget}>
               <RunAttemptTimeline
                 key={`${detail.attemptId}/${detail.contentAccess}`}
@@ -1372,7 +1368,7 @@ export function RunExplorerDetail({
         ) : (
           !error && (
             <p className="empty-state" role="status">
-              {t("readingRunning")}
+              {t("loadingRun")}
             </p>
           )
         )}
@@ -1390,7 +1386,7 @@ export function RunExplorerDetail({
             ) : (
               run.feedback.map((feedback) => (
                 <article key={feedback.userId} className="run-feedback-item">
-                  <strong>{feedback.rating === "up" ? t("itSAwesome") : t("stepOnIt")}</strong>
+                  <strong>{feedback.rating === "up" ? t("thumbsUp") : t("thumbsDown")}</strong>
                   <small>
                     {" "}
                     · {t === zh ? feedback.userId : <Identifier value={feedback.userId} />} ·{" "}
@@ -1407,12 +1403,9 @@ export function RunExplorerDetail({
             <summary>{t("more")}</summary>
             <div ref={setMoreTarget} />
             {run !== undefined && (
-              <section
-                className="run-identity-strip"
-                aria-label={t("executingAttributionAndContext")}
-              >
+              <section className="run-identity-strip" aria-label={t("attributionAndContext")}>
                 <div className="run-id-cell">
-                  <span className="run-id-label">{t("agent")}</span>
+                  <span className="run-id-label">{t("ownerAgent")}</span>
                   <div className="run-id-val">
                     {run.agentDefinitionId && onOpenAgent ? (
                       <button
@@ -1429,7 +1422,7 @@ export function RunExplorerDetail({
                   </div>
                 </div>
                 <div className="run-id-cell">
-                  <span className="run-id-label">{t("executeVersion")}</span>
+                  <span className="run-id-label">{t("executedVersion")}</span>
                   <div className="run-id-val">
                     {run.agentDefinitionId && run.agentRevisionId && onOpenAgent ? (
                       <button
@@ -1459,8 +1452,8 @@ export function RunExplorerDetail({
                   </div>
                 </div>
                 <div className="run-id-cell">
-                  <span className="run-id-label">{t("launchUserSpace")}</span>
-                  <div className="run-id-val" title={t("spaceId2", tenantId)}>
+                  <span className="run-id-label">{t("userAndWorkspace")}</span>
+                  <div className="run-id-val" title={t("workspaceIdLabel", tenantId)}>
                     <span>{run.userEmail ?? run.userDisplayName ?? t("unknownUser")}</span>
                   </div>
                 </div>
@@ -1477,10 +1470,10 @@ export function RunExplorerDetail({
               </section>
             )}
 
-            <p>{t("failedTool", formatCount(run.failedToolCalls, t))}</p>
+            <p>{t("failedToolCalls", formatCount(run.failedToolCalls, t))}</p>
             <p>
               {t(
-                "newInputCacheToRead",
+                "tokenBreakdown",
                 formatCount(run.usage.inputTokens, t),
                 " ",
                 formatCount(run.usage.cacheReadTokens, t),
@@ -1530,8 +1523,7 @@ function RunAttemptTimeline({
     if (live || detail.attemptId === undefined || api.readTrajectory === undefined) return;
     const attemptId = detail.attemptId;
     const readPage = (...args: Parameters<NonNullable<RunExplorerApiContract["readTrajectory"]>>) =>
-      api.readTrajectory?.(...args) ??
-      Promise.reject(new Error(legacy("trackInterfaceNotAvailable")));
+      api.readTrajectory?.(...args) ?? Promise.reject(new Error(legacy("traceUnavailable")));
     const readAllPages = async () => {
       setTrajectoryProgress({ events: 0, bytes: 0, loading: true });
       try {
@@ -1579,7 +1571,7 @@ function RunAttemptTimeline({
     return (
       <p className="boundary-note" role="status">
         {t(
-          "readingFullTrajectoryEventMb",
+          "loadingFullTrace",
           trajectoryProgress.events.toLocaleString(localeOf(t)),
           (trajectoryProgress.bytes / (1024 * 1024)).toFixed(1),
         )}
@@ -1591,17 +1583,17 @@ function RunAttemptTimeline({
     <>
       {trajectoryError && (
         <p className="boundary-note" role="alert">
-          {t("aFullTrajectoryReadingFailed")}
+          {t("fullTraceError")}
         </p>
       )}
       {trajectory !== undefined && trajectory.records.length === 0 && (
-        <p className="boundary-note">{t("thisOperationPredatesTheComplete")}</p>
+        <p className="boundary-note">{t("runPredatesFullTrace")}</p>
       )}
       {timeline.records.length === 0 ? (
         <p className="empty-state" role="status">
           {live
-            ? t("noExecution", runStatusLabel(detail.run.status, t))
-            : t("theOperationPredatesTheComplete")}
+            ? t("noExecutionEventsYet", runStatusLabel(detail.run.status, t))
+            : t("runPredatesNoEvents")}
         </p>
       ) : (
         <>
@@ -1665,9 +1657,9 @@ function trajectoryRecordLabel(record: RunTrajectoryRecordDto, t: AdminTranslate
     case "subtool":
       return toolAction(record.label, record.summary, t);
     case "assistant":
-      return t("response");
+      return t("reply");
     case "reasoning":
-      return t("logic");
+      return t("reasoning");
     case "user":
       return t("trajectoryUserInput");
     default:
@@ -1783,7 +1775,7 @@ export function DeepSeekTrajectoryDebugger({
   const moreTarget = useContext(RunMoreTarget);
   const controls = (
     <>
-      <div className="trajectory-toolbar" role="toolbar" aria-label={t("trackViewControl")}>
+      <div className="trajectory-toolbar" role="toolbar" aria-label={t("traceViewControls")}>
         <div className="trajectory-toolbar-checks">
           <label>
             <input
@@ -1791,7 +1783,7 @@ export function DeepSeekTrajectoryDebugger({
               checked={showDuration}
               onChange={(event) => setShowDuration(event.target.checked)}
             />
-            <span>{t("length")}</span>
+            <span>{t("elapsed")}</span>
           </label>
           <label>
             <input
@@ -1799,7 +1791,7 @@ export function DeepSeekTrajectoryDebugger({
               checked={showTurns}
               onChange={(event) => setShowTurns(event.target.checked)}
             />
-            <span>{t("round")}</span>
+            <span>{t("turns")}</span>
           </label>
           <label>
             <input
@@ -1810,7 +1802,7 @@ export function DeepSeekTrajectoryDebugger({
                 setPage(0);
               }}
             />
-            <span>{t("call")}</span>
+            <span>{t("calls")}</span>
           </label>
           <label>
             <input
@@ -1821,13 +1813,13 @@ export function DeepSeekTrajectoryDebugger({
                 setPage(0);
               }}
             />
-            <span>{t("subcall")}</span>
+            <span>{t("subcalls")}</span>
           </label>
         </div>
         <div className="trajectory-toolbar-right">
           <input
-            aria-label={t("searchTracks")}
-            placeholder={t("searchForTrajectoriesToolnameOr")}
+            aria-label={t("searchTrace")}
+            placeholder={t("searchTracePlaceholder")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -1850,13 +1842,13 @@ export function DeepSeekTrajectoryDebugger({
                 });
               }}
             >
-              {allVisibleExpanded ? t("putAllOfItAway") : t("expandAll")}
+              {allVisibleExpanded ? t("collapseAll") : t("expandAll")}
             </button>
           )}
         </div>
       </div>
       {lastPage > 0 && (
-        <nav className="trajectory-toolbar" aria-label={t("trackDisplayWindow")}>
+        <nav className="trajectory-toolbar" aria-label={t("traceWindow")}>
           <button
             type="button"
             disabled={start === 0}
@@ -1865,7 +1857,7 @@ export function DeepSeekTrajectoryDebugger({
             {t("previousGroup")}
           </button>
           <span aria-live="polite">
-            {t("showRecords", start + 1, start + visibleRecords.length, records.length)}
+            {t("showingRange", start + 1, start + visibleRecords.length, records.length)}
           </span>
           <button
             type="button"
@@ -1876,11 +1868,11 @@ export function DeepSeekTrajectoryDebugger({
           </button>
         </nav>
       )}
-      <section className="trajectory-timeline" aria-label={t("trackTimeAxis")}>
+      <section className="trajectory-timeline" aria-label={t("traceTimeline")}>
         {(["input", "model", "tools"] as const).map((lane) => (
           <div className="trajectory-lane" key={lane}>
             <strong>
-              {lane === "input" ? t("enter") : lane === "model" ? t("model") : t("tools2")}
+              {lane === "input" ? t("input") : lane === "model" ? t("model") : t("tools")}
             </strong>
             <div className="trajectory-lane-track">
               {visibleRecords
@@ -1910,16 +1902,16 @@ export function DeepSeekTrajectoryDebugger({
       </section>
       <section className="trajectory-summary-stats">
         <div className="trajectory-summary-items">
-          <span>{t("wheel2", usage.turns)}</span>
-          <span>{t("callFailure", usage.calls, usage.failedCalls)}</span>
+          <span>{t("turnLabel", usage.turns)}</span>
+          <span>{t("callsWithFailures", usage.calls, usage.failedCalls)}</span>
           <span>
-            {t("generateSpeed", " ")}
+            {t("generationSpeed", " ")}
             {ledger.outputTokensPerSecond === null
               ? "—"
               : `${ledger.outputTokensPerSecond.toFixed(1)} tok/s`}
           </span>
           <span>
-            {t("contextOccupancy")}
+            {t("contextUsage")}
             {contextPercent === undefined ? "—" : `${contextPercent}%`}
           </span>
         </div>
@@ -1927,14 +1919,14 @@ export function DeepSeekTrajectoryDebugger({
     </>
   );
   return (
-    <section className="trajectory-debugger" aria-label={t("fullRunTrack")}>
+    <section className="trajectory-debugger" aria-label={t("fullRunTrace")}>
       {trajectory.partial && (
         <p className="boundary-note" role="status">
           {trajectory.truncatedEvents > 0
-            ? t("thereAreMegaEventsShowing", trajectory.truncatedEvents.toLocaleString(localeOf(t)))
-            : t("aTheUpperLimitFor")}
+            ? t("oversizeEvents", trajectory.truncatedEvents.toLocaleString(localeOf(t)))
+            : t("readLimitReached")}
           {t(
-            "theSummaryCoversOnlyThe",
+            "summaryPartial",
             trajectory.loadedEvents.toLocaleString(localeOf(t)),
             (trajectory.loadedBytes / (1024 * 1024)).toFixed(1),
           )}
@@ -1946,7 +1938,7 @@ export function DeepSeekTrajectoryDebugger({
             {showTurns && (
               <h3>
                 {turnRecords[0]?.sessionLabel ? turnRecords[0].sessionLabel + " · " : ""}
-                {t("wheel3", " ", turnNumbers.get(groupKey))}
+                {t("turnOrdinal", " ", turnNumbers.get(groupKey))}
               </h3>
             )}
             {turnRecords.map((record) => {
@@ -1957,13 +1949,13 @@ export function DeepSeekTrajectoryDebugger({
                 ? toolAction(record.label, record.summary, t)
                 : record.kind === "assistant"
                   ? reply
-                    ? t("response")
-                    : t("think")
+                    ? t("reply")
+                    : t("stepThinking")
                   : record.kind === "user"
-                    ? t("questions")
+                    ? t("question")
                     : record.kind === "reasoning"
-                      ? t("think")
-                      : t("executeRecords");
+                      ? t("stepThinking")
+                      : t("executionRecords");
               return (
                 <article
                   className={`trajectory-entry${record.isError ? " is-error" : ""}${selectedId === record.id ? " selected" : ""}`}
@@ -2022,7 +2014,7 @@ export function DeepSeekTrajectoryDebugger({
 
       {trajectory.records.length === 0 && (
         <p className="empty-state">
-          {trajectory.partial ? t("partOfTheLoadIs") : t("thisRunsEarlierThanThe")}
+          {trajectory.partial ? t("nothingProjectable") : t("runPredatesViewTimeline")}
         </p>
       )}
     </section>

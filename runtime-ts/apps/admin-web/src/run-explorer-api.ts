@@ -194,10 +194,10 @@ export interface RunExplorerApiContract {
 }
 
 function messageFor(status: number): string {
-  if (status === 400) return legacy("theScreeningConditionsDoNot");
-  if (status === 401 || status === 403) return legacy("theCurrentAccountDoesNot7");
-  if (status === 404) return legacy("thisOperationDoesNotExist");
-  return legacy("backOfficeControlServicesAre");
+  if (status === 400) return legacy("filtersInvalid");
+  if (status === 401 || status === 403) return legacy("noPermissionAction");
+  if (status === 404) return legacy("runNotFound");
+  return legacy("adminServiceUnavailableRetry");
 }
 
 export class RunExplorerApi implements RunExplorerApiContract {
@@ -248,7 +248,7 @@ export class RunExplorerApi implements RunExplorerApiContract {
         ...(requestOptions.body === undefined ? {} : { body: requestOptions.body }),
       });
     } catch {
-      throw new AdminApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
+      throw new AdminApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -261,7 +261,7 @@ export class RunExplorerApi implements RunExplorerApiContract {
       );
     }
     if (typeof body !== "object" || body === null || !("data" in body)) {
-      throw new AdminApiError(legacy("backstageControlReturnedUndetectableData"), 502, true);
+      throw new AdminApiError(legacy("adminServiceBadData"), 502, true);
     }
     return (body as { readonly data: T }).data;
   }

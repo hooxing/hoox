@@ -181,24 +181,24 @@ interface RawErrorEnvelope {
 function safeStatusMessage(status: number, details?: EvaluationRedesignErrorDetails): string {
   if (details && typeof details === "object" && "kind" in details) {
     if (details.kind === "content_version") {
-      return legacy("theEvaluationSetVersionHas", details.currentContentVersion);
+      return legacy("suiteVersionUpdatedRetry", details.currentContentVersion);
     }
     if (details.kind === "attachments_require_confirmation") {
-      return legacy("pleaseConfirmThatOnlyThe", details.affectedCaseCount);
+      return legacy("exportAttachmentsConfirm", details.affectedCaseCount);
     }
     if (details.kind === "invalid_case_file") {
-      return legacy("theBatchImportFileHas");
+      return legacy("importFileErrors");
     }
   }
-  if (status === 400) return legacy("ifTheRequestedParametersDo");
-  if (status === 401) return legacy("loginSessionIsDisabledPlease");
-  if (status === 403) return legacy("theCurrentAccountDoesNot7");
-  if (status === 404) return legacy("targetEvaluationResourcesDoNot");
-  if (status === 409) return legacy("resourceStatusOrVersionHas");
-  if (status === 413) return legacy("theSizeOfTheRequest");
-  if (status === 415) return legacy("unsupportedFileMediaTypePlease");
-  if (status === 503) return legacy("theEvaluationControlServiceOr");
-  return legacy("theEvaluationControlServiceIs");
+  if (status === 400) return legacy("requestParamsInvalid");
+  if (status === 401) return legacy("sessionExpiredSignIn");
+  if (status === 403) return legacy("noPermissionAction");
+  if (status === 404) return legacy("evaluationResourceNotFound");
+  if (status === 409) return legacy("resourceVersionChangedRefresh");
+  if (status === 413) return legacy("requestExceedsLimit");
+  if (status === 415) return legacy("unsupportedMediaType");
+  if (status === 503) return legacy("evaluationServiceDependencyDown");
+  return legacy("evaluationServiceDown");
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
@@ -302,7 +302,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       });
     } catch (caught) {
       if (options.signal?.aborted) throw caught;
-      throw new EvaluationRedesignApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
+      throw new EvaluationRedesignApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     const parsed: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -322,11 +322,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       throw new EvaluationRedesignApiError(message, response.status, retryable, code, details);
     }
     if (typeof parsed !== "object" || parsed === null || !("data" in parsed)) {
-      throw new EvaluationRedesignApiError(
-        legacy("backstageControlReturnedUndetectableData"),
-        502,
-        true,
-      );
+      throw new EvaluationRedesignApiError(legacy("adminServiceBadData"), 502, true);
     }
     if (fingerprint !== undefined) {
       this.pendingIdempotencyKeys.delete(fingerprint);
@@ -428,7 +424,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       );
     } catch (caught) {
       if (signal?.aborted) throw caught;
-      throw new EvaluationRedesignApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
+      throw new EvaluationRedesignApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     if (!response.ok) {
       const parsed: unknown = await response.json().catch(() => undefined);
@@ -525,7 +521,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       );
     } catch (caught) {
       if (signal?.aborted) throw caught;
-      throw new EvaluationRedesignApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
+      throw new EvaluationRedesignApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     if (!response.ok) {
       const parsed: unknown = await response.json().catch(() => undefined);

@@ -32,9 +32,9 @@ export function PlatformBuildInfo({
       destroyOnHidden
       content={
         <dl className="platform-build-details">
-          <dt>{t("version4")}</dt>
+          <dt>{t("version")}</dt>
           <dd>{version}</dd>
-          <dt>{t("submitSha")}</dt>
+          <dt>{t("commitSha")}</dt>
           <dd>
             <code>{sha}</code>
           </dd>
@@ -60,7 +60,7 @@ export function PlatformBuildInfo({
       <button
         type="button"
         className="platform-build-trigger"
-        aria-label={t("buildInformation", summary)}
+        aria-label={t("buildInfoLabel", summary)}
         aria-expanded={open}
         onKeyDown={(event) => {
           if (event.key === "Escape" && open) setOpen(false);

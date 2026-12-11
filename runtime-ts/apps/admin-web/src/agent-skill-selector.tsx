@@ -35,21 +35,21 @@ export function AgentSkillSelector({
   );
   return (
     <fieldset className="agent-tool-options agent-skill-fieldset">
-      <legend className={hideLegend ? "sr-only" : undefined}>{t("takeYourselfSkill")}</legend>
+      <legend className={hideLegend ? "sr-only" : undefined}>{t("bundledSkills")}</legend>
       <div className="agent-skill-split">
         <div className="agent-skill-pane">
           <div className="agent-skill-pane-head">
-            <span>{t("optional")}</span>
+            <span>{t("availableSkills")}</span>
             {typedOptions.length > 0 && (
               <label className="agent-skill-search" htmlFor={inputId}>
-                <span className="sr-only">{t("searchSkyll")}</span>
+                <span className="sr-only">{t("searchSkills")}</span>
                 <Input
                   id={inputId}
                   size="small"
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder={t("searchByNameProfileOr")}
+                  placeholder={t("searchSkillsPlaceholder")}
                 />
               </label>
             )}
@@ -57,15 +57,15 @@ export function AgentSkillSelector({
           {typedOptions.length === 0 ? (
             <div className="agent-skill-empty">
               <Typography.Text type="secondary">
-                {allowInlineUpload ? t("noneOfThePublishedSkills") : t("forTheTimeBeingPlease")}
+                {allowInlineUpload ? t("noPublishedSkillsUpload") : t("noPublishedSkills")}
               </Typography.Text>
             </div>
           ) : matches.length === 0 ? (
             <div className="agent-skill-empty">
-              <Typography.Text type="secondary">{t("thereSNoMatchFor")}</Typography.Text>
+              <Typography.Text type="secondary">{t("noMatchingSkills")}</Typography.Text>
             </div>
           ) : (
-            <ul className="agent-skill-list" aria-label={t("optional")}>
+            <ul className="agent-skill-list" aria-label={t("availableSkills")}>
               {matches.map((option) => {
                 const added = value.some((item) => item.skillId === option.skillId);
                 const latestVersion = option.versions[0];
@@ -82,7 +82,7 @@ export function AgentSkillSelector({
                         <code>
                           <Identifier value={option.skillId} />
                         </code>
-                        {t("updated", latestLabel)}
+                        {t("latestSuffix", latestLabel)}
                       </span>
                     </div>
                     <Button
@@ -94,7 +94,7 @@ export function AgentSkillSelector({
                           onChange([...value, { skillId: option.skillId, version }]);
                       }}
                     >
-                      {added ? t("added") : t("add", option.displayName)}
+                      {added ? t("added") : t("addItem", option.displayName)}
                     </Button>
                   </li>
                 );
@@ -105,15 +105,15 @@ export function AgentSkillSelector({
 
         <div className="agent-skill-pane">
           <div className="agent-skill-pane-head">
-            <span>{t("selectedSkill", value.length)}</span>
-            <span className="agent-skill-pane-sub">{t("accurateVersionLocking")}</span>
+            <span>{t("selectedSkillsCount", value.length)}</span>
+            <span className="agent-skill-pane-sub">{t("pinnedExactVersion")}</span>
           </div>
           {value.length === 0 ? (
             <div className="agent-skill-empty">
-              <Typography.Text type="secondary">{t("unavailable2")}</Typography.Text>
+              <Typography.Text type="secondary">{t("noBundledSkillsYet")}</Typography.Text>
             </div>
           ) : (
-            <ul className="agent-skill-list" aria-label={t("selectedSkill2")}>
+            <ul className="agent-skill-list" aria-label={t("selectedSkills")}>
               {value.map((item) => {
                 const option = typedOptions.find((candidate) => candidate.skillId === item.skillId);
                 const name =
@@ -128,7 +128,7 @@ export function AgentSkillSelector({
                       <strong>{name}</strong>
                       {option && <p className="agent-skill-row-desc">{option.description}</p>}
                       <label className="agent-field agent-skill-version-field">
-                        <span>{t("versionOf", name)}</span>
+                        <span>{t("versionOfSkill", name)}</span>
                         <select
                           value={item.version}
                           disabled={disabled}
@@ -145,7 +145,7 @@ export function AgentSkillSelector({
                           {!available && (
                             <option value={item.version}>
                               {t(
-                                "unoptional",
+                                "unavailableItem",
                                 resolveSkillOptionVersionLabel(option, item.version),
                               )}
                             </option>
@@ -153,14 +153,14 @@ export function AgentSkillSelector({
                           {option?.versions.map((version, index) => (
                             <option key={version} value={version}>
                               {resolveSkillOptionVersionLabel(option, version)}
-                              {index === 0 ? t("updateIssued") : ""}
+                              {index === 0 ? t("latestPublishedParen") : ""}
                             </option>
                           ))}
                         </select>
                       </label>
                       {!available && (
                         <Typography.Text type="warning">
-                          {t("theCurrentExactVersionIs")}
+                          {t("pinnedVersionUnavailable")}
                         </Typography.Text>
                       )}
                     </div>
@@ -173,7 +173,7 @@ export function AgentSkillSelector({
                         onChange(value.filter((selected) => selected.skillId !== item.skillId))
                       }
                     >
-                      {t("remove2", name)}
+                      {t("removeItem", name)}
                     </Button>
                   </li>
                 );
@@ -182,7 +182,7 @@ export function AgentSkillSelector({
           )}
         </div>
       </div>
-      <Typography.Text type="secondary">{t("selectAMaximumOfSkills")}</Typography.Text>
+      <Typography.Text type="secondary">{t("skillLimitNote")}</Typography.Text>
     </fieldset>
   );
 }

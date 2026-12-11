@@ -39,9 +39,9 @@ export function IntegrationTenant({
   const copyExampleCurl = async () => {
     try {
       await navigator.clipboard.writeText(exampleCurl);
-      setCopyStatus(t("copied2"));
+      setCopyStatus(t("copied"));
     } catch {
-      setCopyStatus(t("pleaseCopyItManually"));
+      setCopyStatus(t("copyManually"));
     }
     window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => setCopyStatus(t("copyExample")), 2000);
@@ -70,26 +70,26 @@ export function IntegrationTenant({
   const selected = tenants.find((item) => item.tenantId === tenant);
   const toolbar = (
     <div className="integration-toolbar">
-      {tenantError && <Alert type="error" title={t("somethingWentWrongPleaseTry18")} />}
+      {tenantError && <Alert type="error" title={t("workspacesLoadError")} />}
       <div className="agent-field integration-tenant-field">
-        <label htmlFor={selectId}>{t("space")}</label>
+        <label htmlFor={selectId}>{t("workspace")}</label>
         <Select
           id={selectId}
-          aria-label={t("selectSpace")}
+          aria-label={t("selectWorkspace")}
           showSearch={{ optionFilterProp: "label" }}
           value={tenant || null}
           loading={tenantLoading}
           disabled={tenantLoading || tenants.length === 0}
           placeholder={
             tenantLoading
-              ? t("readingSpace")
+              ? t("loadingWorkspaces")
               : tenants.length
-                ? t("pleaseSelectSpace")
-                : t("unmanageableSpace")
+                ? t("selectWorkspacePrompt")
+                : t("noManageableWorkspaces")
           }
           options={tenants.map((item) => ({
             value: item.tenantId,
-            label: `${item.displayName} (${item.tenantId})${item.isDefault ? t("introductionOfPersonalSpaceFor") : item.kind === "personal" ? t("personalSpace") : t("teamspace")}`,
+            label: `${item.displayName} (${item.tenantId})${item.isDefault ? t("initialAdminWorkspaceParen") : item.kind === "personal" ? t("personalWorkspaceParen") : t("teamWorkspaceParen")}`,
           }))}
           onChange={(space) => {
             setTenant(space);
@@ -99,22 +99,22 @@ export function IntegrationTenant({
         />
       </div>
       {!tenantError && !tenant && tenants.length > 0 && (
-        <Alert type="info" title={t("thisExampleDoesNotMark")} />
+        <Alert type="info" title={t("noDefaultWorkspace")} />
       )}
       <details className="integration-reference">
-        <summary>{t("accessDescription")}</summary>
+        <summary>{t("integrationNotes")}</summary>
         {title === "API Key" ? (
           <>
             <Typography.Paragraph>
-              {t("apiKeyIsUsedTo")}
+              {t("apiKeyIntroPrefix")}
               <code>{apiOrigin}</code>
-              {t("seeForDetails", " ")}
+              {t("seeDetailsSuffix", " ")}
               <a
                 href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
                 target="_blank"
                 rel="noreferrer"
               >
-                {t("apiReferences")}
+                {t("apiReference")}
               </a>
               。
             </Typography.Paragraph>
@@ -122,7 +122,7 @@ export function IntegrationTenant({
               <code className="integration-curl-code">{exampleCurl}</code>
               <Button
                 size="small"
-                icon={copyStatus === t("copied2") ? <CheckOutlined /> : <CopyOutlined />}
+                icon={copyStatus === t("copied") ? <CheckOutlined /> : <CopyOutlined />}
                 onClick={copyExampleCurl}
               >
                 {copyStatus}
@@ -131,22 +131,22 @@ export function IntegrationTenant({
           </>
         ) : (
           <Typography.Paragraph>
-            {t("webhookInformsYourSystemWhen", " ")}
+            {t("webhookIntro", " ")}
             <a
               href="https://github.com/hooxing/hoox/blob/main/docs/reference/webhooks.md"
               target="_blank"
               rel="noreferrer"
             >
-              {t("webhookReferences")}
+              {t("webhookReference")}
             </a>
             。
           </Typography.Paragraph>
         )}
-        <Typography.Paragraph type="secondary">{t("thePersonalSpaceOfThe")}</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">{t("workspaceDefaultHint")}</Typography.Paragraph>
         {tenant && (
           <Typography.Paragraph>
-            {t("currentSpace")}
-            {selected?.displayName ?? t("unknownSpace")} <code>{tenant}</code>
+            {t("currentWorkspaceColon")}
+            {selected?.displayName ?? t("unknownWorkspace")} <code>{tenant}</code>
           </Typography.Paragraph>
         )}
       </details>
@@ -158,9 +158,7 @@ export function IntegrationTenant({
         <div>
           <h1>{title}</h1>
           <p className="admin-head-meta">
-            {title === "API Key"
-              ? t("manageBackendServicesAndScript")
-              : t("informYourSystemWhenYour")}
+            {title === "API Key" ? t("apiKeysSubtitle") : t("webhooksSubtitle")}
           </p>
         </div>
         <div className="admin-head-actions">
@@ -171,12 +169,12 @@ export function IntegrationTenant({
             aria-expanded={creating}
             onClick={() => setCreating(!creating)}
           >
-            {creating ? t("putTheFormsIn") : title === "API Key" ? t("newApiKey") : t("addWebhook")}
+            {creating ? t("hideForm") : title === "API Key" ? t("newApiKey") : t("addWebhook")}
           </Button>
         </div>
       </header>
       {tenant ? (
-        <section key={tenant} aria-label={t("space2", tenant)}>
+        <section key={tenant} aria-label={t("workspaceN", tenant)}>
           <PageActionTarget.Provider value={headerAction}>
             {children(tenant, toolbar, creating)}
           </PageActionTarget.Provider>
@@ -202,7 +200,7 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
       const next = await load();
       if (scope.current) setItems(next);
     } catch {
-      if (scope.current) setError(adminNotice("somethingWentWrongPleaseTry19"));
+      if (scope.current) setError(adminNotice("listRefreshError"));
     } finally {
       if (scope.current) setBusy(false);
     }
@@ -226,8 +224,7 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
       setSecret(value);
       await refresh();
     } catch (reason) {
-      if (scope.current)
-        setError(errorNotice(reason, adminNotice("somethingWentWrongPleaseTry17")));
+      if (scope.current) setError(errorNotice(reason, adminNotice("outcomeUnconfirmed")));
     } finally {
       if (scope.current) setBusy(false);
     }
@@ -245,8 +242,8 @@ export function IntegrationSecret({
   const { t } = useAdminCopy();
   const [error, setError] = useState(false);
   return (
-    <Card title={t("oneTimeSupportingEvidence")}>
-      <p>{t("pleaseCopyImmediatelyAndSave")}</p>
+    <Card title={t("oneTimeCredential")}>
+      <p>{t("oneTimeCredentialNote")}</p>
       <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>
         <code>{value}</code>
       </Typography.Paragraph>
@@ -260,11 +257,11 @@ export function IntegrationSecret({
             }
           }}
         >
-          {t("copyDocuments")}
+          {t("copyCredential")}
         </Button>
-        <Button onClick={dismiss}>{t("savedClosed")}</Button>
+        <Button onClick={dismiss}>{t("savedClose")}</Button>
       </Space>
-      {error && <Alert type="error" title={t("failedToCopyPleaseCopy")} />}
+      {error && <Alert type="error" title={t("copyFailedManual")} />}
     </Card>
   );
 }

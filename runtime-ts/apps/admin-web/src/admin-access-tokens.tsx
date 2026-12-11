@@ -54,8 +54,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
         setTokens(page.items);
         setNextCursor(page.nextCursor);
       } catch {
-        if (sequence === requestSequence.current)
-          setError(adminNotice("somethingWentWrongPleaseTry"));
+        if (sequence === requestSequence.current) setError(adminNotice("adminTokensLoadError"));
       } finally {
         if (sequence === requestSequence.current) setLoading(false);
       }
@@ -103,21 +102,22 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       setPageIndex(0);
       await reload("active", null);
     } catch {
-      setError(adminNotice("somethingWentWrongPleaseTry2"));
+      setError(adminNotice("tokenCreateError"));
     } finally {
       setBusy(false);
     }
   };
 
   const revoke = async (token: AdminAccessTokenDto) => {
-    if (busy || token.revokedAt !== null || !window.confirm(t("undo", token.name))) return;
+    if (busy || token.revokedAt !== null || !window.confirm(t("revokeTokenConfirm", token.name)))
+      return;
     setBusy(true);
     setError("");
     try {
       await api.revokeAccessToken(token.id);
       await reload(status, cursors[pageIndex] ?? null);
     } catch {
-      setError(adminNotice("undoingTheMedalsPleaseRefresh"));
+      setError(adminNotice("tokenRevokeError"));
     } finally {
       setBusy(false);
     }
@@ -140,19 +140,19 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       <header className="admin-page-head">
         <div>
           <h1>{t("adminAccessTokens")}</h1>
-          <p className="admin-head-meta">{t("managesTheEvidenceUsedFor")}</p>
+          <p className="admin-head-meta">{t("adminTokensDescription")}</p>
         </div>
         <Button
           type={creating ? "default" : "primary"}
           aria-expanded={creating}
           onClick={() => setCreating(!creating)}
         >
-          {creating ? t("putTheFormsIn") : t("newDecorator")}
+          {creating ? t("hideForm") : t("newToken")}
         </Button>
       </header>
       <section className="admin-card credential-create" hidden={!creating}>
         <Typography.Paragraph>
-          {t("declareForCliAndCi", " ")}
+          {t("adminTokensCliHelp", " ")}
           <a
             href="https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md"
             target="_blank"
@@ -175,16 +175,16 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               />
             </label>
             <label className="agent-field" htmlFor={`${formId}-expiry`}>
-              {t("duration")}
+              {t("tokenValidity")}
               <Select
                 id={`${formId}-expiry`}
                 value={expiryDays}
                 onChange={setExpiryDays}
                 options={[
-                  { value: "7", label: t("days") },
-                  { value: "30", label: t("days2") },
-                  { value: "60", label: t("days3") },
-                  { value: "90", label: t("daysDefault") },
+                  { value: "7", label: t("validDays7") },
+                  { value: "30", label: t("validDays30") },
+                  { value: "60", label: t("validDays60") },
+                  { value: "90", label: t("validDays90Default") },
                 ]}
               />
             </label>
@@ -211,7 +211,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             loading={busy}
             disabled={!name.trim() || (!read && !write)}
           >
-            {t("createDecoration")}
+            {t("createToken")}
           </Button>
         </form>
       </section>
@@ -219,28 +219,28 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       {oneTimeToken && (
         <Modal
           open
-          title={t("pleaseCopyTheTokenImmediately")}
+          title={t("copyTokenNow")}
           onCancel={() => setOneTimeToken("")}
           footer={
             <Button type="primary" onClick={() => setOneTimeToken("")}>
-              {t("iVeSavedItClose")}
+              {t("savedCloseToken")}
             </Button>
           }
         >
-          <p>{t("onlyThisTimeIsShown")}</p>
+          <p>{t("tokenShownOnce")}</p>
           <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>
             <code>{oneTimeToken}</code>
           </Typography.Paragraph>
         </Modal>
       )}
-      <Card title={t("listOfMedals")}>
+      <Card title={t("tokensList")}>
         <Space orientation="vertical" style={{ display: "flex", minWidth: 0 }}>
           <Select<AdminAccessTokenStatus>
-            aria-label={t("decorationStatusFilter")}
+            aria-label={t("tokenStatusFilter")}
             value={status}
             onChange={selectStatus}
             options={[
-              { value: "active", label: t("validity") },
+              { value: "active", label: t("statusActive") },
               { value: "expired", label: t("expired") },
               { value: "revoked", label: t("revoked") },
             ]}
@@ -251,7 +251,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             dataSource={tokens}
             pagination={false}
             scroll={{ x: "max-content" }}
-            locale={{ emptyText: t("noMedalsQualified") }}
+            locale={{ emptyText: t("noMatchingTokens") }}
             columns={[
               { title: t("name"), dataIndex: "name" },
               { title: t("scope"), render: (_, token) => token.scopes.join("、") },
@@ -276,7 +276,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                   ) : Date.parse(token.expiresAt) <= now ? (
                     <Tag color="warning">{t("expired")}</Tag>
                   ) : (
-                    <Tag>{t("validity")}</Tag>
+                    <Tag>{t("statusActive")}</Tag>
                   ),
               },
               {
@@ -297,7 +297,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               },
             ]}
           />
-          <nav aria-label={t("decorationPages")}>
+          <nav aria-label={t("tokenPagination")}>
             <Space wrap>
               <Button
                 disabled={busy || pageIndex === 0}

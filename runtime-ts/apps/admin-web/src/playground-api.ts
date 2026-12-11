@@ -36,7 +36,7 @@ export async function startPlaygroundRun(
   idempotencyKey: string,
 ): Promise<PlaygroundReceipt> {
   const authorization = adminAuthorizationHeader();
-  if (!authorization) throw new AdminApiError(legacy("ifTheAdministratorSessionIs"), 401, false);
+  if (!authorization) throw new AdminApiError(legacy("adminSessionExpired"), 401, false);
   let response: Response;
   try {
     response = await fetch("/api/v1/playground/runs", {
@@ -52,17 +52,17 @@ export async function startPlaygroundRun(
       body: JSON.stringify({ definitionId, revisionId, message, mocks }),
     });
   } catch {
-    throw new AdminApiError(legacy("couldNotConfirmWhetherThe"), 0, true);
+    throw new AdminApiError(legacy("runAcceptanceUnconfirmed"), 0, true);
   }
   if (!response.ok) {
     const reason =
       response.status === 401 || response.status === 403
-        ? legacy("theCurrentSessionDoesNot")
+        ? legacy("noPermissionPlayground")
         : response.status === 404 || response.status === 409
-          ? legacy("theSelectedVersionIsNot")
+          ? legacy("versionNotRunnable")
           : response.status === 400
-            ? legacy("unableToReceiveThisMessage")
-            : legacy("couldNotConfirmWhetherThe");
+            ? legacy("messageRejected")
+            : legacy("runAcceptanceUnconfirmed");
     throw new AdminApiError(reason, response.status, response.status >= 500);
   }
   const envelope: unknown = await response.json().catch(() => undefined);
@@ -72,7 +72,7 @@ export async function startPlaygroundRun(
     !("data" in envelope) ||
     !isReceipt(envelope.data)
   ) {
-    throw new AdminApiError(legacy("noCompleteRunningIdentifierHas"), 502, true);
+    throw new AdminApiError(legacy("incompleteRunId"), 502, true);
   }
   return envelope.data;
 }

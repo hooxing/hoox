@@ -69,7 +69,7 @@ export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; run
   if (error)
     return (
       <p role="alert">
-        {t("productReadingFailed", " ")}
+        {t("artifactsLoadError", " ")}
         <button type="button" className="text-button" onClick={() => setReload((v) => v + 1)}>
           {t("retry")}
         </button>
@@ -77,7 +77,7 @@ export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; run
     );
   return items.length ? (
     <section className="playground-artifacts">
-      <h3>{t("product")}</h3>
+      <h3>{t("artifacts")}</h3>
       <ul>
         {items.map((item) => (
           <li key={item.id}>
@@ -93,7 +93,7 @@ export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; run
           </li>
         ))}
       </ul>
-      {downloadError && <p role="alert">{t("failedToDownloadPleaseTry")}</p>}
+      {downloadError && <p role="alert">{t("downloadError")}</p>}
     </section>
   ) : null;
 }

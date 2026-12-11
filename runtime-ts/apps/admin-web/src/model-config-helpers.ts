@@ -32,7 +32,7 @@ export const MODEL_PROTOCOL_OPTIONS = (t: AdminTranslate = zh): readonly ModelPr
       shortLabel: "Chat Completions",
       endpointHint: "/chat/completions",
       baseUrlPlaceholder: "https://gateway.example.com/v1",
-      baseUrlHint: t("supportForOpenaiChatCommissions"),
+      baseUrlHint: t("protocolOpenAiChat"),
     },
     {
       value: "openai-responses",
@@ -40,7 +40,7 @@ export const MODEL_PROTOCOL_OPTIONS = (t: AdminTranslate = zh): readonly ModelPr
       shortLabel: "Responses",
       endpointHint: "/responses",
       baseUrlPlaceholder: "https://api.openai.com/v1",
-      baseUrlHint: t("supportForOpenaiResponsesHttps"),
+      baseUrlHint: t("protocolOpenAiResponses"),
     },
     {
       value: "anthropic-messages",
@@ -48,7 +48,7 @@ export const MODEL_PROTOCOL_OPTIONS = (t: AdminTranslate = zh): readonly ModelPr
       shortLabel: "Anthropic",
       endpointHint: "/v1/messages",
       baseUrlPlaceholder: "https://api.anthropic.com",
-      baseUrlHint: t("supportsTheAnthropicMessagesProtocol"),
+      baseUrlHint: t("protocolAnthropic"),
     },
     {
       value: "google-generative-ai",
@@ -56,7 +56,7 @@ export const MODEL_PROTOCOL_OPTIONS = (t: AdminTranslate = zh): readonly ModelPr
       shortLabel: "Gemini",
       endpointHint: "/models/{id}:streamGenerateContent",
       baseUrlPlaceholder: "https://generativelanguage.googleapis.com/v1beta",
-      baseUrlHint: t("supportForGoogleGeminiNative"),
+      baseUrlHint: t("protocolGemini"),
     },
   ] as const;
 
@@ -150,14 +150,14 @@ export function hasTemplatePlaceholder(url: string): boolean {
 
 export function formatTemplateBaseUrlHint(templateUrl: string, t: AdminTranslate = zh): string {
   const example = templateUrl.replace(/\{([A-Z0-9_]+)\}/gu, "<$1>");
-  return t("theActualAddressNeedsTo", example);
+  return t("enterRealUrl", example);
 }
 
 export function hostnameOf(rawUrl: string, t: AdminTranslate = zh): string {
   try {
     return new URL(rawUrl).host;
   } catch {
-    return t("interfaceAddressToBeRestored");
+    return t("baseUrlNeedsFix");
   }
 }
 
@@ -171,19 +171,19 @@ export function parseTokenShorthand(
   if (trimmed === "") {
     return fallback !== undefined
       ? { ok: true, value: fallback, isDefault: true }
-      : { ok: false, error: t("enterAPositiveOrK") };
+      : { ok: false, error: t("tokenCountHint") };
   }
   const clean = trimmed.replace(/,/gu, "");
   const match = /^(\d+(?:\.\d+)?)\s*([kKmM])?$/u.exec(clean);
   if (match?.[1] === undefined) {
-    return { ok: false, error: t("theFormatIsInvalidEnter") };
+    return { ok: false, error: t("tokenCountInvalid") };
   }
   const num = Number(match[1]);
   const unit = (match[2] ?? "").toUpperCase();
   const factor = unit === "M" ? 1_000_000 : unit === "K" ? 1_000 : 1;
   const value = Math.round(num * factor);
   if (!Number.isSafeInteger(value) || value < 1 || value > 10_000_000) {
-    return { ok: false, error: t("theRangeIsBetweenAnd") };
+    return { ok: false, error: t("tokenCountRange") };
   }
   return { ok: true, value, isDefault: false };
 }
@@ -221,13 +221,9 @@ export function formatExactTokenHint(
   const parsed = parseTokenShorthand(raw, fallback, t);
   if (!parsed.ok) return "";
   if (parsed.isDefault) {
-    return t(
-      "leaveEmptyWillUseDefault",
-      formatTokenCompact(fallback),
-      fallback.toLocaleString("en-US"),
-    );
+    return t("blankUsesDefault", formatTokenCompact(fallback), fallback.toLocaleString("en-US"));
   }
-  return t("saveAsToken", parsed.value.toLocaleString("en-US"));
+  return t("savedAsTokens", parsed.value.toLocaleString("en-US"));
 }
 
 export function formatPriceCompact(amount: number, currency = "USD"): string {
@@ -248,22 +244,22 @@ export function validateApiKeyInput(
 ): FieldValidationResult {
   const trimmed = raw.trim();
   if (trimmed === "") {
-    return required ? { ok: false, error: t("pleaseFillApiKey") } : { ok: true, value: "" };
+    return required ? { ok: false, error: t("apiKeyRequired") } : { ok: true, value: "" };
   }
   if (/^[A-Z][A-Z0-9_]{1,40}\s*=/u.test(trimmed)) {
     return {
       ok: false,
-      error: t("onlyTheKeyItselfTo"),
+      error: t("apiKeyEnvAssignment"),
     };
   }
   if (/^["'`].*["'`]$/u.test(trimmed) || trimmed.includes('"') || trimmed.includes("'")) {
-    return { ok: false, error: t("pleaseRemoveApiKeyQuotes") };
+    return { ok: false, error: t("apiKeyRemoveQuotes") };
   }
   if (/[\s\r\n]/u.test(trimmed)) {
-    return { ok: false, error: t("apiKeyCannotContainSpaces") };
+    return { ok: false, error: t("apiKeyNoWhitespace") };
   }
   if (!/^[\x21-\x7E]+$/u.test(trimmed)) {
-    return { ok: false, error: t("apiKeyOnlySupportsPrintable") };
+    return { ok: false, error: t("apiKeyAsciiOnly") };
   }
   return { ok: true, value: trimmed };
 }
@@ -271,13 +267,13 @@ export function validateApiKeyInput(
 export function validateBaseUrlInput(raw: string, t: AdminTranslate = zh): FieldValidationResult {
   const trimmed = raw.trim();
   if (trimmed === "") {
-    return { ok: false, error: t("pleaseCompleteTheInterfaceAddress") };
+    return { ok: false, error: t("baseUrlRequired") };
   }
   const placeholder = extractTemplatePlaceholder(trimmed);
   if (placeholder !== undefined) {
     return {
       ok: false,
-      error: t("theInterfaceAddressContainsThe", placeholder),
+      error: t("baseUrlPlaceholderLeft", placeholder),
     };
   }
   let parsed: URL;
@@ -286,14 +282,14 @@ export function validateBaseUrlInput(raw: string, t: AdminTranslate = zh): Field
   } catch {
     return {
       ok: false,
-      error: t("theInterfaceAddressFormatIs"),
+      error: t("baseUrlInvalid"),
     };
   }
   if (parsed.protocol !== "https:") {
-    return { ok: false, error: t("theInterfaceAddressMustUse") };
+    return { ok: false, error: t("baseUrlHttpsOnly") };
   }
   if (parsed.username !== "" || parsed.password !== "") {
-    return { ok: false, error: t("theInterfaceAddressCannotContain") };
+    return { ok: false, error: t("baseUrlNoCredentials") };
   }
   return { ok: true, value: trimmed };
 }
@@ -307,11 +303,11 @@ export function validatePriceInput(
   if (trimmed === "") return undefined;
   const num = Number(trimmed);
   if (!Number.isFinite(num) || num < 0 || num > 1_000_000) {
-    return t("theNumberRequiredForIs", label);
+    return t("priceRange", label);
   }
   const decimalMatch = /\.(\d+)$/u.exec(trimmed);
   if (decimalMatch?.[1] !== undefined && decimalMatch[1].length > 6) {
-    return t("keepAMaximumOfSix", label);
+    return t("priceDecimals", label);
   }
   return undefined;
 }
@@ -426,15 +422,15 @@ export function resolveModelRowSummary(
   const maxParsed = parseTokenShorthand(input.maxTokens, DEFAULT_MANUAL_MAX_TOKENS, t);
   const ctxLabel = ctxParsed.ok
     ? ctxParsed.isDefault
-      ? t("default2", formatTokenCompact(ctxParsed.value))
+      ? t("defaultValue", formatTokenCompact(ctxParsed.value))
       : formatTokenCompact(ctxParsed.value)
-    : t("thereSBeenAnError");
+    : t("capacityInvalid");
   const parts = [ctxLabel];
   const trimmedPrice = input.inputPrice.trim();
   if (trimmedPrice !== "" && Number.isFinite(Number(trimmedPrice)) && Number(trimmedPrice) >= 0) {
     parts.push(formatPriceCompact(Number(trimmedPrice), input.currency));
   } else if (maxParsed.ok && ctxParsed.ok && !ctxParsed.isDefault) {
-    parts.push(t("outputXqax", formatTokenCompact(maxParsed.value)));
+    parts.push(t("outputValue", formatTokenCompact(maxParsed.value)));
   }
   return {
     text: parts.join(" · "),

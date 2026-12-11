@@ -16,7 +16,7 @@ import type { AdminControlApiContract } from "./control-api.js";
 import { formatDuration, isoToLocalInput, localInputToIso } from "./run-explorer.js";
 
 function formatDate(value: string | undefined, t: AdminTranslate = zh): string {
-  if (value === undefined) return t("notYetActive");
+  if (value === undefined) return t("noActivityYet");
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString(localeOf(t), { hour12: false });
 }
@@ -87,11 +87,11 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
       <section className="operations-summary">
         <div>
           <h2 className="admin-section-title">{t("platformUsage")}</h2>
-          <p>{t("checkAccountsDialogueAndMission")}</p>
+          <p>{t("usageSubtitle")}</p>
         </div>
         <div className="operations-summary-actions">
           <span>
-            {t("updateOn2")}
+            {t("updatedOnPrefix")}
             <PlatformDate value={stats.generatedAt} />
           </span>
         </div>
@@ -102,34 +102,34 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <span>
               <h3 className="admin-section-title" id="model-usage-title">
-                {t("modelUsageAndVomiting")}
+                {t("modelUsageThroughput")}
               </h3>
-              <p>{t("aggregationResultsUsedByModels")}</p>
+              <p>{t("modelUsageHint")}</p>
             </span>
           </div>
-          <span className="metric-window">{t("hours")}</span>
+          <span className="metric-window">{t("last24Hours")}</span>
         </div>
         <div className="operation-metric-grid model-usage-grid">
           <MetricCard
             label="Tokens/s"
             value={formatThroughput(usage.outputTokensPerSecond, t)}
-            note={t("outputTokenModelGenerationTime")}
+            note={t("tokensPerSecondHint")}
             tone="positive"
           />
           <MetricCard
-            label={t("cacheHit")}
+            label={t("cacheHitRate")}
             value={formatRate(usage.cacheHitRate, t)}
-            note={t("cacheReadEnterAllToken")}
+            note={t("cacheHitHint")}
           />
           <MetricCard
-            label={t("enterToken")}
+            label={t("inputTokens")}
             value={usage.inputTokens}
-            note={t("noCacheInputCacheReading")}
+            note={t("inputTokensHint")}
           />
           <MetricCard
-            label={t("outputToken")}
+            label={t("outputTokens")}
             value={usage.outputTokens}
-            note={t("totalModelGeneration")}
+            note={t("outputTokensHint")}
           />
         </div>
       </section>
@@ -139,28 +139,28 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <span>
               <h3 className="admin-section-title" id="user-metrics-title">
-                {t("productAccount")}
+                {t("productAccounts")}
               </h3>
-              <p>{t("accordingToTheRegisteredProduct")}</p>
+              <p>{t("productAccountsHint")}</p>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid">
           <MetricCard
-            label={t("cumulativeProductAccounts")}
+            label={t("totalProductAccounts")}
             value={stats.users.total}
-            note={t("loginAccountForAllProducts")}
+            note={t("allProductSignInAccounts")}
           />
           <MetricCard
-            label={t("hAdd")}
+            label={t("newIn24h")}
             value={stats.users.registered24h}
-            note={t("lastHoursToRegister")}
+            note={t("registeredLast24h")}
             tone="positive"
           />
           <MetricCard
-            label={t("deactivatedAccountNumber")}
+            label={t("disabledAccounts")}
             value={stats.users.disabled}
-            note={t("unableToLoginAndSession")}
+            note={t("cannotSignInSessionsRevoked")}
             tone={stats.users.disabled > 0 ? "warning" : "default"}
           />
         </div>
@@ -170,36 +170,36 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         <div className="metric-section-heading">
           <div>
             <span>
-              <h3 id="conversation-metrics-title">{t("useOfTheDialogue")}</h3>
+              <h3 id="conversation-metrics-title">{t("conversationUsage")}</h3>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid">
           <MetricCard
-            label={t("cumulativeDialogue")}
+            label={t("totalConversations")}
             value={stats.conversations.total}
-            note={t("allDialogues")}
+            note={t("allConversations")}
           />
           <MetricCard
-            label={t("hNewDialogue")}
+            label={t("newConversations24h")}
             value={stats.conversations.created24h}
-            note={t("createdHoursPast")}
+            note={t("createdLast24h")}
             tone="positive"
           />
           <MetricCard
-            label={t("hActiveDialogue")}
+            label={t("activeConversations24h")}
             value={stats.conversations.active24h}
-            note={t("updatesInThePastHours")}
+            note={t("updatedLast24h")}
           />
           <MetricCard
-            label={t("daysOfActiveDialogueFounder")}
+            label={t("activeCreators7d")}
             value={stats.users.active7d}
-            note={t("pressCreatorToWeighWith")}
+            note={t("dedupedByCreator")}
           />
           <MetricCard
-            label={t("archivedDialogue")}
+            label={t("archivedConversations")}
             value={stats.conversations.archived}
-            note={t("userActiveArchiveDialogue")}
+            note={t("archivedByUsers")}
           />
         </div>
       </section>
@@ -208,90 +208,94 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         <div className="metric-section-heading">
           <div>
             <span>
-              <h3 id="reliability-metrics-title">{t("operationalReliability")}</h3>
+              <h3 id="reliability-metrics-title">{t("runReliability")}</h3>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid dense">
           <MetricCard
-            label={t("cumulativeRun")}
+            label={t("totalRuns")}
             value={stats.runs.total}
-            note={t("allPerformanceRecords")}
+            note={t("allExecutionRecords")}
           />
           <MetricCard
-            label={t("lineExecute")}
+            label={t("queuedAndRunning")}
             value={stats.runs.queued + stats.runs.running}
-            note={t("queueExecution", stats.runs.queued, stats.runs.running)}
+            note={t("queuedRunningCounts", stats.runs.queued, stats.runs.running)}
           />
           <MetricCard
-            label={t("hSuccess")}
+            label={t("succeeded24h")}
             value={stats.runs.succeeded24h}
-            note={t("overThePastHours")}
+            note={t("completedLast24h")}
             tone="positive"
           />
           <MetricCard
-            label={t("hFailed")}
+            label={t("failed24h")}
             value={stats.runs.failed24h}
-            note={t("cancelled3", stats.runs.cancelled24h)}
+            note={t("canceledCount", stats.runs.cancelled24h)}
             tone={stats.runs.failed24h > 0 ? "warning" : "default"}
           />
           <MetricCard
-            label={t("toBeSent")}
+            label={t("pendingDispatch")}
             value={stats.dispatch.pending}
-            note={t("claims", stats.dispatch.claimed)}
+            note={t("claimedCount", stats.dispatch.claimed)}
           />
           <MetricCard
-            label={t("activeSandbox")}
+            label={t("activeSandboxes")}
             value={stats.sandboxes.active}
-            note={t("pauseToBeCleared", stats.sandboxes.paused, stats.sandboxes.cleanupPending)}
+            note={t(
+              "pausedAndPendingCleanup",
+              stats.sandboxes.paused,
+              stats.sandboxes.cleanupPending,
+            )}
           />
           <MetricCard
             label={t("memoryBacklog")}
             value={stats.memory.pending}
-            note={t("waitingForWritingMem0")}
+            note={t("waitingToWriteMem0")}
             tone={stats.memory.pending > 0 ? "warning" : "default"}
           />
           <MetricCard
-            label={t("memoryFailure")}
+            label={t("memoryErrors")}
             value={stats.memory.failed}
-            note={t("needToCheckMem0Or")}
+            note={t("checkMem0OrRetryQueue")}
             tone={stats.memory.failed > 0 ? "warning" : "default"}
           />
           <MetricCard
-            label={t("activeTimeTasks")}
+            label={t("activeScheduledTasks")}
             value={stats.automations.active}
-            note={t("pastHourFailed", stats.automations.failedOccurrences24h)}
+            note={t("failedTimesLast24h", stats.automations.failedOccurrences24h)}
           />
           <MetricCard
-            label={t("postedSkills")}
+            label={t("publishedSkills")}
             value={stats.skills.published}
-            note={t("cumulativeInstallation", stats.skills.installed)}
+            note={t("installedTimes", stats.skills.installed)}
           />
         </div>
       </section>
 
       <details className="metric-definition-panel">
-        <summary>{t("statisticalCaliber")}</summary>
+        <summary>{t("howMeasured")}</summary>
         <dl>
           <div>
-            <dt>{t("daysOfActiveDialogueFounder")}</dt>
-            <dd>{t("statisticallyAnUpdatedDialogueHas")}</dd>
+            <dt>{t("activeCreators7d")}</dt>
+            <dd>{t("activeCreatorsExplain")}</dd>
           </div>
           <div>
-            <dt>{t("activeDialogue")}</dt>
-            <dd>{t("dialogueRecentlyUpdatedHoursCounted")}</dd>
+            <dt>{t("activeConversations")}</dt>
+            <dd>{t("activeConversationsExplain")}</dd>
           </div>
           <div>
             <dt>{t("memoryBacklog")}</dt>
-            <dd>{t("writesARecordOfThe")}</dd>
+            <dd>{t("memoryBacklogExplain")}</dd>
           </div>
           <div>
-            <dt>{t("statisticalSegregation")}</dt>
-            <dd>{t("theControlServiceCanOnly")}</dd>
+            <dt>{t("statsIsolation")}</dt>
+            <dd>{t("statsIsolationExplain")}</dd>
           </div>
           <div>
-            <dt>{t("tokensSAndCacheRate")}</dt>
-            <dd>{t("tokensSUsesOutputToken")}</dd>
+            <dt>{t("tokensPerSecondAndCache")}</dt>
+            <dd>{t("tokensPerSecondExplain")}</dd>
           </div>
         </dl>
       </details>
@@ -311,8 +315,8 @@ type MetricRow = AgentMetricsRowDto & {
 const metricFilters = (t: AdminTranslate = zh) =>
   [
     ["agentDefinitionId", "Agent"],
-    ["agentRevisionId", t("version4")],
-    ["tenantId", t("space")],
+    ["agentRevisionId", t("version")],
+    ["tenantId", t("workspace")],
   ] as const;
 
 function metricLabel(
@@ -321,11 +325,9 @@ function metricLabel(
   t: AdminTranslate = zh,
 ) {
   if (key === "agentDefinitionId") return row.agentName || t("agentNameUnavailable");
-  if (key === "tenantId") return row.tenantName || t("noSpaceNameRecorded");
+  if (key === "tenantId") return row.tenantName || t("workspaceNameUnavailable");
   if (row.revisionLabel) return row.revisionLabel;
-  return row.revisionNumber != null
-    ? t("agentDefinitionsLabel2", row.revisionNumber)
-    : t("unrecordedVersion");
+  return row.revisionNumber != null ? t("versionN", row.revisionNumber) : t("versionUnavailable");
 }
 
 function metricOptions(
@@ -387,7 +389,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
         <td>{formatDuration(item.latencyP50Ms ?? undefined, t)}</td>
         <td>
           {item.cost === null
-            ? t("noUnitPriceConfigured")
+            ? t("noPriceConfigured")
             : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
         </td>
       </tr>
@@ -396,13 +398,13 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
           <td colSpan={5}>
             <dl className="metric-row-details">
               {[
-                [t("statistics"), formatDate(item.windowStart, t)],
-                [t("space"), metricLabel(item, "tenantId", t)],
+                [t("statsTime"), formatDate(item.windowStart, t)],
+                [t("workspace"), metricLabel(item, "tenantId", t)],
                 [
-                  t("source3"),
+                  t("source"),
                   item.originLabel ??
                     {
-                      normal: t("workspace"),
+                      normal: t("sourceUserApp"),
                       api: "API",
                       evaluation: t("evaluations"),
                       playground: "Playground",
@@ -411,25 +413,25 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
                 ],
 
                 [
-                  t("failureRateUnknownResultRate"),
+                  t("failureAndUnknownRate"),
                   [item.failureRate, item.resultUnknownRate]
                     .map((value) => formatRate(value, t))
                     .join(" / "),
                 ],
                 [t("toolFailureRate"), formatRate(item.toolFailureRate, t)],
                 [
-                  t("itSGreat"),
+                  t("likesDislikes"),
                   `${item.feedbackUpCount}（${formatRate(item.feedbackUpRate, t)}） / ${item.feedbackDownCount}（${formatRate(item.feedbackDownRate, t)}）`,
                 ],
                 [
-                  t("timeConsumingP90P99"),
+                  t("latencyP90P99"),
                   [item.latencyP90Ms, item.latencyP99Ms]
                     .map((value) => formatDuration(value ?? undefined, t))
                     .join(" / "),
                 ],
-                [t("averageRotation"), formatThroughput(item.averageModelRounds, t)],
+                [t("averageTurns"), formatThroughput(item.averageModelRounds, t)],
                 [
-                  t("tokenInputOutputCache"),
+                  t("tokensInOutCache"),
                   [item.inputTokens, item.outputTokens, item.cacheReadTokens]
                     .map((v) => v.toLocaleString(localeOf(t)))
                     .join(" / "),
@@ -437,11 +439,11 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd title={label === t("space") ? item.tenantId : undefined}>{value}</dd>
+                  <dd title={label === t("workspace") ? item.tenantId : undefined}>{value}</dd>
                 </div>
               ))}
             </dl>
-            <a href={href}>{t("viewRun")}</a>
+            <a href={href}>{t("viewRuns")}</a>
           </td>
         </tr>
       )}
@@ -484,8 +486,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             setOptions(result);
         }
       } catch {
-        if (requestSequence.current === sequence)
-          setError(adminNotice("forIndicatorReadingFailureTry"));
+        if (requestSequence.current === sequence) setError(adminNotice("metricsLoadError"));
       } finally {
         if (requestSequence.current === sequence) setBusy(false);
       }
@@ -519,11 +520,11 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     const from = localInputToIso(filters.from);
     const to = localInputToIso(filters.to);
     if (from === undefined || to === undefined || Date.parse(to) <= Date.parse(from)) {
-      setError(adminNotice("enterAValidStartAnd"));
+      setError(adminNotice("invalidTimeRange"));
       return;
     }
     if (Date.parse(to) - Date.parse(from) > 90 * 86_400_000) {
-      setError(adminNotice("theTimeFrameOfThe"));
+      setError(adminNotice("timeRangeMax90Days"));
       return;
     }
     setAppliedQuery({
@@ -552,8 +553,8 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     <div className="operations-dashboard platform-agent-metrics">
       <section className="operations-summary">
         <div>
-          <h2 className="admin-section-title">{t("agentBusinessIndicators")}</h2>
-          <p>{t("theResultsOfOperationsDelays")}</p>
+          <h2 className="admin-section-title">{t("agentMetrics")}</h2>
+          <p>{t("agentMetricsSubtitle")}</p>
         </div>
       </section>
       <form
@@ -585,7 +586,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               aria-label={label}
               allowClear
               showSearch={{ optionFilterProp: "label" }}
-              placeholder={t("all2", label)}
+              placeholder={t("allOfType", label)}
               value={filters[key] || null}
               onChange={(id: string | undefined) =>
                 setFilters({
@@ -599,28 +600,28 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           </label>
         ))}
         <label>
-          {t("source3")}
+          {t("source")}
           <select
-            aria-label={t("source3")}
+            aria-label={t("source")}
             value={filters.origin}
             onChange={(event) =>
               setFilters({ ...filters, origin: event.target.value as typeof filters.origin })
             }
           >
-            <option value="">{t("businessSourcesDefaultExclusionPlaygroup")}</option>
-            <option value="normal">{t("workspace")}</option>
+            <option value="">{t("productionSources")}</option>
+            <option value="normal">{t("sourceUserApp")}</option>
             <option value="api">API</option>
             <option value="playground">Playground</option>
             <option value="evaluation">{t("evaluations")}</option>
           </select>
         </label>
         <button className="quiet-button" type="submit" disabled={busy}>
-          {busy ? t("reading") : t("applyFilter")}
+          {busy ? t("loadingEllipsis") : t("applyFilters")}
         </button>
       </form>
       {hasUnappliedFilters && (
         <p role="status" className="muted-note">
-          {t("theFilterConditionsHaveBeen")}
+          {t("filtersChangedApply")}
         </p>
       )}
       {error && (
@@ -631,15 +632,15 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3>{t("operationalTrends")}</h3>
+            <h3>{t("runTrend")}</h3>
           </div>
         </div>
         {trend.length ? (
-          <figure className="metric-chart" aria-label={t("hourlyRun")}>
+          <figure className="metric-chart" aria-label={t("runsPerHour")}>
             <div className="metric-axis">
               <span>
                 {Math.max(...trend.map((p) => p.count))}
-                {t("numbers2")}
+                {t("runsSuffix")}
               </span>
               <span>0</span>
             </div>
@@ -647,7 +648,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               {trend.map((point) => (
                 <span
                   key={point.date}
-                  title={t("run2", formatDate(point.date, t), point.count)}
+                  title={t("hourRuns", formatDate(point.date, t), point.count)}
                   style={{ height: `${point.height}%` }}
                 />
               ))}
@@ -659,25 +660,25 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           </figure>
         ) : (
           <p className="empty-state">
-            {busy ? t("reading2") : error ? t("untraceableTrends") : t("noRunningRecordsForThis")}
+            {busy ? t("loadingEllipsis2") : error ? t("noTrendToShow") : t("noRunsInPeriod")}
           </p>
         )}
       </section>
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3 className="admin-section-title">{t("versionComparisonAndDetails")}</h3>
-            <p>{t("theSuccessFailureOutcomeUnknown")}</p>
+            <h3 className="admin-section-title">{t("versionComparisonDetails")}</h3>
+            <p>{t("metricsDefinitions")}</p>
           </div>
         </div>
         <div className="table-scroll">
           <table className="admin-table">
             <thead>
               <tr>
-                <th>{t("agentVersion")}</th>
-                <th>{t("numberOfRuns")}</th>
+                <th>{t("agentVersionColumn")}</th>
+                <th>{t("runCount")}</th>
                 <th>{t("successRate")}</th>
-                <th>{t("timeConsumingP50")}</th>
+                <th>{t("latencyP50")}</th>
                 <th>{t("cost")}</th>
               </tr>
             </thead>
@@ -700,10 +701,10 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
                 <tr>
                   <td colSpan={5} className="empty-state">
                     {busy
-                      ? t("reading2")
+                      ? t("loadingEllipsis2")
                       : error
-                        ? t("unrecordedDetails")
-                        : t("noEligibleRunningRecords")}
+                        ? t("noDetailsToShow")
+                        : t("noMatchingRuns")}
                   </td>
                 </tr>
               )}
@@ -742,9 +743,7 @@ function UserRow({
             />
             <span className="user-identity">
               <strong>{user.displayName}</strong>
-              <small>
-                {user.source === "api_mapping" ? t("apiMapNoWorkspaceLogin") : user.email}
-              </small>
+              <small>{user.source === "api_mapping" ? t("apiMappedNoLogin") : user.email}</small>
               <code>
                 <Identifier value={user.userId} />
               </code>
@@ -754,12 +753,12 @@ function UserRow({
         <td>{user.conversationCount.toLocaleString(localeOf(t))}</td>
         <td>{user.runCount.toLocaleString(localeOf(t))}</td>
         <td>
-          <PlatformDate value={user.lastActiveAt} empty={t("notYetActive")} />
-          <small>{t("validLoginSession", user.activeSessions)}</small>
+          <PlatformDate value={user.lastActiveAt} empty={t("noActivityYet")} />
+          <small>{t("validSessionCount", user.activeSessions)}</small>
         </td>
         <td>
           <span className={`user-status ${user.status}`}>
-            {user.status === "active" ? t("normal") : t("disabled2")}
+            {user.status === "active" ? t("normal") : t("disabled")}
           </span>
         </td>
         <td>
@@ -787,15 +786,13 @@ function UserRow({
               }}
             >
               <span>
-                <strong>
-                  {nextStatus === "disabled" ? t("disableTheUser") : t("restoreTheUser")}
-                </strong>
+                <strong>{nextStatus === "disabled" ? t("disableUser") : t("restoreUser")}</strong>
                 <small>
                   {user.source === "api_mapping"
-                    ? t("followUpApiRequestsFrom")
+                    ? t("disableApiConsequence")
                     : nextStatus === "disabled"
-                      ? t("onceSubmittedTheLoginWill")
-                      : t("allowsTheUserToRelog")}
+                      ? t("disableSignInConsequence")
+                      : t("restoreUserConsequence")}
                 </small>
               </span>
               <button
@@ -847,14 +844,14 @@ export function UserManagementWorkspace({
       <form id="user-directory-search" className="user-search" onSubmit={submitSearch}>
         <input
           className="admin-input"
-          aria-label={t("otherOrganiser3")}
+          aria-label={t("searchUsers")}
           value={draftQuery}
           maxLength={120}
-          placeholder={t("otherOrganiser3")}
+          placeholder={t("searchUsers")}
           onChange={(event) => setDraftQuery(event.target.value)}
         />
         <button type="submit" className="quiet-button" disabled={busy}>
-          {t("question")}
+          {t("search")}
         </button>
         {query.length > 0 && (
           <button
@@ -865,25 +862,25 @@ export function UserManagementWorkspace({
               onSearch("");
             }}
           >
-            {t("clear2")}
+            {t("clearSearch")}
           </button>
         )}
       </form>
       {value === undefined ? (
         <p className="empty-state" role="status">
-          {loading ? t("readingUserDirectory") : t("somethingWentWrongPleaseTry21")}
+          {loading ? t("loadingUserDirectory") : t("userDirectoryError")}
         </p>
       ) : value.items.length === 0 ? (
-        <p className="empty-state">{t("noEligibleUsersWereFound")}</p>
+        <p className="empty-state">{t("noUsersFound")}</p>
       ) : (
         <div className="user-list admin-table-wrap">
           <table className="admin-table">
             <thead>
               <tr>
                 <th>{t("user")}</th>
-                <th>{t("dialogue")}</th>
+                <th>{t("conversation")}</th>
                 <th>{t("run")}</th>
-                <th>{t("recentActivities")}</th>
+                <th>{t("recentActivity")}</th>
                 <th>{t("status")}</th>
                 <th>{t("actions")}</th>
               </tr>
@@ -914,7 +911,7 @@ export function UserManagementWorkspace({
         </div>
       )}
       {value !== undefined && value.total > value.items.length && (
-        <p className="boundary-note">{t("bitUserCurrentlyDisplaysUse", value.items.length)}</p>
+        <p className="boundary-note">{t("showingFirstUsers", value.items.length)}</p>
       )}
     </section>
   );

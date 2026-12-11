@@ -38,13 +38,13 @@ const defaultControlApi = new AdminControlApi();
 
 const controlHeadings = (t: AdminTranslate = zh) =>
   ({
-    overview: [t("overview2"), t("viewTheUseOfThe")],
-    analytics: [t("analytics"), t("checkAccountsDialogueAndRunning")],
-    users: [t("users"), t("findsTheAccountNumberBy")],
-    memory: [t("memory2"), t("configureLongTermMemoriesUsed")],
-    settings: [t("runtimeSettings"), t("managementTasksAreCombinedTool")],
-    audits: [t("auditLog"), t("viewsTheOperatorResultAnd")],
-    identity: [t("identityAndSignIn"), t("managesUserRegistrationAndLogin")],
+    overview: [t("navOverview"), t("overviewSubtitle")],
+    analytics: [t("navAnalytics"), t("analyticsSubtitle")],
+    users: [t("navUsers"), t("usersSubtitle")],
+    memory: [t("navMemory"), t("memorySubtitle")],
+    settings: [t("navRunSettings"), t("runSettingsSubtitle")],
+    audits: [t("navAuditLog"), t("auditSubtitle")],
+    identity: [t("identityAndSignIn"), t("identitySubtitle")],
   }) as const;
 
 function number(form: FormData, key: string): number {
@@ -58,7 +58,7 @@ function value(form: FormData, key: string): string {
 const auditActionLabels = (t: AdminTranslate = zh) =>
   ({
     create_draft: t("saveConfiguration"),
-    probe: t("testConnections"),
+    probe: t("testConnection"),
     publish: t("useConfiguration"),
     rollback: t("restoreConfiguration"),
   }) as const;
@@ -75,19 +75,19 @@ function AuditTrail({
     <section className="admin-card platform-audit" aria-label={t("configurationAudit")}>
       <div className="admin-card-head">
         <div>
-          <h2>{onOpenAll ? t("recentConfigurationChanges") : t("configureChangeRecord")}</h2>
+          <h2>{onOpenAll ? t("recentConfigChanges") : t("configChangeLog")}</h2>
         </div>
         <div className="panel-heading-actions">
           {onOpenAll !== undefined && (
             <button type="button" className="quiet-button" onClick={onOpenAll}>
-              {t("viewAllOperationsAudits")}
+              {t("viewFullAuditLog")}
             </button>
           )}
           <span className="count">{items.length.toLocaleString(localeOf(t))}</span>
         </div>
       </div>
       {items.length === 0 ? (
-        <p className="empty-state">{t("noConfigurationChangesRecorded")}</p>
+        <p className="empty-state">{t("noConfigChanges2")}</p>
       ) : (
         <div className="audit-list">
           {items.map((item) => (
@@ -123,32 +123,29 @@ function Overview({
   const { t } = useAdminCopy();
   const stats = overview.statistics;
   const cards = [
-    [t("cumulativeUsers"), stats.users.total],
-    [t("cumulativeDialogue"), stats.conversations.total],
-    [t("hourRunningSuccessfully"), stats.runs.succeeded24h],
-    [t("hourFailedToRun"), stats.runs.failed24h],
+    [t("totalUsers"), stats.users.total],
+    [t("totalConversations"), stats.conversations.total],
+    [t("successfulRuns24h"), stats.runs.succeeded24h],
+    [t("failedRuns24h"), stats.runs.failed24h],
   ] as const;
   const activeModelText =
     overview.activeModel === undefined
-      ? t("managedByDeploymentConfiguration")
+      ? t("managedByDeployment")
       : `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
   const activeMemoryText =
     overview.activeMemory === undefined && overview.activeModel === undefined
-      ? t("managedByDeploymentConfiguration")
+      ? t("managedByDeployment")
       : overview.activeMemory?.configuration.enabled
         ? overview.activeMemory.configuration.displayName
-        : t("disabled");
+        : t("notEnabled");
   const activeSandboxText =
     stats.sandboxes.active > 0
-      ? t("activeInstance", stats.sandboxes.active.toLocaleString(localeOf(t)))
-      : t("manageRoutePolicy");
+      ? t("activeInstances", stats.sandboxes.active.toLocaleString(localeOf(t)))
+      : t("manageRoutingPolicy");
 
   return (
     <>
-      <section
-        className="statistics-grid platform-statistics"
-        aria-label={t("operationalStatistics")}
-      >
+      <section className="statistics-grid platform-statistics" aria-label={t("runStatistics")}>
         {cards.map(([label, count]) => (
           <article key={label}>
             <span>{label}</span>
@@ -156,18 +153,15 @@ function Overview({
           </article>
         ))}
       </section>
-      <section
-        className="control-panel overview-ops-bar"
-        aria-label={t("currentEffectiveConfiguration")}
-      >
-        <h2>{t("currentEffectiveConfiguration")}</h2>
+      <section className="control-panel overview-ops-bar" aria-label={t("activeConfiguration")}>
+        <h2>{t("activeConfiguration")}</h2>
         <div className="overview-ops-stack">
           <button
             type="button"
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/models")}
           >
-            <span>{t("defaultModel")}</span>
+            <span>{t("defaultModelColon")}</span>
             <strong>{activeModelText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -178,7 +172,7 @@ function Overview({
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/memory")}
           >
-            <span>{t("memoryServices")}</span>
+            <span>{t("memoryServiceColon")}</span>
             <strong>{activeMemoryText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -189,7 +183,7 @@ function Overview({
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/sandboxes")}
           >
-            <span>{t("sandboxService")}</span>
+            <span>{t("sandboxServiceColon")}</span>
             <strong>{activeSandboxText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -236,10 +230,10 @@ function MemoryProviderWorkspace({
       <section className="memory-provider-hero">
         <div>
           <h2 className="admin-section-title">{t("longTermMemory")}</h2>
-          <p>{t("keepsTheFollowUpDialogue")}</p>
+          <p>{t("memoryIntro")}</p>
         </div>
         <span className={`memory-active-state ${enabled ? "active" : "inactive"}`}>
-          {!available ? t("statusUnknown") : enabled ? t("on") : t("off")}
+          {!available ? t("statusUnknown") : enabled ? t("statusOn") : t("statusOff")}
         </span>
       </section>
       <form
@@ -251,7 +245,7 @@ function MemoryProviderWorkspace({
           if (!available || busy) return;
           const form = new FormData(event.currentTarget);
           if (form.get("enabled") === "on" && !ready && !value(form, "apiKey")) {
-            setValidationError(adminNotice("pleaseEnterMem0ApiKey"));
+            setValidationError(adminNotice("enterMem0KeyFirst"));
             return;
           }
           setValidationError("");
@@ -264,10 +258,10 @@ function MemoryProviderWorkspace({
         >
           <label className="checkbox wide">
             <input name="enabled" type="checkbox" defaultChecked={enabled} />
-            {t("startLongTermMemory")}
+            {t("turnOnLongTermMemory")}
           </label>
           <p className="wide boundary-note">
-            {ready ? t("keyIsConfiguredLeavingThe") : t("enterMem0ApiKeyTo")}
+            {ready ? t("keyConfiguredKeepHint") : t("mem0EnableHint")}
           </p>
           <label className="wide">
             Mem0 API Key
@@ -277,9 +271,9 @@ function MemoryProviderWorkspace({
               autoComplete="new-password"
               maxLength={8192}
               onChange={() => setValidationError("")}
-              placeholder={ready ? t("leaveEmptyToKeepExisting") : t("enterMem0ApiKey")}
+              placeholder={ready ? t("leaveBlankKeepKey") : t("enterMem0Key")}
             />
-            <small>{t("keyEncryptionSavesSavesAnd")}</small>
+            <small>{t("keyStoredEncrypted")}</small>
           </label>
           {validationError && (
             <p role="alert" className="wide">
@@ -298,7 +292,7 @@ function MemoryProviderWorkspace({
                 />
               </label>
               <label className="wide">
-                {t("serviceAddress")}
+                {t("serviceUrl")}
                 <input
                   name="baseUrl"
                   required
@@ -337,13 +331,13 @@ function MemoryProviderWorkspace({
 
 const runtimeSettingFields = (t: AdminTranslate = zh) =>
   [
-    ["workerMaxConcurrentRuns", t("numberOfTasksRunningSimultaneously"), 1, 100, 20],
-    ["userMaxConcurrentRunsPerTenant", t("numberOfJobsPerUser"), 1, 100, 2],
-    ["compactionSoftLimitPercent", t("contextShareOfInitialCompression"), 50, 95, 80],
-    ["compactionTargetPercent", t("targetRatioAfterCompression"), 20, 90, 55],
-    ["compactionRecentUserTokens", t("keepRecentUserContentToken"), 1, 1000000, 4096],
-    ["compactionMaxOutputTokens", t("compressedSummaryMaximumLengthToken"), 128, 1000000, 4096],
-    ["compactionTimeoutMs", t("compressRequestTimeoutMs"), 1000, 600000, 60000],
+    ["workerMaxConcurrentRuns", t("concurrencyPerNode"), 1, 100, 20],
+    ["userMaxConcurrentRunsPerTenant", t("concurrencyPerUser"), 1, 100, 2],
+    ["compactionSoftLimitPercent", t("compressionStartPercent"), 50, 95, 80],
+    ["compactionTargetPercent", t("compressionTargetPercent"), 20, 90, 55],
+    ["compactionRecentUserTokens", t("recentUserTokensKept"), 1, 1000000, 4096],
+    ["compactionMaxOutputTokens", t("summaryMaxTokens"), 128, 1000000, 4096],
+    ["compactionTimeoutMs", t("compressionTimeoutMs"), 1000, 600000, 60000],
   ] as const;
 
 const runtimeToolGroups = (t: AdminTranslate = zh) => [
@@ -373,14 +367,14 @@ function RuntimeToolSelection({
             {t("selectAll")}
           </button>
           <button type="button" className="quiet-button" onClick={() => setSelected(new Set())}>
-            {t("closeAll")}
+            {t("deselectAll")}
           </button>
         </div>
       </div>
       <p id="runtime-tools-description" className="runtime-tool-description">
-        {t("theNormalModeSharesThis")}
+        {t("toolListSharedNote")}
       </p>
-      <p className="runtime-tool-description">{t("toolSelectionIsNotA")}</p>
+      <p className="runtime-tool-description">{t("toolSelectionNotIsolation")}</p>
       <div className="runtime-tool-groups" aria-describedby="runtime-tools-description">
         {runtimeToolGroups(t).map((group) => (
           <fieldset key={group} className="runtime-tool-group">
@@ -458,10 +452,10 @@ function RuntimeSettingsWorkspace({
 
   return (
     <section className="control-panel">
-      <h2 className="admin-section-title">{t("mandateImplementation")}</h2>
-      <p>{t("thereIsNoNeedTo")}</p>
+      <h2 className="admin-section-title">{t("taskExecution")}</h2>
+      <p>{t("runSettingsSaveNote")}</p>
       {overview !== undefined && configuration === undefined && (
-        <p>{t("backgroundSettingsHaveNotBeen")}</p>
+        <p>{t("runSettingsNotSavedYet")}</p>
       )}
       <form
         key={overview?.activeRuntimeSettings?.revision ?? "defaults"}
@@ -474,17 +468,17 @@ function RuntimeSettingsWorkspace({
       >
         <input type="hidden" name="expectedGeneration" value={overview?.generation ?? 0} />
         <fieldset disabled={busy || overview === undefined}>
-          <label htmlFor="runtime-tool-calling-mode">{t("toolCallMode")}</label>
+          <label htmlFor="runtime-tool-calling-mode">{t("toolCallingMode")}</label>
           <select
             id="runtime-tool-calling-mode"
             name="toolCallingMode"
             aria-describedby="runtime-tool-calling-mode-description"
             defaultValue={configuration?.toolCallingMode ?? "native"}
           >
-            <option value="native">{t("normalMode")}</option>
-            <option value="ptc">{t("ptcModeExpert")}</option>
+            <option value="native">{t("nativeMode")}</option>
+            <option value="ptc">{t("ptcModeExperimental")}</option>
           </select>
-          <p id="runtime-tool-calling-mode-description">{t("atTheStartOfThe")}</p>
+          <p id="runtime-tool-calling-mode-description">{t("toolModeFixedNote")}</p>
 
           <div className="form-grid">
             {runtimeSettingFields(t)
@@ -503,7 +497,7 @@ function RuntimeSettingsWorkspace({
                 </label>
               ))}
           </div>
-          <label htmlFor="runtime-title-model">{t("sessionTitleModel")}</label>
+          <label htmlFor="runtime-title-model">{t("titleModel")}</label>
           <select
             key={
               selectedTitle?.enabled !== true ||
@@ -529,8 +523,8 @@ function RuntimeSettingsWorkspace({
                   : "disabled"
             }
           >
-            <option value="deployment">{t("unconfiguratedToContinueIfDeployed")}</option>
-            <option value="disabled">{t("closeAutoheadsUseDefaultCaptions")}</option>
+            <option value="deployment">{t("titleModelNotConfigured")}</option>
+            <option value="disabled">{t("titleModelOff")}</option>
             {titleProviders.map((item) => {
               const selectable = item.configuration.models.filter(
                 (model) => model.enabled && model.maxTokens >= 32,
@@ -558,7 +552,7 @@ function RuntimeSettingsWorkspace({
               );
             })}
           </select>
-          <p>{t("youCanSelectALow")}</p>
+          <p>{t("titleModelHint")}</p>
           <details>
             <summary>{t("toolPermissions")}</summary>
             <RuntimeToolSelection enabledTools={configuration?.enabledTools} />
@@ -571,7 +565,7 @@ function RuntimeSettingsWorkspace({
                 name="compactionEnabled"
                 defaultChecked={configuration?.compactionEnabled ?? true}
               />
-              {t("enableAutomaticContextCompressionDeployment")}
+              {t("enableAutoCompression")}
             </label>
             <div className="form-grid">
               {runtimeSettingFields(t)
@@ -706,7 +700,7 @@ function AdminControlConsoleView({
   const auditTrail =
     auditsQuery.data === undefined ? (
       <p role="status" className="admin-card">
-        {auditsQuery.isError ? t("somethingWentWrongPleaseTry10") : t("readingOperationRecords")}
+        {auditsQuery.isError ? t("auditLoadError") : t("loadingAuditEntries")}
       </p>
     ) : (
       <AuditTrail
@@ -856,7 +850,7 @@ function AdminControlConsoleView({
         {view !== "models" && error !== undefined && (
           <div className="error-banner" role="alert">
             <span>
-              <strong>{t("operationNotCompleted")}</strong>
+              <strong>{t("actionNotCompleted")}</strong>
               {error}
             </span>
             <button
@@ -877,12 +871,12 @@ function AdminControlConsoleView({
           overview === undefined ? (
             overviewQuery.isError ? (
               <ControlDataUnavailable
-                title={t("operationalDataNotAvailableFor")}
-                description={t("somethingWentWrongPleaseTry11")}
+                title={t("analyticsUnavailable")}
+                description={t("analyticsLoadError")}
                 onRetry={() => void refresh()}
               />
             ) : (
-              <p className="empty-state large">{t("readingOverview")}</p>
+              <p className="empty-state large">{t("loadingOverview")}</p>
             )
           ) : (
             <>
@@ -894,11 +888,11 @@ function AdminControlConsoleView({
           overview === undefined ? (
             overviewQuery.isError ? (
               <ControlDataUnavailable
-                title={t("realStatisticsAreNotYet")}
-                description={t("pleaseCheckTheServiceConnection")}
+                title={t("statsUnavailable")}
+                description={t("checkServiceConnection")}
               />
             ) : (
-              <p className="empty-state large">{t("loadingOperationData")}</p>
+              <p className="empty-state large">{t("loadingAnalytics")}</p>
             )
           ) : (
             <>

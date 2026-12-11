@@ -156,10 +156,10 @@ export function EvaluationMatrixPanel({
     onSuccess: async (result) => {
       const msg =
         result.cancellation === "requested"
-          ? t("cancelledBatchRequested", result.batchId)
+          ? t("cancelRequested", result.batchId)
           : result.cancellation === "already_requested"
-            ? t("batchIsCancelled", result.batchId)
-            : t("theBatchIsClosedAnd", result.batchId);
+            ? t("alreadyCancelling", result.batchId)
+            : t("alreadyFinished", result.batchId);
       setCancelNotice(msg);
       await Promise.all([
         queryClient.invalidateQueries({
@@ -293,16 +293,16 @@ export function EvaluationMatrixPanel({
         <Alert type="error" showIcon title={displayError(cancelMutation.error, t)} />
       )}
 
-      <section className="eval-redesign-panel" aria-label={t("resultsComparisonMatrix")}>
+      <section className="eval-redesign-panel" aria-label={t("resultsMatrix")}>
         <div className="eval-redesign-toolbar">
           <Space wrap className="eval-redesign-toolbar-group">
             <div className="eval-inline-control">
-              <span>{t("compareBatchDefaultColumnMaximum")}</span>
+              <span>{t("compareBatchesHint")}</span>
               <Select
-                aria-label={t("selectComparativeBatch")}
+                aria-label={t("selectCompareBatches")}
                 mode="multiple"
                 maxCount={MAX_MATRIX_COLUMNS}
-                placeholder={t("defaultDisplayOfTheLast")}
+                placeholder={t("defaultLastFour")}
                 style={{ minWidth: 260, maxWidth: 460 }}
                 virtual={false}
                 value={selectedBatchIds ? [...selectedBatchIds] : columns.map((c) => c.batchId)}
@@ -325,16 +325,16 @@ export function EvaluationMatrixPanel({
             </div>
 
             <Segmented
-              aria-label={t("resultsChangeFilter")}
+              aria-label={t("resultChangeFilter")}
               value={changeFilter}
               onChange={(value) => {
                 setChangeFilter(value as "all" | "changed" | "regressed");
                 resetPagination();
               }}
               options={[
-                { label: t("useAllExamples"), value: "all" },
-                { label: t("itSJustAChange"), value: "changed" },
-                { label: t("justLookBack"), value: "regressed" },
+                { label: t("allCases"), value: "all" },
+                { label: t("changesOnly"), value: "changed" },
+                { label: t("regressionsOnly"), value: "regressed" },
               ]}
             />
           </Space>
@@ -343,8 +343,8 @@ export function EvaluationMatrixPanel({
             {allBatches.length > 0 && (
               <Button onClick={() => setHistoryOpen((prev) => !prev)}>
                 {historyOpen
-                  ? t("closeHistory")
-                  : t("historyBatch", allBatches.length, nextBatchesCursor ? "+" : "")}
+                  ? t("hideHistoryBatches")
+                  : t("historyBatches", allBatches.length, nextBatchesCursor ? "+" : "")}
               </Button>
             )}
             <Button onClick={() => void matrixQuery.refetch()} loading={matrixQuery.isFetching}>
@@ -355,17 +355,14 @@ export function EvaluationMatrixPanel({
 
         {historyOpen && allBatches.length > 0 && (
           <div className="eval-redesign-table-wrap">
-            <table
-              className="admin-table eval-redesign-table"
-              aria-label={t("historyRunningBatchReadOnly")}
-            >
+            <table className="admin-table eval-redesign-table" aria-label={t("historyBatchesList")}>
               <thead>
                 <tr>
-                  <th>{t("batchId2")}</th>
-                  <th>{t("targetReview")}</th>
-                  <th>{t("packageVersion")}</th>
+                  <th>{t("batchId")}</th>
+                  <th>{t("targetAgentVersion")}</th>
+                  <th>{t("suiteVersionColumn")}</th>
                   <th>{t("statusAndPassRate")}</th>
-                  <th>{t("launchTime")}</th>
+                  <th>{t("startedAt")}</th>
                   <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
@@ -425,7 +422,7 @@ export function EvaluationMatrixPanel({
                                 handleBatchSelectionChange([...activeIds, batch.batchId])
                               }
                             >
-                              {t("addContrast")}
+                              {t("addToComparison")}
                             </Button>
                           )}
                           {batch.canCancel && (
@@ -456,7 +453,7 @@ export function EvaluationMatrixPanel({
                   loading={loadingMoreBatches}
                   onClick={() => void loadMoreBatches()}
                 >
-                  {t("loadMoreHistoricalBatches")}
+                  {t("loadMoreHistory")}
                 </Button>
               </div>
             )}
@@ -465,9 +462,9 @@ export function EvaluationMatrixPanel({
 
         <div className="eval-redesign-matrix-hint">
           <span>
-            {t("defaultToUseTheMost")}
-            <strong>{t("over")}</strong>
-            {t("theMatrixDoesNotShow")}
+            {t("baselineNote1")}
+            <strong>{t("overThreshold")}</strong>
+            {t("baselineNote2")}
           </span>
         </div>
 
@@ -486,9 +483,9 @@ export function EvaluationMatrixPanel({
           </div>
         ) : columns.length === 0 ? (
           <div className="eval-redesign-state">
-            <Empty description={t("theEvaluationHasNotBeen")}>
+            <Empty description={t("suiteNeverRun")}>
               {suite.permissions.canLaunch && suite.status === "active" && (
-                <Button onClick={onOpenLaunch}>{t("launchFirstRun")}</Button>
+                <Button onClick={onOpenLaunch}>{t("startFirstRun")}</Button>
               )}
             </Empty>
           </div>
@@ -497,9 +494,7 @@ export function EvaluationMatrixPanel({
             <table className="eval-matrix-table">
               <thead>
                 <tr>
-                  <th className="eval-matrix-sticky-col">
-                    {t("examplesIncludedInEachEvaluation")}
-                  </th>
+                  <th className="eval-matrix-sticky-col">{t("casesIncludedPerRun")}</th>
                   {columns.map((col) => {
                     const isBaseline = col.batchId === effectiveBaselineId;
                     const agentName =
@@ -558,17 +553,17 @@ export function EvaluationMatrixPanel({
 
                         {col.suiteVersionDiffers && (
                           <div className="eval-col-warning" role="note">
-                            {t("contentVersionIsDifferentFrom", col.suiteVersion)}
+                            {t("contentVersionDiffers", col.suiteVersion)}
                           </div>
                         )}
                         {col.reviewerConfigDiffers && (
                           <div className="eval-col-warning" role="note">
-                            {t("theEvaluationConfigurationIsDifferent")}
+                            {t("judgeConfigDiffers")}
                           </div>
                         )}
 
                         <details className="eval-column-details">
-                          <summary>{t("detailsOfBatches")}</summary>{" "}
+                          <summary>{t("batchDetails")}</summary>{" "}
                           <div className="eval-col-top">
                             <div className="eval-col-identity">
                               {onOpenAgent ? (
@@ -608,33 +603,33 @@ export function EvaluationMatrixPanel({
                                   type="default"
                                   onClick={() => onOpenAgent(col.target.definitionId)}
                                 >
-                                  {t("letSGetItOut")}
+                                  {t("goPublishArrow")}
                                 </Button>
                               )}
                             </Space>
                           </div>
                           <dl className="eval-col-metrics">
                             <div>
-                              <dt>{t("averageDelay")}</dt>
+                              <dt>{t("averageLatency")}</dt>
                               <dd className="eval-mono">
                                 {formatLatencyMs(col.metrics.averageLatencyMs)} ·{" "}
                                 {formatCoverageBadge(col.metrics.latencyCoverage, t)}
                               </dd>
                             </div>
                             <div>
-                              <dt>{t("runUsageInputOutputToken")}</dt>
+                              <dt>{t("runUsageTokens")}</dt>
                               <dd className="eval-mono">
                                 {formatUsageTokens(col.metrics.runUsage, t)}
                               </dd>
                             </div>
                             <div>
-                              <dt>{t("operatingCosts")}</dt>
+                              <dt>{t("runCost")}</dt>
                               <dd className="eval-mono">
                                 {formatUsageCosts(col.metrics.runUsage, t)}
                               </dd>
                             </div>
                             <div>
-                              <dt>{t("evaluationUsageCost")}</dt>
+                              <dt>{t("judgeUsageCost")}</dt>
                               <dd className="eval-mono">
                                 {formatUsageTokens(col.metrics.reviewUsage, t)} ·{" "}
                                 {formatUsageCosts(col.metrics.reviewUsage, t)}
@@ -642,7 +637,7 @@ export function EvaluationMatrixPanel({
                             </div>
                           </dl>
                           <div className="eval-col-phase2-slot">
-                            <span>{t("implementationTime")}</span>
+                            <span>{t("executionTime")}</span>
                             <PlatformDate value={col.createdAt} />
                           </div>
                         </details>
@@ -658,9 +653,7 @@ export function EvaluationMatrixPanel({
                       <div className="eval-redesign-state">
                         <Empty
                           description={
-                            changeFilter === "all"
-                              ? t("theCurrentBatchSelectionIs")
-                              : t("noChangesOrRegressionsUnder")
+                            changeFilter === "all" ? t("noCasesInBatch") : t("noChangesUnderFilter")
                           }
                         />
                       </div>
@@ -687,9 +680,7 @@ export function EvaluationMatrixPanel({
                               key={col.batchId}
                               className={`eval-matrix-cell is-absent${isBaseline ? " is-baseline" : ""}`}
                             >
-                              <span className="eval-cell-absent">
-                                {t("notIncludedInTheInstalment")}
-                              </span>
+                              <span className="eval-cell-absent">{t("notInBatch")}</span>
                             </td>
                           );
                         }
@@ -732,7 +723,7 @@ export function EvaluationMatrixPanel({
                               className="eval-cell-trigger"
                               disabled={!cell.canOpenDetail}
                               aria-label={t(
-                                "viewDetailsOfTheResults",
+                                "viewCellResult",
                                 row.name,
                                 cellRevisionLabel,
                                 col.target.revisionId,
@@ -756,17 +747,17 @@ export function EvaluationMatrixPanel({
                                     }`}
                                   >
                                     {cell.change === "regressed"
-                                      ? t("stepBack")
+                                      ? t("regression")
                                       : cell.change === "improved"
-                                        ? t("progress")
-                                        : t("change3")}
+                                        ? t("improvement")
+                                        : t("change")}
                                   </span>
                                 )}
                               </div>
                               <div className="eval-cell-bottom">
                                 <span className="eval-mono">
                                   {cell.score !== undefined
-                                    ? t("rating2", cell.score.toFixed(2))
+                                    ? t("scoreN", cell.score.toFixed(2))
                                     : "—"}
                                 </span>
                                 {cell.changeReason && (

@@ -177,17 +177,17 @@ function SessionSuitesPage({
     onSuccess: async (result) => {
       setArchiveTarget(undefined);
       setArchiveError(undefined);
-      setNotice(adminNotice("archivedEvaluationSuiteVAnd", result.contentVersion));
+      setNotice(adminNotice("suiteArchived", result.contentVersion));
       await queryClient.invalidateQueries({
         queryKey: evaluationRedesignKey(session, "suites"),
       });
     },
     onError: (caught) => {
       if (isContentVersionConflict(caught)) {
-        setArchiveError(adminNotice("pleaseRefreshTheListAnd", errorNotice(caught)));
+        setArchiveError(adminNotice("refreshThenRetryArchive", errorNotice(caught)));
         return;
       }
-      setArchiveError(errorNotice(caught, adminNotice("failedToArchiveTheEvaluation")));
+      setArchiveError(errorNotice(caught, adminNotice("archiveSuiteError")));
     },
   });
 
@@ -215,18 +215,16 @@ function SessionSuitesPage({
       <WorkspacePageHead
         title={t("evaluationSuites")}
         titleId="eval-suites-title"
-        description={
-          <>{t("thisPageAssessmentSetsActive", items.length, activeCount, totalCaseCount)}</>
-        }
+        description={<>{t("suitesPageSummary", items.length, activeCount, totalCaseCount)}</>}
         actions={
           <Space wrap>
             {canCreate && (
               <>
                 <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>
-                  {t("startRunning")}
+                  {t("startRun")}
                 </Button>
                 <Button type="primary" onClick={() => setCreateOpen(true)}>
-                  {t("newEvaluationSet")}
+                  {t("newEvaluationSuite")}
                 </Button>
               </>
             )}
@@ -236,7 +234,7 @@ function SessionSuitesPage({
       {contextAgent && (
         <section className="eval-context-strip" aria-label={t("sourceAgentContext")}>
           <div className="eval-context-strip-copy">
-            <span>{t("currentContext")}</span>
+            <span>{t("contextAgentColon")}</span>
             <strong>{contextAgentName}</strong>
             {contextAgent.revisionId && (
               <RevisionLabel
@@ -245,12 +243,12 @@ function SessionSuitesPage({
                 showCopy={false}
               />
             )}
-            <span className="eval-context-strip-hint">{t("theTargetWillAutomaticallyBe")}</span>
+            <span className="eval-context-strip-hint">{t("contextAgentHint")}</span>
           </div>
           <Space wrap size={8}>
             {onOpenAgent && (
               <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
-                {t("backToAgentToPublish")}
+                {t("backToAgentPublish")}
               </Button>
             )}
             <Button
@@ -281,8 +279,8 @@ function SessionSuitesPage({
         <div className="eval-redesign-toolbar">
           <Space wrap className="eval-redesign-toolbar-group">
             <Input
-              aria-label={t("searchEvaluation")}
-              placeholder={t("searchEvaluationNameOrDescription")}
+              aria-label={t("searchSuites")}
+              placeholder={t("searchSuitesPlaceholder")}
               allowClear
               value={search}
               onChange={(event) => {
@@ -292,8 +290,8 @@ function SessionSuitesPage({
               style={{ width: 240 }}
             />
             <Select
-              aria-label={t("filterOnRundAgent")}
-              placeholder={t("allAgentAssessments")}
+              aria-label={t("filterByAgentRun")}
+              placeholder={t("suitesOfAllAgents")}
               allowClear
               showSearch={{ optionFilterProp: "label" }}
               virtual={false}
@@ -331,7 +329,7 @@ function SessionSuitesPage({
               showIcon
               title={
                 isAuthDenied(suitesQuery.error)
-                  ? t("unavailable5")
+                  ? t("suitesAccessError")
                   : displayError(suitesQuery.error, t)
               }
               action={<Button onClick={() => void suitesQuery.refetch()}>{t("retry")}</Button>}
@@ -339,11 +337,11 @@ function SessionSuitesPage({
           </div>
         ) : suitesQuery.isLoading ? (
           <div className="eval-redesign-state">
-            <Spin aria-label={t("loadingEvaluation")} />
+            <Spin aria-label={t("loadingSuites2")} />
           </div>
         ) : items.length === 0 ? (
           <div className="eval-redesign-state">
-            <Empty description={t("notYetEligibleAssessment")} />
+            <Empty description={t("noMatchingSuites")} />
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
@@ -351,10 +349,10 @@ function SessionSuitesPage({
               <thead>
                 <tr>
                   <th>{t("evaluationSuites")}</th>
-                  <th>{t("numberOfCases")}</th>
-                  <th>{t("sharedAgent")}</th>
-                  <th>{t("recentEvaluationResults")}</th>
-                  <th>{t("updateTime")}</th>
+                  <th>{t("caseCount")}</th>
+                  <th>{t("agentsThatUsedIt")}</th>
+                  <th>{t("latestEvaluationResult")}</th>
+                  <th>{t("updatedTime")}</th>
                   <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
@@ -383,9 +381,7 @@ function SessionSuitesPage({
                       <td className="eval-mono">{suite.caseCount}</td>
                       <td>
                         {sharedAgentIds.length === 0 ? (
-                          <Typography.Text type="secondary">
-                            {t("agentRunningRecordsNotYet")}
-                          </Typography.Text>
+                          <Typography.Text type="secondary">{t("noAgentRunsYet")}</Typography.Text>
                         ) : (
                           <Space wrap size={4}>
                             {sharedAgentIds.map((id) =>
@@ -436,9 +432,7 @@ function SessionSuitesPage({
                             </div>
                           </div>
                         ) : (
-                          <Typography.Text type="secondary">
-                            {t("noRunningRecordYet")}
-                          </Typography.Text>
+                          <Typography.Text type="secondary">{t("noRunsYet")}</Typography.Text>
                         )}
                       </td>
                       <td>
@@ -451,7 +445,7 @@ function SessionSuitesPage({
                             type="link"
                             onClick={() => onOpenSuite(suite.suiteId, "runs", contextAgent)}
                           >
-                            {t("resultsMatrix")}
+                            {t("resultsMatrixTitle")}
                           </Button>
                           <Dropdown
                             trigger={["click"]}
@@ -459,14 +453,14 @@ function SessionSuitesPage({
                               items: [
                                 {
                                   key: "cases",
-                                  label: t("useAnExample"),
+                                  label: t("testCase"),
                                   onClick: () => onOpenSuite(suite.suiteId, "cases", contextAgent),
                                 },
                                 ...(canCreate && suite.status === "active"
                                   ? [
                                       {
                                         key: "launch",
-                                        label: t("startRunning"),
+                                        label: t("startRun"),
                                         disabled: suite.caseCount === 0,
                                         onClick: () => onOpenLaunch(suite.suiteId, contextAgent),
                                       },
@@ -487,7 +481,7 @@ function SessionSuitesPage({
                             <Button
                               id={`eval-suite-more-${suite.suiteId}`}
                               size="small"
-                              aria-label={t("moreOperations", suite.name)}
+                              aria-label={t("moreActionsFor", suite.name)}
                             >
                               ⋯
                             </Button>
@@ -545,7 +539,7 @@ function SessionSuitesPage({
         <Modal
           open
           focusable={{ focusTriggerAfterClose: false }}
-          title={t("archivingAssessment", archiveTarget.name)}
+          title={t("archiveSuiteTitle", archiveTarget.name)}
           okText={t("confirmArchive")}
           cancelText={t("cancel")}
           okButtonProps={{ danger: true }}
@@ -560,7 +554,7 @@ function SessionSuitesPage({
         >
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Typography.Paragraph style={{ margin: 0 }}>
-              {t("afterArchivingTheEvaluationIs", " ")}
+              {t("archiveConsequence", " ")}
               <code className="eval-mono">v{archiveTarget.contentVersion}</code>。
             </Typography.Paragraph>
             {archiveError && <Alert type="error" showIcon title={archiveError} />}
@@ -596,10 +590,10 @@ function CreateSuiteModal({
     mutationKey: evaluationRedesignKey(session, "create-suite"),
     mutationFn: () => {
       const trimmedName = name.trim();
-      if (!trimmedName) throw new Error(t("pleaseFillInTheEvaluation"));
+      if (!trimmedName) throw new Error(t("suiteNameMissing"));
       const matchedModel = models?.find((item) => reviewerModelKey(item) === selectedModelKey);
       if (matchedModel && rubric.trim().length === 0) {
-        throw new Error(t("pleaseFillInTheRating"));
+        throw new Error(t("criteriaRequiredWithJudge"));
       }
       return api.createSuite({
         name: trimmedName,
@@ -611,15 +605,15 @@ function CreateSuiteModal({
       await onCreated(created.suiteId);
     },
     onError: (caught) => {
-      setError(errorNotice(caught, adminNotice("somethingWentWrongPleaseTry13")));
+      setError(errorNotice(caught, adminNotice("suiteCreateError")));
     },
   });
 
   return (
     <Modal
       open
-      title={t("newEvaluationSet")}
-      okText={t("createAndEnterTheCase")}
+      title={t("newEvaluationSuite")}
+      okText={t("createAndOpenCases")}
       cancelText={t("cancel")}
       confirmLoading={createMutation.isPending}
       onCancel={() => {
@@ -632,20 +626,20 @@ function CreateSuiteModal({
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={12}>
         <div className="eval-field">
-          <span>{t("nameOfTheEvaluationSet")}</span>
+          <span>{t("suiteName")}</span>
           <Input
-            aria-label={t("nameOfTheNewEvaluation")}
-            placeholder={t("eGReturnCoreOf")}
+            aria-label={t("newSuiteName")}
+            placeholder={t("newSuiteNamePlaceholder")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </div>
         <div className="eval-field">
-          <span>{t("statementOfPurpose")}</span>
+          <span>{t("purposeDescription")}</span>
           <Input.TextArea
-            aria-label={t("descriptionOfTheNewEvaluation")}
+            aria-label={t("newSuiteDescription")}
             rows={3}
-            placeholder={t("descriptionOfBusinessScenesAnd")}
+            placeholder={t("newSuiteDescriptionPlaceholder")}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
@@ -653,11 +647,11 @@ function CreateSuiteModal({
         {models && (
           <>
             <div className="eval-field">
-              <span>{t("defaultEvaluationModelOptional")}</span>
+              <span>{t("defaultJudgeModelOptional")}</span>
               <Select
-                aria-label={t("aNewEvaluationEvaluationModel")}
+                aria-label={t("newSuiteJudgeModel")}
                 allowClear
-                placeholder={t("configureWhenOnlyIncludingModel")}
+                placeholder={t("judgeModelNeededHint")}
                 value={selectedModelKey}
                 onChange={setSelectedModelKey}
                 options={models.map((item) => ({
@@ -668,11 +662,11 @@ function CreateSuiteModal({
             </div>
             {selectedModelKey && (
               <div className="eval-field">
-                <span>{t("generalScoringCriteria")}</span>
+                <span>{t("generalGradingCriteria")}</span>
                 <Input.TextArea
-                  aria-label={t("newEvaluationSetScoringCriteria")}
+                  aria-label={t("newSuiteCriteria")}
                   rows={3}
-                  placeholder={t("descriptionOfHowTheEvaluation")}
+                  placeholder={t("newSuiteCriteriaPlaceholder")}
                   value={rubric}
                   onChange={(event) => setRubric(event.target.value)}
                 />

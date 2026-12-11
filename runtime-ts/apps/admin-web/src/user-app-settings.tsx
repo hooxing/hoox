@@ -46,10 +46,10 @@ import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
 
 const settingsTabs = (t: AdminTranslate = zh) =>
   [
-    ["binding", t("basicAndBinding")],
-    ["auth", t("accountMode")],
-    ["features", t("functions")],
-    ["branding", t("brandAppearance")],
+    ["binding", t("basicAndConnection")],
+    ["auth", t("signInMethods")],
+    ["features", t("features")],
+    ["branding", t("branding")],
   ] as const;
 export type UserAppSettingsTab = ReturnType<typeof settingsTabs>[number][0];
 
@@ -79,7 +79,7 @@ function CustomOidcSettingsPanel({
   const existing = useMemo(() => readCustomOidcConfiguration(identity), [identity]);
   const [enabled, setEnabled] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [displayName, setDisplayName] = useState(t("enterpriseFlatAccountLogin"));
+  const [displayName, setDisplayName] = useState(t("enterpriseAccountLogin"));
   const [protocol, setProtocol] = useState<CustomOidcProtocol>("oidc");
   const [issuerUrl, setIssuerUrl] = useState("");
   const [authorizationUrl, setAuthorizationUrl] = useState("");
@@ -111,9 +111,9 @@ function CustomOidcSettingsPanel({
 
   if (identity === undefined) {
     return (
-      <section className="identity-loading" aria-label={t("loadingCustomLoginConfiguration")}>
+      <section className="identity-loading" aria-label={t("loadingCustomLoginConfig")}>
         <Spin />
-        <span>{t("readingIdentityConfiguration")}</span>
+        <span>{t("loadingIdentityConfigDots")}</span>
       </section>
     );
   }
@@ -136,35 +136,35 @@ function CustomOidcSettingsPanel({
     const trimmedSecret = clientSecret.trim();
     const parsedScopes = parseCustomOidcScopes(scopes);
     if (parsedScopes.length > 32 || parsedScopes.some((scope) => !isValidCustomOidcScope(scope))) {
-      return t("scopesFillsAMaximumOf");
+      return t("scopesLimit");
     }
     if (enabled) {
-      if (trimmedName.length === 0) return t("pleaseFillInTheName2");
-      if (trimmedClientId.length === 0) return t("pleaseFillClietId");
+      if (trimmedName.length === 0) return t("loginButtonNameRequired");
+      if (trimmedClientId.length === 0) return t("clientIdRequired");
       if ((!secretConfigured || providerIdentityChanged) && trimmedSecret.length === 0) {
         return providerIdentityChanged
-          ? t("clietSecretMustBeResupplied")
-          : t("firstTimeACustomOidc");
+          ? t("clientSecretRequiredAgain")
+          : t("clientSecretRequiredFirst");
       }
       if (protocol === "oidc") {
         if (!isValidOidcIssuerUrl(issuerUrl)) {
-          return t("issuerDiscoveryUrlMustBe");
+          return t("issuerUrlInvalid");
         }
       } else {
         if (!isValidHttpsEndpoint(authorizationUrl)) {
-          return t("theAuthorizationUrlMustBe");
+          return t("authorizationUrlInvalid");
         }
         if (!isValidHttpsEndpoint(tokenUrl)) {
-          return t("tokenUrlMustBeA");
+          return t("tokenUrlInvalid");
         }
         if (!isValidHttpsEndpoint(userInfoUrl)) {
-          return t("theUserinfoUrlMustBe");
+          return t("userInfoUrlInvalid");
         }
       }
     }
     return {
       enabled,
-      displayName: trimmedName || t("enterpriseFlatAccountLogin"),
+      displayName: trimmedName || t("enterpriseAccountLogin"),
       protocol,
       ...(protocol === "oidc" && issuerUrl.trim() ? { issuerUrl: issuerUrl.trim() } : {}),
       ...(protocol === "oauth2" && authorizationUrl.trim()
@@ -197,14 +197,14 @@ function CustomOidcSettingsPanel({
       <Card
         title={
           <span className="user-app-card-title-row">
-            <span>{t("customisedOidcOauthSource")}</span>
-            <Tag>{existing?.enabled ? t("enabled") : t("disabled")}</Tag>
+            <span>{t("customOidcSource")}</span>
+            <Tag>{existing?.enabled ? t("enabled") : t("notEnabled")}</Tag>
           </span>
         }
         extra={
           <PageAction>
             <Button form={formId} type="primary" htmlType="submit" loading={busy}>
-              {t("saveDeveloperLoginConfiguration")}
+              {t("saveDeveloperLogin")}
             </Button>
           </PageAction>
         }
@@ -213,21 +213,21 @@ function CustomOidcSettingsPanel({
           <Alert
             type="info"
             showIcon
-            title={t("pureApiSceneDoesNot")}
-            description={t("ifYouDoNotUse")}
+            title={t("notNeededForApiOnly")}
+            description={t("apiOnlyExplain")}
           />
 
           <div className={`user-app-switch-row${enabled ? " is-enabled" : ""}`}>
             <div className="user-app-switch-copy">
-              <strong>{t("enableCustomOidcOauthLogin")}</strong>
-              <p>{t("whenConnectedToTheBusiness")}</p>
+              <strong>{t("enableCustomOidc")}</strong>
+              <p>{t("customOidcHint")}</p>
             </div>
             <button
               type="button"
               className={`identity-toggle${enabled ? " checked" : ""}`}
               role="switch"
               aria-checked={enabled}
-              aria-label={enabled ? t("closeCustomOidcOauthLogin") : t("openCustomOidcOauthLogin")}
+              aria-label={enabled ? t("turnOffCustomOidc") : t("turnOnCustomOidc")}
               onClick={() => setEnabled((current) => !current)}
             >
               <span aria-hidden="true" />
@@ -241,7 +241,7 @@ function CustomOidcSettingsPanel({
               aria-expanded={showSettings}
               onClick={() => setShowSettings(!showSettings)}
             >
-              {showSettings ? t("closeConnectionSettings") : t("viewOrEditConnectionSettings")}
+              {showSettings ? t("hideConnectionSettings") : t("viewOrEditConnection")}
             </button>
           )}
           {(enabled || showSettings) && (
@@ -253,31 +253,31 @@ function CustomOidcSettingsPanel({
                     id={`${formId}-display-name`}
                     value={displayName}
                     maxLength={60}
-                    placeholder={t("forExampleASingleAccount")}
+                    placeholder={t("loginButtonNameExample")}
                     onChange={(event) => setDisplayName(event.target.value)}
                   />
-                  <small>{t("displaysTheUserLoginButton")}</small>
+                  <small>{t("loginButtonNameHint")}</small>
                 </label>
                 <label className="user-app-field" htmlFor={`${formId}-protocol`}>
-                  <span>{t("methodOfAgreement")}</span>
+                  <span>{t("protocolMethod")}</span>
                   <select
                     id={`${formId}-protocol`}
                     className="user-app-select"
-                    aria-label={t("methodOfAgreement")}
+                    aria-label={t("protocolMethod")}
                     value={protocol}
                     onChange={(event) =>
                       setProtocol(event.target.value === "oauth2" ? "oauth2" : "oidc")
                     }
                   >
-                    <option value="oidc">{t("oidcAutomaticallyFoundRecommendedFill")}</option>
-                    <option value="oauth2">{t("standardOauthManuallyFilledPermissions")}</option>
+                    <option value="oidc">{t("oidcDiscoveryOption")}</option>
+                    <option value="oauth2">{t("oauth2ManualOption")}</option>
                   </select>
                 </label>
               </div>
 
               {protocol === "oidc" ? (
                 <label className="user-app-field" htmlFor={`${formId}-issuer-url`}>
-                  <span>{t("issuerDiscoveryUrlHttpsOnly")}</span>
+                  <span>{t("issuerUrlLabel")}</span>
                   <Input
                     id={`${formId}-issuer-url`}
                     type="url"
@@ -286,15 +286,15 @@ function CustomOidcSettingsPanel({
                     onChange={(event) => setIssuerUrl(event.target.value)}
                   />
                   <small>
-                    {t("serviceendAutomaticRead")}
+                    {t("serverReadsPrefix")}
                     <code>/.well-known/openid-configuration</code>
-                    {t("doNotNeedToSpell")}
+                    {t("serverReadsSuffix")}
                   </small>
                 </label>
               ) : (
                 <div className="user-app-field-grid-3">
                   <label className="user-app-field" htmlFor={`${formId}-auth-url`}>
-                    <span>{t("agencyUrlHttpsOnly")}</span>
+                    <span>{t("authorizationUrlLabel")}</span>
                     <Input
                       id={`${formId}-auth-url`}
                       type="url"
@@ -304,7 +304,7 @@ function CustomOidcSettingsPanel({
                     />
                   </label>
                   <label className="user-app-field" htmlFor={`${formId}-token-url`}>
-                    <span>{t("tokenUrlHttpsOnly")}</span>
+                    <span>{t("tokenUrlLabel")}</span>
                     <Input
                       id={`${formId}-token-url`}
                       type="url"
@@ -314,7 +314,7 @@ function CustomOidcSettingsPanel({
                     />
                   </label>
                   <label className="user-app-field" htmlFor={`${formId}-userinfo-url`}>
-                    <span>{t("userinfoUrlHttpsOnly")}</span>
+                    <span>{t("userInfoUrlLabel")}</span>
                     <Input
                       id={`${formId}-userinfo-url`}
                       type="url"
@@ -332,7 +332,7 @@ function CustomOidcSettingsPanel({
                   <Input
                     id={`${formId}-client-id`}
                     value={clientId}
-                    placeholder={t("fillID")}
+                    placeholder={t("enterIdpClientId")}
                     onChange={(event) => setClientId(event.target.value)}
                   />
                 </label>
@@ -345,14 +345,12 @@ function CustomOidcSettingsPanel({
                       type="password"
                       value={clientSecret}
                       placeholder={
-                        secretConfigured
-                          ? t("configuredLeaveEmptyUnchanged")
-                          : t("enterClientsecret")
+                        secretConfigured ? t("configuredLeaveBlank") : t("enterClientSecret")
                       }
                       onChange={(event) => setClientSecret(event.target.value)}
                     />
                   </span>
-                  <small>{t("savesUsingTheServiceEnd")}</small>
+                  <small>{t("secretEncryptedRoot")}</small>
                 </label>
                 <label className="user-app-field" htmlFor={`${formId}-scopes`}>
                   <span>Scopes</span>
@@ -366,7 +364,7 @@ function CustomOidcSettingsPanel({
               </div>
 
               <label className="user-app-field" htmlFor={`${formId}-token-auth`}>
-                <span>{t("tokenPeerRecognitionOptional")}</span>
+                <span>{t("tokenAuthMethodOptional")}</span>
                 <select
                   id={`${formId}-token-auth`}
                   className="user-app-select"
@@ -380,20 +378,20 @@ function CustomOidcSettingsPanel({
                     );
                   }}
                 >
-                  <option value="">{t("defaultSelectAutomaticallyByThe")}</option>
-                  <option value="client_secret_basic">{t("clientSecondBasicHttpBasic")}</option>
-                  <option value="client_secret_post">{t("statementFieldSubmission")}</option>
+                  <option value="">{t("defaultAutoSelected")}</option>
+                  <option value="client_secret_basic">{t("clientSecretBasic")}</option>
+                  <option value="client_secret_post">{t("clientSecretPost")}</option>
                 </select>
               </label>
 
               <label className="user-app-field" htmlFor={`${formId}-callback-uri`}>
-                <span>{t("returnAddressRedirectUriPlease")}</span>
+                <span>{t("redirectUriCopy")}</span>
                 <div className="user-app-copy-row">
                   <Input
                     id={`${formId}-callback-uri`}
                     readOnly
                     value={callbackUri}
-                    aria-label={t("callBackToTheAddress")}
+                    aria-label={t("callbackUrl")}
                   />
                   <Button
                     icon={copiedCallback ? <CheckOutlined /> : <CopyOutlined />}
@@ -406,18 +404,18 @@ function CustomOidcSettingsPanel({
                       });
                     }}
                   >
-                    {copiedCallback ? t("copied2") : t("copyReturnAddress")}
+                    {copiedCallback ? t("copied") : t("copyCallbackUrl")}
                   </Button>
                 </div>
               </label>
 
               <div className={`user-app-switch-row${disableBuiltinLogin ? " is-enabled" : ""}`}>
                 <div className="user-app-switch-copy">
-                  <strong>{t("onlyAccessViaDevelopersLogin")}</strong>
+                  <strong>{t("developerLoginOnlyRecommended")}</strong>
                   <p>
-                    {t("afterOpeningTheUserLogin", " ")}
+                    {t("developerLoginOnlyDesc", " ")}
                     <code>/admin</code>
-                    {t("independentLogin")}
+                    {t("developerLoginOnlyDescTail")}
                   </p>
                 </div>
                 <button
@@ -427,8 +425,8 @@ function CustomOidcSettingsPanel({
                   aria-checked={disableBuiltinLogin}
                   aria-label={
                     disableBuiltinLogin
-                      ? t("unableToLoginOnlyTo")
-                      : t("onlyAllowAccessThroughDevelopers")
+                      ? t("disableDeveloperLoginOnly")
+                      : t("enableDeveloperLoginOnly")
                   }
                   onClick={() => setDisableBuiltinLogin((current) => !current)}
                 >
@@ -529,7 +527,7 @@ export function UserAppSettingsPage({
         }
       }
     } catch (reason) {
-      setLoadError(errorNotice(reason, adminNotice("loadingUserEndSettingsFailed")));
+      setLoadError(errorNotice(reason, adminNotice("userAppSettingsLoadError")));
     } finally {
       setLoading(false);
     }
@@ -597,7 +595,7 @@ export function UserAppSettingsPage({
     successNotice: string,
   ) => {
     if (typeof controlApi.updateUserAppSettings !== "function") {
-      setActionError(adminNotice("theCurrentControlClientHas2"));
+      setActionError(adminNotice("controlClientNoUserAppEdit"));
       return false;
     }
     setSavingUserApp(true);
@@ -630,7 +628,7 @@ export function UserAppSettingsPage({
       setNotice(successNotice);
       return true;
     } catch (reason) {
-      setActionError(errorNotice(reason, adminNotice("failedToSaveUserSettings")));
+      setActionError(errorNotice(reason, adminNotice("userAppSettingsSaveError")));
       return false;
     } finally {
       setSavingUserApp(false);
@@ -651,9 +649,9 @@ export function UserAppSettingsPage({
           .then((refreshed) => setFeatureSettings(refreshed))
           .catch(() => undefined);
       }
-      setNotice(adminNotice("userEndAccountModeIs"));
+      setNotice(adminNotice("signInMethodsSaved"));
     } catch (reason) {
-      setActionError(errorNotice(reason, adminNotice("somethingWentWrongPleaseTry25")));
+      setActionError(errorNotice(reason, adminNotice("signInMethodsSaveError")));
     } finally {
       setSavingIdentity(false);
     }
@@ -677,7 +675,7 @@ export function UserAppSettingsPage({
   if (loading && settings === undefined) {
     return (
       <div className="user-app-loading">
-        <Spin aria-label={t("loadingUserEndSettings")} />
+        <Spin aria-label={t("loadingUserAppSettings")} />
       </div>
     );
   }
@@ -687,8 +685,8 @@ export function UserAppSettingsPage({
       <div className="admin-page user-app-page">
         <header className="admin-page-head">
           <div>
-            <h1>{t("userSettings")}</h1>
-            <p className="admin-head-meta">{t("manageUserPortalsAccountFormats")}</p>
+            <h1>{t("userAppSettings")}</h1>
+            <p className="admin-head-meta">{t("userAppSettingsSubtitle")}</p>
           </div>
           <div className="admin-head-actions" ref={setActionTarget} />
         </header>
@@ -709,7 +707,7 @@ export function UserAppSettingsPage({
           <Alert type="error" showIcon title={actionError} />
         )}
 
-        <div className="admin-tabs" role="tablist" aria-label={t("userConfigurationDivision")}>
+        <div className="admin-tabs" role="tablist" aria-label={t("userAppSectionsAria")}>
           {settingsTabs(t).map(([key, label], index) => (
             <button
               key={key}
@@ -749,11 +747,11 @@ export function UserAppSettingsPage({
                 <Alert
                   type="info"
                   showIcon
-                  title={t("theUserEndConfigurationInterface")}
-                  description={t("whenTheBackendCompletesThe")}
+                  title={t("userAppApiNotEnabled")}
+                  description={t("userAppApiPending")}
                 />
               )}
-              <Card title={t("userPortal")}>
+              <Card title={t("userAppEntry")}>
                 <div className="user-app-stack">
                   <div
                     className={`user-app-switch-row ${
@@ -762,14 +760,10 @@ export function UserAppSettingsPage({
                   >
                     <div className="user-app-switch-copy">
                       <strong>
-                        {effectiveSettings.enabled
-                          ? t("homeloadingUserIsOn")
-                          : t("homeheldUserClosed")}
+                        {effectiveSettings.enabled ? t("userAppIsOn") : t("userAppIsOffTitle")}
                       </strong>
                       <p>
-                        {effectiveSettings.enabled
-                          ? t("usersCanLogInFrom")
-                          : t("bothTheCurrentVisitApp")}
+                        {effectiveSettings.enabled ? t("userAppOnHint") : t("userAppOffDetail")}
                       </p>
                     </div>
                     <button
@@ -778,9 +772,7 @@ export function UserAppSettingsPage({
                       role="switch"
                       aria-checked={effectiveSettings.enabled}
                       aria-label={
-                        effectiveSettings.enabled
-                          ? t("closeSelfPlayingUser")
-                          : t("turnOnYourOwnUser")
+                        effectiveSettings.enabled ? t("turnOffUserApp") : t("turnOnUserApp")
                       }
                       disabled={savingUserApp || effectiveSettings.degraded === true}
                       onClick={() => {
@@ -793,7 +785,7 @@ export function UserAppSettingsPage({
                               enabled: true,
                               boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
                             },
-                            t("theAutoPortUserHas"),
+                            t("userAppReenabled"),
                           );
                         }
                       }}
@@ -804,7 +796,7 @@ export function UserAppSettingsPage({
 
                   <div className="user-app-url-bar">
                     <div>
-                      <div className="user-app-muted">{t("userAccessEntry")}</div>
+                      <div className="user-app-muted">{t("userAppEntryUrl")}</div>
                       <code className="user-app-url-code">{appUrl}</code>
                     </div>
                     <div className="user-app-btn-row">
@@ -822,11 +814,11 @@ export function UserAppSettingsPage({
                               });
                             }}
                           >
-                            {copiedUrl ? t("duplicatedAddress") : t("copyAccessAddress")}
+                            {copiedUrl ? t("addressCopied") : t("copyAccessUrl")}
                           </Button>
                           <PageAction>
                             <Button type="primary" href="/app">
-                              {t("openUserApp2")}
+                              {t("openUserAppTrailing")}
                               <ExportOutlined />
                             </Button>
                           </PageAction>
@@ -843,11 +835,11 @@ export function UserAppSettingsPage({
                                   enabled: true,
                                   boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
                                 },
-                                t("theAutoPortUserHas"),
+                                t("userAppReenabled"),
                               );
                             }}
                           >
-                            {t("reopenUser")}
+                            {t("reenableUserApp")}
                           </Button>
                         </PageAction>
                       )}
@@ -857,22 +849,22 @@ export function UserAppSettingsPage({
               </Card>
 
               <Card
-                title={t("tieItAgent")}
+                title={t("connectedAgent")}
                 extra={
                   onOpenAgents && (
                     <Button size="small" onClick={onOpenAgents}>
-                      {t("goToAgentManagement")}
+                      {t("goToAgentsArrow")}
                     </Button>
                   )
                 }
               >
                 <div className="user-app-stack">
-                  <p className="user-app-muted" title={t("whenTheOldConversationContinues")}>
-                    {t("allConversationsAfterTheSwitch")}
+                  <p className="user-app-muted" title={t("switchKeepsHistoryLong")}>
+                    {t("switchKeepsHistoryShort")}
                   </p>
 
                   {publishedAgents.length === 0 ? (
-                    <div className="user-app-empty-box">{t("thereAreCurrentlyNoBound")}</div>
+                    <div className="user-app-empty-box">{t("noPublishedAgentToConnect")}</div>
                   ) : (
                     <div className="user-app-agent-list">
                       {publishedAgents.map(({ definition, revision }) => {
@@ -899,9 +891,9 @@ export function UserAppSettingsPage({
                                   <strong>{displayName}</strong>
                                   <Tag>
                                     {t("published")}
-                                    {revision ? t("version9", revision.revision) : ""}
+                                    {revision ? t("versionSuffixN", revision.revision) : ""}
                                   </Tag>
-                                  {isBuiltin && <Tag>{t("platformInternal")}</Tag>}
+                                  {isBuiltin && <Tag>{t("builtIn")}</Tag>}
                                   {isBound && (
                                     <Tag
                                       className={
@@ -909,8 +901,8 @@ export function UserAppSettingsPage({
                                       }
                                     >
                                       {effectiveSettings.enabled
-                                        ? t("userUsage")
-                                        : t("bindUserClosed2")}
+                                        ? t("inUseByUserApp")
+                                        : t("connectedUserAppOffLabel")}
                                     </Tag>
                                   )}
                                 </div>
@@ -918,7 +910,7 @@ export function UserAppSettingsPage({
                                   {revision?.versionNotes?.trim()
                                     ? `${revision.versionNotes.trim()} · `
                                     : ""}
-                                  {t("updateOn2")}
+                                  {t("updatedOnPrefix")}
                                   <PlatformDate value={definition.updatedAt} />
                                 </div>
                               </div>
@@ -939,7 +931,7 @@ export function UserAppSettingsPage({
                                     setRebindTargetId(definition.id);
                                   }}
                                 >
-                                  {t("switchToThis")}
+                                  {t("switchToThisAgent")}
                                 </Button>
                               )}
                             </div>
@@ -951,14 +943,14 @@ export function UserAppSettingsPage({
 
                   {draftAgents.length > 0 && (
                     <p className="user-app-muted">
-                      {t("unpublishedDraftsAvailable", draftAgents.length)}
+                      {t("unpublishedDraftsPrefix", draftAgents.length)}
                       {draftAgents
                         .map(
                           (item) =>
                             `「${item.revision?.displayName ?? (t === zh ? item.definition.id : t("agentNameUnavailable"))}」`,
                         )
                         .join("、")}
-                      {t("whichCanBeTiedHere")}
+                      {t("unpublishedDraftsSuffix")}
                     </p>
                   )}
                 </div>
@@ -969,7 +961,7 @@ export function UserAppSettingsPage({
 
         {activeTab === "auth" && (
           <div className="user-app-stack">
-            <fieldset className="user-app-mode-grid" aria-label={t("userAccountMode")}>
+            <fieldset className="user-app-mode-grid" aria-label={t("userAppSignInMode")}>
               <button
                 type="button"
                 aria-pressed={authMode === "builtin"}
@@ -979,10 +971,10 @@ export function UserAppSettingsPage({
                 <div className="user-app-mode-head">
                   <strong>
                     <SafetyCertificateOutlined />
-                    {t("bringYourOwnRegistrationLogin")}
+                    {t("builtinSignIn")}
                   </strong>
                 </div>
-                <p>{t("usersLogInViaMailboxes")}</p>
+                <p>{t("builtinSignInHint")}</p>
               </button>
 
               <button
@@ -994,11 +986,11 @@ export function UserAppSettingsPage({
                 <div className="user-app-mode-head">
                   <strong>
                     <LockOutlined />
-                    {t("receiveDevelopersOwnLogin")}
+                    {t("developerSignIn")}
                   </strong>
                   <Tag>OIDC / OAuth 2.0</Tag>
                 </div>
-                <p>{t("usersLogInThroughThe")}</p>
+                <p>{t("developerSignInHint")}</p>
               </button>
             </fieldset>
 
@@ -1053,7 +1045,7 @@ export function UserAppSettingsPage({
                 enabled: false,
                 boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
               },
-              t("theSelfCarriedUserHas"),
+              t("userAppOffReturns404Short"),
             ).then((ok) => {
               if (ok) setDisableModalOpen(false);
             });
@@ -1085,7 +1077,7 @@ export function UserAppSettingsPage({
                 enabled: effectiveSettings.enabled,
                 boundAgentDefinitionId: rebindTargetId,
               },
-              t("userHasSwitchedTo", targetName),
+              t("userAppSwitched", targetName),
             ).then((ok) => {
               if (ok) setRebindTargetId(undefined);
             });

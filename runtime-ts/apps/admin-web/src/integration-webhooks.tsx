@@ -75,7 +75,7 @@ function WebhookEditor({
               />
             </label>
             <label htmlFor={`${formId}-endpoint`}>
-              {t("publicNetworkHttpsAddress")}
+              {t("publicHttpsUrl")}
               <Input
                 id={`${formId}-endpoint`}
                 type="url"
@@ -87,7 +87,7 @@ function WebhookEditor({
             </label>
           </div>
           <fieldset className="credential-scopes">
-            <legend>{t("organisation3")}</legend>
+            <legend>{t("eventSubscriptions")}</legend>
             <div className="credential-scope-options">
               {events.map((type) => (
                 <label key={type}>
@@ -130,9 +130,9 @@ function WebhookEditor({
             <thead>
               <tr>
                 <th>{t("name")}</th>
-                <th>{t("receiveAddress")}</th>
-                <th>{t("subscriptions")}</th>
-                <th>{t("createDate")}</th>
+                <th>{t("receiverUrl")}</th>
+                <th>{t("subscribedEvents")}</th>
+                <th>{t("createdDate")}</th>
                 <th>{t("actions")}</th>
               </tr>
             </thead>
@@ -143,7 +143,7 @@ function WebhookEditor({
                     <strong>{webhook.name}</strong>
                     {webhook.disabledAt && (
                       <small>
-                        {t("disabled3")}
+                        {t("disabledPrefix")}
                         <PlatformDate value={webhook.disabledAt} />
                       </small>
                     )}
@@ -161,7 +161,7 @@ function WebhookEditor({
                         items: [
                           {
                             key: "rotate",
-                            label: t("rotationKey"),
+                            label: t("rotateSecret"),
                             disabled: state.busy,
                             onClick: () =>
                               void state.run(
@@ -197,7 +197,7 @@ function WebhookEditor({
                         ],
                       }}
                     >
-                      <Button size="small" aria-label={webhook.name + t("moreOperations2")}>
+                      <Button size="small" aria-label={webhook.name + t("moreActionsOf")}>
                         ⋯
                       </Button>
                     </Dropdown>
@@ -207,9 +207,9 @@ function WebhookEditor({
             </tbody>
           </table>
         </div>
-        <p className="credential-list-note">{t("whenDisabledYouNeedTo")}</p>
+        <p className="credential-list-note">{t("webhookDisabledNote")}</p>
         {!state.items.length && (
-          <p role="status">{state.busy ? t("reading2") : t("notYetWebbook")}</p>
+          <p role="status">{state.busy ? t("loadingEllipsis2") : t("noWebhooks")}</p>
         )}
       </section>
     </div>

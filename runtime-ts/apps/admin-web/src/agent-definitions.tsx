@@ -111,7 +111,7 @@ export const agentStatusLabels = (t: AdminTranslate = zh) =>
   ({
     draft: t("draft"),
     published: t("published"),
-    disabled: t("disabled2"),
+    disabled: t("disabled"),
     revoked: t("revoked"),
   }) as const;
 const listKey = (session: string) => agentSessionKey(session, "definitions");
@@ -322,8 +322,7 @@ function SessionAgentDefinitionsPage({
     queryFn: ({ signal }) =>
       access.verify(signal, async (readSignal) => {
         const permissions = await api.getAgentAccess(readSignal);
-        if (!permissions.canRead)
-          throw new AdminApiError(t("theCurrentAccountDoesNot"), 403, false);
+        if (!permissions.canRead) throw new AdminApiError(t("noPermissionReadAgents"), 403, false);
         return { ...permissions, canManage: permissions.canWrite };
       }),
     enabled: !denied,
@@ -449,7 +448,7 @@ function SessionAgentDefinitionsPage({
   });
 
   if (denied) {
-    return <Alert type="error" showIcon title={t("theSessionIsNoLonger")} />;
+    return <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh")} />;
   }
 
   // 区分首次加载失败与周期复核的临时失败（超时/网络/5xx）：
@@ -465,13 +464,13 @@ function SessionAgentDefinitionsPage({
         title={
           (permissionQuery.error ?? query.error)
             ? displayError(permissionQuery.error ?? query.error, t)
-            : t("backOfficeServicesAreTemporarily")
+            : t("adminServiceUnavailable")
         }
         action={<Button onClick={() => void refetchList()}>{t("retry")}</Button>}
       />
     );
   if (!query.data || query.data.canManage !== accessState.canManage) {
-    return <Spin aria-label={t("readingAgentList")} />;
+    return <Spin aria-label={t("loadingAgents")} />;
   }
   const reconnecting = permissionQuery.isError;
   const writeLocked = Boolean(agentWriteLock(accessState, "draft", t));
@@ -479,10 +478,10 @@ function SessionAgentDefinitionsPage({
     <Alert
       type="warning"
       showIcon
-      title={t("reconnectionIsUnderWayCompetence")}
+      title={t("reconnectingReadOnly")}
       action={
         <Button size="small" onClick={() => void revalidatePermissions()}>
-          {t("reconnectImmediately")}
+          {t("reconnectNow")}
         </Button>
       }
       style={{ marginBottom: 12 }}
@@ -535,7 +534,7 @@ function SessionAgentDefinitionsPage({
         />
       </>
     ) : (
-      <Alert type="warning" showIcon title={t("theCurrentAccountNumberOnly")} />
+      <Alert type="warning" showIcon title={t("publishedReadOnlyAccount")} />
     );
   }
   if (destination.kind === "detail") {
@@ -631,10 +630,12 @@ function SessionAgentDefinitionsPage({
         <div>
           <Typography.Title level={1}>{t("agents")}</Typography.Title>
           <Typography.Text type="secondary">
-            {t("aTotalOfAgentHas", items.length, counts.published, " ")}
-            {effectiveUserApp.enabled ? t("userCurrentlyTied") : t("userClosedOriginalBinding")}{" "}
+            {t("agentsSummary", items.length, counts.published, " ")}
+            {effectiveUserApp.enabled
+              ? t("userAppCurrentlyConnected")
+              : t("userAppOffPreviouslyConnected")}{" "}
             {boundAgentName}
-            {boundAgentRevision !== undefined && t("agentDefinitionsLabel", boundAgentRevision)}
+            {boundAgentRevision !== undefined && t("versionParen", boundAgentRevision)}
             {effectiveUserApp.enabled && (
               <a className="agent-summary-link" href="/app">
                 {t("openUserApp")}
@@ -646,7 +647,7 @@ function SessionAgentDefinitionsPage({
                 className="agent-inline-link agent-summary-link"
                 onClick={onOpenUserAppSettings}
               >
-                {t("userSettings")}
+                {t("userAppSettings")}
               </button>
             )}
           </Typography.Text>
@@ -681,15 +682,15 @@ function SessionAgentDefinitionsPage({
         />
       )}
       {items.length === 0 ? (
-        <Empty description={t("nothingToLookAtAgent")} />
+        <Empty description={t("noAgentsToShow")} />
       ) : (
         <section className="agent-list-panel admin-card">
           <div className="agent-list-toolbar">
             <div className="agent-list-toolbar-left">
               <Input
                 type="search"
-                aria-label={t("searchAgent")}
-                placeholder={t("searchByNameVersionDescription")}
+                aria-label={t("searchAgents")}
+                placeholder={t("searchAgentsPlaceholder")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 className="agent-list-search"
@@ -701,7 +702,7 @@ function SessionAgentDefinitionsPage({
                     ["all", t("all")],
                     ["published", t("published")],
                     ["draft", t("draft")],
-                    ["disabled", t("disabled2")],
+                    ["disabled", t("disabled")],
                     ["revoked", t("revoked")],
                   ] as const
                 ).map(([key, label]) => (
@@ -733,9 +734,9 @@ function SessionAgentDefinitionsPage({
                 <tr>
                   <th>Agent</th>
                   <th>{t("status")}</th>
-                  <th>{t("currentVersionAndDescription")}</th>
-                  <th>{t("userUse")}</th>
-                  <th>{t("latestUpdate")}</th>
+                  <th>{t("currentVersionAndNote")}</th>
+                  <th>{t("userAppColumn")}</th>
+                  <th>{t("lastUpdated")}</th>
                   <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
@@ -743,7 +744,7 @@ function SessionAgentDefinitionsPage({
                 {filteredItems.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="agent-table-empty">
-                      {t("noEligibleAgent")}
+                      {t("noMatchingAgents")}
                     </td>
                   </tr>
                 ) : (
@@ -772,7 +773,7 @@ function SessionAgentDefinitionsPage({
                           },
                           t,
                         )
-                      : t("noVersionAvailable");
+                      : t("noVersionsYet");
                     return (
                       <tr
                         key={definition.id}
@@ -791,20 +792,20 @@ function SessionAgentDefinitionsPage({
                                     {name}
                                   </button>
                                 </Tooltip>
-                                {isBuiltin && <Tag>{t("defaultBuiltIn")}</Tag>}
+                                {isBuiltin && <Tag>{t("builtinDefault")}</Tag>}
                               </div>
                               <div className="agent-list-id-row">
                                 <Tooltip
                                   title={
                                     copiedListAgentId === definition.id
-                                      ? t("copyedAgentId")
+                                      ? t("agentIdCopied")
                                       : t("clickToCopyAgentId")
                                   }
                                 >
                                   <button
                                     type="button"
                                     className={`agent-id-copy-chip${copiedListAgentId === definition.id ? " is-copied" : ""}`}
-                                    aria-label={t("copyAgentId", definition.id)}
+                                    aria-label={t("copyAgentIdN", definition.id)}
                                     onClick={() => copyListAgentId(definition.id)}
                                   >
                                     <code className="agent-id-copy-text">{definition.id}</code>
@@ -812,7 +813,7 @@ function SessionAgentDefinitionsPage({
                                       {copiedListAgentId === definition.id ? (
                                         <>
                                           <CheckOutlined />
-                                          {t("copied")}
+                                          {t("copiedSuffix")}
                                         </>
                                       ) : (
                                         <CopyOutlined />
@@ -829,9 +830,7 @@ function SessionAgentDefinitionsPage({
                         </td>
                         <td>
                           <span className="agent-ver-cell" title={versionLabel}>
-                            {revision
-                              ? t("agentDefinitionsLabel2", revision.revision)
-                              : versionLabel}
+                            {revision ? t("versionN", revision.revision) : versionLabel}
                           </span>
                           <div
                             className="agent-list-note"
@@ -843,34 +842,34 @@ function SessionAgentDefinitionsPage({
                         <td>
                           {isLiveInUserApp ? (
                             <div className="user-app-usage-cell">
-                              <span className="admin-pill admin-pill-lime">{t("userUsage")}</span>
+                              <span className="admin-pill admin-pill-lime">
+                                {t("inUseByUserApp")}
+                              </span>
                               <span className="agent-muted-text agent-sub-meta">
                                 {t("entryApp")}
                               </span>
                             </div>
                           ) : isBound && isPublished ? (
-                            <span className="user-app-usage-closed">
-                              {t("bindingCurrentlyClosed")}
-                            </span>
+                            <span className="user-app-usage-closed">{t("connectedButOff")}</span>
                           ) : isPublished ? (
                             <div className="user-app-usage-cell">
-                              <span>{t("unbound")}</span>
+                              <span>{t("notConnected")}</span>
                               <span className="agent-muted-text agent-sub-meta">
-                                {t("callViaApiKey")}
+                                {t("callableWithApiKey")}
                               </span>
                             </div>
                           ) : isRevoked ? (
                             <div className="user-app-usage-cell">
-                              <span className="agent-muted-text">{t("unableToCall")}</span>
+                              <span className="agent-muted-text">{t("revokedNotCallable")}</span>
                               <span className="agent-muted-text agent-sub-meta">
-                                {t("youCanTieItWhen")}
+                                {t("connectAfterRestore")}
                               </span>
                             </div>
                           ) : (
                             <span className="agent-muted-text">
                               {definition.status === "disabled"
-                                ? t("disabledUnableToBind")
-                                : t("youCanBindItAfter")}
+                                ? t("disabledCannotConnect")
+                                : t("connectAfterPublish")}
                             </span>
                           )}
                         </td>
@@ -895,7 +894,7 @@ function SessionAgentDefinitionsPage({
                                   setRebindTargetId(definition.id);
                                 }}
                               >
-                                {t("setAsUser")}
+                                {t("setAsUserApp")}
                               </Button>
                             ) : (
                               isRevoked &&
@@ -959,10 +958,10 @@ function SessionAgentDefinitionsPage({
             })
               .then(() => {
                 setRebindTargetId(undefined);
-                setRebindNotice(adminNotice("userHasSwitchedTo", targetName));
+                setRebindNotice(adminNotice("userAppSwitched", targetName));
               })
               .catch((reason: unknown) => {
-                setRebindError(errorNotice(reason, adminNotice("toggleUserEndBindingFailed")));
+                setRebindError(errorNotice(reason, adminNotice("userAppSwitchError")));
               })
               .finally(() => {
                 setRebindBusy(false);
@@ -1035,7 +1034,7 @@ function AgentConfigurationImport({
       if (version === inputVersion.current) setValidation(result);
     } catch (reason) {
       if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
-      setError(errorNotice(reason, adminNotice("configurationCheckFailed")));
+      setError(errorNotice(reason, adminNotice("configCheckNotPassed")));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -1052,14 +1051,12 @@ function AgentConfigurationImport({
         async () => {
           if (!mountedRef.current) return;
           changeYaml("");
-          await onImported(
-            definitionId ? t("aNewVersionOfThe") : t("importedNewAgentDraftUnpublished"),
-          );
+          await onImported(definitionId ? t("draftVersionAdded") : t("agentDraftImported"));
         },
       );
     } catch (reason) {
       if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
-      setError(errorNotice(reason, adminNotice("importFailed")));
+      setError(errorNotice(reason, adminNotice("importNotCompleted")));
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -1067,7 +1064,7 @@ function AgentConfigurationImport({
   return (
     <Modal
       open={open}
-      title={t("importAgentYamlConfiguration")}
+      title={t("importAgentYamlTitle")}
       width={760}
       onCancel={() => {
         if (!busy) onClose();
@@ -1082,7 +1079,7 @@ function AgentConfigurationImport({
           disabled={writeLocked || !yaml.trim()}
           onClick={() => void validate()}
         >
-          {t("verifyConfiguration")}
+          {t("validateConfig")}
         </Button>,
         <Button
           key="import"
@@ -1091,15 +1088,15 @@ function AgentConfigurationImport({
           disabled={writeLocked || !validation?.valid}
           onClick={() => void confirmImport()}
         >
-          {t("confirmImportAsDraft")}
+          {t("importAsDraft")}
         </Button>,
       ]}
     >
       <Space orientation="vertical" style={{ width: "100%" }}>
         <label className="agent-field">
-          <span>{t("organisation")}</span>
+          <span>{t("importTarget")}</span>
           <select
-            aria-label={t("organisation")}
+            aria-label={t("importTarget")}
             value={definitionId}
             onChange={(event) => {
               inputVersion.current += 1;
@@ -1110,7 +1107,7 @@ function AgentConfigurationImport({
             <option value="">{t("newAgent")}</option>
             {items.map(({ definition, revision }) => (
               <option key={definition.id} value={definition.id}>
-                {t("appendTo")}
+                {t("appendToPrefix")}
                 {revision?.displayName ?? (t === zh ? definition.id : t("agentNameUnavailable"))}
                 {t === zh ? `（${definition.id}）` : null}
               </option>
@@ -1118,7 +1115,7 @@ function AgentConfigurationImport({
           </select>
         </label>
         <label className="agent-field">
-          <span>{t("uploadingYamlFiles")}</span>
+          <span>{t("uploadYamlFile")}</span>
           <input
             type="file"
             accept=".yaml,.yml,application/yaml,text/yaml"
@@ -1129,23 +1126,21 @@ function AgentConfigurationImport({
           />
         </label>
         <Input.TextArea
-          aria-label={t("agentYamlConfiguration")}
+          aria-label={t("agentYamlConfig")}
           rows={14}
           value={yaml}
           onChange={(event) => changeYaml(event.target.value)}
-          placeholder={t("agentYamlConfigurationForPasting")}
+          placeholder={t("agentYamlPlaceholder")}
         />
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {t("doNotContainAModel")}
+          {t("importNoCredentials")}
         </Typography.Text>
-        {validation?.valid && (
-          <Alert type="success" showIcon title={t("configurationIsValidAndCan")} />
-        )}
+        {validation?.valid && <Alert type="success" showIcon title={t("configValidCanImport")} />}
         {validation && !validation.valid && (
           <Alert
             type="error"
             showIcon
-            title={t("configurationCheckFailed")}
+            title={t("configCheckNotPassed")}
             description={
               <ul>
                 {validation.errors?.map((item) => (
@@ -1227,7 +1222,7 @@ function CreateAgent({
         permissionScope,
         "baseline",
         () => {
-          if (!mountedRef.current) throw new Error(t("departedFromTheNewAgent"));
+          if (!mountedRef.current) throw new Error(t("leftNewAgentPage"));
           return api.createAgentDefinition(input);
         },
         async (result) => {
@@ -1248,9 +1243,9 @@ function CreateAgent({
       <div className="agent-page-heading">
         <div>
           <Typography.Title level={2}>{t("newAgent")}</Typography.Title>
-          <Typography.Text type="secondary">{t("supportsTheCreationOfA")}</Typography.Text>
+          <Typography.Text type="secondary">{t("newAgentPageHint")}</Typography.Text>
         </div>
-        <Button onClick={onBack}>{t("returnList")}</Button>
+        <Button onClick={onBack}>{t("backToList")}</Button>
       </div>
       <AgentDefinitionEditor
         mode="create"
@@ -1323,11 +1318,11 @@ function summarizeModel(
   readonly secondary: string;
 } {
   if (model.mode === "platform_default") {
-    return { primary: t("usePlatformDefault"), secondary: t("switchWithTheCurrentDefault") };
+    return { primary: t("platformDefault"), secondary: t("modelFollowsServiceDefault") };
   }
   return {
     primary: model.modelId,
-    secondary: t("fixed", model.providerKey),
+    secondary: t("pinnedModel", model.providerKey),
   };
 }
 
@@ -1343,15 +1338,15 @@ function summarizeTools(
   if (tools.mode === "platform_default") {
     return {
       total: undefined,
-      headline: t("followPlatformRunSettings"),
+      headline: t("followRunSettings"),
       detail:
         webToolsConfiguration === undefined
-          ? t("followThePlatformDefaultBuilt")
+          ? t("platformDefaultBuiltinTools")
           : webToolsConfiguration.enabled
             ? webToolsConfiguration.searchProvider === null
-              ? t("applyDefaultPlatformToolsIncluding")
-              : t("followThePlatformDefaultTool")
-            : t("useThePlatformDefaultBuilt"),
+              ? t("platformDefaultToolsFetchOnly")
+              : t("platformDefaultToolsWithWeb")
+            : t("platformDefaultBuiltinNoWeb"),
     };
   }
   const effectiveBuiltinCount = tools.builtinTools.filter((name) =>
@@ -1363,12 +1358,12 @@ function summarizeTools(
     tools.builtinTools.some((name) => isWebToolName(name) && name === item.name),
   );
   const modeLabel =
-    tools.toolCallingMode === "ptc" ? t("programmaticToolCallPtc") : t("nativeToolCall");
+    tools.toolCallingMode === "ptc" ? t("programmaticToolCallingPtc") : t("nativeToolCalling");
   const webParts: string[] = [];
   if (selectedWebItems.length > 0) {
     if (webToolsConfiguration?.enabled === false) {
       webParts.push(
-        t("preselectedPlatformNotEnabled", selectedWebItems.map((item) => item.label).join("、")),
+        t("preselectedNotEnabled", selectedWebItems.map((item) => item.label).join("、")),
       );
     } else if (
       webToolsConfiguration?.enabled === true &&
@@ -1380,12 +1375,12 @@ function summarizeTools(
       const pendingLabels = selectedWebItems
         .filter((item) => item.name === "web_search")
         .map((item) => item.label);
-      if (activeLabels.length > 0) webParts.push(t("with", activeLabels.join("、")));
+      if (activeLabels.length > 0) webParts.push(t("includes", activeLabels.join("、")));
       if (pendingLabels.length > 0) {
-        webParts.push(t("preselectedPlatformNotSelectedTo", pendingLabels.join("、")));
+        webParts.push(t("preselectedNoSearchProvider", pendingLabels.join("、")));
       }
     } else {
-      webParts.push(t("with", selectedWebItems.map((item) => item.label).join("、")));
+      webParts.push(t("includes", selectedWebItems.map((item) => item.label).join("、")));
     }
   }
   const webSuffix = webParts.length === 0 ? "" : ` · ${webParts.join(" · ")}`;
@@ -1394,14 +1389,14 @@ function summarizeTools(
     headline:
       preselectedInactive > 0
         ? t(
-            "showConfigurationBuiltInExternal",
+            "explicitConfigWithInactive",
             effectiveBuiltinCount,
             tools.externalTools.length,
             tools.clientTools.length,
             preselectedInactive,
           )
         : t(
-            "showConfigurationInternalExternalClient",
+            "explicitConfig",
             effectiveBuiltinCount,
             tools.externalTools.length,
             tools.clientTools.length,
@@ -1906,7 +1901,7 @@ function AgentHistory({
       permissionScope,
       kind,
       () => {
-        if (!mountedRef.current) throw new Error(t("leavesAgentDetails"));
+        if (!mountedRef.current) throw new Error(t("leftAgentDetails"));
         return write();
       },
       async () => {
@@ -1951,7 +1946,7 @@ function AgentHistory({
         });
         if (mountedRef.current && access.isCurrent(permissionScope)) setSelected(result.id);
       },
-      t("aNewDraftHasBeen"),
+      t("newDraftSaved"),
       "draft",
     );
   }
@@ -1971,7 +1966,7 @@ function AgentHistory({
         },
       )
       .catch((caught: unknown) => {
-        setTransferError(errorNotice(caught, adminNotice("exportConfigurationFailed")));
+        setTransferError(errorNotice(caught, adminNotice("exportConfigError")));
       });
   }
 
@@ -1979,7 +1974,7 @@ function AgentHistory({
     return (
       <div className="agent-page agent-page-wide">
         <div>
-          <Button onClick={onBack}>{t("returnList")}</Button>
+          <Button onClick={onBack}>{t("backToList")}</Button>
         </div>
         <Alert
           type="error"
@@ -1989,7 +1984,7 @@ function AgentHistory({
         />
       </div>
     );
-  if (!history.data || !definition) return <Spin aria-label={t("readingVersionHistory")} />;
+  if (!history.data || !definition) return <Spin aria-label={t("loadingVersionHistory")} />;
   const historyReconnecting = history.isError;
 
   const displayedName =
@@ -2086,21 +2081,21 @@ function AgentHistory({
     readonly pill?: { readonly text: string; readonly tone?: "default" | "warn" | "fail" };
   }[] = [
     { key: "overview", label: t("overview") },
-    { key: "config", label: t("configure") },
+    { key: "config", label: t("configuration") },
     {
       key: "tools",
-      label: t("toolsAndSkill4"),
+      label: t("toolsAndSkills"),
       ...(overviewCapCount !== undefined && overviewCapCount > 0
         ? { pill: { text: String(overviewCapCount) } }
         : {}),
     },
     {
       key: "versions",
-      label: t("versionAndRelease"),
+      label: t("versionsAndPublishing"),
       ...(latestDraft && !isRevoked
-        ? { pill: { text: t("draftV", latestDraft.revision), tone: "warn" } }
+        ? { pill: { text: t("draftVersion", latestDraft.revision), tone: "warn" } }
         : currentPublishedRevision !== undefined
-          ? { pill: { text: t("online", currentPublishedRevision) } }
+          ? { pill: { text: t("versionLive", currentPublishedRevision) } }
           : items.length > 0
             ? { pill: { text: String(items.length) } }
             : {}),
@@ -2111,7 +2106,7 @@ function AgentHistory({
             key: "evaluations" as const,
             label: t("evaluations"),
             ...(recentEvalBatches.batches.length > 0
-              ? { pill: { text: t("batch", recentEvalBatches.batches.length) } }
+              ? { pill: { text: t("batchCount", recentEvalBatches.batches.length) } }
               : {}),
           },
         ]
@@ -2124,7 +2119,7 @@ function AgentHistory({
         <label className="agent-inline-select">
           <span>{t("viewVersion")}</span>
           <select
-            aria-label={t("selectViewVersion")}
+            aria-label={t("selectVersionToView")}
             value={activeRevisionId ?? ""}
             disabled={isEditing}
             onChange={(event) => setSelected(event.target.value)}
@@ -2140,7 +2135,7 @@ function AgentHistory({
           </select>
         </label>
         <Tag color={isEditing ? "processing" : "default"}>
-          {isEditing ? t("willBeSavedAsDraft", nextRevisionNumber) : t("readOnlyReview")}
+          {isEditing ? t("editingSaveAsVersion", nextRevisionNumber) : t("readOnlyReview")}
         </Tag>
         {isDraftDirty && <Tag color="warning">{t("unsavedChanges")}</Tag>}
       </div>
@@ -2148,7 +2143,7 @@ function AgentHistory({
         <Space>
           {isEditing ? (
             <Button size="small" onClick={requestCancelEditDraft} disabled={busy}>
-              {t("quitEdit")}
+              {t("exitEditing")}
             </Button>
           ) : (
             <Button
@@ -2192,10 +2187,10 @@ function AgentHistory({
               {isLiveInUserApp && (
                 <Tag color="success">
                   <span className="user-app-live-dot" />
-                  {t("userUsage2")}
+                  {t("inUseByUserAppLeading")}
                 </Tag>
               )}
-              {isBoundButClosed && <Tag color="warning">{t("userTiedCurrentlyClosed")}</Tag>}
+              {isBoundButClosed && <Tag color="warning">{t("connectedUserAppOff")}</Tag>}
             </div>
             <div className="agent-detail-sub">
               {resolvedOverviewRevision?.content.description && (
@@ -2217,10 +2212,10 @@ function AgentHistory({
                   title={
                     <span style={{ whiteSpace: "pre-line" }}>
                       {t(
-                        "agentIdCurrentlineVersion",
+                        "agentIdAndLiveVersion",
                         id,
                         currentPublishedRevision
-                          ? t("agentDefinitionsLabel2", currentPublishedRevision)
+                          ? t("versionN", currentPublishedRevision)
                           : t("noneYet"),
                       )}
                     </span>
@@ -2232,7 +2227,7 @@ function AgentHistory({
                 <Identifier value={id} />
               )}
               <span>·</span>
-              <span>{t("updateOn", formatTimestamp(definition.updatedAt, localeOf(t)))}</span>
+              <span>{t("updatedAt", formatTimestamp(definition.updatedAt, localeOf(t)))}</span>
             </div>
           </div>
         </div>
@@ -2240,20 +2235,20 @@ function AgentHistory({
         <Space wrap className="agent-head-actions">
           {!isEditing && isLiveInUserApp && (
             <Button href="/app">
-              {t("openUserApp2")}
+              {t("openUserAppTrailing")}
               <ExportOutlined />
             </Button>
           )}
           {!isEditing && isBoundButClosed && onOpenUserAppSettings && (
             <Button onClick={() => guardNavigation(onOpenUserAppSettings)}>
-              {t("goToTurnOnThe")}
+              {t("turnOnUserAppLink")}
             </Button>
           )}
           {canManage && (
             <>
               {onOpenPlayground && (
                 <Button onClick={() => guardNavigation(onOpenPlayground)}>
-                  {t("playgroundTestRun")}
+                  {t("tryInPlayground")}
                 </Button>
               )}
               {!isRevoked && !isEditing && (
@@ -2282,7 +2277,7 @@ function AgentHistory({
                   disabled={baselineLocked}
                   onClick={() => requestPublish(latestDraft.id)}
                 >
-                  {t("release", latestDraft.revision)}
+                  {t("publishVersionN", latestDraft.revision)}
                 </Button>
               )}
               {(onOpenEvaluations || (definition.status === "published" && !isEditing)) && (
@@ -2298,7 +2293,7 @@ function AgentHistory({
                     event.currentTarget.querySelector("summary")?.focus();
                   }}
                 >
-                  <summary aria-label={t("moreAgentOperations")}>···</summary>
+                  <summary aria-label={t("moreAgentActions")}>···</summary>
                   <div className="agent-more-panel">
                     {onOpenEvaluations && (
                       <Button
@@ -2308,7 +2303,7 @@ function AgentHistory({
                           )
                         }
                       >
-                        {t("goToTheEvaluationCenter")}
+                        {t("goToEvaluations")}
                       </Button>
                     )}
                     {!isEditing &&
@@ -2322,7 +2317,7 @@ function AgentHistory({
                             setRebindOpen(true);
                           }}
                         >
-                          {t("setAsUser2")}
+                          {t("setAsUserAppAgent")}
                         </Button>
                       )}
                     {definition.status === "published" && !isEditing && (
@@ -2348,7 +2343,7 @@ function AgentHistory({
       <div
         className="admin-tabs agent-detail-tabs"
         role="tablist"
-        aria-label={t("agentDetailsDivision")}
+        aria-label={t("agentDetailSections")}
       >
         {tabs.map((tab) => (
           <button
@@ -2391,10 +2386,10 @@ function AgentHistory({
         <Alert
           type="warning"
           showIcon
-          title={t("reconnectingVersionHistoryUpdatingTemporarily")}
+          title={t("reconnectingHistoryStale")}
           action={
             <Button size="small" onClick={() => void history.refetch()}>
-              {t("reconnectImmediately")}
+              {t("reconnectNow")}
             </Button>
           }
         />
@@ -2403,11 +2398,11 @@ function AgentHistory({
         <Alert
           type="error"
           showIcon
-          title={t("theAgentHasBeenWithdrawn")}
+          title={t("agentRevokedNotice")}
           description={t(
-            "hasBeenPermanentlyWithdrawnAnd",
+            "agentRevokedRestoreHint",
             revokedCurrentItem
-              ? t("agentDefinitionsLabel2", revokedCurrentItem.revision)
+              ? t("versionN", revokedCurrentItem.revision)
               : t("previousPublishedRevision"),
           )}
           action={
@@ -2430,35 +2425,33 @@ function AgentHistory({
           className="agent-publish-success-bar"
           role="status"
           aria-label={
-            publishedSuccess.kind === "restored"
-              ? t("restoreSuccessHints")
-              : t("releaseSuccessHint")
+            publishedSuccess.kind === "restored" ? t("restoreSuccessAria") : t("publishSuccessAria")
           }
         >
           <div className="agent-publish-success-copy">
             <strong>
               {publishedSuccess.kind === "restored"
                 ? t(
-                    "agentIsBackOnlineCurrently",
+                    "agentRestoredLive",
                     publishedSuccess.revision
-                      ? t("agentDefinitionsLabel2", publishedSuccess.revision)
+                      ? t("versionN", publishedSuccess.revision)
                       : t("selectedRevision"),
                   )
                 : t(
-                    "postedOnline",
+                    "versionPublishedLive",
                     publishedSuccess.revision
-                      ? t("agentDefinitionsLabel2", publishedSuccess.revision)
-                      : t("version4"),
+                      ? t("versionN", publishedSuccess.revision)
+                      : t("version"),
                   )}
             </strong>
             <span>
               {publishedSuccess.kind === "restored"
-                ? t("allActiveApiKeysNow")
+                ? t("restoredApiHint")
                 : isLiveInUserApp
-                  ? t("benAgentIsBeingUsed")
-                  : t("allActiveApiKeysNow2")}
+                  ? t("userAppAutoFollows")
+                  : t("publishedApiHint")}
               {publishedSuccess.kind !== "restored" && supersededDrafts.length > 0
-                ? t("theEarlierUnpublishedDraftsHave", supersededDrafts.length)
+                ? t("supersededDraftsCollapsed", supersededDrafts.length)
                 : ""}
             </span>
           </div>
@@ -2466,7 +2459,7 @@ function AgentHistory({
             {isLiveInUserApp ? (
               <>
                 <Button size="small" href="/app">
-                  {t("openUserApp2")}
+                  {t("openUserAppTrailing")}
                   <ExportOutlined />
                 </Button>
                 <Button
@@ -2474,7 +2467,7 @@ function AgentHistory({
                   icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
                   onClick={copyAppLink}
                 >
-                  {copiedWorkbenchLink ? t("copyedAppLink") : t("copyAppLink")}
+                  {copiedWorkbenchLink ? t("appLinkCopied") : t("copyAppLink")}
                 </Button>
               </>
             ) : (
@@ -2489,7 +2482,7 @@ function AgentHistory({
                     setRebindOpen(true);
                   }}
                 >
-                  {t("setAsUser2")}
+                  {t("setAsUserAppAgent")}
                 </Button>
               )
             )}
@@ -2510,7 +2503,7 @@ function AgentHistory({
                 void history.refetch();
               }}
             >
-              {t("refreshVersion")}
+              {t("refreshVersions")}
             </Button>
           }
         />
@@ -2520,10 +2513,10 @@ function AgentHistory({
       {activeTab === "overview" && (
         <div className="agent-tab-panel">
           {latestDraft && !isRevoked && (
-            <section className="agent-draft-banner" aria-label={t("toBeIssued")}>
+            <section className="agent-draft-banner" aria-label={t("pendingDraftAria")}>
               <div className="agent-draft-banner-copy">
                 <div className="agent-draft-banner-title">
-                  <span>{t("toBeIssued2")}</span>
+                  <span>{t("pendingDraftLabel")}</span>
                   <RevisionLabel
                     revisionId={latestDraft.id}
                     info={latestDraftInfo}
@@ -2533,26 +2526,26 @@ function AgentHistory({
                 </div>
                 <div className="agent-draft-banner-sub">
                   {t(
-                    "createOn",
+                    "createdOn",
                     formatAgentCreator(latestDraft, t),
                     formatTimestamp(latestDraft.createdAt, localeOf(t)),
                   )}
                   {latestDraft.changedSections && latestDraft.changedSections.length > 0
                     ? t(
-                        "changeDivision",
+                        "changedSections",
                         latestDraft.changedSections.map((sec) => sectionLabels(t)[sec]).join("、"),
                       )
                     : ""}
                   {canManage && latestDraftBatch
                     ? t(
-                        "recentEvaluationThrough",
+                        "recentEvaluation",
                         latestDraftBatch.suiteName,
                         latestDraftBatch.passedCases,
                         latestDraftBatch.totalCases,
                         formatPassRate(latestDraftBatch.passRate),
                       )
                     : canManage
-                      ? t("recommendationToRunAnEvaluation")
+                      ? t("evaluateBeforePublish")
                       : ""}
                 </div>
               </div>
@@ -2570,11 +2563,11 @@ function AgentHistory({
                     setActiveTab("versions");
                   }}
                 >
-                  {t("viewDifferences")}
+                  {t("viewDiff")}
                 </Button>
                 {canManage && (
                   <Button size="small" onClick={() => setActiveTab("evaluations")}>
-                    {t("toEvaluate")}
+                    {t("runEvaluation")}
                   </Button>
                 )}
               </Space>
@@ -2582,31 +2575,31 @@ function AgentHistory({
           )}
 
           {/* 3 张真实指标卡 */}
-          <section className="agent-kpi-grid" aria-label={t("overviewOfKeyOperations")}>
+          <section className="agent-kpi-grid" aria-label={t("keyRunsOverview")}>
             <div className="agent-kpi-card">
-              <div className="agent-kpi-label">{t("almostDaysToBecomeFully")}</div>
+              <div className="agent-kpi-label">{t("productionRuns7d")}</div>
               <div className={metricsSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
                 {metricsQuery.isLoading ? (
-                  t("reading")
+                  t("loadingEllipsis")
                 ) : metricsSummary ? (
                   <>
                     {metricsSummary.totalRuns.toLocaleString(localeOf(t))}{" "}
-                    <small>{t("numbers")}</small>
+                    <small>{t("runsUnit")}</small>
                   </>
                 ) : (
-                  t("noRunningDataAvailable")
+                  t("noRunData")
                 )}
               </div>
               <div className="agent-kpi-meta">
                 {metricsSummary
                   ? t(
-                      "successRateP50Delay",
+                      "successRateLatency",
                       metricsSummary.successRate !== null
                         ? formatPassRate(metricsSummary.successRate)
                         : "—",
                       formatLatencyMs(metricsSummary.medianP50),
                     )
-                  : t("statisticalOfficialDialogueOnlyNormal")}
+                  : t("liveConversationsOnly")}
               </div>
             </div>
 
@@ -2615,31 +2608,31 @@ function AgentHistory({
                 <>
                   <div className="agent-kpi-label">
                     {latestDraft
-                      ? t("recentEvaluationReferenceDraftVersion", latestDraft.revision)
-                      : t("recentEvaluationReferences")}
+                      ? t("latestEvaluationDraft", latestDraft.revision)
+                      : t("latestEvaluation")}
                   </div>
                   <div className={evaluationSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
                     {recentEvalBatches.loading
-                      ? t("reading")
+                      ? t("loadingEllipsis")
                       : evaluationSummary
                         ? formatPassRate(evaluationSummary.passRate)
-                        : t("notAssessed")}
+                        : t("notEvaluatedYet")}
                   </div>
                   <div className="agent-kpi-meta">
                     {evaluationSummary
                       ? t(
-                          "by",
+                          "evaluationPassedSummary",
                           evaluationSummary.passedCases,
                           evaluationSummary.totalCases,
                           evaluationSummary.suiteName,
                         )
-                      : t("itIsRecommendedToSelect")}
+                      : t("evaluateFirstHint")}
                     <button
                       type="button"
                       className="agent-inline-link"
                       onClick={() => setActiveTab("evaluations")}
                     >
-                      {t("goToTheEvaluation")}
+                      {t("goToEvaluationArrow")}
                     </button>
                   </div>
                 </>
@@ -2649,12 +2642,12 @@ function AgentHistory({
                   <div className="agent-kpi-val">{agentStatusLabels(t)[definition.status]}</div>
                   <div className="agent-kpi-meta">
                     {isLiveInUserApp
-                      ? t("userUsageApp")
+                      ? t("inUseByUserAppPath")
                       : isBoundButClosed
-                        ? t("bindUserClosed")
+                        ? t("connectedUserAppOffShort")
                         : definition.status === "published"
-                          ? t("allApiKeyCallable")
-                          : t("unpublished")}
+                          ? t("allApiKeysCanCall")
+                          : t("notPubliclyPublished")}
                   </div>
                 </>
               )}
@@ -2662,9 +2655,9 @@ function AgentHistory({
 
             <div className="agent-kpi-card">
               <div className="agent-kpi-label">
-                {isPublishedOverview ? t("weVeGotThePower") : t("currentDraftCapability")}
+                {isPublishedOverview ? t("liveCapabilities") : t("draftCapabilities")}
                 {resolvedOverviewRevision
-                  ? t("agentDefinitionsLabel", resolvedOverviewRevision.revision)
+                  ? t("versionParen", resolvedOverviewRevision.revision)
                   : ""}
               </div>
               <div
@@ -2677,13 +2670,13 @@ function AgentHistory({
                 {resolvedOverviewRevision ? (
                   overviewToolsSummary?.total !== undefined ? (
                     <>
-                      {overviewToolsSummary.total} <small>{t("tools")}</small>
+                      {overviewToolsSummary.total} <small>{t("toolsPrefix")}</small>
                       {resolvedOverviewRevision.content.skillVersions.length} <small>Skill</small>
                     </>
                   ) : (
                     <>
                       {t(
-                        "platformDefaultTool",
+                        "platformDefaultToolsSummary",
                         resolvedOverviewRevision.content.skillVersions.length,
                         " ",
                       )}
@@ -2691,20 +2684,20 @@ function AgentHistory({
                     </>
                   )
                 ) : (
-                  t("reading")
+                  t("loadingEllipsis")
                 )}
               </div>
               <div className="agent-kpi-meta">
                 {resolvedOverviewRevision
                   ? resolvedOverviewRevision.content.tools.mode === "platform_default"
-                    ? t("useThePlatformDefaultTool")
+                    ? t("usePlatformDefaultTools")
                     : t(
-                        "configuredTool",
+                        "configuredToolsSummary",
                         resolvedOverviewRevision.content.tools.toolCallingMode === "ptc"
                           ? t("ptcCalling")
                           : t("nativeCalling"),
                       )
-                  : t("loadingCurrentVersionOfSnapshot")}
+                  : t("loadingVersionSnapshot")}
               </div>
             </div>
           </section>
@@ -2715,17 +2708,17 @@ function AgentHistory({
                 title={
                   resolvedOverviewRevision
                     ? t(
-                        "agentDefinitionsLabel3",
+                        "nameWithVersion",
                         isPublishedOverview ? t("publishedConfigSummary") : t("draftConfigSummary"),
                         resolvedOverviewRevision.revision,
                       )
                     : isPublishedOverview
-                      ? t("onlineConfigurationSummary")
-                      : t("draftProfileSummary")
+                      ? t("liveConfigSummary")
+                      : t("draftConfigSummary")
                 }
                 extra={
                   <Button size="small" onClick={() => setActiveTab("config")}>
-                    {t("viewFullConfiguration")}
+                    {t("viewFullConfig")}
                   </Button>
                 }
               >
@@ -2739,7 +2732,7 @@ function AgentHistory({
                           <span className="agent-kv-sub">
                             {resolvedOverviewRevision.content.model.mode === "platform_default" &&
                             defaultModelSummary
-                              ? t("currentlyInForce", defaultModelSummary)
+                              ? t("currentlyInEffect", defaultModelSummary)
                               : summarizeModel(resolvedOverviewRevision.content.model, t).secondary}
                           </span>
                         </dd>
@@ -2752,27 +2745,27 @@ function AgentHistory({
                         </dd>
                       </div>
                       <div className="agent-kv-item">
-                        <dt>{t("implementationAndLongTermMemory")}</dt>
+                        <dt>{t("executionAndLongTermMemory")}</dt>
                         <dd>
                           {resolvedOverviewRevision.content.sandboxIdleAction === "kill"
-                            ? t("freeDestruction")
-                            : t("timeOut")}{" "}
+                            ? t("idleDestroyLabel")
+                            : t("idlePauseLabel")}{" "}
                           ·{" "}
                           {resolvedOverviewRevision.content.memory.mode === "platform_default"
-                            ? t("memoryFollowsThePlatform")
+                            ? t("memoryFollowsPlatform")
                             : resolvedOverviewRevision.content.memory.longTermEnabled
-                              ? t("enableLongTermMemory")
-                              : t("longTermMemoryClosed")}{" "}
+                              ? t("longTermMemoryOn")
+                              : t("longTermMemoryOff")}{" "}
                           ·{" "}
                           {resolvedOverviewRevision.content.browserEnabled
-                            ? t("sandboxBrowserEnabled")
-                            : t("sandboxBrowserClosed")}
+                            ? t("sandboxBrowserOn")
+                            : t("sandboxBrowserOff")}
                           <span className="agent-kv-sub">
                             {resolvedOverviewRevision.content.browserEnabled
-                              ? t("automaticallyMountBuiltInBrowser")
+                              ? t("browserSkillMounted")
                               : resolvedOverviewRevision.content.harnessPrompt !== undefined
-                                ? t("customizedBasicOperatingRulesHarness")
-                                : t("basicOperatingRulesUsePlatform")}
+                                ? t("harnessCustomized")
+                                : t("harnessPlatformDefaultLabel")}
                           </span>
                         </dd>
                       </div>
@@ -2782,7 +2775,7 @@ function AgentHistory({
                       <div className="agent-prompt-snippet-head">
                         <span>
                           {t(
-                            "agentCommandExtractBytes",
+                            "instructionsExcerpt",
                             resolvedOverviewRevision.revision,
                             " ",
                             utf8ByteLength(
@@ -2811,10 +2804,10 @@ function AgentHistory({
               </Card>
 
               <Card
-                title={t("recentVersionDevelopments")}
+                title={t("recentVersionActivity")}
                 extra={
                   <Button size="small" onClick={() => setActiveTab("versions")}>
-                    {t("allVersions")}
+                    {t("allVersionsArrow")}
                   </Button>
                 }
               >
@@ -2834,7 +2827,7 @@ function AgentHistory({
                                 fallbackStatus={item.status}
                               />
                               {item.id === onlineRevisionId && (
-                                <Tag color="success">{t("live")}</Tag>
+                                <Tag color="success">{t("currentlyLive")}</Tag>
                               )}
                             </div>
                             <div className="agent-mini-rev-meta">
@@ -2842,7 +2835,7 @@ function AgentHistory({
                               {formatAgentCreator(item, t)}
                               {item.changedSections && item.changedSections.length > 0
                                 ? t(
-                                    "change",
+                                    "changesPrefix",
                                     item.changedSections
                                       .map((sec) => sectionLabels(t)[sec])
                                       .join("、"),
@@ -2867,10 +2860,10 @@ function AgentHistory({
                   {supersededDrafts.length > 0 && (
                     <li className="agent-mini-rev-row">
                       <div className="agent-mini-rev-meta">
-                        {t("replacedEarlierDraftsAutomaticallyClosed", supersededDrafts.length)}
+                        {t("supersededDraftsHidden", supersededDrafts.length)}
                       </div>
                       <Button size="small" type="link" onClick={() => setActiveTab("versions")}>
-                        {t("expandView")}
+                        {t("expandToView")}
                       </Button>
                     </li>
                   )}
@@ -2889,38 +2882,38 @@ function AgentHistory({
                     <div className="user-app-delivery-head">
                       <strong>
                         {isLiveInUserApp && <span className="user-app-live-dot" />}
-                        {t("bringUserApp")}
+                        {t("builtinUserAppPath")}
                       </strong>
                       {isLiveInUserApp ? (
                         <Tag color="success">{t("inUse")}</Tag>
                       ) : isBoundButClosed ? (
-                        <Tag color="warning">{t("bindedClosed")}</Tag>
+                        <Tag color="warning">{t("connectedOff")}</Tag>
                       ) : definition.status === "published" ? (
-                        <Tag>{t("unbound")}</Tag>
+                        <Tag>{t("notConnected")}</Tag>
                       ) : isRevoked ? (
-                        <Tag color="error">{t("unableToBindAfterRecovery")}</Tag>
+                        <Tag color="error">{t("revokedRestoreToConnect")}</Tag>
                       ) : (
                         <Tag>
                           {definition.status === "disabled"
-                            ? t("disabledUnableToBind")
-                            : t("youCanBindItAfter")}
+                            ? t("disabledCannotConnect")
+                            : t("connectAfterPublish")}
                         </Tag>
                       )}
                     </div>
                     {isLiveInUserApp ? (
                       <>
                         <p>
-                          {t("endUserAccess")}
+                          {t("endUserAccessPrefix")}
                           <code>/app</code>
-                          {t("youWillUseThisAgent")}
+                          {t("endUserAccessSuffix")}
                           {currentPublishedRevision
-                            ? t("currentVersion", currentPublishedRevision)
+                            ? t("currentVersionParen", currentPublishedRevision)
                             : ""}
                           。
                         </p>
                         <Space wrap size={6}>
                           <Button size="small" href="/app">
-                            {t("openUserApp2")}
+                            {t("openUserAppTrailing")}
                             <ExportOutlined />
                           </Button>
                           <Button
@@ -2928,7 +2921,7 @@ function AgentHistory({
                             icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
                             onClick={copyAppLink}
                           >
-                            {copiedWorkbenchLink ? t("copyedLink") : t("copyAppLink")}
+                            {copiedWorkbenchLink ? t("linkCopied") : t("copyAppLink")}
                           </Button>
                           {onOpenUserAppSettings && (
                             <Button
@@ -2936,7 +2929,7 @@ function AgentHistory({
                               type="link"
                               onClick={() => guardNavigation(onOpenUserAppSettings)}
                             >
-                              {t("userSettings2")}
+                              {t("userAppSettingsArrow")}
                             </Button>
                           )}
                         </Space>
@@ -2944,11 +2937,11 @@ function AgentHistory({
                     ) : isBoundButClosed ? (
                       <>
                         <p>
-                          {t("thisAgentHasBeenStrapped", " ")}
+                          {t("connectedButAppOff", " ")}
                           <code>/app</code>
-                          {t("and")}
+                          {t("andJoiner")}
                           <code>/</code>
-                          {t("returns")}
+                          {t("return404")}
                         </p>
                         {onOpenUserAppSettings && (
                           <Button
@@ -2956,16 +2949,16 @@ function AgentHistory({
                             type="primary"
                             onClick={() => guardNavigation(onOpenUserAppSettings)}
                           >
-                            {t("goToOpenUser")}
+                            {t("goTurnOnUserApp")}
                           </Button>
                         )}
                       </>
                     ) : definition.status === "published" ? (
                       <>
                         <p>
-                          {t("theCurrentSelfCarriedUser")}
+                          {t("userAppCurrentlyUsingPrefix")}
                           <strong>{currentBoundAgentName}</strong>
-                          {t("ifYouWantToBe")}
+                          {t("userAppCurrentlyUsingSuffix")}
                         </p>
                         <Space wrap size={6}>
                           {canManage && onUpdateUserApp && (
@@ -2978,7 +2971,7 @@ function AgentHistory({
                                 setRebindOpen(true);
                               }}
                             >
-                              {t("setAsUser2")}
+                              {t("setAsUserAppAgent")}
                             </Button>
                           )}
                           {onOpenUserAppSettings && (
@@ -2987,35 +2980,35 @@ function AgentHistory({
                               type="link"
                               onClick={() => guardNavigation(onOpenUserAppSettings)}
                             >
-                              {t("viewUserSettings")}
+                              {t("viewUserAppSettings")}
                             </Button>
                           )}
                         </Space>
                       </>
                     ) : isRevoked ? (
-                      <p>{t("thisAgentHasBeenWithdrawn")}</p>
+                      <p>{t("revokedCannotConnect")}</p>
                     ) : (
-                      <p>{t("youCanOnlyBindYour")}</p>
+                      <p>{t("onlyPublishedCanConnect")}</p>
                     )}
                   </div>
 
                   <div className="user-app-delivery-row">
                     <div className="user-app-delivery-head">
-                      <strong>{t("publicApiV1Threads")}</strong>
+                      <strong>{t("publicApiThreads")}</strong>
                       <Tag color={isRevoked ? "error" : "default"}>
                         {definition.status === "published"
-                          ? t("allApiKeyCallable")
+                          ? t("allApiKeysCanCall")
                           : isRevoked
-                            ? t("unableToCall2")
-                            : t("toBePublished")}
+                            ? t("revokedNotCallableDot")
+                            : t("pendingPublish")}
                       </Tag>
                     </div>
                     {definition.status === "published" ? (
                       <>
                         <p>
-                          {t("callInWhenCreatingThe")}
+                          {t("callerPassesPrefix")}
                           <code>agentDefinitionId{t === zh && <>: &quot;{id}&quot;</>}</code>
-                          {t("canBeCalledAndIs", " ")}
+                          {t("callerPassesSuffix", " ")}
                         </p>
                         <div>
                           <Button
@@ -3023,25 +3016,25 @@ function AgentHistory({
                             icon={copiedAgentId ? <CheckOutlined /> : <CopyOutlined />}
                             onClick={copyAgentId}
                           >
-                            {copiedAgentId ? t("copyedAgentId") : t("copyAgentId2")}
+                            {copiedAgentId ? t("agentIdCopied") : t("copyAgentId")}
                           </Button>
                         </div>
                       </>
                     ) : isRevoked ? (
-                      <p>{t("thisAgentHasBeenWithdrawn2")}</p>
+                      <p>{t("revokedNoApiCalls")}</p>
                     ) : (
-                      <p>{t("onceReleasedYouCanBe")}</p>
+                      <p>{t("callableAfterPublish")}</p>
                     )}
                   </div>
                 </div>
               </Card>
 
               <Card
-                title={t("userWelcomePagePreview")}
+                title={t("userAppWelcomePreview")}
                 extra={
                   isLiveInUserApp ? (
                     <Button size="small" type="link" href="/app">
-                      {t("openUserApp2")}
+                      {t("openUserAppTrailing")}
                       <ExportOutlined />
                     </Button>
                   ) : undefined
@@ -3151,13 +3144,13 @@ function AgentHistory({
         <div className="agent-versions-workspace">
           <Card
             title={t("versionHistory")}
-            extra={<span className="agent-muted-text">{t("suspendVersionTabToView")}</span>}
+            extra={<span className="agent-muted-text">{t("hoverVersionForRawId")}</span>}
           >
             {isDraftDirty && (
               <Alert
                 type="info"
                 showIcon
-                title={t("currentlyThereAreUnsavedDraft")}
+                title={t("unsavedDraftBlocksAction")}
                 style={{ marginBottom: 12 }}
               />
             )}
@@ -3188,12 +3181,12 @@ function AgentHistory({
                         }
                       >
                         <span>
-                          {t("replacedEarlierDraftsNo", entry.items.length)}
+                          {t("supersededDraftsCollapsedPrefix", entry.items.length)}
                           {first?.revision}
-                          {t("version")}
-                          {entry.items.length > 1 ? t("version2", last?.revision) : ""}）
+                          {t("versionSuffix")}
+                          {entry.items.length > 1 ? t("versionRangeTo", last?.revision) : ""}）
                         </span>
-                        <span>{isExpanded ? t("putItAway") : t("expand2")}</span>
+                        <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
                       </button>
                       {isExpanded && (
                         <ul className="agent-rev-timeline agent-rev-nested">
@@ -3257,12 +3250,12 @@ function AgentHistory({
                         }
                       >
                         <span>
-                          {t("collapsededMiddleDraftNo", entry.items.length)}
+                          {t("collapsedMiddleDraftsPrefix", entry.items.length)}
                           {first?.revision}
-                          {t("version")}
-                          {entry.items.length > 1 ? t("version2", last?.revision) : ""}）
+                          {t("versionSuffix")}
+                          {entry.items.length > 1 ? t("versionRangeTo", last?.revision) : ""}）
                         </span>
-                        <span>{isExpanded ? t("putItAway") : t("expand2")}</span>
+                        <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
                       </button>
                       {isExpanded && (
                         <ul className="agent-rev-timeline agent-rev-nested">
@@ -3341,16 +3334,16 @@ function AgentHistory({
           <Card
             title={
               safeActiveData
-                ? t("versionDetailsAndComparisons", safeActiveData.revision)
+                ? t("versionDetailsAndCompare", safeActiveData.revision)
                 : t("versionDetails")
             }
           >
             <div className="agent-diff-toolbar">
               <div className="agent-diff-pickers">
                 <label className="agent-field agent-inline-picker">
-                  <span>{t("currentView")}</span>
+                  <span>{t("currentlyViewing")}</span>
                   <select
-                    aria-label={t("currentViewVersion")}
+                    aria-label={t("currentlyViewingVersion")}
                     value={activeRevisionId ?? ""}
                     onChange={(event) => setSelected(event.target.value)}
                   >
@@ -3384,7 +3377,7 @@ function AgentHistory({
                         checked={onlyChanged}
                         onChange={(event) => setOnlyChanged(event.target.checked)}
                       />
-                      <span>{t("onlySeeDifferentFields")}</span>
+                      <span>{t("diffFieldsOnly")}</span>
                     </label>
                     <Button
                       size="small"
@@ -3395,7 +3388,7 @@ function AgentHistory({
                         setComparison(prevActive);
                       }}
                     >
-                      {t("diagonal")}
+                      {t("swap")}
                     </Button>
                   </>
                 )}
@@ -3405,24 +3398,21 @@ function AgentHistory({
                     disabled={accessState.status !== "confirmed"}
                     onClick={() => exportYaml(safeActiveData.id)}
                   >
-                    {t("exportThisVersionYaml")}
+                    {t("exportVersionYaml")}
                   </Button>
                 )}
               </Space>
             </div>
 
             {hideDraftForRevalidation ? (
-              <Spin aria-label={t("draftAccessRightsAreBeing")} />
+              <Spin aria-label={t("reviewingDraftAccess")} />
             ) : active.isError ? (
               <Alert type="error" showIcon title={displayError(active.error, t)} />
             ) : safeActiveData ? (
               <div className="agent-diff-body">
-                <section
-                  className="agent-notes-banner"
-                  aria-label={t("versionDescriptionFullText")}
-                >
+                <section className="agent-notes-banner" aria-label={t("versionNoteFullText")}>
                   <div className="agent-notes-banner-head">
-                    <strong>{t("versionDescription2")}</strong>
+                    <strong>{t("versionNote")}</strong>
                     <Space size={8} wrap>
                       <RevisionLabel
                         revisionId={safeActiveData.id}
@@ -3437,7 +3427,7 @@ function AgentHistory({
                   <pre className="agent-notes-pre">
                     {safeActiveData.versionNotes?.trim()
                       ? safeActiveData.versionNotes
-                      : t("noVersionOfTheNote")}
+                      : t("noVersionNote")}
                   </pre>
                 </section>
                 <RevisionContent
@@ -3452,7 +3442,7 @@ function AgentHistory({
             {compare.isError && (
               <Alert type="error" showIcon title={displayError(compare.error, t)} />
             )}
-            {compare.isFetching && <Spin aria-label={t("readingComparisonVersion")} />}
+            {compare.isFetching && <Spin aria-label={t("loadingComparisonVersion")} />}
           </Card>
         </div>
       )}
@@ -3488,9 +3478,9 @@ function AgentHistory({
       {pendingDiscardAction && (
         <Modal
           open
-          title={t("abandonTheCurrentUnsavedDraft")}
-          okText={t("discardTheChangeAndContinue")}
-          cancelText={t("continueEdit")}
+          title={t("discardUnsavedDraftTitle")}
+          okText={t("discardAndContinue")}
+          cancelText={t("keepEditing")}
           okButtonProps={{
             danger: true,
             disabled: pendingDiscardAction.kind === "switch" && writeLocked,
@@ -3498,7 +3488,7 @@ function AgentHistory({
           onCancel={() => setPendingDiscardAction(undefined)}
           onOk={confirmDiscardAction}
         >
-          <p>{t("theNewDraftThatIs")}</p>
+          <p>{t("discardUnsavedDraftBody")}</p>
         </Modal>
       )}
 
@@ -3506,8 +3496,8 @@ function AgentHistory({
       {canManage && deactivateOpen && (
         <Modal
           open
-          title={t("confirmDeactivated", displayedName)}
-          okText={t("confirmDisablement")}
+          title={t("confirmDisableAgent", displayedName)}
+          okText={t("confirmDisable")}
           cancelText={t("cancel")}
           okButtonProps={{ danger: true, disabled: baselineLocked, title: baselineLockReason }}
           confirmLoading={busy}
@@ -3523,7 +3513,7 @@ function AgentHistory({
                 api.deactivateAgentDefinition(id, {
                   expectedGeneration: definition.generation,
                 }),
-              t("itHasBeenDisabledThe"),
+              t("disabledRunsContinue"),
             )
           }
         >
@@ -3532,8 +3522,8 @@ function AgentHistory({
               <Alert
                 type="warning"
                 showIcon
-                title={t("theAgentIsBeingUsed")}
-                description={t("pleaseReplaceTheBinderOr")}
+                title={t("agentUsedByUserApp")}
+                description={t("changeUserAppFirst")}
                 action={
                   onOpenUserAppSettings ? (
                     <Button
@@ -3543,13 +3533,13 @@ function AgentHistory({
                         guardNavigation(onOpenUserAppSettings);
                       }}
                     >
-                      {t("goToUserSettings")}
+                      {t("goToUserAppSettings")}
                     </Button>
                   ) : undefined
                 }
               />
             )}
-            <p>{t("whenDisabledTheOpenApi")}</p>
+            <p>{t("disableConsequence")}</p>
             {mutation.error && (
               <Alert
                 type="error"
@@ -3564,7 +3554,7 @@ function AgentHistory({
                         guardNavigation(onOpenUserAppSettings);
                       }}
                     >
-                      {t("goToUserSettings")}
+                      {t("goToUserAppSettings")}
                     </Button>
                   ) : undefined
                 }
@@ -3578,8 +3568,8 @@ function AgentHistory({
       {canManage && revokeWork && (
         <Modal
           open
-          title={t("confirmUndoingVersion", revokeWork.revision)}
-          okText={t("confirmUndo")}
+          title={t("confirmRevokeVersion", revokeWork.revision)}
+          okText={t("confirmRevoke")}
           cancelText={t("cancel")}
           confirmLoading={busy}
           okButtonProps={{
@@ -3600,7 +3590,7 @@ function AgentHistory({
                   expectedGeneration: revokeWork.generation,
                   reason: reason.trim(),
                 }),
-              t("otherOrganiser"),
+              t("versionRevoked"),
             )
           }
         >
@@ -3609,8 +3599,8 @@ function AgentHistory({
               <Alert
                 type="warning"
                 showIcon
-                title={t("theAgentIsBeingUsed")}
-                description={t("undosTheCurrentVersionOf")}
+                title={t("agentUsedByUserApp")}
+                description={t("revokeLiveFirstReconnect")}
                 action={
                   onOpenUserAppSettings ? (
                     <Button
@@ -3620,16 +3610,16 @@ function AgentHistory({
                         guardNavigation(onOpenUserAppSettings);
                       }}
                     >
-                      {t("goToUserSettings")}
+                      {t("goToUserAppSettings")}
                     </Button>
                   ) : undefined
                 }
               />
             )}
-            <p>{t("undosThatCannotBeRestored")}</p>
-            {revokeWork.current && <p>{t("thisIsTheCurrentVersion")}</p>}
+            <p>{t("revokeIrreversible")}</p>
+            {revokeWork.current && <p>{t("revokeCurrentWarning")}</p>}
             <label className="agent-field" htmlFor={reasonId}>
-              <span>{t("reasonForSettingAsideUp")}</span>
+              <span>{t("revokeReason")}</span>
               <Input.TextArea
                 id={reasonId}
                 rows={3}
@@ -3638,7 +3628,7 @@ function AgentHistory({
               />
             </label>
             <div className="agent-muted-text agent-mono" style={{ marginTop: 4 }}>
-              {t("bytes3", utf8ByteLength(reason.trim()))}
+              {t("revokeReasonBytes", utf8ByteLength(reason.trim()))}
             </div>
             {mutation.error && (
               <Alert
@@ -3654,7 +3644,7 @@ function AgentHistory({
                         guardNavigation(onOpenUserAppSettings);
                       }}
                     >
-                      {t("goToUserSettings")}
+                      {t("goToUserAppSettings")}
                     </Button>
                   ) : undefined
                 }
@@ -3688,10 +3678,10 @@ function AgentHistory({
             })
               .then(() => {
                 setRebindOpen(false);
-                setNotice(adminNotice("userHasSwitchedTo", displayedName));
+                setNotice(adminNotice("userAppSwitched", displayedName));
               })
               .catch((caught: unknown) => {
-                setRebindError(errorNotice(caught, adminNotice("toggleUserEndBindingFailed")));
+                setRebindError(errorNotice(caught, adminNotice("userAppSwitchError")));
               })
               .finally(() => {
                 setRebindBusy(false);
@@ -3717,7 +3707,7 @@ function AgentHistory({
           write={(request) =>
             writeBaseline(() => {
               if (!publishableHistory(publishTarget.revisionId))
-                throw new Error(t("thisVersionIsCurrentlyUnpublished"));
+                throw new Error(t("versionNotPublishable"));
               return request();
             })
           }
@@ -3851,9 +3841,9 @@ function RevisionHistoryRow({
       <div className="agent-rev-item-top">
         <RevisionLabel revisionId={item.id} info={info} fallbackStatus={item.status} />
         <Space size={4} wrap>
-          {isSuperseded ? <Tag>{t("replaced")}</Tag> : <RevisionStatus status={item.status} />}
-          {isRevokedCurrent && <Tag>{t("currentVersionBeforeUndoing")}</Tag>}
-          {isCurrent && <Tag color="success">{t("live")}</Tag>}
+          {isSuperseded ? <Tag>{t("superseded")}</Tag> : <RevisionStatus status={item.status} />}
+          {isRevokedCurrent && <Tag>{t("currentVersionBeforeRevoke")}</Tag>}
+          {isCurrent && <Tag color="success">{t("currentlyLive")}</Tag>}
         </Space>
       </div>
       <div className="agent-rev-item-meta">
@@ -3865,18 +3855,18 @@ function RevisionHistoryRow({
       <div className="agent-rev-item-sections">
         {item.changedSections === undefined
           ? item.revision === 1
-            ? t("initialVersion2")
-            : t("previousUncomparisonableVersion")
+            ? t("initialVersionPlain")
+            : t("noPreviousVersionToCompare")
           : item.changedSections.length === 0
-            ? t("noConfigurationChanges")
+            ? t("noConfigChanges")
             : t(
-                "change2",
+                "changesLabel",
                 item.changedSections.map((section) => sectionLabels(t)[section]).join("、"),
               )}
       </div>
       <Space wrap size={6} className="agent-rev-item-actions">
         <Button size="small" type="link" aria-pressed={isSelected} onClick={onSelect}>
-          {t("viewVersion2", item.revision)}
+          {t("viewVersionN", item.revision)}
         </Button>
         {canManage && !definitionRevoked && (
           <Button size="small" disabled={busy || editLocked} onClick={onEdit}>
@@ -3886,8 +3876,8 @@ function RevisionHistoryRow({
         {canManage &&
           canPublishAgentRevision(item, isCurrent ? item.id : undefined) &&
           (definitionRevoked ? (
-            <Tooltip title={t("agentHasBeenWithdrawnPlease")}>
-              <Button size="small" disabled title={t("agentHasBeenWithdrawnPlease")}>
+            <Tooltip title={t("agentRevokedRestoreToLive")}>
+              <Button size="small" disabled title={t("agentRevokedRestoreToLive")}>
                 {t("publishThisVersion")}
               </Button>
             </Tooltip>
@@ -3954,7 +3944,7 @@ function CompareSelect({
   const { t } = useAdminCopy();
   return (
     <label className="agent-field agent-inline-picker">
-      <span>{t("contrastVersion")}</span>
+      <span>{t("compareVersion")}</span>
       <select
         value={comparison === activeId ? "" : comparison}
         onChange={(event) => onCompare(event.target.value)}
@@ -3978,33 +3968,33 @@ function CompareSelect({
 const contentLabels = (t: AdminTranslate = zh): Record<keyof AgentRevisionContentDto, string> => ({
   displayName: t("displayName"),
   description: t("description"),
-  avatarRef: t("headerCitation"),
-  welcomeMessage: t("welcomeWords"),
-  suggestedQuestions: t("recommendations"),
-  operatorInstructions: t("agentCommand"),
+  avatarRef: t("avatarReference"),
+  welcomeMessage: t("welcomeMessage"),
+  suggestedQuestions: t("suggestedQuestions"),
+  operatorInstructions: t("agentInstructions"),
   harnessPrompt: t("harnessPrompt"),
   model: t("model"),
-  tools: t("tools2"),
-  skillVersions: t("takeYourselfSkill"),
-  includeTenantSkills: t("collapseSpace"),
+  tools: t("tools"),
+  skillVersions: t("bundledSkills"),
+  includeTenantSkills: t("mergeWorkspaceSkills"),
   sandboxTemplateId: t("sandboxTemplate"),
-  sandboxIdleAction: t("sandboxFreePolicy"),
+  sandboxIdleAction: t("sandboxIdleBehavior"),
   browserEnabled: t("sandboxBrowser"),
   memory: t("longTermMemory"),
 });
 
 const sectionLabels = (t: AdminTranslate = zh): Record<AgentRevisionSection, string> => ({
-  instructions: t("command2"),
+  instructions: t("instructions"),
   model: t("model"),
-  tools: t("tools2"),
+  tools: t("tools"),
   skills: "Skill",
   sandbox: "Sandbox",
   memory: t("memory"),
-  display: t("showInformation"),
+  display: t("displayInfo"),
 });
 
 function notesSummary(value: string | undefined, t: AdminTranslate = zh): string {
-  const notes = value?.trim().replace(/\s+/gu, " ") || t("noVersionOfTheNote");
+  const notes = value?.trim().replace(/\s+/gu, " ") || t("noVersionNote");
   const characters = Array.from(notes);
   return characters.length > 100 ? `${characters.slice(0, 100).join("")}…` : notes;
 }
@@ -4017,9 +4007,9 @@ function contentText(
   if (field === "harnessPrompt" && value === undefined) {
     return HARNESS_DEFAULT_DISPLAY_LABEL(t);
   }
-  if (value === undefined || value === "") return t("unset");
+  if (value === undefined || value === "") return t("notSet");
   if (typeof value === "string") return value;
-  if (typeof value === "boolean") return value ? t("enable") : t("doNotEnable");
+  if (typeof value === "boolean") return value ? t("enable") : t("notEnabledOption");
   return JSON.stringify(value, null, 2);
 }
 
@@ -4056,7 +4046,7 @@ function BoundedFieldDiff({
     return (
       <section
         className="agent-diff-fulltext-pane"
-        aria-label={t("fullTextOf", label, displayedRevision)}
+        aria-label={t("versionFullTextWithPrefix", label, displayedRevision)}
       >
         <Space wrap size={8}>
           <Button
@@ -4064,17 +4054,17 @@ function BoundedFieldDiff({
             type={viewMode === "target" ? "primary" : "default"}
             onClick={() => setViewMode("target")}
           >
-            {t("fullTextOf2", targetRevision)}
+            {t("versionFullText", targetRevision)}
           </Button>
           <Button
             size="small"
             type={viewMode === "base" ? "primary" : "default"}
             onClick={() => setViewMode("base")}
           >
-            {t("fullTextOf2", baseRevision)}
+            {t("versionFullText", baseRevision)}
           </Button>
           <Button size="small" onClick={() => setViewMode("diff")}>
-            {t("returnsDifferenceView")}
+            {t("backToDiffView")}
           </Button>
         </Space>
         <pre>{displayedText}</pre>
@@ -4084,11 +4074,11 @@ function BoundedFieldDiff({
 
   return (
     <div>
-      <section className="agent-code-diff" aria-label={t("difference", label)}>
+      <section className="agent-code-diff" aria-label={t("diffWithPrefix", label)}>
         {diff.rows.map((row) =>
           row.kind === "fold" ? (
             <div key={row.key} className="agent-diff-fold-row">
-              {t("collapsededLineWithoutChangingContext", row.omittedLines)}
+              {t("collapsedUnchangedLines", row.omittedLines)}
             </div>
           ) : (
             <div key={row.key} className={`agent-diff-line is-${row.kind}`}>
@@ -4105,27 +4095,22 @@ function BoundedFieldDiff({
         <div className="agent-diff-truncation-bar">
           <span>
             {diff.truncatedLines > 0
-              ? t(
-                  "showedFormerLineOmittedLine",
-                  diff.rows.length,
-                  diff.truncatedLines,
-                  diff.totalDiffLines,
-                )
-              : t("allValidDifferencesShownOf", diff.rows.length, diff.foldedContextLines)}
+              ? t("diffTruncated", diff.rows.length, diff.truncatedLines, diff.totalDiffLines)
+              : t("diffAllShown", diff.rows.length, diff.foldedContextLines)}
           </span>
           <Space wrap size={6}>
             {diff.truncatedLines > 0 && !expanded && (
               <Button size="small" onClick={() => setExpanded(true)}>
-                {t("expandMoreDifferences")}
+                {t("showMoreDiff")}
               </Button>
             )}
             {expanded && (
               <Button size="small" onClick={() => setExpanded(false)}>
-                {t("collapseDifferences")}
+                {t("hideDiff")}
               </Button>
             )}
             <Button size="small" onClick={() => setViewMode("target")}>
-              {t("viewSingleFull")}
+              {t("viewSingleVersion")}
             </Button>
           </Space>
         </div>
@@ -4162,7 +4147,7 @@ function RevisionContent({
     : allDisplayableFields;
 
   if (comparison && changedFields.length === 0 && onlyChanged) {
-    return <Empty description={t("thereAreNoDifferencesBetween")} />;
+    return <Empty description={t("noDifferenceBetweenVersions")} />;
   }
   return (
     <div className="agent-revision-content">
@@ -4170,9 +4155,9 @@ function RevisionContent({
         <div className="agent-diff-summary-bar">
           <Typography.Text type="secondary">
             {onlyChanged
-              ? t("showsOnlyFieldsThatAre", comparison.revision, changedFields.length)
+              ? t("onlyDiffFieldsFromVersion", comparison.revision, changedFields.length)
               : t(
-                  "comparesWithWithChanges",
+                  "comparingVersions",
                   revision.revision,
                   comparison.revision,
                   changedFields.length,
@@ -4197,7 +4182,7 @@ function RevisionContent({
               <strong>{contentLabels(t)[field]}</strong>
               {comparison && (
                 <Tag color={isChanged ? "warning" : "default"}>
-                  {isChanged ? t("difference2") : t("noChange")}
+                  {isChanged ? t("different") : t("unchanged")}
                 </Tag>
               )}
             </div>
@@ -4215,7 +4200,7 @@ function RevisionContent({
                 <div>
                   {comparison && (
                     <span className="agent-compare-version-label">
-                      {t("agentDefinitionsLabel2", revision.revision)}
+                      {t("versionN", revision.revision)}
                     </span>
                   )}
                   <pre>{contentText(field, currentVal, t)}</pre>
@@ -4223,7 +4208,7 @@ function RevisionContent({
                 {comparison && (
                   <div>
                     <span className="agent-compare-version-label">
-                      {t("agentDefinitionsLabel2", comparison.revision)}
+                      {t("versionN", comparison.revision)}
                     </span>
                     <pre>{contentText(field, baseVal, t)}</pre>
                   </div>

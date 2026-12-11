@@ -27,7 +27,7 @@ export class AgentReadRecovery {
         const cancel = () => abort(signal.reason);
         signal.addEventListener("abort", cancel, { once: true });
         const timeout = setTimeout(
-          () => abort(new Error(legacy("backstageRequestTimedPleaseTry"))),
+          () => abort(new Error(legacy("adminRequestTimeout"))),
           AGENT_REQUIRED_READ_TIMEOUT_MS,
         );
         cleanup = () => {
@@ -52,7 +52,7 @@ type AccessStatus = "confirmed" | "pending" | "disconnected" | "revoked";
 type HistoryReadState = "pending" | "disconnected";
 type WriteKind = "baseline" | "draft" | "evaluation";
 
-const draftBaselineLock = (t: AdminTranslate = zh) => t("pleaseSaveOrAbandonThe");
+const draftBaselineLock = (t: AdminTranslate = zh) => t("saveOrDiscardDraftFirst");
 
 type AccessSnapshot = {
   readonly status: AccessStatus;
@@ -70,8 +70,8 @@ export function agentWriteLock(
   t: AdminTranslate = zh,
 ): string | undefined {
   if (kind === "baseline" && state.draftDirty) return draftBaselineLock(t);
-  if (state.status !== "confirmed") return t("theCurrentAccessIsNot");
-  if (state.writing) return t("submittedPleaseWaitForOperation");
+  if (state.status !== "confirmed") return t("accessUnconfirmed");
+  if (state.writing) return t("submittingWait");
   return undefined;
 }
 
@@ -197,7 +197,7 @@ export class AgentAccess {
           this.update();
           return result;
         }
-        throw new Error(legacy("sessionsOrPrivilegesHaveBeen"));
+        throw new Error(legacy("sessionChangedDiscarded"));
       });
     } catch (error) {
       if (current()) {
@@ -234,7 +234,7 @@ export class AgentAccess {
   writeLock(scope: string, kind: WriteKind): string | undefined {
     return this.isCurrent(scope)
       ? agentWriteLock(this.snapshot, kind)
-      : legacy("sessionsOrPrivilegesHaveBeen2");
+      : legacy("sessionOrPermissionChanged");
   }
 
   async write<T>(
@@ -265,10 +265,10 @@ export class AgentAccess {
     onError?: (error: unknown) => void,
     { revokeOnAuthDenied = true } = {},
   ) {
-    if (!this.isCurrent(scope)) throw new Error(legacy("sessionsOrPrivilegesHaveBeen2"));
+    if (!this.isCurrent(scope)) throw new Error(legacy("sessionOrPermissionChanged"));
     try {
       const result = await request();
-      if (!this.isCurrent(scope)) throw new Error(legacy("sessionsOrPrivilegesHaveBeen"));
+      if (!this.isCurrent(scope)) throw new Error(legacy("sessionChangedDiscarded"));
       return result;
     } catch (error) {
       if (this.isCurrent(scope)) {

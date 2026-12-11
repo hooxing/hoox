@@ -77,11 +77,11 @@ function SessionLaunchPage(
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title={t("launchEvaluationRun")}
-          description={t("selectTheEvaluationSetAnd")}
+          title={t("startEvaluationRun")}
+          description={t("launchSubtitle")}
           parent={{ label: t("evaluationSuites"), onBack: props.onBack }}
         />
-        <Alert type="error" showIcon title={t("pleaseReEnterAndRefresh")} />
+        <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh2")} />
       </div>
     );
   }
@@ -268,7 +268,7 @@ function EvaluationLaunchForm({
       guard.run(
         () => {
           const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite(suiteId), t);
-          if (targetPayload.length === 0) throw new Error(t("pleaseAddAtLeastOne"));
+          if (targetPayload.length === 0) throw new Error(t("addAtLeastOneTarget"));
           return api.launchBatches(suiteId, {
             expectedContentVersion: suite.contentVersion,
             targets: targetPayload,
@@ -338,12 +338,10 @@ function EvaluationLaunchForm({
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
-        title={t("launchEvaluationRun")}
-        description={t("selectTheEvaluationSetTo")}
+        title={t("startEvaluationRun")}
+        description={t("launchCompareHint")}
         parent={{
-          label: initialSuiteId
-            ? (suiteDetail?.name ?? t("detailsOfTheAssessment"))
-            : t("evaluationSuites"),
+          label: initialSuiteId ? (suiteDetail?.name ?? t("suiteDetails")) : t("evaluationSuites"),
           onBack,
         }}
         actions={
@@ -357,9 +355,7 @@ function EvaluationLaunchForm({
             }
             onClick={() => launchMutation.mutate()}
           >
-            {launchedResult
-              ? t("launchedEnteringTheResultsMatrix")
-              : t("launchEvaluationRunTargets", targets.length)}
+            {launchedResult ? t("startedOpeningMatrix") : t("startRunTargets", targets.length)}
           </Button>
         }
       />
@@ -367,11 +363,11 @@ function EvaluationLaunchForm({
         <Alert
           type="success"
           showIcon
-          title={t("approvalsSuccessfullyLaunched", launchedResult.result.batches.length)}
+          title={t("batchesStarted", launchedResult.result.batches.length)}
           description={
             <Space orientation="vertical" size={6}>
               <span>
-                {t("batchId")}
+                {t("batchIdColon")}
                 {t === zh
                   ? launchedResult.result.batches.map((b) => b.batchId).join("、")
                   : launchedResult.result.batches.map((b) => (
@@ -379,7 +375,7 @@ function EvaluationLaunchForm({
                     ))}
               </span>
               {launchedResult.result.missingTools.length > 0 && (
-                <span>{t("nintendoSomeTargetsLackThe")}</span>
+                <span>{t("someTargetsMissingTools")}</span>
               )}
             </Space>
           }
@@ -407,8 +403,8 @@ function EvaluationLaunchForm({
         <Alert
           type="warning"
           showIcon
-          title={t("evaluationSetVersionUpdatedTo", conflictVersion)}
-          description={t("theLaunchMustBePreceded")}
+          title={t("suiteVersionUpdated", conflictVersion)}
+          description={t("mustSyncLatestSnapshot")}
           action={
             <Button
               size="small"
@@ -417,7 +413,7 @@ function EvaluationLaunchForm({
                 await suiteDetailQuery.refetch();
               }}
             >
-              {t("refreshTheLatestVersion")}
+              {t("refreshLatest")}
             </Button>
           }
         />
@@ -427,27 +423,25 @@ function EvaluationLaunchForm({
         <div className="eval-launch-main">
           <section
             className="eval-redesign-panel eval-launch-card"
-            aria-label={t("stepSelectEvaluationSet")}
+            aria-label={t("step1SelectSuite")}
           >
             <div className="eval-launch-card-head">
-              <strong>{t("selectionEvaluationSuite")}</strong>
-              <Typography.Text type="secondary">
-                {t("stapleCurrentContentVersionAnd")}
-              </Typography.Text>
+              <strong>{t("step1SelectSuiteNumbered")}</strong>
+              <Typography.Text type="secondary">{t("snapshotFixedAtStart")}</Typography.Text>
             </div>
             <div className="eval-launch-card-body">
               {suitesQuery.isLoading ? (
                 <Spin />
               ) : (
                 <Select
-                  aria-label={t("selectEvaluationSet")}
-                  placeholder={t("pleaseSelectAnActiveEvaluation")}
+                  aria-label={t("selectEvaluationSuite")}
+                  placeholder={t("selectActiveSuite")}
                   style={{ width: "100%" }}
                   virtual={false}
                   value={suiteId || undefined}
                   options={activeSuites.map((item) => ({
                     value: item.suiteId,
-                    label: t("vExample", item.name, item.contentVersion, item.caseCount),
+                    label: t("suiteOptionCases", item.name, item.contentVersion, item.caseCount),
                   }))}
                   onChange={(value) => {
                     setSuiteId(value ?? "");
@@ -461,20 +455,20 @@ function EvaluationLaunchForm({
                 <div className="eval-suite-meta-box">
                   <Space wrap size={12}>
                     <Tag className="eval-mono">v{suiteDetail.contentVersion}</Tag>
-                    <span>{t("validExample", suiteDetail.caseCount)}</span>
+                    <span>{t("validCasesColon", suiteDetail.caseCount)}</span>
                     {suiteDetail.contentAccess && (
                       <span>
-                        {t("reviewModel")}
+                        {t("judgeModelColon")}
                         <strong className="eval-mono">
                           {suiteDetail.reviewer
                             ? `${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`
-                            : t("unconfiguratedOnlyCertaintyAssertion")}
+                            : t("judgeNotConfigured")}
                         </strong>
                       </span>
                     )}
                   </Space>
                   {!suiteDetail.permissions.canLaunch && (
-                    <Alert type="warning" showIcon title={t("theCurrentAccountNumberDoes")} />
+                    <Alert type="warning" showIcon title={t("noPermissionRunSuiteAdmin")} />
                   )}
                 </div>
               )}
@@ -483,18 +477,18 @@ function EvaluationLaunchForm({
 
           <section
             className="eval-redesign-panel eval-launch-card"
-            aria-label={t("stepChoosingTheTarget")}
+            aria-label={t("step2SelectTargets")}
           >
             <div className="eval-launch-card-head">
-              <strong>{t("selectionOfTestedAgentWith", MAX_LAUNCH_TARGETS)}</strong>
+              <strong>{t("step2SelectTargetsNumbered", MAX_LAUNCH_TARGETS)}</strong>
               <Typography.Text type="secondary">
-                {t("selected3", targets.length, MAX_LAUNCH_TARGETS)}
+                {t("selectedOfMax", targets.length, MAX_LAUNCH_TARGETS)}
               </Typography.Text>
             </div>
             <div className="eval-launch-card-body">
               <div className="eval-target-picker">
                 <Select
-                  aria-label={t("target")}
+                  aria-label={t("targetAgent")}
                   placeholder={t("selectAgent")}
                   showSearch={{ optionFilterProp: "label" }}
                   virtual={false}
@@ -516,11 +510,9 @@ function EvaluationLaunchForm({
                   }}
                 />
                 <Select
-                  aria-label={t("objective")}
+                  aria-label={t("targetVersion")}
                   placeholder={
-                    pickerDefinitionId
-                      ? t("selectDraftOrPublishedVersion")
-                      : t("pleaseSelectAgentFirst")
+                    pickerDefinitionId ? t("selectDraftOrPublished") : t("selectAgentFirst")
                   }
                   disabled={!pickerDefinitionId}
                   loading={revisionsQuery.isLoading}
@@ -547,7 +539,7 @@ function EvaluationLaunchForm({
               </div>
 
               {targets.length === 0 ? (
-                <Typography.Text type="secondary">{t("theTargetHasNotBeen")}</Typography.Text>
+                <Typography.Text type="secondary">{t("noTargetsYet")}</Typography.Text>
               ) : (
                 <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                   {targets.map((target) => {
@@ -585,13 +577,13 @@ function EvaluationLaunchForm({
                         </div>
                         {missing.length > 0 && (
                           <div className="eval-missing-tools-note" role="note">
-                            {t("toolsMissingEarlyWarning")}
+                            {t("missingToolsWarning")}
                             {missing
                               .map((item) =>
-                                t("impactOnInstance", item.toolName, item.affectedCaseCount),
+                                t("missingToolAffects", item.toolName, item.affectedCaseCount),
                               )
                               .join("、")}
-                            {t("launchWillNotBeStopped")}
+                            {t("missingToolsStartAllowed")}
                           </div>
                         )}
                       </div>
@@ -603,21 +595,19 @@ function EvaluationLaunchForm({
           </section>
 
           <details className="eval-redesign-panel eval-launch-card">
-            <summary className="eval-launch-card-head">
-              {t("advancedImplementationParameters")}
-            </summary>
+            <summary className="eval-launch-card-head">{t("advancedExecution")}</summary>
             <div className="eval-launch-card-body eval-launch-params">
               <div className="eval-field">
-                <span>{t("maximumSingleBatch")}</span>
+                <span>{t("maxBatchConcurrencyRange")}</span>
                 <InputNumber
-                  aria-label={t("maximumSingleBatchSimultaneousDistribution")}
+                  aria-label={t("maxBatchConcurrency")}
                   min={1}
                   max={32}
                   value={maxConcurrency}
                   onChange={(value) => setMaxConcurrency(value ?? 1)}
                 />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t("theActualScheduleIsSimultaneously")}
+                  {t("schedulingGlobalLimit")}
                 </Typography.Text>
               </div>
             </div>
@@ -626,14 +616,14 @@ function EvaluationLaunchForm({
 
         <aside
           className="eval-redesign-panel eval-launch-summary"
-          aria-label={t("runPreCheckAndPre")}
+          aria-label={t("preflightAndEstimate")}
         >
           <Typography.Title level={4} style={{ marginTop: 0 }}>
-            {t("runPreCheckAndPre")}
+            {t("preflightAndEstimate")}
           </Typography.Title>
 
           {previewQuery.isFetching ? (
-            <Spin aria-label={t("preCheckingApprovals")} />
+            <Spin aria-label={t("preflightingBatch")} />
           ) : previewQuery.isError ? (
             <Alert
               type={isContentVersionConflict(previewQuery.error) ? "warning" : "error"}
@@ -642,7 +632,7 @@ function EvaluationLaunchForm({
               action={
                 isContentVersionConflict(previewQuery.error) ? (
                   <Button size="small" onClick={() => void suiteDetailQuery.refetch()}>
-                    {t("refreshTheLatestVersion")}
+                    {t("refreshLatest")}
                   </Button>
                 ) : undefined
               }
@@ -650,39 +640,39 @@ function EvaluationLaunchForm({
           ) : preview ? (
             <dl className="eval-summary-dl">
               <div>
-                <dt>{t("evaluationVersion")}</dt>
+                <dt>{t("suiteVersion")}</dt>
                 <dd className="eval-mono">v{preview.suiteVersion}</dd>
               </div>
               <div>
-                <dt>{t("validUseOfCases")}</dt>
+                <dt>{t("validCaseCount")}</dt>
                 <dd className="eval-mono">{preview.totalCases}</dd>
               </div>
               <div>
-                <dt>{t("numberOfOperationsPlanned")}</dt>
+                <dt>{t("plannedRuns")}</dt>
                 <dd className="eval-mono">{preview.totalRuns}</dd>
               </div>
               <div>
-                <dt>{t("toolMissingEarlyWarning")}</dt>
-                <dd>{t("entry", preview.missingTools.length)}</dd>
+                <dt>{t("missingToolsWarningTitle")}</dt>
+                <dd>{t("itemCount", preview.missingTools.length)}</dd>
               </div>
               <div>
-                <dt>{t("referenceToOperationalUsageAnd")}</dt>
+                <dt>{t("referenceRunUsageCost")}</dt>
                 <dd className="eval-mono">
                   {preview.estimate
                     ? `${formatUsageTokens(preview.estimate.runUsage, t)} · ${formatUsageCosts(preview.estimate.runUsage, t)}`
-                    : t("noHistoricalComparableSamplesAvailable")}
+                    : t("noComparableHistory")}
                 </dd>
               </div>
               <div>
-                <dt>{t("referenceEvaluationUsageAndCosts")}</dt>
+                <dt>{t("referenceJudgeUsageCost")}</dt>
                 <dd className="eval-mono">
                   {preview.estimate
                     ? `${formatUsageTokens(preview.estimate.reviewUsage, t)} · ${formatUsageCosts(preview.estimate.reviewUsage, t)}`
-                    : t("noHistoricalComparableSamplesAvailable")}
+                    : t("noComparableHistory")}
                 </dd>
               </div>
               <div>
-                <dt>{t("referenceAverageDelay")}</dt>
+                <dt>{t("referenceAverageLatency")}</dt>
                 <dd className="eval-mono">
                   {preview.estimate
                     ? `${formatLatencyMs(preview.estimate.averageLatencyMs)} (${formatCoverageBadge(preview.estimate.latencyCoverage, t)})`
@@ -691,10 +681,10 @@ function EvaluationLaunchForm({
               </div>
             </dl>
           ) : (
-            <Typography.Text type="secondary">{t("selectTheEvaluationSetAnd2")}</Typography.Text>
+            <Typography.Text type="secondary">{t("preflightHintAddTarget")}</Typography.Text>
           )}
 
-          <Alert type="warning" showIcon title={t("theEvaluationWillIndeedCall")} />
+          <Alert type="warning" showIcon title={t("realCallWarning")} />
 
           {launchMutation.isError && conflictVersion === undefined && (
             <Alert type="error" showIcon title={displayError(launchMutation.error, t)} />

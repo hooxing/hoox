@@ -48,7 +48,7 @@ type TrajectoryEventContent = NonNullable<VisibleTrajectoryEvent["content"]>;
 const laneLabels = (t: AdminTranslate = zh): Readonly<Record<TrajectoryEvent["lane"], string>> => ({
   run: t("run"),
   model: t("model"),
-  tool: t("tools2"),
+  tool: t("tools"),
 });
 
 function isStreamingDeltaEvent(event: TrajectoryEvent): boolean {
@@ -72,16 +72,16 @@ function formatDeltaGroupSummary(
     else otherCount += 1;
   }
   if (thinkingCount === 0 && otherCount === 0) {
-    return t("messageIncrementBarDefaultFolding", messageCount);
+    return t("messageDeltasCollapsed", messageCount);
   }
   if (messageCount === 0 && otherCount === 0) {
-    return t("thinkIncrementBarDefaultFold", thinkingCount);
+    return t("thinkingDeltasCollapsed", thinkingCount);
   }
   const parts: string[] = [];
-  if (thinkingCount > 0) parts.push(t("thinkIncrement", thinkingCount));
-  if (messageCount > 0) parts.push(t("messageIncrement", messageCount));
-  if (otherCount > 0) parts.push(t("otherIncrement", otherCount));
-  return t("fluidIncrementOfBarsDefault", deltaEvents.length, parts.join("、"));
+  if (thinkingCount > 0) parts.push(t("thinkingDeltasCount", thinkingCount));
+  if (messageCount > 0) parts.push(t("messageDeltasCount", messageCount));
+  if (otherCount > 0) parts.push(t("otherDeltasCount", otherCount));
+  return t("streamDeltasCollapsed", deltaEvents.length, parts.join("、"));
 }
 
 function copyToClipboard(text: string) {
@@ -102,7 +102,7 @@ function describeToolArgsMismatch(
     if (JSON.stringify(actualVal) !== JSON.stringify(expectedVal)) {
       diffs.push(
         t(
-          "fieldInconsistentExpectedPhysicallyPassed",
+          "fieldMismatch",
           key,
           JSON.stringify(expectedVal),
           actualVal === undefined ? t("argumentNotProvided") : JSON.stringify(actualVal),
@@ -132,28 +132,32 @@ function FailedAssertionComparison({
   if (assertion.kind === "text_contains" || assertion.kind === "text_regex") {
     const expectedText =
       assertion.kind === "text_contains"
-        ? `${assertion.negate ? t("otherOrganiser2") : t("organisation2")}「${assertion.value}」`
-        : t("reciprocal", assertion.negate ? t("doesNotMatch") : t("matches"), assertion.pattern);
-    const actualText = finalReply ?? t("noFinalResponseAvailable");
+        ? `${assertion.negate ? t("doesNotContain") : t("contains")}「${assertion.value}」`
+        : t(
+            "containsRegex",
+            assertion.negate ? t("doesNotMatch") : t("matches"),
+            assertion.pattern,
+          );
+    const actualText = finalReply ?? t("noFinalReply");
     const missNote =
       assertion.kind === "text_contains"
         ? assertion.negate
-          ? t("noStatementAdoptedTheProhibited", assertion.value)
-          : t("notAdoptedExpectedTextWas", assertion.value)
+          ? t("notPassedForbiddenText", assertion.value)
+          : t("notPassedMissingText", assertion.value)
         : assertion.negate
-          ? t("notSpecifiedUltimatelyHitThe", assertion.pattern)
-          : t("notSpecifiedFinalReplyDoes", assertion.pattern);
+          ? t("notPassedForbiddenRegex", assertion.pattern)
+          : t("notPassedRegexNoMatch", assertion.pattern);
     return (
-      <section className="eval-assertion-comparison" aria-label={t("itSMoreDetailedThan")}>
+      <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("expectations")}</strong>
+            <strong>{t("expectedColon")}</strong>
           </div>
           <pre className="eval-diff-box is-expected">{expectedText}</pre>
         </div>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("actualComparisonToTextFinal")}</strong>
+            <strong>{t("actualComparedText")}</strong>
             {finalReply && (
               <Button size="small" type="link" onClick={() => copyToClipboard(finalReply)}>
                 {t("copyActualContent")}
@@ -169,13 +173,13 @@ function FailedAssertionComparison({
 
   if (assertion.kind === "tool_called") {
     const expectedText = assertion.negate
-      ? t("expectedUncalledTool", assertion.toolName)
-      : t("expectedCallTool", assertion.toolName);
+      ? t("expectedToolNotCalled", assertion.toolName)
+      : t("expectedToolCalled", assertion.toolName);
     return (
-      <section className="eval-assertion-comparison" aria-label={t("itSMoreDetailedThan")}>
+      <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("expectations")}</strong>
+            <strong>{t("expectedColon")}</strong>
           </div>
           <pre className="eval-diff-box is-expected">{expectedText}</pre>
         </div>
@@ -187,10 +191,10 @@ function FailedAssertionComparison({
             <pre className="eval-diff-box is-actual">
               {actualToolCalls.length > 0
                 ? actualToolCalls.map((call) => call.toolName).join("、")
-                : t("noToolCalledForThis")}
+                : t("noToolsCalledThisRun")}
             </pre>
           ) : (
-            <div className="eval-diff-fallback">{t("theCurrentInterfaceHasNot")}</div>
+            <div className="eval-diff-fallback">{t("toolDetailsNotReturned")}</div>
           )}
         </div>
       </section>
@@ -210,7 +214,7 @@ function FailedAssertionComparison({
         : undefined;
     const diffNote = toolNotCalled
       ? t(
-          "noCallForToolDetected",
+          "toolNotDetected",
           assertion.toolName,
           actualToolCalls?.map((call) => call.toolName).join("、") || t("noToolCalls"),
         )
@@ -218,35 +222,35 @@ function FailedAssertionComparison({
         ? describeToolArgsMismatch(assertion.expectedArgs, availableArgs[0], t)
         : undefined;
     return (
-      <section className="eval-assertion-comparison" aria-label={t("itSMoreDetailedThan")}>
+      <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("expectedParametersTools", assertion.toolName)}</strong>
+            <strong>{t("expectedArgsForTool", assertion.toolName)}</strong>
           </div>
           <pre className="eval-diff-box is-expected">{expectedJson}</pre>
         </div>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("actualCallParameters")}</strong>
+            <strong>{t("actualCallArgs")}</strong>
             {actualJson && (
               <Button size="small" type="link" onClick={() => copyToClipboard(actualJson)}>
-                {t("copyActualParameters")}
+                {t("copyActualArgs")}
               </Button>
             )}
           </div>
           {actualJson || toolNotCalled ? (
             <pre className="eval-diff-box is-actual">
-              {actualJson ?? t("unrecruitedTool", assertion.toolName)}
+              {actualJson ?? t("toolNotCalledParen", assertion.toolName)}
             </pre>
           ) : (
             <div className="eval-diff-fallback">
-              {t("theActualToolParametersHave", " ")}
+              {t("argsDetailsNotReturned1", " ")}
               <code className="eval-mono">{assertion.toolName}</code>
-              {t("stepByStepReconciliationOf")}
+              {t("argsDetailsNotReturned2")}
             </div>
           )}
           {actualJson && argsMissing && (
-            <div className="eval-diff-fallback">{t("theEvidenceOfTheParameters")}</div>
+            <div className="eval-diff-fallback">{t("someArgsEvidenceUnavailable")}</div>
           )}
         </div>
         {diffNote && <div className="eval-diff-miss-note">{diffNote}</div>}
@@ -255,18 +259,18 @@ function FailedAssertionComparison({
   }
 
   if (assertion.kind === "artifact_exists") {
-    const expectedText = `${assertion.name ? t("productNameIs", assertion.name) : t("atLeastOutput")}${assertion.type ? t("type", assertion.type) : ""}`;
+    const expectedText = `${assertion.name ? t("artifactNameIs", assertion.name) : t("atLeastOneDeliverable")}${assertion.type ? t("typeSuffix", assertion.type) : ""}`;
     return (
-      <section className="eval-assertion-comparison" aria-label={t("itSMoreDetailedThan")}>
+      <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("expectations2")}</strong>
+            <strong>{t("expectedArtifactColon")}</strong>
           </div>
           <pre className="eval-diff-box is-expected">{expectedText}</pre>
         </div>
         <div className="eval-diff-row">
           <div className="eval-diff-label">
-            <strong>{t("actualDeliverables")}</strong>
+            <strong>{t("actualDeliverablesColon")}</strong>
           </div>
           {actualArtifacts !== undefined ? (
             <pre className="eval-diff-box is-actual">
@@ -276,10 +280,10 @@ function FailedAssertionComparison({
                       item.mediaType ? `${item.name} (${item.mediaType})` : item.name,
                     )
                     .join("\n")
-                : t("noOutputProducedForThis")}
+                : t("noDeliverablesThisRun")}
             </pre>
           ) : (
-            <div className="eval-diff-fallback">{t("theCurrentInterfaceHasNot2")}</div>
+            <div className="eval-diff-fallback">{t("artifactDetailsNotReturned")}</div>
           )}
         </div>
       </section>
@@ -288,16 +292,16 @@ function FailedAssertionComparison({
 
   // model_score
   return (
-    <section className="eval-assertion-comparison" aria-label={t("itSMoreDetailedThan")}>
+    <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
       <div className="eval-diff-row">
         <div className="eval-diff-label">
-          <strong>{t("ratingMatch")}</strong>
+          <strong>{t("scoreComparisonColon")}</strong>
         </div>
         <div className="eval-diff-score-line eval-mono">
-          <span>{t("expectingMinimumScoreAqx", assertion.minimumScore.toFixed(2))}</span>
+          <span>{t("expectedMinScore", assertion.minimumScore.toFixed(2))}</span>
           <span>·</span>
           <span>
-            {t("actualScore")}
+            {t("actualScoreColon")}
             {score !== undefined ? score.toFixed(2) : "—"}
           </span>
         </div>
@@ -439,7 +443,7 @@ export function EvaluationResultDrawer({
       );
     } catch (caught) {
       if (!isAuthDenied(caught)) {
-        setDownloadError(errorNotice(caught, adminNotice("failedToDownloadProtectedAttachments")));
+        setDownloadError(errorNotice(caught, adminNotice("protectedDownloadError")));
       }
     }
   }
@@ -519,21 +523,21 @@ export function EvaluationResultDrawer({
               {outcomeLabels(t)[detail.outcome]}
             </Tag>
             {detail.score !== undefined && (
-              <Tag className="eval-mono">{t("rating2", detail.score.toFixed(2))}</Tag>
+              <Tag className="eval-mono">{t("scoreN", detail.score.toFixed(2))}</Tag>
             )}
           </Space>
         ) : (
-          t("detailsOfTheEvaluationResults")
+          t("evaluationResultDetails")
         )
       }
       footer={
         <div className="eval-drawer-footer">
           <Space>
             <Button size="small" disabled={!canPrev} onClick={onPrev}>
-              {t("previousExample")}
+              {t("previousCase")}
             </Button>
             <Button size="small" disabled={!canNext} onClick={onNext}>
-              {t("nextExample")}
+              {t("nextCase")}
             </Button>
           </Space>
           <Space>
@@ -545,7 +549,7 @@ export function EvaluationResultDrawer({
                   onOpenRun(runTenantId, detail.run?.runId ?? "");
                 }}
               >
-                {t("debugInRunningRecords")}
+                {t("debugInRuns")}
               </Button>
             )}
             <Button onClick={onClose}>{t("close")}</Button>
@@ -562,7 +566,7 @@ export function EvaluationResultDrawer({
         />
       ) : !detail ? (
         <div className="eval-redesign-state">
-          <Spin aria-label={t("loadingDetailsOfCaseResults")} />
+          <Spin aria-label={t("loadingCaseResult")} />
         </div>
       ) : (
         <Space
@@ -573,7 +577,7 @@ export function EvaluationResultDrawer({
         >
           <div className="eval-drawer-meta">
             <span className="eval-target-inline">
-              {t("objectives")}
+              {t("targetColon")}
               <strong>
                 {agentName ??
                   (t === zh ? (column?.target.definitionId ?? "—") : t("agentNameUnavailable"))}
@@ -591,20 +595,20 @@ export function EvaluationResultDrawer({
               ) : null}
             </span>
             <span>
-              {t("batch2")}
+              {t("batchColon")}
               <code className="eval-mono">
                 <Identifier value={detail.batchId} />
               </code>
             </span>
             <span>
-              {t("example")}
+              {t("caseColon")}
               <code className="eval-mono">
                 <Identifier value={detail.caseId} />
               </code>
             </span>
             {detail.run && (
               <span>
-                {t("associatedOperations")}
+                {t("linkedRunColon")}
                 <code className="eval-mono">
                   <Identifier value={detail.run.runId} />
                 </code>
@@ -612,27 +616,27 @@ export function EvaluationResultDrawer({
             )}
           </div>
 
-          <section className="eval-kv-strip" aria-label={t("singleCaseOperationAndEvaluation")}>
+          <section className="eval-kv-strip" aria-label={t("caseRunAndJudgeMetrics")}>
             <div className="eval-kv-item">
-              <small>{t("averageDelay")}</small>
+              <small>{t("averageLatency")}</small>
               <strong className="eval-mono">
                 {formatLatencyMs(detail.metrics.averageLatencyMs)}
               </strong>
               <span>{formatCoverageBadge(detail.metrics.latencyCoverage, t)}</span>
             </div>
             <div className="eval-kv-item">
-              <small>{t("modelGenerationTimeConsuming")}</small>
+              <small>{t("modelGenerationTime")}</small>
               <strong className="eval-mono">
                 {formatLatencyMs(detail.run?.modelGenerationMs ?? null)}
               </strong>
             </div>
             <div className="eval-kv-item">
-              <small>{t("runToken")}</small>
+              <small>{t("runTokens")}</small>
               <strong className="eval-mono">{formatUsageTokens(detail.metrics.runUsage, t)}</strong>
               <span>{formatUsageCosts(detail.metrics.runUsage, t)}</span>
             </div>
             <div className="eval-kv-item">
-              <small>{t("reviewTokenAndCosts")}</small>
+              <small>{t("judgeTokensAndCost")}</small>
               <strong className="eval-mono">
                 {formatUsageTokens(detail.metrics.reviewUsage, t)}
               </strong>
@@ -649,17 +653,17 @@ export function EvaluationResultDrawer({
             />
           )}
 
-          <section aria-label={t("finalDeterminations")}>
+          <section aria-label={t("assertionResults")}>
             <div className="eval-drawer-section-head">
               <Typography.Title level={5} style={{ margin: 0 }}>
-                {t("accusatoryDecision", detail.assertions.length)}
+                {t("assertionResultsCount", detail.assertions.length)}
               </Typography.Title>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t("failureToConcludeThatExpectations")}
+                {t("failedAssertionsAutoExpand")}
               </Typography.Text>
             </div>
             {detail.assertions.length === 0 ? (
-              <Typography.Text type="secondary">{t("thisExampleDoesNotConfigure")}</Typography.Text>
+              <Typography.Text type="secondary">{t("noAssertionsConfigured")}</Typography.Text>
             ) : (
               <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
                 {detail.assertions.map((item) => {
@@ -694,7 +698,7 @@ export function EvaluationResultDrawer({
                             <Tag>{assertionKindLabels(t)[snapshotAssertion.kind]}</Tag>
                           )}
                           {item.score !== undefined && (
-                            <span className="eval-mono">{t("rating2", item.score.toFixed(2))}</span>
+                            <span className="eval-mono">{t("scoreN", item.score.toFixed(2))}</span>
                           )}
                         </Space>
                         {item.reasonCode && (
@@ -719,7 +723,7 @@ export function EvaluationResultDrawer({
                           )}
                           {explanation && (
                             <div className="eval-reason-box">
-                              <strong>{t("groundsForDetermination")}</strong>
+                              <strong>{t("reasonColon")}</strong>
                               {explanation.reason}
                             </div>
                           )}
@@ -746,7 +750,7 @@ export function EvaluationResultDrawer({
                           )}
                         </>
                       ) : (
-                        <div className="eval-redacted-box">{t("thereAreNoAccessRights")}</div>
+                        <div className="eval-redacted-box">{t("assertionDetailsRedacted")}</div>
                       )}
                     </div>
                   );
@@ -755,16 +759,16 @@ export function EvaluationResultDrawer({
             )}
           </section>
 
-          <section aria-label={t("enterAndFinalResponse")}>
+          <section aria-label={t("inputAndFinalReply")}>
             <Typography.Title level={5} style={{ marginTop: 0 }}>
-              {t("inputsAttachmentsAndFinalResponses")}
+              {t("inputAttachmentsFinalReply")}
             </Typography.Title>
             {detail.contentAccess ? (
               <Space orientation="vertical" style={{ width: "100%" }} size={10}>
                 {detail.content.source && (
                   <Tag>
                     {t(
-                      "importSourceSpaceSessionRun",
+                      "importSourceLine",
                       detail.content.source.origin,
                       detail.content.source.tenantId,
                       " ",
@@ -774,20 +778,20 @@ export function EvaluationResultDrawer({
                   </Tag>
                 )}
                 <div className="eval-io-block">
-                  <div className="eval-io-head">{t("enterASnapshotWithAn")}</div>
+                  <div className="eval-io-head">{t("caseInputSnapshot")}</div>
                   <div className="eval-io-body">{detail.content.inputText || t("emptyInput")}</div>
                 </div>
                 {detail.content.attachments.length > 0 && (
                   <div className="eval-io-block">
                     <div className="eval-io-head">
-                      {t("cacheAttachment", detail.content.attachments.length)}
+                      {t("snapshotAttachments", detail.content.attachments.length)}
                     </div>
                     <div className="eval-io-body">
                       <Space wrap>
                         {detail.content.attachments.map((att) =>
                           att.kind === "protected_copy" ? (
                             <Space key={att.copyId} size={4}>
-                              <Tag>{t("protectedCopyB", att.name, att.sizeBytes)}</Tag>
+                              <Tag>{t("protectedCopySize", att.name, att.sizeBytes)}</Tag>
                               <Button
                                 size="small"
                                 onClick={() => void handleDownloadAttachment(att.copyId, att.name)}
@@ -831,44 +835,44 @@ export function EvaluationResultDrawer({
                   <div className="eval-io-body">
                     {detail.content.finalReply ??
                       (detail.content.replyBasis === "unjudged"
-                        ? t("thisScoreIsNotSupported")
-                        : t("thisOperationDoesNotProduce"))}
+                        ? t("noEvidenceNoReply")
+                        : t("noTextReplyThisRun"))}
                   </div>
                   {detail.content.replyBasis === "historical" && (
                     <div className="eval-io-body" role="note">
-                      {t("thisHistoricalResultDoesNot")}
+                      {t("historicalReplyNote")}
                     </div>
                   )}
                 </div>
               </Space>
             ) : (
-              <div className="eval-redacted-box">{t("noTextAccessRunContent")}</div>
+              <div className="eval-redacted-box">{t("contentHiddenNoAccess")}</div>
             )}
           </section>
 
-          <section aria-label={t("executeTracks")}>
+          <section aria-label={t("executionTrace")}>
             <div className="eval-drawer-section-head">
               <div>
                 <Typography.Title level={5} style={{ margin: 0 }}>
-                  {t("executeTracks")}
+                  {t("executionTrace")}
                 </Typography.Title>
                 {trajectory && totalDeltaCount > 0 && (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("defaultToShowOnlyKey", visibleEvents.length, totalDeltaCount, " ")}
+                    {t("traceDefaultSummary", visibleEvents.length, totalDeltaCount, " ")}
                   </Typography.Text>
                 )}
               </div>
               <Space wrap size={8}>
                 {trajectory && totalDeltaCount > 0 && (
                   <Segmented
-                    aria-label={t("trajectoriesShowParticleSize")}
+                    aria-label={t("traceGranularity")}
                     size="small"
                     value={trajMode}
                     onChange={(value) => setTrajMode(value as "key" | "all")}
                     options={[
-                      { label: t("criticalSteps", visibleEvents.length), value: "key" },
+                      { label: t("keySteps", visibleEvents.length), value: "key" },
                       {
-                        label: t("fluidIncrement", visibleEvents.length + totalDeltaCount),
+                        label: t("withStreamingDeltas", visibleEvents.length + totalDeltaCount),
                         value: "all",
                       },
                     ]}
@@ -876,7 +880,7 @@ export function EvaluationResultDrawer({
                 )}
                 {detail.run && detail.run.attempts.length > 1 && (
                   <Select
-                    aria-label={t("selectExecutionRecord")}
+                    aria-label={t("selectRunRecord")}
                     size="small"
                     style={{ minWidth: 220 }}
                     value={
@@ -887,7 +891,7 @@ export function EvaluationResultDrawer({
                     options={detail.run.attempts.map((attempt, index) => ({
                       value: attempt.attemptId,
                       label: t(
-                        "executeRecord",
+                        "runRecordN",
                         index + 1,
                         evidenceStatusInfo(t)[attempt.evidenceStatus].label,
                       ),
@@ -904,7 +908,7 @@ export function EvaluationResultDrawer({
 
             {trajectoryQuery.isLoading ? (
               <div className="eval-redesign-state">
-                <Spin aria-label={t("loadingExecutionTracks")} />
+                <Spin aria-label={t("loadingTrace")} />
               </div>
             ) : trajectoryQuery.isError && !authRejected ? (
               <Alert
@@ -927,12 +931,10 @@ export function EvaluationResultDrawer({
                 )}
 
                 {allEvents.length === 0 ? (
-                  <Typography.Text type="secondary">
-                    {t("theCurrentExecutionRecordsUndisguised")}
-                  </Typography.Text>
+                  <Typography.Text type="secondary">{t("noTraceEvents")}</Typography.Text>
                 ) : (
                   <>
-                    <section className="eval-traj-lanes" aria-label={t("anOverviewOfTheThree")}>
+                    <section className="eval-traj-lanes" aria-label={t("threeLaneOverview")}>
                       {(["run", "model", "tool"] as const).map((lane) => {
                         const laneEvents = visibleEvents.filter((ev) => ev.lane === lane);
                         const total = Math.max(visibleEvents.length, 1);
@@ -995,16 +997,16 @@ export function EvaluationResultDrawer({
                               <strong className="eval-mono">{ev.kind}</strong>
                               <span className="eval-traj-summary">
                                 {content?.toolName
-                                  ? t("tools3", content.toolName)
+                                  ? t("toolLabel", content.toolName)
                                   : content?.modelId
-                                    ? t("model4", content.modelId)
+                                    ? t("modelN", content.modelId)
                                     : content?.text
                                       ? content.text.slice(0, 60)
                                       : content?.reasoning
                                         ? content.reasoning.slice(0, 60)
                                         : trajectory.contentAccess
                                           ? (ev.callId ?? "—")
-                                          : t("theTextHasBeenDeallergized")}
+                                          : t("contentRedactedParen")}
                               </span>
                               <span className="eval-mono eval-traj-time">
                                 {formatTimestamp(ev.occurredAt, localeOf(t))}
@@ -1019,8 +1021,8 @@ export function EvaluationResultDrawer({
                                 ) : (
                                   <Typography.Text type="secondary">
                                     {trajectory.contentAccess
-                                      ? t("thereWasNoAdditionalLoad")
-                                      : t("noTextAccessTheEvent")}
+                                      ? t("noExtraPayload")
+                                      : t("eventContentHidden")}
                                   </Typography.Text>
                                 )}
                               </div>
@@ -1045,7 +1047,7 @@ export function EvaluationResultDrawer({
                                   ? (ev.content as TrajectoryEventContent | undefined)
                                   : undefined;
                               const deltaPayload =
-                                content?.text ?? content?.reasoning ?? t("noTextLoad");
+                                content?.text ?? content?.reasoning ?? t("noTextPayload");
                               return (
                                 <div key={`${ev.sequence}-${ev.kind}`}>
                                   <span className="eval-mono">#{ev.sequence}</span>{" "}
@@ -1053,7 +1055,7 @@ export function EvaluationResultDrawer({
                                   <span>
                                     {trajectory.contentAccess
                                       ? deltaPayload
-                                      : t("theTextHasBeenDeallergized")}
+                                      : t("contentRedactedParen")}
                                   </span>
                                 </div>
                               );
@@ -1069,7 +1071,7 @@ export function EvaluationResultDrawer({
                         loading={loadingMore}
                         onClick={() => void loadMoreTrajectory()}
                       >
-                        {t("loadMoreTrackEvents")}
+                        {t("loadMoreTraceEvents")}
                       </Button>
                     )}
                   </>

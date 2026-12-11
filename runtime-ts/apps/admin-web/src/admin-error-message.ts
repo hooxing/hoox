@@ -1,7 +1,7 @@
 import { AdminApiError } from "./api.js";
 import { type AdminTranslate, legacy, type AdminMessageKey, zh } from "./i18n/copy.js";
 
-export const ADMIN_OPERATION_FAILED_MESSAGE = legacy("theOperationIsNotComplete");
+export const ADMIN_OPERATION_FAILED_MESSAGE = legacy("actionIncompleteRefresh");
 
 const errorLabels: Readonly<Record<string, AdminMessageKey>> = {
   INVALID_REQUEST: "invalidRequest",
@@ -35,7 +35,7 @@ const errorLabels: Readonly<Record<string, AdminMessageKey>> = {
 export function adminErrorMessage(
   reason: unknown,
   t: AdminTranslate = zh,
-  fallback = t("theOperationIsNotComplete"),
+  fallback = t("actionIncompleteRefresh"),
 ): string {
   if (!(reason instanceof AdminApiError)) return fallback;
   if (t === zh) return reason.message;

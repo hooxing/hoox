@@ -104,17 +104,15 @@ function formatProviderRouteHint(
 ): string {
   const name = webProviderDisplayName(provider, t);
   if (keyDraft.clearing) {
-    return t("theKeyIsMarkedAnd", name);
+    return t("keyMarkedClearedBlocked", name);
   }
   if (keyDraft.input.trim() !== "") {
-    return savedConfigured
-      ? t("replacesTheNewlyEnteredKey", name)
-      : t("enteredTheKeyEnabledBy", name);
+    return savedConfigured ? t("keyWillBeReplaced", name) : t("keyEnteredWillEnable", name);
   }
   if (savedConfigured) {
-    return role === "search" ? t("searchTheInternetWithAnd", name) : t("useToExtractTheMain", name);
+    return role === "search" ? t("searchToolWith", name) : t("fetchToolWith", name);
   }
-  return t("apiKeyNeedsToBe", name);
+  return t("keyRequiredToEnable", name);
 }
 
 function RefreshIcon() {
@@ -312,7 +310,7 @@ export function WebToolsWorkspace({
     queryKey: WEB_TOOLS_QUERY_KEY,
     queryFn: () => {
       if (typeof api.getWebToolsConfiguration !== "function") {
-        throw new AdminApiError(t("webToolConfigurationInterfaceIs"), 503, true);
+        throw new AdminApiError(t("webToolsApiUnavailable"), 503, true);
       }
       return api.getWebToolsConfiguration();
     },
@@ -442,7 +440,7 @@ export function WebToolsWorkspace({
         const provider = k.startsWith("apiKey:") ? (k.slice(7) as WebProvider) : undefined;
         if (
           provider !== undefined &&
-          v.startsWith(t("enabled6")) &&
+          v.startsWith(t("whenEnabled")) &&
           provider !== nextSearch &&
           provider !== nextFetch
         ) {
@@ -548,9 +546,7 @@ export function WebToolsWorkspace({
               operation,
               ok: true,
               message:
-                operation === "search"
-                  ? t("searchConnectionTestThrough")
-                  : t("captureConnectionTestWith"),
+                operation === "search" ? t("searchConnectionPassed") : t("fetchConnectionPassed"),
               usedUnsavedKey: apiKeyToSend !== undefined,
             },
           },
@@ -657,15 +653,15 @@ export function WebToolsWorkspace({
         const name = webProviderDisplayName(provider, t);
         const roleLabel =
           missingForSearch && missingForFetch
-            ? t("webSearchAndPageCapture")
+            ? t("searchAndFetch")
             : missingForSearch
               ? t("webSearch")
               : t("webFetch");
         mark(
           `apiKey:${provider}`,
           draft.keys[provider].clearing
-            ? t("hasBeenSelectedForIn", name, roleLabel)
-            : t("enablesSelectedForPleaseFill", name, roleLabel),
+            ? t("keyCannotClearWhileEnabled", name, roleLabel)
+            : t("keyRequiredWhileEnabled", name, roleLabel),
         );
       }
     }
@@ -714,12 +710,10 @@ export function WebToolsWorkspace({
         }
         return next;
       });
-      showToast(
-        saved.enabled ? t("webToolConfigurationSavedAnd") : t("cannotInitialiseEvolutionSMail3"),
-      );
+      showToast(saved.enabled ? t("webToolsSaved") : t("webToolsSavedOff"));
     } catch (reason) {
       setSaveBanner({
-        title: t("saveFailed"),
+        title: t("saveError"),
         detail: adminErrorMessage(reason, t),
       });
     } finally {
@@ -737,7 +731,7 @@ export function WebToolsWorkspace({
       <div className="admin-page agent-page-wide workspace-page wt-stage" ref={stageRef}>
         <WorkspacePageHead
           title={t("webTools")}
-          description={t("configuresTheAgentWebSearch")}
+          description={t("webToolsSubtitle")}
           actions={
             <>
               {" "}
@@ -757,7 +751,7 @@ export function WebToolsWorkspace({
                   disabled={saving}
                   onClick={handleReset}
                 >
-                  {t("revertChange")}
+                  {t("revertChanges")}
                 </button>
               )}
               {draft && serverConfig && hasReadApi && (
@@ -780,8 +774,8 @@ export function WebToolsWorkspace({
               <div className="mc-inline-alert-lead">
                 <AlertCircleIcon />
                 <div>
-                  <strong>{t("requirePlatformAdministratorPermissions")}</strong>
-                  <p>{t("theWebToolConfigurationAnd")}</p>
+                  <strong>{t("platformAdminRequired")}</strong>
+                  <p>{t("webToolsAdminOnly")}</p>
                 </div>
               </div>
             </section>
@@ -790,11 +784,11 @@ export function WebToolsWorkspace({
               <div className="mc-inline-alert-lead">
                 <AlertCircleIcon />
                 <div>
-                  <strong>{t("cannotReadWebToolConfiguration")}</strong>
+                  <strong>{t("webToolsLoadError")}</strong>
                   <p>
                     {hasReadApi
                       ? adminErrorMessage(configQuery.error, t)
-                      : t("controlInterfaceIsNotAvailable")}
+                      : t("controlApiUnavailable")}
                   </p>
                 </div>
               </div>
@@ -810,9 +804,9 @@ export function WebToolsWorkspace({
             </section>
           )
         ) : serverConfig === undefined || draft === undefined ? (
-          <section className="mc-default-model-bar is-empty" aria-label={t("loadingOfWebTools")}>
+          <section className="mc-default-model-bar is-empty" aria-label={t("webToolsLoadingAria")}>
             <LoaderIcon />
-            <span>{t("readingWebToolConfiguration")}</span>
+            <span>{t("loadingWebToolsConfig")}</span>
           </section>
         ) : (
           <form
@@ -850,9 +844,9 @@ export function WebToolsWorkspace({
                     </span>
                     <div className="wt-master-copy">
                       <div className="mc-provider-title-row">
-                        <h2>{t("platformWebBasedTool")}</h2>
+                        <h2>{t("platformWebTools")}</h2>
                         <span className="admin-pill admin-pill-muted">
-                          {draft.enabled ? t("enabled") : t("off")}
+                          {draft.enabled ? t("enabled") : t("statusOff")}
                         </span>
                         {isDirty && <span className="mc-tag mc-tag-warning">{t("unsaved")}</span>}
                       </div>
@@ -870,17 +864,19 @@ export function WebToolsWorkspace({
                                 t,
                               ),
                             )
-                          : t("allAgentsWillNotBe")}
+                          : t("webToolsOffNote")}
                       </p>
                     </div>
                   </div>
                   <label className="wt-switch-control">
-                    <span className="wt-switch-text">{draft.enabled ? t("on") : t("off")}</span>
+                    <span className="wt-switch-text">
+                      {draft.enabled ? t("statusOn") : t("statusOff")}
+                    </span>
                     <span className="wt-switch">
                       <input
                         type="checkbox"
                         role="switch"
-                        aria-label={t("enableWebTool")}
+                        aria-label={t("enableWebTools")}
                         aria-checked={draft.enabled}
                         checked={draft.enabled}
                         disabled={saving}
@@ -891,7 +887,7 @@ export function WebToolsWorkspace({
                             setErrors((current) => {
                               const next: Record<string, string> = {};
                               for (const [k, v] of Object.entries(current)) {
-                                if (!v.startsWith(t("enabled6"))) next[k] = v;
+                                if (!v.startsWith(t("whenEnabled"))) next[k] = v;
                               }
                               return next;
                             });
@@ -908,11 +904,11 @@ export function WebToolsWorkspace({
                 <div className="mc-form-grid-2">
                   <div className="mc-field">
                     <label className="mc-field-label" htmlFor="wt-search-provider">
-                      <span>{t("searchForVendorWebSearch")}</span>
+                      <span>{t("searchProviderWebSearch")}</span>
                     </label>
                     <select
                       id="wt-search-provider"
-                      aria-label={t("searchForVendors")}
+                      aria-label={t("searchProvider")}
                       className="mc-select"
                       value={draft.searchProvider ?? ""}
                       disabled={saving}
@@ -926,7 +922,7 @@ export function WebToolsWorkspace({
                         clearUnselectedEnabledErrors(next, draft.fetchProvider);
                       }}
                     >
-                      <option value="">{t("doNotEnableSearchPage")}</option>
+                      <option value="">{t("noSearchFetchOnly")}</option>
                       {WEB_PROVIDER_CATALOG(t).map((provider) => {
                         const keyDraft = draft.keys[provider.id];
                         const statusText = formatWebProviderKeyOptionStatus(
@@ -952,7 +948,7 @@ export function WebToolsWorkspace({
                       }`}
                     >
                       {draft.searchProvider === null
-                        ? t("ifASearchVendorIs")
+                        ? t("noSearchProviderNote")
                         : formatProviderRouteHint(
                             "search",
                             draft.searchProvider,
@@ -965,11 +961,11 @@ export function WebToolsWorkspace({
 
                   <div className="mc-field">
                     <label className="mc-field-label" htmlFor="wt-fetch-provider">
-                      <span>{t("captureVendorWebFetch")}</span>
+                      <span>{t("fetchProviderWebFetch")}</span>
                     </label>
                     <select
                       id="wt-fetch-provider"
-                      aria-label={t("captureVendor")}
+                      aria-label={t("fetchProvider")}
                       className="mc-select"
                       value={draft.fetchProvider ?? ""}
                       disabled={saving}
@@ -983,7 +979,7 @@ export function WebToolsWorkspace({
                         clearUnselectedEnabledErrors(draft.searchProvider, next);
                       }}
                     >
-                      <option value="">{t("builtInGrabFreeWithout")}</option>
+                      <option value="">{t("builtinFetchFree")}</option>
                       {WEB_FETCH_PROVIDERS.map((providerId) => {
                         const keyDraft = draft.keys[providerId];
                         const statusText = formatWebProviderKeyOptionStatus(
@@ -1009,7 +1005,7 @@ export function WebToolsWorkspace({
                       }`}
                     >
                       {draft.fetchProvider === null
-                        ? t("inlineHttpRealityMarkdownTo")
+                        ? t("builtinFetchHint")
                         : formatProviderRouteHint(
                             "fetch",
                             draft.fetchProvider,
@@ -1026,7 +1022,7 @@ export function WebToolsWorkspace({
                     <label className="mc-field-label" htmlFor="wt-default-result-count">
                       <span>{t("defaultSearchResults")}</span>
                       <span className="mc-field-label-sub">
-                        {t("barDefault", WEB_MAX_RESULT_COUNT, WEB_DEFAULT_RESULT_COUNT)}
+                        {t("resultsRange", WEB_MAX_RESULT_COUNT, WEB_DEFAULT_RESULT_COUNT)}
                       </span>
                     </label>
                     <div className="wt-count-input-group">
@@ -1075,7 +1071,7 @@ export function WebToolsWorkspace({
                                 clearFieldError("defaultResultCount");
                               }}
                             >
-                              {t("bar", count)}
+                              {t("resultsCount", count)}
                             </button>
                           );
                         })}
@@ -1087,7 +1083,7 @@ export function WebToolsWorkspace({
                         message={errors.defaultResultCount}
                       />
                     ) : (
-                      <p className="mc-field-hint">{t("modelUsesThisValueWhen")}</p>
+                      <p className="mc-field-hint">{t("defaultResultsNote")}</p>
                     )}
                   </div>
                 </div>
@@ -1098,7 +1094,7 @@ export function WebToolsWorkspace({
             <div className="wt-section-heading">
               <div>
                 <h2 className="admin-section-title">{t("providerConnection")}</h2>
-                <p>{t("keyYouCanVerifyThe")}</p>
+                <p>{t("keyEncryptedVerifyFirst")}</p>
               </div>
             </div>
 
@@ -1122,11 +1118,11 @@ export function WebToolsWorkspace({
                   serverConfig.enabled && serverConfig.fetchProvider === provider.id;
                 const activeRoleTag =
                   usedForSearch && usedForFetch
-                    ? t("currentSearchAndCapture")
+                    ? t("currentSearchAndFetch")
                     : usedForSearch
                       ? t("currentSearch")
                       : usedForFetch
-                        ? t("currentCapture")
+                        ? t("currentFetch")
                         : undefined;
                 const hasError =
                   fieldErr !== undefined || visibleTestResults.some((item) => !item.ok);
@@ -1134,23 +1130,23 @@ export function WebToolsWorkspace({
                 const disabledTestTitle = willBeConfigured
                   ? undefined
                   : keyDraft.clearing
-                    ? t("markedClearKeyPleaseUndo")
-                    : t("pleaseEnterApiKey");
+                    ? t("clearKeyMarkedFirst")
+                    : t("enterApiKeyFirst");
                 const keyStateLabel = keyDraft.clearing
-                  ? t("toBeCleared")
+                  ? t("keyToBeCleared")
                   : keyDraft.input.trim() !== ""
                     ? savedConfigured
                       ? t("keyToBeReplaced")
-                      : t("toSaveKeys")
+                      : t("keyToBeSaved")
                     : savedConfigured
-                      ? t("savedEncrypted2")
+                      ? t("savedEncrypted")
                       : t("noKeyConfigured");
 
                 return (
                   <article
                     key={provider.id}
                     className={`mc-provider-card${hasError ? " has-card-error" : ""}`}
-                    aria-label={t("webToolConfiguration", provider.displayName)}
+                    aria-label={t("webToolsConfigOf", provider.displayName)}
                   >
                     <div className="wt-provider-card-body">
                       <div className="wt-provider-card-head">
@@ -1166,7 +1162,9 @@ export function WebToolsWorkspace({
                                 <span className="admin-pill admin-pill-lime">{activeRoleTag}</span>
                               )}
                               <span className="mc-tag mc-tag-muted">
-                                {provider.supportsFetch ? t("searchGrab") : t("searchOnly")}
+                                {provider.supportsFetch
+                                  ? t("searchAndFetchLabel")
+                                  : t("searchOnly")}
                               </span>
                             </div>
                             <span className="mc-provider-subline">{provider.summary}</span>
@@ -1189,13 +1187,13 @@ export function WebToolsWorkspace({
                           <div className="mc-field-label">
                             <span>API Key</span>
                             <span className="mc-field-label-sub">
-                              {t("savedEncryptedWithoutExplicitReturn")}
+                              {t("storedEncryptedNotShown")}
                             </span>
                           </div>
                           <div className="mc-secret-masked-row">
                             <span className="mc-secret-masked-value">
                               <LockIcon />
-                              <span>{t("savedEncrypted")}</span>
+                              <span>{t("storedEncryptedMasked")}</span>
                             </span>
                             <div className="wt-secret-row-actions">
                               <button
@@ -1213,7 +1211,7 @@ export function WebToolsWorkspace({
                                   setPendingFocus(fieldKey);
                                 }}
                               >
-                                {t("replacement")}
+                                {t("replace")}
                               </button>
                               <button
                                 type="button"
@@ -1230,7 +1228,7 @@ export function WebToolsWorkspace({
                                   clearFieldError(fieldKey);
                                 }}
                               >
-                                {t("clear2")}
+                                {t("clearSearch")}
                               </button>
                             </div>
                           </div>
@@ -1241,7 +1239,7 @@ export function WebToolsWorkspace({
                             <span>API Key</span>
                           </div>
                           <div className="wt-secret-clearing-row">
-                            <span>{t("savedKeysWillBeCleared")}</span>
+                            <span>{t("savedKeyWillBeCleared")}</span>
                             <div className="wt-secret-row-actions">
                               <button
                                 type="button"
@@ -1304,7 +1302,7 @@ export function WebToolsWorkspace({
                                   clearFieldError(fieldKey);
                                 }}
                               >
-                                {t("keepTheOriginalKey")}
+                                {t("keepExistingKey")}
                               </button>
                             )}
                           </div>
@@ -1322,7 +1320,9 @@ export function WebToolsWorkspace({
                               aria-invalid={fieldErr !== undefined}
                               aria-describedby={fieldErr ? `wt-${provider.id}-key-err` : undefined}
                               placeholder={
-                                savedConfigured ? t("enterANewApiKey2") : provider.keyPlaceholder
+                                savedConfigured
+                                  ? t("enterNewApiKeyToReplace")
+                                  : provider.keyPlaceholder
                               }
                               value={keyDraft.input}
                               disabled={saving}
@@ -1357,10 +1357,10 @@ export function WebToolsWorkspace({
                               className="mc-secret-eye-btn"
                               aria-label={
                                 keyDraft.showKey
-                                  ? t("hideApiKey2", provider.displayName)
-                                  : t("showApiKey2", provider.displayName)
+                                  ? t("hideProviderApiKey", provider.displayName)
+                                  : t("showProviderApiKey", provider.displayName)
                               }
-                              title={keyDraft.showKey ? t("hide") : t("display")}
+                              title={keyDraft.showKey ? t("hide") : t("show")}
                               onClick={() =>
                                 updateKeyDraft(provider.id, (current) => ({
                                   ...current,
@@ -1374,7 +1374,7 @@ export function WebToolsWorkspace({
                           {fieldErr ? (
                             <FieldError id={`wt-${provider.id}-key-err`} message={fieldErr} />
                           ) : (
-                            <p className="mc-field-hint">{t("keysAreEncryptedToThe")}</p>
+                            <p className="mc-field-hint">{t("keyEncryptedNote")}</p>
                           )}
                         </div>
                       )}
@@ -1401,18 +1401,18 @@ export function WebToolsWorkspace({
                               onClick={() => void handleTestConnection(provider.id, "fetch")}
                             >
                               {testingFetch && <LoaderIcon />}
-                              <span>{testingFetch ? t("testingToCapture") : t("testGrab")}</span>
+                              <span>{testingFetch ? t("testingFetch") : t("testFetch")}</span>
                             </button>
                           )}
                         </div>
                         <span className="mc-field-hint">
                           {keyDraft.clearing
-                            ? t("markedToRemoveKeyUncheckable")
+                            ? t("keyMarkedClearedNoTest")
                             : keyDraft.input.trim() !== ""
-                              ? t("theCurrentInputKeyWill")
+                              ? t("testsCurrentInputKey")
                               : savedConfigured
-                                ? t("testConnectionUsingSavedKeys")
-                                : t("enterTheKeyBeforeYou")}
+                                ? t("testWithSavedKey")
+                                : t("enterKeyToTest")}
                         </span>
                       </div>
 
@@ -1432,7 +1432,7 @@ export function WebToolsWorkspace({
                                       {testResult.ok
                                         ? operationDetail(testResult.message, testResult.code, t)
                                         : t(
-                                            "somethingWentWrongPleaseTry26",
+                                            "providerConnectionNotPassed",
                                             testResult.operation === "search"
                                               ? t("searchAction")
                                               : t("fetchAction"),
@@ -1452,7 +1452,7 @@ export function WebToolsWorkspace({
                                     )}
                                   </div>
                                   {testResult.ok ? (
-                                    testResult.usedUnsavedKey && <p>{t("verifysTheKeyInThe")}</p>
+                                    testResult.usedUnsavedKey && <p>{t("unsavedKeyNote")}</p>
                                   ) : (
                                     <p>{operationDetail(testResult.message, testResult.code, t)}</p>
                                   )}

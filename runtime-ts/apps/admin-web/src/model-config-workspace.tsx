@@ -381,9 +381,9 @@ function validateProviderDraft(
 
   if (draft.isCustom) {
     if (draft.displayName.trim() === "") {
-      mark("displayName", t("pleaseFillInTheName"));
+      mark("displayName", t("displayNameRequiredExample"));
     } else if (Array.from(draft.displayName.trim()).length > 120) {
-      mark("displayName", t("displayNameCannotExceedCharacters"));
+      mark("displayName", t("displayNameTooLong"));
     }
     const urlCheck = validateBaseUrlInput(draft.baseUrl, t);
     if (!urlCheck.ok) mark("baseUrl", urlCheck.error);
@@ -407,10 +407,10 @@ function validateProviderDraft(
 
   if (draft.models.length === 0) {
     modelsOpen = true;
-    mark("models", draft.isCustom ? t("pleaseAddAtLeastOne2") : t("pleaseAddAtLeastOne3"));
+    mark("models", draft.isCustom ? t("addAtLeastOneModelHint") : t("addAtLeastOneModel"));
   } else if (draft.models.length > MAX_PROVIDER_MODELS) {
     modelsOpen = true;
-    mark("models", t("aMaximumOfModelsAre", MAX_PROVIDER_MODELS));
+    mark("models", t("modelLimitPerProvider", MAX_PROVIDER_MODELS));
   } else {
     const seenIds = new Set<string>();
     let enabledCount = 0;
@@ -418,15 +418,15 @@ function validateProviderDraft(
       if (model.enabled) enabledCount += 1;
       const trimmedId = model.id.trim();
       if (trimmedId === "") {
-        mark(`model:${model.uid}:id`, t("pleaseCompleteModelIdE"));
+        mark(`model:${model.uid}:id`, t("modelIdRequired"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else if (trimmedId.length > 255) {
-        mark(`model:${model.uid}:id`, t("modelIdCannotExceedCharacters"));
+        mark(`model:${model.uid}:id`, t("modelIdTooLong"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else if (seenIds.has(trimmedId)) {
-        mark(`model:${model.uid}:id`, t("modelIdRepeatsPleaseDelete", trimmedId));
+        mark(`model:${model.uid}:id`, t("modelIdDuplicate", trimmedId));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else {
@@ -434,7 +434,7 @@ function validateProviderDraft(
       }
 
       if (model.name.trim().length > 120) {
-        mark(`model:${model.uid}:name`, t("displayNameCannotExceedCharacters"));
+        mark(`model:${model.uid}:name`, t("displayNameTooLong"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       }
@@ -451,7 +451,7 @@ function validateProviderDraft(
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else if (ctxCheck.ok && maxCheck.value > ctxCheck.value) {
-        mark(`model:${model.uid}:maxTokens`, t("theMaximumOutputOfToken"));
+        mark(`model:${model.uid}:maxTokens`, t("maxOutputExceedsContext"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       }
@@ -461,26 +461,26 @@ function validateProviderDraft(
       );
       if (hasAnyPrice) {
         if (!/^[A-Z]{3}$/u.test(model.currency.trim().toUpperCase())) {
-          mark(`model:${model.uid}:currency`, t("pleaseEnterABitUppercase"));
+          mark(`model:${model.uid}:currency`, t("currencyCodeRequired"));
           expandedRows[model.uid] = true;
           pricingOpen[model.uid] = true;
           modelsOpen = true;
         }
-        const inputErr = validatePriceInput(model.inputPrice, t("enterUnitPrice"), t);
+        const inputErr = validatePriceInput(model.inputPrice, t("inputPrice"), t);
         if (inputErr !== undefined) {
           mark(`model:${model.uid}:inputPrice`, inputErr);
           expandedRows[model.uid] = true;
           pricingOpen[model.uid] = true;
           modelsOpen = true;
         }
-        const outputErr = validatePriceInput(model.outputPrice, t("outputUnitPrice"), t);
+        const outputErr = validatePriceInput(model.outputPrice, t("outputPrice"), t);
         if (outputErr !== undefined) {
           mark(`model:${model.uid}:outputPrice`, outputErr);
           expandedRows[model.uid] = true;
           pricingOpen[model.uid] = true;
           modelsOpen = true;
         }
-        const cacheErr = validatePriceInput(model.cacheReadPrice, t("cacheReadUnitPrice"), t);
+        const cacheErr = validatePriceInput(model.cacheReadPrice, t("cacheReadPrice"), t);
         if (cacheErr !== undefined) {
           mark(`model:${model.uid}:cacheReadPrice`, cacheErr);
           expandedRows[model.uid] = true;
@@ -491,16 +491,16 @@ function validateProviderDraft(
     }
     if (enabledCount === 0) {
       modelsOpen = true;
-      mark("models", t("keepAtLeastActivatedModel"));
+      mark("models", t("keepOneEnabledModel"));
     }
   }
 
   if (!draft.isCustom) {
     if (draft.displayName.trim() === "") {
-      mark("displayName", t("displayNameCannotBeEmpty"));
+      mark("displayName", t("displayNameEmpty"));
       advancedOpen = true;
     } else if (Array.from(draft.displayName.trim()).length > 120) {
-      mark("displayName", t("displayNameCannotExceedCharacters"));
+      mark("displayName", t("displayNameTooLong"));
       advancedOpen = true;
     }
     const urlCheck = validateBaseUrlInput(draft.baseUrl, t);
@@ -580,17 +580,17 @@ function mapSaveErrorToDraft(
 ): ProviderDraft {
   const message = adminErrorMessage(reason, t);
   if (reason instanceof AdminApiError && reason.status === 409) {
-    if (message.includes(t("compressMaximumOutput"))) {
+    if (message.includes(t("compressionMaxOutput"))) {
       return {
         ...draft,
         banner: {
           kind: "error",
-          title: t("unableToSaveConflictWith"),
+          title: t("cannotSaveCompressionConflict"),
           detail: message,
         },
       };
     }
-    if (message.includes(t("reuse")) || message.includes(t("refillApiKey"))) {
+    if (message.includes(t("reuse")) || message.includes(t("reenterApiKey"))) {
       return {
         ...draft,
         replacingKey: true,
@@ -602,10 +602,10 @@ function mapSaveErrorToDraft(
       ...draft,
       banner: {
         kind: "warning",
-        title: t("theConfigurationHasBeenModified"),
+        title: t("configConflict"),
         detail: draft.isNew
-          ? t("whenThisCardIsOpen")
-          : t("whileThisCardIsOpen", draft.displayName.trim() || draft.providerKey),
+          ? t("configConflictBody")
+          : t("configConflictBodyNamed", draft.displayName.trim() || draft.providerKey),
         showReload: true,
       },
     };
@@ -613,8 +613,8 @@ function mapSaveErrorToDraft(
   if (reason instanceof AdminApiError && reason.status === 400) {
     if (
       message.includes(t("placeholder")) ||
-      message.includes(t("providerAddress")) ||
-      message.includes(t("interfaceAddress"))
+      message.includes(t("providerUrl")) ||
+      message.includes(t("baseUrl"))
     ) {
       return {
         ...draft,
@@ -623,7 +623,7 @@ function mapSaveErrorToDraft(
         focusedField: "baseUrl",
       };
     }
-    if (message.includes(t("key")) || message.includes("API Key")) {
+    if (message.includes(t("apiKey")) || message.includes("API Key")) {
       return {
         ...draft,
         replacingKey: true,
@@ -644,7 +644,7 @@ function mapSaveErrorToDraft(
     ...draft,
     banner: {
       kind: "error",
-      title: t("saveFailed"),
+      title: t("saveError"),
       detail: message,
     },
   };
@@ -1345,11 +1345,11 @@ export function ModelConfigWorkspace({
               t,
             ),
           );
-          showToast(t("recentConfigurationLoaded", latest.configuration.displayName));
+          showToast(t("loadedLatestOf", latest.configuration.displayName));
         } else {
           setEditingKey(undefined);
           setEditDraft(undefined);
-          showToast(t("theVendorHasBeenDeleted"));
+          showToast(t("providerDeletedByOther"));
         }
       } else {
         updateDraftByScope(scope, (current) => ({
@@ -1357,7 +1357,7 @@ export function ModelConfigWorkspace({
           expectedGeneration: nextGeneration,
           banner: undefined,
         }));
-        showToast(t("updatedPleaseReSavedAfter"));
+        showToast(t("refreshedConfirmSave"));
       }
     } finally {
       setRefreshing(false);
@@ -1436,7 +1436,7 @@ export function ModelConfigWorkspace({
       }
     } catch {
       setCatalogDraft(createCatalogDraft(provider, [], generation, providers.length === 0, t));
-      showToast(t("couldNotReadBuiltIn"));
+      showToast(t("builtinCatalogUnavailableManual"));
     } finally {
       setCatalogBusy(false);
     }
@@ -1472,7 +1472,7 @@ export function ModelConfigWorkspace({
         })),
       });
     } catch {
-      showToast(t("somethingWentWrongPleaseTry20"));
+      showToast(t("builtinCatalogUnavailable"));
     } finally {
       setCatalogBusy(false);
     }
@@ -1691,7 +1691,7 @@ export function ModelConfigWorkspace({
     showToast(
       isDiscover
         ? modelDiscoveryCopy(t).addedToDraft(nextPickedRows.length)
-        : t("updatedDraftModelListOf", combined.length),
+        : t("draftModelsUpdated", combined.length),
     );
   };
 
@@ -1782,23 +1782,19 @@ export function ModelConfigWorkspace({
       }
       if (restoreDefaultError !== undefined) {
         setTopBanner({
-          title: t("savedButTheDefaultTo", savedName),
-          detail: t("theCurrentPlatformHasBeen", restoreDefaultError, savedName),
+          title: t("savedButRestoreDefaultError", savedName),
+          detail: t("platformDefaultSwitchedTo", restoreDefaultError, savedName),
         });
       } else if (nextDraft.isNew) {
         showToast(
           isFirstProvider || activeModel === undefined
-            ? t(
-                "savedAndEffectiveImmediatelyPlatform",
-                savedName,
-                firstEnabled?.name ?? defaultModelId,
-              )
+            ? t("savedAndDefaultSet", savedName, firstEnabled?.name ?? defaultModelId)
             : nextDraft.setAsDefault
-              ? t("addedAndThePlatformDefault", savedName, firstEnabled?.name ?? defaultModelId)
-              : t("addedModelsImmediatelyOptionalCurrent", savedName, modelsPayload.length),
+              ? t("addedAndDefaultSwitched", savedName, firstEnabled?.name ?? defaultModelId)
+              : t("addedModelsAvailable", savedName, modelsPayload.length),
         );
       } else {
-        showToast(t("savedAndChangesWillTake", savedName));
+        showToast(t("savedAppliesNextRequest", savedName));
       }
     } catch (reason) {
       clearToast();
@@ -1833,7 +1829,7 @@ export function ModelConfigWorkspace({
       }));
       if (editingKey === providerKey) {
         setEditDraft((current) =>
-          current?.banner?.title === t("connectionTestFailed")
+          current?.banner?.title === t("connectionTestNotPassed")
             ? { ...current, banner: undefined }
             : current,
         );
@@ -1863,13 +1859,13 @@ export function ModelConfigWorkspace({
                 ...current,
                 banner: {
                   kind: "error",
-                  title: t("connectionTestFailed"),
+                  title: t("connectionTestNotPassed"),
                   detail: concise,
                 },
               },
         );
       }
-      showToast(t("testFailed2", revision.configuration.displayName, concise));
+      showToast(t("testNotPassedNamed", revision.configuration.displayName, concise));
     } finally {
       setTestingKeys((previous) => {
         const next = new Set(previous);
@@ -1920,7 +1916,7 @@ export function ModelConfigWorkspace({
       }
       showToast(
         t(
-          "thePlatformDefaultModelHas",
+          "defaultModelSwitched",
           targetRevision.configuration.displayName,
           targetModel.name || targetModel.id,
         ),
@@ -1928,9 +1924,9 @@ export function ModelConfigWorkspace({
     } catch (reason) {
       const detail = adminErrorMessage(reason, t);
       setTopBanner({
-        title: detail.includes(t("compressMaximumOutput"))
-          ? t("unableToSwitchDefaultModel")
-          : t("unableToSwitchDefaultModel2"),
+        title: detail.includes(t("compressionMaxOutput"))
+          ? t("cannotSwitchDefaultConflict")
+          : t("cannotSwitchDefault"),
         detail,
       });
     } finally {
@@ -1989,7 +1985,7 @@ export function ModelConfigWorkspace({
       draft.errors[outputPriceField] ??
       draft.errors[cachePriceField];
     const onlyOne = draft.models.length <= 1;
-    const displayId = model.id.trim() || t("newModel", index + 1);
+    const displayId = model.id.trim() || t("newModelN", index + 1);
     const displayName =
       model.name.trim() !== "" && model.name.trim() !== model.id.trim() ? model.name.trim() : "";
     const summary = resolveModelRowSummary(model, t);
@@ -2025,7 +2021,7 @@ export function ModelConfigWorkspace({
                 {modelProtocolOption(model.protocol, t).shortLabel}
               </span>
             )}
-            {rowErr && <span className="mc-error-dot" title={t("thereWasAnErrorIn")} />}
+            {rowErr && <span className="mc-error-dot" title={t("modelHasErrors")} />}
           </button>
           <div className="mc-model-row-right">
             <span className={`mc-model-row-meta${summary.invalid ? " is-error-text" : ""}`}>
@@ -2034,12 +2030,12 @@ export function ModelConfigWorkspace({
             {showSwitch && (
               <label
                 className="mc-mini-switch"
-                title={model.enabled ? t("enabledClickDisabled") : t("disabledClickEnabled")}
+                title={model.enabled ? t("enabledClickToDisable") : t("disabledClickToEnable")}
               >
                 <input
                   type="checkbox"
                   checked={model.enabled}
-                  aria-label={t("enableModel", displayId)}
+                  aria-label={t("enableModelN", displayId)}
                   onChange={(event) =>
                     updateModelField(scope, model.uid, { enabled: event.target.checked }, [
                       "models",
@@ -2053,8 +2049,8 @@ export function ModelConfigWorkspace({
               type="button"
               className="mc-row-icon-btn mc-row-chev"
               aria-expanded={expanded}
-              aria-label={expanded ? t("closeModel", displayId) : t("expandModel", displayId)}
-              title={expanded ? t("collapse") : t("expandEdit2")}
+              aria-label={expanded ? t("collapseModelN", displayId) : t("expandModelN", displayId)}
+              title={expanded ? t("collapse") : t("expandToEdit")}
               onClick={toggleExpanded}
             >
               <ChevronRightIcon />
@@ -2063,8 +2059,8 @@ export function ModelConfigWorkspace({
               type="button"
               className="mc-row-icon-btn is-danger"
               disabled={onlyOne}
-              aria-label={t("deleteModel", displayId)}
-              title={onlyOne ? t("keepAtLeastModel") : t("removeModel")}
+              aria-label={t("deleteModelN", displayId)}
+              title={onlyOne ? t("keepOneModel") : t("deleteModel")}
               onClick={() => {
                 if (onlyOne) return;
                 updateDraftByScope(scope, (current) => {
@@ -2099,7 +2095,7 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-id`}>
                   <span>
-                    {t("modelId")}
+                    {t("modelIdLabel")}
                     <span className="mc-req">*</span>
                   </span>
                 </label>
@@ -2109,7 +2105,7 @@ export function ModelConfigWorkspace({
                   data-mc-scope={scope}
                   data-mc-field={idField}
                   maxLength={255}
-                  placeholder={t("eGDeepseekV4Flash")}
+                  placeholder={t("modelIdPlaceholder")}
                   aria-invalid={idErr !== undefined}
                   aria-describedby={idErr ? `${scope}-${model.uid}-id-err` : undefined}
                   value={model.id}
@@ -2129,7 +2125,7 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-name`}>
                   <span>{t("displayName")}</span>
-                  <span className="mc-field-label-sub">{t("optional2")}</span>
+                  <span className="mc-field-label-sub">{t("optional")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-name`}
@@ -2137,7 +2133,7 @@ export function ModelConfigWorkspace({
                   data-mc-scope={scope}
                   data-mc-field={nameField}
                   maxLength={120}
-                  placeholder={t("useModelIdToLeave")}
+                  placeholder={t("blankUsesModelId")}
                   aria-invalid={nameErr !== undefined}
                   value={model.name}
                   onChange={(event) => {
@@ -2158,14 +2154,14 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-ctx`}>
                   <span>{t("contextWindow")}</span>
-                  <span className="mc-field-label-sub">{t("supportKMLeaveEmpty")}</span>
+                  <span className="mc-field-label-sub">{t("supportsKM")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-ctx`}
                   className={`mc-input mc-input-sm mc-mono mc-tnum${ctxErr ? " is-invalid" : ""}${draft.focusedField === ctxField ? " is-focused-error" : ""}`}
                   data-mc-scope={scope}
                   data-mc-field={ctxField}
-                  placeholder={t("leaveDefaultK")}
+                  placeholder={t("blankDefault128k")}
                   aria-invalid={ctxErr !== undefined}
                   aria-describedby={ctxErr ? `${scope}-${model.uid}-ctx-err` : undefined}
                   value={model.contextWindow}
@@ -2197,7 +2193,7 @@ export function ModelConfigWorkspace({
                   }}
                 />
                 <div className="mc-chip-row">
-                  <span className="mc-chip-row-label">{t("short")}</span>
+                  <span className="mc-chip-row-label">{t("quickPick")}</span>
                   {CONTEXT_WINDOW_CHIPS.map((chip) => (
                     <button
                       key={chip}
@@ -2225,15 +2221,15 @@ export function ModelConfigWorkspace({
 
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-max`}>
-                  <span>{t("maximumOutputToken")}</span>
-                  <span className="mc-field-label-sub">{t("supportKMLeaveEmpty")}</span>
+                  <span>{t("maxOutputTokens")}</span>
+                  <span className="mc-field-label-sub">{t("supportsKM")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-max`}
                   className={`mc-input mc-input-sm mc-mono mc-tnum${maxErr ? " is-invalid" : ""}${draft.focusedField === maxField ? " is-focused-error" : ""}`}
                   data-mc-scope={scope}
                   data-mc-field={maxField}
-                  placeholder={t("leaveDefaultK2")}
+                  placeholder={t("blankDefault16k")}
                   aria-invalid={maxErr !== undefined}
                   aria-describedby={maxErr ? `${scope}-${model.uid}-max-err` : undefined}
                   value={model.maxTokens}
@@ -2267,7 +2263,7 @@ export function ModelConfigWorkspace({
                   }}
                 />
                 <div className="mc-chip-row">
-                  <span className="mc-chip-row-label">{t("short")}</span>
+                  <span className="mc-chip-row-label">{t("quickPick")}</span>
                   {MAX_TOKENS_CHIPS.map((chip) => (
                     <button
                       key={chip}
@@ -2294,8 +2290,8 @@ export function ModelConfigWorkspace({
             {showProtocolOverrideSelect && (
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-protocol`}>
-                  <span>{t("modelInterfaceProtocol")}</span>
-                  <span className="mc-field-label-sub">{t("optionalOverwrite")}</span>
+                  <span>{t("modelApiProtocol")}</span>
+                  <span className="mc-field-label-sub">{t("optionalOverride")}</span>
                 </label>
                 <select
                   id={`${scope}-${model.uid}-protocol`}
@@ -2313,7 +2309,7 @@ export function ModelConfigWorkspace({
                   }}
                 >
                   <option value="">
-                    {t("followVendorAgreement", modelProtocolOption(draft.protocol, t).label)}
+                    {t("followProviderProtocol", modelProtocolOption(draft.protocol, t).label)}
                   </option>
                   {MODEL_PROTOCOL_OPTIONS(t).map((option) => (
                     <option key={option.value} value={option.value}>
@@ -2326,7 +2322,7 @@ export function ModelConfigWorkspace({
 
             <div className="mc-caps-row">
               <div className="mc-caps-checks">
-                <label className="mc-check-label is-locked" title={t("defaultSupportForTextInput")}>
+                <label className="mc-check-label is-locked" title={t("textInputDefault")}>
                   <input type="checkbox" checked disabled readOnly />
                   <span>{t("textInput")}</span>
                 </label>
@@ -2338,7 +2334,7 @@ export function ModelConfigWorkspace({
                       updateModelField(scope, model.uid, { supportsImages: event.target.checked })
                     }
                   />
-                  <span>{t("pictureInput")}</span>
+                  <span>{t("imageInput")}</span>
                 </label>
                 <label className="mc-check-label">
                   <input
@@ -2348,7 +2344,7 @@ export function ModelConfigWorkspace({
                       updateModelField(scope, model.uid, { reasoning: event.target.checked })
                     }
                   />
-                  <span>{t("logicalModel")}</span>
+                  <span>{t("reasoningModel")}</span>
                 </label>
               </div>
               <button
@@ -2366,11 +2362,11 @@ export function ModelConfigWorkspace({
                   <ChevronRightIcon />
                 </span>
                 <span>
-                  {t("unitPriceSettings")}
-                  {model.pricingFromCatalog ? t("tableOfTableOfContents") : t("optional3")}
+                  {t("pricing")}
+                  {model.pricingFromCatalog ? t("catalogReferencePriceParen") : t("optionalParen")}
                 </span>
                 {pricingErr !== undefined && (
-                  <span className="mc-error-dot" title={t("theUnitPriceWasMisfilled")} />
+                  <span className="mc-error-dot" title={t("priceInvalid")} />
                 )}
               </button>
             </div>
@@ -2378,9 +2374,9 @@ export function ModelConfigWorkspace({
             {priceOpen && (
               <div className="mc-pricing-subpanel">
                 <div className="mc-pricing-hint">
-                  <span>{t("costEstimatesForRunningRecords")}</span>
+                  <span>{t("pricingHint")}</span>
                   {model.pricingFromCatalog && (
-                    <span className="mc-tag mc-tag-brand">{t("catalogueReferencePrices")}</span>
+                    <span className="mc-tag mc-tag-brand">{t("catalogPriceEditable")}</span>
                   )}
                 </div>
                 <div className="mc-form-grid-4">
@@ -2414,7 +2410,7 @@ export function ModelConfigWorkspace({
                       className="mc-field-label is-subtle"
                       htmlFor={`${scope}-${model.uid}-in`}
                     >
-                      {t("enterUnitPrice")}
+                      {t("inputPrice")}
                     </label>
                     <input
                       id={`${scope}-${model.uid}-in`}
@@ -2430,7 +2426,7 @@ export function ModelConfigWorkspace({
                           scope,
                           model.uid,
                           { inputPrice: value, pricingFromCatalog: false },
-                          validatePriceInput(value, t("enterUnitPrice"), t) === undefined
+                          validatePriceInput(value, t("inputPrice"), t) === undefined
                             ? [inputPriceField]
                             : undefined,
                         );
@@ -2442,7 +2438,7 @@ export function ModelConfigWorkspace({
                       className="mc-field-label is-subtle"
                       htmlFor={`${scope}-${model.uid}-out`}
                     >
-                      {t("outputUnitPrice")}
+                      {t("outputPrice")}
                     </label>
                     <input
                       id={`${scope}-${model.uid}-out`}
@@ -2458,7 +2454,7 @@ export function ModelConfigWorkspace({
                           scope,
                           model.uid,
                           { outputPrice: value, pricingFromCatalog: false },
-                          validatePriceInput(value, t("outputUnitPrice"), t) === undefined
+                          validatePriceInput(value, t("outputPrice"), t) === undefined
                             ? [outputPriceField]
                             : undefined,
                         );
@@ -2486,7 +2482,7 @@ export function ModelConfigWorkspace({
                           scope,
                           model.uid,
                           { cacheReadPrice: value, pricingFromCatalog: false },
-                          validatePriceInput(value, t("cacheReadUnitPrice"), t) === undefined
+                          validatePriceInput(value, t("cacheReadPrice"), t) === undefined
                             ? [cachePriceField]
                             : undefined,
                         );
@@ -2511,12 +2507,12 @@ export function ModelConfigWorkspace({
         <div className="mc-field">
           <div className="mc-field-label">
             <span>API Key</span>
-            <span className="mc-field-label-sub">{t("savedEncryptedWithoutExplicitReturn")}</span>
+            <span className="mc-field-label-sub">{t("storedEncryptedNotShown")}</span>
           </div>
           <div className="mc-secret-masked-row">
             <span className="mc-secret-masked-value">
               <LockIcon />
-              <span>{t("savedEncrypted")}</span>
+              <span>{t("storedEncryptedMasked")}</span>
             </span>
             <button
               type="button"
@@ -2530,7 +2526,7 @@ export function ModelConfigWorkspace({
                 setPendingFocus({ scope, field: "apiKey" });
               }}
             >
-              {t("replacement")}
+              {t("replace")}
             </button>
           </div>
         </div>
@@ -2558,7 +2554,7 @@ export function ModelConfigWorkspace({
                 })
               }
             >
-              {t("keepTheOriginalKey")}
+              {t("keepExistingKey")}
             </button>
           )}
         </label>
@@ -2574,7 +2570,7 @@ export function ModelConfigWorkspace({
             data-mc-field="apiKey"
             aria-invalid={err !== undefined}
             aria-describedby={err ? `${scope}-apiKey-err` : undefined}
-            placeholder={keyRequired ? t("pasteApiKeyOfThis") : t("enterANewApiKey")}
+            placeholder={keyRequired ? t("pasteProviderApiKey") : t("enterNewKeyToReplace")}
             value={draft.apiKeyInput}
             onChange={(event) => {
               const value = event.target.value;
@@ -2601,7 +2597,7 @@ export function ModelConfigWorkspace({
             type="button"
             className="mc-secret-eye-btn"
             aria-label={draft.showKey ? t("hideApiKey") : t("showApiKey")}
-            title={draft.showKey ? t("hide") : t("display")}
+            title={draft.showKey ? t("hide") : t("show")}
             onClick={() =>
               updateDraftByScope(scope, (current) => ({ ...current, showKey: !current.showKey }))
             }
@@ -2612,7 +2608,7 @@ export function ModelConfigWorkspace({
         {err ? (
           <FieldError id={`${scope}-apiKey-err`} message={err} />
         ) : (
-          <p className="mc-field-hint">{t("keysAreEncryptedToThe")}</p>
+          <p className="mc-field-hint">{t("keyEncryptedNote")}</p>
         )}
       </div>
     );
@@ -2646,7 +2642,7 @@ export function ModelConfigWorkspace({
     const hasPricingFromCatalog = draft.models.some((item) => item.pricingFromCatalog);
     const firstEnabledModel = draft.models.find((item) => item.enabled);
     const firstEnabledLabel =
-      firstEnabledModel?.name.trim() || firstEnabledModel?.id.trim() || t("firstEnableModel");
+      firstEnabledModel?.name.trim() || firstEnabledModel?.id.trim() || t("firstEnabledModel");
     const isEditingActiveProvider =
       !draft.isNew && activeModel?.configuration.providerKey === draft.providerKey;
     const isSaving = savingScope === scope;
@@ -2655,18 +2651,18 @@ export function ModelConfigWorkspace({
     const modelMetaText =
       draft.models.length === 0
         ? catalogBusy && !draft.isCustom
-          ? t("readingDirectory")
-          : t("notAdded")
+          ? t("loadingCatalog")
+          : t("notAddedYet")
         : draft.isNew && hasPricingFromCatalog
-          ? t("entriesAllAvailableAfterSaving", draft.models.length)
+          ? t("modelsAvailableAfterSave", draft.models.length)
           : enabledCount === draft.models.length
-            ? t("enabled3", draft.models.length)
-            : t("enabled4", enabledCount, draft.models.length);
+            ? t("enabledCount", draft.models.length)
+            : t("enabledOfTotal", enabledCount, draft.models.length);
 
     const advPreview =
       draft.baseUrl.trim() !== ""
-        ? t("showNameInterfaceAddress", draft.baseUrl.trim())
-        : t("showNameInterfaceAddressTo");
+        ? t("displayNameAndBaseUrl", draft.baseUrl.trim())
+        : t("displayNameAndBaseUrlTodo");
 
     return (
       <form noValidate onSubmit={(event) => void handleSaveDraft(scope, event)}>
@@ -2681,13 +2677,13 @@ export function ModelConfigWorkspace({
                   isCustom={draft.isCustom}
                 />
                 <h2>
-                  <span>{draft.displayName.trim() || t("customInterfaces")}</span>
+                  <span>{draft.displayName.trim() || t("customApi")}</span>
                   {draft.providerKey !== "" && (
                     <span className="mc-provider-key-label">{draft.providerKey}</span>
                   )}
                 </h2>
                 {options.firstRun && (
-                  <span className="mc-tag mc-tag-brand">{t("initialRecommendation")}</span>
+                  <span className="mc-tag mc-tag-brand">{t("recommendedFirst")}</span>
                 )}
                 {draft.isCustom && <span className="mc-tag mc-tag-muted">{t("custom")}</span>}
               </div>
@@ -2697,13 +2693,13 @@ export function ModelConfigWorkspace({
                   className="mc-btn mc-btn-xs mc-btn-ghost"
                   onClick={() => setCatalogDraft(undefined)}
                 >
-                  {t("reSelectionOfVendors")}
+                  {t("changeProvider")}
                 </button>
               ) : !options.firstRun ? (
                 <button
                   type="button"
                   className="mc-icon-btn"
-                  aria-label={t("putTheCardAway")}
+                  aria-label={t("collapseCard")}
                   title={t("collapse")}
                   onClick={() => {
                     setEditingKey(undefined);
@@ -2757,7 +2753,7 @@ export function ModelConfigWorkspace({
                 <div className="mc-field">
                   <label className="mc-field-label" htmlFor={`${scope}-displayName`}>
                     <span>
-                      {t("displayName2")}
+                      {t("displayNameLabel")}
                       <span className="mc-req">*</span>
                     </span>
                   </label>
@@ -2767,7 +2763,7 @@ export function ModelConfigWorkspace({
                     data-mc-scope={scope}
                     data-mc-field="displayName"
                     maxLength={120}
-                    placeholder={t("forExampleCompanyTransitStations")}
+                    placeholder={t("displayNameExample")}
                     aria-invalid={draft.errors.displayName !== undefined}
                     value={draft.displayName}
                     onChange={(event) => {
@@ -2787,8 +2783,8 @@ export function ModelConfigWorkspace({
 
                 <div className="mc-field">
                   <label className="mc-field-label" htmlFor={`${scope}-protocol`}>
-                    <span>{t("interfaceProtocol")}</span>
-                    <span className="mc-field-label-sub">{t("originalMultiAgreement")}</span>
+                    <span>{t("apiProtocol")}</span>
+                    <span className="mc-field-label-sub">{t("nativeMultiProtocol")}</span>
                   </label>
                   <select
                     id={`${scope}-protocol`}
@@ -2818,7 +2814,7 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-baseUrl`}>
                   <span>
-                    {t("interfaceAddressBaseUrl")}
+                    {t("baseUrlLabel")}
                     <span className="mc-req">*</span>
                   </span>
                 </label>
@@ -2880,7 +2876,7 @@ export function ModelConfigWorkspace({
                 </span>
                 <span>{t("model")}</span>
                 <span className="mc-section-toggle-meta">{modelMetaText}</span>
-                {modelErr && <span className="mc-error-dot" title={t("thereWasAFillingError")} />}
+                {modelErr && <span className="mc-error-dot" title={t("modelsSectionErrors")} />}
               </button>
               <div className="mc-section-actions">
                 <button
@@ -2904,8 +2900,8 @@ export function ModelConfigWorkspace({
                     {catalogBusy ? <LoaderIcon /> : <SearchIcon />}
                     <span>
                       {isLargeCatalog
-                        ? t("checkFromDirectory", catMeta.modelCount)
-                        : t("supplementFromDirectory")}
+                        ? t("selectFromCatalog", catMeta.modelCount)
+                        : t("addFromCatalog")}
                     </span>
                   </button>
                 )}
@@ -2944,9 +2940,7 @@ export function ModelConfigWorkspace({
                     role={draft.errors.models ? "alert" : undefined}
                   >
                     {draft.errors.models ??
-                      (catalogBusy
-                        ? t("readingBuiltInModelDirectory")
-                        : modelDiscoveryCopy(t).emptyDraft)}
+                      (catalogBusy ? t("loadingBuiltinCatalog") : modelDiscoveryCopy(t).emptyDraft)}
                   </div>
                 ) : (
                   <>
@@ -2983,7 +2977,7 @@ export function ModelConfigWorkspace({
                     <span>{draft.isCustom ? t("addModelManually") : t("addModel")}</span>
                   </button>
                   {draft.isCustom && (
-                    <span className="mc-field-hint">{t("theContextAndMaximumOutput")}</span>
+                    <span className="mc-field-hint">{t("manualAddDefaultsNote")}</span>
                   )}
                 </div>
               </>
@@ -3013,7 +3007,9 @@ export function ModelConfigWorkspace({
                     {!draft.advancedOpen && (
                       <span className="mc-section-toggle-meta">{advPreview}</span>
                     )}
-                    {advErr && <span className="mc-error-dot" title={t("anAdvancedSettingHasA")} />}
+                    {advErr && (
+                      <span className="mc-error-dot" title={t("advancedSettingsErrors")} />
+                    )}
                   </button>
                 </div>
 
@@ -3023,7 +3019,7 @@ export function ModelConfigWorkspace({
                       <div className="mc-field">
                         <label className="mc-field-label" htmlFor={`${scope}-displayName`}>
                           <span>
-                            {t("displayName2")}
+                            {t("displayNameLabel")}
                             <span className="mc-req">*</span>
                           </span>
                         </label>
@@ -3051,7 +3047,7 @@ export function ModelConfigWorkspace({
                       </div>
                       <div className="mc-field">
                         <label className="mc-field-label" htmlFor={`${scope}-providerKey`}>
-                          <span>{t("vendorIdentification")}</span>
+                          <span>{t("providerId")}</span>
                           <span className="mc-field-label-sub">{t("readOnly")}</span>
                         </label>
                         <input
@@ -3066,7 +3062,7 @@ export function ModelConfigWorkspace({
                     <div className="mc-field">
                       <label className="mc-field-label" htmlFor={`${scope}-baseUrl`}>
                         <span>
-                          {t("interfaceAddressBaseUrl")}
+                          {t("baseUrlLabel")}
                           <span className="mc-req">*</span>
                         </span>
                       </label>
@@ -3101,18 +3097,18 @@ export function ModelConfigWorkspace({
                         <FieldError message={draft.errors.baseUrl} />
                       ) : (
                         <p className="mc-field-hint">
-                          {draft.templateBaseUrlHint ?? t("theOfficialAddressIsUsed")}
+                          {draft.templateBaseUrlHint ?? t("baseUrlOverrideHint")}
                         </p>
                       )}
                     </div>
 
                     <div className="mc-field">
                       <div className="mc-field-label">
-                        <span>{t("interfaceProtocol")}</span>
+                        <span>{t("apiProtocol")}</span>
                         <span className="mc-field-label-sub">
                           {(catMeta?.protocols.length ?? 0) > 1
-                            ? t("mixedProtocolDirectoryModelLines")
-                            : t("automaticallyBringOutByDirectory")}
+                            ? t("mixedProtocolCatalog")
+                            : t("fromCatalogAuto")}
                         </span>
                       </div>
                       <div className="mc-protocol-pill">
@@ -3123,7 +3119,7 @@ export function ModelConfigWorkspace({
                       </div>
                       {catMeta !== undefined && catMeta.protocols.length > 1 && (
                         <p className="mc-field-hint">
-                          {t("theDirectoryContainsProtocols")}
+                          {t("catalogProtocolsColon")}
                           {catMeta.protocols
                             .map((protocol) => modelProtocolOption(protocol, t).label)
                             .join("、")}
@@ -3142,11 +3138,11 @@ export function ModelConfigWorkspace({
             {!draft.isNew ? (
               <span>
                 {isEditingActiveProvider
-                  ? t("saveIsEffectiveAndThe")
-                  : t("depositIsEffectiveWithoutPrejudice")}
+                  ? t("saveAppliesUpdatesDefault")
+                  : t("saveAppliesKeepsDefault")}
               </span>
             ) : options.firstRun || providers.length === 0 ? (
-              <span>{t("effectiveImmediatelyAfterSavingAnd", firstEnabledLabel)}</span>
+              <span>{t("saveAppliesSetsDefault", firstEnabledLabel)}</span>
             ) : (
               <label className="mc-check-label is-compact">
                 <input
@@ -3159,7 +3155,7 @@ export function ModelConfigWorkspace({
                     }))
                   }
                 />
-                <span>{t("setTheFirstEnablingModel")}</span>
+                <span>{t("saveSetsFirstAsDefault")}</span>
               </label>
             )}
           </div>
@@ -3176,7 +3172,7 @@ export function ModelConfigWorkspace({
                 }}
               >
                 {isTesting && <LoaderIcon />}
-                <span>{isTesting ? t("testing") : t("testConnections")}</span>
+                <span>{isTesting ? t("testing") : t("testConnection")}</span>
               </button>
             )}
             {!options.firstRun && (
@@ -3247,12 +3243,12 @@ export function ModelConfigWorkspace({
     ) : effectiveProbeStatus === "healthy" ? (
       <span className="mc-probe-inline is-healthy mc-tnum">
         <CheckIcon />
-        <span>{hasFreshLocalSuccess ? localSuccess.detail : t("testPassed")}</span>
+        <span>{hasFreshLocalSuccess ? localSuccess.detail : t("connectionVerified")}</span>
       </span>
     ) : effectiveProbeStatus === "failed" ? (
       <span className="mc-probe-inline is-failed" role={failedDetail ? undefined : "alert"}>
         <AlertCircleIcon />
-        <span>{failedDetail ? t("testFailed") : t("lastTestFailed")}</span>
+        <span>{failedDetail ? t("testNotPassed") : t("lastTestNotPassed")}</span>
       </span>
     ) : (
       <span className="mc-probe-inline is-untested">{t("notTested")}</span>
@@ -3260,8 +3256,8 @@ export function ModelConfigWorkspace({
 
     const modelCountLabel =
       enabledCount === config.models.length
-        ? t("models3", enabledCount)
-        : t("enabled5", enabledCount, config.models.length);
+        ? t("modelCount", enabledCount)
+        : t("enabledOfTotalShort", enabledCount, config.models.length);
 
     return (
       <article key={providerKey} className="mc-provider-card is-collapsed">
@@ -3270,7 +3266,7 @@ export function ModelConfigWorkspace({
             type="button"
             className={`mc-provider-summary-main${sensitive ? " is-disabled" : ""}`}
             disabled={sensitive}
-            aria-label={t("edit", config.displayName)}
+            aria-label={t("editItem", config.displayName)}
             onClick={() => handleOpenEdit(revision)}
           >
             <ModelProviderIcon
@@ -3284,10 +3280,10 @@ export function ModelConfigWorkspace({
                 <strong>{config.displayName}</strong>
                 {isCustom && <span className="mc-tag mc-tag-muted">{t("custom")}</span>}
                 {isDefaultProvider && (
-                  <span className="mc-tag mc-tag-brand">{t("includePlatformDefault")}</span>
+                  <span className="mc-tag mc-tag-brand">{t("includesDefaultModel")}</span>
                 )}
                 {sensitive && (
-                  <span className="mc-tag mc-tag-warning">{t("suspectKeyQuarantined")}</span>
+                  <span className="mc-tag mc-tag-warning">{t("suspectedKeyQuarantined")}</span>
                 )}
               </span>
               <span className="mc-provider-subline">
@@ -3297,7 +3293,7 @@ export function ModelConfigWorkspace({
                   <span
                     className={`mc-status-dot${isFailed ? " is-error" : config.credentialConfigured ? "" : " is-muted"}`}
                   />
-                  {config.credentialConfigured ? t("configuredkey") : t("noConfigurationKey")} ·{" "}
+                  {config.credentialConfigured ? t("keyConfigured") : t("keyNotConfigured")} ·{" "}
                   {modelCountLabel}
                 </span>
               </span>
@@ -3316,7 +3312,7 @@ export function ModelConfigWorkspace({
               disabled={isTesting || sensitive}
               onClick={() => void handleTestProvider(revision)}
             >
-              {isTesting ? t("testing") : isFailed ? t("retest") : t("testConnections")}
+              {isTesting ? t("testing") : isFailed ? t("retest") : t("testConnection")}
             </button>
             <button
               type="button"
@@ -3324,7 +3320,7 @@ export function ModelConfigWorkspace({
               disabled={sensitive}
               onClick={() => handleOpenEdit(revision)}
             >
-              {t("edit2")}
+              {t("edit")}
             </button>
           </div>
         </div>
@@ -3333,7 +3329,7 @@ export function ModelConfigWorkspace({
             <div className="mc-current-field">
               <strong>API Key</strong>
               <span>
-                {config.credentialConfigured ? t("configuredKeyDoesNotEcho") : t("unconfigurated")}
+                {config.credentialConfigured ? t("apiKeyConfiguredHidden") : t("notConfigured")}
               </span>
             </div>
             <div className="mc-current-field">
@@ -3344,7 +3340,7 @@ export function ModelConfigWorkspace({
               {config.models.map((model) => (
                 <li key={model.id}>
                   <code>{model.id}</code>
-                  <span>{model.enabled ? t("enabled") : t("disabled2")}</span>
+                  <span>{model.enabled ? t("enabled") : t("disabled")}</span>
                 </li>
               ))}
             </ul>
@@ -3377,7 +3373,7 @@ export function ModelConfigWorkspace({
         className={`mc-editor-body${addTab === "catalog" && catalogDraft === undefined ? "" : " is-tab-header-only"}`}
       >
         <div className="mc-editor-head">
-          <div className="mc-segmented" role="tablist" aria-label={t("addWith")}>
+          <div className="mc-segmented" role="tablist" aria-label={t("addMethod")}>
             <button
               type="button"
               role="tab"
@@ -3386,7 +3382,7 @@ export function ModelConfigWorkspace({
               disabled={discoverBusy || savingScope !== undefined}
               onClick={() => setAddTab("catalog")}
             >
-              {t("internalVendorDirectory")}
+              {t("builtinProviderCatalog")}
             </button>
             <button
               type="button"
@@ -3410,9 +3406,7 @@ export function ModelConfigWorkspace({
           </button>
         </div>
         <p className="mc-field-hint mc-tab-desc">
-          {addTab === "catalog"
-            ? t("directlyInheritsTheInterfaceProtocol")
-            : t("connectsToTransitStationsCompany")}
+          {addTab === "catalog" ? t("catalogModeHint") : t("customModeHint")}
         </p>
 
         {addTab === "catalog" && catalogDraft === undefined && (
@@ -3422,17 +3416,15 @@ export function ModelConfigWorkspace({
               <input
                 type="search"
                 className="mc-input mc-input-sm"
-                aria-label={t("searchForBuiltInProviders")}
-                placeholder={t("searchForBuiltInProviders2", sortedCatalogProviders.length)}
+                aria-label={t("searchBuiltinProviders")}
+                placeholder={t("searchBuiltinProvidersPlaceholder", sortedCatalogProviders.length)}
                 value={catalogSearch}
                 onChange={(event) => setCatalogSearch(event.target.value)}
               />
             </div>
             <div className="mc-catalog-grid">
               {filteredCatalogProviders.length === 0 ? (
-                <div className="mc-models-empty-box mc-grid-full">
-                  {t("withoutAMatchingBuiltIn")}
-                </div>
+                <div className="mc-models-empty-box mc-grid-full">{t("noMatchingProviders")}</div>
               ) : (
                 filteredCatalogProviders.map((provider) => {
                   const alreadyAdded = existingProviderKeys.has(provider.providerId);
@@ -3455,10 +3447,10 @@ export function ModelConfigWorkspace({
                       <span className="mc-catalog-item-copy">
                         <strong>{provider.displayName}</strong>
                         <small className="mc-tnum">
-                          {t("models3", provider.modelCount)}
-                          {needsUrl ? t("addressToFillIn") : ""}
-                          {isMixedProtocol ? t("mixedAgreements") : ""}
-                          {isLarge ? t("checkAsRequired") : ""}
+                          {t("modelCount", provider.modelCount)}
+                          {needsUrl ? t("needsUrlSuffix") : ""}
+                          {isMixedProtocol ? t("mixedProtocolSuffix") : ""}
+                          {isLarge ? t("selectAsNeededSuffix") : ""}
                         </small>
                       </span>
                       {alreadyAdded && <span className="mc-tag mc-tag-muted">{t("added")}</span>}
@@ -3528,9 +3520,9 @@ export function ModelConfigWorkspace({
               <h3 className="admin-section-title" id="mc-modal-title">
                 {isDiscover
                   ? modelDiscoveryCopy(t).pickerTitle(modal.items.length)
-                  : t("checkModelFromDirectoryOf", modal.displayName, modal.totalCount)}
+                  : t("selectFromCatalogTitle", modal.displayName, modal.totalCount)}
               </h3>
-              {!isDiscover && <p className="mc-modal-subtitle">{t("checkTheModelsToBe")}</p>}
+              {!isDiscover && <p className="mc-modal-subtitle">{t("selectModelsHint")}</p>}
             </div>
             <button
               type="button"
@@ -3551,8 +3543,8 @@ export function ModelConfigWorkspace({
                 type="search"
                 ref={pickerSearchRef}
                 className="mc-input mc-input-sm"
-                aria-label={t("searchForModelIdOr")}
-                placeholder={t("searchIdOrName")}
+                aria-label={t("searchModelIdOrName")}
+                placeholder={t("searchModelIdOrNamePlaceholder")}
                 value={modal.search}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -3601,7 +3593,7 @@ export function ModelConfigWorkspace({
                     );
                   }}
                 >
-                  {t("selectAllCurrent")}
+                  {t("selectAllShown")}
                 </button>
                 <button
                   type="button"
@@ -3621,16 +3613,16 @@ export function ModelConfigWorkspace({
                     setPickerNotice(undefined);
                   }}
                 >
-                  {t("cancelAll")}
+                  {t("clearSelection")}
                 </button>
               </div>
               <span className="mc-tnum" aria-live="polite">
-                {t("selected4")}
+                {t("selectedPrefix")}
                 <strong>{checkedCount}</strong>
-                {t("one")}
+                {t("selectedSuffix")}
                 {isDiscover
                   ? query !== "" && ` · ${modelDiscoveryCopy(t).matchCount(visibleItems.length)}`
-                  : t("currentDisplayOfEntry", visibleItems.length)}
+                  : t("currentlyShowingItems", visibleItems.length)}
               </span>
             </div>
             {pickerNotice !== undefined && (
@@ -3640,7 +3632,7 @@ export function ModelConfigWorkspace({
             )}
             <div className="mc-picker-list" ref={pickerListRef}>
               {visibleItems.length === 0 ? (
-                <div className="mc-picker-empty">{t("noModelMatches")}</div>
+                <div className="mc-picker-empty">{t("noMatchingModels")}</div>
               ) : (
                 renderedItems.map((item) => {
                   const alreadyAdded = addedIds.has(item.id);
@@ -3648,10 +3640,10 @@ export function ModelConfigWorkspace({
                     item.contextWindow !== undefined && item.maxTokens !== undefined
                       ? `${formatTokenCompact(item.contextWindow)} / ${formatTokenCompact(item.maxTokens)}`
                       : item.contextWindow !== undefined
-                        ? t("defaultK", formatTokenCompact(item.contextWindow))
+                        ? t("contextDefaultOutput16k", formatTokenCompact(item.contextWindow))
                         : item.maxTokens !== undefined
-                          ? t("defaultK2", formatTokenCompact(item.maxTokens))
-                          : t("notReturnedDefaultKK");
+                          ? t("contextDefault128kOutput", formatTokenCompact(item.maxTokens))
+                          : t("notReturnedDefaults");
                   const priceLabel =
                     item.pricing?.inputPerMillion !== undefined
                       ? `${formatPriceCompact(item.pricing.inputPerMillion, item.pricing.currency)} / M`
@@ -3728,9 +3720,7 @@ export function ModelConfigWorkspace({
           </div>
           <div className="mc-modal-foot">
             <span className="mc-field-hint">
-              {isDiscover
-                ? modelDiscoveryCopy(t).capacityDefault
-                : t("theBuiltInDirectoryCapability")}
+              {isDiscover ? modelDiscoveryCopy(t).capacityDefault : t("catalogCapabilitiesApplied")}
             </span>
             <div className="mc-modal-foot-actions">
               <button
@@ -3751,7 +3741,7 @@ export function ModelConfigWorkspace({
               >
                 {isDiscover
                   ? modelDiscoveryCopy(t).add(checkedCount)
-                  : t("updateList", checkedCount)}
+                  : t("updateListN", checkedCount)}
               </button>
             </div>
           </div>
@@ -3781,8 +3771,8 @@ export function ModelConfigWorkspace({
     <div className="models-stage" ref={stageRef}>
       <header className="mc-page-head">
         <div>
-          <h1>{t("models")}</h1>
-          <p>{isEmpty ? t("enterTheProviderSApi") : t("theApiKeyEnteredInto")}</p>
+          <h1>{t("navModels")}</h1>
+          <p>{isEmpty ? t("enterProviderKeyNewTasks") : t("enterProviderKeyAllEnabled")}</p>
         </div>
         <div className="admin-head-actions">
           <button
@@ -3801,7 +3791,7 @@ export function ModelConfigWorkspace({
               onClick={handleStartAdd}
             >
               <PlusIcon />
-              <span>{t("addModelProviders")}</span>
+              <span>{t("addModelProvider")}</span>
             </button>
           )}
         </div>
@@ -3811,13 +3801,13 @@ export function ModelConfigWorkspace({
         <section
           className="mc-inline-alert is-warning"
           role="alert"
-          aria-label={t("currentModelEntryStatus")}
+          aria-label={t("currentModelStatus")}
         >
           <div className="mc-inline-alert-lead">
             <AlertCircleIcon />
             <div>
-              <strong>{t("couldNotConfirmCurrentActual")}</strong>
-              <p>{t("theControlServiceIsNot")}</p>
+              <strong>{t("cannotConfirmActiveModel")}</strong>
+              <p>{t("controlServiceDown")}</p>
             </div>
           </div>
           <button type="button" className="mc-btn mc-btn-xs" onClick={() => void handleRefresh()}>
@@ -3825,23 +3815,17 @@ export function ModelConfigWorkspace({
           </button>
         </section>
       ) : !revisionsLoaded ? (
-        <section
-          className="mc-default-model-bar is-empty"
-          aria-label={t("currentModelEntryStatus")}
-        >
+        <section className="mc-default-model-bar is-empty" aria-label={t("currentModelStatus")}>
           <LoaderIcon />
-          <span>{t("readingCurrentModelConfiguration")}</span>
+          <span>{t("loadingModelSettings")}</span>
         </section>
       ) : providers.length === 0 ? (
-        <section
-          className="mc-default-model-bar is-empty"
-          aria-label={t("currentModelEntryStatus")}
-        >
+        <section className="mc-default-model-bar is-empty" aria-label={t("currentModelStatus")}>
           <InfoIcon />
           <span>
-            {t("modelProvidersAreNotCurrently")}
+            {t("noProviderConfiguredPrefix")}
             <code>MODEL_*</code>
-            {t("environmentVariableTheNewTask", " ")}
+            {t("noProviderConfiguredSuffix", " ")}
           </span>
         </section>
       ) : (
@@ -3849,11 +3833,11 @@ export function ModelConfigWorkspace({
           <div className="mc-default-model-meta">
             <strong>
               <span>{t("platformDefaultModel")}</span>
-              <span className="mc-tag mc-tag-muted">{t("itSAnOptionIt")}</span>
+              <span className="mc-tag mc-tag-muted">{t("appliesImmediately")}</span>
             </strong>
             <small className="mc-tnum">
               {t(
-                "newTaskInEffectOngoing",
+                "defaultModelSummary",
                 providers.length,
                 t === zh ? totalEnabledModels : t("enabledModelCount", totalEnabledModels),
               )}
@@ -3866,8 +3850,8 @@ export function ModelConfigWorkspace({
               value={activeDefaultOptionValue || null}
               placeholder={
                 enabledGroups.length === 0
-                  ? t("pleaseEnableAtLeastModel")
-                  : t("selectTheDefaultModelOf")
+                  ? t("enableAtLeastOneModel")
+                  : t("selectDefaultModelDeployment")
               }
               showSearch={{ optionFilterProp: "title" }}
               onChange={(value) => void handleSwitchPlatformDefault(value)}
@@ -3877,7 +3861,7 @@ export function ModelConfigWorkspace({
                       defaultModelOption(
                         activeModel.configuration,
                         activeModel.configuration.defaultModelId,
-                        t("currentDefault", activeModel.configuration.defaultModelId),
+                        t("currentDefaultSuffix", activeModel.configuration.defaultModelId),
                       ),
                     ]
                   : []),
@@ -3899,7 +3883,7 @@ export function ModelConfigWorkspace({
           <div className="mc-inline-alert-lead">
             <AlertCircleIcon />
             <div>
-              <strong>{t("readingConfigurationFailed")}</strong>
+              <strong>{t("settingsLoadError")}</strong>
               <p>{queryError}</p>
             </div>
           </div>
@@ -3939,7 +3923,7 @@ export function ModelConfigWorkspace({
           <>
             {defaultProvider && renderProvider(defaultProvider)}
             {otherProviders.length > 0 && (
-              <section className="mc-other-providers" aria-label={t("otherVendors")}>
+              <section className="mc-other-providers" aria-label={t("otherProviders")}>
                 {otherProviders.map(renderProvider)}
               </section>
             )}

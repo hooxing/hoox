@@ -164,15 +164,15 @@ function SessionSuiteDetail({
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title={t("detailsOfTheAssessment")}
-          description={t("viewesExamplesAndResultsMatrices")}
+          title={t("suiteDetails")}
+          description={t("suiteDetailSubtitle")}
           parent={{ label: t("evaluationSuites"), onBack }}
         />
         <Alert
           type="error"
           showIcon
-          title={t("pleaseReEnterAndRefresh")}
-          description={t("toProtectTheEvaluationText")}
+          title={t("sessionExpiredSignInRefresh2")}
+          description={t("localCacheCleared")}
         />
       </div>
     );
@@ -182,8 +182,8 @@ function SessionSuiteDetail({
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title={t("detailsOfTheAssessment")}
-          description={t("viewesExamplesAndResultsMatrices")}
+          title={t("suiteDetails")}
+          description={t("suiteDetailSubtitle")}
           parent={{ label: t("evaluationSuites"), onBack }}
         />
         <Alert
@@ -200,7 +200,7 @@ function SessionSuiteDetail({
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <div className="eval-redesign-state">
-          <Spin aria-label={t("confirmingEvaluationRightsAndMetadata")} />
+          <Spin aria-label={t("confirmingSuitePermissions")} />
         </div>
       </div>
     );
@@ -227,14 +227,14 @@ function SessionSuiteDetail({
           <>
             {suite.description && <>{suite.description} · </>}v{suite.contentVersion} ·{" "}
             {suite.status === "active" ? t("active") : t("archived")}
-            {t("articleUsage", suite.caseCount)}
+            {t("casesCountSuffix", suite.caseCount)}
             {suite.contentAccess && (
               <>
-                {t("reviewModel2", " ")}
+                {t("judgeModelPrefix", " ")}
                 {suite.reviewer ? (
-                  <span title={t("ratingCriteria", suite.reviewer.rubric)}>
+                  <span title={t("gradingCriteria", suite.reviewer.rubric)}>
                     {t(
-                      "version5",
+                      "modelVersionLabel",
                       suite.reviewer.model.providerKey,
                       suite.reviewer.model.modelId,
                       " ",
@@ -242,13 +242,13 @@ function SessionSuiteDetail({
                     )}
                   </span>
                 ) : (
-                  t("unconfigurated")
+                  t("notConfigured")
                 )}
               </>
             )}
             {sharedAgentIds.length > 0 && (
               <>
-                {t("unites", " ", sharedAgentIds.length)}
+                {t("usedByAgentsPrefix", " ", sharedAgentIds.length)}
                 {sharedAgentIds.map((id, index) => (
                   <span key={id}>
                     {index > 0 && "、"}
@@ -268,21 +268,21 @@ function SessionSuiteDetail({
         actions={
           <Space wrap>
             {!suite.contentAccess && (
-              <Tooltip title={t("theResultsOfTheEvaluation")}>
-                <Button>{t("readOnlyDesensitisationView")}</Button>
+              <Tooltip title={t("redactedViewNote")}>
+                <Button>{t("redactedReadOnlyView")}</Button>
               </Tooltip>
             )}
             {suite.permissions.canWrite && suite.status === "active" && (
-              <Button onClick={() => setEditMetaOpen(true)}>{t("editEvaluationSet")}</Button>
+              <Button onClick={() => setEditMetaOpen(true)}>{t("editEvaluationSuite")}</Button>
             )}
             {suite.permissions.canLaunch && suite.status === "active" && (
               <Button
                 type="primary"
                 disabled={suite.caseCount === 0}
-                title={suite.caseCount === 0 ? t("pleaseAddAtLeastTo") : undefined}
+                title={suite.caseCount === 0 ? t("addCaseBeforeRun") : undefined}
                 onClick={() => onOpenLaunch(suite.suiteId)}
               >
-                {t("startRunning")}
+                {t("startRun")}
               </Button>
             )}
           </Space>
@@ -291,7 +291,7 @@ function SessionSuiteDetail({
       {contextAgent && (
         <section className="eval-context-strip" aria-label={t("sourceAgentContext")}>
           <div className="eval-context-strip-copy">
-            <span>{t("source2")}</span>
+            <span>{t("sourceAgentColon")}</span>
             <strong>{contextAgentName}</strong>
             {contextAgent.revisionId && (
               <RevisionLabel
@@ -300,11 +300,11 @@ function SessionSuiteDetail({
                 showCopy={false}
               />
             )}
-            <span className="eval-context-strip-hint">{t("clickInitiateRunToAutomatically")}</span>
+            <span className="eval-context-strip-hint">{t("runPrefillsTargetHint")}</span>
           </div>
           {onOpenAgent && (
             <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
-              {t("returnsToPublish", contextAgentName)}
+              {t("backToPublishArrow", contextAgentName)}
             </Button>
           )}
         </section>
@@ -330,7 +330,7 @@ function SessionSuiteDetail({
         items={[
           {
             key: "runs",
-            label: t("resultsMatrix"),
+            label: t("resultsMatrixTitle"),
             children: (
               <EvaluationMatrixPanel
                 api={api}
@@ -350,7 +350,7 @@ function SessionSuiteDetail({
           },
           {
             key: "cases",
-            label: t("example2", suite.caseCount),
+            label: t("casesTabCount", suite.caseCount),
             children: (
               <EvaluationCasesPanel
                 api={api}
@@ -380,7 +380,7 @@ function SessionSuiteDetail({
           onAccessRevoked={revokeSession}
           onUpdated={async (updated) => {
             setEditMetaOpen(false);
-            setMetaNotice(adminNotice("theEvaluationMetadataHaveBeen", updated.contentVersion));
+            setMetaNotice(adminNotice("suiteMetadataUpdated", updated.contentVersion));
             await queryClient.invalidateQueries({
               queryKey: evaluationRedesignKey(session, "suite", suiteId),
             });
@@ -438,7 +438,7 @@ function EditSuiteMetaModal({
         key: initialModelKey,
         model: suite.reviewer.model,
         label: t(
-          "revXcqxCurrentlyConfigured",
+          "modelOptionConfigured",
           suite.reviewer.model.providerKey,
           suite.reviewer.model.modelId,
           suite.reviewer.model.providerRevision,
@@ -453,10 +453,10 @@ function EditSuiteMetaModal({
     mutationKey: evaluationRedesignKey(session, "update-suite-meta", suite.suiteId),
     mutationFn: () => {
       const trimmedName = name.trim();
-      if (!trimmedName) throw new Error(t("theEvaluationSetNameCannot"));
+      if (!trimmedName) throw new Error(t("suiteNameRequired"));
       const matchedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
       if (matchedModel && rubric.trim().length === 0) {
-        throw new Error(t("pleaseFillInTheRating"));
+        throw new Error(t("criteriaRequiredWithJudge"));
       }
       return api.updateSuite(suite.suiteId, {
         expectedContentVersion: expectedVersion,
@@ -480,14 +480,14 @@ function EditSuiteMetaModal({
         setError(errorNotice(caught));
         return;
       }
-      setError(errorNotice(caught, adminNotice("failedToUpdateEvaluation")));
+      setError(errorNotice(caught, adminNotice("suiteUpdateError")));
     },
   });
 
   return (
     <Modal
       open
-      title={t("editAssessmentAndDefaultEvaluation")}
+      title={t("editSuiteAndJudgeConfig")}
       okText={t("saveUpdate")}
       cancelText={t("cancel")}
       confirmLoading={updateMutation.isPending}
@@ -501,28 +501,28 @@ function EditSuiteMetaModal({
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={12}>
         <div className="eval-field">
-          <span>{t("nameOfTheEvaluationSet")}</span>
+          <span>{t("suiteName")}</span>
           <Input
-            aria-label={t("editEvaluationSetName")}
+            aria-label={t("editSuiteName")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </div>
         <div className="eval-field">
-          <span>{t("statementOfPurpose")}</span>
+          <span>{t("purposeDescription")}</span>
           <Input.TextArea
-            aria-label={t("editEvaluationSetDescription")}
+            aria-label={t("editSuiteDescription")}
             rows={3}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
         </div>
         <div className="eval-field">
-          <span>{t("defaultEvaluationModel")}</span>
+          <span>{t("defaultJudgeModel")}</span>
           <Select
-            aria-label={t("editEvaluationModels")}
+            aria-label={t("editJudgeModel")}
             allowClear
-            placeholder={t("doNotConfigureEvaluationModels")}
+            placeholder={t("noJudgeModel")}
             value={selectedModelKey}
             onChange={setSelectedModelKey}
             options={modelOptions.map((item) => ({
@@ -533,9 +533,9 @@ function EditSuiteMetaModal({
         </div>
         {selectedModelKey && (
           <div className="eval-field">
-            <span>{t("generalScoringCriteria")}</span>
+            <span>{t("generalGradingCriteria")}</span>
             <Input.TextArea
-              aria-label={t("editRatingCriteria")}
+              aria-label={t("editGradingCriteria")}
               rows={3}
               value={rubric}
               onChange={(event) => setRubric(event.target.value)}
@@ -546,8 +546,8 @@ function EditSuiteMetaModal({
           <Alert
             type="warning"
             showIcon
-            title={t("versionConflictServerUpdatedTo", conflictVersion)}
-            description={t("theCurrentInputHasBeen")}
+            title={t("versionConflictServerAt", conflictVersion)}
+            description={t("inputKeptRefreshVersion")}
             action={
               <Button
                 size="small"
@@ -558,7 +558,7 @@ function EditSuiteMetaModal({
                   setError(undefined);
                 }}
               >
-                {t("synchronizeTheLatestVersionV", conflictVersion)}
+                {t("syncLatestVersion", conflictVersion)}
               </Button>
             }
           />

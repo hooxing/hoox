@@ -46,54 +46,54 @@ export function formatRestoreError(error: unknown, t: AdminTranslate = zh): Rest
   if (error instanceof AdminApiError) {
     if (error.code === "AGENT_NOT_REVOKED") {
       return {
-        title: t("theAgentIsNotCurrently"),
-        description: t("pleaseRefreshTheVersionList"),
+        title: t("agentNotRevokedNoRestore"),
+        description: t("refreshVersionsToSeeStatus"),
         canRefresh: true,
       };
     }
     if (error.status === 409) {
       return {
-        title: t("agentStatusChangedRecoveryNot"),
-        description: t("thisAgentMayHaveBeen"),
+        title: t("agentStatusChangedNotRestored"),
+        description: t("agentModifiedByOtherAdmin"),
         canRefresh: true,
       };
     }
     if (error.status === 400) {
       return {
-        title: t("unableToRestoreSelectedVersion"),
-        description: adminErrorMessage(error, t).trim() || t("somethingWentWrongPleaseTry5"),
+        title: t("cannotRestoreVersion"),
+        description: adminErrorMessage(error, t).trim() || t("selectedVersionUnavailable"),
         canRefresh: false,
       };
     }
     if (error.status === 403) {
       return {
-        title: t("theCurrentAccountDoesNot3"),
+        title: t("noPermissionRestoreAgent"),
         canRefresh: false,
       };
     }
     const detail = adminErrorMessage(error, t).trim();
     return {
-      title: t("ifRecoveryFailsPleaseTry"),
-      ...(detail && detail !== t("ifRecoveryFailsPleaseTry") ? { description: detail } : {}),
+      title: t("restoreError"),
+      ...(detail && detail !== t("restoreError") ? { description: detail } : {}),
       canRefresh: false,
     };
   }
   if (error instanceof Error) {
     const detail = displayError(error, t).trim();
     return {
-      title: t("ifRecoveryFailsPleaseTry"),
-      ...(detail && detail !== t("ifRecoveryFailsPleaseTry") ? { description: detail } : {}),
+      title: t("restoreError"),
+      ...(detail && detail !== t("restoreError") ? { description: detail } : {}),
       canRefresh: false,
     };
   }
   return {
-    title: t("ifRecoveryFailsPleaseTry"),
+    title: t("restoreError"),
     canRefresh: false,
   };
 }
 
 function formatRevisionNotes(value: string | undefined, t: AdminTranslate = zh): string {
-  const notes = value?.trim().replace(/\s+/gu, " ") || t("noVersionOfTheNote");
+  const notes = value?.trim().replace(/\s+/gu, " ") || t("noVersionNote");
   const characters = Array.from(notes);
   return characters.length > 100 ? `${characters.slice(0, 100).join("")}…` : notes;
 }
@@ -202,9 +202,9 @@ export function AgentRestoreModal({
   return (
     <Modal
       open={open}
-      title={t("confirmRestored", agentName)}
+      title={t("confirmRestoreAgent", agentName)}
       width={600}
-      okText={t("confirmRecoveryAndOnline")}
+      okText={t("confirmRestoreAndGoLive")}
       cancelText={t("cancel")}
       confirmLoading={restoreMutation.isPending}
       okButtonProps={{
@@ -224,25 +224,25 @@ export function AgentRestoreModal({
         <Alert
           type="warning"
           showIcon
-          title={t("onceRestoredTheSelectedVersion")}
-          description={t("allValidApiKeysWill")}
+          title={t("restoreGoesLive")}
+          description={t("restoreApiNote")}
         />
 
         {eligibleCount === 0 ? (
           <div className="agent-restore-empty-box" role="status">
-            <strong>{t("noUncancellableVersionRecoverable")}</strong>
-            <div className="agent-muted-text">{t("theEntireHistoricalVersionOf")}</div>
+            <strong>{t("noRestorableVersion")}</strong>
+            <div className="agent-muted-text">{t("allVersionsRevoked")}</div>
           </div>
         ) : (
           <div>
             <div className="agent-restore-picker-label">
-              <span>{t("chooseAVersionToRestore")}</span>
-              <span className="agent-muted-text agent-sub-meta">{t("unoptionalVersion")}</span>
+              <span>{t("chooseVersionToRestoreLive")}</span>
+              <span className="agent-muted-text agent-sub-meta">{t("revokedNotSelectable")}</span>
             </div>
             <div
               className="agent-restore-rev-list"
               role="radiogroup"
-              aria-label={t("chooseAVersionToRestore2")}
+              aria-label={t("chooseVersionToRestore")}
             >
               {sortedRevisions.map((item) => {
                 const isItemRevoked = item.status === "revoked";
@@ -269,15 +269,13 @@ export function AgentRestoreModal({
                     <div className="agent-restore-rev-body">
                       <div className="agent-restore-rev-head">
                         <span className="agent-restore-rev-title">
-                          {t("agentDefinitionsLabel2", item.revision)}
+                          {t("versionN", item.revision)}
                         </span>
                         <Space size={4} wrap>
-                          {isPrevCurrent && <Tag>{t("currentVersionBeforeUndoing")}</Tag>}
-                          {isRecommended && (
-                            <Tag color="blue">{t("recentlyAvailablePublishedVersion")}</Tag>
-                          )}
+                          {isPrevCurrent && <Tag>{t("currentVersionBeforeRevoke")}</Tag>}
+                          {isRecommended && <Tag color="blue">{t("latestPublishedAvailable")}</Tag>}
                           {isItemRevoked ? (
-                            <Tag color="error">{t("undoedNotOptional")}</Tag>
+                            <Tag color="error">{t("revokedNotSelectableDot")}</Tag>
                           ) : item.status === "published" ? (
                             <Tag color="success">{t("published")}</Tag>
                           ) : (
@@ -287,10 +285,7 @@ export function AgentRestoreModal({
                       </div>
                       <div className="agent-restore-rev-note">
                         {isItemRevoked
-                          ? t(
-                              "repeatedPermanentlyCouldNotRestore",
-                              formatRevisionNotes(item.versionNotes, t),
-                            )
+                          ? t("revokedPermanentlyOption", formatRevisionNotes(item.versionNotes, t))
                           : formatRevisionNotes(item.versionNotes, t)}
                       </div>
                       <div className="agent-restore-rev-meta">
@@ -307,8 +302,8 @@ export function AgentRestoreModal({
 
         <p className="agent-restore-footnote">
           {selectedRevision
-            ? t("whenConfirmedTheVersionWill", selectedRevision.revision)
-            : t("theAgentDoesNotCurrently")}
+            ? t("restoreConfirmBody", selectedRevision.revision)
+            : t("noNonRevokedVersion")}
         </p>
 
         {submitError && (
@@ -320,7 +315,7 @@ export function AgentRestoreModal({
             action={
               submitError.canRefresh ? (
                 <Button size="small" loading={refreshing} onClick={() => void handleRefresh()}>
-                  {t("refreshVersion")}
+                  {t("refreshVersions")}
                 </Button>
               ) : undefined
             }

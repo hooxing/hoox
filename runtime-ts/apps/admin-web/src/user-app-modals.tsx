@@ -27,7 +27,7 @@ export function RebindUserAppModal({
     <Modal
       open={open}
       destroyOnHidden
-      title={t("confirmingReplacementUserSpecificBindings")}
+      title={t("confirmSwitchAgentTitle")}
       okText={t("confirmSwitchTo", targetAgentName)}
       cancelText={t("cancel")}
       confirmLoading={confirmLoading}
@@ -40,33 +40,29 @@ export function RebindUserAppModal({
         <Alert
           type="info"
           showIcon
-          title={t("theOnlyBindingThatS")}
+          title={t("aboutToSwitchAgent")}
           description={
             <span>
               <strong>{currentAgentName}</strong>
-              {currentAgentRevision !== undefined
-                ? t("agentDefinitionsLabel", currentAgentRevision)
-                : ""}
+              {currentAgentRevision !== undefined ? t("versionParen", currentAgentRevision) : ""}
               {" → "}
               <strong>{targetAgentName}</strong>
-              {targetAgentRevision !== undefined
-                ? t("agentDefinitionsLabel", targetAgentRevision)
-                : ""}
+              {targetAgentRevision !== undefined ? t("versionParen", targetAgentRevision) : ""}
             </span>
           }
         />
         <ul className="user-app-impact-list">
           <li>
-            <strong>{t("allConversationsIncludingOldOnes")}</strong>
-            {t("whenTheUserCreatesA", targetAgentName)}
+            <strong>{t("allConversationsFollowNew")}</strong>
+            {t("switchRepliesNote", targetAgentName)}
           </li>
           <li>
-            <strong>{t("theChatRecordIsKept")}</strong>
-            {t("historicalMessagesAreKeptAnd")}
+            <strong>{t("chatHistoryKept")}</strong>
+            {t("historyHandedOver")}
           </li>
           <li>
-            <strong>{t("oldActiveStatusIsDisabled")}</strong>
-            {t("theOldAgentToolCall")}
+            <strong>{t("oldRunStateDiscardedLabel")}</strong>
+            {t("oldRunStateDiscarded")}
           </li>
         </ul>
         {error && <Alert type="error" showIcon title={error} />}
@@ -95,9 +91,9 @@ export function DisableUserAppModal({
     <Modal
       open={open}
       destroyOnHidden
-      title={t("areYouSureYouWant2")}
-      okText={t("confirmCloseUser")}
-      cancelText={t("keepItOpen")}
+      title={t("confirmCloseUserAppTitle")}
+      okText={t("confirmCloseUserApp")}
+      cancelText={t("keepOn")}
       okButtonProps={{ danger: true }}
       confirmLoading={confirmLoading}
       onOk={onConfirm}
@@ -109,28 +105,28 @@ export function DisableUserAppModal({
         <Alert
           type="warning"
           showIcon
-          title={t("whenClosedTheUserEnd")}
-          description={t("itAppliesToTheSetting")}
+          title={t("closeUserAppConsequence")}
+          description={t("closeUserAppUseCase")}
         />
         <ul className="user-app-impact-list">
           <li>
-            <strong>{t("userAndFrontPageAre")}</strong>
+            <strong>{t("userAppAndHomeUnreachable")}</strong>
             <code>/app</code>
-            {t("withRootPath")}
+            {t("closeAndRootPathMid")}
             <code>/</code>
-            {t("andAllUserPublicPages")}
+            {t("closeAndRootPathEnd")}
           </li>
           <li>
-            <strong>{t("backstageAndApiAreCompletely")}</strong>
-            {t("manageBackstage")}
+            <strong>{t("adminAndApiUnaffected")}</strong>
+            {t("adminConsolePathPrefix")}
             <code>/admin</code>
-            {t("canContinueIndependentlyAllApi")}
+            {t("adminConsolePathMid")}
             <code>/v1/threads</code>
-            {t("continueToBeCarriedOut")}
+            {t("adminConsolePathEnd")}
           </li>
           <li>
-            <strong>{t("configureWithHistoricalDataRetention")}</strong>
-            {t("theCurrentBindingRelationshipHistorical", currentAgentName)}
+            <strong>{t("configAndHistoryKept")}</strong>
+            {t("configPreserved", currentAgentName)}
           </li>
         </ul>
         {error && <Alert type="error" showIcon title={error} />}

@@ -18,16 +18,16 @@ const providers = (t: AdminTranslate = zh) =>
   [
     { key: "cube", label: "CubeSandbox" },
     { key: "e2b", label: "E2B" },
-    { key: "tencent-ags", label: t("tencentCloudAgs") },
+    { key: "tencent-ags", label: t("tencentAgs") },
   ] as const;
 type ProviderKey = ReturnType<typeof providers>[number]["key"];
 type Target = PublishSandboxRoutingRequest["configuration"]["targets"][number];
 const fields = (t: AdminTranslate = zh) =>
   [
-    ["sessionTtlSeconds", t("exampleTimeOfSurvivalSec"), 1, 86400, 3600],
+    ["sessionTtlSeconds", t("instanceLifetimeSec"), 1, 86400, 3600],
     ["operationTimeoutMs", t("operationTimeoutMs"), 1000, 600000, 60000],
-    ["lifecycleTimeoutMs", t("createAndRestoreTimeoutMs"), 1000, 90000, 90000],
-    ["pausedRetentionSeconds", t("pauseRetentionTimeSec"), 0, 2592000, 86400],
+    ["lifecycleTimeoutMs", t("createRestoreTimeoutMs"), 1000, 90000, 90000],
+    ["pausedRetentionSeconds", t("pauseRetentionSec"), 0, 2592000, 86400],
   ] as const;
 
 const MIN_BROWSER_MEMORY_MB = 2048;
@@ -47,11 +47,11 @@ function browserProbeFailureText(
 ): string | undefined {
   if (failureCode === "BROWSER_MEMORY_INSUFFICIENT") {
     return memoryMb !== undefined
-      ? t("insufficientMemoryActuallyMibMib", memoryMb, MIN_BROWSER_MEMORY_MB)
-      : t("insufficientMemoryNeedAqxMib", MIN_BROWSER_MEMORY_MB);
+      ? t("insufficientMemoryMeasured", memoryMb, MIN_BROWSER_MEMORY_MB)
+      : t("insufficientMemoryNeeded", MIN_BROWSER_MEMORY_MB);
   }
   if (failureCode === "BROWSER_RUNTIME_UNAVAILABLE") {
-    return t("missingAgentBrowserChromium");
+    return t("missingAgentBrowser");
   }
   return undefined;
 }
@@ -63,13 +63,13 @@ function renderBrowserStatus(
   if (!selected) return <span className="sandbox-browser-sub">—</span>;
   const browserTemplateId = selected.configuration.policy.browserTemplateId;
   if (!browserTemplateId) {
-    return <span className="sandbox-browser-badge is-muted">{t("documentVersionOnly")}</span>;
+    return <span className="sandbox-browser-badge is-muted">{t("docsOnlyTemplate")}</span>;
   }
   const probe = selected.browserProbe;
   const templateHint =
     browserTemplateId === selected.configuration.policy.templateId
       ? t("reuseDefaultTemplate")
-      : t("template", browserTemplateId);
+      : t("templateLabel", browserTemplateId);
   if (selected.probeStatus === "healthy" && probe?.ready) {
     return (
       <div className="sandbox-browser-cell">
@@ -86,7 +86,7 @@ function renderBrowserStatus(
     return (
       <div className="sandbox-browser-cell">
         <span className="sandbox-browser-badge is-error">
-          {failureText ?? t("browserVerificationFailed")}
+          {failureText ?? t("browserCheckNotPassed")}
         </span>
         <span className="sandbox-browser-sub">{templateHint}</span>
       </div>
@@ -94,7 +94,7 @@ function renderBrowserStatus(
   }
   return (
     <div className="sandbox-browser-cell">
-      <span className="sandbox-browser-badge is-pending">{t("browserToBeDetected")}</span>
+      <span className="sandbox-browser-badge is-pending">{t("browserUntested")}</span>
       <span className="sandbox-browser-sub">{templateHint}</span>
     </div>
   );
@@ -226,9 +226,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
     };
     void perform(async () => {
       await api.saveSandboxProfile(input);
-      return browserTemplateId
-        ? t("configureSavedIncludingBrowserTemplates")
-        : t("theConfigurationIsSavedAfter");
+      return browserTemplateId ? t("configSavedWithBrowser") : t("configSaved");
     });
   };
   const targetHealthy = (target: Target) =>
@@ -242,15 +240,15 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
     <div className="admin-page sandbox-configuration">
       <header className="admin-page-head">
         <div>
-          <h1>{t("sandboxes")}</h1>
-          <p className="admin-head-meta">{t("setsProvidersDistributionMethodsAnd")}</p>
+          <h1>{t("navSandboxes")}</h1>
+          <p className="admin-head-meta">{t("newInstanceSettingsHint")}</p>
         </div>
         <div className="admin-head-actions">
           <button
             type="button"
             className="quiet-button"
             disabled={busy}
-            onClick={() => void perform(async () => t("cannotInitialiseEvolutionSMail2"))}
+            onClick={() => void perform(async () => t("configRefreshed"))}
           >
             {t("refresh")}
           </button>
@@ -274,30 +272,28 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   expectedGeneration: data.generation,
                   configuration: { mode, targets },
                 });
-                return t("theAllocationConfigurationIsIn");
+                return t("distributionApplied");
               });
             }}
           >
-            {t("applyAllocations")}
+            {t("applyDistribution")}
           </button>
         </div>
       </header>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {!data ? (
-        <p>{error ? t("somethingWentWrongPleaseTry23") : t("readingSandboxConfiguration")}</p>
+        <p>{error ? t("configLoadError") : t("loadingSandboxConfig")}</p>
       ) : (
         <>
           <section className="control-panel" aria-label={t("sandboxDistribution")}>
-            <h2 className="admin-section-title">{t("newCaseAllocation")}</h2>
-            <p>
-              {data.routing ? t("sessionsContinueToUseThe") : t("theBackofficeConfigurationHasNot")}
-            </p>
+            <h2 className="admin-section-title">{t("newInstanceDistribution")}</h2>
+            <p>{data.routing ? t("existingSessionsKeep") : t("noAdminConfigDeploymentInUse")}</p>
             <fieldset disabled={busy}>
               <label>
-                {t("distribution")}
+                {t("distributionMethod")}
                 <select
-                  aria-label={t("distribution")}
+                  aria-label={t("distributionMethod")}
                   value={mode}
                   onChange={(event) => {
                     const next = event.target.value === "single" ? "single" : "weighted";
@@ -305,20 +301,20 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                     if (next === "single") setTargets(targets.slice(0, 1));
                   }}
                 >
-                  <option value="single">{t("singleVendor")}</option>
-                  <option value="weighted">{t("distributionByWeight")}</option>
+                  <option value="single">{t("singleProvider")}</option>
+                  <option value="weighted">{t("byWeight")}</option>
                 </select>
               </label>
               <div className="table-scroll">
                 <table className="admin-table">
                   <thead>
                     <tr>
-                      <th>{t("participationInDistribution")}</th>
-                      <th>{t("vendors")}</th>
+                      <th>{t("participating")}</th>
+                      <th>{t("provider")}</th>
                       <th>{t("useConfiguration")}</th>
                       <th>{t("browserSupport")}</th>
                       <th>{t("weight")}</th>
-                      <th>{t("authentication")}</th>
+                      <th>{t("navVerify")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -335,7 +331,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                           <td>
                             <input
                               type="checkbox"
-                              aria-label={t("enable2", provider.label)}
+                              aria-label={t("enableItem", provider.label)}
                               checked={target !== undefined}
                               disabled={!selected}
                               onChange={(event) => {
@@ -367,7 +363,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                           <td>
                             {selected ? (
                               <select
-                                aria-label={t("configurationVersion", provider.label)}
+                                aria-label={t("providerConfigVersion", provider.label)}
                                 value={selected.revision}
                                 onChange={(event) =>
                                   setTargets(
@@ -382,21 +378,21 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                               >
                                 {versions.map((version) => (
                                   <option key={version.revision} value={version.revision}>
-                                    {t("version8", version.revision)}
+                                    {t("versionLabelN", version.revision)}
                                     {version.configuration.policy.browserTemplateId
-                                      ? t("includingBrowsers")
+                                      ? t("includesBrowserParen")
                                       : ""}
                                   </option>
                                 ))}
                               </select>
                             ) : (
-                              t("notConfigured")
+                              t("notConfiguredYet")
                             )}
                           </td>
                           <td>{renderBrowserStatus(selected, t)}</td>
                           <td>
                             <input
-                              aria-label={t("weight2", provider.label)}
+                              aria-label={t("providerWeight", provider.label)}
                               type="number"
                               min={1}
                               max={1000}
@@ -420,10 +416,10 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                   className={`sandbox-browser-badge ${selected.probeStatus === "failed" ? "is-error" : "is-muted"}`}
                                 >
                                   {selected.probeStatus === "healthy"
-                                    ? t("through2")
+                                    ? t("passed")
                                     : selected.probeStatus === "failed"
                                       ? t("failed")
-                                      : t("toBeVerified")}
+                                      : t("toVerify")}
                                 </span>
                                 <button
                                   type="button"
@@ -437,16 +433,16 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                         if (result.browserProbe?.ready) {
                                           const memoryText =
                                             result.browserProbe.memoryMb !== undefined
-                                              ? t("liveMemoryMib", result.browserProbe.memoryMb)
+                                              ? t("liveMemorySuffix", result.browserProbe.memoryMb)
                                               : "";
                                           return t(
-                                            "connectionTestsPassBrowserReady",
+                                            "connectionTestPassed",
                                             memoryText,
                                             (result.durationMs / 1000).toFixed(1),
                                           );
                                         }
                                         return t(
-                                          "connectionTestPassedTimeConsuming",
+                                          "connectionTestPassedSec",
                                           (result.durationMs / 1000).toFixed(1),
                                         );
                                       }
@@ -456,7 +452,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                       ) {
                                         const measured = result.browserProbe.memoryMb ?? 0;
                                         return t(
-                                          "browserTemplateMemoryCheckFailed",
+                                          "browserMemoryCheckError",
                                           measured,
                                           MIN_BROWSER_MEMORY_MB,
                                         );
@@ -465,13 +461,13 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                         result.browserProbe?.failureCode ===
                                         "BROWSER_RUNTIME_UNAVAILABLE"
                                       ) {
-                                        return t("browserTemplateVerificationFailedAvailable");
+                                        return t("browserCheckMissing");
                                       }
-                                      return t("somethingWentWrongPleaseTry24");
+                                      return t("connectionTestError");
                                     }, true)
                                   }
                                 >
-                                  {t("validateConnections")}
+                                  {t("verifyConnection")}
                                 </button>
                               </>
                             )}
@@ -482,16 +478,16 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   </tbody>
                 </table>
               </div>
-              <p>{t("allocatingAffectsOnlyNewExamples")}</p>
+              <p>{t("distributionNote")}</p>
             </fieldset>
           </section>
-          <section className="control-panel" aria-label={t("vendorOperationsStrategy")}>
+          <section className="control-panel" aria-label={t("providerRunPolicy")}>
             <details>
-              <summary>{t("vendorConfiguration")}</summary>
+              <summary>{t("providerConfiguration")}</summary>
               <label>
-                {t("vendors")}
+                {t("provider")}
                 <select
-                  aria-label={t("editVendors")}
+                  aria-label={t("editProvider")}
                   value={providerKey}
                   disabled={busy}
                   onChange={(event) => setProviderKey(event.target.value as ProviderKey)}
@@ -519,7 +515,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                       />
                     </label>
                     <label>
-                      {providerKey === "cube" ? t("serviceAddress") : t("serviceDomainName")}
+                      {providerKey === "cube" ? t("serviceUrl") : t("serviceDomain")}
                       <input
                         name="endpoint"
                         required
@@ -540,20 +536,20 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         autoComplete="new-password"
                         placeholder={
                           configured?.credentialConfigured
-                            ? t("configuredLeaveEmpty")
-                            : t("enterTheProviderKey")
+                            ? t("configuredLeaveBlankKeep")
+                            : t("enterProviderKey")
                         }
                         required={providerKey !== "cube" && !configured?.credentialConfigured}
                       />
                     </label>
                     <label>
-                      {t("templates")}
+                      {t("template")}
                       <input
                         name="templateId"
                         required
                         maxLength={255}
                         defaultValue={configured?.policy.templateId ?? ""}
-                        placeholder={t("forExampleHooxOfficeBase")}
+                        placeholder={t("templateExample")}
                       />
                     </label>
                     {fields(t).map(([name, label, min, max, fallback]) => (
@@ -591,7 +587,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                           />
                         </label>
                         <label>
-                          {t("agencyAgreement")}
+                          {t("proxyProtocol")}
                           <select
                             name="proxyScheme"
                             defaultValue={configured?.cubeProxy?.scheme ?? "http"}
@@ -603,13 +599,13 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                       </>
                     )}
                     <label>
-                      {t("freePolicyAfterTheMission")}
+                      {t("idlePolicyAfterTask")}
                       <select
                         name="idleAction"
                         defaultValue={configured?.policy.idleAction ?? "pause"}
                       >
-                        <option value="pause">{t("suspendedFollowUpMissionResumed")}</option>
-                        <option value="kill">{t("destructionFollowUpTaskRe")}</option>
+                        <option value="pause">{t("pauseResumeLater")}</option>
+                        <option value="kill">{t("destroyRecreateLater")}</option>
                       </select>
                     </label>
                   </div>
@@ -618,12 +614,12 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                       <div>
                         <strong>{t("browserTemplateOptional")}</strong>
                         <p>
-                          {t("ifYouEnableBrowserAbility")}
+                          {t("browserTemplateIntro")}
                           <code>agent-browser</code>
-                          {t("withNoInterfaceChromiumIf", " ")}
+                          {t("browserTemplateIntro2", " ")}
                         </p>
                       </div>
-                      <span className="sandbox-browser-requirement-pill">{t("minimumRamGib")}</span>
+                      <span className="sandbox-browser-requirement-pill">{t("minMemory2Gib")}</span>
                     </div>
                     <div className="sandbox-browser-input-row">
                       <label>
@@ -633,7 +629,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                           maxLength={255}
                           defaultValue={configured?.policy.browserTemplateId ?? ""}
                           onChange={(event) => setBrowserTemplateDraft(event.target.value)}
-                          placeholder={t("leaveEmptyToSupportOnly")}
+                          placeholder={t("browserTemplateIdHint")}
                         />
                       </label>
                       <div className="sandbox-browser-quick-actions">
@@ -647,22 +643,22 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                     </div>
                     {browserTemplateLooksDocOnly && (
                       <p className="sandbox-browser-template-warning" role="note">
-                        {t("theCurrentlyFilledTemplateName", browserTemplateDraft.trim())}
+                        {t("templateLooksDocsOnlyPrefix", browserTemplateDraft.trim())}
                         <code>hoox-office-base</code>
-                        {t("withoutBrowserSuggestedFor", " ")}
+                        {t("templateLooksDocsOnlySuffix", " ")}
                         <code>hoox-office-browser</code>
-                        {t("orOtherPreLoading")}
+                        {t("orOtherPreinstalled")}
                         <code>agent-browser</code>
-                        {t("browserTemplateFor", " ")}
+                        {t("preinstalledBrowserTemplate", " ")}
                       </p>
                     )}
                     <ul className="sandbox-browser-checklist">
-                      <li>{t("memorySpecificationAtLeastMib")}</li>
-                      <li>{t("mirrorPreset")}</li>
-                      <li>{t("automaticallyAuthenticateMemoryAndReal")}</li>
+                      <li>{t("memorySpecHint")}</li>
+                      <li>{t("imagePreinstalledHint")}</li>
+                      <li>{t("verifyAutoChecks")}</li>
                     </ul>
                   </div>
-                  <p>{t("savesWillGenerateANew")}</p>
+                  <p>{t("savingCreatesVersion")}</p>
                   <button className="quiet-button" type="submit">
                     {t("saveConfiguration")}
                   </button>

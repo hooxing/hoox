@@ -20,25 +20,25 @@ const providerMetadata = (t: AdminTranslate = zh) =>
     google: {
       name: "Google",
       glyph: "G",
-      description: t("forOverseasUsersAndGoogle"),
+      description: t("googleProviderDesc"),
       tone: "google",
     },
     github: {
       name: "GitHub",
       glyph: "GH",
-      description: t("suitableForDevelopersTeamMembers"),
+      description: t("githubProviderDesc"),
       tone: "github",
     },
     wechat: {
-      name: t("canNotOpenMessage2"),
-      glyph: t("micro"),
-      description: t("accessToChineseAreaUsers"),
+      name: t("wechat"),
+      glyph: t("wechatInitial"),
+      description: t("wechatProviderDesc"),
       tone: "wechat",
     },
     qq: {
       name: "QQ",
       glyph: "Q",
-      description: t("providingFastTrackAuthenticationVia"),
+      description: t("qqProviderDesc"),
       tone: "qq",
     },
   });
@@ -105,7 +105,7 @@ function MethodCard({
       </span>
       <Toggle
         checked={checked}
-        label={`${checked ? t("close") : t("open")}${title}`}
+        label={`${checked ? t("close") : t("turnOn")}${title}`}
         onChange={onChange}
       />
     </article>
@@ -170,11 +170,11 @@ export function IdentityConfigurationPanel({
 
   if (value === undefined) {
     return (
-      <section className="identity-loading" aria-label={t("loadingIdentityConfiguration")}>
+      <section className="identity-loading" aria-label={t("loadingIdentityConfig")}>
         <span className="identity-loading-mark" />
         <span>
-          <strong>{t("readingIdentityPolicy")}</strong>
-          <small>{t("connectionConfigurationStoresAndChecks")}</small>
+          <strong>{t("loadingIdentityPolicy")}</strong>
+          <small>{t("connectingConfigStorage")}</small>
         </span>
       </section>
     );
@@ -245,44 +245,44 @@ export function IdentityConfigurationPanel({
           className="primary-button"
           disabled={saveDisabled}
         >
-          {busy ? t("saving") : t("saveAndTakeEffectImmediately")}
+          {busy ? t("saving") : t("saveAndApplyNow")}
         </button>
       </PageAction>
       <section className="identity-section" aria-labelledby="identity-basic-title">
         <div className="identity-section-heading">
           <div>
             <h3 className="admin-section-title" id="identity-basic-title">
-              {t("loginAndRegistration")}
+              {t("signInAndSignUp")}
             </h3>
-            <p>{t("setsHowTheUserLogin")}</p>
+            <p>{t("signInHint2")}</p>
           </div>
         </div>
         <div className="identity-method-grid">
           <MethodCard
             icon={<MailOutlined />}
-            title={t("mailboxPassword")}
-            description={t("allowsUsersToCompleteTheir")}
+            title={t("emailPassword")}
+            description={t("emailPasswordHint")}
             checked={emailPasswordEnabled}
             onChange={setEmailPasswordEnabled}
           />
           <MethodCard
             icon={<SafetyCertificateOutlined />}
-            title={t("mailboxAuthentication")}
-            description={t("whenRegisteringAndFailingTo")}
+            title={t("emailCode")}
+            description={t("emailCodeHint")}
             checked={emailVerificationEnabled}
             onChange={setEmailVerificationEnabled}
           />
           <MethodCard
             icon={<UserAddOutlined />}
             title={t("openRegistration")}
-            description={t("whenClosedOnlyExistingAccount")}
+            description={t("openRegistrationHint")}
             checked={registrationEnabled}
             onChange={setRegistrationEnabled}
           />
           <MethodCard
             icon={<MobileOutlined />}
-            title={t("cellPhoneAuthenticationCode")}
-            description={t("sendsAOneTimeAuthentication")}
+            title={t("phoneCode")}
+            description={t("phoneCodeHint")}
             checked={phoneEnabled}
             onChange={setPhoneEnabled}
           />
@@ -294,9 +294,9 @@ export function IdentityConfigurationPanel({
         >
           {highlightMailSettings && onBackToFeatures !== undefined && (
             <div className="identity-mail-anchor-banner">
-              <span>{t("positionedToMailboxAndSmtp")}</span>
+              <span>{t("locatedAtSenderEmail")}</span>
               <button type="button" className="identity-mail-back-btn" onClick={onBackToFeatures}>
-                {t("returnToFunctionSettings")}
+                {t("backToFeatures")}
               </button>
             </div>
           )}
@@ -305,22 +305,20 @@ export function IdentityConfigurationPanel({
               <MailOutlined />
             </span>
             <span>
-              <strong>{t("mailboxAndSmtp")}</strong>
+              <strong>{t("senderEmailAndSmtp")}</strong>
               <small>
-                {emailVerificationEnabled
-                  ? t("openingTheMailboxRequiresA")
-                  : t("configuresAndSavesTheMailbox")}
+                {emailVerificationEnabled ? t("emailCodeNeedsSmtp") : t("smtpUnlocksFeatures")}
               </small>
             </span>
             <span className={`identity-state${value.emailVerificationEnabled ? " active" : ""}`}>
-              {value.emailVerificationEnabled ? t("on") : t("off")}
+              {value.emailVerificationEnabled ? t("statusOn") : t("statusOff")}
             </span>
           </div>
           <details open={highlightMailSettings || undefined}>
-            <summary>{t("configureMailbox")}</summary>
+            <summary>{t("configureSenderEmail")}</summary>
             <div className="identity-field-grid identity-mail-field-grid">
               <label>
-                <span>{t("fromName")}</span>
+                <span>{t("senderName")}</span>
                 <input
                   value={emailFromName}
                   placeholder="Hoox"
@@ -328,7 +326,7 @@ export function IdentityConfigurationPanel({
                 />
               </label>
               <label>
-                <span>{t("fromMailbox")}</span>
+                <span>{t("senderEmail")}</span>
                 <input
                   type="email"
                   value={emailFromAddress}
@@ -355,13 +353,13 @@ export function IdentityConfigurationPanel({
                 />
               </label>
               <label>
-                <span>{t("smtpSecurityMode")}</span>
+                <span>{t("smtpSecurity")}</span>
                 <select
                   value={smtpSecure ? "tls" : "starttls"}
                   onChange={(event) => setSmtpSecure(event.target.value === "tls")}
                 >
-                  <option value="tls">{t("invisibleTlsCommonPort")}</option>
-                  <option value="starttls">{t("starttlsCommonPort")}</option>
+                  <option value="tls">{t("implicitTls")}</option>
+                  <option value="starttls">{t("starttls")}</option>
                 </select>
               </label>
               <label>
@@ -373,7 +371,7 @@ export function IdentityConfigurationPanel({
                 />
               </label>
               <label>
-                <span>{t("smtpPasswordOrAuthorizationCode")}</span>
+                <span>{t("smtpPassword")}</span>
                 <span className="identity-secret-field">
                   <LockOutlined />
                   <input
@@ -381,13 +379,13 @@ export function IdentityConfigurationPanel({
                     value={smtpPassword}
                     placeholder={
                       value.smtpPasswordConfigured
-                        ? t("configuredLeaveEmptyUnchanged")
-                        : t("enterPasswordOrAuthorizationCode")
+                        ? t("configuredLeaveBlank")
+                        : t("enterPasswordOrCode")
                     }
                     onChange={(event) => setSmtpPassword(event.target.value)}
                   />
                 </span>
-                <small>{t("thePasswordIsSavedEncrypted")}</small>
+                <small>{t("passwordEncryptedNote")}</small>
               </label>
             </div>
           </details>
@@ -398,15 +396,15 @@ export function IdentityConfigurationPanel({
               <MobileOutlined />
             </span>
             <span>
-              <strong>{t("textMessageServiceConnection")}</strong>
-              <small>{phoneEnabled ? t("aTextMessageIsRequired") : t("itCanBeConfiguredIn")}</small>
+              <strong>{t("smsConnection")}</strong>
+              <small>{phoneEnabled ? t("phoneNeedsWebhook") : t("canPreconfigure")}</small>
             </span>
             <span className={`identity-state${value.phoneEnabled ? " active" : ""}`}>
-              {value.phoneEnabled ? t("on") : t("off")}
+              {value.phoneEnabled ? t("statusOn") : t("statusOff")}
             </span>
           </div>
           <details>
-            <summary>{t("configureTextMessageServices")}</summary>
+            <summary>{t("configureSms")}</summary>
             <div className="identity-field-grid">
               <label>
                 <span>Webhook URL</span>
@@ -416,10 +414,10 @@ export function IdentityConfigurationPanel({
                   placeholder="https://sms.example.com/otp"
                   onChange={(event) => setSmsWebhookUrl(event.target.value)}
                 />
-                <small>{t("onlyTheHttpsServiceAddress")}</small>
+                <small>{t("httpsOnly")}</small>
               </label>
               <label>
-                <span>{t("webhookKey")}</span>
+                <span>{t("webhookSecret")}</span>
                 <span className="identity-secret-field">
                   <LockOutlined />
                   <input
@@ -427,13 +425,13 @@ export function IdentityConfigurationPanel({
                     value={smsWebhookSecret}
                     placeholder={
                       value.smsWebhookSecretConfigured
-                        ? t("configuredLeaveEmptyUnchanged")
-                        : t("enterTheServiceKey")
+                        ? t("configuredLeaveBlank")
+                        : t("enterServiceSecret")
                     }
                     onChange={(event) => setSmsWebhookSecret(event.target.value)}
                   />
                 </span>
-                <small>{t("savesAndEncryptsToWrite")}</small>
+                <small>{t("secretEncryptedNote")}</small>
               </label>
             </div>
           </details>
@@ -444,14 +442,14 @@ export function IdentityConfigurationPanel({
         <div className="identity-section-heading">
           <div>
             <h3 className="admin-section-title" id="identity-provider-title">
-              {t("thirdPartyLogin")}
+              {t("thirdPartySignIn")}
             </h3>
-            <p>{t("configureTheOauthLoginFor")}</p>
+            <p>{t("oauthHint")}</p>
           </div>
-          <span className="identity-provider-count">{t("enabled2", enabledProviders)}</span>
+          <span className="identity-provider-count">{t("enabledOf4", enabledProviders)}</span>
         </div>
         <details>
-          <summary>{t("configureLoginServers")}</summary>
+          <summary>{t("configureProviders")}</summary>
           <div className="identity-provider-grid">
             {providers.map((provider) => {
               const metadata = providerMetadata(t)[provider.key];
@@ -474,7 +472,11 @@ export function IdentityConfigurationPanel({
                     </span>
                     <Toggle
                       checked={provider.enabled}
-                      label={t("login2", provider.enabled ? t("close") : t("open"), metadata.name)}
+                      label={t(
+                        "providerSignIn",
+                        provider.enabled ? t("close") : t("turnOn"),
+                        metadata.name,
+                      )}
                       onChange={(enabled) => updateProvider(provider.key, { enabled })}
                     />
                   </div>
@@ -498,8 +500,8 @@ export function IdentityConfigurationPanel({
                           value={provider.clientSecret}
                           placeholder={
                             provider.secretConfigured
-                              ? t("configuredLeaveEmptyUnchanged")
-                              : t("enterClientsecret")
+                              ? t("configuredLeaveBlank")
+                              : t("enterClientSecret")
                           }
                           onChange={(event) =>
                             updateProvider(provider.key, { clientSecret: event.target.value })
@@ -510,7 +512,7 @@ export function IdentityConfigurationPanel({
                   </div>
                   <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
                     {ready && <CheckCircleFilled />}
-                    {ready ? t("fullFileEnabled") : t("clietIdAndSecretBefore")}
+                    {ready ? t("credentialsComplete") : t("needsClientIdSecret")}
                   </div>
                 </article>
               );

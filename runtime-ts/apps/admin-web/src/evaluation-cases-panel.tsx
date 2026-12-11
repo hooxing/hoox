@@ -76,17 +76,17 @@ function parseExpectedArgsJson(
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ok: false, message: t("expectedArgsMustBeA") };
+    return { ok: false, message: t("expectedArgsInvalidJson") };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, message: t("expectedArgsMustBeNon") };
+    return { ok: false, message: t("expectedArgsNotEmpty") };
   }
   const entries = Object.entries(parsed as Record<string, unknown>);
-  if (entries.length === 0) return { ok: false, message: t("expectedArgsContainsAtLeast") };
-  if (entries.length > 32) return { ok: false, message: t("expectedArgsAllowsUpTo") };
+  if (entries.length === 0) return { ok: false, message: t("expectedArgsNeedsKey") };
+  if (entries.length > 32) return { ok: false, message: t("expectedArgsTooManyKeys") };
   for (const [key] of entries) {
     if (FORBIDDEN_ARG_KEYS.has(key)) {
-      return { ok: false, message: t("expectedArgsDoesNotAllow", key) };
+      return { ok: false, message: t("expectedArgsReservedKey", key) };
     }
   }
   return { ok: true, value: parsed as Record<string, unknown> };
@@ -281,13 +281,7 @@ export function EvaluationCasesPanel({
       setErrorMessage(undefined);
       setPinnedVersion(undefined);
       setExpectedVersion(result.contentVersion);
-      setNotice(
-        adminNotice(
-          "savedCaseChangesCurrentContent",
-          result.changedCaseIds.length,
-          result.contentVersion,
-        ),
-      );
+      setNotice(adminNotice("casesSaved", result.changedCaseIds.length, result.contentVersion));
       await Promise.all([
         onSuiteMutated(),
         queryClient.invalidateQueries({
@@ -307,7 +301,7 @@ export function EvaluationCasesPanel({
         setErrorMessage(undefined);
         return;
       }
-      setErrorMessage(displayError(caught, t, t("failedToSaveCaseChanges")));
+      setErrorMessage(displayError(caught, t, t("casesSaveError")));
     },
   });
 
@@ -344,7 +338,7 @@ export function EvaluationCasesPanel({
       ...prev,
       {
         tempId,
-        name: t("newUse"),
+        name: t("newCase"),
         inputText: "",
         assertions: [{ kind: "text_contains", value: "" }],
       },
@@ -354,13 +348,13 @@ export function EvaluationCasesPanel({
 
   function submitChanges() {
     if (Object.keys(argsErrors).length > 0) {
-      setErrorMessage(t("pleaseCorrectTheErrorIn"));
+      setErrorMessage(t("fixToolArgsJson"));
       return;
     }
     const operations: UpdateOperation[] = [];
     for (const added of addedDrafts) {
       if (!added.name.trim()) {
-        setErrorMessage(t("theNewCaseNameCannot"));
+        setErrorMessage(t("newCaseNameRequired"));
         return;
       }
       operations.push({
@@ -376,7 +370,7 @@ export function EvaluationCasesPanel({
     for (const [caseId, draft] of Object.entries(draftUpdates)) {
       if (retiredIds.has(caseId)) continue;
       if (!draft.name.trim()) {
-        setErrorMessage(t("useAnExampleNameThat"));
+        setErrorMessage(t("caseNameRequired"));
         return;
       }
       operations.push({
@@ -416,14 +410,14 @@ export function EvaluationCasesPanel({
       );
       setExpectedVersion(fresh.contentVersion);
       setVersionConflict(undefined);
-      setNotice(adminNotice("theLatestVersionVHas", fresh.contentVersion, dirtyCount));
+      setNotice(adminNotice("pulledLatestKeptEdits", fresh.contentVersion, dirtyCount));
       await onSuiteMutated();
     } catch (caught) {
       if (isAuthDenied(caught)) {
         onAccessRevoked();
         return;
       }
-      setErrorMessage(displayError(caught, t, t("failedToRefreshTheLatest")));
+      setErrorMessage(displayError(caught, t, t("refreshLatestError")));
     }
   }
 
@@ -438,7 +432,7 @@ export function EvaluationCasesPanel({
       );
     } catch (caught) {
       if (!isAuthDenied(caught)) {
-        setErrorMessage(displayError(caught, t, t("failedToDownloadProtectedAttachments")));
+        setErrorMessage(displayError(caught, t, t("protectedDownloadError")));
       }
     }
   }
@@ -468,7 +462,7 @@ export function EvaluationCasesPanel({
           setExportConfirm(undefined);
           setNotice(
             adminNotice(
-              "exportedVInstance",
+              "exportedCases",
               exported.contentVersion,
               format.toUpperCase(),
               exported.nextCursor ? t("exportedCurrentPage") : "",
@@ -486,10 +480,10 @@ export function EvaluationCasesPanel({
         return;
       }
       if (isContentVersionConflict(caught)) {
-        setErrorMessage(adminNotice("pleaseRefreshAndExportAgain", errorNotice(caught)));
+        setErrorMessage(adminNotice("refreshBeforeExport", errorNotice(caught)));
         return;
       }
-      setErrorMessage(displayError(caught, t, t("exportingCasesFailed")));
+      setErrorMessage(displayError(caught, t, t("exportCasesError")));
     } finally {
       setExporting(false);
     }
@@ -528,7 +522,7 @@ export function EvaluationCasesPanel({
             return (
               <div key={fieldKey} className="eval-assertion-editor-row">
                 <Select
-                  aria-label={t("typeOfAssertion")}
+                  aria-label={t("assertionType")}
                   style={{ width: 150 }}
                   value={assertion.kind}
                   options={(
@@ -557,8 +551,8 @@ export function EvaluationCasesPanel({
                 />
                 {assertion.kind === "text_contains" && (
                   <Input
-                    aria-label={t("affirmationValue")}
-                    placeholder={t("textExpectedToBeIncluded")}
+                    aria-label={t("assertionValue")}
+                    placeholder={t("expectedReplyText")}
                     value={assertion.value}
                     onChange={(event) =>
                       onChange(
@@ -573,7 +567,7 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "text_regex" && (
                   <Input
-                    aria-label={t("affirmationValue")}
+                    aria-label={t("assertionValue")}
                     placeholder={t("regularExpression")}
                     value={assertion.pattern}
                     onChange={(event) =>
@@ -589,7 +583,7 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "tool_called" && (
                   <Input
-                    aria-label={t("affirmationValue")}
+                    aria-label={t("assertionValue")}
                     placeholder={t("toolName")}
                     value={assertion.toolName}
                     onChange={(event) =>
@@ -607,7 +601,7 @@ export function EvaluationCasesPanel({
                   <div className="eval-tool-args-fields">
                     <Input
                       aria-label={t("toolName")}
-                      placeholder={t("toolNameAccurateMatching")}
+                      placeholder={t("toolNameExact")}
                       value={assertion.toolName}
                       onChange={(event) =>
                         onChange(
@@ -620,7 +614,7 @@ export function EvaluationCasesPanel({
                       }
                     />
                     <Input.TextArea
-                      aria-label={t("toolExpectationsParameter")}
+                      aria-label={t("expectedToolArgsJson")}
                       placeholder='{"order_id": 123, "amount": 50}'
                       autoSize={{ minRows: 2, maxRows: 5 }}
                       className="eval-mono"
@@ -655,7 +649,7 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "artifact_exists" && (
                   <Input
-                    aria-label={t("affirmationValue")}
+                    aria-label={t("assertionValue")}
                     placeholder={t("artifactNameOptional")}
                     value={assertion.name ?? ""}
                     onChange={(event) =>
@@ -673,7 +667,7 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "model_score" && (
                   <InputNumber
-                    aria-label={t("minimumModelRating")}
+                    aria-label={t("minModelScore")}
                     min={0}
                     max={1}
                     step={0.05}
@@ -695,7 +689,7 @@ export function EvaluationCasesPanel({
                   type="text"
                   onClick={() => onChange(assertions.filter((_item, entryIdx) => entryIdx !== idx))}
                 >
-                  {t("removeTheAssertion")}
+                  {t("removeAssertion")}
                 </Button>
               </div>
             );
@@ -727,11 +721,11 @@ export function EvaluationCasesPanel({
         <Alert
           type="warning"
           showIcon
-          title={t("versionConflictEvaluationSetUpdated", versionConflict.currentContentVersion)}
-          description={t("youDoNotAutomaticallyOverwrite")}
+          title={t("versionConflictSuiteUpdated", versionConflict.currentContentVersion)}
+          description={t("unsavedEditsKeptNote")}
           action={
             <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
-              {t("drawUpTheLatestVersion")}
+              {t("loadLatestKeepDraft")}
             </Button>
           }
         />
@@ -739,12 +733,12 @@ export function EvaluationCasesPanel({
 
       {errorMessage && <Alert type="error" showIcon title={errorMessage} />}
 
-      <section className="eval-redesign-panel" aria-label={t("useCaseTableEditor")}>
+      <section className="eval-redesign-panel" aria-label={t("caseTableEditor")}>
         <div className="eval-redesign-toolbar">
           <Space wrap className="eval-redesign-toolbar-group">
             <Input
-              aria-label={t("filterTheExampleOfThis")}
-              placeholder={t("filterThisPageWithAn")}
+              aria-label={t("filterCasesOnPage")}
+              placeholder={t("filterCasesPlaceholder")}
               allowClear
               value={searchFilter}
               onChange={(event) => setSearchFilter(event.target.value)}
@@ -752,9 +746,9 @@ export function EvaluationCasesPanel({
             />
             {dirtyCount > 0 && (
               <>
-                <Tag color="warning">{t("entryNotSaved", dirtyCount)}</Tag>
+                <Tag color="warning">{t("unsavedChangesCount", dirtyCount)}</Tag>
                 <Button loading={saveMutation.isPending} onClick={submitChanges}>
-                  {t("saveChange")}
+                  {t("saveChanges")}
                 </Button>
                 <Button
                   disabled={saveMutation.isPending}
@@ -787,10 +781,10 @@ export function EvaluationCasesPanel({
                           canImportFromThread
                             ? undefined
                             : importAccessQuery.isError
-                              ? t("somethingWentWrongPleaseTry12")
+                              ? t("contentAccessCheckError")
                               : importAccessQuery.isPending
-                                ? t("confirmingTrueDialogueImportPermissions")
-                                : t("theCurrentAccountDoesNot6")
+                                ? t("checkingImportPermission")
+                                : t("noImportPermission")
                         }
                       >
                         <span tabIndex={canImportFromThread ? undefined : 0}>
@@ -798,7 +792,7 @@ export function EvaluationCasesPanel({
                             disabled={!canImportFromThread}
                             onClick={() => setThreadImportOpen(true)}
                           >
-                            {t("importFromRealDialogue")}
+                            {t("importFromConversation")}
                           </Button>
                         </span>
                       </Tooltip>
@@ -820,7 +814,7 @@ export function EvaluationCasesPanel({
             )}
             {canEdit && (
               <Button type="default" onClick={addNewRow}>
-                {t("newCase")}
+                {t("addCasePlus")}
               </Button>
             )}
           </Space>
@@ -840,7 +834,7 @@ export function EvaluationCasesPanel({
                       setCursorHistory([undefined]);
                     }}
                   >
-                    {t("refreshToTheLatestVersion")}
+                    {t("refreshToLatest")}
                   </Button>
                 ) : (
                   <Button onClick={() => void casesQuery.refetch()}>{t("retry")}</Button>
@@ -850,21 +844,21 @@ export function EvaluationCasesPanel({
           </div>
         ) : !casesData ? (
           <div className="eval-redesign-state">
-            <Spin aria-label={t("loadingTheListOfCases")} />
+            <Spin aria-label={t("loadingCases")} />
           </div>
         ) : visibleItems.length === 0 && addedDrafts.length === 0 ? (
           <div className="eval-redesign-state">
-            <Empty description={t("forTheTimeBeing")} />
+            <Empty description={t("noCasesYet")} />
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
             <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
-                  <th style={{ width: 220 }}>{t("useCaseName")}</th>
+                  <th style={{ width: 220 }}>{t("caseName")}</th>
                   <th style={{ minWidth: 260 }}>{t("userInput")}</th>
-                  <th style={{ width: 200 }}>{t("annexAndSources")}</th>
-                  <th style={{ minWidth: 220 }}>{t("accusatory")}</th>
+                  <th style={{ width: 200 }}>{t("attachmentsAndSource")}</th>
+                  <th style={{ minWidth: 220 }}>{t("assertions")}</th>
                   <th style={{ width: 150, textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
@@ -876,7 +870,7 @@ export function EvaluationCasesPanel({
                       <tr className="eval-row-added">
                         <td>
                           <Input
-                            aria-label={t("addANewCaseName")}
+                            aria-label={t("newCaseNameLabel")}
                             value={added.name}
                             onChange={(event) =>
                               setAddedDrafts((prev) =>
@@ -892,7 +886,7 @@ export function EvaluationCasesPanel({
                         </td>
                         <td>
                           <Input.TextArea
-                            aria-label={t("addANewCaseUser")}
+                            aria-label={t("newCaseInputLabel")}
                             autoSize={{ minRows: 2, maxRows: 4 }}
                             value={added.inputText}
                             onChange={(event) =>
@@ -912,7 +906,9 @@ export function EvaluationCasesPanel({
                         <td>
                           <Space wrap size={4}>
                             {added.assertions.length === 0 ? (
-                              <Typography.Text type="secondary">{t("noAssertion")}</Typography.Text>
+                              <Typography.Text type="secondary">
+                                {t("noAssertions")}
+                              </Typography.Text>
                             ) : (
                               added.assertions.map((a) => (
                                 <Tag key={assertionTagKey(added.tempId, added.assertions, a)}>
@@ -932,7 +928,7 @@ export function EvaluationCasesPanel({
                                 )
                               }
                             >
-                              {isExpanded ? t("putYourClaimsAway") : t("editAssertion")}
+                              {isExpanded ? t("hideAssertions") : t("editAssertions")}
                             </Button>
                             <Button
                               size="small"
@@ -981,11 +977,11 @@ export function EvaluationCasesPanel({
                         </td>
                         <td colSpan={3}>
                           <Typography.Text type="secondary">
-                            {t("noTextAccessUserInput")}
+                            {t("noContentAccessHidden")}
                           </Typography.Text>
                         </td>
                         <td style={{ textAlign: "right" }}>
-                          <Tag>{t("iMJustGonnaRead")}</Tag>
+                          <Tag>{t("redactedReadOnly")}</Tag>
                         </td>
                       </tr>
                     );
@@ -1005,7 +1001,7 @@ export function EvaluationCasesPanel({
                         <td>
                           {canEdit && !isRetired ? (
                             <Input
-                              aria-label={t("useCaseName2", item.caseId)}
+                              aria-label={t("caseNameN", item.caseId)}
                               value={draft.name}
                               onChange={(event) =>
                                 updateExistingCase(item, (prev) => ({
@@ -1034,7 +1030,7 @@ export function EvaluationCasesPanel({
                         <td>
                           {canEdit && !isRetired ? (
                             <Input.TextArea
-                              aria-label={t("userInput2", item.caseId)}
+                              aria-label={t("userInputN", item.caseId)}
                               autoSize={{ minRows: 2, maxRows: 4 }}
                               value={draft.inputText}
                               onChange={(event) =>
@@ -1054,7 +1050,11 @@ export function EvaluationCasesPanel({
                           <Space orientation="vertical" size={4}>
                             {item.content.source && (
                               <Tag>
-                                {t("source", item.content.source.origin, item.content.source.runId)}
+                                {t(
+                                  "sourceLabel",
+                                  item.content.source.origin,
+                                  item.content.source.runId,
+                                )}
                               </Tag>
                             )}
                             {draft.attachments.length === 0 ? (
@@ -1076,7 +1076,7 @@ export function EvaluationCasesPanel({
                                 >
                                   <Tag>
                                     {att.kind === "protected_copy"
-                                      ? t("protectedCopyB", att.name, att.sizeBytes)
+                                      ? t("protectedCopySize", att.name, att.sizeBytes)
                                       : att.kind === "resource"
                                         ? `Resource ${att.resourceId}`
                                         : `Artifact ${att.artifactId}`}
@@ -1120,7 +1120,9 @@ export function EvaluationCasesPanel({
                         <td>
                           <Space wrap size={4}>
                             {draft.assertions.length === 0 ? (
-                              <Typography.Text type="secondary">{t("noAssertion")}</Typography.Text>
+                              <Typography.Text type="secondary">
+                                {t("noAssertions")}
+                              </Typography.Text>
                             ) : (
                               draft.assertions.map((a) => (
                                 <Tag key={assertionTagKey(item.caseId, draft.assertions, a)}>
@@ -1142,7 +1144,7 @@ export function EvaluationCasesPanel({
                                     )
                                   }
                                 >
-                                  {isExpanded ? t("putYourClaimsAway") : t("editAssertion")}
+                                  {isExpanded ? t("hideAssertions") : t("editAssertions")}
                                 </Button>
                               )}
                               <Button
@@ -1214,7 +1216,7 @@ export function EvaluationCasesPanel({
           setExpectedVersion(result.contentVersion);
           setNotice(
             adminNotice(
-              "importedExampleAuditIdCurrent",
+              "caseImported",
               result.testCase.name,
               result.auditId,
               result.contentVersion,
@@ -1239,7 +1241,7 @@ export function EvaluationCasesPanel({
           onCommitted={async (contentVersion, count) => {
             setFileImportOpen(false);
             setExpectedVersion(contentVersion);
-            setNotice(adminNotice("batchImportSuccessfulNewArticle", count, contentVersion));
+            setNotice(adminNotice("batchImported", count, contentVersion));
             await Promise.all([
               onSuiteMutated(),
               queryClient.invalidateQueries({
@@ -1253,8 +1255,8 @@ export function EvaluationCasesPanel({
       {exportConfirm && (
         <Modal
           open
-          title={t("confirmThatOnlyTextAnd")}
-          okText={t("confirmExportAbsoluteAttachment")}
+          title={t("confirmTextOnlyExport")}
+          okText={t("confirmExportNoAttachments")}
           cancelText={t("cancel")}
           confirmLoading={exporting}
           onCancel={() => {
@@ -1265,8 +1267,8 @@ export function EvaluationCasesPanel({
           <Alert
             type="warning"
             showIcon
-            title={t("withAttachmentsInExportRange", exportConfirm.affectedCaseCount)}
-            description={t("theBulkFileExportContains")}
+            title={t("exportHasAttachments", exportConfirm.affectedCaseCount)}
+            description={t("exportOmitsNote")}
           />
         </Modal>
       )}
@@ -1329,7 +1331,7 @@ function CaseFileImportModal({
         setError(errorNotice(caught));
         return;
       }
-      setError(errorNotice(caught, adminNotice("failedToVerifyImportFile")));
+      setError(errorNotice(caught, adminNotice("importValidateError")));
     } finally {
       setBusy(false);
     }
@@ -1361,7 +1363,7 @@ function CaseFileImportModal({
       if (isInvalidCaseFileError(caught)) {
         setReport(caught.details.report);
       }
-      setError(errorNotice(caught, adminNotice("failedToSubmitImportFile")));
+      setError(errorNotice(caught, adminNotice("importSubmitError")));
     } finally {
       setBusy(false);
     }
@@ -1370,7 +1372,7 @@ function CaseFileImportModal({
   return (
     <Modal
       open
-      title={t("batchImportCsvJsonlExample")}
+      title={t("bulkImportTitle")}
       width={720}
       onCancel={() => {
         if (!busy) onClose();
@@ -1385,7 +1387,7 @@ function CaseFileImportModal({
           disabled={!content.trim()}
           onClick={() => void validateFile()}
         >
-          {t("verifyFile")}
+          {t("validateFile")}
         </Button>,
         <Button
           key="commit"
@@ -1394,7 +1396,7 @@ function CaseFileImportModal({
           disabled={!report?.valid}
           onClick={() => void commitFile()}
         >
-          {t("confirmAdditionalImports")}
+          {t("confirmAppendImport")}
         </Button>,
       ]}
     >
@@ -1414,15 +1416,15 @@ function CaseFileImportModal({
         />
         <Typography.Text type="secondary">
           {t(
-            "aSingleMaximumOfMib",
+            "importLimits",
             evaluationCaseFileLimits.maxRows,
             Math.round(evaluationCaseFileLimits.maxBytes / (1024 * 1024)),
             " ",
           )}
-          {format === "csv" ? t("theCsvHeaderMustBe") : t("jsonlContainsNameInputtextAttachments")}
+          {format === "csv" ? t("csvHeaderHint") : t("jsonlRowHint")}
         </Typography.Text>
         <label className="eval-field">
-          <span>{t("selectLocalFileUtf")}</span>
+          <span>{t("selectLocalFile")}</span>
           <input
             type="file"
             accept={format === "csv" ? ".csv,text/csv" : ".jsonl,.ndjson,application/x-ndjson"}
@@ -1436,7 +1438,7 @@ function CaseFileImportModal({
           />
         </label>
         <Input.TextArea
-          aria-label={t("batchImportFileContents")}
+          aria-label={t("importFileContent")}
           rows={10}
           className="eval-mono"
           value={content}
@@ -1445,9 +1447,7 @@ function CaseFileImportModal({
             setReport(undefined);
             setError(undefined);
           }}
-          placeholder={
-            format === "csv" ? t("nameJsonInputTextJson") : t("nameRefundCheckInputtextRefund")
-          }
+          placeholder={format === "csv" ? t("csvExample") : t("jsonlExample")}
         />
         {report && (
           <Alert
@@ -1455,9 +1455,9 @@ function CaseFileImportModal({
             showIcon
             title={
               report.valid
-                ? t("validationPassAValidExample", report.rowCount)
+                ? t("importValidated", report.rowCount)
                 : t(
-                    "unavailable4",
+                    "importValidationErrors",
                     report.issues.length,
                     report.hasMoreIssues ? t("showingFirstIssues") : "",
                   )
@@ -1476,7 +1476,7 @@ function CaseFileImportModal({
                       ).length;
                     return (
                       <li key={`${issue.row}-${issue.field}-${issue.code}-${before}`}>
-                        {t("lineFields", issue.row)}
+                        {t("rowField", issue.row)}
                         <code className="eval-mono">{issue.field}</code> ·{" "}
                         {caseFileIssueCodeLabels(t)[issue.code] ?? issue.code}
                       </li>
@@ -1491,7 +1491,7 @@ function CaseFileImportModal({
           <Alert
             type="warning"
             showIcon
-            title={t("versionConflictEvaluationSetUpdated", conflictVersion)}
+            title={t("versionConflictSuiteUpdated", conflictVersion)}
             action={
               <Button
                 size="small"
@@ -1501,7 +1501,7 @@ function CaseFileImportModal({
                   setError(undefined);
                 }}
               >
-                {t("synchronizeTheLatestVersionV", conflictVersion)}
+                {t("syncLatestVersion", conflictVersion)}
               </Button>
             }
           />

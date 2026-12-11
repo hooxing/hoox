@@ -126,7 +126,7 @@ export function formatRevisionLabel(
 ): string {
   const parts: string[] = [];
   if (info !== undefined) {
-    parts.push(t("agentDefinitionsLabel2", info.sequenceNumber));
+    parts.push(t("versionN", info.sequenceNumber));
     const notes = truncateVersionNotes(info.versionNotes, maxNotesLength);
     if (notes !== undefined) parts.push(notes);
     parts.push(revisionStatusLabels(t)[info.status]);
@@ -141,7 +141,7 @@ export function formatRevisionLabel(
 
 export function formatRevisionTooltip(info?: RevisionLabelEntry, t: AdminTranslate = zh): string {
   const notes = normalizeVersionNotes(info?.versionNotes);
-  return notes ? t("versionCaption", notes) : "";
+  return notes ? t("versionNoteLabel", notes) : "";
 }
 
 /**
@@ -222,7 +222,7 @@ export function RevisionLabel({
           trigger={["click"]}
           menu={{
             items: [
-              { key: "revision", label: copyLabel ?? t("copyRevisionId") },
+              { key: "revision", label: copyLabel ?? t("copyVersionId") },
               ...(batchId ? [{ key: "batch", label: t("copyBatchId") }] : []),
             ],
             onClick: ({ key, domEvent }) => {
@@ -232,9 +232,9 @@ export function RevisionLabel({
               void (async () => {
                 try {
                   await navigator.clipboard.writeText(id);
-                  void message.success(t("copied2"));
+                  void message.success(t("copied"));
                 } catch {
-                  void message.error(t("copyFailedPleaseTryAgain"));
+                  void message.error(t("copyError"));
                 }
               })();
             },
@@ -243,7 +243,7 @@ export function RevisionLabel({
           <button
             type="button"
             className="eval-revision-copy-btn"
-            aria-label={t("copyIdentification")}
+            aria-label={t("copyIdentifier2")}
             onClick={(event) => event.stopPropagation()}
           >
             <EllipsisOutlined />

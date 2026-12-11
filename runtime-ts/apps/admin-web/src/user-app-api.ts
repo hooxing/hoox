@@ -116,7 +116,7 @@ function readStringArray(value: unknown): readonly string[] | undefined {
 
 export function normalizeUserAppSettings(raw: unknown): UserAppSettingsDto {
   if (!isAdminUserApp(raw)) {
-    throw new AdminApiError(legacy("theBackstageControlServiceReturns"), 502, true);
+    throw new AdminApiError(legacy("userAppSettingsUnrecognized"), 502, true);
   }
   return {
     enabled: raw.enabled,
@@ -155,7 +155,7 @@ export function isBoundToUserAppConflict(error: unknown): boolean {
 }
 
 export function formatBoundAgentConflictMessage(): string {
-  return legacy("theAgentIsBeingUsed2");
+  return legacy("agentUsedByUserAppSwitch");
 }
 
 export const DEFAULT_CUSTOM_OIDC_SCOPES: readonly string[] = ["openid", "profile", "email"];
@@ -202,7 +202,7 @@ export function readCustomOidcConfiguration(
         : DEFAULT_CUSTOM_OIDC_SCOPES;
   return {
     enabled: raw.enabled === true,
-    displayName: readString(raw.displayName) ?? legacy("corporateLogin"),
+    displayName: readString(raw.displayName) ?? legacy("enterpriseSso"),
     protocol,
     ...(issuerUrl === undefined ? {} : { issuerUrl }),
     ...(authorizationUrl === undefined ? {} : { authorizationUrl }),
@@ -286,11 +286,11 @@ export const DEFAULT_ADMIN_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
 /** 后台展示用户端五项开关时的统一名称；功能面板与设置摘要共用，避免文案分叉。 */
 export const USER_APP_FEATURE_LABELS: Readonly<Record<keyof UserAppFeatures, AdminMessageKey>> =
   Object.freeze({
-    teams: "team",
+    teams: "teams",
     personalization: "personalization",
-    cloudDrive: "cloud",
-    scheduledTasks: "timeTasks",
-    skillCenter: "skillsCentre",
+    cloudDrive: "drive",
+    scheduledTasks: "scheduledTasks",
+    skillCenter: "skillsCenter",
   });
 
 export const DEFAULT_TEAM_POLICY: TeamPolicy = Object.freeze({

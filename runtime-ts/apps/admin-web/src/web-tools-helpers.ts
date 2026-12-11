@@ -34,18 +34,18 @@ export const WEB_PROVIDER_CATALOG = (t: AdminTranslate = zh): readonly WebProvid
       avatarClass: "is-deepseek",
       supportsSearch: true,
       supportsFetch: true,
-      summary: t("supportPublicSearchSearchAnd"),
-      keyPlaceholder: t("pasteDeepseekApiKeyE"),
+      summary: t("tavilyOrSearchFetchHint"),
+      keyPlaceholder: t("pasteDeepseekKey"),
     },
     {
       id: "baidu",
       displayName: t("baiduQianfan"),
-      mark: t("b"),
+      mark: t("baiduInitial"),
       avatarClass: "is-baidu",
       supportsSearch: true,
       supportsFetch: false,
-      summary: t("supportDegreeAloftSearchOf"),
-      keyPlaceholder: t("apiKeyEGBce"),
+      summary: t("baiduSearchOnlyHint"),
+      keyPlaceholder: t("pasteBaiduKey"),
     },
     {
       id: "tavily",
@@ -54,8 +54,8 @@ export const WEB_PROVIDER_CATALOG = (t: AdminTranslate = zh): readonly WebProvid
       avatarClass: "is-tavily",
       supportsSearch: true,
       supportsFetch: true,
-      summary: t("supportPublicWebSearchAnd"),
-      keyPlaceholder: t("pasteTavilyApiKeySuch"),
+      summary: t("searchExtractHint"),
+      keyPlaceholder: t("pasteTavilyKey"),
     },
   ] as const;
 
@@ -72,13 +72,13 @@ const WEB_TOOL_META_BY_NAME = (
 ): Readonly<Record<WebToolName, WebToolCatalogItem>> => ({
   web_search: {
     name: "web_search",
-    label: t("otherOrganiser5"),
-    description: t("searchThePublicNetworkAnd"),
+    label: t("stepSearchWeb"),
+    description: t("searchToolDescription"),
   },
   web_fetch: {
     name: "web_fetch",
-    label: t("readWebPage"),
-    description: t("markdownTextFromThePublic"),
+    label: t("stepReadWebPage"),
+    description: t("fetchToolDescription"),
   },
 });
 
@@ -132,11 +132,11 @@ export function formatBuiltinToolsLegend(
   counts: BuiltinToolAvailabilityCounts,
   t: AdminTranslate = zh,
 ): string {
-  const base = t("selectedPlatformAvailable", counts.effectiveSelected, counts.effectiveLimit);
+  const base = t("selectedAvailableOnPlatform", counts.effectiveSelected, counts.effectiveLimit);
   if (counts.preselectedInactive > 0) {
-    return t("builtToolWithPreselectedNot", base, counts.preselectedInactive);
+    return t("builtinToolsWithInactive", base, counts.preselectedInactive);
   }
-  return t("builtTool", base);
+  return t("builtinToolsLabel", base);
 }
 
 /** 区分下拉选项中的已持久化 Key 与未保存草稿状态，避免输入未保存 Key 时误标「已配 Key」。 */
@@ -146,9 +146,9 @@ export function formatWebProviderKeyOptionStatus(
   clearing: boolean,
   t: AdminTranslate = zh,
 ): string {
-  if (clearing) return t("toBeClearedKey");
-  if (input.trim() !== "") return savedConfigured ? t("toBeReplacedKey") : t("toBeSavedKey");
-  return savedConfigured ? t("matchedKey") : t("noMatchKey");
+  if (clearing) return t("keyToClear");
+  if (input.trim() !== "") return savedConfigured ? t("keyToReplace") : t("keyToSave");
+  return savedConfigured ? t("keyConfiguredShort") : t("keyMissingShort");
 }
 
 export function webProviderDisplayName(provider: WebProvider, t: AdminTranslate = zh): string {
@@ -159,19 +159,19 @@ export function webFetchModeLabel(
   provider: WebFetchProvider | null,
   t: AdminTranslate = zh,
 ): string {
-  return provider === null ? t("builtInGrab") : webProviderDisplayName(provider, t);
+  return provider === null ? t("builtinFetch") : webProviderDisplayName(provider, t);
 }
 
 export function formatWebToolsActiveSummary(
   config: WebToolsConfiguration,
   t: AdminTranslate = zh,
 ): string {
-  if (!config.enabled) return t("off");
+  if (!config.enabled) return t("statusOff");
   const fetchLabel = webFetchModeLabel(config.fetchProvider, t);
   if (config.searchProvider === null) {
-    return t("onlyWebCapture2", fetchLabel);
+    return t("fetchOnlyProvider", fetchLabel);
   }
-  return t("searchCapture", webProviderDisplayName(config.searchProvider, t), fetchLabel);
+  return t("searchAndFetchSummary", webProviderDisplayName(config.searchProvider, t), fetchLabel);
 }
 
 export function validateWebApiKeyInput(
@@ -184,7 +184,7 @@ export function validateWebApiKeyInput(
   if (base.value.length > WEB_API_KEY_MAX_LENGTH) {
     return {
       ok: false,
-      error: t("theApiKeyLengthCannot", WEB_API_KEY_MAX_LENGTH),
+      error: t("apiKeyTooLong", WEB_API_KEY_MAX_LENGTH),
     };
   }
   return base;
@@ -196,11 +196,11 @@ export function validateDefaultResultCount(
 ): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string } {
   const trimmed = raw.trim();
   if (trimmed === "" || !/^\d+$/u.test(trimmed)) {
-    return { ok: false, error: t("pleaseEnterAnIntegerNumber", WEB_MAX_RESULT_COUNT) };
+    return { ok: false, error: t("enterIntegerRange", WEB_MAX_RESULT_COUNT) };
   }
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > WEB_MAX_RESULT_COUNT) {
-    return { ok: false, error: t("theDefaultReturnBarNumber", WEB_MAX_RESULT_COUNT) };
+    return { ok: false, error: t("defaultResultsRange", WEB_MAX_RESULT_COUNT) };
   }
   return { ok: true, value: parsed };
 }
@@ -223,6 +223,6 @@ export function formatWebTestErrorBadge(
     case "UPSTREAM_TIMEOUT":
       return t("requestTimeout");
     case "INVALID_RESPONSE":
-      return t("anomalousResponse");
+      return t("badResponse");
   }
 }

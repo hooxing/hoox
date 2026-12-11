@@ -26,26 +26,26 @@ export function InstallationProgress({
     retry: false,
   });
   return (
-    <aside className="installation-banner" aria-label={t("firstRunConfigurationProgress")}>
+    <aside className="installation-banner" aria-label={t("firstRunProgressAria")}>
       <div>
-        <strong>{t("firstRunConnectionModelWith")}</strong>
-        <p>{t("theAdministratorHasBeenCreated")}</p>
-        <nav aria-label={t("initializationSteps")}>
-          <span>{t("administratorCreated")}</span>
+        <strong>{t("firstRunConnect")}</strong>
+        <p>{t("adminCreatedFinishSetup")}</p>
+        <nav aria-label={t("setupSteps")}>
+          <span>{t("stepAdminCreated")}</span>
           {" · "}
           <Link to="/models?setup=1">
-            {t("models2")}
-            {status.data ? (status.data.model ? t("configured") : t("toBeConfigured")) : ""}
+            {t("stepModel")}
+            {status.data ? (status.data.model ? t("configured") : t("toConfigure")) : ""}
           </Link>
           {" · "}
           <Link to="/sandboxes?setup=1">
-            {t("sandboxes2")}
-            {status.data ? (status.data.sandbox ? t("configured") : t("toBeConfigured")) : ""}
+            {t("stepSandbox")}
+            {status.data ? (status.data.sandbox ? t("configured") : t("toConfigure")) : ""}
           </Link>
         </nav>
-        {status.isError && <p role="alert">{t("somethingWentWrongPleaseTry15")}</p>}
+        {status.isError && <p role="alert">{t("configCheckError")}</p>}
         {status.data?.model && status.data.sandbox && (
-          <p role="status">{t("youMustBeConfiguredMemory")}</p>
+          <p role="status">{t("requiredConfigSaved")}</p>
         )}
       </div>
       <div>
@@ -59,9 +59,9 @@ export function InstallationProgress({
         </button>
         {" · "}
         {userAppEnabled ? (
-          <a href="/app">{t("enterUserConfigureLater")}</a>
+          <a href="/app">{t("openUserAppOrLater")}</a>
         ) : (
-          <Link to="/user-app">{t("goToUserSettings")}</Link>
+          <Link to="/user-app">{t("goToUserAppSettings")}</Link>
         )}
       </div>
     </aside>

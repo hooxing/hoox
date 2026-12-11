@@ -48,7 +48,7 @@ const initialFilters: FilterState = {
   search: "",
 };
 
-const DEFAULT_IMPORTED_CASE_NAME = legacy("useRealDialogueImportExample");
+const DEFAULT_IMPORTED_CASE_NAME = legacy("importFromConversationTitle");
 
 export function EvaluationRedesignThreadImportModal({
   open,
@@ -119,7 +119,7 @@ export function EvaluationRedesignThreadImportModal({
           onAccessRevoked();
           return;
         }
-        setError(errorNotice(caught, adminNotice("failedToRetrieveTrueConversation")));
+        setError(errorNotice(caught, adminNotice("conversationSearchError")));
       } finally {
         setLoading(false);
       }
@@ -173,7 +173,7 @@ export function EvaluationRedesignThreadImportModal({
         onAccessRevoked();
         return;
       }
-      setError(errorNotice(caught, adminNotice("couldNotReadDialogueRotation")));
+      setError(errorNotice(caught, adminNotice("turnsLoadError")));
     } finally {
       setLoading(false);
     }
@@ -206,7 +206,7 @@ export function EvaluationRedesignThreadImportModal({
         onAccessRevoked();
         return;
       }
-      setError(errorNotice(caught, adminNotice("previewOfDialogueRoundsFailed")));
+      setError(errorNotice(caught, adminNotice("turnsPreviewError")));
     } finally {
       setLoading(false);
     }
@@ -244,7 +244,7 @@ export function EvaluationRedesignThreadImportModal({
         setError(errorNotice(caught));
         return;
       }
-      setError(errorNotice(caught, adminNotice("failedToImportEvaluationInstance")));
+      setError(errorNotice(caught, adminNotice("caseImportError")));
     } finally {
       setLoading(false);
     }
@@ -254,7 +254,7 @@ export function EvaluationRedesignThreadImportModal({
     <Modal
       open={open}
       onCancel={onClose}
-      title={t("importEvaluationExamplesFromReal", suiteName)}
+      title={t("importFromConversationWithSuite", suiteName)}
       width={900}
       footer={null}
       destroyOnHidden
@@ -264,16 +264,16 @@ export function EvaluationRedesignThreadImportModal({
           current={step}
           size="small"
           items={[
-            { title: t("searchAndSelectSessions") },
-            { title: t("selectingDialogueRounds") },
-            { title: t("previewImport") },
+            { title: t("searchAndSelectConversation") },
+            { title: t("selectTurns") },
+            { title: t("previewAndImport") },
           ]}
         />
         {conflictVersion !== undefined && (
           <Alert
             type="warning"
             showIcon
-            title={t("versionConflictEvaluationSetUpdated", conflictVersion)}
+            title={t("versionConflictSuiteUpdated", conflictVersion)}
             action={
               <Button
                 size="small"
@@ -283,7 +283,7 @@ export function EvaluationRedesignThreadImportModal({
                   setError(undefined);
                 }}
               >
-                {t("retryWithTheLatestVersion", conflictVersion)}
+                {t("retryWithLatestVersion", conflictVersion)}
               </Button>
             }
           />
@@ -294,30 +294,30 @@ export function EvaluationRedesignThreadImportModal({
           disabled={loading || step === 2}
           onChange={(event) => setTextOnly(event.target.checked)}
         >
-          {t("importOnlyTextNoCopy")}
+          {t("importTextOnly")}
         </Checkbox>
 
         {step === 0 && (
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
-            <Alert type="info" showIcon title={t("onlyTheFormalSourceOf")} />
+            <Alert type="info" showIcon title={t("importSourcesNote")} />
             <Space wrap>
               <Input
-                placeholder={t("keywordsTitlesInputId")}
-                aria-label={t("sourceKey")}
+                placeholder={t("keywordSearch")}
+                aria-label={t("sourceKeyword")}
                 value={filters.search}
                 onChange={(e) => setFilters({ ...filters, search: e.target.value })}
                 style={{ width: 220 }}
               />
               <Input
-                placeholder={t("spaceId")}
-                aria-label={t("sourceSpaceId")}
+                placeholder={t("workspaceId")}
+                aria-label={t("sourceWorkspaceId")}
                 value={filters.tenantId}
                 onChange={(e) => setFilters({ ...filters, tenantId: e.target.value })}
                 style={{ width: 150 }}
               />
               <Input
-                placeholder={t("sessionId")}
-                aria-label={t("sourceSessionId")}
+                placeholder={t("conversationId")}
+                aria-label={t("sourceConversationId")}
                 value={filters.threadId}
                 onChange={(e) => setFilters({ ...filters, threadId: e.target.value })}
                 style={{ width: 160 }}
@@ -330,12 +330,12 @@ export function EvaluationRedesignThreadImportModal({
                 style={{ width: 150 }}
               />
               <Select
-                aria-label={t("sources")}
+                aria-label={t("sourceChannel")}
                 value={filters.origin}
                 onChange={(origin) => setFilters({ ...filters, origin })}
                 style={{ width: 170 }}
                 options={[
-                  { value: "", label: t("allFormalNormalApi") },
+                  { value: "", label: t("allLiveSources") },
                   { value: "normal", label: "normal" },
                   { value: "api", label: "api" },
                 ]}
@@ -346,7 +346,7 @@ export function EvaluationRedesignThreadImportModal({
                 onChange={(status) => setFilters({ ...filters, status })}
                 style={{ width: 130 }}
                 options={[
-                  { value: "", label: t("allStatus") },
+                  { value: "", label: t("allStatuses") },
                   { value: "succeeded", label: "succeeded" },
                   { value: "failed", label: "failed" },
                   { value: "running", label: "running" },
@@ -356,12 +356,12 @@ export function EvaluationRedesignThreadImportModal({
                 ]}
               />
               <Button type="primary" loading={loading} onClick={() => void runSearch(filters)}>
-                {t("searchForOfficialConversation")}
+                {t("searchLiveConversations")}
               </Button>
             </Space>
 
             {runs.length === 0 ? (
-              <Typography.Text type="secondary">{t("formalSourceDialogueNotYet")}</Typography.Text>
+              <Typography.Text type="secondary">{t("noMatchingLiveConversations")}</Typography.Text>
             ) : (
               <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                 {runs.map((run) => (
@@ -382,12 +382,12 @@ export function EvaluationRedesignThreadImportModal({
                         </Typography.Text>
                       </Space>
                       <Typography.Text type="secondary" ellipsis>
-                        {run.userInputPreview ?? t("noUserInputBody")}
+                        {run.userInputPreview ?? t("noUserInputText")}
                       </Typography.Text>
                     </Space>
                     <Space>
                       <Button size="small" onClick={() => void selectThread(run)}>
-                        {t("selectSession")}
+                        {t("selectConversation")}
                       </Button>
                       <Button
                         size="small"
@@ -396,7 +396,7 @@ export function EvaluationRedesignThreadImportModal({
                         disabled={run.userInputPreview === null}
                         onClick={() => void loadPreview(run.tenantId, run.runId, false)}
                       >
-                        {t("directPreview")}
+                        {t("previewDirectly")}
                       </Button>
                     </Space>
                   </div>
@@ -416,7 +416,7 @@ export function EvaluationRedesignThreadImportModal({
             <Space style={{ justifyContent: "space-between", width: "100%" }}>
               <Typography.Text strong>
                 {t(
-                  "session",
+                  "conversationLabel",
                   selectedThread.threadTitle ||
                     (t === zh ? selectedThread.threadId : t("unnamedConversation")),
                   selectedThread.tenantId,
@@ -424,22 +424,22 @@ export function EvaluationRedesignThreadImportModal({
                 )}
               </Typography.Text>
               <Button size="small" onClick={() => setStep(0)}>
-                {t("backSearch")}
+                {t("backToSearch")}
               </Button>
             </Space>
             {turns.map((turn, index) => (
               <div key={turn.runId} className="eval-import-row">
                 <Space orientation="vertical" size={2} style={{ minWidth: 0, flex: 1 }}>
                   <Space wrap>
-                    <Tag color="blue">{t("wheel", index + 1)}</Tag>
+                    <Tag color="blue">{t("turnN", index + 1)}</Tag>
                     <Tag>{turn.origin}</Tag>
                     <Tag>{turn.status}</Tag>
                     <Typography.Text type="secondary" className="eval-mono">
-                      {t("attachment", turn.runId, turn.attachmentCount)}
+                      {t("turnWithAttachments", turn.runId, turn.attachmentCount)}
                     </Typography.Text>
                   </Space>
                   <Typography.Text ellipsis>
-                    {turn.userInputPreview ?? t("noUserInputIsAvailable")}
+                    {turn.userInputPreview ?? t("noUserInputYet")}
                   </Typography.Text>
                 </Space>
                 <Button
@@ -449,7 +449,7 @@ export function EvaluationRedesignThreadImportModal({
                   loading={loading}
                   onClick={() => void loadPreview(turn.tenantId, turn.runId, false)}
                 >
-                  {t("previewOfTheWheel")}
+                  {t("previewThisTurn")}
                 </Button>
               </div>
             ))}
@@ -459,17 +459,17 @@ export function EvaluationRedesignThreadImportModal({
         {step === 2 && preview && (
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Space style={{ justifyContent: "space-between", width: "100%" }}>
-              <Typography.Text strong>{t("importPreviewAuditId", preview.auditId)}</Typography.Text>
+              <Typography.Text strong>{t("importPreviewAudit", preview.auditId)}</Typography.Text>
               <Button size="small" onClick={() => setStep(turns.length > 0 ? 1 : 0)}>
-                {t("reSelectTheWheel")}
+                {t("reselectTurn")}
               </Button>
             </Space>
             <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label={t("sourceSpace")}>
+              <Descriptions.Item label={t("sourceWorkspace")}>
                 <Identifier value={preview.tenantId} />
               </Descriptions.Item>
-              <Descriptions.Item label={t("sources")}>{preview.origin}</Descriptions.Item>
-              <Descriptions.Item label={t("sessionId")}>
+              <Descriptions.Item label={t("sourceChannel")}>{preview.origin}</Descriptions.Item>
+              <Descriptions.Item label={t("conversationId")}>
                 <Identifier value={preview.threadId} />
               </Descriptions.Item>
               <Descriptions.Item label={t("runId")}>
@@ -478,7 +478,7 @@ export function EvaluationRedesignThreadImportModal({
             </Descriptions>
 
             <div>
-              <Typography.Text strong>{t("userEnterBodyImportAs")}</Typography.Text>
+              <Typography.Text strong>{t("userInputImported")}</Typography.Text>
               <Input.TextArea
                 aria-label={t("importInputPreview")}
                 readOnly
@@ -490,11 +490,11 @@ export function EvaluationRedesignThreadImportModal({
 
             <div>
               <Typography.Text strong>
-                {t("quoteAttachmentImportedAndCopied", preview.attachments.length)}
+                {t("referencedAttachments", preview.attachments.length)}
               </Typography.Text>
               <div style={{ marginTop: 6 }}>
                 {preview.attachments.length === 0 ? (
-                  <Typography.Text type="secondary">{t("noReferenceAttachment")}</Typography.Text>
+                  <Typography.Text type="secondary">{t("noReferencedAttachments")}</Typography.Text>
                 ) : (
                   <Space wrap>
                     {preview.attachments.map((att) => (
@@ -509,23 +509,23 @@ export function EvaluationRedesignThreadImportModal({
 
             <Space align="center">
               <Switch
-                aria-label={t("bringTheRoundBackAs")}
+                aria-label={t("includeReplyAsReference")}
                 checked={includeAssistantReply}
                 loading={loading}
                 onChange={(checked) => void loadPreview(preview.tenantId, preview.runId, checked)}
               />
-              <Typography.Text>{t("bringTheHelperSResponse")}</Typography.Text>
+              <Typography.Text>{t("includeReplyAsReferenceLong")}</Typography.Text>
             </Space>
 
             {includeAssistantReply && (
               <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                 <Typography.Text type="secondary">
-                  {t("auxiliaryReplyToTheOriginal")}
-                  {preview.assistantReply ? ` ${preview.assistantReply}` : t("theRoundHasNotYet")}
+                  {t("assistantReplyReference")}
+                  {preview.assistantReply ? ` ${preview.assistantReply}` : t("noTextReplyThisTurn")}
                 </Typography.Text>
                 <Input
-                  aria-label={t("referenceToAssertedText")}
-                  placeholder={t("selectedTextContainsToAssert")}
+                  aria-label={t("assertionTextReference")}
+                  placeholder={t("assertionTextPlaceholder")}
                   value={referenceContains}
                   onChange={(e) => setReferenceContains(e.target.value)}
                 />
@@ -533,12 +533,10 @@ export function EvaluationRedesignThreadImportModal({
             )}
 
             <Space wrap style={{ width: "100%" }}>
-              <Tag className="eval-mono">
-                {t("targetEvaluationSetV", suiteName, versionToSubmit)}
-              </Tag>
+              <Tag className="eval-mono">{t("targetSuiteLabel", suiteName, versionToSubmit)}</Tag>
               <Input
                 aria-label={t("importCaseName")}
-                placeholder={t("enterTheCaseName")}
+                placeholder={t("enterCaseName")}
                 value={caseName}
                 onChange={(e) => setCaseName(e.target.value)}
                 style={{ width: 260 }}

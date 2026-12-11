@@ -93,7 +93,7 @@ export function ModelProviderIcon({
       </span>
     );
   }
-  const initial = Array.from(displayName.trim())[0] ?? (isCustom ? t("c") : "P");
+  const initial = Array.from(displayName.trim())[0] ?? (isCustom ? t("customInitial") : "P");
   return (
     <span className={`${className}${isCustom ? " is-custom" : ""}`} aria-hidden="true">
       {initial.toLocaleUpperCase("en-US")}

@@ -130,7 +130,7 @@ const maxSubmissionFiles = 256;
 export function browserRouterBasename(baseUrl: string, t: AdminTranslate = zh): string | undefined {
   if (baseUrl === "/") return undefined;
   if (!baseUrl.startsWith("/") || !baseUrl.endsWith("/")) {
-    throw new TypeError(t("backstageManagingBaseUrlMust"));
+    throw new TypeError(t("adminBaseUrlInvalid"));
   }
   return baseUrl.slice(0, -1);
 }
@@ -138,12 +138,12 @@ export function browserRouterBasename(baseUrl: string, t: AdminTranslate = zh): 
 const statusLabels = (
   t: AdminTranslate = zh,
 ): Readonly<Record<SkillPublicationStatus, string>> => ({
-  draft: t("toBePublished"),
-  submitted: t("toBePublished"),
-  approved: t("toBePublished"),
-  rejected: t("overruled"),
+  draft: t("pendingPublish"),
+  submitted: t("pendingPublish"),
+  approved: t("pendingPublish"),
+  rejected: t("rejected"),
   published: t("published"),
-  revoked: t("downed"),
+  revoked: t("unpublished"),
 });
 
 type CreateFormState = Omit<CreateSkillSubmissionInput, "files" | "version" | "licenseSpdx">;
@@ -211,7 +211,7 @@ function ErrorBanner({ error, onDismiss }: { error: AdminApiError; onDismiss: ()
   return (
     <div className="error-banner" role="alert">
       <span>
-        <strong>{t("operationNotCompleted")}</strong>
+        <strong>{t("actionNotCompleted")}</strong>
         {adminErrorMessage(error, t)}
       </span>
       <button type="button" className="quiet-button" onClick={onDismiss}>
@@ -238,7 +238,7 @@ function SubmissionList({
 }) {
   const { t } = useAdminCopy();
   return (
-    <aside className="submission-list" aria-label={t("publishApplicationList")}>
+    <aside className="submission-list" aria-label={t("publishRequestList")}>
       <div className="panel-heading">
         <div>
           <h2>{t("skillList")}</h2>
@@ -248,7 +248,7 @@ function SubmissionList({
       {loading && items.length === 0 ? (
         <p className="empty-state">{t("loadingSkills")}</p>
       ) : items.length === 0 ? (
-        <p className="empty-state">{t("noSkillsHaveYetBeen")}</p>
+        <p className="empty-state">{t("noSkillsUploaded")}</p>
       ) : (
         <div className="submission-items">
           {items.map((submission) => (
@@ -332,7 +332,7 @@ function CreateSubmissionForm({
         if (prefill.recognizedLabels.length === 0) {
           setMetadataFeedback({
             kind: "notice",
-            message: (translate) => translate("skillMdWasFoundBut"),
+            message: (translate) => translate("skillMdNoMetadata"),
           });
           return;
         }
@@ -356,7 +356,7 @@ function CreateSubmissionForm({
         setMetadataFeedback({
           kind: "success",
           message: (translate) =>
-            translate("automaticallyCompletedFromSkillMd", skillMetadataLabels(prefill, translate)),
+            translate("skillMdAutoFilled", skillMetadataLabels(prefill, translate)),
         });
       })
       .catch((reason: unknown) => {
@@ -364,11 +364,7 @@ function CreateSubmissionForm({
         setMetadataFeedback({
           kind: "notice",
           message: (translate) =>
-            translate(
-              reason instanceof SkillMetadataError
-                ? reason.copyKey
-                : "automaticRecognitionOfSkillMd",
-            ),
+            translate(reason instanceof SkillMetadataError ? reason.copyKey : "skillMdParseError"),
         });
       });
     return () => {
@@ -387,11 +383,11 @@ function CreateSubmissionForm({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (files.length === 0) {
-      onError(new AdminApiError(t("pleaseSelectAtLeastOne"), 400, false));
+      onError(new AdminApiError(t("selectAtLeastOneFile"), 400, false));
       return;
     }
     if (files.length > maxSubmissionFiles) {
-      onError(new AdminApiError(t("theNumberOfFilesCannot", maxSubmissionFiles), 400, false));
+      onError(new AdminApiError(t("fileCountLimit", maxSubmissionFiles), 400, false));
       return;
     }
     setSubmitting(true);
@@ -413,12 +409,12 @@ function CreateSubmissionForm({
   };
 
   return (
-    <section className="create-panel" aria-label={t("uploadSkillsPackage")}>
-      <h2>{replacing ? t("uploadUpdate", replacing.displayName) : t("skillsKitInformation")}</h2>
+    <section className="create-panel" aria-label={t("uploadSkillPackage")}>
+      <h2>{replacing ? t("uploadUpdateFor", replacing.displayName) : t("skillPackageInfo")}</h2>
       <form className="create-form" onSubmit={(event) => void submit(event)}>
         <div className="form-grid">
           <label>
-            {t("standardKeyUsingNamespacePrefix")}
+            {t("canonicalKey")}
             <input
               required
               readOnly={replacing !== undefined}
@@ -451,7 +447,7 @@ function CreateSubmissionForm({
             />
           </label>
           <label className="wide-field">
-            {t("description2")}
+            {t("toolDescription")}
             <textarea
               required
               maxLength={2048}
@@ -462,11 +458,11 @@ function CreateSubmissionForm({
           </label>
         </div>
         <details className="advanced-metadata">
-          <summary>{t("advancedRetrospectiveInformationOptional")}</summary>
-          <p>{t("importsFromTheGitRepository")}</p>
+          <summary>{t("advancedProvenance")}</summary>
+          <p>{t("provenanceHint")}</p>
           <div className="form-grid">
             <label className="wide-field">
-              {t("upstreamWarehouseAddress")}
+              {t("upstreamRepoUrl")}
               <input
                 type="url"
                 maxLength={2048}
@@ -476,10 +472,10 @@ function CreateSubmissionForm({
               />
             </label>
             <label>
-              {t("upstreamSubmissionVersion")}
+              {t("upstreamCommitOrVersion")}
               <input
                 maxLength={200}
-                placeholder={t("addTo")}
+                placeholder={t("commitShaOrTag")}
                 value={form.sourceRevision ?? ""}
                 onChange={(event) => update("sourceRevision", event.target.value)}
               />
@@ -487,11 +483,11 @@ function CreateSubmissionForm({
           </div>
         </details>
         <fieldset className="file-picker">
-          <legend>{t("skillsKitFiles")}</legend>
-          <p>{t("selectMultipleFilesOrEntire")}</p>
+          <legend>{t("skillPackageFiles")}</legend>
+          <p>{t("skillFilesHint")}</p>
           <div className="file-picker-actions">
             <label className="file-button">
-              {t("selectMultipleFiles")}
+              {t("selectFiles")}
               <input type="file" multiple onChange={(event) => appendFiles(event.target.files)} />
             </label>
             <label className="file-button secondary">
@@ -513,9 +509,9 @@ function CreateSubmissionForm({
           </div>
           <div className="selected-files" aria-live="polite">
             {files.length === 0
-              ? t("fileNotSelected")
+              ? t("noFilesSelected")
               : t(
-                  "filesSelectedIn",
+                  "filesSelectedSize",
                   files.length,
                   formatBytes(files.reduce((sum, file) => sum + file.size, 0)),
                 )}
@@ -533,13 +529,13 @@ function CreateSubmissionForm({
               {files.slice(0, 8).map((file) => (
                 <li key={resolvePackagePath(file)}>{resolvePackagePath(file)}</li>
               ))}
-              {files.length > 8 && <li>{t("anotherFile", files.length - 8)}</li>}
+              {files.length > 8 && <li>{t("moreFiles", files.length - 8)}</li>}
             </ul>
           )}
         </fieldset>
         <div className="form-actions">
           <button type="submit" className="quiet-button" disabled={submitting}>
-            {submitting ? t("uploadingAndVerifying") : t("uploadPreview")}
+            {submitting ? t("uploadingAndValidating") : t("uploadAndPreview")}
           </button>
           {replacing !== undefined && (
             <button
@@ -548,7 +544,7 @@ function CreateSubmissionForm({
               onClick={onCancelReplacement}
               disabled={submitting}
             >
-              {t("unupdate")}
+              {t("cancelUpdate")}
             </button>
           )}
         </div>
@@ -580,32 +576,32 @@ function StatusActions({
   const revokingCurrentUpload = published?.submissionId === submission.submissionId;
 
   return (
-    <section className="action-panel" aria-label={t("statusOperation")}>
+    <section className="action-panel" aria-label={t("statusActions")}>
       <div>
         <span className="eyebrow">{t("publish")}</span>
-        <h3>{t("executableOperations")}</h3>
+        <h3>{t("availableActions")}</h3>
       </div>
       {["draft", "submitted", "approved"].includes(submission.status) && (
         <div className="publish-actions">
           <p>
-            {t("theCurrentUploadHasNot")}
+            {t("uploadNotPublishedValidated")}
             {submission.currentPublished === undefined
-              ? t("theUserCanInstallThe")
-              : t("releasedAndInstalledContinueTo")}
+              ? t("afterPublishUsersCanInstall")
+              : t("publishedStaysNewInstalls")}
           </p>
           <button type="button" className="quiet-button" disabled={busy} onClick={onPublish}>
-            {t("disseminationSkills")}
+            {t("publishSkill")}
           </button>
         </div>
       )}
       {published !== undefined && (
         <div className="review-actions">
           {confirmingRevoke ? (
-            <div role="alert" aria-label={t("weReClearOnThe")}>
+            <div role="alert" aria-label={t("unpublishConfirmTitle")}>
               <p>
-                {t("theNewInstallationWillBe")}
-                {revokingCurrentUpload ? "" : t("currentUploadRemainsUnpublished")}
-                {t("areYouSureYouWant")}
+                {t("unpublishConsequence")}
+                {revokingCurrentUpload ? "" : t("uploadStaysUnpublished")}
+                {t("confirmUnpublishQuestion")}
               </p>
               <button
                 type="button"
@@ -613,7 +609,7 @@ function StatusActions({
                 disabled={busy}
                 onClick={() => onRevoke(published)}
               >
-                {t("makeSureYouGetOff")}
+                {t("confirmUnpublish")}
               </button>
               <button
                 type="button"
@@ -631,16 +627,16 @@ function StatusActions({
               disabled={busy}
               onClick={() => setConfirmingRevoke(true)}
             >
-              {revokingCurrentUpload ? t("nextSkills") : t("theNextOneIsCurrently")}
+              {revokingCurrentUpload ? t("unpublishSkill") : t("unpublishCurrentlyPublished")}
             </button>
           )}
         </div>
       )}
       {(submission.status === "rejected" || submission.status === "revoked") && (
-        <p className="terminal-note">{t("thisPackageHasBeenSuspended")}</p>
+        <p className="terminal-note">{t("packageUnpublishedHint")}</p>
       )}
       <button type="button" className="quiet-button" disabled={busy} onClick={onReplace}>
-        {t("uploadUpdate2")}
+        {t("uploadUpdate")}
       </button>
       {busy && <span className="working-note">{t("saving")}</span>}
     </section>
@@ -678,14 +674,14 @@ function SubmissionDetail({
         </span>
       </header>
 
-      <section className="summary-card" aria-label={t("summaryOfApplications")}>
+      <section className="summary-card" aria-label={t("requestSummary")}>
         <div className="summary-description">
           <span className="eyebrow">{t("summary")}</span>
           <p>{submission.description}</p>
         </div>
         <dl className="summary-grid">
           <div>
-            <dt>{t("documentation")}</dt>
+            <dt>{t("files")}</dt>
             <dd>{submission.fileCount}</dd>
           </div>
           <div>
@@ -700,29 +696,29 @@ function SubmissionDetail({
       </section>
 
       {submission.rejectionReason !== undefined && (
-        <section className="reason-card" aria-label={t("reasonsForDenial")}>
-          <strong>{t("reasonsForDenial")}</strong>
+        <section className="reason-card" aria-label={t("rejectionReason")}>
+          <strong>{t("rejectionReason")}</strong>
           <p>{submission.rejectionReason}</p>
         </section>
       )}
 
-      <details className="metadata-card" aria-label={t("requestingMetadata")}>
-        <summary>{t("versionSource")}</summary>
+      <details className="metadata-card" aria-label={t("requestMetadata")}>
+        <summary>{t("versionAndSource")}</summary>
         <dl className="metadata-grid">
           <div>
             <dt>{t("formatCompatibility")}</dt>
             <dd>{submission.compatibility}</dd>
           </div>
           <div>
-            <dt>{t("version4")}</dt>
+            <dt>{t("version")}</dt>
             <dd title={submission.version}>{versionDisplay}</dd>
           </div>
           <div>
-            <dt>{t("upstreamSubmissionVersion")}</dt>
+            <dt>{t("upstreamCommitOrVersion")}</dt>
             <dd>{submission.sourceRevision || t("notDeclared")}</dd>
           </div>
           <div>
-            <dt>{t("chile")}</dt>
+            <dt>{t("sourceUrl")}</dt>
             <dd>
               {submission.sourceUrl.length === 0 ? (
                 t("notDeclared")
@@ -736,11 +732,11 @@ function SubmissionDetail({
             </dd>
           </div>
           <div>
-            <dt>{t("summaryOfThePackage")}</dt>
+            <dt>{t("packageDigest")}</dt>
             <dd title={submission.packageDigest}>{displayDigest(submission.packageDigest)}</dd>
           </div>
           <div>
-            <dt>{t("summaryOfEntrances")}</dt>
+            <dt>{t("entryDigest")}</dt>
             <dd title={submission.entrypointDigest}>
               {displayDigest(submission.entrypointDigest)}
             </dd>
@@ -750,7 +746,7 @@ function SubmissionDetail({
             <dd>{formatDate(submission.createdAt, t)}</dd>
           </div>
           <div>
-            <dt>{t("updateTime")}</dt>
+            <dt>{t("updatedTime")}</dt>
             <dd>{formatDate(submission.updatedAt, t)}</dd>
           </div>
         </dl>
@@ -759,7 +755,7 @@ function SubmissionDetail({
       <section className="entrypoint-card" aria-label="SKILL.md">
         <div className="section-heading">
           <div>
-            <span className="eyebrow">{t("entryDocuments")}</span>
+            <span className="eyebrow">{t("entryFile")}</span>
             <h3>SKILL.md</h3>
           </div>
           <span>
@@ -769,13 +765,13 @@ function SubmissionDetail({
         <pre>{submission.entrypointMarkdown}</pre>
       </section>
 
-      <section className="files-card" aria-label={t("listOfDocuments")}>
+      <section className="files-card" aria-label={t("fileList")}>
         <div className="section-heading">
           <div>
             <span className="eyebrow">{t("packageContents")}</span>
-            <h3>{t("listOfDocuments")}</h3>
+            <h3>{t("fileList")}</h3>
           </div>
-          <span>{t("entry", submission.files.length)}</span>
+          <span>{t("itemCount", submission.files.length)}</span>
         </div>
         <div className="file-table-wrap">
           <table className="admin-table">
@@ -933,14 +929,14 @@ export function SkillConsole({
   return (
     <main className="admin-page agent-page-wide workspace-page skill-page">
       <WorkspacePageHead
-        title={publicationAccess?.role === "publisher" ? t("skillSelfHelpRelease") : t("skills")}
+        title={publicationAccess?.role === "publisher" ? t("skillSelfPublishing") : t("skills")}
         description={
           publicationAccess?.role === "publisher"
             ? t(
-                "publishedNamespace",
-                publicationAccess.namespaces.join("、") || t("noNamespaceAccess"),
+                "publishableNamespaces",
+                publicationAccess.namespaces.join("、") || t("noAccessGranted"),
               )
-            : t("viewSkillsPackagesCheckVersions")
+            : t("skillsPageHint")
         }
         actions={
           <>
@@ -951,7 +947,7 @@ export function SkillConsole({
               aria-controls="skill-upload-panel"
               onClick={() => setUploadOpen(!uploadOpen)}
             >
-              {uploadOpen ? t("closeUploadForm") : t("uploadSkillsPackage")}
+              {uploadOpen ? t("collapseUploadForm") : t("uploadSkillPackage")}
             </Button>
           </>
         }
@@ -1008,8 +1004,8 @@ export function SkillConsole({
           ) : current === undefined ? (
             <div className="empty-detail">
               <span aria-hidden="true">◇</span>
-              <h2 className="admin-section-title">{t("chooseASkill")}</h2>
-              <p>{t("uploadSkillsPackagesWhichCan")}</p>
+              <h2 className="admin-section-title">{t("selectASkill")}</h2>
+              <p>{t("uploadPreviewPublishHint")}</p>
             </div>
           ) : (
             <SubmissionDetail
@@ -1051,11 +1047,8 @@ export function SkillConsole({
         </section>
       </div>
       {publicationAccess?.role === "admin" && apiClient.createNamespace !== undefined && (
-        <details
-          className="skill-access admin-card"
-          aria-label={t("skylNamespaceAndPublisherAuthorization")}
-        >
-          <summary>{t("namespaceAndPublisher")}</summary>
+        <details className="skill-access admin-card" aria-label={t("skillNamespaceAndPublishers")}>
+          <summary>{t("namespaceAndPublishers")}</summary>
           <form
             className="create-form"
             onSubmit={(event) => {
@@ -1082,7 +1075,10 @@ export function SkillConsole({
             <Button htmlType="submit">{t("createNamespace")}</Button>
           </form>
           {managedNamespaces.map((namespace) => (
-            <section key={namespace.namespace} aria-label={t("publisher2", namespace.namespace)}>
+            <section
+              key={namespace.namespace}
+              aria-label={t("publishersOfNamespace", namespace.namespace)}
+            >
               <h3>{namespace.namespace}</h3>
               {namespace.publishers.map((publisher) => (
                 <p key={publisher.userId}>
@@ -1095,7 +1091,7 @@ export function SkillConsole({
                         .catch((reason: unknown) => setError(presentError(reason)))
                     }
                   >
-                    {t("unauthorized")}
+                    {t("revokeAccess")}
                   </Button>
                 </p>
               ))}
@@ -1121,7 +1117,7 @@ export function SkillConsole({
                     onChange={(event) => setPublisherUserId(event.target.value)}
                   />
                 </label>
-                <Button htmlType="submit">{t("authorizedPublication")}</Button>
+                <Button htmlType="submit">{t("grantPublishAccess")}</Button>
               </form>
             </section>
           ))}
@@ -1136,14 +1132,14 @@ const { Content, Header, Sider } = Layout;
 const PLATFORM_SUBMENU_KEY = "platform-management";
 
 const platformNavigationItems = (t: AdminTranslate = zh): NonNullable<MenuProps["items"]> => [
-  { key: "/overview", icon: <DashboardOutlined />, label: t("overview2") },
-  { key: "/analytics", icon: <BarChartOutlined />, label: t("analytics") },
-  { key: "/users", icon: <TeamOutlined />, label: t("users") },
-  { key: "/memory", icon: <BulbOutlined />, label: t("memory2") },
-  { key: "/sandboxes", icon: <ContainerOutlined />, label: t("sandboxes") },
+  { key: "/overview", icon: <DashboardOutlined />, label: t("navOverview") },
+  { key: "/analytics", icon: <BarChartOutlined />, label: t("navAnalytics") },
+  { key: "/users", icon: <TeamOutlined />, label: t("navUsers") },
+  { key: "/memory", icon: <BulbOutlined />, label: t("navMemory") },
+  { key: "/sandboxes", icon: <ContainerOutlined />, label: t("navSandboxes") },
   { key: "/access-tokens", icon: <IdcardOutlined />, label: t("adminAccessTokens") },
-  { key: "/settings", icon: <ControlOutlined />, label: t("runtimeSettings") },
-  { key: "/audits", icon: <AuditOutlined />, label: t("auditLog") },
+  { key: "/settings", icon: <ControlOutlined />, label: t("navRunSettings") },
+  { key: "/audits", icon: <AuditOutlined />, label: t("navAuditLog") },
 ];
 
 const PLATFORM_MENU_KEYS = (t: AdminTranslate = zh) =>
@@ -1168,24 +1164,24 @@ function buildAdminNavigation(
     {
       key: "/start",
       icon: <CompassOutlined />,
-      label: t("getStarted"),
+      label: t("navGetStarted"),
     },
     {
       type: "group",
-      label: t("build"),
+      label: t("navBuild"),
       children: [
-        { key: "/models", icon: <ClusterOutlined />, label: t("models") },
+        { key: "/models", icon: <ClusterOutlined />, label: t("navModels") },
         { key: "/agent-definitions", icon: <RobotOutlined />, label: t("agents") },
         ...(publicationAccess
           ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: t("skills") }]
           : []),
         { key: "/web-tools", icon: <SearchOutlined />, label: t("webTools") },
-        { key: "/external-tools", icon: <ToolOutlined />, label: t("externalTools") },
+        { key: "/external-tools", icon: <ToolOutlined />, label: t("navExternalTools") },
       ],
     },
     {
       type: "group",
-      label: t("authentication"),
+      label: t("navVerify"),
       children: [
         {
           key: "/evaluations",
@@ -1198,21 +1194,21 @@ function buildAdminNavigation(
     },
     {
       type: "group",
-      label: t("publishingAndRuns"),
+      label: t("navPublishAndRuns"),
       children: [
         {
           key: "/user-app",
           icon: <GlobalOutlined />,
           label: (
             <span className="platform-nav-user-app-label">
-              <span>{t("userApp")}</span>
+              <span>{t("navUserApp")}</span>
               <span className={`platform-nav-pill ${userAppEnabled ? "is-on" : "is-off"}`}>
-                {userAppEnabled ? t("on") : t("off")}
+                {userAppEnabled ? t("statusOn") : t("statusOff")}
               </span>
             </span>
           ),
         },
-        { key: "/runs", icon: <LineChartOutlined />, label: t("runs") },
+        { key: "/runs", icon: <LineChartOutlined />, label: t("navRuns") },
         { key: "/integration-api-keys", icon: <KeyOutlined />, label: "API Key" },
         { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: "Webhook" },
       ],
@@ -1220,33 +1216,33 @@ function buildAdminNavigation(
     {
       key: PLATFORM_SUBMENU_KEY,
       icon: <SettingOutlined />,
-      label: t("platform"),
+      label: t("navPlatform"),
       children: platformNavigationItems(t),
     },
   ];
 }
 
 const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> => ({
-  "/start": t("getStarted"),
-  "/user-app": t("userApp"),
-  "/overview": t("overview2"),
-  "/analytics": t("analytics"),
-  "/external-tools": t("externalTools"),
+  "/start": t("navGetStarted"),
+  "/user-app": t("navUserApp"),
+  "/overview": t("navOverview"),
+  "/analytics": t("navAnalytics"),
+  "/external-tools": t("navExternalTools"),
   "/web-tools": t("webTools"),
   "/integration-api-keys": "API Key",
   "/integration-webhooks": "Webhook",
   "/playground": "Playground",
   "/evaluations": t("evaluations"),
   "/agent-definitions": t("agents"),
-  "/runs": t("runs"),
-  "/users": t("users"),
+  "/runs": t("navRuns"),
+  "/users": t("navUsers"),
   "/access-tokens": t("adminAccessTokens"),
-  "/models": t("models"),
-  "/memory": t("memory2"),
-  "/sandboxes": t("sandboxes"),
+  "/models": t("navModels"),
+  "/memory": t("navMemory"),
+  "/sandboxes": t("navSandboxes"),
   "/skills": t("skills"),
-  "/audits": t("auditLog"),
-  "/settings": t("runtimeSettings"),
+  "/audits": t("navAuditLog"),
+  "/settings": t("navRunSettings"),
 });
 
 /** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
@@ -1728,7 +1724,7 @@ function AdminPlatform({
   }, [activeControlApi, apiClient, permissionRetry]);
   const activeKey = navigationKey(location.pathname);
   const { configuration: branding } = useBranding();
-  const pageTitle = pageTitles(t)[activeKey] ?? t("getStarted");
+  const pageTitle = pageTitles(t)[activeKey] ?? t("navGetStarted");
   const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLDivElement | null>(null);
   const agentDetail = /^\/agent-definitions\/[^/]+\/?$/u.test(location.pathname);
   const customName = branding.productName !== "Hoox";
@@ -1746,13 +1742,13 @@ function AdminPlatform({
   }, [activeKey]);
 
   useEffect(() => {
-    document.title = t("administrationBackstage", pageTitle, branding.productName);
+    document.title = t("pageTitleAdmin", pageTitle, branding.productName);
   }, [branding.productName, pageTitle, t]);
 
   if (!permissionsReady) {
     return (
       <main className="admin-login-required" aria-live="polite">
-        {t("confirmingBackgroundPrivileges")}
+        {t("checkingAdminPermissions")}
       </main>
     );
   }
@@ -1760,9 +1756,9 @@ function AdminPlatform({
   if (permissionError) {
     return (
       <main className="admin-login-required" role="alert">
-        <p>{t("somethingWentWrongPleaseTry8")}</p>
+        <p>{t("adminPermissionsUnconfirmed")}</p>
         <Button onClick={() => setPermissionRetry((value) => value + 1)}>
-          {t("retryPermissionQuery")}
+          {t("retryPermissionCheck")}
         </Button>
       </main>
     );
@@ -1771,10 +1767,10 @@ function AdminPlatform({
   if (!controlAccess && !publicationAccess) {
     return (
       <main className="admin-login-required" role="alert">
-        {t("theCurrentAccountDoesNot4")}
+        {t("noAdminAccess")}
         {onLogout !== undefined && (
           <button type="button" className="installation-logout" onClick={onLogout}>
-            {t("exitLogin")}
+            {t("signOut")}
           </button>
         )}
       </main>
@@ -1789,7 +1785,7 @@ function AdminPlatform({
   );
   const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
   const actorDisplayName = resolveAdminActorDisplayName(access?.actor, t("administrator"));
-  const actorRoleLabel = controlAccess ? t("platformAdministrator") : t("skillPublisher");
+  const actorRoleLabel = controlAccess ? t("platformAdmin") : t("skillPublisher");
 
   return (
     <Layout className="platform-admin-shell">
@@ -1805,7 +1801,7 @@ function AdminPlatform({
         <button
           type="button"
           className="platform-logo"
-          aria-label={t("goBackToManagingThe")}
+          aria-label={t("backToAdminHome")}
           onClick={() => navigate(fallbackPath)}
         >
           <BrandLogo
@@ -1826,8 +1822,8 @@ function AdminPlatform({
           {!collapsed && (
             <span className="platform-logo-copy">
               {customName && <strong>{branding.productName}</strong>}
-              {!branding.productName.endsWith(legacy("adminConsole2")) && (
-                <small>{t("adminConsole2")}</small>
+              {!branding.productName.endsWith(legacy("adminConsoleName")) && (
+                <small>{t("adminConsoleName")}</small>
               )}
             </span>
           )}
@@ -1854,20 +1850,20 @@ function AdminPlatform({
       <Layout className="platform-main-layout">
         <Header className="platform-header">
           <div className="platform-header-leading">
-            <Tooltip title={collapsed ? t("expandNavigation") : t("closeTheNavigation")}>
+            <Tooltip title={collapsed ? t("expandNavigation") : t("collapseNavigation")}>
               <Button
                 type="text"
                 className="platform-collapse-button"
-                aria-label={collapsed ? t("expandNavigation") : t("closeTheNavigation")}
+                aria-label={collapsed ? t("expandNavigation") : t("collapseNavigation")}
                 icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
                 onClick={() => setCollapsed((value) => !value)}
               />
             </Tooltip>
             <div className="platform-page-context">
               {location.pathname === "/overview" ? (
-                <nav className="platform-breadcrumb" aria-label={t("breadCrumbs")}>
+                <nav className="platform-breadcrumb" aria-label={t("breadcrumb")}>
                   <button type="button" onClick={() => navigate("/start")}>
-                    {t("getStarted")}
+                    {t("navGetStarted")}
                   </button>
                   <span aria-hidden="true">/</span>
                   <strong>{pageTitle}</strong>
@@ -1890,12 +1886,12 @@ function AdminPlatform({
               value={themePreference}
               onChange={(event) => onChooseTheme(event.target.value as ThemePreference)}
             >
-              <option value="system">{t("system")}</option>
-              <option value="light">{t("light")}</option>
-              <option value="dark">{t("dark")}</option>
+              <option value="system">{t("themeSystem")}</option>
+              <option value="light">{t("themeLight")}</option>
+              <option value="dark">{t("themeDark")}</option>
             </select>
             {userAppEnabled ? (
-              <a className="platform-workbench-link" href="/app" title={t("goToYourOwnUser")}>
+              <a className="platform-workbench-link" href="/app" title={t("goToUserAppPath")}>
                 <span>{t("openUserApp")}</span>
                 <ExportOutlined aria-hidden="true" />
               </a>
@@ -1904,9 +1900,9 @@ function AdminPlatform({
                 type="button"
                 className="platform-workbench-link is-disabled"
                 onClick={() => navigate("/user-app")}
-                title={t("selfCarriedUserClosedAccess")}
+                title={t("userAppOffReturns404")}
               >
-                <span>{t("userClosed")}</span>
+                <span>{t("userAppIsOff")}</span>
               </button>
             )}
             <span className="platform-operator" title={access?.actor?.email}>
@@ -1924,11 +1920,11 @@ function AdminPlatform({
               <button
                 type="button"
                 className="installation-logout"
-                aria-label={t("exitLogin")}
+                aria-label={t("signOut")}
                 onClick={onLogout}
               >
                 <LogoutOutlined aria-hidden="true" />
-                <span>{t("exitLogin")}</span>
+                <span>{t("signOut")}</span>
               </button>
             )}
           </div>
@@ -2239,7 +2235,7 @@ export function App({
         storeAdminSession();
         window.location.reload();
       } catch {
-        window.alert(t("exitFailedCheckTheConnection"));
+        window.alert(t("signOutError"));
       }
     })();
   };
@@ -2277,11 +2273,11 @@ export function App({
 
   if (apiClient === undefined && controlApi === undefined && readAdminAccessToken() === undefined) {
     return (
-      <main className="admin-login-required" aria-label={t("backstageLoginHints")}>
+      <main className="admin-login-required" aria-label={t("adminSignInNoticeAria")}>
         <section>
           <p className="eyebrow">{branding.productName} Admin</p>
-          <h1>{t("pleaseLogInFirstTo", branding.productName)}</h1>
-          <p>{t("backstageNoLongerUsesThe", branding.productName, " ")}</p>
+          <h1>{t("signInToAdminConsole", branding.productName)}</h1>
+          <p>{t("adminNoBasicAuth", branding.productName, " ")}</p>
           <a
             href={
               import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
@@ -2289,7 +2285,7 @@ export function App({
                 : "/admin/"
             }
           >
-            {t("goToAdministratorLogin")}
+            {t("goToAdminSignIn")}
           </a>
         </section>
       </main>

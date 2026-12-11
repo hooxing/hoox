@@ -15,8 +15,8 @@ export function Identifier({ value }: { readonly value: string }) {
       icon={<CopyOutlined />}
       onClick={() => {
         void navigator.clipboard.writeText(value).then(
-          () => message.success(t("copied")),
-          () => message.error(t("copyFailedPleaseTryAgain")),
+          () => message.success(t("copiedSuffix")),
+          () => message.error(t("copyError")),
         );
       }}
     />

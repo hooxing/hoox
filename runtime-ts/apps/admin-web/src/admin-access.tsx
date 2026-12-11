@@ -17,10 +17,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       .catch(() => undefined);
     throw new AdminApiError(
       response.status === 401
-        ? legacy("theMailboxPasswordOrInstallation")
+        ? legacy("loginInvalid")
         : response.status === 409
-          ? legacy("thisExampleHasBeenInitialized")
-          : legacy("theServiceIsNotAvailable"),
+          ? legacy("alreadyInitialized")
+          : legacy("serviceUnavailable"),
       response.status,
       response.status >= 500,
       failure?.error?.code,
@@ -63,7 +63,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
       }
       if (active) setStatus(installation);
     })().catch(() => {
-      if (active) setError(adminNotice("somethingWentWrongPleaseTry3"));
+      if (active) setError(adminNotice("setupServiceUnreachable"));
     });
     return () => {
       active = false;
@@ -81,7 +81,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
         <section className="installation-card" aria-labelledby="installation-title">
           <LanguageSwitch />
           <h1 id="installation-title">
-            {error ? t("couldNotConnectService") : t("connectingServices")}
+            {error ? t("serviceUnreachableTitle") : t("connectingService")}
           </h1>
           {error ? (
             <>
@@ -93,7 +93,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
               </button>
             </>
           ) : (
-            <p role="status">{t("checkingInstallationStatusAndAdministrator")}</p>
+            <p role="status">{t("checkingSetupSession")}</p>
           )}
         </section>
       </main>
@@ -106,7 +106,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
     const form = new FormData(event.currentTarget);
     const password = String(form.get("password"));
     if (!status.initialized && password !== form.get("confirmation")) {
-      setError(adminNotice("thePasswordEnteredTwiceIs"));
+      setError(adminNotice("passwordMismatch"));
       return;
     }
     setBusy(true);
@@ -133,7 +133,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
       if (!status.initialized) window.location.assign(`${import.meta.env.BASE_URL}models?setup=1`);
       else setAuthenticated(true);
     } catch (reason) {
-      setError(errorNotice(reason, adminNotice("operationFailedPleaseTryAgain")));
+      setError(errorNotice(reason, adminNotice("actionFailed")));
     } finally {
       setBusy(false);
     }
@@ -155,15 +155,13 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
           <span>{branding.productName}</span>
         </a>
         <p className="installation-eyebrow">
-          {status.initialized ? t("adminConsole") : t("initialInitialization")}
+          {status.initialized ? t("adminConsole") : t("setupStep1")}
         </p>
         <h1 id="installation-title">
-          {status.initialized ? t("administratorLogin") : t("welcomeTo", branding.productName)}
+          {status.initialized ? t("adminSignIn") : t("welcomeTo", branding.productName)}
         </h1>
         <p className="installation-description">
-          {status.initialized
-            ? t("loginUsingAdministratorMailboxAnd")
-            : t("theAdministratorAccountIsCreated")}
+          {status.initialized ? t("signInHint") : t("setupHint")}
         </p>
         <form
           onSubmit={(event) => {
@@ -172,13 +170,13 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
         >
           {status.setupTokenRequired && !status.initialized && (
             <label>
-              {t("installingTokens")}
+              {t("setupToken")}
               <input name="setupToken" type="password" required autoComplete="off" minLength={32} />
-              <small>{t("fillOutInstalalationSetupToken")}</small>
+              <small>{t("setupTokenHint")}</small>
             </label>
           )}
           <label>
-            {t("mailboxForAdministrators")}
+            {t("adminEmail")}
             <input name="email" type="email" required autoComplete="username" maxLength={254} />
           </label>
           <label>
@@ -211,10 +209,10 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
             </p>
           )}
           <button type="submit" disabled={busy}>
-            {busy ? t("processing") : status.initialized ? t("login") : t("createAdminAndContinue")}
+            {busy ? t("processing") : status.initialized ? t("login") : t("createAdminContinue")}
           </button>
         </form>
-        {!status.initialized && <p className="installation-note">{t("accountsAreSavedInThe")}</p>}
+        {!status.initialized && <p className="installation-note">{t("setupFootnote")}</p>}
       </section>
     </main>
   );

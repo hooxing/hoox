@@ -13,12 +13,12 @@ const scopeOptions = (
   readonly scope: CreateApiKeyRequest["scopes"][number];
   readonly description: string;
 }[] => [
-  { scope: "threads:read", description: t("viewPublishedAgentListAnd") },
-  { scope: "threads:create", description: t("createNewDialogueThread") },
-  { scope: "runs:read", description: t("readActiveFlowEventsAnd") },
-  { scope: "runs:create", description: t("launchOrUnrunUploadAttachments") },
-  { scope: "end-users:represent", description: t("allowCallViaHooxEnd") },
-  { scope: "tool-results:submit", description: t("submitClientToolCallResults") },
+  { scope: "threads:read", description: t("scopeReadAgentsThreads") },
+  { scope: "threads:create", description: t("scopeCreateThreads") },
+  { scope: "runs:read", description: t("scopeReadRuns") },
+  { scope: "runs:create", description: t("scopeStartRuns") },
+  { scope: "end-users:represent", description: t("scopeEndUserHeader") },
+  { scope: "tool-results:submit", description: t("scopeSubmitToolResults") },
 ];
 
 export function IntegrationApiKeysPage({
@@ -91,7 +91,7 @@ function KeyEditor({
               />
             </label>
             <label className="agent-field" htmlFor={`${formId}-note`}>
-              {t("remarks")}
+              {t("note")}
               <Input
                 id={`${formId}-note`}
                 maxLength={500}
@@ -100,7 +100,7 @@ function KeyEditor({
               />
             </label>
             <label className="agent-field" htmlFor={`${formId}-expires`}>
-              {t("due")}
+              {t("expiresAtLabel")}
               <Input
                 id={`${formId}-expires`}
                 type="datetime-local"
@@ -166,8 +166,8 @@ function KeyEditor({
               <tr>
                 <th>{t("name")}</th>
                 <th>{t("prefix")}</th>
-                <th>{t("scopeOfCompetence")}</th>
-                <th>{t("recentlyUsed")}</th>
+                <th>{t("permissionScope")}</th>
+                <th>{t("lastUsedRecently")}</th>
                 <th>{t("validUntil")}</th>
                 <th>{t("actions")}</th>
               </tr>
@@ -179,7 +179,7 @@ function KeyEditor({
                     <strong>{key.name}</strong>
                     {key.note && <small>{key.note}</small>}
                     <small>
-                      {t("createdOn")}
+                      {t("createdOnPrefix")}
                       <PlatformDate value={key.createdAt} />
                     </small>
                   </td>
@@ -188,15 +188,15 @@ function KeyEditor({
                   </td>
                   <td>{key.scopes.join("、")}</td>
                   <td>
-                    <PlatformDate value={key.lastUsedAt} empty={t("notUsed")} />
+                    <PlatformDate value={key.lastUsedAt} empty={t("neverUsed")} />
                   </td>
                   <td>
-                    <PlatformDate value={key.expiresAt} empty={t("neverExpire")} />
+                    <PlatformDate value={key.expiresAt} empty={t("neverExpires")} />
                   </td>
                   <td>
                     {key.revokedAt ? (
                       <Tag>
-                        {t("cancelled2")}
+                        {t("revokedPrefix")}
                         <PlatformDate value={key.revokedAt} />
                       </Tag>
                     ) : (
@@ -206,7 +206,7 @@ function KeyEditor({
                           items: [
                             {
                               key: "rotate",
-                              label: t("rotation"),
+                              label: t("rotate"),
                               disabled:
                                 state.busy ||
                                 (key.expiresAt !== undefined &&
@@ -218,7 +218,7 @@ function KeyEditor({
                             },
                             {
                               key: "revoke",
-                              label: t("cancel2"),
+                              label: t("revokeKey"),
                               danger: true,
                               disabled: state.busy,
                               onClick: () =>
@@ -230,7 +230,7 @@ function KeyEditor({
                           ],
                         }}
                       >
-                        <Button size="small" aria-label={key.name + t("moreOperations2")}>
+                        <Button size="small" aria-label={key.name + t("moreActionsOf")}>
                           ⋯
                         </Button>
                       </Dropdown>
@@ -241,9 +241,9 @@ function KeyEditor({
             </tbody>
           </table>
         </div>
-        <p className="credential-list-note">{t("theOldKeyImmediatelyCeases")}</p>
+        <p className="credential-list-note">{t("rotateRevokeNote")}</p>
         {!state.items.length && (
-          <p role="status">{state.busy ? t("reading2") : t("thereIsNoApiKey")}</p>
+          <p role="status">{state.busy ? t("loadingEllipsis2") : t("noApiKeys")}</p>
         )}
       </section>
     </div>

@@ -29,18 +29,18 @@ export async function extractSkillMetadataPrefill(
   const packagePaths = resolvePackagePaths(files);
   const entrypointIndex = packagePaths.indexOf("SKILL.md");
   if (entrypointIndex < 0) {
-    throw new SkillMetadataError("rootSkillMdHasNot");
+    throw new SkillMetadataError("skillMdMissingRoot");
   }
   const entrypoint = files[entrypointIndex];
   if (entrypoint === undefined || entrypoint.size === 0 || entrypoint.size > maxEntrypointBytes) {
-    throw new SkillMetadataError("skillMdIsEmptyOr");
+    throw new SkillMetadataError("skillMdEmptyOrLarge");
   }
 
   let markdown: string;
   try {
     markdown = new TextDecoder("utf-8", { fatal: true }).decode(await entrypoint.arrayBuffer());
   } catch {
-    throw new SkillMetadataError("skillMdIsNotA");
+    throw new SkillMetadataError("skillMdNotUtf8");
   }
   return prefillFromSkillMarkdown(markdown);
 }
@@ -48,7 +48,7 @@ export async function extractSkillMetadataPrefill(
 export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill {
   const metadata = parseFrontmatter(markdown);
   if (metadata === undefined) {
-    throw new SkillMetadataError("skilMdDoesNotContain");
+    throw new SkillMetadataError("skillMdNoFrontMatter");
   }
 
   const name = bounded(metadata.name, 200);
@@ -68,12 +68,12 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
   });
   const labels = Object.freeze(
     [
-      [canonicalKey, legacy("normalKeys")],
+      [canonicalKey, legacy("canonicalKeyShort")],
       [displayName, legacy("displayName")],
       [publisher, legacy("publisher")],
-      [description, legacy("description2")],
-      [sourceUrl, legacy("upstreamWarehouseAddress")],
-      [sourceRevision, legacy("upstreamSubmissionVersion")],
+      [description, legacy("toolDescription")],
+      [sourceUrl, legacy("upstreamRepoUrl")],
+      [sourceRevision, legacy("upstreamCommitOrVersion")],
     ]
       .filter(([value]) => value !== undefined)
       .map(([, label]) => label as string),
@@ -183,12 +183,12 @@ export function safeSourceUrl(
 }
 
 const metadataFields = {
-  canonicalKey: "normalKeys",
+  canonicalKey: "canonicalKeyShort",
   displayName: "displayName",
   publisher: "publisher",
-  description: "description2",
-  sourceUrl: "upstreamWarehouseAddress",
-  sourceRevision: "upstreamSubmissionVersion",
+  description: "toolDescription",
+  sourceUrl: "upstreamRepoUrl",
+  sourceRevision: "upstreamCommitOrVersion",
 } satisfies Record<keyof SkillMetadataPrefill["values"], AdminMessageKey>;
 
 export function skillMetadataLabels(

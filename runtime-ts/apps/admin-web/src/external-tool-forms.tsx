@@ -10,7 +10,7 @@ import type { ExternalToolApiContract } from "./control-api.js";
 
 function errorText(error: unknown, t: AdminTranslate = zh) {
   if (error instanceof AdminApiError && error.status === 400) {
-    return t("ifTheSubmissionDoesNot2");
+    return t("submitInvalidCheckFields");
   }
   return adminErrorMessage(error, t);
 }
@@ -71,9 +71,9 @@ export function McpSettingsForm({
     <section className="admin-page agent-page-wide workspace-page external-page external-form-page">
       <WorkspacePageHead
         title={draft ? t("editMcpDraft") : t("newMcpDraft")}
-        description={t("fillsOutTheServiceAddress")}
+        description={t("mcpDraftFormHint")}
         parent={{
-          label: draft?.displayName ?? t("externalTools"),
+          label: draft?.displayName ?? t("navExternalTools"),
           onBack: onCancel,
           disabled: action.pending,
         }}
@@ -97,7 +97,7 @@ export function McpSettingsForm({
               />
             </label>
             <label htmlFor={`${formId}-serverName`} className="agent-field">
-              <span>{t("serviceIdentification")}</span>
+              <span>{t("serviceId")}</span>
               <Input
                 id={`${formId}-serverName`}
                 name="serverName"
@@ -105,10 +105,10 @@ export function McpSettingsForm({
                 pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}"
                 defaultValue={draft?.serverName}
               />
-              <small>{t("markTheServiceSourceIn")}</small>
+              <small>{t("serviceIdHint")}</small>
             </label>
             <label htmlFor={`${formId}-endpoint`} className="agent-field">
-              <span>{t("httpsEnd")}</span>
+              <span>{t("httpsEndpoint")}</span>
               <Input
                 id={`${formId}-endpoint`}
                 name="endpoint"
@@ -120,7 +120,7 @@ export function McpSettingsForm({
                 defaultValue={draft?.endpoint}
                 placeholder="https://mcp.example.invalid/tools"
               />
-              {draft?.credentialConfigured && <small>{t("thisEndpointIsTiedTo")}</small>}
+              {draft?.credentialConfigured && <small>{t("endpointBoundToCredential")}</small>}
             </label>
             <details className="tool-advanced">
               <summary>{t("advancedConnectionSettings")}</summary>
@@ -138,7 +138,7 @@ export function McpSettingsForm({
                   />
                 </label>
                 <label htmlFor={`${formId}-maxResponseBytes`} className="agent-field">
-                  <span>{t("responseCapBytes")}</span>
+                  <span>{t("responseLimitBytes")}</span>
                   <Input
                     type="number"
                     id={`${formId}-maxResponseBytes`}
@@ -152,20 +152,20 @@ export function McpSettingsForm({
               </Space>
             </details>
             <label className="agent-field">
-              <span>{t("toolExecutions")}</span>
+              <span>{t("toolCapabilities")}</span>
               <select name="sideEffect" defaultValue={draft?.sideEffect ?? "write"}>
                 <option value="read_only">{t("readOnly")}</option>
-                <option value="write">{t("writeOrUpdateData")}</option>
-                <option value="destructive">{t("removeOrOverwriteData")}</option>
+                <option value="write">{t("writesData")}</option>
+                <option value="destructive">{t("deletesData")}</option>
               </select>
-              <small>{t("riskIsJudgedByThe")}</small>
+              <small>{t("capabilitiesHint")}</small>
             </label>
             <label>
               <input type="checkbox" name="idempotent" defaultChecked={draft?.idempotent} />
-              {t("repeatedSubmissionOfWillNot", " ")}
+              {t("idempotentHint", " ")}
             </label>
             {!draft && (
-              <Typography.Text type="secondary">{t("savesTheDraftAndCan")}</Typography.Text>
+              <Typography.Text type="secondary">{t("credentialAfterSave")}</Typography.Text>
             )}
             {action.error && <Alert type="error" title={action.error} />}
           </fieldset>
@@ -191,7 +191,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
       object = JSON.parse(value(data, "json"));
       if (!object || typeof object !== "object" || Array.isArray(object)) throw new TypeError();
     } catch {
-      action.setError(t("pleaseEnterAValidJson"));
+      action.setError(t("enterValidJsonObject"));
       return;
     }
     const common = {
@@ -217,16 +217,16 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
   return (
     <div className="admin-page agent-page-wide workspace-page external-page external-form-page">
       <WorkspacePageHead
-        title={t("previewOfHttpTools")}
-        description={t("checksToolStatementsAndArgument")}
-        parent={{ label: t("externalTools"), onBack: () => navigate("/external-tools") }}
+        title={t("httpToolPreview")}
+        description={t("httpToolPreviewHint")}
+        parent={{ label: t("navExternalTools"), onBack: () => navigate("/external-tools") }}
         actions={
           <Button type="primary" htmlType="submit" form={formId} loading={action.pending}>
             {t("generatePreview")}
           </Button>
         }
       />{" "}
-      <Card title={t("toolStatement")}>
+      <Card title={t("toolDeclaration")}>
         <form
           id={formId}
           onSubmit={submit}
@@ -237,13 +237,13 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
         >
           <fieldset className="tool-form-fields" disabled={action.pending}>
             <label className="agent-field">
-              <span>{t("formOfDeclaration")}</span>
+              <span>{t("declarationMethod")}</span>
               <select
                 value={mode}
                 onChange={(e) => setMode(e.target.value === "openapi" ? "openapi" : "endpoint")}
               >
-                <option value="endpoint">{t("singleEnd")}</option>
-                <option value="openapi">{t("openapiSnippet")}</option>
+                <option value="endpoint">{t("singleEndpoint")}</option>
+                <option value="openapi">{t("openApiSnippet")}</option>
               </select>
             </label>
             <label htmlFor={`${formId}-toolName`} className="agent-field">
@@ -251,13 +251,13 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               <Input id={`${formId}-toolName`} name="toolName" required maxLength={64} />
             </label>
             <label htmlFor={`${formId}-description`} className="agent-field">
-              <span>{t("toolDescription")}</span>
+              <span>{t("toolDescriptionLabel")}</span>
               <Input id={`${formId}-description`} name="description" maxLength={2048} />
             </label>
             {mode === "endpoint" && (
               <>
                 <label htmlFor={`${formId}-endpoint`} className="agent-field">
-                  <span>{t("httpsEnd")}</span>
+                  <span>{t("httpsEndpoint")}</span>
                   <Input
                     id={`${formId}-endpoint`}
                     name="endpoint"
@@ -276,7 +276,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               </>
             )}
             <label htmlFor={`${formId}-json`} className="agent-field">
-              <span>{mode === "openapi" ? t("openapiSnippet") : t("parameterSchema")}（JSON）</span>
+              <span>{mode === "openapi" ? t("openApiSnippet") : t("parameterSchema")}（JSON）</span>
               <Input.TextArea
                 key={mode}
                 id={`${formId}-json`}
@@ -301,7 +301,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               {preview.method} {preview.endpoint}
             </strong>
             <span>{preview.description}</span>
-            <span>{t("parametersSchemaSummary", preview.inputSchemaDigest)}</span>
+            <span>{t("parameterSchemaSummary", preview.inputSchemaDigest)}</span>
             <pre>{JSON.stringify(preview.inputSchema, null, 2)}</pre>
           </div>
         </Card>

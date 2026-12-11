@@ -38,29 +38,29 @@ const SECONDARY_FEATURES = (
     key: "personalization",
     title: t(USER_APP_FEATURE_LABELS.personalization),
     icon: <ControlOutlined />,
-    onDescription: t("allowsTheUserToConfigure"),
-    offDescription: t("closedUserHidesAPersonalized"),
+    onDescription: t("personalizationOn"),
+    offDescription: t("personalizationOff"),
   },
   {
     key: "cloudDrive",
     title: t(USER_APP_FEATURE_LABELS.cloudDrive),
     icon: <CloudOutlined />,
-    onDescription: t("allowsUsersToBrowseRetrieve"),
-    offDescription: t("closedUserHidesTheCloud"),
+    onDescription: t("driveOn"),
+    offDescription: t("driveOff"),
   },
   {
     key: "scheduledTasks",
     title: t(USER_APP_FEATURE_LABELS.scheduledTasks),
     icon: <CalendarOutlined />,
-    onDescription: t("allowsTheUserToCreate"),
-    offDescription: t("closedTheUserHidesThe"),
+    onDescription: t("scheduledTasksOn"),
+    offDescription: t("scheduledTasksOff"),
   },
   {
     key: "skillCenter",
     title: t(USER_APP_FEATURE_LABELS.skillCenter),
     icon: <AppstoreOutlined />,
-    onDescription: t("usersAreAllowedToBrowse"),
-    offDescription: t("closedUserEndHidesThe"),
+    onDescription: t("skillsCenterOn"),
+    offDescription: t("skillsCenterOff"),
   },
 ];
 
@@ -157,7 +157,7 @@ export function UserAppFeaturesPanel({
           })
           .catch((reason: unknown) => {
             if (!active) return;
-            setCandidatesError(errorNotice(reason, adminNotice("failedToLoadTheList")));
+            setCandidatesError(errorNotice(reason, adminNotice("selectableUsersError")));
           })
           .finally(() => {
             if (active) setLoadingCandidates(false);
@@ -196,7 +196,7 @@ export function UserAppFeaturesPanel({
       parsedMaxTeams < 0 ||
       parsedMaxTeams > 100
     ) {
-      setValidationError(adminNotice("theMaximumNumberOfTeam"));
+      setValidationError(adminNotice("teamsPerPersonRange"));
       return;
     }
 
@@ -205,14 +205,14 @@ export function UserAppFeaturesPanel({
     if (trimmedMaxMembers !== "") {
       const candidate = Number(trimmedMaxMembers);
       if (!Number.isSafeInteger(candidate) || candidate < 1 || candidate > 10000) {
-        setValidationError(adminNotice("theMaximumNumberOfMembers"));
+        setValidationError(adminNotice("teamMembersRange"));
         return;
       }
       parsedMaxMembers = candidate;
     }
 
     if (typeof controlApi.updateUserAppFeatureSettings !== "function") {
-      setSaveError(adminNotice("theCurrentControlClientHas"));
+      setSaveError(adminNotice("controlClientNoFeatureEdit"));
       return;
     }
 
@@ -243,14 +243,14 @@ export function UserAppFeaturesPanel({
       const updated = await controlApi.updateUserAppFeatureSettings(request);
       pendingRequestRef.current = undefined;
       onSaved(updated);
-      setSaveNotice(adminNotice("functionSettingsAreSavedAnd"));
+      setSaveNotice(adminNotice("featuresSaved"));
     } catch (reason) {
       if (isFeatureSettingsConflict(reason)) {
         pendingRequestRef.current = undefined;
         setConflictDetected(true);
-        setSaveError(adminNotice("theFunctionalitySettingsHaveBeen"));
+        setSaveError(adminNotice("featuresConflict"));
       } else {
-        setSaveError(errorNotice(reason, adminNotice("failedToSaveFeatureSettings")));
+        setSaveError(errorNotice(reason, adminNotice("featuresSaveError")));
       }
     } finally {
       setSaving(false);
@@ -263,8 +263,8 @@ export function UserAppFeaturesPanel({
         <Alert
           type="info"
           showIcon
-          title={t("couldNotReadTheFull")}
-          description={t("backendHasNotEnabledUser")}
+          title={t("featuresReadOnly")}
+          description={t("featuresReadOnlyDetail")}
         />
       )}
 
@@ -276,7 +276,7 @@ export function UserAppFeaturesPanel({
           loading={saving}
           disabled={isDegraded}
         >
-          {t("saveFunctionSettings")}
+          {t("saveFeatureSettings")}
         </Button>
       </PageAction>
 
@@ -290,14 +290,14 @@ export function UserAppFeaturesPanel({
           action={
             conflictDetected ? (
               <Button size="small" onClick={() => void onReload()}>
-                {t("reload")}
+                {t("reloadSettings")}
               </Button>
             ) : undefined
           }
         />
       )}
 
-      <section className="user-app-feature-list" aria-label={t("userFunctionSwitchList")}>
+      <section className="user-app-feature-list" aria-label={t("featureToggleList")}>
         {/* 1. 团队（开启时在下方直接展开细项） */}
         <div className="user-app-feature-item">
           <div className={`user-app-feature-head${features.teams ? "" : " is-disabled"}`}>
@@ -308,16 +308,16 @@ export function UserAppFeaturesPanel({
               <div className="user-app-feature-copy">
                 <div className="user-app-feature-title-row">
                   <strong>{t(USER_APP_FEATURE_LABELS.teams)}</strong>
-                  <Tag>{features.teams ? t("on") : t("off")}</Tag>
+                  <Tag>{features.teams ? t("statusOn") : t("statusOff")}</Tag>
                 </div>
-                <p>{features.teams ? t("usersAreAllowedToSwitch") : t("closedTheUserDoesNot")}</p>
+                <p>{features.teams ? t("teamsOn") : t("teamsOff")}</p>
               </div>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={features.teams}
-              aria-label={features.teams ? t("closeTeamFunction") : t("startTeamFunction")}
+              aria-label={features.teams ? t("turnOffTeams") : t("turnOnTeams")}
               className={`identity-toggle${features.teams ? " checked" : ""}`}
               disabled={saving || settings.degraded}
               onClick={() => toggleFeature("teams")}
@@ -327,16 +327,16 @@ export function UserAppFeaturesPanel({
           </div>
 
           {features.teams && (
-            <section className="user-app-team-subpanel" aria-label={t("teamDetails")}>
+            <section className="user-app-team-subpanel" aria-label={t("teamSettings")}>
               {!isDegraded &&
                 (!settings.mail.configured ? (
                   <div className="user-app-mail-callout is-warning" role="status">
                     <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
                     <div className="user-app-mail-callout-copy">
-                      <strong>{t("theEmailInvitationRequiresThe")}</strong>
+                      <strong>{t("emailInviteNeedsSender")}</strong>
                     </div>
                     <Button size="small" onClick={onGoToMailSettings}>
-                      {t("goToConfigureSendingServices")}
+                      {t("goConfigureSender")}
                       <ArrowRightOutlined />
                     </Button>
                   </div>
@@ -344,16 +344,16 @@ export function UserAppFeaturesPanel({
                   <div className="user-app-mail-callout is-ready" role="status">
                     <CheckCircleOutlined className="user-app-mail-callout-icon" />
                     <div className="user-app-mail-callout-copy">
-                      <strong>{t("sendingServiceReady")}</strong>
+                      <strong>{t("senderReady")}</strong>
                     </div>
                   </div>
                 ))}
 
               <details>
-                <summary>{t("teamCreationPermissionsAndCeilings")}</summary>
+                <summary>{t("teamCreationAndLimits")}</summary>
                 <div className="user-app-team-subsection">
-                  <span className="user-app-field-label">{t("whoCanCreateATeam")}</span>
-                  <fieldset className="user-app-mode-grid" aria-label={t("whoCanCreateATeam")}>
+                  <span className="user-app-field-label">{t("whoCanCreateTeams")}</span>
+                  <fieldset className="user-app-mode-grid" aria-label={t("whoCanCreateTeams")}>
                     <button
                       type="button"
                       aria-pressed={creationMode === "all"}
@@ -365,7 +365,7 @@ export function UserAppFeaturesPanel({
                         <strong>{t("allUsersCanCreate")}</strong>
                         <Tag>{t("default")}</Tag>
                       </div>
-                      <p>{t("allRegisteredUsersAreFree")}</p>
+                      <p>{t("allUsersCanCreateHint")}</p>
                     </button>
                     <button
                       type="button"
@@ -375,29 +375,26 @@ export function UserAppFeaturesPanel({
                       onClick={() => setCreationMode("allowlist")}
                     >
                       <div className="user-app-mode-head">
-                        <strong>{t("onlySpecifiedUsersCanCreate")}</strong>
-                        <Tag>{t("whiteList")}</Tag>
+                        <strong>{t("onlySelectedUsersCanCreate")}</strong>
+                        <Tag>{t("allowlist")}</Tag>
                       </div>
-                      <p>{t("onlyTheSelectedUserBelow")}</p>
+                      <p>{t("allowlistHint")}</p>
                     </button>
                   </fieldset>
 
                   {creationMode === "allowlist" && (
                     <section
                       className="user-app-creator-picker"
-                      aria-label={t("userSelectionToAllowThe")}
+                      aria-label={t("teamCreatorSelector")}
                     >
                       <div className="user-app-creator-picker-head">
-                        <strong>{t("allowsTheCreationOfTeam", creatorUserIds.length)}</strong>
-                        <span className="user-app-muted">{t("noUserSelectedDoesNot")}</span>
+                        <strong>{t("teamCreatorsSelected", creatorUserIds.length)}</strong>
+                        <span className="user-app-muted">{t("unselectedNoCreate")}</span>
                       </div>
 
-                      <section
-                        className="user-app-chip-wrap"
-                        aria-label={t("listOfSelectedCreators")}
-                      >
+                      <section className="user-app-chip-wrap" aria-label={t("selectedCreatorList")}>
                         {creatorUserIds.length === 0 ? (
-                          <span className="user-app-muted">{t("theUserHasNotBeen")}</span>
+                          <span className="user-app-muted">{t("noCreatorsSelected")}</span>
                         ) : (
                           creatorUserIds.map((userId) => {
                             const user = knownUsers.get(userId);
@@ -415,7 +412,7 @@ export function UserAppFeaturesPanel({
                                 )}
                                 <button
                                   type="button"
-                                  aria-label={t("remove2", label)}
+                                  aria-label={t("removeItem", label)}
                                   disabled={controlsDisabled}
                                   onClick={() =>
                                     setCreatorUserIds((current) =>
@@ -432,8 +429,8 @@ export function UserAppFeaturesPanel({
                       </section>
 
                       <Input
-                        aria-label={t("searchForUsersWhoCan")}
-                        placeholder={t("searchUsersByNameOr")}
+                        aria-label={t("searchTeamCreators")}
+                        placeholder={t("searchTeamCreatorsPlaceholder")}
                         value={searchQuery}
                         disabled={controlsDisabled}
                         onChange={(event) => setSearchQuery(event.target.value)}
@@ -444,12 +441,12 @@ export function UserAppFeaturesPanel({
                       {loadingCandidates ? (
                         <div className="user-app-candidate-loading">
                           <Spin size="small" />
-                          <span className="user-app-muted">{t("loadingOptionalUsers")}</span>
+                          <span className="user-app-muted">{t("loadingSelectableUsers")}</span>
                         </div>
                       ) : unselectedCandidates.length > 0 ? (
                         <ul
                           className="user-app-candidate-list"
-                          aria-label={t("listOfOptionalUsers")}
+                          aria-label={t("selectableUsersList")}
                         >
                           {unselectedCandidates.map((candidate) => {
                             const label = candidateLabel(candidate, t);
@@ -480,7 +477,7 @@ export function UserAppFeaturesPanel({
                                     )
                                   }
                                 >
-                                  {t("add2")}
+                                  {t("add")}
                                 </Button>
                               </li>
                             );
@@ -489,8 +486,8 @@ export function UserAppFeaturesPanel({
                       ) : (
                         <span className="user-app-muted">
                           {searchQuery.trim().length > 0
-                            ? t("thereIsNoSuitableActive")
-                            : t("allCurrentlyAvailableUsersHave")}
+                            ? t("noMatchingActiveAccounts")
+                            : t("allUsersAdded")}
                         </span>
                       )}
                     </section>
@@ -499,7 +496,7 @@ export function UserAppFeaturesPanel({
 
                 <div className="user-app-field-grid-2 user-app-team-quota-grid">
                   <label className="user-app-field" htmlFor={`${formId}-max-teams`}>
-                    <span>{t("maximumNumberOfTeamCreations")}</span>
+                    <span>{t("maxTeamsPerPerson")}</span>
                     <Input
                       id={`${formId}-max-teams`}
                       type="number"
@@ -509,22 +506,22 @@ export function UserAppFeaturesPanel({
                       disabled={controlsDisabled}
                       onChange={(event) => setMaxTeamsInput(event.target.value)}
                     />
-                    <small>{t("defaultDisbandedTeamsAreNot")}</small>
+                    <small>{t("maxTeamsHint")}</small>
                   </label>
 
                   <label className="user-app-field" htmlFor={`${formId}-max-members`}>
-                    <span>{t("maximumMembershipPerTeamOptional")}</span>
+                    <span>{t("maxMembersPerTeamOptional")}</span>
                     <Input
                       id={`${formId}-max-members`}
                       type="number"
                       min={1}
                       max={10000}
-                      placeholder={t("leaveSpaceMeansNoLimit")}
+                      placeholder={t("blankMeansNoLimit")}
                       value={maxMembersInput}
                       disabled={controlsDisabled}
                       onChange={(event) => setMaxMembersInput(event.target.value)}
                     />
-                    <small>{t("leaveEmptyOpenTheUpper")}</small>
+                    <small>{t("maxMembersHint")}</small>
                   </label>
                 </div>
               </details>
@@ -545,7 +542,7 @@ export function UserAppFeaturesPanel({
                   <div className="user-app-feature-copy">
                     <div className="user-app-feature-title-row">
                       <strong>{item.title}</strong>
-                      <Tag>{isOn ? t("on") : t("off")}</Tag>
+                      <Tag>{isOn ? t("statusOn") : t("statusOff")}</Tag>
                     </div>
                     <p>{isOn ? item.onDescription : item.offDescription}</p>
                   </div>
@@ -554,7 +551,7 @@ export function UserAppFeaturesPanel({
                   type="button"
                   role="switch"
                   aria-checked={isOn}
-                  aria-label={`${isOn ? t("close") : t("open")}${item.title}`}
+                  aria-label={`${isOn ? t("close") : t("turnOn")}${item.title}`}
                   className={`identity-toggle${isOn ? " checked" : ""}`}
                   disabled={saving || settings.degraded}
                   onClick={() => toggleFeature(item.key)}

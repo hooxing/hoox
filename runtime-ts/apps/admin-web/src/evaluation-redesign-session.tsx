@@ -158,11 +158,11 @@ export function requireLaunchableEvaluationSuite(
   suite: EvaluationSuiteDetail | undefined,
   t: AdminTranslate = zh,
 ) {
-  if (!suite) throw new Error(t("pleaseSelectTheEvaluationFirst"));
+  if (!suite) throw new Error(t("selectSuiteFirst"));
   if (!suite.contentAccess || !suite.permissions.canLaunch || suite.status !== "active") {
-    throw new Error(t("theCurrentAccountDoesNot8"));
+    throw new Error(t("noPermissionRunSuiteDot"));
   }
-  if (suite.caseCount === 0) throw new Error(t("thisEvaluationIsNotAvailable2"));
+  if (suite.caseCount === 0) throw new Error(t("suiteEmptyAddCases"));
   return suite;
 }
 
@@ -211,10 +211,10 @@ export function useEvaluationOperationGuard(
   const run = async <T,>(request: () => Promise<T>, accept?: (result: T) => void): Promise<T> => {
     const generation = active.current;
     const current = () => active.current === generation && isCurrent();
-    if (!current()) throw new Error(t("sessionsOrPrivilegesHaveBeen2"));
+    if (!current()) throw new Error(t("sessionOrPermissionChanged"));
     try {
       const result = await request();
-      if (!current()) throw new Error(t("sessionsOrPrivilegesHaveBeen"));
+      if (!current()) throw new Error(t("sessionChangedDiscarded"));
       accept?.(result);
       return result;
     } catch (error) {
@@ -229,11 +229,11 @@ export function useEvaluationOperationGuard(
     const generation = redactionGeneration.current;
     return run(request, (result) => {
       if (result.contentAccess && generation !== redactionGeneration.current) {
-        throw new Error(t("theReviewOfAccessRights"));
+        throw new Error(t("contentAccessChangedDiscarded"));
       }
       if (!result.contentAccess && contentAccess.current === true) {
         revoke();
-        throw new Error(t("theReviewOfAccessTo"));
+        throw new Error(t("contentAccessChanged"));
       }
       if (!result.contentAccess && contentAccess.current === undefined) {
         // 首次确认只读后，先前在途的正文响应不能覆盖已知权限。
@@ -353,8 +353,8 @@ export function formatCoverageBadge(
 ): string {
   if (coverage.state === "complete") return `${coverage.samples}/${coverage.population}`;
   if (coverage.state === "partial")
-    return t("partiallyOverwrite", coverage.samples, coverage.population);
-  return t("noSample");
+    return t("partialCoverage", coverage.samples, coverage.population);
+  return t("noSamples");
 }
 
 export function formatUsageTokens(
@@ -367,7 +367,7 @@ export function formatUsageTokens(
   const base = `${usage.tokens.input.toLocaleString(localeOf(t))} / ${usage.tokens.output.toLocaleString(localeOf(t))}`;
   const cache =
     usage.tokens.cacheRead > 0
-      ? t("cache", usage.tokens.cacheRead.toLocaleString(localeOf(t)))
+      ? t("cacheSuffix", usage.tokens.cacheRead.toLocaleString(localeOf(t)))
       : "";
   const partial =
     usage.tokenCoverage.state === "partial"
@@ -388,7 +388,7 @@ export function formatUsageCosts(
   }
   const grouped = usage.costs.map((item) => `${item.currency} ${item.amount}`).join(" · ");
   return usage.costCoverage.state === "partial"
-    ? t("partOf", grouped, usage.costCoverage.samples, usage.costCoverage.population)
+    ? t("partialOfTotal", grouped, usage.costCoverage.samples, usage.costCoverage.population)
     : grouped;
 }
 
@@ -396,10 +396,10 @@ export const batchStatusLabels = (
   t: AdminTranslate = zh,
 ): Readonly<Record<EvaluationBatchSummary["status"], string>> => ({
   queued: t("queued"),
-  running: t("running2"),
+  running: t("running"),
   completed: t("completed"),
   failed: t("failed"),
-  cancelled: t("cancelled"),
+  cancelled: t("canceled"),
 });
 
 export const outcomeLabels = (
@@ -411,32 +411,32 @@ export const outcomeLabels = (
   >
 > => ({
   queued: t("queued"),
-  running: t("running2"),
-  passed: t("through2"),
+  running: t("running"),
+  passed: t("passed"),
   failed: t("failed"),
   unknown: t("unknown"),
-  cancelled: t("cancelled"),
+  cancelled: t("canceled"),
   not_in_batch: t("notIncluded"),
 });
 
 export const changeReasonLabels = (
   t: AdminTranslate = zh,
 ): Readonly<Record<"status_change" | "score_drop" | "score_gain" | "coverage_change", string>> => ({
-  status_change: t("stateChange"),
-  score_drop: t("ratingDown"),
-  score_gain: t("ratingUp"),
-  coverage_change: t("overwriteChange"),
+  status_change: t("statusChange"),
+  score_drop: t("scoreDecrease"),
+  score_gain: t("scoreIncrease"),
+  coverage_change: t("coverageChange"),
 });
 
 export const assertionKindLabels = (
   t: AdminTranslate = zh,
 ): Readonly<Record<EvaluationRedesignAssertion["kind"], string>> => ({
-  text_contains: t("replyContainsText"),
-  text_regex: t("replyMatchingRegulars"),
-  tool_called: t("callSpecifiedTool"),
-  tool_called_args: t("toolParameterMatch"),
-  artifact_exists: t("outputArtifact"),
-  model_score: t("evaluationOfModelRatings"),
+  text_contains: t("assertionReplyContains"),
+  text_regex: t("assertionReplyMatches"),
+  tool_called: t("assertionToolCalled"),
+  tool_called_args: t("assertionToolArgs"),
+  artifact_exists: t("assertionArtifact"),
+  model_score: t("assertionJudgeScore"),
 });
 
 export const assertionReasonCodeLabels = (
@@ -457,17 +457,17 @@ export const assertionReasonCodeLabels = (
     string
   >
 > => ({
-  tool_missing: t("measuredReviewLacksTheRequired"),
-  args_mismatch: t("toolCallParameterDoesNot"),
-  evidence_unavailable: t("parametersOrRunningForensicsNot"),
-  evidence_limit: t("parameterForensicsExceededRecordBudget"),
-  review_truncated: t("evaluationModelOutputCutOut"),
-  review_http_error: t("failedToReviewModelRequest"),
-  review_format_invalid: t("theEvaluationModelReturnsInvalid"),
-  review_deadline: t("overTimeLimitsForEvaluation"),
-  review_evidence_too_large: t("theEvaluationEvidenceExceedsThe"),
-  review_unavailable: t("theEvaluationModelIsNot"),
-  run_not_succeeded: t("theOperationOfTheAssociation"),
+  tool_missing: t("reasonMissingTools"),
+  args_mismatch: t("reasonToolArgsMismatch"),
+  evidence_unavailable: t("reasonEvidenceUnavailable"),
+  evidence_limit: t("reasonEvidenceOverBudget"),
+  review_truncated: t("reasonJudgeOutputTruncated"),
+  review_http_error: t("reasonJudgeRequestError"),
+  review_format_invalid: t("reasonJudgeInvalidFormat"),
+  review_deadline: t("reasonJudgeTimeout"),
+  review_evidence_too_large: t("reasonJudgeEvidenceOverBudget"),
+  review_unavailable: t("reasonJudgeUnavailable"),
+  run_not_succeeded: t("reasonRunNotSuccessful"),
 });
 
 export const evidenceStatusInfo = (
@@ -483,34 +483,34 @@ export const evidenceStatusInfo = (
   >
 > => ({
   available: {
-    label: t("theEvidenceIsComplete"),
+    label: t("evidenceComplete"),
     tone: "success",
-    detail: t("theCompleteExecutionAndParameters"),
+    detail: t("evidenceCompleteDetail"),
   },
   partial: {
-    label: t("evidenceAvailable"),
+    label: t("evidencePartial"),
     tone: "warning",
-    detail: t("someOfThePerformanceEvents"),
+    detail: t("evidencePartialDetail"),
   },
   not_recorded: {
-    label: t("historyBatchFailedToRecord"),
+    label: t("evidenceNotRecorded"),
     tone: "warning",
-    detail: t("theHistoricalBatchDidNot"),
+    detail: t("evidenceNotRecordedDetail"),
   },
   expired: {
-    label: t("theOriginalLogHasExpired"),
+    label: t("logsExpired"),
     tone: "warning",
-    detail: t("theBottomRunningTrackLog"),
+    detail: t("logsExpiredDetail"),
   },
   not_started: {
     label: t("runNotStarted"),
     tone: "default",
-    detail: t("theApplicationHasNotYet"),
+    detail: t("runNotStartedDetail"),
   },
   redacted: {
-    label: t("theTextIsDissensitiveTo"),
+    label: t("contentRedacted"),
     tone: "default",
-    detail: t("theCurrentAccountNumberDoes2"),
+    detail: t("contentRedactedDetail"),
   },
 });
 
@@ -520,21 +520,17 @@ export function summarizeAssertion(
 ): string {
   switch (assertion.kind) {
     case "text_contains":
-      return t("include", assertion.value);
+      return t("containsText", assertion.value);
     case "text_regex":
-      return t("regular", assertion.pattern);
+      return t("regexLabel", assertion.pattern);
     case "tool_called":
-      return t("tools3", assertion.toolName);
+      return t("toolLabel", assertion.toolName);
     case "tool_called_args":
-      return t(
-        "toolParameters",
-        assertion.toolName,
-        Object.keys(assertion.expectedArgs).join(", "),
-      );
+      return t("toolArgsLabel", assertion.toolName, Object.keys(assertion.expectedArgs).join(", "));
     case "artifact_exists":
-      return assertion.name ? `Artifact ${assertion.name}` : t("artifact");
+      return assertion.name ? `Artifact ${assertion.name}` : t("anyArtifact");
     case "model_score":
-      return t("modelRatingQaqx", assertion.minimumScore);
+      return t("modelScoreAtLeast", assertion.minimumScore);
   }
 }
 
@@ -557,9 +553,9 @@ export function reviewerModelKey(model: {
 export const caseFileIssueCodeLabels = (
   t: AdminTranslate = zh,
 ): Readonly<Record<string, string>> => ({
-  INVALID_HEADER: t("itDoesnTFit"),
-  INVALID_ROW: t("rowFormatOrColumnNumber"),
-  INVALID_JSON: t("jsonParsingFailed"),
-  INVALID_FIELD: t("fieldValueIsInvalid"),
-  LIMIT_EXCEEDED: t("overBudgetCapsForSingle"),
+  INVALID_HEADER: t("importErrHeader"),
+  INVALID_ROW: t("importErrRow"),
+  INVALID_JSON: t("importErrJson"),
+  INVALID_FIELD: t("importErrFieldValue"),
+  LIMIT_EXCEEDED: t("importErrLimit"),
 });

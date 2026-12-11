@@ -98,19 +98,19 @@ interface ErrorEnvelope {
 }
 
 const GENERIC_CONFLICT_MESSAGE = legacy("resourceStatusChanged");
-const GENERIC_DEPENDENCY_MESSAGE = legacy("dependentServicesAreNotAvailable");
+const GENERIC_DEPENDENCY_MESSAGE = legacy("dependencyTemporarilyUnavailable");
 const PROBE_PATH_PATTERN =
   /^(?:\/(?:model|memory)-providers\/[^/]+\/revisions\/\d+\/probe|\/model-providers\/discover)$/u;
 const CONTROL_CONFIG_PATH_PATTERN =
   /^\/(?:model-providers|memory-providers|runtime-settings)(?:\/|$)/u;
 
 function messageFor(status: number): string {
-  if (status === 400) return legacy("configureContentDoesNotMeet");
-  if (status === 401 || status === 403) return legacy("theCurrentAccountDoesNot5");
-  if (status === 404) return legacy("cannotInitialiseEvolutionSMail");
-  if (status === 409) return legacy("theConfigurationHasBeenUpdated");
-  if (status === 503) return legacy("serviceConnectionTestingFailedOr");
-  return legacy("backOfficeControlServicesAre");
+  if (status === 400) return legacy("configInvalidCheckFields");
+  if (status === 401 || status === 403) return legacy("noControlPlaneAccess");
+  if (status === 404) return legacy("configNotFoundRefresh");
+  if (status === 409) return legacy("configUpdatedRefresh");
+  if (status === 503) return legacy("connectionTestOrDependencyError");
+  return legacy("adminServiceUnavailableRetry");
 }
 
 function resolveControlErrorMessage(
@@ -281,7 +281,7 @@ export class AdminControlApi {
         headers,
       });
     } catch {
-      throw new AdminApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
+      throw new AdminApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -299,7 +299,7 @@ export class AdminControlApi {
       );
     }
     if (typeof body !== "object" || body === null || !("data" in body)) {
-      throw new AdminApiError(legacy("backstageControlReturnedUndetectableData"), 502, true);
+      throw new AdminApiError(legacy("adminServiceBadData"), 502, true);
     }
     if (requestFingerprint !== undefined) {
       this.pendingIdempotencyKeys.delete(requestFingerprint);
@@ -384,7 +384,7 @@ export class AdminControlApi {
         ...(signal ? { signal } : {}),
       });
     } catch {
-      throw new AdminApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
+      throw new AdminApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     if (!response.ok) {
       throw new AdminApiError(messageFor(response.status), response.status, response.status >= 500);
@@ -750,7 +750,7 @@ async function fingerprintWriteRequest(
   body: BodyInit | null,
 ): Promise<string> {
   if (body !== null && typeof body !== "string") {
-    throw new AdminApiError(legacy("unavailable3"), 400, false);
+    throw new AdminApiError(legacy("apiInvalidRequestBody"), 400, false);
   }
   const bytes = new TextEncoder().encode(`${method}\n${path}\n${body ?? ""}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

@@ -28,10 +28,10 @@ export function PlaygroundPage({ agentApi, runApi }: PlaygroundProps) {
         action={<Button onClick={() => void list.refetch()}>{t("retry")}</Button>}
       />
     );
-  if (!list.data) return <Spin aria-label={t("readingAgentList")} />;
+  if (!list.data) return <Spin aria-label={t("loadingAgents")} />;
   if (!list.data.canManage)
-    return <Alert type="warning" showIcon title={t("onlyTheAgentAdministratorCan")} />;
-  if (!list.data.items.length) return <Empty description={t("agentPleaseCreateTheDraft")} />;
+    return <Alert type="warning" showIcon title={t("playgroundAdminsOnly")} />;
+  if (!list.data.items.length) return <Empty description={t("noAgentsToTry")} />;
   return <PlaygroundWorkspace agentApi={agentApi} runApi={runApi} items={list.data.items} />;
 }
 
@@ -90,12 +90,12 @@ function PlaygroundWorkspace({
       );
       setAccepted({
         receipt: result,
-        version: t("version6", revision.displayName, revision.revision),
+        version: t("agentVersionLabel", revision.displayName, revision.revision),
       });
       setMessage("");
       key.current = undefined;
     } catch (reason) {
-      setError(errorNotice(reason, adminNotice("somethingWentWrongPleaseTry22")));
+      setError(errorNotice(reason, adminNotice("runStartError")));
     } finally {
       setBusy(false);
     }
@@ -103,7 +103,7 @@ function PlaygroundWorkspace({
 
   return (
     <div className="admin-page agent-page-wide workspace-page playground-page">
-      <WorkspacePageHead title="Playground" description={t("selectTheAgentVersionAnd")} />
+      <WorkspacePageHead title="Playground" description={t("playgroundIntro")} />
       <div className="playground-workspace">
         <div className="admin-card playground-form" onChange={resetSubmission}>
           <label className="agent-field">
@@ -126,25 +126,25 @@ function PlaygroundWorkspace({
             </select>
           </label>
           <label className="agent-field">
-            <span>{t("version4")}</span>
+            <span>{t("version")}</span>
             <select
-              aria-label={t("version4")}
+              aria-label={t("version")}
               value={revisionId}
               disabled={busy || !history.data || history.isError}
               onChange={(event) => setRevisionId(event.target.value)}
             >
               <option value="">
                 {!definitionId
-                  ? t("selectFirstAgent")
+                  ? t("selectAgentFirstPlayground")
                   : history.isLoading
-                    ? t("readingVersion")
+                    ? t("loadingVersions")
                     : history.data?.items.length === 0
-                      ? t("noVersionAvailable2")
+                      ? t("noVersionsAvailable")
                       : t("selectVersion")}
               </option>
               {history.data?.items.map((item) => (
                 <option key={item.id} value={item.id} disabled={item.status === "revoked"}>
-                  {t("version7", item.revision, agentStatusLabels(t)[item.status])}
+                  {t("versionOptionLabel", item.revision, agentStatusLabels(t)[item.status])}
                 </option>
               ))}
             </select>
@@ -159,7 +159,7 @@ function PlaygroundWorkspace({
           <details className="playground-advanced">
             <summary>{t("advancedSettings")}</summary>
             <label className="agent-field" htmlFor="playground-mocks">
-              <span>{t("simulationToolReturnValueJson")}</span>
+              <span>{t("mockToolResults")}</span>
               <Input.TextArea
                 id="playground-mocks"
                 rows={6}
@@ -171,14 +171,12 @@ function PlaygroundWorkspace({
               />
             </label>
             <p id="playground-mocks-help" className="playground-note">
-              {t("keyToUseExternalTool")}
+              {t("mockToolResultsHint")}
             </p>
           </details>
-          {mocks === undefined && (
-            <Alert type="error" showIcon title={t("theMockConfigurationMustBe")} />
-          )}
+          {mocks === undefined && <Alert type="error" showIcon title={t("mockConfigInvalid")} />}
         </div>
-        <aside className="playground-trace" aria-label={t("executeTracks")}>
+        <aside className="playground-trace" aria-label={t("executionTrace")}>
           {accepted ? (
             <>
               <p className="playground-trace-caption" role="status">
@@ -205,7 +203,7 @@ function PlaygroundWorkspace({
               id={messageId}
               aria-label={t("userMessage")}
               rows={2}
-              placeholder={t("enterTheQuestionToBe")}
+              placeholder={t("userMessagePlaceholder")}
               value={message}
               disabled={busy}
               onChange={(event) => setMessage(event.target.value)}
@@ -213,7 +211,7 @@ function PlaygroundWorkspace({
           </label>
           {error && <Alert type="error" showIcon title={error} />}
           <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
-            {t("startRunning")}
+            {t("startRun")}
           </Button>
         </form>
       </div>

@@ -41,7 +41,7 @@ export interface InlinePublishedSkill {
 }
 
 function presentInlineError(reason: unknown, t: AdminTranslate = zh): string {
-  return displayError(reason, t, t("uploadingAndPublishingSkyllFailed"));
+  return displayError(reason, t, t("inlineSkillPublishError"));
 }
 
 /**
@@ -101,7 +101,7 @@ export function InlineSkillUploadModal({
         if (prefill.recognizedLabels.length === 0) {
           setFeedback({
             kind: "notice",
-            message: (translate) => translate("skilMdHasBeenFound"),
+            message: (translate) => translate("skillMdNoMetadataManual"),
           });
           return;
         }
@@ -124,10 +124,7 @@ export function InlineSkillUploadModal({
         setFeedback({
           kind: "success",
           message: (translate) =>
-            translate(
-              "automaticallyRecognisedFromSkillMd",
-              skillMetadataLabels(prefill, translate),
-            ),
+            translate("skillMdAutoRecognized", skillMetadataLabels(prefill, translate)),
         });
       })
       .catch((reason: unknown) => {
@@ -136,9 +133,7 @@ export function InlineSkillUploadModal({
           kind: "notice",
           message: (translate) =>
             translate(
-              reason instanceof SkillMetadataError
-                ? reason.copyKey
-                : "somethingWentWrongPleaseTry14",
+              reason instanceof SkillMetadataError ? reason.copyKey : "skillMdParseErrorManual",
             ),
         });
       });
@@ -185,15 +180,15 @@ export function InlineSkillUploadModal({
     const publisher = form.publisher.trim();
     const description = form.description.trim();
     if (!canonicalKey || !displayName || !publisher || !description) {
-      setError(adminNotice("pleaseFillInTheSpecification"));
+      setError(adminNotice("fillCanonicalKeyEtc"));
       return;
     }
     if (files.length === 0) {
-      setError(adminNotice("pleaseSelectAtLeastSkills"));
+      setError(adminNotice("selectSkillMdFiles"));
       return;
     }
     if (files.length > MAX_INLINE_SKILL_FILES) {
-      setError(adminNotice("theNumberOfFilesCannot", MAX_INLINE_SKILL_FILES));
+      setError(adminNotice("fileCountLimit", MAX_INLINE_SKILL_FILES));
       return;
     }
     setSubmitting(true);
@@ -211,7 +206,7 @@ export function InlineSkillUploadModal({
         recommended: true,
       });
       if (published.status !== "published" || published.skillId === undefined) {
-        throw new Error(t("theServerDidNotReturn"));
+        throw new Error(t("serverNoSkillId"));
       }
       const versionLabel = resolveSkillSubmissionVersionLabel(published);
       resetModalState();
@@ -240,7 +235,7 @@ export function InlineSkillUploadModal({
           {t("cancel")}
         </Button>,
         <Button key="submit" type="primary" htmlType="submit" form={formId} loading={submitting}>
-          {t("uploadPublishAndAddTo")}
+          {t("uploadPublishAndAddToAgent")}
         </Button>,
       ]}
     >
@@ -252,12 +247,12 @@ export function InlineSkillUploadModal({
       >
         <div className="inline-skill-dropzone">
           <strong>
-            {t("selection")}
+            {t("selectPrefix")}
             <code>SKILL.md</code>
-            {t("andSupportingDocumentation")}
+            {t("andSupportingFilesSuffix")}
           </strong>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t("automaticallyParsesTheFrontmutterMetadata")}
+            {t("skillAutoParseNote")}
           </Typography.Text>
           <div className="inline-skill-picker-actions">
             <label className="file-button">
@@ -283,9 +278,9 @@ export function InlineSkillUploadModal({
           </div>
           <div className="inline-skill-file-summary" aria-live="polite">
             {files.length === 0
-              ? t("fileNotSelected")
+              ? t("noFilesSelected")
               : t(
-                  "filesSelected",
+                  "filesSelectedWithSize",
                   files.length,
                   files.slice(0, 3).map(resolvePackagePath).join("、"),
                   files.length > 3 ? t("moreSelectedFiles", files.length) : "",
@@ -300,51 +295,51 @@ export function InlineSkillUploadModal({
 
         <div className="agent-field-grid-2">
           <label className="agent-field" htmlFor={`${formId}-key`}>
-            <span>{t("standardKeysPlus")}</span>
+            <span>{t("canonicalKeyRequired")}</span>
             <Input
               id={`${formId}-key`}
               maxLength={128}
               value={form.canonicalKey}
               placeholder={
                 namespaces[0] === undefined
-                  ? t("forExampleIncidentPostortemSop")
-                  : t("forExampleIncidentPostortemSop2", namespaces[0])
+                  ? t("canonicalKeyPlaceholder")
+                  : t("canonicalKeyPlaceholderNs", namespaces[0])
               }
               onChange={(event) => updateField("canonicalKey", event.target.value)}
             />
           </label>
           <label className="agent-field" htmlFor={`${formId}-name`}>
-            <span>{t("showNameWhichMustBe")}</span>
+            <span>{t("displayNameRequired")}</span>
             <Input
               id={`${formId}-name`}
               maxLength={200}
               value={form.displayName}
-              placeholder={t("forExampleOnLineAccident")}
+              placeholder={t("skillDisplayNamePlaceholder")}
               onChange={(event) => updateField("displayName", event.target.value)}
             />
           </label>
         </div>
 
         <label className="agent-field" htmlFor={`${formId}-desc`}>
-          <span>{t("introductionPending")}</span>
+          <span>{t("descriptionRequired")}</span>
           <Input.TextArea
             id={`${formId}-desc`}
             rows={2}
             maxLength={2048}
             value={form.description}
-            placeholder={t("whatSTheSceneOf")}
+            placeholder={t("skillDescriptionPlaceholder")}
             onChange={(event) => updateField("description", event.target.value)}
           />
         </label>
 
         <div className="agent-field-grid-2">
           <label className="agent-field" htmlFor={`${formId}-publisher`}>
-            <span>{t("publisherWhichMustBeFilled")}</span>
+            <span>{t("publisherRequired")}</span>
             <Input
               id={`${formId}-publisher`}
               maxLength={200}
               value={form.publisher}
-              placeholder={t("forExamplePlatformRD")}
+              placeholder={t("publisherPlaceholder")}
               onChange={(event) => updateField("publisher", event.target.value)}
             />
           </label>

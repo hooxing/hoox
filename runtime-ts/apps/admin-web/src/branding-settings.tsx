@@ -45,7 +45,7 @@ export function BrandingSettings({
         setGeneration(value.generation);
       })
       .catch(() => {
-        if (active) setMessage(adminNotice("unableToReadBrandSettings"));
+        if (active) setMessage(adminNotice("brandingLoadError"));
       });
     return () => {
       active = false;
@@ -58,7 +58,7 @@ export function BrandingSettings({
       setMessage("");
       return configuration;
     } catch (reason) {
-      setMessage(errorNotice(reason, adminNotice("brandSettingsAreInvalid")));
+      setMessage(errorNotice(reason, adminNotice("brandingInvalid")));
       return undefined;
     }
   };
@@ -82,9 +82,9 @@ export function BrandingSettings({
       setGeneration(result.generation);
       update(saved);
       pending.current = undefined;
-      setMessage(adminNotice("brandSettingsAreSavedOther"));
+      setMessage(adminNotice("brandingSaved"));
     } catch (reason) {
-      setMessage(errorNotice(reason, adminNotice("saveFailedTryAgainRefresh")));
+      setMessage(errorNotice(reason, adminNotice("brandingSaveError")));
     } finally {
       setBusy(false);
     }
@@ -95,7 +95,7 @@ export function BrandingSettings({
       file.size > MAX_BRAND_LOGO_BYTES ||
       !["image/png", "image/jpeg", "image/webp"].includes(file.type)
     ) {
-      setMessage(adminNotice("logoSupportsPngJpegWebp"));
+      setMessage(adminNotice("logoFormatLimit"));
       return;
     }
     try {
@@ -112,13 +112,13 @@ export function BrandingSettings({
       setDraft((current) => ({ ...current, logoDataUrl: dataUrl }));
       setMessage("");
     } catch {
-      setMessage(adminNotice("logoReadFailedOrThe"));
+      setMessage(adminNotice("logoReadError"));
     }
   };
   return (
     <section className="branding-settings admin-card" aria-label={t("brandSettings")}>
       <h2 className="admin-section-title">{t("brandSettings")}</h2>
-      <p>{t("productNamesSignsAndMain")}</p>
+      <p>{t("brandSettingsHint")}</p>
       {message && <p role="status">{message}</p>}
       <form id="brand-settings-form" onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy || generation === undefined}>
@@ -132,7 +132,7 @@ export function BrandingSettings({
             />
           </label>
           <div className="brand-logo-setting">
-            <strong>{t("productLabels")}</strong>
+            <strong>{t("productLogo")}</strong>
             <div className="branding-actions">
               <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("currentLogo")} />
               <button type="button" onClick={() => logoInput.current?.click()}>
@@ -154,27 +154,27 @@ export function BrandingSettings({
               accept="image/png,image/jpeg,image/webp"
               onChange={(event) => void upload(event.target.files?.[0])}
             />
-            <small>{t("pngJpegOrWebpMax")}</small>
+            <small>{t("logoFileHint")}</small>
           </div>
           <label>
-            {t("themeMainColor")}
+            {t("themeAccentColor")}
             <input
-              aria-label={t("themeMainColor")}
-              placeholder={t("leaveEmptyWithDefaultMain")}
+              aria-label={t("themeAccentColor")}
+              placeholder={t("accentColorPlaceholder")}
               value={draft.primaryColor ?? ""}
               maxLength={7}
               onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value || null })}
             />
-            <small>{t("useTheHexadecimalColourValue")}</small>
+            <small>{t("accentColorHint")}</small>
           </label>
           <details>
-            <summary>{t("footlinksUpToHttpsMailto")}</summary>
+            <summary>{t("footerLinksLimit")}</summary>
             {draft.footerLinks
               .map((link, index) => ({ link, index, key: linkIds.current[index] }))
               .map(({ link, index, key }) => (
                 <div className="branding-link-row" key={key}>
                   <label>
-                    {t("linkText", index + 1)}
+                    {t("linkTextN", index + 1)}
                     <input
                       maxLength={60}
                       value={link.text}
@@ -189,7 +189,7 @@ export function BrandingSettings({
                     />
                   </label>
                   <label>
-                    {t("linkAddress", index + 1)}
+                    {t("linkUrlN", index + 1)}
                     <input
                       maxLength={2048}
                       value={link.url}
@@ -215,7 +215,7 @@ export function BrandingSettings({
                       });
                     }}
                   >
-                    {t("deleteLink", index + 1)}
+                    {t("deleteLinkN", index + 1)}
                   </button>
                 </div>
               ))}
@@ -240,7 +240,7 @@ export function BrandingSettings({
                 linkIds.current = [];
                 setDraft(normalizeBranding(DEFAULT_BRANDING));
                 setPreview(undefined);
-                setMessage(adminNotice("defaultDraftRestoredEffectiveAfter"));
+                setMessage(adminNotice("defaultsRestoredUnsaved"));
               }}
             >
               {t("restoreDefault")}
@@ -278,7 +278,7 @@ export function BrandingSettings({
               )}
             </div>
           )}
-          <button type="button">{t("masterButtonPreview")}</button>
+          <button type="button">{t("accentButtonPreview")}</button>
           {preview.footerLinks.map((link) => (
             <a
               key={`${link.text}:${link.url}`}

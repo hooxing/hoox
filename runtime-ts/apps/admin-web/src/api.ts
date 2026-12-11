@@ -53,19 +53,19 @@ export class AdminApiError extends Error {
 }
 
 function safeErrorMessage(status: number): string {
-  if (status === 400 || status === 422) return legacy("ifTheSubmissionDoesNot");
-  if (status === 401) return legacy("loginStatusIsDisabledPlease");
-  if (status === 403) return legacy("somethingWentWrongPleaseTry6");
-  if (status === 404) return legacy("anApplicationForPublicationDoes");
-  if (status === 409) return legacy("theApplicationStatusHasChanged");
-  if (status === 413) return legacy("skillsPackagesExceedTheSize");
-  if (status === 429) return legacy("operationIsTooFrequentAnd");
-  return legacy("managementServicesAreNotAvailable");
+  if (status === 400 || status === 422) return legacy("apiInvalidInput");
+  if (status === 401) return legacy("apiSessionExpired");
+  if (status === 403) return legacy("apiNoPermission");
+  if (status === 404) return legacy("apiRequestNotFound");
+  if (status === 409) return legacy("apiRequestStatusChanged");
+  if (status === 413) return legacy("apiSkillPackageTooLarge");
+  if (status === 429) return legacy("apiRateLimited");
+  return legacy("apiServiceUnavailable");
 }
 
 function unwrap<T>(value: unknown): T {
   if (typeof value !== "object" || value === null || !("data" in value)) {
-    throw new AdminApiError(legacy("managementServicesReturnedUndetectableData"), 502, true);
+    throw new AdminApiError(legacy("apiUnreadableResponse"), 502, true);
   }
   return (value as SuccessEnvelope<T>).data;
 }
@@ -115,7 +115,7 @@ export class SkillAdminApi {
         headers,
       });
     } catch {
-      throw new AdminApiError(legacy("somethingWentWrongPleaseTry7"), 0, true);
+      throw new AdminApiError(legacy("apiNetworkError"), 0, true);
     }
 
     const body: unknown = await response.json().catch(() => undefined);
@@ -247,7 +247,7 @@ async function fingerprintWriteRequest(
   body: BodyInit | null | undefined,
 ): Promise<string> {
   if (body !== undefined && body !== null && typeof body !== "string") {
-    throw new AdminApiError(legacy("unavailable3"), 400, false);
+    throw new AdminApiError(legacy("apiInvalidRequestBody"), 400, false);
   }
   const bytes = new TextEncoder().encode(`${method}\n${path}\n${body ?? ""}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -290,10 +290,10 @@ export async function filesToRequests(
     files.map(async (file, index) => {
       const path = packagePaths[index];
       if (path === undefined || path.length === 0) {
-        throw new AdminApiError(legacy("theSkillPackFilePath"), 400, false);
+        throw new AdminApiError(legacy("apiInvalidPackagePath"), 400, false);
       }
-      if (paths.has(path)) throw new AdminApiError(legacy("repeatedFilePath", path), 400, false);
-      if (file.size === 0) throw new AdminApiError(legacy("fileCannotBeEmpty", path), 400, false);
+      if (paths.has(path)) throw new AdminApiError(legacy("apiDuplicatePath", path), 400, false);
+      if (file.size === 0) throw new AdminApiError(legacy("apiEmptyFile", path), 400, false);
       paths.add(path);
       return {
         path,

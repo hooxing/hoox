@@ -10,8 +10,8 @@ import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "reac
 import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 
-export const HARNESS_SHORT_HINT = (t: AdminTranslate = zh) => t("thisIsTheBasicBehavioral");
-export const HARNESS_DEFAULT_DISPLAY_LABEL = (t: AdminTranslate = zh) => t("usePlatformDefault2");
+export const HARNESS_SHORT_HINT = (t: AdminTranslate = zh) => t("harnessImpactNote");
+export const HARNESS_DEFAULT_DISPLAY_LABEL = (t: AdminTranslate = zh) => t("platformDefault2");
 export const DEFAULT_DIFF_VISIBLE_LINES = 120;
 export const MAX_DIFF_EXPANDED_LINES = 400;
 const DIFF_CONTEXT_LINES = 3;
@@ -89,10 +89,10 @@ export function validateOperatorInstructionsInput(
   t: AdminTranslate = zh,
 ): string | undefined {
   if (utf8ByteLength(text) > AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES) {
-    return t("agentCommandExceedsTheByte");
+    return t("instructionsTooLong");
   }
   if (instructionDynamicValue.test(text)) {
-    return t("theAgentCommandCannotContain");
+    return t("instructionsNoTemplateVars");
   }
   return undefined;
 }
@@ -146,19 +146,19 @@ export function validateHarnessPromptInput(
   const effective = resolveHarnessPromptForSave(state);
   if (effective === undefined) return undefined;
   if (utf8ByteLength(effective) > AGENT_HARNESS_PROMPT_MAX_BYTES) {
-    return t("basicRunningRulesExceedThe");
+    return t("harnessTooLong");
   }
   if (effective !== effective.normalize("NFC")) {
-    return t("basicRunningRulesMustBe");
+    return t("harnessNotNfc");
   }
   if (instructionDynamicValue.test(effective)) {
-    return t("theBasicRunningRulesHarness");
+    return t("harnessNoTemplateVars");
   }
   if (harnessStructuralMarker.test(effective)) {
-    return t("theBasicOperatingRulesHarness");
+    return t("harnessNoRuntimeMarkers");
   }
   if (nonAuditCharacters.test(effective.replaceAll("\n", ""))) {
-    return t("theBasicRunningRulesHarness2");
+    return t("harnessNoControlChars");
   }
   return undefined;
 }

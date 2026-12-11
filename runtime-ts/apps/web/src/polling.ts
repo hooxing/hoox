@@ -1,3 +1,4 @@
+import { LocalError } from "./i18n/message.js";
 import { EVENT_PAGE_LIMIT, type RunEvent, type RunEventPage } from "./api.js";
 
 export type DrainedEventPage = {
@@ -91,7 +92,7 @@ export async function loadAllRunEvents(
     attemptId = page.attemptId;
     items.push(...page.items);
     if (!page.hasMore) return items;
-    if (page.nextAfter <= after) throw new Error("历史 Run 事件分页游标未推进");
+    if (page.nextAfter <= after) throw new LocalError("stalledRunHistoryCursor");
     after = page.nextAfter;
   }
 }

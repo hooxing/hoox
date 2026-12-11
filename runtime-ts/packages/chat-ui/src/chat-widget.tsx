@@ -8,7 +8,8 @@ import {
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { AssistantMarkdown } from "./markdown-view.js";
 
-export type ChatLocale = "zh-CN" | "en";
+import { attachmentOnlyThreadTitle, chatCopy, type ChatLocale } from "./chat-copy.js";
+export type { ChatLocale } from "./chat-copy.js";
 export type ChatTheme = {
   readonly accentColor?: string;
   readonly backgroundColor?: string;
@@ -21,6 +22,8 @@ export type ChatMessage = {
   readonly role: "user" | "assistant";
   readonly content: string;
 };
+type DisplayedMessage = ChatMessage & { readonly notice?: "cancelled" | "modelError" };
+
 export type ChatWidgetProps = {
   readonly client: HooxClient;
   readonly agentDefinitionId: string;
@@ -57,60 +60,6 @@ const PREVIEWABLE_INLINE_BINARY_MEDIA_TYPES = new Set([
   "application/pdf",
 ]);
 
-const copy = {
-  "zh-CN": {
-    send: "发送",
-    attach: "选择附件",
-    pendingFiles: "待发送文件",
-    removeFile: "移除附件",
-    selectedCount: (count: number) => `已选 ${count} 个附件`,
-    tooManyFiles: "每条消息最多发送 20 个附件。",
-    fileThread: "文件对话",
-    placeholder: "输入消息…",
-    working: "正在回复…",
-    modelError: "模型出错，请联系开发者",
-    errorUnauthorized: "当前会话未认证或已过期，请先建立会话或重新登录后重试。",
-    errorForbidden: "当前凭据或会话无权执行此操作。",
-    errorPayloadTooLarge: "文件大小超过 16 MiB 上限，请压缩或拆分后重试。",
-    errorPreviewUnsupported: "该文件暂不支持在线预览，请点击「下载」查看。",
-    errorInvalidState: "当前状态不支持该操作，请检查后重试。",
-    errorServiceUnavailable: "服务暂时不可用，请稍后重试。",
-    cancelled: "已停止",
-    artifacts: "文件与交付物",
-    download: "下载",
-    preview: "预览",
-    closePreview: "关闭预览",
-    openFile: "打开文件",
-    tool: "正在处理页面操作…",
-  },
-  en: {
-    send: "Send",
-    attach: "Choose attachments",
-    pendingFiles: "Pending attachments",
-    removeFile: "Remove attachment",
-    selectedCount: (count: number) => `${count} file${count === 1 ? "" : "s"} selected`,
-    tooManyFiles: "You can send up to 20 attachments per message.",
-    fileThread: "File conversation",
-    placeholder: "Type a message…",
-    working: "Replying…",
-    modelError: "Model error. Please contact the developer.",
-    errorUnauthorized:
-      "Your session is not authenticated or has expired. Please sign in and retry.",
-    errorForbidden: "Your session does not have permission to perform this action.",
-    errorPayloadTooLarge: "The file exceeds the 16 MiB upload limit. Please use a smaller file.",
-    errorPreviewUnsupported: "This file cannot be previewed inline. Please download it instead.",
-    errorInvalidState: "This action is not supported in the current state. Please retry.",
-    errorServiceUnavailable: "The service is temporarily unavailable. Please try again later.",
-    cancelled: "Stopped",
-    artifacts: "Files and artifacts",
-    download: "Download",
-    preview: "Preview",
-    closePreview: "Close preview",
-    openFile: "Open file",
-    tool: "Handling page action…",
-  },
-} as const;
-
 function requestKey(): string {
   return globalThis.crypto.randomUUID();
 }
@@ -118,7 +67,7 @@ function requestKey(): string {
 function safeDeliveryUrl(value: string): string {
   const url = new URL(value);
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("文件交付地址协议无效");
+    throw new Error("INVALID_DELIVERY_URL");
   }
   return url.href;
 }
@@ -181,7 +130,7 @@ function classifyError(error: unknown, context: "chat" | "preview" | "download")
   return "service_unavailable";
 }
 
-function formatErrorMessage(kind: ChatErrorKind, labels: (typeof copy)[ChatLocale]): string {
+function formatErrorMessage(kind: ChatErrorKind, labels: (typeof chatCopy)[ChatLocale]): string {
   switch (kind) {
     case "unauthorized":
       return labels.errorUnauthorized;
@@ -198,11 +147,15 @@ function formatErrorMessage(kind: ChatErrorKind, labels: (typeof copy)[ChatLocal
   }
 }
 
-function formatFileSize(bytes: number): string {
+function formatFileSize(bytes: number, locale: ChatLocale): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024) return `${new Intl.NumberFormat(locale).format(bytes)} B`;
+  const decimal = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  if (bytes < 1024 * 1024) return `${decimal.format(bytes / 1024)} KB`;
+  return `${decimal.format(bytes / (1024 * 1024))} MB`;
 }
 
 function triggerDirectDownload(url: string, filename: string): void {
@@ -227,9 +180,9 @@ export function ChatWidget({
   sessionKey,
   className,
 }: ChatWidgetProps) {
-  const labels = copy[locale];
+  const labels = chatCopy[locale];
   const [threadId, setThreadId] = useState(initialThreadId);
-  const [messages, setMessages] = useState<readonly ChatMessage[]>(() =>
+  const [messages, setMessages] = useState<readonly DisplayedMessage[]>(() =>
     initialMessages.map((message) => ({ ...message, id: message.id ?? requestKey() })),
   );
   const [draft, setDraft] = useState("");
@@ -316,7 +269,7 @@ export function ChatWidget({
         threadId ??
         (
           await client.createThread(
-            { title: input.slice(0, 120) || labels.fileThread, agentDefinitionId },
+            { title: input.slice(0, 120) || attachmentOnlyThreadTitle, agentDefinitionId },
             { idempotencyKey: keys.thread, signal: runController.signal },
           )
         ).id;
@@ -324,7 +277,7 @@ export function ChatWidget({
       const attachments = [];
       for (const [index, entry] of files.entries()) {
         const idempotencyKey = keys.uploads[index];
-        if (idempotencyKey === undefined) throw new Error("附件缺少幂等键");
+        if (idempotencyKey === undefined) throw new Error("MISSING_ATTACHMENT_IDEMPOTENCY_KEY");
         const { resourceId, versionId } = await client.uploadResource(
           { name: entry.file.name, mediaType: entry.file.type, bytes: entry.file },
           { idempotencyKey, signal: runController.signal },
@@ -421,22 +374,26 @@ export function ChatWidget({
                 needsParagraphBreak = true;
               }
             }
-            if (
-              !event.data.page.hasMore &&
-              (event.data.run.status === "cancelled" ||
-                (event.data.run.status === "failed" && !closingAnswer))
-            ) {
-              assistantContent +=
-                (assistantContent ? "\n\n" : "") +
-                (event.data.run.status === "cancelled" ? labels.cancelled : labels.modelError);
-              changed = true;
-            }
-            if (changed) {
+            const notice = event.data.page.hasMore
+              ? undefined
+              : event.data.run.status === "cancelled"
+                ? "cancelled"
+                : event.data.run.status === "failed" && !closingAnswer
+                  ? "modelError"
+                  : undefined;
+            if (changed || notice !== undefined) {
               const nextContent = assistantContent;
               setMessages((current) => {
                 const last = current.at(-1);
                 if (last?.role !== "assistant") return current;
-                return [...current.slice(0, -1), { ...last, content: nextContent }];
+                return [
+                  ...current.slice(0, -1),
+                  {
+                    ...last,
+                    content: nextContent,
+                    ...(notice === undefined ? {} : { notice }),
+                  },
+                ];
               });
             }
             if (
@@ -535,14 +492,20 @@ export function ChatWidget({
     <section
       className={`hoox-chat ${className ?? ""}`}
       style={themeStyle}
-      aria-label={locale === "en" ? "Chat" : "对话"}
+      aria-label={labels.chat}
+      lang={locale}
     >
       <div className="hoox-chat-messages" aria-live="polite">
         {messages.map((message) => (
           <article className={`hoox-chat-message is-${message.role}`} key={message.id}>
             {message.role === "assistant" ? (
               <AssistantMarkdown
-                text={message.content}
+                locale={locale}
+                text={
+                  message.notice === undefined
+                    ? message.content
+                    : [message.content, labels[message.notice]].filter(Boolean).join("\n\n")
+                }
                 streaming={busy && message.id === messages.at(-1)?.id}
               />
             ) : (
@@ -602,7 +565,7 @@ export function ChatWidget({
                   <span className="hoox-chat-artifact-name">{artifact.name}</span>
                   {typeof artifact.sizeBytes === "number" && (
                     <span className="hoox-chat-artifact-size">
-                      {formatFileSize(artifact.sizeBytes)}
+                      {formatFileSize(artifact.sizeBytes, locale)}
                     </span>
                   )}
                 </div>
@@ -643,7 +606,9 @@ export function ChatWidget({
                 <span className="hoox-chat-file-chip-name" title={file.name}>
                   {file.name}
                 </span>
-                <span className="hoox-chat-file-chip-size">{formatFileSize(file.size)}</span>
+                <span className="hoox-chat-file-chip-size">
+                  {formatFileSize(file.size, locale)}
+                </span>
                 <button
                   type="button"
                   className="hoox-chat-file-chip-remove"

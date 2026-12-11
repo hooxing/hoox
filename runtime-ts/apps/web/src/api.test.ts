@@ -661,6 +661,21 @@ describe("RuntimeApi", () => {
     });
   });
 
+  it("上传失败保留公开错误码并保留原有中文提示", async () => {
+    const api = new RuntimeApi(async () =>
+      Response.json(
+        { error: { code: "PAYLOAD_TOO_LARGE", message: "文件超过上限", retryable: false } },
+        { status: 413 },
+      ),
+    );
+    await expect(api.uploadResource(new File(["test"], "sample.txt"))).rejects.toMatchObject({
+      code: "PAYLOAD_TOO_LARGE",
+      message: "文件超过上限",
+      retryable: false,
+      status: 413,
+    });
+  });
+
   it("图片附件预览使用历史文件的 inline 交付入口", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(

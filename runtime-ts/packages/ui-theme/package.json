@@ -9,6 +9,10 @@
       "types": "./attribution.ts",
       "default": "./dist/attribution.js"
     },
+    "./locale": {
+      "types": "./dist/src/locale.d.ts",
+      "default": "./dist/src/locale.js"
+    },
     "./branding": {
       "types": "./branding.tsx",
       "default": "./dist/branding.js"

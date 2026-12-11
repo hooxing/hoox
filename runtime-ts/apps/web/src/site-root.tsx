@@ -1,10 +1,15 @@
+import { useWorkspaceCopy } from "./i18n/copy.js";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useBranding } from "@hoox/ui-theme/branding";
 
 const Workspace = lazy(() => import("./main.js").then((module) => ({ default: module.App })));
 
 export function SiteRoot() {
+  const { t } = useWorkspaceCopy();
   const { configuration } = useBranding();
+  useEffect(() => {
+    document.title = t("workspaceTitle", configuration.productName);
+  }, [configuration.productName, t]);
   const [checked, setChecked] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -27,15 +32,15 @@ export function SiteRoot() {
   if (failed)
     return (
       <main>
-        <p role="alert">无法连接 {configuration.productName} 服务，请确认 API 已启动。</p>
+        <p role="alert">{t("installationUnreachable", configuration.productName)}</p>
         <button type="button" onClick={() => window.location.reload()}>
-          重新连接
+          {t("reconnect")}
         </button>
       </main>
     );
-  if (!checked) return <p role="status">正在检查 {configuration.productName} 安装状态…</p>;
+  if (!checked) return <p role="status">{t("checkingInstallation", configuration.productName)}</p>;
   return (
-    <Suspense fallback={<p role="status">正在加载 {configuration.productName}…</p>}>
+    <Suspense fallback={<p role="status">{t("loadingProduct", configuration.productName)}</p>}>
       <Workspace />
     </Suspense>
   );

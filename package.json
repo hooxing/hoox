@@ -81,13 +81,14 @@
     "test:process-runtime:clean": "node scripts/remove-workspace-dist.mjs && corepack pnpm test:process-runtime",
     "typecheck": "corepack pnpm build && tsc -p tsconfig.json && corepack pnpm --recursive --sort --if-present typecheck",
     "typecheck:built": "tsc -p tsconfig.json && corepack pnpm --recursive --sort --if-present typecheck:built && corepack pnpm --filter @cubesandbox/sdk typecheck",
-    "check": "corepack pnpm toolchain:check && corepack pnpm deps:check && corepack pnpm idempotency-key:check && corepack pnpm unused-exports:check && corepack pnpm admin:pi-catalog:check && corepack pnpm api:openapi:check && corepack pnpm format:check && corepack pnpm lint && corepack pnpm build && corepack pnpm typecheck:built && corepack pnpm test:built && corepack pnpm check:integration-suites && corepack pnpm config:check && corepack pnpm config:check:production",
+    "check": "corepack pnpm toolchain:check && corepack pnpm deps:check && corepack pnpm idempotency-key:check && corepack pnpm unused-exports:check && corepack pnpm admin:pi-catalog:check && corepack pnpm api:openapi:check && corepack pnpm format:check && corepack pnpm lint && corepack pnpm ui-copy:check && corepack pnpm build && corepack pnpm typecheck:built && corepack pnpm test:built && corepack pnpm check:integration-suites && corepack pnpm config:check && corepack pnpm config:check:production",
     "dev:trajectory": "corepack pnpm --filter @hoox/trajectory build && corepack pnpm --filter @hoox/trajectory-web build && node --env-file-if-exists=.env runtime-ts/apps/trajectory-web/dist/bin.js",
     "security:audit:production": "corepack pnpm audit --prod --audit-level=moderate",
     "dev:up": "node scripts/start-development.mjs",
     "quickstart": "node scripts/quickstart.mjs",
     "quickstart:clean": "node scripts/cleanup-quickstart.mjs",
-    "idempotency-key:check": "node scripts/check-idempotency-key-single-source.mjs"
+    "idempotency-key:check": "node scripts/check-idempotency-key-single-source.mjs",
+    "ui-copy:check": "node scripts/check-ui-copy.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.82.1",

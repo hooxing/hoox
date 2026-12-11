@@ -4680,3 +4680,37 @@ small {
 .branding-footer a {
   color: var(--text-secondary);
 }
+
+.ui-language-switch {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0.4rem 0.65rem;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.ui-language-switch:hover {
+  background: var(--surface-sunken);
+}
+
+.ui-language-switch [aria-current="true"] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.account-access-card > .ui-language-switch {
+  align-self: flex-end;
+}
+
+.account-menu-language > .ui-language-switch {
+  display: flex;
+  gap: 0.35em;
+}
+
+.account-menu-language > .ui-language-switch > span {
+  display: inline;
+  flex: none;
+}

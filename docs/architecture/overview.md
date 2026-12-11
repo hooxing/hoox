@@ -122,6 +122,8 @@ sequenceDiagram
 | `admin-web` | 平台管理后台前端 | 与用户端共享浏览器会话键 |
 | `trajectory-web` | 仅本地 development 读取诊断轨迹镜像 | 作为 Demo 或生产服务暴露 |
 
+用户端工作台通过 `@hoox/ui-theme/locale` 在浏览器解析及保存界面语言。翻译、日期与数量格式化仅发生在展示层。界面语言不进入 HTTP 业务请求、Run 上下文或模型提示词。
+
 ## 仓库结构与依赖规则
 
 ```text

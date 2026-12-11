@@ -1,3 +1,7 @@
+import { runOriginLabel, runStatusLabel } from "./run-explorer.js";
+import { Identifier } from "./identifier.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { legacy, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationRedesignAssertion,
   EvaluationRedesignRequest,
@@ -44,7 +48,7 @@ const initialFilters: FilterState = {
   search: "",
 };
 
-const DEFAULT_IMPORTED_CASE_NAME = "真实对话导入用例";
+const DEFAULT_IMPORTED_CASE_NAME = legacy("importFromConversationTitle");
 
 export function EvaluationRedesignThreadImportModal({
   open,
@@ -65,6 +69,7 @@ export function EvaluationRedesignThreadImportModal({
   readonly onAccessRevoked: () => void;
   readonly onImported: (result: ImportedCaseResult) => Promise<void> | void;
 }) {
+  const { t } = useAdminCopy();
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [filters, setFilters] = useState<FilterState>(initialFilters);
   const [runs, setRuns] = useState<readonly SourceRunItem[]>([]);
@@ -83,7 +88,7 @@ export function EvaluationRedesignThreadImportModal({
   const [versionToSubmit, setVersionToSubmit] = useState(expectedContentVersion);
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
 
   useEffect(() => {
     setVersionToSubmit(expectedContentVersion);
@@ -114,12 +119,12 @@ export function EvaluationRedesignThreadImportModal({
           onAccessRevoked();
           return;
         }
-        setError(caught instanceof Error ? caught.message : "检索真实对话失败");
+        setError(errorNotice(caught, adminNotice("conversationSearchError")));
       } finally {
         setLoading(false);
       }
     },
-    [api, onAccessRevoked],
+    [api, onAccessRevoked, setError],
   );
 
   useEffect(() => {
@@ -149,7 +154,7 @@ export function EvaluationRedesignThreadImportModal({
     setConflictVersion(undefined);
     setVersionToSubmit(expectedContentVersion);
     void runSearch(initialFilters);
-  }, [open, expectedContentVersion, runSearch]);
+  }, [open, expectedContentVersion, runSearch, setError]);
 
   async function selectThread(run: SourceRunItem) {
     setLoading(true);
@@ -168,7 +173,7 @@ export function EvaluationRedesignThreadImportModal({
         onAccessRevoked();
         return;
       }
-      setError(caught instanceof Error ? caught.message : "无法读取对话轮次");
+      setError(errorNotice(caught, adminNotice("turnsLoadError")));
     } finally {
       setLoading(false);
     }
@@ -201,7 +206,7 @@ export function EvaluationRedesignThreadImportModal({
         onAccessRevoked();
         return;
       }
-      setError(caught instanceof Error ? caught.message : "预览对话轮次失败");
+      setError(errorNotice(caught, adminNotice("turnsPreviewError")));
     } finally {
       setLoading(false);
     }
@@ -236,10 +241,10 @@ export function EvaluationRedesignThreadImportModal({
       }
       if (isContentVersionConflict(caught)) {
         setConflictVersion(caught.details.currentContentVersion);
-        setError(caught.message);
+        setError(errorNotice(caught));
         return;
       }
-      setError(caught instanceof Error ? caught.message : "导入评测用例失败");
+      setError(errorNotice(caught, adminNotice("caseImportError")));
     } finally {
       setLoading(false);
     }
@@ -249,7 +254,7 @@ export function EvaluationRedesignThreadImportModal({
     <Modal
       open={open}
       onCancel={onClose}
-      title={`从真实对话导入评测用例 · ${suiteName}`}
+      title={t("importFromConversationWithSuite", suiteName)}
       width={900}
       footer={null}
       destroyOnHidden
@@ -258,13 +263,17 @@ export function EvaluationRedesignThreadImportModal({
         <Steps
           current={step}
           size="small"
-          items={[{ title: "搜索并选择会话" }, { title: "选择对话轮次" }, { title: "预览并导入" }]}
+          items={[
+            { title: t("searchAndSelectConversation") },
+            { title: t("selectTurns") },
+            { title: t("previewAndImport") },
+          ]}
         />
         {conflictVersion !== undefined && (
           <Alert
             type="warning"
             showIcon
-            title={`版本冲突：评测集已更新至 v${conflictVersion}`}
+            title={t("versionConflictSuiteUpdated", conflictVersion)}
             action={
               <Button
                 size="small"
@@ -274,7 +283,7 @@ export function EvaluationRedesignThreadImportModal({
                   setError(undefined);
                 }}
               >
-                改用最新版本 v{conflictVersion} 重试
+                {t("retryWithLatestVersion", conflictVersion)}
               </Button>
             }
           />
@@ -285,63 +294,59 @@ export function EvaluationRedesignThreadImportModal({
           disabled={loading || step === 2}
           onChange={(event) => setTextOnly(event.target.checked)}
         >
-          仅导入文本（不复制附件）
+          {t("importTextOnly")}
         </Checkbox>
 
         {step === 0 && (
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
-            <Alert
-              type="info"
-              showIcon
-              title="仅允许检索 normal 与 api 正式来源；检索、预览与导入均自动写入后台正文读取审计（原因：评测导入）。"
-            />
+            <Alert type="info" showIcon title={t("importSourcesNote")} />
             <Space wrap>
               <Input
-                placeholder="关键词（标题 / 输入 / ID）"
-                aria-label="来源关键词"
+                placeholder={t("keywordSearch")}
+                aria-label={t("sourceKeyword")}
                 value={filters.search}
                 onChange={(e) => setFilters({ ...filters, search: e.target.value })}
                 style={{ width: 220 }}
               />
               <Input
-                placeholder="空间 ID"
-                aria-label="来源空间 ID"
+                placeholder={t("workspaceId")}
+                aria-label={t("sourceWorkspaceId")}
                 value={filters.tenantId}
                 onChange={(e) => setFilters({ ...filters, tenantId: e.target.value })}
                 style={{ width: 150 }}
               />
               <Input
-                placeholder="会话 ID"
-                aria-label="来源 会话 ID"
+                placeholder={t("conversationId")}
+                aria-label={t("sourceConversationId")}
                 value={filters.threadId}
                 onChange={(e) => setFilters({ ...filters, threadId: e.target.value })}
                 style={{ width: 160 }}
               />
               <Input
                 placeholder="Agent ID"
-                aria-label="来源 Agent ID"
+                aria-label={t("sourceAgentId")}
                 value={filters.agentDefinitionId}
                 onChange={(e) => setFilters({ ...filters, agentDefinitionId: e.target.value })}
                 style={{ width: 150 }}
               />
               <Select
-                aria-label="来源渠道"
+                aria-label={t("sourceChannel")}
                 value={filters.origin}
                 onChange={(origin) => setFilters({ ...filters, origin })}
                 style={{ width: 170 }}
                 options={[
-                  { value: "", label: "全部正式（normal / api）" },
+                  { value: "", label: t("allLiveSources") },
                   { value: "normal", label: "normal" },
                   { value: "api", label: "api" },
                 ]}
               />
               <Select
-                aria-label="来源状态"
+                aria-label={t("sourceStatus")}
                 value={filters.status}
                 onChange={(status) => setFilters({ ...filters, status })}
                 style={{ width: 130 }}
                 options={[
-                  { value: "", label: "全部状态" },
+                  { value: "", label: t("allStatuses") },
                   { value: "succeeded", label: "succeeded" },
                   { value: "failed", label: "failed" },
                   { value: "running", label: "running" },
@@ -351,32 +356,38 @@ export function EvaluationRedesignThreadImportModal({
                 ]}
               />
               <Button type="primary" loading={loading} onClick={() => void runSearch(filters)}>
-                搜索正式对话
+                {t("searchLiveConversations")}
               </Button>
             </Space>
 
             {runs.length === 0 ? (
-              <Typography.Text type="secondary">暂无符合条件的正式来源对话</Typography.Text>
+              <Typography.Text type="secondary">{t("noMatchingLiveConversations")}</Typography.Text>
             ) : (
               <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                 {runs.map((run) => (
                   <div key={`${run.tenantId}:${run.runId}`} className="eval-import-row">
                     <Space orientation="vertical" size={2} style={{ minWidth: 0, flex: 1 }}>
                       <Space wrap>
-                        <Typography.Text strong>{run.threadTitle || run.threadId}</Typography.Text>
-                        <Tag>{run.origin}</Tag>
-                        <Tag>{run.status}</Tag>
+                        <Typography.Text strong>
+                          {run.threadTitle || (t === zh ? run.threadId : t("unnamedConversation"))}
+                        </Typography.Text>
+                        <Tag>{t === zh ? run.origin : runOriginLabel(run.origin, t)}</Tag>
+                        <Tag>{t === zh ? run.status : runStatusLabel(run.status, t)}</Tag>
                         <Typography.Text type="secondary" className="eval-mono">
-                          {run.tenantId} · {run.runId}
+                          {t === zh ? (
+                            `${run.tenantId} · ${run.runId}`
+                          ) : (
+                            <Identifier value={run.runId} />
+                          )}
                         </Typography.Text>
                       </Space>
                       <Typography.Text type="secondary" ellipsis>
-                        {run.userInputPreview ?? "（无用户输入正文）"}
+                        {run.userInputPreview ?? t("noUserInputText")}
                       </Typography.Text>
                     </Space>
                     <Space>
                       <Button size="small" onClick={() => void selectThread(run)}>
-                        选择会话
+                        {t("selectConversation")}
                       </Button>
                       <Button
                         size="small"
@@ -385,14 +396,14 @@ export function EvaluationRedesignThreadImportModal({
                         disabled={run.userInputPreview === null}
                         onClick={() => void loadPreview(run.tenantId, run.runId, false)}
                       >
-                        直接预览
+                        {t("previewDirectly")}
                       </Button>
                     </Space>
                   </div>
                 ))}
                 {nextCursor && (
                   <Button loading={loading} onClick={() => void runSearch(filters, nextCursor)}>
-                    加载更多
+                    {t("loadMore")}
                   </Button>
                 )}
               </Space>
@@ -404,26 +415,31 @@ export function EvaluationRedesignThreadImportModal({
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Space style={{ justifyContent: "space-between", width: "100%" }}>
               <Typography.Text strong>
-                会话：{selectedThread.threadTitle || selectedThread.threadId}（
-                {selectedThread.tenantId} / {selectedThread.threadId}）
+                {t(
+                  "conversationLabel",
+                  selectedThread.threadTitle ||
+                    (t === zh ? selectedThread.threadId : t("unnamedConversation")),
+                  selectedThread.tenantId,
+                  selectedThread.threadId,
+                )}
               </Typography.Text>
               <Button size="small" onClick={() => setStep(0)}>
-                返回搜索
+                {t("backToSearch")}
               </Button>
             </Space>
             {turns.map((turn, index) => (
               <div key={turn.runId} className="eval-import-row">
                 <Space orientation="vertical" size={2} style={{ minWidth: 0, flex: 1 }}>
                   <Space wrap>
-                    <Tag color="blue">第 {index + 1} 轮</Tag>
+                    <Tag color="blue">{t("turnN", index + 1)}</Tag>
                     <Tag>{turn.origin}</Tag>
                     <Tag>{turn.status}</Tag>
                     <Typography.Text type="secondary" className="eval-mono">
-                      {turn.runId} · 附件 {turn.attachmentCount}
+                      {t("turnWithAttachments", turn.runId, turn.attachmentCount)}
                     </Typography.Text>
                   </Space>
                   <Typography.Text ellipsis>
-                    {turn.userInputPreview ?? "（尚无用户输入正文）"}
+                    {turn.userInputPreview ?? t("noUserInputYet")}
                   </Typography.Text>
                 </Space>
                 <Button
@@ -433,7 +449,7 @@ export function EvaluationRedesignThreadImportModal({
                   loading={loading}
                   onClick={() => void loadPreview(turn.tenantId, turn.runId, false)}
                 >
-                  预览本轮
+                  {t("previewThisTurn")}
                 </Button>
               </div>
             ))}
@@ -443,22 +459,28 @@ export function EvaluationRedesignThreadImportModal({
         {step === 2 && preview && (
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Space style={{ justifyContent: "space-between", width: "100%" }}>
-              <Typography.Text strong>导入预览 · 审计 ID：{preview.auditId}</Typography.Text>
+              <Typography.Text strong>{t("importPreviewAudit", preview.auditId)}</Typography.Text>
               <Button size="small" onClick={() => setStep(turns.length > 0 ? 1 : 0)}>
-                重新选择轮次
+                {t("reselectTurn")}
               </Button>
             </Space>
             <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="来源空间">{preview.tenantId}</Descriptions.Item>
-              <Descriptions.Item label="来源渠道">{preview.origin}</Descriptions.Item>
-              <Descriptions.Item label="会话 ID">{preview.threadId}</Descriptions.Item>
-              <Descriptions.Item label="运行 ID">{preview.runId}</Descriptions.Item>
+              <Descriptions.Item label={t("sourceWorkspace")}>
+                <Identifier value={preview.tenantId} />
+              </Descriptions.Item>
+              <Descriptions.Item label={t("sourceChannel")}>{preview.origin}</Descriptions.Item>
+              <Descriptions.Item label={t("conversationId")}>
+                <Identifier value={preview.threadId} />
+              </Descriptions.Item>
+              <Descriptions.Item label={t("runId")}>
+                <Identifier value={preview.runId} />
+              </Descriptions.Item>
             </Descriptions>
 
             <div>
-              <Typography.Text strong>用户输入正文（将导入为用例输入）</Typography.Text>
+              <Typography.Text strong>{t("userInputImported")}</Typography.Text>
               <Input.TextArea
-                aria-label="导入输入预览"
+                aria-label={t("importInputPreview")}
                 readOnly
                 autoSize={{ minRows: 3, maxRows: 8 }}
                 value={preview.inputText}
@@ -468,11 +490,11 @@ export function EvaluationRedesignThreadImportModal({
 
             <div>
               <Typography.Text strong>
-                引用附件（{preview.attachments.length}，导入后将复制为评测集持有的受保护副本）
+                {t("referencedAttachments", preview.attachments.length)}
               </Typography.Text>
               <div style={{ marginTop: 6 }}>
                 {preview.attachments.length === 0 ? (
-                  <Typography.Text type="secondary">无引用附件</Typography.Text>
+                  <Typography.Text type="secondary">{t("noReferencedAttachments")}</Typography.Text>
                 ) : (
                   <Space wrap>
                     {preview.attachments.map((att) => (
@@ -487,25 +509,23 @@ export function EvaluationRedesignThreadImportModal({
 
             <Space align="center">
               <Switch
-                aria-label="带入该轮回复作为参考"
+                aria-label={t("includeReplyAsReference")}
                 checked={includeAssistantReply}
                 loading={loading}
                 onChange={(checked) => void loadPreview(preview.tenantId, preview.runId, checked)}
               />
-              <Typography.Text>
-                带入该轮助手回复作为参考（生成 text_contains 断言模板，默认不带）
-              </Typography.Text>
+              <Typography.Text>{t("includeReplyAsReferenceLong")}</Typography.Text>
             </Space>
 
             {includeAssistantReply && (
               <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                 <Typography.Text type="secondary">
-                  助手回复原文参考：
-                  {preview.assistantReply ? ` ${preview.assistantReply}` : " （该轮尚无文本回复）"}
+                  {t("assistantReplyReference")}
+                  {preview.assistantReply ? ` ${preview.assistantReply}` : t("noTextReplyThisTurn")}
                 </Typography.Text>
                 <Input
-                  aria-label="参考断言文本"
-                  placeholder="可选 text_contains 断言文本（留空则不生成断言）"
+                  aria-label={t("assertionTextReference")}
+                  placeholder={t("assertionTextPlaceholder")}
                   value={referenceContains}
                   onChange={(e) => setReferenceContains(e.target.value)}
                 />
@@ -513,18 +533,16 @@ export function EvaluationRedesignThreadImportModal({
             )}
 
             <Space wrap style={{ width: "100%" }}>
-              <Tag className="eval-mono">
-                目标评测集：{suiteName} (v{versionToSubmit})
-              </Tag>
+              <Tag className="eval-mono">{t("targetSuiteLabel", suiteName, versionToSubmit)}</Tag>
               <Input
-                aria-label="导入用例名称"
-                placeholder="输入用例名称"
+                aria-label={t("importCaseName")}
+                placeholder={t("enterCaseName")}
                 value={caseName}
                 onChange={(e) => setCaseName(e.target.value)}
                 style={{ width: 260 }}
               />
               <Button type="primary" loading={loading} onClick={() => void submitImport()}>
-                确认导入
+                {t("confirmImport")}
               </Button>
             </Space>
           </Space>

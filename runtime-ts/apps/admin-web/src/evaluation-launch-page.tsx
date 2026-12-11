@@ -1,3 +1,6 @@
+import { Identifier } from "./identifier.js";
+import { displayError } from "./admin-error-message.js";
+import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationRedesignResponse } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -67,17 +70,18 @@ function SessionLaunchPage(
     readonly sessionToken: string | undefined;
   },
 ) {
+  const { t } = useAdminCopy();
   const [session] = useState(() => crypto.randomUUID());
   const guard = useEvaluationOperationGuard(session, props.sessionToken);
   if (guard.revoked || props.contentAccess === false) {
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title="发起评测运行"
-          description="选择评测集与目标版本。"
-          parent={{ label: "评测集", onBack: props.onBack }}
+          title={t("startEvaluationRun")}
+          description={t("launchSubtitle")}
+          parent={{ label: t("evaluationSuites"), onBack: props.onBack }}
         />
-        <Alert type="error" showIcon title="会话失效或权限已变化，请重新登录并刷新。" />
+        <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh2")} />
       </div>
     );
   }
@@ -107,6 +111,7 @@ function EvaluationLaunchForm({
   readonly session: string;
   readonly guard: ReturnType<typeof useEvaluationOperationGuard>;
 }) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const [suiteId, setSuiteId] = useState<string>(initialSuiteId ?? "");
   const [pickerDefinitionId, setPickerDefinitionId] = useState<string>(
@@ -262,8 +267,8 @@ function EvaluationLaunchForm({
     mutationFn: () =>
       guard.run(
         () => {
-          const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite(suiteId));
-          if (targetPayload.length === 0) throw new Error("请至少添加一个被测目标");
+          const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite(suiteId), t);
+          if (targetPayload.length === 0) throw new Error(t("addAtLeastOneTarget"));
           return api.launchBatches(suiteId, {
             expectedContentVersion: suite.contentVersion,
             targets: targetPayload,
@@ -333,9 +338,12 @@ function EvaluationLaunchForm({
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
-        title="发起评测运行"
-        description="选择评测集，对比最多 6 个 Agent 版本的表现。"
-        parent={{ label: initialSuiteId ? (suiteDetail?.name ?? "评测集详情") : "评测集", onBack }}
+        title={t("startEvaluationRun")}
+        description={t("launchCompareHint")}
+        parent={{
+          label: initialSuiteId ? (suiteDetail?.name ?? t("suiteDetails")) : t("evaluationSuites"),
+          onBack,
+        }}
         actions={
           <Button
             type="primary"
@@ -347,9 +355,7 @@ function EvaluationLaunchForm({
             }
             onClick={() => launchMutation.mutate()}
           >
-            {launchedResult
-              ? "已发起，正在进入结果矩阵…"
-              : `发起评测运行（${targets.length} 个目标）`}
+            {launchedResult ? t("startedOpeningMatrix") : t("startRunTargets", targets.length)}
           </Button>
         }
       />
@@ -357,15 +363,19 @@ function EvaluationLaunchForm({
         <Alert
           type="success"
           showIcon
-          title={`已成功发起 ${launchedResult.result.batches.length} 个评测批次`}
+          title={t("batchesStarted", launchedResult.result.batches.length)}
           description={
             <Space orientation="vertical" size={6}>
               <span>
-                批次 ID：
-                {launchedResult.result.batches.map((b) => b.batchId).join("、")}
+                {t("batchIdColon")}
+                {t === zh
+                  ? launchedResult.result.batches.map((b) => b.batchId).join("、")
+                  : launchedResult.result.batches.map((b) => (
+                      <Identifier key={b.batchId} value={b.batchId} />
+                    ))}
               </span>
               {launchedResult.result.missingTools.length > 0 && (
-                <span>提示：部分目标缺少断言要求的工具，结算时对应断言将照常判失败。</span>
+                <span>{t("someTargetsMissingTools")}</span>
               )}
             </Space>
           }
@@ -383,7 +393,7 @@ function EvaluationLaunchForm({
                 );
               }}
             >
-              前往结果矩阵
+              {t("goToResultsMatrix")}
             </Button>
           }
         />
@@ -393,8 +403,8 @@ function EvaluationLaunchForm({
         <Alert
           type="warning"
           showIcon
-          title={`评测集版本已更新至 v${conflictVersion}`}
-          description="发起前必须对齐最新内容版本快照，请刷新评测集信息后重新预检并提交。"
+          title={t("suiteVersionUpdated", conflictVersion)}
+          description={t("mustSyncLatestSnapshot")}
           action={
             <Button
               size="small"
@@ -403,7 +413,7 @@ function EvaluationLaunchForm({
                 await suiteDetailQuery.refetch();
               }}
             >
-              刷新最新版本
+              {t("refreshLatest")}
             </Button>
           }
         />
@@ -411,26 +421,27 @@ function EvaluationLaunchForm({
 
       <div className="eval-launch-grid">
         <div className="eval-launch-main">
-          <section className="eval-redesign-panel eval-launch-card" aria-label="步骤 1：选择评测集">
+          <section
+            className="eval-redesign-panel eval-launch-card"
+            aria-label={t("step1SelectSuite")}
+          >
             <div className="eval-launch-card-head">
-              <strong>1. 选择评测集</strong>
-              <Typography.Text type="secondary">
-                批次启动时固定当前内容版本与用例快照
-              </Typography.Text>
+              <strong>{t("step1SelectSuiteNumbered")}</strong>
+              <Typography.Text type="secondary">{t("snapshotFixedAtStart")}</Typography.Text>
             </div>
             <div className="eval-launch-card-body">
               {suitesQuery.isLoading ? (
                 <Spin />
               ) : (
                 <Select
-                  aria-label="选择评测集"
-                  placeholder="请选择活跃评测集"
+                  aria-label={t("selectEvaluationSuite")}
+                  placeholder={t("selectActiveSuite")}
                   style={{ width: "100%" }}
                   virtual={false}
                   value={suiteId || undefined}
                   options={activeSuites.map((item) => ({
                     value: item.suiteId,
-                    label: `${item.name}（v${item.contentVersion} · ${item.caseCount} 条用例）`,
+                    label: t("suiteOptionCases", item.name, item.contentVersion, item.caseCount),
                   }))}
                   onChange={(value) => {
                     setSuiteId(value ?? "");
@@ -444,24 +455,20 @@ function EvaluationLaunchForm({
                 <div className="eval-suite-meta-box">
                   <Space wrap size={12}>
                     <Tag className="eval-mono">v{suiteDetail.contentVersion}</Tag>
-                    <span>有效用例：{suiteDetail.caseCount} 条</span>
+                    <span>{t("validCasesColon", suiteDetail.caseCount)}</span>
                     {suiteDetail.contentAccess && (
                       <span>
-                        评审模型：
+                        {t("judgeModelColon")}
                         <strong className="eval-mono">
                           {suiteDetail.reviewer
                             ? `${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`
-                            : "未配置（仅确定性断言）"}
+                            : t("judgeNotConfigured")}
                         </strong>
                       </span>
                     )}
                   </Space>
                   {!suiteDetail.permissions.canLaunch && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      title="当前账号没有发起该评测集运行的权限（需具备正文访问权限的管理员账号与个人空间）。"
-                    />
+                    <Alert type="warning" showIcon title={t("noPermissionRunSuiteAdmin")} />
                   )}
                 </div>
               )}
@@ -470,19 +477,19 @@ function EvaluationLaunchForm({
 
           <section
             className="eval-redesign-panel eval-launch-card"
-            aria-label="步骤 2：选择被测目标"
+            aria-label={t("step2SelectTargets")}
           >
             <div className="eval-launch-card-head">
-              <strong>2. 选择被测 Agent 与版本（1–{MAX_LAUNCH_TARGETS} 个）</strong>
+              <strong>{t("step2SelectTargetsNumbered", MAX_LAUNCH_TARGETS)}</strong>
               <Typography.Text type="secondary">
-                已选 {targets.length} / {MAX_LAUNCH_TARGETS}
+                {t("selectedOfMax", targets.length, MAX_LAUNCH_TARGETS)}
               </Typography.Text>
             </div>
             <div className="eval-launch-card-body">
               <div className="eval-target-picker">
                 <Select
-                  aria-label="目标 Agent"
-                  placeholder="选择 Agent"
+                  aria-label={t("targetAgent")}
+                  placeholder={t("selectAgent")}
                   showSearch={{ optionFilterProp: "label" }}
                   virtual={false}
                   value={pickerDefinitionId || undefined}
@@ -493,7 +500,9 @@ function EvaluationLaunchForm({
                     )
                     .map(({ definition, revision }) => ({
                       value: definition.id,
-                      label: revision?.displayName ?? definition.id,
+                      label:
+                        revision?.displayName ??
+                        (t === zh ? definition.id : t("agentNameUnavailable")),
                     }))}
                   onChange={(value) => {
                     setPickerDefinitionId(value ?? "");
@@ -501,8 +510,10 @@ function EvaluationLaunchForm({
                   }}
                 />
                 <Select
-                  aria-label="目标 Revision"
-                  placeholder={pickerDefinitionId ? "选择草稿或已发布版本" : "请先选择 Agent"}
+                  aria-label={t("targetVersion")}
+                  placeholder={
+                    pickerDefinitionId ? t("selectDraftOrPublished") : t("selectAgentFirst")
+                  }
                   disabled={!pickerDefinitionId}
                   loading={revisionsQuery.isLoading}
                   virtual={false}
@@ -511,8 +522,8 @@ function EvaluationLaunchForm({
                     const info = lookupRevisionLabel(pickerRevisionMap, pickerDefinitionId, rev.id);
                     return {
                       value: rev.id,
-                      label: formatRevisionLabel({ info, fallbackStatus: rev.status }),
-                      title: formatRevisionTooltip(info),
+                      label: formatRevisionLabel({ info, fallbackStatus: rev.status }, t),
+                      title: formatRevisionTooltip(info, t),
                     };
                   })}
                   onChange={(value) => setPickerRevisionId(value ?? "")}
@@ -523,14 +534,12 @@ function EvaluationLaunchForm({
                   }
                   onClick={addTarget}
                 >
-                  + 加入目标
+                  {t("addTarget")}
                 </Button>
               </div>
 
               {targets.length === 0 ? (
-                <Typography.Text type="secondary">
-                  尚未选择被测目标，请至少添加一个草稿或已发布版本。
-                </Typography.Text>
+                <Typography.Text type="secondary">{t("noTargetsYet")}</Typography.Text>
               ) : (
                 <Space orientation="vertical" style={{ width: "100%" }} size={8}>
                   {targets.map((target) => {
@@ -563,19 +572,18 @@ function EvaluationLaunchForm({
                               )
                             }
                           >
-                            移除
+                            {t("remove")}
                           </Button>
                         </div>
                         {missing.length > 0 && (
                           <div className="eval-missing-tools-note" role="note">
-                            工具缺失预警：
+                            {t("missingToolsWarning")}
                             {missing
-                              .map(
-                                (item) =>
-                                  `${item.toolName}（影响 ${item.affectedCaseCount} 条用例）`,
+                              .map((item) =>
+                                t("missingToolAffects", item.toolName, item.affectedCaseCount),
                               )
                               .join("、")}
-                            。发起不会被阻止，但结算时对应断言将照常判失败。
+                            {t("missingToolsStartAllowed")}
                           </div>
                         )}
                       </div>
@@ -587,41 +595,44 @@ function EvaluationLaunchForm({
           </section>
 
           <details className="eval-redesign-panel eval-launch-card">
-            <summary className="eval-launch-card-head">高级执行参数</summary>
+            <summary className="eval-launch-card-head">{t("advancedExecution")}</summary>
             <div className="eval-launch-card-body eval-launch-params">
               <div className="eval-field">
-                <span>单批次最大并发（1–32）</span>
+                <span>{t("maxBatchConcurrencyRange")}</span>
                 <InputNumber
-                  aria-label="单批次最大并发"
+                  aria-label={t("maxBatchConcurrency")}
                   min={1}
                   max={32}
                   value={maxConcurrency}
                   onChange={(value) => setMaxConcurrency(value ?? 1)}
                 />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  实际调度同时受平台全局并发分配器约束。
+                  {t("schedulingGlobalLimit")}
                 </Typography.Text>
               </div>
             </div>
           </details>
         </div>
 
-        <aside className="eval-redesign-panel eval-launch-summary" aria-label="运行预检与预估">
+        <aside
+          className="eval-redesign-panel eval-launch-summary"
+          aria-label={t("preflightAndEstimate")}
+        >
           <Typography.Title level={4} style={{ marginTop: 0 }}>
-            运行预检与预估
+            {t("preflightAndEstimate")}
           </Typography.Title>
 
           {previewQuery.isFetching ? (
-            <Spin aria-label="正在预检评测批次" />
+            <Spin aria-label={t("preflightingBatch")} />
           ) : previewQuery.isError ? (
             <Alert
               type={isContentVersionConflict(previewQuery.error) ? "warning" : "error"}
               showIcon
-              title={previewQuery.error.message}
+              title={displayError(previewQuery.error, t)}
               action={
                 isContentVersionConflict(previewQuery.error) ? (
                   <Button size="small" onClick={() => void suiteDetailQuery.refetch()}>
-                    刷新最新版本
+                    {t("refreshLatest")}
                   </Button>
                 ) : undefined
               }
@@ -629,60 +640,54 @@ function EvaluationLaunchForm({
           ) : preview ? (
             <dl className="eval-summary-dl">
               <div>
-                <dt>评测集版本</dt>
+                <dt>{t("suiteVersion")}</dt>
                 <dd className="eval-mono">v{preview.suiteVersion}</dd>
               </div>
               <div>
-                <dt>有效用例数</dt>
+                <dt>{t("validCaseCount")}</dt>
                 <dd className="eval-mono">{preview.totalCases}</dd>
               </div>
               <div>
-                <dt>计划运行次数</dt>
+                <dt>{t("plannedRuns")}</dt>
                 <dd className="eval-mono">{preview.totalRuns}</dd>
               </div>
               <div>
-                <dt>工具缺失预警</dt>
-                <dd>{preview.missingTools.length} 项</dd>
+                <dt>{t("missingToolsWarningTitle")}</dt>
+                <dd>{t("itemCount", preview.missingTools.length)}</dd>
               </div>
               <div>
-                <dt>参考运行用量与费用</dt>
+                <dt>{t("referenceRunUsageCost")}</dt>
                 <dd className="eval-mono">
                   {preview.estimate
-                    ? `${formatUsageTokens(preview.estimate.runUsage)} · ${formatUsageCosts(preview.estimate.runUsage)}`
-                    : "暂无历史可比样本"}
+                    ? `${formatUsageTokens(preview.estimate.runUsage, t)} · ${formatUsageCosts(preview.estimate.runUsage, t)}`
+                    : t("noComparableHistory")}
                 </dd>
               </div>
               <div>
-                <dt>参考评审用量与费用</dt>
+                <dt>{t("referenceJudgeUsageCost")}</dt>
                 <dd className="eval-mono">
                   {preview.estimate
-                    ? `${formatUsageTokens(preview.estimate.reviewUsage)} · ${formatUsageCosts(preview.estimate.reviewUsage)}`
-                    : "暂无历史可比样本"}
+                    ? `${formatUsageTokens(preview.estimate.reviewUsage, t)} · ${formatUsageCosts(preview.estimate.reviewUsage, t)}`
+                    : t("noComparableHistory")}
                 </dd>
               </div>
               <div>
-                <dt>参考平均延迟</dt>
+                <dt>{t("referenceAverageLatency")}</dt>
                 <dd className="eval-mono">
                   {preview.estimate
-                    ? `${formatLatencyMs(preview.estimate.averageLatencyMs)} (${formatCoverageBadge(preview.estimate.latencyCoverage)})`
+                    ? `${formatLatencyMs(preview.estimate.averageLatencyMs)} (${formatCoverageBadge(preview.estimate.latencyCoverage, t)})`
                     : "—"}
                 </dd>
               </div>
             </dl>
           ) : (
-            <Typography.Text type="secondary">
-              选择评测集并添加至少 1 个目标后，自动展示服务端预检结果与开销参考。
-            </Typography.Text>
+            <Typography.Text type="secondary">{t("preflightHintAddTarget")}</Typography.Text>
           )}
 
-          <Alert
-            type="warning"
-            showIcon
-            title="评测会真的调用模型和工具，可能产生费用或改动外部数据。"
-          />
+          <Alert type="warning" showIcon title={t("realCallWarning")} />
 
           {launchMutation.isError && conflictVersion === undefined && (
-            <Alert type="error" showIcon title={launchMutation.error.message} />
+            <Alert type="error" showIcon title={displayError(launchMutation.error, t)} />
           )}
         </aside>
       </div>

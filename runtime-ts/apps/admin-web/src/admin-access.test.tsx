@@ -142,6 +142,8 @@ describe("后台首次运行与登录", () => {
     fetcher.mockRejectedValue(new Error("unavailable"));
     await mount();
     expect(container.textContent).toContain("无法连接初始化服务");
-    expect(container.querySelector("button")?.textContent).toBe("重新连接");
+    expect(
+      [...container.querySelectorAll("button")].some((button) => button.textContent === "重新连接"),
+    ).toBe(true);
   });
 });

@@ -1,3 +1,4 @@
+import { useAdminCopy } from "./i18n/copy.js";
 import { InfoCircleOutlined } from "@ant-design/icons";
 import { Popover } from "antd";
 import { useState } from "react";
@@ -15,6 +16,7 @@ export function PlatformBuildInfo({
   readonly collapsed: boolean;
   readonly releaseId: string | undefined;
 }) {
+  const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
   const build = typeof __HOOX_BUILD_INFO__ === "undefined" ? undefined : __HOOX_BUILD_INFO__;
   const version = build === undefined || build.version === "dev" ? "dev" : `v${build.version}`;
@@ -22,7 +24,7 @@ export function PlatformBuildInfo({
   const summary = `${version} · ${sha.slice(0, 7)}`;
   return (
     <Popover
-      title="构建信息"
+      title={t("buildInfo")}
       trigger="click"
       placement="topLeft"
       open={open}
@@ -30,23 +32,23 @@ export function PlatformBuildInfo({
       destroyOnHidden
       content={
         <dl className="platform-build-details">
-          <dt>版本</dt>
+          <dt>{t("version")}</dt>
           <dd>{version}</dd>
-          <dt>提交 SHA</dt>
+          <dt>{t("commitSha")}</dt>
           <dd>
             <code>{sha}</code>
           </dd>
-          <dt>构建时间（UTC）</dt>
+          <dt>{t("buildTimeUtc")}</dt>
           <dd>
             {build?.builtAt === undefined ? (
-              "未知"
+              t("unknown")
             ) : (
               <time dateTime={build.builtAt}>{build.builtAt}</time>
             )}
           </dd>
           {releaseId !== undefined && (
             <>
-              <dt>Demo 发布 ID</dt>
+              <dt>{t("demoReleaseId")}</dt>
               <dd>
                 <code>{releaseId}</code>
               </dd>
@@ -58,7 +60,7 @@ export function PlatformBuildInfo({
       <button
         type="button"
         className="platform-build-trigger"
-        aria-label={`构建信息：${summary}`}
+        aria-label={t("buildInfoLabel", summary)}
         aria-expanded={open}
         onKeyDown={(event) => {
           if (event.key === "Escape" && open) setOpen(false);

@@ -1,3 +1,6 @@
+import { Identifier } from "./identifier.js";
+import { displayError } from "./admin-error-message.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationBatchSummary, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Empty, Segmented, Select, Space, Spin, Tag } from "antd";
@@ -61,6 +64,7 @@ export function EvaluationMatrixPanel({
   onOpenAgent,
   onOpenRun,
 }: EvaluationMatrixPanelProps) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const [selectedBatchIds, setSelectedBatchIds] = useState<readonly string[] | undefined>(() =>
     initialBatchIds && initialBatchIds.length > 0
@@ -152,10 +156,10 @@ export function EvaluationMatrixPanel({
     onSuccess: async (result) => {
       const msg =
         result.cancellation === "requested"
-          ? `已请求取消批次 ${result.batchId}。`
+          ? t("cancelRequested", result.batchId)
           : result.cancellation === "already_requested"
-            ? `批次 ${result.batchId} 已处于取消中。`
-            : `批次 ${result.batchId} 已结束，无需取消。`;
+            ? t("alreadyCancelling", result.batchId)
+            : t("alreadyFinished", result.batchId);
       setCancelNotice(msg);
       await Promise.all([
         queryClient.invalidateQueries({
@@ -211,17 +215,20 @@ export function EvaluationMatrixPanel({
           item.target.definitionId,
           item.target.revisionId,
         );
-        const revisionLabel = formatRevisionLabel({
-          info,
-          fallbackStatus: item.target.revisionStatus,
-        });
+        const revisionLabel = formatRevisionLabel(
+          {
+            info,
+            fallbackStatus: item.target.revisionStatus,
+          },
+          t,
+        );
         return {
           value: item.batchId,
           label: `${agentName} · ${revisionLabel} · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
-          title: formatRevisionTooltip(info),
+          title: formatRevisionTooltip(info, t),
         };
       }),
-    [allBatches, agentNameById, revisionMap],
+    [allBatches, agentNameById, revisionMap, t],
   );
 
   const baselineOptions = useMemo(
@@ -233,17 +240,20 @@ export function EvaluationMatrixPanel({
           col.target.definitionId,
           col.target.revisionId,
         );
-        const revisionLabel = formatRevisionLabel({
-          info,
-          fallbackStatus: col.target.revisionStatus,
-        });
+        const revisionLabel = formatRevisionLabel(
+          {
+            info,
+            fallbackStatus: col.target.revisionStatus,
+          },
+          t,
+        );
         return {
           value: col.batchId,
           label: `${agentName} · ${revisionLabel}`,
-          title: formatRevisionTooltip(info),
+          title: formatRevisionTooltip(info, t),
         };
       }),
-    [columns, agentNameById, revisionMap],
+    [columns, agentNameById, revisionMap, t],
   );
 
   const activeRowIndex = activeCell
@@ -280,19 +290,19 @@ export function EvaluationMatrixPanel({
       )}
 
       {cancelMutation.isError && !isAuthDenied(cancelMutation.error) && (
-        <Alert type="error" showIcon title={cancelMutation.error.message} />
+        <Alert type="error" showIcon title={displayError(cancelMutation.error, t)} />
       )}
 
-      <section className="eval-redesign-panel" aria-label="结果对比矩阵">
+      <section className="eval-redesign-panel" aria-label={t("resultsMatrix")}>
         <div className="eval-redesign-toolbar">
           <Space wrap className="eval-redesign-toolbar-group">
             <div className="eval-inline-control">
-              <span>对比批次（默认 4 列，最多 6 列）</span>
+              <span>{t("compareBatchesHint")}</span>
               <Select
-                aria-label="选择对比批次"
+                aria-label={t("selectCompareBatches")}
                 mode="multiple"
                 maxCount={MAX_MATRIX_COLUMNS}
-                placeholder="默认展示最近 4 个批次"
+                placeholder={t("defaultLastFour")}
                 style={{ minWidth: 260, maxWidth: 460 }}
                 virtual={false}
                 value={selectedBatchIds ? [...selectedBatchIds] : columns.map((c) => c.batchId)}
@@ -302,9 +312,9 @@ export function EvaluationMatrixPanel({
             </div>
 
             <div className="eval-inline-control">
-              <span>基线列</span>
+              <span>{t("baselineColumn")}</span>
               <Select
-                aria-label="选择基线批次"
+                aria-label={t("selectBaselineBatch")}
                 style={{ minWidth: 240 }}
                 virtual={false}
                 disabled={columns.length === 0}
@@ -315,16 +325,16 @@ export function EvaluationMatrixPanel({
             </div>
 
             <Segmented
-              aria-label="结果变化筛选"
+              aria-label={t("resultChangeFilter")}
               value={changeFilter}
               onChange={(value) => {
                 setChangeFilter(value as "all" | "changed" | "regressed");
                 resetPagination();
               }}
               options={[
-                { label: "全部用例", value: "all" },
-                { label: "只看变化", value: "changed" },
-                { label: "只看退步", value: "regressed" },
+                { label: t("allCases"), value: "all" },
+                { label: t("changesOnly"), value: "changed" },
+                { label: t("regressionsOnly"), value: "regressed" },
               ]}
             />
           </Space>
@@ -333,27 +343,27 @@ export function EvaluationMatrixPanel({
             {allBatches.length > 0 && (
               <Button onClick={() => setHistoryOpen((prev) => !prev)}>
                 {historyOpen
-                  ? "收起历史批次"
-                  : `历史批次 (${allBatches.length}${nextBatchesCursor ? "+" : ""})`}
+                  ? t("hideHistoryBatches")
+                  : t("historyBatches", allBatches.length, nextBatchesCursor ? "+" : "")}
               </Button>
             )}
             <Button onClick={() => void matrixQuery.refetch()} loading={matrixQuery.isFetching}>
-              刷新矩阵
+              {t("refreshMatrix")}
             </Button>
           </Space>
         </div>
 
         {historyOpen && allBatches.length > 0 && (
           <div className="eval-redesign-table-wrap">
-            <table className="admin-table eval-redesign-table" aria-label="历史运行批次只读列表">
+            <table className="admin-table eval-redesign-table" aria-label={t("historyBatchesList")}>
               <thead>
                 <tr>
-                  <th>批次 ID</th>
-                  <th>目标 Agent / Revision</th>
-                  <th>套件版本</th>
-                  <th>状态与通过率</th>
-                  <th>发起时间</th>
-                  <th style={{ textAlign: "right" }}>操作</th>
+                  <th>{t("batchId")}</th>
+                  <th>{t("targetAgentVersion")}</th>
+                  <th>{t("suiteVersionColumn")}</th>
+                  <th>{t("statusAndPassRate")}</th>
+                  <th>{t("startedAt")}</th>
+                  <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -364,7 +374,9 @@ export function EvaluationMatrixPanel({
                   const inMatrix = activeIds.includes(batch.batchId);
                   return (
                     <tr key={batch.batchId}>
-                      <td className="eval-id">{batch.batchId}</td>
+                      <td className="eval-id">
+                        <Identifier value={batch.batchId} />
+                      </td>
                       <td>
                         <div className="eval-target-inline">
                           <strong>
@@ -387,7 +399,7 @@ export function EvaluationMatrixPanel({
                       <td className="eval-mono">v{batch.suiteVersion}</td>
                       <td>
                         <Space size={6} wrap>
-                          <Tag>{batchStatusLabels[batch.status]}</Tag>
+                          <Tag>{batchStatusLabels(t)[batch.status]}</Tag>
                           <span className="eval-mono">
                             {formatPassRate(batch.passRate)} ({batch.passedCases}/{batch.totalCases}
                             )
@@ -400,7 +412,7 @@ export function EvaluationMatrixPanel({
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
                           {inMatrix ? (
-                            <Tag>已在矩阵中</Tag>
+                            <Tag>{t("alreadyInMatrix")}</Tag>
                           ) : (
                             <Button
                               size="small"
@@ -410,7 +422,7 @@ export function EvaluationMatrixPanel({
                                 handleBatchSelectionChange([...activeIds, batch.batchId])
                               }
                             >
-                              加入对比
+                              {t("addToComparison")}
                             </Button>
                           )}
                           {batch.canCancel && (
@@ -424,7 +436,7 @@ export function EvaluationMatrixPanel({
                               }
                               onClick={() => cancelMutation.mutate(batch.batchId)}
                             >
-                              取消批次
+                              {t("cancelBatch")}
                             </Button>
                           )}
                         </Space>
@@ -441,7 +453,7 @@ export function EvaluationMatrixPanel({
                   loading={loadingMoreBatches}
                   onClick={() => void loadMoreBatches()}
                 >
-                  加载更多历史批次
+                  {t("loadMoreHistory")}
                 </Button>
               </div>
             )}
@@ -450,8 +462,9 @@ export function EvaluationMatrixPanel({
 
         <div className="eval-redesign-matrix-hint">
           <span>
-            默认以最近的已发布批次作为基线；模型评分下降<strong>超过 0.15</strong>
-            时由服务端标为评分退步。矩阵不显示正文，点击任意已执行单元格可打开结果详情抽屉。
+            {t("baselineNote1")}
+            <strong>{t("overThreshold")}</strong>
+            {t("baselineNote2")}
           </span>
         </div>
 
@@ -460,19 +473,19 @@ export function EvaluationMatrixPanel({
             <Alert
               type="error"
               showIcon
-              title={matrixQuery.error.message}
-              action={<Button onClick={() => void matrixQuery.refetch()}>重试</Button>}
+              title={displayError(matrixQuery.error, t)}
+              action={<Button onClick={() => void matrixQuery.refetch()}>{t("retry")}</Button>}
             />
           </div>
         ) : matrixQuery.isLoading ? (
           <div className="eval-redesign-state">
-            <Spin aria-label="正在加载结果矩阵" />
+            <Spin aria-label={t("loadingResultsMatrix")} />
           </div>
         ) : columns.length === 0 ? (
           <div className="eval-redesign-state">
-            <Empty description="该评测集尚无运行批次">
+            <Empty description={t("suiteNeverRun")}>
               {suite.permissions.canLaunch && suite.status === "active" && (
-                <Button onClick={onOpenLaunch}>发起首次运行</Button>
+                <Button onClick={onOpenLaunch}>{t("startFirstRun")}</Button>
               )}
             </Empty>
           </div>
@@ -481,7 +494,7 @@ export function EvaluationMatrixPanel({
             <table className="eval-matrix-table">
               <thead>
                 <tr>
-                  <th className="eval-matrix-sticky-col">各次评测包含的用例</th>
+                  <th className="eval-matrix-sticky-col">{t("casesIncludedPerRun")}</th>
                   {columns.map((col) => {
                     const isBaseline = col.batchId === effectiveBaselineId;
                     const agentName =
@@ -521,7 +534,7 @@ export function EvaluationMatrixPanel({
                         <div className="eval-col-badges">
                           <Tag className="eval-mono">v{col.suiteVersion}</Tag>
                           <Tag color={col.status === "failed" ? "error" : "default"}>
-                            {batchStatusLabels[col.status]}
+                            {batchStatusLabels(t)[col.status]}
                           </Tag>
                           {col.canCancel && (
                             <Button
@@ -533,24 +546,24 @@ export function EvaluationMatrixPanel({
                               }
                               onClick={() => cancelMutation.mutate(col.batchId)}
                             >
-                              取消批次
+                              {t("cancelBatch")}
                             </Button>
                           )}
                         </div>
 
                         {col.suiteVersionDiffers && (
                           <div className="eval-col-warning" role="note">
-                            内容版本与基线不同（v{col.suiteVersion}）
+                            {t("contentVersionDiffers", col.suiteVersion)}
                           </div>
                         )}
                         {col.reviewerConfigDiffers && (
                           <div className="eval-col-warning" role="note">
-                            评审配置与基线不同，评分变化不可直接比较
+                            {t("judgeConfigDiffers")}
                           </div>
                         )}
 
                         <details className="eval-column-details">
-                          <summary>批次详情</summary>{" "}
+                          <summary>{t("batchDetails")}</summary>{" "}
                           <div className="eval-col-top">
                             <div className="eval-col-identity">
                               {onOpenAgent ? (
@@ -573,7 +586,7 @@ export function EvaluationMatrixPanel({
                             </div>
                             <Space size={4} wrap>
                               {isBaseline ? (
-                                <Tag>基线</Tag>
+                                <Tag>{t("baseline")}</Tag>
                               ) : (
                                 <Button
                                   size="small"
@@ -581,7 +594,7 @@ export function EvaluationMatrixPanel({
                                   style={{ padding: 0, height: "auto" }}
                                   onClick={() => handleBaselineChange(col.batchId)}
                                 >
-                                  设为基线
+                                  {t("setAsBaseline")}
                                 </Button>
                               )}
                               {col.target.revisionStatus === "draft" && onOpenAgent && (
@@ -590,41 +603,41 @@ export function EvaluationMatrixPanel({
                                   type="default"
                                   onClick={() => onOpenAgent(col.target.definitionId)}
                                 >
-                                  去发布 →
+                                  {t("goPublishArrow")}
                                 </Button>
                               )}
                             </Space>
                           </div>
                           <dl className="eval-col-metrics">
                             <div>
-                              <dt>平均延迟</dt>
+                              <dt>{t("averageLatency")}</dt>
                               <dd className="eval-mono">
                                 {formatLatencyMs(col.metrics.averageLatencyMs)} ·{" "}
-                                {formatCoverageBadge(col.metrics.latencyCoverage)}
+                                {formatCoverageBadge(col.metrics.latencyCoverage, t)}
                               </dd>
                             </div>
                             <div>
-                              <dt>运行用量（输入 / 输出 Token）</dt>
+                              <dt>{t("runUsageTokens")}</dt>
                               <dd className="eval-mono">
-                                {formatUsageTokens(col.metrics.runUsage)}
+                                {formatUsageTokens(col.metrics.runUsage, t)}
                               </dd>
                             </div>
                             <div>
-                              <dt>运行费用</dt>
+                              <dt>{t("runCost")}</dt>
                               <dd className="eval-mono">
-                                {formatUsageCosts(col.metrics.runUsage)}
+                                {formatUsageCosts(col.metrics.runUsage, t)}
                               </dd>
                             </div>
                             <div>
-                              <dt>评审用量 / 费用</dt>
+                              <dt>{t("judgeUsageCost")}</dt>
                               <dd className="eval-mono">
-                                {formatUsageTokens(col.metrics.reviewUsage)} ·{" "}
-                                {formatUsageCosts(col.metrics.reviewUsage)}
+                                {formatUsageTokens(col.metrics.reviewUsage, t)} ·{" "}
+                                {formatUsageCosts(col.metrics.reviewUsage, t)}
                               </dd>
                             </div>
                           </dl>
                           <div className="eval-col-phase2-slot">
-                            <span>执行时间</span>
+                            <span>{t("executionTime")}</span>
                             <PlatformDate value={col.createdAt} />
                           </div>
                         </details>
@@ -640,9 +653,7 @@ export function EvaluationMatrixPanel({
                       <div className="eval-redesign-state">
                         <Empty
                           description={
-                            changeFilter === "all"
-                              ? "当前所选批次暂无用例记录"
-                              : "当前筛选条件下没有变化或退步的用例"
+                            changeFilter === "all" ? t("noCasesInBatch") : t("noChangesUnderFilter")
                           }
                         />
                       </div>
@@ -654,9 +665,11 @@ export function EvaluationMatrixPanel({
                       <td className="eval-matrix-sticky-col">
                         <div className="eval-case-row-name">
                           <strong>{row.name}</strong>
-                          {row.imported && <Tag>导入</Tag>}
+                          {row.imported && <Tag>{t("import")}</Tag>}
                         </div>
-                        <div className="eval-redesign-muted-line eval-mono">{row.caseId}</div>
+                        <div className="eval-redesign-muted-line eval-mono">
+                          <Identifier value={row.caseId} />
+                        </div>
                       </td>
                       {columns.map((col) => {
                         const cell = row.cells.find((item) => item.batchId === col.batchId);
@@ -667,7 +680,7 @@ export function EvaluationMatrixPanel({
                               key={col.batchId}
                               className={`eval-matrix-cell is-absent${isBaseline ? " is-baseline" : ""}`}
                             >
-                              <span className="eval-cell-absent">未纳入该批次</span>
+                              <span className="eval-cell-absent">{t("notInBatch")}</span>
                             </td>
                           );
                         }
@@ -688,14 +701,17 @@ export function EvaluationMatrixPanel({
                               ? "warning"
                               : "default";
 
-                        const cellRevisionLabel = formatRevisionLabel({
-                          info: lookupRevisionLabel(
-                            revisionMap,
-                            col.target.definitionId,
-                            col.target.revisionId,
-                          ),
-                          fallbackStatus: col.target.revisionStatus,
-                        });
+                        const cellRevisionLabel = formatRevisionLabel(
+                          {
+                            info: lookupRevisionLabel(
+                              revisionMap,
+                              col.target.definitionId,
+                              col.target.revisionId,
+                            ),
+                            fallbackStatus: col.target.revisionStatus,
+                          },
+                          t,
+                        );
 
                         return (
                           <td
@@ -706,7 +722,12 @@ export function EvaluationMatrixPanel({
                               type="button"
                               className="eval-cell-trigger"
                               disabled={!cell.canOpenDetail}
-                              aria-label={`查看 ${row.name} 在 ${cellRevisionLabel} (${col.target.revisionId}) 的结果详情`}
+                              aria-label={t(
+                                "viewCellResult",
+                                row.name,
+                                cellRevisionLabel,
+                                col.target.revisionId,
+                              )}
                               onClick={() => {
                                 if (cell.canOpenDetail) {
                                   setActiveCell({ batchId: col.batchId, caseId: row.caseId });
@@ -714,7 +735,7 @@ export function EvaluationMatrixPanel({
                               }}
                             >
                               <div className="eval-cell-top">
-                                <Tag color={outcomeColor}>{outcomeLabels[cell.outcome]}</Tag>
+                                <Tag color={outcomeColor}>{outcomeLabels(t)[cell.outcome]}</Tag>
                                 {cell.change !== "unchanged" && (
                                   <span
                                     className={`eval-change-badge ${
@@ -726,20 +747,22 @@ export function EvaluationMatrixPanel({
                                     }`}
                                   >
                                     {cell.change === "regressed"
-                                      ? "退步"
+                                      ? t("regression")
                                       : cell.change === "improved"
-                                        ? "进步"
-                                        : "变化"}
+                                        ? t("improvement")
+                                        : t("change")}
                                   </span>
                                 )}
                               </div>
                               <div className="eval-cell-bottom">
                                 <span className="eval-mono">
-                                  {cell.score !== undefined ? `评分 ${cell.score.toFixed(2)}` : "—"}
+                                  {cell.score !== undefined
+                                    ? t("scoreN", cell.score.toFixed(2))
+                                    : "—"}
                                 </span>
                                 {cell.changeReason && (
                                   <span className="eval-cell-reason">
-                                    {changeReasonLabels[cell.changeReason]}
+                                    {changeReasonLabels(t)[cell.changeReason]}
                                   </span>
                                 )}
                               </div>
@@ -761,7 +784,7 @@ export function EvaluationMatrixPanel({
               disabled={cursorHistory.length <= 1 || matrixQuery.isFetching}
               onClick={() => setCursorHistory((prev) => prev.slice(0, -1))}
             >
-              上一页
+              {t("previousPage")}
             </Button>
             <Button
               disabled={!matrix?.nextCursor || matrixQuery.isFetching}
@@ -770,7 +793,7 @@ export function EvaluationMatrixPanel({
                 if (next) setCursorHistory((prev) => [...prev, next]);
               }}
             >
-              下一页
+              {t("nextPage")}
             </Button>
           </div>
         )}

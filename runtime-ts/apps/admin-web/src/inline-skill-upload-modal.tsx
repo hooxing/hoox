@@ -1,13 +1,19 @@
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { displayError } from "./admin-error-message.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { Alert, Button, Input, Modal, Typography } from "antd";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import {
-  AdminApiError,
   filesToRequests,
   resolvePackagePath,
   type SkillAdminApiContract,
   type SkillSubmissionViewDto,
 } from "./api.js";
-import { extractSkillMetadataPrefill, SkillMetadataError } from "./skill-metadata.js";
+import {
+  extractSkillMetadataPrefill,
+  SkillMetadataError,
+  skillMetadataLabels,
+} from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
 
 const MAX_INLINE_SKILL_FILES = 256;
@@ -34,8 +40,8 @@ export interface InlinePublishedSkill {
   readonly description: string;
 }
 
-function presentInlineError(reason: unknown): string {
-  return reason instanceof AdminApiError ? reason.message : "上传并发布 Skill 失败，请检查后重试。";
+function presentInlineError(reason: unknown, t: AdminTranslate = zh): string {
+  return displayError(reason, t, t("inlineSkillPublishError"));
 }
 
 /**
@@ -53,15 +59,17 @@ export function InlineSkillUploadModal({
   readonly onClose: () => void;
   readonly onPublished: (published: InlinePublishedSkill) => void;
 }) {
+  const { t } = useAdminCopy();
   const formId = useId();
   const [form, setForm] = useState<InlineSkillFormState>(emptyInlineSkillForm);
   const touchedFieldsRef = useRef<Set<keyof InlineSkillFormState>>(new Set());
   const [files, setFiles] = useState<readonly File[]>([]);
   const [namespaces, setNamespaces] = useState<readonly string[]>([]);
   const [feedback, setFeedback] = useState<
-    Readonly<{ kind: "success" | "notice"; message: string }> | undefined
+    | Readonly<{ kind: "success" | "notice"; message: (translate: AdminTranslate) => string }>
+    | undefined
   >();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -93,7 +101,7 @@ export function InlineSkillUploadModal({
         if (prefill.recognizedLabels.length === 0) {
           setFeedback({
             kind: "notice",
-            message: "已找到 SKILL.md，但没有可自动识别的元信息，请手动填写。",
+            message: (translate) => translate("skillMdNoMetadataManual"),
           });
           return;
         }
@@ -115,17 +123,18 @@ export function InlineSkillUploadModal({
         });
         setFeedback({
           kind: "success",
-          message: `已从 SKILL.md 自动识别：${prefill.recognizedLabels.join("、")}（不会覆盖已手填内容）。`,
+          message: (translate) =>
+            translate("skillMdAutoRecognized", skillMetadataLabels(prefill, translate)),
         });
       })
       .catch((reason: unknown) => {
         if (!active) return;
         setFeedback({
           kind: "notice",
-          message:
-            reason instanceof SkillMetadataError
-              ? reason.message
-              : "SKILL.md 元数据识别失败，请手动填写。",
+          message: (translate) =>
+            translate(
+              reason instanceof SkillMetadataError ? reason.copyKey : "skillMdParseErrorManual",
+            ),
         });
       });
     return () => {
@@ -171,15 +180,15 @@ export function InlineSkillUploadModal({
     const publisher = form.publisher.trim();
     const description = form.description.trim();
     if (!canonicalKey || !displayName || !publisher || !description) {
-      setError("请填写规范键、显示名称、发布者与简介。");
+      setError(adminNotice("fillCanonicalKeyEtc"));
       return;
     }
     if (files.length === 0) {
-      setError("请至少选择 SKILL.md 等技能包文件。");
+      setError(adminNotice("selectSkillMdFiles"));
       return;
     }
     if (files.length > MAX_INLINE_SKILL_FILES) {
-      setError(`文件数量不能超过 ${MAX_INLINE_SKILL_FILES} 个。`);
+      setError(adminNotice("fileCountLimit", MAX_INLINE_SKILL_FILES));
       return;
     }
     setSubmitting(true);
@@ -197,7 +206,7 @@ export function InlineSkillUploadModal({
         recommended: true,
       });
       if (published.status !== "published" || published.skillId === undefined) {
-        throw new Error("服务端未返回已发布 Skill 的精确 ID。");
+        throw new Error(t("serverNoSkillId"));
       }
       const versionLabel = resolveSkillSubmissionVersionLabel(published);
       resetModalState();
@@ -209,7 +218,7 @@ export function InlineSkillUploadModal({
         description: published.description,
       });
     } catch (reason) {
-      setError(presentInlineError(reason));
+      setError(presentInlineError(reason, t));
     } finally {
       setSubmitting(false);
     }
@@ -218,15 +227,15 @@ export function InlineSkillUploadModal({
   return (
     <Modal
       open={open}
-      title="上传并发布新 Skill"
+      title={t("uploadAndPublishNewSkill")}
       width={680}
       onCancel={handleClose}
       footer={[
         <Button key="cancel" disabled={submitting} onClick={handleClose}>
-          取消
+          {t("cancel")}
         </Button>,
         <Button key="submit" type="primary" htmlType="submit" form={formId} loading={submitting}>
-          上传、发布并添加到此 Agent
+          {t("uploadPublishAndAddToAgent")}
         </Button>,
       ]}
     >
@@ -238,18 +247,20 @@ export function InlineSkillUploadModal({
       >
         <div className="inline-skill-dropzone">
           <strong>
-            选择 <code>SKILL.md</code> 及配套文件
+            {t("selectPrefix")}
+            <code>SKILL.md</code>
+            {t("andSupportingFilesSuffix")}
           </strong>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            自动解析 frontmatter 元信息（不会覆盖你已手动填写的字段）；发布后自动绑定到当前 Agent。
+            {t("skillAutoParseNote")}
           </Typography.Text>
           <div className="inline-skill-picker-actions">
             <label className="file-button">
-              选择文件
+              {t("selectFile")}
               <input type="file" multiple onChange={(event) => appendFiles(event.target.files)} />
             </label>
             <label className="file-button secondary">
-              选择目录
+              {t("selectDirectory")}
               <input
                 ref={(node) => {
                   node?.setAttribute("webkitdirectory", "");
@@ -261,72 +272,74 @@ export function InlineSkillUploadModal({
             </label>
             {files.length > 0 && (
               <Button size="small" onClick={() => setFiles([])} disabled={submitting}>
-                清空
+                {t("clear")}
               </Button>
             )}
           </div>
           <div className="inline-skill-file-summary" aria-live="polite">
             {files.length === 0
-              ? "尚未选择文件"
-              : `已选择 ${files.length} 个文件（${files
-                  .slice(0, 3)
-                  .map(resolvePackagePath)
-                  .join("、")}${files.length > 3 ? ` 等 ${files.length} 项` : ""}）`}
+              ? t("noFilesSelected")
+              : t(
+                  "filesSelectedWithSize",
+                  files.length,
+                  files.slice(0, 3).map(resolvePackagePath).join("、"),
+                  files.length > 3 ? t("moreSelectedFiles", files.length) : "",
+                )}
           </div>
           {feedback !== undefined && (
             <div className={`metadata-feedback metadata-feedback-${feedback.kind}`} role="status">
-              {feedback.message}
+              {feedback.message(t)}
             </div>
           )}
         </div>
 
         <div className="agent-field-grid-2">
           <label className="agent-field" htmlFor={`${formId}-key`}>
-            <span>规范键（必填）</span>
+            <span>{t("canonicalKeyRequired")}</span>
             <Input
               id={`${formId}-key`}
               maxLength={128}
               value={form.canonicalKey}
               placeholder={
                 namespaces[0] === undefined
-                  ? "例如：incident-postmortem-sop"
-                  : `例如：${namespaces[0]}.incident-postmortem-sop`
+                  ? t("canonicalKeyPlaceholder")
+                  : t("canonicalKeyPlaceholderNs", namespaces[0])
               }
               onChange={(event) => updateField("canonicalKey", event.target.value)}
             />
           </label>
           <label className="agent-field" htmlFor={`${formId}-name`}>
-            <span>显示名称（必填）</span>
+            <span>{t("displayNameRequired")}</span>
             <Input
               id={`${formId}-name`}
               maxLength={200}
               value={form.displayName}
-              placeholder="例如：线上事故复盘规范"
+              placeholder={t("skillDisplayNamePlaceholder")}
               onChange={(event) => updateField("displayName", event.target.value)}
             />
           </label>
         </div>
 
         <label className="agent-field" htmlFor={`${formId}-desc`}>
-          <span>简介（必填）</span>
+          <span>{t("descriptionRequired")}</span>
           <Input.TextArea
             id={`${formId}-desc`}
             rows={2}
             maxLength={2048}
             value={form.description}
-            placeholder="说明该 Skill 在什么场景下加载以及产出规范"
+            placeholder={t("skillDescriptionPlaceholder")}
             onChange={(event) => updateField("description", event.target.value)}
           />
         </label>
 
         <div className="agent-field-grid-2">
           <label className="agent-field" htmlFor={`${formId}-publisher`}>
-            <span>发布者（必填）</span>
+            <span>{t("publisherRequired")}</span>
             <Input
               id={`${formId}-publisher`}
               maxLength={200}
               value={form.publisher}
-              placeholder="例如：平台研发效能团队"
+              placeholder={t("publisherPlaceholder")}
               onChange={(event) => updateField("publisher", event.target.value)}
             />
           </label>

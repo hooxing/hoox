@@ -1,3 +1,4 @@
+import { useAdminCopy, zh } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import { ExportOutlined } from "@ant-design/icons";
 import type {
@@ -37,6 +38,7 @@ export function AdminStartPage({
   readonly userAppSettings?: UserAppSettingsDto | undefined;
   readonly onNavigate: (path: string) => void;
 }) {
+  const { t, locale } = useAdminCopy();
   const [data, setData] = useState<StartPageData>();
   const [loadAttempt, setLoadAttempt] = useState(0);
 
@@ -79,7 +81,7 @@ export function AdminStartPage({
   if (data?.attempt !== loadAttempt) {
     return (
       <div className="start-page-loading">
-        <Spin aria-label="正在加载开始使用清单" />
+        <Spin aria-label={t("loadingChecklist")} />
       </div>
     );
   }
@@ -95,7 +97,11 @@ export function AdminStartPage({
   const boundAgentName =
     activeUserApp?.agent?.displayName ??
     boundAgentItem?.revision?.displayName ??
-    (boundAgentId === BUILTIN_AGENT_ID ? "Hoox 默认助手" : boundAgentId);
+    (boundAgentId === BUILTIN_AGENT_ID
+      ? t("hooxDefaultAssistant")
+      : locale === "zh-CN"
+        ? boundAgentId
+        : t("agentNameUnavailable"));
 
   const customAgents = agentItems.filter((item) => item.definition.id !== BUILTIN_AGENT_ID);
   const publishedCustomAgents = customAgents.filter(
@@ -130,7 +136,7 @@ export function AdminStartPage({
 
   const activeModelSummary =
     overview?.activeModel === undefined
-      ? "尚未在后台配置默认模型"
+      ? t("noDefaultModelConfigured")
       : `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
   const activeMemoryEnabled = overview?.activeMemory?.configuration.enabled === true;
   const stats = overview?.statistics;
@@ -138,16 +144,16 @@ export function AdminStartPage({
   return (
     <div className="admin-page agent-page-wide workspace-page start-page">
       <WorkspacePageHead
-        title="将你的第一个业务 Agent 上线"
-        description="配置模型、创建 Agent，并将已发布版本接入用户端或 API。"
+        title={t("launchFirstAgent")}
+        description={t("getStartedSubtitle")}
         actions={
           !step1Done ? (
             <Button type="primary" onClick={() => onNavigate("/models")}>
-              前往配置模型
+              {t("configureModel")}
             </Button>
           ) : !step2Done && canManageAgents ? (
             <Button type="primary" onClick={() => onNavigate("/agent-definitions/draft/new")}>
-              新建 Agent
+              {t("newAgent")}
             </Button>
           ) : latestPublishedCustomAgent && userAppEnabled ? null : unpublishedCustomDraft ? (
             <Button
@@ -158,30 +164,35 @@ export function AdminStartPage({
                 )
               }
             >
-              前往发布
+              {t("goToPublishing")}
             </Button>
           ) : (
             <Button type="primary" onClick={() => onNavigate("/user-app")}>
-              前往用户端设置
+              {t("goToUserAppSettings")}
             </Button>
           )
         }
       />
       {(data.overview === undefined || data.agents === undefined || data.suites === undefined) && (
         <div className="start-data-error" role="alert">
-          <span>部分上线状态暂时无法读取。</span>
+          <span>{t("someStatusUnavailable")}</span>
           <Button size="small" onClick={() => setLoadAttempt((count) => count + 1)}>
-            重新读取
+            {t("reload")}
           </Button>
         </div>
       )}
-      <section className="start-card start-steps-card" aria-label="开始使用步骤">
+      <section className="start-card start-steps-card" aria-label={t("getStartedSteps")}>
         <div className="start-card-head">
-          <h2>上线检查清单</h2>{" "}
-          <div className="start-progress-pill" role="status" aria-label="核心上线进度">
+          <h2>{t("launchChecklist")}</h2>{" "}
+          <div className="start-progress-pill" role="status" aria-label={t("launchProgress")}>
             <span>
-              核心步骤 <strong>{coreDoneCount} / 3</strong>
-              {step3Done ? " · 已完成推荐评测" : coreDoneCount === 3 ? " · 已上线（评测可选）" : ""}
+              {t("requiredStepsPrefix")}
+              <strong>{coreDoneCount} / 3</strong>
+              {step3Done
+                ? t("recommendedEvaluationsDone")
+                : coreDoneCount === 3
+                  ? t("liveEvaluationsOptional")
+                  : ""}
             </span>
             <div className="start-progress-bar" aria-hidden="true">
               <div
@@ -198,18 +209,18 @@ export function AdminStartPage({
             </div>
             <div className="start-step-body">
               <div className="start-step-title-line">
-                <strong>1. 配置模型服务</strong>
-                <Tag>{step1Done ? "已就绪" : "待配置"}</Tag>
+                <strong>{t("step1ConfigureModel")}</strong>
+                <Tag>{step1Done ? t("ready") : t("toConfigure")}</Tag>
               </div>
-              <p className="start-step-desc">接入模型供应商，选择平台默认模型。</p>
+              <p className="start-step-desc">{t("step1Hint")}</p>
               <div className="start-step-fact">
-                <span>当前默认模型：</span>
+                <span>{t("defaultModelColonShort")}</span>
                 <code>{activeModelSummary}</code>
               </div>
             </div>
             <div className="start-step-actions">
               <Button size="small" type="default" onClick={() => onNavigate("/models")}>
-                {step1Done ? "管理模型" : "前往配置模型"}
+                {step1Done ? t("manageModels") : t("configureModel")}
               </Button>
             </div>
           </li>
@@ -220,25 +231,32 @@ export function AdminStartPage({
             </div>
             <div className="start-step-body">
               <div className="start-step-title-line">
-                <strong>2. 新建并配置 Agent</strong>
-                <Tag>{step2Done ? `已创建 ${customAgents.length} 个` : "待创建"}</Tag>
+                <strong>{t("step2CreateAgent")}</strong>
+                <Tag>{step2Done ? t("createdCount", customAgents.length) : t("notStarted")}</Tag>
               </div>
-              <p className="start-step-desc">设置名称、指令和工具，保存为草稿。</p>
+              <p className="start-step-desc">{t("step2Hint")}</p>
               <div className="start-step-fact">
                 {latestCustomAgent ? (
                   <span>
-                    最近 Agent：
+                    {t("recentAgentColon")}
                     <strong>
-                      {latestCustomAgent.revision?.displayName ?? latestCustomAgent.definition.id}
+                      {latestCustomAgent.revision?.displayName ??
+                        (locale === "zh-CN"
+                          ? latestCustomAgent.definition.id
+                          : t("agentNameUnavailable"))}
                     </strong>
-                    （
+                    {t === zh ? "（" : " ("}
                     {latestCustomAgent.revision
-                      ? `第 ${latestCustomAgent.revision.revision} 版`
-                      : "暂无版本"}
-                    · {latestCustomAgent.definition.status === "published" ? "已发布" : "草稿"}）
+                      ? t("versionN", latestCustomAgent.revision.revision)
+                      : t("noVersionsAvailable")}
+                    {t === zh ? "· " : " · "}
+                    {latestCustomAgent.definition.status === "published"
+                      ? t("published")
+                      : t("draft")}
+                    {t === zh ? "）" : ")"}
                   </span>
                 ) : (
-                  <span>尚未创建自定义业务 Agent（内置「Hoox 默认助手」可直接使用）</span>
+                  <span>{t("noCustomAgentsYet")}</span>
                 )}
               </div>
             </div>
@@ -249,7 +267,7 @@ export function AdminStartPage({
                   type="default"
                   onClick={() => onNavigate("/agent-definitions/draft/new")}
                 >
-                  新建 Agent
+                  {t("newAgent")}
                 </Button>
               )}
               {latestCustomAgent && (
@@ -261,7 +279,7 @@ export function AdminStartPage({
                     )
                   }
                 >
-                  查看详情
+                  {t("viewDetails")}
                 </Button>
               )}
             </div>
@@ -273,32 +291,29 @@ export function AdminStartPage({
             </div>
             <div className="start-step-body">
               <div className="start-step-title-line">
-                <strong>3. 验证与评测</strong>
-                <Tag>推荐</Tag>
-                <Tag>{step3Done ? "已完成验证" : "可跳过"}</Tag>
+                <strong>{t("step3TestAndEvaluate")}</strong>
+                <Tag>{t("recommended")}</Tag>
+                <Tag>{step3Done ? t("testedDone") : t("optionalSkip")}</Tag>
               </div>
-              <p className="start-step-desc">
-                在 Playground 试聊，或用评测集验证关键场景。跳过本步不影响直接发布。
-              </p>
+              <p className="start-step-desc">{t("step3Hint")}</p>
               <div className="start-step-fact">
                 {step3Done ? (
                   <span>
-                    已完成 {completedSuites.length} 个评测集的运行验证（共 {suites.length}{" "}
-                    个评测集）
+                    {t("evaluationRunsProgress", completedSuites.length, suites.length, " ")}
                   </span>
                 ) : suites.length > 0 ? (
-                  <span>已有 {suites.length} 个评测集，尚未完成评测运行；可先验证或直接发布</span>
+                  <span>{t("suitesNotRunYet", suites.length)}</span>
                 ) : (
-                  <span>尚未创建评测集；可直接在 Playground 试跑，或跳过本步前往发布</span>
+                  <span>{t("noSuitesYet")}</span>
                 )}
               </div>
             </div>
             <div className="start-step-actions">
               <Button size="small" onClick={() => onNavigate("/playground")}>
-                在 Playground 试跑
+                {t("tryInPlayground2")}
               </Button>
               <Button size="small" onClick={() => onNavigate("/evaluations")}>
-                前往评测
+                {t("openEvaluations")}
               </Button>
             </div>
           </li>
@@ -309,32 +324,39 @@ export function AdminStartPage({
             </div>
             <div className="start-step-body">
               <div className="start-step-title-line">
-                <strong>4. 发布并配置用户端或 API</strong>
-                <Tag>{step4Done ? `已上线 ${publishedCustomAgents.length} 个` : "待发布"}</Tag>
+                <strong>{t("step4PublishAndConnect")}</strong>
+                <Tag>
+                  {step4Done ? t("liveCount", publishedCustomAgents.length) : t("pendingPublish")}
+                </Tag>
               </div>
-              <p className="start-step-desc">
-                发布后即可通过 API 调用；要提供网页对话，请在用户端设置中绑定 Agent。
-              </p>
+              <p className="start-step-desc">{t("step4Hint")}</p>
               <div className="start-step-fact">
                 {userAppEnabled ? (
                   <span>
-                    自带用户端（<code>/app</code>）当前绑定：<strong>{boundAgentName}</strong>
-                    {latestPublishedCustomAgent
-                      ? ` · 已发布业务 Agent：${
+                    {t("userAppConnectedPrefix")}
+                    <code>/app</code>
+                    {t("userAppConnectedSuffix")}
+                    <strong>{boundAgentName}</strong>
+                    {latestPublishedCustomAgent &&
+                    (t === zh || latestPublishedCustomAgent.definition.id !== boundAgentId)
+                      ? t(
+                          "publishedAgentSuffix",
                           latestPublishedCustomAgent.revision?.displayName ??
-                          latestPublishedCustomAgent.definition.id
-                        }`
-                      : unpublishedCustomDraft
-                        ? ` · 「${
+                            latestPublishedCustomAgent.definition.id,
+                        )
+                      : !latestPublishedCustomAgent && unpublishedCustomDraft
+                        ? t(
+                            "draftReadySuffix",
                             unpublishedCustomDraft.revision?.displayName ??
-                            unpublishedCustomDraft.definition.id
-                          }」草稿已就绪`
+                              unpublishedCustomDraft.definition.id,
+                          )
                         : ""}
                   </span>
                 ) : (
                   <span>
-                    自带用户端已关闭（访问 <code>/app</code> 返回 404）；可通过 API Key
-                    调用全部已发布 Agent
+                    {t("userAppOffPrefix")}
+                    <code>/app</code>
+                    {t("userAppOffSuffix")}
                   </span>
                 )}
               </div>
@@ -344,14 +366,15 @@ export function AdminStartPage({
                 <>
                   {userAppEnabled && (
                     <Button size="small" type="default" href="/app">
-                      打开用户端 <ExportOutlined />
+                      {t("openUserAppTrailing")}
+                      <ExportOutlined />
                     </Button>
                   )}
                   <Button size="small" type="default" onClick={() => onNavigate("/user-app")}>
-                    前往用户端设置
+                    {t("goToUserAppSettings")}
                   </Button>
                   <Button size="small" onClick={() => onNavigate("/integration-api-keys")}>
-                    API Key
+                    {t("apiKeysTitle")}
                   </Button>
                 </>
               ) : unpublishedCustomDraft ? (
@@ -365,20 +388,21 @@ export function AdminStartPage({
                       )
                     }
                   >
-                    前往发布
+                    {t("goToPublishing")}
                   </Button>
                   <Button size="small" onClick={() => onNavigate("/user-app")}>
-                    用户端设置
+                    {t("userAppSettings")}
                   </Button>
                 </>
               ) : (
                 <>
                   <Button size="small" onClick={() => onNavigate("/user-app")}>
-                    用户端设置
+                    {t("userAppSettings")}
                   </Button>
                   {userAppEnabled && (
                     <Button size="small" href="/app">
-                      打开用户端 <ExportOutlined />
+                      {t("openUserAppTrailing")}
+                      <ExportOutlined />
                     </Button>
                   )}
                 </>
@@ -391,24 +415,26 @@ export function AdminStartPage({
       <section className="start-lower-grid">
         <div className="start-card">
           <div className="start-card-head">
-            <h2>我的 Agent</h2>
+            <h2>{t("myAgents")}</h2>
             <div className="start-card-head-actions">
               <Button size="small" type="text" onClick={() => onNavigate("/agent-definitions")}>
-                全部 →
+                {t("viewAllArrow")}
               </Button>
               {canManageAgents && (
                 <Button size="small" onClick={() => onNavigate("/agent-definitions/draft/new")}>
-                  + 新建 Agent
+                  {t("newAgentPlus")}
                 </Button>
               )}
             </div>
           </div>
           {orderedAgents.length === 0 ? (
-            <div className="start-empty-box">暂无可查看的 Agent。</div>
+            <div className="start-empty-box">{t("noAgentsToShowDot")}</div>
           ) : (
             <ul className="start-agent-list">
               {orderedAgents.map(({ definition, revision }) => {
-                const displayName = revision?.displayName ?? definition.id;
+                const displayName =
+                  revision?.displayName ??
+                  (locale === "zh-CN" ? definition.id : t("agentNameUnavailable"));
                 const isBuiltin = definition.id === BUILTIN_AGENT_ID;
                 const isPublished = definition.status === "published";
                 const isBound = definition.id === boundAgentId;
@@ -427,31 +453,35 @@ export function AdminStartPage({
                         <div className="start-agent-name">
                           <strong>{displayName}</strong>
                           <Tag>
-                            {isPublished ? "已发布" : "草稿"}
-                            {revision ? ` · 第 ${revision.revision} 版` : ""}
+                            {isPublished ? t("published") : t("draft")}
+                            {revision ? t("versionSuffixN", revision.revision) : ""}
                           </Tag>
-                          {isBuiltin && <Tag>平台内置</Tag>}
+                          {isBuiltin && <Tag>{t("builtIn")}</Tag>}
                           {isLiveInUserApp && (
-                            <span className="admin-pill admin-pill-lime">用户端使用中</span>
+                            <span className="admin-pill admin-pill-lime">
+                              {t("inUseByUserApp")}
+                            </span>
                           )}
                           {isBound && !userAppEnabled && isPublished && (
-                            <Tag>已绑定·用户端关闭</Tag>
+                            <Tag>{t("connectedUserAppOffShort2")}</Tag>
                           )}
                         </div>
                         <div className="start-agent-meta">
                           {isLiveInUserApp
-                            ? "自带用户端（/app）与 API 可用"
+                            ? t("availableInAppAndApi")
                             : isPublished
-                              ? "可通过 API Key 调用"
-                              : "发布后可绑定用户端或供 API 调用"}{" "}
-                          · 更新于 <PlatformDate value={definition.updatedAt} />
+                              ? t("callableWithApiKey")
+                              : t("publishToUse")}
+                          {t("updatedSuffixPrefix", " ")}
+                          <PlatformDate value={definition.updatedAt} />
                         </div>
                       </div>
                     </div>
                     <div className="start-agent-actions">
                       {isLiveInUserApp && (
                         <Button size="small" href="/app">
-                          打开用户端 <ExportOutlined />
+                          {t("openUserAppTrailing")}
+                          <ExportOutlined />
                         </Button>
                       )}
                       <Button
@@ -460,7 +490,7 @@ export function AdminStartPage({
                           onNavigate(`/agent-definitions/${encodeURIComponent(definition.id)}`)
                         }
                       >
-                        {isPublished ? "管理" : "打开"}
+                        {isPublished ? t("manage") : t("open")}
                       </Button>
                     </div>
                   </li>
@@ -472,9 +502,9 @@ export function AdminStartPage({
 
         <div className="start-card">
           <div className="start-card-head">
-            <h2>基础运行环境</h2>
+            <h2>{t("runtimeOverview")}</h2>
             <Button size="small" type="text" onClick={() => onNavigate("/overview")}>
-              概览驾驶舱 →
+              {t("overviewArrow")}
             </Button>
           </div>
           <ul className="start-infra-list">
@@ -485,11 +515,11 @@ export function AdminStartPage({
                 onClick={() => onNavigate("/models")}
               >
                 <span className="start-infra-label">
-                  <strong>默认模型</strong>
+                  <strong>{t("defaultModel")}</strong>
                   <span>{activeModelSummary}</span>
                 </span>
                 <span className="start-infra-right">
-                  <Tag>{step1Done ? "已配置" : "待配置"}</Tag>
+                  <Tag>{step1Done ? t("configured") : t("toConfigure")}</Tag>
                   <span aria-hidden="true">→</span>
                 </span>
               </button>
@@ -501,13 +531,15 @@ export function AdminStartPage({
                 onClick={() => onNavigate("/sandboxes")}
               >
                 <span className="start-infra-label">
-                  <strong>沙箱服务</strong>
+                  <strong>{t("navSandboxes")}</strong>
                   <span>
-                    {stats ? `${stats.sandboxes.active} 个活跃实例` : "查看沙箱供应商与路由策略"}
+                    {stats
+                      ? t("activeInstances", stats.sandboxes.active)
+                      : t("viewSandboxProviders")}
                   </span>
                 </span>
                 <span className="start-infra-right">
-                  <span>管理 →</span>
+                  <span>{t("manageArrow")}</span>
                 </span>
               </button>
             </li>
@@ -519,15 +551,19 @@ export function AdminStartPage({
                   onClick={() => onNavigate("/skills")}
                 >
                   <span className="start-infra-label">
-                    <strong>已发布 Skill</strong>
+                    <strong>{t("publishedSkillsTitle")}</strong>
                     <span>
                       {stats
-                        ? `共 ${stats.skills.published} 个已发布 · ${stats.skills.installed} 次安装`
-                        : "管理企业已发布 Skill"}
+                        ? t(
+                            "publishedSkillsSummary",
+                            stats.skills.published,
+                            stats.skills.installed,
+                          )
+                        : t("managePublishedSkills")}
                     </span>
                   </span>
                   <span className="start-infra-right">
-                    <span>管理 →</span>
+                    <span>{t("manageArrow")}</span>
                   </span>
                 </button>
               </li>
@@ -539,15 +575,16 @@ export function AdminStartPage({
                 onClick={() => onNavigate("/memory")}
               >
                 <span className="start-infra-label">
-                  <strong>记忆服务</strong>
+                  <strong>{t("navMemory")}</strong>
                   <span>
                     {activeMemoryEnabled
-                      ? (overview?.activeMemory?.configuration.displayName ?? "已启用长期记忆")
-                      : "未启用（按需开启长期记忆）"}
+                      ? (overview?.activeMemory?.configuration.displayName ??
+                        t("longTermMemoryEnabled"))
+                      : t("longTermMemoryDisabled")}
                   </span>
                 </span>
                 <span className="start-infra-right">
-                  <Tag>{activeMemoryEnabled ? "已启用" : "未启用"}</Tag>
+                  <Tag>{activeMemoryEnabled ? t("enabled") : t("notEnabled")}</Tag>
                   <span aria-hidden="true">→</span>
                 </span>
               </button>
@@ -559,15 +596,15 @@ export function AdminStartPage({
                 onClick={() => onNavigate("/runs")}
               >
                 <span className="start-infra-label">
-                  <strong>近 24 小时运行</strong>
+                  <strong>{t("runsLast24h")}</strong>
                   <span>
                     {stats
-                      ? `${stats.runs.succeeded24h} 次成功 · ${stats.runs.failed24h} 次失败`
-                      : "查看近期对话运行记录"}
+                      ? t("succeededFailedCounts", stats.runs.succeeded24h, stats.runs.failed24h)
+                      : t("viewRecentRuns")}
                   </span>
                 </span>
                 <span className="start-infra-right">
-                  <span>查看记录 →</span>
+                  <span>{t("viewRunsArrow")}</span>
                 </span>
               </button>
             </li>

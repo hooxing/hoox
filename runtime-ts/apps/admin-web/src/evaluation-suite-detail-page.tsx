@@ -1,3 +1,6 @@
+import { adminNotice, useAdminNotice, errorNotice } from "./i18n/notice.js";
+import { displayError } from "./admin-error-message.js";
+import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -72,12 +75,13 @@ function SessionSuiteDetail({
   readonly session: string;
   readonly sessionToken: string | undefined;
 }) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const purge = usePurgeEvaluationSession(session);
   const [activeTab, setActiveTab] = useState<"runs" | "cases">(defaultTab);
   const [accessRevoked, setAccessRevoked] = useState(false);
   const [editMetaOpen, setEditMetaOpen] = useState(false);
-  const [metaNotice, setMetaNotice] = useState<string>();
+  const [metaNotice, setMetaNotice] = useAdminNotice();
   const previousContentAccess = useRef<boolean | undefined>(undefined);
 
   const definitionsQuery = useQuery({
@@ -142,10 +146,13 @@ function SessionSuiteDetail({
   const agentNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const item of definitionsQuery.data?.items ?? []) {
-      map.set(item.definition.id, item.revision?.displayName ?? item.definition.id);
+      map.set(
+        item.definition.id,
+        item.revision?.displayName ?? (t === zh ? item.definition.id : t("agentNameUnavailable")),
+      );
     }
     return map;
-  }, [definitionsQuery.data]);
+  }, [definitionsQuery.data, t]);
 
   const contextRevisionMap = useAgentRevisionLabelMap({
     agents,
@@ -157,15 +164,15 @@ function SessionSuiteDetail({
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title="评测集详情"
-          description="查看用例和结果矩阵。"
-          parent={{ label: "评测集", onBack }}
+          title={t("suiteDetails")}
+          description={t("suiteDetailSubtitle")}
+          parent={{ label: t("evaluationSuites"), onBack }}
         />
         <Alert
           type="error"
           showIcon
-          title="会话失效或权限已变化，请重新登录并刷新。"
-          description="为保护评测正文与受保护附件，已立即清除本地正文缓存并中止在途下载。"
+          title={t("sessionExpiredSignInRefresh2")}
+          description={t("localCacheCleared")}
         />
       </div>
     );
@@ -175,15 +182,15 @@ function SessionSuiteDetail({
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title="评测集详情"
-          description="查看用例和结果矩阵。"
-          parent={{ label: "评测集", onBack }}
+          title={t("suiteDetails")}
+          description={t("suiteDetailSubtitle")}
+          parent={{ label: t("evaluationSuites"), onBack }}
         />
         <Alert
           type="error"
           showIcon
-          title={suiteQuery.error.message}
-          action={<Button onClick={() => void suiteQuery.refetch()}>重试</Button>}
+          title={displayError(suiteQuery.error, t)}
+          action={<Button onClick={() => void suiteQuery.refetch()}>{t("retry")}</Button>}
         />
       </div>
     );
@@ -193,7 +200,7 @@ function SessionSuiteDetail({
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <div className="eval-redesign-state">
-          <Spin aria-label="正在确认评测集权限与元数据" />
+          <Spin aria-label={t("confirmingSuitePermissions")} />
         </div>
       </div>
     );
@@ -215,29 +222,33 @@ function SessionSuiteDetail({
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
         title={suite.name}
-        parent={{ label: "评测集", onBack }}
+        parent={{ label: t("evaluationSuites"), onBack }}
         description={
           <>
             {suite.description && <>{suite.description} · </>}v{suite.contentVersion} ·{" "}
-            {suite.status === "active" ? "活跃" : "已归档"} · {suite.caseCount} 条用例
+            {suite.status === "active" ? t("active") : t("archived")}
+            {t("casesCountSuffix", suite.caseCount)}
             {suite.contentAccess && (
               <>
-                {" "}
-                · 评审模型：
+                {t("judgeModelPrefix", " ")}
                 {suite.reviewer ? (
-                  <span title={`评分标准：${suite.reviewer.rubric}`}>
-                    {suite.reviewer.model.providerKey} / {suite.reviewer.model.modelId}（版本{" "}
-                    {suite.reviewer.model.providerRevision}）
+                  <span title={t("gradingCriteria", suite.reviewer.rubric)}>
+                    {t(
+                      "modelVersionLabel",
+                      suite.reviewer.model.providerKey,
+                      suite.reviewer.model.modelId,
+                      " ",
+                      suite.reviewer.model.providerRevision,
+                    )}
                   </span>
                 ) : (
-                  "未配置"
+                  t("notConfigured")
                 )}
               </>
             )}
             {sharedAgentIds.length > 0 && (
               <>
-                {" "}
-                · {sharedAgentIds.length} 个 Agent 共用：
+                {t("usedByAgentsPrefix", " ", sharedAgentIds.length)}
                 {sharedAgentIds.map((id, index) => (
                   <span key={id}>
                     {index > 0 && "、"}
@@ -257,30 +268,30 @@ function SessionSuiteDetail({
         actions={
           <Space wrap>
             {!suite.contentAccess && (
-              <Tooltip title="可查看评测结果。当前账号无法查看用例正文、导入来源、附件或评审理由。">
-                <Button>只读脱敏视图</Button>
+              <Tooltip title={t("redactedViewNote")}>
+                <Button>{t("redactedReadOnlyView")}</Button>
               </Tooltip>
             )}
             {suite.permissions.canWrite && suite.status === "active" && (
-              <Button onClick={() => setEditMetaOpen(true)}>编辑评测集</Button>
+              <Button onClick={() => setEditMetaOpen(true)}>{t("editEvaluationSuite")}</Button>
             )}
             {suite.permissions.canLaunch && suite.status === "active" && (
               <Button
                 type="primary"
                 disabled={suite.caseCount === 0}
-                title={suite.caseCount === 0 ? "请先添加至少 1 条用例后再发起运行" : undefined}
+                title={suite.caseCount === 0 ? t("addCaseBeforeRun") : undefined}
                 onClick={() => onOpenLaunch(suite.suiteId)}
               >
-                发起运行
+                {t("startRun")}
               </Button>
             )}
           </Space>
         }
       />
       {contextAgent && (
-        <section className="eval-context-strip" aria-label="来源 Agent 上下文">
+        <section className="eval-context-strip" aria-label={t("sourceAgentContext")}>
           <div className="eval-context-strip-copy">
-            <span>来源 Agent：</span>
+            <span>{t("sourceAgentColon")}</span>
             <strong>{contextAgentName}</strong>
             {contextAgent.revisionId && (
               <RevisionLabel
@@ -289,13 +300,11 @@ function SessionSuiteDetail({
                 showCopy={false}
               />
             )}
-            <span className="eval-context-strip-hint">
-              · 点击「发起运行」将自动预填此目标，查看结果后可一键回详情发布
-            </span>
+            <span className="eval-context-strip-hint">{t("runPrefillsTargetHint")}</span>
           </div>
           {onOpenAgent && (
             <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
-              返回「{contextAgentName}」去发布 →
+              {t("backToPublishArrow", contextAgentName)}
             </Button>
           )}
         </section>
@@ -321,7 +330,7 @@ function SessionSuiteDetail({
         items={[
           {
             key: "runs",
-            label: "结果矩阵",
+            label: t("resultsMatrixTitle"),
             children: (
               <EvaluationMatrixPanel
                 api={api}
@@ -341,7 +350,7 @@ function SessionSuiteDetail({
           },
           {
             key: "cases",
-            label: `用例 (${suite.caseCount})`,
+            label: t("casesTabCount", suite.caseCount),
             children: (
               <EvaluationCasesPanel
                 api={api}
@@ -371,7 +380,7 @@ function SessionSuiteDetail({
           onAccessRevoked={revokeSession}
           onUpdated={async (updated) => {
             setEditMetaOpen(false);
-            setMetaNotice(`评测集元数据已更新至 v${updated.contentVersion}。`);
+            setMetaNotice(adminNotice("suiteMetadataUpdated", updated.contentVersion));
             await queryClient.invalidateQueries({
               queryKey: evaluationRedesignKey(session, "suite", suiteId),
             });
@@ -399,6 +408,7 @@ function EditSuiteMetaModal({
   readonly onAccessRevoked: () => void;
   readonly onUpdated: (updated: EvaluationSuiteDetail) => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const [name, setName] = useState(suite.name);
   const [description, setDescription] = useState(suite.description);
   const initialModelKey = suite.reviewer ? reviewerModelKey(suite.reviewer.model) : undefined;
@@ -406,7 +416,7 @@ function EditSuiteMetaModal({
   const [rubric, setRubric] = useState(suite.reviewer?.rubric ?? "");
   const [expectedVersion, setExpectedVersion] = useState(suite.contentVersion);
   const [conflictVersion, setConflictVersion] = useState<number>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
 
   const modelOptions = useMemo(() => {
     const entries = models.map((item) => ({
@@ -427,21 +437,26 @@ function EditSuiteMetaModal({
       entries.unshift({
         key: initialModelKey,
         model: suite.reviewer.model,
-        label: `${suite.reviewer.model.providerKey} · ${suite.reviewer.model.modelId} (rev ${suite.reviewer.model.providerRevision} · 当前已配置)`,
+        label: t(
+          "modelOptionConfigured",
+          suite.reviewer.model.providerKey,
+          suite.reviewer.model.modelId,
+          suite.reviewer.model.providerRevision,
+        ),
       });
     }
     return entries;
-  }, [models, suite.reviewer, initialModelKey]);
+  }, [models, suite.reviewer, initialModelKey, t]);
 
   const updateMutation = useMutation({
     gcTime: 0,
     mutationKey: evaluationRedesignKey(session, "update-suite-meta", suite.suiteId),
     mutationFn: () => {
       const trimmedName = name.trim();
-      if (!trimmedName) throw new Error("评测集名称不能为空");
+      if (!trimmedName) throw new Error(t("suiteNameRequired"));
       const matchedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
       if (matchedModel && rubric.trim().length === 0) {
-        throw new Error("配置评审模型时请填写评分标准");
+        throw new Error(t("criteriaRequiredWithJudge"));
       }
       return api.updateSuite(suite.suiteId, {
         expectedContentVersion: expectedVersion,
@@ -462,19 +477,19 @@ function EditSuiteMetaModal({
       }
       if (isContentVersionConflict(caught)) {
         setConflictVersion(caught.details.currentContentVersion);
-        setError(caught.message);
+        setError(errorNotice(caught));
         return;
       }
-      setError(caught instanceof Error ? caught.message : "更新评测集失败");
+      setError(errorNotice(caught, adminNotice("suiteUpdateError")));
     },
   });
 
   return (
     <Modal
       open
-      title="编辑评测集与默认评审配置"
-      okText="保存更新"
-      cancelText="取消"
+      title={t("editSuiteAndJudgeConfig")}
+      okText={t("saveUpdate")}
+      cancelText={t("cancel")}
       confirmLoading={updateMutation.isPending}
       onCancel={() => {
         if (!updateMutation.isPending) onClose();
@@ -486,28 +501,28 @@ function EditSuiteMetaModal({
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={12}>
         <div className="eval-field">
-          <span>评测集名称</span>
+          <span>{t("suiteName")}</span>
           <Input
-            aria-label="编辑评测集名称"
+            aria-label={t("editSuiteName")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </div>
         <div className="eval-field">
-          <span>用途说明</span>
+          <span>{t("purposeDescription")}</span>
           <Input.TextArea
-            aria-label="编辑评测集说明"
+            aria-label={t("editSuiteDescription")}
             rows={3}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
         </div>
         <div className="eval-field">
-          <span>默认评审模型</span>
+          <span>{t("defaultJudgeModel")}</span>
           <Select
-            aria-label="编辑评审模型"
+            aria-label={t("editJudgeModel")}
             allowClear
-            placeholder="不配置评审模型"
+            placeholder={t("noJudgeModel")}
             value={selectedModelKey}
             onChange={setSelectedModelKey}
             options={modelOptions.map((item) => ({
@@ -518,9 +533,9 @@ function EditSuiteMetaModal({
         </div>
         {selectedModelKey && (
           <div className="eval-field">
-            <span>通用评分标准</span>
+            <span>{t("generalGradingCriteria")}</span>
             <Input.TextArea
-              aria-label="编辑评分标准"
+              aria-label={t("editGradingCriteria")}
               rows={3}
               value={rubric}
               onChange={(event) => setRubric(event.target.value)}
@@ -531,8 +546,8 @@ function EditSuiteMetaModal({
           <Alert
             type="warning"
             showIcon
-            title={`版本冲突：服务端已更新至 v${conflictVersion}`}
-            description="当前输入已保留。请确认版本更新后点击下方按钮刷新预期版本再提交。"
+            title={t("versionConflictServerAt", conflictVersion)}
+            description={t("inputKeptRefreshVersion")}
             action={
               <Button
                 size="small"
@@ -543,7 +558,7 @@ function EditSuiteMetaModal({
                   setError(undefined);
                 }}
               >
-                同步最新版本 v{conflictVersion}
+                {t("syncLatestVersion", conflictVersion)}
               </Button>
             }
           />

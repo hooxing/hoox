@@ -7,6 +7,7 @@ export default defineConfig({
   timeout: 45000,
   workers: 1,
   use: {
+    locale: "zh-CN",
     baseURL: "http://127.0.0.1:4189",
     viewport: { width: 1440, height: 960 },
     screenshot: "only-on-failure",

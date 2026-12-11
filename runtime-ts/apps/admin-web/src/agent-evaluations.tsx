@@ -1,3 +1,6 @@
+import { errorNotice, adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { displayError } from "./admin-error-message.js";
+import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { AgentDefinitionDto, EvaluationBatchSummary } from "@hoox/protocol";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -236,13 +239,14 @@ function AgentInlineEvaluationSession(
     readonly identity: ReturnType<typeof useEvaluationSessionIdentity>;
   },
 ) {
+  const { t } = useAdminCopy();
   const guard = useEvaluationOperationGuard(
     props.identity.session,
     props.identity.sessionToken,
     props.isScopeCurrent,
   );
   if (guard.revoked) {
-    return <Alert type="error" showIcon title="会话失效或权限已变化，请重新登录并刷新。" />;
+    return <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh2")} />;
   }
   return <AgentInlineEvaluationForm {...props} guard={guard} />;
 }
@@ -271,6 +275,7 @@ function AgentInlineEvaluationForm({
   readonly identity: ReturnType<typeof useEvaluationSessionIdentity>;
   readonly guard: ReturnType<typeof useEvaluationOperationGuard>;
 }) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const testableRevisions = useMemo(
     () => revisions.filter((item) => item.status === "draft" || item.status === "published"),
@@ -292,8 +297,8 @@ function AgentInlineEvaluationForm({
   const [launchedSuiteIds, setLaunchedSuiteIds] = useState<readonly string[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>();
   const [revFilter, setRevFilter] = useState<string>("all");
-  const [launchError, setLaunchError] = useState<string>();
-  const [launchNotice, setLaunchNotice] = useState<string>();
+  const [launchError, setLaunchError] = useAdminNotice();
+  const [launchNotice, setLaunchNotice] = useAdminNotice();
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [activeCaseId, setActiveCaseId] = useState<string>();
 
@@ -399,12 +404,12 @@ function AgentInlineEvaluationForm({
     mutationFn: () =>
       guard.run(
         () => {
-          const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite());
+          const suite = requireLaunchableEvaluationSuite(suiteDetail && currentSuite(), t);
           if (
             definitionRevoked ||
             !testableRevisions.some((item) => item.id === selectedRevisionId)
           ) {
-            throw new Error("请先选择要验证的版本");
+            throw new Error(t("selectVersionToValidate"));
           }
           return write(() =>
             api.launchBatches(selectedSuiteId, {
@@ -425,9 +430,7 @@ function AgentInlineEvaluationForm({
           if (launchedBatch) {
             setSelectedBatchId(launchedBatch.batchId);
             setRevFilter("all");
-            setLaunchNotice(
-              `已发起评测（${suiteDetail?.name ?? selectedSuiteId}），结果将在下方实时更新。`,
-            );
+            setLaunchNotice(adminNotice("evaluationStarted", suiteDetail?.name ?? selectedSuiteId));
           }
           refreshBatches(selectedSuiteId);
         },
@@ -436,10 +439,10 @@ function AgentInlineEvaluationForm({
       if (!guard.isCurrent()) return;
       if (isContentVersionConflict(caught)) {
         setConflictVersion(caught.details.currentContentVersion);
-        setLaunchError(caught.message);
+        setLaunchError(errorNotice(caught));
         return;
       }
-      setLaunchError(caught instanceof Error ? caught.message : "发起评测失败，请稍后重试。");
+      setLaunchError(errorNotice(caught, adminNotice("evaluationStartError")));
     },
   });
 
@@ -501,7 +504,7 @@ function AgentInlineEvaluationForm({
                 item.batchId === batch.batchId && item.canCancel && isBatchActive(item.status),
             )
           ) {
-            throw new Error("该评测批次已不可取消，请刷新后重试。");
+            throw new Error(t("batchCannotCancel"));
           }
           return write(() => api.cancelBatch(batch.suiteId, batch.batchId));
         },
@@ -523,7 +526,7 @@ function AgentInlineEvaluationForm({
   const revisionFilterOptions = useMemo(() => {
     const revIds = [...new Set(batches.map((batch) => batch.target.revisionId))];
     return [
-      { label: `全部版本 (${batches.length})`, value: "all" },
+      { label: t("allVersionsCount", batches.length), value: "all" },
       ...revIds.map((revId) => {
         const sample = batches.find((batch) => batch.target.revisionId === revId);
         const rev = revisions.find((item) => item.id === revId);
@@ -531,23 +534,23 @@ function AgentInlineEvaluationForm({
         const status = rev?.status ?? info?.status ?? sample?.target.revisionStatus;
         const statusLabel =
           status === "published"
-            ? "已发布"
+            ? t("published")
             : status === "draft"
-              ? "草稿"
+              ? t("draft")
               : status === "revoked"
-                ? "已撤销"
+                ? t("revoked")
                 : "";
         const concise =
           rev !== undefined
-            ? `第 ${rev.revision} 版${statusLabel ? ` · ${statusLabel}` : ""}`
-            : formatRevisionLabel({ info, fallbackStatus: sample?.target.revisionStatus });
+            ? t("versionWithSuffix", rev.revision, statusLabel ? ` · ${statusLabel}` : "")
+            : formatRevisionLabel({ info, fallbackStatus: sample?.target.revisionStatus }, t);
         return {
           label: concise,
           value: revId,
         };
       }),
     ];
-  }, [batches, definitionId, revisionMap, revisions]);
+  }, [batches, definitionId, revisionMap, revisions, t]);
 
   const runningBatch = useMemo(
     () => batches.find((batch) => isBatchActive(batch.status)),
@@ -576,13 +579,10 @@ function AgentInlineEvaluationForm({
     <div className="agent-eval-panel">
       {/* 草稿温和推荐条（绝不阻挡）；已撤销 Agent 不可普通发布，隐藏此提示 */}
       {latestDraft && !definitionRevoked && (
-        <section className="agent-eval-guide-bar" aria-label="草稿推荐评测提示">
+        <section className="agent-eval-guide-bar" aria-label={t("draftEvaluationTipAria")}>
           <div className="agent-eval-guide-copy">
-            <strong>第 {latestDraft.revision} 版草稿待发布 · 建议先在下方跑一次评测</strong>
-            <span>
-              评测是推荐步骤而非强制门槛，无论是否评测或通过率高低，你都可以随时发布第{" "}
-              {latestDraft.revision} 版。
-            </span>
+            <strong>{t("draftPendingEvaluateFirst", latestDraft.revision)}</strong>
+            <span>{t("evaluationOptionalNote", " ", latestDraft.revision)}</span>
           </div>
           <Button
             size="small"
@@ -590,14 +590,14 @@ function AgentInlineEvaluationForm({
             title={baselineLockReason}
             onClick={() => onRequestPublish(latestDraft.id)}
           >
-            跳过评测，直接发布
+            {t("skipEvaluationPublish")}
           </Button>
         </section>
       )}
 
       {/* 区块 A：就地发起评测 */}
       <Card
-        title="就地发起评测"
+        title={t("evaluateHere")}
         extra={
           <Space wrap size={8}>
             {selectedSuiteId && onOpenSuite && (
@@ -611,7 +611,7 @@ function AgentInlineEvaluationForm({
                   })
                 }
               >
-                维护该评测集用例 →
+                {t("maintainSuiteCases")}
               </Button>
             )}
             {onOpenEvaluations && (
@@ -620,34 +620,32 @@ function AgentInlineEvaluationForm({
                 type="link"
                 onClick={() => onOpenEvaluations(definitionId, selectedRevisionId || undefined)}
               >
-                全部评测集 ↗
+                {t("allEvaluationSuites")}
               </Button>
             )}
           </Space>
         }
       >
         <Typography.Paragraph type="secondary" style={{ marginTop: 0, marginBottom: 14 }}>
-          评测集独立于 Agent，多个 Agent 可共用同一套评测集；运行结果归属当前 Agent 与对应版本。
+          {t("suitesIndependentNote")}
         </Typography.Paragraph>
 
         {activeSuitesError ? (
           <Alert
             type="error"
             showIcon
-            title={
-              activeSuitesError instanceof Error ? activeSuitesError.message : "无法读取评测集列表"
-            }
+            title={displayError(activeSuitesError, t, t("suitesLoadError"))}
           />
         ) : activeSuitesLoading ? (
-          <Spin aria-label="正在加载可用评测集" />
+          <Spin aria-label={t("loadingSuites")} />
         ) : activeSuites.length === 0 ? (
-          <Empty description="平台暂无活跃评测集">
+          <Empty description={t("noActiveSuites")}>
             {onOpenEvaluations && (
               <Button
                 type="primary"
                 onClick={() => onOpenEvaluations(definitionId, selectedRevisionId || undefined)}
               >
-                前往评测中心新建评测集
+                {t("createSuiteInEvaluations")}
               </Button>
             )}
           </Empty>
@@ -656,9 +654,9 @@ function AgentInlineEvaluationForm({
             <div className="agent-eval-launch-form">
               <div className="agent-eval-form-row">
                 <div className="eval-field">
-                  <span>选择要验证的版本</span>
+                  <span>{t("selectVersionToValidateLabel")}</span>
                   <Select
-                    aria-label="选择要验证的版本"
+                    aria-label={t("selectVersionToValidateLabel")}
                     style={{ width: "100%" }}
                     virtual={false}
                     value={selectedRevisionId || undefined}
@@ -667,17 +665,17 @@ function AgentInlineEvaluationForm({
                       const isCurrent = item.id === currentRevisionId;
                       return {
                         value: item.id,
-                        label: `${formatRevisionLabel({ info, fallbackStatus: item.status })}${isCurrent ? "（当前线上）" : ""}`,
-                        title: formatRevisionTooltip(info),
+                        label: `${formatRevisionLabel({ info, fallbackStatus: item.status }, t)}${isCurrent ? t("liveParen") : ""}`,
+                        title: formatRevisionTooltip(info, t),
                       };
                     })}
                     onChange={(value) => setSelectedRevisionId(value ?? "")}
                   />
                 </div>
                 <div className="eval-field">
-                  <span>选择独立评测集（可跨 Agent 共用）</span>
+                  <span>{t("selectSharedSuite")}</span>
                   <Select
-                    aria-label="选择独立评测集"
+                    aria-label={t("selectSuite")}
                     style={{ width: "100%" }}
                     showSearch={{ optionFilterProp: "label" }}
                     virtual={false}
@@ -686,7 +684,13 @@ function AgentInlineEvaluationForm({
                       const sharedCount = suite.usedDefinitionIds.length;
                       return {
                         value: suite.suiteId,
-                        label: `${suite.name}（v${suite.contentVersion} · ${suite.caseCount} 条用例${sharedCount > 0 ? ` · ${sharedCount} 个 Agent 共用` : ""}）`,
+                        label: t(
+                          "suiteOptionLabel",
+                          suite.name,
+                          suite.contentVersion,
+                          suite.caseCount,
+                          sharedCount > 0 ? t("sharedByAgents", sharedCount) : "",
+                        ),
                       };
                     })}
                     onChange={(value) => {
@@ -700,14 +704,13 @@ function AgentInlineEvaluationForm({
 
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
-                  真实执行提示：评测会在你的个人空间中真实调用模型与工具（不读取 Playground
-                  Mock），请确认外部工具对接安全环境。
+                  {t("realExecutionNotice")}
                 </Typography.Text>
                 <Space size={8} wrap>
                   <span className="agent-eval-concurrency-label">
-                    并发
+                    {t("concurrency")}
                     <InputNumber
-                      aria-label="最大并发数"
+                      aria-label={t("maxConcurrency")}
                       size="small"
                       min={1}
                       max={32}
@@ -722,9 +725,9 @@ function AgentInlineEvaluationForm({
                     disabled={!canLaunchSelected || writeLocked}
                     title={
                       suiteDetail && !suiteDetail.permissions.canLaunch
-                        ? "当前账号没有发起该评测集运行的权限"
+                        ? t("noPermissionRunSuite")
                         : suiteDetail && suiteDetail.caseCount === 0
-                          ? "该评测集暂无用例"
+                          ? t("suiteHasNoCases")
                           : undefined
                     }
                     onClick={() => {
@@ -733,7 +736,7 @@ function AgentInlineEvaluationForm({
                       launchMutation.mutate();
                     }}
                   >
-                    发起评测
+                    {t("startEvaluation")}
                   </Button>
                 </Space>
               </div>
@@ -752,7 +755,7 @@ function AgentInlineEvaluationForm({
                 <Alert
                   type="warning"
                   showIcon
-                  title={`评测集内容版本已更新至 v${conflictVersion}`}
+                  title={t("suiteContentUpdated", conflictVersion)}
                   action={
                     <Button
                       size="small"
@@ -762,7 +765,7 @@ function AgentInlineEvaluationForm({
                         void suiteDetailQuery.refetch();
                       }}
                     >
-                      刷新最新版本
+                      {t("refreshLatest")}
                     </Button>
                   }
                 />
@@ -776,20 +779,30 @@ function AgentInlineEvaluationForm({
                 <div className="agent-eval-running-banner" role="status">
                   <div className="agent-eval-running-head">
                     <strong>
-                      正在运行：{runningBatch.suiteName}（
-                      {formatRevisionLabel({
-                        info: lookupRevisionLabel(
-                          revisionMap,
-                          definitionId,
-                          runningBatch.target.revisionId,
+                      {t(
+                        "runningNow",
+                        runningBatch.suiteName,
+                        formatRevisionLabel(
+                          {
+                            info: lookupRevisionLabel(
+                              revisionMap,
+                              definitionId,
+                              runningBatch.target.revisionId,
+                            ),
+                            fallbackStatus: runningBatch.target.revisionStatus,
+                          },
+                          t,
                         ),
-                        fallbackStatus: runningBatch.target.revisionStatus,
-                      })}
-                      ）
+                      )}
                     </strong>
                     <span className="eval-mono">
-                      {runningBatch.passedCases} / {runningBatch.totalCases} 通过 ·{" "}
-                      {batchStatusLabels[runningBatch.status]}
+                      {t(
+                        "passedSummary",
+                        runningBatch.passedCases,
+                        runningBatch.totalCases,
+                        " ",
+                        batchStatusLabels(t)[runningBatch.status],
+                      )}
                     </span>
                   </div>
                   <Progress
@@ -810,83 +823,87 @@ function AgentInlineEvaluationForm({
             </div>
 
             {/* 发起前实时预检摘要 */}
-            <aside className="agent-eval-preview-box" aria-label="发起前预检摘要">
+            <aside className="agent-eval-preview-box" aria-label={t("preflightSummaryAria")}>
               <div className="agent-eval-preview-head">
-                <strong>发起前预检</strong>
+                <strong>{t("preflight")}</strong>
                 {suiteDetail && <Tag className="eval-mono">v{suiteDetail.contentVersion}</Tag>}
               </div>
 
               {suiteDetailQuery.isLoading ? (
-                <Spin size="small" aria-label="正在加载评测集预检" />
+                <Spin size="small" aria-label={t("loadingPreflight")} />
               ) : suiteDetail && !suiteDetail.permissions.canLaunch ? (
                 <Alert
                   type="warning"
                   showIcon
-                  title="当前账号无发起评测权限"
-                  description="需要具备正文读取权限的管理员账号与个人空间方可发起运行。"
+                  title={t("noPermissionStartEvaluation")}
+                  description={t("needAdminWithWorkspace")}
                 />
               ) : suiteDetail && suiteDetail.caseCount === 0 ? (
                 <Alert
                   type="info"
                   showIcon
-                  title="该评测集暂无有效用例"
-                  description="请先前往维护该评测集用例，添加至少 1 条用例后再发起评测。"
+                  title={t("suiteNoValidCases")}
+                  description={t("addCasesFirst")}
                 />
               ) : previewQuery.isFetching ? (
-                <Spin size="small" aria-label="正在预检评测批次" />
+                <Spin size="small" aria-label={t("preflightingBatch")} />
               ) : previewQuery.isError ? (
-                <Alert type="error" showIcon title={previewQuery.error.message} />
+                <Alert type="error" showIcon title={displayError(previewQuery.error, t)} />
               ) : previewQuery.data ? (
                 <>
                   <dl className="agent-eval-preview-dl">
                     <div>
-                      <dt>有效用例 / 运行数</dt>
+                      <dt>{t("validCasesRuns")}</dt>
                       <dd className="eval-mono">
-                        {previewQuery.data.totalCases} 条 / {previewQuery.data.totalRuns} 次运行
+                        {t(
+                          "casesAndRuns",
+                          previewQuery.data.totalCases,
+                          previewQuery.data.totalRuns,
+                        )}
                       </dd>
                     </div>
                     <div>
-                      <dt>评审方式</dt>
+                      <dt>{t("gradingMethod")}</dt>
                       <dd>
                         {suiteDetail?.contentAccess && suiteDetail.reviewer
                           ? `${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`
-                          : "确定性断言"}
+                          : t("deterministicAssertions")}
                       </dd>
                     </div>
                     <div>
-                      <dt>参考单次延迟</dt>
+                      <dt>{t("referenceLatency")}</dt>
                       <dd className="eval-mono">
                         {previewQuery.data.estimate
-                          ? `${formatLatencyMs(previewQuery.data.estimate.averageLatencyMs)} (${formatCoverageBadge(previewQuery.data.estimate.latencyCoverage)})`
-                          : "暂无历史参考"}
+                          ? `${formatLatencyMs(previewQuery.data.estimate.averageLatencyMs)} (${formatCoverageBadge(previewQuery.data.estimate.latencyCoverage, t)})`
+                          : t("noHistoryYet")}
                       </dd>
                     </div>
                     <div>
-                      <dt>参考 Token（输入/输出）</dt>
+                      <dt>{t("referenceTokens")}</dt>
                       <dd className="eval-mono">
                         {previewQuery.data.estimate
-                          ? formatUsageTokens(previewQuery.data.estimate.runUsage)
-                          : "暂无历史参考"}
+                          ? formatUsageTokens(previewQuery.data.estimate.runUsage, t)
+                          : t("noHistoryYet")}
                       </dd>
                     </div>
                   </dl>
                   {(previewQuery.data.missingTools ?? []).length === 0 ? (
-                    <div className="agent-eval-tool-note is-ok">
-                      当前所选版本已装配该评测集断言涉及的全部工具。
-                    </div>
+                    <div className="agent-eval-tool-note is-ok">{t("allToolsAssembled")}</div>
                   ) : (
                     <div className="agent-eval-tool-note is-warn" role="note">
-                      工具缺失预警：
+                      {t("missingToolsWarning")}
                       {(previewQuery.data.missingTools ?? [])
-                        .map((item) => `${item.toolName}（影响 ${item.affectedCaseCount} 条用例）`)
+                        .map((item) =>
+                          t("missingToolAffects", item.toolName, item.affectedCaseCount),
+                        )
                         .join("、")}
-                      。不阻止发起，结算时对应断言将判失败。
+                      {t("missingToolsNote")}
                     </div>
                   )}
                 </>
               ) : (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  选择版本与独立评测集后自动展示预检摘要。
+                  {t("preflightAutoShown")}
                 </Typography.Text>
               )}
             </aside>
@@ -897,12 +914,12 @@ function AgentInlineEvaluationForm({
       {/* 区块 B：就地查看当前 Agent 的评测结果 */}
       <Card
         className="agent-eval-card"
-        title="当前 Agent 的评测结果"
+        title={t("currentAgentResults")}
         extra={
           <Space wrap size={10}>
             {batches.length > 0 && revisionFilterOptions.length > 1 && (
               <Segmented
-                aria-label="按版本筛选评测批次"
+                aria-label={t("filterBatchesByVersion")}
                 size="small"
                 value={revFilter}
                 options={revisionFilterOptions}
@@ -921,22 +938,22 @@ function AgentInlineEvaluationForm({
                   })
                 }
               >
-                在评测中心多版本对比 →
+                {t("compareInEvaluations")}
               </Button>
             )}
           </Space>
         }
       >
         {batchesLoading ? (
-          <Spin aria-label="正在加载当前 Agent 的评测结果" />
+          <Spin aria-label={t("loadingAgentResults")} />
         ) : visibleBatches.length === 0 ? (
-          <Empty description="当前 Agent 尚无评测记录，可在上方选择评测集立即运行。" />
+          <Empty description={t("noEvaluationsYet")} />
         ) : (
           <div className="agent-eval-results-split">
             {/* 左栏：近期评测批次 */}
             <div className="agent-eval-batch-col">
               <div className="agent-muted-text" style={{ marginBottom: 8 }}>
-                点击批次，在右侧就地查看逐条用例结果
+                {t("clickBatchHint")}
               </div>
               <div className="agent-eval-batch-list">
                 {visibleBatches.map((batch) => {
@@ -984,14 +1001,14 @@ function AgentInlineEvaluationForm({
                                   : "default"
                           }
                         >
-                          {batchStatusLabels[batch.status]}
+                          {batchStatusLabels(t)[batch.status]}
                         </Tag>
                         <span className="agent-muted-text eval-mono">
-                          {batch.passedCases}/{batch.totalCases} 通过
+                          {t("passedFraction", batch.passedCases, batch.totalCases)}
                         </span>
                       </div>
                       <div className="agent-muted-text eval-mono">
-                        {formatTimestamp(batch.createdAt)}
+                        {formatTimestamp(batch.createdAt, localeOf(t))}
                       </div>
                     </button>
                   );
@@ -1026,13 +1043,15 @@ function AgentInlineEvaluationForm({
                               : "warning"
                           }
                         >
-                          通过 {selectedBatch.passedCases} / {selectedBatch.totalCases}（
-                          {formatPassRate(selectedBatch.passRate)}）
+                          {t(
+                            "passedFractionRate",
+                            selectedBatch.passedCases,
+                            selectedBatch.totalCases,
+                            formatPassRate(selectedBatch.passRate),
+                          )}
                         </Tag>
                       </Space>
-                      <span className="agent-muted-text">
-                        点击任意用例「查看明细」，就地查看失败断言比对与关键步骤轨迹。
-                      </span>
+                      <span className="agent-muted-text">{t("clickCaseDetailsHint")}</span>
                     </div>
                     <Space wrap size={8}>
                       {selectedBatch.canCancel && (
@@ -1043,7 +1062,7 @@ function AgentInlineEvaluationForm({
                           disabled={writeLocked}
                           onClick={() => cancelMutation.mutate(selectedBatch)}
                         >
-                          取消批次
+                          {t("cancelBatch")}
                         </Button>
                       )}
                       {canPublishSelectedBatch && selectedBatchRevision && (
@@ -1054,7 +1073,7 @@ function AgentInlineEvaluationForm({
                           title={baselineLockReason}
                           onClick={() => onRequestPublish(selectedBatchRevision.id)}
                         >
-                          接着发布第 {selectedBatchRevision.revision} 版
+                          {t("thenPublishVersion", selectedBatchRevision.revision)}
                         </Button>
                       )}
                     </Space>
@@ -1062,33 +1081,33 @@ function AgentInlineEvaluationForm({
 
                   {selectedBatchMatrixQuery.isLoading ? (
                     <div className="eval-redesign-state">
-                      <Spin aria-label="正在加载批次用例结果" />
+                      <Spin aria-label={t("loadingBatchResults")} />
                     </div>
                   ) : selectedBatchMatrixQuery.isError ? (
                     <Alert
                       type="error"
                       showIcon
-                      title={selectedBatchMatrixQuery.error.message}
+                      title={displayError(selectedBatchMatrixQuery.error, t)}
                       action={
                         <Button
                           size="small"
                           onClick={() => void selectedBatchMatrixQuery.refetch()}
                         >
-                          重试
+                          {t("retry")}
                         </Button>
                       }
                     />
                   ) : selectedRows.length === 0 ? (
-                    <Empty description="该批次暂无用例明细" />
+                    <Empty description={t("batchNoCaseDetails")} />
                   ) : (
                     <div className="eval-redesign-table-wrap">
-                      <table className="eval-redesign-table" aria-label="当前批次逐条用例结果">
+                      <table className="eval-redesign-table" aria-label={t("batchCaseResults")}>
                         <thead>
                           <tr>
-                            <th>用例名称</th>
-                            <th>状态</th>
-                            <th>评分</th>
-                            <th style={{ textAlign: "right" }}>操作</th>
+                            <th>{t("caseName")}</th>
+                            <th>{t("status")}</th>
+                            <th>{t("score")}</th>
+                            <th style={{ textAlign: "right" }}>{t("actions")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1120,7 +1139,7 @@ function AgentInlineEvaluationForm({
                                   <strong>{row.name}</strong>
                                 </td>
                                 <td>
-                                  <Tag color={outcomeColor}>{outcomeLabels[outcome]}</Tag>
+                                  <Tag color={outcomeColor}>{outcomeLabels(t)[outcome]}</Tag>
                                 </td>
                                 <td className="eval-mono">
                                   {cell?.score !== undefined ? cell.score.toFixed(2) : "—"}
@@ -1135,7 +1154,7 @@ function AgentInlineEvaluationForm({
                                       if (canOpen) setActiveCaseId(row.caseId);
                                     }}
                                   >
-                                    查看明细
+                                    {t("viewDetailsPlain")}
                                   </Button>
                                 </td>
                               </tr>
@@ -1302,7 +1321,8 @@ export function AgentPublishModal({
   readonly loadTargetBrowserEnabled?: (() => Promise<boolean>) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
 }) {
-  const [submitError, setSubmitError] = useState<string>();
+  const { t } = useAdminCopy();
+  const [submitError, setSubmitError] = useAdminNotice();
 
   const latestEvaluation = useQuery({
     queryKey: agentSessionKey(session, "publish-eval-reference", definitionId, revisionId),
@@ -1318,7 +1338,7 @@ export function AgentPublishModal({
     if (open) {
       setSubmitError(undefined);
     }
-  }, [open]);
+  }, [open, setSubmitError]);
 
   const revisionMap = useMemo(() => buildRevisionLabelMap(revisions ?? []), [revisions]);
   const targetRevisionInfo = lookupRevisionLabel(revisionMap, definitionId, revisionId);
@@ -1357,7 +1377,7 @@ export function AgentPublishModal({
     gcTime: 0,
     mutationFn: () =>
       write(() => {
-        if (targetRevoked) throw new Error("已撤销版本不可发布。");
+        if (targetRevoked) throw new Error(t("revokedNotPublishable"));
         return api.publishRevision(definitionId, revisionId, { expectedGeneration });
       }),
     onSuccess: async (result) => {
@@ -1368,23 +1388,23 @@ export function AgentPublishModal({
       if (isAuthDenied(caught)) {
         return;
       }
-      setSubmitError(caught instanceof Error ? caught.message : "发布失败，请稍后重试。");
+      setSubmitError(errorNotice(caught, adminNotice("publishError")));
     },
   });
 
   const modalTitle = targetSummary
     ? isRepublishHistory
-      ? `确认重新发布第 ${targetSummary.revision} 版`
-      : `确认发布第 ${targetSummary.revision} 版草稿`
-    : "确认发布版本";
+      ? t("confirmRepublishVersion", targetSummary.revision)
+      : t("confirmPublishDraftVersion", targetSummary.revision)
+    : t("confirmPublishVersion");
 
   return (
     <Modal
       open={open}
       title={modalTitle}
       width={600}
-      okText="确认发布"
-      cancelText="取消"
+      okText={t("confirmPublish")}
+      cancelText={t("cancel")}
       confirmLoading={publishMutation.isPending}
       okButtonProps={{
         disabled: writeLocked || targetRevoked || Boolean(effectiveBrowserBlockedSummary),
@@ -1411,8 +1431,8 @@ export function AgentPublishModal({
           </Space>
           <div className="agent-muted-text">
             {targetSummary?.versionNotes?.trim()
-              ? `版本说明：${targetSummary.versionNotes.trim()}`
-              : "未填写版本说明"}
+              ? t("versionNoteLabel", targetSummary.versionNotes.trim())
+              : t("noVersionNote")}
           </div>
         </div>
 
@@ -1420,7 +1440,7 @@ export function AgentPublishModal({
           <Alert
             type="warning"
             showIcon
-            title="当前生效的沙箱模板不支持浏览器能力，暂不可发布"
+            title={t("browserTemplateBlocksPublish")}
             description={effectiveBrowserBlockedSummary}
             action={
               onOpenSandboxSettings && (
@@ -1431,7 +1451,7 @@ export function AgentPublishModal({
                     onOpenSandboxSettings();
                   }}
                 >
-                  前往沙箱服务
+                  {t("goToSandboxService")}
                 </Button>
               )
             }
@@ -1440,14 +1460,18 @@ export function AgentPublishModal({
 
         {/* 最近评测结果参考卡片（永不阻挡发布） */}
         {latestEvaluation.isLoading ? (
-          <Spin size="small" aria-label="正在加载最近评测结果参考" />
+          <Spin size="small" aria-label={t("loadingRecentEvaluation")} />
         ) : targetRevisionBatch ? (
           isBatchActive(targetRevisionBatch.status) ? (
             <Alert
               type="info"
               showIcon
-              title={`评测参考：第 ${targetSummary?.revision ?? ""} 版有一条「${targetRevisionBatch.suiteName}」评测正在运行中`}
-              description="评测结果仅作参考，不阻挡发布。你可直接确认发布，或稍后在「评测」页签查看完成结果。"
+              title={t(
+                "evaluationRunningNote",
+                targetSummary?.revision ?? "",
+                targetRevisionBatch.suiteName,
+              )}
+              description={t("evaluationAdvisoryNote")}
             />
           ) : targetRevisionBatch.status === "completed" &&
             targetRevisionBatch.totalCases > 0 &&
@@ -1455,8 +1479,14 @@ export function AgentPublishModal({
             <Alert
               type="success"
               showIcon
-              title={`评测参考：最近一次「${targetRevisionBatch.suiteName}」全部通过（${targetRevisionBatch.passedCases}/${targetRevisionBatch.totalCases} · ${formatPassRate(targetRevisionBatch.passRate)}）`}
-              description="校验结果良好，确认后将立即发布上线。"
+              title={t(
+                "latestAllPassed",
+                targetRevisionBatch.suiteName,
+                targetRevisionBatch.passedCases,
+                targetRevisionBatch.totalCases,
+                formatPassRate(targetRevisionBatch.passRate),
+              )}
+              description={t("validationGoodPublishNow")}
               action={
                 onOpenSuite && (
                   <Button
@@ -1467,7 +1497,7 @@ export function AgentPublishModal({
                       onOpenSuite(targetRevisionBatch.suiteId);
                     }}
                   >
-                    查看明细
+                    {t("viewDetailsPlain")}
                   </Button>
                 )
               }
@@ -1476,8 +1506,14 @@ export function AgentPublishModal({
             <Alert
               type="warning"
               showIcon
-              title={`评测参考：最近一次「${targetRevisionBatch.suiteName}」通过 ${targetRevisionBatch.passedCases}/${targetRevisionBatch.totalCases} 条用例（${formatPassRate(targetRevisionBatch.passRate)}）`}
-              description="评测结果仅作参考，不阻挡发布。你可以直接确认发布，或取消后调整配置再重评。"
+              title={t(
+                "latestPassedPartial",
+                targetRevisionBatch.suiteName,
+                targetRevisionBatch.passedCases,
+                targetRevisionBatch.totalCases,
+                formatPassRate(targetRevisionBatch.passRate),
+              )}
+              description={t("evaluationAdvisoryNote2")}
               action={
                 onOpenSuite && (
                   <Button
@@ -1488,7 +1524,7 @@ export function AgentPublishModal({
                       onOpenSuite(targetRevisionBatch.suiteId);
                     }}
                   >
-                    查看明细
+                    {t("viewDetailsPlain")}
                   </Button>
                 )
               }
@@ -1498,8 +1534,8 @@ export function AgentPublishModal({
           <Alert
             type="info"
             showIcon
-            title="评测参考：未查到该版本的最近评测结果（不影响直接发布）"
-            description="评测是推荐步骤而非强制门槛。"
+            title={t("noEvaluationForVersion")}
+            description={t("evaluationRecommendedNote")}
             action={
               onGoToEvaluations && (
                 <Button
@@ -1510,7 +1546,7 @@ export function AgentPublishModal({
                     onGoToEvaluations();
                   }}
                 >
-                  去评测
+                  {t("runEvaluation")}
                 </Button>
               )
             }
@@ -1520,9 +1556,9 @@ export function AgentPublishModal({
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {currentPublishedRevision !== undefined
             ? isRepublishHistory
-              ? `确认后将把历史第 ${targetSummary?.revision ?? ""} 版重新设为当前线上版本（替换第 ${currentPublishedRevision} 版）。`
-              : `发布后将立即替换线上第 ${currentPublishedRevision} 版生效。随时可在「版本与发布」页签查看或重新发布任意未撤销版本。`
-            : "发布后将立即按当前开放范围对终端用户生效。随时可在「版本与发布」页签查看或重新发布任意未撤销版本。"}
+              ? t("republishConsequence", targetSummary?.revision ?? "", currentPublishedRevision)
+              : t("publishReplacesLive", currentPublishedRevision)
+            : t("publishTakesEffect")}
         </Typography.Text>
 
         {submitError && <Alert type="error" showIcon title={submitError} />}

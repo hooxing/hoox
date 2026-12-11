@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   type SaveWebToolsConfiguration,
@@ -10,7 +11,7 @@ import {
 } from "@hoox/protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { adminErrorMessage } from "./admin-error-message.js";
+import { adminErrorMessage, operationDetail } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
 import {
   AdminControlApi,
@@ -99,22 +100,19 @@ function formatProviderRouteHint(
   provider: WebProvider,
   savedConfigured: boolean,
   keyDraft: ProviderKeyDraft,
+  t: AdminTranslate = zh,
 ): string {
-  const name = webProviderDisplayName(provider);
+  const name = webProviderDisplayName(provider, t);
   if (keyDraft.clearing) {
-    return `已标记清除 ${name} 密钥，启用状态下不可清除当前所选供应商密钥。`;
+    return t("keyMarkedClearedBlocked", name);
   }
   if (keyDraft.input.trim() !== "") {
-    return savedConfigured
-      ? `将替换为新输入的 ${name} 密钥，点击页头「保存并生效」后生效。`
-      : `已填入 ${name} 密钥，点击页头「保存并生效」后启用。`;
+    return savedConfigured ? t("keyWillBeReplaced", name) : t("keyEnteredWillEnable", name);
   }
   if (savedConfigured) {
-    return role === "search"
-      ? `使用 ${name} 搜索公网资料并返回来源摘要。`
-      : `使用 ${name} 提取公网网页正文为 Markdown。`;
+    return role === "search" ? t("searchToolWith", name) : t("fetchToolWith", name);
   }
-  return `需在下方填入 ${name} 的 API Key 才可启用。`;
+  return t("keyRequiredToEnable", name);
 }
 
 function RefreshIcon() {
@@ -278,6 +276,7 @@ export function WebToolsWorkspace({
 }: {
   readonly api?: Partial<WebToolsApiContract>;
 }) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const stageRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
@@ -311,7 +310,7 @@ export function WebToolsWorkspace({
     queryKey: WEB_TOOLS_QUERY_KEY,
     queryFn: () => {
       if (typeof api.getWebToolsConfiguration !== "function") {
-        throw new AdminApiError("网页工具配置接口不可用。", 503, true);
+        throw new AdminApiError(t("webToolsApiUnavailable"), 503, true);
       }
       return api.getWebToolsConfiguration();
     },
@@ -441,7 +440,7 @@ export function WebToolsWorkspace({
         const provider = k.startsWith("apiKey:") ? (k.slice(7) as WebProvider) : undefined;
         if (
           provider !== undefined &&
-          v.startsWith("启用状态下") &&
+          v.startsWith(t("whenEnabled")) &&
           provider !== nextSearch &&
           provider !== nextFetch
         ) {
@@ -492,7 +491,7 @@ export function WebToolsWorkspace({
 
     let apiKeyToSend: string | undefined;
     if (trimmedInput !== "") {
-      const check = validateWebApiKeyInput(trimmedInput, true);
+      const check = validateWebApiKeyInput(trimmedInput, true, t);
       if (!check.ok) {
         setErrors((current) => ({ ...current, [fieldKey]: check.error }));
         setFocusedField(fieldKey);
@@ -546,7 +545,8 @@ export function WebToolsWorkspace({
             [operation]: {
               operation,
               ok: true,
-              message: operation === "search" ? "搜索连接测试通过" : "抓取连接测试通过",
+              message:
+                operation === "search" ? t("searchConnectionPassed") : t("fetchConnectionPassed"),
               usedUnsavedKey: apiKeyToSend !== undefined,
             },
           },
@@ -578,7 +578,7 @@ export function WebToolsWorkspace({
           [operation]: {
             operation,
             ok: false,
-            message: adminErrorMessage(reason),
+            message: adminErrorMessage(reason, t),
             usedUnsavedKey: apiKeyToSend !== undefined,
           },
         },
@@ -620,7 +620,7 @@ export function WebToolsWorkspace({
       if (firstField === undefined) firstField = field;
     };
 
-    const countCheck = validateDefaultResultCount(draft.defaultResultCount);
+    const countCheck = validateDefaultResultCount(draft.defaultResultCount, t);
     if (!countCheck.ok) {
       mark("defaultResultCount", countCheck.error);
     }
@@ -631,7 +631,7 @@ export function WebToolsWorkspace({
       if (keyDraft.clearing) {
         apiKeyUpdates[provider] = null;
       } else if (keyDraft.input.trim() !== "") {
-        const keyCheck = validateWebApiKeyInput(keyDraft.input, true);
+        const keyCheck = validateWebApiKeyInput(keyDraft.input, true, t);
         if (!keyCheck.ok) {
           mark(`apiKey:${provider}`, keyCheck.error);
         } else {
@@ -650,18 +650,18 @@ export function WebToolsWorkspace({
         ) {
           continue;
         }
-        const name = webProviderDisplayName(provider);
+        const name = webProviderDisplayName(provider, t);
         const roleLabel =
           missingForSearch && missingForFetch
-            ? "网页搜索与网页抓取"
+            ? t("searchAndFetch")
             : missingForSearch
-              ? "网页搜索"
-              : "网页抓取";
+              ? t("webSearch")
+              : t("webFetch");
         mark(
           `apiKey:${provider}`,
           draft.keys[provider].clearing
-            ? `启用状态下已选「${name}」用于${roleLabel}，不可清除其密钥。`
-            : `启用状态下已选「${name}」用于${roleLabel}，请先填写 API Key。`,
+            ? t("keyCannotClearWhileEnabled", name, roleLabel)
+            : t("keyRequiredWhileEnabled", name, roleLabel),
         );
       }
     }
@@ -710,13 +710,11 @@ export function WebToolsWorkspace({
         }
         return next;
       });
-      showToast(
-        saved.enabled ? "网页工具配置已保存并生效。" : "网页工具配置已保存（当前已关闭）。",
-      );
+      showToast(saved.enabled ? t("webToolsSaved") : t("webToolsSavedOff"));
     } catch (reason) {
       setSaveBanner({
-        title: "保存失败",
-        detail: adminErrorMessage(reason),
+        title: t("saveError"),
+        detail: adminErrorMessage(reason, t),
       });
     } finally {
       setSaving(false);
@@ -732,8 +730,8 @@ export function WebToolsWorkspace({
     <main className="wt-page">
       <div className="admin-page agent-page-wide workspace-page wt-stage" ref={stageRef}>
         <WorkspacePageHead
-          title="网页工具"
-          description="配置 Agent 的网页搜索与正文抓取服务，保存后立即生效。"
+          title={t("webTools")}
+          description={t("webToolsSubtitle")}
           actions={
             <>
               {" "}
@@ -744,7 +742,7 @@ export function WebToolsWorkspace({
                 onClick={() => void handleRefresh()}
               >
                 {refreshing ? <LoaderIcon /> : <RefreshIcon />}
-                <span>刷新</span>
+                <span>{t("refresh")}</span>
               </button>
               {isDirty && (
                 <button
@@ -753,7 +751,7 @@ export function WebToolsWorkspace({
                   disabled={saving}
                   onClick={handleReset}
                 >
-                  还原更改
+                  {t("revertChanges")}
                 </button>
               )}
               {draft && serverConfig && hasReadApi && (
@@ -763,7 +761,7 @@ export function WebToolsWorkspace({
                   className="admin-btn admin-btn-primary"
                   disabled={saving}
                 >
-                  {saving ? "正在保存…" : "保存并生效"}
+                  {saving ? t("saving") : t("saveAndApply")}
                 </button>
               )}
             </>
@@ -776,8 +774,8 @@ export function WebToolsWorkspace({
               <div className="mc-inline-alert-lead">
                 <AlertCircleIcon />
                 <div>
-                  <strong>需要平台管理员权限</strong>
-                  <p>网页工具配置及供应商密钥仅平台管理员可查看或修改。</p>
+                  <strong>{t("platformAdminRequired")}</strong>
+                  <p>{t("webToolsAdminOnly")}</p>
                 </div>
               </div>
             </section>
@@ -786,9 +784,11 @@ export function WebToolsWorkspace({
               <div className="mc-inline-alert-lead">
                 <AlertCircleIcon />
                 <div>
-                  <strong>无法读取网页工具配置</strong>
+                  <strong>{t("webToolsLoadError")}</strong>
                   <p>
-                    {hasReadApi ? adminErrorMessage(configQuery.error) : "控制面接口暂不可用。"}
+                    {hasReadApi
+                      ? adminErrorMessage(configQuery.error, t)
+                      : t("controlApiUnavailable")}
                   </p>
                 </div>
               </div>
@@ -798,15 +798,15 @@ export function WebToolsWorkspace({
                   className="mc-btn mc-btn-xs"
                   onClick={() => void handleRefresh()}
                 >
-                  重试
+                  {t("retry")}
                 </button>
               )}
             </section>
           )
         ) : serverConfig === undefined || draft === undefined ? (
-          <section className="mc-default-model-bar is-empty" aria-label="网页工具加载状态">
+          <section className="mc-default-model-bar is-empty" aria-label={t("webToolsLoadingAria")}>
             <LoaderIcon />
-            <span>正在读取网页工具配置…</span>
+            <span>{t("loadingWebToolsConfig")}</span>
           </section>
         ) : (
           <form
@@ -829,7 +829,7 @@ export function WebToolsWorkspace({
                   className="mc-btn mc-btn-xs"
                   onClick={() => setSaveBanner(undefined)}
                 >
-                  关闭
+                  {t("close")}
                 </button>
               </div>
             )}
@@ -844,31 +844,39 @@ export function WebToolsWorkspace({
                     </span>
                     <div className="wt-master-copy">
                       <div className="mc-provider-title-row">
-                        <h2>平台网页工具</h2>
+                        <h2>{t("platformWebTools")}</h2>
                         <span className="admin-pill admin-pill-muted">
-                          {draft.enabled ? "已启用" : "已关闭"}
+                          {draft.enabled ? t("enabled") : t("statusOff")}
                         </span>
-                        {isDirty && <span className="mc-tag mc-tag-warning">未保存</span>}
+                        {isDirty && <span className="mc-tag mc-tag-warning">{t("unsaved")}</span>}
                       </div>
                       <p className="wt-master-desc">
                         {draft.enabled
-                          ? `当前路由：${formatWebToolsActiveSummary({
-                              ...serverConfig,
-                              enabled: draft.enabled,
-                              searchProvider: draft.searchProvider,
-                              fetchProvider: draft.fetchProvider,
-                            })}`
-                          : "关闭期间，所有 Agent 均不会装配网页搜索或网页抓取工具。"}
+                          ? t(
+                              "currentRoute",
+                              formatWebToolsActiveSummary(
+                                {
+                                  ...serverConfig,
+                                  enabled: draft.enabled,
+                                  searchProvider: draft.searchProvider,
+                                  fetchProvider: draft.fetchProvider,
+                                },
+                                t,
+                              ),
+                            )
+                          : t("webToolsOffNote")}
                       </p>
                     </div>
                   </div>
                   <label className="wt-switch-control">
-                    <span className="wt-switch-text">{draft.enabled ? "已开启" : "已关闭"}</span>
+                    <span className="wt-switch-text">
+                      {draft.enabled ? t("statusOn") : t("statusOff")}
+                    </span>
                     <span className="wt-switch">
                       <input
                         type="checkbox"
                         role="switch"
-                        aria-label="启用网页工具"
+                        aria-label={t("enableWebTools")}
                         aria-checked={draft.enabled}
                         checked={draft.enabled}
                         disabled={saving}
@@ -879,7 +887,7 @@ export function WebToolsWorkspace({
                             setErrors((current) => {
                               const next: Record<string, string> = {};
                               for (const [k, v] of Object.entries(current)) {
-                                if (!v.startsWith("启用状态下")) next[k] = v;
+                                if (!v.startsWith(t("whenEnabled"))) next[k] = v;
                               }
                               return next;
                             });
@@ -896,11 +904,11 @@ export function WebToolsWorkspace({
                 <div className="mc-form-grid-2">
                   <div className="mc-field">
                     <label className="mc-field-label" htmlFor="wt-search-provider">
-                      <span>搜索供应商（web_search）</span>
+                      <span>{t("searchProviderWebSearch")}</span>
                     </label>
                     <select
                       id="wt-search-provider"
-                      aria-label="搜索供应商"
+                      aria-label={t("searchProvider")}
                       className="mc-select"
                       value={draft.searchProvider ?? ""}
                       disabled={saving}
@@ -914,17 +922,19 @@ export function WebToolsWorkspace({
                         clearUnselectedEnabledErrors(next, draft.fetchProvider);
                       }}
                     >
-                      <option value="">不启用搜索（仅提供网页抓取）</option>
-                      {WEB_PROVIDER_CATALOG.map((provider) => {
+                      <option value="">{t("noSearchFetchOnly")}</option>
+                      {WEB_PROVIDER_CATALOG(t).map((provider) => {
                         const keyDraft = draft.keys[provider.id];
                         const statusText = formatWebProviderKeyOptionStatus(
                           serverConfig.configuredProviders[provider.id],
                           keyDraft.input,
                           keyDraft.clearing,
+                          t,
                         );
                         return (
                           <option key={provider.id} value={provider.id}>
-                            {provider.displayName}（{statusText}）
+                            {provider.displayName}
+                            {t === zh ? `（${statusText}）` : ` (${statusText})`}
                           </option>
                         );
                       })}
@@ -939,23 +949,24 @@ export function WebToolsWorkspace({
                       }`}
                     >
                       {draft.searchProvider === null
-                        ? "未选搜索供应商时，仅向 Agent 提供网页抓取（web_fetch）。"
+                        ? t("noSearchProviderNote")
                         : formatProviderRouteHint(
                             "search",
                             draft.searchProvider,
                             serverConfig.configuredProviders[draft.searchProvider],
                             draft.keys[draft.searchProvider],
+                            t,
                           )}
                     </p>
                   </div>
 
                   <div className="mc-field">
                     <label className="mc-field-label" htmlFor="wt-fetch-provider">
-                      <span>抓取供应商（web_fetch）</span>
+                      <span>{t("fetchProviderWebFetch")}</span>
                     </label>
                     <select
                       id="wt-fetch-provider"
-                      aria-label="抓取供应商"
+                      aria-label={t("fetchProvider")}
                       className="mc-select"
                       value={draft.fetchProvider ?? ""}
                       disabled={saving}
@@ -969,17 +980,19 @@ export function WebToolsWorkspace({
                         clearUnselectedEnabledErrors(draft.searchProvider, next);
                       }}
                     >
-                      <option value="">内置抓取（免费，无需 API Key）</option>
+                      <option value="">{t("builtinFetchFree")}</option>
                       {WEB_FETCH_PROVIDERS.map((providerId) => {
                         const keyDraft = draft.keys[providerId];
                         const statusText = formatWebProviderKeyOptionStatus(
                           serverConfig.configuredProviders[providerId],
                           keyDraft.input,
                           keyDraft.clearing,
+                          t,
                         );
                         return (
                           <option key={providerId} value={providerId}>
-                            {webProviderDisplayName(providerId)}（{statusText}）
+                            {webProviderDisplayName(providerId, t)}
+                            {t === zh ? `（${statusText}）` : ` (${statusText})`}
                           </option>
                         );
                       })}
@@ -994,12 +1007,13 @@ export function WebToolsWorkspace({
                       }`}
                     >
                       {draft.fetchProvider === null
-                        ? "内置 HTTP + Readability + Markdown 抓取静态公网页面，无需 API Key；百度仅支持搜索。"
+                        ? t("builtinFetchHint")
                         : formatProviderRouteHint(
                             "fetch",
                             draft.fetchProvider,
                             serverConfig.configuredProviders[draft.fetchProvider],
                             draft.keys[draft.fetchProvider],
+                            t,
                           )}
                     </p>
                   </div>
@@ -1008,9 +1022,9 @@ export function WebToolsWorkspace({
                 <div className="wt-count-field-row">
                   <div className="mc-field wt-count-field">
                     <label className="mc-field-label" htmlFor="wt-default-result-count">
-                      <span>默认搜索结果数</span>
+                      <span>{t("defaultSearchResults")}</span>
                       <span className="mc-field-label-sub">
-                        1–{WEB_MAX_RESULT_COUNT} 条，缺省 {WEB_DEFAULT_RESULT_COUNT}
+                        {t("resultsRange", WEB_MAX_RESULT_COUNT, WEB_DEFAULT_RESULT_COUNT)}
                       </span>
                     </label>
                     <div className="wt-count-input-group">
@@ -1036,7 +1050,7 @@ export function WebToolsWorkspace({
                           setDraft((current) =>
                             current ? { ...current, defaultResultCount: nextValue } : current,
                           );
-                          if (validateDefaultResultCount(nextValue).ok) {
+                          if (validateDefaultResultCount(nextValue, t).ok) {
                             clearFieldError("defaultResultCount");
                           }
                         }}
@@ -1059,7 +1073,7 @@ export function WebToolsWorkspace({
                                 clearFieldError("defaultResultCount");
                               }}
                             >
-                              {count} 条
+                              {t("resultsCount", count)}
                             </button>
                           );
                         })}
@@ -1071,7 +1085,7 @@ export function WebToolsWorkspace({
                         message={errors.defaultResultCount}
                       />
                     ) : (
-                      <p className="mc-field-hint">模型调用 web_search 未指定条数时采用此值。</p>
+                      <p className="mc-field-hint">{t("defaultResultsNote")}</p>
                     )}
                   </div>
                 </div>
@@ -1081,13 +1095,13 @@ export function WebToolsWorkspace({
             {/* 区块标题：供应商连接 */}
             <div className="wt-section-heading">
               <div>
-                <h2 className="admin-section-title">供应商连接</h2>
-                <p>密钥加密保存。可先验证新密钥，再保存更改。</p>
+                <h2 className="admin-section-title">{t("providerConnection")}</h2>
+                <p>{t("keyEncryptedVerifyFirst")}</p>
               </div>
             </div>
 
             <div className="mc-provider-stack">
-              {WEB_PROVIDER_CATALOG.map((provider) => {
+              {WEB_PROVIDER_CATALOG(t).map((provider) => {
                 const savedConfigured = serverConfig.configuredProviders[provider.id];
                 const keyDraft = draft.keys[provider.id];
                 const fieldKey = `apiKey:${provider.id}`;
@@ -1106,11 +1120,11 @@ export function WebToolsWorkspace({
                   serverConfig.enabled && serverConfig.fetchProvider === provider.id;
                 const activeRoleTag =
                   usedForSearch && usedForFetch
-                    ? "当前搜索与抓取"
+                    ? t("currentSearchAndFetch")
                     : usedForSearch
-                      ? "当前搜索"
+                      ? t("currentSearch")
                       : usedForFetch
-                        ? "当前抓取"
+                        ? t("currentFetch")
                         : undefined;
                 const hasError =
                   fieldErr !== undefined || visibleTestResults.some((item) => !item.ok);
@@ -1118,23 +1132,23 @@ export function WebToolsWorkspace({
                 const disabledTestTitle = willBeConfigured
                   ? undefined
                   : keyDraft.clearing
-                    ? "已标记清除密钥，请先撤销清除或输入新密钥"
-                    : "请先输入 API Key";
+                    ? t("clearKeyMarkedFirst")
+                    : t("enterApiKeyFirst");
                 const keyStateLabel = keyDraft.clearing
-                  ? "待清除密钥"
+                  ? t("keyToBeCleared")
                   : keyDraft.input.trim() !== ""
                     ? savedConfigured
-                      ? "待替换密钥"
-                      : "待保存密钥"
+                      ? t("keyToBeReplaced")
+                      : t("keyToBeSaved")
                     : savedConfigured
-                      ? "已加密保存"
-                      : "未配置密钥";
+                      ? t("savedEncrypted")
+                      : t("noKeyConfigured");
 
                 return (
                   <article
                     key={provider.id}
                     className={`mc-provider-card${hasError ? " has-card-error" : ""}`}
-                    aria-label={`${provider.displayName} 网页工具配置`}
+                    aria-label={t("webToolsConfigOf", provider.displayName)}
                   >
                     <div className="wt-provider-card-body">
                       <div className="wt-provider-card-head">
@@ -1150,7 +1164,9 @@ export function WebToolsWorkspace({
                                 <span className="admin-pill admin-pill-lime">{activeRoleTag}</span>
                               )}
                               <span className="mc-tag mc-tag-muted">
-                                {provider.supportsFetch ? "搜索 · 抓取" : "仅搜索"}
+                                {provider.supportsFetch
+                                  ? t("searchAndFetchLabel")
+                                  : t("searchOnly")}
                               </span>
                             </div>
                             <span className="mc-provider-subline">{provider.summary}</span>
@@ -1172,12 +1188,14 @@ export function WebToolsWorkspace({
                         <div className="mc-field">
                           <div className="mc-field-label">
                             <span>API Key</span>
-                            <span className="mc-field-label-sub">已加密保存，不回显明文</span>
+                            <span className="mc-field-label-sub">
+                              {t("storedEncryptedNotShown")}
+                            </span>
                           </div>
                           <div className="mc-secret-masked-row">
                             <span className="mc-secret-masked-value">
                               <LockIcon />
-                              <span>已加密保存（••••••••）</span>
+                              <span>{t("storedEncryptedMasked")}</span>
                             </span>
                             <div className="wt-secret-row-actions">
                               <button
@@ -1195,7 +1213,7 @@ export function WebToolsWorkspace({
                                   setPendingFocus(fieldKey);
                                 }}
                               >
-                                更换
+                                {t("replace")}
                               </button>
                               <button
                                 type="button"
@@ -1212,7 +1230,7 @@ export function WebToolsWorkspace({
                                   clearFieldError(fieldKey);
                                 }}
                               >
-                                清除
+                                {t("clearSearch")}
                               </button>
                             </div>
                           </div>
@@ -1223,7 +1241,7 @@ export function WebToolsWorkspace({
                             <span>API Key</span>
                           </div>
                           <div className="wt-secret-clearing-row">
-                            <span>将在点击「保存并生效」后清除已保存密钥</span>
+                            <span>{t("savedKeyWillBeCleared")}</span>
                             <div className="wt-secret-row-actions">
                               <button
                                 type="button"
@@ -1238,7 +1256,7 @@ export function WebToolsWorkspace({
                                   clearFieldError(fieldKey);
                                 }}
                               >
-                                撤销清除
+                                {t("undoClear")}
                               </button>
                               <button
                                 type="button"
@@ -1255,7 +1273,7 @@ export function WebToolsWorkspace({
                                   setPendingFocus(fieldKey);
                                 }}
                               >
-                                输入新密钥
+                                {t("enterNewKey")}
                               </button>
                             </div>
                           </div>
@@ -1286,7 +1304,7 @@ export function WebToolsWorkspace({
                                   clearFieldError(fieldKey);
                                 }}
                               >
-                                保留原密钥
+                                {t("keepExistingKey")}
                               </button>
                             )}
                           </div>
@@ -1305,7 +1323,7 @@ export function WebToolsWorkspace({
                               aria-describedby={fieldErr ? `wt-${provider.id}-key-err` : undefined}
                               placeholder={
                                 savedConfigured
-                                  ? "输入新 API Key 以替换，留空则保留原密钥"
+                                  ? t("enterNewApiKeyToReplace")
                                   : provider.keyPlaceholder
                               }
                               value={keyDraft.input}
@@ -1321,7 +1339,7 @@ export function WebToolsWorkspace({
                                   fieldErr !== undefined &&
                                   (nextValue.trim() === ""
                                     ? !draft.enabled || (!usedForSearch && !usedForFetch)
-                                    : validateWebApiKeyInput(nextValue, true).ok)
+                                    : validateWebApiKeyInput(nextValue, true, t).ok)
                                 ) {
                                   clearFieldError(fieldKey);
                                 }
@@ -1341,10 +1359,10 @@ export function WebToolsWorkspace({
                               className="mc-secret-eye-btn"
                               aria-label={
                                 keyDraft.showKey
-                                  ? `隐藏 ${provider.displayName} API Key`
-                                  : `显示 ${provider.displayName} API Key`
+                                  ? t("hideProviderApiKey", provider.displayName)
+                                  : t("showProviderApiKey", provider.displayName)
                               }
-                              title={keyDraft.showKey ? "隐藏" : "显示"}
+                              title={keyDraft.showKey ? t("hide") : t("show")}
                               onClick={() =>
                                 updateKeyDraft(provider.id, (current) => ({
                                   ...current,
@@ -1358,9 +1376,7 @@ export function WebToolsWorkspace({
                           {fieldErr ? (
                             <FieldError id={`wt-${provider.id}-key-err`} message={fieldErr} />
                           ) : (
-                            <p className="mc-field-hint">
-                              密钥经服务端加密存入数据库，保存后不回显明文。
-                            </p>
+                            <p className="mc-field-hint">{t("keyEncryptedNote")}</p>
                           )}
                         </div>
                       )}
@@ -1376,7 +1392,7 @@ export function WebToolsWorkspace({
                             onClick={() => void handleTestConnection(provider.id, "search")}
                           >
                             {testingSearch && <LoaderIcon />}
-                            <span>{testingSearch ? "正在测试搜索…" : "测试搜索"}</span>
+                            <span>{testingSearch ? t("testingSearch") : t("testSearch")}</span>
                           </button>
                           {provider.supportsFetch && (
                             <button
@@ -1387,18 +1403,18 @@ export function WebToolsWorkspace({
                               onClick={() => void handleTestConnection(provider.id, "fetch")}
                             >
                               {testingFetch && <LoaderIcon />}
-                              <span>{testingFetch ? "正在测试抓取…" : "测试抓取"}</span>
+                              <span>{testingFetch ? t("testingFetch") : t("testFetch")}</span>
                             </button>
                           )}
                         </div>
                         <span className="mc-field-hint">
                           {keyDraft.clearing
-                            ? "已标记清除密钥，撤销清除或输入新密钥后可测试"
+                            ? t("keyMarkedClearedNoTest")
                             : keyDraft.input.trim() !== ""
-                              ? "将使用当前输入框密钥测试，不会自动保存"
+                              ? t("testsCurrentInputKey")
                               : savedConfigured
-                                ? "使用已保存密钥测试连接"
-                                : "输入密钥后即可先测试再保存"}
+                                ? t("testWithSavedKey")
+                                : t("enterKeyToTest")}
                         </span>
                       </div>
 
@@ -1416,29 +1432,31 @@ export function WebToolsWorkspace({
                                   <div className="wt-test-result-title">
                                     <strong>
                                       {testResult.ok
-                                        ? testResult.message
-                                        : `${testResult.operation === "search" ? "搜索" : "抓取"}连接测试失败`}
+                                        ? operationDetail(testResult.message, testResult.code, t)
+                                        : t(
+                                            "providerConnectionNotPassed",
+                                            testResult.operation === "search"
+                                              ? t("searchAction")
+                                              : t("fetchAction"),
+                                          )}
                                     </strong>
                                     {!testResult.ok && testResult.code !== undefined && (
                                       <span className="mc-tag wt-test-error-tag">
                                         {formatWebTestErrorBadge(
                                           testResult.code,
                                           testResult.upstreamStatus,
+                                          t,
                                         )}
                                       </span>
                                     )}
                                     {testResult.usedUnsavedKey && (
-                                      <span className="mc-tag mc-tag-muted">未保存密钥</span>
+                                      <span className="mc-tag mc-tag-muted">{t("unsavedKey")}</span>
                                     )}
                                   </div>
                                   {testResult.ok ? (
-                                    testResult.usedUnsavedKey && (
-                                      <p>
-                                        验证的是当前输入框中的密钥，请点击页头「保存并生效」持久化。
-                                      </p>
-                                    )
+                                    testResult.usedUnsavedKey && <p>{t("unsavedKeyNote")}</p>
                                   ) : (
-                                    <p>{testResult.message}</p>
+                                    <p>{operationDetail(testResult.message, testResult.code, t)}</p>
                                   )}
                                 </div>
                               </div>

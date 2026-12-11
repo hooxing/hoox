@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh } from "./i18n/copy.js";
 import {
   WEB_MAX_RESULT_COUNT,
   WEB_TOOL_NAMES,
@@ -24,38 +25,39 @@ export interface WebProviderMeta {
   readonly keyPlaceholder: string;
 }
 
-export const WEB_PROVIDER_CATALOG: readonly WebProviderMeta[] = [
-  {
-    id: "deepseek",
-    displayName: "DeepSeek",
-    mark: "D",
-    avatarClass: "is-deepseek",
-    supportsSearch: true,
-    supportsFetch: true,
-    summary: "支持公网搜索（Search）与网页抓取（Fetch）",
-    keyPlaceholder: "粘贴 DeepSeek API Key（如 sk-...）",
-  },
-  {
-    id: "baidu",
-    displayName: "百度千帆",
-    mark: "百",
-    avatarClass: "is-baidu",
-    supportsSearch: true,
-    supportsFetch: false,
-    summary: "支持百度千帆 AI 网页搜索（仅支持搜索，不支持抓取）",
-    keyPlaceholder: "粘贴百度千帆 API Key（如 bce-v3/...）",
-  },
-  {
-    id: "tavily",
-    displayName: "Tavily",
-    mark: "T",
-    avatarClass: "is-tavily",
-    supportsSearch: true,
-    supportsFetch: true,
-    summary: "支持公网搜索（Search）与网页抓取（Extract）",
-    keyPlaceholder: "粘贴 Tavily API Key（如 tvly-...）",
-  },
-] as const;
+export const WEB_PROVIDER_CATALOG = (t: AdminTranslate = zh): readonly WebProviderMeta[] =>
+  [
+    {
+      id: "deepseek",
+      displayName: "DeepSeek",
+      mark: "D",
+      avatarClass: "is-deepseek",
+      supportsSearch: true,
+      supportsFetch: true,
+      summary: t("tavilyOrSearchFetchHint"),
+      keyPlaceholder: t("pasteDeepseekKey"),
+    },
+    {
+      id: "baidu",
+      displayName: t("baiduQianfan"),
+      mark: t("baiduInitial"),
+      avatarClass: "is-baidu",
+      supportsSearch: true,
+      supportsFetch: false,
+      summary: t("baiduSearchOnlyHint"),
+      keyPlaceholder: t("pasteBaiduKey"),
+    },
+    {
+      id: "tavily",
+      displayName: "Tavily",
+      mark: "T",
+      avatarClass: "is-tavily",
+      supportsSearch: true,
+      supportsFetch: true,
+      summary: t("searchExtractHint"),
+      keyPlaceholder: t("pasteTavilyKey"),
+    },
+  ] as const;
 
 export const WEB_FETCH_PROVIDERS: readonly WebFetchProvider[] = ["deepseek", "tavily"] as const;
 
@@ -65,22 +67,23 @@ export interface WebToolCatalogItem {
   readonly description: string;
 }
 
-const WEB_TOOL_META_BY_NAME: Readonly<Record<WebToolName, WebToolCatalogItem>> = {
+const WEB_TOOL_META_BY_NAME = (
+  t: AdminTranslate = zh,
+): Readonly<Record<WebToolName, WebToolCatalogItem>> => ({
   web_search: {
     name: "web_search",
-    label: "搜索网页",
-    description: "搜索公网资料并返回带来源 URL 的标题与摘要。",
+    label: t("stepSearchWeb"),
+    description: t("searchToolDescription"),
   },
   web_fetch: {
     name: "web_fetch",
-    label: "读取网页",
-    description: "提取公网网页的 Markdown 正文，不运行浏览器脚本。",
+    label: t("stepReadWebPage"),
+    description: t("fetchToolDescription"),
   },
-};
+});
 
-export const WEB_TOOL_CATALOG: readonly WebToolCatalogItem[] = WEB_TOOL_NAMES.map(
-  (name) => WEB_TOOL_META_BY_NAME[name],
-);
+export const WEB_TOOL_CATALOG = (t: AdminTranslate = zh): readonly WebToolCatalogItem[] =>
+  WEB_TOOL_NAMES.map((name) => WEB_TOOL_META_BY_NAME(t)[name]);
 
 export function isWebToolName(value: string): value is WebToolName {
   return (WEB_TOOL_NAMES as readonly string[]).includes(value);
@@ -125,12 +128,15 @@ export function countBuiltinToolAvailability(
   return { effectiveLimit, inactiveLimit, effectiveSelected, preselectedInactive };
 }
 
-export function formatBuiltinToolsLegend(counts: BuiltinToolAvailabilityCounts): string {
-  const base = `已选 ${counts.effectiveSelected} / ${counts.effectiveLimit} 平台可用`;
+export function formatBuiltinToolsLegend(
+  counts: BuiltinToolAvailabilityCounts,
+  t: AdminTranslate = zh,
+): string {
+  const base = t("selectedAvailableOnPlatform", counts.effectiveSelected, counts.effectiveLimit);
   if (counts.preselectedInactive > 0) {
-    return `内置工具（${base}，另预选 ${counts.preselectedInactive} 项未生效）`;
+    return t("builtinToolsWithInactive", base, counts.preselectedInactive);
   }
-  return `内置工具（${base}）`;
+  return t("builtinToolsLabel", base);
 }
 
 /** 区分下拉选项中的已持久化 Key 与未保存草稿状态，避免输入未保存 Key 时误标「已配 Key」。 */
@@ -138,36 +144,47 @@ export function formatWebProviderKeyOptionStatus(
   savedConfigured: boolean,
   input: string,
   clearing: boolean,
+  t: AdminTranslate = zh,
 ): string {
-  if (clearing) return "待清除 Key";
-  if (input.trim() !== "") return savedConfigured ? "待替换 Key" : "待保存 Key";
-  return savedConfigured ? "已配 Key" : "未配 Key";
+  if (clearing) return t("keyToClear");
+  if (input.trim() !== "") return savedConfigured ? t("keyToReplace") : t("keyToSave");
+  return savedConfigured ? t("keyConfiguredShort") : t("keyMissingShort");
 }
 
-export function webProviderDisplayName(provider: WebProvider): string {
-  return WEB_PROVIDER_CATALOG.find((item) => item.id === provider)?.displayName ?? provider;
+export function webProviderDisplayName(provider: WebProvider, t: AdminTranslate = zh): string {
+  return WEB_PROVIDER_CATALOG(t).find((item) => item.id === provider)?.displayName ?? provider;
 }
 
-export function webFetchModeLabel(provider: WebFetchProvider | null): string {
-  return provider === null ? "内置抓取" : webProviderDisplayName(provider);
+export function webFetchModeLabel(
+  provider: WebFetchProvider | null,
+  t: AdminTranslate = zh,
+): string {
+  return provider === null ? t("builtinFetch") : webProviderDisplayName(provider, t);
 }
 
-export function formatWebToolsActiveSummary(config: WebToolsConfiguration): string {
-  if (!config.enabled) return "已关闭";
-  const fetchLabel = webFetchModeLabel(config.fetchProvider);
+export function formatWebToolsActiveSummary(
+  config: WebToolsConfiguration,
+  t: AdminTranslate = zh,
+): string {
+  if (!config.enabled) return t("statusOff");
+  const fetchLabel = webFetchModeLabel(config.fetchProvider, t);
   if (config.searchProvider === null) {
-    return `仅网页抓取（${fetchLabel}）`;
+    return t("fetchOnlyProvider", fetchLabel);
   }
-  return `搜索：${webProviderDisplayName(config.searchProvider)} · 抓取：${fetchLabel}`;
+  return t("searchAndFetchSummary", webProviderDisplayName(config.searchProvider, t), fetchLabel);
 }
 
-export function validateWebApiKeyInput(raw: string, required: boolean): FieldValidationResult {
-  const base = validateApiKeyInput(raw, required);
+export function validateWebApiKeyInput(
+  raw: string,
+  required: boolean,
+  t: AdminTranslate = zh,
+): FieldValidationResult {
+  const base = validateApiKeyInput(raw, required, t);
   if (!base.ok) return base;
   if (base.value.length > WEB_API_KEY_MAX_LENGTH) {
     return {
       ok: false,
-      error: `API Key 长度不能超过 ${WEB_API_KEY_MAX_LENGTH} 个字符。`,
+      error: t("apiKeyTooLong", WEB_API_KEY_MAX_LENGTH),
     };
   }
   return base;
@@ -175,14 +192,15 @@ export function validateWebApiKeyInput(raw: string, required: boolean): FieldVal
 
 export function validateDefaultResultCount(
   raw: string,
+  t: AdminTranslate = zh,
 ): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string } {
   const trimmed = raw.trim();
   if (trimmed === "" || !/^\d+$/u.test(trimmed)) {
-    return { ok: false, error: `请输入 1 至 ${WEB_MAX_RESULT_COUNT} 之间的整数。` };
+    return { ok: false, error: t("enterIntegerRange", WEB_MAX_RESULT_COUNT) };
   }
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > WEB_MAX_RESULT_COUNT) {
-    return { ok: false, error: `默认返回条数需在 1 至 ${WEB_MAX_RESULT_COUNT} 之间。` };
+    return { ok: false, error: t("defaultResultsRange", WEB_MAX_RESULT_COUNT) };
   }
   return { ok: true, value: parsed };
 }
@@ -190,20 +208,21 @@ export function validateDefaultResultCount(
 export function formatWebTestErrorBadge(
   code: WebToolsTestErrorCode,
   upstreamStatus?: number,
+  t: AdminTranslate = zh,
 ): string {
   switch (code) {
     case "KEY_MISSING":
-      return "未配置密钥";
+      return t("noKeyConfigured");
     case "UPSTREAM_HTTP":
-      if (upstreamStatus === undefined) return "上游错误";
+      if (upstreamStatus === undefined) return t("upstreamError");
       return upstreamStatus >= 200 && upstreamStatus < 300
-        ? `HTTP ${upstreamStatus} 业务错误`
+        ? t("httpBusinessError", upstreamStatus)
         : `HTTP ${upstreamStatus}`;
     case "UPSTREAM_NETWORK":
-      return "网络错误";
+      return t("networkError");
     case "UPSTREAM_TIMEOUT":
-      return "请求超时";
+      return t("requestTimeout");
     case "INVALID_RESPONSE":
-      return "响应异常";
+      return t("badResponse");
   }
 }

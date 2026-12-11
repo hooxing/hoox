@@ -1,3 +1,4 @@
+import { type AdminMessageKey, legacy } from "./i18n/message.js";
 import { resolvePackagePaths } from "./api.js";
 
 const maxEntrypointBytes = 64 * 1024;
@@ -16,8 +17,8 @@ export interface SkillMetadataPrefill {
 }
 
 export class SkillMetadataError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(readonly copyKey: AdminMessageKey) {
+    super(legacy(copyKey));
     this.name = "SkillMetadataError";
   }
 }
@@ -28,18 +29,18 @@ export async function extractSkillMetadataPrefill(
   const packagePaths = resolvePackagePaths(files);
   const entrypointIndex = packagePaths.indexOf("SKILL.md");
   if (entrypointIndex < 0) {
-    throw new SkillMetadataError("尚未找到根级 SKILL.md，无法自动识别元数据。");
+    throw new SkillMetadataError("skillMdMissingRoot");
   }
   const entrypoint = files[entrypointIndex];
   if (entrypoint === undefined || entrypoint.size === 0 || entrypoint.size > maxEntrypointBytes) {
-    throw new SkillMetadataError("SKILL.md 为空或超过 64 KiB，无法自动识别元数据。");
+    throw new SkillMetadataError("skillMdEmptyOrLarge");
   }
 
   let markdown: string;
   try {
     markdown = new TextDecoder("utf-8", { fatal: true }).decode(await entrypoint.arrayBuffer());
   } catch {
-    throw new SkillMetadataError("SKILL.md 不是严格 UTF-8 文本，无法自动识别元数据。");
+    throw new SkillMetadataError("skillMdNotUtf8");
   }
   return prefillFromSkillMarkdown(markdown);
 }
@@ -47,7 +48,7 @@ export async function extractSkillMetadataPrefill(
 export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill {
   const metadata = parseFrontmatter(markdown);
   if (metadata === undefined) {
-    throw new SkillMetadataError("SKILL.md 未包含可识别的 YAML Front Matter。");
+    throw new SkillMetadataError("skillMdNoFrontMatter");
   }
 
   const name = bounded(metadata.name, 200);
@@ -67,12 +68,12 @@ export function prefillFromSkillMarkdown(markdown: string): SkillMetadataPrefill
   });
   const labels = Object.freeze(
     [
-      [canonicalKey, "规范键"],
-      [displayName, "显示名称"],
-      [publisher, "发布者"],
-      [description, "描述"],
-      [sourceUrl, "上游仓库地址"],
-      [sourceRevision, "上游提交/版本"],
+      [canonicalKey, legacy("canonicalKeyShort")],
+      [displayName, legacy("displayName")],
+      [publisher, legacy("publisher")],
+      [description, legacy("toolDescription")],
+      [sourceUrl, legacy("upstreamRepoUrl")],
+      [sourceRevision, legacy("upstreamCommitOrVersion")],
     ]
       .filter(([value]) => value !== undefined)
       .map(([, label]) => label as string),
@@ -179,4 +180,23 @@ export function safeSourceUrl(
   } catch {
     return undefined;
   }
+}
+
+const metadataFields = {
+  canonicalKey: "canonicalKeyShort",
+  displayName: "displayName",
+  publisher: "publisher",
+  description: "toolDescription",
+  sourceUrl: "upstreamRepoUrl",
+  sourceRevision: "upstreamCommitOrVersion",
+} satisfies Record<keyof SkillMetadataPrefill["values"], AdminMessageKey>;
+
+export function skillMetadataLabels(
+  prefill: SkillMetadataPrefill,
+  translate: (key: AdminMessageKey) => string,
+): string {
+  return (Object.keys(metadataFields) as (keyof typeof metadataFields)[])
+    .filter((key) => prefill.values[key] !== undefined)
+    .map((key) => translate(metadataFields[key]))
+    .join(translate === legacy ? "、" : ", ");
 }

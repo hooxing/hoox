@@ -70,7 +70,7 @@ license: Apache-2.0
   it("缺少根级入口或 Front Matter 时给出稳定提示", async () => {
     await expect(
       extractSkillMetadataPrefill([fileWithBody("# Skill", "docx/references/guide.md")]),
-    ).rejects.toEqual(new SkillMetadataError("尚未找到根级 SKILL.md，无法自动识别元数据。"));
+    ).rejects.toEqual(new SkillMetadataError("skillMdMissingRoot"));
     expect(() => prefillFromSkillMarkdown("# Skill")).toThrow(
       "SKILL.md 未包含可识别的 YAML Front Matter。",
     );

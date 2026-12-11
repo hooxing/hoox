@@ -1,3 +1,4 @@
+import { type AdminMessageKey, legacy } from "./i18n/message.js";
 import type {
   AdminUserAppFeatureSettings,
   IdentityAdminConfigurationDto,
@@ -115,7 +116,7 @@ function readStringArray(value: unknown): readonly string[] | undefined {
 
 export function normalizeUserAppSettings(raw: unknown): UserAppSettingsDto {
   if (!isAdminUserApp(raw)) {
-    throw new AdminApiError("后台控制服务返回了无法识别的用户端设置。", 502, true);
+    throw new AdminApiError(legacy("userAppSettingsUnrecognized"), 502, true);
   }
   return {
     enabled: raw.enabled,
@@ -154,7 +155,7 @@ export function isBoundToUserAppConflict(error: unknown): boolean {
 }
 
 export function formatBoundAgentConflictMessage(): string {
-  return "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。";
+  return legacy("agentUsedByUserAppSwitch");
 }
 
 export const DEFAULT_CUSTOM_OIDC_SCOPES: readonly string[] = ["openid", "profile", "email"];
@@ -201,7 +202,7 @@ export function readCustomOidcConfiguration(
         : DEFAULT_CUSTOM_OIDC_SCOPES;
   return {
     enabled: raw.enabled === true,
-    displayName: readString(raw.displayName) ?? "企业统一登录",
+    displayName: readString(raw.displayName) ?? legacy("enterpriseSso"),
     protocol,
     ...(issuerUrl === undefined ? {} : { issuerUrl }),
     ...(authorizationUrl === undefined ? {} : { authorizationUrl }),
@@ -283,13 +284,13 @@ export const DEFAULT_ADMIN_USER_APP_FEATURES: UserAppFeatures = Object.freeze({
 });
 
 /** 后台展示用户端五项开关时的统一名称；功能面板与设置摘要共用，避免文案分叉。 */
-export const USER_APP_FEATURE_LABELS: Readonly<Record<keyof UserAppFeatures, string>> =
+export const USER_APP_FEATURE_LABELS: Readonly<Record<keyof UserAppFeatures, AdminMessageKey>> =
   Object.freeze({
-    teams: "团队",
-    personalization: "个性化",
-    cloudDrive: "云盘",
-    scheduledTasks: "定时任务",
-    skillCenter: "技能中心",
+    teams: "teams",
+    personalization: "personalization",
+    cloudDrive: "drive",
+    scheduledTasks: "scheduledTasks",
+    skillCenter: "skillsCenter",
   });
 
 export const DEFAULT_TEAM_POLICY: TeamPolicy = Object.freeze({

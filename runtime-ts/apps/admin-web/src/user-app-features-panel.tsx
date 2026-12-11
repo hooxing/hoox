@@ -1,3 +1,5 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { PageAction } from "./platform-page.js";
 import {
   AppstoreOutlined,
@@ -23,53 +25,54 @@ import {
   type UserAppFeatures,
 } from "./user-app-api.js";
 
-const SECONDARY_FEATURES: readonly {
+const SECONDARY_FEATURES = (
+  t: AdminTranslate = zh,
+): readonly {
   readonly key: Exclude<keyof UserAppFeatures, "teams">;
   readonly title: string;
   readonly icon: ReactNode;
   readonly onDescription: string;
   readonly offDescription: string;
-}[] = [
+}[] => [
   {
     key: "personalization",
-    title: USER_APP_FEATURE_LABELS.personalization,
+    title: t(USER_APP_FEATURE_LABELS.personalization),
     icon: <ControlOutlined />,
-    onDescription: "允许用户配置个人偏好（开启团队时可配置团队偏好），并在后续对话中自动生效。",
-    offDescription:
-      "已关闭：用户端隐藏个性化入口，用户的个性化偏好不再带入对话（不影响开发者配置的 Agent 指令）；已有内容保留，重新开启后原样恢复。",
+    onDescription: t("personalizationOn"),
+    offDescription: t("personalizationOff"),
   },
   {
     key: "cloudDrive",
-    title: USER_APP_FEATURE_LABELS.cloudDrive,
+    title: t(USER_APP_FEATURE_LABELS.cloudDrive),
     icon: <CloudOutlined />,
-    onDescription: "允许用户在云盘中浏览、检索与导入跨对话的历史文件与交付物。",
-    offDescription:
-      "已关闭：用户端隐藏云盘入口并停用跨对话历史文件浏览与导入；当前对话附件、交付物与工作区照常；已有数据保留，重新开启后原样恢复。",
+    onDescription: t("driveOn"),
+    offDescription: t("driveOff"),
   },
   {
     key: "scheduledTasks",
-    title: USER_APP_FEATURE_LABELS.scheduledTasks,
+    title: t(USER_APP_FEATURE_LABELS.scheduledTasks),
     icon: <CalendarOutlined />,
-    onDescription: "允许用户创建按计划自动执行的定时任务。",
-    offDescription:
-      "已关闭：用户端隐藏定时任务入口，已有定时任务暂停不再执行；重新开启后错过的循环任务不补跑，错过的一次性任务补跑一次。",
+    onDescription: t("scheduledTasksOn"),
+    offDescription: t("scheduledTasksOff"),
   },
   {
     key: "skillCenter",
-    title: USER_APP_FEATURE_LABELS.skillCenter,
+    title: t(USER_APP_FEATURE_LABELS.skillCenter),
     icon: <AppstoreOutlined />,
-    onDescription: "允许用户在技能中心浏览、安装与管理技能。",
-    offDescription:
-      "已关闭：用户端隐藏技能中心入口并停用用户/团队自行安装的技能；开发者给 Agent 配置的技能照常；已有数据保留，重新开启后原样恢复。",
+    onDescription: t("skillsCenterOn"),
+    offDescription: t("skillsCenterOff"),
   },
 ];
 
-function candidateLabel(candidate: TeamCreatorCandidateDto | undefined): string {
+function candidateLabel(
+  candidate: TeamCreatorCandidateDto | undefined,
+  t: AdminTranslate = zh,
+): string {
   const name = candidate?.displayName?.trim();
   if (name) return name;
   const email = candidate?.email?.trim();
   if (email) return email.split("@")[0] ?? email;
-  return "已选用户";
+  return t("selectedUsers");
 }
 
 export function UserAppFeaturesPanel({
@@ -85,6 +88,7 @@ export function UserAppFeaturesPanel({
   readonly onReload: () => Promise<void>;
   readonly onGoToMailSettings: () => void;
 }) {
+  const { t } = useAdminCopy();
   const formId = useId();
   const isDegraded = settings.degraded === true;
   const [features, setFeatures] = useState<UserAppFeatures>(settings.features);
@@ -102,13 +106,13 @@ export function UserAppFeaturesPanel({
     () => new Map(),
   );
   const [loadingCandidates, setLoadingCandidates] = useState(false);
-  const [candidatesError, setCandidatesError] = useState<string>();
+  const [candidatesError, setCandidatesError] = useAdminNotice();
   const [saving, setSaving] = useState(false);
   const controlsDisabled = saving || isDegraded;
-  const [validationError, setValidationError] = useState<string>();
-  const [saveError, setSaveError] = useState<string>();
+  const [validationError, setValidationError] = useAdminNotice();
+  const [saveError, setSaveError] = useAdminNotice();
   const [conflictDetected, setConflictDetected] = useState(false);
-  const [saveNotice, setSaveNotice] = useState<string>();
+  const [saveNotice, setSaveNotice] = useAdminNotice();
   const pendingRequestRef = useRef<{
     readonly fingerprint: string;
     readonly requestId: string;
@@ -125,7 +129,7 @@ export function UserAppFeaturesPanel({
     setConflictDetected(false);
     setSaveError(undefined);
     setValidationError(undefined);
-  }, [settings]);
+  }, [settings, setSaveError, setValidationError]);
 
   // 当选择「只有指定用户能创建」时，从专用 team-creators 路由加载可选活跃登录账号。
   useEffect(() => {
@@ -153,9 +157,7 @@ export function UserAppFeaturesPanel({
           })
           .catch((reason: unknown) => {
             if (!active) return;
-            setCandidatesError(
-              reason instanceof Error ? reason.message : "加载可选用户列表失败，请稍后重试。",
-            );
+            setCandidatesError(errorNotice(reason, adminNotice("selectableUsersError")));
           })
           .finally(() => {
             if (active) setLoadingCandidates(false);
@@ -167,7 +169,7 @@ export function UserAppFeaturesPanel({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [controlApi, creationMode, features.teams, searchQuery]);
+  }, [controlApi, creationMode, features.teams, searchQuery, setCandidatesError]);
 
   const unselectedCandidates = useMemo(
     () => candidates.filter((item) => !creatorUserIds.includes(item.userId)),
@@ -194,7 +196,7 @@ export function UserAppFeaturesPanel({
       parsedMaxTeams < 0 ||
       parsedMaxTeams > 100
     ) {
-      setValidationError("每人最多创建团队数须为 0 至 100 之间的整数。");
+      setValidationError(adminNotice("teamsPerPersonRange"));
       return;
     }
 
@@ -203,14 +205,14 @@ export function UserAppFeaturesPanel({
     if (trimmedMaxMembers !== "") {
       const candidate = Number(trimmedMaxMembers);
       if (!Number.isSafeInteger(candidate) || candidate < 1 || candidate > 10000) {
-        setValidationError("每个团队成员上限须留空（不限）或填写 1 至 10000 之间的整数。");
+        setValidationError(adminNotice("teamMembersRange"));
         return;
       }
       parsedMaxMembers = candidate;
     }
 
     if (typeof controlApi.updateUserAppFeatureSettings !== "function") {
-      setSaveError("当前控制面客户端尚未支持修改用户端功能设置。");
+      setSaveError(adminNotice("controlClientNoFeatureEdit"));
       return;
     }
 
@@ -241,14 +243,14 @@ export function UserAppFeaturesPanel({
       const updated = await controlApi.updateUserAppFeatureSettings(request);
       pendingRequestRef.current = undefined;
       onSaved(updated);
-      setSaveNotice("功能设置已保存并立即生效。");
+      setSaveNotice(adminNotice("featuresSaved"));
     } catch (reason) {
       if (isFeatureSettingsConflict(reason)) {
         pendingRequestRef.current = undefined;
         setConflictDetected(true);
-        setSaveError("功能设置已被其他管理员更新，请重新加载最新配置后再保存。");
+        setSaveError(adminNotice("featuresConflict"));
       } else {
-        setSaveError(reason instanceof Error ? reason.message : "保存功能设置失败，请稍后重试。");
+        setSaveError(errorNotice(reason, adminNotice("featuresSaveError")));
       }
     } finally {
       setSaving(false);
@@ -261,8 +263,8 @@ export function UserAppFeaturesPanel({
         <Alert
           type="info"
           showIcon
-          title="当前无法读取完整的用户端功能开关配置，以下仅作只读展示"
-          description="后端尚未启用用户端功能开关接口或返回结构异常，为避免覆盖真实配置，暂不支持保存。"
+          title={t("featuresReadOnly")}
+          description={t("featuresReadOnlyDetail")}
         />
       )}
 
@@ -274,7 +276,7 @@ export function UserAppFeaturesPanel({
           loading={saving}
           disabled={isDegraded}
         >
-          保存功能设置
+          {t("saveFeatureSettings")}
         </Button>
       </PageAction>
 
@@ -288,14 +290,14 @@ export function UserAppFeaturesPanel({
           action={
             conflictDetected ? (
               <Button size="small" onClick={() => void onReload()}>
-                重新加载
+                {t("reloadSettings")}
               </Button>
             ) : undefined
           }
         />
       )}
 
-      <section className="user-app-feature-list" aria-label="用户端功能开关列表">
+      <section className="user-app-feature-list" aria-label={t("featureToggleList")}>
         {/* 1. 团队（开启时在下方直接展开细项） */}
         <div className="user-app-feature-item">
           <div className={`user-app-feature-head${features.teams ? "" : " is-disabled"}`}>
@@ -305,21 +307,17 @@ export function UserAppFeaturesPanel({
               </span>
               <div className="user-app-feature-copy">
                 <div className="user-app-feature-title-row">
-                  <strong>{USER_APP_FEATURE_LABELS.teams}</strong>
-                  <Tag>{features.teams ? "已开启" : "已关闭"}</Tag>
+                  <strong>{t(USER_APP_FEATURE_LABELS.teams)}</strong>
+                  <Tag>{features.teams ? t("statusOn") : t("statusOff")}</Tag>
                 </div>
-                <p>
-                  {features.teams
-                    ? "允许用户在用户端切换、创建团队并邀请同事协作，下方可配置创建权限与人数上限。"
-                    : "已关闭：用户端不出现任何团队入口，也无法通过邀请加入；已有团队与团队对话只隐藏、不删除，重新开启后原样恢复。"}
-                </p>
+                <p>{features.teams ? t("teamsOn") : t("teamsOff")}</p>
               </div>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={features.teams}
-              aria-label={features.teams ? "关闭团队功能" : "开启团队功能"}
+              aria-label={features.teams ? t("turnOffTeams") : t("turnOnTeams")}
               className={`identity-toggle${features.teams ? " checked" : ""}`}
               disabled={saving || settings.degraded}
               onClick={() => toggleFeature("teams")}
@@ -329,32 +327,33 @@ export function UserAppFeaturesPanel({
           </div>
 
           {features.teams && (
-            <section className="user-app-team-subpanel" aria-label="团队详细配置">
+            <section className="user-app-team-subpanel" aria-label={t("teamSettings")}>
               {!isDegraded &&
                 (!settings.mail.configured ? (
                   <div className="user-app-mail-callout is-warning" role="status">
                     <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
                     <div className="user-app-mail-callout-copy">
-                      <strong>按邮箱邀请需要先配置发信服务才能使用</strong>
+                      <strong>{t("emailInviteNeedsSender")}</strong>
                     </div>
                     <Button size="small" onClick={onGoToMailSettings}>
-                      前往配置发信服务 <ArrowRightOutlined />
+                      {t("goConfigureSender")}
+                      <ArrowRightOutlined />
                     </Button>
                   </div>
                 ) : (
                   <div className="user-app-mail-callout is-ready" role="status">
                     <CheckCircleOutlined className="user-app-mail-callout-icon" />
                     <div className="user-app-mail-callout-copy">
-                      <strong>发信服务已就绪</strong>
+                      <strong>{t("senderReady")}</strong>
                     </div>
                   </div>
                 ))}
 
               <details>
-                <summary>团队创建权限与人数上限</summary>
+                <summary>{t("teamCreationAndLimits")}</summary>
                 <div className="user-app-team-subsection">
-                  <span className="user-app-field-label">谁能创建团队</span>
-                  <fieldset className="user-app-mode-grid" aria-label="谁能创建团队">
+                  <span className="user-app-field-label">{t("whoCanCreateTeams")}</span>
+                  <fieldset className="user-app-mode-grid" aria-label={t("whoCanCreateTeams")}>
                     <button
                       type="button"
                       aria-pressed={creationMode === "all"}
@@ -363,10 +362,10 @@ export function UserAppFeaturesPanel({
                       onClick={() => setCreationMode("all")}
                     >
                       <div className="user-app-mode-head">
-                        <strong>所有用户都能创建</strong>
-                        <Tag>默认</Tag>
+                        <strong>{t("allUsersCanCreate")}</strong>
+                        <Tag>{t("default")}</Tag>
                       </div>
-                      <p>所有已登录用户均可自主创建团队，受下方单人创建数量上限约束。</p>
+                      <p>{t("allUsersCanCreateHint")}</p>
                     </button>
                     <button
                       type="button"
@@ -376,32 +375,30 @@ export function UserAppFeaturesPanel({
                       onClick={() => setCreationMode("allowlist")}
                     >
                       <div className="user-app-mode-head">
-                        <strong>只有指定用户能创建</strong>
-                        <Tag>白名单</Tag>
+                        <strong>{t("onlySelectedUsersCanCreate")}</strong>
+                        <Tag>{t("allowlist")}</Tag>
                       </div>
-                      <p>仅下方选中的用户可创建团队；未授权用户仍可通过邀请加入已有团队。</p>
+                      <p>{t("allowlistHint")}</p>
                     </button>
                   </fieldset>
 
                   {creationMode === "allowlist" && (
                     <section
                       className="user-app-creator-picker"
-                      aria-label="允许创建团队的用户选择器"
+                      aria-label={t("teamCreatorSelector")}
                     >
                       <div className="user-app-creator-picker-head">
-                        <strong>允许创建团队的用户（已选 {creatorUserIds.length} 人）</strong>
-                        <span className="user-app-muted">未选中用户在用户端不显示创建入口</span>
+                        <strong>{t("teamCreatorsSelected", creatorUserIds.length)}</strong>
+                        <span className="user-app-muted">{t("unselectedNoCreate")}</span>
                       </div>
 
-                      <section className="user-app-chip-wrap" aria-label="已选创建者名单">
+                      <section className="user-app-chip-wrap" aria-label={t("selectedCreatorList")}>
                         {creatorUserIds.length === 0 ? (
-                          <span className="user-app-muted">
-                            暂未选择用户，当前无人可创建新团队。
-                          </span>
+                          <span className="user-app-muted">{t("noCreatorsSelected")}</span>
                         ) : (
                           creatorUserIds.map((userId) => {
                             const user = knownUsers.get(userId);
-                            const label = candidateLabel(user);
+                            const label = candidateLabel(user, t);
                             return (
                               <span className="user-app-user-chip" key={userId}>
                                 <UserAvatar
@@ -415,7 +412,7 @@ export function UserAppFeaturesPanel({
                                 )}
                                 <button
                                   type="button"
-                                  aria-label={`移除 ${label}`}
+                                  aria-label={t("removeItem", label)}
                                   disabled={controlsDisabled}
                                   onClick={() =>
                                     setCreatorUserIds((current) =>
@@ -432,8 +429,8 @@ export function UserAppFeaturesPanel({
                       </section>
 
                       <Input
-                        aria-label="搜索可创建团队的用户"
-                        placeholder="按姓名或邮箱搜索用户并添加…"
+                        aria-label={t("searchTeamCreators")}
+                        placeholder={t("searchTeamCreatorsPlaceholder")}
                         value={searchQuery}
                         disabled={controlsDisabled}
                         onChange={(event) => setSearchQuery(event.target.value)}
@@ -444,12 +441,15 @@ export function UserAppFeaturesPanel({
                       {loadingCandidates ? (
                         <div className="user-app-candidate-loading">
                           <Spin size="small" />
-                          <span className="user-app-muted">正在加载可选用户…</span>
+                          <span className="user-app-muted">{t("loadingSelectableUsers")}</span>
                         </div>
                       ) : unselectedCandidates.length > 0 ? (
-                        <ul className="user-app-candidate-list" aria-label="可选用户列表">
+                        <ul
+                          className="user-app-candidate-list"
+                          aria-label={t("selectableUsersList")}
+                        >
                           {unselectedCandidates.map((candidate) => {
-                            const label = candidateLabel(candidate);
+                            const label = candidateLabel(candidate, t);
                             return (
                               <li className="user-app-candidate-row" key={candidate.userId}>
                                 <div className="user-app-candidate-info">
@@ -477,7 +477,7 @@ export function UserAppFeaturesPanel({
                                     )
                                   }
                                 >
-                                  添加
+                                  {t("add")}
                                 </Button>
                               </li>
                             );
@@ -486,8 +486,8 @@ export function UserAppFeaturesPanel({
                       ) : (
                         <span className="user-app-muted">
                           {searchQuery.trim().length > 0
-                            ? "没有匹配的可选活跃登录账号。"
-                            : "当前所有可选用户均已加入名单。"}
+                            ? t("noMatchingActiveAccounts")
+                            : t("allUsersAdded")}
                         </span>
                       )}
                     </section>
@@ -496,7 +496,7 @@ export function UserAppFeaturesPanel({
 
                 <div className="user-app-field-grid-2 user-app-team-quota-grid">
                   <label className="user-app-field" htmlFor={`${formId}-max-teams`}>
-                    <span>每人最多创建团队数</span>
+                    <span>{t("maxTeamsPerPerson")}</span>
                     <Input
                       id={`${formId}-max-teams`}
                       type="number"
@@ -506,24 +506,22 @@ export function UserAppFeaturesPanel({
                       disabled={controlsDisabled}
                       onChange={(event) => setMaxTeamsInput(event.target.value)}
                     />
-                    <small>默认 3。解散的团队不占额度；调低上限不影响已有团队。</small>
+                    <small>{t("maxTeamsHint")}</small>
                   </label>
 
                   <label className="user-app-field" htmlFor={`${formId}-max-members`}>
-                    <span>每个团队成员上限（可选）</span>
+                    <span>{t("maxMembersPerTeamOptional")}</span>
                     <Input
                       id={`${formId}-max-members`}
                       type="number"
                       min={1}
                       max={10000}
-                      placeholder="留空表示不限制"
+                      placeholder={t("blankMeansNoLimit")}
                       value={maxMembersInput}
                       disabled={controlsDisabled}
                       onChange={(event) => setMaxMembersInput(event.target.value)}
                     />
-                    <small>
-                      留空 = 不限；上限包含负责人，达到上限时无法通过链接或邮箱加入新成员。
-                    </small>
+                    <small>{t("maxMembersHint")}</small>
                   </label>
                 </div>
               </details>
@@ -532,7 +530,7 @@ export function UserAppFeaturesPanel({
         </div>
 
         {/* 2~5. 个性化 / 云盘 / 定时任务 / 技能中心 */}
-        {SECONDARY_FEATURES.map((item) => {
+        {SECONDARY_FEATURES(t).map((item) => {
           const isOn = features[item.key];
           return (
             <div className="user-app-feature-item" key={item.key}>
@@ -544,7 +542,7 @@ export function UserAppFeaturesPanel({
                   <div className="user-app-feature-copy">
                     <div className="user-app-feature-title-row">
                       <strong>{item.title}</strong>
-                      <Tag>{isOn ? "已开启" : "已关闭"}</Tag>
+                      <Tag>{isOn ? t("statusOn") : t("statusOff")}</Tag>
                     </div>
                     <p>{isOn ? item.onDescription : item.offDescription}</p>
                   </div>
@@ -553,7 +551,7 @@ export function UserAppFeaturesPanel({
                   type="button"
                   role="switch"
                   aria-checked={isOn}
-                  aria-label={`${isOn ? "关闭" : "开启"}${item.title}`}
+                  aria-label={`${isOn ? t("close") : t("turnOn")}${item.title}`}
                   className={`identity-toggle${isOn ? " checked" : ""}`}
                   disabled={saving || settings.degraded}
                   onClick={() => toggleFeature(item.key)}

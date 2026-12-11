@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh } from "./i18n/copy.js";
 /**
  * Skill 版本短号与 Agent 维护人名称展示辅助。
  * 在后端新增字段（versionLabel、createdByDisplayName、actor）尚未就绪或缺失时提供稳定降级。
@@ -67,10 +68,13 @@ export function resolveSkillSubmissionVersionLabel(submission: {
   return formatSkillVersionLabel(submission.version, submission.versionLabel);
 }
 
-export function formatAgentCreator(item?: {
-  readonly createdBy?: string | undefined;
-  readonly createdByDisplayName?: string | undefined;
-}): string {
+export function formatAgentCreator(
+  item?: {
+    readonly createdBy?: string | undefined;
+    readonly createdByDisplayName?: string | undefined;
+  },
+  t: AdminTranslate = zh,
+): string {
   const displayName = item?.createdByDisplayName?.trim();
-  return displayName && displayName.length > 0 ? displayName : "管理员";
+  return displayName && displayName.length > 0 ? displayName : t("administrator");
 }

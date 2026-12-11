@@ -1,3 +1,7 @@
+import { Identifier } from "./identifier.js";
+import { operationDetail } from "./admin-error-message.js";
+import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
+import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { createPortal } from "react-dom";
 import {
   ApartmentOutlined,
@@ -22,7 +26,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { adminErrorMessage } from "./admin-error-message.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   type AgentRevisionSummaryItem,
@@ -98,7 +101,7 @@ export async function loadTrajectoryPages(
     );
     const thread = sessionEvents[0]?.agentThreadId;
     const main = !thread || thread === "main";
-    const sessionLabel = main ? "" : `子任务：${thread}`;
+    const sessionLabel = main ? "" : legacy("subtaskLabel", thread);
     const sessionTimestamps = sessionEvents
       .map((event) => Date.parse(event.occurredAt))
       .filter(Number.isFinite);
@@ -200,61 +203,61 @@ export async function loadTrajectoryPages(
   };
 }
 
-export const runStatusLabels: Readonly<Record<RunStatus, string>> = {
-  queued: "排队中",
-  running: "运行中",
-  waiting: "等待回答",
-  succeeded: "成功",
-  failed: "失败",
-  cancelled: "已取消",
-};
+export const runStatusLabels = (t: AdminTranslate = zh): Readonly<Record<RunStatus, string>> => ({
+  queued: t("queued"),
+  running: t("running"),
+  waiting: t("waitingForAnswer"),
+  succeeded: t("succeeded"),
+  failed: t("failed"),
+  cancelled: t("canceled"),
+});
 
-const runOriginLabels: Readonly<Record<RunOrigin, string>> = {
-  normal: "工作台",
-  evaluation: "评测",
+const runOriginLabels = (t: AdminTranslate = zh): Readonly<Record<RunOrigin, string>> => ({
+  normal: t("sourceUserApp"),
+  evaluation: t("evaluations"),
   playground: "Playground",
   api: "API",
-};
+});
 
-const recordKindLabels: Readonly<Record<string, string>> = {
-  state: "状态",
-  reasoning: "推理",
-  assistant: "回复",
-  tool: "工具",
-  waiting: "等待",
-  recovery: "恢复",
-  runtime: "运行时",
-  error: "错误",
-};
+const recordKindLabels = (t: AdminTranslate = zh): Readonly<Record<string, string>> => ({
+  state: t("status"),
+  reasoning: t("reasoning"),
+  assistant: t("reply"),
+  tool: t("tools"),
+  waiting: t("wait"),
+  recovery: t("restore"),
+  runtime: t("runtime"),
+  error: t("error"),
+});
 
 type TimePreset = "all" | "24h" | "7d" | "30d" | "custom";
 
-function formatDate(value: string | undefined): string {
+function formatDate(value: string | undefined, t: AdminTranslate): string {
   if (value === undefined) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString(localeOf(t), { hour12: false });
 }
 
-export function formatDuration(value: number | undefined): string {
+export function formatDuration(value: number | undefined, t: AdminTranslate = zh): string {
   if (value === undefined) return "—";
   if (value < 1_000) return `${Math.round(value)} ms`;
   if (value < 60_000) return `${(value / 1_000).toFixed(1)} s`;
   const minutes = Math.floor(value / 60_000);
   const seconds = Math.round((value % 60_000) / 1_000);
-  return `${minutes} 分 ${seconds} 秒`;
+  return t("minutesSeconds", minutes, seconds);
 }
 
-function formatCount(value: number | undefined): string {
-  return (value ?? 0).toLocaleString("zh-CN");
+function formatCount(value: number | undefined, t: AdminTranslate): string {
+  return (value ?? 0).toLocaleString(localeOf(t));
 }
 
-function statusLabel(value: string): string {
-  return runStatusLabels[value as RunStatus] ?? value;
+export function runStatusLabel(value: string, t: AdminTranslate = zh): string {
+  return runStatusLabels(t)[value as RunStatus] ?? value;
 }
 
-function originLabel(origin: string | null): string {
-  if (origin === null) return "未记录";
-  return runOriginLabels[origin as RunOrigin] ?? origin;
+export function runOriginLabel(origin: string | null, t: AdminTranslate = zh): string {
+  if (origin === null) return t("notRecorded");
+  return runOriginLabels(t)[origin as RunOrigin] ?? origin;
 }
 
 /**
@@ -398,6 +401,7 @@ function extractRecordCodeAndMessage(
 function extractRunError(
   detail: RunDetailDto | undefined,
   trajectory: RunTrajectoryDto | undefined,
+  t: AdminTranslate = zh,
 ): ExtractedRunError | undefined {
   if (!detail) return undefined;
   const run = detail.run;
@@ -426,7 +430,13 @@ function extractRunError(
         : parsedTimeline?.hasDetailedMessage
           ? parsedTimeline.message
           : parsedTraj.message,
-      location: `发生位置：${trajError.sessionLabel ? trajError.sessionLabel + " · " : ""}第 ${trajError.turn} 轮`,
+      location: t(
+        "occurredAtTurn",
+        trajError.sessionLabel
+          ? (t === zh ? trajError.sessionLabel : t("trajectorySubtask")) + " · "
+          : "",
+        trajError.turn,
+      ),
       trajectoryRecordId: trajError.id,
     };
   }
@@ -435,13 +445,17 @@ function extractRunError(
     return {
       code: parsedTimeline.code,
       message: parsedTimeline.message,
-      location: `发生位置：序列 #${timelineError.sequence}${timelineError.step !== undefined ? ` · 第 ${timelineError.step} 步` : ""}`,
+      location: t(
+        "occurredAtSeq",
+        timelineError.sequence,
+        timelineError.step !== undefined ? t("stepSuffix", timelineError.step) : "",
+      ),
     };
   }
 
   if (isErroredRun) {
     return {
-      message: "记录到执行错误，请展开下方轨迹查看详情。",
+      message: t("executionErrorExpand"),
     };
   }
 
@@ -457,20 +471,21 @@ function RunRow({
   readonly agentNameById: ReadonlyMap<string, string>;
   readonly onOpen: (run: RunSummaryDto) => void;
 }) {
+  const { t } = useAdminCopy();
   const status = run.status;
   const metrics = computeRunUsageMetrics(run.usage);
   const agentName =
     run.agentDisplayName ??
     (run.agentDefinitionId ? agentNameById.get(run.agentDefinitionId) : undefined) ??
     run.agentDefinitionId ??
-    "未记录 Agent";
+    t("agentNotRecorded");
   const revisionText =
-    run.agentRevisionNumber !== undefined ? `第 ${run.agentRevisionNumber} 版` : undefined;
-  const userLabel = run.userEmail ?? run.userDisplayName ?? "未知用户";
+    run.agentRevisionNumber !== undefined ? t("versionN", run.agentRevisionNumber) : undefined;
+  const userLabel = run.userEmail ?? run.userDisplayName ?? t("unknownUser");
   return (
     <tr className="run-row-clickable" onClick={() => onOpen(run)}>
-      <td className="run-primary-cell" title={run.userInput ?? "暂无用户输入记录"}>
-        <div className="run-question">{run.userInput ?? "暂无用户输入记录"}</div>
+      <td className="run-primary-cell" title={run.userInput ?? t("noUserInputRecorded")}>
+        <div className="run-question">{run.userInput ?? t("noUserInputRecorded")}</div>
         <div className="run-agent-row">
           <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
           {revisionText && <span className="run-inline-pill">{revisionText}</span>}
@@ -478,25 +493,29 @@ function RunRow({
         <div className="run-meta-line">
           <span>{userLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>{originLabel(run.origin)}</span>
+          <span>{runOriginLabel(run.origin, t)}</span>
         </div>
       </td>
       <td>
-        <span className={`run-status ${status}`}>{statusLabel(status)}</span>
+        <span className={`run-status ${status}`}>{runStatusLabel(status, t)}</span>
       </td>
       <td>
         <PlatformDate value={run.createdAt} />
       </td>
-      <td className="tnum">{formatDuration(run.durationMs)}</td>
+      <td className="tnum">{formatDuration(run.durationMs, t)}</td>
       <td className="run-token-cell">
         <div className="tnum">
-          <strong>{formatCount(metrics.totalInputTokens)}</strong> /{" "}
-          {formatCount(run.usage.outputTokens)}
+          <strong>{formatCount(metrics.totalInputTokens, t)}</strong> /{" "}
+          {formatCount(run.usage.outputTokens, t)}
         </div>
         <div className="run-token-sub eval-mono">
           {run.usage.cacheReadTokens > 0
-            ? `含缓存 ${formatCount(run.usage.cacheReadTokens)} (${formatCacheHitRate(metrics.cacheHitRate)})`
-            : "缓存命中 0"}
+            ? t(
+                "withCacheHit",
+                formatCount(run.usage.cacheReadTokens, t),
+                formatCacheHitRate(metrics.cacheHitRate),
+              )
+            : t("cacheHitZero")}
         </div>
       </td>
       <td className="run-table-actions">
@@ -508,8 +527,8 @@ function RunRow({
               event.stopPropagation();
               copyText(run.runId);
             }}
-            aria-label="复制运行 ID"
-            title={run.runId}
+            aria-label={t("copyRunId")}
+            title={t === zh ? run.runId : t("copyRunId")}
           >
             <CopyOutlined />
           </button>
@@ -521,7 +540,7 @@ function RunRow({
               onOpen(run);
             }}
           >
-            查看
+            {t("view")}
           </button>
         </div>
       </td>
@@ -541,6 +560,7 @@ export function RunExplorerList({
   readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
   readonly onOpen: (run: RunSummaryDto) => void;
 }) {
+  const { t } = useAdminCopy();
   const [initialFilters] = useState<RunListFilters>(() => {
     const initialParams = new URLSearchParams(window.location.search);
     const initialTenantId = initialParams.get("tenantId") ?? "";
@@ -589,7 +609,7 @@ export function RunExplorerList({
   );
   const [filters, setFilters] = useState<RunListFilters>(initialFilters);
   const [page, setPage] = useState<RunPageDto>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
 
   const [agentOptions, setAgentOptions] = useState<
@@ -607,7 +627,7 @@ export function RunExplorerList({
         setAgentOptions(
           list.items.map(({ definition, revision }) => ({
             id: definition.id,
-            name: revision?.displayName ?? definition.id,
+            name: revision?.displayName ?? (t === zh ? definition.id : t("agentNameUnavailable")),
           })),
         );
       })
@@ -615,7 +635,7 @@ export function RunExplorerList({
     return () => {
       active = false;
     };
-  }, [agentApi]);
+  }, [agentApi, t]);
 
   useEffect(() => {
     let active = true;
@@ -655,12 +675,12 @@ export function RunExplorerList({
             : result,
         );
       } catch (reason) {
-        setError(adminErrorMessage(reason));
+        setError(apiErrorNotice(reason));
       } finally {
         setBusy(false);
       }
     },
-    [api],
+    [api, setError],
   );
 
   useEffect(() => {
@@ -700,15 +720,15 @@ export function RunExplorerList({
   return (
     <section
       className="admin-page agent-page-wide workspace-page run-explorer"
-      aria-label="运行记录"
+      aria-label={t("navRuns")}
     >
       <WorkspacePageHead
-        title="运行记录"
-        description={`已显示 ${page?.items.length ?? 0} 条记录 · 查看用户问题、耗时及失败原因。`}
+        title={t("navRuns")}
+        description={t("recordsShownHint", page?.items.length ?? 0)}
         actions={
           <>
             <Button disabled={busy} onClick={() => void load(filters, false)}>
-              刷新
+              {t("refresh")}
             </Button>
           </>
         }
@@ -717,9 +737,9 @@ export function RunExplorerList({
         <form id="run-filters" className="run-filters-card" onSubmit={submit}>
           <div className="run-filters-main">
             <input
-              aria-label="搜索用户问题"
+              aria-label={t("searchUserQuestions")}
               className="run-filter-search"
-              placeholder="搜索用户问题、会话标题或错误码"
+              placeholder={t("searchRunsPlaceholder")}
               value={search}
               maxLength={200}
               onChange={(event) => setSearch(event.target.value)}
@@ -727,14 +747,14 @@ export function RunExplorerList({
 
             {agentOptions.length > 0 ? (
               <select
-                aria-label="按 Agent 名称筛选"
+                aria-label={t("filterByAgentName")}
                 value={agentDefinitionId}
                 onChange={(event) => {
                   setAgentDefinitionId(event.target.value);
                   setAgentRevisionId("");
                 }}
               >
-                <option value="">全部 Agent</option>
+                <option value="">{t("allAgents")}</option>
                 {agentOptions.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}
@@ -744,27 +764,27 @@ export function RunExplorerList({
             ) : (
               <input
                 aria-label="Agent ID"
-                placeholder="按 Agent 筛选"
+                placeholder={t("filterByAgent")}
                 value={agentDefinitionId}
                 onChange={(event) => setAgentDefinitionId(event.target.value)}
               />
             )}
 
             <select
-              aria-label="状态"
+              aria-label={t("status")}
               value={status}
               onChange={(event) => setStatus(event.target.value as RunStatus | "")}
             >
-              <option value="">全部状态</option>
+              <option value="">{t("allStatuses")}</option>
               {runStatuses.map((value) => (
                 <option key={value} value={value}>
-                  {runStatusLabels[value]}
+                  {runStatusLabels(t)[value]}
                 </option>
               ))}
             </select>
 
             <select
-              aria-label="时间范围"
+              aria-label={t("timeRange")}
               value={timePreset}
               onChange={(event) => {
                 const next = event.target.value as TimePreset;
@@ -772,11 +792,11 @@ export function RunExplorerList({
                 if (next === "custom") setMoreOpen(true);
               }}
             >
-              <option value="all">全部时间</option>
-              <option value="24h">最近 24 小时</option>
-              <option value="7d">最近 7 天</option>
-              <option value="30d">最近 30 天</option>
-              <option value="custom">自定义时间段…</option>
+              <option value="all">{t("allTime")}</option>
+              <option value="24h">{t("last24HoursOption")}</option>
+              <option value="7d">{t("last7Days")}</option>
+              <option value="30d">{t("last30Days")}</option>
+              <option value="custom">{t("customRange")}</option>
             </select>
 
             <button
@@ -785,61 +805,61 @@ export function RunExplorerList({
               aria-expanded={moreOpen}
               onClick={() => setMoreOpen((prev) => !prev)}
             >
-              {moreOpen ? "收起筛选 ▴" : "更多筛选 ▾"}
+              {moreOpen ? t("lessFilters") : t("moreFilters")}
             </button>
 
             <Button autoInsertSpace={false} htmlType="submit" disabled={busy}>
-              查询
+              {t("search")}
             </Button>
             <button type="button" className="text-button" disabled={busy} onClick={resetFilters}>
-              重置
+              {t("reset")}
             </button>
           </div>
 
           {moreOpen && (
             <div className="run-filters-extra">
               <label>
-                运行来源
+                {t("runSource")}
                 <select
-                  aria-label="运行来源"
+                  aria-label={t("runSource")}
                   value={origin}
                   onChange={(event) =>
                     setOrigin(event.target.value as RunListFilters["origin"] | "")
                   }
                 >
-                  <option value="">全部来源</option>
-                  <option value="normal">工作台</option>
-                  <option value="evaluation">评测</option>
+                  <option value="">{t("allSources")}</option>
+                  <option value="normal">{t("sourceUserApp")}</option>
+                  <option value="evaluation">{t("evaluations")}</option>
                   <option value="playground">Playground</option>
                   <option value="api">API</option>
                 </select>
               </label>
 
               <label>
-                空间
+                {t("workspace")}
                 <input
-                  aria-label="空间"
+                  aria-label={t("workspace")}
                   value={tenantId}
                   maxLength={256}
-                  placeholder="全部空间"
+                  placeholder={t("allWorkspaces")}
                   onChange={(event) => setTenantId(event.target.value)}
                 />
               </label>
 
               {revisionOptions.length > 0 ? (
                 <label>
-                  Agent 版本
+                  {t("agentVersion")}
                   <select
-                    aria-label="Agent 版本"
+                    aria-label={t("agentVersion")}
                     value={agentRevisionId}
                     onChange={(event) => setAgentRevisionId(event.target.value)}
                   >
-                    <option value="">全部版本</option>
+                    <option value="">{t("allVersions")}</option>
                     {revisionOptions.map((item) => {
                       const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
                       return (
                         <option key={item.id} value={item.id}>
-                          {formatRevisionLabel({ info, fallbackStatus: item.status })}
+                          {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
                         </option>
                       );
                     })}
@@ -847,10 +867,10 @@ export function RunExplorerList({
                 </label>
               ) : (
                 <label>
-                  Agent 版本
+                  {t("agentVersion")}
                   <input
                     aria-label="Revision ID"
-                    placeholder={agentDefinitionId ? "全部版本" : "请先选择 Agent"}
+                    placeholder={agentDefinitionId ? t("allVersions") : t("selectAgentFirst")}
                     disabled={agentOptions.length > 0 && !agentDefinitionId}
                     value={agentRevisionId}
                     onChange={(event) => setAgentRevisionId(event.target.value)}
@@ -861,18 +881,18 @@ export function RunExplorerList({
               {timePreset === "custom" && (
                 <>
                   <label>
-                    创建不早于
+                    {t("createdAfter")}
                     <input
-                      aria-label="创建不早于"
+                      aria-label={t("createdAfter")}
                       type="datetime-local"
                       value={createdFrom}
                       onChange={(event) => setCreatedFrom(event.target.value)}
                     />
                   </label>
                   <label>
-                    创建不晚于
+                    {t("createdBefore")}
                     <input
-                      aria-label="创建不晚于"
+                      aria-label={t("createdBefore")}
                       type="datetime-local"
                       value={createdTo}
                       onChange={(event) => setCreatedTo(event.target.value)}
@@ -891,31 +911,35 @@ export function RunExplorerList({
         )}
 
         {page === undefined ? (
-          <p className="empty-state">{busy ? "正在读取运行记录…" : "暂无数据。"}</p>
+          <p className="empty-state">{busy ? t("loadingRuns") : t("noDataYet")}</p>
         ) : page.items.length === 0 ? (
-          <p className="empty-state">没有符合条件的运行记录。</p>
+          <p className="empty-state">{t("noMatchingRunRecords")}</p>
         ) : (
           <>
             <div className="run-table-wrap">
               <table className="admin-table run-table">
                 <thead>
                   <tr>
-                    <th>提问 / Agent</th>
-                    <th>状态</th>
-                    <th>创建时间</th>
-                    <th>耗时</th>
+                    <th>{t("questionAgent")}</th>
+                    <th>{t("status")}</th>
+                    <th>{t("createdAt")}</th>
+                    <th>{t("duration")}</th>
                     <th>
-                      Token（总输入 / 输出）{" "}
-                      <Tooltip title="总输入 = 新输入 + 缓存命中，与运行详情一致。">
-                        <button type="button" className="run-info" aria-label="Token 统计说明">
+                      {t("tokensTotalInOut", " ")}
+                      <Tooltip title={t("totalInputExplain")}>
+                        <button type="button" className="run-info" aria-label={t("tokenStatsInfo")}>
                           <InfoCircleOutlined />
                         </button>
                       </Tooltip>
                     </th>
                     <th>
-                      操作{" "}
-                      <Tooltip title="点击行或查看按钮可打开运行详情。">
-                        <button type="button" className="run-info" aria-label="如何查看详情">
+                      {t("actionsWithSuffix", " ")}
+                      <Tooltip title={t("rowClickHint")}>
+                        <button
+                          type="button"
+                          className="run-info"
+                          aria-label={t("howToViewDetails")}
+                        >
                           <InfoCircleOutlined />
                         </button>
                       </Tooltip>
@@ -946,7 +970,7 @@ export function RunExplorerList({
                 void load({ ...filters, cursor: page.nextCursor }, true);
             }}
           >
-            加载更多
+            {t("loadMore")}
           </button>
         )}
       </div>
@@ -961,21 +985,43 @@ function detailText(record: RunTimelineRecordDto): string | undefined {
 
 const RunMoreTarget = createContext<HTMLElement | null>(null);
 
-function toolAction(name: unknown, fallback: string) {
+function recordedEventSummary(record: RunTimelineRecordDto, t: AdminTranslate): string {
+  if (
+    t === zh ||
+    record.kind === "assistant" ||
+    record.kind === "reasoning" ||
+    record.kind === "waiting"
+  )
+    return record.summary;
+  const kind = record.event;
+  if (kind === "agent.started") return t("noticeModelStarted");
+  if (kind === "agent.completed") return t("noticeModelFinished");
+  if (kind === "todo.updated") return t("noticeChecklistUpdated");
+  if (kind === "queue.updated") return t("noticeQueueUpdated");
+  if (record.kind === "error" || kind === "runtime.notice") {
+    const code = typeof record.detail?.code === "string" ? record.detail.code : undefined;
+    return operationDetail(record.summary, code, t);
+  }
+  return t("noticeRunActivity");
+}
+
+function toolAction(name: unknown, fallback: string, t: AdminTranslate = zh) {
   const labels: Record<string, string> = {
-    web_fetch: "读取网页",
-    web_search: "搜索网页",
-    read: "读取文件",
-    write: "写入文件",
-    edit: "编辑文件",
-    bash: "执行命令",
-    run_code: "运行代码",
-    list_agents: "查看子任务",
-    spawn_agent: "创建子任务",
-    publish_artifact: "发布文件",
+    web_fetch: t("stepReadWebPage"),
+    web_search: t("stepSearchWeb"),
+    read: t("toolRead"),
+    write: t("toolWrite"),
+    edit: t("toolEdit"),
+    bash: t("toolExecCommand"),
+    run_code: t("stepRunCode"),
+    list_agents: t("stepViewSubtask"),
+    spawn_agent: t("stepStartSubtask"),
+    publish_artifact: t("stepPublishFile"),
   };
   if (typeof name === "string" && labels[name]) return labels[name];
-  return /[一-龥]/u.test(fallback) && !/[a-z_]{2,}/i.test(fallback) ? fallback : "调用工具";
+  return t === zh && /\p{Script=Han}/u.test(fallback) && !/[a-z_]{2,}/i.test(fallback)
+    ? fallback
+    : t("stepCallTool");
 }
 
 function TimelineRecord({
@@ -985,15 +1031,16 @@ function TimelineRecord({
   readonly record: RunTimelineRecordDto;
   readonly showContent: boolean;
 }) {
+  const { t } = useAdminCopy();
   const text = showContent ? detailText(record) : undefined;
   const tool = record.kind === "tool";
   const label = tool
-    ? toolAction(record.detail?.name ?? record.detail?.toolName ?? record.event, record.summary)
+    ? toolAction(record.detail?.name ?? record.detail?.toolName ?? record.event, record.summary, t)
     : record.kind === "assistant"
-      ? "回复"
+      ? t("reply")
       : record.kind === "reasoning"
-        ? "思考"
-        : (recordKindLabels[record.kind] ?? "执行");
+        ? t("stepThinking")
+        : (recordKindLabels(t)[record.kind] ?? t("stepExecution"));
   const info = showContent ? record.detail : undefined;
   const line = (
     <>
@@ -1007,7 +1054,7 @@ function TimelineRecord({
         )}
       </span>
       <strong>{label}</strong>
-      {record.durationMs != null && <small>{formatDuration(record.durationMs)}</small>}
+      {record.durationMs != null && <small>{formatDuration(record.durationMs, t)}</small>}
     </>
   );
   return (
@@ -1022,10 +1069,11 @@ function TimelineRecord({
       )}
       {record.kind === "assistant" && (text || record.summary) ? (
         <div className="run-reply">
-          <AssistantMarkdown text={text ?? record.summary} />
+          <AssistantMarkdown locale={localeOf(t)} text={text ?? record.summary} />
         </div>
       ) : (
-        !tool && record.summary !== label && <p>{record.summary}</p>
+        !tool &&
+        recordedEventSummary(record, t) !== label && <p>{recordedEventSummary(record, t)}</p>
       )}
     </li>
   );
@@ -1051,10 +1099,11 @@ export function RunExplorerDetail({
   readonly onOpenAgent?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly live?: boolean;
 }) {
+  const { t } = useAdminCopy();
   const [moreTarget, setMoreTarget] = useState<HTMLElement | null>(null);
   const [attemptId, setAttemptId] = useState<string>();
   const [detail, setDetail] = useState<RunDetailDto>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
   const [reload, setReload] = useState(0);
   const [trajectorySnapshot, setTrajectorySnapshot] = useState<RunTrajectoryDto>();
   const [focusRecordRequest, setFocusRecordRequest] = useState<{
@@ -1084,7 +1133,7 @@ export function RunExplorerDetail({
       } catch (reason) {
         if (cancelled) return;
         setDetail(undefined);
-        setError(adminErrorMessage(reason));
+        setError(apiErrorNotice(reason));
       }
     }
     void readOutline();
@@ -1138,51 +1187,61 @@ export function RunExplorerDetail({
 
   const usageMetrics = run ? computeRunUsageMetrics(run.usage) : undefined;
   const extractedError = useMemo(
-    () => extractRunError(detail, trajectorySnapshot),
-    [detail, trajectorySnapshot],
+    () => extractRunError(detail, trajectorySnapshot, t),
+    [detail, trajectorySnapshot, t],
   );
   const agentName =
-    run?.agentDisplayName ?? resolvedAgentName ?? run?.agentDefinitionId ?? "未记录";
+    run?.agentDisplayName ?? resolvedAgentName ?? run?.agentDefinitionId ?? t("notRecorded");
   const revisionNumber = run?.agentRevisionNumber ?? resolvedRevision?.revision;
   const revisionStatus = run?.agentRevisionStatus ?? resolvedRevision?.status;
   const revisionNotes = run?.agentRevisionNotes ?? resolvedRevision?.versionNotes;
   const revisionLabel =
     revisionNumber !== undefined
-      ? `第 ${revisionNumber} 版${revisionNotes?.trim() ? ` · ${revisionNotes.trim()}` : ""}`
-      : (run?.agentRevisionId ?? "未记录");
+      ? t(
+          "versionWithSuffix",
+          revisionNumber,
+          revisionNotes?.trim() ? ` · ${revisionNotes.trim()}` : "",
+        )
+      : (run?.agentRevisionId ?? t("notRecorded"));
 
   return (
-    <section className="admin-page agent-page-wide workspace-page run-detail" aria-label="运行详情">
+    <section
+      className="admin-page agent-page-wide workspace-page run-detail"
+      aria-label={t("runDetails")}
+    >
       {!live && (
         <WorkspacePageHead
-          title={run?.userInput || run?.threadTitle || "运行详情"}
+          title={run?.userInput || run?.threadTitle || t("runDetails")}
           description={
             <span className="run-detail-subline">
               {run && (
                 <>
-                  <span className={`run-status ${run.status}`}>{statusLabel(run.status)}</span>
-                  <span>{formatDate(run.createdAt)}</span>
+                  <span className={`run-status ${run.status}`}>
+                    {runStatusLabel(run.status, t)}
+                  </span>
+                  <span>{formatDate(run.createdAt, t)}</span>
                 </>
               )}
               <button type="button" className="text-button" onClick={() => copyText(runId)}>
-                复制 ID
+                {t("copyId")}
               </button>
             </span>
           }
-          parent={onBack ? { label: "运行记录", onBack } : undefined}
+          parent={onBack ? { label: t("navRuns"), onBack } : undefined}
           actions={
             run !== undefined &&
             run.attempts.length > 0 && (
               <label className="run-attempt-inline">
-                <span>执行次数</span>
+                <span>{t("executionCount")}</span>
                 <select
-                  aria-label="选择执行记录"
+                  aria-label={t("selectRunRecord")}
                   value={detail?.attemptId ?? ""}
                   onChange={(event) => setAttemptId(event.target.value)}
                 >
                   {run.attempts.map((attempt, index) => (
                     <option key={attempt.attemptId} value={attempt.attemptId}>
-                      #{index + 1} · {statusLabel(attempt.status)} · {formatDate(attempt.createdAt)}
+                      #{index + 1} · {runStatusLabel(attempt.status, t)} ·{" "}
+                      {formatDate(attempt.createdAt, t)}
                     </option>
                   ))}
                 </select>
@@ -1200,16 +1259,18 @@ export function RunExplorerDetail({
               className="text-button"
               onClick={() => setReload((value) => value + 1)}
             >
-              重新读取轨迹
+              {t("reloadTrace")}
             </button>
           </div>
         )}
 
         {extractedError && (
-          <section className="run-error-summary-card" role="alert" aria-label="错误摘要">
+          <section className="run-error-summary-card" role="alert" aria-label={t("errorSummary")}>
             <div className="run-error-summary-copy">
               <div className="run-error-summary-head">
-                <strong>{run?.status === "failed" ? "运行执行失败" : "执行错误"}</strong>
+                <strong>
+                  {run?.status === "failed" ? t("runExecutionError") : t("executionError")}
+                </strong>
                 {extractedError.code && (
                   <>
                     <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
@@ -1218,12 +1279,16 @@ export function RunExplorerDetail({
                       className="text-button"
                       onClick={() => copyText(extractedError.code ?? "")}
                     >
-                      复制错误码
+                      {t("copyErrorCode")}
                     </button>
                   </>
                 )}
               </div>
-              <div className="run-error-summary-message">{extractedError.message}</div>
+              <div className="run-error-summary-message">
+                {extractedError.code === undefined && t !== zh
+                  ? t("trajectoryUnknownError")
+                  : operationDetail(extractedError.message, extractedError.code, t)}
+              </div>
               {extractedError.location && (
                 <div className="run-error-summary-loc">{extractedError.location}</div>
               )}
@@ -1240,7 +1305,7 @@ export function RunExplorerDetail({
                   });
                 }}
               >
-                定位到轨迹错误行 ↓
+                {t("jumpToTraceError")}
               </button>
             )}
           </section>
@@ -1251,25 +1316,25 @@ export function RunExplorerDetail({
           (live ? (
             <div className="playground-run-meta">
               <span>
-                {statusLabel(run.status)} · {formatDuration(run.durationMs)} ·{" "}
-                {formatCount(usageMetrics.totalTokens)} Token
+                {runStatusLabel(run.status, t)} · {formatDuration(run.durationMs, t)} ·{" "}
+                {formatCount(usageMetrics.totalTokens, t)} Token
               </span>
               <a
                 href={`${import.meta.env.BASE_URL}runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`}
               >
-                完整运行记录
+                {t("fullRunRecord")}
               </a>
             </div>
           ) : (
-            <section className="run-detail-metrics" aria-label="运行关键指标">
+            <section className="run-detail-metrics" aria-label={t("runKeyMetrics")}>
               {[
                 [
-                  "调用次数（模型 / 工具）",
-                  `${formatCount(run.modelCalls)} / ${formatCount(run.toolCalls)}`,
+                  t("callCountModelTool"),
+                  `${formatCount(run.modelCalls, t)} / ${formatCount(run.toolCalls, t)}`,
                 ],
-                ["耗时", formatDuration(run.durationMs)],
-                ["Token", formatCount(usageMetrics.totalTokens)],
-                ["缓存命中率", formatCacheHitRate(usageMetrics.cacheHitRate)],
+                [t("duration"), formatDuration(run.durationMs, t)],
+                ["Token", formatCount(usageMetrics.totalTokens, t)],
+                [t("cacheHitRate"), formatCacheHitRate(usageMetrics.cacheHitRate)],
               ].map(([label, value]) => (
                 <span className="run-kpi-card" key={label}>
                   <small>{label}</small>
@@ -1280,13 +1345,13 @@ export function RunExplorerDetail({
           ))}
         {detail?.contentAccess && run?.userInput && (
           <section className="run-question-full">
-            <h3>提问</h3>
+            <h3>{t("question")}</h3>
             <p>{run.userInput}</p>
           </section>
         )}
         {detail !== undefined ? (
-          <section aria-label="执行过程" className="run-process">
-            <h3>执行过程</h3>
+          <section aria-label={t("executionProcess")} className="run-process">
+            <h3>{t("executionProcess")}</h3>
             <RunMoreTarget.Provider value={moreTarget}>
               <RunAttemptTimeline
                 key={`${detail.attemptId}/${detail.contentAccess}`}
@@ -1303,7 +1368,7 @@ export function RunExplorerDetail({
         ) : (
           !error && (
             <p className="empty-state" role="status">
-              正在读取运行…
+              {t("loadingRun")}
             </p>
           )
         )}
@@ -1314,17 +1379,18 @@ export function RunExplorerDetail({
             <PlaygroundArtifacts threadId={run.threadId} runId={runId} />
           )}
         {!live && detail?.contentAccess && run?.feedback !== undefined && (
-          <section className="run-feedback-card" aria-label="终端用户反馈">
-            <h3>终端用户反馈</h3>
+          <section className="run-feedback-card" aria-label={t("endUserFeedback")}>
+            <h3>{t("endUserFeedback")}</h3>
             {run.feedback.length === 0 ? (
-              <p className="run-feedback-empty">暂无反馈</p>
+              <p className="run-feedback-empty">{t("noFeedbackYet")}</p>
             ) : (
               run.feedback.map((feedback) => (
                 <article key={feedback.userId} className="run-feedback-item">
-                  <strong>{feedback.rating === "up" ? "点赞" : "点踩"}</strong>
+                  <strong>{feedback.rating === "up" ? t("thumbsUp") : t("thumbsDown")}</strong>
                   <small>
                     {" "}
-                    · {feedback.userId} · {formatDate(feedback.updatedAt)}
+                    · {t === zh ? feedback.userId : <Identifier value={feedback.userId} />} ·{" "}
+                    {formatDate(feedback.updatedAt, t)}
                   </small>
                   {feedback.comment !== undefined && <p>{feedback.comment}</p>}
                 </article>
@@ -1334,12 +1400,12 @@ export function RunExplorerDetail({
         )}
         {run && (
           <details className="run-more">
-            <summary>更多</summary>
+            <summary>{t("more")}</summary>
             <div ref={setMoreTarget} />
             {run !== undefined && (
-              <section className="run-identity-strip" aria-label="执行归属与上下文">
+              <section className="run-identity-strip" aria-label={t("attributionAndContext")}>
                 <div className="run-id-cell">
-                  <span className="run-id-label">所属 Agent</span>
+                  <span className="run-id-label">{t("ownerAgent")}</span>
                   <div className="run-id-val">
                     {run.agentDefinitionId && onOpenAgent ? (
                       <button
@@ -1356,7 +1422,7 @@ export function RunExplorerDetail({
                   </div>
                 </div>
                 <div className="run-id-cell">
-                  <span className="run-id-label">执行版本</span>
+                  <span className="run-id-label">{t("executedVersion")}</span>
                   <div className="run-id-val">
                     {run.agentDefinitionId && run.agentRevisionId && onOpenAgent ? (
                       <button
@@ -1375,40 +1441,45 @@ export function RunExplorerDetail({
                     {revisionStatus && (
                       <span className="run-inline-pill">
                         {revisionStatus === "published"
-                          ? "已发布"
+                          ? t("published")
                           : revisionStatus === "draft"
-                            ? "草稿"
+                            ? t("draft")
                             : revisionStatus === "revoked"
-                              ? "已撤销"
+                              ? t("revoked")
                               : revisionStatus}
                       </span>
                     )}
                   </div>
                 </div>
                 <div className="run-id-cell">
-                  <span className="run-id-label">发起用户与空间</span>
-                  <div className="run-id-val" title={`空间 ID：${tenantId}`}>
-                    <span>{run.userEmail ?? run.userDisplayName ?? "未知用户"}</span>
+                  <span className="run-id-label">{t("userAndWorkspace")}</span>
+                  <div className="run-id-val" title={t("workspaceIdLabel", tenantId)}>
+                    <span>{run.userEmail ?? run.userDisplayName ?? t("unknownUser")}</span>
                   </div>
                 </div>
                 <div className="run-id-cell">
-                  <span className="run-id-label">运行来源</span>
+                  <span className="run-id-label">{t("runSource")}</span>
                   <div className="run-id-val">
                     <span
                       className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}
                     >
-                      {originLabel(run.origin)}
+                      {runOriginLabel(run.origin, t)}
                     </span>
                   </div>
                 </div>
               </section>
             )}
 
-            <p>失败工具 {formatCount(run.failedToolCalls)} 次</p>
+            <p>{t("failedToolCalls", formatCount(run.failedToolCalls, t))}</p>
             <p>
-              新输入 {formatCount(run.usage.inputTokens)} · 缓存读取{" "}
-              {formatCount(run.usage.cacheReadTokens)} · 输出 {formatCount(run.usage.outputTokens)}{" "}
-              Token
+              {t(
+                "tokenBreakdown",
+                formatCount(run.usage.inputTokens, t),
+                " ",
+                formatCount(run.usage.cacheReadTokens, t),
+                formatCount(run.usage.outputTokens, t),
+                " ",
+              )}
             </p>
           </details>
         )}
@@ -1434,6 +1505,7 @@ function RunAttemptTimeline({
   readonly focusRecordRequest?: { readonly recordId: string; readonly seq: number } | undefined;
   readonly onTrajectoryLoaded: (trajectory: RunTrajectoryDto | undefined) => void;
 }) {
+  const { t } = useAdminCopy();
   const [trajectory, setTrajectory] = useState<RunTrajectoryDto>();
   const [trajectoryError, setTrajectoryError] = useState(false);
   const [trajectoryProgress, setTrajectoryProgress] = useState({
@@ -1451,7 +1523,7 @@ function RunAttemptTimeline({
     if (live || detail.attemptId === undefined || api.readTrajectory === undefined) return;
     const attemptId = detail.attemptId;
     const readPage = (...args: Parameters<NonNullable<RunExplorerApiContract["readTrajectory"]>>) =>
-      api.readTrajectory?.(...args) ?? Promise.reject(new Error("轨迹接口不可用"));
+      api.readTrajectory?.(...args) ?? Promise.reject(new Error(legacy("traceUnavailable")));
     const readAllPages = async () => {
       setTrajectoryProgress({ events: 0, bytes: 0, loading: true });
       try {
@@ -1498,8 +1570,11 @@ function RunAttemptTimeline({
   if (trajectoryProgress.loading) {
     return (
       <p className="boundary-note" role="status">
-        正在读取完整轨迹：{trajectoryProgress.events.toLocaleString()} 条事件，
-        {(trajectoryProgress.bytes / (1024 * 1024)).toFixed(1)} MB
+        {t(
+          "loadingFullTrace",
+          trajectoryProgress.events.toLocaleString(localeOf(t)),
+          (trajectoryProgress.bytes / (1024 * 1024)).toFixed(1),
+        )}
       </p>
     );
   }
@@ -1508,17 +1583,17 @@ function RunAttemptTimeline({
     <>
       {trajectoryError && (
         <p className="boundary-note" role="alert">
-          完整轨迹读取失败；以下显示现有持久事件时间线，请稍后重试。
+          {t("fullTraceError")}
         </p>
       )}
       {trajectory !== undefined && trajectory.records.length === 0 && (
-        <p className="boundary-note">该运行早于完整轨迹记录，以下显示现有持久事件时间线。</p>
+        <p className="boundary-note">{t("runPredatesFullTrace")}</p>
       )}
       {timeline.records.length === 0 ? (
         <p className="empty-state" role="status">
           {live
-            ? `${statusLabel(detail.run.status)}，尚无执行事件。`
-            : "该运行早于完整轨迹记录；该执行记录尚无持久事件。"}
+            ? t("noExecutionEventsYet", runStatusLabel(detail.run.status, t))
+            : t("runPredatesNoEvents")}
         </p>
       ) : (
         <>
@@ -1563,15 +1638,39 @@ function assistantReply(record: RunTrajectoryRecordDto) {
 }
 
 function TrajectoryDetail({ detail }: { readonly detail: unknown }) {
+  const { t } = useAdminCopy();
   const json = useMemo(() => JSON.stringify(detail, null, 2), [detail]);
   return (
     <div className="trajectory-entry-detail">
       <button type="button" className="text-button" onClick={() => copyText(json)}>
-        复制 JSON
+        {t("copyJson")}
       </button>
       <pre className="run-timeline-content">{json}</pre>
     </div>
   );
+}
+
+function trajectoryRecordLabel(record: RunTrajectoryRecordDto, t: AdminTranslate): string {
+  if (t === zh) return record.label;
+  switch (record.kind) {
+    case "tool":
+    case "subtool":
+      return toolAction(record.label, record.summary, t);
+    case "assistant":
+      return t("reply");
+    case "reasoning":
+      return t("reasoning");
+    case "user":
+      return t("userInput");
+    default:
+      return t(record.isError ? "trajectoryUnknownError" : "noticeRunActivity");
+  }
+}
+
+function trajectoryRecordTitle(record: RunTrajectoryRecordDto, t: AdminTranslate): string {
+  if (t === zh) return `${record.sessionLabel} · ${record.label}: ${record.summary}`;
+  const label = trajectoryRecordLabel(record, t);
+  return record.sessionLabel ? `${t("trajectorySubtask")} · ${label}` : label;
 }
 
 export function DeepSeekTrajectoryDebugger({
@@ -1585,6 +1684,7 @@ export function DeepSeekTrajectoryDebugger({
   readonly usage: RunSummaryDto["usage"];
   readonly focusRecordRequest?: { readonly recordId: string; readonly seq: number } | undefined;
 }) {
+  const { t } = useAdminCopy();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
@@ -1675,7 +1775,7 @@ export function DeepSeekTrajectoryDebugger({
   const moreTarget = useContext(RunMoreTarget);
   const controls = (
     <>
-      <div className="trajectory-toolbar" role="toolbar" aria-label="轨迹视图控制">
+      <div className="trajectory-toolbar" role="toolbar" aria-label={t("traceViewControls")}>
         <div className="trajectory-toolbar-checks">
           <label>
             <input
@@ -1683,7 +1783,7 @@ export function DeepSeekTrajectoryDebugger({
               checked={showDuration}
               onChange={(event) => setShowDuration(event.target.checked)}
             />
-            <span>时长</span>
+            <span>{t("elapsed")}</span>
           </label>
           <label>
             <input
@@ -1691,7 +1791,7 @@ export function DeepSeekTrajectoryDebugger({
               checked={showTurns}
               onChange={(event) => setShowTurns(event.target.checked)}
             />
-            <span>轮次</span>
+            <span>{t("turns")}</span>
           </label>
           <label>
             <input
@@ -1702,7 +1802,7 @@ export function DeepSeekTrajectoryDebugger({
                 setPage(0);
               }}
             />
-            <span>调用</span>
+            <span>{t("calls")}</span>
           </label>
           <label>
             <input
@@ -1713,13 +1813,13 @@ export function DeepSeekTrajectoryDebugger({
                 setPage(0);
               }}
             />
-            <span>子调用</span>
+            <span>{t("subcalls")}</span>
           </label>
         </div>
         <div className="trajectory-toolbar-right">
           <input
-            aria-label="搜索轨迹"
-            placeholder="搜索轨迹步骤、工具名或错误码"
+            aria-label={t("searchTrace")}
+            placeholder={t("searchTracePlaceholder")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -1742,36 +1842,38 @@ export function DeepSeekTrajectoryDebugger({
                 });
               }}
             >
-              {allVisibleExpanded ? "全部收起" : "全部展开"}
+              {allVisibleExpanded ? t("collapseAll") : t("expandAll")}
             </button>
           )}
         </div>
       </div>
       {lastPage > 0 && (
-        <nav className="trajectory-toolbar" aria-label="轨迹显示窗口">
+        <nav className="trajectory-toolbar" aria-label={t("traceWindow")}>
           <button
             type="button"
             disabled={start === 0}
             onClick={() => setPage(start / trajectoryWindowSize - 1)}
           >
-            上一组
+            {t("previousGroup")}
           </button>
           <span aria-live="polite">
-            显示 {start + 1}–{start + visibleRecords.length} / {records.length} 条记录
+            {t("showingRange", start + 1, start + visibleRecords.length, records.length)}
           </span>
           <button
             type="button"
             disabled={page >= lastPage}
             onClick={() => setPage(start / trajectoryWindowSize + 1)}
           >
-            下一组
+            {t("nextGroup")}
           </button>
         </nav>
       )}
-      <section className="trajectory-timeline" aria-label="轨迹时间轴">
+      <section className="trajectory-timeline" aria-label={t("traceTimeline")}>
         {(["input", "model", "tools"] as const).map((lane) => (
           <div className="trajectory-lane" key={lane}>
-            <strong>{lane === "input" ? "输入" : lane === "model" ? "模型" : "工具"}</strong>
+            <strong>
+              {lane === "input" ? t("input") : lane === "model" ? t("model") : t("tools")}
+            </strong>
             <div className="trajectory-lane-track">
               {visibleRecords
                 .filter((record) => record.lane === lane)
@@ -1779,8 +1881,12 @@ export function DeepSeekTrajectoryDebugger({
                   <button
                     type="button"
                     key={record.id}
-                    aria-label={`${record.sessionLabel} ${record.label} ${record.summary}`}
-                    title={`${record.sessionLabel} · ${record.label}: ${record.summary}`}
+                    aria-label={
+                      t === zh
+                        ? `${record.sessionLabel} ${record.label} ${record.summary}`
+                        : trajectoryRecordTitle(record, t)
+                    }
+                    title={trajectoryRecordTitle(record, t)}
                     aria-pressed={selectedId === record.id}
                     className={`trajectory-bar ${record.kind}${record.isError ? " is-error" : ""} ${selectedId === record.id ? "selected" : ""}`}
                     style={{
@@ -1796,30 +1902,34 @@ export function DeepSeekTrajectoryDebugger({
       </section>
       <section className="trajectory-summary-stats">
         <div className="trajectory-summary-items">
-          <span>轮次 {usage.turns}</span>
+          <span>{t("turnLabel", usage.turns)}</span>
+          <span>{t("callsWithFailures", usage.calls, usage.failedCalls)}</span>
           <span>
-            调用 {usage.calls}（失败 {usage.failedCalls}）
-          </span>
-          <span>
-            生成速度{" "}
+            {t("generationSpeed", " ")}
             {ledger.outputTokensPerSecond === null
               ? "—"
               : `${ledger.outputTokensPerSecond.toFixed(1)} tok/s`}
           </span>
-          <span>上下文占用 {contextPercent === undefined ? "—" : `${contextPercent}%`}</span>
+          <span>
+            {t("contextUsage")}
+            {contextPercent === undefined ? "—" : `${contextPercent}%`}
+          </span>
         </div>
       </section>
     </>
   );
   return (
-    <section className="trajectory-debugger" aria-label="完整运行轨迹">
+    <section className="trajectory-debugger" aria-label={t("fullRunTrace")}>
       {trajectory.partial && (
         <p className="boundary-note" role="status">
           {trajectory.truncatedEvents > 0
-            ? `有 ${trajectory.truncatedEvents.toLocaleString()} 条超大事件仅显示有界占位；`
-            : "已达到读取上限；"}
-          汇总仅覆盖已加载部分（{trajectory.loadedEvents.toLocaleString()} 条事件，
-          {(trajectory.loadedBytes / (1024 * 1024)).toFixed(1)} MB）。
+            ? t("oversizeEvents", trajectory.truncatedEvents.toLocaleString(localeOf(t)))
+            : t("readLimitReached")}
+          {t(
+            "summaryPartial",
+            trajectory.loadedEvents.toLocaleString(localeOf(t)),
+            (trajectory.loadedBytes / (1024 * 1024)).toFixed(1),
+          )}
         </p>
       )}
       <div className="trajectory-ledger">
@@ -1827,8 +1937,8 @@ export function DeepSeekTrajectoryDebugger({
           <section className="trajectory-turn" key={groupKey}>
             {showTurns && (
               <h3>
-                {turnRecords[0]?.sessionLabel ? turnRecords[0].sessionLabel + " · " : ""}第{" "}
-                {turnNumbers.get(groupKey)} 轮
+                {turnRecords[0]?.sessionLabel ? turnRecords[0].sessionLabel + " · " : ""}
+                {t("turnOrdinal", " ", turnNumbers.get(groupKey))}
               </h3>
             )}
             {turnRecords.map((record) => {
@@ -1836,16 +1946,16 @@ export function DeepSeekTrajectoryDebugger({
               const reply = assistantReply(record);
               const isTool = record.kind === "tool" || record.kind === "subtool";
               const label = isTool
-                ? toolAction(record.label, record.summary)
+                ? toolAction(record.label, record.summary, t)
                 : record.kind === "assistant"
                   ? reply
-                    ? "回复"
-                    : "思考"
+                    ? t("reply")
+                    : t("stepThinking")
                   : record.kind === "user"
-                    ? "提问"
+                    ? t("question")
                     : record.kind === "reasoning"
-                      ? "思考"
-                      : "执行记录";
+                      ? t("stepThinking")
+                      : t("executionRecords");
               return (
                 <article
                   className={`trajectory-entry${record.isError ? " is-error" : ""}${selectedId === record.id ? " selected" : ""}`}
@@ -1877,13 +1987,13 @@ export function DeepSeekTrajectoryDebugger({
                     </span>
                     <span className="trajectory-summary">{label}</span>
                     <span className="trajectory-duration eval-mono">
-                      {record.durationMs == null ? "" : formatDuration(record.durationMs)}{" "}
+                      {record.durationMs == null ? "" : formatDuration(record.durationMs, t)}{" "}
                       {isExpanded ? "▾" : "▸"}
                     </span>
                   </button>
                   {reply && (
                     <div className="run-reply">
-                      <AssistantMarkdown text={reply} />
+                      <AssistantMarkdown locale={localeOf(t)} text={reply} />
                     </div>
                   )}
                   {isExpanded && <TrajectoryDetail detail={record.detail} />}
@@ -1897,16 +2007,14 @@ export function DeepSeekTrajectoryDebugger({
         createPortal(controls, moreTarget)
       ) : (
         <details>
-          <summary>更多</summary>
+          <summary>{t("more")}</summary>
           {controls}
         </details>
       )}
 
       {trajectory.records.length === 0 && (
         <p className="empty-state">
-          {trajectory.partial
-            ? "已加载部分暂无可投影记录。"
-            : "该运行早于完整轨迹记录，以下可查看现有事件时间线。"}
+          {trajectory.partial ? t("nothingProjectable") : t("runPredatesViewTimeline")}
         </p>
       )}
     </section>

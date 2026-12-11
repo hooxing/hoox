@@ -1,3 +1,5 @@
+import { displayError, operationDetail } from "./admin-error-message.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type {
   AdminExternalToolBatchDto,
@@ -18,6 +20,7 @@ export function ExternalToolsPage({
   api: ExternalToolApiContract;
   httpPreview?: boolean;
 }) {
+  const { t } = useAdminCopy();
   const query = useQuery({
     queryKey: ["admin-external-tools"],
     queryFn: () => api.listExternalTools(),
@@ -32,11 +35,11 @@ export function ExternalToolsPage({
       <Alert
         type="error"
         showIcon
-        title={query.error.message}
-        action={<Button onClick={() => void query.refetch()}>重试</Button>}
+        title={displayError(query.error, t)}
+        action={<Button onClick={() => void query.refetch()}>{t("retry")}</Button>}
       />
     );
-  if (!query.data) return <Spin aria-label="正在读取外部工具" />;
+  if (!query.data) return <Spin aria-label={t("loadingExternalTools")} />;
   if (httpPreview) return <HttpPreviewPage api={api} />;
   const refresh = async () => {
     await query.refetch();
@@ -72,20 +75,20 @@ export function ExternalToolsPage({
   return (
     <div className="admin-page agent-page-wide workspace-page external-page">
       <WorkspacePageHead
-        title="外部工具"
-        description="注册 MCP 服务并检查连接，发布后即可供 Agent 使用。"
+        title={t("navExternalTools")}
+        description={t("externalToolsSubtitle")}
         actions={
           <>
-            <Link to="/external-tools/http-preview">HTTP 工具预览</Link>
+            <Link to="/external-tools/http-preview">{t("httpToolPreview")}</Link>
             <Button type="primary" onClick={() => setCreating(`mcp_${crypto.randomUUID()}`)}>
-              新建 MCP 草稿
+              {t("newMcpDraft")}
             </Button>
           </>
         }
       />
-      <Card title="MCP 草稿">
+      <Card title={t("mcpDrafts")}>
         {query.data.drafts.length === 0 ? (
-          <Typography.Text type="secondary">尚未注册 MCP Server。</Typography.Text>
+          <Typography.Text type="secondary">{t("noMcpServers")}</Typography.Text>
         ) : (
           <ul className="agent-row-list">
             {query.data.drafts.map((d) => (
@@ -96,16 +99,20 @@ export function ExternalToolsPage({
                     {d.serverName} · {d.endpoint}
                   </span>
                 </div>
-                <Tag>{d.credentialConfigured ? "凭据已配置" : "未配置凭据"}</Tag>
-                <Button onClick={() => setSelected(d.draftId)}>管理草稿</Button>
+                <Tag>
+                  {d.credentialConfigured
+                    ? t("credentialConfigured")
+                    : t("credentialNotConfigured")}
+                </Tag>
+                <Button onClick={() => setSelected(d.draftId)}>{t("manageDraft")}</Button>
               </li>
             ))}
           </ul>
         )}
       </Card>
-      <Card title="发布批次">
+      <Card title={t("publishedBatches")}>
         {query.data.batches.length === 0 ? (
-          <Typography.Text type="secondary">暂无已发布的工具版本。</Typography.Text>
+          <Typography.Text type="secondary">{t("noPublishedToolVersions")}</Typography.Text>
         ) : (
           query.data.batches.map((batch) => (
             <BatchPanel key={batch.batchId} api={api} batch={batch} refresh={refresh} />
@@ -127,6 +134,7 @@ function DraftPanel({
   refresh: () => Promise<void>;
   back: () => void;
 }) {
+  const { t } = useAdminCopy();
   const [editing, setEditing] = useState(false);
   const [credentialEdit, setCredentialEdit] = useState<"write" | "clear">();
   const [report, setReport] = useState<AdminMcpProbeReport>();
@@ -157,8 +165,8 @@ function DraftPanel({
     <div className="admin-page agent-page-wide workspace-page external-page">
       <WorkspacePageHead
         title={draft.displayName}
-        description={`${draft.serverName} · 草稿修订 ${draft.generation}`}
-        parent={{ label: "外部工具", onBack: back, disabled: action.pending }}
+        description={t("draftRevisionLabel", draft.serverName, draft.generation)}
+        parent={{ label: t("navExternalTools"), onBack: back, disabled: action.pending }}
         actions={
           <Button
             type="primary"
@@ -177,12 +185,12 @@ function DraftPanel({
               })
             }
           >
-            发布整批工具
+            {t("publishWholeBatch")}
           </Button>
         }
       />
       <Card
-        title="连接设置"
+        title={t("connectionSettings")}
         extra={
           <Button
             disabled={action.pending}
@@ -191,23 +199,25 @@ function DraftPanel({
               setReport(undefined);
             }}
           >
-            编辑设置
+            {t("editSettings")}
           </Button>
         }
       >
         <div className="agent-fields">
           <strong>{draft.endpoint}</strong>
-          <span>
-            超时 {draft.timeoutMs} 毫秒 · 响应上限 {draft.maxResponseBytes} 字节
-          </span>
+          <span>{t("timeoutAndLimit", draft.timeoutMs, draft.maxResponseBytes)}</span>
           <Space wrap>
-            <Tag>{draft.credentialConfigured ? "凭据已配置" : "未配置凭据"}</Tag>
+            <Tag>
+              {draft.credentialConfigured
+                ? t("credentialConfigured")
+                : t("credentialNotConfigured")}
+            </Tag>
             <Button disabled={action.pending} onClick={() => setCredentialEdit("write")}>
-              {draft.credentialConfigured ? "替换凭据" : "写入凭据"}
+              {draft.credentialConfigured ? t("replaceCredential") : t("writeCredential")}
             </Button>
             {draft.credentialConfigured && (
               <Button disabled={action.pending} onClick={() => setCredentialEdit("clear")}>
-                清除凭据
+                {t("clearCredential")}
               </Button>
             )}
           </Space>
@@ -224,7 +234,7 @@ function DraftPanel({
             >
               <fieldset className="tool-form-fields" disabled={action.pending}>
                 <label htmlFor={`${formId}-credential`} className="agent-field">
-                  <span>新凭据（只写）</span>
+                  <span>{t("newCredentialWriteOnly")}</span>
                   <input
                     className="tool-credential"
                     id={`${formId}-credential`}
@@ -236,8 +246,8 @@ function DraftPanel({
                   />
                 </label>
                 <Space>
-                  <Button htmlType="submit">保存凭据</Button>
-                  <Button onClick={() => setCredentialEdit(undefined)}>取消</Button>
+                  <Button htmlType="submit">{t("saveCredential")}</Button>
+                  <Button onClick={() => setCredentialEdit(undefined)}>{t("cancel")}</Button>
                 </Space>
               </fieldset>
             </form>
@@ -245,14 +255,14 @@ function DraftPanel({
           {credentialEdit === "clear" && (
             <Alert
               type="warning"
-              title="清除后，后续草稿探测将不再携带凭据。"
+              title={t("clearCredentialNote")}
               action={
                 <Space>
                   <Button disabled={action.pending} danger onClick={() => writeCredential(null)}>
-                    确认清除
+                    {t("confirmClear")}
                   </Button>
                   <Button disabled={action.pending} onClick={() => setCredentialEdit(undefined)}>
-                    取消
+                    {t("cancel")}
                   </Button>
                 </Space>
               }
@@ -260,11 +270,9 @@ function DraftPanel({
           )}
         </div>
       </Card>
-      <Card title="探测与发布">
+      <Card title={t("checkAndPublish")}>
         <div className="agent-fields">
-          <Typography.Text type="secondary">
-            发布时重新探测。任一工具未通过，整个批次都不会发布。
-          </Typography.Text>
+          <Typography.Text type="secondary">{t("recheckOnPublish")}</Typography.Text>
           <Space wrap>
             <Button
               disabled={action.pending || !!credentialEdit}
@@ -275,7 +283,7 @@ function DraftPanel({
                 );
               }}
             >
-              探测草稿
+              {t("checkDraft")}
             </Button>
           </Space>
           {report && (
@@ -283,8 +291,10 @@ function DraftPanel({
               <Alert
                 type={report.publishable ? "success" : "warning"}
                 title={
-                  report.failure?.message ??
-                  (report.publishable ? "全部工具通过探测。" : "此工具清单不能发布。")
+                  (report.failure
+                    ? operationDetail(report.failure.message, report.failure.code, t)
+                    : undefined) ??
+                  (report.publishable ? t("allToolsPassedChecks") : t("toolListNotPublishable"))
                 }
               />
               <ul className="agent-row-list">
@@ -292,9 +302,9 @@ function DraftPanel({
                   // biome-ignore lint/suspicious/noArrayIndexKey: 拒绝项可能重名或无名称；整份报告只读且总是整体替换。
                   <li className="agent-row" key={`${index}:${tool.remoteToolName ?? ""}`}>
                     <Tag color={tool.accepted ? "default" : "error"}>
-                      {tool.accepted ? "通过" : "拒绝"}
+                      {tool.accepted ? t("passed") : t("reject")}
                     </Tag>
-                    <strong>{tool.remoteToolName ?? "未命名工具"}</strong>
+                    <strong>{tool.remoteToolName ?? t("unnamedTool")}</strong>
                     <span>{tool.accepted ? tool.modelToolName : tool.reasonMessage}</span>
                   </li>
                 ))}
@@ -308,7 +318,7 @@ function DraftPanel({
           type="error"
           showIcon
           title={action.error}
-          action={<Button onClick={() => void refresh()}>刷新草稿</Button>}
+          action={<Button onClick={() => void refresh()}>{t("refreshDraft")}</Button>}
         />
       )}
     </div>
@@ -324,18 +334,22 @@ function BatchPanel({
   batch: AdminExternalToolBatchDto;
   refresh: () => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const [revoking, setRevoking] = useState(false);
   const formId = useId();
   const action = useToolAction();
   return (
     <details className="tool-batch">
       <summary>
-        <strong>{batch.displayName}</strong> · {batch.tools.length} 个工具{" "}
-        <Tag color={batch.revoked ? "error" : "default"}>{batch.revoked ? "已撤销" : "已发布"}</Tag>
+        <strong>{batch.displayName}</strong>
+        {t("toolCountSuffix", batch.tools.length, " ")}
+        <Tag color={batch.revoked ? "error" : "default"}>
+          {batch.revoked ? t("revoked") : t("published")}
+        </Tag>
       </summary>
       <div className="agent-fields">
         <Typography.Text type="secondary">
-          {batch.endpoint} · 草稿修订 {batch.draftGeneration}
+          {t("draftRevisionLabel", batch.endpoint, batch.draftGeneration)}
         </Typography.Text>
         <ul className="agent-row-list">
           {batch.tools.map((tool) => (
@@ -344,22 +358,26 @@ function BatchPanel({
                 <strong>{tool.modelToolName}</strong>
                 <span>{tool.description}</span>
                 <small>
-                  版本 ID：{tool.toolVersionId} · 远端名称：{tool.remoteToolName ?? "—"}
+                  {t("versionIdRemoteName", tool.toolVersionId)}
+                  {tool.remoteToolName ?? "—"}
                 </small>
-                <small>Schema 摘要：{tool.inputSchemaDigest}</small>
+                <small>{t("schemaSummary", tool.inputSchemaDigest)}</small>
               </div>
             </li>
           ))}
         </ul>
         {batch.revoked ? (
-          <span>撤销原因：{batch.revocationReason ?? "未记录"}</span>
+          <span>
+            {t("revokeReasonColon")}
+            {batch.revocationReason ?? t("notRecorded")}
+          </span>
         ) : revoking ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
               const reason = String(new FormData(e.currentTarget).get("reason")).trim();
               if (!reason) {
-                action.setError("请填写撤销原因。");
+                action.setError(t("revokeReasonRequired"));
                 return;
               }
               void action.run(async () => {
@@ -370,26 +388,23 @@ function BatchPanel({
             }}
           >
             <fieldset className="tool-form-fields" disabled={action.pending}>
-              <Alert
-                type="warning"
-                title="批次内所有版本将不可再选用，引用这些版本的 Agent 草稿必须移除引用才能保存或发布。"
-              />
+              <Alert type="warning" title={t("revokeBatchConsequence")} />
               <label htmlFor={`${formId}-reason`} className="agent-field">
-                <span>撤销原因</span>
+                <span>{t("revokeReasonLabel")}</span>
                 <Input id={`${formId}-reason`} name="reason" maxLength={500} required />
               </label>
               <Space>
                 <Button danger htmlType="submit" loading={action.pending}>
-                  确认撤销
+                  {t("confirmRevoke")}
                 </Button>
-                <Button onClick={() => setRevoking(false)}>取消</Button>
+                <Button onClick={() => setRevoking(false)}>{t("cancel")}</Button>
               </Space>
             </fieldset>
           </form>
         ) : (
           <div>
             <Button danger onClick={() => setRevoking(true)}>
-              撤销批次
+              {t("revokeBatch")}
             </Button>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh } from "./i18n/copy.js";
 import {
   type AdminAgentRevisionHistory,
   AGENT_HARNESS_PROMPT_MAX_BYTES,
@@ -9,8 +10,8 @@ import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "reac
 import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 
-export const HARNESS_SHORT_HINT = "这是 Agent 的基础行为说明，修改会影响所有对话";
-export const HARNESS_DEFAULT_DISPLAY_LABEL = "使用平台默认";
+export const HARNESS_SHORT_HINT = (t: AdminTranslate = zh) => t("harnessImpactNote");
+export const HARNESS_DEFAULT_DISPLAY_LABEL = (t: AdminTranslate = zh) => t("platformDefault2");
 export const DEFAULT_DIFF_VISIBLE_LINES = 120;
 export const MAX_DIFF_EXPANDED_LINES = 400;
 const DIFF_CONTEXT_LINES = 3;
@@ -83,12 +84,15 @@ export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength;
 }
 
-export function validateOperatorInstructionsInput(text: string): string | undefined {
+export function validateOperatorInstructionsInput(
+  text: string,
+  t: AdminTranslate = zh,
+): string | undefined {
   if (utf8ByteLength(text) > AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES) {
-    return "Agent 指令超出字节上限。";
+    return t("instructionsTooLong");
   }
   if (instructionDynamicValue.test(text)) {
-    return "Agent 指令不得包含模板变量。";
+    return t("instructionsNoTemplateVars");
   }
   return undefined;
 }
@@ -135,23 +139,26 @@ export function resolveHarnessPromptForSave(state: HarnessDraftState): string | 
 /**
  * 校验自定义 Harness 正文；处于默认模式或留空时回落平台默认（保存时省略字段），不作为错误拦截。
  */
-export function validateHarnessPromptInput(state: HarnessDraftState): string | undefined {
+export function validateHarnessPromptInput(
+  state: HarnessDraftState,
+  t: AdminTranslate = zh,
+): string | undefined {
   const effective = resolveHarnessPromptForSave(state);
   if (effective === undefined) return undefined;
   if (utf8ByteLength(effective) > AGENT_HARNESS_PROMPT_MAX_BYTES) {
-    return "基础运行规则（Harness Prompt）超出 16 KiB UTF-8 字节上限。";
+    return t("harnessTooLong");
   }
   if (effective !== effective.normalize("NFC")) {
-    return "基础运行规则（Harness Prompt）必须是 NFC 规范化文本。";
+    return t("harnessNotNfc");
   }
   if (instructionDynamicValue.test(effective)) {
-    return "基础运行规则（Harness Prompt）不得包含模板变量。";
+    return t("harnessNoTemplateVars");
   }
   if (harnessStructuralMarker.test(effective)) {
-    return "基础运行规则（Harness Prompt）不得包含 Runtime Prompt 外层分区标记。";
+    return t("harnessNoRuntimeMarkers");
   }
   if (nonAuditCharacters.test(effective.replaceAll("\n", ""))) {
-    return "基础运行规则（Harness Prompt）不得包含控制字符或不可见字符。";
+    return t("harnessNoControlChars");
   }
   return undefined;
 }

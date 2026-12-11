@@ -1,3 +1,4 @@
+import { legacy } from "./i18n/message.js";
 import type { InternalTrajectoryEventV1 } from "@hoox/trajectory";
 import type { RunFeedbackDto } from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
@@ -193,10 +194,10 @@ export interface RunExplorerApiContract {
 }
 
 function messageFor(status: number): string {
-  if (status === 400) return "筛选条件不符合要求，请检查后重试。";
-  if (status === 401 || status === 403) return "当前账号没有执行该操作的权限。";
-  if (status === 404) return "该运行不存在或已无法访问。";
-  return "后台控制服务暂时不可用，请稍后重试。";
+  if (status === 400) return legacy("filtersInvalid");
+  if (status === 401 || status === 403) return legacy("noPermissionAction");
+  if (status === 404) return legacy("runNotFound");
+  return legacy("adminServiceUnavailableRetry");
 }
 
 export class RunExplorerApi implements RunExplorerApiContract {
@@ -247,14 +248,20 @@ export class RunExplorerApi implements RunExplorerApiContract {
         ...(requestOptions.body === undefined ? {} : { body: requestOptions.body }),
       });
     } catch {
-      throw new AdminApiError("无法连接后台控制服务。", 0, true);
+      throw new AdminApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
-      throw new AdminApiError(messageFor(response.status), response.status, response.status >= 500);
+      const failure = body as { error?: { code?: string } } | undefined;
+      throw new AdminApiError(
+        messageFor(response.status),
+        response.status,
+        response.status >= 500,
+        failure?.error?.code,
+      );
     }
     if (typeof body !== "object" || body === null || !("data" in body)) {
-      throw new AdminApiError("后台控制服务返回了无法识别的数据。", 502, true);
+      throw new AdminApiError(legacy("adminServiceBadData"), 502, true);
     }
     return (body as { readonly data: T }).data;
   }

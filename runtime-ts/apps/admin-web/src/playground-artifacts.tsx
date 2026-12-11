@@ -1,9 +1,11 @@
+import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import { useEffect, useState } from "react";
 import { adminAuthorizationHeader } from "./admin-session.js";
 
 type Artifact = { id: string; name: string; sizeBytes: number };
 
 export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; runId: string }) {
+  const { t } = useAdminCopy();
   const [items, setItems] = useState<Artifact[]>([]);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
@@ -67,15 +69,15 @@ export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; run
   if (error)
     return (
       <p role="alert">
-        产物读取失败。{" "}
+        {t("artifactsLoadError", " ")}
         <button type="button" className="text-button" onClick={() => setReload((v) => v + 1)}>
-          重试
+          {t("retry")}
         </button>
       </p>
     );
   return items.length ? (
     <section className="playground-artifacts">
-      <h3>产物</h3>
+      <h3>{t("artifacts")}</h3>
       <ul>
         {items.map((item) => (
           <li key={item.id}>
@@ -83,15 +85,15 @@ export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; run
             {(item.sizeBytes < 1_000_000
               ? item.sizeBytes / 1000
               : item.sizeBytes / 1_000_000
-            ).toLocaleString("zh-CN", { maximumFractionDigits: 1 })}{" "}
+            ).toLocaleString(localeOf(t), { maximumFractionDigits: 1 })}{" "}
             {item.sizeBytes < 1_000_000 ? "KB" : "MB"}{" "}
             <button type="button" className="text-button" onClick={() => void download(item)}>
-              下载
+              {t("download")}
             </button>
           </li>
         ))}
       </ul>
-      {downloadError && <p role="alert">下载失败，请重试。</p>}
+      {downloadError && <p role="alert">{t("downloadError")}</p>}
     </section>
   ) : null;
 }

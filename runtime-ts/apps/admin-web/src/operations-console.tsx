@@ -1,3 +1,6 @@
+import { Identifier } from "./identifier.js";
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { Select } from "antd";
 import { PlatformDate } from "./platform-page.js";
 import type {
@@ -12,10 +15,10 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { AdminControlApiContract } from "./control-api.js";
 import { formatDuration, isoToLocalInput, localInputToIso } from "./run-explorer.js";
 
-function formatDate(value: string | undefined): string {
-  if (value === undefined) return "尚无活动";
+function formatDate(value: string | undefined, t: AdminTranslate = zh): string {
+  if (value === undefined) return t("noActivityYet");
   const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString(localeOf(t), { hour12: false });
 }
 
 function MetricCard({
@@ -29,23 +32,24 @@ function MetricCard({
   readonly note: string;
   readonly tone?: "default" | "positive" | "warning";
 }) {
+  const { t } = useAdminCopy();
   return (
     <article className={`operation-metric ${tone}`}>
       <span>{label}</span>
-      <strong>{typeof value === "number" ? value.toLocaleString("zh-CN") : value}</strong>
+      <strong>{typeof value === "number" ? value.toLocaleString(localeOf(t)) : value}</strong>
       <small>{note}</small>
     </article>
   );
 }
 
-function formatThroughput(value: number | null): string {
-  return value === null ? "—" : value.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
+function formatThroughput(value: number | null, t: AdminTranslate): string {
+  return value === null ? "—" : value.toLocaleString(localeOf(t), { maximumFractionDigits: 1 });
 }
 
-function formatRate(value: number | null): string {
+function formatRate(value: number | null, t: AdminTranslate): string {
   return value === null
     ? "—"
-    : `${(value * 100).toLocaleString("zh-CN", { maximumFractionDigits: 1 })}%`;
+    : `${(value * 100).toLocaleString(localeOf(t), { maximumFractionDigits: 1 })}%`;
 }
 
 export function ControlDataUnavailable({
@@ -57,6 +61,7 @@ export function ControlDataUnavailable({
   readonly description: string;
   readonly onRetry?: () => void;
 }) {
+  const { t } = useAdminCopy();
   return (
     <section className="control-panel control-data-unavailable">
       <span className="service-state-dot" aria-hidden="true" />
@@ -65,7 +70,7 @@ export function ControlDataUnavailable({
         <p>{description}</p>
         {onRetry && (
           <button type="button" className="quiet-button" onClick={onRetry}>
-            重试
+            {t("retry")}
           </button>
         )}
       </div>
@@ -74,18 +79,20 @@ export function ControlDataUnavailable({
 }
 
 export function OperationsDashboard({ value }: { readonly value: AdminControlOverviewDto }) {
+  const { t } = useAdminCopy();
   const stats = value.statistics;
   const usage = stats.modelUsage24h;
   return (
     <div className="operations-dashboard">
       <section className="operations-summary">
         <div>
-          <h2 className="admin-section-title">平台用量</h2>
-          <p>查看账号、对话和任务的使用情况。</p>
+          <h2 className="admin-section-title">{t("platformUsage")}</h2>
+          <p>{t("usageSubtitle")}</p>
         </div>
         <div className="operations-summary-actions">
           <span>
-            更新于 <PlatformDate value={stats.generatedAt} />
+            {t("updatedOnPrefix")}
+            <PlatformDate value={stats.generatedAt} />
           </span>
         </div>
       </section>
@@ -95,27 +102,35 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <span>
               <h3 className="admin-section-title" id="model-usage-title">
-                模型用量与吞吐
+                {t("modelUsageThroughput")}
               </h3>
-              <p>过去 24 小时已观测模型调用的聚合结果，不读取请求或响应正文。</p>
+              <p>{t("modelUsageHint")}</p>
             </span>
           </div>
-          <span className="metric-window">24 小时</span>
+          <span className="metric-window">{t("last24Hours")}</span>
         </div>
         <div className="operation-metric-grid model-usage-grid">
           <MetricCard
             label="Tokens/s"
-            value={formatThroughput(usage.outputTokensPerSecond)}
-            note="输出 Token ÷ 模型生成时长"
+            value={formatThroughput(usage.outputTokensPerSecond, t)}
+            note={t("tokensPerSecondHint")}
             tone="positive"
           />
           <MetricCard
-            label="缓存命中率"
-            value={formatRate(usage.cacheHitRate)}
-            note="缓存读取 ÷ 全部输入 Token"
+            label={t("cacheHitRate")}
+            value={formatRate(usage.cacheHitRate, t)}
+            note={t("cacheHitHint")}
           />
-          <MetricCard label="输入 Token" value={usage.inputTokens} note="未缓存输入 + 缓存读取" />
-          <MetricCard label="输出 Token" value={usage.outputTokens} note="模型生成总量" />
+          <MetricCard
+            label={t("inputTokens")}
+            value={usage.inputTokens}
+            note={t("inputTokensHint")}
+          />
+          <MetricCard
+            label={t("outputTokens")}
+            value={usage.outputTokens}
+            note={t("outputTokensHint")}
+          />
         </div>
       </section>
 
@@ -124,24 +139,28 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           <div>
             <span>
               <h3 className="admin-section-title" id="user-metrics-title">
-                产品账号
+                {t("productAccounts")}
               </h3>
-              <p>按已注册的产品账号统计，不含仅通过 API 使用的身份。</p>
+              <p>{t("productAccountsHint")}</p>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid">
-          <MetricCard label="累计产品账号" value={stats.users.total} note="全部产品登录账号" />
           <MetricCard
-            label="24h 新增"
+            label={t("totalProductAccounts")}
+            value={stats.users.total}
+            note={t("allProductSignInAccounts")}
+          />
+          <MetricCard
+            label={t("newIn24h")}
             value={stats.users.registered24h}
-            note="过去 24 小时完成注册"
+            note={t("registeredLast24h")}
             tone="positive"
           />
           <MetricCard
-            label="已停用账号"
+            label={t("disabledAccounts")}
             value={stats.users.disabled}
-            note="无法登录且会话已撤销"
+            note={t("cannotSignInSessionsRevoked")}
             tone={stats.users.disabled > 0 ? "warning" : "default"}
           />
         </div>
@@ -151,32 +170,36 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         <div className="metric-section-heading">
           <div>
             <span>
-              <h3 id="conversation-metrics-title">对话使用情况</h3>
+              <h3 id="conversation-metrics-title">{t("conversationUsage")}</h3>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid">
-          <MetricCard label="累计对话" value={stats.conversations.total} note="所有对话" />
           <MetricCard
-            label="24h 新对话"
+            label={t("totalConversations")}
+            value={stats.conversations.total}
+            note={t("allConversations")}
+          />
+          <MetricCard
+            label={t("newConversations24h")}
             value={stats.conversations.created24h}
-            note="过去 24 小时创建"
+            note={t("createdLast24h")}
             tone="positive"
           />
           <MetricCard
-            label="24h 活跃对话"
+            label={t("activeConversations24h")}
             value={stats.conversations.active24h}
-            note="过去 24 小时发生更新"
+            note={t("updatedLast24h")}
           />
           <MetricCard
-            label="7 日活跃对话创建者"
+            label={t("activeCreators7d")}
             value={stats.users.active7d}
-            note="按创建者去重，含 API 身份"
+            note={t("dedupedByCreator")}
           />
           <MetricCard
-            label="已归档对话"
+            label={t("archivedConversations")}
             value={stats.conversations.archived}
-            note="用户主动归档的对话"
+            note={t("archivedByUsers")}
           />
         </div>
       </section>
@@ -185,93 +208,94 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
         <div className="metric-section-heading">
           <div>
             <span>
-              <h3 id="reliability-metrics-title">运行可靠性</h3>
+              <h3 id="reliability-metrics-title">{t("runReliability")}</h3>
             </span>
           </div>
         </div>
         <div className="operation-metric-grid dense">
-          <MetricCard label="累计运行" value={stats.runs.total} note="所有执行记录" />
           <MetricCard
-            label="排队 / 执行"
-            value={stats.runs.queued + stats.runs.running}
-            note={`${stats.runs.queued} 排队 · ${stats.runs.running} 执行`}
+            label={t("totalRuns")}
+            value={stats.runs.total}
+            note={t("allExecutionRecords")}
           />
           <MetricCard
-            label="24h 成功"
+            label={t("queuedAndRunning")}
+            value={stats.runs.queued + stats.runs.running}
+            note={t("queuedRunningCounts", stats.runs.queued, stats.runs.running)}
+          />
+          <MetricCard
+            label={t("succeeded24h")}
             value={stats.runs.succeeded24h}
-            note="过去 24 小时成功完成"
+            note={t("completedLast24h")}
             tone="positive"
           />
           <MetricCard
-            label="24h 失败"
+            label={t("failed24h")}
             value={stats.runs.failed24h}
-            note={`${stats.runs.cancelled24h} 个取消`}
+            note={t("canceledCount", stats.runs.cancelled24h)}
             tone={stats.runs.failed24h > 0 ? "warning" : "default"}
           />
           <MetricCard
-            label="待派发"
+            label={t("pendingDispatch")}
             value={stats.dispatch.pending}
-            note={`${stats.dispatch.claimed} 个已认领`}
+            note={t("claimedCount", stats.dispatch.claimed)}
           />
           <MetricCard
-            label="活跃沙箱"
+            label={t("activeSandboxes")}
             value={stats.sandboxes.active}
-            note={`${stats.sandboxes.paused} 暂停 · ${stats.sandboxes.cleanupPending} 待清理`}
+            note={t(
+              "pausedAndPendingCleanup",
+              stats.sandboxes.paused,
+              stats.sandboxes.cleanupPending,
+            )}
           />
           <MetricCard
-            label="记忆积压"
+            label={t("memoryBacklog")}
             value={stats.memory.pending}
-            note="等待写入 Mem0"
+            note={t("waitingToWriteMem0")}
             tone={stats.memory.pending > 0 ? "warning" : "default"}
           />
           <MetricCard
-            label="记忆失败"
+            label={t("memoryErrors")}
             value={stats.memory.failed}
-            note="需要检查 Mem0 或重试队列"
+            note={t("checkMem0OrRetryQueue")}
             tone={stats.memory.failed > 0 ? "warning" : "default"}
           />
           <MetricCard
-            label="活跃定时任务"
+            label={t("activeScheduledTasks")}
             value={stats.automations.active}
-            note={`过去 24 小时失败 ${stats.automations.failedOccurrences24h} 次`}
+            note={t("failedTimesLast24h", stats.automations.failedOccurrences24h)}
           />
           <MetricCard
-            label="已发布技能"
+            label={t("publishedSkills")}
             value={stats.skills.published}
-            note={`累计安装 ${stats.skills.installed} 次`}
+            note={t("installedTimes", stats.skills.installed)}
           />
         </div>
       </section>
 
       <details className="metric-definition-panel">
-        <summary>统计口径</summary>
+        <summary>{t("howMeasured")}</summary>
         <dl>
           <div>
-            <dt>7 日活跃对话创建者</dt>
-            <dd>
-              统计最近 7 日发生更新的对话，按创建者去重，含 API 身份；不是已注册账号的活跃人数。
-            </dd>
+            <dt>{t("activeCreators7d")}</dt>
+            <dd>{t("activeCreatorsExplain")}</dd>
           </div>
           <div>
-            <dt>活跃对话</dt>
-            <dd>最近 24 小时更新过的对话，按对话计数。</dd>
+            <dt>{t("activeConversations")}</dt>
+            <dd>{t("activeConversationsExplain")}</dd>
           </div>
           <div>
-            <dt>记忆积压</dt>
-            <dd>写入队列处于 pending、claimed 或 submitted 的记录。</dd>
+            <dt>{t("memoryBacklog")}</dt>
+            <dd>{t("memoryBacklogExplain")}</dd>
           </div>
           <div>
-            <dt>统计隔离</dt>
-            <dd>
-              控制服务只能读取聚合视图；模型用量不含 Provider 身份、请求正文、响应正文或密钥。
-            </dd>
+            <dt>{t("statsIsolation")}</dt>
+            <dd>{t("statsIsolationExplain")}</dd>
           </div>
           <div>
-            <dt>Tokens/s 与缓存率</dt>
-            <dd>
-              Tokens/s 使用输出 Token
-              总数除以模型生成总时长；缓存率使用缓存读取除以未缓存输入与缓存读取之和。
-            </dd>
+            <dt>{t("tokensPerSecondAndCache")}</dt>
+            <dd>{t("tokensPerSecondExplain")}</dd>
           </div>
         </dl>
       </details>
@@ -288,33 +312,39 @@ type MetricRow = AgentMetricsRowDto & {
   originLabel?: string;
 };
 
-const metricFilters = [
-  ["agentDefinitionId", "Agent"],
-  ["agentRevisionId", "版本"],
-  ["tenantId", "空间"],
-] as const;
+const metricFilters = (t: AdminTranslate = zh) =>
+  [
+    ["agentDefinitionId", "Agent", t("allAgents")],
+    ["agentRevisionId", t("version"), t("allVersions")],
+    ["tenantId", t("workspace"), t("allWorkspaces")],
+  ] as const;
 
-function metricLabel(row: MetricRow, key: (typeof metricFilters)[number][0]) {
-  if (key === "agentDefinitionId") return row.agentName || "未记录 Agent 名称";
-  if (key === "tenantId") return row.tenantName || "未记录空间名称";
+function metricLabel(
+  row: MetricRow,
+  key: ReturnType<typeof metricFilters>[number][0],
+  t: AdminTranslate = zh,
+) {
+  if (key === "agentDefinitionId") return row.agentName || t("agentNameUnavailable");
+  if (key === "tenantId") return row.tenantName || t("workspaceNameUnavailable");
   if (row.revisionLabel) return row.revisionLabel;
-  return row.revisionNumber != null ? `第 ${row.revisionNumber} 版` : "未记录版本";
+  return row.revisionNumber != null ? t("versionN", row.revisionNumber) : t("versionUnavailable");
 }
 
 function metricOptions(
   rows: readonly MetricRow[],
-  key: (typeof metricFilters)[number][0],
+  key: ReturnType<typeof metricFilters>[number][0],
   agentId: string,
+  t: AdminTranslate = zh,
 ) {
   const choices = new Map<string, { value: string; label: string; title: string }>();
   for (const row of rows) {
     const id = row[key];
     if (!id || choices.has(id)) continue;
     if (key === "agentRevisionId" && agentId && row.agentDefinitionId !== agentId) continue;
-    const name = metricLabel(row, key);
+    const name = metricLabel(row, key, t);
     const label =
       key === "agentRevisionId" && !agentId
-        ? `${metricLabel(row, "agentDefinitionId")} · ${name}`
+        ? `${metricLabel(row, "agentDefinitionId", t)} · ${name}`
         : name;
     choices.set(id, { value: id, label, title: id });
   }
@@ -322,6 +352,7 @@ function metricOptions(
 }
 
 function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
+  const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -336,12 +367,12 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
             <span aria-hidden="true">{open ? "▾" : "▸"}</span>
             <span>
               <strong title={item.agentDefinitionId ?? undefined}>
-                {metricLabel(item, "agentDefinitionId")}
+                {metricLabel(item, "agentDefinitionId", t)}
               </strong>
               <small title={item.agentRevisionId ?? undefined}>
-                <span>{metricLabel(item, "agentRevisionId")}</span> ·{" "}
+                <span>{metricLabel(item, "agentRevisionId", t)}</span> ·{" "}
                 <time dateTime={item.windowStart}>
-                  {new Date(item.windowStart).toLocaleString("zh-CN", {
+                  {new Date(item.windowStart).toLocaleString(localeOf(t), {
                     month: "long",
                     day: "numeric",
                     hour: "2-digit",
@@ -354,10 +385,12 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
           </button>
         </td>
         <td>{item.runCount}</td>
-        <td>{formatRate(item.successRate)}</td>
-        <td>{formatDuration(item.latencyP50Ms ?? undefined)}</td>
+        <td>{formatRate(item.successRate, t)}</td>
+        <td>{formatDuration(item.latencyP50Ms ?? undefined, t)}</td>
         <td>
-          {item.cost === null ? "未配置单价" : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
+          {item.cost === null
+            ? t("noPriceConfigured")
+            : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
         </td>
       </tr>
       {open && (
@@ -365,47 +398,52 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
           <td colSpan={5}>
             <dl className="metric-row-details">
               {[
-                ["统计时间", formatDate(item.windowStart)],
-                ["空间", metricLabel(item, "tenantId")],
+                [t("statsTime"), formatDate(item.windowStart, t)],
+                [t("workspace"), metricLabel(item, "tenantId", t)],
                 [
-                  "来源",
+                  t("source"),
                   item.originLabel ??
-                    { normal: "工作台", api: "API", evaluation: "评测", playground: "Playground" }[
-                      item.origin
-                    ] ??
+                    {
+                      normal: t("sourceUserApp"),
+                      api: "API",
+                      evaluation: t("evaluations"),
+                      playground: "Playground",
+                    }[item.origin] ??
                     item.origin,
                 ],
 
                 [
-                  "失败率 / 结果未知率",
-                  [item.failureRate, item.resultUnknownRate].map(formatRate).join(" / "),
-                ],
-                ["工具失败率", formatRate(item.toolFailureRate)],
-                [
-                  "点赞 / 点踩",
-                  `${item.feedbackUpCount}（${formatRate(item.feedbackUpRate)}） / ${item.feedbackDownCount}（${formatRate(item.feedbackDownRate)}）`,
-                ],
-                [
-                  "耗时 P90 / P99",
-                  [item.latencyP90Ms, item.latencyP99Ms]
-                    .map((value) => formatDuration(value ?? undefined))
+                  t("failureAndUnknownRate"),
+                  [item.failureRate, item.resultUnknownRate]
+                    .map((value) => formatRate(value, t))
                     .join(" / "),
                 ],
-                ["平均轮次", formatThroughput(item.averageModelRounds)],
+                [t("toolFailureRate"), formatRate(item.toolFailureRate, t)],
                 [
-                  "Token（输入 / 输出 / 缓存）",
+                  t("likesDislikes"),
+                  `${item.feedbackUpCount}（${formatRate(item.feedbackUpRate, t)}） / ${item.feedbackDownCount}（${formatRate(item.feedbackDownRate, t)}）`,
+                ],
+                [
+                  t("latencyP90P99"),
+                  [item.latencyP90Ms, item.latencyP99Ms]
+                    .map((value) => formatDuration(value ?? undefined, t))
+                    .join(" / "),
+                ],
+                [t("averageTurns"), formatThroughput(item.averageModelRounds, t)],
+                [
+                  t("tokensInOutCache"),
                   [item.inputTokens, item.outputTokens, item.cacheReadTokens]
-                    .map((v) => v.toLocaleString())
+                    .map((v) => v.toLocaleString(localeOf(t)))
                     .join(" / "),
                 ],
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd title={label === "空间" ? item.tenantId : undefined}>{value}</dd>
+                  <dd title={label === t("workspace") ? item.tenantId : undefined}>{value}</dd>
                 </div>
               ))}
             </dl>
-            <a href={href}>查看运行</a>
+            <a href={href}>{t("viewRuns")}</a>
           </td>
         </tr>
       )}
@@ -414,6 +452,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
 }
 
 export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiContract }) {
+  const { t } = useAdminCopy();
   const initialTo = new Date();
   const initialFrom = new Date(initialTo.valueOf() - 30 * 86_400_000);
   const initialQuery = {
@@ -431,7 +470,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   const [appliedQuery, setAppliedQuery] = useState<AgentMetricsQueryDto>(initialQuery);
   const [items, setItems] = useState<readonly AgentMetricsRowDto[]>([]);
   const [options, setOptions] = useState<readonly MetricRow[]>([]);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
   const requestSequence = useRef(0);
   const load = useCallback(
@@ -447,13 +486,12 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             setOptions(result);
         }
       } catch {
-        if (requestSequence.current === sequence)
-          setError("指标读取失败，请缩短时间范围或增加筛选条件后重试。");
+        if (requestSequence.current === sequence) setError(adminNotice("metricsLoadError"));
       } finally {
         if (requestSequence.current === sequence) setBusy(false);
       }
     },
-    [api],
+    [api, setError],
   );
   useEffect(() => {
     void load(appliedQuery);
@@ -482,11 +520,11 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     const from = localInputToIso(filters.from);
     const to = localInputToIso(filters.to);
     if (from === undefined || to === undefined || Date.parse(to) <= Date.parse(from)) {
-      setError("请输入有效的开始和结束时间，并确保结束时间晚于开始时间。");
+      setError(adminNotice("invalidTimeRange"));
       return;
     }
     if (Date.parse(to) - Date.parse(from) > 90 * 86_400_000) {
-      setError("指标时间范围不能超过 90 天。");
+      setError(adminNotice("timeRangeMax90Days"));
       return;
     }
     setAppliedQuery({
@@ -515,8 +553,8 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     <div className="operations-dashboard platform-agent-metrics">
       <section className="operations-summary">
         <div>
-          <h2 className="admin-section-title">Agent 运营指标</h2>
-          <p>按小时查看运行结果、延迟、轮次和成本。</p>
+          <h2 className="admin-section-title">{t("agentMetrics")}</h2>
+          <p>{t("agentMetricsSubtitle")}</p>
         </div>
       </section>
       <form
@@ -525,7 +563,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
         onSubmit={submit}
       >
         <label>
-          开始时间
+          {t("startTime")}
           <input
             type="datetime-local"
             value={filters.from}
@@ -533,14 +571,14 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           />
         </label>
         <label>
-          结束时间
+          {t("endTime")}
           <input
             type="datetime-local"
             value={filters.to}
             onChange={(event) => setFilters({ ...filters, to: event.target.value })}
           />
         </label>
-        {metricFilters.map(([key, label]) => (
+        {metricFilters(t).map(([key, label, allLabel]) => (
           <label key={key} htmlFor={`metrics-${key}`}>
             {label}
             <Select
@@ -548,7 +586,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               aria-label={label}
               allowClear
               showSearch={{ optionFilterProp: "label" }}
-              placeholder={`全部${label}`}
+              placeholder={t === zh ? t("allOfType", label) : allLabel}
               value={filters[key] || null}
               onChange={(id: string | undefined) =>
                 setFilters({
@@ -557,33 +595,33 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
                   ...(key === "agentDefinitionId" ? { agentRevisionId: "" } : {}),
                 })
               }
-              options={metricOptions(options, key, filters.agentDefinitionId)}
+              options={metricOptions(options, key, filters.agentDefinitionId, t)}
             />
           </label>
         ))}
         <label>
-          来源
+          {t("source")}
           <select
-            aria-label="来源"
+            aria-label={t("source")}
             value={filters.origin}
             onChange={(event) =>
               setFilters({ ...filters, origin: event.target.value as typeof filters.origin })
             }
           >
-            <option value="">业务来源（默认排除 Playground、评测）</option>
-            <option value="normal">工作台</option>
+            <option value="">{t("productionSources")}</option>
+            <option value="normal">{t("sourceUserApp")}</option>
             <option value="api">API</option>
             <option value="playground">Playground</option>
-            <option value="evaluation">评测</option>
+            <option value="evaluation">{t("evaluations")}</option>
           </select>
         </label>
         <button className="quiet-button" type="submit" disabled={busy}>
-          {busy ? "读取中…" : "应用筛选"}
+          {busy ? t("loadingEllipsis") : t("applyFilters")}
         </button>
       </form>
       {hasUnappliedFilters && (
         <p role="status" className="muted-note">
-          筛选条件已修改；点击“应用筛选”后更新结果。
+          {t("filtersChangedApply")}
         </p>
       )}
       {error && (
@@ -594,54 +632,54 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3>运行趋势</h3>
+            <h3>{t("runTrend")}</h3>
           </div>
         </div>
         {trend.length ? (
-          <figure className="metric-chart" aria-label="每小时运行次数">
+          <figure className="metric-chart" aria-label={t("runsPerHour")}>
             <div className="metric-axis">
-              <span>{Math.max(...trend.map((p) => p.count))} 次</span>
+              <span>
+                {Math.max(...trend.map((p) => p.count))}
+                {t("runsSuffix")}
+              </span>
               <span>0</span>
             </div>
             <div className="platform-metric-trend">
               {trend.map((point) => (
                 <span
                   key={point.date}
-                  title={`${formatDate(point.date)} · ${point.count} 次运行`}
+                  title={t("hourRuns", formatDate(point.date, t), point.count)}
                   style={{ height: `${point.height}%` }}
                 />
               ))}
             </div>
             <figcaption>
-              <span>{formatDate(trend[0]?.date)}</span>
-              {trend.length > 1 && <span>{formatDate(trend.at(-1)?.date)}</span>}
+              <span>{formatDate(trend[0]?.date, t)}</span>
+              {trend.length > 1 && <span>{formatDate(trend.at(-1)?.date, t)}</span>}
             </figcaption>
           </figure>
         ) : (
           <p className="empty-state">
-            {busy ? "正在读取…" : error ? "暂无可显示的趋势" : "这段时间没有运行记录"}
+            {busy ? t("loadingEllipsis2") : error ? t("noTrendToShow") : t("noRunsInPeriod")}
           </p>
         )}
       </section>
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3 className="admin-section-title">版本对比与明细</h3>
-            <p>
-              成功/失败/结果未知率以已结束或结果未知运行为分母；工具失败率按失败调用数/工具调用数计算。延迟为运行创建至最新执行结束（含排队）的
-              P50/P90/P99；平均轮次按已记录模型生成次数计算。
-            </p>
+            <h3 className="admin-section-title">{t("versionComparisonDetails")}</h3>
+            <p>{t("metricsDefinitions")}</p>
           </div>
         </div>
         <div className="table-scroll">
           <table className="admin-table">
             <thead>
               <tr>
-                <th>Agent / 版本</th>
-                <th>运行次数</th>
-                <th>成功率</th>
-                <th>耗时 P50</th>
-                <th>成本</th>
+                <th>{t("agentVersionColumn")}</th>
+                <th>{t("runCount")}</th>
+                <th>{t("successRate")}</th>
+                <th>{t("latencyP50")}</th>
+                <th>{t("cost")}</th>
               </tr>
             </thead>
             <tbody>
@@ -662,7 +700,11 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               {!items.length && (
                 <tr>
                   <td colSpan={5} className="empty-state">
-                    {busy ? "正在读取…" : error ? "暂无可显示的明细" : "没有符合条件的运行记录"}
+                    {busy
+                      ? t("loadingEllipsis2")
+                      : error
+                        ? t("noDetailsToShow")
+                        : t("noMatchingRuns")}
                   </td>
                 </tr>
               )}
@@ -687,6 +729,7 @@ function UserRow({
   readonly onSelect: () => void;
   readonly onSubmit: () => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const nextStatus = user.status === "active" ? "disabled" : "active";
   return (
     <>
@@ -700,22 +743,22 @@ function UserRow({
             />
             <span className="user-identity">
               <strong>{user.displayName}</strong>
-              <small>
-                {user.source === "api_mapping" ? "API 映射 · 无工作台登录身份" : user.email}
-              </small>
-              <code>{user.userId}</code>
+              <small>{user.source === "api_mapping" ? t("apiMappedNoLogin") : user.email}</small>
+              <code>
+                <Identifier value={user.userId} />
+              </code>
             </span>
           </div>
         </td>
-        <td>{user.conversationCount.toLocaleString("zh-CN")}</td>
-        <td>{user.runCount.toLocaleString("zh-CN")}</td>
+        <td>{user.conversationCount.toLocaleString(localeOf(t))}</td>
+        <td>{user.runCount.toLocaleString(localeOf(t))}</td>
         <td>
-          <PlatformDate value={user.lastActiveAt} empty="尚无活动" />
-          <small>{user.activeSessions} 个有效登录会话</small>
+          <PlatformDate value={user.lastActiveAt} empty={t("noActivityYet")} />
+          <small>{t("validSessionCount", user.activeSessions)}</small>
         </td>
         <td>
           <span className={`user-status ${user.status}`}>
-            {user.status === "active" ? "正常" : "已停用"}
+            {user.status === "active" ? t("normal") : t("disabled")}
           </span>
         </td>
         <td>
@@ -728,7 +771,7 @@ function UserRow({
               else void onSubmit();
             }}
           >
-            {selected ? "取消" : user.status === "active" ? "停用" : "恢复"}
+            {selected ? t("cancel") : user.status === "active" ? t("disable") : t("restore")}
           </button>
         </td>
       </tr>
@@ -743,13 +786,13 @@ function UserRow({
               }}
             >
               <span>
-                <strong>{nextStatus === "disabled" ? "停用该用户" : "恢复该用户"}</strong>
+                <strong>{nextStatus === "disabled" ? t("disableUser") : t("restoreUser")}</strong>
                 <small>
                   {user.source === "api_mapping"
-                    ? "提交后将拒绝该终端用户的后续 API 请求；已接受的任务 不会取消。"
+                    ? t("disableApiConsequence")
                     : nextStatus === "disabled"
-                      ? "提交后将立即拒绝登录并撤销现有会话。"
-                      : "提交后允许用户重新登录；旧会话不会恢复。"}
+                      ? t("disableSignInConsequence")
+                      : t("restoreUserConsequence")}
                 </small>
               </span>
               <button
@@ -757,7 +800,8 @@ function UserRow({
                 className={nextStatus === "disabled" ? "danger-button" : "primary-button"}
                 disabled={busy}
               >
-                确认{nextStatus === "disabled" ? "停用" : "恢复"}
+                {t("confirm")}
+                {nextStatus === "disabled" ? t("disable") : t("restore")}
               </button>
             </form>
           </td>
@@ -782,6 +826,7 @@ export function UserManagementWorkspace({
   readonly onSearch: (query: string) => void;
   readonly onStatusChange: (userId: string, status: "active" | "disabled") => Promise<boolean>;
 }) {
+  const { t } = useAdminCopy();
   const [draftQuery, setDraftQuery] = useState(query);
   const [selectedUserId, setSelectedUserId] = useState<string>();
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
@@ -792,21 +837,21 @@ export function UserManagementWorkspace({
     <section className="control-panel user-management">
       <div className="user-management-heading">
         <div>
-          <h2>用户目录</h2>
+          <h2>{t("userDirectory")}</h2>
         </div>
         <span className="count">{value?.total ?? "—"}</span>
       </div>
       <form id="user-directory-search" className="user-search" onSubmit={submitSearch}>
         <input
           className="admin-input"
-          aria-label="搜索用户"
+          aria-label={t("searchUsers")}
           value={draftQuery}
           maxLength={120}
-          placeholder="搜索用户"
+          placeholder={t("searchUsers")}
           onChange={(event) => setDraftQuery(event.target.value)}
         />
         <button type="submit" className="quiet-button" disabled={busy}>
-          查询
+          {t("search")}
         </button>
         {query.length > 0 && (
           <button
@@ -817,27 +862,27 @@ export function UserManagementWorkspace({
               onSearch("");
             }}
           >
-            清除
+            {t("clearSearch")}
           </button>
         )}
       </form>
       {value === undefined ? (
         <p className="empty-state" role="status">
-          {loading ? "正在读取用户目录…" : "暂时无法读取用户目录，请刷新重试。"}
+          {loading ? t("loadingUserDirectory") : t("userDirectoryError")}
         </p>
       ) : value.items.length === 0 ? (
-        <p className="empty-state">没有找到符合条件的用户。</p>
+        <p className="empty-state">{t("noUsersFound")}</p>
       ) : (
         <div className="user-list admin-table-wrap">
           <table className="admin-table">
             <thead>
               <tr>
-                <th>用户</th>
-                <th>对话</th>
-                <th>运行</th>
-                <th>最近活动</th>
-                <th>状态</th>
-                <th>操作</th>
+                <th>{t("user")}</th>
+                <th>{t("conversation")}</th>
+                <th>{t("run")}</th>
+                <th>{t("recentActivity")}</th>
+                <th>{t("status")}</th>
+                <th>{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -866,9 +911,7 @@ export function UserManagementWorkspace({
         </div>
       )}
       {value !== undefined && value.total > value.items.length && (
-        <p className="boundary-note">
-          当前显示前 {value.items.length} 位用户；请使用搜索缩小范围。
-        </p>
+        <p className="boundary-note">{t("showingFirstUsers", value.items.length)}</p>
       )}
     </section>
   );

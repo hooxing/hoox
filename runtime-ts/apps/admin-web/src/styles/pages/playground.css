@@ -119,6 +119,12 @@
   }
 }
 
+@media (max-width: 575px) {
+  .playground-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .platform-content:has(> .playground-page) {
   display: grid;
   grid-template-rows: minmax(0, 1fr);

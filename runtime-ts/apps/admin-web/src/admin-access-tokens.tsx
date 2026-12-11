@@ -1,3 +1,5 @@
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { PlatformDate } from "./platform-page.js";
 import {
   Alert,
@@ -20,6 +22,7 @@ import type {
 } from "./control-api.js";
 
 export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenApiContract }) {
+  const { t } = useAdminCopy();
   const formId = useId();
   const [creating, setCreating] = useState(false);
   const [tokens, setTokens] = useState<readonly AdminAccessTokenDto[]>([]);
@@ -36,7 +39,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   const requestSequence = useRef(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useAdminNotice("");
 
   const reload = useCallback(
     async (filter: AdminAccessTokenStatus, cursor: string | null) => {
@@ -51,12 +54,12 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
         setTokens(page.items);
         setNextCursor(page.nextCursor);
       } catch {
-        if (sequence === requestSequence.current) setError("无法读取后台访问令牌。");
+        if (sequence === requestSequence.current) setError(adminNotice("adminTokensLoadError"));
       } finally {
         if (sequence === requestSequence.current) setLoading(false);
       }
     },
-    [api],
+    [api, setError],
   );
 
   useEffect(() => {
@@ -99,21 +102,22 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       setPageIndex(0);
       await reload("active", null);
     } catch {
-      setError("令牌创建失败，请检查名称和权限后重试。");
+      setError(adminNotice("tokenCreateError"));
     } finally {
       setBusy(false);
     }
   };
 
   const revoke = async (token: AdminAccessTokenDto) => {
-    if (busy || token.revokedAt !== null || !window.confirm(`撤销“${token.name}”？`)) return;
+    if (busy || token.revokedAt !== null || !window.confirm(t("revokeTokenConfirm", token.name)))
+      return;
     setBusy(true);
     setError("");
     try {
       await api.revokeAccessToken(token.id);
       await reload(status, cursors[pageIndex] ?? null);
     } catch {
-      setError("令牌撤销失败，请刷新后重试。");
+      setError(adminNotice("tokenRevokeError"));
     } finally {
       setBusy(false);
     }
@@ -132,36 +136,36 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   };
 
   return (
-    <section className="admin-page access-token-page" aria-label="后台访问令牌">
+    <section className="admin-page access-token-page" aria-label={t("adminAccessTokens")}>
       <header className="admin-page-head">
         <div>
-          <h1>后台访问令牌</h1>
-          <p className="admin-head-meta">管理命令行与自动化流程使用的凭据。</p>
+          <h1>{t("adminAccessTokens")}</h1>
+          <p className="admin-head-meta">{t("adminTokensDescription")}</p>
         </div>
         <Button
           type={creating ? "default" : "primary"}
           aria-expanded={creating}
           onClick={() => setCreating(!creating)}
         >
-          {creating ? "收起表单" : "新建令牌"}
+          {creating ? t("hideForm") : t("newToken")}
         </Button>
       </header>
       <section className="admin-card credential-create" hidden={!creating}>
         <Typography.Paragraph>
-          令牌供 CLI 和 CI 管理 Agent 配置，以创建者身份执行，并在每次请求时检查当前后台权限。详见{" "}
+          {t("adminTokensCliHelp", " ")}
           <a
             href="https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md"
             target="_blank"
             rel="noreferrer"
           >
-            CLI 参考
+            {t("cliReferences")}
           </a>
           。
         </Typography.Paragraph>
         <form className="agent-fields" onSubmit={(event) => void create(event)}>
           <div className="credential-form-fields">
             <label className="agent-field" htmlFor={`${formId}-name`}>
-              名称
+              {t("name")}
               <Input
                 id={`${formId}-name`}
                 required
@@ -171,32 +175,32 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               />
             </label>
             <label className="agent-field" htmlFor={`${formId}-expiry`}>
-              有效期
+              {t("tokenValidity")}
               <Select
                 id={`${formId}-expiry`}
                 value={expiryDays}
                 onChange={setExpiryDays}
                 options={[
-                  { value: "7", label: "7 天" },
-                  { value: "30", label: "30 天" },
-                  { value: "60", label: "60 天" },
-                  { value: "90", label: "90 天（默认）" },
+                  { value: "7", label: t("validDays7") },
+                  { value: "30", label: t("validDays30") },
+                  { value: "60", label: t("validDays60") },
+                  { value: "90", label: t("validDays90Default") },
                 ]}
               />
             </label>
           </div>
           <fieldset className="credential-scopes">
-            <legend>作用域</legend>
+            <legend>{t("scope")}</legend>
             <div className="credential-scope-options">
               <Checkbox
                 checked={read || write}
                 disabled={write}
                 onChange={(event) => setRead(event.target.checked)}
               >
-                Agent 配置读取
+                {t("agentConfigurationRead")}
               </Checkbox>
               <Checkbox checked={write} onChange={(event) => setWrite(event.target.checked)}>
-                Agent 配置写入（包含读取）
+                {t("agentConfigurationWriteIncludesReading")}
               </Checkbox>
             </div>
           </fieldset>
@@ -207,7 +211,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             loading={busy}
             disabled={!name.trim() || (!read && !write)}
           >
-            创建令牌
+            {t("createToken")}
           </Button>
         </form>
       </section>
@@ -215,30 +219,30 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       {oneTimeToken && (
         <Modal
           open
-          title="请立即复制令牌"
+          title={t("copyTokenNow")}
           onCancel={() => setOneTimeToken("")}
           footer={
             <Button type="primary" onClick={() => setOneTimeToken("")}>
-              我已保存，关闭
+              {t("savedCloseToken")}
             </Button>
           }
         >
-          <p>明文只显示这一次。关闭后无法再次查看。</p>
+          <p>{t("tokenShownOnce")}</p>
           <Typography.Paragraph style={{ overflowWrap: "anywhere" }}>
             <code>{oneTimeToken}</code>
           </Typography.Paragraph>
         </Modal>
       )}
-      <Card title="令牌列表">
+      <Card title={t("tokensList")}>
         <Space orientation="vertical" style={{ display: "flex", minWidth: 0 }}>
           <Select<AdminAccessTokenStatus>
-            aria-label="令牌状态筛选"
+            aria-label={t("tokenStatusFilter")}
             value={status}
             onChange={selectStatus}
             options={[
-              { value: "active", label: "有效" },
-              { value: "expired", label: "已过期" },
-              { value: "revoked", label: "已撤销" },
+              { value: "active", label: t("statusActive") },
+              { value: "expired", label: t("expired") },
+              { value: "revoked", label: t("revoked") },
             ]}
           />
           <Table
@@ -247,30 +251,36 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             dataSource={tokens}
             pagination={false}
             scroll={{ x: "max-content" }}
-            locale={{ emptyText: "没有符合条件的令牌。" }}
+            locale={{ emptyText: t("noMatchingTokens") }}
             columns={[
-              { title: "名称", dataIndex: "name" },
-              { title: "作用域", render: (_, token) => token.scopes.join("、") },
-              { title: "创建者", dataIndex: "createdBy" },
-              { title: "创建时间", render: (_, token) => <PlatformDate value={token.createdAt} /> },
+              { title: t("name"), dataIndex: "name" },
+              { title: t("scope"), render: (_, token) => token.scopes.join("、") },
+              { title: t("createdBy"), dataIndex: "createdBy" },
               {
-                title: "最后使用",
+                title: t("createdAt"),
+                render: (_, token) => <PlatformDate value={token.createdAt} />,
+              },
+              {
+                title: t("lastUse"),
                 render: (_, token) => <PlatformDate value={token.lastUsedAt} />,
               },
-              { title: "过期时间", render: (_, token) => <PlatformDate value={token.expiresAt} /> },
               {
-                title: "状态",
+                title: t("expirationTime"),
+                render: (_, token) => <PlatformDate value={token.expiresAt} />,
+              },
+              {
+                title: t("status"),
                 render: (_, token) =>
                   token.revokedAt !== null ? (
-                    <Tag>已撤销</Tag>
+                    <Tag>{t("revoked")}</Tag>
                   ) : Date.parse(token.expiresAt) <= now ? (
-                    <Tag color="warning">已过期</Tag>
+                    <Tag color="warning">{t("expired")}</Tag>
                   ) : (
-                    <Tag>有效</Tag>
+                    <Tag>{t("statusActive")}</Tag>
                   ),
               },
               {
-                title: "操作",
+                title: t("actions"),
                 align: "right",
                 render: (_, token) => (
                   <Button
@@ -281,23 +291,23 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                     }
                     onClick={() => void revoke(token)}
                   >
-                    撤销
+                    {t("revoke")}
                   </Button>
                 ),
               },
             ]}
           />
-          <nav aria-label="令牌分页">
+          <nav aria-label={t("tokenPagination")}>
             <Space wrap>
               <Button
                 disabled={busy || pageIndex === 0}
                 onClick={() => setPageIndex((current) => Math.max(0, current - 1))}
               >
-                上一页
+                {t("previousPage")}
               </Button>
-              <Typography.Text>第 {pageIndex + 1} 页</Typography.Text>
+              <Typography.Text>{t("page", pageIndex + 1)}</Typography.Text>
               <Button disabled={busy || nextCursor === null} onClick={nextPage}>
-                下一页
+                {t("nextPage")}
               </Button>
             </Space>
           </nav>

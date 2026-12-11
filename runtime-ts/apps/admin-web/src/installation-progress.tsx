@@ -1,3 +1,4 @@
+import { useAdminCopy } from "./i18n/copy.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { AdminControlApi } from "./control-api.js";
@@ -11,6 +12,7 @@ export function InstallationProgress({
   api?: Pick<AdminControlApi, "overview" | "sandboxOverview">;
   userAppEnabled?: boolean;
 }) {
+  const { t } = useAdminCopy();
   const status = useQuery({
     queryKey: ["installation-progress"],
     queryFn: async () => {
@@ -24,24 +26,26 @@ export function InstallationProgress({
     retry: false,
   });
   return (
-    <aside className="installation-banner" aria-label="首次运行配置进度">
+    <aside className="installation-banner" aria-label={t("firstRunProgressAria")}>
       <div>
-        <strong>首次运行：连接模型与沙箱</strong>
-        <p>管理员已创建。完成模型与沙箱配置后即可开始使用，其他功能可稍后设置。</p>
-        <nav aria-label="初始化步骤">
-          <span>1. 管理员已创建</span>
+        <strong>{t("firstRunConnect")}</strong>
+        <p>{t("adminCreatedFinishSetup")}</p>
+        <nav aria-label={t("setupSteps")}>
+          <span>{t("stepAdminCreated")}</span>
           {" · "}
           <Link to="/models?setup=1">
-            2. 模型{status.data ? (status.data.model ? "已配置" : "待配置") : ""}
+            {t("stepModel")}
+            {status.data ? (status.data.model ? t("configured") : t("toConfigure")) : ""}
           </Link>
           {" · "}
           <Link to="/sandboxes?setup=1">
-            3. 沙箱{status.data ? (status.data.sandbox ? "已配置" : "待配置") : ""}
+            {t("stepSandbox")}
+            {status.data ? (status.data.sandbox ? t("configured") : t("toConfigure")) : ""}
           </Link>
         </nav>
-        {status.isError && <p role="alert">暂时无法检查配置，请刷新重试。</p>}
+        {status.isError && <p role="alert">{t("configCheckError")}</p>}
         {status.data?.model && status.data.sandbox && (
-          <p role="status">必需配置已保存。记忆、登录方式和标题模型可在后台按需设置。</p>
+          <p role="status">{t("requiredConfigSaved")}</p>
         )}
       </div>
       <div>
@@ -51,13 +55,13 @@ export function InstallationProgress({
           disabled={status.isFetching}
           onClick={() => void status.refetch()}
         >
-          检查配置
+          {t("checkConfiguration")}
         </button>
         {" · "}
         {userAppEnabled ? (
-          <a href="/app">进入用户端 / 稍后配置</a>
+          <a href="/app">{t("openUserAppOrLater")}</a>
         ) : (
-          <Link to="/user-app">前往用户端设置</Link>
+          <Link to="/user-app">{t("goToUserAppSettings")}</Link>
         )}
       </div>
     </aside>

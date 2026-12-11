@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import {
   type AdminControlOverviewDto,
   type ModelProviderModelConfigurationDto,
@@ -231,6 +232,7 @@ function createCatalogDraft(
   models: readonly PiModelCatalogModelDto[],
   expectedGeneration: number,
   setAsDefault: boolean,
+  t: AdminTranslate = zh,
 ): ProviderDraft {
   const isTemplateUrl = hasTemplatePlaceholder(provider.baseUrl);
   const templateExample = provider.baseUrl.replace(/\{([A-Z0-9_]+)\}/gu, "<$1>");
@@ -241,7 +243,7 @@ function createCatalogDraft(
     protocol: provider.protocol,
     displayName: provider.displayName,
     baseUrl: isTemplateUrl ? "" : provider.baseUrl,
-    templateBaseUrlHint: isTemplateUrl ? formatTemplateBaseUrlHint(provider.baseUrl) : undefined,
+    templateBaseUrlHint: isTemplateUrl ? formatTemplateBaseUrlHint(provider.baseUrl, t) : undefined,
     templateBaseUrlPlaceholder: isTemplateUrl ? templateExample : undefined,
     isCustom: false,
     credentialConfigured: false,
@@ -301,6 +303,7 @@ function createSavedDraft(
   revision: ModelProviderRevisionDto,
   catalogProvider: PiModelCatalogProviderDto | undefined,
   expectedGeneration: number,
+  t: AdminTranslate = zh,
 ): ProviderDraft {
   const config = revision.configuration;
   const isCustom = catalogProvider === undefined;
@@ -315,7 +318,7 @@ function createSavedDraft(
     baseUrl: config.baseUrl,
     templateBaseUrlHint:
       isTemplateUrl && catalogProvider !== undefined
-        ? formatTemplateBaseUrlHint(catalogProvider.baseUrl)
+        ? formatTemplateBaseUrlHint(catalogProvider.baseUrl, t)
         : undefined,
     templateBaseUrlPlaceholder:
       isTemplateUrl && catalogProvider !== undefined
@@ -357,7 +360,10 @@ function hasAdvancedError(draft: ProviderDraft): boolean {
   return Boolean(draft.errors.displayName || draft.errors.baseUrl);
 }
 
-function validateProviderDraft(draft: ProviderDraft): {
+function validateProviderDraft(
+  draft: ProviderDraft,
+  t: AdminTranslate = zh,
+): {
   readonly valid: boolean;
   readonly nextDraft: ProviderDraft;
 } {
@@ -375,11 +381,11 @@ function validateProviderDraft(draft: ProviderDraft): {
 
   if (draft.isCustom) {
     if (draft.displayName.trim() === "") {
-      mark("displayName", "请填写显示名称（例如「公司中转站」）。");
+      mark("displayName", t("displayNameRequiredExample"));
     } else if (Array.from(draft.displayName.trim()).length > 120) {
-      mark("displayName", "显示名称不能超过 120 个字符。");
+      mark("displayName", t("displayNameTooLong"));
     }
-    const urlCheck = validateBaseUrlInput(draft.baseUrl);
+    const urlCheck = validateBaseUrlInput(draft.baseUrl, t);
     if (!urlCheck.ok) mark("baseUrl", urlCheck.error);
   }
 
@@ -388,12 +394,12 @@ function validateProviderDraft(draft: ProviderDraft): {
     !sameModelProviderBaseUrl(draft.sourceBaseUrl, draft.baseUrl);
   const keyRequired = draft.isNew || !draft.credentialConfigured || addressChanged;
   if (keyRequired || draft.replacingKey) {
-    const keyCheck = validateApiKeyInput(draft.apiKeyInput, keyRequired);
+    const keyCheck = validateApiKeyInput(draft.apiKeyInput, keyRequired, t);
     if (!keyCheck.ok) {
       mark(
         "apiKey",
         addressChanged && draft.apiKeyInput.trim() === ""
-          ? modelDiscoveryCopy.addressChanged
+          ? modelDiscoveryCopy(t).addressChanged
           : keyCheck.error,
       );
     }
@@ -401,15 +407,10 @@ function validateProviderDraft(draft: ProviderDraft): {
 
   if (draft.models.length === 0) {
     modelsOpen = true;
-    mark(
-      "models",
-      draft.isCustom
-        ? "请至少添加 1 个模型，可点击右上角「获取可用模型」或下方「手动添加模型」。"
-        : "请至少添加 1 个模型。",
-    );
+    mark("models", draft.isCustom ? t("addAtLeastOneModelHint") : t("addAtLeastOneModel"));
   } else if (draft.models.length > MAX_PROVIDER_MODELS) {
     modelsOpen = true;
-    mark("models", `单个供应商最多保存 ${MAX_PROVIDER_MODELS} 个模型，请精简后再保存。`);
+    mark("models", t("modelLimitPerProvider", MAX_PROVIDER_MODELS));
   } else {
     const seenIds = new Set<string>();
     let enabledCount = 0;
@@ -417,15 +418,15 @@ function validateProviderDraft(draft: ProviderDraft): {
       if (model.enabled) enabledCount += 1;
       const trimmedId = model.id.trim();
       if (trimmedId === "") {
-        mark(`model:${model.uid}:id`, "请填写模型 ID（例如 deepseek-v4-flash）。");
+        mark(`model:${model.uid}:id`, t("modelIdRequired"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else if (trimmedId.length > 255) {
-        mark(`model:${model.uid}:id`, "模型 ID 不能超过 255 个字符。");
+        mark(`model:${model.uid}:id`, t("modelIdTooLong"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else if (seenIds.has(trimmedId)) {
-        mark(`model:${model.uid}:id`, `模型 ID「${trimmedId}」重复，请删除或修改。`);
+        mark(`model:${model.uid}:id`, t("modelIdDuplicate", trimmedId));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else {
@@ -433,24 +434,24 @@ function validateProviderDraft(draft: ProviderDraft): {
       }
 
       if (model.name.trim().length > 120) {
-        mark(`model:${model.uid}:name`, "显示名称不能超过 120 个字符。");
+        mark(`model:${model.uid}:name`, t("displayNameTooLong"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       }
 
-      const ctxCheck = parseTokenShorthand(model.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW);
+      const ctxCheck = parseTokenShorthand(model.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW, t);
       if (!ctxCheck.ok) {
         mark(`model:${model.uid}:contextWindow`, ctxCheck.error);
         expandedRows[model.uid] = true;
         modelsOpen = true;
       }
-      const maxCheck = parseTokenShorthand(model.maxTokens, DEFAULT_MANUAL_MAX_TOKENS);
+      const maxCheck = parseTokenShorthand(model.maxTokens, DEFAULT_MANUAL_MAX_TOKENS, t);
       if (!maxCheck.ok) {
         mark(`model:${model.uid}:maxTokens`, maxCheck.error);
         expandedRows[model.uid] = true;
         modelsOpen = true;
       } else if (ctxCheck.ok && maxCheck.value > ctxCheck.value) {
-        mark(`model:${model.uid}:maxTokens`, "最大输出 Token 不能大于上下文窗口。");
+        mark(`model:${model.uid}:maxTokens`, t("maxOutputExceedsContext"));
         expandedRows[model.uid] = true;
         modelsOpen = true;
       }
@@ -460,26 +461,26 @@ function validateProviderDraft(draft: ProviderDraft): {
       );
       if (hasAnyPrice) {
         if (!/^[A-Z]{3}$/u.test(model.currency.trim().toUpperCase())) {
-          mark(`model:${model.uid}:currency`, "请填写 3 位大写币种代码（如 USD）。");
+          mark(`model:${model.uid}:currency`, t("currencyCodeRequired"));
           expandedRows[model.uid] = true;
           pricingOpen[model.uid] = true;
           modelsOpen = true;
         }
-        const inputErr = validatePriceInput(model.inputPrice, "输入单价");
+        const inputErr = validatePriceInput(model.inputPrice, t("inputPrice"), t);
         if (inputErr !== undefined) {
           mark(`model:${model.uid}:inputPrice`, inputErr);
           expandedRows[model.uid] = true;
           pricingOpen[model.uid] = true;
           modelsOpen = true;
         }
-        const outputErr = validatePriceInput(model.outputPrice, "输出单价");
+        const outputErr = validatePriceInput(model.outputPrice, t("outputPrice"), t);
         if (outputErr !== undefined) {
           mark(`model:${model.uid}:outputPrice`, outputErr);
           expandedRows[model.uid] = true;
           pricingOpen[model.uid] = true;
           modelsOpen = true;
         }
-        const cacheErr = validatePriceInput(model.cacheReadPrice, "缓存读取单价");
+        const cacheErr = validatePriceInput(model.cacheReadPrice, t("cacheReadPrice"), t);
         if (cacheErr !== undefined) {
           mark(`model:${model.uid}:cacheReadPrice`, cacheErr);
           expandedRows[model.uid] = true;
@@ -490,19 +491,19 @@ function validateProviderDraft(draft: ProviderDraft): {
     }
     if (enabledCount === 0) {
       modelsOpen = true;
-      mark("models", "至少保留 1 个已启用模型，否则该供应商无法被选用。");
+      mark("models", t("keepOneEnabledModel"));
     }
   }
 
   if (!draft.isCustom) {
     if (draft.displayName.trim() === "") {
-      mark("displayName", "显示名称不能为空。");
+      mark("displayName", t("displayNameEmpty"));
       advancedOpen = true;
     } else if (Array.from(draft.displayName.trim()).length > 120) {
-      mark("displayName", "显示名称不能超过 120 个字符。");
+      mark("displayName", t("displayNameTooLong"));
       advancedOpen = true;
     }
-    const urlCheck = validateBaseUrlInput(draft.baseUrl);
+    const urlCheck = validateBaseUrlInput(draft.baseUrl, t);
     if (!urlCheck.ok) {
       mark("baseUrl", urlCheck.error);
       advancedOpen = true;
@@ -528,10 +529,11 @@ function validateProviderDraft(draft: ProviderDraft): {
 function buildModelsPayload(
   rows: readonly EditableModelRow[],
   providerProtocol: ModelProviderProtocol,
+  t: AdminTranslate = zh,
 ): ModelProviderModelConfigurationDto[] {
   return rows.map((row) => {
-    const ctx = parseTokenShorthand(row.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW);
-    const max = parseTokenShorthand(row.maxTokens, DEFAULT_MANUAL_MAX_TOKENS);
+    const ctx = parseTokenShorthand(row.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW, t);
+    const max = parseTokenShorthand(row.maxTokens, DEFAULT_MANUAL_MAX_TOKENS, t);
     const trimmedId = row.id.trim();
     const trimmedName = row.name.trim() || trimmedId;
     const inputPrice = row.inputPrice.trim();
@@ -563,28 +565,32 @@ function buildModelsPayload(
   });
 }
 
-function formatDiscoverFailure(message: string): DiscoverErrorState {
-  const detail = stripDefaultModelPrefix(message, "获取模型列表失败") ?? message;
+function formatDiscoverFailure(message: string, t: AdminTranslate = zh): DiscoverErrorState {
+  const detail = stripDefaultModelPrefix(message, "list") ?? message;
   return {
-    title: modelDiscoveryCopy.failed(detail),
-    detail: modelDiscoveryCopy.manualFallback,
+    title: modelDiscoveryCopy(t).failed(detail),
+    detail: modelDiscoveryCopy(t).manualFallback,
   };
 }
 
-function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDraft {
-  const message = adminErrorMessage(reason);
+function mapSaveErrorToDraft(
+  draft: ProviderDraft,
+  reason: unknown,
+  t: AdminTranslate = zh,
+): ProviderDraft {
+  const message = adminErrorMessage(reason, t);
   if (reason instanceof AdminApiError && reason.status === 409) {
-    if (message.includes("压缩最大输出")) {
+    if (message.includes(t("compressionMaxOutput"))) {
       return {
         ...draft,
         banner: {
           kind: "error",
-          title: "无法保存：与上下文压缩上限冲突",
+          title: t("cannotSaveCompressionConflict"),
           detail: message,
         },
       };
     }
-    if (message.includes("复用") || message.includes("重新填写 API Key")) {
+    if (message.includes(t("reuse")) || message.includes(t("reenterApiKey"))) {
       return {
         ...draft,
         replacingKey: true,
@@ -596,19 +602,19 @@ function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDra
       ...draft,
       banner: {
         kind: "warning",
-        title: "配置已被其他管理员改动（并发冲突）",
+        title: t("configConflict"),
         detail: draft.isNew
-          ? "打开此卡片期间，后台模型配置已被其他位置保存。请刷新后再重新保存。"
-          : `这张卡片打开期间，${draft.displayName.trim() || draft.providerKey} 的配置已被其他位置保存。为避免覆盖他人修改，请刷新后在最新值上编辑。`,
+          ? t("configConflictBody")
+          : t("configConflictBodyNamed", draft.displayName.trim() || draft.providerKey),
         showReload: true,
       },
     };
   }
   if (reason instanceof AdminApiError && reason.status === 400) {
     if (
-      message.includes("占位符") ||
-      message.includes("Provider 地址") ||
-      message.includes("接口地址")
+      message.includes(t("placeholder")) ||
+      message.includes(t("providerUrl")) ||
+      message.includes(t("baseUrl"))
     ) {
       return {
         ...draft,
@@ -617,7 +623,7 @@ function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDra
         focusedField: "baseUrl",
       };
     }
-    if (message.includes("密钥") || message.includes("API Key")) {
+    if (message.includes(t("apiKey")) || message.includes("API Key")) {
       return {
         ...draft,
         replacingKey: true,
@@ -625,7 +631,7 @@ function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDra
         focusedField: "apiKey",
       };
     }
-    if (message.includes("显示名称")) {
+    if (message.includes(t("displayName"))) {
       return {
         ...draft,
         advancedOpen: draft.isCustom ? draft.advancedOpen : true,
@@ -638,7 +644,7 @@ function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDra
     ...draft,
     banner: {
       kind: "error",
-      title: "保存失败",
+      title: t("saveError"),
       detail: message,
     },
   };
@@ -949,6 +955,7 @@ export function ModelConfigWorkspace({
   onProbeProvider,
   onActivateProvider,
 }: ModelConfigWorkspaceProps) {
+  const { t } = useAdminCopy();
   const stageRef = useRef<HTMLDivElement>(null);
   const catalogCacheRef = useRef(new Map<string, readonly PiModelCatalogModelDto[]>());
   const firstRunPopulatedForRef = useRef<string | undefined>(undefined);
@@ -1335,13 +1342,14 @@ export function ModelConfigWorkspace({
               latest,
               catalogById.get(latest.configuration.providerKey),
               nextGeneration,
+              t,
             ),
           );
-          showToast(`已加载 ${latest.configuration.displayName} 的最新配置`);
+          showToast(t("loadedLatestOf", latest.configuration.displayName));
         } else {
           setEditingKey(undefined);
           setEditDraft(undefined);
-          showToast("该供应商已被其他管理员删除");
+          showToast(t("providerDeletedByOther"));
         }
       } else {
         updateDraftByScope(scope, (current) => ({
@@ -1349,7 +1357,7 @@ export function ModelConfigWorkspace({
           expectedGeneration: nextGeneration,
           banner: undefined,
         }));
-        showToast("已刷新最新状态，请确认后重新保存");
+        showToast(t("refreshedConfirmSave"));
       }
     } finally {
       setRefreshing(false);
@@ -1364,7 +1372,7 @@ export function ModelConfigWorkspace({
     const providerKey = revision.configuration.providerKey;
     const cat = catalogById.get(providerKey);
     setEditingKey(providerKey);
-    setEditDraft(createSavedDraft(revision, cat, overview?.generation ?? 0));
+    setEditDraft(createSavedDraft(revision, cat, overview?.generation ?? 0, t));
     if (cat !== undefined && cat.modelCount <= LARGE_CATALOG_THRESHOLD) {
       void loadCatalogModels(cat.providerId).catch(() => undefined);
     }
@@ -1398,7 +1406,9 @@ export function ModelConfigWorkspace({
       if (isLarge) {
         const initialIds = pickInitialLargeCatalogIds(provider.providerId, models);
         const picked = models.filter((item) => initialIds.has(item.id));
-        setCatalogDraft(createCatalogDraft(provider, picked, generation, providers.length === 0));
+        setCatalogDraft(
+          createCatalogDraft(provider, picked, generation, providers.length === 0, t),
+        );
         setPickerNotice(undefined);
         setModal({
           kind: "catalog-pick",
@@ -1420,11 +1430,13 @@ export function ModelConfigWorkspace({
           })),
         });
       } else {
-        setCatalogDraft(createCatalogDraft(provider, models, generation, providers.length === 0));
+        setCatalogDraft(
+          createCatalogDraft(provider, models, generation, providers.length === 0, t),
+        );
       }
     } catch {
-      setCatalogDraft(createCatalogDraft(provider, [], generation, providers.length === 0));
-      showToast("暂时无法读取内置模型目录，可手动添加模型");
+      setCatalogDraft(createCatalogDraft(provider, [], generation, providers.length === 0, t));
+      showToast(t("builtinCatalogUnavailableManual"));
     } finally {
       setCatalogBusy(false);
     }
@@ -1460,7 +1472,7 @@ export function ModelConfigWorkspace({
         })),
       });
     } catch {
-      showToast("暂时无法读取内置模型目录，请稍后重试");
+      showToast(t("builtinCatalogUnavailable"));
     } finally {
       setCatalogBusy(false);
     }
@@ -1469,7 +1481,7 @@ export function ModelConfigWorkspace({
   const handleDiscoverModels = async (scope: DraftScope, trigger: HTMLButtonElement) => {
     const draft = getDraftByScope(scope);
     if (draft === undefined) return;
-    const urlCheck = validateBaseUrlInput(draft.baseUrl);
+    const urlCheck = validateBaseUrlInput(draft.baseUrl, t);
     if (!urlCheck.ok) {
       updateDraftByScope(scope, (current) => ({
         ...current,
@@ -1497,8 +1509,8 @@ export function ModelConfigWorkspace({
         errors: {
           ...current.errors,
           apiKey: addressChanged
-            ? modelDiscoveryCopy.addressChanged
-            : modelDiscoveryCopy.keyRequired,
+            ? modelDiscoveryCopy(t).addressChanged
+            : modelDiscoveryCopy(t).keyRequired,
         },
         focusedField: "apiKey",
       }));
@@ -1506,7 +1518,7 @@ export function ModelConfigWorkspace({
       return;
     }
     if (trimmedKey !== "") {
-      const keyCheck = validateApiKeyInput(trimmedKey, false);
+      const keyCheck = validateApiKeyInput(trimmedKey, false, t);
       if (!keyCheck.ok) {
         updateDraftByScope(scope, (current) => ({
           ...current,
@@ -1521,8 +1533,8 @@ export function ModelConfigWorkspace({
       updateDraftByScope(scope, (current) => ({
         ...current,
         discoverError: {
-          title: modelDiscoveryCopy.unavailable,
-          detail: modelDiscoveryCopy.manualFallback,
+          title: modelDiscoveryCopy(t).unavailable,
+          detail: modelDiscoveryCopy(t).manualFallback,
         },
       }));
       return;
@@ -1561,8 +1573,8 @@ export function ModelConfigWorkspace({
         updateDraftByScope(scope, (current) => ({
           ...current,
           discoverError: {
-            title: modelDiscoveryCopy.empty,
-            detail: modelDiscoveryCopy.manualFallback,
+            title: modelDiscoveryCopy(t).empty,
+            detail: modelDiscoveryCopy(t).manualFallback,
           },
         }));
         return;
@@ -1594,7 +1606,7 @@ export function ModelConfigWorkspace({
       clearToast();
       updateDraftByScope(scope, (current) => ({
         ...current,
-        discoverError: formatDiscoverFailure(adminErrorMessage(reason)),
+        discoverError: formatDiscoverFailure(adminErrorMessage(reason, t), t),
       }));
     } finally {
       setDiscoverBusy(false);
@@ -1620,7 +1632,7 @@ export function ModelConfigWorkspace({
       : draft.models.filter((row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()));
     const availableSlots = Math.max(0, MAX_PROVIDER_MODELS - manualExtras.length);
     if (picked.length > availableSlots) {
-      setPickerNotice(modelDiscoveryCopy.limit(MAX_PROVIDER_MODELS, availableSlots));
+      setPickerNotice(modelDiscoveryCopy(t).limit(MAX_PROVIDER_MODELS, availableSlots));
       return;
     }
 
@@ -1678,8 +1690,8 @@ export function ModelConfigWorkspace({
     setPickerNotice(undefined);
     showToast(
       isDiscover
-        ? modelDiscoveryCopy.addedToDraft(nextPickedRows.length)
-        : `已更新草稿模型列表（共 ${combined.length} 个），点击「保存」后生效`,
+        ? modelDiscoveryCopy(t).addedToDraft(nextPickedRows.length)
+        : t("draftModelsUpdated", combined.length),
     );
   };
 
@@ -1688,7 +1700,7 @@ export function ModelConfigWorkspace({
     if (savingScope !== undefined || overview === undefined) return;
     const draft = getDraftByScope(scope);
     if (draft === undefined) return;
-    const { valid, nextDraft } = validateProviderDraft(draft);
+    const { valid, nextDraft } = validateProviderDraft(draft, t);
     updateDraftByScope(scope, () => nextDraft);
     if (!valid) {
       if (nextDraft.focusedField !== undefined) {
@@ -1697,7 +1709,7 @@ export function ModelConfigWorkspace({
       return;
     }
 
-    const modelsPayload = buildModelsPayload(nextDraft.models, nextDraft.protocol);
+    const modelsPayload = buildModelsPayload(nextDraft.models, nextDraft.protocol, t);
     const providerKey = nextDraft.isNew
       ? nextDraft.providerKey || buildCustomProviderKey(nextDraft.displayName, existingProviderKeys)
       : nextDraft.providerKey;
@@ -1770,23 +1782,23 @@ export function ModelConfigWorkspace({
       }
       if (restoreDefaultError !== undefined) {
         setTopBanner({
-          title: `已保存 ${savedName}，但恢复原平台默认失败`,
-          detail: `${restoreDefaultError}。当前平台默认已切换为 ${savedName}，可在顶部重新选择。`,
+          title: t("savedButRestoreDefaultError", savedName),
+          detail: t("platformDefaultSwitchedTo", restoreDefaultError, savedName),
         });
       } else if (nextDraft.isNew) {
         showToast(
           isFirstProvider || activeModel === undefined
-            ? `已保存 ${savedName} 并立即生效；平台默认模型已设为 ${firstEnabled?.name ?? defaultModelId}`
+            ? t("savedAndDefaultSet", savedName, firstEnabled?.name ?? defaultModelId)
             : nextDraft.setAsDefault
-              ? `已添加 ${savedName}，并将平台默认模型切换为 ${firstEnabled?.name ?? defaultModelId}`
-              : `已添加 ${savedName}（${modelsPayload.length} 个模型立即可选，当前平台默认不变）`,
+              ? t("addedAndDefaultSwitched", savedName, firstEnabled?.name ?? defaultModelId)
+              : t("addedModelsAvailable", savedName, modelsPayload.length),
         );
       } else {
-        showToast(`已保存 ${savedName}，变更将在下一次请求立即生效`);
+        showToast(t("savedAppliesNextRequest", savedName));
       }
     } catch (reason) {
       clearToast();
-      const updated = mapSaveErrorToDraft(nextDraft, reason);
+      const updated = mapSaveErrorToDraft(nextDraft, reason, t);
       updateDraftByScope(scope, () => updated);
       if (updated.focusedField !== undefined) {
         setPendingFocus({ scope, field: updated.focusedField });
@@ -1804,7 +1816,7 @@ export function ModelConfigWorkspace({
     try {
       const updated = await onProbeProvider(revision);
       const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
-      const detail = `测试通过（${elapsedMs} ms）`;
+      const detail = t("testPassedMs", elapsedMs);
       setLocalProbeFailures((previous) => {
         if (previous[providerKey] === undefined) return previous;
         const next = { ...previous };
@@ -1817,13 +1829,15 @@ export function ModelConfigWorkspace({
       }));
       if (editingKey === providerKey) {
         setEditDraft((current) =>
-          current?.banner?.title === "连接测试失败" ? { ...current, banner: undefined } : current,
+          current?.banner?.title === t("connectionTestNotPassed")
+            ? { ...current, banner: undefined }
+            : current,
         );
       }
       showToast(`${revision.configuration.displayName} ${detail}`);
     } catch (reason) {
-      const message = adminErrorMessage(reason);
-      const concise = stripDefaultModelPrefix(message, "测试失败") ?? message;
+      const message = adminErrorMessage(reason, t);
+      const concise = stripDefaultModelPrefix(message, "test") ?? message;
       setLocalProbeSuccesses((previous) => {
         if (previous[providerKey] === undefined) return previous;
         const next = { ...previous };
@@ -1845,13 +1859,13 @@ export function ModelConfigWorkspace({
                 ...current,
                 banner: {
                   kind: "error",
-                  title: "连接测试失败",
+                  title: t("connectionTestNotPassed"),
                   detail: concise,
                 },
               },
         );
       }
-      showToast(`${revision.configuration.displayName} 测试失败：${concise}`);
+      showToast(t("testNotPassedNamed", revision.configuration.displayName, concise));
     } finally {
       setTestingKeys((previous) => {
         const next = new Set(previous);
@@ -1901,14 +1915,18 @@ export function ModelConfigWorkspace({
         });
       }
       showToast(
-        `平台默认模型已切换为 ${targetRevision.configuration.displayName} / ${targetModel.name || targetModel.id}（新任务生效）`,
+        t(
+          "defaultModelSwitched",
+          targetRevision.configuration.displayName,
+          targetModel.name || targetModel.id,
+        ),
       );
     } catch (reason) {
-      const detail = adminErrorMessage(reason);
+      const detail = adminErrorMessage(reason, t);
       setTopBanner({
-        title: detail.includes("压缩最大输出")
-          ? "无法切换默认模型：与上下文压缩上限冲突"
-          : "无法切换默认模型",
+        title: detail.includes(t("compressionMaxOutput"))
+          ? t("cannotSwitchDefaultConflict")
+          : t("cannotSwitchDefault"),
         detail,
       });
     } finally {
@@ -1967,10 +1985,10 @@ export function ModelConfigWorkspace({
       draft.errors[outputPriceField] ??
       draft.errors[cachePriceField];
     const onlyOne = draft.models.length <= 1;
-    const displayId = model.id.trim() || `新模型 ${index + 1}`;
+    const displayId = model.id.trim() || t("newModelN", index + 1);
     const displayName =
       model.name.trim() !== "" && model.name.trim() !== model.id.trim() ? model.name.trim() : "";
-    const summary = resolveModelRowSummary(model);
+    const summary = resolveModelRowSummary(model, t);
     const showSwitch = !draft.isNew || draft.models.length > 1;
     const catMeta = draft.catalogId === undefined ? undefined : catalogById.get(draft.catalogId);
     const hasProtocolOverride = model.protocol !== undefined && model.protocol !== draft.protocol;
@@ -2000,10 +2018,10 @@ export function ModelConfigWorkspace({
             {displayName !== "" && <span className="mc-model-row-name">{displayName}</span>}
             {hasProtocolOverride && model.protocol !== undefined && (
               <span className="mc-tag mc-tag-muted mc-model-row-protocol">
-                {modelProtocolOption(model.protocol).shortLabel}
+                {modelProtocolOption(model.protocol, t).shortLabel}
               </span>
             )}
-            {rowErr && <span className="mc-error-dot" title="该模型存在填写错误" />}
+            {rowErr && <span className="mc-error-dot" title={t("modelHasErrors")} />}
           </button>
           <div className="mc-model-row-right">
             <span className={`mc-model-row-meta${summary.invalid ? " is-error-text" : ""}`}>
@@ -2012,12 +2030,12 @@ export function ModelConfigWorkspace({
             {showSwitch && (
               <label
                 className="mc-mini-switch"
-                title={model.enabled ? "已启用（点击停用）" : "已停用（点击启用）"}
+                title={model.enabled ? t("enabledClickToDisable") : t("disabledClickToEnable")}
               >
                 <input
                   type="checkbox"
                   checked={model.enabled}
-                  aria-label={`启用模型 ${displayId}`}
+                  aria-label={t("enableModelN", displayId)}
                   onChange={(event) =>
                     updateModelField(scope, model.uid, { enabled: event.target.checked }, [
                       "models",
@@ -2031,8 +2049,8 @@ export function ModelConfigWorkspace({
               type="button"
               className="mc-row-icon-btn mc-row-chev"
               aria-expanded={expanded}
-              aria-label={expanded ? `收起模型 ${displayId}` : `展开模型 ${displayId}`}
-              title={expanded ? "收起" : "展开编辑"}
+              aria-label={expanded ? t("collapseModelN", displayId) : t("expandModelN", displayId)}
+              title={expanded ? t("collapse") : t("expandToEdit")}
               onClick={toggleExpanded}
             >
               <ChevronRightIcon />
@@ -2041,8 +2059,8 @@ export function ModelConfigWorkspace({
               type="button"
               className="mc-row-icon-btn is-danger"
               disabled={onlyOne}
-              aria-label={`删除模型 ${displayId}`}
-              title={onlyOne ? "至少保留 1 个模型" : "删除模型"}
+              aria-label={t("deleteModelN", displayId)}
+              title={onlyOne ? t("keepOneModel") : t("deleteModel")}
               onClick={() => {
                 if (onlyOne) return;
                 updateDraftByScope(scope, (current) => {
@@ -2077,7 +2095,8 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-id`}>
                   <span>
-                    模型 ID <span className="mc-req">*</span>
+                    {t("modelIdLabel")}
+                    <span className="mc-req">*</span>
                   </span>
                 </label>
                 <input
@@ -2086,7 +2105,7 @@ export function ModelConfigWorkspace({
                   data-mc-scope={scope}
                   data-mc-field={idField}
                   maxLength={255}
-                  placeholder="例如 deepseek-v4-flash"
+                  placeholder={t("modelIdPlaceholder")}
                   aria-invalid={idErr !== undefined}
                   aria-describedby={idErr ? `${scope}-${model.uid}-id-err` : undefined}
                   value={model.id}
@@ -2105,8 +2124,8 @@ export function ModelConfigWorkspace({
 
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-name`}>
-                  <span>显示名称</span>
-                  <span className="mc-field-label-sub">可选</span>
+                  <span>{t("displayName")}</span>
+                  <span className="mc-field-label-sub">{t("optional")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-name`}
@@ -2114,7 +2133,7 @@ export function ModelConfigWorkspace({
                   data-mc-scope={scope}
                   data-mc-field={nameField}
                   maxLength={120}
-                  placeholder="留空则使用模型 ID"
+                  placeholder={t("blankUsesModelId")}
                   aria-invalid={nameErr !== undefined}
                   value={model.name}
                   onChange={(event) => {
@@ -2134,24 +2153,25 @@ export function ModelConfigWorkspace({
             <div className="mc-form-grid-2">
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-ctx`}>
-                  <span>上下文窗口</span>
-                  <span className="mc-field-label-sub">支持 K / M，可留空</span>
+                  <span>{t("contextWindow")}</span>
+                  <span className="mc-field-label-sub">{t("supportsKM")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-ctx`}
                   className={`mc-input mc-input-sm mc-mono mc-tnum${ctxErr ? " is-invalid" : ""}${draft.focusedField === ctxField ? " is-focused-error" : ""}`}
                   data-mc-scope={scope}
                   data-mc-field={ctxField}
-                  placeholder="留空默认 128K"
+                  placeholder={t("blankDefault128k")}
                   aria-invalid={ctxErr !== undefined}
                   aria-describedby={ctxErr ? `${scope}-${model.uid}-ctx-err` : undefined}
                   value={model.contextWindow}
                   onChange={(event) => {
                     const value = event.target.value;
-                    const parsed = parseTokenShorthand(value, DEFAULT_MANUAL_CONTEXT_WINDOW);
+                    const parsed = parseTokenShorthand(value, DEFAULT_MANUAL_CONTEXT_WINDOW, t);
                     const maxParsed = parseTokenShorthand(
                       model.maxTokens,
                       DEFAULT_MANUAL_MAX_TOKENS,
+                      t,
                     );
                     const clear: string[] = [];
                     if (parsed.ok) {
@@ -2163,7 +2183,7 @@ export function ModelConfigWorkspace({
                   onBlur={() => {
                     const trimmed = model.contextWindow.trim();
                     if (trimmed === "") return;
-                    const parsed = parseTokenShorthand(trimmed);
+                    const parsed = parseTokenShorthand(trimmed, undefined, t);
                     if (parsed.ok) {
                       const normalized = formatTokenEditable(parsed.value);
                       if (normalized !== model.contextWindow) {
@@ -2173,7 +2193,7 @@ export function ModelConfigWorkspace({
                   }}
                 />
                 <div className="mc-chip-row">
-                  <span className="mc-chip-row-label">快捷</span>
+                  <span className="mc-chip-row-label">{t("quickPick")}</span>
                   {CONTEXT_WINDOW_CHIPS.map((chip) => (
                     <button
                       key={chip}
@@ -2194,31 +2214,32 @@ export function ModelConfigWorkspace({
                   <FieldError id={`${scope}-${model.uid}-ctx-err`} message={ctxErr} />
                 ) : (
                   <p className="mc-field-hint mc-tnum">
-                    {formatExactTokenHint(model.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW)}
+                    {formatExactTokenHint(model.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW, t)}
                   </p>
                 )}
               </div>
 
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-max`}>
-                  <span>最大输出 Token</span>
-                  <span className="mc-field-label-sub">支持 K / M，可留空</span>
+                  <span>{t("maxOutputTokens")}</span>
+                  <span className="mc-field-label-sub">{t("supportsKM")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-max`}
                   className={`mc-input mc-input-sm mc-mono mc-tnum${maxErr ? " is-invalid" : ""}${draft.focusedField === maxField ? " is-focused-error" : ""}`}
                   data-mc-scope={scope}
                   data-mc-field={maxField}
-                  placeholder="留空默认 16K"
+                  placeholder={t("blankDefault16k")}
                   aria-invalid={maxErr !== undefined}
                   aria-describedby={maxErr ? `${scope}-${model.uid}-max-err` : undefined}
                   value={model.maxTokens}
                   onChange={(event) => {
                     const value = event.target.value;
-                    const parsed = parseTokenShorthand(value, DEFAULT_MANUAL_MAX_TOKENS);
+                    const parsed = parseTokenShorthand(value, DEFAULT_MANUAL_MAX_TOKENS, t);
                     const ctxParsed = parseTokenShorthand(
                       model.contextWindow,
                       DEFAULT_MANUAL_CONTEXT_WINDOW,
+                      t,
                     );
                     updateModelField(
                       scope,
@@ -2232,7 +2253,7 @@ export function ModelConfigWorkspace({
                   onBlur={() => {
                     const trimmed = model.maxTokens.trim();
                     if (trimmed === "") return;
-                    const parsed = parseTokenShorthand(trimmed);
+                    const parsed = parseTokenShorthand(trimmed, undefined, t);
                     if (parsed.ok) {
                       const normalized = formatTokenEditable(parsed.value);
                       if (normalized !== model.maxTokens) {
@@ -2242,7 +2263,7 @@ export function ModelConfigWorkspace({
                   }}
                 />
                 <div className="mc-chip-row">
-                  <span className="mc-chip-row-label">快捷</span>
+                  <span className="mc-chip-row-label">{t("quickPick")}</span>
                   {MAX_TOKENS_CHIPS.map((chip) => (
                     <button
                       key={chip}
@@ -2260,7 +2281,7 @@ export function ModelConfigWorkspace({
                   <FieldError id={`${scope}-${model.uid}-max-err`} message={maxErr} />
                 ) : (
                   <p className="mc-field-hint mc-tnum">
-                    {formatExactTokenHint(model.maxTokens, DEFAULT_MANUAL_MAX_TOKENS)}
+                    {formatExactTokenHint(model.maxTokens, DEFAULT_MANUAL_MAX_TOKENS, t)}
                   </p>
                 )}
               </div>
@@ -2269,8 +2290,8 @@ export function ModelConfigWorkspace({
             {showProtocolOverrideSelect && (
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-protocol`}>
-                  <span>模型接口协议</span>
-                  <span className="mc-field-label-sub">可选覆盖</span>
+                  <span>{t("modelApiProtocol")}</span>
+                  <span className="mc-field-label-sub">{t("optionalOverride")}</span>
                 </label>
                 <select
                   id={`${scope}-${model.uid}-protocol`}
@@ -2288,9 +2309,9 @@ export function ModelConfigWorkspace({
                   }}
                 >
                   <option value="">
-                    沿用供应商协议（{modelProtocolOption(draft.protocol).label}）
+                    {t("followProviderProtocol", modelProtocolOption(draft.protocol, t).label)}
                   </option>
-                  {MODEL_PROTOCOL_OPTIONS.map((option) => (
+                  {MODEL_PROTOCOL_OPTIONS(t).map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}（{option.endpointHint}）
                     </option>
@@ -2301,9 +2322,9 @@ export function ModelConfigWorkspace({
 
             <div className="mc-caps-row">
               <div className="mc-caps-checks">
-                <label className="mc-check-label is-locked" title="文本输入默认支持">
+                <label className="mc-check-label is-locked" title={t("textInputDefault")}>
                   <input type="checkbox" checked disabled readOnly />
-                  <span>文本输入</span>
+                  <span>{t("textInput")}</span>
                 </label>
                 <label className="mc-check-label">
                   <input
@@ -2313,7 +2334,7 @@ export function ModelConfigWorkspace({
                       updateModelField(scope, model.uid, { supportsImages: event.target.checked })
                     }
                   />
-                  <span>图片输入</span>
+                  <span>{t("imageInput")}</span>
                 </label>
                 <label className="mc-check-label">
                   <input
@@ -2323,7 +2344,7 @@ export function ModelConfigWorkspace({
                       updateModelField(scope, model.uid, { reasoning: event.target.checked })
                     }
                   />
-                  <span>推理模型</span>
+                  <span>{t("reasoningModel")}</span>
                 </label>
               </div>
               <button
@@ -2340,17 +2361,22 @@ export function ModelConfigWorkspace({
                 <span className="mc-chev">
                   <ChevronRightIcon />
                 </span>
-                <span>单价设置{model.pricingFromCatalog ? "（目录参考价）" : "（可选）"}</span>
-                {pricingErr !== undefined && <span className="mc-error-dot" title="单价填写有误" />}
+                <span>
+                  {t("pricing")}
+                  {model.pricingFromCatalog ? t("catalogReferencePriceParen") : t("optionalParen")}
+                </span>
+                {pricingErr !== undefined && (
+                  <span className="mc-error-dot" title={t("priceInvalid")} />
+                )}
               </button>
             </div>
 
             {priceOpen && (
               <div className="mc-pricing-subpanel">
                 <div className="mc-pricing-hint">
-                  <span>用于运行记录与数据运营的费用估算（每百万 Token）。</span>
+                  <span>{t("pricingHint")}</span>
                   {model.pricingFromCatalog && (
-                    <span className="mc-tag mc-tag-brand">目录参考价 · 可修改</span>
+                    <span className="mc-tag mc-tag-brand">{t("catalogPriceEditable")}</span>
                   )}
                 </div>
                 <div className="mc-form-grid-4">
@@ -2359,7 +2385,7 @@ export function ModelConfigWorkspace({
                       className="mc-field-label is-subtle"
                       htmlFor={`${scope}-${model.uid}-cur`}
                     >
-                      币种
+                      {t("currency")}
                     </label>
                     <input
                       id={`${scope}-${model.uid}-cur`}
@@ -2384,7 +2410,7 @@ export function ModelConfigWorkspace({
                       className="mc-field-label is-subtle"
                       htmlFor={`${scope}-${model.uid}-in`}
                     >
-                      输入单价
+                      {t("inputPrice")}
                     </label>
                     <input
                       id={`${scope}-${model.uid}-in`}
@@ -2400,7 +2426,7 @@ export function ModelConfigWorkspace({
                           scope,
                           model.uid,
                           { inputPrice: value, pricingFromCatalog: false },
-                          validatePriceInput(value, "输入单价") === undefined
+                          validatePriceInput(value, t("inputPrice"), t) === undefined
                             ? [inputPriceField]
                             : undefined,
                         );
@@ -2412,7 +2438,7 @@ export function ModelConfigWorkspace({
                       className="mc-field-label is-subtle"
                       htmlFor={`${scope}-${model.uid}-out`}
                     >
-                      输出单价
+                      {t("outputPrice")}
                     </label>
                     <input
                       id={`${scope}-${model.uid}-out`}
@@ -2428,7 +2454,7 @@ export function ModelConfigWorkspace({
                           scope,
                           model.uid,
                           { outputPrice: value, pricingFromCatalog: false },
-                          validatePriceInput(value, "输出单价") === undefined
+                          validatePriceInput(value, t("outputPrice"), t) === undefined
                             ? [outputPriceField]
                             : undefined,
                         );
@@ -2440,7 +2466,7 @@ export function ModelConfigWorkspace({
                       className="mc-field-label is-subtle"
                       htmlFor={`${scope}-${model.uid}-cache`}
                     >
-                      缓存读取
+                      {t("cacheRead")}
                     </label>
                     <input
                       id={`${scope}-${model.uid}-cache`}
@@ -2456,7 +2482,7 @@ export function ModelConfigWorkspace({
                           scope,
                           model.uid,
                           { cacheReadPrice: value, pricingFromCatalog: false },
-                          validatePriceInput(value, "缓存读取单价") === undefined
+                          validatePriceInput(value, t("cacheReadPrice"), t) === undefined
                             ? [cachePriceField]
                             : undefined,
                         );
@@ -2481,12 +2507,12 @@ export function ModelConfigWorkspace({
         <div className="mc-field">
           <div className="mc-field-label">
             <span>API Key</span>
-            <span className="mc-field-label-sub">已加密保存，不回显明文</span>
+            <span className="mc-field-label-sub">{t("storedEncryptedNotShown")}</span>
           </div>
           <div className="mc-secret-masked-row">
             <span className="mc-secret-masked-value">
               <LockIcon />
-              <span>已加密保存（••••••••）</span>
+              <span>{t("storedEncryptedMasked")}</span>
             </span>
             <button
               type="button"
@@ -2500,7 +2526,7 @@ export function ModelConfigWorkspace({
                 setPendingFocus({ scope, field: "apiKey" });
               }}
             >
-              更换
+              {t("replace")}
             </button>
           </div>
         </div>
@@ -2528,7 +2554,7 @@ export function ModelConfigWorkspace({
                 })
               }
             >
-              保留原密钥
+              {t("keepExistingKey")}
             </button>
           )}
         </label>
@@ -2544,18 +2570,14 @@ export function ModelConfigWorkspace({
             data-mc-field="apiKey"
             aria-invalid={err !== undefined}
             aria-describedby={err ? `${scope}-apiKey-err` : undefined}
-            placeholder={
-              keyRequired
-                ? "粘贴此供应商的 API Key（自动去除首尾空白）"
-                : "输入新 API Key 以替换，留空则继续使用原密钥"
-            }
+            placeholder={keyRequired ? t("pasteProviderApiKey") : t("enterNewKeyToReplace")}
             value={draft.apiKeyInput}
             onChange={(event) => {
               const value = event.target.value;
               updateDraftByScope(scope, (current) => {
                 if (
                   current.errors.apiKey !== undefined &&
-                  validateApiKeyInput(value, keyRequired).ok
+                  validateApiKeyInput(value, keyRequired, t).ok
                 ) {
                   const nextErrors: Record<string, string> = { ...current.errors };
                   delete nextErrors.apiKey;
@@ -2574,8 +2596,8 @@ export function ModelConfigWorkspace({
           <button
             type="button"
             className="mc-secret-eye-btn"
-            aria-label={draft.showKey ? "隐藏 API Key" : "显示 API Key"}
-            title={draft.showKey ? "隐藏" : "显示"}
+            aria-label={draft.showKey ? t("hideApiKey") : t("showApiKey")}
+            title={draft.showKey ? t("hide") : t("show")}
             onClick={() =>
               updateDraftByScope(scope, (current) => ({ ...current, showKey: !current.showKey }))
             }
@@ -2586,7 +2608,7 @@ export function ModelConfigWorkspace({
         {err ? (
           <FieldError id={`${scope}-apiKey-err`} message={err} />
         ) : (
-          <p className="mc-field-hint">密钥经服务端加密存入数据库，保存后不回显明文。</p>
+          <p className="mc-field-hint">{t("keyEncryptedNote")}</p>
         )}
       </div>
     );
@@ -2620,7 +2642,7 @@ export function ModelConfigWorkspace({
     const hasPricingFromCatalog = draft.models.some((item) => item.pricingFromCatalog);
     const firstEnabledModel = draft.models.find((item) => item.enabled);
     const firstEnabledLabel =
-      firstEnabledModel?.name.trim() || firstEnabledModel?.id.trim() || "首个启用模型";
+      firstEnabledModel?.name.trim() || firstEnabledModel?.id.trim() || t("firstEnabledModel");
     const isEditingActiveProvider =
       !draft.isNew && activeModel?.configuration.providerKey === draft.providerKey;
     const isSaving = savingScope === scope;
@@ -2629,18 +2651,18 @@ export function ModelConfigWorkspace({
     const modelMetaText =
       draft.models.length === 0
         ? catalogBusy && !draft.isCustom
-          ? "正在读取目录…"
-          : "尚未添加"
+          ? t("loadingCatalog")
+          : t("notAddedYet")
         : draft.isNew && hasPricingFromCatalog
-          ? `${draft.models.length} 个，保存后全部可用 · 已带入目录能力与 USD 参考价`
+          ? t("modelsAvailableAfterSave", draft.models.length)
           : enabledCount === draft.models.length
-            ? `${draft.models.length} 个已启用`
-            : `${enabledCount} / ${draft.models.length} 个已启用`;
+            ? t("enabledCount", draft.models.length)
+            : t("enabledOfTotal", enabledCount, draft.models.length);
 
     const advPreview =
       draft.baseUrl.trim() !== ""
-        ? `显示名称、接口地址 ${draft.baseUrl.trim()}`
-        : "显示名称、接口地址（待填写）";
+        ? t("displayNameAndBaseUrl", draft.baseUrl.trim())
+        : t("displayNameAndBaseUrlTodo");
 
     return (
       <form noValidate onSubmit={(event) => void handleSaveDraft(scope, event)}>
@@ -2655,13 +2677,15 @@ export function ModelConfigWorkspace({
                   isCustom={draft.isCustom}
                 />
                 <h2>
-                  <span>{draft.displayName.trim() || "自定义接口"}</span>
+                  <span>{draft.displayName.trim() || t("customApi")}</span>
                   {draft.providerKey !== "" && (
                     <span className="mc-provider-key-label">{draft.providerKey}</span>
                   )}
                 </h2>
-                {options.firstRun && <span className="mc-tag mc-tag-brand">首次推荐</span>}
-                {draft.isCustom && <span className="mc-tag mc-tag-muted">自定义</span>}
+                {options.firstRun && (
+                  <span className="mc-tag mc-tag-brand">{t("recommendedFirst")}</span>
+                )}
+                {draft.isCustom && <span className="mc-tag mc-tag-muted">{t("custom")}</span>}
               </div>
               {options.backToCatalog ? (
                 <button
@@ -2669,14 +2693,14 @@ export function ModelConfigWorkspace({
                   className="mc-btn mc-btn-xs mc-btn-ghost"
                   onClick={() => setCatalogDraft(undefined)}
                 >
-                  重选供应商
+                  {t("changeProvider")}
                 </button>
               ) : !options.firstRun ? (
                 <button
                   type="button"
                   className="mc-icon-btn"
-                  aria-label="收起卡片"
-                  title="收起"
+                  aria-label={t("collapseCard")}
+                  title={t("collapse")}
                   onClick={() => {
                     setEditingKey(undefined);
                     setEditDraft(undefined);
@@ -2707,7 +2731,7 @@ export function ModelConfigWorkspace({
                   disabled={refreshing}
                   onClick={() => void handleReloadCard(scope)}
                 >
-                  {refreshing ? "刷新中…" : "刷新此卡片"}
+                  {refreshing ? t("refreshing") : t("refreshThisCard")}
                 </button>
               ) : (
                 <button
@@ -2717,7 +2741,7 @@ export function ModelConfigWorkspace({
                     updateDraftByScope(scope, (current) => ({ ...current, banner: undefined }))
                   }
                 >
-                  关闭
+                  {t("close")}
                 </button>
               )}
             </div>
@@ -2729,7 +2753,8 @@ export function ModelConfigWorkspace({
                 <div className="mc-field">
                   <label className="mc-field-label" htmlFor={`${scope}-displayName`}>
                     <span>
-                      显示名称 <span className="mc-req">*</span>
+                      {t("displayNameLabel")}
+                      <span className="mc-req">*</span>
                     </span>
                   </label>
                   <input
@@ -2738,7 +2763,7 @@ export function ModelConfigWorkspace({
                     data-mc-scope={scope}
                     data-mc-field="displayName"
                     maxLength={120}
-                    placeholder="例如 公司中转站"
+                    placeholder={t("displayNameExample")}
                     aria-invalid={draft.errors.displayName !== undefined}
                     value={draft.displayName}
                     onChange={(event) => {
@@ -2758,8 +2783,8 @@ export function ModelConfigWorkspace({
 
                 <div className="mc-field">
                   <label className="mc-field-label" htmlFor={`${scope}-protocol`}>
-                    <span>接口协议</span>
-                    <span className="mc-field-label-sub">原生多协议</span>
+                    <span>{t("apiProtocol")}</span>
+                    <span className="mc-field-label-sub">{t("nativeMultiProtocol")}</span>
                   </label>
                   <select
                     id={`${scope}-protocol`}
@@ -2777,7 +2802,7 @@ export function ModelConfigWorkspace({
                       }));
                     }}
                   >
-                    {MODEL_PROTOCOL_OPTIONS.map((option) => (
+                    {MODEL_PROTOCOL_OPTIONS(t).map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}（{option.endpointHint}）
                       </option>
@@ -2789,7 +2814,8 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-baseUrl`}>
                   <span>
-                    接口地址（Base URL） <span className="mc-req">*</span>
+                    {t("baseUrlLabel")}
+                    <span className="mc-req">*</span>
                   </span>
                 </label>
                 <input
@@ -2799,13 +2825,16 @@ export function ModelConfigWorkspace({
                   data-mc-scope={scope}
                   data-mc-field="baseUrl"
                   maxLength={2048}
-                  placeholder={modelProtocolOption(draft.protocol).baseUrlPlaceholder}
+                  placeholder={modelProtocolOption(draft.protocol, t).baseUrlPlaceholder}
                   aria-invalid={draft.errors.baseUrl !== undefined}
                   value={draft.baseUrl}
                   onChange={(event) => {
                     const value = event.target.value;
                     updateDraftByScope(scope, (current) => {
-                      if (current.errors.baseUrl !== undefined && validateBaseUrlInput(value).ok) {
+                      if (
+                        current.errors.baseUrl !== undefined &&
+                        validateBaseUrlInput(value, t).ok
+                      ) {
                         const nextErrors: Record<string, string> = { ...current.errors };
                         delete nextErrors.baseUrl;
                         return { ...current, baseUrl: value, errors: nextErrors };
@@ -2817,7 +2846,9 @@ export function ModelConfigWorkspace({
                 {draft.errors.baseUrl ? (
                   <FieldError message={draft.errors.baseUrl} />
                 ) : (
-                  <p className="mc-field-hint">{modelProtocolOption(draft.protocol).baseUrlHint}</p>
+                  <p className="mc-field-hint">
+                    {modelProtocolOption(draft.protocol, t).baseUrlHint}
+                  </p>
                 )}
               </div>
             </>
@@ -2843,9 +2874,9 @@ export function ModelConfigWorkspace({
                 <span className="mc-chev">
                   <ChevronRightIcon />
                 </span>
-                <span>模型</span>
+                <span>{t("model")}</span>
                 <span className="mc-section-toggle-meta">{modelMetaText}</span>
-                {modelErr && <span className="mc-error-dot" title="模型区存在填写错误" />}
+                {modelErr && <span className="mc-error-dot" title={t("modelsSectionErrors")} />}
               </button>
               <div className="mc-section-actions">
                 <button
@@ -2856,7 +2887,7 @@ export function ModelConfigWorkspace({
                 >
                   {discoverBusy ? <LoaderIcon /> : <DownloadIcon />}
                   <span>
-                    {discoverBusy ? modelDiscoveryCopy.loading : modelDiscoveryCopy.fetch}
+                    {discoverBusy ? modelDiscoveryCopy(t).loading : modelDiscoveryCopy(t).fetch}
                   </span>
                 </button>
                 {hasUnaddedCatalogModels && (
@@ -2868,7 +2899,9 @@ export function ModelConfigWorkspace({
                   >
                     {catalogBusy ? <LoaderIcon /> : <SearchIcon />}
                     <span>
-                      {isLargeCatalog ? `从目录勾选（${catMeta.modelCount}）` : "从目录补充"}
+                      {isLargeCatalog
+                        ? t("selectFromCatalog", catMeta.modelCount)
+                        : t("addFromCatalog")}
                     </span>
                   </button>
                 )}
@@ -2894,7 +2927,7 @@ export function ModelConfigWorkspace({
                     }))
                   }
                 >
-                  关闭
+                  {t("close")}
                 </button>
               </div>
             )}
@@ -2907,7 +2940,7 @@ export function ModelConfigWorkspace({
                     role={draft.errors.models ? "alert" : undefined}
                   >
                     {draft.errors.models ??
-                      (catalogBusy ? "正在读取内置模型目录…" : modelDiscoveryCopy.emptyDraft)}
+                      (catalogBusy ? t("loadingBuiltinCatalog") : modelDiscoveryCopy(t).emptyDraft)}
                   </div>
                 ) : (
                   <>
@@ -2941,12 +2974,10 @@ export function ModelConfigWorkspace({
                     }}
                   >
                     <PlusIcon />
-                    <span>{draft.isCustom ? "手动添加模型" : "添加模型"}</span>
+                    <span>{draft.isCustom ? t("addModelManually") : t("addModel")}</span>
                   </button>
                   {draft.isCustom && (
-                    <span className="mc-field-hint">
-                      手工添加时上下文与最大输出可留空，保存时默认使用 128K / 16K。
-                    </span>
+                    <span className="mc-field-hint">{t("manualAddDefaultsNote")}</span>
                   )}
                 </div>
               </>
@@ -2972,11 +3003,13 @@ export function ModelConfigWorkspace({
                     <span className="mc-chev">
                       <ChevronRightIcon />
                     </span>
-                    <span>高级设置</span>
+                    <span>{t("advancedSettings")}</span>
                     {!draft.advancedOpen && (
                       <span className="mc-section-toggle-meta">{advPreview}</span>
                     )}
-                    {advErr && <span className="mc-error-dot" title="高级设置存在填写错误" />}
+                    {advErr && (
+                      <span className="mc-error-dot" title={t("advancedSettingsErrors")} />
+                    )}
                   </button>
                 </div>
 
@@ -2986,7 +3019,8 @@ export function ModelConfigWorkspace({
                       <div className="mc-field">
                         <label className="mc-field-label" htmlFor={`${scope}-displayName`}>
                           <span>
-                            显示名称 <span className="mc-req">*</span>
+                            {t("displayNameLabel")}
+                            <span className="mc-req">*</span>
                           </span>
                         </label>
                         <input
@@ -3013,8 +3047,8 @@ export function ModelConfigWorkspace({
                       </div>
                       <div className="mc-field">
                         <label className="mc-field-label" htmlFor={`${scope}-providerKey`}>
-                          <span>供应商标识</span>
-                          <span className="mc-field-label-sub">只读</span>
+                          <span>{t("providerId")}</span>
+                          <span className="mc-field-label-sub">{t("readOnly")}</span>
                         </label>
                         <input
                           id={`${scope}-providerKey`}
@@ -3028,7 +3062,8 @@ export function ModelConfigWorkspace({
                     <div className="mc-field">
                       <label className="mc-field-label" htmlFor={`${scope}-baseUrl`}>
                         <span>
-                          接口地址（Base URL） <span className="mc-req">*</span>
+                          {t("baseUrlLabel")}
+                          <span className="mc-req">*</span>
                         </span>
                       </label>
                       <input
@@ -3048,7 +3083,7 @@ export function ModelConfigWorkspace({
                           updateDraftByScope(scope, (current) => {
                             if (
                               current.errors.baseUrl !== undefined &&
-                              validateBaseUrlInput(value).ok
+                              validateBaseUrlInput(value, t).ok
                             ) {
                               const nextErrors: Record<string, string> = { ...current.errors };
                               delete nextErrors.baseUrl;
@@ -3062,32 +3097,31 @@ export function ModelConfigWorkspace({
                         <FieldError message={draft.errors.baseUrl} />
                       ) : (
                         <p className="mc-field-hint">
-                          {draft.templateBaseUrlHint ??
-                            "默认使用官方地址；如需走企业代理可在此覆写。"}
+                          {draft.templateBaseUrlHint ?? t("baseUrlOverrideHint")}
                         </p>
                       )}
                     </div>
 
                     <div className="mc-field">
                       <div className="mc-field-label">
-                        <span>接口协议</span>
+                        <span>{t("apiProtocol")}</span>
                         <span className="mc-field-label-sub">
                           {(catMeta?.protocols.length ?? 0) > 1
-                            ? "混合协议目录 · 模型行可单独覆盖"
-                            : "由目录自动带出"}
+                            ? t("mixedProtocolCatalog")
+                            : t("fromCatalogAuto")}
                         </span>
                       </div>
                       <div className="mc-protocol-pill">
-                        <span>{modelProtocolOption(draft.protocol).label}</span>
+                        <span>{modelProtocolOption(draft.protocol, t).label}</span>
                         <span className="mc-mono">
-                          {modelProtocolOption(draft.protocol).endpointHint}
+                          {modelProtocolOption(draft.protocol, t).endpointHint}
                         </span>
                       </div>
                       {catMeta !== undefined && catMeta.protocols.length > 1 && (
                         <p className="mc-field-hint">
-                          目录包含协议：
+                          {t("catalogProtocolsColon")}
                           {catMeta.protocols
-                            .map((protocol) => modelProtocolOption(protocol).label)
+                            .map((protocol) => modelProtocolOption(protocol, t).label)
                             .join("、")}
                         </p>
                       )}
@@ -3104,11 +3138,11 @@ export function ModelConfigWorkspace({
             {!draft.isNew ? (
               <span>
                 {isEditingActiveProvider
-                  ? "保存即生效，将同步更新当前平台默认"
-                  : "保存即生效，不影响当前平台默认"}
+                  ? t("saveAppliesUpdatesDefault")
+                  : t("saveAppliesKeepsDefault")}
               </span>
             ) : options.firstRun || providers.length === 0 ? (
-              <span>保存后立即生效，并自动将 {firstEnabledLabel} 设为平台默认。</span>
+              <span>{t("saveAppliesSetsDefault", firstEnabledLabel)}</span>
             ) : (
               <label className="mc-check-label is-compact">
                 <input
@@ -3121,7 +3155,7 @@ export function ModelConfigWorkspace({
                     }))
                   }
                 />
-                <span>保存后将首个启用模型设为平台默认</span>
+                <span>{t("saveSetsFirstAsDefault")}</span>
               </label>
             )}
           </div>
@@ -3138,7 +3172,7 @@ export function ModelConfigWorkspace({
                 }}
               >
                 {isTesting && <LoaderIcon />}
-                <span>{isTesting ? "测试中…" : "测试连接"}</span>
+                <span>{isTesting ? t("testing") : t("testConnection")}</span>
               </button>
             )}
             {!options.firstRun && (
@@ -3155,7 +3189,7 @@ export function ModelConfigWorkspace({
                   }
                 }}
               >
-                取消
+                {t("cancel")}
               </button>
             )}
             <button
@@ -3165,7 +3199,7 @@ export function ModelConfigWorkspace({
                 isSaving || overview === undefined || (catalogBusy && draft.models.length === 0)
               }
             >
-              {isSaving ? "正在保存…" : "保存"}
+              {isSaving ? t("saving") : t("save")}
             </button>
           </div>
         </div>
@@ -3197,33 +3231,33 @@ export function ModelConfigWorkspace({
         ? "healthy"
         : revision.probeStatus;
     const failedDetail = hasFreshLocalFailure
-      ? stripDefaultModelPrefix(localFailure.detail, "测试失败")
+      ? stripDefaultModelPrefix(localFailure.detail, "test")
       : undefined;
     const isFailed = !isTesting && effectiveProbeStatus === "failed";
 
     const probeNode = isTesting ? (
       <span className="mc-probe-inline is-testing">
         <LoaderIcon />
-        <span>正在测试连接…</span>
+        <span>{t("testingConnection")}</span>
       </span>
     ) : effectiveProbeStatus === "healthy" ? (
       <span className="mc-probe-inline is-healthy mc-tnum">
         <CheckIcon />
-        <span>{hasFreshLocalSuccess ? localSuccess.detail : "测试通过"}</span>
+        <span>{hasFreshLocalSuccess ? localSuccess.detail : t("connectionVerified")}</span>
       </span>
     ) : effectiveProbeStatus === "failed" ? (
       <span className="mc-probe-inline is-failed" role={failedDetail ? undefined : "alert"}>
         <AlertCircleIcon />
-        <span>{failedDetail ? "测试失败" : "上次测试失败"}</span>
+        <span>{failedDetail ? t("testNotPassed") : t("lastTestNotPassed")}</span>
       </span>
     ) : (
-      <span className="mc-probe-inline is-untested">未测试</span>
+      <span className="mc-probe-inline is-untested">{t("notTested")}</span>
     );
 
     const modelCountLabel =
       enabledCount === config.models.length
-        ? `${enabledCount} 个模型`
-        : `${enabledCount}/${config.models.length} 个已启用`;
+        ? t("modelCount", enabledCount)
+        : t("enabledOfTotalShort", enabledCount, config.models.length);
 
     return (
       <article key={providerKey} className="mc-provider-card is-collapsed">
@@ -3232,7 +3266,7 @@ export function ModelConfigWorkspace({
             type="button"
             className={`mc-provider-summary-main${sensitive ? " is-disabled" : ""}`}
             disabled={sensitive}
-            aria-label={`编辑 ${config.displayName}`}
+            aria-label={t("editItem", config.displayName)}
             onClick={() => handleOpenEdit(revision)}
           >
             <ModelProviderIcon
@@ -3244,18 +3278,23 @@ export function ModelConfigWorkspace({
             <span className="mc-provider-identity">
               <span className="mc-provider-title-row">
                 <strong>{config.displayName}</strong>
-                {isCustom && <span className="mc-tag mc-tag-muted">自定义</span>}
-                {isDefaultProvider && <span className="mc-tag mc-tag-brand">含平台默认</span>}
-                {sensitive && <span className="mc-tag mc-tag-warning">疑似密钥 · 已隔离</span>}
+                {isCustom && <span className="mc-tag mc-tag-muted">{t("custom")}</span>}
+                {isDefaultProvider && (
+                  <span className="mc-tag mc-tag-brand">{t("includesDefaultModel")}</span>
+                )}
+                {sensitive && (
+                  <span className="mc-tag mc-tag-warning">{t("suspectedKeyQuarantined")}</span>
+                )}
               </span>
               <span className="mc-provider-subline">
-                <span className="mc-mono">{hostnameOf(config.baseUrl)}</span>
+                <span className="mc-mono">{hostnameOf(config.baseUrl, t)}</span>
                 <span className="mc-sep">·</span>
                 <span className="mc-tnum mc-key-summary">
                   <span
                     className={`mc-status-dot${isFailed ? " is-error" : config.credentialConfigured ? "" : " is-muted"}`}
                   />
-                  {config.credentialConfigured ? "已配置 Key" : "未配置 Key"} · {modelCountLabel}
+                  {config.credentialConfigured ? t("keyConfigured") : t("keyNotConfigured")} ·{" "}
+                  {modelCountLabel}
                 </span>
               </span>
               {isFailed && failedDetail && (
@@ -3273,7 +3312,7 @@ export function ModelConfigWorkspace({
               disabled={isTesting || sensitive}
               onClick={() => void handleTestProvider(revision)}
             >
-              {isTesting ? "测试中…" : isFailed ? "重新测试" : "测试连接"}
+              {isTesting ? t("testing") : isFailed ? t("retest") : t("testConnection")}
             </button>
             <button
               type="button"
@@ -3281,7 +3320,7 @@ export function ModelConfigWorkspace({
               disabled={sensitive}
               onClick={() => handleOpenEdit(revision)}
             >
-              编辑
+              {t("edit")}
             </button>
           </div>
         </div>
@@ -3289,17 +3328,19 @@ export function ModelConfigWorkspace({
           <div className="mc-current-config">
             <div className="mc-current-field">
               <strong>API Key</strong>
-              <span>{config.credentialConfigured ? "已配置，密钥不会回显" : "未配置"}</span>
+              <span>
+                {config.credentialConfigured ? t("apiKeyConfiguredHidden") : t("notConfigured")}
+              </span>
             </div>
             <div className="mc-current-field">
-              <strong>模型列表</strong>
+              <strong>{t("modelList")}</strong>
               <span>{modelCountLabel}</span>
             </div>
             <ul className="mc-current-models">
               {config.models.map((model) => (
                 <li key={model.id}>
                   <code>{model.id}</code>
-                  <span>{model.enabled ? "已启用" : "已停用"}</span>
+                  <span>{model.enabled ? t("enabled") : t("disabled")}</span>
                 </li>
               ))}
             </ul>
@@ -3332,7 +3373,7 @@ export function ModelConfigWorkspace({
         className={`mc-editor-body${addTab === "catalog" && catalogDraft === undefined ? "" : " is-tab-header-only"}`}
       >
         <div className="mc-editor-head">
-          <div className="mc-segmented" role="tablist" aria-label="添加方式">
+          <div className="mc-segmented" role="tablist" aria-label={t("addMethod")}>
             <button
               type="button"
               role="tab"
@@ -3341,7 +3382,7 @@ export function ModelConfigWorkspace({
               disabled={discoverBusy || savingScope !== undefined}
               onClick={() => setAddTab("catalog")}
             >
-              内置供应商目录
+              {t("builtinProviderCatalog")}
             </button>
             <button
               type="button"
@@ -3351,23 +3392,21 @@ export function ModelConfigWorkspace({
               disabled={discoverBusy || savingScope !== undefined}
               onClick={() => setAddTab("custom")}
             >
-              自定义模型 API
+              {t("customModelApi")}
             </button>
           </div>
           <button
             type="button"
             className="mc-icon-btn"
-            aria-label="关闭添加卡片"
-            title="取消"
+            aria-label={t("closeAddCard")}
+            title={t("cancel")}
             onClick={handleCancelAdd}
           >
             <CloseIcon />
           </button>
         </div>
         <p className="mc-field-hint mc-tab-desc">
-          {addTab === "catalog"
-            ? "直接继承内置目录的接口协议、地址、上下文容量与 USD 参考单价；切换页签会保留已填草稿。"
-            : "连接中转站、公司网关或自建接口（支持 OpenAI、Anthropic、Gemini 原生协议）；切换页签会保留已填草稿。"}
+          {addTab === "catalog" ? t("catalogModeHint") : t("customModeHint")}
         </p>
 
         {addTab === "catalog" && catalogDraft === undefined && (
@@ -3377,17 +3416,15 @@ export function ModelConfigWorkspace({
               <input
                 type="search"
                 className="mc-input mc-input-sm"
-                aria-label="搜索内置供应商"
-                placeholder={`搜索 ${sortedCatalogProviders.length} 个内置供应商（如 DeepSeek、OpenAI、Anthropic、Google、OpenRouter…）`}
+                aria-label={t("searchBuiltinProviders")}
+                placeholder={t("searchBuiltinProvidersPlaceholder", sortedCatalogProviders.length)}
                 value={catalogSearch}
                 onChange={(event) => setCatalogSearch(event.target.value)}
               />
             </div>
             <div className="mc-catalog-grid">
               {filteredCatalogProviders.length === 0 ? (
-                <div className="mc-models-empty-box mc-grid-full">
-                  没有匹配的内置供应商，可切换到「自定义模型 API」接入。
-                </div>
+                <div className="mc-models-empty-box mc-grid-full">{t("noMatchingProviders")}</div>
               ) : (
                 filteredCatalogProviders.map((provider) => {
                   const alreadyAdded = existingProviderKeys.has(provider.providerId);
@@ -3410,13 +3447,13 @@ export function ModelConfigWorkspace({
                       <span className="mc-catalog-item-copy">
                         <strong>{provider.displayName}</strong>
                         <small className="mc-tnum">
-                          {provider.modelCount} 个模型
-                          {needsUrl ? " · 需填地址" : ""}
-                          {isMixedProtocol ? " · 混合协议" : ""}
-                          {isLarge ? " · 按需勾选" : ""}
+                          {t("modelCount", provider.modelCount)}
+                          {needsUrl ? t("needsUrlSuffix") : ""}
+                          {isMixedProtocol ? t("mixedProtocolSuffix") : ""}
+                          {isLarge ? t("selectAsNeededSuffix") : ""}
                         </small>
                       </span>
-                      {alreadyAdded && <span className="mc-tag mc-tag-muted">已添加</span>}
+                      {alreadyAdded && <span className="mc-tag mc-tag-muted">{t("added")}</span>}
                     </button>
                   );
                 })
@@ -3482,17 +3519,15 @@ export function ModelConfigWorkspace({
             <div>
               <h3 className="admin-section-title" id="mc-modal-title">
                 {isDiscover
-                  ? modelDiscoveryCopy.pickerTitle(modal.items.length)
-                  : `从 ${modal.displayName} 目录勾选模型（共 ${modal.totalCount} 个）`}
+                  ? modelDiscoveryCopy(t).pickerTitle(modal.items.length)
+                  : t("selectFromCatalogTitle", modal.displayName, modal.totalCount)}
               </h3>
-              {!isDiscover && (
-                <p className="mc-modal-subtitle">按需勾选要启用的模型，避免一次展开上百条表单</p>
-              )}
+              {!isDiscover && <p className="mc-modal-subtitle">{t("selectModelsHint")}</p>}
             </div>
             <button
               type="button"
               className="mc-icon-btn"
-              aria-label="关闭"
+              aria-label={t("close")}
               onClick={() => {
                 setModal(undefined);
                 setPickerNotice(undefined);
@@ -3508,8 +3543,8 @@ export function ModelConfigWorkspace({
                 type="search"
                 ref={pickerSearchRef}
                 className="mc-input mc-input-sm"
-                aria-label="搜索模型 ID 或名称"
-                placeholder="搜索模型 ID 或名称…"
+                aria-label={t("searchModelIdOrName")}
+                placeholder={t("searchModelIdOrNamePlaceholder")}
                 value={modal.search}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -3553,12 +3588,12 @@ export function ModelConfigWorkspace({
                     );
                     setPickerNotice(
                       truncated
-                        ? modelDiscoveryCopy.limit(MAX_PROVIDER_MODELS, maxSelectable)
+                        ? modelDiscoveryCopy(t).limit(MAX_PROVIDER_MODELS, maxSelectable)
                         : undefined,
                     );
                   }}
                 >
-                  全选当前
+                  {t("selectAllShown")}
                 </button>
                 <button
                   type="button"
@@ -3578,14 +3613,16 @@ export function ModelConfigWorkspace({
                     setPickerNotice(undefined);
                   }}
                 >
-                  取消全选
+                  {t("clearSelection")}
                 </button>
               </div>
               <span className="mc-tnum" aria-live="polite">
-                已选 <strong>{checkedCount}</strong> 个
+                {t("selectedPrefix")}
+                <strong>{t === zh ? checkedCount : t("modelCount", checkedCount)}</strong>
+                {t === zh && t("selectedSuffix")}
                 {isDiscover
-                  ? query !== "" && ` · ${modelDiscoveryCopy.matchCount(visibleItems.length)}`
-                  : `（当前展示 ${visibleItems.length} 项）`}
+                  ? query !== "" && ` · ${modelDiscoveryCopy(t).matchCount(visibleItems.length)}`
+                  : t("currentlyShowingItems", visibleItems.length)}
               </span>
             </div>
             {pickerNotice !== undefined && (
@@ -3595,7 +3632,7 @@ export function ModelConfigWorkspace({
             )}
             <div className="mc-picker-list" ref={pickerListRef}>
               {visibleItems.length === 0 ? (
-                <div className="mc-picker-empty">没有匹配的模型</div>
+                <div className="mc-picker-empty">{t("noMatchingModels")}</div>
               ) : (
                 renderedItems.map((item) => {
                   const alreadyAdded = addedIds.has(item.id);
@@ -3603,10 +3640,10 @@ export function ModelConfigWorkspace({
                     item.contextWindow !== undefined && item.maxTokens !== undefined
                       ? `${formatTokenCompact(item.contextWindow)} / ${formatTokenCompact(item.maxTokens)}`
                       : item.contextWindow !== undefined
-                        ? `${formatTokenCompact(item.contextWindow)} / 默认 16K`
+                        ? t("contextDefaultOutput16k", formatTokenCompact(item.contextWindow))
                         : item.maxTokens !== undefined
-                          ? `默认 128K / ${formatTokenCompact(item.maxTokens)}`
-                          : "未返回 · 默认 128K / 16K";
+                          ? t("contextDefault128kOutput", formatTokenCompact(item.maxTokens))
+                          : t("notReturnedDefaults");
                   const priceLabel =
                     item.pricing?.inputPerMillion !== undefined
                       ? `${formatPriceCompact(item.pricing.inputPerMillion, item.pricing.currency)} / M`
@@ -3625,7 +3662,7 @@ export function ModelConfigWorkspace({
                             const checked = event.target.checked;
                             if (isDiscover && checked && checkedCount >= availableSlots) {
                               setPickerNotice(
-                                modelDiscoveryCopy.limit(MAX_PROVIDER_MODELS, availableSlots),
+                                modelDiscoveryCopy(t).limit(MAX_PROVIDER_MODELS, availableSlots),
                               );
                               return;
                             }
@@ -3651,14 +3688,14 @@ export function ModelConfigWorkspace({
                           )}
                           {item.protocol !== undefined && (
                             <span className="mc-tag mc-tag-muted mc-picker-row-protocol">
-                              {modelProtocolOption(item.protocol).shortLabel}
+                              {modelProtocolOption(item.protocol, t).shortLabel}
                             </span>
                           )}
                         </span>
                       </span>
                       <span className="mc-picker-row-meta">
                         {alreadyAdded ? (
-                          <span className="mc-tag mc-tag-muted">{modelDiscoveryCopy.added}</span>
+                          <span className="mc-tag mc-tag-muted">{modelDiscoveryCopy(t).added}</span>
                         ) : (
                           <div>{capacityLabel}</div>
                         )}
@@ -3676,16 +3713,14 @@ export function ModelConfigWorkspace({
                   className="mc-picker-more mc-text-link-btn"
                   onClick={() => setPickerVisibleCount((count) => count + PICKER_PAGE_SIZE)}
                 >
-                  {modelDiscoveryCopy.showMore}
+                  {modelDiscoveryCopy(t).showMore}
                 </button>
               )}
             </div>
           </div>
           <div className="mc-modal-foot">
             <span className="mc-field-hint">
-              {isDiscover
-                ? modelDiscoveryCopy.capacityDefault
-                : "已自动带入内置目录能力与 USD 参考单价。"}
+              {isDiscover ? modelDiscoveryCopy(t).capacityDefault : t("catalogCapabilitiesApplied")}
             </span>
             <div className="mc-modal-foot-actions">
               <button
@@ -3696,7 +3731,7 @@ export function ModelConfigWorkspace({
                   setPickerNotice(undefined);
                 }}
               >
-                取消
+                {t("cancel")}
               </button>
               <button
                 type="button"
@@ -3704,7 +3739,9 @@ export function ModelConfigWorkspace({
                 disabled={checkedCount === 0}
                 onClick={handleApplyPicker}
               >
-                {isDiscover ? modelDiscoveryCopy.add(checkedCount) : `更新列表（${checkedCount}）`}
+                {isDiscover
+                  ? modelDiscoveryCopy(t).add(checkedCount)
+                  : t("updateListN", checkedCount)}
               </button>
             </div>
           </div>
@@ -3734,12 +3771,8 @@ export function ModelConfigWorkspace({
     <div className="models-stage" ref={stageRef}>
       <header className="mc-page-head">
         <div>
-          <h1>模型服务</h1>
-          <p>
-            {isEmpty
-              ? "填入供应商的 API Key 并保存即可生效，新任务将立即使用所选模型。"
-              : "填入供应商的 API Key 并保存即可生效；所有已配供应商的启用模型均可被选用。"}
-          </p>
+          <h1>{t("navModels")}</h1>
+          <p>{isEmpty ? t("enterProviderKeyNewTasks") : t("enterProviderKeyAllEnabled")}</p>
         </div>
         <div className="admin-head-actions">
           <button
@@ -3749,7 +3782,7 @@ export function ModelConfigWorkspace({
             onClick={() => void handleRefresh()}
           >
             {refreshing ? <LoaderIcon /> : <RefreshIcon />}
-            <span>刷新</span>
+            <span>{t("refresh")}</span>
           </button>
           {!adding && (
             <button
@@ -3758,61 +3791,67 @@ export function ModelConfigWorkspace({
               onClick={handleStartAdd}
             >
               <PlusIcon />
-              <span>添加模型供应商</span>
+              <span>{t("addModelProvider")}</span>
             </button>
           )}
         </div>
       </header>
 
       {controlUnavailable ? (
-        <section className="mc-inline-alert is-warning" role="alert" aria-label="当前模型生效状态">
+        <section
+          className="mc-inline-alert is-warning"
+          role="alert"
+          aria-label={t("currentModelStatus")}
+        >
           <div className="mc-inline-alert-lead">
             <AlertCircleIcon />
             <div>
-              <strong>无法确认当前实际使用的模型</strong>
-              <p>
-                控制服务不可用，暂时无法读取或保存模型配置。请检查部署网络与后台控制服务后重试。
-              </p>
+              <strong>{t("cannotConfirmActiveModel")}</strong>
+              <p>{t("controlServiceDown")}</p>
             </div>
           </div>
           <button type="button" className="mc-btn mc-btn-xs" onClick={() => void handleRefresh()}>
-            重试
+            {t("retry")}
           </button>
         </section>
       ) : !revisionsLoaded ? (
-        <section className="mc-default-model-bar is-empty" aria-label="当前模型生效状态">
+        <section className="mc-default-model-bar is-empty" aria-label={t("currentModelStatus")}>
           <LoaderIcon />
-          <span>正在读取当前模型配置…</span>
+          <span>{t("loadingModelSettings")}</span>
         </section>
       ) : providers.length === 0 ? (
-        <section className="mc-default-model-bar is-empty" aria-label="当前模型生效状态">
+        <section className="mc-default-model-bar is-empty" aria-label={t("currentModelStatus")}>
           <InfoIcon />
           <span>
-            当前尚未配置模型供应商。如部署环境已设 <code>MODEL_*</code>{" "}
-            环境变量，新任务将暂用部署配置。
+            {t("noProviderConfiguredPrefix")}
+            <code>MODEL_*</code>
+            {t("noProviderConfiguredSuffix", " ")}
           </span>
         </section>
       ) : (
-        <section className="mc-default-model-bar" aria-label="平台默认模型">
+        <section className="mc-default-model-bar" aria-label={t("platformDefaultModel")}>
           <div className="mc-default-model-meta">
             <strong>
-              <span>平台默认模型</span>
-              <span className="mc-tag mc-tag-muted">即选即生效</span>
+              <span>{t("platformDefaultModel")}</span>
+              <span className="mc-tag mc-tag-muted">{t("appliesImmediately")}</span>
             </strong>
             <small className="mc-tnum">
-              新任务生效，进行中任务保持原模型 · 共 {providers.length} 个供应商、
-              {totalEnabledModels} 个启用模型
+              {t(
+                "defaultModelSummary",
+                providers.length,
+                t === zh ? totalEnabledModels : t("enabledModelCount", totalEnabledModels),
+              )}
             </small>
           </div>
           <div className="mc-default-model-control">
             <Select<string>
-              aria-label="选择平台默认模型"
+              aria-label={t("selectPlatformDefaultModel")}
               disabled={switchingDefault || overview === undefined || enabledGroups.length === 0}
               value={activeDefaultOptionValue || null}
               placeholder={
                 enabledGroups.length === 0
-                  ? "请至少启用 1 个模型"
-                  : "选择平台默认模型（当前暂用部署配置）"
+                  ? t("enableAtLeastOneModel")
+                  : t("selectDefaultModelDeployment")
               }
               showSearch={{ optionFilterProp: "title" }}
               onChange={(value) => void handleSwitchPlatformDefault(value)}
@@ -3822,7 +3861,7 @@ export function ModelConfigWorkspace({
                       defaultModelOption(
                         activeModel.configuration,
                         activeModel.configuration.defaultModelId,
-                        `${activeModel.configuration.defaultModelId}（当前默认）`,
+                        t("currentDefaultSuffix", activeModel.configuration.defaultModelId),
                       ),
                     ]
                   : []),
@@ -3844,12 +3883,12 @@ export function ModelConfigWorkspace({
           <div className="mc-inline-alert-lead">
             <AlertCircleIcon />
             <div>
-              <strong>读取配置失败</strong>
+              <strong>{t("settingsLoadError")}</strong>
               <p>{queryError}</p>
             </div>
           </div>
           <button type="button" className="mc-btn mc-btn-xs" onClick={onDismissQueryError}>
-            关闭
+            {t("close")}
           </button>
         </div>
       )}
@@ -3868,7 +3907,7 @@ export function ModelConfigWorkspace({
             className="mc-btn mc-btn-xs"
             onClick={() => setTopBanner(undefined)}
           >
-            关闭
+            {t("close")}
           </button>
         </div>
       )}
@@ -3884,7 +3923,7 @@ export function ModelConfigWorkspace({
           <>
             {defaultProvider && renderProvider(defaultProvider)}
             {otherProviders.length > 0 && (
-              <section className="mc-other-providers" aria-label="其他供应商">
+              <section className="mc-other-providers" aria-label={t("otherProviders")}>
                 {otherProviders.map(renderProvider)}
               </section>
             )}

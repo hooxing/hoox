@@ -1,3 +1,4 @@
+import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationBatchCase,
   EvaluationBatchSummary,
@@ -153,12 +154,15 @@ export function canLaunchEvaluationSuite(suite: EvaluationSuiteDetail | undefine
   );
 }
 
-export function requireLaunchableEvaluationSuite(suite: EvaluationSuiteDetail | undefined) {
-  if (!suite) throw new Error("请先选择评测集");
+export function requireLaunchableEvaluationSuite(
+  suite: EvaluationSuiteDetail | undefined,
+  t: AdminTranslate = zh,
+) {
+  if (!suite) throw new Error(t("selectSuiteFirst"));
   if (!suite.contentAccess || !suite.permissions.canLaunch || suite.status !== "active") {
-    throw new Error("当前账号没有发起该评测集运行的权限。");
+    throw new Error(t("noPermissionRunSuiteDot"));
   }
-  if (suite.caseCount === 0) throw new Error("该评测集暂无用例，请先添加用例。");
+  if (suite.caseCount === 0) throw new Error(t("suiteEmptyAddCases"));
   return suite;
 }
 
@@ -168,6 +172,7 @@ export function useEvaluationOperationGuard(
   sessionToken: string | undefined,
   isScopeCurrent?: () => boolean,
 ) {
+  const { t } = useAdminCopy();
   const purge = usePurgeEvaluationSession(session);
   const [revoked, setRevoked] = useState(false);
   const active = useRef<symbol | undefined>(undefined);
@@ -206,10 +211,10 @@ export function useEvaluationOperationGuard(
   const run = async <T,>(request: () => Promise<T>, accept?: (result: T) => void): Promise<T> => {
     const generation = active.current;
     const current = () => active.current === generation && isCurrent();
-    if (!current()) throw new Error("会话或权限已变更。");
+    if (!current()) throw new Error(t("sessionOrPermissionChanged"));
     try {
       const result = await request();
-      if (!current()) throw new Error("会话或权限已变更，已丢弃过期响应。");
+      if (!current()) throw new Error(t("sessionChangedDiscarded"));
       accept?.(result);
       return result;
     } catch (error) {
@@ -224,11 +229,11 @@ export function useEvaluationOperationGuard(
     const generation = redactionGeneration.current;
     return run(request, (result) => {
       if (result.contentAccess && generation !== redactionGeneration.current) {
-        throw new Error("评测正文访问权限已变化，已丢弃过期响应。");
+        throw new Error(t("contentAccessChangedDiscarded"));
       }
       if (!result.contentAccess && contentAccess.current === true) {
         revoke();
-        throw new Error("评测正文访问权限已变化。");
+        throw new Error(t("contentAccessChanged"));
       }
       if (!result.contentAccess && contentAccess.current === undefined) {
         // 首次确认只读后，先前在途的正文响应不能覆盖已知权限。
@@ -338,23 +343,32 @@ export function formatLatencyMs(ms: number | null): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export function formatCoverageBadge(coverage: {
-  readonly state: "complete" | "partial" | "missing";
-  readonly samples: number;
-  readonly population: number;
-}): string {
+export function formatCoverageBadge(
+  coverage: {
+    readonly state: "complete" | "partial" | "missing";
+    readonly samples: number;
+    readonly population: number;
+  },
+  t: AdminTranslate = zh,
+): string {
   if (coverage.state === "complete") return `${coverage.samples}/${coverage.population}`;
-  if (coverage.state === "partial") return `部分覆盖 ${coverage.samples}/${coverage.population}`;
-  return "无样本";
+  if (coverage.state === "partial")
+    return t("partialCoverage", coverage.samples, coverage.population);
+  return t("noSamples");
 }
 
-export function formatUsageTokens(usage: EvaluationBatchSummary["metrics"]["runUsage"]): string {
+export function formatUsageTokens(
+  usage: EvaluationBatchSummary["metrics"]["runUsage"],
+  t: AdminTranslate = zh,
+): string {
   if (usage.tokens === null) {
-    return usage.tokenCoverage.state === "missing" ? "—" : "部分缺失";
+    return usage.tokenCoverage.state === "missing" ? "—" : t("partiallyMissing");
   }
-  const base = `${usage.tokens.input.toLocaleString()} / ${usage.tokens.output.toLocaleString()}`;
+  const base = `${usage.tokens.input.toLocaleString(localeOf(t))} / ${usage.tokens.output.toLocaleString(localeOf(t))}`;
   const cache =
-    usage.tokens.cacheRead > 0 ? ` (缓存 ${usage.tokens.cacheRead.toLocaleString()})` : "";
+    usage.tokens.cacheRead > 0
+      ? t("cacheSuffix", usage.tokens.cacheRead.toLocaleString(localeOf(t)))
+      : "";
   const partial =
     usage.tokenCoverage.state === "partial"
       ? ` [${usage.tokenCoverage.samples}/${usage.tokenCoverage.population}]`
@@ -365,58 +379,69 @@ export function formatUsageTokens(usage: EvaluationBatchSummary["metrics"]["runU
 /**
  * 金额按币种分组展示；缺失或部分覆盖时不补零、不跨币种求和。
  */
-export function formatUsageCosts(usage: EvaluationBatchSummary["metrics"]["runUsage"]): string {
+export function formatUsageCosts(
+  usage: EvaluationBatchSummary["metrics"]["runUsage"],
+  t: AdminTranslate = zh,
+): string {
   if (usage.costCoverage.state === "missing" || usage.costs.length === 0) {
     return "—";
   }
   const grouped = usage.costs.map((item) => `${item.currency} ${item.amount}`).join(" · ");
   return usage.costCoverage.state === "partial"
-    ? `${grouped}（部分 ${usage.costCoverage.samples}/${usage.costCoverage.population}）`
+    ? t("partialOfTotal", grouped, usage.costCoverage.samples, usage.costCoverage.population)
     : grouped;
 }
 
-export const batchStatusLabels: Readonly<Record<EvaluationBatchSummary["status"], string>> = {
-  queued: "排队中",
-  running: "运行中",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
-};
+export const batchStatusLabels = (
+  t: AdminTranslate = zh,
+): Readonly<Record<EvaluationBatchSummary["status"], string>> => ({
+  queued: t("queued"),
+  running: t("running"),
+  completed: t("completed"),
+  failed: t("failed"),
+  cancelled: t("canceled"),
+});
 
-export const outcomeLabels: Readonly<
+export const outcomeLabels = (
+  t: AdminTranslate = zh,
+): Readonly<
   Record<
     "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled" | "not_in_batch",
     string
   >
-> = {
-  queued: "排队中",
-  running: "运行中",
-  passed: "通过",
-  failed: "失败",
-  unknown: "未知",
-  cancelled: "已取消",
-  not_in_batch: "未纳入",
-};
+> => ({
+  queued: t("queued"),
+  running: t("running"),
+  passed: t("passed"),
+  failed: t("failed"),
+  unknown: t("unknown"),
+  cancelled: t("canceled"),
+  not_in_batch: t("notIncluded"),
+});
 
-export const changeReasonLabels: Readonly<
-  Record<"status_change" | "score_drop" | "score_gain" | "coverage_change", string>
-> = {
-  status_change: "状态变化",
-  score_drop: "评分退步",
-  score_gain: "评分提升",
-  coverage_change: "覆盖变化",
-};
+export const changeReasonLabels = (
+  t: AdminTranslate = zh,
+): Readonly<Record<"status_change" | "score_drop" | "score_gain" | "coverage_change", string>> => ({
+  status_change: t("statusChange"),
+  score_drop: t("scoreDecrease"),
+  score_gain: t("scoreIncrease"),
+  coverage_change: t("coverageChange"),
+});
 
-export const assertionKindLabels: Readonly<Record<EvaluationRedesignAssertion["kind"], string>> = {
-  text_contains: "回复包含文本",
-  text_regex: "回复匹配正则",
-  tool_called: "调用指定工具",
-  tool_called_args: "工具参数匹配",
-  artifact_exists: "产出 Artifact",
-  model_score: "评审模型评分",
-};
+export const assertionKindLabels = (
+  t: AdminTranslate = zh,
+): Readonly<Record<EvaluationRedesignAssertion["kind"], string>> => ({
+  text_contains: t("assertionReplyContains"),
+  text_regex: t("assertionReplyMatches"),
+  tool_called: t("assertionToolCalled"),
+  tool_called_args: t("assertionToolArgs"),
+  artifact_exists: t("assertionArtifact"),
+  model_score: t("assertionJudgeScore"),
+});
 
-export const assertionReasonCodeLabels: Readonly<
+export const assertionReasonCodeLabels = (
+  t: AdminTranslate = zh,
+): Readonly<
   Record<
     | "tool_missing"
     | "args_mismatch"
@@ -431,21 +456,23 @@ export const assertionReasonCodeLabels: Readonly<
     | "run_not_succeeded",
     string
   >
-> = {
-  tool_missing: "被测 Revision 缺少所需工具",
-  args_mismatch: "工具调用参数不匹配",
-  evidence_unavailable: "参数或运行取证不可用",
-  evidence_limit: "参数取证超出记录预算",
-  review_truncated: "评审模型输出被截断（输出预算耗尽）",
-  review_http_error: "评审模型请求失败",
-  review_format_invalid: "评审模型返回格式无效",
-  review_deadline: "评审超过时限",
-  review_evidence_too_large: "评审证据超过预算",
-  review_unavailable: "评审模型不可用",
-  run_not_succeeded: "关联的运行未成功结束",
-};
+> => ({
+  tool_missing: t("reasonMissingTools"),
+  args_mismatch: t("reasonToolArgsMismatch"),
+  evidence_unavailable: t("reasonEvidenceUnavailable"),
+  evidence_limit: t("reasonEvidenceOverBudget"),
+  review_truncated: t("reasonJudgeOutputTruncated"),
+  review_http_error: t("reasonJudgeRequestError"),
+  review_format_invalid: t("reasonJudgeInvalidFormat"),
+  review_deadline: t("reasonJudgeTimeout"),
+  review_evidence_too_large: t("reasonJudgeEvidenceOverBudget"),
+  review_unavailable: t("reasonJudgeUnavailable"),
+  run_not_succeeded: t("reasonRunNotSuccessful"),
+});
 
-export const evidenceStatusInfo: Readonly<
+export const evidenceStatusInfo = (
+  t: AdminTranslate = zh,
+): Readonly<
   Record<
     EvaluationBatchCase["evidenceStatus"],
     {
@@ -454,53 +481,56 @@ export const evidenceStatusInfo: Readonly<
       readonly detail: string;
     }
   >
-> = {
+> => ({
   available: {
-    label: "取证完整",
+    label: t("evidenceComplete"),
     tone: "success",
-    detail: "已记录完整执行与参数取证事实。",
+    detail: t("evidenceCompleteDetail"),
   },
   partial: {
-    label: "取证部分可用",
+    label: t("evidencePartial"),
     tone: "warning",
-    detail: "部分执行事件或参数证据超出预算或未采集，原批次结论保持不变。",
+    detail: t("evidencePartialDetail"),
   },
   not_recorded: {
-    label: "历史批次未记录原始取证",
+    label: t("evidenceNotRecorded"),
     tone: "warning",
-    detail: "该历史批次未采集原始轨迹与参数取证，原批次判定结论保持不变，不伪造轨迹。",
+    detail: t("evidenceNotRecordedDetail"),
   },
   expired: {
-    label: "原始日志已过留存期",
+    label: t("logsExpired"),
     tone: "warning",
-    detail: "底层运行轨迹日志已过留存期，仅展示已持久化的判定汇总。",
+    detail: t("logsExpiredDetail"),
   },
   not_started: {
-    label: "运行尚未启动",
+    label: t("runNotStarted"),
     tone: "default",
-    detail: "该用例尚未实际启动执行，暂无轨迹事件。",
+    detail: t("runNotStartedDetail"),
   },
   redacted: {
-    label: "正文已按角色脱敏",
+    label: t("contentRedacted"),
     tone: "default",
-    detail: "当前账号无正文访问权限（run_content.read），仅展示结构化判定与事件骨架。",
+    detail: t("contentRedactedDetail"),
   },
-};
+});
 
-export function summarizeAssertion(assertion: EvaluationRedesignAssertion): string {
+export function summarizeAssertion(
+  assertion: EvaluationRedesignAssertion,
+  t: AdminTranslate = zh,
+): string {
   switch (assertion.kind) {
     case "text_contains":
-      return `包含「${assertion.value}」`;
+      return t("containsText", assertion.value);
     case "text_regex":
-      return `正则 /${assertion.pattern}/`;
+      return t("regexLabel", assertion.pattern);
     case "tool_called":
-      return `工具 ${assertion.toolName}`;
+      return t("toolLabel", assertion.toolName);
     case "tool_called_args":
-      return `工具参数 ${assertion.toolName}(${Object.keys(assertion.expectedArgs).join(", ")})`;
+      return t("toolArgsLabel", assertion.toolName, Object.keys(assertion.expectedArgs).join(", "));
     case "artifact_exists":
-      return assertion.name ? `Artifact ${assertion.name}` : "任意 Artifact";
+      return assertion.name ? `Artifact ${assertion.name}` : t("anyArtifact");
     case "model_score":
-      return `模型评分 ≥ ${assertion.minimumScore}`;
+      return t("modelScoreAtLeast", assertion.minimumScore);
   }
 }
 
@@ -520,10 +550,12 @@ export function reviewerModelKey(model: {
   return `${model.providerKey}\u0000${model.providerRevision}\u0000${model.modelId}\u0000${model.providerDigest ?? ""}`;
 }
 
-export const caseFileIssueCodeLabels: Readonly<Record<string, string>> = {
-  INVALID_HEADER: "表头不符合规范",
-  INVALID_ROW: "行格式或列数错误",
-  INVALID_JSON: "JSON 解析失败",
-  INVALID_FIELD: "字段值不合法",
-  LIMIT_EXCEEDED: "超出单文件行数或字段预算上限",
-};
+export const caseFileIssueCodeLabels = (
+  t: AdminTranslate = zh,
+): Readonly<Record<string, string>> => ({
+  INVALID_HEADER: t("importErrHeader"),
+  INVALID_ROW: t("importErrRow"),
+  INVALID_JSON: t("importErrJson"),
+  INVALID_FIELD: t("importErrFieldValue"),
+  LIMIT_EXCEEDED: t("importErrLimit"),
+});

@@ -23,11 +23,16 @@ export function WorkspacePageHead({
         parent &&
         createPortal(
           <>
-            <button type="button" disabled={parent.disabled} onClick={parent.onBack}>
+            <button
+              type="button"
+              title={parent.label}
+              disabled={parent.disabled}
+              onClick={parent.onBack}
+            >
               {parent.label}
             </button>
             <span aria-hidden="true">/</span>
-            <strong>{title}</strong>
+            <strong title={title}>{title}</strong>
           </>,
           target,
         )}

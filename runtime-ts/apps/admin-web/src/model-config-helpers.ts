@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh } from "./i18n/copy.js";
 import {
   MODEL_PROVIDER_PROTOCOLS,
   type ModelProviderModelConfigurationDto,
@@ -23,42 +24,41 @@ export interface ModelProtocolOption {
   readonly baseUrlHint: string;
 }
 
-export const MODEL_PROTOCOL_OPTIONS: readonly ModelProtocolOption[] = [
-  {
-    value: "openai-completions",
-    label: "OpenAI Chat Completions",
-    shortLabel: "Chat Completions",
-    endpointHint: "/chat/completions",
-    baseUrlPlaceholder: "https://gateway.example.com/v1",
-    baseUrlHint:
-      "支持 OpenAI Chat Completions 协议（需 https://，例如 https://api.openai.com/v1）。",
-  },
-  {
-    value: "openai-responses",
-    label: "OpenAI Responses",
-    shortLabel: "Responses",
-    endpointHint: "/responses",
-    baseUrlPlaceholder: "https://api.openai.com/v1",
-    baseUrlHint: "支持 OpenAI Responses 协议（需 https://，例如 https://api.openai.com/v1）。",
-  },
-  {
-    value: "anthropic-messages",
-    label: "Anthropic Messages",
-    shortLabel: "Anthropic",
-    endpointHint: "/v1/messages",
-    baseUrlPlaceholder: "https://api.anthropic.com",
-    baseUrlHint: "支持 Anthropic Messages 协议（需 https://，末尾可带或不带 /v1）。",
-  },
-  {
-    value: "google-generative-ai",
-    label: "Google Gemini",
-    shortLabel: "Gemini",
-    endpointHint: "/models/{id}:streamGenerateContent",
-    baseUrlPlaceholder: "https://generativelanguage.googleapis.com/v1beta",
-    baseUrlHint:
-      "支持 Google Gemini 原生协议（需 https://，例如 https://generativelanguage.googleapis.com/v1beta）。",
-  },
-] as const;
+export const MODEL_PROTOCOL_OPTIONS = (t: AdminTranslate = zh): readonly ModelProtocolOption[] =>
+  [
+    {
+      value: "openai-completions",
+      label: "OpenAI Chat Completions",
+      shortLabel: "Chat Completions",
+      endpointHint: "/chat/completions",
+      baseUrlPlaceholder: "https://gateway.example.com/v1",
+      baseUrlHint: t("protocolOpenAiChat"),
+    },
+    {
+      value: "openai-responses",
+      label: "OpenAI Responses",
+      shortLabel: "Responses",
+      endpointHint: "/responses",
+      baseUrlPlaceholder: "https://api.openai.com/v1",
+      baseUrlHint: t("protocolOpenAiResponses"),
+    },
+    {
+      value: "anthropic-messages",
+      label: "Anthropic Messages",
+      shortLabel: "Anthropic",
+      endpointHint: "/v1/messages",
+      baseUrlPlaceholder: "https://api.anthropic.com",
+      baseUrlHint: t("protocolAnthropic"),
+    },
+    {
+      value: "google-generative-ai",
+      label: "Google Gemini",
+      shortLabel: "Gemini",
+      endpointHint: "/models/{id}:streamGenerateContent",
+      baseUrlPlaceholder: "https://generativelanguage.googleapis.com/v1beta",
+      baseUrlHint: t("protocolGemini"),
+    },
+  ] as const;
 
 const MODEL_PROTOCOL_SET: ReadonlySet<string> = new Set(MODEL_PROVIDER_PROTOCOLS);
 
@@ -66,10 +66,13 @@ export function isModelProviderProtocol(value: string): value is ModelProviderPr
   return MODEL_PROTOCOL_SET.has(value);
 }
 
-export function modelProtocolOption(protocol: ModelProviderProtocol): ModelProtocolOption {
+export function modelProtocolOption(
+  protocol: ModelProviderProtocol,
+  t: AdminTranslate = zh,
+): ModelProtocolOption {
   return (
-    MODEL_PROTOCOL_OPTIONS.find((item) => item.value === protocol) ??
-    (MODEL_PROTOCOL_OPTIONS[0] as ModelProtocolOption)
+    MODEL_PROTOCOL_OPTIONS(t).find((item) => item.value === protocol) ??
+    (MODEL_PROTOCOL_OPTIONS(t)[0] as ModelProtocolOption)
   );
 }
 
@@ -133,8 +136,8 @@ export function isSecretLikeProviderKey(raw: string): boolean {
   return normalized === REDACTED_PROVIDER_KEY || SECRET_LIKE_PROVIDER_KEY_PATTERN.test(normalized);
 }
 
-export function displayedProviderKey(raw: string): string {
-  return isSecretLikeProviderKey(raw) ? "疑似密钥（已隐藏）" : raw;
+export function displayedProviderKey(raw: string, t: AdminTranslate = zh): string {
+  return isSecretLikeProviderKey(raw) ? t("suspectedKeyHidden") : raw;
 }
 
 export function extractTemplatePlaceholder(url: string): string | undefined {
@@ -145,38 +148,42 @@ export function hasTemplatePlaceholder(url: string): boolean {
   return TEMPLATE_PLACEHOLDER_PATTERN.test(url);
 }
 
-export function formatTemplateBaseUrlHint(templateUrl: string): string {
+export function formatTemplateBaseUrlHint(templateUrl: string, t: AdminTranslate = zh): string {
   const example = templateUrl.replace(/\{([A-Z0-9_]+)\}/gu, "<$1>");
-  return `需手填实际地址，例如 ${example}`;
+  return t("enterRealUrl", example);
 }
 
-export function hostnameOf(rawUrl: string): string {
+export function hostnameOf(rawUrl: string, t: AdminTranslate = zh): string {
   try {
     return new URL(rawUrl).host;
   } catch {
-    return "接口地址待修复";
+    return t("baseUrlNeedsFix");
   }
 }
 
 /** 解析十进制 K / M 容量简写（如 256K → 256,000、1M → 1,000,000）。 */
-export function parseTokenShorthand(raw: string, fallback?: number): TokenParseResult {
+export function parseTokenShorthand(
+  raw: string,
+  fallback?: number,
+  t: AdminTranslate = zh,
+): TokenParseResult {
   const trimmed = raw.trim();
   if (trimmed === "") {
     return fallback !== undefined
       ? { ok: true, value: fallback, isDefault: true }
-      : { ok: false, error: "请输入正整数或 K/M 简写（如 128K、1M）。" };
+      : { ok: false, error: t("tokenCountHint") };
   }
   const clean = trimmed.replace(/,/gu, "");
   const match = /^(\d+(?:\.\d+)?)\s*([kKmM])?$/u.exec(clean);
   if (match?.[1] === undefined) {
-    return { ok: false, error: "格式无效，请输入正整数或 K/M 简写（如 256K、1M）。" };
+    return { ok: false, error: t("tokenCountInvalid") };
   }
   const num = Number(match[1]);
   const unit = (match[2] ?? "").toUpperCase();
   const factor = unit === "M" ? 1_000_000 : unit === "K" ? 1_000 : 1;
   const value = Math.round(num * factor);
   if (!Number.isSafeInteger(value) || value < 1 || value > 10_000_000) {
-    return { ok: false, error: "范围需在 1 至 10M（10,000,000）之间。" };
+    return { ok: false, error: t("tokenCountRange") };
   }
   return { ok: true, value, isDefault: false };
 }
@@ -206,13 +213,17 @@ export function formatTokenCompact(value: number): string {
   return value.toLocaleString("en-US");
 }
 
-export function formatExactTokenHint(raw: string, fallback: number): string {
-  const parsed = parseTokenShorthand(raw, fallback);
+export function formatExactTokenHint(
+  raw: string,
+  fallback: number,
+  t: AdminTranslate = zh,
+): string {
+  const parsed = parseTokenShorthand(raw, fallback, t);
   if (!parsed.ok) return "";
   if (parsed.isDefault) {
-    return `留空将使用默认值 ${formatTokenCompact(fallback)}（${fallback.toLocaleString("en-US")}）`;
+    return t("blankUsesDefault", formatTokenCompact(fallback), fallback.toLocaleString("en-US"));
   }
-  return `保存为 ${parsed.value.toLocaleString("en-US")} Token`;
+  return t("savedAsTokens", parsed.value.toLocaleString("en-US"));
 }
 
 export function formatPriceCompact(amount: number, currency = "USD"): string {
@@ -226,39 +237,43 @@ export function formatPriceCompact(amount: number, currency = "USD"): string {
   return `${amountText} ${normalizedCurrency}`;
 }
 
-export function validateApiKeyInput(raw: string, required: boolean): FieldValidationResult {
+export function validateApiKeyInput(
+  raw: string,
+  required: boolean,
+  t: AdminTranslate = zh,
+): FieldValidationResult {
   const trimmed = raw.trim();
   if (trimmed === "") {
-    return required ? { ok: false, error: "请填写 API Key。" } : { ok: true, value: "" };
+    return required ? { ok: false, error: t("apiKeyRequired") } : { ok: true, value: "" };
   }
   if (/^[A-Z][A-Z0-9_]{1,40}\s*=/u.test(trimmed)) {
     return {
       ok: false,
-      error: "检测到整行环境变量赋值（如 KEY=sk-...），请仅粘贴等号右侧的密钥本身。",
+      error: t("apiKeyEnvAssignment"),
     };
   }
   if (/^["'`].*["'`]$/u.test(trimmed) || trimmed.includes('"') || trimmed.includes("'")) {
-    return { ok: false, error: "请去掉 API Key 前后的引号。" };
+    return { ok: false, error: t("apiKeyRemoveQuotes") };
   }
   if (/[\s\r\n]/u.test(trimmed)) {
-    return { ok: false, error: "API Key 中不能包含空格或换行符。" };
+    return { ok: false, error: t("apiKeyNoWhitespace") };
   }
   if (!/^[\x21-\x7E]+$/u.test(trimmed)) {
-    return { ok: false, error: "API Key 仅支持可打印 ASCII 字符，请检查是否误贴中文或全角符号。" };
+    return { ok: false, error: t("apiKeyAsciiOnly") };
   }
   return { ok: true, value: trimmed };
 }
 
-export function validateBaseUrlInput(raw: string): FieldValidationResult {
+export function validateBaseUrlInput(raw: string, t: AdminTranslate = zh): FieldValidationResult {
   const trimmed = raw.trim();
   if (trimmed === "") {
-    return { ok: false, error: "请填写接口地址（Base URL）。" };
+    return { ok: false, error: t("baseUrlRequired") };
   }
   const placeholder = extractTemplatePlaceholder(trimmed);
   if (placeholder !== undefined) {
     return {
       ok: false,
-      error: `接口地址包含未替换的占位符 ${placeholder}，请填入实际值。`,
+      error: t("baseUrlPlaceholderLeft", placeholder),
     };
   }
   let parsed: URL;
@@ -267,28 +282,32 @@ export function validateBaseUrlInput(raw: string): FieldValidationResult {
   } catch {
     return {
       ok: false,
-      error: "接口地址格式无效，请以 https:// 开头（例如 https://gateway.example.com/v1）。",
+      error: t("baseUrlInvalid"),
     };
   }
   if (parsed.protocol !== "https:") {
-    return { ok: false, error: "接口地址必须使用 https:// 协议（不接受 http://）。" };
+    return { ok: false, error: t("baseUrlHttpsOnly") };
   }
   if (parsed.username !== "" || parsed.password !== "") {
-    return { ok: false, error: "接口地址不能包含用户名或密码凭据。" };
+    return { ok: false, error: t("baseUrlNoCredentials") };
   }
   return { ok: true, value: trimmed };
 }
 
-export function validatePriceInput(raw: string, label: string): string | undefined {
+export function validatePriceInput(
+  raw: string,
+  label: string,
+  t: AdminTranslate = zh,
+): string | undefined {
   const trimmed = raw.trim();
   if (trimmed === "") return undefined;
   const num = Number(trimmed);
   if (!Number.isFinite(num) || num < 0 || num > 1_000_000) {
-    return `${label}需为 0 至 1,000,000 之间的数字。`;
+    return t("priceRange", label);
   }
   const decimalMatch = /\.(\d+)$/u.exec(trimmed);
   if (decimalMatch?.[1] !== undefined && decimalMatch[1].length > 6) {
-    return `${label}最多保留 6 位小数。`;
+    return t("priceDecimals", label);
   }
   return undefined;
 }
@@ -380,35 +399,38 @@ export function pickInitialLargeCatalogIds(
 
 export function stripDefaultModelPrefix(
   detail: string | undefined,
-  prefix: "测试失败" | "获取模型列表失败",
+  prefix: "test" | "list",
 ): string | undefined {
   const trimmed = detail?.trim();
   if (trimmed === undefined || trimmed === "") return undefined;
-  if (prefix === "测试失败") {
+  if (prefix === "test") {
     return trimmed.replace(/^模型连接测试失败[：:]\s*/u, "");
   }
   return trimmed.replace(/^获取(?:可用模型|模型列表)失败[：:]\s*/u, "");
 }
 
-export function resolveModelRowSummary(input: {
-  readonly contextWindow: string;
-  readonly maxTokens: string;
-  readonly inputPrice: string;
-  readonly currency: string;
-}): { readonly text: string; readonly invalid: boolean } {
-  const ctxParsed = parseTokenShorthand(input.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW);
-  const maxParsed = parseTokenShorthand(input.maxTokens, DEFAULT_MANUAL_MAX_TOKENS);
+export function resolveModelRowSummary(
+  input: {
+    readonly contextWindow: string;
+    readonly maxTokens: string;
+    readonly inputPrice: string;
+    readonly currency: string;
+  },
+  t: AdminTranslate = zh,
+): { readonly text: string; readonly invalid: boolean } {
+  const ctxParsed = parseTokenShorthand(input.contextWindow, DEFAULT_MANUAL_CONTEXT_WINDOW, t);
+  const maxParsed = parseTokenShorthand(input.maxTokens, DEFAULT_MANUAL_MAX_TOKENS, t);
   const ctxLabel = ctxParsed.ok
     ? ctxParsed.isDefault
-      ? `默认 ${formatTokenCompact(ctxParsed.value)}`
+      ? t("defaultValue", formatTokenCompact(ctxParsed.value))
       : formatTokenCompact(ctxParsed.value)
-    : "容量有误";
+    : t("capacityInvalid");
   const parts = [ctxLabel];
   const trimmedPrice = input.inputPrice.trim();
   if (trimmedPrice !== "" && Number.isFinite(Number(trimmedPrice)) && Number(trimmedPrice) >= 0) {
     parts.push(formatPriceCompact(Number(trimmedPrice), input.currency));
   } else if (maxParsed.ok && ctxParsed.ok && !ctxParsed.isDefault) {
-    parts.push(`输出 ${formatTokenCompact(maxParsed.value)}`);
+    parts.push(t("outputValue", formatTokenCompact(maxParsed.value)));
   }
   return {
     text: parts.join(" · "),

@@ -792,6 +792,12 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+@media (max-width: 575px) {
+  .run-detail .workspace-page-head h1 {
+    display: block;
+  }
+}
 .run-detail-body {
   min-width: 0;
   overflow-wrap: anywhere;

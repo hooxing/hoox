@@ -1,3 +1,4 @@
+import { legacy } from "./i18n/message.js";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 
@@ -35,7 +36,7 @@ export async function startPlaygroundRun(
   idempotencyKey: string,
 ): Promise<PlaygroundReceipt> {
   const authorization = adminAuthorizationHeader();
-  if (!authorization) throw new AdminApiError("管理员会话已失效，请重新登录。", 401, false);
+  if (!authorization) throw new AdminApiError(legacy("adminSessionExpired"), 401, false);
   let response: Response;
   try {
     response = await fetch("/api/v1/playground/runs", {
@@ -51,17 +52,17 @@ export async function startPlaygroundRun(
       body: JSON.stringify({ definitionId, revisionId, message, mocks }),
     });
   } catch {
-    throw new AdminApiError("未能确认运行是否已受理，请用相同输入重试。", 0, true);
+    throw new AdminApiError(legacy("runAcceptanceUnconfirmed"), 0, true);
   }
   if (!response.ok) {
     const reason =
       response.status === 401 || response.status === 403
-        ? "当前会话没有发起 Playground 运行的权限。"
+        ? legacy("noPermissionPlayground")
         : response.status === 404 || response.status === 409
-          ? "所选版本不可运行，请刷新版本列表后重试。"
+          ? legacy("versionNotRunnable")
           : response.status === 400
-            ? "无法受理这条消息，请检查所选版本和消息。"
-            : "未能确认运行是否已受理，请用相同输入重试。";
+            ? legacy("messageRejected")
+            : legacy("runAcceptanceUnconfirmed");
     throw new AdminApiError(reason, response.status, response.status >= 500);
   }
   const envelope: unknown = await response.json().catch(() => undefined);
@@ -71,7 +72,7 @@ export async function startPlaygroundRun(
     !("data" in envelope) ||
     !isReceipt(envelope.data)
   ) {
-    throw new AdminApiError("未收到完整的运行标识，请用相同输入重试。", 502, true);
+    throw new AdminApiError(legacy("incompleteRunId"), 502, true);
   }
   return envelope.data;
 }

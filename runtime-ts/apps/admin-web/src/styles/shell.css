@@ -434,6 +434,10 @@
   color: var(--ink-primary);
 }
 
+.platform-workbench-link .platform-workbench-off-icon {
+  display: none;
+}
+
 .platform-operator {
   gap: 8px;
 }
@@ -588,7 +592,8 @@
   box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
-.installation-card button {
+.installation-card > button,
+.installation-card form > button {
   height: var(--btn-h);
   border: 0;
   border-radius: var(--radius-pill);
@@ -600,7 +605,8 @@
   cursor: pointer;
 }
 
-.installation-card button:hover:not(:disabled) {
+.installation-card > button:hover:not(:disabled),
+.installation-card form > button:hover:not(:disabled) {
   background: var(--color-primary-hover);
 }
 
@@ -651,7 +657,7 @@
     padding-inline: var(--space-5);
   }
 
-  .platform-workbench-link:not(.is-disabled) span,
+  .platform-workbench-link:not(.is-disabled) > span:first-child,
   .platform-operator > span:last-child {
     display: none;
   }
@@ -707,4 +713,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 575px) {
+  .platform-header.ant-layout-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    height: auto;
+    min-height: var(--topbar-h);
+    gap: var(--space-1);
+    padding-block: var(--space-1);
+  }
+
+  .platform-header-actions {
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .platform-theme-toggle,
+  .platform-workbench-link,
+  .platform-header-actions .installation-logout {
+    padding-inline: 7px;
+  }
+
+  .platform-workbench-link.is-disabled > span:first-child,
+  .platform-header-actions .installation-logout > span:last-child {
+    display: none;
+  }
+
+  .platform-workbench-link .platform-workbench-off-icon {
+    display: inline-flex;
+  }
+
+  .platform-page-context {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .platform-breadcrumb button {
+    min-width: 0;
+    max-width: 58%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .platform-page-context .platform-breadcrumb strong {
+    flex-basis: 0;
+  }
+}
+
+.platform-language-control {
+  flex: none;
+}
+
+@media (575px < width <= 680px) {
+  html[lang="en"] .platform-page-context .platform-breadcrumb strong {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }

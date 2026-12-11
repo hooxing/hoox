@@ -86,6 +86,17 @@
 .eval-redesign-table td {
   height: 56px;
 }
+
+.eval-suite-name-cell {
+  min-width: 200px;
+}
+
+.eval-suite-agent-link.ant-btn {
+  height: auto;
+  padding: 0;
+  text-align: start;
+  white-space: normal;
+}
 .eval-redesign-table tbody tr:last-child td {
   border-bottom: 0;
 }

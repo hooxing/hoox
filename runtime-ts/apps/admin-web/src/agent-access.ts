@@ -1,3 +1,4 @@
+import { legacy, type AdminTranslate, zh } from "./i18n/copy.js";
 import { readAdminAccessToken } from "./admin-session.js";
 import { isAuthDenied } from "./evaluation-redesign-session.js";
 
@@ -26,7 +27,7 @@ export class AgentReadRecovery {
         const cancel = () => abort(signal.reason);
         signal.addEventListener("abort", cancel, { once: true });
         const timeout = setTimeout(
-          () => abort(new Error("后台请求超时，请重试。")),
+          () => abort(new Error(legacy("adminRequestTimeout"))),
           AGENT_REQUIRED_READ_TIMEOUT_MS,
         );
         cleanup = () => {
@@ -51,7 +52,7 @@ type AccessStatus = "confirmed" | "pending" | "disconnected" | "revoked";
 type HistoryReadState = "pending" | "disconnected";
 type WriteKind = "baseline" | "draft" | "evaluation";
 
-const draftBaselineLock = "请先保存或放弃草稿";
+const draftBaselineLock = (t: AdminTranslate = zh) => t("saveOrDiscardDraftFirst");
 
 type AccessSnapshot = {
   readonly status: AccessStatus;
@@ -63,10 +64,14 @@ type AccessSnapshot = {
   readonly draftDirty: boolean;
 };
 
-export function agentWriteLock(state: AccessSnapshot, kind: WriteKind): string | undefined {
-  if (kind === "baseline" && state.draftDirty) return draftBaselineLock;
-  if (state.status !== "confirmed") return "当前访问权限未确认，暂时禁止提交。";
-  if (state.writing) return "正在提交，请等待操作完成。";
+export function agentWriteLock(
+  state: AccessSnapshot,
+  kind: WriteKind,
+  t: AdminTranslate = zh,
+): string | undefined {
+  if (kind === "baseline" && state.draftDirty) return draftBaselineLock(t);
+  if (state.status !== "confirmed") return t("accessUnconfirmed");
+  if (state.writing) return t("submittingWait");
   return undefined;
 }
 
@@ -167,7 +172,7 @@ export class AgentAccess {
     signal: AbortSignal,
     request: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
-    if (!this.isSessionCurrent()) throw new Error("会话已变更。");
+    if (!this.isSessionCurrent()) throw new Error(legacy("sessionChanged"));
     const id = ++this.verificationId;
     this.verification = "pending";
     this.update();
@@ -192,7 +197,7 @@ export class AgentAccess {
           this.update();
           return result;
         }
-        throw new Error("会话或权限已变更，已丢弃过期响应。");
+        throw new Error(legacy("sessionChangedDiscarded"));
       });
     } catch (error) {
       if (current()) {
@@ -227,7 +232,9 @@ export class AgentAccess {
   }
 
   writeLock(scope: string, kind: WriteKind): string | undefined {
-    return this.isCurrent(scope) ? agentWriteLock(this.snapshot, kind) : "会话或权限已变更。";
+    return this.isCurrent(scope)
+      ? agentWriteLock(this.snapshot, kind)
+      : legacy("sessionOrPermissionChanged");
   }
 
   async write<T>(
@@ -258,10 +265,10 @@ export class AgentAccess {
     onError?: (error: unknown) => void,
     { revokeOnAuthDenied = true } = {},
   ) {
-    if (!this.isCurrent(scope)) throw new Error("会话或权限已变更。");
+    if (!this.isCurrent(scope)) throw new Error(legacy("sessionOrPermissionChanged"));
     try {
       const result = await request();
-      if (!this.isCurrent(scope)) throw new Error("会话或权限已变更，已丢弃过期响应。");
+      if (!this.isCurrent(scope)) throw new Error(legacy("sessionChangedDiscarded"));
       return result;
     } catch (error) {
       if (this.isCurrent(scope)) {

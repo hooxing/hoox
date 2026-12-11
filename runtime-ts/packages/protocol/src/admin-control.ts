@@ -434,6 +434,18 @@ export type DiscoverModelProviderModelsRequest = Static<
   typeof DiscoverModelProviderModelsRequestSchema
 >;
 
+export function sameModelProviderBaseUrl(left: string, right: string): boolean {
+  try {
+    const normalize = (value: string) => {
+      const url = new URL(value);
+      return `${url.origin}${url.pathname.replace(/\/+$/u, "")}${url.search}`;
+    };
+    return normalize(left) === normalize(right);
+  } catch {
+    return false;
+  }
+}
+
 const DiscoveredModelDtoSchema = Type.Object(
   {
     id: Type.String({ minLength: 1, maxLength: 255 }),

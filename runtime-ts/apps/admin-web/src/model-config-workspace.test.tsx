@@ -7,14 +7,13 @@ import type {
   ModelProviderRevisionDto,
   PiModelCatalogProviderDto,
 } from "@hoox/protocol";
-import { StrictMode, act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminApiError } from "./api.js";
 import type { AdminControlApiContract } from "./control-api.js";
 import {
   buildPinnedModelCatalog,
-  formatDiscoverEndpointLabel,
   formatPriceCompact,
   formatTokenCompact,
   formatTokenEditable,
@@ -327,18 +326,6 @@ describe("model-config-helpers 容量与字段校验", () => {
       validateBaseUrlInput("https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/compat"),
     ).toMatchObject({ ok: false, error: expect.stringContaining("{CLOUDFLARE_ACCOUNT_ID}") });
     expect(validateBaseUrlInput("http://gateway.example.com/v1").ok).toBe(false);
-    expect(formatDiscoverEndpointLabel("https://api.anthropic.com/v1", "anthropic-messages")).toBe(
-      "GET https://api.anthropic.com/v1/models",
-    );
-    expect(formatDiscoverEndpointLabel("https://api.anthropic.com", "anthropic-messages")).toBe(
-      "GET https://api.anthropic.com/v1/models",
-    );
-    expect(
-      formatDiscoverEndpointLabel(
-        "https://generativelanguage.googleapis.com/v1beta/",
-        "google-generative-ai",
-      ),
-    ).toBe("GET https://generativelanguage.googleapis.com/v1beta/models");
     expect(buildPinnedModelCatalog([deepseekRevision])).toEqual([
       expect.objectContaining({
         providerKey: "deepseek",
@@ -437,6 +424,89 @@ describe("ModelConfigWorkspace 改版交互", () => {
         ],
       }),
       { preserveActive: deepseekRevision },
+    );
+  });
+
+  it("编辑内置供应商时复用原址密钥，只追加选中的模型，改址后提示重填", async () => {
+    const api = mockApi();
+    const { container, onSaveProvider } = mountWorkspace({
+      api,
+      revisions: [deepseekRevision],
+      overview: { ...baseOverview, activeModel: deepseekRevision },
+    });
+    await settle();
+    act(() => findButton(container, "编辑").click());
+    await act(async () => findButton(container, "获取可用模型").click());
+    expect(api.discoverModelProviderModels).toHaveBeenCalledWith({
+      providerKey: "deepseek",
+      protocol: "openai-completions",
+      baseUrl: "https://api.deepseek.com",
+      reuseCredentialFromRevision: 2,
+    });
+    const dialog = requireEl(container.querySelector<HTMLElement>('[role="dialog"]'), "弹窗");
+    const added = requireEl(
+      dialog.querySelector<HTMLInputElement>("label.is-added input"),
+      "已添加模型",
+    );
+    expect(added.checked).toBe(true);
+    expect(added.disabled).toBe(true);
+    expect(dialog.textContent).toContain("已添加");
+    act(() => findButton(dialog, "全选当前").click());
+    act(() => findButton(dialog, "加入列表（1）").click());
+    expect(onSaveProvider).not.toHaveBeenCalled();
+    expect(container.querySelectorAll(".mc-model-row-trigger")).toHaveLength(3);
+
+    act(() => {
+      requireEl(
+        [...container.querySelectorAll("button")].find((button) =>
+          button.textContent?.includes("高级设置"),
+        ),
+        "高级设置",
+      ).click();
+    });
+    act(() => {
+      setControlValue(
+        requireEl(
+          container.querySelector<HTMLInputElement>('[data-mc-field="baseUrl"]'),
+          "接口地址",
+        ),
+        "https://new-gateway.example.invalid/v1",
+      );
+    });
+    await act(async () => findButton(container, "获取可用模型").click());
+    expect(api.discoverModelProviderModels).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("接口地址已更改，请重新填写 API Key");
+    await act(async () => findButton(container, "保存").click());
+    expect(onSaveProvider).not.toHaveBeenCalled();
+    act(() => {
+      setControlValue(
+        requireEl(
+          container.querySelector<HTMLInputElement>('[data-mc-field="apiKey"]'),
+          "新 API Key",
+        ),
+        "placeholder-replacement-key",
+      );
+    });
+    await act(async () => findButton(container, "获取可用模型").click());
+    expect(api.discoverModelProviderModels).toHaveBeenLastCalledWith({
+      providerKey: "deepseek",
+      protocol: "openai-completions",
+      baseUrl: "https://new-gateway.example.invalid/v1",
+      apiKey: "placeholder-replacement-key",
+    });
+    const secondDialog = requireEl(container.querySelector<HTMLElement>('[role="dialog"]'), "弹窗");
+    expect(secondDialog.querySelectorAll("label.is-added")).toHaveLength(2);
+    act(() => findButton(secondDialog, "取消").click());
+    await act(async () => findButton(container, "保存").click());
+    expect(onSaveProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        models: [
+          expect.objectContaining({ id: "deepseek-v4-flash" }),
+          expect.objectContaining({ id: "deepseek-v4-pro" }),
+          expect.objectContaining({ id: "internal-finance-32b" }),
+        ],
+      }),
+      undefined,
     );
   });
 

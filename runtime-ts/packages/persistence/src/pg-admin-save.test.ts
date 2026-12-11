@@ -31,9 +31,15 @@ const input = {
 };
 
 function fixture(
-  options: { role?: string; generation?: number; activationFailure?: boolean } = {},
+  options: {
+    role?: string;
+    generation?: number;
+    activationFailure?: boolean;
+    sourceBaseUrl?: string;
+  } = {},
 ) {
   const statements: string[] = [];
+  const cipher = new ModelProviderCredentialCipher("unit-encryption-root-at-least-32-bytes");
   const client = {
     release: vi.fn(),
     query: vi.fn(async (sql: string) => {
@@ -42,6 +48,19 @@ function fixture(
         return { rows: [{ role: options.role ?? "admin" }], rowCount: 1 };
       if (sql.includes("SELECT generation::text"))
         return { rows: [{ generation: String(options.generation ?? 4) }], rowCount: 1 };
+      if (options.sourceBaseUrl !== undefined && sql.includes("SELECT configuration FROM")) {
+        return {
+          rows: [
+            {
+              configuration: {
+                baseUrl: options.sourceBaseUrl,
+                credential: cipher.encrypt(input.command.providerKey, input.command.apiKey),
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
       if (sql.includes("max(revision)")) return { rows: [{ revision: "1" }], rowCount: 1 };
       if (options.activationFailure && sql.includes("INSERT INTO admin_control_activation_events"))
         throw new Error("injected activation failure");
@@ -50,12 +69,31 @@ function fixture(
   };
   const repository = new PgAdminControlRepository(
     { connect: async () => client } as unknown as Pool,
-    new ModelProviderCredentialCipher("unit-encryption-root-at-least-32-bytes"),
+    cipher,
   );
   return { repository, statements, client };
 }
 
 describe("配置保存的事务边界", () => {
+  it("保存前校验所复用模型密钥的地址，拒绝将原密文绑定到新地址", async () => {
+    const { repository, statements } = fixture({
+      sourceBaseUrl: "https://original.example.invalid/v1",
+    });
+    const { apiKey: _apiKey, ...command } = input.command;
+    await expect(
+      repository.saveModelConfiguration({
+        ...input,
+        command: { ...command, reuseCredentialFromRevision: 1 },
+      }),
+    ).resolves.toMatchObject({
+      outcome: "conflict",
+      detail: "接口地址已更改，请重新填写 API Key 后保存",
+    });
+    expect(
+      statements.some((sql) => sql.includes("INSERT INTO admin_control_config_revisions")),
+    ).toBe(false);
+  });
+
   it("运行设置激活失败整笔回滚，不依赖后台模型", async () => {
     const { repository, statements } = fixture({ activationFailure: true });
     await expect(

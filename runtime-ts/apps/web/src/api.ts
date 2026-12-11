@@ -1,4 +1,5 @@
-import { zh, message, type Message, type MessageKey } from "./i18n/copy.js";
+import { message, type Message, type MessageKey } from "./i18n/message.js";
+import { zhCN } from "./i18n/zh-CN.js";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -361,7 +362,7 @@ export class ApiError extends Error {
     readonly retryable: boolean,
     readonly code?: string,
   ) {
-    super(typeof detail === "string" ? detail : zh(detail.key, ...(detail.args ?? [])));
+    super(typeof detail === "string" ? detail : (detail.chinese ?? zhCN[detail.key]));
     this.copy = typeof detail === "string" ? undefined : detail;
     this.name = "ApiError";
   }

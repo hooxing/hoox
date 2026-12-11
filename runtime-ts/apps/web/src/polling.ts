@@ -1,4 +1,4 @@
-import { zh } from "./i18n/copy.js";
+import { LocalError } from "./i18n/message.js";
 import { EVENT_PAGE_LIMIT, type RunEvent, type RunEventPage } from "./api.js";
 
 export type DrainedEventPage = {
@@ -92,7 +92,7 @@ export async function loadAllRunEvents(
     attemptId = page.attemptId;
     items.push(...page.items);
     if (!page.hasMore) return items;
-    if (page.nextAfter <= after) throw new Error(zh("stalledRunHistoryCursor"));
+    if (page.nextAfter <= after) throw new LocalError("stalledRunHistoryCursor");
     after = page.nextAfter;
   }
 }

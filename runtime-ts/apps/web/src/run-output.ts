@@ -1,4 +1,4 @@
-import { message } from "./i18n/copy.js";
+import { message } from "./i18n/message.js";
 import { ApiError, type Run, type RunEventPage, type RuntimeApi } from "./api.js";
 
 /** 首批与控制事件立即发布；文字合并由 50ms 定时器兜底，隐藏标签页不依赖动画帧排空。 */

@@ -1,7 +1,7 @@
-import { zh } from "./i18n/copy.js";
+import { zhCN } from "./i18n/zh-CN.js";
 export class PopupBlockedError extends Error {
   constructor() {
-    super(zh("popupBlocked"));
+    super(zhCN.popupBlocked);
     this.name = "PopupBlockedError";
   }
 }

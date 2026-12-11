@@ -28,6 +28,7 @@ import {
   SearchOutlined,
   SettingOutlined,
   ShareAltOutlined,
+  StopOutlined,
   TeamOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
@@ -1209,8 +1210,8 @@ function buildAdminNavigation(
           ),
         },
         { key: "/runs", icon: <LineChartOutlined />, label: t("navRuns") },
-        { key: "/integration-api-keys", icon: <KeyOutlined />, label: "API Key" },
-        { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: "Webhook" },
+        { key: "/integration-api-keys", icon: <KeyOutlined />, label: t("apiKeysTitle") },
+        { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: t("webhooksTitle") },
       ],
     },
     {
@@ -1229,8 +1230,8 @@ const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> =>
   "/analytics": t("navAnalytics"),
   "/external-tools": t("navExternalTools"),
   "/web-tools": t("webTools"),
-  "/integration-api-keys": "API Key",
-  "/integration-webhooks": "Webhook",
+  "/integration-api-keys": t("apiKeysTitle"),
+  "/integration-webhooks": t("webhooksTitle"),
   "/playground": "Playground",
   "/evaluations": t("evaluations"),
   "/agent-definitions": t("agents"),
@@ -1891,7 +1892,12 @@ function AdminPlatform({
               <option value="dark">{t("themeDark")}</option>
             </select>
             {userAppEnabled ? (
-              <a className="platform-workbench-link" href="/app" title={t("goToUserAppPath")}>
+              <a
+                className="platform-workbench-link"
+                href="/app"
+                aria-label={t("openUserApp")}
+                title={t("goToUserAppPath")}
+              >
                 <span>{t("openUserApp")}</span>
                 <ExportOutlined aria-hidden="true" />
               </a>
@@ -1900,9 +1906,11 @@ function AdminPlatform({
                 type="button"
                 className="platform-workbench-link is-disabled"
                 onClick={() => navigate("/user-app")}
+                aria-label={t("userAppIsOff")}
                 title={t("userAppOffReturns404")}
               >
                 <span>{t("userAppIsOff")}</span>
+                <StopOutlined className="platform-workbench-off-icon" aria-hidden="true" />
               </button>
             )}
             <span className="platform-operator" title={access?.actor?.email}>

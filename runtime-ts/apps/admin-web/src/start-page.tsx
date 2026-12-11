@@ -1,4 +1,4 @@
-import { useAdminCopy } from "./i18n/copy.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import { ExportOutlined } from "@ant-design/icons";
 import type {
@@ -245,15 +245,15 @@ export function AdminStartPage({
                           ? latestCustomAgent.definition.id
                           : t("agentNameUnavailable"))}
                     </strong>
-                    （
+                    {t === zh ? "（" : " ("}
                     {latestCustomAgent.revision
                       ? t("versionN", latestCustomAgent.revision.revision)
                       : t("noVersionsAvailable")}
-                    ·{" "}
+                    {t === zh ? "· " : " · "}
                     {latestCustomAgent.definition.status === "published"
                       ? t("published")
                       : t("draft")}
-                    ）
+                    {t === zh ? "）" : ")"}
                   </span>
                 ) : (
                   <span>{t("noCustomAgentsYet")}</span>
@@ -337,13 +337,14 @@ export function AdminStartPage({
                     <code>/app</code>
                     {t("userAppConnectedSuffix")}
                     <strong>{boundAgentName}</strong>
-                    {latestPublishedCustomAgent
+                    {latestPublishedCustomAgent &&
+                    (t === zh || latestPublishedCustomAgent.definition.id !== boundAgentId)
                       ? t(
                           "publishedAgentSuffix",
                           latestPublishedCustomAgent.revision?.displayName ??
                             latestPublishedCustomAgent.definition.id,
                         )
-                      : unpublishedCustomDraft
+                      : !latestPublishedCustomAgent && unpublishedCustomDraft
                         ? t(
                             "draftReadySuffix",
                             unpublishedCustomDraft.revision?.displayName ??
@@ -373,7 +374,7 @@ export function AdminStartPage({
                     {t("goToUserAppSettings")}
                   </Button>
                   <Button size="small" onClick={() => onNavigate("/integration-api-keys")}>
-                    API Key
+                    {t("apiKeysTitle")}
                   </Button>
                 </>
               ) : unpublishedCustomDraft ? (

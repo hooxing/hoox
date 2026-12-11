@@ -849,6 +849,7 @@ export function UserAppSettingsPage({
               </Card>
 
               <Card
+                className="user-app-connected-agent"
                 title={t("connectedAgent")}
                 extra={
                   onOpenAgents && (

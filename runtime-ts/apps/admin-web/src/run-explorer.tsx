@@ -1009,10 +1009,10 @@ function toolAction(name: unknown, fallback: string, t: AdminTranslate = zh) {
   const labels: Record<string, string> = {
     web_fetch: t("stepReadWebPage"),
     web_search: t("stepSearchWeb"),
-    read: t("stepReadFile"),
-    write: t("stepWriteFile"),
-    edit: t("stepEditFile"),
-    bash: t("stepExecCommand"),
+    read: t("toolRead"),
+    write: t("toolWrite"),
+    edit: t("toolEdit"),
+    bash: t("toolExecCommand"),
     run_code: t("stepRunCode"),
     list_agents: t("stepViewSubtask"),
     spawn_agent: t("stepStartSubtask"),
@@ -1661,7 +1661,7 @@ function trajectoryRecordLabel(record: RunTrajectoryRecordDto, t: AdminTranslate
     case "reasoning":
       return t("reasoning");
     case "user":
-      return t("trajectoryUserInput");
+      return t("userInput");
     default:
       return t(record.isError ? "trajectoryUnknownError" : "noticeRunActivity");
   }

@@ -1,16 +1,31 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type {
+  AdminAgentDefinitionList,
+  AgentDefinitionDto,
+  AgentRevisionDto,
+} from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 import { expect, type Page, test, type TestInfo } from "@playwright/test";
 
 const date = "2026-12-09T16:00:00.000Z";
-const actor = { userId: "user_locale", displayName: "林知夏", email: "operator@example.invalid" };
-const agent = {
+const actor = {
+  userId: "user_locale",
+  displayName: "Morgan Lin",
+  email: "operator@example.invalid",
+};
+const revisionId = "revision_locale";
+const agent: AgentDefinitionDto = {
   id: "agent_locale",
   status: "published",
-  tenantId: "tenant_locale",
+  generation: 13,
+  currentRevisionId: revisionId,
   createdAt: date,
   updatedAt: date,
 };
 const name = "Global supply chain incident review and customer communications";
+const suiteName = "Annual enterprise support readiness and escalation coverage";
+const caseName = "Escalate a critical outage";
 const models = createPiModelCatalog().findModels({ providerId: "openrouter", limit: 300 });
 const longModels = [...models].sort((a, b) => b.id.length - a.id.length).slice(0, 8);
 const selectedModel = longModels[0];
@@ -65,7 +80,12 @@ const statistics = {
   },
 };
 
-async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "light") {
+async function mockApi(
+  page: Page,
+  authenticated: boolean,
+  theme: "dark" | "light",
+  userAppEnabled = true,
+) {
   await page.addInitScript(
     ({ authenticated, theme }) => {
       localStorage.setItem("hoox.admin-theme.v1", theme);
@@ -81,20 +101,21 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
     },
     { authenticated, theme },
   );
-  const revision = {
-    id: "revision_locale",
+  const revision: AgentRevisionDto = {
+    id: revisionId,
     definitionId: agent.id,
     revision: 13,
     status: "published",
     createdAt: date,
-    updatedAt: date,
     createdBy: actor.userId,
     createdByDisplayName: actor.displayName,
-    displayName: name,
+    digest: "a".repeat(64),
+    versionNotes: "Updated the incident escalation and customer communications instructions.",
     content: {
       displayName: name,
-      description: "面向全球供应链团队的事故复盘与沟通助手。",
-      operatorInstructions: "优先保留时区和报告来源。",
+      description: "Reviews incidents and prepares updates for global supply chain teams.",
+      operatorInstructions: "Preserve time zones and cite the original reports.",
+      suggestedQuestions: [],
       model: { mode: "platform_default" },
       tools: { mode: "platform_default" },
       skillVersions: [],
@@ -103,13 +124,15 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       memory: { mode: "platform_default" },
     },
   };
+  const { content: revisionContent, ...revisionMetadata } = revision;
+  const revisionSummary = { ...revisionMetadata, displayName: revisionContent.displayName };
   const empty = { items: [] };
   const run = {
     tenantId: "tenant_locale",
     runId: "run_locale",
     threadId: "thread_locale",
     threadTitle: "Review the December supply-chain incident and summarize customer impact",
-    userInput: "梳理十二月事件的业务影响，并准备风险摘要。",
+    userInput: "Summarize the business impact of the December incident and highlight the risks.",
     userEmail: actor.email,
     userDisplayName: actor.displayName,
     agentDisplayName: name,
@@ -170,12 +193,12 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
   };
   const suite = {
     suiteId: "suite_locale",
-    name: "Annual enterprise support readiness and escalation coverage",
-    description: "核对跨区工单与值班团队的升级路径。",
+    name: suiteName,
+    description: "Verify escalation paths for support tickets across regional on-call teams.",
     status: "active",
     contentVersion: 7,
     usedDefinitionIds: [agent.id],
-    caseCount: 12,
+    caseCount: 1,
     createdAt: date,
     updatedAt: date,
   };
@@ -259,6 +282,12 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
     },
     "/v1/admin/control/runs": { items: [run], contentAccess: false },
     "/v1/admin/control/runs/tenant_locale/run_locale": runDetail,
+    "/v1/admin/control/runs/tenant_locale/run_locale/trajectory": {
+      events: [],
+      bytes: 0,
+      hasMore: false,
+    },
+    "/v1/admin/control/evaluations/reviewer-models": { contentAccess: true, models: [] },
     "/v1/admin/control/evaluation-suites": { items: [suite], canCreate: true },
     "/v1/admin/control/evaluation-suites/suite_locale": {
       ...suite,
@@ -266,8 +295,28 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       reviewer: null,
       permissions: { canWrite: true, canExport: true, canLaunch: true },
     },
-    "/v1/admin/control/evaluation-suites/suite_locale/cases": { items: [], contentVersion: 7 },
+    "/v1/admin/control/evaluation-suites/suite_locale/cases": {
+      contentAccess: true,
+      contentVersion: 7,
+      items: [
+        {
+          caseId: "case_locale",
+          name: caseName,
+          imported: false,
+          content: {
+            inputText: "Who should handle an outage affecting customers in two regions?",
+            assertions: [],
+            attachments: [],
+          },
+        },
+      ],
+    },
     "/v1/admin/control/evaluation-suites/suite_locale/batches": { items: [] },
+    "/v1/admin/control/evaluation-suites/suite_locale/matrix": {
+      baselineBatchId: null,
+      columns: [],
+      rows: [],
+    },
     "/v1/admin/control/agent-access": {
       canRead: true,
       canWrite: true,
@@ -275,9 +324,15 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       permissions: ["agents:manage"],
     },
     "/v1/admin/control/user-app": {
-      enabled: true,
-      boundAgentDefinitionId: agent.id,
+      enabled: userAppEnabled,
+      agentDefinitionId: agent.id,
       generation: 1,
+      agent: {
+        id: agent.id,
+        displayName: name,
+        description: revision.content.description,
+        suggestedQuestions: [],
+      },
     },
     "/v1/admin/control/user-app/features": {
       generation: 1,
@@ -294,7 +349,7 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
         maxTeamsPerCreator: 3,
         maxMembersPerTeam: null,
       },
-      emailInvitesAvailable: true,
+      mail: { configured: false, configurationPath: "/user-app?tab=auth" },
     },
     "/v1/admin/control/overview": {
       generation: 1,
@@ -336,23 +391,21 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
     },
     "/v1/admin/control/agent-definitions": {
       canManage: true,
+      defaultHarnessPrompt: "Use verifiable evidence and clearly identify assumptions.",
       items: [
         {
-          definition: { ...agent, currentRevisionId: revision.id },
-          revision: { ...revision, ...revision.content },
-          currentPublishedRevision: revision,
-          publishedRevision: revision,
-          currentRevision: revision,
+          definition: agent,
+          revision: revisionSummary,
         },
       ],
       builtinToolLimit: [],
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-    },
+    } satisfies AdminAgentDefinitionList,
     [`/v1/admin/control/agent-definitions/${agent.id}/revisions`]: {
-      definition: { ...agent, currentRevisionId: revision.id },
-      items: [revision],
+      definition: agent,
+      items: [revisionSummary],
     },
     [`/v1/admin/control/agent-definitions/${agent.id}/revisions/${revision.id}`]: revision,
     "/v1/admin/control/external-tools": { drafts: [], batches: [] },
@@ -362,8 +415,30 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
         {
           tenantId: "tenant_locale",
           displayName: "International operations",
-          kind: "team",
-          role: "owner",
+          kind: "personal",
+          isDefault: true,
+        },
+      ],
+    },
+    "/v1/admin/control/integrations/tenant_locale/api-keys": {
+      items: [
+        {
+          id: "key_locale",
+          prefix: "hoox_sk_fixture",
+          name: "Incident reporting service",
+          scopes: ["threads:read", "runs:read"],
+          createdAt: date,
+        },
+      ],
+    },
+    "/v1/admin/control/integrations/tenant_locale/webhooks": {
+      items: [
+        {
+          id: "webhook_locale",
+          name: "Incident status updates",
+          endpointUrl: "https://events.example.invalid/incident-status",
+          eventTypes: ["run.succeeded", "run.failed"],
+          createdAt: date,
         },
       ],
     },
@@ -375,7 +450,7 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
       return route.fulfill({
         status: 401,
         json: {
-          error: { code: "UNKNOWN_FIXTURE_CODE", message: "内部测试诊断，不应出现在英文界面。" },
+          error: { code: "UNKNOWN_FIXTURE_CODE", message: "内部诊断，不应出现在英文界面。" },
         },
       });
     }
@@ -408,7 +483,26 @@ async function capture(page: Page, info: TestInfo, name: string) {
   expect(widths.document, `${name}: ${widths.overflow.join(", ")}`).toBeLessThanOrEqual(
     widths.viewport,
   );
-  await page.screenshot({ path: info.outputPath(`admin-en-${name}.png`), animations: "disabled" });
+  const exportDir = process.env.HOOX_IMPL_SCREENSHOT_DIR;
+  const fileName = `admin-en-${name}`;
+  const visibleCopy = await page.locator("body").innerText();
+  expect(visibleCopy.replaceAll("中文", ""), name).not.toMatch(/\p{Unified_Ideograph}/u);
+  if (exportDir) {
+    await mkdir(exportDir, { recursive: true });
+    await writeFile(join(exportDir, `${fileName}.txt`), visibleCopy);
+  }
+  await page.screenshot({
+    path: exportDir ? join(exportDir, `${fileName}.png`) : info.outputPath(`${fileName}.png`),
+    animations: "disabled",
+    fullPage: true,
+  });
+}
+
+function chooseLanguage(page: Page, language: "中文" | "EN") {
+  return page
+    .locator(".ui-language-switch")
+    .getByRole("button", { name: language, exact: true })
+    .click();
 }
 
 const mainPages = [
@@ -418,9 +512,15 @@ const mainPages = [
   ["agent-definitions", "Agents"],
   ["agent-definitions/draft/new", "Agents"],
   ["agent-definitions/agent_locale", "Agents"],
+  ["agent-definitions/agent_locale?tab=config", "Agents"],
+  ["agent-definitions/agent_locale?tab=tools", "Agents"],
+  ["agent-definitions/agent_locale?tab=versions", "Agents"],
+  ["agent-definitions/agent_locale?tab=evaluations", "Agents"],
   ["evaluations", "Evaluations"],
   ["evaluations/launch", "Evaluations"],
   ["evaluations/suite_locale", "Evaluations"],
+  ["evaluations/suite_locale/cases", "Evaluations"],
+  ["evaluations/suite_locale/launch", "Evaluations"],
   ["playground", "Playground"],
   ["runs", "Runs"],
   ["runs/tenant_locale/run_locale", "Runs"],
@@ -435,39 +535,111 @@ const mainPages = [
   ["external-tools", "External tools"],
   ["external-tools/http-preview", "External tools"],
   ["skills", "Skills"],
-  ["settings", "Runtime settings"],
+  ["settings", "Run settings"],
   ["users", "Users"],
   ["audits", "Audit log"],
   ["access-tokens", "Admin access tokens"],
-  ["integration-api-keys", "API Key"],
-  ["integration-webhooks", "Webhook"],
+  ["integration-api-keys", "API keys"],
+  ["integration-webhooks", "Webhooks"],
 ] as const;
 
 test.describe("Admin language", () => {
-  test.use({ locale: "en-US", timezoneId: "UTC" });
+  test.use({ locale: "en-US", timezoneId: "UTC", actionTimeout: 10000 });
 
-  test("sign-in keeps form input and shows HTTP status for an unknown error", async ({
-    page,
-  }, info) => {
+  test("sign-in keeps form input and shows HTTP status for an unknown error", async ({ page }) => {
     await mockApi(page, false, "light");
     await page.goto("/admin/");
     await expect(page.getByRole("heading", { name: "Admin sign-in" })).toBeVisible();
     const email = page.getByRole("textbox", { name: "Admin email" });
     await email.fill(actor.email);
-    await page.getByRole("button", { name: "中文 / English" }).click();
+    await chooseLanguage(page, "中文");
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page.getByRole("textbox", { name: "管理员邮箱" })).toHaveValue(actor.email);
-    await page.getByRole("button", { name: "中文 / English" }).click();
+    await chooseLanguage(page, "EN");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await capture(page, info, "login");
     await page.getByLabel("Password", { exact: true }).fill("fixture-only-password");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("alert")).toContainText("HTTP 401");
-    await expect(page.getByText("内部测试诊断，不应出现在英文界面。")).toHaveCount(0);
+    await expect(page.getByText("内部诊断，不应出现在英文界面。")).toHaveCount(0);
+  });
+
+  test("language does not change draft or Playground request bodies", async ({ page }) => {
+    const instructions = "Preserve time zones and cite the original reports.";
+    const message = "Summarize the December incident.";
+    await mockApi(page, true, "light");
+    const drafts = [];
+    const runs = [];
+    for (const language of ["EN", "中文"] as const) {
+      await page.goto("/admin/agent-definitions/draft/new");
+      await chooseLanguage(page, "EN");
+      const editor = page.locator(".agent-create-grid");
+      await editor.locator('input[id$="-display-name"]').fill("Incident reviewer");
+      await editor.locator('textarea[id$="-description"]').fill("Review operational incidents.");
+      const prompt = editor.locator('textarea[id$="-instructions"]');
+      await prompt.fill(instructions);
+      await chooseLanguage(page, language);
+      await expect(prompt).toHaveValue(instructions);
+      const draftRequest = page.waitForRequest(
+        (request) => request.url().endsWith("/agent-definitions") && request.method() === "POST",
+      );
+      await page
+        .getByRole("button", {
+          name: language === "EN" ? "Save as version 1 draft" : "保存为第 1 版草稿",
+          exact: true,
+        })
+        .click();
+      const { id, revisionId: draftVersionId, ...savedDraft } = (await draftRequest).postDataJSON();
+      expect(id).toMatch(/^agent_/u);
+      expect(draftVersionId).toMatch(/^agent_revision_/u);
+      drafts.push(savedDraft);
+
+      await page.goto("/admin/playground");
+      await chooseLanguage(page, "EN");
+      await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption(agent.id);
+      await page.getByRole("combobox", { name: "Version", exact: true }).selectOption(revisionId);
+      await page.getByRole("textbox", { name: "User message" }).fill(message);
+      await chooseLanguage(page, language);
+      const runRequest = page.waitForRequest(
+        (request) => request.url().endsWith("/playground/runs") && request.method() === "POST",
+      );
+      await page
+        .getByRole("button", { name: language === "EN" ? "Start run" : "发起运行", exact: true })
+        .click();
+      runs.push((await runRequest).postDataJSON());
+    }
+    expect(drafts[0]).toMatchObject({ content: { operatorInstructions: instructions } });
+    expect(drafts[0]).toEqual(drafts[1]);
+    expect(runs).toEqual(
+      Array.from({ length: 2 }, () => ({ definitionId: agent.id, revisionId, message, mocks: {} })),
+    );
+  });
+
+  test("390px: the user app shortcut still opens settings when the app is off", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, true, "light", false);
+    await page.goto("/admin/overview");
+    const header = page.locator(".platform-header");
+    const appShortcut = header.getByRole("button", { name: "User app is off" });
+    await expect(appShortcut).toBeVisible();
+    await expect(header.getByRole("combobox", { name: "Appearance" })).toBeVisible();
+    await expect(header.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await appShortcut.click();
+    await expect(page).toHaveURL(/\/admin\/user-app$/u);
+    await expect(page.getByRole("heading", { name: "User app settings" })).toBeVisible();
   });
 
   for (const theme of ["light", "dark"] as const) {
     for (const width of [1440, 390]) {
+      test(`${width}px, ${theme}: sign-in`, async ({ page }, info) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+        await mockApi(page, false, theme);
+        await page.goto("/admin/");
+        await expect(page.getByRole("heading", { name: "Admin sign-in" })).toBeVisible();
+        await capture(page, info, `${width}-${theme}-login`);
+      });
+
       test(`${width}px, ${theme}: workspace routes and long model names`, async ({
         page,
       }, info) => {
@@ -482,12 +654,47 @@ test.describe("Admin language", () => {
           await expect(page.getByRole("combobox", { name: "Appearance" })).toBeVisible();
           await expect(page).toHaveURL(new RegExp(`/admin/${route.split("?")[0]}`));
           await expect(page.locator(".platform-content").first()).toBeVisible();
+          if (width === 390) {
+            await expect(page.getByRole("button", { name: "Expand navigation" })).toBeVisible();
+            const breadcrumb = page.locator(".platform-breadcrumb strong");
+            if (await breadcrumb.count()) {
+              const height = await breadcrumb.first().evaluate((element) => element.clientHeight);
+              expect(height, route).toBeLessThanOrEqual(22);
+            }
+            await expect
+              .poll(
+                () =>
+                  page.locator(".platform-header-actions").evaluate((container) => {
+                    const bounds = container.getBoundingClientRect();
+                    const controls = [...container.children].map((element) =>
+                      element.getBoundingClientRect(),
+                    );
+                    const first = controls[0];
+                    if (!first) return [];
+                    const center = first.top + first.height / 2;
+                    return controls.map(
+                      (control) =>
+                        control.left >= bounds.left - 1 &&
+                        control.right <= bounds.right + 1 &&
+                        Math.abs(control.top + control.height / 2 - center) <= 1,
+                    );
+                  }),
+                { message: route },
+              )
+              .toEqual([true, true, true, true, true]);
+          }
           if (route === "evaluations/launch")
             await expect(
               page.getByText(/preflight|pre-check|evaluation run/i).first(),
             ).toBeVisible();
           if (route === "agent-definitions")
             await expect(page.getByText(name, { exact: true })).toBeVisible();
+          if (route === "evaluations/suite_locale")
+            await expect(page.getByRole("heading", { name: suiteName })).toBeVisible();
+          if (route === "evaluations/suite_locale/cases")
+            await expect(
+              page.getByRole("textbox", { name: "Test case name case_locale" }),
+            ).toHaveValue(caseName);
           if (route === "runs/tenant_locale/run_locale") {
             await expect(page.getByText("模型服务不可用，内部诊断。", { exact: true })).toHaveCount(
               0,
@@ -495,6 +702,22 @@ test.describe("Admin language", () => {
           }
           if (route === "models")
             await expect(page.getByText("OpenRouter", { exact: true }).first()).toBeVisible();
+          if (route === "user-app")
+            await expect(
+              page.locator(".platform-content").getByText(name, { exact: true }).first(),
+            ).toBeVisible();
+          if (route === "user-app?tab=features")
+            await expect(
+              page.getByText("Team creation permissions and limits", { exact: true }),
+            ).toBeVisible();
+          if (route.startsWith("user-app"))
+            await expect(page.getByText(/HTTP 502/u)).toHaveCount(0);
+          if (route === "integration-api-keys")
+            await expect(
+              page.getByText("Incident reporting service", { exact: true }),
+            ).toBeVisible();
+          if (route === "integration-webhooks")
+            await expect(page.getByText("Incident status updates", { exact: true })).toBeVisible();
           await capture(page, info, `${width}-${theme}-${route.replace(/[/?=]/gu, "-")}`);
         }
         await page.goto("/admin/models");
@@ -502,13 +725,13 @@ test.describe("Admin language", () => {
         await page.getByRole("button", { name: /advanced settings/i }).click();
         const providerName = page.locator('input[data-mc-field="displayName"]:visible').first();
         await providerName.fill("OpenRouter international operations");
-        await page.getByRole("button", { name: "中文 / English" }).click();
+        await chooseLanguage(page, "中文");
         await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
         await expect(providerName).toHaveValue("OpenRouter international operations");
-        await page.getByRole("button", { name: "中文 / English" }).click();
+        await chooseLanguage(page, "EN");
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
         await expect(providerName).toHaveValue("OpenRouter international operations");
-        await page.getByRole("button", { name: "Discover models" }).click();
+        await page.getByRole("button", { name: "Fetch available models" }).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.getByText(selectedModel?.id ?? "")).toBeVisible();
         await capture(page, info, `${width}-${theme}-model-discovery`);

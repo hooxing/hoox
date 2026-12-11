@@ -678,6 +678,13 @@
   }
 }
 
+@media (max-width: 575px) {
+  .user-app-connected-agent .ant-card-head-title {
+    overflow: visible;
+    white-space: normal;
+  }
+}
+
 .user-app-page .admin-page-head,
 .user-app-page .admin-tabs {
   margin: 0;

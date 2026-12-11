@@ -2171,7 +2171,7 @@ function AgentHistory({
               {t("agents")}
             </button>
             <span aria-hidden="true">/</span>
-            <strong>{displayedName}</strong>
+            <strong title={displayedName}>{displayedName}</strong>
           </>,
           breadcrumbTarget,
         )}
@@ -2680,7 +2680,7 @@ function AgentHistory({
                         resolvedOverviewRevision.content.skillVersions.length,
                         " ",
                       )}
-                      <small>Skill</small>
+                      {t === zh && <small>Skill</small>}
                     </>
                   )
                 ) : (
@@ -2694,7 +2694,7 @@ function AgentHistory({
                     : t(
                         "configuredToolsSummary",
                         resolvedOverviewRevision.content.tools.toolCallingMode === "ptc"
-                          ? t("ptcCalling")
+                          ? t("programmaticCalling")
                           : t("nativeCalling"),
                       )
                   : t("loadingVersionSnapshot")}
@@ -2709,7 +2709,7 @@ function AgentHistory({
                   resolvedOverviewRevision
                     ? t(
                         "nameWithVersion",
-                        isPublishedOverview ? t("publishedConfigSummary") : t("draftConfigSummary"),
+                        isPublishedOverview ? t("liveConfigSummary") : t("draftConfigSummary"),
                         resolvedOverviewRevision.revision,
                       )
                     : isPublishedOverview
@@ -2909,7 +2909,7 @@ function AgentHistory({
                           {currentPublishedRevision
                             ? t("currentVersionParen", currentPublishedRevision)
                             : ""}
-                          。
+                          {t === zh ? "。" : "."}
                         </p>
                         <Space wrap size={6}>
                           <Button size="small" href="/app">
@@ -3007,7 +3007,7 @@ function AgentHistory({
                       <>
                         <p>
                           {t("callerPassesPrefix")}
-                          <code>agentDefinitionId{t === zh && <>: &quot;{id}&quot;</>}</code>
+                          <code>agentDefinitionId: &quot;{id}&quot;</code>
                           {t("callerPassesSuffix", " ")}
                         </p>
                         <div>
@@ -3181,10 +3181,15 @@ function AgentHistory({
                         }
                       >
                         <span>
-                          {t("supersededDraftsCollapsedPrefix", entry.items.length)}
-                          {first?.revision}
-                          {t("versionSuffix")}
-                          {entry.items.length > 1 ? t("versionRangeTo", last?.revision) : ""}）
+                          {t(
+                            "collapsedSupersededDrafts",
+                            entry.items.length,
+                            t(
+                              "draftVersionRange",
+                              String(first?.revision ?? ""),
+                              entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
+                            ),
+                          )}
                         </span>
                         <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
                       </button>
@@ -3250,10 +3255,15 @@ function AgentHistory({
                         }
                       >
                         <span>
-                          {t("collapsedMiddleDraftsPrefix", entry.items.length)}
-                          {first?.revision}
-                          {t("versionSuffix")}
-                          {entry.items.length > 1 ? t("versionRangeTo", last?.revision) : ""}）
+                          {t(
+                            "collapsedIntermediateDrafts",
+                            entry.items.length,
+                            t(
+                              "draftVersionRange",
+                              String(first?.revision ?? ""),
+                              entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
+                            ),
+                          )}
                         </span>
                         <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
                       </button>

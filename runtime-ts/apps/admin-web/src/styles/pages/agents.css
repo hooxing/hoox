@@ -11,6 +11,7 @@
 .agent-form,
 .agent-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -157,6 +158,7 @@
 
 .agent-tab-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
@@ -1297,6 +1299,7 @@
   display: grid;
   gap: var(--space-3);
   margin: 0;
+  min-width: 0;
   padding: 0;
   border: 0;
 }
@@ -1768,7 +1771,7 @@
   .agent-config-layout,
   .agent-display-split,
   .agent-skill-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .agent-kpi-grid,
@@ -1784,6 +1787,23 @@
 }
 
 @media (max-width: 680px) {
+  .agent-context-left,
+  .agent-inline-select,
+  .agent-inline-picker {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .agent-inline-select {
+    display: grid;
+  }
+
+  .agent-inline-select select,
+  .agent-inline-picker select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .agent-choice-grid,
   .agent-choice-grid-3,
   .agent-field-grid-2 {
@@ -2611,11 +2631,22 @@
   background: var(--color-alert-soft);
 }
 @media (max-width: 680px) {
+  .agent-eval-launch-grid,
+  .agent-eval-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .agent-col-stack .ant-card-head-wrapper {
     flex-wrap: wrap;
     gap: 8px;
   }
   .agent-col-stack .ant-card-head-title {
+    white-space: normal;
+  }
+  .agent-col-stack .ant-card-extra {
+    max-width: 100%;
+  }
+  .agent-col-stack .ant-card-extra .mc-tag {
     white-space: normal;
   }
   .agent-overview-grid {

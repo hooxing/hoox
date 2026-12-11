@@ -362,7 +362,7 @@ function SessionSuitesPage({
                   const sharedAgentIds = suite.usedDefinitionIds;
                   return (
                     <tr key={suite.suiteId}>
-                      <td>
+                      <td className="eval-suite-name-cell">
                         <div className="eval-redesign-suite-title">
                           <button
                             type="button"
@@ -390,7 +390,7 @@ function SessionSuitesPage({
                                   key={id}
                                   size="small"
                                   type="link"
-                                  style={{ padding: 0, height: "auto" }}
+                                  className="eval-suite-agent-link"
                                   onClick={() => onOpenAgent(id)}
                                 >
                                   {agentNameById.get(id) ?? id}

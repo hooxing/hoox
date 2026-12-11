@@ -6,6 +6,7 @@ import { useAdminCopy } from "./i18n/copy.js";
 import { BrandingFooter, BrandingProvider } from "@hoox/ui-theme/branding";
 import "@hoox/ui-theme/user-avatar.css";
 import "antd/dist/reset.css";
+import "@hoox/ui-theme/theme.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AdminAccessGate } from "./admin-access.js";

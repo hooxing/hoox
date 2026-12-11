@@ -276,7 +276,10 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               </>
             )}
             <label htmlFor={`${formId}-json`} className="agent-field">
-              <span>{mode === "openapi" ? t("openApiSnippet") : t("parameterSchema")}（JSON）</span>
+              <span>
+                {mode === "openapi" ? t("openApiSnippet") : t("parameterSchema")}
+                {t === zh ? "（JSON）" : " (JSON)"}
+              </span>
               <Input.TextArea
                 key={mode}
                 id={`${formId}-json`}

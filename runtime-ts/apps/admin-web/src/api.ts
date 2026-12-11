@@ -59,7 +59,7 @@ function safeErrorMessage(status: number): string {
   if (status === 404) return legacy("apiRequestNotFound");
   if (status === 409) return legacy("apiRequestStatusChanged");
   if (status === 413) return legacy("apiSkillPackageTooLarge");
-  if (status === 429) return legacy("apiRateLimited");
+  if (status === 429) return legacy("rateLimit");
   return legacy("apiServiceUnavailable");
 }
 

@@ -1,5 +1,5 @@
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { useAdminCopy } from "./i18n/copy.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
 import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Select, Space, Typography } from "antd";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -15,11 +15,11 @@ function resolvePublicApiOrigin(): string {
 }
 
 export function IntegrationTenant({
-  title,
+  kind,
   children,
   api = integrationApi,
 }: {
-  readonly title: string;
+  readonly kind: "api-keys" | "webhooks";
   readonly api?: IntegrationApi;
   readonly children: (tenant: string, toolbar: ReactNode, creating: boolean) => ReactNode;
 }) {
@@ -103,7 +103,7 @@ export function IntegrationTenant({
       )}
       <details className="integration-reference">
         <summary>{t("integrationNotes")}</summary>
-        {title === "API Key" ? (
+        {kind === "api-keys" ? (
           <>
             <Typography.Paragraph>
               {t("apiKeyIntroPrefix")}
@@ -116,7 +116,7 @@ export function IntegrationTenant({
               >
                 {t("apiReference")}
               </a>
-              。
+              {t === zh ? "。" : "."}
             </Typography.Paragraph>
             <div className="integration-curl-box">
               <code className="integration-curl-code">{exampleCurl}</code>
@@ -139,7 +139,7 @@ export function IntegrationTenant({
             >
               {t("webhookReference")}
             </a>
-            。
+            {t === zh ? "。" : "."}
           </Typography.Paragraph>
         )}
         <Typography.Paragraph type="secondary">{t("workspaceDefaultHint")}</Typography.Paragraph>
@@ -156,9 +156,9 @@ export function IntegrationTenant({
     <div className="admin-page integration-page">
       <header className="admin-page-head">
         <div>
-          <h1>{title}</h1>
+          <h1>{t(kind === "api-keys" ? "apiKeysTitle" : "webhooksTitle")}</h1>
           <p className="admin-head-meta">
-            {title === "API Key" ? t("apiKeysSubtitle") : t("webhooksSubtitle")}
+            {t(kind === "api-keys" ? "apiKeysSubtitle" : "webhooksSubtitle")}
           </p>
         </div>
         <div className="admin-head-actions">
@@ -169,7 +169,7 @@ export function IntegrationTenant({
             aria-expanded={creating}
             onClick={() => setCreating(!creating)}
           >
-            {creating ? t("hideForm") : title === "API Key" ? t("newApiKey") : t("addWebhook")}
+            {t(creating ? "hideForm" : kind === "api-keys" ? "newApiKey" : "addWebhook")}
           </Button>
         </div>
       </header>

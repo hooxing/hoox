@@ -3618,8 +3618,8 @@ export function ModelConfigWorkspace({
               </div>
               <span className="mc-tnum" aria-live="polite">
                 {t("selectedPrefix")}
-                <strong>{checkedCount}</strong>
-                {t("selectedSuffix")}
+                <strong>{t === zh ? checkedCount : t("modelCount", checkedCount)}</strong>
+                {t === zh && t("selectedSuffix")}
                 {isDiscover
                   ? query !== "" && ` · ${modelDiscoveryCopy(t).matchCount(visibleItems.length)}`
                   : t("currentlyShowingItems", visibleItems.length)}

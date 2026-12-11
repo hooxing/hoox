@@ -1,4 +1,4 @@
-import { useAdminCopy } from "./i18n/copy.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
 import { PageAction, PlatformDate } from "./platform-page.js";
 import type { ReactNode } from "react";
 import type { WebhookEventType } from "@hoox/protocol";
@@ -22,7 +22,7 @@ export function IntegrationWebhooksPage({
   readonly api?: IntegrationApi;
 }) {
   return (
-    <IntegrationTenant title="Webhook" api={api}>
+    <IntegrationTenant kind="webhooks" api={api}>
       {(tenant, toolbar, creating) => (
         <WebhookEditor api={api} tenant={tenant} toolbar={toolbar} creating={creating} />
       )}
@@ -150,7 +150,7 @@ function WebhookEditor({
                     {webhook.disabledReason && <small>{webhook.disabledReason}</small>}
                   </td>
                   <td>{webhook.endpointUrl}</td>
-                  <td>{webhook.eventTypes.join("、")}</td>
+                  <td>{webhook.eventTypes.join(t === zh ? "、" : ", ")}</td>
                   <td>
                     <PlatformDate value={webhook.createdAt} />
                   </td>

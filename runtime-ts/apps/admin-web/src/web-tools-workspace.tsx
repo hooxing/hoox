@@ -933,7 +933,8 @@ export function WebToolsWorkspace({
                         );
                         return (
                           <option key={provider.id} value={provider.id}>
-                            {provider.displayName}（{statusText}）
+                            {provider.displayName}
+                            {t === zh ? `（${statusText}）` : ` (${statusText})`}
                           </option>
                         );
                       })}
@@ -990,7 +991,8 @@ export function WebToolsWorkspace({
                         );
                         return (
                           <option key={providerId} value={providerId}>
-                            {webProviderDisplayName(providerId, t)}（{statusText}）
+                            {webProviderDisplayName(providerId, t)}
+                            {t === zh ? `（${statusText}）` : ` (${statusText})`}
                           </option>
                         );
                       })}

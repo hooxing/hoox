@@ -923,8 +923,13 @@
 }
 
 @media (max-width: 575px) {
-  html[lang="en"] .platform-statistics article:first-child strong {
-    font-size: var(--text-metric);
-    overflow-wrap: normal;
+  .platform-statistics {
+    column-gap: 12px;
+    padding-inline: 16px;
+  }
+
+  .platform-workspace .platform-statistics article strong {
+    font-size: var(--text-xl);
+    overflow-wrap: anywhere;
   }
 }

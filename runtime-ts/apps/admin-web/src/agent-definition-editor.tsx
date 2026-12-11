@@ -1498,7 +1498,7 @@ export function AgentDefinitionEditor({
                     >
                       <option value="platform_default">{t("followPlatformSetting")}</option>
                       <option value="enabled">{t("memoryEnabled")}</option>
-                      <option value="disabled">{t("close")}</option>
+                      <option value="disabled">{t(t === zh ? "close" : "notEnabledOption")}</option>
                     </select>
                   </label>
                   {defaultModelSummary && (
@@ -2330,7 +2330,7 @@ export function AgentDefinitionEditor({
                     className={`agent-choice-card${content.memory.mode === "configured" && !content.memory.longTermEnabled ? " is-selected" : ""}`}
                     onClick={() => change("memory", { mode: "configured", longTermEnabled: false })}
                   >
-                    <strong>{t("close")}</strong>
+                    <strong>{t(t === zh ? "close" : "notEnabledOption")}</strong>
                     <span>{t("memoryOffHint")}</span>
                   </button>
                 </div>
@@ -3335,7 +3335,7 @@ export function AgentDefinitionEditor({
             >
               <option value="platform_default">{t("followPlatformSetting")}</option>
               <option value="enabled">{t("enabledSubjectToPlatform")}</option>
-              <option value="disabled">{t("close")}</option>
+              <option value="disabled">{t(t === zh ? "close" : "notEnabledOption")}</option>
             </select>
           </label>
         </div>

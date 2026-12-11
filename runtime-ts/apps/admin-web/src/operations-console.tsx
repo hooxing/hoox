@@ -314,9 +314,9 @@ type MetricRow = AgentMetricsRowDto & {
 
 const metricFilters = (t: AdminTranslate = zh) =>
   [
-    ["agentDefinitionId", "Agent"],
-    ["agentRevisionId", t("version")],
-    ["tenantId", t("workspace")],
+    ["agentDefinitionId", "Agent", t("allAgents")],
+    ["agentRevisionId", t("version"), t("allVersions")],
+    ["tenantId", t("workspace"), t("allWorkspaces")],
   ] as const;
 
 function metricLabel(
@@ -578,7 +578,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             onChange={(event) => setFilters({ ...filters, to: event.target.value })}
           />
         </label>
-        {metricFilters(t).map(([key, label]) => (
+        {metricFilters(t).map(([key, label, allLabel]) => (
           <label key={key} htmlFor={`metrics-${key}`}>
             {label}
             <Select
@@ -586,7 +586,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               aria-label={label}
               allowClear
               showSearch={{ optionFilterProp: "label" }}
-              placeholder={t("allOfType", label)}
+              placeholder={t === zh ? t("allOfType", label) : allLabel}
               value={filters[key] || null}
               onChange={(id: string | undefined) =>
                 setFilters({

@@ -27,7 +27,7 @@ export function IntegrationApiKeysPage({
   readonly api?: IntegrationApi;
 }) {
   return (
-    <IntegrationTenant title="API Key" api={api}>
+    <IntegrationTenant kind="api-keys" api={api}>
       {(tenant, toolbar, creating) => (
         <KeyEditor api={api} tenant={tenant} toolbar={toolbar} creating={creating} />
       )}
@@ -186,7 +186,7 @@ function KeyEditor({
                   <td>
                     <code>{key.prefix}…</code>
                   </td>
-                  <td>{key.scopes.join("、")}</td>
+                  <td>{key.scopes.join(t === zh ? "、" : ", ")}</td>
                   <td>
                     <PlatformDate value={key.lastUsedAt} empty={t("neverUsed")} />
                   </td>

@@ -1,5 +1,14 @@
-export type PreviewCell = { text: string; bold?: boolean; background?: string; color?: string };
+import { LocalError } from "./i18n/message.js";
+import { zhCN } from "./i18n/zh-CN.js";
+export type PreviewCell = {
+  text: string;
+  missingFormulaResult?: true;
+  bold?: boolean;
+  background?: string;
+  color?: string;
+};
 export type PreviewSheet = {
+  defaultName?: true;
   name: string;
   rows: PreviewCell[][];
   merges: { top: number; left: number; bottom: number; right: number }[];
@@ -13,7 +22,7 @@ export function parseDelimited(text: string, delimiter: string): PreviewSheet {
   let quoted = false;
   let count = 0;
   const cell = () => {
-    if (++count > MAX_PREVIEW_CELLS) throw new Error("表格超过 10 万个单元格，请拆分文件后预览。");
+    if (++count > MAX_PREVIEW_CELLS) throw new LocalError("tableCellLimit");
     row.push({ text: value });
     value = "";
   };
@@ -33,12 +42,12 @@ export function parseDelimited(text: string, delimiter: string): PreviewSheet {
       if (ch === "\r" && text[i + 1] === "\n") i++;
     } else value += ch;
   }
-  if (quoted) throw new Error("表格包含未闭合的引号，无法可靠解析。");
+  if (quoted) throw new LocalError("unclosedTableQuote");
   if (value.length > 0 || row.length > 0) {
     cell();
     rows.push(row);
   }
-  return { name: "数据", rows, merges: [] };
+  return { name: zhCN.tableData, defaultName: true, rows, merges: [] };
 }
 
 /** 解压前检查 ZIP 中央目录预算；拒绝加密和 ZIP64，避免在浏览器中无界展开 Office 文件。 */
@@ -51,20 +60,20 @@ export function checkOfficeArchive(bytes: ArrayBuffer): void {
       break;
     }
   }
-  if (end < 0) throw new Error("Office 文件损坏或已加密，无法预览。");
+  if (end < 0) throw new LocalError("officeFileDamaged");
   const count = view.getUint16(end + 10, true);
   let offset = view.getUint32(end + 16, true);
   let total = 0;
-  if (count > 5000 || count === 65535) throw new Error("Office 文件包含过多内容，请拆分后预览。");
+  if (count > 5000 || count === 65535) throw new LocalError("officeFileEntryLimit");
   for (let i = 0; i < count; i++) {
     if (
       offset + 46 > end ||
       view.getUint32(offset, true) !== 0x02014b50 ||
       (view.getUint16(offset + 8, true) & 1) !== 0
     )
-      throw new Error("Office 文件结构不受支持。");
+      throw new LocalError("unsupportedOfficeStructure");
     total += view.getUint32(offset + 24, true);
-    if (total > 96 * 1024 * 1024) throw new Error("Office 文件解压后过大，请拆分后预览。");
+    if (total > 96 * 1024 * 1024) throw new LocalError("officeFileExpandedLimit");
     offset +=
       46 +
       view.getUint16(offset + 28, true) +

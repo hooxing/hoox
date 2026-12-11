@@ -1,7 +1,9 @@
+import type { UiLocale } from "@hoox/ui-theme/locale";
+import { message, type Translate, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import { CalendarClock, LoaderCircle, Pause, Play, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  ApiError,
+  apiErrorCopy,
   type CreateScheduledTaskInput,
   type RuntimeApi,
   type ScheduledTask,
@@ -26,14 +28,16 @@ function localDateTime(date: Date): string {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
 
-function scheduleText(task: ScheduledTask): string {
+function scheduleText(task: ScheduledTask, t: Translate, locale: UiLocale): string {
   const next =
-    task.nextRunAt === undefined ? "无后续执行" : new Date(task.nextRunAt).toLocaleString();
+    task.nextRunAt === undefined
+      ? t("noUpcomingRuns")
+      : new Date(task.nextRunAt).toLocaleString(locale);
   if (task.rrule === undefined) return next;
   const match = /^FREQ=(MINUTELY|HOURLY|DAILY);INTERVAL=(\d+)$/u.exec(task.rrule);
   if (match === null) return `${next} · ${task.rrule}`;
-  const unit = match[1] === "MINUTELY" ? "分钟" : match[1] === "HOURLY" ? "小时" : "天";
-  return `${next} · 每 ${match[2]} ${unit}`;
+  const period = match[1] === "MINUTELY" ? "minutes" : match[1] === "HOURLY" ? "hours" : "days";
+  return t("recurringSchedule", next, t(period, Number(match[2])));
 }
 
 export function AutomationCenterDialog({
@@ -42,6 +46,7 @@ export function AutomationCenterDialog({
   initialThreadId,
   onClose,
 }: AutomationCenterDialogProps) {
+  const { t, text, locale } = useWorkspaceCopy();
   const activeThreads = useMemo(
     () => threads.filter((thread) => thread.status === "active"),
     [threads],
@@ -49,7 +54,7 @@ export function AutomationCenterDialog({
   const [tasks, setTasks] = useState<readonly ScheduledTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Message>();
   const [name, setName] = useState("");
   const [instruction, setInstruction] = useState("");
   const [threadId, setThreadId] = useState(initialThreadId ?? activeThreads[0]?.id ?? "");
@@ -62,7 +67,7 @@ export function AutomationCenterDialog({
     try {
       setTasks(await api.listScheduledTasks());
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "定时任务暂时不可用");
+      setError(apiErrorCopy(reason, "scheduledTasksUnavailable"));
     } finally {
       setLoading(false);
     }
@@ -75,7 +80,7 @@ export function AutomationCenterDialog({
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (threadId === "") {
-      setError("请先创建一个任务对话");
+      setError(message("selectExistingTask"));
       return;
     }
     setMutating("create");
@@ -96,7 +101,7 @@ export function AutomationCenterDialog({
       setName("");
       setInstruction("");
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "创建定时任务失败");
+      setError(apiErrorCopy(reason, "createScheduledTaskError"));
     } finally {
       setMutating(undefined);
     }
@@ -113,7 +118,7 @@ export function AutomationCenterDialog({
           : current.map((item) => (item.id === task.id ? updated : item)),
       );
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "更新定时任务失败");
+      setError(apiErrorCopy(reason, "updateScheduledTaskError"));
     } finally {
       setMutating(undefined);
     }
@@ -129,48 +134,53 @@ export function AutomationCenterDialog({
       >
         <header className="skill-center-header">
           <div>
-            <h2 id="automation-center-title">定时任务</h2>
-            <p>到期后向所选任务对话追加指令，并复用该对话的 Sandbox 与 Workspace。</p>
+            <h2 id="automation-center-title">{t("scheduledTasks")}</h2>
+            <p>{t("scheduledTasksDescription")}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭定时任务">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label={t("closeScheduledTasks")}
+          >
             <X size={18} />
           </button>
         </header>
 
         <form className="automation-create-form" onSubmit={(event) => void create(event)}>
           <label>
-            名称
+            {t("name")}
             <input
               required
               maxLength={120}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="例如：每日项目摘要"
+              placeholder={t("scheduledTaskNameExample")}
             />
           </label>
           <label>
-            目标任务
+            {t("targetTask")}
             <select required value={threadId} onChange={(event) => setThreadId(event.target.value)}>
-              <option value="">请选择</option>
+              <option value="">{t("chooseOption")}</option>
               {activeThreads.map((thread) => (
                 <option key={thread.id} value={thread.id}>
-                  {thread.title} · {new Date(thread.createdAt).toLocaleString()} · {thread.id}
+                  {thread.title} · {new Date(thread.createdAt).toLocaleString(locale)} · {thread.id}
                 </option>
               ))}
             </select>
           </label>
           <label className="automation-instruction">
-            执行指令
+            {t("scheduledTaskInstructions")}
             <textarea
               required
               maxLength={16_384}
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
-              placeholder="描述每次到期后要完成的工作"
+              placeholder={t("scheduledTaskInstructionsPlaceholder")}
             />
           </label>
           <label>
-            首次执行
+            {t("firstRun")}
             <input
               required
               type="datetime-local"
@@ -179,34 +189,36 @@ export function AutomationCenterDialog({
             />
           </label>
           <label>
-            重复
+            {t("repeat")}
             <select
               value={repeat}
               onChange={(event) => setRepeat(event.target.value as typeof repeat)}
             >
-              <option value="none">仅一次</option>
-              <option value="hourly">每小时</option>
-              <option value="daily">每天</option>
+              <option value="none">{t("once")}</option>
+              <option value="hourly">{t("hourly")}</option>
+              <option value="daily">{t("daily")}</option>
             </select>
           </label>
           <button type="submit" disabled={mutating === "create" || activeThreads.length === 0}>
-            {mutating === "create" ? "创建中" : "创建定时任务"}
+            {mutating === "create" ? t("creating") : t("createScheduledTask")}
           </button>
         </form>
 
         {error !== undefined && (
           <div className="skill-center-error" role="alert">
-            {error}
+            {text(error)}
           </div>
         )}
         <div className="automation-list">
           {loading ? (
             <div className="skill-center-empty">
-              <LoaderCircle className="spin" size={20} /> 正在加载定时任务
+              <LoaderCircle className="spin" size={20} />
+              {t("loadingScheduledTasks")}
             </div>
           ) : tasks.length === 0 ? (
             <div className="skill-center-empty">
-              <CalendarClock size={20} /> 暂无定时任务
+              <CalendarClock size={20} />
+              {t("noScheduledTasks")}
             </div>
           ) : (
             tasks.map((task) => (
@@ -216,14 +228,14 @@ export function AutomationCenterDialog({
                     <h3>{task.name}</h3>
                     <span data-status={task.status}>
                       {task.status === "active"
-                        ? "运行中"
+                        ? t("running")
                         : task.status === "paused"
-                          ? "已暂停"
-                          : "已完成"}
+                          ? t("paused")
+                          : t("completed")}
                     </span>
                   </div>
                   <p>{task.instruction}</p>
-                  <small>{scheduleText(task)}</small>
+                  <small>{scheduleText(task, t, locale)}</small>
                 </div>
                 <div className="automation-card-actions">
                   {task.status === "active" && (
@@ -233,7 +245,7 @@ export function AutomationCenterDialog({
                       onClick={() => void mutate(task, { action: "pause" })}
                     >
                       <Pause size={15} />
-                      暂停
+                      {t("pause")}
                     </button>
                   )}
                   {task.status === "paused" && (
@@ -243,7 +255,7 @@ export function AutomationCenterDialog({
                       onClick={() => void mutate(task, { action: "resume" })}
                     >
                       <Play size={15} />
-                      恢复
+                      {t("resume")}
                     </button>
                   )}
                   <button
@@ -253,7 +265,7 @@ export function AutomationCenterDialog({
                     onClick={() => void mutate(task, { action: "delete" })}
                   >
                     <Trash2 size={15} />
-                    删除
+                    {t("delete")}
                   </button>
                 </div>
               </article>

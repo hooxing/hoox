@@ -1,3 +1,4 @@
+import { message, zh, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import {
   ArrowUpRight,
   CalendarClock,
@@ -36,6 +37,7 @@ import {
   readAccountSession,
 } from "./account-access.js";
 import {
+  apiErrorCopy,
   ApiError,
   type ArtifactPreview,
   type AvailableAgent,
@@ -156,7 +158,7 @@ export function deriveThreadTitle(query: string): string {
     .replace(/[`*_#>[\]()]/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
-  if (cleaned.length === 0) return "新任务";
+  if (cleaned.length === 0) return zh("newTask");
   return compactThreadTitle(cleaned, 18);
 }
 
@@ -408,7 +410,7 @@ export function shouldFollowLatest(
   return scrollHeight - scrollTop - clientHeight <= threshold;
 }
 
-function workspaceError(reason: unknown, message: string): ApiError {
+function workspaceError(reason: unknown, message: Message): ApiError {
   return reason instanceof ApiError ? reason : new ApiError(message, 0, true);
 }
 
@@ -427,6 +429,7 @@ function AuthenticatedWorkspace({
   readonly initialTeamId?: string;
   readonly onSignOut: () => void;
 }) {
+  const { t, text } = useWorkspaceCopy();
   const initialCompact = window.matchMedia(compactWorkspaceMedia).matches;
   const { configuration: branding } = useBranding();
   const [state, dispatch] = useReducer(workspaceReducer, initialWorkspaceState);
@@ -757,7 +760,9 @@ function AuthenticatedWorkspace({
         setUserAppFeatures((current) => ({ ...current, teams: false }));
         return;
       }
-      setError(reason instanceof ApiError ? reason : new ApiError("加载团队失败", 0, true));
+      setError(
+        reason instanceof ApiError ? reason : new ApiError(message("loadTeamsError"), 0, true),
+      );
     }
   }, [switchWorkspace, teamWorkspaceApi, teamsEnabled]);
 
@@ -801,7 +806,7 @@ function AuthenticatedWorkspace({
       })
       .catch((reason: unknown) => {
         if (!stopped && !isUnavailableResource(reason))
-          setError(workspaceError(reason, "加载个人任务失败"));
+          setError(workspaceError(reason, message("loadPersonalTasksError")));
       })
       .finally(() => {
         if (!stopped) setPersonalThreadsLoading(false);
@@ -829,7 +834,7 @@ function AuthenticatedWorkspace({
       })
       .catch((reason: unknown) => {
         if (!stopped && !isUnavailableResource(reason))
-          setError(workspaceError(reason, "加载团队任务失败"));
+          setError(workspaceError(reason, message("loadTeamTasksError")));
       })
       .finally(() => {
         if (!stopped) setTeamThreadsLoading(false);
@@ -879,7 +884,7 @@ function AuthenticatedWorkspace({
         if (stopped) return;
         setUserAppDisabled(false);
         setBoundAgent(undefined);
-        setError(workspaceError(reason, "加载用户端配置失败"));
+        setError(workspaceError(reason, message("loadAppSettingsError")));
       });
 
     return () => {
@@ -923,7 +928,7 @@ function AuthenticatedWorkspace({
       if (navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
     } catch (reason) {
       if (isCurrent() && navigationRef.current.isCurrent(expectedNavigation)) {
-        setError(workspaceError(reason, "加载线程失败"));
+        setError(workspaceError(reason, message("loadConversationError")));
       }
     } finally {
       if (isCurrent()) setLoading(false);
@@ -978,7 +983,8 @@ function AuthenticatedWorkspace({
         setRecoveryUi({
           ...request,
           status: "error",
-          error: reason instanceof ApiError ? reason : new ApiError("恢复最新运行失败", 0, true),
+          error:
+            reason instanceof ApiError ? reason : new ApiError(message("recoverRunError"), 0, true),
         });
       })
       .finally(() => window.clearTimeout(loadingTimer));
@@ -1017,7 +1023,7 @@ function AuthenticatedWorkspace({
       } catch (reason) {
         if (stopped || !navigationRef.current.isCurrent(expectedNavigation)) return;
         if (isUnavailableResource(reason)) return;
-        const failure = workspaceError(reason, "查找后续运行失败");
+        const failure = workspaceError(reason, message("discoverNextRunError"));
         setError(failure);
         if (!failure.retryable) return;
         delay = Math.min(delay * 2, 60_000);
@@ -1084,7 +1090,7 @@ function AuthenticatedWorkspace({
       })
       .catch((reason: unknown) => {
         if (!stopped && navigationRef.current.isCurrent(expected))
-          setError(workspaceError(reason, "加载对话历史失败"));
+          setError(workspaceError(reason, message("loadConversationHistoryError")));
       });
     return () => {
       stopped = true;
@@ -1151,7 +1157,7 @@ function AuthenticatedWorkspace({
                   (after, limit) =>
                     currentRunPollRef.current.isCurrent(pollGeneration)
                       ? apiClient.listEvents(threadId, runId, after, limit)
-                      : Promise.reject(new DOMException("Run 已切换", "AbortError")),
+                      : Promise.reject(new DOMException(zh("runChanged"), "AbortError")),
                   eventAfterRef.current,
                   eventAttemptRef.current,
                 )
@@ -1215,7 +1221,7 @@ function AuthenticatedWorkspace({
         }
       } catch (reason) {
         if (!stopped && currentRunPollRef.current.isCurrent(pollGeneration)) {
-          pollError = workspaceError(reason, "轮询运行状态失败");
+          pollError = workspaceError(reason, message("pollRunError"));
           setError(pollError);
           pollingStopped = !pollError.retryable;
           if (pollingStopped) outputController.abort();
@@ -1348,7 +1354,7 @@ function AuthenticatedWorkspace({
         });
       } catch (reason) {
         if (!isCurrent() || isUnavailableResource(reason)) return;
-        const failure = workspaceError(reason, "读取发送回执失败");
+        const failure = workspaceError(reason, message("readSubmissionReceiptError"));
         setError(failure);
         if (!failure.retryable) return;
         delay = Math.min(delay * 2, 60_000);
@@ -1400,7 +1406,8 @@ function AuthenticatedWorkspace({
     setActionLoading(true);
     let createdNewThreadId: string | undefined;
     try {
-      const request = input.trim() || "请处理本轮提供的文件。";
+      // 仅附件任务使用固定请求正文，界面语言不能影响发送给模型的内容。
+      const request = input.trim() || zh("attachmentOnlyPrompt");
       const fileReferences: FileReference[] = [];
       const snapshotAttachments: UploadedResource[] = [];
       for (const draft of referenceDraft.items) {
@@ -1409,7 +1416,7 @@ function AuthenticatedWorkspace({
           const encoded = draft.snapshotDataUrl.split(",")[1] ?? "";
           const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
           snapshot = await apiClient.uploadResource(
-            new File([bytes], `引用区域-${draft.id}.png`, { type: "image/png" }),
+            new File([bytes], zh("referenceScreenshotName", draft.id), { type: "image/png" }),
             draft.id,
           );
           if (!navigationRef.current.isCurrent(expectedNavigation)) return;
@@ -1446,7 +1453,7 @@ function AuthenticatedWorkspace({
           new Set(fileReferences.map((reference) => reference.source.versionId)).size >
         20
       )
-        throw new ApiError("文件与引用合计超过 20 个附件，请减少后发送。", 400, false);
+        throw new ApiError(message("combinedAttachmentLimit"), 400, false);
       let threadId = state.selectedThreadId;
       if (threadId === undefined) {
         const thread = await apiClient.createThread(deriveThreadTitle(request));
@@ -1549,14 +1556,14 @@ function AuthenticatedWorkspace({
   };
   const renamePersonalTask = async (thread: Thread) => {
     const requestedTitle = await ask({
-      title: "重命名个人任务",
-      confirmLabel: "保存",
-      field: { label: "任务名称", initialValue: thread.title },
+      title: message("renamePersonalTask"),
+      confirmLabel: message("save"),
+      field: { label: message("taskName"), initialValue: thread.title },
     });
     if (requestedTitle === null) return;
     const title = requestedTitle.trim();
     if (title.length === 0) {
-      setError(new ApiError("任务名称不能为空", 400, false));
+      setError(new ApiError(message("taskNameRequired"), 400, false));
       return;
     }
     const rename = apiClient.renamePersonalThreadForTenant;
@@ -1570,7 +1577,9 @@ function AuthenticatedWorkspace({
       if (activeTeamId === undefined) dispatch({ type: "threadUpdated", thread: renamed });
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason : new ApiError("重命名任务失败", 0, true));
+      setError(
+        reason instanceof ApiError ? reason : new ApiError(message("renameTaskError"), 0, true),
+      );
     } finally {
       setActionLoading(false);
     }
@@ -1579,12 +1588,12 @@ function AuthenticatedWorkspace({
   const deleteTask = async (thread: Thread, teamId?: string) => {
     if (
       (await ask({
-        title: teamId === undefined ? "删除个人任务" : "删除团队任务",
+        title: teamId === undefined ? message("deletePersonalTask") : message("deleteTeamTask"),
         description:
           teamId === undefined
-            ? `删除“${thread.title}”？任务将从个人任务列表移除。`
-            : `删除“${thread.title}”？删除后，所有团队成员都将看不到这项任务。`,
-        confirmLabel: "删除",
+            ? message("deletePersonalTaskConfirmation", thread.title)
+            : message("deleteTeamTaskConfirmation", thread.title),
+        confirmLabel: message("delete"),
         danger: true,
       })) === null
     )
@@ -1613,7 +1622,9 @@ function AuthenticatedWorkspace({
       }
       setError(undefined);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason : new ApiError("删除任务失败", 0, true));
+      setError(
+        reason instanceof ApiError ? reason : new ApiError(message("deleteTaskError"), 0, true),
+      );
     } finally {
       setActionLoading(false);
     }
@@ -1631,24 +1642,28 @@ function AuthenticatedWorkspace({
       dispatch({ type: "threadCreated", thread: child });
       selectThread(child.id);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason : new ApiError("创建任务分支失败", 0, true));
+      setError(
+        reason instanceof ApiError
+          ? reason
+          : new ApiError(message("createTaskBranchError"), 0, true),
+      );
     } finally {
       setActionLoading(false);
     }
   };
   const publishToTeam = async () => {
     if (teams.length === 0) {
-      setError(new ApiError("请先创建或加入一个团队", 422, false));
+      setError(new ApiError(message("teamRequired"), 422, false));
       return;
     }
     const selectedId =
       teams.length === 1
         ? teams[0]?.id
         : await ask({
-            title: "发布到团队",
-            confirmLabel: "发布",
+            title: message("publishToTeam"),
+            confirmLabel: message("publish"),
             field: {
-              label: "目标团队",
+              label: message("targetTeam"),
               initialValue: teams[0]?.id ?? "",
               choices: teams.map((team) => ({ value: team.id, label: team.displayName })),
             },
@@ -1695,7 +1710,11 @@ function AuthenticatedWorkspace({
         };
         setHistoryFiles((current) => [...current, personalSnapshot]);
       } catch (reason) {
-        setError(reason instanceof ApiError ? reason : new ApiError("导入团队文件失败", 0, true));
+        setError(
+          reason instanceof ApiError
+            ? reason
+            : new ApiError(message("importTeamFileError"), 0, true),
+        );
       } finally {
         setActionLoading(false);
       }
@@ -1719,12 +1738,12 @@ function AuthenticatedWorkspace({
       setActionLoading(false);
     }
   };
-  const openArtifact = async (resolveUrl: () => Promise<string>, fallbackMessage: string) => {
+  const openArtifact = async (resolveUrl: () => Promise<string>, fallbackMessage: Message) => {
     try {
       await openResolvedUrl(() => window.open("about:blank", "_blank"), resolveUrl);
     } catch (reason) {
       if (reason instanceof PopupBlockedError) {
-        setError(new ApiError(reason.message, 0, false));
+        setError(new ApiError(message("popupBlocked"), 0, false));
       } else {
         setError(reason instanceof ApiError ? reason : new ApiError(fallbackMessage, 0, true));
       }
@@ -1741,7 +1760,7 @@ function AuthenticatedWorkspace({
     if (runId === undefined) return;
     await openArtifact(
       () => apiClient.downloadArtifact(threadId, runId, artifactId),
-      "获取下载地址失败",
+      message("getDownloadUrlError"),
     );
   };
   const preview = async (artifactId: string) => {
@@ -1768,11 +1787,11 @@ function AuthenticatedWorkspace({
       if (resolved.kind === "text") {
         setTextPreview(resolved);
       } else {
-        await openArtifact(() => Promise.resolve(resolved.url), "获取预览地址失败");
+        await openArtifact(() => Promise.resolve(resolved.url), message("getPreviewUrlError"));
       }
     } catch (reason) {
       if (navigationRef.current.isCurrent(expectedNavigation))
-        setError(workspaceError(reason, "获取预览地址失败"));
+        setError(workspaceError(reason, message("getPreviewUrlError")));
     }
   };
   const selected = state.threads.find((thread) => thread.id === state.selectedThreadId);
@@ -1831,9 +1850,9 @@ function AuthenticatedWorkspace({
   }, [state.selectedThreadId]);
   if (userAppDisabled) {
     return (
-      <main className="empty primary" aria-label="用户端未开启">
+      <main className="empty primary" aria-label={t("workspaceDisabled")}>
         <h1>404</h1>
-        <p>自带用户端已关闭，当前页面不可访问。</p>
+        <p>{t("workspaceDisabledDescription")}</p>
       </main>
     );
   }
@@ -1860,7 +1879,7 @@ function AuthenticatedWorkspace({
               }}
             >
               <SlidersHorizontal size={17} />
-              个性化
+              {t("personalization")}
             </button>
           )}
           {skillCenterEnabled && skillCenterApi !== undefined && (
@@ -1873,7 +1892,7 @@ function AuthenticatedWorkspace({
               }}
             >
               <Puzzle size={17} />
-              {activeTeam === undefined ? "技能中心" : "团队技能"}
+              {activeTeam === undefined ? t("skillCenter") : t("teamSkills")}
             </button>
           )}
           {scheduledTasksEnabled && automationCenterApi !== undefined && (
@@ -1886,7 +1905,7 @@ function AuthenticatedWorkspace({
               }}
             >
               <CalendarClock size={17} />
-              定时任务
+              {t("scheduledTasks")}
             </button>
           )}
           {cloudDriveEnabled && cloudDriveApi !== undefined && (
@@ -1900,7 +1919,7 @@ function AuthenticatedWorkspace({
               }}
             >
               <Cloud size={17} />
-              云盘
+              {t("drive")}
             </button>
           )}
           {teamsEnabled && teamWorkspaceApi !== undefined && selectedTeam !== undefined && (
@@ -1923,14 +1942,14 @@ function AuthenticatedWorkspace({
               }}
               onNewTeamThread={() => switchWorkspace(selectedTeam.id)}
             >
-              <ThreadNavigation ariaLabel="团队对话列表">
+              <ThreadNavigation ariaLabel={t("teamConversationList")}>
                 {(browsedTeamId === activeTeamId ? loading : teamThreadsLoading) ? (
                   <div className="empty compact">
                     <LoaderCircle className="spin" size={18} />
-                    正在加载团队对话
+                    {t("loadingTeamConversations")}
                   </div>
                 ) : teamThreads.length === 0 ? (
-                  <div className="empty compact">还没有团队对话。</div>
+                  <div className="empty compact">{t("noTeamConversations")}</div>
                 ) : (
                   teamThreads.map((thread) => (
                     <ThreadNavigationRow
@@ -1939,7 +1958,7 @@ function AuthenticatedWorkspace({
                       selected={
                         activeTeamId === selectedTeam.id && thread.id === state.selectedThreadId
                       }
-                      scope="团队"
+                      scope="team"
                       actionLoading={actionLoading}
                       onSelect={() => selectWorkspaceThread(selectedTeam.id, thread.id)}
                       {...(canDeleteTeamThread
@@ -1952,24 +1971,24 @@ function AuthenticatedWorkspace({
             </TeamSidebarSection>
           )}
           <div className="thread-heading">
-            <span>个人任务</span>
+            <span>{t("personalTasks")}</span>
             <span>{visiblePersonalThreads.length}</span>
           </div>
-          <ThreadNavigation ariaLabel="个人任务列表">
+          <ThreadNavigation ariaLabel={t("personalTaskList")}>
             {personalThreadsLoading || (activeTeamId === undefined && loading) ? (
               <div className="empty compact">
                 <LoaderCircle className="spin" size={18} />
-                正在加载会话
+                {t("loadingConversations")}
               </div>
             ) : visiblePersonalThreads.length === 0 ? (
-              <div className="empty compact">创建第一个会话以开始工作。</div>
+              <div className="empty compact">{t("noPersonalConversations")}</div>
             ) : (
               visiblePersonalThreads.map((thread) => (
                 <ThreadNavigationRow
                   key={thread.id}
                   thread={thread}
                   selected={activeTeamId === undefined && thread.id === state.selectedThreadId}
-                  scope="个人"
+                  scope="personal"
                   actionLoading={actionLoading}
                   onSelect={() => selectWorkspaceThread(undefined, thread.id)}
                   {...(apiClient.renamePersonalThreadForTenant === undefined ||
@@ -1984,10 +2003,10 @@ function AuthenticatedWorkspace({
             )}
           </ThreadNavigation>
           {canAccessAdmin && (
-            <a className="workbench-admin-bridge" href="/admin/start" title="前往 Hoox 管理后台">
+            <a className="workbench-admin-bridge" href="/admin/start" title={t("adminLinkTitle")}>
               <span>
-                <strong>进入管理后台</strong>
-                <small>模型、Agent、评测与运行记录</small>
+                <strong>{t("openAdmin")}</strong>
+                <small>{t("adminBridgeDescription")}</small>
               </span>
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
@@ -2028,15 +2047,15 @@ function AuthenticatedWorkspace({
               : { onIgnorePendingInvitation: ignorePendingInvitation })}
             onSignOut={onSignOut}
           />
-          <BrandingFooter />
+          <BrandingFooter label={t("platformLinks")} />
         </NavigationSidebar>
-        <section className="content" aria-label="对话工作区">
+        <section className="content" aria-label={t("conversationWorkspace")}>
           <button
             ref={mobileNavigationToggleRef}
             className="mobile-nav-toggle icon-button"
             type="button"
             onClick={() => setNavigationOpen(true)}
-            aria-label="打开会话导航"
+            aria-label={t("openConversationNavigation")}
             hidden={navigationOpen}
           >
             <PanelLeftOpen size={18} />
@@ -2044,8 +2063,8 @@ function AuthenticatedWorkspace({
           {visibleError && (
             <div role="alert" className="error" aria-live="assertive">
               <span>
-                <strong>操作未完成。</strong>
-                {visibleError.message}
+                <strong>{t("operationIncomplete")}</strong>
+                {text(apiErrorCopy(visibleError, "requestError"))}
               </span>
               {visibleError.retryable && (
                 <button
@@ -2058,8 +2077,8 @@ function AuthenticatedWorkspace({
                       void refreshThreads();
                     }
                   }}
-                  title="重试"
-                  aria-label="重试加载"
+                  title={t("retry")}
+                  aria-label={t("retryLoading")}
                 >
                   <RotateCw size={16} />
                 </button>
@@ -2074,11 +2093,9 @@ function AuthenticatedWorkspace({
                 alt=""
                 aria-hidden="true"
               />
-              <h1>准备好协作了吗？</h1>
+              <h1>{t("teamWorkspaceWelcome")}</h1>
               {activeTeam !== undefined && (
-                <p>
-                  当前将在「{activeTeam.displayName}」中创建新会话，发送首条消息后团队成员可见。
-                </p>
+                <p>{t("teamWorkspaceWelcomeDescription", activeTeam.displayName)}</p>
               )}
               <NewThreadAgentWelcome agent={boundAgent} onSuggestedQuestion={setInput} />
             </div>
@@ -2160,7 +2177,7 @@ function AuthenticatedWorkspace({
             </>
           )}
           {(draftPersistenceFailed || referenceDraft.persistenceFailed) && (
-            <p role="alert">浏览器无法保存草稿，请在刷新前发送或备份未发送的文字和引用。</p>
+            <p role="alert">{t("draftStorageError")}</p>
           )}
           <ConversationComposer
             references={
@@ -2211,7 +2228,7 @@ function AuthenticatedWorkspace({
                     filePreview.source.runId,
                     filePreview.source.artifactId,
                   ),
-                "下载文件失败",
+                message("downloadFileError"),
               )
             }
             onReference={(reference) => {
@@ -2220,7 +2237,7 @@ function AuthenticatedWorkspace({
             }}
             reply={
               <details>
-                <summary>填写修改要求 · {referenceDraft.items.length} 处引用</summary>
+                <summary>{t("revisionRequestReferenceCount", referenceDraft.items.length)}</summary>
                 <DraftFileReferences
                   items={referenceDraft.items}
                   disabled={actionLoading}
@@ -2229,10 +2246,10 @@ function AuthenticatedWorkspace({
                   }
                 />
                 <textarea
-                  aria-label="预览中的修改要求"
+                  aria-label={t("previewRevisionInstructions")}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
-                  placeholder="说明希望如何修改所选内容…"
+                  placeholder={t("previewRevisionPlaceholder")}
                   disabled={actionLoading}
                 />
                 <button
@@ -2240,22 +2257,22 @@ function AuthenticatedWorkspace({
                   disabled={actionLoading || (!input.trim() && referenceDraft.items.length === 0)}
                   onClick={() => void send()}
                 >
-                  发送修改要求
+                  {t("sendRevisionRequest")}
                 </button>
               </details>
             }
           />
         )}
         {textPreview?.kind === "text" && (
-          <dialog className="artifact-text-preview" open aria-label="纯文本交付物预览">
+          <dialog className="artifact-text-preview" open aria-label={t("textDeliverablePreview")}>
             <header>
-              <strong>交付物预览</strong>
+              <strong>{t("deliverablePreview")}</strong>
               <button
                 type="button"
                 className="icon-button"
                 onClick={() => setTextPreview(undefined)}
               >
-                关闭
+                {t("close")}
               </button>
             </header>
             <pre>{textPreview.text}</pre>
@@ -2364,6 +2381,7 @@ function AuthenticatedWorkspace({
 }
 
 export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspaceApi }) {
+  const { t } = useWorkspaceCopy();
   const [accountSession, setAccountSession] = useState<AccountSession | undefined>(() =>
     readAccountSession(window.localStorage),
   );
@@ -2556,7 +2574,7 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
   if (accountSession === undefined && identityRecoveryPending) {
     return (
       <main className="account-access-shell">
-        <p className="empty-state large">正在恢复登录状态…</p>
+        <p className="empty-state large">{t("restoringSignIn")}</p>
       </main>
     );
   }

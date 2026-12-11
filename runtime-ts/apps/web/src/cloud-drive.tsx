@@ -1,3 +1,5 @@
+import type { UiLocale } from "@hoox/ui-theme/locale";
+import { message, type Translate, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import { FileTypeIcon } from "./file-type-icon.js";
 import { ChevronDown, ChevronRight, Download, LoaderCircle, Plus, Search, X } from "lucide-react";
 import {
@@ -9,7 +11,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { ApiError, type HistoryFile, type HistoryFilePage, type RuntimeApi } from "./api.js";
+import { apiErrorCopy, type HistoryFile, type HistoryFilePage, type RuntimeApi } from "./api.js";
 import { openResolvedUrl } from "./popup.js";
 import { formatArtifactSize, formatArtifactType } from "./workspace-view.js";
 
@@ -75,6 +77,7 @@ export function CloudDriveDialog({
   readonly onSwitchTeam?: (teamId: string) => void;
   readonly onClose: () => void;
 }) {
+  const { t } = useWorkspaceCopy();
   const [activeTab, setActiveTab] = useState<"personal" | "team">("personal");
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -121,13 +124,13 @@ export function CloudDriveDialog({
     () => [
       {
         id: "personal",
-        name: "个人云盘",
+        name: "",
         api,
         ...(onSelectFile === undefined ? {} : { onSelectFile }),
       },
       ...teams.map((team) => ({
         id: `team:${team.id}`,
-        name: `${team.name}云盘`,
+        name: team.name,
         api: team.api,
         ...(team.selectable !== true || onSelectTeamFile === undefined
           ? {}
@@ -196,14 +199,15 @@ export function CloudDriveDialog({
       >
         <header className="skill-center-header">
           <div>
-            <h2 id="cloud-drive-title">云盘</h2>
-            <p>
-              {hasTeams
-                ? "统一搜索个人与团队文件，浏览时仍保持各空间的权限边界。"
-                : "搜索和浏览个人云盘文件。"}
-            </p>
+            <h2 id="cloud-drive-title">{t("drive")}</h2>
+            <p>{hasTeams ? t("allDrivesDescription") : t("personalDriveDescription")}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭云盘">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label={t("closeDrive")}
+          >
             <X size={18} />
           </button>
         </header>
@@ -219,22 +223,22 @@ export function CloudDriveDialog({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={hasTeams ? "搜索个人及团队文件" : "搜索个人文件"}
-              aria-label={hasTeams ? "搜索个人及团队文件" : "搜索个人文件"}
+              placeholder={hasTeams ? t("searchPersonalAndTeamFiles") : t("searchPersonalFiles")}
+              aria-label={hasTeams ? t("searchPersonalAndTeamFiles") : t("searchPersonalFiles")}
             />
-            <button type="submit">搜索</button>
+            <button type="submit">{t("search")}</button>
           </div>
           {hasTeams && (
             <label className="cloud-drive-search-scope">
-              <span>搜索范围</span>
+              <span>{t("searchScope")}</span>
               <select
                 value={searchScope}
-                aria-label="搜索范围"
+                aria-label={t("searchScope")}
                 onChange={(event) => setSearchScope(event.target.value as CloudDriveSearchScope)}
               >
-                <option value="all">全部空间</option>
-                <option value="personal">仅个人云盘</option>
-                <option value="teams">全部团队</option>
+                <option value="all">{t("allWorkspaces")}</option>
+                <option value="personal">{t("personalDriveOnly")}</option>
+                <option value="teams">{t("allTeams")}</option>
                 {teams.map((team) => (
                   <option key={team.id} value={`team:${team.id}`}>
                     {team.name}
@@ -245,7 +249,7 @@ export function CloudDriveDialog({
           )}
         </form>
         {hasTeams && (
-          <div className="cloud-drive-tabs" role="tablist" aria-label="云盘空间">
+          <div className="cloud-drive-tabs" role="tablist" aria-label={t("driveWorkspaces")}>
             <button
               type="button"
               role="tab"
@@ -253,7 +257,7 @@ export function CloudDriveDialog({
               className={activeTab === "personal" && !submittedQuery ? "is-active" : undefined}
               onClick={() => selectTab("personal")}
             >
-              个人云盘
+              {t("personalDrive")}
             </button>
             <button
               type="button"
@@ -262,9 +266,9 @@ export function CloudDriveDialog({
               className={activeTab === "team" && !submittedQuery ? "is-active" : undefined}
               onClick={() => selectTab("team")}
             >
-              团队云盘
+              {t("teamDrive")}
             </button>
-            {submittedQuery && <span>“{submittedQuery}”的搜索结果</span>}
+            {submittedQuery && <span>{t("searchResultsFor", submittedQuery)}</span>}
           </div>
         )}
         <div className="cloud-drive-content">
@@ -278,17 +282,17 @@ export function CloudDriveDialog({
             <CloudDrivePanel
               api={api}
               showSearch={false}
-              ariaLabel="个人云盘历史文件"
+              ariaLabel={t("personalDriveHistory")}
               selectedFiles={selectedFiles}
               {...(onSelectFile === undefined ? {} : { onSelectFile })}
             />
           ) : (
             <section className="cloud-drive-team-view">
               <label className="cloud-drive-team-selector">
-                <span>当前团队</span>
+                <span>{t("currentTeam")}</span>
                 <select
                   value={selectedTeam.id}
-                  aria-label="选择团队"
+                  aria-label={t("selectTeam")}
                   onChange={(event) => onSwitchTeam?.(event.target.value)}
                 >
                   {teams.map((team) => (
@@ -301,7 +305,7 @@ export function CloudDriveDialog({
               <CloudDrivePanel
                 api={selectedTeam.api}
                 showSearch={false}
-                ariaLabel={`${selectedTeam.name}云盘历史文件`}
+                ariaLabel={t("namedDriveHistory", selectedTeam.name)}
                 selectedFiles={selectedFiles}
                 {...(selectedTeam.selectable !== true || onSelectTeamFile === undefined
                   ? {}
@@ -322,7 +326,7 @@ export function CloudDrivePanel({
   selectedFiles = [],
   onSelectFile,
   showSearch = true,
-  ariaLabel = "云盘历史文件",
+  ariaLabel,
 }: {
   readonly api: CloudDriveApi;
   readonly selectedFiles?: readonly HistoryFile[];
@@ -330,6 +334,7 @@ export function CloudDrivePanel({
   readonly showSearch?: boolean;
   readonly ariaLabel?: string;
 }) {
+  const { t, text, locale } = useWorkspaceCopy();
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [page, setPage] = useState<HistoryFilePage>();
@@ -337,7 +342,7 @@ export function CloudDrivePanel({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Message>();
 
   const load = useCallback(
     async (options: Parameters<CloudDriveApi["listHistoryFiles"]>[0], append: boolean) => {
@@ -349,7 +354,7 @@ export function CloudDrivePanel({
         setTasks((current) => (append ? mergeTasks(current, incoming.items) : incoming.items));
         if (!append) setExpanded(new Set(incoming.items.slice(0, 1).map((task) => task.threadId)));
       } catch (reason) {
-        setError(reason instanceof ApiError ? reason.message : "历史文件暂时不可用");
+        setError(apiErrorCopy(reason, "fileHistoryUnavailable"));
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -394,50 +399,52 @@ export function CloudDrivePanel({
     page?.next !== undefined || (page?.hasOlder && page.range.activeAfter !== undefined);
 
   return (
-    <section className="cloud-drive-panel" aria-label={ariaLabel}>
+    <section className="cloud-drive-panel" aria-label={ariaLabel ?? t("driveHistory")}>
       {showSearch && (
         <form className="skill-search cloud-drive-search" onSubmit={submitSearch}>
           <Search size={17} aria-hidden="true" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索任务或文件"
-            aria-label="搜索历史文件"
+            placeholder={t("searchTasksOrFiles")}
+            aria-label={t("searchFileHistory")}
           />
-          <button type="submit">搜索</button>
+          <button type="submit">{t("search")}</button>
         </form>
       )}
       <div className="cloud-drive-summary">
         <span>
-          {page?.range.activeBefore === undefined
-            ? "默认显示最近六个月活跃任务"
-            : "正在浏览更早任务"}
+          {page?.range.activeBefore === undefined ? t("recentTaskWindow") : t("browsingOlderTasks")}
         </span>
-        <span>{tasks.reduce((sum, task) => sum + task.files.length, 0)} 个文件</span>
+        <span>
+          {t(
+            "fileCount",
+            tasks.reduce((sum, task) => sum + task.files.length, 0),
+          )}
+        </span>
       </div>
       {error !== undefined && (
         <div className="skill-center-error" role="alert">
-          {error}
+          {text(error)}
         </div>
       )}
       <div className="cloud-drive-list">
         {loading ? (
           <div className="skill-center-empty">
-            <LoaderCircle className="spin" size={20} /> 正在加载历史文件
+            <LoaderCircle className="spin" size={20} />
+            {t("loadingFileHistory")}
           </div>
         ) : tasks.length === 0 ? (
           <div className="skill-center-empty">
             <div>
-              <div>{submittedQuery ? "没有匹配的历史文件" : "最近还没有可用文件"}</div>
-              {!submittedQuery && error === undefined && (
-                <small>在云盘找不到交付文件时，可回到原对话预览或下载。</small>
-              )}
+              <div>{submittedQuery ? t("noMatchingHistoryFiles") : t("noRecentFiles")}</div>
+              {!submittedQuery && error === undefined && <small>{t("missingFileHint")}</small>}
             </div>
           </div>
         ) : (
           groups.map((group) => (
             <section className="cloud-drive-month" key={group.key}>
-              <h3>{group.label}</h3>
+              <h3>{monthLabel(group.key, locale, t)}</h3>
               {group.tasks.map((task) => {
                 const isExpanded = expanded.has(task.threadId);
                 return (
@@ -452,7 +459,7 @@ export function CloudDrivePanel({
                       <span>
                         <strong>{task.name}</strong>
                         <small>
-                          {formatDate(task.lastFileAt)} · {task.fileCount} 个文件
+                          {t("datedFileCount", formatDate(task.lastFileAt, locale), task.fileCount)}
                         </small>
                       </span>
                     </button>
@@ -466,19 +473,19 @@ export function CloudDrivePanel({
                               <span className="cloud-file-meta">
                                 <strong title={file.entryName}>{file.entryName}</strong>
                                 <small>
-                                  {formatArtifactType(file.mediaType, file.entryName)} ·{" "}
-                                  {formatArtifactSize(file.sizeBytes)}
+                                  {formatArtifactType(file.mediaType, file.entryName, t)} ·{" "}
+                                  {formatArtifactSize(file.sizeBytes, locale)}
                                 </small>
                               </span>
                               <button
                                 type="button"
                                 className="cloud-file-action"
-                                aria-label={`下载 ${file.entryName}`}
+                                aria-label={t("downloadNamedFile", file.entryName)}
                                 onClick={() =>
                                   void openResolvedUrl(
                                     () => window.open("about:blank", "_blank"),
                                     () => api.downloadHistoryFile(file),
-                                  ).catch(() => setError("下载历史文件失败"))
+                                  ).catch(() => setError(message("downloadHistoryFileError")))
                                 }
                               >
                                 <Download size={15} />
@@ -487,12 +494,12 @@ export function CloudDrivePanel({
                                 <button
                                   type="button"
                                   className="cloud-file-action is-primary"
-                                  aria-label={`加入当前输入 ${file.entryName}`}
+                                  aria-label={t("addNamedFileToComposer", file.entryName)}
                                   disabled={isSelected}
                                   onClick={() => onSelectFile(file)}
                                 >
                                   <Plus size={15} />
-                                  {isSelected ? "已添加" : "添加"}
+                                  {isSelected ? t("added") : t("add")}
                                 </button>
                               )}
                             </li>
@@ -514,11 +521,15 @@ export function CloudDrivePanel({
           disabled={loadingMore}
           onClick={loadMore}
         >
-          {loadingMore ? "加载中…" : page?.next !== undefined ? "加载更多任务" : "加载更早任务"}
+          {loadingMore ? t("loading") : page?.next !== undefined ? t("moreTasks") : t("olderTasks")}
         </button>
       )}
     </section>
   );
+}
+
+function searchSourceName(source: CloudDriveSearchSource, t: Translate): string {
+  return source.id === "personal" ? t("personalDrive") : t("namedDrive", source.name);
 }
 
 function CloudDriveSearchResults({
@@ -530,11 +541,12 @@ function CloudDriveSearchResults({
   readonly sources: readonly CloudDriveSearchSource[];
   readonly selectedFiles: readonly HistoryFile[];
 }) {
+  const { t, locale } = useWorkspaceCopy();
   const [results, setResults] = useState<
     readonly Readonly<{
       readonly source: CloudDriveSearchSource;
       readonly page?: HistoryFilePage;
-      readonly error?: string;
+      readonly error?: Message;
     }>[]
   >([]);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -558,7 +570,7 @@ function CloudDriveSearchResults({
     }
     return [...byMonth.entries()].map(([key, items]) => ({
       key,
-      label: monthLabel(key),
+
       tasks: items,
     }));
   }, [tasks]);
@@ -584,7 +596,7 @@ function CloudDriveSearchResults({
         } catch (reason) {
           return {
             source,
-            error: reason instanceof ApiError ? reason.message : "搜索暂时不可用",
+            error: apiErrorCopy(reason, "searchUnavailable"),
           };
         }
       }),
@@ -610,7 +622,7 @@ function CloudDriveSearchResults({
   }, [query, sources]);
 
   if (sources.length === 0) {
-    return <div className="skill-center-empty">当前搜索范围没有可访问的空间。</div>;
+    return <div className="skill-center-empty">{t("noSearchableWorkspaces")}</div>;
   }
   const failed = results.filter((result) => result.error !== undefined);
   const fileCount = tasks.reduce((sum, item) => sum + item.task.files.length, 0);
@@ -646,7 +658,7 @@ function CloudDriveSearchResults({
         } catch (reason) {
           return {
             ...result,
-            error: reason instanceof ApiError ? reason.message : "加载更多结果失败",
+            error: apiErrorCopy(reason, "moreSearchResultsError"),
           };
         }
       }),
@@ -657,27 +669,31 @@ function CloudDriveSearchResults({
     }
   };
   return (
-    <section className="cloud-drive-search-results" aria-label="跨空间文件搜索结果">
+    <section className="cloud-drive-search-results" aria-label={t("crossWorkspaceSearchResults")}>
       <div className="cloud-drive-search-summary">
-        <span>已搜索 {sources.length} 个空间</span>
-        <span>{fileCount} 个文件</span>
+        <span>{t("searchedWorkspaceCount", sources.length)}</span>
+        <span>{t("fileCount", fileCount)}</span>
       </div>
       {failed.length > 0 && (
         <div className="skill-center-error" role="alert">
-          {failed.map((result) => result.source.name).join("、")}搜索失败，其他空间结果仍可用。
+          {failed
+            .map(({ source }) => searchSourceName(source, t))
+            .join(locale === "zh-CN" ? "、" : ", ")}
+          {t("partialSearchError")}
         </div>
       )}
       <div className="cloud-drive-search-list">
         {loading ? (
           <div className="skill-center-empty">
-            <LoaderCircle className="spin" size={20} /> 正在搜索文件
+            <LoaderCircle className="spin" size={20} />
+            {t("searchingFiles")}
           </div>
         ) : tasks.length === 0 ? (
-          <div className="skill-center-empty">所选范围内没有匹配的历史文件</div>
+          <div className="skill-center-empty">{t("noMatchingFilesInScope")}</div>
         ) : (
           groups.map((group) => (
             <section className="cloud-drive-month" key={group.key}>
-              <h3>{group.label}</h3>
+              <h3>{monthLabel(group.key, locale, t)}</h3>
               {group.tasks.map(({ source, task }) => {
                 const taskKey = `${source.id}:${task.threadId}`;
                 const isExpanded = expanded.has(taskKey);
@@ -693,7 +709,12 @@ function CloudDriveSearchResults({
                       <span>
                         <strong>{task.name}</strong>
                         <small>
-                          {source.name} · {formatDate(task.lastFileAt)} · {task.fileCount} 个文件
+                          {t(
+                            "scopedDatedFileCount",
+                            searchSourceName(source, t),
+                            formatDate(task.lastFileAt, locale),
+                            task.fileCount,
+                          )}
                         </small>
                       </span>
                     </button>
@@ -707,14 +728,18 @@ function CloudDriveSearchResults({
                               <span className="cloud-file-meta">
                                 <strong title={file.entryName}>{file.entryName}</strong>
                                 <small>
-                                  {formatArtifactType(file.mediaType, file.entryName)} ·{" "}
-                                  {formatArtifactSize(file.sizeBytes)}
+                                  {formatArtifactType(file.mediaType, file.entryName, t)} ·{" "}
+                                  {formatArtifactSize(file.sizeBytes, locale)}
                                 </small>
                               </span>
                               <button
                                 type="button"
                                 className="cloud-file-action"
-                                aria-label={`下载 ${source.name}中的${file.entryName}`}
+                                aria-label={t(
+                                  "downloadWorkspaceFile",
+                                  searchSourceName(source, t),
+                                  file.entryName,
+                                )}
                                 onClick={() =>
                                   void openResolvedUrl(
                                     () => window.open("about:blank", "_blank"),
@@ -728,12 +753,16 @@ function CloudDriveSearchResults({
                                 <button
                                   type="button"
                                   className="cloud-file-action is-primary"
-                                  aria-label={`加入当前输入 ${source.name}中的${file.entryName}`}
+                                  aria-label={t(
+                                    "addWorkspaceFileToComposer",
+                                    searchSourceName(source, t),
+                                    file.entryName,
+                                  )}
                                   disabled={isSelected}
                                   onClick={() => source.onSelectFile?.(file)}
                                 >
                                   <Plus size={15} />
-                                  {isSelected ? "已添加" : "添加"}
+                                  {isSelected ? t("added") : t("add")}
                                 </button>
                               )}
                             </li>
@@ -755,7 +784,7 @@ function CloudDriveSearchResults({
           disabled={loadingMore}
           onClick={() => void loadMore()}
         >
-          {loadingMore ? "加载中…" : "加载更多搜索结果"}
+          {loadingMore ? t("loading") : t("moreSearchResults")}
         </button>
       )}
     </section>
@@ -789,18 +818,25 @@ function groupTasksByMonth(tasks: HistoryFilePage["items"]) {
   }
   return [...groups.entries()].map(([key, items]) => ({
     key,
-    label: monthLabel(key),
+
     tasks: items,
   }));
 }
 
-function monthLabel(key: string): string {
-  const [year, month] = key.split("-");
-  return `${year} 年 ${Number(month)} 月`;
+function monthLabel(key: string, locale: UiLocale, t: Translate): string {
+  if (locale === "zh-CN") {
+    const [year, month] = key.split("-");
+    return t("monthAndYear", year, Number(month));
+  }
+  return new Intl.DateTimeFormat(locale, {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${key}-01T00:00:00Z`));
 }
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(
+function formatDate(value: string, locale: UiLocale): string {
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(
     new Date(value),
   );
 }

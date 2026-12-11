@@ -1,3 +1,4 @@
+import { useWorkspaceCopy, type Translate, zh } from "./i18n/copy.js";
 import { FileTypeIcon } from "./file-type-icon.js";
 import { createContext, useContext, useMemo, useReducer } from "react";
 import { X } from "lucide-react";
@@ -14,12 +15,28 @@ export const FilePreviewContext = createContext<
   { open: (source: FileSource, selection?: FileSelection) => void } | undefined
 >(undefined);
 
+export function fileReferenceLabel(selection: FileSelection, t: Translate): string {
+  if (t === zh || selection.kind === "cells") return fileSelectionLabel(selection);
+  switch (selection.kind) {
+    case "page":
+      return t("pageNumber", selection.page);
+    case "region":
+      return t("regionOnPage", selection.page);
+    case "text":
+      if (selection.lineStart !== undefined) {
+        return t("linesInFile", selection.lineStart, selection.lineEnd ?? selection.lineStart);
+      }
+      return selection.page === undefined ? t("textSelection") : t("textOnPage", selection.page);
+  }
+}
+
 export function MessageFileReferences({ text }: { text: string }) {
+  const { t } = useWorkspaceCopy();
   const context = useContext(FilePreviewContext);
   const parsed = readFileReferences(text);
   if (parsed.references.length === 0) return null;
   return (
-    <ul className="file-reference-list" aria-label="引用的文件区域">
+    <ul className="file-reference-list" aria-label={t("referencedFileAreas")}>
       {parsed.references.map((reference, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: 已发送消息的引用顺序不可变，同一选区允许重复出现。
         <li key={`${index}:${reference.source.artifactId}`}>
@@ -31,9 +48,9 @@ export function MessageFileReferences({ text }: { text: string }) {
             <strong>
               {index + 1}. {reference.source.name}
             </strong>
-            <span>{fileSelectionLabel(reference.selection)}</span>
+            <span>{fileReferenceLabel(reference.selection, t)}</span>
             {"quote" in reference.selection && <q>{reference.selection.quote.slice(0, 160)}</q>}
-            <small>查看引用版本及位置</small>
+            <small>{t("viewReferenceVersionAndLocation")}</small>
           </button>
         </li>
       ))}
@@ -50,10 +67,11 @@ export function DraftFileReferences({
   disabled: boolean;
   onRemove: (id: string) => void;
 }) {
+  const { t } = useWorkspaceCopy();
   const context = useContext(FilePreviewContext);
   if (items.length === 0) return null;
   return (
-    <ul className="file-reference-list is-draft" aria-label="待发送引用">
+    <ul className="file-reference-list is-draft" aria-label={t("pendingReferences")}>
       {items.map((item, index) => (
         <li key={item.id}>
           <button
@@ -62,7 +80,7 @@ export function DraftFileReferences({
             onClick={() => context?.open(item.reference.source, item.reference.selection)}
           >
             {item.snapshotDataUrl ? (
-              <img src={item.snapshotDataUrl} alt="引用区域" />
+              <img src={item.snapshotDataUrl} alt={t("referencedArea")} />
             ) : (
               <FileTypeIcon
                 name={item.reference.source.name}
@@ -76,19 +94,19 @@ export function DraftFileReferences({
               title={
                 "quote" in item.reference.selection
                   ? item.reference.selection.quote
-                  : fileSelectionLabel(item.reference.selection)
+                  : fileReferenceLabel(item.reference.selection, t)
               }
             >
               {"quote" in item.reference.selection
                 ? item.reference.selection.quote.slice(0, 160)
-                : fileSelectionLabel(item.reference.selection)}
+                : fileReferenceLabel(item.reference.selection, t)}
             </span>
           </button>
           <button
             type="button"
             className="reference-remove"
             disabled={disabled}
-            aria-label={`移除引用 ${index + 1}`}
+            aria-label={t("removeNamedReference", index + 1)}
             onClick={() => onRemove(item.id)}
           >
             <X size={14} aria-hidden="true" />

@@ -1,3 +1,5 @@
+import { message, useWorkspaceCopy, type Message, zh } from "./i18n/copy.js";
+import { LanguageSwitch } from "@hoox/ui-theme/locale";
 import { BrandingFooter, BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   ArrowUpRight,
@@ -13,7 +15,12 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
-import type { PendingTeamEmailInvitationDto, TeamCapabilities, TeamSummary } from "./api.js";
+import {
+  apiErrorCopy,
+  type PendingTeamEmailInvitationDto,
+  type TeamCapabilities,
+  type TeamSummary,
+} from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { teamErrorMessage, teamMonogram, teamRoleLabel } from "./team-display.js";
 
@@ -169,15 +176,22 @@ function accountErrorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-function accountErrorMessage(error: unknown, mode: "login" | "register"): string {
+function accountErrorMessage(error: unknown, mode: "login" | "register"): Message {
   const status =
     typeof error === "object" && error !== null && "status" in error
       ? Number((error as { readonly status?: unknown }).status)
       : 0;
-  if (status === 401) return "邮箱或密码不正确";
-  if (status === 409) return "该邮箱已注册，请直接登录";
-  if (status === 400) return "账号信息格式不正确";
-  return mode === "login" ? "登录失败，请稍后重试" : "注册失败，请稍后重试";
+  const fallback = mode === "login" ? "signInError" : "registrationError";
+  const legacyCopy =
+    status === 401
+      ? "invalidCredentials"
+      : status === 409
+        ? "emailAlreadyRegistered"
+        : status === 400
+          ? "invalidAccountDetails"
+          : fallback;
+  const englishCopy = apiErrorCopy(error, fallback);
+  return { ...englishCopy, chinese: zh(legacyCopy) };
 }
 
 export function AccountAccess({
@@ -197,6 +211,7 @@ export function AccountAccess({
   readonly socialCallbackPath?: string;
   readonly onAuthenticated: (session: AccountSession) => void;
 }) {
+  const { t, text } = useWorkspaceCopy();
   const [mode, setMode] = useState<"login" | "register">("login");
   const { configuration: branding } = useBranding();
   const [method, setMethod] = useState<"email" | "phone">("email");
@@ -218,7 +233,7 @@ export function AccountAccess({
   const [phoneNumber, setPhoneNumber] = useState("");
   const [phoneCode, setPhoneCode] = useState("");
   const [phoneCodeSent, setPhoneCodeSent] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Message>();
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -264,11 +279,11 @@ export function AccountAccess({
     setError(undefined);
     if (emailVerificationPending) {
       if (emailVerificationCode.trim().length === 0) {
-        setError("请输入邮箱验证码");
+        setError(message("enterEmailCode"));
         return;
       }
       if (api.verifyEmailOtp === undefined) {
-        setError("邮箱验证服务不可用");
+        setError(message("emailVerificationUnavailable"));
         return;
       }
       setSubmitting(true);
@@ -279,7 +294,11 @@ export function AccountAccess({
           typeof reason === "object" && reason !== null && "status" in reason
             ? Number((reason as { readonly status?: unknown }).status)
             : 0;
-        setError(status === 400 ? "验证码无效或已过期" : accountErrorMessage(reason, "register"));
+        setError(
+          status === 400
+            ? message("invalidVerificationCode")
+            : accountErrorMessage(reason, "register"),
+        );
       } finally {
         setSubmitting(false);
       }
@@ -288,7 +307,7 @@ export function AccountAccess({
     if (method === "phone") {
       const normalizedPhone = phoneNumber.trim();
       if (!/^\+[1-9][0-9]{7,14}$/u.test(normalizedPhone)) {
-        setError("请输入带国家区号的手机号，例如 +8613800138000");
+        setError(message("enterInternationalPhone"));
         return;
       }
       setSubmitting(true);
@@ -299,7 +318,7 @@ export function AccountAccess({
           setPhoneCodeSent(true);
         } else {
           if (api.verifyPhoneOtp === undefined || phoneCode.trim().length === 0) {
-            setError("请输入短信验证码");
+            setError(message("enterSmsCode"));
             return;
           }
           authenticate(await api.verifyPhoneOtp(normalizedPhone, phoneCode.trim()));
@@ -314,19 +333,19 @@ export function AccountAccess({
 
     const normalizedEmail = normalizeEmail(email);
     if (normalizedEmail.length < 3 || !normalizedEmail.includes("@")) {
-      setError("请输入有效邮箱");
+      setError(message("enterValidEmail"));
       return;
     }
     if (password.length < 8) {
-      setError("密码至少需要 8 个字符");
+      setError(message("passwordMinimum"));
       return;
     }
     if (mode === "register" && displayName.trim().length < 2) {
-      setError("用户名至少需要 2 个字符");
+      setError(message("nameMinimum"));
       return;
     }
     if (mode === "register" && password !== confirmation) {
-      setError("两次输入的密码不一致");
+      setError(message("passwordMismatch"));
       return;
     }
     setSubmitting(true);
@@ -342,7 +361,7 @@ export function AccountAccess({
           setEmailVerificationCodeSent(result.emailVerificationCodeSent);
           setEmailVerificationResendCooldown(60);
           if (!result.emailVerificationCodeSent) {
-            setError("账号已创建，但首次发送状态未确认；若未收到验证码，请稍后重新发送");
+            setError(message("initialEmailCodeUnconfirmed"));
           }
           return;
         }
@@ -368,7 +387,7 @@ export function AccountAccess({
       ) {
         setEmailVerificationPending(true);
         setEmailVerificationCodeSent(false);
-        setError("该邮箱尚未验证，请先发送并填写验证码");
+        setError(message("verifyEmailFirst"));
       } else {
         setError(accountErrorMessage(reason, mode));
       }
@@ -379,7 +398,7 @@ export function AccountAccess({
 
   const resendEmailVerificationCode = async () => {
     if (api.resendEmailVerificationOtp === undefined) {
-      setError("邮箱验证服务不可用");
+      setError(message("emailVerificationUnavailable"));
       return;
     }
     setSubmitting(true);
@@ -395,7 +414,7 @@ export function AccountAccess({
           : 0;
       if (status === 429) {
         setEmailVerificationResendCooldown(60);
-        setError("发送过于频繁，请在倒计时结束后重试");
+        setError(message("emailResendRateLimit"));
       } else {
         setError(accountErrorMessage(reason, "register"));
       }
@@ -436,6 +455,7 @@ export function AccountAccess({
   return (
     <main className="account-access-shell">
       <section className="account-access-card" aria-labelledby="account-access-title">
+        <LanguageSwitch />
         <BrandLogo
           showName={false}
           className="account-access-brand"
@@ -451,21 +471,22 @@ export function AccountAccess({
                 : `${branding.productName} WORKSPACE`)}
           </span>
           <h1 id="account-access-title">
-            {headingOverride?.title ?? (mode === "login" ? "欢迎回来" : "创建你的账号")}
+            {headingOverride?.title ??
+              (mode === "login" ? t("welcomeBack") : t("createYourAccount"))}
           </h1>
           <p>
             {headingOverride?.subtitle ??
-              (mode === "login" ? "登录后继续处理你的任务。" : "注册后会创建独立的个人空间。")}
+              (mode === "login" ? t("signInSubtitle") : t("registrationSubtitle"))}
           </p>
         </div>
-        <div className="account-access-tabs" role="tablist" aria-label="账号操作">
+        <div className="account-access-tabs" role="tablist" aria-label={t("accountActions")}>
           <button
             type="button"
             role="tab"
             aria-selected={mode === "login"}
             onClick={() => switchMode("login")}
           >
-            登录
+            {t("signIn")}
           </button>
           {configuration.registrationEnabled && configuration.emailPasswordEnabled && (
             <button
@@ -474,7 +495,7 @@ export function AccountAccess({
               aria-selected={mode === "register"}
               onClick={() => switchMode("register")}
             >
-              注册
+              {t("signUp")}
             </button>
           )}
         </div>
@@ -485,14 +506,14 @@ export function AccountAccess({
               className={method === "email" ? "active" : ""}
               onClick={() => setMethod("email")}
             >
-              邮箱
+              {t("email")}
             </button>
             <button
               type="button"
               className={method === "phone" ? "active" : ""}
               onClick={() => setMethod("phone")}
             >
-              手机号
+              {t("phoneNumber")}
             </button>
           </div>
         )}
@@ -505,15 +526,17 @@ export function AccountAccess({
                     <MailCheck size={20} />
                   </span>
                   <div>
-                    <strong>查收邮箱验证码</strong>
+                    <strong>{t("checkEmailCode")}</strong>
                     <p>
-                      {emailVerificationCodeSent ? "验证码已发送至" : "账号正在等待验证"}
+                      {emailVerificationCodeSent
+                        ? t("emailCodeSentTo")
+                        : t("emailAwaitingVerification")}
                       <b>{normalizeEmail(email)}</b>
                     </p>
                   </div>
                 </div>
                 <label className="account-email-otp-field">
-                  邮箱验证码
+                  {t("emailVerificationCode")}
                   <input
                     inputMode="numeric"
                     autoComplete="one-time-code"
@@ -525,7 +548,7 @@ export function AccountAccess({
                         event.target.value.replace(/[^0-9]/gu, "").slice(0, 6),
                       )
                     }
-                    placeholder="请输入 6 位验证码"
+                    placeholder={t("enterSixDigitCode")}
                   />
                 </label>
               </>
@@ -533,17 +556,17 @@ export function AccountAccess({
               <>
                 {mode === "register" && (
                   <label>
-                    用户名
+                    {t("displayName")}
                     <input
                       autoComplete="name"
                       value={displayName}
                       onChange={(event) => setDisplayName(event.target.value)}
-                      placeholder="你的名字"
+                      placeholder={t("yourName")}
                     />
                   </label>
                 )}
                 <label>
-                  邮箱
+                  {t("email")}
                   <input
                     type="email"
                     autoComplete="email"
@@ -553,24 +576,24 @@ export function AccountAccess({
                   />
                 </label>
                 <label>
-                  密码
+                  {t("password")}
                   <input
                     type="password"
                     autoComplete={mode === "login" ? "current-password" : "new-password"}
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
-                    placeholder="至少 8 个字符"
+                    placeholder={t("eightCharactersMinimum")}
                   />
                 </label>
                 {mode === "register" && (
                   <label>
-                    确认密码
+                    {t("confirmPassword")}
                     <input
                       type="password"
                       autoComplete="new-password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}
-                      placeholder="再次输入密码"
+                      placeholder={t("pleaseWait")}
                     />
                   </label>
                 )}
@@ -578,17 +601,17 @@ export function AccountAccess({
             )}
             {error !== undefined && (
               <div className="account-access-error" role="alert">
-                {error}
+                {text(error)}
               </div>
             )}
             <button className="account-access-submit" type="submit" disabled={submitting}>
               {submitting
-                ? "请稍候…"
+                ? t("verifyAndSignIn")
                 : emailVerificationPending
-                  ? "验证并登录"
+                  ? t("createAccount")
                   : mode === "login"
-                    ? "登录"
-                    : "创建账号"}
+                    ? t("signIn")
+                    : t("signInSubmit")}
             </button>
             {emailVerificationPending && (
               <div className="account-email-verification-actions">
@@ -600,19 +623,19 @@ export function AccountAccess({
                 >
                   <RefreshCw size={15} />
                   {emailVerificationResendCooldown > 0
-                    ? `${emailVerificationResendCooldown} 秒后可重新发送`
+                    ? t("resendCountdown", emailVerificationResendCooldown)
                     : emailVerificationCodeSent
-                      ? "重新发送验证码"
-                      : "发送验证码"}
+                      ? t("resendCode")
+                      : t("sendCode")}
                 </button>
-                <small>验证码 10 分钟内有效；服务端与页面均限制发送频率，请勿重复点击。</small>
+                <small>{t("verificationCodeValidity")}</small>
               </div>
             )}
           </form>
         ) : method === "phone" && configuration.phoneEnabled ? (
           <form className="account-access-form" onSubmit={(event) => void submit(event)}>
             <label>
-              手机号
+              {t("phoneNumber")}
               <input
                 type="tel"
                 autoComplete="tel"
@@ -623,7 +646,7 @@ export function AccountAccess({
             </label>
             {phoneCodeSent && (
               <label>
-                短信验证码
+                {t("smsVerificationCode")}
                 <input
                   inputMode="numeric"
                   autoComplete="one-time-code"
@@ -634,25 +657,29 @@ export function AccountAccess({
             )}
             {error !== undefined && (
               <div className="account-access-error" role="alert">
-                {error}
+                {text(error)}
               </div>
             )}
             <button className="account-access-submit" type="submit" disabled={submitting}>
-              {submitting ? "请稍候…" : phoneCodeSent ? "验证并登录" : "发送验证码"}
+              {submitting
+                ? t("verifyAndSignIn")
+                : phoneCodeSent
+                  ? t("createAccount")
+                  : t("sendCode")}
             </button>
           </form>
         ) : customOidc !== undefined ? (
           error !== undefined ? (
             <div className="account-access-error" role="alert">
-              {error}
+              {text(error)}
             </div>
           ) : null
         ) : (
-          <p className="empty-state">管理员尚未启用此登录方式。</p>
+          <p className="empty-state">{t("signInMethodDisabled")}</p>
         )}
         {mode === "login" && hasSocialProviders && (
           <div className="account-social-providers">
-            <span>或使用第三方账号</span>
+            <span>{t("otherSignInOptions")}</span>
             {enabledProviders.map((provider) => (
               <button
                 key={provider.key}
@@ -665,7 +692,7 @@ export function AccountAccess({
                   : provider.key === "github"
                     ? "GitHub"
                     : provider.key === "wechat"
-                      ? "微信"
+                      ? t("wechat")
                       : "QQ"}
               </button>
             ))}
@@ -688,10 +715,10 @@ export function AccountAccess({
             onClick={() => authenticate(developmentSession)}
           >
             <ShieldCheck size={16} />
-            使用本地开发身份继续
+            {t("useDevelopmentAccount")}
           </button>
         )}
-        <BrandingFooter />
+        <BrandingFooter label={t("platformLinks")} />
       </section>
     </main>
   );
@@ -730,9 +757,10 @@ export function AccountMenu({
   readonly onSignOut: () => void;
   readonly navigationReturnFocusRef?: RefObject<HTMLButtonElement | null>;
 }) {
+  const { t, text } = useWorkspaceCopy();
   const [open, setOpen] = useState(false);
   const [inviteBusyId, setInviteBusyId] = useState<string>();
-  const [inviteError, setInviteError] = useState<string>();
+  const [inviteError, setInviteError] = useState<Message>();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -777,7 +805,7 @@ export function AccountMenu({
       await onAcceptPendingInvitation(inviteId);
       setOpen(false);
     } catch (reason) {
-      setInviteError(teamErrorMessage(reason, "接受邀请失败，请稍后重试。"));
+      setInviteError(teamErrorMessage(reason, message("acceptInvitationError")));
     } finally {
       setInviteBusyId(undefined);
     }
@@ -790,7 +818,7 @@ export function AccountMenu({
     try {
       await onIgnorePendingInvitation(inviteId);
     } catch (reason) {
-      setInviteError(teamErrorMessage(reason, "忽略邀请失败，请稍后重试。"));
+      setInviteError(teamErrorMessage(reason, message("ignoreInvitationError")));
     } finally {
       setInviteBusyId(undefined);
     }
@@ -806,7 +834,7 @@ export function AccountMenu({
   return (
     <div className="account-menu" ref={rootRef}>
       {open && (
-        <section className="account-menu-popover" id={menuId} aria-label="用户设置菜单">
+        <section className="account-menu-popover" id={menuId} aria-label={t("accountMenu")}>
           <header>
             <span className="account-avatar large" aria-hidden="true">
               {initials(profile.displayName)}
@@ -818,7 +846,7 @@ export function AccountMenu({
             <button
               type="button"
               className="account-menu-close"
-              aria-label="关闭用户设置菜单"
+              aria-label={t("closeAccountMenu")}
               onClick={() => setOpen(false)}
             >
               <X size={15} />
@@ -826,7 +854,7 @@ export function AccountMenu({
           </header>
           {canAccessAdmin && (
             <div className="account-menu-section">
-              <span>管理</span>
+              <span>{t("manage")}</span>
               <a
                 className="account-menu-admin-link"
                 href="/admin/start"
@@ -834,8 +862,8 @@ export function AccountMenu({
               >
                 <ShieldCheck size={17} />
                 <span>
-                  <strong>进入管理后台</strong>
-                  <small>配置模型、发布 Agent 与排查运行记录</small>
+                  <strong>{t("openAdmin")}</strong>
+                  <small>{t("adminAccountDescription")}</small>
                 </span>
                 <ArrowUpRight size={14} aria-hidden="true" />
               </a>
@@ -844,17 +872,19 @@ export function AccountMenu({
           {teamsEnabled && (
             <section
               className="account-menu-section account-menu-teams"
-              aria-label="我的团队与邀请"
+              aria-label={t("teamsAndInvitations")}
             >
               {pendingInvitations.length > 0 && (
                 <div className="account-menu-pending-block">
                   <div className="account-menu-section-head">
-                    <span>待处理邀请</span>
-                    <span className="team-badge is-green">{pendingInvitations.length} 条</span>
+                    <span>{t("pendingInvitations")}</span>
+                    <span className="team-badge is-green">
+                      {t("invitationCount", pendingInvitations.length)}
+                    </span>
                   </div>
                   {inviteError !== undefined && (
                     <div className="account-menu-inline-error" role="alert">
-                      {inviteError}
+                      {text(inviteError)}
                     </div>
                   )}
                   <div className="account-menu-pending-list">
@@ -864,12 +894,16 @@ export function AccountMenu({
                       return (
                         <div className="account-pending-invite-card" key={inv.id}>
                           <p>
-                            <strong>{inv.inviterDisplayName ?? "团队负责人"}</strong> 邀请你加入「
-                            <strong>{inv.teamDisplayName}</strong>」· {teamRoleLabel(inv.role)}
+                            {t(
+                              "invitesYouToJoin",
+                              inv.inviterDisplayName ?? t("teamOwner"),
+                              inv.teamDisplayName,
+                              teamRoleLabel(inv.role, t),
+                            )}
                           </p>
                           {isFull && (
                             <small className="account-pending-invite-warn">
-                              该团队成员已达上限，暂无法加入
+                              {t("teamAtCapacity")}
                             </small>
                           )}
                           <div className="account-pending-invite-actions">
@@ -879,7 +913,7 @@ export function AccountMenu({
                               disabled={busy || isFull || onAcceptPendingInvitation === undefined}
                               onClick={() => void handleAcceptInvite(inv.id)}
                             >
-                              {busy ? "处理中…" : "接受并加入"}
+                              {busy ? t("processing") : t("acceptAndJoin")}
                             </button>
                             <button
                               type="button"
@@ -887,7 +921,7 @@ export function AccountMenu({
                               disabled={busy || onIgnorePendingInvitation === undefined}
                               onClick={() => void handleIgnoreInvite(inv.id)}
                             >
-                              忽略
+                              {t("ignore")}
                             </button>
                           </div>
                         </div>
@@ -898,13 +932,13 @@ export function AccountMenu({
               )}
 
               <div className="account-menu-section-head">
-                <span>我的团队</span>
-                <small>{teams.length} 个</small>
+                <span>{t("myTeams")}</span>
+                <small>{t("teamCount", teams.length)}</small>
               </div>
               {teams.length === 0 ? (
-                <p className="account-menu-empty-teams">尚未加入任何团队</p>
+                <p className="account-menu-empty-teams">{t("noTeams")}</p>
               ) : (
-                <ul className="account-menu-team-list" aria-label="我的团队">
+                <ul className="account-menu-team-list" aria-label={t("myTeams")}>
                   {teams.map((team) => {
                     const isSelected = team.id === selectedTeamId;
                     return (
@@ -922,7 +956,7 @@ export function AccountMenu({
                           }}
                         >
                           <span className="team-monogram" aria-hidden="true">
-                            {teamMonogram(team.displayName)}
+                            {teamMonogram(team.displayName, t)}
                           </span>
                           <span className="account-menu-team-name" title={team.displayName}>
                             {team.displayName}
@@ -939,8 +973,8 @@ export function AccountMenu({
                           <button
                             type="button"
                             className="account-menu-team-settings-btn"
-                            title="打开团队设置"
-                            aria-label={`打开「${team.displayName}」设置`}
+                            title={t("openTeamSettings")}
+                            aria-label={t("openNamedTeamSettings", team.displayName)}
                             onClick={() => {
                               setOpen(false);
                               onOpenTeamSettings(team.id);
@@ -958,18 +992,17 @@ export function AccountMenu({
               {onOpenCreateTeam !== undefined && (
                 <div className="account-menu-create-team">
                   {creationForbidden ? (
-                    <p className="account-menu-create-hint">
-                      仅指定用户可创建团队，你仍可通过邀请加入
-                    </p>
+                    <p className="account-menu-create-hint">{t("restrictedTeamCreationHint")}</p>
                   ) : creationLimitReached ? (
                     <>
                       <button type="button" className="account-menu-create-btn" disabled>
-                        <Plus size={14} aria-hidden="true" /> 创建团队
+                        <Plus size={14} aria-hidden="true" />
+                        {t("createTeamAction")}
                       </button>
                       <p className="account-menu-create-hint">
                         {maxTeams !== undefined
-                          ? `已达创建上限（每人最多 ${maxTeams} 个团队）`
-                          : "已达创建团队数量上限"}
+                          ? t("teamCreationLimitWithCount", maxTeams)
+                          : t("teamCreationLimit")}
                       </p>
                     </>
                   ) : (
@@ -978,19 +1011,23 @@ export function AccountMenu({
                       className="account-menu-create-btn"
                       onClick={() => runAction(onOpenCreateTeam)}
                     >
-                      <Plus size={14} aria-hidden="true" /> 创建团队
+                      <Plus size={14} aria-hidden="true" />
+                      {t("createTeamAction")}
                     </button>
                   )}
                 </div>
               )}
             </section>
           )}
+          <div className="account-menu-section account-menu-language">
+            <LanguageSwitch />
+          </div>
           <div className="account-menu-section account-menu-session">
             <button type="button" onClick={() => runAction(onSignOut)}>
               <LogOut size={17} />
               <span>
-                <strong>退出登录</strong>
-                <small>返回登录与注册页面</small>
+                <strong>{t("signOut")}</strong>
+                <small>{t("signOutDescription")}</small>
               </span>
             </button>
           </div>
@@ -1012,7 +1049,9 @@ export function AccountMenu({
           <small>{profile.email}</small>
         </span>
         {teamsEnabled && pendingInvitations.length > 0 && (
-          <span className="account-invite-pill">{pendingInvitations.length} 邀请</span>
+          <span className="account-invite-pill">
+            {t("pendingInvitationCount", pendingInvitations.length)}
+          </span>
         )}
         {open ? <ChevronUp size={16} /> : <UserRound size={16} />}
       </button>

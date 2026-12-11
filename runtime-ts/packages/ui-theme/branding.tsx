@@ -42,10 +42,12 @@ export function BrandingProvider({
   children,
   initial,
   load = true,
+  manageTitle = true,
 }: {
   readonly children: ReactNode;
   readonly initial?: BrandConfiguration;
   readonly load?: boolean;
+  readonly manageTitle?: boolean;
 }) {
   const [configuration, update] = useState(() => normalizeBranding(initial ?? DEFAULT_BRANDING));
   const [defaultTokens] = useState(() => {
@@ -81,7 +83,7 @@ export function BrandingProvider({
       (key) => [key, root.style.getPropertyValue(key)] as const,
     );
     for (const [key, value] of Object.entries(tokens)) root.style.setProperty(key, value);
-    if (configuration.productName !== "Hoox")
+    if (manageTitle && configuration.productName !== "Hoox")
       document.title = originalTitle.replace("Hoox", () => configuration.productName);
     const icons = Array.from(
       document.querySelectorAll<HTMLLinkElement>('link[rel="icon"],link[rel="apple-touch-icon"]'),
@@ -95,7 +97,7 @@ export function BrandingProvider({
         icon.removeAttribute("type");
       }
     return () => {
-      document.title = originalTitle;
+      if (manageTitle) document.title = originalTitle;
       for (const [key, value] of previous) {
         if (value) root.style.setProperty(key, value);
         else root.style.removeProperty(key);
@@ -107,17 +109,17 @@ export function BrandingProvider({
         else icon.setAttribute("type", type);
       }
     };
-  }, [configuration]);
+  }, [configuration, manageTitle]);
   return (
     <BrandContext.Provider value={{ configuration, update, defaultTokens }}>
       {children}
     </BrandContext.Provider>
   );
 }
-export function BrandingFooter() {
+export function BrandingFooter({ label = "平台链接" }: { readonly label?: string } = {}) {
   const { configuration } = useBranding();
   return configuration.footerLinks.length === 0 ? null : (
-    <footer className="branding-footer" role="contentinfo" aria-label="平台链接">
+    <footer className="branding-footer" role="contentinfo" aria-label={label}>
       {configuration.footerLinks.map((link) => (
         <a
           key={`${link.text}:${link.url}`}

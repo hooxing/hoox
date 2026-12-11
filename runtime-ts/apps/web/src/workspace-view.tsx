@@ -1,4 +1,5 @@
-import { AssistantMessage } from "@hoox/chat-ui/assistant-message";
+import { zh, type Translate, useWorkspaceCopy, type MessageKey } from "./i18n/copy.js";
+import type { UiLocale } from "@hoox/ui-theme/locale";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
 import {
   Check,
@@ -58,7 +59,7 @@ import {
 } from "./event-view.js";
 import { MessageFileReferences } from "./file-reference-view.js";
 import { FileTypeIcon } from "./file-type-icon.js";
-import { AssistantMarkdown } from "./markdown-view.js";
+import { AssistantMarkdown, AssistantMessage } from "./markdown-view.js";
 
 /** 追加时只折叠新事件；补页、Attempt 切换或已有事件替换时才重建投影。 */
 function useConversationBlocks(events: readonly RunEvent[]) {
@@ -112,10 +113,11 @@ function CurrentAgentTurn({
   readonly onPreviewArtifact?: (artifactId: string) => void;
   readonly onDownloadArtifact?: (artifactId: string) => void;
 }) {
+  const { t } = useWorkspaceCopy();
   const projected = useConversationBlocks(events);
   const storedFinal = messages.some((m) => m.role === "assistant" && m.phase === "final_answer");
   const fallback =
-    eventsComplete && !storedFinal ? terminalFallbackAnswer(run, projected) : undefined;
+    eventsComplete && !storedFinal ? terminalFallbackAnswer(run, projected, t) : undefined;
   const stored = messages.filter((m) => m.role === "assistant");
   const projectedAnswers = projected.filter((block) => block.type === "answer");
   const committedBlocks = stored.map((m) => ({
@@ -147,7 +149,7 @@ function CurrentAgentTurn({
             : []),
           ...(fallback ? [fallback] : []),
         ];
-  const question = buildRunProgress(events).waitingQuestion;
+  const question = buildRunProgress(events, t).waitingQuestion;
   const feedbackControl =
     feedbackApi !== undefined && ["succeeded", "failed", "cancelled"].includes(run.status) ? (
       <RunFeedbackControl api={feedbackApi} threadId={run.threadId} runId={run.id} />
@@ -164,7 +166,7 @@ function CurrentAgentTurn({
       ) : (
         feedbackControl
       )}
-      {question !== undefined && <AssistantMessage label="需要你的输入" text={question} />}
+      {question !== undefined && <AssistantMessage label={t("inputRequired")} text={question} />}
       {artifacts.length > 0 &&
         onPreviewArtifact !== undefined &&
         onDownloadArtifact !== undefined && (
@@ -240,10 +242,10 @@ function useElapsedSeconds(run: Run | undefined, recovering = false): number {
   return Number.isFinite(startedAt) ? Math.max(0, Math.floor((now - startedAt) / 1_000)) : 0;
 }
 
-function elapsedLabel(seconds: number): string {
+function elapsedLabel(seconds: number, t: Translate = zh): string {
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
-  return minutes > 0 ? `${minutes} 分 ${rest} 秒` : `${rest} 秒`;
+  return minutes > 0 ? t("elapsedMinutesAndSeconds", minutes, rest) : t("elapsedSeconds", rest);
 }
 
 export function RunTimeline({
@@ -255,7 +257,8 @@ export function RunTimeline({
   readonly events: readonly RunEvent[];
   readonly recovering?: boolean;
 }) {
-  const progress = buildRunProgress(events);
+  const { t } = useWorkspaceCopy();
+  const progress = buildRunProgress(events, t);
   const isRunning = !recovering && timedRunStatuses.has(run.status);
   const isQueued = run.status === "queued";
   const isWaiting = run.status === "waiting";
@@ -275,20 +278,20 @@ export function RunTimeline({
       ? progressDisclosure.open
       : defaultProgressExpanded;
   const summary = recovering
-    ? "正在恢复"
+    ? t("recovering")
     : run.status === "cancelled"
-      ? "已停止"
+      ? t("stopped")
       : run.status === "failed"
-        ? "已回复"
+        ? t("replied")
         : isWaiting
-          ? "等待你的输入"
+          ? t("awaitingYourInput")
           : isRunning
             ? progress.currentAction
             : isQueued
-              ? "排队中"
+              ? t("queued")
               : run.status === "succeeded"
-                ? "已完成"
-                : "就绪";
+                ? t("completed")
+                : t("ready");
   const summaryContent = (
     <div className="run-progress-primary">
       {progress.todo !== undefined ? (
@@ -305,16 +308,16 @@ export function RunTimeline({
             {completedTodos}/{progress.todo.todos.length}
           </span>
         ) : (
-          isRunning && <span>已运行 {elapsedLabel(elapsed)}</span>
+          isRunning && <span>{t("elapsedRunTime", elapsedLabel(elapsed, t))}</span>
         )}
       </div>
     </div>
   );
   const todoContent =
     progress.todo === undefined ? undefined : (
-      <section className="run-todo" aria-label="任务清单">
+      <section className="run-todo" aria-label={t("taskChecklist")}>
         <div className="run-todo-heading">
-          <span>任务清单</span>
+          <span>{t("taskChecklist")}</span>
           <span>
             {completedTodos}/{progress.todo.todos.length}
           </span>
@@ -331,10 +334,10 @@ export function RunTimeline({
               )}
               <span className="sr-only">
                 {todo.status === "completed"
-                  ? "已完成："
+                  ? t("completedTaskLabel")
                   : todo.status === "in_progress"
-                    ? "执行中："
-                    : "待处理："}
+                    ? t("inProgressTaskLabel")
+                    : t("pendingTaskLabel")}
               </span>
               <span>{todo.content}</span>
             </li>
@@ -345,7 +348,7 @@ export function RunTimeline({
   return (
     <section
       className={`run-progress ${showActivity ? "is-active" : ""}`}
-      aria-label="运行进度"
+      aria-label={t("runProgress")}
       aria-live="polite"
     >
       {todoContent === undefined ? (
@@ -369,8 +372,11 @@ export function RunTimeline({
 function terminalFallbackAnswer(
   run: Run,
   blocks: readonly ConversationBlock[],
+  t: Translate = zh,
 ): Extract<ConversationBlock, { type: "answer" }> | undefined {
   if (run.status !== "failed" && run.status !== "cancelled") return undefined;
+  if (t !== zh && blocks.some((block) => block.type === "answer" && block.noticeCode !== undefined))
+    return undefined;
   if (
     run.status === "failed" &&
     blocks.some(
@@ -384,7 +390,7 @@ function terminalFallbackAnswer(
   return {
     id: `runtime-terminal-fallback-${run.id}`,
     type: "answer",
-    text: run.status === "cancelled" ? "已停止" : "模型出错，请联系开发者",
+    text: run.status === "cancelled" ? t("stopped") : t("modelError"),
     status: "completed",
   };
 }
@@ -396,10 +402,11 @@ export function RunTranscript({
   readonly run: Run;
   readonly events: readonly RunEvent[];
 }) {
+  const { t } = useWorkspaceCopy();
   const { configuration } = useBranding();
-  const progress = buildRunProgress(events);
+  const progress = buildRunProgress(events, t);
   const projectedBlocks = useConversationBlocks(events);
-  const fallback = terminalFallbackAnswer(run, projectedBlocks);
+  const fallback = terminalFallbackAnswer(run, projectedBlocks, t);
   const blocks = fallback === undefined ? projectedBlocks : [...projectedBlocks, fallback];
   if (
     progress.thinking === undefined &&
@@ -409,29 +416,105 @@ export function RunTranscript({
   )
     return null;
   return (
-    <section className="assistant-transcript" aria-label={`${configuration.productName} 正文`}>
+    <section
+      className="assistant-transcript"
+      aria-label={t("replyBody", configuration.productName)}
+    >
       {blocks.length > 0 && <AgentTurn run={run} blocks={blocks} />}
       {progress.waitingQuestion !== undefined && (
-        <AssistantMessage label="需要你的输入" text={progress.waitingQuestion} />
+        <AssistantMessage label={t("inputRequired")} text={progress.waitingQuestion} />
       )}
     </section>
   );
 }
 
-const toolActionText: Record<ToolAction, { running: string; completed: string; failed: string }> = {
-  search: { running: "正在搜索网页", completed: "已搜索网页", failed: "搜索网页未完成" },
-  fetch: { running: "正在读取网页", completed: "已读取网页", failed: "读取网页未完成" },
-  read: { running: "正在读取", completed: "已读取", failed: "读取步骤未完成" },
-  create: { running: "正在创建", completed: "已创建", failed: "创建步骤未完成" },
-  write: { running: "正在写入", completed: "已写入", failed: "写入步骤未完成" },
-  edit: { running: "正在修改", completed: "已修改", failed: "修改步骤未完成" },
-  deliver: { running: "正在交付", completed: "已交付", failed: "交付步骤未完成" },
-  command: { running: "正在执行命令", completed: "已执行命令", failed: "命令步骤未完成" },
-  other: { running: "正在执行", completed: "已完成", failed: "步骤未完成" },
+const toolActionText: Record<
+  ToolAction,
+  { running: MessageKey; completed: MessageKey; failed: MessageKey }
+> = {
+  search: { running: "searchingWeb", completed: "searchedWeb", failed: "webSearchIncomplete" },
+  fetch: { running: "readingWebpage", completed: "readWebpage", failed: "webReadIncomplete" },
+  read: { running: "reading", completed: "read", failed: "readStepIncomplete" },
+  create: { running: "creatingTool", completed: "created", failed: "createStepIncomplete" },
+  write: { running: "writing", completed: "wrote", failed: "writeStepIncomplete" },
+  edit: { running: "editing", completed: "edited", failed: "editStepIncomplete" },
+  deliver: { running: "delivering", completed: "delivered", failed: "deliveryStepIncomplete" },
+  command: { running: "runningCommand", completed: "ranCommand", failed: "commandIncomplete" },
+  other: { running: "runningStep", completed: "completed", failed: "stepIncomplete" },
 };
 
+function toolTitle(block: Extract<ConversationBlock, { type: "tool" }>, t: Translate) {
+  return t === zh || block.titleKey === undefined
+    ? block.title
+    : t(block.titleKey, block.titleSubject);
+}
+
+const toolErrorKeys: Readonly<Record<string, MessageKey>> = {
+  EXEC_INVALID_ARGUMENTS: "invalidToolInput",
+  EXEC_INVALID_ARGUMENT: "invalidToolInput",
+  EXEC_TIMEOUT: "toolTimeout",
+  EXEC_CANCELLED: "toolCancelled",
+  EXEC_REJECTED: "toolRejected",
+  EXEC_UNAVAILABLE: "serviceUnavailable",
+  READ_INVALID_ARGUMENTS: "invalidToolInput",
+  READ_INVALID_ARGUMENT: "invalidToolInput",
+  READ_TIMEOUT: "toolTimeout",
+  READ_CANCELLED: "toolCancelled",
+  READ_REJECTED: "toolRejected",
+  READ_UNAVAILABLE: "serviceUnavailable",
+  READ_NOT_FOUND: "notFound",
+  READ_OFFSET_OUT_OF_RANGE: "invalidToolInput",
+  READ_IMAGE_TOO_LARGE: "toolImageTooLarge",
+  READ_INVALID_IMAGE: "unsupportedFile",
+  EDIT_INVALID_ARGUMENTS: "invalidToolInput",
+  EDIT_INVALID_ARGUMENT: "invalidToolInput",
+  EDIT_TIMEOUT: "toolTimeout",
+  EDIT_CANCELLED: "toolCancelled",
+  EDIT_REJECTED: "toolRejected",
+  EDIT_UNAVAILABLE: "serviceUnavailable",
+  EDIT_NOT_FOUND: "notFound",
+  EDIT_EMPTY_OLD_TEXT: "invalidToolInput",
+  EDIT_NO_CHANGE: "editNoChange",
+  EDIT_NO_MATCH: "editNoMatch",
+  EDIT_NOT_UNIQUE: "editNotUnique",
+  EDIT_OVERLAP: "editOverlap",
+  WRITE_INVALID_ARGUMENTS: "invalidToolInput",
+  WRITE_INVALID_ARGUMENT: "invalidToolInput",
+  WRITE_TIMEOUT: "toolTimeout",
+  WRITE_CANCELLED: "toolCancelled",
+  WRITE_REJECTED: "toolRejected",
+  WRITE_UNAVAILABLE: "serviceUnavailable",
+  WRITE_NOT_FOUND: "notFound",
+  WRITE_PARENT_FAILED: "writeParentError",
+  FILE_BUSY: "toolFileBusy",
+  TODO_ARGUMENTS_INVALID: "invalidToolInput",
+  AUTOMATION_ARGUMENTS_INVALID: "invalidToolInput",
+  SKILL_ARGUMENTS_INVALID: "invalidToolInput",
+  SKILL_NOT_INSTALLED: "skillUnavailable",
+  SKILL_REVOKED: "skillUnavailable",
+  SKILL_CONTENT_UNAVAILABLE: "skillUnavailable",
+  SKILL_CONTEXT_LIMIT: "skillContextLimit",
+  SKILL_PROTOCOL: "skillUnavailable",
+  PTC_TOOL_INVALID_ARGUMENTS: "invalidToolInput",
+};
+
+function toolFailureLabel(
+  failure: { readonly code: string; readonly message: string },
+  t: Translate,
+) {
+  if (t === zh) return failure.message;
+  return t(
+    Object.hasOwn(toolErrorKeys, failure.code)
+      ? (toolErrorKeys[failure.code] ?? "requestError")
+      : "requestError",
+  );
+}
+
 /** 汇总已完成的网页搜索/读取调用，避免折叠后只剩「思考完成」或「查看执行过程」而隐藏联网事实。 */
-function summarizeCompletedWebTools(items: readonly ConversationBlock[]): string | undefined {
+function summarizeCompletedWebTools(
+  items: readonly ConversationBlock[],
+  t: Translate = zh,
+): string | undefined {
   const completedSearch = items.filter(
     (item): item is Extract<ConversationBlock, { type: "tool" }> =>
       item.type === "tool" && item.status === "completed" && item.action === "search",
@@ -445,14 +528,14 @@ function summarizeCompletedWebTools(items: readonly ConversationBlock[]): string
   if (total === 1) {
     const single = completedSearch[0] ?? completedFetch[0];
     if (single?.title !== undefined) {
-      return `${toolActionText[single.action].completed} · ${single.title}`;
+      return `${t(toolActionText[single.action].completed)} · ${single.title}`;
     }
   }
   const parts: string[] = [];
-  if (completedSearch.length === 1) parts.push("已搜索网页");
-  else if (completedSearch.length > 1) parts.push(`已搜索 ${completedSearch.length} 次`);
-  if (completedFetch.length === 1) parts.push("已读取网页");
-  else if (completedFetch.length > 1) parts.push(`已读取 ${completedFetch.length} 个网页`);
+  if (completedSearch.length === 1) parts.push(t("searchedWeb"));
+  else if (completedSearch.length > 1) parts.push(t("searchCount", completedSearch.length));
+  if (completedFetch.length === 1) parts.push(t("readWebpage"));
+  else if (completedFetch.length > 1) parts.push(t("webpageReadCount", completedFetch.length));
   return parts.join(" · ");
 }
 
@@ -463,6 +546,8 @@ function ToolActivity({
   readonly block: Extract<ConversationBlock, { type: "tool" }>;
   readonly live?: boolean;
 }) {
+  const { t } = useWorkspaceCopy();
+  const title = toolTitle(block, t);
   const running = live && block.status === "running";
   const status = !running && block.status === "running" ? "unconfirmed" : block.status;
   return (
@@ -474,19 +559,19 @@ function ToolActivity({
       ) : (
         <Check size={14} aria-hidden="true" />
       )}
-      <span>{running ? toolActionText[block.action].running : settledToolLabel(block)}</span>
-      {block.title !== undefined && <strong>· {block.title}</strong>}
+      <span>{running ? t(toolActionText[block.action].running) : settledToolLabel(block, t)}</span>
+      {title !== undefined && <strong>· {title}</strong>}
       {block.status === "failed" && block.failure !== undefined && (
-        <span className="tool-failure-detail">{block.failure.message}</span>
+        <span className="tool-failure-detail">{toolFailureLabel(block.failure, t)}</span>
       )}
     </div>
   );
 }
 
-function settledToolLabel(block: Extract<ConversationBlock, { type: "tool" }>) {
+function settledToolLabel(block: Extract<ConversationBlock, { type: "tool" }>, t: Translate = zh) {
   return block.status === "running"
-    ? "工具步骤未记录结果"
-    : toolActionText[block.action][block.status];
+    ? t("toolResultMissing")
+    : t(toolActionText[block.action][block.status]);
 }
 
 function ThinkingActivity({
@@ -498,7 +583,8 @@ function ThinkingActivity({
   readonly runIsLive: boolean;
   readonly recovering: boolean;
 }) {
-  const label = thinkingActivityLabel(block, recovering);
+  const { t } = useWorkspaceCopy();
+  const label = thinkingActivityLabel(block, recovering, t);
   return (
     <details className="activity-item thinking-activity">
       <summary>
@@ -515,9 +601,10 @@ function ThinkingActivity({
 function thinkingActivityLabel(
   block: Extract<ConversationBlock, { type: "thinking" }>,
   recovering: boolean,
+  t: Translate = zh,
 ) {
-  if (block.status === "completed") return "思考完成";
-  return recovering ? "正在恢复" : "思考已结束";
+  if (block.status === "completed") return t("thinkingDone");
+  return recovering ? t("recovering") : t("thinkingEnded");
 }
 
 function ActivityGroup({
@@ -532,29 +619,32 @@ function ActivityGroup({
     | Extract<ConversationBlock, { type: "tool" }>
   )[];
 }) {
+  const { t } = useWorkspaceCopy();
   const active = runIsLive
     ? [...items].reverse().find((item) => item.status === "running")
     : undefined;
   const completed = runIsLive ? items.filter((item) => item.status !== "running") : items;
   const lastCompleted = completed.at(-1);
-  const webSummary = summarizeCompletedWebTools(completed);
+  const lastTitle = lastCompleted?.type === "tool" ? toolTitle(lastCompleted, t) : undefined;
+  const activeTitle = active?.type === "tool" ? toolTitle(active, t) : undefined;
+  const webSummary = summarizeCompletedWebTools(completed, t);
   const completedSummary =
     lastCompleted?.type === "thinking"
       ? webSummary === undefined
-        ? thinkingActivityLabel(lastCompleted, recovering)
-        : `${webSummary} · ${thinkingActivityLabel(lastCompleted, recovering)}`
+        ? thinkingActivityLabel(lastCompleted, recovering, t)
+        : `${webSummary} · ${thinkingActivityLabel(lastCompleted, recovering, t)}`
       : lastCompleted?.type === "tool"
         ? (lastCompleted.action === "search" || lastCompleted.action === "fetch") &&
           lastCompleted.status === "completed" &&
           webSummary !== undefined
           ? webSummary
-          : `${settledToolLabel(lastCompleted)}${lastCompleted.title === undefined ? "" : ` · ${lastCompleted.title}`}`
-        : "执行过程";
+          : `${settledToolLabel(lastCompleted, t)}${lastTitle === undefined ? "" : ` · ${lastTitle}`}`
+        : t("activity");
   const summary =
     active?.type === "thinking"
-      ? "正在思考"
+      ? t("thinking")
       : active?.type === "tool"
-        ? `${toolActionText[active.action].running}${active.title === undefined ? "" : ` · ${active.title}`}`
+        ? `${t(toolActionText[active.action].running)}${activeTitle === undefined ? "" : ` · ${activeTitle}`}`
         : completedSummary;
   const onlyItem = active === undefined && items.length === 1 ? items[0] : undefined;
   if (onlyItem?.type === "thinking") {
@@ -593,6 +683,15 @@ function ActivityGroup({
   );
 }
 
+function answerText(block: Extract<ConversationBlock, { type: "answer" }>, run: Run, t: Translate) {
+  if (block.noticeCode === undefined || t === zh) return block.text;
+  if (run.status === "cancelled" || block.noticeCode === "CANCELLED") return t("stopped");
+  if (run.status === "failed" || block.text === zh("modelError") || block.noticeCode === "PROVIDER")
+    return t("modelError");
+  if (block.noticeCode === "EXTERNAL_TOOL_RESULT_UNKNOWN") return t("outcomeUnknown");
+  return t("requestError");
+}
+
 function AgentTurn({
   run,
   blocks,
@@ -610,6 +709,7 @@ function AgentTurn({
   readonly processLoadFailed?: boolean;
   readonly footer?: ReactNode;
 }) {
+  const { t } = useWorkspaceCopy();
   const { configuration } = useBranding();
   const markerIndex = blocks.findLastIndex((block) => block.type === "finalization");
   const marker = markerIndex < 0 ? undefined : blocks[markerIndex];
@@ -621,7 +721,7 @@ function AgentTurn({
   const processBlocks = finalizationActive
     ? blocks.slice(0, markerIndex).filter((block) => block.type !== "finalization")
     : [];
-  const processWebSummary = summarizeCompletedWebTools(processBlocks);
+  const processWebSummary = summarizeCompletedWebTools(processBlocks, t);
   const answerBlocks = finalizationActive
     ? blocks.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
     : blocks.filter((block) => block.type !== "finalization");
@@ -637,7 +737,7 @@ function AgentTurn({
       ) : section.type === "answer" ? (
         <div className="agent-answer-block" key={section.id}>
           <AssistantMarkdown
-            text={section.text}
+            text={answerText(section, run, t)}
             streaming={section.status === "streaming" && runIsLive}
           />
         </div>
@@ -671,18 +771,16 @@ function AgentTurn({
                 />
                 <strong>
                   {processLoading
-                    ? "正在加载执行过程"
+                    ? t("loadingActivity")
                     : processWebSummary === undefined
-                      ? "查看执行过程"
-                      : `查看执行过程 · ${processWebSummary}`}
+                      ? t("viewActivity")
+                      : t("viewActivityWithDetails", processWebSummary)}
                 </strong>
               </summary>
               <div className="final-answer-process-content">
                 {renderBlocks(processBlocks)}
                 {processLoadFailed && (
-                  <small className="final-answer-process-error">
-                    过程详情加载失败，当前显示持久化摘要。
-                  </small>
+                  <small className="final-answer-process-error">{t("activityDetailsError")}</small>
                 )}
               </div>
             </details>
@@ -691,7 +789,7 @@ function AgentTurn({
           {finalizationActive && answerBlocks.length === 0 && marker.status === "started" && (
             <div className="final-answer-placeholder">
               <LoaderCircle className="spin" size={14} aria-hidden="true" />
-              <span>正在整理最终答复…</span>
+              <span>{t("preparingFinalReply")}</span>
             </div>
           )}
         </div>
@@ -890,6 +988,7 @@ function ImagePreviewDialog({
   readonly url: string;
   readonly onClose: () => void;
 }) {
+  const { t } = useWorkspaceCopy();
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -903,7 +1002,7 @@ function ImagePreviewDialog({
       className="image-preview-dialog"
       role="dialog"
       aria-modal="true"
-      aria-label={`图片预览：${name}`}
+      aria-label={t("namedImagePreview", name)}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -911,7 +1010,7 @@ function ImagePreviewDialog({
       <button
         type="button"
         className="image-preview-dialog-close"
-        aria-label="关闭图片预览"
+        aria-label={t("closeImagePreview")}
         onClick={onClose}
       >
         <X size={20} aria-hidden="true" />
@@ -928,6 +1027,7 @@ function UserRequestAttachment({
   readonly attachment: ThreadContextAttachment;
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
 }) {
+  const { t, locale } = useWorkspaceCopy();
   const previewable = canPreviewUserAttachment(attachment);
   const attachmentIdentity = `${attachment.resourceId}:${attachment.versionId}`;
   const attachmentRef = useRef(attachment);
@@ -975,7 +1075,7 @@ function UserRequestAttachment({
         <button
           type="button"
           className="user-request-attachment-preview"
-          aria-label={`预览图片 ${attachment.name}`}
+          aria-label={t("previewNamedImage", attachment.name)}
           onClick={() => setPreviewOpen(true)}
         >
           <img src={url} alt={attachment.name} />
@@ -983,7 +1083,7 @@ function UserRequestAttachment({
       )}
       <span className="user-request-attachment-meta">
         <strong title={attachment.name}>{attachment.name}</strong>
-        <small>{formatArtifactSize(attachment.sizeBytes)}</small>
+        <small>{formatArtifactSize(attachment.sizeBytes, locale)}</small>
       </span>
       {previewOpen && url !== undefined && (
         <ImagePreviewDialog
@@ -1007,6 +1107,7 @@ function UserRequestMessage({
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
   readonly pendingInput?: PendingThreadInputView;
 }) {
+  const { t } = useWorkspaceCopy();
   const contentRef = useRef<HTMLParagraphElement>(null);
   const [isOverflowing, setIsOverflowing] = useState(() =>
     shouldInitiallyCollapseUserRequest(text),
@@ -1031,7 +1132,7 @@ function UserRequestMessage({
   return (
     <article className={`message user-request${pendingInput === undefined ? "" : " is-pending"}`}>
       {attachments.length > 0 && (
-        <ul className="user-request-attachments" aria-label="消息附件">
+        <ul className="user-request-attachments" aria-label={t("messageAttachments")}>
           {attachments.map((attachment) => (
             <UserRequestAttachment
               attachment={attachment}
@@ -1053,7 +1154,7 @@ function UserRequestMessage({
             aria-expanded={expanded}
             onClick={() => setExpanded((current) => !current)}
           >
-            {expanded ? "收起" : "展开"}
+            {expanded ? t("collapse") : t("expand")}
             {expanded ? (
               <ChevronUp size={15} aria-hidden="true" />
             ) : (
@@ -1063,7 +1164,7 @@ function UserRequestMessage({
         )}
         {pendingInput !== undefined && (
           <small className={`conversation-input-status is-${pendingInput.disposition}`}>
-            {threadInputDispositionLabel(pendingInput)}
+            {threadInputDispositionLabel(pendingInput, t)}
           </small>
         )}
       </div>
@@ -1103,6 +1204,7 @@ export function ThreadTranscript({
   readonly onPreviewArtifact?: (artifactId: string) => void;
   readonly onDownloadArtifact?: (artifactId: string) => void;
 }) {
+  const { t } = useWorkspaceCopy();
   if (messages.length === 0 && pendingInputs.length === 0 && currentRun === undefined) return null;
   const transcriptItems = buildThreadTranscriptItems(messages);
   const segmentedRuns = segmentedRunIds(transcriptItems, messages);
@@ -1194,13 +1296,13 @@ export function ThreadTranscript({
     ) : item.kind === "message" && item.message.role === "assistant" ? (
       <AssistantMessage key={item.message.sequence} text={item.message.text} />
     ) : item.kind === "message" &&
-      item.message.text === "模型出错，请联系开发者" &&
+      item.message.text === zh("modelError") &&
       item.message.runId === currentRun?.id ? null : item.kind === "message" &&
-      item.message.text === "模型出错，请联系开发者" ? (
-      <AssistantMessage key={item.message.sequence} text={item.message.text} />
+      item.message.text === zh("modelError") ? (
+      <AssistantMessage key={item.message.sequence} text={t("modelError")} />
     ) : item.kind === "message" && shouldDisplayRuntimeContextMessage(item.message.text) ? (
       <p className="runtime-context-notice" key={item.message.sequence}>
-        {item.message.text}
+        {runtimeNotice(item.message.text, t)}
       </p>
     ) : null,
   );
@@ -1248,7 +1350,7 @@ export function ThreadTranscript({
     );
   }
   return (
-    <section className="assistant-transcript" aria-label="Thread 连续对话">
+    <section className="assistant-transcript" aria-label={t("conversationTranscript")}>
       {content}
     </section>
   );
@@ -1263,6 +1365,7 @@ function RunFeedbackControl({
   readonly threadId: string;
   readonly runId: string;
 }) {
+  const { t } = useWorkspaceCopy();
   const [feedback, setFeedback] = useState<RunFeedback | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [comment, setComment] = useState("");
@@ -1372,25 +1475,23 @@ function RunFeedbackControl({
   const visualState = open ? "expanded" : isSubmitted ? "submitted" : "default";
   const upTooltip =
     feedback?.rating === "up" && !open
-      ? "已评有帮助"
+      ? t("markedHelpful")
       : feedback !== null && !open
-        ? "改评为有帮助"
-        : "有帮助";
+        ? t("markHelpfulInstead")
+        : t("helpful");
   const downTooltip =
     feedback?.rating === "down" && !open
-      ? "已评没帮助"
+      ? t("markedUnhelpful")
       : feedback !== null && !open
-        ? "改评为没帮助"
-        : "没帮助";
+        ? t("markUnhelpfulInstead")
+        : t("unhelpful");
   const panelTitle =
-    rating === "down" ? "告诉我们哪里可以更好（可选）" : "补充说明这条回答最有帮助的地方（可选）";
+    rating === "down" ? t("feedbackImprovementPrompt") : t("feedbackHelpfulPrompt");
   const panelPlaceholder =
-    rating === "down"
-      ? "例如：结论缺少数据口径、格式不符合要求、漏掉了关键约束……"
-      : "例如：结构清晰、口径准确、可直接用于汇报……";
+    rating === "down" ? t("feedbackImprovementPlaceholder") : t("feedbackHelpfulPlaceholder");
 
   return (
-    <fieldset className="run-feedback" data-state={visualState} aria-label="回答反馈">
+    <fieldset className="run-feedback" data-state={visualState} aria-label={t("responseFeedback")}>
       <div className="run-feedback-bar">
         <button
           type="button"
@@ -1426,7 +1527,7 @@ function RunFeedbackControl({
             <span className="rf-submitted-meta">
               <span className="rf-submitted-badge">
                 <Check size={13} strokeWidth={2.2} aria-hidden="true" />
-                感谢反馈
+                {t("thanksForFeedback")}
               </span>
               {feedback.comment && (
                 <span className="rf-comment-preview" title={feedback.comment}>
@@ -1445,7 +1546,7 @@ function RunFeedbackControl({
                   setOpen(true);
                 }}
               >
-                {feedback.comment ? "编辑附言" : "补充附言"}
+                {feedback.comment ? t("editFeedbackNote") : t("addFeedbackNote")}
               </button>
               <button
                 type="button"
@@ -1453,7 +1554,7 @@ function RunFeedbackControl({
                 disabled={pending}
                 onClick={() => void revoke()}
               >
-                撤销
+                {t("revoke")}
               </button>
             </span>
           </>
@@ -1467,7 +1568,7 @@ function RunFeedbackControl({
               type="button"
               className="rf-panel-close"
               disabled={pending}
-              aria-label="收起附言"
+              aria-label={t("hideFeedbackNote")}
               onClick={cancelDraft}
             >
               <X size={14} aria-hidden="true" />
@@ -1479,7 +1580,7 @@ function RunFeedbackControl({
             rows={2}
             maxLength={2000}
             disabled={pending}
-            aria-label="反馈附言"
+            aria-label={t("feedbackNote")}
             placeholder={panelPlaceholder}
             value={comment}
             onKeyDown={(event) => {
@@ -1495,7 +1596,7 @@ function RunFeedbackControl({
             }}
           />
           <div className="rf-panel-footer">
-            <span className="rf-hint">{comment.length} / 2000 · 可不填直接提交</span>
+            <span className="rf-hint">{t("feedbackNoteLength", comment.length)}</span>
             <div className="rf-panel-actions">
               <button
                 type="button"
@@ -1503,7 +1604,7 @@ function RunFeedbackControl({
                 disabled={pending}
                 onClick={cancelDraft}
               >
-                取消
+                {t("cancel")}
               </button>
               <button
                 type="button"
@@ -1511,7 +1612,7 @@ function RunFeedbackControl({
                 disabled={pending || !loaded || rating === undefined}
                 onClick={() => void save()}
               >
-                {feedback !== null ? "保存" : "提交"}
+                {feedback !== null ? t("save") : t("submit")}
               </button>
             </div>
           </div>
@@ -1519,24 +1620,31 @@ function RunFeedbackControl({
       )}
       {loadError && (
         <span className="rf-error" role="alert">
-          反馈读取失败，请重试
+          {t("loadFeedbackError")}
         </span>
       )}
       {saveError && (
         <span className="rf-error" role="alert">
-          反馈保存失败，请重试
+          {t("saveFeedbackError")}
         </span>
       )}
     </fieldset>
   );
 }
 
+function runtimeNotice(value: string, t: Translate): string {
+  const key = (["legacyHistoryGap", "runtimeCancelled", "runtimeWaiting"] as const).find(
+    (candidate) => value === zh(candidate),
+  );
+  return key === undefined ? (t === zh ? value : t("runtimeUpdate")) : t(key);
+}
+
 export function shouldDisplayRuntimeContextMessage(text: string): boolean {
   const normalized = text.trim();
   return (
-    normalized !== "运行失败；未提交工作不视为成功。" &&
-    normalized !== "运行已完成。" &&
-    normalized !== "本次运行未产生 Workspace revision。"
+    normalized !== zh("legacyRunIncomplete") &&
+    normalized !== zh("legacyRunCompleted") &&
+    normalized !== zh("legacyNoWorkspaceRevision")
   );
 }
 
@@ -1554,20 +1662,20 @@ export type PendingThreadInputView = {
   readonly queuedForCurrentRun?: boolean;
 };
 
-function threadInputDispositionLabel(input: PendingThreadInputView): string {
+function threadInputDispositionLabel(input: PendingThreadInputView, t: Translate = zh): string {
   switch (input.disposition) {
     case "submitting":
-      return "正在发送";
+      return t("emailDeliverySending");
     case "pending_steer":
-      return "当前步骤完成后处理";
+      return t("inputAfterCurrentStep");
     case "steered":
-      return "已进入当前任务";
+      return t("inputInCurrentTask");
     case "queued":
-      return input.queuedForCurrentRun ? "等待任务开始" : "当前任务结束后处理";
+      return input.queuedForCurrentRun ? t("waitingForTaskStart") : t("inputAfterCurrentTask");
     case "cancelled":
-      return "已取消";
+      return t("cancelled");
     case "rejected":
-      return "未发送，请重试";
+      return t("messageUnsent");
   }
 }
 
@@ -1585,13 +1693,14 @@ export function InlineArtifactDelivery({
   readonly onPreview: (artifactId: string) => void;
   readonly onDownload: (artifactId: string) => void;
 }) {
+  const { t, locale } = useWorkspaceCopy();
   if (artifacts.length === 0) return null;
   return (
     <section className="inline-artifact-delivery" aria-labelledby="inline-deliverable-title">
       <div className="inline-artifact-heading">
         <div>
-          <span className="message-label">交付结果</span>
-          <h2 id="inline-deliverable-title">交付文件</h2>
+          <span className="message-label">{t("deliverables")}</span>
+          <h2 id="inline-deliverable-title">{t("deliverableFiles")}</h2>
         </div>
         <span className="count-badge">{artifacts.length}</span>
       </div>
@@ -1602,39 +1711,39 @@ export function InlineArtifactDelivery({
             <div className="artifact-details">
               <strong>{artifact.name}</strong>
               <small>
-                {formatArtifactType(artifact.mediaType, artifact.name)}
+                {formatArtifactType(artifact.mediaType, artifact.name, t)}
                 {artifact.sizeBytes === undefined
                   ? ""
-                  : ` · ${formatArtifactSize(artifact.sizeBytes)}`}
+                  : ` · ${formatArtifactSize(artifact.sizeBytes, locale)}`}
               </small>
             </div>
             {!readOnly && (
               <fieldset className="artifact-actions">
-                <legend className="sr-only">{artifact.name} 操作</legend>
+                <legend className="sr-only">{t("fileActions", artifact.name)}</legend>
                 {(filePreviewKind(artifact.name, artifact.mediaType) !== undefined ||
                   canPreviewArtifact(artifact.mediaType)) && (
                   <button
                     type="button"
                     className="artifact-action-button"
-                    title="预览产物"
-                    aria-label={`预览 ${artifact.name}`}
+                    title={t("previewArtifact")}
+                    aria-label={t("previewNamedFile", artifact.name)}
                     disabled={artifact.status !== "published"}
                     onClick={() => onPreview(artifact.id)}
                   >
                     <Eye size={16} />
-                    <span>预览</span>
+                    <span>{t("preview")}</span>
                   </button>
                 )}
                 <button
                   type="button"
                   className="artifact-action-button is-primary"
-                  title="下载产物"
-                  aria-label={`下载 ${artifact.name}`}
+                  title={t("downloadArtifact")}
+                  aria-label={t("downloadNamedFile", artifact.name)}
                   disabled={artifact.status !== "published"}
                   onClick={() => onDownload(artifact.id)}
                 >
                   <Download size={16} />
-                  <span>下载</span>
+                  <span>{t("download")}</span>
                 </button>
               </fieldset>
             )}
@@ -1645,34 +1754,43 @@ export function InlineArtifactDelivery({
   );
 }
 
-export function formatArtifactType(mediaType: string | undefined, name: string): string {
+export function formatArtifactType(
+  mediaType: string | undefined,
+  name: string,
+  t: Translate = zh,
+): string {
   const normalized = mediaType?.split(";", 1)[0]?.trim().toLowerCase();
   const knownTypes: Readonly<Record<string, string>> = {
-    "application/json": "JSON 文件",
-    "application/pdf": "PDF 文档",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel 工作簿",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word 文档",
+    "application/json": t("jsonFile"),
+    "application/pdf": t("pdfDocument"),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": t("excelWorkbook"),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": t("wordDocument"),
     "application/vnd.openxmlformats-officedocument.presentationml.presentation":
-      "PowerPoint 演示文稿",
-    "image/gif": "GIF 图片",
-    "image/jpeg": "JPEG 图片",
-    "image/png": "PNG 图片",
-    "image/webp": "WebP 图片",
-    "text/csv": "CSV 表格",
-    "text/markdown": "Markdown 文档",
-    "text/plain": "文本文件",
+      t("powerpointPresentation"),
+    "image/gif": t("gifImage"),
+    "image/jpeg": t("jpegImage"),
+    "image/png": t("pngImage"),
+    "image/webp": t("webpImage"),
+    "text/csv": t("csvFile"),
+    "text/markdown": t("markdownDocument"),
+    "text/plain": t("textFile"),
   };
   if (normalized !== undefined && knownTypes[normalized] !== undefined) {
     return knownTypes[normalized];
   }
   const extension = name.includes(".") ? name.split(".").pop()?.trim().toUpperCase() : undefined;
-  return extension ? `${extension} 文件` : "文件";
+  return extension ? t("fileTypeFromExtension", extension) : t("file");
 }
 
-export function formatArtifactSize(sizeBytes: number): string {
-  if (sizeBytes < 1_024) return `${sizeBytes} B`;
-  if (sizeBytes < 1_048_576) return `${(sizeBytes / 1_024).toFixed(sizeBytes < 10_240 ? 1 : 0)} KB`;
-  return `${(sizeBytes / 1_048_576).toFixed(sizeBytes < 10_485_760 ? 1 : 0)} MB`;
+export function formatArtifactSize(sizeBytes: number, locale: UiLocale = "zh-CN"): string {
+  const format = (value: number, digits = 0) =>
+    new Intl.NumberFormat(locale, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(value);
+  if (sizeBytes < 1_024) return `${format(sizeBytes)} B`;
+  if (sizeBytes < 1_048_576) return `${format(sizeBytes / 1_024, sizeBytes < 10_240 ? 1 : 0)} KB`;
+  return `${format(sizeBytes / 1_048_576, sizeBytes < 10_485_760 ? 1 : 0)} MB`;
 }
 
 export function NewThreadAgentWelcome({
@@ -1682,6 +1800,7 @@ export function NewThreadAgentWelcome({
   readonly agent?: AvailableAgent | undefined;
   readonly onSuggestedQuestion: (question: string) => void;
 }) {
+  const { t } = useWorkspaceCopy();
   const questions = Array.from(
     new Set(
       agent?.suggestedQuestions
@@ -1692,7 +1811,7 @@ export function NewThreadAgentWelcome({
   if (questions.length === 0) return null;
   return (
     <div className="new-thread-agent-welcome">
-      <section className="agent-welcome-questions" aria-label="推荐问题">
+      <section className="agent-welcome-questions" aria-label={t("suggestedQuestions")}>
         {questions.map((question) => (
           <button
             type="button"
@@ -1715,6 +1834,7 @@ export function EmptyConversation({
   readonly suggestedQuestions?: readonly string[] | undefined;
   readonly onSuggestedQuestion?: (question: string) => void;
 } = {}) {
+  const { t } = useWorkspaceCopy();
   const questions = Array.from(
     new Set(
       (suggestedQuestions ?? [])
@@ -1725,8 +1845,8 @@ export function EmptyConversation({
   if (questions.length === 0) return null;
   return (
     <div className="conversation-empty thread-empty-clean">
-      <p>当前会话还没有消息，可以直接选一个问题开始</p>
-      <section className="agent-welcome-questions" aria-label="推荐问题">
+      <p>{t("suggestedQuestionsEmpty")}</p>
+      <section className="agent-welcome-questions" aria-label={t("suggestedQuestions")}>
         {questions.map((question) => (
           <button
             type="button"
@@ -1743,10 +1863,11 @@ export function EmptyConversation({
 }
 
 export function RunRecoveryLoading() {
+  const { t } = useWorkspaceCopy();
   return (
     <div className="conversation-empty" aria-live="polite">
       <LoaderCircle className="spin" size={18} aria-hidden="true" />
-      <span>正在恢复最新运行…</span>
+      <span>{t("restoringLatestRun")}</span>
     </div>
   );
 }
@@ -1788,6 +1909,7 @@ function ComposerFileVisual({
   readonly mediaType: string;
   readonly previewUrl?: string | undefined;
 }) {
+  const { t } = useWorkspaceCopy();
   const kind = composerFileKind(name, mediaType);
   const [previewOpen, setPreviewOpen] = useState(false);
   return (
@@ -1800,7 +1922,7 @@ function ComposerFileVisual({
         <button
           type="button"
           className={`composer-file-visual is-${kind}`}
-          aria-label={`预览图片 ${name}`}
+          aria-label={t("previewNamedImage", name)}
           onClick={() => setPreviewOpen(true)}
         >
           <img className="composer-file-preview" src={previewUrl} alt="" />
@@ -1882,6 +2004,7 @@ export function ConversationComposer({
   readonly onHistoryFilesChange?: (files: readonly HistoryFile[]) => void;
   readonly historyFileApi?: ComposerHistoryFileApi;
 }) {
+  const { t } = useWorkspaceCopy();
   const { configuration } = useBranding();
   const [mentionFiles, setMentionFiles] = useState<readonly HistoryFile[]>([]);
   const [mentionLoading, setMentionLoading] = useState(false);
@@ -1962,7 +2085,7 @@ export function ConversationComposer({
     >
       {references}
       {(files.length > 0 || selectedHistoryFiles.length > 0) && (
-        <ul className="composer-files" aria-label="待发送文件">
+        <ul className="composer-files" aria-label={t("pendingFiles")}>
           {selectedHistoryFiles.map((file, index) => (
             <li
               className={`composer-file is-history ${
@@ -1979,7 +2102,7 @@ export function ConversationComposer({
               </span>
               <button
                 type="button"
-                aria-label={`移除历史文件 ${file.entryName}`}
+                aria-label={t("removeHistoryFile", file.entryName)}
                 disabled={disabled}
                 onClick={() =>
                   onHistoryFilesChange?.(
@@ -2004,7 +2127,7 @@ export function ConversationComposer({
               </span>
               <button
                 type="button"
-                aria-label={`移除文件 ${file.name}`}
+                aria-label={t("removeFile", file.name)}
                 disabled={disabled}
                 onClick={() =>
                   onFilesChange(files.filter((_candidate, ordinal) => ordinal !== index))
@@ -2019,10 +2142,11 @@ export function ConversationComposer({
       {mention !== undefined &&
         historyFileApi !== undefined &&
         (mentionLoading || mentionFiles.length > 0) && (
-          <div className="history-mention-menu" role="listbox" aria-label="选择历史文件">
+          <div className="history-mention-menu" role="listbox" aria-label={t("chooseHistoryFile")}>
             {mentionLoading && mentionFiles.length === 0 ? (
               <span>
-                <LoaderCircle className="spin" size={15} /> 正在搜索云盘
+                <LoaderCircle className="spin" size={15} />
+                {t("searchingDrive")}
               </span>
             ) : (
               mentionFiles.map((file, index) => (
@@ -2046,13 +2170,13 @@ export function ConversationComposer({
           </div>
         )}
       <label className="sr-only" htmlFor="agent-request">
-        发送给 {configuration.productName} 的任务
+        {t("composerLabel", configuration.productName)}
       </label>
       <textarea
         id="agent-request"
         value={input}
         onChange={(event) => onChange(event.target.value)}
-        placeholder="描述任务，可粘贴图片或文件，输入 @ 选择云盘文件…"
+        placeholder={t("composerPlaceholder")}
         rows={2}
         disabled={disabled}
         style={{ resize: composerTextareaResize }}
@@ -2080,9 +2204,9 @@ export function ConversationComposer({
         }}
       />
       <div className="composer-footer">
-        <label className="attachment-button" title="上传文件，也可直接粘贴">
+        <label className="attachment-button" title={t("attachOrPasteFiles")}>
           <Paperclip size={16} aria-hidden="true" />
-          <span>上传或粘贴</span>
+          <span>{t("uploadOrPaste")}</span>
           <input
             type="file"
             multiple
@@ -2094,16 +2218,16 @@ export function ConversationComposer({
             }}
           />
         </label>
-        <span>Ctrl / ⌘ + Enter 发送</span>
+        <span>{t("sendShortcut")}</span>
         <button
           type="submit"
           className="send-button"
-          title="发送"
-          aria-label="发送任务"
+          title={t("send")}
+          aria-label={t("sendTask")}
           disabled={disabled || !hasInput}
         >
           <Send size={16} />
-          <span className="send-label">发送</span>
+          <span className="send-label">{t("send")}</span>
         </button>
       </div>
     </form>
@@ -2139,13 +2263,14 @@ function composerFileKey(file: File): string {
 
 export function ThreadNavigation({
   children,
-  ariaLabel = "会话列表",
+  ariaLabel,
 }: {
   readonly children: ReactNode;
   readonly ariaLabel?: string;
 }) {
+  const { t } = useWorkspaceCopy();
   return (
-    <nav className="thread-list" aria-label={ariaLabel}>
+    <nav className="thread-list" aria-label={ariaLabel ?? t("conversationList")}>
       {children}
     </nav>
   );
@@ -2162,12 +2287,13 @@ export function ThreadNavigationRow({
 }: {
   readonly thread: Thread;
   readonly selected: boolean;
-  readonly scope: "个人" | "团队";
+  readonly scope: "personal" | "team";
   readonly actionLoading: boolean;
   readonly onSelect: () => void;
   readonly onRename?: () => void;
   readonly onDelete?: () => void;
 }) {
+  const { t } = useWorkspaceCopy();
   return (
     <div className="thread-row">
       <button
@@ -2185,8 +2311,8 @@ export function ThreadNavigationRow({
           {onRename !== undefined && (
             <button
               type="button"
-              title="重命名任务"
-              aria-label={`重命名${scope}任务“${thread.title}”`}
+              title={t("renameTask")}
+              aria-label={t("renameNamedTask", t(scope).toLowerCase(), thread.title)}
               disabled={actionLoading}
               onClick={onRename}
             >
@@ -2197,8 +2323,8 @@ export function ThreadNavigationRow({
             <button
               type="button"
               className="danger"
-              title="删除任务"
-              aria-label={`删除${scope}任务“${thread.title}”`}
+              title={t("deleteTask")}
+              aria-label={t("deleteNamedTask", t(scope).toLowerCase(), thread.title)}
               disabled={actionLoading}
               onClick={onDelete}
             >
@@ -2218,6 +2344,7 @@ export function ThreadCreate({
   readonly actionLoading: boolean;
   readonly onCreate: () => void;
 }) {
+  const { t } = useWorkspaceCopy();
   const requestCreate = () => {
     if (actionLoading) return;
     onCreate();
@@ -2228,13 +2355,13 @@ export function ThreadCreate({
         data-navigation-initial-focus
         type="button"
         className="new-thread-button"
-        title="新建会话"
-        aria-label="新建会话"
+        title={t("newConversation")}
+        aria-label={t("newConversation")}
         onClick={requestCreate}
         disabled={actionLoading}
       >
         <MessageSquarePlus size={17} />
-        新建会话
+        {t("newConversation")}
       </button>
     </div>
   );
@@ -2253,6 +2380,7 @@ export function NavigationSidebar({
   readonly onClose: () => void;
   readonly children: ReactNode;
 }) {
+  const { t } = useWorkspaceCopy();
   const sidebarRef = useRef<HTMLElement>(null);
   const wasOpenRef = useRef(false);
 
@@ -2279,7 +2407,7 @@ export function NavigationSidebar({
     <aside
       ref={sidebarRef}
       className="sidebar"
-      aria-label="会话导航"
+      aria-label={t("conversationNavigation")}
       aria-hidden={hidden || undefined}
       inert={hidden || undefined}
       onKeyDown={(event) => {
@@ -2297,7 +2425,7 @@ export function NavigationSidebar({
           className="mobile-only icon-button"
           type="button"
           onClick={onClose}
-          aria-label="关闭会话导航"
+          aria-label={t("closeConversationNavigation")}
         >
           <PanelLeftClose size={18} />
         </button>
@@ -2322,6 +2450,7 @@ export function ThreadHeader({
   readonly onFork?: () => void;
   readonly onPublishToTeam?: () => void;
 }) {
+  const { t } = useWorkspaceCopy();
   return (
     <header className="conversation-header" data-run-id={run?.id}>
       <h1 title={thread.title}>{thread.title}</h1>
@@ -2330,36 +2459,36 @@ export function ThreadHeader({
           <button
             type="button"
             className="quiet-button"
-            aria-label="新建分支"
+            aria-label={t("newBranch")}
             onClick={onFork}
             disabled={actionLoading}
           >
             <GitBranch size={15} />
-            <span>新建分支</span>
+            <span>{t("newBranch")}</span>
           </button>
         )}
         {onPublishToTeam !== undefined && (
           <button
             type="button"
             className="quiet-button"
-            aria-label="发布到团队"
+            aria-label={t("publishToTeam")}
             onClick={onPublishToTeam}
             disabled={actionLoading}
           >
             <Users size={15} />
-            <span>发布到团队</span>
+            <span>{t("publishToTeam")}</span>
           </button>
         )}
         {run && cancellableRunStatuses.has(run.status) && (
           <button
             type="button"
             className="quiet-button"
-            aria-label={"停止运行"}
+            aria-label={t("stopRun")}
             onClick={onCancel}
             disabled={actionLoading}
           >
             <Square size={14} />
-            <span>{"停止运行"}</span>
+            <span>{t("stopRun")}</span>
           </button>
         )}
       </div>

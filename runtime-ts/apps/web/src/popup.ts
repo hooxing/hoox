@@ -1,6 +1,7 @@
+import { zh } from "./i18n/copy.js";
 export class PopupBlockedError extends Error {
   constructor() {
-    super("浏览器阻止了新窗口，请允许弹出窗口后重试");
+    super(zh("popupBlocked"));
     this.name = "PopupBlockedError";
   }
 }

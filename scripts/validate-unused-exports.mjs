@@ -726,7 +726,9 @@ function sourceEntryFor(root, declared) {
   // 先找源码：本地构建会生成 dist，不能让产物路径抢先命中。
   const candidates = [];
   if (declared.includes("/dist/")) {
-    const stem = declared.replace("/dist/", "/src/").replace(/\.d\.[cm]?tsx?$|\.[cm]?jsx?$/u, "");
+    const stem = declared
+      .replace(/\/dist\/(?:src\/)?/u, "/src/")
+      .replace(/\.d\.[cm]?tsx?$|\.[cm]?jsx?$/u, "");
     for (const suffix of [".ts", ".tsx", ".mts", ".cts"]) candidates.push(`${stem}${suffix}`);
   }
   candidates.push(declared);

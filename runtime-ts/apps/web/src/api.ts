@@ -1,3 +1,4 @@
+import { zh, message, type Message, type MessageKey } from "./i18n/copy.js";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -352,15 +353,72 @@ type ErrorEnvelope = {
 };
 
 export class ApiError extends Error {
+  readonly copy: Message | undefined;
+
   constructor(
-    message: string,
+    detail: string | Message,
     readonly status: number,
     readonly retryable: boolean,
     readonly code?: string,
   ) {
-    super(message);
+    super(typeof detail === "string" ? detail : zh(detail.key, ...(detail.args ?? [])));
+    this.copy = typeof detail === "string" ? undefined : detail;
     this.name = "ApiError";
   }
+}
+
+const apiErrorKeys: Readonly<Record<string, MessageKey>> = {
+  UNAUTHORIZED: "signInRequired",
+  NOT_AUTHORIZED: "signInRequired",
+  SESSION_EXPIRED: "signInRequired",
+  FORBIDDEN: "permissionDenied",
+  OWNERSHIP_MISMATCH: "permissionDenied",
+  NOT_FOUND: "notFound",
+  BAD_REQUEST: "invalidRequest",
+  INVALID_REQUEST: "invalidRequest",
+  INVALID_ARGUMENT: "invalidRequest",
+  CONFLICT: "operationConflict",
+  INVALID_STATE: "operationConflict",
+  AGENT_BOUND_TO_USER_APP: "operationConflict",
+  USER_APP_FEATURE_SETTINGS_CONFLICT: "operationConflict",
+  INTERNAL: "requestError",
+  INVALID_STATE_TRANSITION: "operationConflict",
+  VERSION_CONFLICT: "operationConflict",
+  TRANSACTION_OUTCOME_UNKNOWN: "outcomeUnknown",
+  OUTCOME_UNKNOWN: "outcomeUnknown",
+  RATE_LIMITED: "rateLimited",
+  TOO_MANY_REQUESTS: "rateLimited",
+  PAYLOAD_TOO_LARGE: "uploadSizeLimit",
+  UNSUPPORTED_MEDIA_TYPE: "unsupportedFile",
+  UNSUPPORTED_PREVIEW: "previewSizeOrFormatLimit",
+  PREVIEW_BUDGET_EXCEEDED: "previewSizeOrFormatLimit",
+  DEPENDENCY_UNAVAILABLE: "serviceUnavailable",
+  DEPENDENCY_FAILURE: "serviceUnavailable",
+  UNAVAILABLE: "serviceUnavailable",
+  AGENT_REVISION_UNAVAILABLE: "serviceUnavailable",
+  AGENT_REVOKED: "serviceUnavailable",
+  FEATURE_DISABLED: "featureDisabled",
+  TEAM_CREATION_FORBIDDEN: "teamCreationForbidden",
+  TEAM_CREATION_LIMIT_REACHED: "teamCreationLimitError",
+  TEAM_MEMBER_LIMIT_REACHED: "teamMemberLimitError",
+  TEAM_LAST_OWNER: "lastTeamOwnerError",
+  TEAM_EMAIL_INVITES_UNAVAILABLE: "emailInvitationsUnavailableError",
+  TEAM_INVITATION_EXPIRED: "invitationExpiredError",
+  TEAM_INVITATION_REVOKED: "invitationRevokedError",
+  INVALID_EMAIL_OR_PASSWORD: "invalidCredentials",
+  USER_ALREADY_EXISTS: "emailAlreadyRegistered",
+  EMAIL_NOT_VERIFIED: "verifyEmailFirst",
+  INVALID_OTP: "invalidVerificationCode",
+  OTP_EXPIRED: "invalidVerificationCode",
+};
+
+export function apiErrorCopy(reason: unknown, fallback: MessageKey): Message {
+  if (!(reason instanceof ApiError)) return message(fallback);
+  const code = reason.code;
+  if (code !== undefined && Object.hasOwn(apiErrorKeys, code)) {
+    return { key: apiErrorKeys[code] ?? "requestError", chinese: reason.message };
+  }
+  return reason.copy ?? { key: "requestError", chinese: reason.message };
 }
 
 class MissingThreadResourceError extends ApiError {}
@@ -371,7 +429,7 @@ function createKey(): string {
 
 function envelope<T>(value: unknown): T {
   if (typeof value !== "object" || value === null || !("data" in value)) {
-    throw new ApiError("服务响应格式无效", 502, true);
+    throw new ApiError(message("invalidServiceResponse"), 502, true);
   }
   return (value as Envelope<T>).data;
 }
@@ -464,7 +522,7 @@ export class RuntimeApi {
     try {
       response = await this.fetchWithSession(`${this.baseUrl}${path}`, { ...init, headers });
     } catch {
-      throw new ApiError("无法连接本地运行时", 0, true);
+      throw new ApiError(message("runtimeUnreachable"), 0, true);
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -476,7 +534,7 @@ export class RuntimeApi {
           ? MissingThreadResourceError
           : ApiError;
       throw new ResponseError(
-        error?.error?.message ?? "请求失败",
+        error?.error?.message ?? message("requestError"),
         response.status,
         error?.error?.retryable ?? response.status >= 500,
         error?.error?.code,
@@ -498,13 +556,13 @@ export class RuntimeApi {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch {
-      throw new ApiError("无法连接身份服务", 0, true);
+      throw new ApiError(message("identityServiceUnreachable"), 0, true);
     }
     const value: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const error = record(value);
       throw new ApiError(
-        typeof error?.message === "string" ? error.message : "身份验证失败",
+        typeof error?.message === "string" ? error.message : message("identityVerificationError"),
         response.status,
         response.status >= 500,
         typeof error?.code === "string" ? error.code : undefined,
@@ -602,10 +660,11 @@ export class RuntimeApi {
       callbackURL,
       disableRedirect: true,
     });
-    if (typeof result.url !== "string") throw new ApiError("身份服务未返回跳转地址", 502, true);
+    if (typeof result.url !== "string")
+      throw new ApiError(message("missingIdentityRedirect"), 502, true);
     const url = new URL(result.url);
     if (url.protocol !== "https:" && url.protocol !== "http:") {
-      throw new ApiError("身份服务返回了不安全的跳转地址", 502, false);
+      throw new ApiError(message("unsafeIdentityRedirect"), 502, false);
     }
     return url.href;
   }
@@ -910,7 +969,7 @@ export class RuntimeApi {
     );
     const candidate = record(data)?.url;
     if (typeof candidate === "string") return candidate;
-    throw new ApiError("历史图片预览地址格式无效", 502, true);
+    throw new ApiError(message("invalidHistoryImageUrl"), 502, true);
   }
 
   async downloadHistoryFileForTenant(
@@ -924,7 +983,7 @@ export class RuntimeApi {
     );
     const candidate = record(data)?.url;
     if (typeof candidate === "string") return candidate;
-    throw new ApiError("历史文件下载地址格式无效", 502, true);
+    throw new ApiError(message("invalidHistoryFileUrl"), 502, true);
   }
 
   async listScheduledTasks(): Promise<readonly ScheduledTask[]> {
@@ -1013,10 +1072,10 @@ export class RuntimeApi {
       if (page?.hasMore !== true) return items;
       const next = incoming.at(-1)?.sequence;
       if (next === undefined || next <= after)
-        throw new ApiError("Thread 历史游标无进展", 502, true);
+        throw new ApiError(message("stalledThreadHistoryCursor"), 502, true);
       after = next;
     }
-    throw new ApiError("Thread 历史超过当前客户端分页上限", 422, false);
+    throw new ApiError(message("threadHistoryTooLong"), 422, false);
   }
   async getThreadContinuity(threadId: string): Promise<ThreadContinuityStatus | undefined> {
     try {
@@ -1037,7 +1096,7 @@ export class RuntimeApi {
         null,
         false,
       );
-      if (!isPublicUserApp(raw)) throw new ApiError("用户端配置响应格式无效", 502, true);
+      if (!isPublicUserApp(raw)) throw new ApiError(message("invalidAppSettings"), 502, true);
       return { status: "enabled", agent: raw.agent };
     } catch (error) {
       if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND") {
@@ -1054,7 +1113,7 @@ export class RuntimeApi {
         null,
         false,
       );
-      if (!isUserAppFeatures(raw)) throw new ApiError("用户端功能响应格式无效", 502, true);
+      if (!isUserAppFeatures(raw)) throw new ApiError(message("invalidAppFeatures"), 502, true);
       return { status: "ready", features: raw };
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
@@ -1169,13 +1228,13 @@ export class RuntimeApi {
         body: await file.arrayBuffer(),
       });
     } catch {
-      throw new ApiError("上传文件失败：无法连接本地运行时", 0, true);
+      throw new ApiError(message("uploadConnectionError"), 0, true);
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
       const error = body as ErrorEnvelope | undefined;
       throw new ApiError(
-        error?.error?.message ?? "上传文件失败",
+        error?.error?.message ?? message("uploadFileError"),
         response.status,
         error?.error?.retryable ?? response.status >= 500,
       );
@@ -1196,14 +1255,12 @@ export class RuntimeApi {
     });
     if (!response.ok)
       throw new ApiError(
-        response.status === 422
-          ? "该文件暂时无法预览，文件需小于 24 MB 且属于支持的格式。"
-          : "读取文件失败，请重试。",
+        response.status === 422 ? message("previewSizeOrFormatLimit") : message("readFileError"),
         response.status,
         response.status >= 500,
       );
     if (response.headers.get("x-resource-version-id") !== source.versionId)
-      throw new ApiError("文件版本与引用不一致，请重新打开文件。", 409, false);
+      throw new ApiError(message("fileReferenceVersionMismatch"), 409, false);
     return response.arrayBuffer();
   }
   getThreadInputReceipt(threadId: string, receiptId: string): Promise<ThreadInputReceipt> {
@@ -1258,7 +1315,7 @@ export class RuntimeApi {
     const data = await this.request<unknown>(
       `/v1/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/events?after=${after}&limit=${limit}`,
     );
-    if (!isRunEventPage(data)) throw new ApiError("事件页响应格式无效", 502, true);
+    if (!isRunEventPage(data)) throw new ApiError(message("invalidEventPage"), 502, true);
     return { ...data, attemptId: data.attemptId };
   }
   /** 使用请求头认证的 SSE；游标只在当前 Attempt 有效，EOF 不能冒充正常完成。 */
@@ -1279,13 +1336,13 @@ export class RuntimeApi {
       { headers, signal },
     );
     if (!response.ok) {
-      throw new ApiError("读取实时输出失败", response.status, response.status >= 500);
+      throw new ApiError(message("readStreamError"), response.status, response.status >= 500);
     }
     if (
       !response.headers.get("content-type")?.startsWith("text/event-stream") ||
       response.body === null
     ) {
-      throw new ApiError("实时输出协议无效", 502, true);
+      throw new ApiError(message("invalidStreamProtocol"), 502, true);
     }
     for await (const frame of readServerEvents(response.body)) {
       if (signal.aborted) throw signal.reason;
@@ -1304,11 +1361,11 @@ export class RuntimeApi {
           String(run.status),
         )
       ) {
-        throw new ApiError("实时输出帧无效", 502, true);
+        throw new ApiError(message("invalidStreamFrame"), 502, true);
       }
       onFrame({ ...page, attemptId: page.attemptId }, run as Run);
     }
-    throw new ApiError("实时输出连接已中断", 0, true);
+    throw new ApiError(message("streamInterrupted"), 0, true);
   }
   async listArtifacts(threadId: string, runId: string): Promise<readonly Artifact[]> {
     const data = await this.request<unknown>(
@@ -1326,7 +1383,7 @@ export class RuntimeApi {
         (data as { readonly downloadUrl?: unknown }).downloadUrl;
       if (typeof candidate === "string") return candidate;
     }
-    throw new ApiError("下载地址格式无效", 502, true);
+    throw new ApiError(message("invalidDownloadUrl"), 502, true);
   }
   async previewArtifact(
     threadId: string,
@@ -1344,7 +1401,7 @@ export class RuntimeApi {
         (data as { readonly previewUrl?: unknown }).previewUrl;
       if (typeof candidate === "string") return { kind: "url", url: candidate };
     }
-    throw new ApiError("预览地址格式无效", 502, true);
+    throw new ApiError(message("invalidPreviewUrl"), 502, true);
   }
 }
 

@@ -2,6 +2,7 @@
 
 import { type BrandConfiguration, DEFAULT_BRANDING } from "@hoox/protocol";
 import { appendFileReferences, type FileReference } from "@hoox/protocol/file-references";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -127,13 +128,15 @@ function mount(
   mountedRoots.push(root);
   act(() =>
     root.render(
-      branding ? (
-        <BrandingProvider load={false} initial={branding}>
+      <UiLocaleProvider initialLocale="zh-CN">
+        {branding ? (
+          <BrandingProvider load={false} initial={branding}>
+            <App apiClient={apiClient} />
+          </BrandingProvider>
+        ) : (
           <App apiClient={apiClient} />
-        </BrandingProvider>
-      ) : (
-        <App apiClient={apiClient} />
-      ),
+        )}
+      </UiLocaleProvider>,
     ),
   );
   return { container, root };
@@ -644,6 +647,13 @@ describe("Agent 工作台恢复接入", () => {
     });
     const { container, root } = mount(api);
     await waitForAssertion(() => expect(container.textContent).toContain("不等待附件的文字"));
+    act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    act(() => container.querySelector<HTMLButtonElement>(".ui-language-switch")?.click());
+    expect(connectionSignal?.aborted).toBe(false);
+    expect(api.streamEvents).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("不等待附件的文字");
+    expect(container.querySelector("textarea")?.placeholder).toContain("Describe your task.");
+    expect(document.documentElement.lang).toBe("en");
     await settle();
     expect(api.listEvents).not.toHaveBeenCalled();
     artifacts.resolve([]);

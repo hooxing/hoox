@@ -597,6 +597,14 @@ jobs:
         # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。
         run: pnpm test:web:file-preview
 
+      - name: 上传用户端英文截图
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: user-workspace-english-screenshots
+          path: .tmp/file-preview-results/**/ui-en-*.png
+          include-hidden-files: true
+
       - name: 运行管理后台浏览器用例
         run: pnpm test:admin-web:browser
 

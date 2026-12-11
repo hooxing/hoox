@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { message, zh } from "./i18n/copy.js";
 import { ApiError } from "./api.js";
 import {
   formatTeamDate,
@@ -11,21 +12,25 @@ import {
   teamRoleLabel,
 } from "./team-display.js";
 
-const FALLBACK = "操作失败，请稍后重试。";
+const FALLBACK = message("createTeamError");
+const localized = (reason: unknown) => {
+  const value = teamErrorMessage(reason, FALLBACK);
+  return value.chinese ?? zh(value.key);
+};
 
 describe("团队展示规则基线", () => {
   it("已知业务错误码映射到固定中文文案，未知或非 ApiError 使用调用方兜底", () => {
-    expect(teamErrorMessage(new ApiError("x", 403, false, "FEATURE_DISABLED"), FALLBACK)).toBe(
+    expect(localized(new ApiError("x", 403, false, "FEATURE_DISABLED"))).toBe(
       "团队功能当前未开启，请联系管理员。",
     );
-    expect(teamErrorMessage(new ApiError("x", 409, false, "TEAM_LAST_OWNER"), FALLBACK)).toBe(
+    expect(localized(new ApiError("x", 409, false, "TEAM_LAST_OWNER"))).toBe(
       "你是当前唯一的负责人，请先指定其他负责人，或改为解散团队。",
     );
-    expect(teamErrorMessage(new ApiError("x", 429, true, "RATE_LIMITED"), FALLBACK)).toBe(
+    expect(localized(new ApiError("x", 429, true, "RATE_LIMITED"))).toBe(
       "操作过于频繁，请稍后再试。",
     );
-    expect(teamErrorMessage(new ApiError("pool exhausted", 503, true), FALLBACK)).toBe(FALLBACK);
-    expect(teamErrorMessage(new TypeError("Failed to fetch"), FALLBACK)).toBe(FALLBACK);
+    expect(localized(new ApiError("pool exhausted", 503, true))).toBe("创建团队失败，请稍后重试。");
+    expect(localized(new TypeError("Failed to fetch"))).toBe("创建团队失败，请稍后重试。");
   });
 
   it("角色文案与徽标类名保持三种角色的既有取值", () => {

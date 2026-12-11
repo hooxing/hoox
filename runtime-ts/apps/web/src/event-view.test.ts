@@ -225,6 +225,7 @@ describe("用户运行进度投影", () => {
       {
         id: "runtime-notice-event-1",
         type: "answer",
+        noticeCode: "PROVIDER",
         text: "模型服务调用失败，本次任务未能完成，请稍后重试。",
         status: "completed",
       },

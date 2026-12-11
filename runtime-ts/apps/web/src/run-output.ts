@@ -1,3 +1,4 @@
+import { message } from "./i18n/copy.js";
 import { ApiError, type Run, type RunEventPage, type RuntimeApi } from "./api.js";
 
 /** 首批与控制事件立即发布；文字合并由 50ms 定时器兜底，隐藏标签页不依赖动画帧排空。 */
@@ -90,7 +91,8 @@ export async function followRunOutput(options: {
     let nextAfter = attemptId === page.attemptId ? after : -1;
     const fresh = page.items.filter((item) => item.sequence > nextAfter);
     for (const item of fresh) {
-      if (item.sequence !== nextAfter + 1) throw new ApiError("实时事件序列不连续", 502, true);
+      if (item.sequence !== nextAfter + 1)
+        throw new ApiError(message("discontinuousRunEvents"), 502, true);
       nextAfter = item.sequence;
     }
     // 整页验证成功才能推进游标，避免错误帧中的前半页在重连时被跳过。
@@ -126,7 +128,9 @@ export async function followRunOutput(options: {
         if (signal.aborted) return;
         buffer.flush();
         const failure =
-          error instanceof ApiError ? error : new ApiError("实时输出暂时中断，正在重连", 0, true);
+          error instanceof ApiError
+            ? error
+            : new ApiError(message("reconnectingLiveOutput"), 0, true);
         if (!failure.retryable) {
           options.onError(failure);
           return;

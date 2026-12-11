@@ -1,14 +1,15 @@
+import { useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 interface DialogOptions {
-  readonly title: string;
-  readonly description?: string;
-  readonly confirmLabel: string;
+  readonly title: Message | string;
+  readonly description?: Message | string;
+  readonly confirmLabel: Message | string;
   readonly danger?: boolean;
   readonly field?: {
-    readonly label: string;
+    readonly label: Message | string;
     readonly initialValue: string;
     readonly choices?: readonly { readonly value: string; readonly label: string }[];
   };
@@ -49,6 +50,9 @@ function ActionDialog({
   readonly options: DialogOptions;
   readonly onFinish: (value: string | null) => void;
 }) {
+  const { t, text } = useWorkspaceCopy();
+  const label = (value: Message | string | undefined) =>
+    typeof value === "string" ? value : text(value);
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const [value, setValue] = useState(options.field?.initialValue ?? "");
@@ -109,17 +113,17 @@ function ActionDialog({
         aria-describedby={options.description ? `${id}-description` : undefined}
       >
         <header>
-          <h2 id={`${id}-title`}>{options.title}</h2>
+          <h2 id={`${id}-title`}>{label(options.title)}</h2>
           <button
             type="button"
             className="icon-button"
-            aria-label="关闭弹窗"
+            aria-label={t("closeDialog")}
             onClick={() => onFinish(null)}
           >
             <X size={20} />
           </button>
         </header>
-        {options.description && <p id={`${id}-description`}>{options.description}</p>}
+        {options.description && <p id={`${id}-description`}>{label(options.description)}</p>}
         <form
           noValidate
           onSubmit={(event) => {
@@ -133,7 +137,7 @@ function ActionDialog({
         >
           {options.field && (
             <div className="action-dialog-field">
-              <label htmlFor={`${id}-field`}>{options.field.label}</label>
+              <label htmlFor={`${id}-field`}>{label(options.field.label)}</label>
               {options.field.choices ? (
                 <select
                   id={`${id}-field`}
@@ -160,20 +164,20 @@ function ActionDialog({
               )}
               {error && (
                 <span id={`${id}-error`} role="alert">
-                  {options.field.label}不能为空
+                  {t("requiredField", label(options.field.label))}
                 </span>
               )}
             </div>
           )}
           <footer>
             <button type="button" data-cancel onClick={() => onFinish(null)}>
-              取消
+              {t("cancel")}
             </button>
             <button
               type="submit"
               className={options.danger ? "action-dialog-danger" : "action-dialog-primary"}
             >
-              {options.confirmLabel}
+              {label(options.confirmLabel)}
             </button>
           </footer>
         </form>

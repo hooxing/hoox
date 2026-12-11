@@ -1,12 +1,19 @@
+import {
+  message,
+  useWorkspaceCopy,
+  type Message,
+  LocalError,
+  type MessageKey,
+} from "./i18n/copy.js";
 import { FileTypeIcon } from "./file-type-icon.js";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   filePreviewKind,
-  fileSelectionLabel,
   type FileSource,
   type FileSelection,
 } from "@hoox/protocol/file-references";
-import type { DraftFileReference } from "./file-reference-view.js";
+import { apiErrorCopy, ApiError } from "./api.js";
+import { fileReferenceLabel, type DraftFileReference } from "./file-reference-view.js";
 import { previewFrameHtml, renderPreview, type PreviewRenderer } from "./file-preview-renderer.js";
 import { regionSelection, textSelection } from "./file-preview-selection.js";
 import { FilePreviewTable } from "./file-preview-table.js";
@@ -20,6 +27,12 @@ import {
   Search,
   X,
 } from "lucide-react";
+
+function previewErrorCopy(reason: unknown, fallback: MessageKey): Message {
+  if (reason instanceof LocalError) return reason.copy;
+  if (reason instanceof ApiError) return apiErrorCopy(reason, fallback);
+  return reason instanceof Error ? { key: fallback, chinese: reason.message } : message(fallback);
+}
 
 export type PreviewTarget = { source: FileSource; selection?: FileSelection };
 export function FilePreviewPanel({
@@ -39,10 +52,13 @@ export function FilePreviewPanel({
   onDownload: () => void;
   disabled: boolean;
 }) {
+  const { t, text, locale } = useWorkspaceCopy();
+  const translate = useRef(t);
+  translate.current = t;
   const kind = filePreviewKind(target.source.name, target.source.mediaType);
   const mounted = useRef(true);
   const [data, setData] = useState<ArrayBuffer>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Message>();
   const [ready, setReady] = useState(false);
   const [page, setPage] = useState(
     target.selection && "page" in target.selection ? (target.selection.page ?? 1) : 1,
@@ -52,7 +68,7 @@ export function FilePreviewPanel({
   const [mode, setMode] = useState<"read" | "region">("read");
   const [zoom, setZoom] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Message>();
   const [retry, setRetry] = useState(0);
   const [frameReady, setFrameReady] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -102,18 +118,31 @@ export function FilePreviewPanel({
     void retry;
     const abort = new AbortController();
     setData(undefined);
-    setError("");
+    setError(undefined);
     setReady(false);
     void readContent(target.source, abort.signal)
       .then((bytes) => {
         if (!abort.signal.aborted) setData(bytes);
       })
       .catch((reason: unknown) => {
-        if (!abort.signal.aborted)
-          setError(reason instanceof Error ? reason.message : "预览失败。");
+        if (!abort.signal.aborted) setError(previewErrorCopy(reason, "previewError"));
       });
     return () => abort.abort();
   }, [target.source, readContent, retry]);
+
+  useEffect(() => {
+    const doc = frame.current?.contentDocument;
+    if (!frameReady || doc === undefined || doc === null) return;
+    doc.documentElement.lang = locale;
+    if (!ready) return;
+    const bitmap = renderer.current
+      ?.pageElement()
+      .querySelector<HTMLImageElement>("img[data-preview-bitmap]");
+    if (bitmap !== undefined && bitmap !== null)
+      bitmap.alt = kind === "pdf" ? t("pageNumber", page) : t("filePreview");
+    for (const label of doc.querySelectorAll<HTMLElement>("[data-preview-image-alt]"))
+      label.textContent = t("imageAltFallback", label.dataset.previewImageAlt);
+  }, [locale, frameReady, ready, page, kind, t]);
 
   const fit = useCallback(() => {
     const doc = frame.current?.contentDocument;
@@ -152,7 +181,7 @@ export function FilePreviewPanel({
     const abort = new AbortController();
     let instance: PreviewRenderer | undefined;
     setReady(false);
-    void renderPreview(data, kind, doc, abort.signal)
+    void renderPreview(data, kind, doc, abort.signal, (...args) => translate.current(...args))
       .then(async (created) => {
         instance = created;
         if (abort.signal.aborted) {
@@ -163,7 +192,7 @@ export function FilePreviewPanel({
         setPages(created.pageCount);
         const selectedPage =
           target.selection && "page" in target.selection ? (target.selection.page ?? 1) : 1;
-        if (selectedPage > created.pageCount) throw new Error("引用页码超出文件范围。");
+        if (selectedPage > created.pageCount) throw new LocalError("referencePageOutOfBounds");
         await created.showPage(selectedPage);
         setPage(selectedPage);
         setReady(true);
@@ -174,8 +203,7 @@ export function FilePreviewPanel({
         if (target.selection?.kind === "region") drawRegion(element, target.selection);
       })
       .catch((reason: unknown) => {
-        if (!abort.signal.aborted)
-          setError(reason instanceof Error ? reason.message : "文件无法预览。");
+        if (!abort.signal.aborted) setError(previewErrorCopy(reason, "filePreviewError"));
       });
     let start: { x: number; y: number } | undefined;
     let selectingText = false;
@@ -284,7 +312,7 @@ export function FilePreviewPanel({
 
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 3500);
+    const timer = window.setTimeout(() => setNotice(undefined), 3500);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
@@ -386,7 +414,7 @@ export function FilePreviewPanel({
       renderer.current?.pageElement().style.setProperty("position", "relative");
       fit();
     } catch {
-      setError("页面加载失败，请重新打开。");
+      setError(message("pageLoadError"));
     } finally {
       setBusy(false);
     }
@@ -394,7 +422,7 @@ export function FilePreviewPanel({
   const addReference = async () => {
     if (!selection || busy || disabled) return;
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       const snapshotDataUrl =
         selection.kind === "region" || (selection.kind === "page" && kind !== "table")
@@ -406,13 +434,13 @@ export function FilePreviewPanel({
         reference: { source: target.source, selection },
         ...(snapshotDataUrl === undefined ? {} : { snapshotDataUrl }),
       });
-      setNotice("已引用，继续选择或在对话中填写修改要求");
+      setNotice(message("referenceAdded"));
       setSelection(undefined);
       frame.current?.contentDocument?.getSelection()?.removeAllRanges();
       frame.current?.contentDocument?.getElementById("selection-box")?.remove();
       setMode("read");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "无法生成区域截图，请重试。");
+      setError(previewErrorCopy(reason, "screenshotError"));
     } finally {
       setBusy(false);
     }
@@ -427,13 +455,13 @@ export function FilePreviewPanel({
   return (
     <section
       className="file-preview-panel"
-      aria-label={`预览 ${target.source.name}`}
+      aria-label={t("previewNamedFile", target.source.name)}
       tabIndex={-1}
       ref={panel}
     >
       <hr
         className="file-preview-resizer"
-        aria-label="调整预览宽度"
+        aria-label={t("resizePreview")}
         aria-orientation="vertical"
         aria-valuemin={480}
         aria-valuenow={Math.round(panelWidth || panel.current?.clientWidth || 480)}
@@ -462,14 +490,16 @@ export function FilePreviewPanel({
         </span>
         <div className="preview-file-title">
           <strong title={target.source.name}>{target.source.name}</strong>
-          <small title={`引用版本 ${target.source.versionId}`}>文件预览 · 只读</small>
+          <small title={t("referenceVersion", target.source.versionId)}>
+            {t("readOnlyPreview")}
+          </small>
         </div>
         {kind !== "table" && kind !== "image" && (
           <button
             type="button"
             className="preview-icon-button"
-            aria-label="查找文字"
-            title="查找文字"
+            aria-label={t("findText")}
+            title={t("findText")}
             aria-expanded={searchOpen}
             onClick={() => setSearchOpen(!searchOpen)}
           >
@@ -479,8 +509,8 @@ export function FilePreviewPanel({
         <button
           type="button"
           className="preview-icon-button"
-          aria-label="下载文件"
-          title="下载文件"
+          aria-label={t("downloadFile")}
+          title={t("downloadFile")}
           onClick={onDownload}
         >
           <Download size={18} />
@@ -489,8 +519,8 @@ export function FilePreviewPanel({
           <button
             type="button"
             className="preview-icon-button"
-            aria-label="更多预览操作"
-            title="更多"
+            aria-label={t("morePreviewActions")}
+            title={t("more")}
             aria-expanded={moreOpen}
             onClick={() => setMoreOpen(!moreOpen)}
           >
@@ -509,7 +539,7 @@ export function FilePreviewPanel({
                   }}
                 >
                   <Scan size={16} />
-                  框选区域
+                  {t("selectArea")}
                 </button>
               )}
               {kind !== "table" && (
@@ -522,13 +552,13 @@ export function FilePreviewPanel({
                   }}
                 >
                   <Quote size={16} />
-                  引用整页
+                  {t("referenceWholePage")}
                 </button>
               )}
               <p>
                 {kind === "docx" || kind === "pptx"
-                  ? "预览排版可能与原文件略有差异，字体可能替换；页码以预览为准。"
-                  : "引用保留当前文件版本及所选位置。"}
+                  ? t("previewLayoutHint")
+                  : t("referenceVersionHint")}
               </p>
             </div>
           )}
@@ -536,8 +566,8 @@ export function FilePreviewPanel({
         <button
           type="button"
           className="preview-icon-button"
-          aria-label="关闭文件预览"
-          title="返回对话"
+          aria-label={t("closeFilePreview")}
+          title={t("backToConversation")}
           onClick={onClose}
         >
           <X size={19} />
@@ -551,7 +581,7 @@ export function FilePreviewPanel({
             const element = renderer.current?.pageElement();
             const index = element?.textContent?.indexOf(search) ?? -1;
             if (!element || index < 0) {
-              setNotice("当前页没有找到该文字");
+              setNotice(message("noTextMatch"));
               return;
             }
             const found: FileSelection = {
@@ -568,18 +598,18 @@ export function FilePreviewPanel({
         >
           <Search size={16} aria-hidden="true" />
           <input
-            aria-label="查找当前页文字"
+            aria-label={t("findTextOnPage")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="查找当前页文字"
+            placeholder={t("findTextOnPage")}
           />
           <button type="submit" disabled={!ready || !search.trim()}>
-            查找
+            {t("find")}
           </button>
           <button
             type="button"
             className="preview-icon-button"
-            aria-label="关闭查找"
+            aria-label={t("closeFind")}
             onClick={() => setSearchOpen(false)}
           >
             <X size={16} />
@@ -589,7 +619,7 @@ export function FilePreviewPanel({
       {mode === "region" ? (
         <div className="preview-selection-hint">
           <Scan size={15} />
-          <span>拖动框选需要引用的区域，可拖动四角调整</span>
+          <span>{t("areaSelectionHint")}</span>
           <button
             type="button"
             onClick={() => {
@@ -598,18 +628,18 @@ export function FilePreviewPanel({
               frame.current?.contentDocument?.getElementById("selection-box")?.remove();
             }}
           >
-            退出框选
+            {t("exitAreaSelection")}
           </button>
         </div>
       ) : (
         ready &&
         kind !== "table" && (
           <div className="preview-selection-hint">
-            <span>{hasText ? "选中文字，即可引用到对话" : "此页无法选中文字，可框选区域引用"}</span>
+            <span>{hasText ? t("textSelectionHint") : t("areaSelectionOnlyHint")}</span>
             {!hasText && (
               <button type="button" onClick={() => setMode("region")}>
                 <Scan size={14} />
-                框选区域
+                {t("selectArea")}
               </button>
             )}
           </div>
@@ -617,7 +647,7 @@ export function FilePreviewPanel({
       )}
       {error && (
         <div role="alert" className="preview-error">
-          {error}
+          {text(error)}
           <button
             type="button"
             onClick={() => {
@@ -625,11 +655,11 @@ export function FilePreviewPanel({
               setRetry((n) => n + 1);
             }}
           >
-            重试
+            {t("retry")}
           </button>
         </div>
       )}
-      {!data && !error && <p role="status">正在读取文件…</p>}
+      {!data && !error && <p role="status">{t("readingFile")}</p>}
       {kind === "table" && data ? (
         <FilePreviewTable
           data={data}
@@ -640,28 +670,30 @@ export function FilePreviewPanel({
       ) : (
         <iframe
           key={retry}
-          title={`${target.source.name} 内容`}
+          title={t("previewContentLabel", target.source.name)}
           ref={frame}
           sandbox="allow-same-origin"
           srcDoc={previewFrameHtml}
           onLoad={() => setFrameReady(true)}
         />
       )}
-      {data && !ready && kind !== "table" && !error && <p role="status">正在浏览器中生成预览…</p>}
+      {data && !ready && kind !== "table" && !error && (
+        <p role="status">{t("generatingPreview")}</p>
+      )}
       {kind !== "table" && (
         <footer className="preview-navigation">
           <div className="preview-page-controls">
             <button
               type="button"
               className="preview-icon-button"
-              aria-label="上一页"
+              aria-label={t("previousPage")}
               disabled={busy || page <= 1}
               onClick={() => void changePage(page - 1)}
             >
               <ChevronLeft size={17} />
             </button>
             <select
-              aria-label="预览页码"
+              aria-label={t("previewPageNumber")}
               value={page}
               disabled={busy || pages === 1}
               onChange={(event) => void changePage(Number(event.target.value))}
@@ -675,7 +707,7 @@ export function FilePreviewPanel({
             <button
               type="button"
               className="preview-icon-button"
-              aria-label="下一页"
+              aria-label={t("nextPage")}
               disabled={busy || page >= pages}
               onClick={() => void changePage(page + 1)}
             >
@@ -683,11 +715,11 @@ export function FilePreviewPanel({
             </button>
           </div>
           <select
-            aria-label="预览缩放"
+            aria-label={t("previewZoom")}
             value={zoom}
             onChange={(event) => setZoom(Number(event.target.value))}
           >
-            <option value={0}>适应宽度</option>
+            <option value={0}>{t("fitWidth")}</option>
             {[75, 100, 125, 150, 200].map((value) => (
               <option key={value} value={value}>
                 {value}%
@@ -700,24 +732,24 @@ export function FilePreviewPanel({
         <div
           className="preview-reference-popover"
           role="toolbar"
-          aria-label="选区操作"
+          aria-label={t("selectionActions")}
           style={{ left: anchor.left, top: anchor.top }}
           onPointerDown={(event) => event.preventDefault()}
         >
           <button
             type="button"
-            aria-label="引用到对话"
-            title={fileSelectionLabel(selection)}
+            aria-label={t("referenceInConversation")}
+            title={fileReferenceLabel(selection, t)}
             disabled={disabled || busy || (kind !== "table" && !ready)}
             onClick={() => void addReference()}
           >
             <Quote size={17} fill="currentColor" />
-            {busy ? "处理中…" : "引用"}
+            {busy ? t("processing") : t("reference")}
           </button>
         </div>
       )}
       <div className={`preview-toast${notice ? " is-visible" : ""}`} role="status">
-        {notice}
+        {text(notice)}
       </div>
       {reply && <div className="file-preview-mobile-reply">{reply}</div>}
     </section>
@@ -793,7 +825,7 @@ async function captureSelection(
   element: HTMLElement | undefined,
   selection: FileSelection,
 ): Promise<string> {
-  if (!element) throw new Error("预览尚未就绪。");
+  if (!element) throw new LocalError("previewNotReady");
   const { toCanvas } = await import("html-to-image");
   const width = element.offsetWidth,
     height = element.offsetHeight;
@@ -808,7 +840,7 @@ async function captureSelection(
   cropped.width = Math.max(1, Math.round(canvas.width * area.width));
   cropped.height = Math.max(1, Math.round(canvas.height * area.height));
   const context = cropped.getContext("2d");
-  if (!context) throw new Error("当前浏览器无法生成截图。");
+  if (!context) throw new LocalError("screenshotUnsupported");
   context.drawImage(
     canvas,
     canvas.width * area.x,
@@ -821,6 +853,6 @@ async function captureSelection(
     cropped.height,
   );
   const result = cropped.toDataURL("image/png");
-  if (result.length > 2 * 1024 * 1024) throw new Error("区域截图过大，请缩小选区。");
+  if (result.length > 2 * 1024 * 1024) throw new LocalError("screenshotTooLarge");
   return result;
 }

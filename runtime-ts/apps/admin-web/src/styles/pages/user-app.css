@@ -882,15 +882,6 @@
 .user-app-feature-list {
   border-radius: var(--radius-card);
 }
-.user-app-page .ant-alert-info {
-  background: var(--surface-subtle);
-  border-color: var(--border-hairline);
-  color: var(--ink-body);
-}
-.user-app-page .ant-alert-info .ant-alert-icon {
-  color: var(--ink-secondary);
-}
-
 .user-app-page .user-app-switch-row,
 .user-app-page .user-app-url-bar,
 .user-app-team-subpanel,

@@ -640,9 +640,7 @@
 }
 /* Ant Design 的预设颜色规则包含变体与禁用选择器；在弹窗 Portal 中也沿用管理台中性色。 */
 :root[data-theme]
-.ant-tag:is(.ant-tag-processing, .ant-tag-blue, .ant-tag-geekblue, .ant-tag-cyan):not(
-  .ant-tag-disabled
-) {
+.ant-tag:is(.ant-tag-blue, .ant-tag-geekblue, .ant-tag-cyan):not(.ant-tag-disabled) {
   background: var(--surface-subtle);
   color: var(--ink-secondary);
   border-color: var(--border-hairline);

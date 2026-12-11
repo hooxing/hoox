@@ -1289,11 +1289,6 @@
   font-size: 11px;
 }
 
-.agent-browser-box .ant-alert-success {
-  border-color: var(--border-control);
-  background: var(--surface-subtle);
-}
-
 /* Skill 双栏选择器 */
 .agent-skill-fieldset {
   display: grid;
@@ -2621,15 +2616,6 @@
   justify-content: flex-start;
   border: 0;
 }
-.agent-page-wide .ant-tag.ant-tag-filled.ant-tag-success {
-  color: var(--color-on-accent);
-  background: var(--color-accent);
-  border-color: transparent;
-}
-.agent-page-wide .ant-tag.ant-tag-filled.ant-tag-error {
-  color: var(--color-alert-text);
-  background: var(--color-alert-soft);
-}
 @media (max-width: 680px) {
   .agent-eval-launch-grid,
   .agent-eval-form-row {
@@ -2695,11 +2681,6 @@
 .agent-table td:last-child .ant-btn-link.ant-btn-sm {
   padding-inline: 4px;
 }
-.agent-table .ant-tag.ant-tag-warning.ant-tag-filled:not(.ant-tag-disabled) {
-  background: var(--color-alert-soft);
-  color: var(--color-alert-text);
-}
-
 @media (max-width: 680px) {
   html[lang="en"] .agent-page-wide {
     min-width: 0;

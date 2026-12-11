@@ -352,8 +352,6 @@ export const en = {
   loadingConversations: "Loading conversations",
   noPersonalConversations: "Start a conversation to get to work.",
   personal: "Personal",
-  adminLinkTitle: "Go to the Hoox admin console",
-  adminBridgeDescription: "Models, agents, evaluations, and run history",
   conversationWorkspace: "Conversation workspace",
   openConversationNavigation: "Open conversation navigation",
   operationIncomplete: "Couldn't complete the action.",

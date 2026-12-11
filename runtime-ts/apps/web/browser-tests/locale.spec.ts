@@ -224,7 +224,8 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
   });
 }
 
-const switchName = "中文 / English";
+const toChinese = { name: "中文", exact: true } as const;
+const toEnglish = { name: "EN", exact: true } as const;
 
 for (const width of [1440, 390]) {
   test.describe(`English workspace at ${width}px`, () => {
@@ -245,7 +246,7 @@ for (const width of [1440, 390]) {
       await screenshot(page, info, "sign-in");
       const email = page.getByRole("textbox", { name: "Email", exact: true });
       await email.fill("avery@example.invalid");
-      await page.getByRole("button", { name: switchName }).click();
+      await page.getByRole("button", toChinese).click();
       await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
       await expect(page.getByRole("textbox", { name: "邮箱", exact: true })).toHaveValue(
         "avery@example.invalid",
@@ -253,7 +254,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveTitle("Fieldnote 工作台");
       await page.reload();
       await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
-      await page.getByRole("button", { name: switchName }).click();
+      await page.getByRole("button", toEnglish).click();
       await page.getByRole("tab", { name: "Sign up" }).click();
       await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
       await expect(page.getByPlaceholder("Enter your password again")).toBeVisible();
@@ -278,10 +279,40 @@ for (const width of [1440, 390]) {
       const menuTrigger = page.getByRole("button", { name: /Avery Kim/ });
       await menuTrigger.click();
       await screenshot(page, info, "account-menu");
+      // 防止语言切换的选择器抬高 .account-menu-section button 的优先级而盖掉其他菜单项样式。
+      const styles = await page.evaluate(() => {
+        const css = (element: Element | null, ...names: string[]) => {
+          if (!element) return null;
+          const computed = getComputedStyle(element);
+          return Object.fromEntries(names.map((name) => [name, computed.getPropertyValue(name)]));
+        };
+        const probe = document.createElement("span");
+        probe.style.color = "var(--status-error-text)";
+        document.body.append(probe);
+        const danger = getComputedStyle(probe).color;
+        probe.remove();
+        const monogram = document.querySelector(".account-menu .team-monogram");
+        const box = monogram?.getBoundingClientRect();
+        return {
+          danger,
+          monogram: box ? { width: box.width, height: box.height } : null,
+          create: css(
+            document.querySelector(".account-menu-create-btn"),
+            "border-top-width",
+            "border-top-style",
+          ),
+          signOut: css(document.querySelector(".account-menu-session button"), "color"),
+        };
+      });
+      expect(styles.monogram?.width).toBeGreaterThan(0);
+      expect(styles.monogram?.width).toBe(styles.monogram?.height);
+      expect(styles.create).toEqual({ "border-top-width": "1px", "border-top-style": "solid" });
+      expect(styles.signOut).toEqual({ color: styles.danger });
       const requests = api.streamRequests();
-      await page.getByRole("button", { name: switchName }).click();
+      await page.getByRole("button", toChinese).click();
       await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
-      await page.getByRole("button", { name: switchName }).click();
+      await screenshot(page, info, "account-menu-zh");
+      await page.getByRole("button", toEnglish).click();
       await expect(page.getByRole("button", { name: /Sign out/ })).toBeVisible();
       expect(api.streamRequests()).toBe(requests);
       await page.getByRole("button", { name: "Close account menu" }).click();

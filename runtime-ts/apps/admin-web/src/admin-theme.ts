@@ -55,6 +55,7 @@ export function buildAntdThemeConfig(
   const palette = primaryColor
     ? { ...ADMIN_PALETTES[mode], ...adminBrandColors(primaryColor) }
     : ADMIN_PALETTES[mode];
+  const successColor = mode === "dark" ? palette.colorAccent : palette.colorOnAccent;
   return {
     algorithm: mode === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
@@ -62,10 +63,20 @@ export function buildAntdThemeConfig(
       colorPrimaryHover: palette.colorPrimaryHover,
       colorPrimaryActive: palette.colorPrimaryHover,
       colorTextLightSolid: palette.colorOnPrimary,
-      colorInfo: palette.colorPrimary,
-      colorSuccess: palette.colorPrimary,
-      colorWarning: palette.colorAlert,
-      colorError: palette.colorAlert,
+      colorLink: palette.colorPrimary,
+      // 状态色沿用后台语义色板，显式指定底色与描边以避免从深墨绿推算出低对比背景。
+      colorInfo: palette.inkSecondary,
+      colorInfoBg: palette.surfaceSubtle,
+      colorInfoBorder: palette.borderHairline,
+      colorSuccess: successColor,
+      colorSuccessBg: palette.colorAccentSoft,
+      colorSuccessBorder: palette.borderControl,
+      colorWarning: palette.colorAlertText,
+      colorWarningBg: palette.colorAlertSoft,
+      colorWarningBorder: palette.borderControl,
+      colorError: palette.colorAlertText,
+      colorErrorBg: palette.colorAlertSoft,
+      colorErrorBorder: palette.borderControl,
       colorText: palette.inkBody,
       colorTextHeading: palette.inkPrimary,
       colorTextSecondary: palette.inkSecondary,
@@ -170,6 +181,7 @@ export function buildAntdThemeConfig(
       },
       Tag: {
         borderRadiusSM: 9999,
+        colorTextLightSolid: palette.surfaceCard,
       },
     },
   };

@@ -6,6 +6,7 @@ import type {
   AgentRevisionDto,
 } from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
+import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { expect, type Page, test, type TestInfo } from "@playwright/test";
 
 const date = "2026-12-09T16:00:00.000Z";
@@ -85,6 +86,7 @@ async function mockApi(
   authenticated: boolean,
   theme: "dark" | "light",
   userAppEnabled = true,
+  includePublishDraft = false,
 ) {
   await page.addInitScript(
     ({ authenticated, theme }) => {
@@ -126,6 +128,13 @@ async function mockApi(
   };
   const { content: revisionContent, ...revisionMetadata } = revision;
   const revisionSummary = { ...revisionMetadata, displayName: revisionContent.displayName };
+  const draft: AgentRevisionDto = {
+    ...revision,
+    id: "revision_locale_draft",
+    revision: 14,
+    status: "draft",
+  };
+  const { content: draftContent, ...draftMetadata } = draft;
   const empty = { items: [] };
   const run = {
     tenantId: "tenant_locale",
@@ -193,7 +202,7 @@ async function mockApi(
   };
   const suite = {
     suiteId: "suite_locale",
-    name: suiteName,
+    name: includePublishDraft ? "Incident review checks" : suiteName,
     description: "Verify escalation paths for support tickets across regional on-call teams.",
     status: "active",
     contentVersion: 7,
@@ -405,9 +414,12 @@ async function mockApi(
     } satisfies AdminAgentDefinitionList,
     [`/v1/admin/control/agent-definitions/${agent.id}/revisions`]: {
       definition: agent,
-      items: [revisionSummary],
+      items: includePublishDraft
+        ? [{ ...draftMetadata, displayName: draftContent.displayName }, revisionSummary]
+        : [revisionSummary],
     },
     [`/v1/admin/control/agent-definitions/${agent.id}/revisions/${revision.id}`]: revision,
+    [`/v1/admin/control/agent-definitions/${agent.id}/revisions/${draft.id}`]: draft,
     "/v1/admin/control/external-tools": { drafts: [], batches: [] },
     "/v1/admin/control/access-tokens": { items: [], nextCursor: null },
     "/v1/admin/control/integrations/tenants": {
@@ -444,6 +456,29 @@ async function mockApi(
     },
     "/v1/admin/skill-submissions": empty,
   };
+  if (includePublishDraft) {
+    const batch = evaluationRedesignFixtures.matrix.data.columns.find(
+      (column) => column.target.revisionStatus === "draft",
+    );
+    if (!batch) throw new Error("The evaluation fixture is missing the draft batch.");
+    const {
+      passRateDelta: _delta,
+      suiteVersionDiffers: _version,
+      reviewerConfigDiffers: _config,
+      ...batchSummary
+    } = batch;
+    data["/v1/admin/control/evaluation-suites/suite_locale/batches"] = {
+      items: [
+        {
+          ...batchSummary,
+          suiteId: suite.suiteId,
+          target: { definitionId: agent.id, revisionId: draft.id, revisionStatus: draft.status },
+          totalCases: 3,
+          passedCases: 3,
+        },
+      ],
+    };
+  }
   await page.route(/(?:\/api)?\/v1\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/v1/installation/login") {
@@ -466,7 +501,7 @@ async function mockApi(
   });
 }
 
-async function capture(page: Page, info: TestInfo, name: string) {
+async function capture(page: Page, info: TestInfo, name: string, fullPage = true) {
   const widths = await page.evaluate(() => ({
     document: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
@@ -494,7 +529,7 @@ async function capture(page: Page, info: TestInfo, name: string) {
   await page.screenshot({
     path: exportDir ? join(exportDir, `${fileName}.png`) : info.outputPath(`${fileName}.png`),
     animations: "disabled",
-    fullPage: true,
+    fullPage,
   });
 }
 
@@ -632,6 +667,23 @@ test.describe("Admin language", () => {
 
   for (const theme of ["light", "dark"] as const) {
     for (const width of [1440, 390]) {
+      test(`${width}px, ${theme}: successful evaluation in the publish dialog`, async ({
+        page,
+      }, info) => {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await mockApi(page, true, theme, true, true);
+        await page.goto(`/admin/agent-definitions/${agent.id}?tab=versions`);
+        await page.getByRole("button", { name: "Publish this version", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: "Publish version 14 draft" });
+        const alert = dialog.getByRole("alert");
+        await expect(alert).toContainText(
+          "“Incident review checks” run passed everything (3/3 · 100.0%)",
+        );
+        await expect(alert).toHaveClass(/ant-alert-success/u);
+        await expect(dialog.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
+        await capture(page, info, `${width}-${theme}-publish-dialog`, false);
+      });
+
       test(`${width}px, ${theme}: sign-in`, async ({ page }, info) => {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
         await mockApi(page, false, theme);

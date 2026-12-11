@@ -1,3 +1,4 @@
+import { theme as antdTheme } from "antd";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,20 @@ function contrastRatio(fg: string, bg: string): number {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
+function opaqueBackground(color: string, underlay: string): string {
+  if (color.startsWith("#")) return color;
+  const [r = 0, g = 0, b = 0, alpha = 1] = color.slice(5, -1).split(",").map(Number);
+  return `#${[r, g, b]
+    .map((channel, index) => {
+      const offset = 1 + index * 2;
+      const base = Number.parseInt(underlay.slice(offset, offset + 2), 16);
+      return Math.round(channel * alpha + base * (1 - alpha))
+        .toString(16)
+        .padStart(2, "0");
+    })
+    .join("")}`;
+}
+
 describe("管理后台设计规范与颜色守卫", () => {
   it("规范文件以外不出现未豁免的硬编码颜色，且无陈旧豁免条目与外网字体", () => {
     expect(checkAdminDesignColors(adminWebRoot)).toEqual([]);
@@ -77,6 +92,37 @@ describe("管理后台设计规范与颜色守卫", () => {
       }
     }
   });
+
+  it.each(["light", "dark"] as const)("%s 主题的四种状态提示和标签满足正文对比度", (mode) => {
+    for (const primaryColor of [null, "#777777"]) {
+      const config = buildAntdThemeConfig(mode, primaryColor);
+      const token = antdTheme.getDesignToken(config);
+      const statuses = [
+        ["success", token.colorSuccess, token.colorSuccessBg],
+        ["info", token.colorInfo, token.colorInfoBg],
+        ["warning", token.colorWarning, token.colorWarningBg],
+        ["error", token.colorError, token.colorErrorBg],
+      ] as const;
+      for (const [status, accent, background] of statuses) {
+        for (const surface of [token.colorBgElevated, token.colorBgLayout]) {
+          for (const bg of [surface, opaqueBackground(background, surface)]) {
+            for (const color of [token.colorTextHeading, token.colorText, accent]) {
+              expect(
+                contrastRatio(color, bg),
+                `${status}: ${color} / ${bg}`,
+              ).toBeGreaterThanOrEqual(4.5);
+            }
+          }
+        }
+        const solidTagText =
+          config.components?.Tag?.colorTextLightSolid ?? token.colorTextLightSolid;
+        expect(contrastRatio(solidTagText, accent), `${status}: solid tag`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    }
+  });
+
   it("颜色扫描器能拦截 CSS 与 TSX 硬编码色值并放行 CSS 变量与 ID 选择器", () => {
     expect(findHardcodedColors("#root { color: var(--ink-body); }", ".css")).toEqual([]);
     expect(

@@ -107,3 +107,107 @@
   --status-error-surface: var(--error-100);
   --status-error-text: var(--error-800);
 }
+.ui-language-switch--compact,
+.ui-language-switch-segments {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: calc(var(--radius-sm) + 2px);
+  background: var(--surface-sunken);
+  vertical-align: middle;
+}
+
+.ui-language-switch--menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+}
+
+.ui-language-switch-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+}
+
+.ui-language-switch-icon {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.ui-language-switch-option {
+  display: inline-flex;
+  min-width: 38px;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.ui-language-switch-option:hover:not([aria-pressed="true"]) {
+  color: var(--text-primary);
+}
+
+.ui-language-switch-option[aria-pressed="true"] {
+  border-color: var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-tab-active, 0 1px 2px hsla(0, 0%, 0%, 0.08));
+}
+
+.ui-language-switch-option:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--focus-color);
+  outline-offset: 1px;
+}
+
+/* 暗色主题下轨道下沉、选中项抬升并配细描边，确保高对比且不引入新色值。 */
+[data-theme="dark"] .ui-language-switch--compact,
+[data-theme="dark"] .ui-language-switch-segments {
+  background: var(--surface-page);
+  border-color: var(--border-subtle);
+}
+
+[data-theme="dark"] .ui-language-switch-option {
+  color: var(--text-secondary);
+}
+
+[data-theme="dark"] .ui-language-switch-option:hover:not([aria-pressed="true"]) {
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .ui-language-switch-option[aria-pressed="true"] {
+  border-color: var(--border-default);
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-tab-active, 0 1px 2px hsla(0, 0%, 0%, 0.28));
+}

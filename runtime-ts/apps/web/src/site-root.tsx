@@ -1,13 +1,13 @@
-import { useWorkspaceCopy } from "./i18n/copy.js";
-import { lazy, Suspense, useEffect, useState } from "react";
 import { useBranding } from "@hoox/ui-theme/branding";
+import { useWorkspaceCopy } from "./i18n/copy.js";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 
 const Workspace = lazy(() => import("./main.js").then((module) => ({ default: module.App })));
 
 export function SiteRoot() {
   const { t } = useWorkspaceCopy();
   const { configuration } = useBranding();
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.title = t("workspaceTitle", configuration.productName);
   }, [configuration.productName, t]);
   const [checked, setChecked] = useState(false);

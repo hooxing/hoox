@@ -739,7 +739,7 @@ export function FilePreviewPanel({
           <button
             type="button"
             aria-label={t("referenceInConversation")}
-            title={fileReferenceLabel(selection, t)}
+            title={fileReferenceLabel(target.source, selection, t)}
             disabled={disabled || busy || (kind !== "table" && !ready)}
             onClick={() => void addReference()}
           >

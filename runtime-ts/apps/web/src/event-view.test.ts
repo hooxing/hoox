@@ -67,6 +67,7 @@ describe("用户运行进度投影", () => {
         callId: "parent",
         action: "other",
         title: "编排工具调用",
+        titleKey: "orchestrateTools",
         status: "completed",
       },
       {

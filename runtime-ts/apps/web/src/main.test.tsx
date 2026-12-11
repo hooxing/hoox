@@ -121,22 +121,22 @@ const mountedRoots: Root[] = [];
 function mount(
   apiClient: AppApi,
   branding?: BrandConfiguration,
+  withLocaleSwitch = false,
 ): { readonly container: HTMLDivElement; readonly root: Root } {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   mountedRoots.push(root);
+  const app = branding ? (
+    <BrandingProvider load={false} initial={branding}>
+      <App apiClient={apiClient} />
+    </BrandingProvider>
+  ) : (
+    <App apiClient={apiClient} />
+  );
   act(() =>
     root.render(
-      <UiLocaleProvider initialLocale="zh-CN">
-        {branding ? (
-          <BrandingProvider load={false} initial={branding}>
-            <App apiClient={apiClient} />
-          </BrandingProvider>
-        ) : (
-          <App apiClient={apiClient} />
-        )}
-      </UiLocaleProvider>,
+      withLocaleSwitch ? <UiLocaleProvider initialLocale="zh-CN">{app}</UiLocaleProvider> : app,
     ),
   );
   return { container, root };
@@ -645,7 +645,7 @@ describe("Agent 工作台恢复接入", () => {
         return "settled" as const;
       }),
     });
-    const { container, root } = mount(api);
+    const { container, root } = mount(api, undefined, true);
     await waitForAssertion(() => expect(container.textContent).toContain("不等待附件的文字"));
     act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
     act(() => container.querySelector<HTMLButtonElement>(".ui-language-switch")?.click());
@@ -694,7 +694,7 @@ describe("Agent 工作台恢复接入", () => {
           throw unrelated;
         }),
       });
-      const { container } = mount(api);
+      const { container } = mount(api, undefined, true);
       await settle();
       await act(async () => vi.advanceTimersByTimeAsync(3000));
       expect(container.textContent).not.toContain(disconnected.message);

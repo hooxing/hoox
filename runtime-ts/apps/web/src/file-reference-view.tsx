@@ -15,9 +15,18 @@ export const FilePreviewContext = createContext<
   { open: (source: FileSource, selection?: FileSelection) => void } | undefined
 >(undefined);
 
-export function fileReferenceLabel(selection: FileSelection, t: Translate): string {
-  if (t === zh || selection.kind === "cells") return fileSelectionLabel(selection);
+export function fileReferenceLabel(
+  source: FileSource,
+  selection: FileSelection,
+  t: Translate,
+): string {
+  if (t === zh) return fileSelectionLabel(selection);
   switch (selection.kind) {
+    case "cells":
+      if (/\.(?:csv|tsv)$/iu.test(source.name) && selection.sheet === zh("tableData")) {
+        return fileSelectionLabel({ ...selection, sheet: t("tableData") });
+      }
+      return fileSelectionLabel(selection);
     case "page":
       return t("pageNumber", selection.page);
     case "region":
@@ -48,7 +57,7 @@ export function MessageFileReferences({ text }: { text: string }) {
             <strong>
               {index + 1}. {reference.source.name}
             </strong>
-            <span>{fileReferenceLabel(reference.selection, t)}</span>
+            <span>{fileReferenceLabel(reference.source, reference.selection, t)}</span>
             {"quote" in reference.selection && <q>{reference.selection.quote.slice(0, 160)}</q>}
             <small>{t("viewReferenceVersionAndLocation")}</small>
           </button>
@@ -94,12 +103,12 @@ export function DraftFileReferences({
               title={
                 "quote" in item.reference.selection
                   ? item.reference.selection.quote
-                  : fileReferenceLabel(item.reference.selection, t)
+                  : fileReferenceLabel(item.reference.source, item.reference.selection, t)
               }
             >
               {"quote" in item.reference.selection
                 ? item.reference.selection.quote.slice(0, 160)
-                : fileReferenceLabel(item.reference.selection, t)}
+                : fileReferenceLabel(item.reference.source, item.reference.selection, t)}
             </span>
           </button>
           <button

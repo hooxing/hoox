@@ -31,6 +31,7 @@ export const BROWSER_WORKSPACE_DIRS = Object.freeze([
   "runtime-ts/packages/ui-theme",
   "runtime-ts/packages/workspace",
   "runtime-ts/vendor/deepseek-markdown",
+  "runtime-ts/vendor/fluent-emoji-animals",
 ]);
 
 export const QUICKSTART_WORKSPACE_DIRS = Object.freeze([
@@ -68,6 +69,7 @@ export const QUICKSTART_WORKSPACE_DIRS = Object.freeze([
   "runtime-ts/vendor/cubesandbox-sdk",
   "runtime-ts/vendor/deepseek-markdown",
   "runtime-ts/vendor/deepseek-v4-tokenizer",
+  "runtime-ts/vendor/fluent-emoji-animals",
 ]);
 
 const QUICKSTART_EXTRA_FILES = new Set([

@@ -7,6 +7,7 @@ import type {
   PlatformUserPageDto,
   PlatformUserSummaryDto,
 } from "@hoox/protocol";
+import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminControlApiContract } from "./control-api.js";
 import { formatDuration, isoToLocalInput, localInputToIso } from "./run-explorer.js";
@@ -692,7 +693,11 @@ function UserRow({
       <tr className={`user-row ${user.status}`}>
         <td>
           <div className="platform-user-identity">
-            <span className="user-avatar">{user.displayName.slice(0, 1).toUpperCase()}</span>
+            <UserAvatar
+              userId={user.userId}
+              displayName={user.displayName}
+              className="user-avatar"
+            />
             <span className="user-identity">
               <strong>{user.displayName}</strong>
               <small>

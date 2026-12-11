@@ -1,4 +1,5 @@
 import { BrandingFooter, BrandLogo, useBranding } from "@hoox/ui-theme/branding";
+import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import {
   ArrowUpRight,
   Check,
@@ -156,11 +157,6 @@ export function clearAccountSession(storage: Storage): void {
   } catch {
     // 浏览器禁用持久化时由 React 当前页面状态完成退出。
   }
-}
-
-function initials(displayName: string): string {
-  const characters = Array.from(displayName.trim());
-  return (characters[0] ?? "H").toLocaleUpperCase();
 }
 
 function accountErrorCode(error: unknown): string | undefined {
@@ -808,9 +804,11 @@ export function AccountMenu({
       {open && (
         <section className="account-menu-popover" id={menuId} aria-label="用户设置菜单">
           <header>
-            <span className="account-avatar large" aria-hidden="true">
-              {initials(profile.displayName)}
-            </span>
+            <UserAvatar
+              userId={profile.id}
+              displayName={profile.displayName}
+              className="account-avatar large"
+            />
             <span>
               <strong>{profile.displayName}</strong>
               <small>{profile.email}</small>
@@ -1004,9 +1002,11 @@ export function AccountMenu({
         onClick={toggleOpen}
         ref={navigationReturnFocusRef}
       >
-        <span className="account-avatar" aria-hidden="true">
-          {initials(profile.displayName)}
-        </span>
+        <UserAvatar
+          userId={profile.id}
+          displayName={profile.displayName}
+          className="account-avatar"
+        />
         <span className="account-menu-copy">
           <strong>{profile.displayName}</strong>
           <small>{profile.email}</small>

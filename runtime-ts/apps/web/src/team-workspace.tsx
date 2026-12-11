@@ -1447,7 +1447,11 @@ export function TeamManagementDialog({
                         className="team-member-row"
                         key={member.membershipId || member.userId}
                       >
-                        <MemberAvatar displayName={name} avatarRef={member.avatarRef} />
+                        <MemberAvatar
+                          userId={member.userId}
+                          displayName={name}
+                          avatarRef={member.avatarRef}
+                        />
                         <div className="team-member-info">
                           <div className="team-member-name-row">
                             <strong>{name}</strong>

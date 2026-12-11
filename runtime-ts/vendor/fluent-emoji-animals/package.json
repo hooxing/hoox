@@ -1,0 +1,17 @@
+{
+  "name": "@hoox/vendor-fluent-emoji-animals",
+  "version": "0.0.0-1ffb34c7",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "LICENSE",
+    "SOURCE.md",
+    "*.webp"
+  ],
+  "exports": {
+    "./LICENSE": "./LICENSE",
+    "./SOURCE.md": "./SOURCE.md",
+    "./*.webp": "./*.webp"
+  }
+}

@@ -2,6 +2,7 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/jetbrains-mono";
 import { showHooxAttribution } from "@hoox/ui-theme/attribution";
 import { BrandingFooter, BrandingProvider } from "@hoox/ui-theme/branding";
+import "@hoox/ui-theme/user-avatar.css";
 import "antd/dist/reset.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

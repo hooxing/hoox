@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./theme.css": "./theme.css",
+    "./user-avatar.css": "./user-avatar.css",
     "./attribution": {
       "types": "./attribution.ts",
       "default": "./dist/attribution.js"
@@ -12,14 +13,20 @@
     "./branding": {
       "types": "./branding.tsx",
       "default": "./dist/branding.js"
+    },
+    "./user-avatar": {
+      "types": "./user-avatar.tsx",
+      "default": "./dist/user-avatar.js"
     }
   },
   "files": [
     "theme.css",
+    "user-avatar.css",
     "dist"
   ],
   "dependencies": {
     "@hoox/protocol": "workspace:*",
+    "@hoox/vendor-fluent-emoji-animals": "workspace:*",
     "react": "19.1.1"
   },
   "devDependencies": {

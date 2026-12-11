@@ -88,6 +88,7 @@ import {
   initialUserAppFeatures,
 } from "./user-app-client.js";
 import "@hoox/ui-theme/theme.css";
+import "@hoox/ui-theme/user-avatar.css";
 import "@hoox/chat-ui/styles.css";
 import "./styles.css";
 

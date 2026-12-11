@@ -27,6 +27,7 @@ import {
 } from "@ant-design/icons";
 import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
 import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
+import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MenuProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
@@ -1750,7 +1751,6 @@ function AdminPlatform({
   const allowedNavigation = buildAdminNavigation(controlAccess, publicationAccess, userAppEnabled);
   const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
   const actorDisplayName = resolveAdminActorDisplayName(access?.actor);
-  const actorInitial = Array.from(actorDisplayName)[0] ?? "管";
   const actorRoleLabel = controlAccess ? "平台管理员" : "Skill 发布者";
 
   return (
@@ -1867,9 +1867,7 @@ function AdminPlatform({
               </button>
             )}
             <span className="platform-operator" title={access?.actor?.email}>
-              <span className="platform-operator-avatar" aria-hidden="true">
-                {actorInitial}
-              </span>
+              <UserAvatar displayName={actorDisplayName} className="platform-operator-avatar" />
               <span>
                 <strong>{actorDisplayName}</strong>
                 <small>{actorRoleLabel}</small>

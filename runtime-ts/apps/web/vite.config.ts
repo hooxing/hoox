@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { defineConfig, loadEnv } from "vite";
@@ -86,6 +87,19 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
+      {
+        name: "web-asset-licenses",
+        generateBundle(options) {
+          if (options.format === "es" && this.environment?.config.build.ssr) return;
+          this.emitFile({
+            type: "asset",
+            fileName: "licenses/fluent-emoji-animals.txt",
+            source: readFileSync(
+              new URL("../../vendor/fluent-emoji-animals/LICENSE", import.meta.url),
+            ),
+          });
+        },
+      },
       {
         name: "hoox-workspace-shell",
         configureServer(server) {

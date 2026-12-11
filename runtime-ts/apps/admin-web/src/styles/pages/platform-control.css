@@ -350,14 +350,8 @@
 }
 
 .user-avatar {
-  display: grid;
-  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 12px;
-  background: var(--surface-subtle);
-  color: var(--ink-primary);
-  font-weight: 700;
 }
 .user-status-confirm {
   grid-column: 1 / -1;

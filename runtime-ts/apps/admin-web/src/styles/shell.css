@@ -757,6 +757,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  .platform-page-context .platform-breadcrumb strong {
+    flex-basis: 0;
+  }
 }
 
 .platform-language-control {

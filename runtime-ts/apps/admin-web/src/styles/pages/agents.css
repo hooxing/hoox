@@ -2636,14 +2636,17 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .agent-col-stack .ant-card-head-wrapper {
+  .agent-col-stack .ant-card-head-wrapper,
+  .agent-versions-workspace .ant-card-head-wrapper {
     flex-wrap: wrap;
     gap: 8px;
   }
-  .agent-col-stack .ant-card-head-title {
+  .agent-col-stack .ant-card-head-title,
+  .agent-versions-workspace .ant-card-head-title {
     white-space: normal;
   }
-  .agent-col-stack .ant-card-extra {
+  .agent-col-stack .ant-card-extra,
+  .agent-versions-workspace .ant-card-extra {
     max-width: 100%;
   }
   .agent-col-stack .ant-card-extra .mc-tag {

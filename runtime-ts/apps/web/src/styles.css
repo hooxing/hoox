@@ -3773,7 +3773,7 @@ small {
   font-weight: var(--weight-semibold);
   letter-spacing: 0.05em;
 }
-.account-menu-section button:not(.ui-language-switch-option) {
+.account-menu-section button:where(:not(.ui-language-switch-option)) {
   display: flex;
   width: 100%;
   min-height: 40px;
@@ -3786,10 +3786,10 @@ small {
   background: transparent;
   text-align: left;
 }
-.account-menu-section button:not(.ui-language-switch-option):hover:not(:disabled) {
+.account-menu-section button:where(:not(.ui-language-switch-option)):hover:not(:disabled) {
   background: var(--surface-hover);
 }
-.account-menu-section button:not(.ui-language-switch-option) > span,
+.account-menu-section button:where(:not(.ui-language-switch-option)) > span,
 .account-menu-admin-link > span {
   display: grid;
   min-width: 0;

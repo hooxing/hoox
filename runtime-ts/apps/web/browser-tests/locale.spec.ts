@@ -279,6 +279,35 @@ for (const width of [1440, 390]) {
       const menuTrigger = page.getByRole("button", { name: /Avery Kim/ });
       await menuTrigger.click();
       await screenshot(page, info, "account-menu");
+      // 防止语言切换的选择器抬高 .account-menu-section button 的优先级而盖掉其他菜单项样式。
+      const styles = await page.evaluate(() => {
+        const css = (element: Element | null, ...names: string[]) => {
+          if (!element) return null;
+          const computed = getComputedStyle(element);
+          return Object.fromEntries(names.map((name) => [name, computed.getPropertyValue(name)]));
+        };
+        const probe = document.createElement("span");
+        probe.style.color = "var(--status-error-text)";
+        document.body.append(probe);
+        const danger = getComputedStyle(probe).color;
+        probe.remove();
+        const monogram = document.querySelector(".account-menu .team-monogram");
+        const box = monogram?.getBoundingClientRect();
+        return {
+          danger,
+          monogram: box ? { width: box.width, height: box.height } : null,
+          create: css(
+            document.querySelector(".account-menu-create-btn"),
+            "border-top-width",
+            "border-top-style",
+          ),
+          signOut: css(document.querySelector(".account-menu-session button"), "color"),
+        };
+      });
+      expect(styles.monogram?.width).toBeGreaterThan(0);
+      expect(styles.monogram?.width).toBe(styles.monogram?.height);
+      expect(styles.create).toEqual({ "border-top-width": "1px", "border-top-style": "solid" });
+      expect(styles.signOut).toEqual({ color: styles.danger });
       const requests = api.streamRequests();
       await page.getByRole("button", toChinese).click();
       await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();

@@ -836,7 +836,7 @@ export function createAdminControlApiApp(
         allowed && isSession ? await dependencies.controlAccess?.resolveActor?.(userId) : undefined;
       return success(request, {
         allowed,
-        ...(actorProfile === undefined ? {} : { actor: actorProfile }),
+        ...(actorProfile === undefined ? {} : { actor: { userId, ...actorProfile } }),
         ...(allowed && isSession && dependencies.demoReleaseId !== undefined
           ? { demoReleaseId: dependencies.demoReleaseId }
           : {}),

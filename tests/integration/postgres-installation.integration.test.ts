@@ -426,7 +426,9 @@ describe("真实 PostgreSQL 首次管理员初始化（独立临时 hoox_setup_ 
         }),
       });
       expect(installed.status).toBe(200);
-      const session = (await readEnvelope<{ accessToken: string }>(installed)).data;
+      const session = (
+        await readEnvelope<{ accessToken: string; profile: { id: string } }>(installed)
+      ).data;
       if (session === undefined) throw new Error("缺少初始化会话");
       const repository = new PgAdminControlRepository(
         env.control,
@@ -451,7 +453,10 @@ describe("真实 PostgreSQL 首次管理员初始化（独立临时 hoox_setup_ 
           headers: { authorization: `Bearer ${session.accessToken}` },
         });
         expect(access.statusCode).toBe(200);
-        expect(access.json().data).toEqual({ allowed: true, actor: { displayName: "会话管理员" } });
+        expect(access.json().data).toEqual({
+          allowed: true,
+          actor: { userId: session.profile.id, displayName: "会话管理员" },
+        });
         await expect(env.control.query("SELECT email FROM user_accounts")).rejects.toMatchObject({
           code: "42501",
         });

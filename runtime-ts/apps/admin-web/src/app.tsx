@@ -1867,7 +1867,11 @@ function AdminPlatform({
               </button>
             )}
             <span className="platform-operator" title={access?.actor?.email}>
-              <UserAvatar displayName={actorDisplayName} className="platform-operator-avatar" />
+              <UserAvatar
+                userId={access?.actor?.userId}
+                displayName={actorDisplayName}
+                className="platform-operator-avatar"
+              />
               <span>
                 <strong>{actorDisplayName}</strong>
                 <small>{actorRoleLabel}</small>

@@ -743,7 +743,7 @@ describe("后台控制 API", () => {
     });
     expect(sessionResponse.json().data).toEqual({
       allowed: true,
-      actor: { displayName: "管理员本人" },
+      actor: { userId: "user_admin", displayName: "管理员本人" },
     });
     expect(resolveActor).toHaveBeenCalledWith("user_admin");
 

@@ -416,7 +416,7 @@ const apiErrorKeys: Readonly<Record<string, MessageKey>> = {
 export function apiErrorCopy(reason: unknown, fallback: MessageKey): Message {
   if (!(reason instanceof ApiError)) return message(fallback);
   const code = reason.code;
-  if (code !== undefined && Object.hasOwn(apiErrorKeys, code)) {
+  if (typeof code === "string" && Object.hasOwn(apiErrorKeys, code)) {
     return { key: apiErrorKeys[code] ?? "requestError", chinese: reason.message };
   }
   return reason.copy ?? { key: "requestError", chinese: reason.message };
@@ -1238,6 +1238,7 @@ export class RuntimeApi {
         error?.error?.message ?? message("uploadFileError"),
         response.status,
         error?.error?.retryable ?? response.status >= 500,
+        error?.error?.code,
       );
     }
     return envelope<UploadedResource>(body);
@@ -1254,12 +1255,15 @@ export class RuntimeApi {
       headers,
       ...(signal === undefined ? {} : { signal }),
     });
-    if (!response.ok)
+    if (!response.ok) {
+      const error: ErrorEnvelope | undefined = await response.json().catch(() => undefined);
       throw new ApiError(
         response.status === 422 ? message("previewSizeOrFormatLimit") : message("readFileError"),
         response.status,
         response.status >= 500,
+        error?.error?.code,
       );
+    }
     if (response.headers.get("x-resource-version-id") !== source.versionId)
       throw new ApiError(message("fileReferenceVersionMismatch"), 409, false);
     return response.arrayBuffer();
@@ -1337,7 +1341,13 @@ export class RuntimeApi {
       { headers, signal },
     );
     if (!response.ok) {
-      throw new ApiError(message("readStreamError"), response.status, response.status >= 500);
+      const error: ErrorEnvelope | undefined = await response.json().catch(() => undefined);
+      throw new ApiError(
+        message("readStreamError"),
+        response.status,
+        response.status >= 500,
+        error?.error?.code,
+      );
     }
     if (
       !response.headers.get("content-type")?.startsWith("text/event-stream") ||

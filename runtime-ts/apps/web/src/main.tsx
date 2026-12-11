@@ -1,6 +1,5 @@
 import { message, zh, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import {
-  ArrowUpRight,
   CalendarClock,
   Cloud,
   LoaderCircle,
@@ -2003,15 +2002,6 @@ function AuthenticatedWorkspace({
               ))
             )}
           </ThreadNavigation>
-          {canAccessAdmin && (
-            <a className="workbench-admin-bridge" href="/admin/start" title={t("adminLinkTitle")}>
-              <span>
-                <strong>{t("openAdmin")}</strong>
-                <small>{t("adminBridgeDescription")}</small>
-              </span>
-              <ArrowUpRight size={15} aria-hidden="true" />
-            </a>
-          )}
           <AccountMenu
             profile={accountProfile}
             canAccessAdmin={canAccessAdmin}

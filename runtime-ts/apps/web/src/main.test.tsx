@@ -2,8 +2,8 @@
 
 import { type BrandConfiguration, DEFAULT_BRANDING } from "@hoox/protocol";
 import { appendFileReferences, type FileReference } from "@hoox/protocol/file-references";
-import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -648,7 +648,9 @@ describe("Agent 工作台恢复接入", () => {
     const { container, root } = mount(api, undefined, true);
     await waitForAssertion(() => expect(container.textContent).toContain("不等待附件的文字"));
     act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
-    act(() => container.querySelector<HTMLButtonElement>(".ui-language-switch")?.click());
+    act(() =>
+      container.querySelector<HTMLButtonElement>('.ui-language-switch-option[lang="en"]')?.click(),
+    );
     expect(connectionSignal?.aborted).toBe(false);
     expect(api.streamEvents).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("不等待附件的文字");
@@ -2188,7 +2190,6 @@ describe("Agent 工作台恢复接入", () => {
       expect(regular.container.querySelector(".workspace")).not.toBeNull();
     });
     await settle();
-    expect(regular.container.querySelector(".workbench-admin-bridge")).toBeNull();
     expect(regular.container.querySelector('a[href="/admin/start"]')).toBeNull();
 
     // 2. 服务端接口失败时亦降级隐藏，不猜测管理员身份
@@ -2203,9 +2204,10 @@ describe("Agent 工作台恢复接入", () => {
       expect(failed.container.querySelector(".workspace")).not.toBeNull();
     });
     await settle();
-    expect(failed.container.querySelector(".workbench-admin-bridge")).toBeNull();
+    act(() => failed.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    expect(failed.container.querySelector('a[href="/admin/start"]')).toBeNull();
 
-    // 3. 服务端返回 canAccessAdmin: true 时，侧栏底部与头像菜单均展示 /admin/start 入口
+    // 3. 服务端返回 canAccessAdmin: true 时，仅账号菜单展示 /admin/start 入口，侧栏底部不再有重复卡片
     const adminApi = apiFixture({
       getCurrentAccount: vi.fn(async () => ({
         ...developmentSession.profile,
@@ -2214,17 +2216,15 @@ describe("Agent 工作台恢复接入", () => {
     });
     const admin = mount(adminApi);
     await settle();
-    const bridge = admin.container.querySelector<HTMLAnchorElement>(
-      '.workbench-admin-bridge[href="/admin/start"]',
-    );
-    expect(bridge).not.toBeNull();
-    expect(bridge?.textContent).toContain("进入管理后台");
+    expect(admin.container.querySelector(".workbench-admin-bridge")).toBeNull();
+    expect(admin.container.querySelectorAll('a[href="/admin/start"]')).toHaveLength(0);
 
     act(() => admin.container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
     const menuLink = admin.container.querySelector<HTMLAnchorElement>(
       '.account-menu-admin-link[href="/admin/start"]',
     );
     expect(menuLink).not.toBeNull();
+    expect(admin.container.querySelectorAll('a[href="/admin/start"]')).toHaveLength(1);
   });
 
   it("已有消息或运行的会话恢复完成后不再渲染空状态，真·空会话按推荐问题配置展示或留空", async () => {

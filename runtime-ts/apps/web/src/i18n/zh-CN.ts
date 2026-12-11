@@ -333,8 +333,6 @@ export const zhCN = {
   loadingConversations: "正在加载会话",
   noPersonalConversations: "创建第一个会话以开始工作。",
   personal: "个人",
-  adminLinkTitle: "前往 Hoox 管理后台",
-  adminBridgeDescription: "模型、Agent、评测与运行记录",
   conversationWorkspace: "对话工作区",
   openConversationNavigation: "打开会话导航",
   operationIncomplete: "操作未完成。",

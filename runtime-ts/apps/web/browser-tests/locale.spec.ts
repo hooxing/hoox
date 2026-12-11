@@ -224,7 +224,8 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
   });
 }
 
-const switchName = "中文 / English";
+const toChinese = { name: "中文", exact: true } as const;
+const toEnglish = { name: "EN", exact: true } as const;
 
 for (const width of [1440, 390]) {
   test.describe(`English workspace at ${width}px`, () => {
@@ -245,7 +246,7 @@ for (const width of [1440, 390]) {
       await screenshot(page, info, "sign-in");
       const email = page.getByRole("textbox", { name: "Email", exact: true });
       await email.fill("avery@example.invalid");
-      await page.getByRole("button", { name: switchName }).click();
+      await page.getByRole("button", toChinese).click();
       await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
       await expect(page.getByRole("textbox", { name: "邮箱", exact: true })).toHaveValue(
         "avery@example.invalid",
@@ -253,7 +254,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveTitle("Fieldnote 工作台");
       await page.reload();
       await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
-      await page.getByRole("button", { name: switchName }).click();
+      await page.getByRole("button", toEnglish).click();
       await page.getByRole("tab", { name: "Sign up" }).click();
       await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
       await expect(page.getByPlaceholder("Enter your password again")).toBeVisible();
@@ -279,9 +280,10 @@ for (const width of [1440, 390]) {
       await menuTrigger.click();
       await screenshot(page, info, "account-menu");
       const requests = api.streamRequests();
-      await page.getByRole("button", { name: switchName }).click();
+      await page.getByRole("button", toChinese).click();
       await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
-      await page.getByRole("button", { name: switchName }).click();
+      await screenshot(page, info, "account-menu-zh");
+      await page.getByRole("button", toEnglish).click();
       await expect(page.getByRole("button", { name: /Sign out/ })).toBeVisible();
       expect(api.streamRequests()).toBe(requests);
       await page.getByRole("button", { name: "Close account menu" }).click();

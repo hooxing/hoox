@@ -451,14 +451,16 @@ export function AccountAccess({
   return (
     <main className="account-access-shell">
       <section className="account-access-card" aria-labelledby="account-access-title">
-        <LanguageSwitch />
-        <BrandLogo
-          showName={false}
-          className="account-access-brand"
-          src={HOOX_APP_ICON_PATH}
-          alt=""
-          aria-hidden="true"
-        />
+        <div className="account-access-topbar">
+          <BrandLogo
+            showName={false}
+            className="account-access-brand"
+            src={HOOX_APP_ICON_PATH}
+            alt=""
+            aria-hidden="true"
+          />
+          <LanguageSwitch />
+        </div>
         <div className="account-access-heading">
           <span>
             {headingOverride?.badge ??
@@ -1014,7 +1016,7 @@ export function AccountMenu({
             </section>
           )}
           <div className="account-menu-section account-menu-language">
-            <LanguageSwitch />
+            <LanguageSwitch variant="menu-item" />
           </div>
           <div className="account-menu-section account-menu-session">
             <button type="button" onClick={() => runAction(onSignOut)}>

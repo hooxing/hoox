@@ -1,3 +1,5 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import {
   CheckOutlined,
   CopyOutlined,
@@ -42,13 +44,14 @@ import {
 import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
 
-const settingsTabs = [
-  ["binding", "基本与绑定"],
-  ["auth", "账号方式"],
-  ["features", "功能"],
-  ["branding", "品牌外观"],
-] as const;
-export type UserAppSettingsTab = (typeof settingsTabs)[number][0];
+const settingsTabs = (t: AdminTranslate = zh) =>
+  [
+    ["binding", t("basicAndBinding")],
+    ["auth", t("accountMode")],
+    ["features", t("functions")],
+    ["branding", t("brandAppearance")],
+  ] as const;
+export type UserAppSettingsTab = ReturnType<typeof settingsTabs>[number][0];
 
 const defaultControlApi = new AdminControlApi();
 
@@ -71,11 +74,12 @@ function CustomOidcSettingsPanel({
   readonly busy: boolean;
   readonly onSave: (input: UpdateIdentityAdminConfigurationRequest) => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const formId = useId();
   const existing = useMemo(() => readCustomOidcConfiguration(identity), [identity]);
   const [enabled, setEnabled] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [displayName, setDisplayName] = useState("企业统一账号登录");
+  const [displayName, setDisplayName] = useState(t("enterpriseFlatAccountLogin"));
   const [protocol, setProtocol] = useState<CustomOidcProtocol>("oidc");
   const [issuerUrl, setIssuerUrl] = useState("");
   const [authorizationUrl, setAuthorizationUrl] = useState("");
@@ -107,9 +111,9 @@ function CustomOidcSettingsPanel({
 
   if (identity === undefined) {
     return (
-      <section className="identity-loading" aria-label="正在加载自定义登录配置">
+      <section className="identity-loading" aria-label={t("loadingCustomLoginConfiguration")}>
         <Spin />
-        <span>正在读取身份配置…</span>
+        <span>{t("readingIdentityConfiguration")}</span>
       </section>
     );
   }
@@ -132,35 +136,35 @@ function CustomOidcSettingsPanel({
     const trimmedSecret = clientSecret.trim();
     const parsedScopes = parseCustomOidcScopes(scopes);
     if (parsedScopes.length > 32 || parsedScopes.some((scope) => !isValidCustomOidcScope(scope))) {
-      return "Scopes 最多填写 32 项，每项为不含空白与控制字符的标准标识。";
+      return t("scopesFillsAMaximumOf");
     }
     if (enabled) {
-      if (trimmedName.length === 0) return "请填写登录按钮名称。";
-      if (trimmedClientId.length === 0) return "请填写 Client ID。";
+      if (trimmedName.length === 0) return t("pleaseFillInTheName2");
+      if (trimmedClientId.length === 0) return t("pleaseFillClietId");
       if ((!secretConfigured || providerIdentityChanged) && trimmedSecret.length === 0) {
         return providerIdentityChanged
-          ? "更换身份源地址或 Client ID 后必须重新提供 Client Secret。"
-          : "首次启用自定义 OIDC / OAuth 2.0 必须填写 Client Secret。";
+          ? t("clietSecretMustBeResupplied")
+          : t("firstTimeACustomOidc");
       }
       if (protocol === "oidc") {
         if (!isValidOidcIssuerUrl(issuerUrl)) {
-          return "Issuer / Discovery URL 必须是有效的 HTTPS 地址且不能包含查询参数。";
+          return t("issuerDiscoveryUrlMustBe");
         }
       } else {
         if (!isValidHttpsEndpoint(authorizationUrl)) {
-          return "Authorization URL 必须是有效的 HTTPS 地址。";
+          return t("theAuthorizationUrlMustBe");
         }
         if (!isValidHttpsEndpoint(tokenUrl)) {
-          return "Token URL 必须是有效的 HTTPS 地址。";
+          return t("tokenUrlMustBeA");
         }
         if (!isValidHttpsEndpoint(userInfoUrl)) {
-          return "UserInfo URL 必须是有效的 HTTPS 地址。";
+          return t("theUserinfoUrlMustBe");
         }
       }
     }
     return {
       enabled,
-      displayName: trimmedName || "企业统一账号登录",
+      displayName: trimmedName || t("enterpriseFlatAccountLogin"),
       protocol,
       ...(protocol === "oidc" && issuerUrl.trim() ? { issuerUrl: issuerUrl.trim() } : {}),
       ...(protocol === "oauth2" && authorizationUrl.trim()
@@ -193,14 +197,14 @@ function CustomOidcSettingsPanel({
       <Card
         title={
           <span className="user-app-card-title-row">
-            <span>自定义 OIDC / OAuth 2.0 身份源</span>
-            <Tag>{existing?.enabled ? "已启用" : "未启用"}</Tag>
+            <span>{t("customisedOidcOauthSource")}</span>
+            <Tag>{existing?.enabled ? t("enabled") : t("disabled")}</Tag>
           </span>
         }
         extra={
           <PageAction>
             <Button form={formId} type="primary" htmlType="submit" loading={busy}>
-              保存开发者登录配置
+              {t("saveDeveloperLoginConfiguration")}
             </Button>
           </PageAction>
         }
@@ -209,23 +213,21 @@ function CustomOidcSettingsPanel({
           <Alert
             type="info"
             showIcon
-            title="纯 API 场景无需配置此项"
-            description="如果你不使用自带用户端、而是通过 API 自建前端，直接用 API Key + 请求头 hoox-end-user 传你的用户 ID 即可，Hoox 不介入登录。"
+            title={t("pureApiSceneDoesNot")}
+            description={t("ifYouDoNotUse")}
           />
 
           <div className={`user-app-switch-row${enabled ? " is-enabled" : ""}`}>
             <div className="user-app-switch-copy">
-              <strong>启用自定义 OIDC / OAuth 2.0 登录</strong>
-              <p>连接企业账号后，用户可用现有身份登录并继续团队协作与历史对话。</p>
+              <strong>{t("enableCustomOidcOauthLogin")}</strong>
+              <p>{t("whenConnectedToTheBusiness")}</p>
             </div>
             <button
               type="button"
               className={`identity-toggle${enabled ? " checked" : ""}`}
               role="switch"
               aria-checked={enabled}
-              aria-label={
-                enabled ? "关闭自定义 OIDC / OAuth 2.0 登录" : "开启自定义 OIDC / OAuth 2.0 登录"
-              }
+              aria-label={enabled ? t("closeCustomOidcOauthLogin") : t("openCustomOidcOauthLogin")}
               onClick={() => setEnabled((current) => !current)}
             >
               <span aria-hidden="true" />
@@ -239,45 +241,43 @@ function CustomOidcSettingsPanel({
               aria-expanded={showSettings}
               onClick={() => setShowSettings(!showSettings)}
             >
-              {showSettings ? "收起连接设置" : "查看或编辑连接设置"}
+              {showSettings ? t("closeConnectionSettings") : t("viewOrEditConnectionSettings")}
             </button>
           )}
           {(enabled || showSettings) && (
             <>
               <div className="user-app-field-grid-2">
                 <label className="user-app-field" htmlFor={`${formId}-display-name`}>
-                  <span>登录按钮名称</span>
+                  <span>{t("loginButtonName")}</span>
                   <Input
                     id={`${formId}-display-name`}
                     value={displayName}
                     maxLength={60}
-                    placeholder="例如：青禾统一账号登录"
+                    placeholder={t("forExampleASingleAccount")}
                     onChange={(event) => setDisplayName(event.target.value)}
                   />
-                  <small>展示在用户端登录页按钮上。</small>
+                  <small>{t("displaysTheUserLoginButton")}</small>
                 </label>
                 <label className="user-app-field" htmlFor={`${formId}-protocol`}>
-                  <span>协议方式</span>
+                  <span>{t("methodOfAgreement")}</span>
                   <select
                     id={`${formId}-protocol`}
                     className="user-app-select"
-                    aria-label="协议方式"
+                    aria-label={t("methodOfAgreement")}
                     value={protocol}
                     onChange={(event) =>
                       setProtocol(event.target.value === "oauth2" ? "oauth2" : "oidc")
                     }
                   >
-                    <option value="oidc">OIDC 自动发现（推荐，填 Issuer URL）</option>
-                    <option value="oauth2">
-                      标准 OAuth 2.0（手动填写授权 / Token / UserInfo 地址）
-                    </option>
+                    <option value="oidc">{t("oidcAutomaticallyFoundRecommendedFill")}</option>
+                    <option value="oauth2">{t("standardOauthManuallyFilledPermissions")}</option>
                   </select>
                 </label>
               </div>
 
               {protocol === "oidc" ? (
                 <label className="user-app-field" htmlFor={`${formId}-issuer-url`}>
-                  <span>Issuer / Discovery URL（仅 HTTPS）</span>
+                  <span>{t("issuerDiscoveryUrlHttpsOnly")}</span>
                   <Input
                     id={`${formId}-issuer-url`}
                     type="url"
@@ -286,14 +286,15 @@ function CustomOidcSettingsPanel({
                     onChange={(event) => setIssuerUrl(event.target.value)}
                   />
                   <small>
-                    服务端自动读取 <code>/.well-known/openid-configuration</code>
-                    ，无需手动拼接端点。
+                    {t("serviceendAutomaticRead")}
+                    <code>/.well-known/openid-configuration</code>
+                    {t("doNotNeedToSpell")}
                   </small>
                 </label>
               ) : (
                 <div className="user-app-field-grid-3">
                   <label className="user-app-field" htmlFor={`${formId}-auth-url`}>
-                    <span>Authorization URL（仅 HTTPS）</span>
+                    <span>{t("agencyUrlHttpsOnly")}</span>
                     <Input
                       id={`${formId}-auth-url`}
                       type="url"
@@ -303,7 +304,7 @@ function CustomOidcSettingsPanel({
                     />
                   </label>
                   <label className="user-app-field" htmlFor={`${formId}-token-url`}>
-                    <span>Token URL（仅 HTTPS）</span>
+                    <span>{t("tokenUrlHttpsOnly")}</span>
                     <Input
                       id={`${formId}-token-url`}
                       type="url"
@@ -313,7 +314,7 @@ function CustomOidcSettingsPanel({
                     />
                   </label>
                   <label className="user-app-field" htmlFor={`${formId}-userinfo-url`}>
-                    <span>UserInfo URL（仅 HTTPS）</span>
+                    <span>{t("userinfoUrlHttpsOnly")}</span>
                     <Input
                       id={`${formId}-userinfo-url`}
                       type="url"
@@ -331,7 +332,7 @@ function CustomOidcSettingsPanel({
                   <Input
                     id={`${formId}-client-id`}
                     value={clientId}
-                    placeholder="填写身份源 Client ID"
+                    placeholder={t("fillID")}
                     onChange={(event) => setClientId(event.target.value)}
                   />
                 </label>
@@ -344,12 +345,14 @@ function CustomOidcSettingsPanel({
                       type="password"
                       value={clientSecret}
                       placeholder={
-                        secretConfigured ? "已配置 · 留空保持不变" : "输入 Client Secret"
+                        secretConfigured
+                          ? t("configuredLeaveEmptyUnchanged")
+                          : t("enterClientsecret")
                       }
                       onChange={(event) => setClientSecret(event.target.value)}
                     />
                   </span>
-                  <small>使用服务端身份根密钥加密保存，不回显。</small>
+                  <small>{t("savesUsingTheServiceEnd")}</small>
                 </label>
                 <label className="user-app-field" htmlFor={`${formId}-scopes`}>
                   <span>Scopes</span>
@@ -363,7 +366,7 @@ function CustomOidcSettingsPanel({
               </div>
 
               <label className="user-app-field" htmlFor={`${formId}-token-auth`}>
-                <span>Token 端点鉴权方式（可选）</span>
+                <span>{t("tokenPeerRecognitionOptional")}</span>
                 <select
                   id={`${formId}-token-auth`}
                   className="user-app-select"
@@ -377,22 +380,20 @@ function CustomOidcSettingsPanel({
                     );
                   }}
                 >
-                  <option value="">默认（由服务端自动选择）</option>
-                  <option value="client_secret_basic">
-                    client_secret_basic（HTTP Basic 请求头）
-                  </option>
-                  <option value="client_secret_post">client_secret_post（表单字段提交）</option>
+                  <option value="">{t("defaultSelectAutomaticallyByThe")}</option>
+                  <option value="client_secret_basic">{t("clientSecondBasicHttpBasic")}</option>
+                  <option value="client_secret_post">{t("statementFieldSubmission")}</option>
                 </select>
               </label>
 
               <label className="user-app-field" htmlFor={`${formId}-callback-uri`}>
-                <span>回调地址（Redirect URI · 请复制到你的身份源白名单）</span>
+                <span>{t("returnAddressRedirectUriPlease")}</span>
                 <div className="user-app-copy-row">
                   <Input
                     id={`${formId}-callback-uri`}
                     readOnly
                     value={callbackUri}
-                    aria-label="回调地址"
+                    aria-label={t("callBackToTheAddress")}
                   />
                   <Button
                     icon={copiedCallback ? <CheckOutlined /> : <CopyOutlined />}
@@ -405,17 +406,18 @@ function CustomOidcSettingsPanel({
                       });
                     }}
                   >
-                    {copiedCallback ? "已复制" : "复制回调地址"}
+                    {copiedCallback ? t("copied2") : t("copyReturnAddress")}
                   </Button>
                 </div>
               </label>
 
               <div className={`user-app-switch-row${disableBuiltinLogin ? " is-enabled" : ""}`}>
                 <div className="user-app-switch-copy">
-                  <strong>仅允许通过开发者登录进入（推荐）</strong>
+                  <strong>{t("onlyAccessViaDevelopersLogin")}</strong>
                   <p>
-                    开启后，用户端登录页隐藏自带邮箱/手机登录与注册入口，直接引导跳转你的统一登录系统；后台管理员仍通过{" "}
-                    <code>/admin</code> 独立登录。
+                    {t("afterOpeningTheUserLogin", " ")}
+                    <code>/admin</code>
+                    {t("independentLogin")}
                   </p>
                 </div>
                 <button
@@ -424,7 +426,9 @@ function CustomOidcSettingsPanel({
                   role="switch"
                   aria-checked={disableBuiltinLogin}
                   aria-label={
-                    disableBuiltinLogin ? "取消仅允许开发者登录" : "仅允许通过开发者登录进入"
+                    disableBuiltinLogin
+                      ? t("unableToLoginOnlyTo")
+                      : t("onlyAllowAccessThroughDevelopers")
                   }
                   onClick={() => setDisableBuiltinLogin((current) => !current)}
                 >
@@ -459,6 +463,7 @@ export function UserAppSettingsPage({
   readonly onOpenAgent?: (definitionId: string) => void;
   readonly onOpenAgents?: () => void;
 }) {
+  const { t } = useAdminCopy();
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<UserAppSettingsTab>(initialTab);
   const [settings, setSettings] = useState<UserAppSettingsDto | undefined>(userAppSettings);
@@ -468,11 +473,11 @@ export function UserAppSettingsPage({
   const [identity, setIdentity] = useState<IdentityAdminConfigurationDto>();
   const [authMode, setAuthMode] = useState<"builtin" | "external">("builtin");
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string>();
+  const [loadError, setLoadError] = useAdminNotice();
   const [savingUserApp, setSavingUserApp] = useState(false);
   const [savingIdentity, setSavingIdentity] = useState(false);
-  const [notice, setNotice] = useState<string>();
-  const [actionError, setActionError] = useState<string>();
+  const [notice, setNotice] = useAdminNotice();
+  const [actionError, setActionError] = useAdminNotice();
   const [disableModalOpen, setDisableModalOpen] = useState(false);
   const [rebindTargetId, setRebindTargetId] = useState<string>();
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -524,11 +529,11 @@ export function UserAppSettingsPage({
         }
       }
     } catch (reason) {
-      setLoadError(reason instanceof Error ? reason.message : "加载用户端设置失败，请稍后重试。");
+      setLoadError(errorNotice(reason, adminNotice("loadingUserEndSettingsFailed")));
     } finally {
       setLoading(false);
     }
-  }, [agentApi, controlApi, userAppSettings]);
+  }, [agentApi, controlApi, userAppSettings, setLoadError]);
 
   useEffect(() => {
     void loadAll();
@@ -569,10 +574,10 @@ export function UserAppSettingsPage({
       id: effectiveSettings.boundAgentDefinitionId,
       displayName:
         effectiveSettings.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
-          ? "Hoox 默认助手"
+          ? t("hooxDefaultAssistant")
           : effectiveSettings.boundAgentDefinitionId,
     };
-  }, [boundAgentItem, effectiveSettings.agent, effectiveSettings.boundAgentDefinitionId]);
+  }, [boundAgentItem, effectiveSettings.agent, effectiveSettings.boundAgentDefinitionId, t]);
 
   const switchTab = (nextTab: UserAppSettingsTab) => {
     if (nextTab !== "auth") setHighlightMailSettings(false);
@@ -592,7 +597,7 @@ export function UserAppSettingsPage({
     successNotice: string,
   ) => {
     if (typeof controlApi.updateUserAppSettings !== "function") {
-      setActionError("当前控制面客户端尚未支持修改用户端设置。");
+      setActionError(adminNotice("theCurrentControlClientHas2"));
       return false;
     }
     setSavingUserApp(true);
@@ -625,7 +630,7 @@ export function UserAppSettingsPage({
       setNotice(successNotice);
       return true;
     } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : "保存用户端设置失败，请重试。");
+      setActionError(errorNotice(reason, adminNotice("failedToSaveUserSettings")));
       return false;
     } finally {
       setSavingUserApp(false);
@@ -646,9 +651,9 @@ export function UserAppSettingsPage({
           .then((refreshed) => setFeatureSettings(refreshed))
           .catch(() => undefined);
       }
-      setNotice("用户端账号方式已保存并立即生效。");
+      setNotice(adminNotice("userEndAccountModeIs"));
     } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : "保存账号方式失败，请重试。");
+      setActionError(errorNotice(reason, adminNotice("somethingWentWrongPleaseTry25")));
     } finally {
       setSavingIdentity(false);
     }
@@ -672,7 +677,7 @@ export function UserAppSettingsPage({
   if (loading && settings === undefined) {
     return (
       <div className="user-app-loading">
-        <Spin aria-label="正在加载用户端设置" />
+        <Spin aria-label={t("loadingUserEndSettings")} />
       </div>
     );
   }
@@ -682,8 +687,8 @@ export function UserAppSettingsPage({
       <div className="admin-page user-app-page">
         <header className="admin-page-head">
           <div>
-            <h1>用户端设置</h1>
-            <p className="admin-head-meta">管理用户入口、账号方式和品牌外观。</p>
+            <h1>{t("userSettings")}</h1>
+            <p className="admin-head-meta">{t("manageUserPortalsAccountFormats")}</p>
           </div>
           <div className="admin-head-actions" ref={setActionTarget} />
         </header>
@@ -694,7 +699,7 @@ export function UserAppSettingsPage({
             title={loadError}
             action={
               <Button size="small" onClick={() => void loadAll()}>
-                重试
+                {t("retry")}
               </Button>
             }
           />
@@ -704,8 +709,8 @@ export function UserAppSettingsPage({
           <Alert type="error" showIcon title={actionError} />
         )}
 
-        <div className="admin-tabs" role="tablist" aria-label="用户端配置分区">
-          {settingsTabs.map(([key, label], index) => (
+        <div className="admin-tabs" role="tablist" aria-label={t("userConfigurationDivision")}>
+          {settingsTabs(t).map(([key, label], index) => (
             <button
               key={key}
               type="button"
@@ -713,16 +718,16 @@ export function UserAppSettingsPage({
               aria-selected={activeTab === key}
               tabIndex={activeTab === key ? 0 : -1}
               onKeyDown={(event) => {
-                const last = settingsTabs.length - 1;
+                const last = settingsTabs(t).length - 1;
                 const next = {
-                  ArrowLeft: (index + last) % settingsTabs.length,
-                  ArrowRight: (index + 1) % settingsTabs.length,
+                  ArrowLeft: (index + last) % settingsTabs(t).length,
+                  ArrowRight: (index + 1) % settingsTabs(t).length,
                   Home: 0,
                   End: last,
                 }[event.key];
                 if (next === undefined) return;
                 event.preventDefault();
-                const nextTab = settingsTabs[next];
+                const nextTab = settingsTabs(t)[next];
                 if (!nextTab) return;
                 switchTab(nextTab[0]);
                 event.currentTarget.parentElement
@@ -744,11 +749,11 @@ export function UserAppSettingsPage({
                 <Alert
                   type="info"
                   showIcon
-                  title="当前后端尚未启用用户端配置接口，以下展示默认绑定状态"
-                  description="待后端完成用户端配置接口上线后，开关与改绑操作将自动生效。"
+                  title={t("theUserEndConfigurationInterface")}
+                  description={t("whenTheBackendCompletesThe")}
                 />
               )}
-              <Card title="用户端入口">
+              <Card title={t("userPortal")}>
                 <div className="user-app-stack">
                   <div
                     className={`user-app-switch-row ${
@@ -757,12 +762,14 @@ export function UserAppSettingsPage({
                   >
                     <div className="user-app-switch-copy">
                       <strong>
-                        {effectiveSettings.enabled ? "自带用户端已开启" : "自带用户端已关闭"}
+                        {effectiveSettings.enabled
+                          ? t("homeloadingUserIsOn")
+                          : t("homeheldUserClosed")}
                       </strong>
                       <p>
                         {effectiveSettings.enabled
-                          ? "用户可从下方入口登录，与当前绑定的 Agent 对话。"
-                          : "当前访问 /app 及产品介绍首页（/）均直接返回 HTTP 404。管理后台（/admin）与公开 API（/v1/*）不受影响，随时可重新开启。"}
+                          ? t("usersCanLogInFrom")
+                          : t("bothTheCurrentVisitApp")}
                       </p>
                     </div>
                     <button
@@ -770,7 +777,11 @@ export function UserAppSettingsPage({
                       className={`identity-toggle${effectiveSettings.enabled ? " checked" : ""}`}
                       role="switch"
                       aria-checked={effectiveSettings.enabled}
-                      aria-label={effectiveSettings.enabled ? "关闭自带用户端" : "开启自带用户端"}
+                      aria-label={
+                        effectiveSettings.enabled
+                          ? t("closeSelfPlayingUser")
+                          : t("turnOnYourOwnUser")
+                      }
                       disabled={savingUserApp || effectiveSettings.degraded === true}
                       onClick={() => {
                         if (effectiveSettings.enabled) {
@@ -782,7 +793,7 @@ export function UserAppSettingsPage({
                               enabled: true,
                               boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
                             },
-                            "自带用户端已重新开启，访问 /app 立即可用。",
+                            t("theAutoPortUserHas"),
                           );
                         }
                       }}
@@ -793,7 +804,7 @@ export function UserAppSettingsPage({
 
                   <div className="user-app-url-bar">
                     <div>
-                      <div className="user-app-muted">用户端访问入口</div>
+                      <div className="user-app-muted">{t("userAccessEntry")}</div>
                       <code className="user-app-url-code">{appUrl}</code>
                     </div>
                     <div className="user-app-btn-row">
@@ -811,11 +822,12 @@ export function UserAppSettingsPage({
                               });
                             }}
                           >
-                            {copiedUrl ? "已复制地址" : "复制访问地址"}
+                            {copiedUrl ? t("duplicatedAddress") : t("copyAccessAddress")}
                           </Button>
                           <PageAction>
                             <Button type="primary" href="/app">
-                              打开用户端 <ExportOutlined />
+                              {t("openUserApp2")}
+                              <ExportOutlined />
                             </Button>
                           </PageAction>
                         </>
@@ -831,11 +843,11 @@ export function UserAppSettingsPage({
                                   enabled: true,
                                   boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
                                 },
-                                "自带用户端已重新开启，访问 /app 立即可用。",
+                                t("theAutoPortUserHas"),
                               );
                             }}
                           >
-                            重新开启用户端
+                            {t("reopenUser")}
                           </Button>
                         </PageAction>
                       )}
@@ -845,32 +857,29 @@ export function UserAppSettingsPage({
               </Card>
 
               <Card
-                title="绑定 Agent"
+                title={t("tieItAgent")}
                 extra={
                   onOpenAgents && (
                     <Button size="small" onClick={onOpenAgents}>
-                      前往 Agent 管理 →
+                      {t("goToAgentManagement")}
                     </Button>
                   )
                 }
               >
                 <div className="user-app-stack">
-                  <p
-                    className="user-app-muted"
-                    title="更换绑定后，所有对话（含历史老对话）都会跟随新 Agent。老对话继续发送消息时，聊天记录会完整保留并作为上下文交给新 Agent（旧工具调用自动转为普通文字，超长时按新模型窗口压缩），旧运行中状态作废，不向用户提示换了助手。"
-                  >
-                    换绑后所有对话将由新 Agent 继续，聊天记录保留。
+                  <p className="user-app-muted" title={t("whenTheOldConversationContinues")}>
+                    {t("allConversationsAfterTheSwitch")}
                   </p>
 
                   {publishedAgents.length === 0 ? (
-                    <div className="user-app-empty-box">
-                      当前没有可绑定的已发布 Agent。请先在「Agent 管理」中发布至少一个 Agent。
-                    </div>
+                    <div className="user-app-empty-box">{t("thereAreCurrentlyNoBound")}</div>
                   ) : (
                     <div className="user-app-agent-list">
                       {publishedAgents.map(({ definition, revision }) => {
                         const isBound = definition.id === effectiveSettings.boundAgentDefinitionId;
-                        const displayName = revision?.displayName ?? definition.id;
+                        const displayName =
+                          revision?.displayName ??
+                          (t === zh ? definition.id : t("agentNameUnavailable"));
                         const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
                         const avatarChar = Array.from(displayName)[0] ?? "A";
                         return (
@@ -888,8 +897,11 @@ export function UserAppSettingsPage({
                               <div className="user-app-agent-option-copy">
                                 <div className="user-app-agent-option-title">
                                   <strong>{displayName}</strong>
-                                  <Tag>已发布{revision ? ` · 第 ${revision.revision} 版` : ""}</Tag>
-                                  {isBuiltin && <Tag>平台内置</Tag>}
+                                  <Tag>
+                                    {t("published")}
+                                    {revision ? t("version9", revision.revision) : ""}
+                                  </Tag>
+                                  {isBuiltin && <Tag>{t("platformInternal")}</Tag>}
                                   {isBound && (
                                     <Tag
                                       className={
@@ -897,8 +909,8 @@ export function UserAppSettingsPage({
                                       }
                                     >
                                       {effectiveSettings.enabled
-                                        ? "用户端使用中"
-                                        : "已绑定（用户端已关闭）"}
+                                        ? t("userUsage")
+                                        : t("bindUserClosed2")}
                                     </Tag>
                                   )}
                                 </div>
@@ -906,14 +918,15 @@ export function UserAppSettingsPage({
                                   {revision?.versionNotes?.trim()
                                     ? `${revision.versionNotes.trim()} · `
                                     : ""}
-                                  更新于 <PlatformDate value={definition.updatedAt} />
+                                  {t("updateOn2")}
+                                  <PlatformDate value={definition.updatedAt} />
                                 </div>
                               </div>
                             </div>
                             <div className="user-app-btn-row">
                               {onOpenAgent && (
                                 <Button size="small" onClick={() => onOpenAgent(definition.id)}>
-                                  查看详情
+                                  {t("viewDetails")}
                                 </Button>
                               )}
                               {!isBound && (
@@ -926,7 +939,7 @@ export function UserAppSettingsPage({
                                     setRebindTargetId(definition.id);
                                   }}
                                 >
-                                  切换为此 Agent
+                                  {t("switchToThis")}
                                 </Button>
                               )}
                             </div>
@@ -938,12 +951,14 @@ export function UserAppSettingsPage({
 
                   {draftAgents.length > 0 && (
                     <p className="user-app-muted">
-                      尚有 {draftAgents.length} 个未发布草稿（
+                      {t("unpublishedDraftsAvailable", draftAgents.length)}
                       {draftAgents
-                        .map((item) => `「${item.revision?.displayName ?? item.definition.id}」`)
+                        .map(
+                          (item) =>
+                            `「${item.revision?.displayName ?? (t === zh ? item.definition.id : t("agentNameUnavailable"))}」`,
+                        )
                         .join("、")}
-                      ），发布后即可在此绑定。如需同时面向用户提供多个不同 Agent，请通过「上线与运行
-                      → API Key」调用公开 API 自建前端。
+                      {t("whichCanBeTiedHere")}
                     </p>
                   )}
                 </div>
@@ -954,7 +969,7 @@ export function UserAppSettingsPage({
 
         {activeTab === "auth" && (
           <div className="user-app-stack">
-            <fieldset className="user-app-mode-grid" aria-label="用户端账号方式">
+            <fieldset className="user-app-mode-grid" aria-label={t("userAccountMode")}>
               <button
                 type="button"
                 aria-pressed={authMode === "builtin"}
@@ -963,10 +978,11 @@ export function UserAppSettingsPage({
               >
                 <div className="user-app-mode-head">
                   <strong>
-                    <SafetyCertificateOutlined /> 自带注册登录
+                    <SafetyCertificateOutlined />
+                    {t("bringYourOwnRegistrationLogin")}
                   </strong>
                 </div>
-                <p>用户通过邮箱、手机或第三方账号登录。</p>
+                <p>{t("usersLogInViaMailboxes")}</p>
               </button>
 
               <button
@@ -977,11 +993,12 @@ export function UserAppSettingsPage({
               >
                 <div className="user-app-mode-head">
                   <strong>
-                    <LockOutlined /> 接开发者自己的登录
+                    <LockOutlined />
+                    {t("receiveDevelopersOwnLogin")}
                   </strong>
                   <Tag>OIDC / OAuth 2.0</Tag>
                 </div>
-                <p>用户通过企业已有的账号系统登录。</p>
+                <p>{t("usersLogInThroughThe")}</p>
               </button>
             </fieldset>
 
@@ -1036,7 +1053,7 @@ export function UserAppSettingsPage({
                 enabled: false,
                 boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
               },
-              "自带用户端已关闭（/app 与 / 将返回 404）。",
+              t("theSelfCarriedUserHas"),
             ).then((ok) => {
               if (ok) setDisableModalOpen(false);
             });
@@ -1068,7 +1085,7 @@ export function UserAppSettingsPage({
                 enabled: effectiveSettings.enabled,
                 boundAgentDefinitionId: rebindTargetId,
               },
-              `用户端已切换绑定为「${targetName}」。`,
+              t("userHasSwitchedTo", targetName),
             ).then((ok) => {
               if (ok) setRebindTargetId(undefined);
             });

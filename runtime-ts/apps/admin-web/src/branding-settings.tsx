@@ -1,3 +1,5 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { PageAction } from "./platform-page.js";
 import {
   DEFAULT_BRANDING,
@@ -22,11 +24,12 @@ export function BrandingSettings({
   readonly api?: BrandingApi;
   readonly boundAgent?: UserAppBoundAgentSummary | undefined;
 }) {
+  const { t } = useAdminCopy();
   const { update, defaultTokens } = useBranding();
   const [draft, setDraft] = useState<BrandConfiguration>(() => normalizeBranding(DEFAULT_BRANDING));
   const [generation, setGeneration] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useAdminNotice("");
   const [preview, setPreview] = useState<BrandConfiguration>();
   const pending = useRef<SaveBrandingRequest | undefined>(undefined);
   const logoInput = useRef<HTMLInputElement>(null);
@@ -42,12 +45,12 @@ export function BrandingSettings({
         setGeneration(value.generation);
       })
       .catch(() => {
-        if (active) setMessage("无法读取品牌设置，只有平台管理员可以管理品牌。请刷新后重试。");
+        if (active) setMessage(adminNotice("unableToReadBrandSettings"));
       });
     return () => {
       active = false;
     };
-  }, [api]);
+  }, [api, setMessage]);
   const validate = () => {
     try {
       const configuration = normalizeBranding(draft);
@@ -55,7 +58,7 @@ export function BrandingSettings({
       setMessage("");
       return configuration;
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "品牌设置无效");
+      setMessage(errorNotice(reason, adminNotice("brandSettingsAreInvalid")));
       return undefined;
     }
   };
@@ -79,11 +82,9 @@ export function BrandingSettings({
       setGeneration(result.generation);
       update(saved);
       pending.current = undefined;
-      setMessage("品牌设置已保存。其他页面刷新后生效。");
+      setMessage(adminNotice("brandSettingsAreSavedOther"));
     } catch (reason) {
-      setMessage(
-        reason instanceof Error ? reason.message : "保存失败，请重试；若存在并发更新，请刷新页面。",
-      );
+      setMessage(errorNotice(reason, adminNotice("saveFailedTryAgainRefresh")));
     } finally {
       setBusy(false);
     }
@@ -94,7 +95,7 @@ export function BrandingSettings({
       file.size > MAX_BRAND_LOGO_BYTES ||
       !["image/png", "image/jpeg", "image/webp"].includes(file.type)
     ) {
-      setMessage("Logo 仅支持不超过 48 KiB 的 PNG、JPEG、WebP；不支持 SVG。");
+      setMessage(adminNotice("logoSupportsPngJpegWebp"));
       return;
     }
     try {
@@ -111,18 +112,18 @@ export function BrandingSettings({
       setDraft((current) => ({ ...current, logoDataUrl: dataUrl }));
       setMessage("");
     } catch {
-      setMessage("Logo 读取失败或文件类型与内容不符。");
+      setMessage(adminNotice("logoReadFailedOrThe"));
     }
   };
   return (
-    <section className="branding-settings admin-card" aria-label="品牌设置">
-      <h2 className="admin-section-title">品牌设置</h2>
-      <p>产品名称、标志和主色适用于所有空间。</p>
+    <section className="branding-settings admin-card" aria-label={t("brandSettings")}>
+      <h2 className="admin-section-title">{t("brandSettings")}</h2>
+      <p>{t("productNamesSignsAndMain")}</p>
       {message && <p role="status">{message}</p>}
       <form id="brand-settings-form" onSubmit={(event) => void save(event)}>
         <fieldset disabled={busy || generation === undefined}>
           <label>
-            产品名
+            {t("productName")}
             <input
               value={draft.productName}
               maxLength={60}
@@ -131,49 +132,49 @@ export function BrandingSettings({
             />
           </label>
           <div className="brand-logo-setting">
-            <strong>产品标志</strong>
+            <strong>{t("productLabels")}</strong>
             <div className="branding-actions">
-              <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt="当前 Logo" />
+              <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("currentLogo")} />
               <button type="button" onClick={() => logoInput.current?.click()}>
-                更换 Logo
+                {t("replaceLogo")}
               </button>
               <button
                 type="button"
                 className="text-button"
                 onClick={() => setDraft({ ...draft, logoDataUrl: null })}
               >
-                使用默认 Logo
+                {t("useDefaultLogo")}
               </button>
             </div>
             <input
               hidden
               type="file"
-              aria-label="更换 Logo"
+              aria-label={t("replaceLogo")}
               ref={logoInput}
               accept="image/png,image/jpeg,image/webp"
               onChange={(event) => void upload(event.target.files?.[0])}
             />
-            <small>PNG、JPEG 或 WebP，最大 48 KiB。</small>
+            <small>{t("pngJpegOrWebpMax")}</small>
           </div>
           <label>
-            主题主色
+            {t("themeMainColor")}
             <input
-              aria-label="主题主色"
-              placeholder="留空使用默认主色"
+              aria-label={t("themeMainColor")}
+              placeholder={t("leaveEmptyWithDefaultMain")}
               value={draft.primaryColor ?? ""}
               maxLength={7}
               onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value || null })}
             />
-            <small>使用六位十六进制色值；留空使用默认主色。</small>
+            <small>{t("useTheHexadecimalColourValue")}</small>
           </label>
           <details>
-            <summary>页脚链接（最多 5 个，仅 HTTPS / mailto）</summary>
+            <summary>{t("footlinksUpToHttpsMailto")}</summary>
             {draft.footerLinks
               .map((link, index) => ({ link, index, key: linkIds.current[index] }))
               .map(({ link, index, key }) => (
                 <div className="branding-link-row" key={key}>
                   <label>
-                    链接文字 {index + 1}
+                    {t("linkText", index + 1)}
                     <input
                       maxLength={60}
                       value={link.text}
@@ -188,7 +189,7 @@ export function BrandingSettings({
                     />
                   </label>
                   <label>
-                    链接地址 {index + 1}
+                    {t("linkAddress", index + 1)}
                     <input
                       maxLength={2048}
                       value={link.url}
@@ -214,7 +215,7 @@ export function BrandingSettings({
                       });
                     }}
                   >
-                    删除链接 {index + 1}
+                    {t("deleteLink", index + 1)}
                   </button>
                 </div>
               ))}
@@ -226,12 +227,12 @@ export function BrandingSettings({
                 setDraft({ ...draft, footerLinks: [...draft.footerLinks, { text: "", url: "" }] });
               }}
             >
-              添加页脚链接
+              {t("addFooterLink")}
             </button>
           </details>
           <div className="branding-actions">
             <button type="button" onClick={validate}>
-              预览
+              {t("preview")}
             </button>
             <button
               type="button"
@@ -239,10 +240,10 @@ export function BrandingSettings({
                 linkIds.current = [];
                 setDraft(normalizeBranding(DEFAULT_BRANDING));
                 setPreview(undefined);
-                setMessage("已恢复默认草稿，保存后生效。");
+                setMessage(adminNotice("defaultDraftRestoredEffectiveAfter"));
               }}
             >
-              恢复默认
+              {t("restoreDefault")}
             </button>
             <PageAction>
               <button
@@ -251,7 +252,7 @@ export function BrandingSettings({
                 className="primary-button"
                 type="submit"
               >
-                {busy ? "正在保存…" : "保存品牌设置"}
+                {busy ? t("saving") : t("saveBrandSettings")}
               </button>
             </PageAction>
           </div>
@@ -260,14 +261,14 @@ export function BrandingSettings({
       {preview && (
         <section
           className="branding-preview"
-          aria-label="品牌预览"
+          aria-label={t("brandPreview")}
           style={
             (preview.primaryColor === null
               ? defaultTokens
               : brandingTokens(preview.primaryColor)) as CSSProperties
           }
         >
-          <img src={preview.logoDataUrl ?? HOOX_APP_ICON_PATH} alt="Logo 预览" />
+          <img src={preview.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("logoPreview")} />
           <h2>{preview.productName}</h2>
           {boundAgent && (
             <div className="branding-preview-agent">
@@ -277,7 +278,7 @@ export function BrandingSettings({
               )}
             </div>
           )}
-          <button type="button">主色按钮预览</button>
+          <button type="button">{t("masterButtonPreview")}</button>
           {preview.footerLinks.map((link) => (
             <a
               key={`${link.text}:${link.url}`}

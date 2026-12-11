@@ -1,3 +1,4 @@
+import { legacy } from "./i18n/message.js";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import type {
   CreateSkillSubmissionRequest,
@@ -52,19 +53,19 @@ export class AdminApiError extends Error {
 }
 
 function safeErrorMessage(status: number): string {
-  if (status === 400 || status === 422) return "提交内容不符合要求，请检查后重试。";
-  if (status === 401) return "登录状态已失效，请重新登录。";
-  if (status === 403) return "当前账号没有执行此操作的权限。";
-  if (status === 404) return "发布申请不存在或已被移除。";
-  if (status === 409) return "申请状态已发生变化，请刷新后重试。";
-  if (status === 413) return "技能包超过服务允许的大小。";
-  if (status === 429) return "操作过于频繁，请稍后重试。";
-  return "管理服务暂时不可用，请稍后重试。";
+  if (status === 400 || status === 422) return legacy("ifTheSubmissionDoesNot");
+  if (status === 401) return legacy("loginStatusIsDisabledPlease");
+  if (status === 403) return legacy("somethingWentWrongPleaseTry6");
+  if (status === 404) return legacy("anApplicationForPublicationDoes");
+  if (status === 409) return legacy("theApplicationStatusHasChanged");
+  if (status === 413) return legacy("skillsPackagesExceedTheSize");
+  if (status === 429) return legacy("operationIsTooFrequentAnd");
+  return legacy("managementServicesAreNotAvailable");
 }
 
 function unwrap<T>(value: unknown): T {
   if (typeof value !== "object" || value === null || !("data" in value)) {
-    throw new AdminApiError("管理服务返回了无法识别的数据。", 502, true);
+    throw new AdminApiError(legacy("managementServicesReturnedUndetectableData"), 502, true);
   }
   return (value as SuccessEnvelope<T>).data;
 }
@@ -114,7 +115,7 @@ export class SkillAdminApi {
         headers,
       });
     } catch {
-      throw new AdminApiError("无法连接管理服务，请检查网络后重试。", 0, true);
+      throw new AdminApiError(legacy("somethingWentWrongPleaseTry7"), 0, true);
     }
 
     const body: unknown = await response.json().catch(() => undefined);
@@ -125,7 +126,12 @@ export class SkillAdminApi {
         this.pendingIdempotencyKeys.delete(requestFingerprint);
       }
       // 服务端 message 可能含内部定位信息，管理员界面仅按稳定 HTTP 语义展示安全文案。
-      throw new AdminApiError(safeErrorMessage(response.status), response.status, retryable);
+      throw new AdminApiError(
+        safeErrorMessage(response.status),
+        response.status,
+        retryable,
+        error?.error?.code,
+      );
     }
     const result = unwrap<T>(body);
     if (requestFingerprint !== undefined) {
@@ -241,7 +247,7 @@ async function fingerprintWriteRequest(
   body: BodyInit | null | undefined,
 ): Promise<string> {
   if (body !== undefined && body !== null && typeof body !== "string") {
-    throw new AdminApiError("管理请求正文格式无效。", 400, false);
+    throw new AdminApiError(legacy("unavailable3"), 400, false);
   }
   const bytes = new TextEncoder().encode(`${method}\n${path}\n${body ?? ""}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -284,10 +290,10 @@ export async function filesToRequests(
     files.map(async (file, index) => {
       const path = packagePaths[index];
       if (path === undefined || path.length === 0) {
-        throw new AdminApiError("技能包文件路径无效。", 400, false);
+        throw new AdminApiError(legacy("theSkillPackFilePath"), 400, false);
       }
-      if (paths.has(path)) throw new AdminApiError(`存在重复文件路径：${path}`, 400, false);
-      if (file.size === 0) throw new AdminApiError(`文件不能为空：${path}`, 400, false);
+      if (paths.has(path)) throw new AdminApiError(legacy("repeatedFilePath", path), 400, false);
+      if (file.size === 0) throw new AdminApiError(legacy("fileCannotBeEmpty", path), 400, false);
       paths.add(path);
       return {
         path,

@@ -4,10 +4,13 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+const admin = "runtime-ts/apps/admin-web";
 const web = "runtime-ts/apps/web";
 const chat = "runtime-ts/packages/chat-ui";
 const theme = "runtime-ts/packages/ui-theme";
 const catalogsAndLanding = new Set([
+  `${admin}/src/i18n/zh-CN.ts`,
+  `${admin}/src/i18n/en.ts`,
   `${web}/src/i18n/zh-CN.ts`,
   `${web}/src/i18n/en.ts`,
   `${chat}/src/chat-copy.ts`,
@@ -21,7 +24,12 @@ const violations = [];
 
 function check(path) {
   const name = relative(root, path).split("\\").join("/");
-  if (catalogsAndLanding.has(name) || /\.(?:test|spec)\.[^.]+$/u.test(name)) return;
+  if (
+    catalogsAndLanding.has(name) ||
+    /\.(?:test|spec)\.[^.]+$/u.test(name) ||
+    name.includes("/src/testing/")
+  )
+    return;
   const input = readFileSync(path, "utf8");
   if (/\.[cm]?[jt]sx?$/u.test(name)) {
     const source = ts.createSourceFile(path, input, ts.ScriptTarget.Latest, true);
@@ -47,12 +55,17 @@ function check(path) {
   }
 }
 
-for (const folder of [`${web}/src`, `${chat}/src`]) {
+for (const folder of [`${web}/src`, `${chat}/src`, `${admin}/src`]) {
   for (const entry of readdirSync(join(root, folder), { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) check(join(entry.parentPath, entry.name));
   }
 }
-for (const file of [`${web}/workspace.html`, `${chat}/styles.css`, `${theme}/src/locale.tsx`])
+for (const file of [
+  `${admin}/index.html`,
+  `${web}/workspace.html`,
+  `${chat}/styles.css`,
+  `${theme}/src/locale.tsx`,
+])
   check(join(root, file));
 
 if (violations.length) {

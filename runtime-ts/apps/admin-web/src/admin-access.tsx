@@ -1,3 +1,7 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { legacy, useAdminCopy } from "./i18n/copy.js";
+import { AdminApiError } from "./api.js";
+import { LanguageSwitch } from "@hoox/ui-theme/locale";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { useBranding, BrandLogo } from "@hoox/ui-theme/branding";
@@ -8,12 +12,18 @@ type InstallationStatus = { initialized: boolean; setupTokenRequired: boolean };
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, { ...init, cache: "no-store" });
   if (!response.ok) {
-    throw new Error(
+    const failure: { error?: { code?: string } } | undefined = await response
+      .json()
+      .catch(() => undefined);
+    throw new AdminApiError(
       response.status === 401
-        ? "邮箱、密码或安装令牌不正确，或当前账号没有管理员权限。"
+        ? legacy("theMailboxPasswordOrInstallation")
         : response.status === 409
-          ? "该实例已完成初始化，请刷新后登录。"
-          : "服务暂时不可用，请检查连接后重试。",
+          ? legacy("thisExampleHasBeenInitialized")
+          : legacy("theServiceIsNotAvailable"),
+      response.status,
+      response.status >= 500,
+      failure?.error?.code,
     );
   }
   const payload = (await response.json()) as { data: T };
@@ -21,10 +31,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function AdminAccessGate({ children }: { readonly children: ReactNode }) {
+  const { t } = useAdminCopy();
   const { configuration: branding } = useBranding();
   const [status, setStatus] = useState<InstallationStatus>();
   const [authenticated, setAuthenticated] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useAdminNotice("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
 
@@ -52,30 +63,37 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
       }
       if (active) setStatus(installation);
     })().catch(() => {
-      if (active) setError("无法连接初始化服务，请确认 API 已启动。");
+      if (active) setError(adminNotice("somethingWentWrongPleaseTry3"));
     });
     return () => {
       active = false;
     };
   }, [reload]);
 
+  useEffect(() => {
+    if (!authenticated) document.title = t("adminTitle", branding.productName);
+  }, [authenticated, branding.productName, t]);
+
   if (authenticated) return children;
   if (status === undefined) {
     return (
       <main className="installation-page">
         <section className="installation-card" aria-labelledby="installation-title">
-          <h1 id="installation-title">{error ? "无法连接服务" : "正在连接服务"}</h1>
+          <LanguageSwitch />
+          <h1 id="installation-title">
+            {error ? t("couldNotConnectService") : t("connectingServices")}
+          </h1>
           {error ? (
             <>
               <p role="alert" className="installation-error">
                 {error}
               </p>
               <button type="button" onClick={() => setReload(reload + 1)}>
-                重新连接
+                {t("reconnect")}
               </button>
             </>
           ) : (
-            <p role="status">正在检查安装状态和管理员会话…</p>
+            <p role="status">{t("checkingInstallationStatusAndAdministrator")}</p>
           )}
         </section>
       </main>
@@ -88,7 +106,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
     const form = new FormData(event.currentTarget);
     const password = String(form.get("password"));
     if (!status.initialized && password !== form.get("confirmation")) {
-      setError("两次输入的密码不一致。");
+      setError(adminNotice("thePasswordEnteredTwiceIs"));
       return;
     }
     setBusy(true);
@@ -107,7 +125,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
           body: JSON.stringify({
             email: String(form.get("email")),
             password,
-            ...(!status.initialized ? { displayName: "管理员" } : {}),
+            ...(!status.initialized ? { displayName: legacy("administrator") } : {}),
           }),
         },
       );
@@ -115,7 +133,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
       if (!status.initialized) window.location.assign(`${import.meta.env.BASE_URL}models?setup=1`);
       else setAuthenticated(true);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
+      setError(errorNotice(reason, adminNotice("operationFailedPleaseTryAgain")));
     } finally {
       setBusy(false);
     }
@@ -124,6 +142,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
   return (
     <main className="installation-page">
       <section className="installation-card" aria-labelledby="installation-title">
+        <LanguageSwitch />
         <a
           className="installation-brand"
           href={
@@ -136,15 +155,15 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
           <span>{branding.productName}</span>
         </a>
         <p className="installation-eyebrow">
-          {status.initialized ? "管理控制台" : "首次初始化 · 1 / 3"}
+          {status.initialized ? t("adminConsole") : t("initialInitialization")}
         </p>
         <h1 id="installation-title">
-          {status.initialized ? "管理员登录" : `欢迎使用 ${branding.productName}`}
+          {status.initialized ? t("administratorLogin") : t("welcomeTo", branding.productName)}
         </h1>
         <p className="installation-description">
           {status.initialized
-            ? "使用管理员邮箱和密码登录。"
-            : "先创建管理员账号，再连接线上模型和沙箱服务。"}
+            ? t("loginUsingAdministratorMailboxAnd")
+            : t("theAdministratorAccountIsCreated")}
         </p>
         <form
           onSubmit={(event) => {
@@ -153,17 +172,17 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
         >
           {status.setupTokenRequired && !status.initialized && (
             <label>
-              安装令牌
+              {t("installingTokens")}
               <input name="setupToken" type="password" required autoComplete="off" minLength={32} />
-              <small>填写部署环境中的 INSTALLATION_SETUP_TOKEN。</small>
+              <small>{t("fillOutInstalalationSetupToken")}</small>
             </label>
           )}
           <label>
-            管理员邮箱
+            {t("mailboxForAdministrators")}
             <input name="email" type="email" required autoComplete="username" maxLength={254} />
           </label>
           <label>
-            密码
+            {t("password")}
             <input
               name="password"
               type="password"
@@ -175,7 +194,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
           </label>
           {!status.initialized && (
             <label>
-              确认密码
+              {t("confirmPassword")}
               <input
                 name="confirmation"
                 type="password"
@@ -192,12 +211,10 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
             </p>
           )}
           <button type="submit" disabled={busy}>
-            {busy ? "正在处理…" : status.initialized ? "登录" : "创建管理员并继续"}
+            {busy ? t("processing") : status.initialized ? t("login") : t("createAdminAndContinue")}
           </button>
         </form>
-        {!status.initialized && (
-          <p className="installation-note">账号保存在当前实例中。模型和沙箱可在启动后配置。</p>
-        )}
+        {!status.initialized && <p className="installation-note">{t("accountsAreSavedInThe")}</p>}
       </section>
     </main>
   );

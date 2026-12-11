@@ -1,3 +1,4 @@
+import { useAdminCopy } from "./i18n/copy.js";
 import { PageAction, PlatformDate } from "./platform-page.js";
 import type { ReactNode } from "react";
 import type { WebhookEventType } from "@hoox/protocol";
@@ -40,6 +41,7 @@ function WebhookEditor({
   readonly toolbar: ReactNode;
   readonly creating: boolean;
 }) {
+  const { t } = useAdminCopy();
   const load = useCallback(() => api.listWebhooks(tenant), [api, tenant]);
   const formId = useId();
   const state = useIntegrationItems(load);
@@ -63,7 +65,7 @@ function WebhookEditor({
         >
           <div className="credential-form-fields">
             <label htmlFor={`${formId}-name`}>
-              名称
+              {t("name")}
               <Input
                 id={`${formId}-name`}
                 required
@@ -73,7 +75,7 @@ function WebhookEditor({
               />
             </label>
             <label htmlFor={`${formId}-endpoint`}>
-              公网 HTTPS 地址
+              {t("publicNetworkHttpsAddress")}
               <Input
                 id={`${formId}-endpoint`}
                 type="url"
@@ -85,7 +87,7 @@ function WebhookEditor({
             </label>
           </div>
           <fieldset className="credential-scopes">
-            <legend>事件订阅</legend>
+            <legend>{t("organisation3")}</legend>
             <div className="credential-scope-options">
               {events.map((type) => (
                 <label key={type}>
@@ -110,7 +112,7 @@ function WebhookEditor({
             htmlType="submit"
             disabled={state.busy || !name.trim() || !endpointUrl || !selected.length}
           >
-            注册 Webhook
+            {t("registerWebhook")}
           </Button>
         </form>
       </section>
@@ -119,7 +121,7 @@ function WebhookEditor({
           {toolbar}
           <PageAction>
             <Button onClick={() => void state.refresh()} disabled={state.busy}>
-              刷新
+              {t("refresh")}
             </Button>
           </PageAction>
         </div>
@@ -127,11 +129,11 @@ function WebhookEditor({
           <table className="admin-table">
             <thead>
               <tr>
-                <th>名称</th>
-                <th>接收地址</th>
-                <th>订阅事件</th>
-                <th>创建日期</th>
-                <th>操作</th>
+                <th>{t("name")}</th>
+                <th>{t("receiveAddress")}</th>
+                <th>{t("subscriptions")}</th>
+                <th>{t("createDate")}</th>
+                <th>{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -141,7 +143,8 @@ function WebhookEditor({
                     <strong>{webhook.name}</strong>
                     {webhook.disabledAt && (
                       <small>
-                        已停用 · <PlatformDate value={webhook.disabledAt} />
+                        {t("disabled3")}
+                        <PlatformDate value={webhook.disabledAt} />
                       </small>
                     )}
                     {webhook.disabledReason && <small>{webhook.disabledReason}</small>}
@@ -158,7 +161,7 @@ function WebhookEditor({
                         items: [
                           {
                             key: "rotate",
-                            label: "轮换密钥",
+                            label: t("rotationKey"),
                             disabled: state.busy,
                             onClick: () =>
                               void state.run(
@@ -169,7 +172,7 @@ function WebhookEditor({
                             ? [
                                 {
                                   key: "disable",
-                                  label: "停用",
+                                  label: t("disable"),
                                   danger: true,
                                   disabled: state.busy,
                                   onClick: () =>
@@ -182,7 +185,7 @@ function WebhookEditor({
                             : []),
                           {
                             key: "remove",
-                            label: "删除",
+                            label: t("delete"),
                             danger: true,
                             disabled: state.busy,
                             onClick: () =>
@@ -194,7 +197,7 @@ function WebhookEditor({
                         ],
                       }}
                     >
-                      <Button size="small" aria-label={webhook.name + "的更多操作"}>
+                      <Button size="small" aria-label={webhook.name + t("moreOperations2")}>
                         ⋯
                       </Button>
                     </Dropdown>
@@ -204,10 +207,10 @@ function WebhookEditor({
             </tbody>
           </table>
         </div>
-        <p className="credential-list-note">
-          停用后需删除并重新注册；签名密钥仅在注册或轮换时显示。
-        </p>
-        {!state.items.length && <p role="status">{state.busy ? "正在读取…" : "暂无 Webhook。"}</p>}
+        <p className="credential-list-note">{t("whenDisabledYouNeedTo")}</p>
+        {!state.items.length && (
+          <p role="status">{state.busy ? t("reading2") : t("notYetWebbook")}</p>
+        )}
       </section>
     </div>
   );

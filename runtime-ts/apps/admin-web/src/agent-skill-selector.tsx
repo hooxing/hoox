@@ -1,3 +1,5 @@
+import { Identifier } from "./identifier.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import type { AdminAgentDefinitionList, AgentRevisionContentDto } from "@hoox/protocol";
 import { Button, Input, Typography } from "antd";
 import { useId, useState } from "react";
@@ -21,6 +23,7 @@ export function AgentSkillSelector({
   readonly hideLegend?: boolean | undefined;
   readonly allowInlineUpload?: boolean | undefined;
 }) {
+  const { t } = useAdminCopy();
   const inputId = useId();
   const [search, setSearch] = useState("");
   const query = search.trim().toLocaleLowerCase();
@@ -32,21 +35,21 @@ export function AgentSkillSelector({
   );
   return (
     <fieldset className="agent-tool-options agent-skill-fieldset">
-      <legend className={hideLegend ? "sr-only" : undefined}>自带 Skill</legend>
+      <legend className={hideLegend ? "sr-only" : undefined}>{t("takeYourselfSkill")}</legend>
       <div className="agent-skill-split">
         <div className="agent-skill-pane">
           <div className="agent-skill-pane-head">
-            <span>可选 Skill</span>
+            <span>{t("optional")}</span>
             {typedOptions.length > 0 && (
               <label className="agent-skill-search" htmlFor={inputId}>
-                <span className="sr-only">搜索 Skill</span>
+                <span className="sr-only">{t("searchSkyll")}</span>
                 <Input
                   id={inputId}
                   size="small"
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="按名称、简介或 ID 搜索"
+                  placeholder={t("searchByNameProfileOr")}
                 />
               </label>
             )}
@@ -54,17 +57,15 @@ export function AgentSkillSelector({
           {typedOptions.length === 0 ? (
             <div className="agent-skill-empty">
               <Typography.Text type="secondary">
-                {allowInlineUpload
-                  ? "暂无已发布的 Skill，可直接点击上方「上传新 Skill」或前往「Skill 管理」页面发布。"
-                  : "暂无已发布的 Skill，请前往「Skill 管理」页面发布。"}
+                {allowInlineUpload ? t("noneOfThePublishedSkills") : t("forTheTimeBeingPlease")}
               </Typography.Text>
             </div>
           ) : matches.length === 0 ? (
             <div className="agent-skill-empty">
-              <Typography.Text type="secondary">没有匹配的 Skill。</Typography.Text>
+              <Typography.Text type="secondary">{t("thereSNoMatchFor")}</Typography.Text>
             </div>
           ) : (
-            <ul className="agent-skill-list" aria-label="可选 Skill">
+            <ul className="agent-skill-list" aria-label={t("optional")}>
               {matches.map((option) => {
                 const added = value.some((item) => item.skillId === option.skillId);
                 const latestVersion = option.versions[0];
@@ -78,7 +79,10 @@ export function AgentSkillSelector({
                       <strong>{option.displayName}</strong>
                       <span className="agent-skill-row-desc">{option.description}</span>
                       <span className="agent-skill-row-meta" title={latestVersion}>
-                        <code>{option.skillId}</code> · 最新 {latestLabel}
+                        <code>
+                          <Identifier value={option.skillId} />
+                        </code>
+                        {t("updated", latestLabel)}
                       </span>
                     </div>
                     <Button
@@ -90,7 +94,7 @@ export function AgentSkillSelector({
                           onChange([...value, { skillId: option.skillId, version }]);
                       }}
                     >
-                      {added ? "已添加" : `添加 ${option.displayName}`}
+                      {added ? t("added") : t("add", option.displayName)}
                     </Button>
                   </li>
                 );
@@ -101,15 +105,15 @@ export function AgentSkillSelector({
 
         <div className="agent-skill-pane">
           <div className="agent-skill-pane-head">
-            <span>已选 Skill（{value.length} / 64）</span>
-            <span className="agent-skill-pane-sub">精确版本锁定</span>
+            <span>{t("selectedSkill", value.length)}</span>
+            <span className="agent-skill-pane-sub">{t("accurateVersionLocking")}</span>
           </div>
           {value.length === 0 ? (
             <div className="agent-skill-empty">
-              <Typography.Text type="secondary">尚未添加自带 Skill。</Typography.Text>
+              <Typography.Text type="secondary">{t("unavailable2")}</Typography.Text>
             </div>
           ) : (
-            <ul className="agent-skill-list" aria-label="已选 Skill">
+            <ul className="agent-skill-list" aria-label={t("selectedSkill2")}>
               {value.map((item) => {
                 const option = typedOptions.find((candidate) => candidate.skillId === item.skillId);
                 const name = option?.displayName ?? item.skillId;
@@ -123,7 +127,7 @@ export function AgentSkillSelector({
                       <strong>{name}</strong>
                       {option && <p className="agent-skill-row-desc">{option.description}</p>}
                       <label className="agent-field agent-skill-version-field">
-                        <span>{name} 的版本</span>
+                        <span>{t("versionOf", name)}</span>
                         <select
                           value={item.version}
                           disabled={disabled}
@@ -139,20 +143,23 @@ export function AgentSkillSelector({
                         >
                           {!available && (
                             <option value={item.version}>
-                              已不可选：{resolveSkillOptionVersionLabel(option, item.version)}
+                              {t(
+                                "unoptional",
+                                resolveSkillOptionVersionLabel(option, item.version),
+                              )}
                             </option>
                           )}
                           {option?.versions.map((version, index) => (
                             <option key={version} value={version}>
                               {resolveSkillOptionVersionLabel(option, version)}
-                              {index === 0 ? "（最新已发布）" : ""}
+                              {index === 0 ? t("updateIssued") : ""}
                             </option>
                           ))}
                         </select>
                       </label>
                       {!available && (
                         <Typography.Text type="warning">
-                          当前精确版本已不可选，请改选可用版本或移除。
+                          {t("theCurrentExactVersionIs")}
                         </Typography.Text>
                       )}
                     </div>
@@ -165,7 +172,7 @@ export function AgentSkillSelector({
                         onChange(value.filter((selected) => selected.skillId !== item.skillId))
                       }
                     >
-                      移除 {name}
+                      {t("remove2", name)}
                     </Button>
                   </li>
                 );
@@ -174,9 +181,7 @@ export function AgentSkillSelector({
           )}
         </div>
       </div>
-      <Typography.Text type="secondary">
-        最多选择 64 个 Skill；每个 Skill 固定一个精确版本，新发布不会自动替换。
-      </Typography.Text>
+      <Typography.Text type="secondary">{t("selectAMaximumOfSkills")}</Typography.Text>
     </fieldset>
   );
 }

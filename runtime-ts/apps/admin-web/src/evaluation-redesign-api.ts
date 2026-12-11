@@ -1,3 +1,4 @@
+import { legacy } from "./i18n/message.js";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
@@ -180,24 +181,24 @@ interface RawErrorEnvelope {
 function safeStatusMessage(status: number, details?: EvaluationRedesignErrorDetails): string {
   if (details && typeof details === "object" && "kind" in details) {
     if (details.kind === "content_version") {
-      return `评测集内容版本已更新至 v${details.currentContentVersion}，请先核对后再重试。`;
+      return legacy("theEvaluationSetVersionHas", details.currentContentVersion);
     }
     if (details.kind === "attachments_require_confirmation") {
-      return `所选范围内有 ${details.affectedCaseCount} 条用例包含附件，请确认仅导出文本、名称与断言。`;
+      return legacy("pleaseConfirmThatOnlyThe", details.affectedCaseCount);
     }
     if (details.kind === "invalid_case_file") {
-      return "批量导入文件存在格式或字段错误，请根据校验报告修正后重试。";
+      return legacy("theBatchImportFileHas");
     }
   }
-  if (status === 400) return "请求参数不符合要求，请检查填写内容。";
-  if (status === 401) return "登录会话已失效，请重新登录。";
-  if (status === 403) return "当前账号没有执行该操作的权限。";
-  if (status === 404) return "目标评测资源不存在或已被移除。";
-  if (status === 409) return "资源状态或版本已发生变化，请刷新后重试。";
-  if (status === 413) return "请求内容或评测批次规模超出平台受理上限。";
-  if (status === 415) return "不支持的文件媒体类型，请上传 CSV 或 JSONL 文件。";
-  if (status === 503) return "评测控制服务或依赖暂时不可用，请稍后重试。";
-  return "评测控制服务暂时不可用，请稍后重试。";
+  if (status === 400) return legacy("ifTheRequestedParametersDo");
+  if (status === 401) return legacy("loginSessionIsDisabledPlease");
+  if (status === 403) return legacy("theCurrentAccountDoesNot7");
+  if (status === 404) return legacy("targetEvaluationResourcesDoNot");
+  if (status === 409) return legacy("resourceStatusOrVersionHas");
+  if (status === 413) return legacy("theSizeOfTheRequest");
+  if (status === 415) return legacy("unsupportedFileMediaTypePlease");
+  if (status === 503) return legacy("theEvaluationControlServiceOr");
+  return legacy("theEvaluationControlServiceIs");
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined>): string {
@@ -301,7 +302,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       });
     } catch (caught) {
       if (options.signal?.aborted) throw caught;
-      throw new EvaluationRedesignApiError("无法连接后台控制服务。", 0, true);
+      throw new EvaluationRedesignApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
     }
     const parsed: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -321,7 +322,11 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       throw new EvaluationRedesignApiError(message, response.status, retryable, code, details);
     }
     if (typeof parsed !== "object" || parsed === null || !("data" in parsed)) {
-      throw new EvaluationRedesignApiError("后台控制服务返回了无法识别的数据。", 502, true);
+      throw new EvaluationRedesignApiError(
+        legacy("backstageControlReturnedUndetectableData"),
+        502,
+        true,
+      );
     }
     if (fingerprint !== undefined) {
       this.pendingIdempotencyKeys.delete(fingerprint);
@@ -423,7 +428,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       );
     } catch (caught) {
       if (signal?.aborted) throw caught;
-      throw new EvaluationRedesignApiError("无法连接后台控制服务。", 0, true);
+      throw new EvaluationRedesignApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
     }
     if (!response.ok) {
       const parsed: unknown = await response.json().catch(() => undefined);
@@ -520,7 +525,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       );
     } catch (caught) {
       if (signal?.aborted) throw caught;
-      throw new EvaluationRedesignApiError("无法连接后台控制服务。", 0, true);
+      throw new EvaluationRedesignApiError(legacy("somethingWentWrongPleaseTry9"), 0, true);
     }
     if (!response.ok) {
       const parsed: unknown = await response.json().catch(() => undefined);

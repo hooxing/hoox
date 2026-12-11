@@ -1,3 +1,7 @@
+import { Identifier } from "./identifier.js";
+import { adminNotice, useAdminNotice, errorNotice } from "./i18n/notice.js";
+import { displayError } from "./admin-error-message.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationCasesUpdate,
   EvaluationRedesignAssertion,
@@ -64,6 +68,7 @@ const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function parseExpectedArgsJson(
   raw: string,
+  t: AdminTranslate = zh,
 ):
   | { readonly ok: true; readonly value: Record<string, unknown> }
   | { readonly ok: false; readonly message: string } {
@@ -71,17 +76,17 @@ function parseExpectedArgsJson(
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ok: false, message: "expectedArgs 必须是合法 JSON 对象" };
+    return { ok: false, message: t("expectedArgsMustBeA") };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, message: "expectedArgs 必须是非空 JSON 对象" };
+    return { ok: false, message: t("expectedArgsMustBeNon") };
   }
   const entries = Object.entries(parsed as Record<string, unknown>);
-  if (entries.length === 0) return { ok: false, message: "expectedArgs 至少包含一个键" };
-  if (entries.length > 32) return { ok: false, message: "expectedArgs 最多允许 32 个顶层键" };
+  if (entries.length === 0) return { ok: false, message: t("expectedArgsContainsAtLeast") };
+  if (entries.length > 32) return { ok: false, message: t("expectedArgsAllowsUpTo") };
   for (const [key] of entries) {
     if (FORBIDDEN_ARG_KEYS.has(key)) {
-      return { ok: false, message: `expectedArgs 不允许包含保留键：${key}` };
+      return { ok: false, message: t("expectedArgsDoesNotAllow", key) };
     }
   }
   return { ok: true, value: parsed as Record<string, unknown> };
@@ -151,6 +156,7 @@ export function EvaluationCasesPanel({
   onAccessRevoked,
   onSuiteMutated,
 }: EvaluationCasesPanelProps) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [pinnedVersion, setPinnedVersion] = useState<number | undefined>(undefined);
@@ -165,8 +171,8 @@ export function EvaluationCasesPanel({
   }>();
   const [argsErrors, setArgsErrors] = useState<Record<string, string>>({});
   const [rawArgsText, setRawArgsText] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState<string>();
-  const [errorMessage, setErrorMessage] = useState<string>();
+  const [notice, setNotice] = useAdminNotice();
+  const [errorMessage, setErrorMessage] = useAdminNotice();
   const [threadImportOpen, setThreadImportOpen] = useState(false);
   const [fileImportOpen, setFileImportOpen] = useState(false);
   const [exportConfirm, setExportConfirm] = useState<{
@@ -276,7 +282,11 @@ export function EvaluationCasesPanel({
       setPinnedVersion(undefined);
       setExpectedVersion(result.contentVersion);
       setNotice(
-        `已保存 ${result.changedCaseIds.length} 项用例变更，当前内容版本 v${result.contentVersion}。`,
+        adminNotice(
+          "savedCaseChangesCurrentContent",
+          result.changedCaseIds.length,
+          result.contentVersion,
+        ),
       );
       await Promise.all([
         onSuiteMutated(),
@@ -297,7 +307,7 @@ export function EvaluationCasesPanel({
         setErrorMessage(undefined);
         return;
       }
-      setErrorMessage(caught instanceof Error ? caught.message : "保存用例变更失败，请重试。");
+      setErrorMessage(displayError(caught, t, t("failedToSaveCaseChanges")));
     },
   });
 
@@ -334,7 +344,7 @@ export function EvaluationCasesPanel({
       ...prev,
       {
         tempId,
-        name: "新用例",
+        name: t("newUse"),
         inputText: "",
         assertions: [{ kind: "text_contains", value: "" }],
       },
@@ -344,13 +354,13 @@ export function EvaluationCasesPanel({
 
   function submitChanges() {
     if (Object.keys(argsErrors).length > 0) {
-      setErrorMessage("请先修正 tool_called_args 断言中的 JSON 参数格式错误。");
+      setErrorMessage(t("pleaseCorrectTheErrorIn"));
       return;
     }
     const operations: UpdateOperation[] = [];
     for (const added of addedDrafts) {
       if (!added.name.trim()) {
-        setErrorMessage("新增用例名称不能为空。");
+        setErrorMessage(t("theNewCaseNameCannot"));
         return;
       }
       operations.push({
@@ -366,7 +376,7 @@ export function EvaluationCasesPanel({
     for (const [caseId, draft] of Object.entries(draftUpdates)) {
       if (retiredIds.has(caseId)) continue;
       if (!draft.name.trim()) {
-        setErrorMessage("用例名称不能为空。");
+        setErrorMessage(t("useAnExampleNameThat"));
         return;
       }
       operations.push({
@@ -406,16 +416,14 @@ export function EvaluationCasesPanel({
       );
       setExpectedVersion(fresh.contentVersion);
       setVersionConflict(undefined);
-      setNotice(
-        `已拉取最新版本 v${fresh.contentVersion}，您未提交的 ${dirtyCount} 项编辑已保留，请核对后重新保存。`,
-      );
+      setNotice(adminNotice("theLatestVersionVHas", fresh.contentVersion, dirtyCount));
       await onSuiteMutated();
     } catch (caught) {
       if (isAuthDenied(caught)) {
         onAccessRevoked();
         return;
       }
-      setErrorMessage(caught instanceof Error ? caught.message : "刷新最新版本失败");
+      setErrorMessage(displayError(caught, t, t("failedToRefreshTheLatest")));
     }
   }
 
@@ -430,7 +438,7 @@ export function EvaluationCasesPanel({
       );
     } catch (caught) {
       if (!isAuthDenied(caught)) {
-        setErrorMessage(caught instanceof Error ? caught.message : "下载受保护附件失败");
+        setErrorMessage(displayError(caught, t, t("failedToDownloadProtectedAttachments")));
       }
     }
   }
@@ -459,9 +467,12 @@ export function EvaluationCasesPanel({
           triggerBlobDownload(blob, filename);
           setExportConfirm(undefined);
           setNotice(
-            `已导出 v${exported.contentVersion} 用例（${format.toUpperCase()}）${
-              exported.nextCursor ? "，大套件仅导出当前分片" : ""
-            }。`,
+            adminNotice(
+              "exportedVInstance",
+              exported.contentVersion,
+              format.toUpperCase(),
+              exported.nextCursor ? t("exportedCurrentPage") : "",
+            ),
           );
         },
       );
@@ -475,10 +486,10 @@ export function EvaluationCasesPanel({
         return;
       }
       if (isContentVersionConflict(caught)) {
-        setErrorMessage(`${caught.message} 请刷新后再导出。`);
+        setErrorMessage(adminNotice("pleaseRefreshAndExportAgain", errorNotice(caught)));
         return;
       }
-      setErrorMessage(caught instanceof Error ? caught.message : "导出用例失败");
+      setErrorMessage(displayError(caught, t, t("exportingCasesFailed")));
     } finally {
       setExporting(false);
     }
@@ -517,14 +528,14 @@ export function EvaluationCasesPanel({
             return (
               <div key={fieldKey} className="eval-assertion-editor-row">
                 <Select
-                  aria-label="断言类型"
+                  aria-label={t("typeOfAssertion")}
                   style={{ width: 150 }}
                   value={assertion.kind}
                   options={(
-                    Object.keys(assertionKindLabels) as EvaluationRedesignAssertion["kind"][]
+                    Object.keys(assertionKindLabels(t)) as EvaluationRedesignAssertion["kind"][]
                   ).map((kind) => ({
                     value: kind,
-                    label: assertionKindLabels[kind],
+                    label: assertionKindLabels(t)[kind],
                   }))}
                   onChange={(kind) => {
                     setArgsErrors((prev) => {
@@ -546,8 +557,8 @@ export function EvaluationCasesPanel({
                 />
                 {assertion.kind === "text_contains" && (
                   <Input
-                    aria-label="断言值"
-                    placeholder="期望回复包含的文本"
+                    aria-label={t("affirmationValue")}
+                    placeholder={t("textExpectedToBeIncluded")}
                     value={assertion.value}
                     onChange={(event) =>
                       onChange(
@@ -562,8 +573,8 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "text_regex" && (
                   <Input
-                    aria-label="断言值"
-                    placeholder="正则表达式"
+                    aria-label={t("affirmationValue")}
+                    placeholder={t("regularExpression")}
                     value={assertion.pattern}
                     onChange={(event) =>
                       onChange(
@@ -578,8 +589,8 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "tool_called" && (
                   <Input
-                    aria-label="断言值"
-                    placeholder="工具名称"
+                    aria-label={t("affirmationValue")}
+                    placeholder={t("toolName")}
                     value={assertion.toolName}
                     onChange={(event) =>
                       onChange(
@@ -595,8 +606,8 @@ export function EvaluationCasesPanel({
                 {assertion.kind === "tool_called_args" && (
                   <div className="eval-tool-args-fields">
                     <Input
-                      aria-label="工具名称"
-                      placeholder="工具名称（精确匹配）"
+                      aria-label={t("toolName")}
+                      placeholder={t("toolNameAccurateMatching")}
                       value={assertion.toolName}
                       onChange={(event) =>
                         onChange(
@@ -609,7 +620,7 @@ export function EvaluationCasesPanel({
                       }
                     />
                     <Input.TextArea
-                      aria-label="工具期望参数 JSON"
+                      aria-label={t("toolExpectationsParameter")}
                       placeholder='{"order_id": 123, "amount": 50}'
                       autoSize={{ minRows: 2, maxRows: 5 }}
                       className="eval-mono"
@@ -618,7 +629,7 @@ export function EvaluationCasesPanel({
                       onChange={(event) => {
                         const text = event.target.value;
                         setRawArgsText((prev) => ({ ...prev, [fieldKey]: text }));
-                        const parsed = parseExpectedArgsJson(text);
+                        const parsed = parseExpectedArgsJson(text, t);
                         if (!parsed.ok) {
                           setArgsErrors((prev) => ({ ...prev, [fieldKey]: parsed.message }));
                           return;
@@ -644,8 +655,8 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "artifact_exists" && (
                   <Input
-                    aria-label="断言值"
-                    placeholder="Artifact 名称（可选）"
+                    aria-label={t("affirmationValue")}
+                    placeholder={t("artifactNameOptional")}
                     value={assertion.name ?? ""}
                     onChange={(event) =>
                       onChange(
@@ -662,7 +673,7 @@ export function EvaluationCasesPanel({
                 )}
                 {assertion.kind === "model_score" && (
                   <InputNumber
-                    aria-label="最低模型评分"
+                    aria-label={t("minimumModelRating")}
                     min={0}
                     max={1}
                     step={0.05}
@@ -684,7 +695,7 @@ export function EvaluationCasesPanel({
                   type="text"
                   onClick={() => onChange(assertions.filter((_item, entryIdx) => entryIdx !== idx))}
                 >
-                  移除断言
+                  {t("removeTheAssertion")}
                 </Button>
               </div>
             );
@@ -693,7 +704,7 @@ export function EvaluationCasesPanel({
             size="small"
             onClick={() => onChange([...assertions, { kind: "text_contains", value: "" }])}
           >
-            + 添加断言
+            {t("addAssertion")}
           </Button>
         </Space>
       </div>
@@ -716,11 +727,11 @@ export function EvaluationCasesPanel({
         <Alert
           type="warning"
           showIcon
-          title={`版本冲突：评测集已更新至 v${versionConflict.currentContentVersion}`}
-          description="您未提交的表格编辑已保留，不会自动覆盖服务端新版本。请先拉取最新版本核对，再重新保存。"
+          title={t("versionConflictEvaluationSetUpdated", versionConflict.currentContentVersion)}
+          description={t("youDoNotAutomaticallyOverwrite")}
           action={
             <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
-              拉取最新版本并保留草稿
+              {t("drawUpTheLatestVersion")}
             </Button>
           }
         />
@@ -728,12 +739,12 @@ export function EvaluationCasesPanel({
 
       {errorMessage && <Alert type="error" showIcon title={errorMessage} />}
 
-      <section className="eval-redesign-panel" aria-label="用例表格编辑器">
+      <section className="eval-redesign-panel" aria-label={t("useCaseTableEditor")}>
         <div className="eval-redesign-toolbar">
           <Space wrap className="eval-redesign-toolbar-group">
             <Input
-              aria-label="筛选本页用例"
-              placeholder="筛选本页用例名称或输入"
+              aria-label={t("filterTheExampleOfThis")}
+              placeholder={t("filterThisPageWithAn")}
               allowClear
               value={searchFilter}
               onChange={(event) => setSearchFilter(event.target.value)}
@@ -741,9 +752,9 @@ export function EvaluationCasesPanel({
             />
             {dirtyCount > 0 && (
               <>
-                <Tag color="warning">未保存变更 {dirtyCount} 项</Tag>
+                <Tag color="warning">{t("entryNotSaved", dirtyCount)}</Tag>
                 <Button loading={saveMutation.isPending} onClick={submitChanges}>
-                  保存变更
+                  {t("saveChange")}
                 </Button>
                 <Button
                   disabled={saveMutation.isPending}
@@ -757,7 +768,7 @@ export function EvaluationCasesPanel({
                     setErrorMessage(undefined);
                   }}
                 >
-                  放弃修改
+                  {t("discardChanges")}
                 </Button>
               </>
             )}
@@ -766,7 +777,7 @@ export function EvaluationCasesPanel({
           <Space wrap>
             {(canEdit || canExport) && (
               <details className="eval-case-transfers">
-                <summary>导入与导出</summary>
+                <summary>{t("importAndExport")}</summary>
                 <Space wrap>
                   {canEdit && (
                     <>
@@ -776,10 +787,10 @@ export function EvaluationCasesPanel({
                           canImportFromThread
                             ? undefined
                             : importAccessQuery.isError
-                              ? "正文访问权限校验失败，已禁用从真实对话导入。"
+                              ? t("somethingWentWrongPleaseTry12")
                               : importAccessQuery.isPending
-                                ? "正在确认真实对话导入权限…"
-                                : "当前账号无真实对话导入权限，已禁用「从真实对话导入」。"
+                                ? t("confirmingTrueDialogueImportPermissions")
+                                : t("theCurrentAccountDoesNot6")
                         }
                       >
                         <span tabIndex={canImportFromThread ? undefined : 0}>
@@ -787,20 +798,20 @@ export function EvaluationCasesPanel({
                             disabled={!canImportFromThread}
                             onClick={() => setThreadImportOpen(true)}
                           >
-                            从真实对话导入
+                            {t("importFromRealDialogue")}
                           </Button>
                         </span>
                       </Tooltip>
-                      <Button onClick={() => setFileImportOpen(true)}>导入 CSV / JSONL</Button>
+                      <Button onClick={() => setFileImportOpen(true)}>{t("importCsvJsonl")}</Button>
                     </>
                   )}
                   {canExport && (
                     <>
                       <Button loading={exporting} onClick={() => void handleExport("jsonl")}>
-                        导出 JSONL
+                        {t("exportJsonl")}
                       </Button>
                       <Button loading={exporting} onClick={() => void handleExport("csv")}>
-                        导出 CSV
+                        {t("exportCsv")}
                       </Button>
                     </>
                   )}
@@ -809,7 +820,7 @@ export function EvaluationCasesPanel({
             )}
             {canEdit && (
               <Button type="default" onClick={addNewRow}>
-                + 新增用例
+                {t("newCase")}
               </Button>
             )}
           </Space>
@@ -820,7 +831,7 @@ export function EvaluationCasesPanel({
             <Alert
               type="error"
               showIcon
-              title={casesQuery.error.message}
+              title={displayError(casesQuery.error, t)}
               action={
                 isContentVersionConflict(casesQuery.error) ? (
                   <Button
@@ -829,32 +840,32 @@ export function EvaluationCasesPanel({
                       setCursorHistory([undefined]);
                     }}
                   >
-                    刷新到最新版本
+                    {t("refreshToTheLatestVersion")}
                   </Button>
                 ) : (
-                  <Button onClick={() => void casesQuery.refetch()}>重试</Button>
+                  <Button onClick={() => void casesQuery.refetch()}>{t("retry")}</Button>
                 )
               }
             />
           </div>
         ) : !casesData ? (
           <div className="eval-redesign-state">
-            <Spin aria-label="正在加载用例列表" />
+            <Spin aria-label={t("loadingTheListOfCases")} />
           </div>
         ) : visibleItems.length === 0 && addedDrafts.length === 0 ? (
           <div className="eval-redesign-state">
-            <Empty description="暂无用例" />
+            <Empty description={t("forTheTimeBeing")} />
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
             <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
-                  <th style={{ width: 220 }}>用例名称</th>
-                  <th style={{ minWidth: 260 }}>用户输入</th>
-                  <th style={{ width: 200 }}>附件与来源</th>
-                  <th style={{ minWidth: 220 }}>断言</th>
-                  <th style={{ width: 150, textAlign: "right" }}>操作</th>
+                  <th style={{ width: 220 }}>{t("useCaseName")}</th>
+                  <th style={{ minWidth: 260 }}>{t("userInput")}</th>
+                  <th style={{ width: 200 }}>{t("annexAndSources")}</th>
+                  <th style={{ minWidth: 220 }}>{t("accusatory")}</th>
+                  <th style={{ width: 150, textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -865,7 +876,7 @@ export function EvaluationCasesPanel({
                       <tr className="eval-row-added">
                         <td>
                           <Input
-                            aria-label="新增用例名称"
+                            aria-label={t("addANewCaseName")}
                             value={added.name}
                             onChange={(event) =>
                               setAddedDrafts((prev) =>
@@ -877,11 +888,11 @@ export function EvaluationCasesPanel({
                               )
                             }
                           />
-                          <Tag style={{ marginTop: 4 }}>待新增</Tag>
+                          <Tag style={{ marginTop: 4 }}>{t("toBeAdded")}</Tag>
                         </td>
                         <td>
                           <Input.TextArea
-                            aria-label="新增用例用户输入"
+                            aria-label={t("addANewCaseUser")}
                             autoSize={{ minRows: 2, maxRows: 4 }}
                             value={added.inputText}
                             onChange={(event) =>
@@ -896,16 +907,16 @@ export function EvaluationCasesPanel({
                           />
                         </td>
                         <td>
-                          <Typography.Text type="secondary">手工用例</Typography.Text>
+                          <Typography.Text type="secondary">{t("manual")}</Typography.Text>
                         </td>
                         <td>
                           <Space wrap size={4}>
                             {added.assertions.length === 0 ? (
-                              <Typography.Text type="secondary">无断言</Typography.Text>
+                              <Typography.Text type="secondary">{t("noAssertion")}</Typography.Text>
                             ) : (
                               added.assertions.map((a) => (
                                 <Tag key={assertionTagKey(added.tempId, added.assertions, a)}>
-                                  {summarizeAssertion(a)}
+                                  {summarizeAssertion(a, t)}
                                 </Tag>
                               ))
                             )}
@@ -921,7 +932,7 @@ export function EvaluationCasesPanel({
                                 )
                               }
                             >
-                              {isExpanded ? "收起断言" : "编辑断言"}
+                              {isExpanded ? t("putYourClaimsAway") : t("editAssertion")}
                             </Button>
                             <Button
                               size="small"
@@ -933,7 +944,7 @@ export function EvaluationCasesPanel({
                                 )
                               }
                             >
-                              移除
+                              {t("remove")}
                             </Button>
                           </Space>
                         </td>
@@ -964,15 +975,17 @@ export function EvaluationCasesPanel({
                       <tr key={item.caseId}>
                         <td>
                           <strong>{item.name}</strong>
-                          <div className="eval-redesign-muted-line eval-mono">{item.caseId}</div>
+                          <div className="eval-redesign-muted-line eval-mono">
+                            <Identifier value={item.caseId} />
+                          </div>
                         </td>
                         <td colSpan={3}>
                           <Typography.Text type="secondary">
-                            无正文访问权限，用户输入、附件与断言内容已隐藏
+                            {t("noTextAccessUserInput")}
                           </Typography.Text>
                         </td>
                         <td style={{ textAlign: "right" }}>
-                          <Tag>脱敏只读</Tag>
+                          <Tag>{t("iMJustGonnaRead")}</Tag>
                         </td>
                       </tr>
                     );
@@ -992,7 +1005,7 @@ export function EvaluationCasesPanel({
                         <td>
                           {canEdit && !isRetired ? (
                             <Input
-                              aria-label={`用例名称 ${item.caseId}`}
+                              aria-label={t("useCaseName2", item.caseId)}
                               value={draft.name}
                               onChange={(event) =>
                                 updateExistingCase(item, (prev) => ({
@@ -1008,12 +1021,12 @@ export function EvaluationCasesPanel({
                             {item.caseId}
                             {isRetired && (
                               <Tag color="error" style={{ marginLeft: 6 }}>
-                                待移除
+                                {t("toBeRemoved")}
                               </Tag>
                             )}
                             {!isRetired && isModified && (
                               <Tag color="warning" style={{ marginLeft: 6 }}>
-                                已修改
+                                {t("modified")}
                               </Tag>
                             )}
                           </div>
@@ -1021,7 +1034,7 @@ export function EvaluationCasesPanel({
                         <td>
                           {canEdit && !isRetired ? (
                             <Input.TextArea
-                              aria-label={`用户输入 ${item.caseId}`}
+                              aria-label={t("userInput2", item.caseId)}
                               autoSize={{ minRows: 2, maxRows: 4 }}
                               value={draft.inputText}
                               onChange={(event) =>
@@ -1041,11 +1054,13 @@ export function EvaluationCasesPanel({
                           <Space orientation="vertical" size={4}>
                             {item.content.source && (
                               <Tag>
-                                来源 {item.content.source.origin} · {item.content.source.runId}
+                                {t("source", item.content.source.origin, item.content.source.runId)}
                               </Tag>
                             )}
                             {draft.attachments.length === 0 ? (
-                              <Typography.Text type="secondary">无附件</Typography.Text>
+                              <Typography.Text type="secondary">
+                                {t("noAttachments")}
+                              </Typography.Text>
                             ) : (
                               draft.attachments.map((att, attIdx) => (
                                 <Space
@@ -1061,7 +1076,7 @@ export function EvaluationCasesPanel({
                                 >
                                   <Tag>
                                     {att.kind === "protected_copy"
-                                      ? `${att.name}（受保护副本 · ${att.sizeBytes} B）`
+                                      ? t("protectedCopyB", att.name, att.sizeBytes)
                                       : att.kind === "resource"
                                         ? `Resource ${att.resourceId}`
                                         : `Artifact ${att.artifactId}`}
@@ -1077,7 +1092,7 @@ export function EvaluationCasesPanel({
                                         )
                                       }
                                     >
-                                      下载受保护副本
+                                      {t("downloadProtectedCopy")}
                                     </Button>
                                   )}
                                   {canEdit && !isRetired && (
@@ -1094,7 +1109,7 @@ export function EvaluationCasesPanel({
                                         }))
                                       }
                                     >
-                                      移除
+                                      {t("remove")}
                                     </Button>
                                   )}
                                 </Space>
@@ -1105,11 +1120,11 @@ export function EvaluationCasesPanel({
                         <td>
                           <Space wrap size={4}>
                             {draft.assertions.length === 0 ? (
-                              <Typography.Text type="secondary">无断言</Typography.Text>
+                              <Typography.Text type="secondary">{t("noAssertion")}</Typography.Text>
                             ) : (
                               draft.assertions.map((a) => (
                                 <Tag key={assertionTagKey(item.caseId, draft.assertions, a)}>
-                                  {summarizeAssertion(a)}
+                                  {summarizeAssertion(a, t)}
                                 </Tag>
                               ))
                             )}
@@ -1127,7 +1142,7 @@ export function EvaluationCasesPanel({
                                     )
                                   }
                                 >
-                                  {isExpanded ? "收起断言" : "编辑断言"}
+                                  {isExpanded ? t("putYourClaimsAway") : t("editAssertion")}
                                 </Button>
                               )}
                               <Button
@@ -1136,7 +1151,7 @@ export function EvaluationCasesPanel({
                                 type="text"
                                 onClick={() => toggleRetire(item.caseId)}
                               >
-                                {isRetired ? "恢复" : "移除"}
+                                {isRetired ? t("restore") : t("remove")}
                               </Button>
                             </Space>
                           )}
@@ -1171,7 +1186,7 @@ export function EvaluationCasesPanel({
                 });
               }}
             >
-              上一页
+              {t("previousPage")}
             </Button>
             <Button
               disabled={!casesData?.nextCursor || casesQuery.isFetching || dirtyCount > 0}
@@ -1181,7 +1196,7 @@ export function EvaluationCasesPanel({
                 setCursorHistory((prev) => [...prev, casesData.nextCursor]);
               }}
             >
-              下一页
+              {t("nextPage")}
             </Button>
           </div>
         )}
@@ -1198,7 +1213,12 @@ export function EvaluationCasesPanel({
         onImported={async (result) => {
           setExpectedVersion(result.contentVersion);
           setNotice(
-            `已导入用例「${result.testCase.name}」（审计 ID：${result.auditId}），当前版本 v${result.contentVersion}。`,
+            adminNotice(
+              "importedExampleAuditIdCurrent",
+              result.testCase.name,
+              result.auditId,
+              result.contentVersion,
+            ),
           );
           await Promise.all([
             onSuiteMutated(),
@@ -1219,7 +1239,7 @@ export function EvaluationCasesPanel({
           onCommitted={async (contentVersion, count) => {
             setFileImportOpen(false);
             setExpectedVersion(contentVersion);
-            setNotice(`批量导入成功：新增 ${count} 条用例，当前版本 v${contentVersion}。`);
+            setNotice(adminNotice("batchImportSuccessfulNewArticle", count, contentVersion));
             await Promise.all([
               onSuiteMutated(),
               queryClient.invalidateQueries({
@@ -1233,9 +1253,9 @@ export function EvaluationCasesPanel({
       {exportConfirm && (
         <Modal
           open
-          title="确认仅导出文本与断言"
-          okText="确认导出（省略附件）"
-          cancelText="取消"
+          title={t("confirmThatOnlyTextAnd")}
+          okText={t("confirmExportAbsoluteAttachment")}
+          cancelText={t("cancel")}
           confirmLoading={exporting}
           onCancel={() => {
             if (!exporting) setExportConfirm(undefined);
@@ -1245,8 +1265,8 @@ export function EvaluationCasesPanel({
           <Alert
             type="warning"
             showIcon
-            title={`导出范围内有 ${exportConfirm.affectedCaseCount} 条用例包含附件`}
-            description="批量文件导出仅包含用例名称、用户输入文本与断言定义，不包含来源审计、附件引用或附件字节，导出内容将不完整。请确认是否继续导出。"
+            title={t("withAttachmentsInExportRange", exportConfirm.affectedCaseCount)}
+            description={t("theBulkFileExportContains")}
           />
         </Modal>
       )}
@@ -1269,6 +1289,7 @@ function CaseFileImportModal({
   readonly onAccessRevoked: () => void;
   readonly onCommitted: (contentVersion: number, addedCount: number) => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const [format, setFormat] = useState<"jsonl" | "csv">("jsonl");
   const [content, setContent] = useState("");
   const [version, setVersion] = useState(expectedContentVersion);
@@ -1289,7 +1310,7 @@ function CaseFileImportModal({
   }>();
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
 
   async function validateFile() {
     setBusy(true);
@@ -1305,10 +1326,10 @@ function CaseFileImportModal({
       }
       if (isInvalidCaseFileError(caught)) {
         setReport(caught.details.report);
-        setError(caught.message);
+        setError(errorNotice(caught));
         return;
       }
-      setError(caught instanceof Error ? caught.message : "校验导入文件失败");
+      setError(errorNotice(caught, adminNotice("failedToVerifyImportFile")));
     } finally {
       setBusy(false);
     }
@@ -1334,13 +1355,13 @@ function CaseFileImportModal({
       }
       if (isContentVersionConflict(caught)) {
         setConflictVersion(caught.details.currentContentVersion);
-        setError(caught.message);
+        setError(errorNotice(caught));
         return;
       }
       if (isInvalidCaseFileError(caught)) {
         setReport(caught.details.report);
       }
-      setError(caught instanceof Error ? caught.message : "提交导入文件失败");
+      setError(errorNotice(caught, adminNotice("failedToSubmitImportFile")));
     } finally {
       setBusy(false);
     }
@@ -1349,14 +1370,14 @@ function CaseFileImportModal({
   return (
     <Modal
       open
-      title="批量导入 CSV / JSONL 用例"
+      title={t("batchImportCsvJsonlExample")}
       width={720}
       onCancel={() => {
         if (!busy) onClose();
       }}
       footer={[
         <Button key="cancel" disabled={busy} onClick={onClose}>
-          取消
+          {t("cancel")}
         </Button>,
         <Button
           key="validate"
@@ -1364,7 +1385,7 @@ function CaseFileImportModal({
           disabled={!content.trim()}
           onClick={() => void validateFile()}
         >
-          校验文件
+          {t("verifyFile")}
         </Button>,
         <Button
           key="commit"
@@ -1373,13 +1394,13 @@ function CaseFileImportModal({
           disabled={!report?.valid}
           onClick={() => void commitFile()}
         >
-          确认追加导入
+          {t("confirmAdditionalImports")}
         </Button>,
       ]}
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={12}>
         <Segmented
-          aria-label="导入文件格式"
+          aria-label={t("importFileFormat")}
           value={format}
           onChange={(value) => {
             setFormat(value as "jsonl" | "csv");
@@ -1392,15 +1413,16 @@ function CaseFileImportModal({
           ]}
         />
         <Typography.Text type="secondary">
-          单次最多 {evaluationCaseFileLimits.maxRows} 条、
-          {Math.round(evaluationCaseFileLimits.maxBytes / (1024 * 1024))}{" "}
-          MiB，仅追加不含来源与附件的文本和断言。
-          {format === "csv"
-            ? " CSV 表头必须为 name_json,input_text_json,assertions_json。"
-            : " JSONL 每行包含 {name, inputText, assertions}。"}
+          {t(
+            "aSingleMaximumOfMib",
+            evaluationCaseFileLimits.maxRows,
+            Math.round(evaluationCaseFileLimits.maxBytes / (1024 * 1024)),
+            " ",
+          )}
+          {format === "csv" ? t("theCsvHeaderMustBe") : t("jsonlContainsNameInputtextAttachments")}
         </Typography.Text>
         <label className="eval-field">
-          <span>选择本地文件（UTF-8）</span>
+          <span>{t("selectLocalFileUtf")}</span>
           <input
             type="file"
             accept={format === "csv" ? ".csv,text/csv" : ".jsonl,.ndjson,application/x-ndjson"}
@@ -1414,7 +1436,7 @@ function CaseFileImportModal({
           />
         </label>
         <Input.TextArea
-          aria-label="批量导入文件内容"
+          aria-label={t("batchImportFileContents")}
           rows={10}
           className="eval-mono"
           value={content}
@@ -1424,9 +1446,7 @@ function CaseFileImportModal({
             setError(undefined);
           }}
           placeholder={
-            format === "csv"
-              ? 'name_json,input_text_json,assertions_json\n"退款校验","请退订单 123","[{""kind"":""tool_called"",""toolName"":""refund""}]"'
-              : '{"name":"退款校验","inputText":"请退订单 123","assertions":[{"kind":"tool_called","toolName":"refund"}]}'
+            format === "csv" ? t("nameJsonInputTextJson") : t("nameRefundCheckInputtextRefund")
           }
         />
         {report && (
@@ -1435,8 +1455,12 @@ function CaseFileImportModal({
             showIcon
             title={
               report.valid
-                ? `校验通过：共 ${report.rowCount} 条有效用例，可确认导入。`
-                : `校验未通过：共发现 ${report.issues.length} 项错误${report.hasMoreIssues ? "（仅展示前 100 项）" : ""}`
+                ? t("validationPassAValidExample", report.rowCount)
+                : t(
+                    "unavailable4",
+                    report.issues.length,
+                    report.hasMoreIssues ? t("showingFirstIssues") : "",
+                  )
             }
             description={
               report.issues.length > 0 ? (
@@ -1452,8 +1476,9 @@ function CaseFileImportModal({
                       ).length;
                     return (
                       <li key={`${issue.row}-${issue.field}-${issue.code}-${before}`}>
-                        第 {issue.row} 行 · 字段 <code className="eval-mono">{issue.field}</code> ·{" "}
-                        {caseFileIssueCodeLabels[issue.code] ?? issue.code}
+                        {t("lineFields", issue.row)}
+                        <code className="eval-mono">{issue.field}</code> ·{" "}
+                        {caseFileIssueCodeLabels(t)[issue.code] ?? issue.code}
                       </li>
                     );
                   })}
@@ -1466,7 +1491,7 @@ function CaseFileImportModal({
           <Alert
             type="warning"
             showIcon
-            title={`版本冲突：评测集已更新至 v${conflictVersion}`}
+            title={t("versionConflictEvaluationSetUpdated", conflictVersion)}
             action={
               <Button
                 size="small"
@@ -1476,7 +1501,7 @@ function CaseFileImportModal({
                   setError(undefined);
                 }}
               >
-                同步最新版本 v{conflictVersion}
+                {t("synchronizeTheLatestVersionV", conflictVersion)}
               </Button>
             }
           />

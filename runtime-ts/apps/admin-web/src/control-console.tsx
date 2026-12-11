@@ -1,3 +1,6 @@
+import { Identifier } from "./identifier.js";
+import { adminNotice, useAdminNotice, apiErrorNotice } from "./i18n/notice.js";
+import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import type {
@@ -33,15 +36,16 @@ export type ControlView =
   | "audits";
 const defaultControlApi = new AdminControlApi();
 
-const controlHeadings = {
-  overview: ["概览驾驶舱", "查看平台用量、当前生效配置与近期变更。"],
-  analytics: ["数据运营", "按时间查看账号、对话与运行指标。"],
-  users: ["用户管理", "按姓名、邮箱或用户 ID 查找账号。"],
-  memory: ["记忆服务", "配置跨对话使用的长期记忆。"],
-  settings: ["运行设置", "管理任务并发、工具权限与上下文压缩。"],
-  audits: ["操作审计", "查看配置变更的操作人、结果与时间。"],
-  identity: ["身份与登录", "管理用户注册与登录方式。"],
-} as const;
+const controlHeadings = (t: AdminTranslate = zh) =>
+  ({
+    overview: [t("overview2"), t("viewTheUseOfThe")],
+    analytics: [t("analytics"), t("checkAccountsDialogueAndRunning")],
+    users: [t("users"), t("findsTheAccountNumberBy")],
+    memory: [t("memory2"), t("configureLongTermMemoriesUsed")],
+    settings: [t("runtimeSettings"), t("managementTasksAreCombinedTool")],
+    audits: [t("auditLog"), t("viewsTheOperatorResultAnd")],
+    identity: [t("identityAndSignIn"), t("managesUserRegistrationAndLogin")],
+  }) as const;
 
 function number(form: FormData, key: string): number {
   return Number(form.get(key));
@@ -51,12 +55,13 @@ function value(form: FormData, key: string): string {
   return String(form.get(key) ?? "").trim();
 }
 
-const auditActionLabels = {
-  create_draft: "保存配置",
-  probe: "测试连接",
-  publish: "使用配置",
-  rollback: "恢复配置",
-} as const;
+const auditActionLabels = (t: AdminTranslate = zh) =>
+  ({
+    create_draft: t("saveConfiguration"),
+    probe: t("testConnections"),
+    publish: t("useConfiguration"),
+    rollback: t("restoreConfiguration"),
+  }) as const;
 
 function AuditTrail({
   items,
@@ -65,36 +70,39 @@ function AuditTrail({
   readonly items: readonly ControlAuditEventDto[];
   readonly onOpenAll?: (() => void) | undefined;
 }) {
+  const { t } = useAdminCopy();
   return (
-    <section className="admin-card platform-audit" aria-label="配置审计">
+    <section className="admin-card platform-audit" aria-label={t("configurationAudit")}>
       <div className="admin-card-head">
         <div>
-          <h2>{onOpenAll ? "近期配置变更" : "配置变更记录"}</h2>
+          <h2>{onOpenAll ? t("recentConfigurationChanges") : t("configureChangeRecord")}</h2>
         </div>
         <div className="panel-heading-actions">
           {onOpenAll !== undefined && (
             <button type="button" className="quiet-button" onClick={onOpenAll}>
-              查看全部操作审计 →
+              {t("viewAllOperationsAudits")}
             </button>
           )}
-          <span className="count">{items.length.toLocaleString("zh-CN")}</span>
+          <span className="count">{items.length.toLocaleString(localeOf(t))}</span>
         </div>
       </div>
       {items.length === 0 ? (
-        <p className="empty-state">尚无配置变更记录。</p>
+        <p className="empty-state">{t("noConfigurationChangesRecorded")}</p>
       ) : (
         <div className="audit-list">
           {items.map((item) => (
             <article key={item.auditId}>
               <span className="audit-change">
                 <strong>
-                  {auditActionLabels[item.action]} · {displayedProviderKey(item.objectKey)}
+                  {auditActionLabels(t)[item.action]} · {displayedProviderKey(item.objectKey, t)}
                 </strong>
                 {item.reason && <small>{item.reason}</small>}
               </span>
-              <span>{item.actorUserId}</span>
+              <span>
+                <Identifier value={item.actorUserId} />
+              </span>
               <span className={`audit-outcome ${item.outcome}`}>
-                {item.outcome === "succeeded" ? "成功" : "失败"}
+                {item.outcome === "succeeded" ? t("succeeded") : t("failed")}
               </span>
               <PlatformDate value={item.createdAt} />
             </article>
@@ -112,47 +120,54 @@ function Overview({
   readonly value: AdminControlOverviewDto;
   readonly onNavigate?: ((path: string) => void) | undefined;
 }) {
+  const { t } = useAdminCopy();
   const stats = overview.statistics;
   const cards = [
-    ["累计用户", stats.users.total],
-    ["累计对话", stats.conversations.total],
-    ["24 小时成功运行", stats.runs.succeeded24h],
-    ["24 小时失败运行", stats.runs.failed24h],
+    [t("cumulativeUsers"), stats.users.total],
+    [t("cumulativeDialogue"), stats.conversations.total],
+    [t("hourRunningSuccessfully"), stats.runs.succeeded24h],
+    [t("hourFailedToRun"), stats.runs.failed24h],
   ] as const;
   const activeModelText =
     overview.activeModel === undefined
-      ? "由部署配置管理"
+      ? t("managedByDeploymentConfiguration")
       : `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
   const activeMemoryText =
     overview.activeMemory === undefined && overview.activeModel === undefined
-      ? "由部署配置管理"
+      ? t("managedByDeploymentConfiguration")
       : overview.activeMemory?.configuration.enabled
         ? overview.activeMemory.configuration.displayName
-        : "未启用";
+        : t("disabled");
   const activeSandboxText =
     stats.sandboxes.active > 0
-      ? `${stats.sandboxes.active.toLocaleString("zh-CN")} 个活跃实例`
-      : "管理路由策略";
+      ? t("activeInstance", stats.sandboxes.active.toLocaleString(localeOf(t)))
+      : t("manageRoutePolicy");
 
   return (
     <>
-      <section className="statistics-grid platform-statistics" aria-label="运行统计">
+      <section
+        className="statistics-grid platform-statistics"
+        aria-label={t("operationalStatistics")}
+      >
         {cards.map(([label, count]) => (
           <article key={label}>
             <span>{label}</span>
-            <strong>{count.toLocaleString("zh-CN")}</strong>
+            <strong>{count.toLocaleString(localeOf(t))}</strong>
           </article>
         ))}
       </section>
-      <section className="control-panel overview-ops-bar" aria-label="当前生效配置">
-        <h2>当前生效配置</h2>
+      <section
+        className="control-panel overview-ops-bar"
+        aria-label={t("currentEffectiveConfiguration")}
+      >
+        <h2>{t("currentEffectiveConfiguration")}</h2>
         <div className="overview-ops-stack">
           <button
             type="button"
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/models")}
           >
-            <span>默认模型：</span>
+            <span>{t("defaultModel")}</span>
             <strong>{activeModelText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -163,7 +178,7 @@ function Overview({
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/memory")}
           >
-            <span>记忆服务：</span>
+            <span>{t("memoryServices")}</span>
             <strong>{activeMemoryText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -174,7 +189,7 @@ function Overview({
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/sandboxes")}
           >
-            <span>沙箱服务：</span>
+            <span>{t("sandboxService")}</span>
             <strong>{activeSandboxText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -207,7 +222,8 @@ function MemoryProviderWorkspace({
   readonly activeMemory: AdminControlOverviewDto["activeMemory"];
   readonly available: boolean;
 }) {
-  const [validationError, setValidationError] = useState("");
+  const { t } = useAdminCopy();
+  const [validationError, setValidationError] = useAdminNotice("");
   const configuration = activeMemory?.configuration;
   const enabled = configuration?.enabled ?? false;
   const ready =
@@ -219,11 +235,11 @@ function MemoryProviderWorkspace({
     <div className="memory-provider-workspace">
       <section className="memory-provider-hero">
         <div>
-          <h2 className="admin-section-title">长期记忆</h2>
-          <p>让后续对话记住用户的长期偏好。保存后对新任务生效。</p>
+          <h2 className="admin-section-title">{t("longTermMemory")}</h2>
+          <p>{t("keepsTheFollowUpDialogue")}</p>
         </div>
         <span className={`memory-active-state ${enabled ? "active" : "inactive"}`}>
-          {!available ? "状态未知" : enabled ? "已开启" : "已关闭"}
+          {!available ? t("statusUnknown") : enabled ? t("on") : t("off")}
         </span>
       </section>
       <form
@@ -235,7 +251,7 @@ function MemoryProviderWorkspace({
           if (!available || busy) return;
           const form = new FormData(event.currentTarget);
           if (form.get("enabled") === "on" && !ready && !value(form, "apiKey")) {
-            setValidationError("请输入 Mem0 API Key 后再开启长期记忆。");
+            setValidationError(adminNotice("pleaseEnterMem0ApiKey"));
             return;
           }
           setValidationError("");
@@ -248,12 +264,10 @@ function MemoryProviderWorkspace({
         >
           <label className="checkbox wide">
             <input name="enabled" type="checkbox" defaultChecked={enabled} />
-            开启长期记忆
+            {t("startLongTermMemory")}
           </label>
           <p className="wide boundary-note">
-            {ready
-              ? "密钥已配置，留空保留现有密钥。"
-              : "填入 Mem0 API Key 后即可开启，无需修改配置文件或重启服务。"}
+            {ready ? t("keyIsConfiguredLeavingThe") : t("enterMem0ApiKeyTo")}
           </p>
           <label className="wide">
             Mem0 API Key
@@ -263,9 +277,9 @@ function MemoryProviderWorkspace({
               autoComplete="new-password"
               maxLength={8192}
               onChange={() => setValidationError("")}
-              placeholder={ready ? "留空保留现有密钥" : "输入 Mem0 API Key"}
+              placeholder={ready ? t("leaveEmptyToKeepExisting") : t("enterMem0ApiKey")}
             />
-            <small>密钥加密保存，保存后不再显示。</small>
+            <small>{t("keyEncryptionSavesSavesAnd")}</small>
           </label>
           {validationError && (
             <p role="alert" className="wide">
@@ -273,10 +287,10 @@ function MemoryProviderWorkspace({
             </p>
           )}
           <details className="wide memory-connection-settings">
-            <summary>服务连接设置</summary>
+            <summary>{t("serviceConnectionSettings")}</summary>
             <div className="control-form">
               <label>
-                显示名称
+                {t("displayName")}
                 <input
                   name="displayName"
                   required
@@ -284,7 +298,7 @@ function MemoryProviderWorkspace({
                 />
               </label>
               <label className="wide">
-                服务地址
+                {t("serviceAddress")}
                 <input
                   name="baseUrl"
                   required
@@ -293,7 +307,7 @@ function MemoryProviderWorkspace({
                 />
               </label>
               <label>
-                请求超时（毫秒）
+                {t("requestTimeoutMs")}
                 <input
                   name="requestTimeoutMs"
                   type="number"
@@ -312,7 +326,7 @@ function MemoryProviderWorkspace({
               className="primary-button"
               disabled={busy || !available}
             >
-              {busy ? "正在保存…" : "保存并生效"}
+              {busy ? t("saving") : t("saveAndApply")}
             </button>
           </PageAction>
         </fieldset>
@@ -321,58 +335,64 @@ function MemoryProviderWorkspace({
   );
 }
 
-const runtimeSettingFields = [
-  ["workerMaxConcurrentRuns", "每个执行节点同时运行的任务数", 1, 100, 20],
-  ["userMaxConcurrentRunsPerTenant", "每位用户同时运行的任务数", 1, 100, 2],
-  ["compactionSoftLimitPercent", "开始压缩的上下文占比（%）", 50, 95, 80],
-  ["compactionTargetPercent", "压缩后的目标占比（%）", 20, 90, 55],
-  ["compactionRecentUserTokens", "保留的近期用户内容（Token）", 1, 1000000, 4096],
-  ["compactionMaxOutputTokens", "压缩摘要最大长度（Token）", 128, 1000000, 4096],
-  ["compactionTimeoutMs", "压缩请求超时（毫秒）", 1000, 600000, 60000],
-] as const;
+const runtimeSettingFields = (t: AdminTranslate = zh) =>
+  [
+    ["workerMaxConcurrentRuns", t("numberOfTasksRunningSimultaneously"), 1, 100, 20],
+    ["userMaxConcurrentRunsPerTenant", t("numberOfJobsPerUser"), 1, 100, 2],
+    ["compactionSoftLimitPercent", t("contextShareOfInitialCompression"), 50, 95, 80],
+    ["compactionTargetPercent", t("targetRatioAfterCompression"), 20, 90, 55],
+    ["compactionRecentUserTokens", t("keepRecentUserContentToken"), 1, 1000000, 4096],
+    ["compactionMaxOutputTokens", t("compressedSummaryMaximumLengthToken"), 128, 1000000, 4096],
+    ["compactionTimeoutMs", t("compressRequestTimeoutMs"), 1000, 600000, 60000],
+  ] as const;
 
-const runtimeToolGroups = [...new Set(adminRuntimeTools.map((tool) => tool.group))];
+const runtimeToolGroups = (t: AdminTranslate = zh) => [
+  ...new Set(adminRuntimeTools(t).map((tool) => tool.group)),
+];
 
 function RuntimeToolSelection({
   enabledTools,
 }: {
   readonly enabledTools: readonly RuntimeToolName[] | undefined;
 }) {
+  const { t } = useAdminCopy();
   // 表单按配置 revision 重挂载；保存失败不会重置尚未保存的勾选。
   const [selected, setSelected] = useState(
-    () => new Set(enabledTools ?? adminRuntimeTools.map((tool) => tool.name)),
+    () => new Set(enabledTools ?? adminRuntimeTools(t).map((tool) => tool.name)),
   );
   return (
     <section className="runtime-tool-selection" aria-labelledby="runtime-tools-heading">
       <div className="runtime-tool-heading">
-        <h3 id="runtime-tools-heading">可用工具</h3>
+        <h3 id="runtime-tools-heading">{t("availableTools")}</h3>
         <div className="runtime-tool-actions">
           <button
             type="button"
             className="quiet-button"
-            onClick={() => setSelected(new Set(adminRuntimeTools.map((tool) => tool.name)))}
+            onClick={() => setSelected(new Set(adminRuntimeTools(t).map((tool) => tool.name)))}
           >
-            全选
+            {t("selectAll")}
           </button>
           <button type="button" className="quiet-button" onClick={() => setSelected(new Set())}>
-            全部关闭
+            {t("closeAll")}
           </button>
         </div>
       </div>
       <p id="runtime-tools-description" className="runtime-tool-description">
-        正常模式与 PTC
-        模式共用此工具名单。每个任务在首次执行时确定可用工具，后续执行或恢复时沿用同一名单。run_code
-        与 collapse_process_for_final_answer 属于框架机制，不参与勾选。
+        {t("theNormalModeSharesThis")}
       </p>
-      <p className="runtime-tool-description">
-        工具选择不能替代沙箱隔离：exec_command 仍可操作文件，关闭 read 不代表禁止读取文件系统。
-      </p>
+      <p className="runtime-tool-description">{t("toolSelectionIsNotA")}</p>
       <div className="runtime-tool-groups" aria-describedby="runtime-tools-description">
-        {runtimeToolGroups.map((group) => (
+        {runtimeToolGroups(t).map((group) => (
           <fieldset key={group} className="runtime-tool-group">
-            <legend>{group}</legend>
+            <legend>
+              {group === legacy("filesAndCommands")
+                ? t("filesAndCommands")
+                : group === legacy("tasksAndDelivery")
+                  ? t("tasksAndDelivery")
+                  : t("agentCollaboration")}
+            </legend>
             <div className="runtime-tool-options">
-              {adminRuntimeTools
+              {adminRuntimeTools(t)
                 .filter((tool) => tool.group === group)
                 .map((tool) => (
                   <label key={tool.name} className="runtime-tool-option">
@@ -420,6 +440,7 @@ function RuntimeSettingsWorkspace({
   readonly busy: boolean;
   readonly onSave: (form: FormData) => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const configuration = overview?.activeRuntimeSettings?.configuration;
   const selectedTitle = configuration?.titleGeneration;
   const titleProviders = models.filter(
@@ -437,12 +458,10 @@ function RuntimeSettingsWorkspace({
 
   return (
     <section className="control-panel">
-      <h2 className="admin-section-title">任务执行</h2>
-      <p>
-        保存后无需重启。并发上限影响新任务领取，上下文压缩设置对新任务生效，正在执行的任务继续完成。
-      </p>
+      <h2 className="admin-section-title">{t("mandateImplementation")}</h2>
+      <p>{t("thereIsNoNeedTo")}</p>
       {overview !== undefined && configuration === undefined && (
-        <p>尚未保存后台设置，下面为推荐默认值；保存前继续使用部署默认值。</p>
+        <p>{t("backgroundSettingsHaveNotBeen")}</p>
       )}
       <form
         key={overview?.activeRuntimeSettings?.revision ?? "defaults"}
@@ -455,36 +474,36 @@ function RuntimeSettingsWorkspace({
       >
         <input type="hidden" name="expectedGeneration" value={overview?.generation ?? 0} />
         <fieldset disabled={busy || overview === undefined}>
-          <label htmlFor="runtime-tool-calling-mode">工具调用模式</label>
+          <label htmlFor="runtime-tool-calling-mode">{t("toolCallMode")}</label>
           <select
             id="runtime-tool-calling-mode"
             name="toolCallingMode"
             aria-describedby="runtime-tool-calling-mode-description"
             defaultValue={configuration?.toolCallingMode ?? "native"}
           >
-            <option value="native">正常模式</option>
-            <option value="ptc">PTC 模式（实验）</option>
+            <option value="native">{t("normalMode")}</option>
+            <option value="ptc">{t("ptcModeExpert")}</option>
           </select>
-          <p id="runtime-tool-calling-mode-description">
-            任务首次开始执行时确定工具调用模式，后续执行和恢复均沿用原模式。
-          </p>
+          <p id="runtime-tool-calling-mode-description">{t("atTheStartOfThe")}</p>
 
           <div className="form-grid">
-            {runtimeSettingFields.slice(0, 2).map(([name, label, min, max, fallback]) => (
-              <label key={name}>
-                {label}
-                <input
-                  name={name}
-                  type="number"
-                  min={min}
-                  max={max}
-                  required
-                  defaultValue={configuration?.[name] ?? fallback}
-                />
-              </label>
-            ))}
+            {runtimeSettingFields(t)
+              .slice(0, 2)
+              .map(([name, label, min, max, fallback]) => (
+                <label key={name}>
+                  {label}
+                  <input
+                    name={name}
+                    type="number"
+                    min={min}
+                    max={max}
+                    required
+                    defaultValue={configuration?.[name] ?? fallback}
+                  />
+                </label>
+              ))}
           </div>
-          <label htmlFor="runtime-title-model">会话标题模型</label>
+          <label htmlFor="runtime-title-model">{t("sessionTitleModel")}</label>
           <select
             key={
               selectedTitle?.enabled !== true ||
@@ -510,8 +529,8 @@ function RuntimeSettingsWorkspace({
                   : "disabled"
             }
           >
-            <option value="deployment">暂不配置（如有部署配置则沿用）</option>
-            <option value="disabled">关闭自动标题，使用默认标题</option>
+            <option value="deployment">{t("unconfiguratedToContinueIfDeployed")}</option>
+            <option value="disabled">{t("closeAutoheadsUseDefaultCaptions")}</option>
             {titleProviders.map((item) => {
               const selectable = item.configuration.models.filter(
                 (model) => model.enabled && model.maxTokens >= 32,
@@ -539,37 +558,37 @@ function RuntimeSettingsWorkspace({
               );
             })}
           </select>
-          <p>
-            复用已保存的供应商密钥，可选择低成本模型。配置仅发送首条输入和附件名称；后续供应商更新后可重新选择。
-          </p>
+          <p>{t("youCanSelectALow")}</p>
           <details>
-            <summary>工具权限</summary>
+            <summary>{t("toolPermissions")}</summary>
             <RuntimeToolSelection enabledTools={configuration?.enabledTools} />
           </details>
           <details>
-            <summary>上下文压缩设置</summary>
+            <summary>{t("contextCompressionSettings")}</summary>
             <label className="runtime-tool-option">
               <input
                 type="checkbox"
                 name="compactionEnabled"
                 defaultChecked={configuration?.compactionEnabled ?? true}
               />
-              开启自动上下文压缩（部署需允许此能力）
+              {t("enableAutomaticContextCompressionDeployment")}
             </label>
             <div className="form-grid">
-              {runtimeSettingFields.slice(2).map(([name, label, min, max, fallback]) => (
-                <label key={name}>
-                  {label}
-                  <input
-                    name={name}
-                    type="number"
-                    min={min}
-                    max={max}
-                    required
-                    defaultValue={configuration?.[name] ?? fallback}
-                  />
-                </label>
-              ))}
+              {runtimeSettingFields(t)
+                .slice(2)
+                .map(([name, label, min, max, fallback]) => (
+                  <label key={name}>
+                    {label}
+                    <input
+                      name={name}
+                      type="number"
+                      min={min}
+                      max={max}
+                      required
+                      defaultValue={configuration?.[name] ?? fallback}
+                    />
+                  </label>
+                ))}
             </div>
           </details>
           <PageAction>
@@ -579,7 +598,7 @@ function RuntimeSettingsWorkspace({
               className="primary-button"
               disabled={busy || overview === undefined}
             >
-              {busy ? "正在保存…" : "保存并生效"}
+              {busy ? t("saving") : t("saveAndApply")}
             </button>
           </PageAction>
         </fieldset>
@@ -625,9 +644,10 @@ function AdminControlConsoleView({
   readonly api?: AdminControlApiContract;
   readonly onNavigate?: ((path: string) => void) | undefined;
 }) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const [userQuery, setUserQuery] = useState("");
-  const [operationError, setOperationError] = useState<string>();
+  const [operationError, setOperationError] = useAdminNotice();
   const [dismissedErrorKey, setDismissedErrorKey] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -686,7 +706,7 @@ function AdminControlConsoleView({
   const auditTrail =
     auditsQuery.data === undefined ? (
       <p role="status" className="admin-card">
-        {auditsQuery.isError ? "暂时无法读取操作记录，请刷新重试。" : "正在读取操作记录…"}
+        {auditsQuery.isError ? t("somethingWentWrongPleaseTry10") : t("readingOperationRecords")}
       </p>
     ) : (
       <AuditTrail
@@ -733,7 +753,7 @@ function AdminControlConsoleView({
 
   const visibleQueryError =
     activeQueryErrorEntry !== undefined && dismissedErrorKey !== activeQueryErrorEntry.key
-      ? adminErrorMessage(activeQueryErrorEntry.error)
+      ? adminErrorMessage(activeQueryErrorEntry.error, t)
       : undefined;
   const error = operationError ?? visibleQueryError;
 
@@ -787,7 +807,7 @@ function AdminControlConsoleView({
       return true;
     } catch (reason) {
       // 失败时保留输入与原并发检查值；用户显式刷新后才能基于新配置继续编辑。
-      setOperationError(adminErrorMessage(reason));
+      setOperationError(apiErrorNotice(reason));
       if (invalidateOnErrorQueryKeys.length > 0) {
         await Promise.all(
           invalidateOnErrorQueryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
@@ -818,8 +838,8 @@ function AdminControlConsoleView({
         {view !== "models" && (
           <header className="admin-page-head control-topbar">
             <div>
-              <h1>{controlHeadings[view][0]}</h1>
-              <p className="admin-head-meta">{controlHeadings[view][1]}</p>
+              <h1>{controlHeadings(t)[view][0]}</h1>
+              <p className="admin-head-meta">{controlHeadings(t)[view][1]}</p>
             </div>
             <div className="admin-head-actions">
               <button
@@ -827,7 +847,7 @@ function AdminControlConsoleView({
                 className="quiet-button refresh-button"
                 onClick={() => void refresh()}
               >
-                刷新
+                {t("refresh")}
               </button>
               <div ref={setHeaderActions} />
             </div>
@@ -836,7 +856,7 @@ function AdminControlConsoleView({
         {view !== "models" && error !== undefined && (
           <div className="error-banner" role="alert">
             <span>
-              <strong>操作未完成</strong>
+              <strong>{t("operationNotCompleted")}</strong>
               {error}
             </span>
             <button
@@ -849,7 +869,7 @@ function AdminControlConsoleView({
                 }
               }}
             >
-              关闭
+              {t("close")}
             </button>
           </div>
         )}
@@ -857,12 +877,12 @@ function AdminControlConsoleView({
           overview === undefined ? (
             overviewQuery.isError ? (
               <ControlDataUnavailable
-                title="运营数据暂不可用"
-                description="无法读取用户、对话和运行统计。"
+                title={t("operationalDataNotAvailableFor")}
+                description={t("somethingWentWrongPleaseTry11")}
                 onRetry={() => void refresh()}
               />
             ) : (
-              <p className="empty-state large">正在读取概览…</p>
+              <p className="empty-state large">{t("readingOverview")}</p>
             )
           ) : (
             <>
@@ -874,11 +894,11 @@ function AdminControlConsoleView({
           overview === undefined ? (
             overviewQuery.isError ? (
               <ControlDataUnavailable
-                title="真实统计暂不可用"
-                description="请检查服务连接后刷新页面。"
+                title={t("realStatisticsAreNotYet")}
+                description={t("pleaseCheckTheServiceConnection")}
               />
             ) : (
-              <p className="empty-state large">正在加载运营数据…</p>
+              <p className="empty-state large">{t("loadingOperationData")}</p>
             )
           ) : (
             <>
@@ -975,7 +995,7 @@ function AdminControlConsoleView({
                     { expectedVersionToken: options.preserveActive.versionToken },
                   );
                 } catch (reason) {
-                  restoreDefaultError = adminErrorMessage(reason);
+                  restoreDefaultError = adminErrorMessage(reason, t);
                 }
               }
               await invalidateModelQueries();

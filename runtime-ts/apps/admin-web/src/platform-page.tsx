@@ -1,3 +1,4 @@
+import { useUiLocale } from "@hoox/ui-theme/locale";
 import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatTimestamp } from "./format-time.js";
@@ -16,11 +17,12 @@ export function PlatformDate({
   readonly value?: string | null | undefined;
   readonly empty?: string;
 }) {
+  const { locale } = useUiLocale();
   if (!value) return empty;
   const date = new Date(value);
   return (
-    <time dateTime={value} title={formatTimestamp(value)}>
-      {Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("zh-CN")}
+    <time dateTime={value} title={formatTimestamp(value, locale)}>
+      {Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(locale)}
     </time>
   );
 }

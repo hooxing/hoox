@@ -1,3 +1,5 @@
+import { adminErrorMessage, displayError } from "./admin-error-message.js";
+import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type { AdminAgentRevisionHistory } from "@hoox/protocol";
 import { useMutation } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space, Tag } from "antd";
@@ -40,59 +42,58 @@ export function selectDefaultRestoreRevision(
 /**
  * 按后端 POST /agent-definitions/:id/restore 的错误码映射界面文案。
  */
-export function formatRestoreError(error: unknown): RestoreErrorDisplay {
+export function formatRestoreError(error: unknown, t: AdminTranslate = zh): RestoreErrorDisplay {
   if (error instanceof AdminApiError) {
     if (error.code === "AGENT_NOT_REVOKED") {
       return {
-        title: "该 Agent 当前不处于已撤销状态，无需恢复。",
-        description: "请刷新版本列表查看当前状态。",
+        title: t("theAgentIsNotCurrently"),
+        description: t("pleaseRefreshTheVersionList"),
         canRefresh: true,
       };
     }
     if (error.status === 409) {
       return {
-        title: "Agent 状态已变化，恢复未执行",
-        description:
-          "该 Agent 可能已被其他管理员修改或恢复（generation 冲突），请刷新版本列表后重试。",
+        title: t("agentStatusChangedRecoveryNot"),
+        description: t("thisAgentMayHaveBeen"),
         canRefresh: true,
       };
     }
     if (error.status === 400) {
       return {
-        title: "无法恢复所选版本",
-        description: error.message.trim() || "所选版本不可用，请改选其他未撤销版本。",
+        title: t("unableToRestoreSelectedVersion"),
+        description: adminErrorMessage(error, t).trim() || t("somethingWentWrongPleaseTry5"),
         canRefresh: false,
       };
     }
     if (error.status === 403) {
       return {
-        title: "当前账号无权恢复 Agent。",
+        title: t("theCurrentAccountDoesNot3"),
         canRefresh: false,
       };
     }
-    const detail = error.message.trim();
+    const detail = adminErrorMessage(error, t).trim();
     return {
-      title: "恢复失败，请稍后重试。",
-      ...(detail && detail !== "恢复失败，请稍后重试。" ? { description: detail } : {}),
+      title: t("ifRecoveryFailsPleaseTry"),
+      ...(detail && detail !== t("ifRecoveryFailsPleaseTry") ? { description: detail } : {}),
       canRefresh: false,
     };
   }
   if (error instanceof Error) {
-    const detail = error.message.trim();
+    const detail = displayError(error, t).trim();
     return {
-      title: "恢复失败，请稍后重试。",
-      ...(detail && detail !== "恢复失败，请稍后重试。" ? { description: detail } : {}),
+      title: t("ifRecoveryFailsPleaseTry"),
+      ...(detail && detail !== t("ifRecoveryFailsPleaseTry") ? { description: detail } : {}),
       canRefresh: false,
     };
   }
   return {
-    title: "恢复失败，请稍后重试。",
+    title: t("ifRecoveryFailsPleaseTry"),
     canRefresh: false,
   };
 }
 
-function formatRevisionNotes(value: string | undefined): string {
-  const notes = value?.trim().replace(/\s+/gu, " ") || "未填写版本说明";
+function formatRevisionNotes(value: string | undefined, t: AdminTranslate = zh): string {
+  const notes = value?.trim().replace(/\s+/gu, " ") || t("noVersionOfTheNote");
   const characters = Array.from(notes);
   return characters.length > 100 ? `${characters.slice(0, 100).join("")}…` : notes;
 }
@@ -128,6 +129,7 @@ export function AgentRestoreModal({
   readonly onClose: () => void;
   readonly onRestored: (revision: RestoreRevisionCandidate) => void;
 }) {
+  const { t } = useAdminCopy();
   const sortedRevisions = useMemo(
     () => [...revisions].sort((left, right) => right.revision - left.revision),
     [revisions],
@@ -181,7 +183,7 @@ export function AgentRestoreModal({
     },
     onError: (caught) => {
       if (isAuthDenied(caught)) return;
-      setSubmitError(formatRestoreError(caught));
+      setSubmitError(formatRestoreError(caught, t));
     },
   });
 
@@ -200,10 +202,10 @@ export function AgentRestoreModal({
   return (
     <Modal
       open={open}
-      title={`确认恢复「${agentName}」？`}
+      title={t("confirmRestored", agentName)}
       width={600}
-      okText="确认恢复并上线"
-      cancelText="取消"
+      okText={t("confirmRecoveryAndOnline")}
+      cancelText={t("cancel")}
       confirmLoading={restoreMutation.isPending}
       okButtonProps={{
         disabled: writeLocked || refreshing || !selectedRevision,
@@ -222,24 +224,26 @@ export function AgentRestoreModal({
         <Alert
           type="warning"
           showIcon
-          title="恢复后，所选版本将立即上线生效"
-          description="所有有效 API Key 将可立即调用该版本。本次操作不会解除已撤销版本的撤销状态，也不会恢复此前已终止的运行记录。"
+          title={t("onceRestoredTheSelectedVersion")}
+          description={t("allValidApiKeysWill")}
         />
 
         {eligibleCount === 0 ? (
           <div className="agent-restore-empty-box" role="status">
-            <strong>没有可恢复的未撤销版本</strong>
-            <div className="agent-muted-text">
-              该 Agent 的全部历史版本均已撤销，当前无法执行恢复上线。
-            </div>
+            <strong>{t("noUncancellableVersionRecoverable")}</strong>
+            <div className="agent-muted-text">{t("theEntireHistoricalVersionOf")}</div>
           </div>
         ) : (
           <div>
             <div className="agent-restore-picker-label">
-              <span>选择要恢复上线的版本</span>
-              <span className="agent-muted-text agent-sub-meta">已撤销版本不可选</span>
+              <span>{t("chooseAVersionToRestore")}</span>
+              <span className="agent-muted-text agent-sub-meta">{t("unoptionalVersion")}</span>
             </div>
-            <div className="agent-restore-rev-list" role="radiogroup" aria-label="选择要恢复的版本">
+            <div
+              className="agent-restore-rev-list"
+              role="radiogroup"
+              aria-label={t("chooseAVersionToRestore2")}
+            >
               {sortedRevisions.map((item) => {
                 const isItemRevoked = item.status === "revoked";
                 const isChecked = !isItemRevoked && selectedRevision?.id === item.id;
@@ -264,26 +268,34 @@ export function AgentRestoreModal({
                     />
                     <div className="agent-restore-rev-body">
                       <div className="agent-restore-rev-head">
-                        <span className="agent-restore-rev-title">第 {item.revision} 版</span>
+                        <span className="agent-restore-rev-title">
+                          {t("agentDefinitionsLabel2", item.revision)}
+                        </span>
                         <Space size={4} wrap>
-                          {isPrevCurrent && <Tag>撤销前当前版本</Tag>}
-                          {isRecommended && <Tag color="blue">最近可用已发布版本</Tag>}
+                          {isPrevCurrent && <Tag>{t("currentVersionBeforeUndoing")}</Tag>}
+                          {isRecommended && (
+                            <Tag color="blue">{t("recentlyAvailablePublishedVersion")}</Tag>
+                          )}
                           {isItemRevoked ? (
-                            <Tag color="error">已撤销 · 不可选</Tag>
+                            <Tag color="error">{t("undoedNotOptional")}</Tag>
                           ) : item.status === "published" ? (
-                            <Tag color="success">已发布</Tag>
+                            <Tag color="success">{t("published")}</Tag>
                           ) : (
-                            <Tag color="warning">草稿</Tag>
+                            <Tag color="warning">{t("draft")}</Tag>
                           )}
                         </Space>
                       </div>
                       <div className="agent-restore-rev-note">
                         {isItemRevoked
-                          ? `${formatRevisionNotes(item.versionNotes)}（已永久撤销，无法恢复此版本）`
-                          : formatRevisionNotes(item.versionNotes)}
+                          ? t(
+                              "repeatedPermanentlyCouldNotRestore",
+                              formatRevisionNotes(item.versionNotes, t),
+                            )
+                          : formatRevisionNotes(item.versionNotes, t)}
                       </div>
                       <div className="agent-restore-rev-meta">
-                        {formatTimestamp(item.createdAt)} · {formatAgentCreator(item)}
+                        {formatTimestamp(item.createdAt, localeOf(t))} ·{" "}
+                        {formatAgentCreator(item, t)}
                       </div>
                     </div>
                   </label>
@@ -295,8 +307,8 @@ export function AgentRestoreModal({
 
         <p className="agent-restore-footnote">
           {selectedRevision
-            ? `确认后将把「第 ${selectedRevision.revision} 版」设为当前线上版本并恢复 Agent 上线，审计将记为「已恢复」。如需提供自带用户端（/app），恢复后可前往「用户端设置」绑定。`
-            : "该 Agent 当前不存在未撤销版本，无法执行恢复上线。"}
+            ? t("whenConfirmedTheVersionWill", selectedRevision.revision)
+            : t("theAgentDoesNotCurrently")}
         </p>
 
         {submitError && (
@@ -308,7 +320,7 @@ export function AgentRestoreModal({
             action={
               submitError.canRefresh ? (
                 <Button size="small" loading={refreshing} onClick={() => void handleRefresh()}>
-                  刷新版本
+                  {t("refreshVersion")}
                 </Button>
               ) : undefined
             }

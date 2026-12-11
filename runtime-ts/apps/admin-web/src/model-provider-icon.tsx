@@ -1,3 +1,4 @@
+import { useAdminCopy } from "./i18n/copy.js";
 import cerebras from "../../../vendor/lobe-provider-icons/cerebras.svg?url";
 import claude from "../../../vendor/lobe-provider-icons/claude-color.svg?url";
 import cloudflare from "../../../vendor/lobe-provider-icons/cloudflare-color.svg?url";
@@ -71,6 +72,7 @@ export function ModelProviderIcon({
   readonly isCustom?: boolean;
   readonly className: string;
 }) {
+  const { t } = useAdminCopy();
   const colorIcon = isCustom ? undefined : colorIcons.get(providerKey);
   const monochromeIcon = isCustom ? undefined : monochromeIcons.get(providerKey);
 
@@ -91,7 +93,7 @@ export function ModelProviderIcon({
       </span>
     );
   }
-  const initial = Array.from(displayName.trim())[0] ?? (isCustom ? "自" : "P");
+  const initial = Array.from(displayName.trim())[0] ?? (isCustom ? t("c") : "P");
   return (
     <span className={`${className}${isCustom ? " is-custom" : ""}`} aria-hidden="true">
       {initial.toLocaleUpperCase("en-US")}

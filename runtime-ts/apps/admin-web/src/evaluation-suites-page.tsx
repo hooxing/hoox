@@ -1,3 +1,6 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { displayError } from "./admin-error-message.js";
+import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,6 +78,7 @@ function SessionSuitesPage({
   onOpenLaunch,
   onOpenAgent,
 }: EvaluationSuitesPageProps & { readonly session: string }) {
+  const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const purge = usePurgeEvaluationSession(session);
   const [search, setSearch] = useState("");
@@ -91,8 +95,8 @@ function SessionSuitesPage({
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [createOpen, setCreateOpen] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<EvaluationSuiteSummary>();
-  const [archiveError, setArchiveError] = useState<string>();
-  const [notice, setNotice] = useState<string>();
+  const [archiveError, setArchiveError] = useAdminNotice();
+  const [notice, setNotice] = useAdminNotice();
 
   const archiveTrigger = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -157,10 +161,13 @@ function SessionSuitesPage({
   const agentNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const item of definitionsQuery.data?.items ?? []) {
-      map.set(item.definition.id, item.revision?.displayName ?? item.definition.id);
+      map.set(
+        item.definition.id,
+        item.revision?.displayName ?? (t === zh ? item.definition.id : t("agentNameUnavailable")),
+      );
     }
     return map;
-  }, [definitionsQuery.data]);
+  }, [definitionsQuery.data, t]);
 
   const archiveMutation = useMutation({
     gcTime: 0,
@@ -170,17 +177,17 @@ function SessionSuitesPage({
     onSuccess: async (result) => {
       setArchiveTarget(undefined);
       setArchiveError(undefined);
-      setNotice(`已归档评测集（v${result.contentVersion}），历史运行记录保留只读可查。`);
+      setNotice(adminNotice("archivedEvaluationSuiteVAnd", result.contentVersion));
       await queryClient.invalidateQueries({
         queryKey: evaluationRedesignKey(session, "suites"),
       });
     },
     onError: (caught) => {
       if (isContentVersionConflict(caught)) {
-        setArchiveError(`${caught.message} 请刷新列表后重试归档。`);
+        setArchiveError(adminNotice("pleaseRefreshTheListAnd", errorNotice(caught)));
         return;
       }
-      setArchiveError(caught instanceof Error ? caught.message : "归档评测集失败，请重试。");
+      setArchiveError(errorNotice(caught, adminNotice("failedToArchiveTheEvaluation")));
     },
   });
 
@@ -206,20 +213,20 @@ function SessionSuitesPage({
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
-        title="评测集"
+        title={t("evaluationSuites")}
         titleId="eval-suites-title"
         description={
-          <>
-            本页 {items.length} 个评测集 · 活跃 {activeCount} 个 · 共 {totalCaseCount} 条用例
-          </>
+          <>{t("thisPageAssessmentSetsActive", items.length, activeCount, totalCaseCount)}</>
         }
         actions={
           <Space wrap>
             {canCreate && (
               <>
-                <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>发起运行</Button>
+                <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>
+                  {t("startRunning")}
+                </Button>
                 <Button type="primary" onClick={() => setCreateOpen(true)}>
-                  新建评测集
+                  {t("newEvaluationSet")}
                 </Button>
               </>
             )}
@@ -227,9 +234,9 @@ function SessionSuitesPage({
         }
       />
       {contextAgent && (
-        <section className="eval-context-strip" aria-label="来源 Agent 上下文">
+        <section className="eval-context-strip" aria-label={t("sourceAgentContext")}>
           <div className="eval-context-strip-copy">
-            <span>当前上下文 Agent：</span>
+            <span>{t("currentContext")}</span>
             <strong>{contextAgentName}</strong>
             {contextAgent.revisionId && (
               <RevisionLabel
@@ -238,14 +245,12 @@ function SessionSuitesPage({
                 showCopy={false}
               />
             )}
-            <span className="eval-context-strip-hint">
-              · 进入任意评测集发起运行时将自动预选此目标，评完可一键返回发布
-            </span>
+            <span className="eval-context-strip-hint">{t("theTargetWillAutomaticallyBe")}</span>
           </div>
           <Space wrap size={8}>
             {onOpenAgent && (
               <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
-                返回 Agent 去发布 →
+                {t("backToAgentToPublish")}
               </Button>
             )}
             <Button
@@ -256,7 +261,7 @@ function SessionSuitesPage({
                 resetPagination();
               }}
             >
-              清除上下文
+              {t("clearContext")}
             </Button>
           </Space>
         </section>
@@ -276,8 +281,8 @@ function SessionSuitesPage({
         <div className="eval-redesign-toolbar">
           <Space wrap className="eval-redesign-toolbar-group">
             <Input
-              aria-label="搜索评测集"
-              placeholder="搜索评测集名称或说明"
+              aria-label={t("searchEvaluation")}
+              placeholder={t("searchEvaluationNameOrDescription")}
               allowClear
               value={search}
               onChange={(event) => {
@@ -287,8 +292,8 @@ function SessionSuitesPage({
               style={{ width: 240 }}
             />
             <Select
-              aria-label="按运行过的 Agent 筛选"
-              placeholder="全部 Agent 的评测集"
+              aria-label={t("filterOnRundAgent")}
+              placeholder={t("allAgentAssessments")}
               allowClear
               showSearch={{ optionFilterProp: "label" }}
               virtual={false}
@@ -300,7 +305,8 @@ function SessionSuitesPage({
               style={{ width: 220 }}
               options={(definitionsQuery.data?.items ?? []).map(({ definition, revision }) => ({
                 value: definition.id,
-                label: revision?.displayName ?? definition.id,
+                label:
+                  revision?.displayName ?? (t === zh ? definition.id : t("agentNameUnavailable")),
               }))}
             />
             <Checkbox
@@ -310,11 +316,11 @@ function SessionSuitesPage({
                 resetPagination();
               }}
             >
-              显示已归档
+              {t("showArchived")}
             </Checkbox>
           </Space>
           <Button onClick={() => void suitesQuery.refetch()} loading={suitesQuery.isFetching}>
-            刷新
+            {t("refresh")}
           </Button>
         </div>
 
@@ -325,31 +331,31 @@ function SessionSuitesPage({
               showIcon
               title={
                 isAuthDenied(suitesQuery.error)
-                  ? "会话失效或当前账号无权限查看评测集。"
-                  : suitesQuery.error.message
+                  ? t("unavailable5")
+                  : displayError(suitesQuery.error, t)
               }
-              action={<Button onClick={() => void suitesQuery.refetch()}>重试</Button>}
+              action={<Button onClick={() => void suitesQuery.refetch()}>{t("retry")}</Button>}
             />
           </div>
         ) : suitesQuery.isLoading ? (
           <div className="eval-redesign-state">
-            <Spin aria-label="正在加载评测集" />
+            <Spin aria-label={t("loadingEvaluation")} />
           </div>
         ) : items.length === 0 ? (
           <div className="eval-redesign-state">
-            <Empty description="暂无符合条件的评测集" />
+            <Empty description={t("notYetEligibleAssessment")} />
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
             <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
-                  <th>评测集</th>
-                  <th>用例数</th>
-                  <th>共用过的 Agent</th>
-                  <th>最近评测结果</th>
-                  <th>更新时间</th>
-                  <th style={{ textAlign: "right" }}>操作</th>
+                  <th>{t("evaluationSuites")}</th>
+                  <th>{t("numberOfCases")}</th>
+                  <th>{t("sharedAgent")}</th>
+                  <th>{t("recentEvaluationResults")}</th>
+                  <th>{t("updateTime")}</th>
+                  <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -368,7 +374,7 @@ function SessionSuitesPage({
                             {suite.name}
                           </button>
                           <Tag className="eval-mono">v{suite.contentVersion}</Tag>
-                          {suite.status === "archived" && <Tag>已归档</Tag>}
+                          {suite.status === "archived" && <Tag>{t("archived")}</Tag>}
                         </div>
                         {suite.description && (
                           <div className="eval-redesign-muted-line">{suite.description}</div>
@@ -377,7 +383,9 @@ function SessionSuitesPage({
                       <td className="eval-mono">{suite.caseCount}</td>
                       <td>
                         {sharedAgentIds.length === 0 ? (
-                          <Typography.Text type="secondary">尚无 Agent 运行记录</Typography.Text>
+                          <Typography.Text type="secondary">
+                            {t("agentRunningRecordsNotYet")}
+                          </Typography.Text>
                         ) : (
                           <Space wrap size={4}>
                             {sharedAgentIds.map((id) =>
@@ -403,7 +411,7 @@ function SessionSuitesPage({
                           <div className="eval-redesign-recent-batch">
                             <Space size={6} wrap>
                               <Tag color={recent.status === "failed" ? "error" : "default"}>
-                                {batchStatusLabels[recent.status]}
+                                {batchStatusLabels(t)[recent.status]}
                               </Tag>
                               <strong className="eval-mono">
                                 {formatPassRate(recent.passRate)}
@@ -428,7 +436,9 @@ function SessionSuitesPage({
                             </div>
                           </div>
                         ) : (
-                          <Typography.Text type="secondary">尚无运行记录</Typography.Text>
+                          <Typography.Text type="secondary">
+                            {t("noRunningRecordYet")}
+                          </Typography.Text>
                         )}
                       </td>
                       <td>
@@ -441,7 +451,7 @@ function SessionSuitesPage({
                             type="link"
                             onClick={() => onOpenSuite(suite.suiteId, "runs", contextAgent)}
                           >
-                            结果矩阵
+                            {t("resultsMatrix")}
                           </Button>
                           <Dropdown
                             trigger={["click"]}
@@ -449,20 +459,20 @@ function SessionSuitesPage({
                               items: [
                                 {
                                   key: "cases",
-                                  label: "用例",
+                                  label: t("useAnExample"),
                                   onClick: () => onOpenSuite(suite.suiteId, "cases", contextAgent),
                                 },
                                 ...(canCreate && suite.status === "active"
                                   ? [
                                       {
                                         key: "launch",
-                                        label: "发起运行",
+                                        label: t("startRunning"),
                                         disabled: suite.caseCount === 0,
                                         onClick: () => onOpenLaunch(suite.suiteId, contextAgent),
                                       },
                                       {
                                         key: "archive",
-                                        label: "归档",
+                                        label: t("archive"),
                                         danger: true,
                                         onClick: () => {
                                           setArchiveError(undefined);
@@ -477,7 +487,7 @@ function SessionSuitesPage({
                             <Button
                               id={`eval-suite-more-${suite.suiteId}`}
                               size="small"
-                              aria-label={`更多操作：${suite.name}`}
+                              aria-label={t("moreOperations", suite.name)}
                             >
                               ⋯
                             </Button>
@@ -498,7 +508,7 @@ function SessionSuitesPage({
               disabled={cursorHistory.length <= 1 || suitesQuery.isFetching}
               onClick={() => setCursorHistory((prev) => prev.slice(0, -1))}
             >
-              上一页
+              {t("previousPage")}
             </Button>
             <Button
               disabled={!suitesQuery.data?.nextCursor || suitesQuery.isFetching}
@@ -507,7 +517,7 @@ function SessionSuitesPage({
                 if (next) setCursorHistory((prev) => [...prev, next]);
               }}
             >
-              下一页
+              {t("nextPage")}
             </Button>
           </div>
         )}
@@ -535,9 +545,9 @@ function SessionSuitesPage({
         <Modal
           open
           focusable={{ focusTriggerAfterClose: false }}
-          title={`归档评测集：${archiveTarget.name}`}
-          okText="确认归档"
-          cancelText="取消"
+          title={t("archivingAssessment", archiveTarget.name)}
+          okText={t("confirmArchive")}
+          cancelText={t("cancel")}
           okButtonProps={{ danger: true }}
           confirmLoading={archiveMutation.isPending}
           onCancel={() => {
@@ -550,7 +560,7 @@ function SessionSuitesPage({
         >
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Typography.Paragraph style={{ margin: 0 }}>
-              归档后该评测集变为只读，历史运行与结果矩阵仍可查看，但不可编辑或发起新运行。归档将校验当前内容版本{" "}
+              {t("afterArchivingTheEvaluationIs", " ")}
               <code className="eval-mono">v{archiveTarget.contentVersion}</code>。
             </Typography.Paragraph>
             {archiveError && <Alert type="error" showIcon title={archiveError} />}
@@ -574,21 +584,22 @@ function CreateSuiteModal({
   readonly onClose: () => void;
   readonly onCreated: (suiteId: string) => Promise<void>;
 }) {
+  const { t } = useAdminCopy();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [selectedModelKey, setSelectedModelKey] = useState<string>();
   const [rubric, setRubric] = useState("");
-  const [error, setError] = useState<string>();
+  const [error, setError] = useAdminNotice();
 
   const createMutation = useMutation({
     gcTime: 0,
     mutationKey: evaluationRedesignKey(session, "create-suite"),
     mutationFn: () => {
       const trimmedName = name.trim();
-      if (!trimmedName) throw new Error("请填写评测集名称");
+      if (!trimmedName) throw new Error(t("pleaseFillInTheEvaluation"));
       const matchedModel = models?.find((item) => reviewerModelKey(item) === selectedModelKey);
       if (matchedModel && rubric.trim().length === 0) {
-        throw new Error("配置评审模型时请填写评分标准");
+        throw new Error(t("pleaseFillInTheRating"));
       }
       return api.createSuite({
         name: trimmedName,
@@ -600,16 +611,16 @@ function CreateSuiteModal({
       await onCreated(created.suiteId);
     },
     onError: (caught) => {
-      setError(caught instanceof Error ? caught.message : "创建评测集失败，请重试。");
+      setError(errorNotice(caught, adminNotice("somethingWentWrongPleaseTry13")));
     },
   });
 
   return (
     <Modal
       open
-      title="新建评测集"
-      okText="创建并进入用例"
-      cancelText="取消"
+      title={t("newEvaluationSet")}
+      okText={t("createAndEnterTheCase")}
+      cancelText={t("cancel")}
       confirmLoading={createMutation.isPending}
       onCancel={() => {
         if (!createMutation.isPending) onClose();
@@ -621,20 +632,20 @@ function CreateSuiteModal({
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={12}>
         <div className="eval-field">
-          <span>评测集名称</span>
+          <span>{t("nameOfTheEvaluationSet")}</span>
           <Input
-            aria-label="新评测集名称"
-            placeholder="例如：售后退款核心回归集"
+            aria-label={t("nameOfTheNewEvaluation")}
+            placeholder={t("eGReturnCoreOf")}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </div>
         <div className="eval-field">
-          <span>用途说明</span>
+          <span>{t("statementOfPurpose")}</span>
           <Input.TextArea
-            aria-label="新评测集说明"
+            aria-label={t("descriptionOfTheNewEvaluation")}
             rows={3}
-            placeholder="描述该评测集覆盖的业务场景与质量要求"
+            placeholder={t("descriptionOfBusinessScenesAnd")}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
           />
@@ -642,11 +653,11 @@ function CreateSuiteModal({
         {models && (
           <>
             <div className="eval-field">
-              <span>默认评审模型（可选）</span>
+              <span>{t("defaultEvaluationModelOptional")}</span>
               <Select
-                aria-label="新评测集评审模型"
+                aria-label={t("aNewEvaluationEvaluationModel")}
                 allowClear
-                placeholder="仅含模型评分断言时需要配置"
+                placeholder={t("configureWhenOnlyIncludingModel")}
                 value={selectedModelKey}
                 onChange={setSelectedModelKey}
                 options={models.map((item) => ({
@@ -657,11 +668,11 @@ function CreateSuiteModal({
             </div>
             {selectedModelKey && (
               <div className="eval-field">
-                <span>通用评分标准</span>
+                <span>{t("generalScoringCriteria")}</span>
                 <Input.TextArea
-                  aria-label="新评测集评分标准"
+                  aria-label={t("newEvaluationSetScoringCriteria")}
                   rows={3}
-                  placeholder="说明评审模型打分依据与红线规则"
+                  placeholder={t("descriptionOfHowTheEvaluation")}
                   value={rubric}
                   onChange={(event) => setRubric(event.target.value)}
                 />

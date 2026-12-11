@@ -1,3 +1,7 @@
+import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
+import { LanguageSwitch } from "@hoox/ui-theme/locale";
+import { default as enUS } from "antd/es/locale/en_US.js";
+import { default as zhCN } from "antd/es/locale/zh_CN.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   AppstoreAddOutlined,
@@ -29,7 +33,7 @@ import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
 import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MenuProps } from "antd";
+import type { MenuProps, ConfigProviderProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
 import {
   type FormEvent,
@@ -52,7 +56,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
-import { ADMIN_OPERATION_FAILED_MESSAGE } from "./admin-error-message.js";
+import { ADMIN_OPERATION_FAILED_MESSAGE, adminErrorMessage } from "./admin-error-message.js";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import {
   type AdminThemeMode,
@@ -104,6 +108,7 @@ import {
   extractSkillMetadataPrefill,
   safeSourceUrl,
   SkillMetadataError,
+  skillMetadataLabels,
 } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
 import { AdminStartPage } from "./start-page.js";
@@ -120,22 +125,24 @@ const defaultRunApi = new RunExplorerApi();
 const defaultManagementApi = new AdminControlApi();
 const maxSubmissionFiles = 256;
 
-export function browserRouterBasename(baseUrl: string): string | undefined {
+export function browserRouterBasename(baseUrl: string, t: AdminTranslate = zh): string | undefined {
   if (baseUrl === "/") return undefined;
   if (!baseUrl.startsWith("/") || !baseUrl.endsWith("/")) {
-    throw new TypeError("后台管理 base URL 必须是以斜杠包围的绝对路径");
+    throw new TypeError(t("backstageManagingBaseUrlMust"));
   }
   return baseUrl.slice(0, -1);
 }
 
-const statusLabels: Readonly<Record<SkillPublicationStatus, string>> = {
-  draft: "待发布",
-  submitted: "待发布",
-  approved: "待发布",
-  rejected: "已驳回",
-  published: "已发布",
-  revoked: "已下架",
-};
+const statusLabels = (
+  t: AdminTranslate = zh,
+): Readonly<Record<SkillPublicationStatus, string>> => ({
+  draft: t("toBePublished"),
+  submitted: t("toBePublished"),
+  approved: t("toBePublished"),
+  rejected: t("overruled"),
+  published: t("published"),
+  revoked: t("downed"),
+});
 
 type CreateFormState = Omit<CreateSkillSubmissionInput, "files" | "version" | "licenseSpdx">;
 
@@ -173,9 +180,9 @@ function presentError(reason: unknown): AdminApiError {
     : new AdminApiError(ADMIN_OPERATION_FAILED_MESSAGE, 0, true);
 }
 
-function formatDate(value: string): string {
+function formatDate(value: string, t: AdminTranslate): string {
   const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(date.valueOf()) ? "—" : date.toLocaleString(localeOf(t), { hour12: false });
 }
 
 export function formatBytes(value: number): string {
@@ -198,14 +205,15 @@ export function mergeSelectedFiles(
 }
 
 function ErrorBanner({ error, onDismiss }: { error: AdminApiError; onDismiss: () => void }) {
+  const { t } = useAdminCopy();
   return (
     <div className="error-banner" role="alert">
       <span>
-        <strong>操作未完成</strong>
-        {error.message}
+        <strong>{t("operationNotCompleted")}</strong>
+        {adminErrorMessage(error, t)}
       </span>
       <button type="button" className="quiet-button" onClick={onDismiss}>
-        关闭
+        {t("close")}
       </button>
     </div>
   );
@@ -226,18 +234,19 @@ function SubmissionList({
   readonly onSelect: (submissionId: string) => void;
   readonly onLoadMore: () => void;
 }) {
+  const { t } = useAdminCopy();
   return (
-    <aside className="submission-list" aria-label="发布申请列表">
+    <aside className="submission-list" aria-label={t("publishApplicationList")}>
       <div className="panel-heading">
         <div>
-          <h2>Skill 列表</h2>
+          <h2>{t("skillList")}</h2>
         </div>
         <span className="count">{items.length}</span>
       </div>
       {loading && items.length === 0 ? (
-        <p className="empty-state">正在加载技能…</p>
+        <p className="empty-state">{t("loadingSkills")}</p>
       ) : items.length === 0 ? (
-        <p className="empty-state">尚未上传技能。</p>
+        <p className="empty-state">{t("noSkillsHaveYetBeen")}</p>
       ) : (
         <div className="submission-items">
           {items.map((submission) => (
@@ -255,7 +264,7 @@ function SubmissionList({
                 {resolveSkillSubmissionVersionLabel(submission)}
               </span>
               <span className={`status status-${submission.status}`}>
-                {statusLabels[submission.status]}
+                {statusLabels(t)[submission.status]}
               </span>
             </button>
           ))}
@@ -263,7 +272,7 @@ function SubmissionList({
       )}
       {hasMore && (
         <button type="button" className="load-more" disabled={loading} onClick={onLoadMore}>
-          {loading ? "加载中…" : "加载更多"}
+          {loading ? t("loading") : t("loadMore")}
         </button>
       )}
     </aside>
@@ -285,6 +294,7 @@ function CreateSubmissionForm({
   readonly onCreated: (submission: SkillSubmissionViewDto) => void;
   readonly onError: (error: AdminApiError) => void;
 }) {
+  const { t } = useAdminCopy();
   const [form, setForm] = useState<CreateFormState>(() =>
     replacing === undefined
       ? emptyCreateForm
@@ -302,7 +312,8 @@ function CreateSubmissionForm({
   const [files, setFiles] = useState<readonly File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [metadataFeedback, setMetadataFeedback] = useState<
-    Readonly<{ kind: "success" | "notice"; message: string }> | undefined
+    | Readonly<{ kind: "success" | "notice"; message: (translate: AdminTranslate) => string }>
+    | undefined
   >();
 
   useEffect(() => {
@@ -319,7 +330,7 @@ function CreateSubmissionForm({
         if (prefill.recognizedLabels.length === 0) {
           setMetadataFeedback({
             kind: "notice",
-            message: "已找到 SKILL.md，但没有可自动填写的标准元数据。",
+            message: (translate) => translate("skillMdWasFoundBut"),
           });
           return;
         }
@@ -342,17 +353,20 @@ function CreateSubmissionForm({
         });
         setMetadataFeedback({
           kind: "success",
-          message: `已从 SKILL.md 自动填写：${prefill.recognizedLabels.join("、")}。请核对后提交。`,
+          message: (translate) =>
+            translate("automaticallyCompletedFromSkillMd", skillMetadataLabels(prefill, translate)),
         });
       })
       .catch((reason: unknown) => {
         if (!active) return;
         setMetadataFeedback({
           kind: "notice",
-          message:
-            reason instanceof SkillMetadataError
-              ? reason.message
-              : "SKILL.md 元数据自动识别失败，请手动填写。",
+          message: (translate) =>
+            translate(
+              reason instanceof SkillMetadataError
+                ? reason.copyKey
+                : "automaticRecognitionOfSkillMd",
+            ),
         });
       });
     return () => {
@@ -371,11 +385,11 @@ function CreateSubmissionForm({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (files.length === 0) {
-      onError(new AdminApiError("请至少选择一个技能包文件。", 400, false));
+      onError(new AdminApiError(t("pleaseSelectAtLeastOne"), 400, false));
       return;
     }
     if (files.length > maxSubmissionFiles) {
-      onError(new AdminApiError(`文件数量不能超过 ${maxSubmissionFiles} 个。`, 400, false));
+      onError(new AdminApiError(t("theNumberOfFilesCannot", maxSubmissionFiles), 400, false));
       return;
     }
     setSubmitting(true);
@@ -397,12 +411,12 @@ function CreateSubmissionForm({
   };
 
   return (
-    <section className="create-panel" aria-label="上传技能包">
-      <h2>{replacing ? `上传更新：${replacing.displayName}` : "技能包信息"}</h2>
+    <section className="create-panel" aria-label={t("uploadSkillsPackage")}>
+      <h2>{replacing ? t("uploadUpdate", replacing.displayName) : t("skillsKitInformation")}</h2>
       <form className="create-form" onSubmit={(event) => void submit(event)}>
         <div className="form-grid">
           <label>
-            规范键（使用命名空间前缀）
+            {t("standardKeyUsingNamespacePrefix")}
             <input
               required
               readOnly={replacing !== undefined}
@@ -416,7 +430,7 @@ function CreateSubmissionForm({
             />
           </label>
           <label>
-            显示名称
+            {t("displayName")}
             <input
               required
               maxLength={200}
@@ -425,7 +439,7 @@ function CreateSubmissionForm({
             />
           </label>
           <label>
-            发布者
+            {t("publisher")}
             <input
               required
               maxLength={200}
@@ -435,7 +449,7 @@ function CreateSubmissionForm({
             />
           </label>
           <label className="wide-field">
-            描述
+            {t("description2")}
             <textarea
               required
               maxLength={2048}
@@ -446,11 +460,11 @@ function CreateSubmissionForm({
           </label>
         </div>
         <details className="advanced-metadata">
-          <summary>高级溯源信息（可选）</summary>
-          <p>从 Git 仓库导入时由系统记录；本地目录上传可以留空，实际文件身份由包摘要保证。</p>
+          <summary>{t("advancedRetrospectiveInformationOptional")}</summary>
+          <p>{t("importsFromTheGitRepository")}</p>
           <div className="form-grid">
             <label className="wide-field">
-              上游仓库地址
+              {t("upstreamWarehouseAddress")}
               <input
                 type="url"
                 maxLength={2048}
@@ -460,10 +474,10 @@ function CreateSubmissionForm({
               />
             </label>
             <label>
-              上游提交/版本
+              {t("upstreamSubmissionVersion")}
               <input
                 maxLength={200}
-                placeholder="commit SHA 或 tag"
+                placeholder={t("addTo")}
                 value={form.sourceRevision ?? ""}
                 onChange={(event) => update("sourceRevision", event.target.value)}
               />
@@ -471,15 +485,15 @@ function CreateSubmissionForm({
           </div>
         </details>
         <fieldset className="file-picker">
-          <legend>技能包文件</legend>
-          <p>选择多个文件或整个目录；目录上传会保留相对路径，并以 SKILL.md 作为入口。</p>
+          <legend>{t("skillsKitFiles")}</legend>
+          <p>{t("selectMultipleFilesOrEntire")}</p>
           <div className="file-picker-actions">
             <label className="file-button">
-              选择多个文件
+              {t("selectMultipleFiles")}
               <input type="file" multiple onChange={(event) => appendFiles(event.target.files)} />
             </label>
             <label className="file-button secondary">
-              选择目录
+              {t("selectDirectory")}
               <input
                 ref={(node) => {
                   node?.setAttribute("webkitdirectory", "");
@@ -491,23 +505,25 @@ function CreateSubmissionForm({
             </label>
             {files.length > 0 && (
               <button type="button" className="quiet-button" onClick={() => setFiles([])}>
-                清空
+                {t("clear")}
               </button>
             )}
           </div>
           <div className="selected-files" aria-live="polite">
             {files.length === 0
-              ? "尚未选择文件"
-              : `已选择 ${files.length} 个文件，共 ${formatBytes(
-                  files.reduce((sum, file) => sum + file.size, 0),
-                )}`}
+              ? t("fileNotSelected")
+              : t(
+                  "filesSelectedIn",
+                  files.length,
+                  formatBytes(files.reduce((sum, file) => sum + file.size, 0)),
+                )}
           </div>
           {metadataFeedback !== undefined && (
             <div
               className={`metadata-feedback metadata-feedback-${metadataFeedback.kind}`}
               role="status"
             >
-              {metadataFeedback.message}
+              {metadataFeedback.message(t)}
             </div>
           )}
           {files.length > 0 && (
@@ -515,13 +531,13 @@ function CreateSubmissionForm({
               {files.slice(0, 8).map((file) => (
                 <li key={resolvePackagePath(file)}>{resolvePackagePath(file)}</li>
               ))}
-              {files.length > 8 && <li>另有 {files.length - 8} 个文件</li>}
+              {files.length > 8 && <li>{t("anotherFile", files.length - 8)}</li>}
             </ul>
           )}
         </fieldset>
         <div className="form-actions">
           <button type="submit" className="quiet-button" disabled={submitting}>
-            {submitting ? "正在上传并校验…" : "上传并预览"}
+            {submitting ? t("uploadingAndVerifying") : t("uploadPreview")}
           </button>
           {replacing !== undefined && (
             <button
@@ -530,7 +546,7 @@ function CreateSubmissionForm({
               onClick={onCancelReplacement}
               disabled={submitting}
             >
-              取消更新
+              {t("unupdate")}
             </button>
           )}
         </div>
@@ -552,6 +568,7 @@ function StatusActions({
   readonly onRevoke: (publication: NonNullable<SkillSubmissionViewDto["currentPublished"]>) => void;
   readonly onReplace: () => void;
 }) {
+  const { t } = useAdminCopy();
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
   const published =
     submission.currentPublished ??
@@ -561,31 +578,32 @@ function StatusActions({
   const revokingCurrentUpload = published?.submissionId === submission.submissionId;
 
   return (
-    <section className="action-panel" aria-label="状态操作">
+    <section className="action-panel" aria-label={t("statusOperation")}>
       <div>
-        <span className="eyebrow">发布</span>
-        <h3>可执行操作</h3>
+        <span className="eyebrow">{t("publish")}</span>
+        <h3>{t("executableOperations")}</h3>
       </div>
       {["draft", "submitted", "approved"].includes(submission.status) && (
         <div className="publish-actions">
           <p>
-            当前上传内容尚未发布，文件校验已通过。
+            {t("theCurrentUploadHasNot")}
             {submission.currentPublished === undefined
-              ? "发布后，用户可以安装此包。"
-              : "已发布内容和已有安装继续有效；发布后，新安装使用此包。"}
+              ? t("theUserCanInstallThe")
+              : t("releasedAndInstalledContinueTo")}
           </p>
           <button type="button" className="quiet-button" disabled={busy} onClick={onPublish}>
-            发布技能
+            {t("disseminationSkills")}
           </button>
         </div>
       )}
       {published !== undefined && (
         <div className="review-actions">
           {confirmingRevoke ? (
-            <div role="alert" aria-label="下架确认">
+            <div role="alert" aria-label={t("weReClearOnThe")}>
               <p>
-                下架后将停止新安装，已安装的此包也无法继续执行。
-                {revokingCurrentUpload ? "" : "当前上传内容保持未发布。"}确定下架？
+                {t("theNewInstallationWillBe")}
+                {revokingCurrentUpload ? "" : t("currentUploadRemainsUnpublished")}
+                {t("areYouSureYouWant")}
               </p>
               <button
                 type="button"
@@ -593,7 +611,7 @@ function StatusActions({
                 disabled={busy}
                 onClick={() => onRevoke(published)}
               >
-                确认下架
+                {t("makeSureYouGetOff")}
               </button>
               <button
                 type="button"
@@ -601,7 +619,7 @@ function StatusActions({
                 disabled={busy}
                 onClick={() => setConfirmingRevoke(false)}
               >
-                取消
+                {t("cancel")}
               </button>
             </div>
           ) : (
@@ -611,18 +629,18 @@ function StatusActions({
               disabled={busy}
               onClick={() => setConfirmingRevoke(true)}
             >
-              {revokingCurrentUpload ? "下架技能" : "下架当前已发布内容"}
+              {revokingCurrentUpload ? t("nextSkills") : t("theNextOneIsCurrently")}
             </button>
           )}
         </div>
       )}
       {(submission.status === "rejected" || submission.status === "revoked") && (
-        <p className="terminal-note">此包已停止发布。需要重新发布时，请上传更新。</p>
+        <p className="terminal-note">{t("thisPackageHasBeenSuspended")}</p>
       )}
       <button type="button" className="quiet-button" disabled={busy} onClick={onReplace}>
-        上传更新
+        {t("uploadUpdate2")}
       </button>
-      {busy && <span className="working-note">正在保存…</span>}
+      {busy && <span className="working-note">{t("saving")}</span>}
     </section>
   );
 }
@@ -640,6 +658,7 @@ function SubmissionDetail({
   readonly onRevoke: (publication: NonNullable<SkillSubmissionViewDto["currentPublished"]>) => void;
   readonly onReplace: () => void;
 }) {
+  const { t } = useAdminCopy();
   const sourceUrl = safeSourceUrl(submission.sourceUrl);
   const versionDisplay = resolveSkillSubmissionVersionLabel(submission);
   return (
@@ -653,58 +672,58 @@ function SubmissionDetail({
           <p>{submission.publisher}</p>
         </div>
         <span className={`status large status-${submission.status}`}>
-          {statusLabels[submission.status]}
+          {statusLabels(t)[submission.status]}
         </span>
       </header>
 
-      <section className="summary-card" aria-label="申请摘要">
+      <section className="summary-card" aria-label={t("summaryOfApplications")}>
         <div className="summary-description">
-          <span className="eyebrow">摘要</span>
+          <span className="eyebrow">{t("summary")}</span>
           <p>{submission.description}</p>
         </div>
         <dl className="summary-grid">
           <div>
-            <dt>文件</dt>
+            <dt>{t("documentation")}</dt>
             <dd>{submission.fileCount}</dd>
           </div>
           <div>
-            <dt>包大小</dt>
+            <dt>{t("packageSize")}</dt>
             <dd>{formatBytes(submission.totalBytes)}</dd>
           </div>
           <div>
-            <dt>安全状态</dt>
-            <dd>受限</dd>
+            <dt>{t("securityStatus")}</dt>
+            <dd>{t("restricted")}</dd>
           </div>
         </dl>
       </section>
 
       {submission.rejectionReason !== undefined && (
-        <section className="reason-card" aria-label="驳回原因">
-          <strong>驳回原因</strong>
+        <section className="reason-card" aria-label={t("reasonsForDenial")}>
+          <strong>{t("reasonsForDenial")}</strong>
           <p>{submission.rejectionReason}</p>
         </section>
       )}
 
-      <details className="metadata-card" aria-label="申请元数据">
-        <summary>版本与来源</summary>
+      <details className="metadata-card" aria-label={t("requestingMetadata")}>
+        <summary>{t("versionSource")}</summary>
         <dl className="metadata-grid">
           <div>
-            <dt>格式兼容性</dt>
+            <dt>{t("formatCompatibility")}</dt>
             <dd>{submission.compatibility}</dd>
           </div>
           <div>
-            <dt>版本</dt>
+            <dt>{t("version4")}</dt>
             <dd title={submission.version}>{versionDisplay}</dd>
           </div>
           <div>
-            <dt>上游提交/版本</dt>
-            <dd>{submission.sourceRevision || "未声明"}</dd>
+            <dt>{t("upstreamSubmissionVersion")}</dt>
+            <dd>{submission.sourceRevision || t("notDeclared")}</dd>
           </div>
           <div>
-            <dt>来源地址</dt>
+            <dt>{t("chile")}</dt>
             <dd>
               {submission.sourceUrl.length === 0 ? (
-                "未声明"
+                t("notDeclared")
               ) : sourceUrl === undefined ? (
                 submission.sourceUrl
               ) : (
@@ -715,22 +734,22 @@ function SubmissionDetail({
             </dd>
           </div>
           <div>
-            <dt>包摘要</dt>
+            <dt>{t("summaryOfThePackage")}</dt>
             <dd title={submission.packageDigest}>{displayDigest(submission.packageDigest)}</dd>
           </div>
           <div>
-            <dt>入口摘要</dt>
+            <dt>{t("summaryOfEntrances")}</dt>
             <dd title={submission.entrypointDigest}>
               {displayDigest(submission.entrypointDigest)}
             </dd>
           </div>
           <div>
-            <dt>创建时间</dt>
-            <dd>{formatDate(submission.createdAt)}</dd>
+            <dt>{t("createdAt")}</dt>
+            <dd>{formatDate(submission.createdAt, t)}</dd>
           </div>
           <div>
-            <dt>更新时间</dt>
-            <dd>{formatDate(submission.updatedAt)}</dd>
+            <dt>{t("updateTime")}</dt>
+            <dd>{formatDate(submission.updatedAt, t)}</dd>
           </div>
         </dl>
       </details>
@@ -738,7 +757,7 @@ function SubmissionDetail({
       <section className="entrypoint-card" aria-label="SKILL.md">
         <div className="section-heading">
           <div>
-            <span className="eyebrow">入口文件</span>
+            <span className="eyebrow">{t("entryDocuments")}</span>
             <h3>SKILL.md</h3>
           </div>
           <span>
@@ -748,22 +767,22 @@ function SubmissionDetail({
         <pre>{submission.entrypointMarkdown}</pre>
       </section>
 
-      <section className="files-card" aria-label="文件清单">
+      <section className="files-card" aria-label={t("listOfDocuments")}>
         <div className="section-heading">
           <div>
-            <span className="eyebrow">包内容</span>
-            <h3>文件清单</h3>
+            <span className="eyebrow">{t("packageContents")}</span>
+            <h3>{t("listOfDocuments")}</h3>
           </div>
-          <span>{submission.files.length} 项</span>
+          <span>{t("entry", submission.files.length)}</span>
         </div>
         <div className="file-table-wrap">
           <table className="admin-table">
             <thead>
               <tr>
-                <th>路径</th>
-                <th>媒体类型</th>
-                <th>大小</th>
-                <th>摘要</th>
+                <th>{t("path")}</th>
+                <th>{t("mediaType")}</th>
+                <th>{t("size")}</th>
+                <th>{t("summary")}</th>
               </tr>
             </thead>
             <tbody>
@@ -796,6 +815,7 @@ export function SkillConsole({
 }: {
   readonly apiClient?: SkillAdminApiContract;
 }) {
+  const { t } = useAdminCopy();
   const [submissions, setSubmissions] = useState<readonly SkillSubmissionViewDto[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
   const [selected, setSelected] = useState<SkillSubmissionViewDto>();
@@ -911,22 +931,25 @@ export function SkillConsole({
   return (
     <main className="admin-page agent-page-wide workspace-page skill-page">
       <WorkspacePageHead
-        title={publicationAccess?.role === "publisher" ? "Skill 自助发布" : "Skill 管理"}
+        title={publicationAccess?.role === "publisher" ? t("skillSelfHelpRelease") : t("skills")}
         description={
           publicationAccess?.role === "publisher"
-            ? `可发布命名空间：${publicationAccess.namespaces.join("、") || "暂无授权"}`
-            : "查看技能包、核对版本并管理发布。"
+            ? t(
+                "publishedNamespace",
+                publicationAccess.namespaces.join("、") || t("noNamespaceAccess"),
+              )
+            : t("viewSkillsPackagesCheckVersions")
         }
         actions={
           <>
-            <Button onClick={() => void loadFirstPage()}>刷新列表</Button>
+            <Button onClick={() => void loadFirstPage()}>{t("refreshList")}</Button>
             <Button
               type="primary"
               aria-expanded={uploadOpen}
               aria-controls="skill-upload-panel"
               onClick={() => setUploadOpen(!uploadOpen)}
             >
-              {uploadOpen ? "收起上传表单" : "上传技能包"}
+              {uploadOpen ? t("closeUploadForm") : t("uploadSkillsPackage")}
             </Button>
           </>
         }
@@ -979,12 +1002,12 @@ export function SkillConsole({
         />
         <section className="detail-region" aria-live="polite">
           {detailLoading && current === undefined ? (
-            <p className="empty-state large">正在加载申请详情…</p>
+            <p className="empty-state large">{t("loadingRequestDetails")}</p>
           ) : current === undefined ? (
             <div className="empty-detail">
               <span aria-hidden="true">◇</span>
-              <h2 className="admin-section-title">选择一个技能</h2>
-              <p>上传技能包，检查预览后即可发布。</p>
+              <h2 className="admin-section-title">{t("chooseASkill")}</h2>
+              <p>{t("uploadSkillsPackagesWhichCan")}</p>
             </div>
           ) : (
             <SubmissionDetail
@@ -1026,8 +1049,11 @@ export function SkillConsole({
         </section>
       </div>
       {publicationAccess?.role === "admin" && apiClient.createNamespace !== undefined && (
-        <details className="skill-access admin-card" aria-label="Skill 命名空间与发布者授权">
-          <summary>命名空间与发布者</summary>
+        <details
+          className="skill-access admin-card"
+          aria-label={t("skylNamespaceAndPublisherAuthorization")}
+        >
+          <summary>{t("namespaceAndPublisher")}</summary>
           <form
             className="create-form"
             onSubmit={(event) => {
@@ -1042,7 +1068,7 @@ export function SkillConsole({
             }}
           >
             <label>
-              新建命名空间
+              {t("newNamespace")}
               <input
                 required
                 maxLength={63}
@@ -1051,10 +1077,10 @@ export function SkillConsole({
                 onChange={(event) => setNewNamespace(event.target.value)}
               />
             </label>
-            <Button htmlType="submit">创建命名空间</Button>
+            <Button htmlType="submit">{t("createNamespace")}</Button>
           </form>
           {managedNamespaces.map((namespace) => (
-            <section key={namespace.namespace} aria-label={`${namespace.namespace} 发布者`}>
+            <section key={namespace.namespace} aria-label={t("publisher2", namespace.namespace)}>
               <h3>{namespace.namespace}</h3>
               {namespace.publishers.map((publisher) => (
                 <p key={publisher.userId}>
@@ -1067,7 +1093,7 @@ export function SkillConsole({
                         .catch((reason: unknown) => setError(presentError(reason)))
                     }
                   >
-                    撤销授权
+                    {t("unauthorized")}
                   </Button>
                 </p>
               ))}
@@ -1085,7 +1111,7 @@ export function SkillConsole({
                 }}
               >
                 <label>
-                  发布者用户 ID
+                  {t("publisherUserId")}
                   <input
                     required
                     maxLength={128}
@@ -1093,7 +1119,7 @@ export function SkillConsole({
                     onChange={(event) => setPublisherUserId(event.target.value)}
                   />
                 </label>
-                <Button htmlType="submit">授权发布</Button>
+                <Button htmlType="submit">{t("authorizedPublication")}</Button>
               </form>
             </section>
           ))}
@@ -1107,82 +1133,84 @@ const { Content, Header, Sider } = Layout;
 
 const PLATFORM_SUBMENU_KEY = "platform-management";
 
-const platformNavigationItems: NonNullable<MenuProps["items"]> = [
-  { key: "/overview", icon: <DashboardOutlined />, label: "概览驾驶舱" },
-  { key: "/analytics", icon: <BarChartOutlined />, label: "数据运营" },
-  { key: "/users", icon: <TeamOutlined />, label: "用户管理" },
-  { key: "/memory", icon: <BulbOutlined />, label: "记忆服务" },
-  { key: "/sandboxes", icon: <ContainerOutlined />, label: "沙箱服务" },
-  { key: "/access-tokens", icon: <IdcardOutlined />, label: "后台访问令牌" },
-  { key: "/settings", icon: <ControlOutlined />, label: "运行设置" },
-  { key: "/audits", icon: <AuditOutlined />, label: "操作审计" },
+const platformNavigationItems = (t: AdminTranslate = zh): NonNullable<MenuProps["items"]> => [
+  { key: "/overview", icon: <DashboardOutlined />, label: t("overview2") },
+  { key: "/analytics", icon: <BarChartOutlined />, label: t("analytics") },
+  { key: "/users", icon: <TeamOutlined />, label: t("users") },
+  { key: "/memory", icon: <BulbOutlined />, label: t("memory2") },
+  { key: "/sandboxes", icon: <ContainerOutlined />, label: t("sandboxes") },
+  { key: "/access-tokens", icon: <IdcardOutlined />, label: t("adminAccessTokens") },
+  { key: "/settings", icon: <ControlOutlined />, label: t("runtimeSettings") },
+  { key: "/audits", icon: <AuditOutlined />, label: t("auditLog") },
 ];
 
-const PLATFORM_MENU_KEYS = new Set(
-  platformNavigationItems
-    .map((item) => (item && "key" in item ? String(item.key) : ""))
-    .filter(Boolean),
-);
+const PLATFORM_MENU_KEYS = (t: AdminTranslate = zh) =>
+  new Set(
+    platformNavigationItems(t)
+      .map((item) => (item && "key" in item ? String(item.key) : ""))
+      .filter(Boolean),
+  );
 
 function buildAdminNavigation(
   controlAccess: boolean,
   publicationAccess: boolean,
   userAppEnabled: boolean,
+  t: AdminTranslate = zh,
 ): NonNullable<MenuProps["items"]> {
   if (!controlAccess) {
     return publicationAccess
-      ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: "Skill 管理" }]
+      ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: t("skills") }]
       : [];
   }
   return [
     {
       key: "/start",
       icon: <CompassOutlined />,
-      label: "开始使用",
+      label: t("getStarted"),
     },
     {
       type: "group",
-      label: "构建",
+      label: t("build"),
       children: [
-        { key: "/models", icon: <ClusterOutlined />, label: "模型服务" },
-        { key: "/agent-definitions", icon: <RobotOutlined />, label: "Agent 管理" },
+        { key: "/models", icon: <ClusterOutlined />, label: t("models") },
+        { key: "/agent-definitions", icon: <RobotOutlined />, label: t("agents") },
         ...(publicationAccess
-          ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: "Skill 管理" }]
+          ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: t("skills") }]
           : []),
-        { key: "/web-tools", icon: <SearchOutlined />, label: "网页工具" },
-        { key: "/external-tools", icon: <ToolOutlined />, label: "外部工具" },
+        { key: "/web-tools", icon: <SearchOutlined />, label: t("webTools") },
+        { key: "/external-tools", icon: <ToolOutlined />, label: t("externalTools") },
       ],
     },
     {
       type: "group",
-      label: "验证",
+      label: t("authentication"),
       children: [
         {
           key: "/evaluations",
           icon: <ExperimentOutlined aria-hidden="true" />,
-          label: "评测",
-          ...{ "aria-label": "评测" },
+          label: t("evaluations"),
+          ...{ "aria-label": t("evaluations") },
         },
         { key: "/playground", icon: <PlayCircleOutlined />, label: "Playground" },
       ],
     },
     {
       type: "group",
-      label: "上线与运行",
+      label: t("publishingAndRuns"),
       children: [
         {
           key: "/user-app",
           icon: <GlobalOutlined />,
           label: (
             <span className="platform-nav-user-app-label">
-              <span>用户端</span>
+              <span>{t("userApp")}</span>
               <span className={`platform-nav-pill ${userAppEnabled ? "is-on" : "is-off"}`}>
-                {userAppEnabled ? "已开启" : "已关闭"}
+                {userAppEnabled ? t("on") : t("off")}
               </span>
             </span>
           ),
         },
-        { key: "/runs", icon: <LineChartOutlined />, label: "运行记录" },
+        { key: "/runs", icon: <LineChartOutlined />, label: t("runs") },
         { key: "/integration-api-keys", icon: <KeyOutlined />, label: "API Key" },
         { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: "Webhook" },
       ],
@@ -1190,34 +1218,34 @@ function buildAdminNavigation(
     {
       key: PLATFORM_SUBMENU_KEY,
       icon: <SettingOutlined />,
-      label: "平台管理",
-      children: platformNavigationItems,
+      label: t("platform"),
+      children: platformNavigationItems(t),
     },
   ];
 }
 
-const pageTitles: Readonly<Record<string, string>> = {
-  "/start": "开始使用",
-  "/user-app": "用户端",
-  "/overview": "概览驾驶舱",
-  "/analytics": "数据运营",
-  "/external-tools": "外部工具",
-  "/web-tools": "网页工具",
+const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> => ({
+  "/start": t("getStarted"),
+  "/user-app": t("userApp"),
+  "/overview": t("overview2"),
+  "/analytics": t("analytics"),
+  "/external-tools": t("externalTools"),
+  "/web-tools": t("webTools"),
   "/integration-api-keys": "API Key",
   "/integration-webhooks": "Webhook",
   "/playground": "Playground",
-  "/evaluations": "评测",
-  "/agent-definitions": "Agent 管理",
-  "/runs": "运行记录",
-  "/users": "用户管理",
-  "/access-tokens": "后台访问令牌",
-  "/models": "模型服务",
-  "/memory": "记忆服务",
-  "/sandboxes": "沙箱服务",
-  "/skills": "Skill 管理",
-  "/audits": "操作审计",
-  "/settings": "运行设置",
-};
+  "/evaluations": t("evaluations"),
+  "/agent-definitions": t("agents"),
+  "/runs": t("runs"),
+  "/users": t("users"),
+  "/access-tokens": t("adminAccessTokens"),
+  "/models": t("models"),
+  "/memory": t("memory2"),
+  "/sandboxes": t("sandboxes"),
+  "/skills": t("skills"),
+  "/audits": t("auditLog"),
+  "/settings": t("runtimeSettings"),
+});
 
 /** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
 function navigationKey(pathname: string): string {
@@ -1624,6 +1652,7 @@ function AdminPlatform({
   /** 仅真实管理台提供；注入客户端的测试与嵌入场景不渲染退出入口。 */
   readonly onLogout?: () => void;
 }) {
+  const { t } = useAdminCopy();
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -1697,17 +1726,17 @@ function AdminPlatform({
   }, [activeControlApi, apiClient, permissionRetry]);
   const activeKey = navigationKey(location.pathname);
   const { configuration: branding } = useBranding();
-  const pageTitle = pageTitles[activeKey] ?? "开始使用";
+  const pageTitle = pageTitles(t)[activeKey] ?? t("getStarted");
   const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLDivElement | null>(null);
   const agentDetail = /^\/agent-definitions\/[^/]+\/?$/u.test(location.pathname);
   const customName = branding.productName !== "Hoox";
 
   const [openKeys, setOpenKeys] = useState<string[]>(() =>
-    PLATFORM_MENU_KEYS.has(activeKey) ? [PLATFORM_SUBMENU_KEY] : [],
+    PLATFORM_MENU_KEYS().has(activeKey) ? [PLATFORM_SUBMENU_KEY] : [],
   );
 
   useEffect(() => {
-    if (PLATFORM_MENU_KEYS.has(activeKey)) {
+    if (PLATFORM_MENU_KEYS().has(activeKey)) {
       setOpenKeys((current) =>
         current.includes(PLATFORM_SUBMENU_KEY) ? current : [...current, PLATFORM_SUBMENU_KEY],
       );
@@ -1715,13 +1744,13 @@ function AdminPlatform({
   }, [activeKey]);
 
   useEffect(() => {
-    document.title = `${pageTitle} · ${branding.productName} 管理后台`;
-  }, [branding.productName, pageTitle]);
+    document.title = t("administrationBackstage", pageTitle, branding.productName);
+  }, [branding.productName, pageTitle, t]);
 
   if (!permissionsReady) {
     return (
       <main className="admin-login-required" aria-live="polite">
-        正在确认后台权限…
+        {t("confirmingBackgroundPrivileges")}
       </main>
     );
   }
@@ -1729,8 +1758,10 @@ function AdminPlatform({
   if (permissionError) {
     return (
       <main className="admin-login-required" role="alert">
-        <p>无法确认后台权限，未加载管理功能。</p>
-        <Button onClick={() => setPermissionRetry((value) => value + 1)}>重试权限查询</Button>
+        <p>{t("somethingWentWrongPleaseTry8")}</p>
+        <Button onClick={() => setPermissionRetry((value) => value + 1)}>
+          {t("retryPermissionQuery")}
+        </Button>
       </main>
     );
   }
@@ -1738,20 +1769,25 @@ function AdminPlatform({
   if (!controlAccess && !publicationAccess) {
     return (
       <main className="admin-login-required" role="alert">
-        当前账号没有可用的后台管理权限。
+        {t("theCurrentAccountDoesNot4")}
         {onLogout !== undefined && (
           <button type="button" className="installation-logout" onClick={onLogout}>
-            退出登录
+            {t("exitLogin")}
           </button>
         )}
       </main>
     );
   }
 
-  const allowedNavigation = buildAdminNavigation(controlAccess, publicationAccess, userAppEnabled);
+  const allowedNavigation = buildAdminNavigation(
+    controlAccess,
+    publicationAccess,
+    userAppEnabled,
+    t,
+  );
   const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
   const actorDisplayName = resolveAdminActorDisplayName(access?.actor);
-  const actorRoleLabel = controlAccess ? "平台管理员" : "Skill 发布者";
+  const actorRoleLabel = controlAccess ? t("platformAdministrator") : t("skillPublisher");
 
   return (
     <Layout className="platform-admin-shell">
@@ -1767,7 +1803,7 @@ function AdminPlatform({
         <button
           type="button"
           className="platform-logo"
-          aria-label="返回管理后台首页"
+          aria-label={t("goBackToManagingThe")}
           onClick={() => navigate(fallbackPath)}
         >
           <BrandLogo
@@ -1788,7 +1824,9 @@ function AdminPlatform({
           {!collapsed && (
             <span className="platform-logo-copy">
               {customName && <strong>{branding.productName}</strong>}
-              {!branding.productName.endsWith("管理后台") && <small>管理后台</small>}
+              {!branding.productName.endsWith(legacy("adminConsole2")) && (
+                <small>{t("adminConsole2")}</small>
+              )}
             </span>
           )}
         </button>
@@ -1814,20 +1852,20 @@ function AdminPlatform({
       <Layout className="platform-main-layout">
         <Header className="platform-header">
           <div className="platform-header-leading">
-            <Tooltip title={collapsed ? "展开导航" : "收起导航"}>
+            <Tooltip title={collapsed ? t("expandNavigation") : t("closeTheNavigation")}>
               <Button
                 type="text"
                 className="platform-collapse-button"
-                aria-label={collapsed ? "展开导航" : "收起导航"}
+                aria-label={collapsed ? t("expandNavigation") : t("closeTheNavigation")}
                 icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
                 onClick={() => setCollapsed((value) => !value)}
               />
             </Tooltip>
             <div className="platform-page-context">
               {location.pathname === "/overview" ? (
-                <nav className="platform-breadcrumb" aria-label="面包屑">
+                <nav className="platform-breadcrumb" aria-label={t("breadCrumbs")}>
                   <button type="button" onClick={() => navigate("/start")}>
-                    开始使用
+                    {t("getStarted")}
                   </button>
                   <span aria-hidden="true">/</span>
                   <strong>{pageTitle}</strong>
@@ -1841,19 +1879,20 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
+            <LanguageSwitch />
             <select
               className="platform-theme-toggle"
-              aria-label="外观"
+              aria-label={t("appearance")}
               value={themePreference}
               onChange={(event) => onChooseTheme(event.target.value as ThemePreference)}
             >
-              <option value="system">跟随系统</option>
-              <option value="light">日间</option>
-              <option value="dark">夜间</option>
+              <option value="system">{t("system")}</option>
+              <option value="light">{t("light")}</option>
+              <option value="dark">{t("dark")}</option>
             </select>
             {userAppEnabled ? (
-              <a className="platform-workbench-link" href="/app" title="前往自带用户端（/app）">
-                <span>打开用户端</span>
+              <a className="platform-workbench-link" href="/app" title={t("goToYourOwnUser")}>
+                <span>{t("openUserApp")}</span>
                 <ExportOutlined aria-hidden="true" />
               </a>
             ) : (
@@ -1861,9 +1900,9 @@ function AdminPlatform({
                 type="button"
                 className="platform-workbench-link is-disabled"
                 onClick={() => navigate("/user-app")}
-                title="自带用户端已关闭，访问 /app 与 / 将返回 404"
+                title={t("selfCarriedUserClosedAccess")}
               >
-                <span>用户端已关闭</span>
+                <span>{t("userClosed")}</span>
               </button>
             )}
             <span className="platform-operator" title={access?.actor?.email}>
@@ -1879,7 +1918,7 @@ function AdminPlatform({
             </span>
             {onLogout !== undefined && (
               <button type="button" className="installation-logout" onClick={onLogout}>
-                退出登录
+                {t("exitLogin")}
               </button>
             )}
           </div>
@@ -2124,6 +2163,7 @@ export function App({
   /** 仅用于注入客户端的内存路由（测试与嵌入）；真实管理台以浏览器地址为准。 */
   readonly initialPath?: string;
 }) {
+  const { t, locale } = useAdminCopy();
   const { configuration: branding } = useBranding();
   const [themePreference, setThemePreference] = useState(readThemePreference);
   const [systemDark, setSystemDark] = useState(
@@ -2189,12 +2229,18 @@ export function App({
         storeAdminSession();
         window.location.reload();
       } catch {
-        window.alert("退出失败，请检查连接后重试。");
+        window.alert(t("exitFailedCheckTheConnection"));
       }
     })();
   };
   const platform = (
-    <ConfigProvider theme={antdTheme} button={{ autoInsertSpace: false }}>
+    <ConfigProvider
+      locale={
+        (locale === "en" ? enUS : zhCN) as unknown as NonNullable<ConfigProviderProps["locale"]>
+      }
+      theme={antdTheme}
+      button={{ autoInsertSpace: false }}
+    >
       <AntApp>
         <QueryClientProvider client={queryClient}>
           {typeof window !== "undefined" &&
@@ -2217,18 +2263,15 @@ export function App({
     </ConfigProvider>
   );
 
-  const basename = browserRouterBasename(import.meta.env.BASE_URL);
+  const basename = browserRouterBasename(import.meta.env.BASE_URL, t);
 
   if (apiClient === undefined && controlApi === undefined && readAdminAccessToken() === undefined) {
     return (
-      <main className="admin-login-required" aria-label="后台登录提示">
+      <main className="admin-login-required" aria-label={t("backstageLoginHints")}>
         <section>
           <p className="eyebrow">{branding.productName} Admin</p>
-          <h1>请先登录 {branding.productName} 管理后台</h1>
-          <p>
-            后台不再使用浏览器 Basic 密码框；仅平台管理员的有效 {branding.productName}{" "}
-            会话可以调用后台接口。
-          </p>
+          <h1>{t("pleaseLogInFirstTo", branding.productName)}</h1>
+          <p>{t("backstageNoLongerUsesThe", branding.productName, " ")}</p>
           <a
             href={
               import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
@@ -2236,7 +2279,7 @@ export function App({
                 : "/admin/"
             }
           >
-            前往管理员登录
+            {t("goToAdministratorLogin")}
           </a>
         </section>
       </main>

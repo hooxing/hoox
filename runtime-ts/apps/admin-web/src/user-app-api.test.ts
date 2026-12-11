@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { legacy } from "./i18n/message.js";
 import { AdminApiError } from "./api.js";
 import {
   isBoundToUserAppConflict,
@@ -33,8 +34,11 @@ describe("用户端配置冲突判定", () => {
 });
 
 describe("用户端功能开关名称", () => {
-  it("五项开关名称与用户端一致，并且只在 user-app-api.ts 中以字面量声明", () => {
-    expect(USER_APP_FEATURE_LABELS).toEqual({
+  it("五项开关名称与用户端一致，并且通过共享词表取值", () => {
+    const labels = Object.fromEntries(
+      Object.entries(USER_APP_FEATURE_LABELS).map(([name, key]) => [name, legacy(key)]),
+    );
+    expect(labels).toEqual({
       teams: "团队",
       personalization: "个性化",
       cloudDrive: "云盘",
@@ -48,10 +52,10 @@ describe("用户端功能开关名称", () => {
       .filter((name) => {
         const source = readFileSync(join(srcDir, name), "utf8");
         // 同时覆盖带引号的字面量与 JSX 文本节点（如 <strong>团队</strong>）。
-        return Object.values(USER_APP_FEATURE_LABELS).some(
+        return Object.values(labels).some(
           (label) => source.includes(`"${label}"`) || source.includes(`>${label}<`),
         );
       });
-    expect(owners).toEqual(["user-app-api.ts"]);
+    expect(owners).toEqual([]);
   });
 });

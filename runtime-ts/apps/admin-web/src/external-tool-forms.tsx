@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { AdminHttpToolPreview, AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
@@ -7,14 +8,15 @@ import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
 import type { ExternalToolApiContract } from "./control-api.js";
 
-function errorText(error: unknown) {
+function errorText(error: unknown, t: AdminTranslate = zh) {
   if (error instanceof AdminApiError && error.status === 400) {
-    return "提交内容不符合要求，请检查字段。";
+    return t("ifTheSubmissionDoesNot2");
   }
-  return adminErrorMessage(error);
+  return adminErrorMessage(error, t);
 }
 
 export function useToolAction() {
+  const { t } = useAdminCopy();
   const lock = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -26,7 +28,7 @@ export function useToolAction() {
     try {
       await action();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorText(reason, t));
     } finally {
       lock.current = false;
       setPending(false);
@@ -46,6 +48,7 @@ export function McpSettingsForm({
   onSave: (settings: AdminMcpDraftSettings) => Promise<void>;
   onCancel: () => void;
 }) {
+  const { t } = useAdminCopy();
   const formId = useId();
   const action = useToolAction();
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -67,24 +70,24 @@ export function McpSettingsForm({
   return (
     <section className="admin-page agent-page-wide workspace-page external-page external-form-page">
       <WorkspacePageHead
-        title={draft ? "编辑 MCP 草稿" : "新建 MCP 草稿"}
-        description="填写服务地址和工具的访问范围，保存后可验证连接。"
+        title={draft ? t("editMcpDraft") : t("newMcpDraft")}
+        description={t("fillsOutTheServiceAddress")}
         parent={{
-          label: draft?.displayName ?? "外部工具",
+          label: draft?.displayName ?? t("externalTools"),
           onBack: onCancel,
           disabled: action.pending,
         }}
         actions={
           <Button type="primary" htmlType="submit" form={formId} loading={action.pending}>
-            保存草稿
+            {t("saveDraft")}
           </Button>
         }
       />{" "}
-      <Card title="连接设置">
+      <Card title={t("connectionSettings")}>
         <form id={formId} onSubmit={submit}>
           <fieldset className="tool-form-fields" disabled={action.pending}>
             <label htmlFor={`${formId}-displayName`} className="agent-field">
-              <span>显示名称</span>
+              <span>{t("displayName")}</span>
               <Input
                 id={`${formId}-displayName`}
                 name="displayName"
@@ -94,7 +97,7 @@ export function McpSettingsForm({
               />
             </label>
             <label htmlFor={`${formId}-serverName`} className="agent-field">
-              <span>服务标识</span>
+              <span>{t("serviceIdentification")}</span>
               <Input
                 id={`${formId}-serverName`}
                 name="serverName"
@@ -102,10 +105,10 @@ export function McpSettingsForm({
                 pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}"
                 defaultValue={draft?.serverName}
               />
-              <small>用英文标记服务来源，例如 docs。工具名称会带上这个标识。</small>
+              <small>{t("markTheServiceSourceIn")}</small>
             </label>
             <label htmlFor={`${formId}-endpoint`} className="agent-field">
-              <span>HTTPS 端点</span>
+              <span>{t("httpsEnd")}</span>
               <Input
                 id={`${formId}-endpoint`}
                 name="endpoint"
@@ -117,15 +120,13 @@ export function McpSettingsForm({
                 defaultValue={draft?.endpoint}
                 placeholder="https://mcp.example.invalid/tools"
               />
-              {draft?.credentialConfigured && (
-                <small>此端点已绑定凭据。请先清除草稿凭据，再修改端点。</small>
-              )}
+              {draft?.credentialConfigured && <small>{t("thisEndpointIsTiedTo")}</small>}
             </label>
             <details className="tool-advanced">
-              <summary>高级连接设置</summary>
+              <summary>{t("advancedConnectionSettings")}</summary>
               <Space wrap>
                 <label htmlFor={`${formId}-timeoutMs`} className="agent-field">
-                  <span>超时（毫秒）</span>
+                  <span>{t("timeoutMs")}</span>
                   <Input
                     type="number"
                     id={`${formId}-timeoutMs`}
@@ -137,7 +138,7 @@ export function McpSettingsForm({
                   />
                 </label>
                 <label htmlFor={`${formId}-maxResponseBytes`} className="agent-field">
-                  <span>响应上限（字节）</span>
+                  <span>{t("responseCapBytes")}</span>
                   <Input
                     type="number"
                     id={`${formId}-maxResponseBytes`}
@@ -151,20 +152,20 @@ export function McpSettingsForm({
               </Space>
             </details>
             <label className="agent-field">
-              <span>工具可以执行的操作</span>
+              <span>{t("toolExecutions")}</span>
               <select name="sideEffect" defaultValue={draft?.sideEffect ?? "write"}>
-                <option value="read_only">只读</option>
-                <option value="write">写入或更新数据</option>
-                <option value="destructive">删除或覆盖数据</option>
+                <option value="read_only">{t("readOnly")}</option>
+                <option value="write">{t("writeOrUpdateData")}</option>
+                <option value="destructive">{t("removeOrOverwriteData")}</option>
               </select>
-              <small>按工具实际能做的操作选择，供调用方判断风险。</small>
+              <small>{t("riskIsJudgedByThe")}</small>
             </label>
             <label>
-              <input type="checkbox" name="idempotent" defaultChecked={draft?.idempotent} />{" "}
-              重复提交不会重复执行。仅当服务能保证这一点时勾选。
+              <input type="checkbox" name="idempotent" defaultChecked={draft?.idempotent} />
+              {t("repeatedSubmissionOfWillNot", " ")}
             </label>
             {!draft && (
-              <Typography.Text type="secondary">保存草稿后可单独写入凭据。</Typography.Text>
+              <Typography.Text type="secondary">{t("savesTheDraftAndCan")}</Typography.Text>
             )}
             {action.error && <Alert type="error" title={action.error} />}
           </fieldset>
@@ -175,6 +176,7 @@ export function McpSettingsForm({
 }
 
 export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
+  const { t } = useAdminCopy();
   const [mode, setMode] = useState<"endpoint" | "openapi">("endpoint");
   const [preview, setPreview] = useState<AdminHttpToolPreview>();
   const navigate = useNavigate();
@@ -189,7 +191,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
       object = JSON.parse(value(data, "json"));
       if (!object || typeof object !== "object" || Array.isArray(object)) throw new TypeError();
     } catch {
-      action.setError("请输入有效的 JSON 对象。");
+      action.setError(t("pleaseEnterAValidJson"));
       return;
     }
     const common = {
@@ -215,16 +217,16 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
   return (
     <div className="admin-page agent-page-wide workspace-page external-page external-form-page">
       <WorkspacePageHead
-        title="HTTP 工具预览"
-        description="检查工具声明与参数格式。预览结果仅供核对，无法加入 Agent。"
-        parent={{ label: "外部工具", onBack: () => navigate("/external-tools") }}
+        title={t("previewOfHttpTools")}
+        description={t("checksToolStatementsAndArgument")}
+        parent={{ label: t("externalTools"), onBack: () => navigate("/external-tools") }}
         actions={
           <Button type="primary" htmlType="submit" form={formId} loading={action.pending}>
-            生成预览
+            {t("generatePreview")}
           </Button>
         }
       />{" "}
-      <Card title="工具声明">
+      <Card title={t("toolStatement")}>
         <form
           id={formId}
           onSubmit={submit}
@@ -235,27 +237,27 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
         >
           <fieldset className="tool-form-fields" disabled={action.pending}>
             <label className="agent-field">
-              <span>声明方式</span>
+              <span>{t("formOfDeclaration")}</span>
               <select
                 value={mode}
                 onChange={(e) => setMode(e.target.value === "openapi" ? "openapi" : "endpoint")}
               >
-                <option value="endpoint">单个端点</option>
-                <option value="openapi">OpenAPI 片段</option>
+                <option value="endpoint">{t("singleEnd")}</option>
+                <option value="openapi">{t("openapiSnippet")}</option>
               </select>
             </label>
             <label htmlFor={`${formId}-toolName`} className="agent-field">
-              <span>工具名称</span>
+              <span>{t("toolName")}</span>
               <Input id={`${formId}-toolName`} name="toolName" required maxLength={64} />
             </label>
             <label htmlFor={`${formId}-description`} className="agent-field">
-              <span>工具描述</span>
+              <span>{t("toolDescription")}</span>
               <Input id={`${formId}-description`} name="description" maxLength={2048} />
             </label>
             {mode === "endpoint" && (
               <>
                 <label htmlFor={`${formId}-endpoint`} className="agent-field">
-                  <span>HTTPS 端点</span>
+                  <span>{t("httpsEnd")}</span>
                   <Input
                     id={`${formId}-endpoint`}
                     name="endpoint"
@@ -265,7 +267,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
                   />
                 </label>
                 <label className="agent-field">
-                  <span>HTTP 方法</span>
+                  <span>{t("httpMethod")}</span>
                   <select name="method">
                     <option>GET</option>
                     <option>POST</option>
@@ -274,7 +276,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               </>
             )}
             <label htmlFor={`${formId}-json`} className="agent-field">
-              <span>{mode === "openapi" ? "OpenAPI 片段" : "参数 Schema"}（JSON）</span>
+              <span>{mode === "openapi" ? t("openapiSnippet") : t("parameterSchema")}（JSON）</span>
               <Input.TextArea
                 key={mode}
                 id={`${formId}-json`}
@@ -299,7 +301,7 @@ export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
               {preview.method} {preview.endpoint}
             </strong>
             <span>{preview.description}</span>
-            <span>参数 Schema 摘要：{preview.inputSchemaDigest}</span>
+            <span>{t("parametersSchemaSummary", preview.inputSchemaDigest)}</span>
             <pre>{JSON.stringify(preview.inputSchema, null, 2)}</pre>
           </div>
         </Card>

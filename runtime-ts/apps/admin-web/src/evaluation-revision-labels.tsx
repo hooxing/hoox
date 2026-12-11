@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { EllipsisOutlined } from "@ant-design/icons";
 import type { AdminAgentRevisionHistory } from "@hoox/protocol";
 import { useQueries } from "@tanstack/react-query";
@@ -11,11 +12,13 @@ export type RevisionStatus = AgentRevisionSummaryItem["status"];
 
 export const DEFAULT_REVISION_NOTES_MAX_LENGTH = 20;
 
-export const revisionStatusLabels: Readonly<Record<RevisionStatus, string>> = {
-  draft: "草稿",
-  published: "已发布",
-  revoked: "已撤销",
-};
+export const revisionStatusLabels = (
+  t: AdminTranslate = zh,
+): Readonly<Record<RevisionStatus, string>> => ({
+  draft: t("draft"),
+  published: t("published"),
+  revoked: t("revoked"),
+});
 
 export interface RevisionLabelEntry {
   readonly revisionId: string;
@@ -109,33 +112,36 @@ export function lookupRevisionLabel(
   return map.get(revisionMapKey(definitionId, revisionId));
 }
 
-export function formatRevisionLabel({
-  info,
-  fallbackStatus,
-  maxNotesLength = DEFAULT_REVISION_NOTES_MAX_LENGTH,
-}: {
-  readonly info?: RevisionLabelEntry | undefined;
-  readonly fallbackStatus?: RevisionStatus | undefined;
-  readonly maxNotesLength?: number | undefined;
-}): string {
+export function formatRevisionLabel(
+  {
+    info,
+    fallbackStatus,
+    maxNotesLength = DEFAULT_REVISION_NOTES_MAX_LENGTH,
+  }: {
+    readonly info?: RevisionLabelEntry | undefined;
+    readonly fallbackStatus?: RevisionStatus | undefined;
+    readonly maxNotesLength?: number | undefined;
+  },
+  t: AdminTranslate = zh,
+): string {
   const parts: string[] = [];
   if (info !== undefined) {
-    parts.push(`第 ${info.sequenceNumber} 版`);
+    parts.push(t("agentDefinitionsLabel2", info.sequenceNumber));
     const notes = truncateVersionNotes(info.versionNotes, maxNotesLength);
     if (notes !== undefined) parts.push(notes);
-    parts.push(revisionStatusLabels[info.status]);
+    parts.push(revisionStatusLabels(t)[info.status]);
     return parts.join(" · ");
   }
-  parts.push("未知版本");
+  parts.push(t("unknownVersion"));
   if (fallbackStatus !== undefined) {
-    parts.push(revisionStatusLabels[fallbackStatus]);
+    parts.push(revisionStatusLabels(t)[fallbackStatus]);
   }
   return parts.join(" · ");
 }
 
-export function formatRevisionTooltip(info?: RevisionLabelEntry): string {
+export function formatRevisionTooltip(info?: RevisionLabelEntry, t: AdminTranslate = zh): string {
   const notes = normalizeVersionNotes(info?.versionNotes);
-  return notes ? `版本说明：${notes}` : "";
+  return notes ? t("versionCaption", notes) : "";
 }
 
 /**
@@ -185,7 +191,7 @@ export function RevisionLabel({
   fallbackStatus,
   batchId,
   copyValue,
-  copyLabel = "复制 Revision ID",
+  copyLabel,
   maxNotesLength,
   showCopy = true,
   className,
@@ -201,8 +207,9 @@ export function RevisionLabel({
   readonly showCopy?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
-  const label = formatRevisionLabel({ info, fallbackStatus, maxNotesLength });
-  const tooltipText = formatRevisionTooltip(info);
+  const { t } = useAdminCopy();
+  const label = formatRevisionLabel({ info, fallbackStatus, maxNotesLength }, t);
+  const tooltipText = formatRevisionTooltip(info, t);
   const copyTarget = copyValue ?? revisionId;
 
   return (
@@ -215,8 +222,8 @@ export function RevisionLabel({
           trigger={["click"]}
           menu={{
             items: [
-              { key: "revision", label: copyLabel },
-              ...(batchId ? [{ key: "batch", label: "复制批次 ID" }] : []),
+              { key: "revision", label: copyLabel ?? t("copyRevisionId") },
+              ...(batchId ? [{ key: "batch", label: t("copyBatchId") }] : []),
             ],
             onClick: ({ key, domEvent }) => {
               domEvent.stopPropagation();
@@ -225,9 +232,9 @@ export function RevisionLabel({
               void (async () => {
                 try {
                   await navigator.clipboard.writeText(id);
-                  void message.success("已复制");
+                  void message.success(t("copied2"));
                 } catch {
-                  void message.error("复制失败，请重试。");
+                  void message.error(t("copyFailedPleaseTryAgain"));
                 }
               })();
             },
@@ -236,7 +243,7 @@ export function RevisionLabel({
           <button
             type="button"
             className="eval-revision-copy-btn"
-            aria-label="复制标识"
+            aria-label={t("copyIdentification")}
             onClick={(event) => event.stopPropagation()}
           >
             <EllipsisOutlined />

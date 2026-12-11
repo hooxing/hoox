@@ -608,6 +608,14 @@ jobs:
       - name: 运行管理后台浏览器用例
         run: pnpm test:admin-web:browser
 
+      - name: 上传管理后台英文截图
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: admin-english-screenshots
+          path: .tmp/admin-web-browser-results/**/admin-en-*.png
+          include-hidden-files: true
+
       - name: 输出失败用例的页面快照（仅文本）
         if: ${{ failure() }}
         # error-context.md 只包含 Playwright 记录的可访问性快照与错误，便于定位渲染状态；不输出截图或 trace。

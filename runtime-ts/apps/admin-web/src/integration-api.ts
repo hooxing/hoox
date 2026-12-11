@@ -1,3 +1,4 @@
+import { legacy } from "./i18n/message.js";
 import type {
   ApiKeyDto,
   CreateApiKeyRequest,
@@ -22,17 +23,17 @@ export class IntegrationApi {
       credentials: "same-origin",
       cache: "no-store",
     }).catch(() => {
-      throw new AdminApiError("无法读取 Tenant 列表。", 0, true);
+      throw new AdminApiError(legacy("somethingWentWrongPleaseTry16"), 0, true);
     });
     if (!response.ok)
       throw new AdminApiError(
-        "仅平台管理员可读取 Tenant 列表。",
+        legacy("onlyThePlatformAdministratorCan"),
         response.status,
         response.status >= 500,
       );
     const body: unknown = await response.json().catch(() => undefined);
     if (typeof body !== "object" || body === null || !("data" in body))
-      throw new AdminApiError("后台控制服务返回了无法识别的数据。", 502, true);
+      throw new AdminApiError(legacy("backstageControlReturnedUndetectableData"), 502, true);
     return (body as { data: { items: readonly IntegrationTenantDto[] } }).data.items;
   }
 
@@ -59,22 +60,22 @@ export class IntegrationApi {
         },
       );
     } catch {
-      throw new AdminApiError("无法确认操作结果，请刷新列表核对，不要重复提交。", 0, true);
+      throw new AdminApiError(legacy("somethingWentWrongPleaseTry17"), 0, true);
     }
     if (!response.ok) {
       const message =
         response.status === 401 || response.status === 403
-          ? "仅平台管理员可管理接入配置。"
+          ? legacy("onlyPlatformAdministratorsCanManage")
           : response.status === 404
-            ? "Tenant 或接入配置不存在。"
+            ? legacy("tenantOrAccessConfigurationDoes")
             : response.status === 400
-              ? "配置不符合要求，请检查作用域、到期时间和公网 HTTPS 地址。"
-              : "无法确认操作结果，请刷新列表核对，不要重复提交。";
+              ? legacy("theConfigurationDoesNotMeet")
+              : legacy("somethingWentWrongPleaseTry17");
       throw new AdminApiError(message, response.status, response.status >= 500);
     }
     const body: unknown = await response.json().catch(() => undefined);
     if (typeof body !== "object" || body === null || !("data" in body)) {
-      throw new AdminApiError("无法确认操作结果，请刷新列表核对，不要重复提交。", 502, true);
+      throw new AdminApiError(legacy("somethingWentWrongPleaseTry17"), 502, true);
     }
     return (body as { data: T }).data;
   }

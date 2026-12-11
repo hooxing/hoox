@@ -2645,6 +2645,12 @@
   .agent-versions-workspace .ant-card-head-title {
     white-space: normal;
   }
+  .agent-versions-workspace .ant-card-head-title {
+    flex-basis: 100%;
+  }
+  .agent-versions-workspace .ant-card-extra {
+    margin-inline-start: 0;
+  }
   .agent-col-stack .ant-card-extra,
   .agent-versions-workspace .ant-card-extra {
     max-width: 100%;

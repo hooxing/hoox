@@ -2,6 +2,7 @@ import type { MessagePattern } from "@hoox/ui-theme/locale";
 import type { zhCN } from "./zh-CN.js";
 
 export const en = {
+  unavailableSkillName: "Skill name unavailable",
   sandboxBrowserVerified: "The sandbox browser template passed its checks.",
   sandboxBrowserTemplateMissing:
     "Configure a sandbox template with a browser installed and run its checks.",

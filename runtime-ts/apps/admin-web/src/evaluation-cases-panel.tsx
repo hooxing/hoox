@@ -1018,7 +1018,7 @@ export function EvaluationCasesPanel({
                             <strong>{draft.name}</strong>
                           )}
                           <div className="eval-redesign-muted-line eval-mono">
-                            {item.caseId}
+                            <Identifier value={item.caseId} />
                             {isRetired && (
                               <Tag color="error" style={{ marginLeft: 6 }}>
                                 {t("toBeRemoved")}

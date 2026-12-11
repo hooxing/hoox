@@ -1,3 +1,4 @@
+import { Identifier } from "./identifier.js";
 import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { LanguageSwitch } from "@hoox/ui-theme/locale";
 import { default as enUS } from "antd/es/locale/en_US.js";
@@ -1085,7 +1086,7 @@ export function SkillConsole({
               <h3>{namespace.namespace}</h3>
               {namespace.publishers.map((publisher) => (
                 <p key={publisher.userId}>
-                  {publisher.userId}{" "}
+                  {t === zh ? publisher.userId : <Identifier value={publisher.userId} />}{" "}
                   <Button
                     onClick={() =>
                       void apiClient

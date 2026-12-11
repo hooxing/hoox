@@ -1,3 +1,4 @@
+import { runOriginLabel, runStatusLabel } from "./run-explorer.js";
 import { Identifier } from "./identifier.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { legacy, zh, useAdminCopy } from "./i18n/copy.js";
@@ -370,10 +371,14 @@ export function EvaluationRedesignThreadImportModal({
                         <Typography.Text strong>
                           {run.threadTitle || (t === zh ? run.threadId : t("unnamedConversation"))}
                         </Typography.Text>
-                        <Tag>{run.origin}</Tag>
-                        <Tag>{run.status}</Tag>
+                        <Tag>{t === zh ? run.origin : runOriginLabel(run.origin, t)}</Tag>
+                        <Tag>{t === zh ? run.status : runStatusLabel(run.status, t)}</Tag>
                         <Typography.Text type="secondary" className="eval-mono">
-                          {run.tenantId} · {run.runId}
+                          {t === zh ? (
+                            `${run.tenantId} · ${run.runId}`
+                          ) : (
+                            <Identifier value={run.runId} />
+                          )}
                         </Typography.Text>
                       </Space>
                       <Typography.Text type="secondary" ellipsis>
@@ -412,7 +417,8 @@ export function EvaluationRedesignThreadImportModal({
               <Typography.Text strong>
                 {t(
                   "session",
-                  selectedThread.threadTitle || selectedThread.threadId,
+                  selectedThread.threadTitle ||
+                    (t === zh ? selectedThread.threadId : t("unnamedConversation")),
                   selectedThread.tenantId,
                   selectedThread.threadId,
                 )}

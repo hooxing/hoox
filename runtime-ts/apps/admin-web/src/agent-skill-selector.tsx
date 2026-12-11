@@ -1,5 +1,5 @@
 import { Identifier } from "./identifier.js";
-import { useAdminCopy } from "./i18n/copy.js";
+import { zh, useAdminCopy } from "./i18n/copy.js";
 import type { AdminAgentDefinitionList, AgentRevisionContentDto } from "@hoox/protocol";
 import { Button, Input, Typography } from "antd";
 import { useId, useState } from "react";
@@ -116,7 +116,8 @@ export function AgentSkillSelector({
             <ul className="agent-skill-list" aria-label={t("selectedSkill2")}>
               {value.map((item) => {
                 const option = typedOptions.find((candidate) => candidate.skillId === item.skillId);
-                const name = option?.displayName ?? item.skillId;
+                const name =
+                  option?.displayName ?? (t === zh ? item.skillId : t("unavailableSkillName"));
                 const available = option?.versions.includes(item.version) ?? false;
                 return (
                   <li

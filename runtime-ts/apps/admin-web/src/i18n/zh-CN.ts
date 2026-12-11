@@ -1,4 +1,5 @@
 export const zhCN = {
+  unavailableSkillName: "未记录 Skill 名称",
   enabledModelCount: "{1} 个启用模型",
   sandboxBrowserVerified: "浏览器模板已通过探测。",
   sandboxBrowserTemplateMissing: "请配置预装浏览器的沙箱模板并运行探测。",

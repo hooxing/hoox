@@ -1,3 +1,4 @@
+import { Identifier } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
 import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
@@ -371,7 +372,11 @@ function EvaluationLaunchForm({
             <Space orientation="vertical" size={6}>
               <span>
                 {t("batchId")}
-                {launchedResult.result.batches.map((b) => b.batchId).join("、")}
+                {t === zh
+                  ? launchedResult.result.batches.map((b) => b.batchId).join("、")
+                  : launchedResult.result.batches.map((b) => (
+                      <Identifier key={b.batchId} value={b.batchId} />
+                    ))}
               </span>
               {launchedResult.result.missingTools.length > 0 && (
                 <span>{t("nintendoSomeTargetsLackThe")}</span>

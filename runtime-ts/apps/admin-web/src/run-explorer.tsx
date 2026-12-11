@@ -1,3 +1,4 @@
+import { Identifier } from "./identifier.js";
 import { operationDetail } from "./admin-error-message.js";
 import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
 import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
@@ -250,11 +251,11 @@ function formatCount(value: number | undefined, t: AdminTranslate): string {
   return (value ?? 0).toLocaleString(localeOf(t));
 }
 
-function statusLabel(value: string, t: AdminTranslate = zh): string {
+export function runStatusLabel(value: string, t: AdminTranslate = zh): string {
   return runStatusLabels(t)[value as RunStatus] ?? value;
 }
 
-function originLabel(origin: string | null, t: AdminTranslate = zh): string {
+export function runOriginLabel(origin: string | null, t: AdminTranslate = zh): string {
   if (origin === null) return t("unrecorded");
   return runOriginLabels(t)[origin as RunOrigin] ?? origin;
 }
@@ -494,11 +495,11 @@ function RunRow({
         <div className="run-meta-line">
           <span>{userLabel}</span>
           <span aria-hidden="true">·</span>
-          <span>{originLabel(run.origin, t)}</span>
+          <span>{runOriginLabel(run.origin, t)}</span>
         </div>
       </td>
       <td>
-        <span className={`run-status ${status}`}>{statusLabel(status, t)}</span>
+        <span className={`run-status ${status}`}>{runStatusLabel(status, t)}</span>
       </td>
       <td>
         <PlatformDate value={run.createdAt} />
@@ -529,7 +530,7 @@ function RunRow({
               copyText(run.runId);
             }}
             aria-label={t("copyRunId")}
-            title={run.runId}
+            title={t === zh ? run.runId : t("copyRunId")}
           >
             <CopyOutlined />
           </button>
@@ -1219,7 +1220,9 @@ export function RunExplorerDetail({
             <span className="run-detail-subline">
               {run && (
                 <>
-                  <span className={`run-status ${run.status}`}>{statusLabel(run.status, t)}</span>
+                  <span className={`run-status ${run.status}`}>
+                    {runStatusLabel(run.status, t)}
+                  </span>
                   <span>{formatDate(run.createdAt, t)}</span>
                 </>
               )}
@@ -1241,7 +1244,7 @@ export function RunExplorerDetail({
                 >
                   {run.attempts.map((attempt, index) => (
                     <option key={attempt.attemptId} value={attempt.attemptId}>
-                      #{index + 1} · {statusLabel(attempt.status, t)} ·{" "}
+                      #{index + 1} · {runStatusLabel(attempt.status, t)} ·{" "}
                       {formatDate(attempt.createdAt, t)}
                     </option>
                   ))}
@@ -1317,7 +1320,7 @@ export function RunExplorerDetail({
           (live ? (
             <div className="playground-run-meta">
               <span>
-                {statusLabel(run.status, t)} · {formatDuration(run.durationMs, t)} ·{" "}
+                {runStatusLabel(run.status, t)} · {formatDuration(run.durationMs, t)} ·{" "}
                 {formatCount(usageMetrics.totalTokens, t)} Token
               </span>
               <a
@@ -1390,7 +1393,8 @@ export function RunExplorerDetail({
                   <strong>{feedback.rating === "up" ? t("itSAwesome") : t("stepOnIt")}</strong>
                   <small>
                     {" "}
-                    · {feedback.userId} · {formatDate(feedback.updatedAt, t)}
+                    · {t === zh ? feedback.userId : <Identifier value={feedback.userId} />} ·{" "}
+                    {formatDate(feedback.updatedAt, t)}
                   </small>
                   {feedback.comment !== undefined && <p>{feedback.comment}</p>}
                 </article>
@@ -1466,7 +1470,7 @@ export function RunExplorerDetail({
                     <span
                       className={`run-inline-pill${run.origin === "evaluation" ? " is-eval" : ""}`}
                     >
-                      {originLabel(run.origin, t)}
+                      {runOriginLabel(run.origin, t)}
                     </span>
                   </div>
                 </div>
@@ -1596,7 +1600,7 @@ function RunAttemptTimeline({
       {timeline.records.length === 0 ? (
         <p className="empty-state" role="status">
           {live
-            ? t("noExecution", statusLabel(detail.run.status, t))
+            ? t("noExecution", runStatusLabel(detail.run.status, t))
             : t("theOperationPredatesTheComplete")}
         </p>
       ) : (

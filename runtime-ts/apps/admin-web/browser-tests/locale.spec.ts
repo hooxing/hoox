@@ -487,6 +487,7 @@ test.describe("Admin language", () => {
         }
         await page.goto("/admin/models");
         await page.getByRole("button", { name: "Edit OpenRouter" }).click();
+        await page.getByRole("button", { name: /advanced settings/i }).click();
         const providerName = page.locator('input[data-mc-field="displayName"]:visible').first();
         await providerName.fill("OpenRouter international operations");
         await page.getByRole("button", { name: "中文 / English" }).click();

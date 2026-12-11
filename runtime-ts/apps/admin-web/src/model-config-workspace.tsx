@@ -7,6 +7,7 @@ import type {
   PiModelCatalogProviderDto,
   SaveModelProviderConfigurationRequest,
 } from "@hoox/protocol";
+import { Select } from "antd";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
@@ -34,8 +35,6 @@ import {
   modelProtocolOption,
   parseTokenShorthand,
   pickInitialLargeCatalogIds,
-  providerAvatarClass,
-  providerMark,
   resolveModelRowSummary,
   resolveSavedDefaultModelId,
   sortCatalogProviders,
@@ -44,6 +43,7 @@ import {
   validateBaseUrlInput,
   validatePriceInput,
 } from "./model-config-helpers.js";
+import { ModelProviderIcon } from "./model-provider-icon.js";
 import { findLocalPiModelCatalogModels } from "./pi-model-catalog.js";
 
 type DraftScope = "edit" | "add-catalog" | "add-custom";
@@ -1230,6 +1230,30 @@ export function ModelConfigWorkspace({
             group.revision.configuration.providerKey === activeModel.configuration.providerKey &&
             group.models.some((model) => model.id === activeModel.configuration.defaultModelId),
         );
+
+  const defaultModelOption = (
+    configuration: ModelProviderRevisionDto["configuration"],
+    modelId: string,
+    modelLabel: string,
+  ) => {
+    const { providerKey, displayName } = configuration;
+    const title = `${displayName} / ${modelLabel}`;
+    return {
+      value: JSON.stringify([providerKey, modelId]),
+      title,
+      label: (
+        <span className="mc-model-option">
+          <ModelProviderIcon
+            className="mc-model-option-mark"
+            providerKey={providerKey}
+            displayName={displayName}
+            isCustom={!catalogById.has(providerKey)}
+          />
+          <span className="mc-model-option-label">{title}</span>
+        </span>
+      ),
+    };
+  };
 
   const updateDraftByScope = useCallback(
     (scope: DraftScope, updater: (current: ProviderDraft) => ProviderDraft) => {
@@ -2563,11 +2587,12 @@ export function ModelConfigWorkspace({
           {options.showHeader !== false && (
             <div className="mc-editor-head">
               <div className="mc-editor-head-left">
-                <span
-                  className={`mc-provider-avatar ${providerAvatarClass(draft.providerKey, draft.isCustom)}`}
-                >
-                  {providerMark(draft.displayName, draft.isCustom ? "自" : "P")}
-                </span>
+                <ModelProviderIcon
+                  className="mc-provider-avatar"
+                  providerKey={draft.providerKey}
+                  displayName={draft.displayName}
+                  isCustom={draft.isCustom}
+                />
                 <h2>
                   <span>{draft.displayName.trim() || "自定义接口"}</span>
                   {draft.providerKey !== "" && (
@@ -3152,9 +3177,12 @@ export function ModelConfigWorkspace({
             aria-label={`编辑 ${config.displayName}`}
             onClick={() => handleOpenEdit(revision)}
           >
-            <span className={`mc-provider-avatar ${providerAvatarClass(providerKey, isCustom)}`}>
-              {providerMark(config.displayName, isCustom ? "自" : "P")}
-            </span>
+            <ModelProviderIcon
+              className="mc-provider-avatar"
+              providerKey={providerKey}
+              displayName={config.displayName}
+              isCustom={isCustom}
+            />
             <span className="mc-provider-identity">
               <span className="mc-provider-title-row">
                 <strong>{config.displayName}</strong>
@@ -3316,11 +3344,11 @@ export function ModelConfigWorkspace({
                       disabled={alreadyAdded || catalogBusy}
                       onClick={() => void handlePickCatalogProvider(provider)}
                     >
-                      <span
-                        className={`mc-catalog-item-mark ${providerAvatarClass(provider.providerId, false)}`}
-                      >
-                        {providerMark(provider.displayName)}
-                      </span>
+                      <ModelProviderIcon
+                        className="mc-catalog-item-mark"
+                        providerKey={provider.providerId}
+                        displayName={provider.displayName}
+                      />
                       <span className="mc-catalog-item-copy">
                         <strong>{provider.displayName}</strong>
                         <small className="mc-tnum">
@@ -3684,45 +3712,36 @@ export function ModelConfigWorkspace({
             </small>
           </div>
           <div className="mc-default-model-control">
-            <select
-              className="mc-select"
+            <Select<string>
               aria-label="选择平台默认模型"
               disabled={switchingDefault || overview === undefined || enabledGroups.length === 0}
-              value={activeDefaultOptionValue}
-              onChange={(event) => void handleSwitchPlatformDefault(event.target.value)}
-            >
-              {activeModel === undefined && (
-                <option value="">
-                  {enabledGroups.length === 0
-                    ? "请至少启用 1 个模型"
-                    : "选择平台默认模型（当前暂用部署配置）"}
-                </option>
-              )}
-              {activeModel !== undefined && !activeDefaultStillInLatest && (
-                <option value={activeDefaultOptionValue}>
-                  {activeModel.configuration.displayName} /{" "}
-                  {activeModel.configuration.defaultModelId}（当前默认）
-                </option>
-              )}
-              {enabledGroups.map((group) => (
-                <optgroup
-                  key={group.revision.configuration.providerKey}
-                  label={group.revision.configuration.displayName}
-                >
-                  {group.models.map((model) => {
-                    const optionValue = JSON.stringify([
-                      group.revision.configuration.providerKey,
-                      model.id,
-                    ]);
-                    return (
-                      <option key={optionValue} value={optionValue}>
-                        {group.revision.configuration.displayName} / {model.name || model.id}
-                      </option>
-                    );
-                  })}
-                </optgroup>
-              ))}
-            </select>
+              value={activeDefaultOptionValue || null}
+              placeholder={
+                enabledGroups.length === 0
+                  ? "请至少启用 1 个模型"
+                  : "选择平台默认模型（当前暂用部署配置）"
+              }
+              showSearch={{ optionFilterProp: "title" }}
+              onChange={(value) => void handleSwitchPlatformDefault(value)}
+              options={[
+                ...(activeModel !== undefined && !activeDefaultStillInLatest
+                  ? [
+                      defaultModelOption(
+                        activeModel.configuration,
+                        activeModel.configuration.defaultModelId,
+                        `${activeModel.configuration.defaultModelId}（当前默认）`,
+                      ),
+                    ]
+                  : []),
+                ...enabledGroups.map(({ revision: { configuration }, models }) => ({
+                  key: configuration.providerKey,
+                  label: configuration.displayName,
+                  options: models.map((model) =>
+                    defaultModelOption(configuration, model.id, model.name || model.id),
+                  ),
+                })),
+              ]}
+            />
           </div>
         </section>
       )}

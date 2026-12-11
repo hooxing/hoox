@@ -48,6 +48,14 @@ const catalogProviders = [
     modelCount: 15,
   },
   {
+    providerId: "openai",
+    displayName: "OpenAI",
+    protocol: "openai-responses",
+    protocols: ["openai-responses"],
+    baseUrl: "https://api.openai.com/v1",
+    modelCount: 1,
+  },
+  {
     providerId: "fireworks",
     displayName: "Fireworks",
     protocol: "anthropic-messages",
@@ -604,12 +612,40 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/admin/models");
   await expect(page.getByText("平台默认模型")).toBeVisible();
+  const deepseekMark = page
+    .getByRole("button", { name: "编辑 DeepSeek" })
+    .locator(".mc-provider-avatar");
+  const openrouterMark = page
+    .getByRole("button", { name: "编辑 OpenRouter" })
+    .locator(".mc-provider-avatar");
+  await expect(deepseekMark.locator("img")).toHaveJSProperty("complete", true);
+  await expect(openrouterMark.locator(".mc-provider-icon-image")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "编辑 公司中转站" }).locator(".mc-provider-avatar"),
+  ).toHaveText("公");
   await expect(page.locator(".mc-current-models")).toContainText("deepseek-v4-flash");
   await expect(page.locator(".mc-probe-inline.is-healthy", { hasText: "测试通过" })).toBeVisible();
   await page.getByRole("button", { name: "重新测试" }).click();
   await expect(page.getByText("HTTP 401（API Key 无效或已过期）").first()).toBeVisible();
   await expect(page.locator(".mc-toast")).toBeHidden({ timeout: 6_000 });
   await saveScreenshot(page, info, "02-providers-list-desktop.png");
+
+  await page.getByRole("button", { name: "添加模型供应商" }).click();
+  const openaiMark = page
+    .locator(".mc-catalog-item", { hasText: "OpenAI" })
+    .locator(".mc-catalog-item-mark");
+  await expect(openaiMark.locator(".mc-provider-icon-image")).toBeVisible();
+  await expect(
+    page.locator(".mc-catalog-item", { hasText: "Anthropic" }).locator("img"),
+  ).toBeVisible();
+  const lightLogoColor = await openaiMark.evaluate((mark) => getComputedStyle(mark).color);
+  await saveScreenshot(page, info, "provider-icons-light.png");
+  await page.getByRole("combobox", { name: "外观" }).selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(openaiMark).not.toHaveCSS("color", lightLogoColor);
+  await saveScreenshot(page, info, "provider-icons-dark.png");
+  await page.getByRole("combobox", { name: "外观" }).selectOption("light");
+  await page.getByRole("button", { name: "关闭添加卡片" }).click();
 
   // 窄屏：多供应商列表
   await page.setViewportSize({ width: 390, height: 844 });
@@ -619,6 +655,7 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "编辑", exact: true }).first().click();
   await expect(page.getByText("已加密保存（••••••••）")).toBeVisible();
+  await expect(page.locator(".mc-editor-head .mc-provider-avatar img")).toBeVisible();
   await page.locator(".mc-model-row-trigger").first().click();
   await page.getByRole("button", { name: /单价设置/u }).click();
   await page.getByRole("button", { name: /高级设置/u }).click();
@@ -684,9 +721,10 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("配置已被其他管理员改动（并发冲突）")).toBeVisible();
   saveConflictMode = "compaction";
-  await page
-    .getByLabel("选择平台默认模型")
-    .selectOption(JSON.stringify(["deepseek", "deepseek-v4-pro"]));
+  await page.getByRole("combobox", { name: "选择平台默认模型" }).click();
+  const defaultOption = page.locator('.ant-select-item-option[title="DeepSeek / DeepSeek V4 Pro"]');
+  await expect(defaultOption.locator("img")).toBeVisible();
+  await defaultOption.click();
   await expect(page.getByText("无法切换默认模型：与上下文压缩上限冲突")).toBeVisible();
   await saveScreenshot(page, info, "08-errors-conflicts-desktop.png");
 

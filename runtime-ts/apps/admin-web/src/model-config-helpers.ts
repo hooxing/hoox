@@ -170,18 +170,6 @@ export function hostnameOf(rawUrl: string): string {
   }
 }
 
-export function providerAvatarClass(providerKey: string, isCustom: boolean): string {
-  if (isCustom) return "is-custom";
-  if (providerKey === "deepseek") return "is-deepseek";
-  if (providerKey === "openrouter") return "is-openrouter";
-  return "";
-}
-
-export function providerMark(displayName: string, fallback = "P"): string {
-  const first = Array.from(displayName.trim())[0];
-  return (first ?? fallback).toLocaleUpperCase("en-US");
-}
-
 /** 解析十进制 K / M 容量简写（如 256K → 256,000、1M → 1,000,000）。 */
 export function parseTokenShorthand(raw: string, fallback?: number): TokenParseResult {
   const trimmed = raw.trim();

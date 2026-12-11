@@ -289,9 +289,32 @@
   min-width: 240px;
 }
 
-.mc-default-model-control .mc-select {
-  height: 36px;
-  font-size: 13px;
+.mc-default-model-control .ant-select {
+  width: 100%;
+}
+
+.mc-model-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mc-model-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-model-option-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--neutral-200);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
 }
 
 /* 行内提示横幅 */
@@ -1760,10 +1783,37 @@
   color: var(--ink-primary);
   font-weight: var(--weight-bold);
 }
-.mc-provider-avatar:not(.is-custom),
-.mc-catalog-item-mark:not(.is-custom) {
+.mc-provider-avatar:where(:not(.is-custom)),
+.mc-catalog-item-mark {
   background: var(--color-brand-pine);
   color: var(--color-accent);
+}
+.mc-provider-icon-color {
+  background: var(--surface-provider-logo);
+}
+.mc-provider-icon-monochrome {
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+}
+.mc-provider-icon-image {
+  display: block;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.mc-provider-icon-monochrome .mc-provider-icon-image {
+  background: currentColor;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+}
+.mc-catalog-item-mark .mc-provider-icon-image {
+  width: 20px;
+  height: 20px;
+}
+.mc-model-option-mark .mc-provider-icon-image {
+  width: 16px;
+  height: 16px;
 }
 .mc-probe-inline.is-healthy {
   border-radius: var(--radius-pill);

@@ -1771,12 +1771,16 @@ describe("统一平台管理导航", () => {
     });
 
     const selectEl = requiredControl(
-      container.querySelector<HTMLSelectElement>('select[aria-label="选择平台默认模型"]'),
+      container.querySelector<HTMLInputElement>('[role="combobox"][aria-label="选择平台默认模型"]'),
       "平台默认模型选择器",
     );
-    await act(async () => {
-      changeControl(selectEl, JSON.stringify(["deepseek", "model-a"]));
-    });
+    act(() => selectEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await settle();
+    const option = [...document.querySelectorAll<HTMLElement>(".ant-select-item-option")].find(
+      (item) => item.textContent?.startsWith("DeepSeek / "),
+    );
+    if (!option) throw new Error("缺少 DeepSeek 选项");
+    await act(async () => option.click());
     await settle();
     expect(api.publish).toHaveBeenCalledWith("model-providers", "deepseek", 1, {
       expectedVersionToken: 2,

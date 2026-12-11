@@ -28,6 +28,7 @@
   --surface-subtle: #f5f7f5;
   --surface-hover: #eef1ee;
   --surface-nav-active: #f1f4f1;
+  --surface-provider-logo: #ffffff;
 
   /* 3. 中性文字（全档满足 WCAG AA ≥ 4.5:1） */
   --ink-primary: #0b3d2e;

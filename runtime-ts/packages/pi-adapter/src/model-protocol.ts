@@ -1,3 +1,6 @@
+import { get as httpsGet } from "node:https";
+import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import {
   type Api,
   createModels,
@@ -13,6 +16,7 @@ import {
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { redactProbeMessage } from "@hoox/process-runtime";
 import type { ModelProviderProtocol } from "@hoox/protocol";
+import { validateExternalHttpsTarget } from "@hoox/tool-router";
 import {
   isOfficialDeepSeekV4FlashModel,
   officialDeepSeekV4FlashModelProtocol,
@@ -23,6 +27,7 @@ const ANTHROPIC_API_VERSION = "2023-06-01";
 // OpenAI Responses 拒绝 max_output_tokens < 16（参见 pi-ai/dist/api/openai-responses.js）。
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
 const DISCOVER_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const DISCOVER_MAX_PAGES = 20;
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
 
 /** 仅承载已脱敏、可安全返回给管理员或日志的协议探测错误。 */
@@ -1044,11 +1049,56 @@ export async function probeModelProvider(input: ProbeModelProviderInput): Promis
 }
 
 /** 按协议调用上游模型列表接口发现可用模型（最多读取 4 MiB，禁止重定向）。 */
+async function openPublicModelList(
+  url: URL,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<Response> {
+  const target = await validateExternalHttpsTarget(url.href, { signal });
+  const address = target.addresses.find((candidate) => isIP(candidate) === 4) ?? target.address;
+  const family = isIP(address);
+  // 保留原始 Host 与 TLS 校验名称，连接时固定 DNS 检查通过的地址。
+  return new Promise((resolve, reject) => {
+    const request = httpsGet(
+      target.url,
+      {
+        agent: false,
+        signal,
+        family,
+        lookup: (_host, _options, callback) => callback(null, address, family),
+        headers: { ...headers, "accept-encoding": "identity" },
+      },
+      (response) => {
+        const receivedStatus = response.statusCode ?? 502;
+        const status = receivedStatus >= 200 && receivedStatus <= 599 ? receivedStatus : 502;
+        const length = response.headers["content-length"];
+        const responseHeaders = length === undefined ? undefined : { "content-length": length };
+        if (status < 200 || status >= 300 || status === 204 || status === 205) {
+          response.destroy();
+          resolve(new Response(null, { status }));
+          return;
+        }
+        resolve(
+          new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, {
+            status,
+            ...(responseHeaders === undefined ? {} : { headers: responseHeaders }),
+          }),
+        );
+      },
+    );
+    request.once("error", reject);
+  });
+}
+
 export async function discoverProviderModels(
   input: DiscoverProviderModelsInput,
 ): Promise<readonly DiscoveredProtocolModel[]> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  const fetcher = input.fetcher ?? fetch;
+  const signal = AbortSignal.timeout(timeoutMs);
+  const baseUrl = new URL(input.baseUrl);
+  if (baseUrl.username !== "" || baseUrl.password !== "") {
+    throw new ModelProtocolProbeError("获取可用模型失败：接口地址不能包含凭据");
+  }
   const normalizedBase = resolveProtocolBaseUrl(input.protocol, input.baseUrl);
   const builtinHeaders = lookupBuiltinHeaders(input.providerKey, undefined, input.protocol);
   const headers: Record<string, string> = {
@@ -1072,58 +1122,100 @@ export async function discoverProviderModels(
       break;
   }
 
-  let response: Response;
-  try {
-    response = await fetcher(url, {
-      method: "GET",
-      headers,
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (error) {
-    throw new ModelProtocolProbeError(
-      formatProtocolTransportError("获取可用模型", error, timeoutMs, input.apiKey),
-    );
-  }
-
-  if (!response.ok) {
-    const rawError = await readTruncatedText(response, 8 * 1024, true);
-    const snippet = extractSanitizedErrorSnippet(rawError, input.apiKey);
-    const summary = formatProtocolHttpStatus(response.status);
-    throw new ModelProtocolProbeError(
-      redactProbeMessage(
-        snippet === undefined
-          ? `获取可用模型失败：${summary}`
-          : `获取可用模型失败：${summary}：${snippet}`,
-        input.apiKey,
-        320,
-      ),
-    );
-  }
-
-  let raw: string;
-  try {
-    raw = await readStrictBoundedText(response, DISCOVER_MAX_RESPONSE_BYTES);
-  } catch (error) {
-    if (error instanceof Error && error.message === "PROVIDER_RESPONSE_TOO_LARGE") {
-      throw new ModelProtocolProbeError("获取可用模型失败：上游模型列表响应超过 4 MiB 限制");
-    }
-    throw new ModelProtocolProbeError(
-      `获取可用模型失败：上游返回非 JSON 响应，请检查接口地址是否为 ${protocolDisplayName(input.protocol)} 端点`,
-    );
-  }
-
-  let payload: unknown;
-  try {
-    payload = JSON.parse(raw) as unknown;
-  } catch {
-    throw new ModelProtocolProbeError(
-      `获取可用模型失败：上游返回非 JSON 响应，请检查接口地址是否为 ${protocolDisplayName(input.protocol)} 端点`,
-    );
-  }
-
   const models: DiscoveredProtocolModel[] = [];
-  if (input.protocol === "google-generative-ai") {
+  const seenCursors = new Set<string>();
+  let remainingBytes = DISCOVER_MAX_RESPONSE_BYTES;
+  const cursorParameter = input.protocol === "google-generative-ai" ? "pageToken" : "after_id";
+  url.searchParams.delete(cursorParameter);
+
+  for (let page = 0; page < DISCOVER_MAX_PAGES; page++) {
+    let response: Response;
+    let raw: string;
+    try {
+      signal.throwIfAborted();
+      response = await (input.fetcher === undefined
+        ? openPublicModelList(url, headers, signal)
+        : input.fetcher(new URL(url.href), { method: "GET", headers, redirect: "error", signal }));
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new ModelProtocolProbeError(discoveryHttpError(response.status));
+      }
+      raw = await readStrictBoundedText(response, remainingBytes);
+      signal.throwIfAborted();
+    } catch (error) {
+      if (error instanceof ModelProtocolProbeError) throw error;
+      if (signal.aborted || (error instanceof Error && error.name === "TimeoutError")) {
+        throw new ModelProtocolProbeError(
+          `获取可用模型失败：请求超时（超过 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒）`,
+        );
+      }
+      if (error instanceof Error && error.message === "EXTERNAL_TARGET_REJECTED") {
+        throw new ModelProtocolProbeError("获取可用模型失败：仅支持可公开访问的 HTTPS 接口地址");
+      }
+      if (error instanceof Error && error.message === "PROVIDER_RESPONSE_TOO_LARGE") {
+        throw new ModelProtocolProbeError("获取可用模型失败：上游模型列表响应超过 4 MiB 限制");
+      }
+      if (
+        error instanceof TypeError &&
+        "code" in error &&
+        error.code === "ERR_ENCODING_INVALID_ENCODED_DATA"
+      ) {
+        throw invalidModelListJson(input.protocol);
+      }
+      throw new ModelProtocolProbeError("获取可用模型失败：无法连接上游或读取模型列表");
+    }
+    remainingBytes -= Buffer.byteLength(raw);
+    let payload: unknown;
+    try {
+      payload = JSON.parse(raw) as unknown;
+    } catch {
+      throw invalidModelListJson(input.protocol);
+    }
+    for (const model of parseModelListPage(input.protocol, payload)) models.push(model);
+    const cursor = modelListCursor(input.protocol, payload);
+    if (cursor === undefined) return models;
+    if (seenCursors.has(cursor)) {
+      throw new ModelProtocolProbeError("获取可用模型失败：上游重复返回同一分页游标");
+    }
+    seenCursors.add(cursor);
+    url.searchParams.set(cursorParameter, cursor);
+  }
+  throw new ModelProtocolProbeError("获取可用模型失败：上游模型列表超过 20 页限制");
+}
+
+function discoveryHttpError(status: number): string {
+  if (status >= 300 && status < 400) {
+    return "获取可用模型失败：接口返回重定向，请填写最终 HTTPS 地址";
+  }
+  if (status === 404 || status === 405 || status === 501) {
+    return `获取可用模型失败：HTTP ${status}，此地址未提供模型列表接口，请核对接口地址`;
+  }
+  return `获取可用模型失败：${formatProtocolHttpStatus(status)}`;
+}
+
+function invalidModelListJson(protocol: ModelProviderProtocol): ModelProtocolProbeError {
+  return new ModelProtocolProbeError(
+    `获取可用模型失败：上游返回非 JSON 响应，请检查接口地址是否为 ${protocolDisplayName(protocol)} 端点`,
+  );
+}
+
+function modelListCursor(protocol: ModelProviderProtocol, payload: unknown): string | undefined {
+  if (!isRecord(payload)) return undefined;
+  const gemini = protocol === "google-generative-ai";
+  const cursor = gemini ? payload.nextPageToken : payload.last_id;
+  if (gemini ? cursor == null || cursor === "" : payload.has_more !== true) return undefined;
+  if (typeof cursor !== "string" || cursor.trim() === "" || cursor.length > 4_096) {
+    throw new ModelProtocolProbeError("获取可用模型失败：上游分页游标无效");
+  }
+  return cursor;
+}
+
+function parseModelListPage(
+  protocol: ModelProviderProtocol,
+  payload: unknown,
+): readonly DiscoveredProtocolModel[] {
+  const models: DiscoveredProtocolModel[] = [];
+  if (protocol === "google-generative-ai") {
     if (!isRecord(payload) || !Array.isArray(payload.models)) {
       throw new ModelProtocolProbeError(
         "获取可用模型失败：上游返回格式不符合 Google Gemini 模型列表协议（缺少 models 数组）",
@@ -1155,7 +1247,7 @@ export async function discoverProviderModels(
     return models;
   }
 
-  if (input.protocol === "anthropic-messages") {
+  if (protocol === "anthropic-messages") {
     if (!isRecord(payload) || !Array.isArray(payload.data)) {
       throw new ModelProtocolProbeError(
         "获取可用模型失败：上游返回格式不符合 Anthropic 模型列表协议（缺少 data 数组）",
@@ -1178,23 +1270,25 @@ export async function discoverProviderModels(
     ? payload
     : isRecord(payload) && Array.isArray(payload.data)
       ? payload.data
-      : undefined;
+      : isRecord(payload) && Array.isArray(payload.models)
+        ? payload.models
+        : undefined;
   if (list === undefined) {
     throw new ModelProtocolProbeError(
-      `获取可用模型失败：上游返回格式不符合 ${protocolDisplayName(input.protocol)} 模型列表协议（缺少 data 数组）`,
+      `获取可用模型失败：上游返回格式不符合 ${protocolDisplayName(protocol)} 模型列表协议（缺少 data 数组）`,
     );
   }
   for (const entry of list) {
-    if (!isRecord(entry) || typeof entry.id !== "string") continue;
-    const id = entry.id.trim();
-    if (id === "") continue;
+    const row = isRecord(entry) ? entry : undefined;
+    const id = typeof entry === "string" ? entry : (row?.id ?? row?.name);
+    if (typeof id !== "string" || id.trim() === "") continue;
     const name =
-      typeof entry.name === "string" && entry.name.trim() !== "" ? entry.name.trim() : id;
-    const contextWindow = boundedPositiveInt(entry.context_length, 10_000_000);
-    const topProvider = isRecord(entry.top_provider) ? entry.top_provider : undefined;
+      typeof row?.name === "string" && row.name.trim() !== "" ? row.name.trim() : id.trim();
+    const contextWindow = boundedPositiveInt(row?.context_length, 10_000_000);
+    const topProvider = isRecord(row?.top_provider) ? row.top_provider : undefined;
     const maxTokens = boundedPositiveInt(topProvider?.max_completion_tokens, 10_000_000);
     models.push({
-      id,
+      id: id.trim(),
       name,
       ...(contextWindow === undefined ? {} : { contextWindow }),
       ...(maxTokens === undefined ? {} : { maxTokens }),

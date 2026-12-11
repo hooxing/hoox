@@ -1182,6 +1182,7 @@ describe("统一单轮探活、模型发现、标题调用器与 wire trace 端�
             protocol: "openai-completions",
             baseUrl: `${origin}/v1`,
             apiKey: secret,
+            fetcher: fetch,
           }),
         ).resolves.toEqual([
           { id: "gpt-4.1", name: "GPT-4.1", contextWindow: 1_000_000, maxTokens: 32_768 },
@@ -1191,6 +1192,7 @@ describe("统一单轮探活、模型发现、标题调用器与 wire trace 端�
             protocol: "anthropic-messages",
             baseUrl: `${origin}/v1`,
             apiKey: secret,
+            fetcher: fetch,
             providerKey: "github-copilot",
           }),
         ).resolves.toEqual([{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }]);

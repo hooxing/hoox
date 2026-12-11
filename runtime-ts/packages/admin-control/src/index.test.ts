@@ -807,10 +807,16 @@ describe("后台控制面领域规则", () => {
         updatedAt: "2026-12-07T00:00:00.000Z",
       },
     }));
+    const resolveModelCredential = vi.fn(async () => "placeholder-saved-model-key");
+    const listModelProviders = vi.fn<AdminControlRepository["listModelProviders"]>(async () => []);
     const repository: AdminControlRepository = {
-      resolveRole: async () => "admin",
-      resolveModelCredential: async () => "saved-secret-key",
-      listModelProviders: async () => [],
+      resolveRole: async (actor) => {
+        if (actor === "user_admin") return "admin";
+        if (actor === "user_viewer") return "viewer";
+        return undefined;
+      },
+      resolveModelCredential,
+      listModelProviders,
       listMemoryProviders: async () => [],
       listRuntimeSettings: async () => [],
       getActiveRuntimeSettings: async () => undefined,
@@ -842,7 +848,7 @@ describe("后台控制面领域规则", () => {
       [],
     );
 
-    await service.saveModelConfiguration(
+    const saved = await service.saveModelConfiguration(
       { actorUserId: "user_admin", idempotencyKey: "auto-proto-1", requestDigest: "e".repeat(64) },
       {
         providerKey: "anthropic",
@@ -864,6 +870,7 @@ describe("后台控制面领域规则", () => {
         ],
       },
     );
+    listModelProviders.mockResolvedValue([saved]);
     expect(saveModelConfiguration).toHaveBeenCalledWith(
       expect.objectContaining({
         command: expect.objectContaining({
@@ -892,15 +899,45 @@ describe("后台控制面领域规则", () => {
       ),
     ).rejects.toThrow("请指定供应商接口协议");
 
-    const discovered = await service.discoverModels("user_admin", {
+    const reuse = {
       providerKey: "anthropic",
       baseUrl: "https://api.anthropic.com",
       reuseCredentialFromRevision: 1,
-    });
+    };
+    for (const actor of ["user_viewer", "user_other_tenant_member"]) {
+      await expect(service.discoverModels(actor, reuse)).rejects.toMatchObject({
+        code: "NOT_AUTHORIZED",
+      });
+    }
+    expect(listModelProviders).not.toHaveBeenCalled();
+    await expect(
+      service.discoverModels("user_admin", {
+        ...reuse,
+        reuseCredentialFromRevision: 2,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    for (const baseUrl of [
+      "https://different.example.invalid",
+      "https://api.anthropic.com/other",
+    ]) {
+      await expect(
+        service.discoverModels("user_admin", {
+          ...reuse,
+          baseUrl,
+        }),
+      ).rejects.toMatchObject({
+        code: "INVALID_INPUT",
+        detail: "接口地址已更改，请重新填写 API Key",
+      });
+    }
+    expect(resolveModelCredential).not.toHaveBeenCalled();
+    expect(discoverModels).not.toHaveBeenCalled();
+
+    const discovered = await service.discoverModels("user_admin", reuse);
     expect(discoverModels).toHaveBeenCalledWith({
       protocol: "anthropic-messages",
       baseUrl: "https://api.anthropic.com/",
-      apiKey: "saved-secret-key",
+      apiKey: "placeholder-saved-model-key",
       providerKey: "anthropic",
     });
     expect(discovered.protocol).toBe("anthropic-messages");
@@ -909,6 +946,23 @@ describe("后台控制面领域规则", () => {
       reasoning: true,
       pricing: { currency: "USD" },
     });
+
+    const replacement = "placeholder-replacement-key";
+    discoverModels.mockResolvedValueOnce([
+      { id: replacement, name: "Credential echo" },
+      { id: "custom-model", name: Buffer.from(replacement).toString("base64") },
+    ]);
+    await expect(
+      service.discoverModels("user_admin", {
+        providerKey: "anthropic",
+        baseUrl: "https://different.example.invalid",
+        apiKey: replacement,
+      }),
+    ).resolves.toEqual({
+      protocol: "anthropic-messages",
+      items: [{ id: "custom-model", name: "custom-model" }],
+    });
+    expect(resolveModelCredential).toHaveBeenCalledOnce();
 
     discoverModels.mockRejectedValueOnce(new ProviderProbeError("上游报错 sk-ant-secret-12345678"));
     await expect(

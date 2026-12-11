@@ -73,18 +73,6 @@ export function modelProtocolOption(protocol: ModelProviderProtocol): ModelProto
   );
 }
 
-export function formatDiscoverEndpointLabel(
-  baseUrl: string,
-  protocol: ModelProviderProtocol,
-): string {
-  const normalized = baseUrl.trim().replace(/\/+$/u, "");
-  if (protocol === "anthropic-messages") {
-    const withoutV1 = normalized.replace(/\/v1$/u, "");
-    return `GET ${withoutV1}/v1/models`;
-  }
-  return `GET ${normalized}/models`;
-}
-
 export interface PinnedModelCatalogEntry {
   readonly providerKey: string;
   readonly providerDisplayName: string;
@@ -399,7 +387,7 @@ export function stripDefaultModelPrefix(
   if (prefix === "测试失败") {
     return trimmed.replace(/^模型连接测试失败[：:]\s*/u, "");
   }
-  return trimmed.replace(/^获取模型列表失败[：:]\s*/u, "");
+  return trimmed.replace(/^获取(?:可用模型|模型列表)失败[：:]\s*/u, "");
 }
 
 export function resolveModelRowSummary(input: {

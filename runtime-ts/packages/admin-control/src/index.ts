@@ -8,6 +8,7 @@ import {
   type PiModelCatalogModelDto,
   type PiModelCatalogProviderDto,
   type RuntimeToolName,
+  sameModelProviderBaseUrl,
 } from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 
@@ -1112,40 +1113,36 @@ export class AdminControlService {
             1,
             Number.MAX_SAFE_INTEGER,
           );
-    if (reuseRevision !== undefined && providerKey === undefined) {
-      throw new TypeError("复用既有密钥时必须提供 Provider Key");
-    }
-
     const index = catalogIndex();
-    let protocol: ModelProviderProtocol | undefined;
-    if (command.protocol !== undefined) {
-      if (!isModelProviderProtocol(command.protocol)) throw new TypeError("模型协议不受支持");
-      protocol = command.protocol;
-    } else if (providerKey !== undefined) {
-      protocol = index.providersById.get(providerKey)?.protocol;
-      if (protocol === undefined && reuseRevision !== undefined) {
-        const revisions = await this.repository.listModelProviders(actorUserId);
-        protocol = revisions.find(
-          (item) =>
-            item.configuration.providerKey === providerKey && item.revision === reuseRevision,
-        )?.configuration.protocol;
-      }
-    }
-    if (protocol === undefined) {
-      throw new TypeError("请指定供应商接口协议");
-    }
-
+    let protocol = command.protocol;
     let resolvedApiKey = command.apiKey;
-    if (resolvedApiKey === undefined) {
-      resolvedApiKey = await this.repository.resolveModelCredential(
-        actorUserId,
-        providerKey as string,
-        reuseRevision as number,
+    if (reuseRevision !== undefined) {
+      if (providerKey === undefined) throw new TypeError("复用既有密钥时必须提供 Provider Key");
+      const revisions = await this.repository.listModelProviders(actorUserId);
+      const source = revisions.find(
+        (item) => item.configuration.providerKey === providerKey && item.revision === reuseRevision,
       );
-      if (resolvedApiKey === undefined) {
+      if (source === undefined) {
         throw new AdminControlServiceError("NOT_FOUND", "未找到可复用的模型 API Key");
       }
+      if (!sameModelProviderBaseUrl(source.configuration.baseUrl, baseUrl)) {
+        throw new AdminControlServiceError("INVALID_INPUT", "接口地址已更改，请重新填写 API Key");
+      }
+      protocol ??= source.configuration.protocol;
+      resolvedApiKey = await this.repository.resolveModelCredential(
+        actorUserId,
+        providerKey,
+        reuseRevision,
+      );
     }
+    if (resolvedApiKey === undefined) {
+      throw new AdminControlServiceError("NOT_FOUND", "未找到可复用的模型 API Key");
+    }
+    if (protocol === undefined && providerKey !== undefined) {
+      protocol = index.providersById.get(providerKey)?.protocol;
+    }
+    if (protocol === undefined) throw new TypeError("请指定供应商接口协议");
+    if (!isModelProviderProtocol(protocol)) throw new TypeError("模型协议不受支持");
     if (this.probes.discoverModels === undefined) {
       throw new AdminControlServiceError("PROBE_FAILED", "当前服务未启用模型列表探测");
     }
@@ -1169,9 +1166,23 @@ export class AdminControlService {
       throw new AdminControlServiceError("PROBE_FAILED", "获取可用模型失败");
     }
 
+    const keyBytes = Buffer.from(resolvedApiKey, "utf8");
+    const keyRepresentations =
+      keyBytes.length >= 8
+        ? [
+            resolvedApiKey,
+            encodeURIComponent(resolvedApiKey.toWellFormed()),
+            keyBytes.toString("base64"),
+            keyBytes.toString("base64url"),
+            keyBytes.toString("hex"),
+          ]
+        : [resolvedApiKey];
+    const containsKey = (value: string) =>
+      keyRepresentations.some((representation) => value.includes(representation));
     const seen = new Set<string>();
     const items: DiscoveredModel[] = [];
     for (const item of rawItems) {
+      if (containsKey(item.id)) continue;
       const id = item.id.replace(/\s+/gu, " ").trim();
       if (id.length < 1 || Array.from(id).length > 255 || seen.has(id)) continue;
       seen.add(id);
@@ -1184,7 +1195,7 @@ export class AdminControlService {
         exactCatalog ??
         fallbackCandidates?.find((candidate) => candidate.api === protocol) ??
         fallbackCandidates?.[0];
-      const rawName = item.name.replace(/\s+/gu, " ").trim();
+      const rawName = containsKey(item.name) ? id : item.name.replace(/\s+/gu, " ").trim();
       const name = truncateCodePoints(
         rawName !== "" && rawName !== id ? rawName : (exactCatalog?.name ?? rawName) || id,
         120,

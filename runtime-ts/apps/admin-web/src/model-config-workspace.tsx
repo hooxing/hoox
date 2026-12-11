@@ -1,14 +1,23 @@
-import type {
-  AdminControlOverviewDto,
-  ModelProviderModelConfigurationDto,
-  ModelProviderProtocol,
-  ModelProviderRevisionDto,
-  PiModelCatalogModelDto,
-  PiModelCatalogProviderDto,
-  SaveModelProviderConfigurationRequest,
+import {
+  type AdminControlOverviewDto,
+  type ModelProviderModelConfigurationDto,
+  type ModelProviderProtocol,
+  type ModelProviderRevisionDto,
+  type PiModelCatalogModelDto,
+  type PiModelCatalogProviderDto,
+  type SaveModelProviderConfigurationRequest,
+  sameModelProviderBaseUrl,
 } from "@hoox/protocol";
 import { Select } from "antd";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
 import type { AdminControlApiContract } from "./control-api.js";
@@ -17,7 +26,6 @@ import {
   CONTEXT_WINDOW_CHIPS,
   DEFAULT_MANUAL_CONTEXT_WINDOW,
   DEFAULT_MANUAL_MAX_TOKENS,
-  formatDiscoverEndpointLabel,
   formatExactTokenHint,
   formatPriceCompact,
   formatTemplateBaseUrlHint,
@@ -43,10 +51,12 @@ import {
   validateBaseUrlInput,
   validatePriceInput,
 } from "./model-config-helpers.js";
+import { modelDiscoveryCopy } from "./model-discovery-copy.js";
 import { ModelProviderIcon } from "./model-provider-icon.js";
 import { findLocalPiModelCatalogModels } from "./pi-model-catalog.js";
 
 type DraftScope = "edit" | "add-catalog" | "add-custom";
+const PICKER_PAGE_SIZE = 60;
 
 interface EditableModelRow {
   readonly uid: string;
@@ -89,6 +99,7 @@ interface ProviderDraft {
   readonly isCustom: boolean;
   readonly credentialConfigured: boolean;
   readonly sourceRevision: number | undefined;
+  readonly sourceBaseUrl?: string;
   readonly sourceDefaultModelId: string | undefined;
   readonly expectedGeneration: number;
   readonly replacingKey: boolean;
@@ -122,8 +133,6 @@ type ActiveModal =
   | {
       readonly kind: "discover";
       readonly scope: DraftScope;
-      readonly baseUrl: string;
-      readonly protocol: ModelProviderProtocol;
       readonly search: string;
       readonly items: readonly PickerItem[];
     }
@@ -315,6 +324,7 @@ function createSavedDraft(
     isCustom,
     credentialConfigured: config.credentialConfigured,
     sourceRevision: revision.revision,
+    sourceBaseUrl: config.baseUrl,
     sourceDefaultModelId: config.defaultModelId,
     expectedGeneration,
     replacingKey: !config.credentialConfigured,
@@ -373,10 +383,20 @@ function validateProviderDraft(draft: ProviderDraft): {
     if (!urlCheck.ok) mark("baseUrl", urlCheck.error);
   }
 
-  const keyRequired = draft.isNew || !draft.credentialConfigured;
+  const addressChanged =
+    draft.sourceBaseUrl !== undefined &&
+    !sameModelProviderBaseUrl(draft.sourceBaseUrl, draft.baseUrl);
+  const keyRequired = draft.isNew || !draft.credentialConfigured || addressChanged;
   if (keyRequired || draft.replacingKey) {
     const keyCheck = validateApiKeyInput(draft.apiKeyInput, keyRequired);
-    if (!keyCheck.ok) mark("apiKey", keyCheck.error);
+    if (!keyCheck.ok) {
+      mark(
+        "apiKey",
+        addressChanged && draft.apiKeyInput.trim() === ""
+          ? modelDiscoveryCopy.addressChanged
+          : keyCheck.error,
+      );
+    }
   }
 
   if (draft.models.length === 0) {
@@ -493,6 +513,7 @@ function validateProviderDraft(draft: ProviderDraft): {
     valid: firstField === undefined,
     nextDraft: {
       ...draft,
+      replacingKey: draft.replacingKey || errors.apiKey !== undefined,
       modelsOpen,
       advancedOpen,
       expandedRows,
@@ -544,20 +565,9 @@ function buildModelsPayload(
 
 function formatDiscoverFailure(message: string): DiscoverErrorState {
   const detail = stripDefaultModelPrefix(message, "获取模型列表失败") ?? message;
-  const httpMatch = /^(HTTP \d{3}[^：:]*)(?:[：:]\s*(.+))?$/u.exec(detail);
-  if (httpMatch?.[1] !== undefined) {
-    const extra = httpMatch[2]?.trim();
-    return {
-      title: `获取模型失败：${httpMatch[1]}`,
-      detail:
-        extra && extra.length > 0
-          ? `${extra}；你也可以先点击下方「手动添加模型」继续配置。`
-          : "请检查接口地址与 API Key 后重试；你也可以先点击下方「手动添加模型」继续配置。",
-    };
-  }
   return {
-    title: `获取模型失败：${detail}`,
-    detail: "请检查接口地址、网络连通性或 API Key；你也可以先点击下方「手动添加模型」继续配置。",
+    title: modelDiscoveryCopy.failed(detail),
+    detail: modelDiscoveryCopy.manualFallback,
   };
 }
 
@@ -574,7 +584,7 @@ function mapSaveErrorToDraft(draft: ProviderDraft, reason: unknown): ProviderDra
         },
       };
     }
-    if (message.includes("复用")) {
+    if (message.includes("复用") || message.includes("重新填写 API Key")) {
       return {
         ...draft,
         replacingKey: true,
@@ -987,6 +997,16 @@ export function ModelConfigWorkspace({
   >({});
   const [topBanner, setTopBanner] = useState<{ readonly title: string; readonly detail: string }>();
   const [modal, setModal] = useState<ActiveModal>();
+  const [pickerVisibleCount, setPickerVisibleCount] = useState(PICKER_PAGE_SIZE);
+  const pickerSearchRef = useRef<HTMLInputElement>(null);
+  const pickerListRef = useRef<HTMLDivElement>(null);
+  const modalKind = modal?.kind;
+  const modalScope = modal?.scope;
+  useEffect(() => {
+    if (modalKind === "discover" && modalScope !== undefined) {
+      pickerSearchRef.current?.focus();
+    }
+  }, [modalKind, modalScope]);
   const [pickerNotice, setPickerNotice] = useState<string>();
   const [toast, setToast] = useState<string>();
   const [pendingFocus, setPendingFocus] = useState<{
@@ -1284,6 +1304,10 @@ export function ModelConfigWorkspace({
     },
     [isEmpty, editingKey, firstRunDraft, editDraft, catalogDraft, customDraft],
   );
+  const latestDraftByScope = useRef(getDraftByScope);
+  useLayoutEffect(() => {
+    latestDraftByScope.current = getDraftByScope;
+  }, [getDraftByScope]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -1442,13 +1466,14 @@ export function ModelConfigWorkspace({
     }
   };
 
-  const handleDiscoverModels = async (scope: DraftScope) => {
+  const handleDiscoverModels = async (scope: DraftScope, trigger: HTMLButtonElement) => {
     const draft = getDraftByScope(scope);
     if (draft === undefined) return;
     const urlCheck = validateBaseUrlInput(draft.baseUrl);
     if (!urlCheck.ok) {
       updateDraftByScope(scope, (current) => ({
         ...current,
+        advancedOpen: !draft.isCustom || current.advancedOpen,
         errors: { ...current.errors, baseUrl: urlCheck.error },
         focusedField: "baseUrl",
       }));
@@ -1456,16 +1481,25 @@ export function ModelConfigWorkspace({
       return;
     }
     const trimmedKey = draft.apiKeyInput.trim();
+    const addressChanged =
+      draft.sourceBaseUrl !== undefined &&
+      !sameModelProviderBaseUrl(draft.sourceBaseUrl, urlCheck.value);
     const canReuseCredential =
       !draft.isNew &&
       draft.credentialConfigured &&
       draft.sourceRevision !== undefined &&
-      draft.providerKey !== "";
+      draft.providerKey !== "" &&
+      !addressChanged;
     if (trimmedKey === "" && !canReuseCredential) {
       updateDraftByScope(scope, (current) => ({
         ...current,
         replacingKey: true,
-        errors: { ...current.errors, apiKey: "请先填写 API Key 再获取可用模型。" },
+        errors: {
+          ...current.errors,
+          apiKey: addressChanged
+            ? modelDiscoveryCopy.addressChanged
+            : modelDiscoveryCopy.keyRequired,
+        },
         focusedField: "apiKey",
       }));
       setPendingFocus({ scope, field: "apiKey" });
@@ -1487,12 +1521,26 @@ export function ModelConfigWorkspace({
       updateDraftByScope(scope, (current) => ({
         ...current,
         discoverError: {
-          title: "当前服务未启用模型列表探测",
-          detail: "请点击下方「手动添加模型」继续配置。",
+          title: modelDiscoveryCopy.unavailable,
+          detail: modelDiscoveryCopy.manualFallback,
         },
       }));
       return;
     }
+    const matchingDraft = () => {
+      const current = latestDraftByScope.current(scope);
+      if (
+        !trigger.isConnected ||
+        current === undefined ||
+        current.providerKey !== draft.providerKey ||
+        current.sourceRevision !== draft.sourceRevision ||
+        current.protocol !== draft.protocol ||
+        !sameModelProviderBaseUrl(current.baseUrl, urlCheck.value) ||
+        current.apiKeyInput.trim() !== trimmedKey
+      )
+        return undefined;
+      return current;
+    };
     setDiscoverBusy(true);
     updateDraftByScope(scope, (current) => ({ ...current, discoverError: undefined }));
     try {
@@ -1507,25 +1555,24 @@ export function ModelConfigWorkspace({
               reuseCredentialFromRevision: draft.sourceRevision as number,
             }),
       });
+      const current = matchingDraft();
+      if (current === undefined) return;
       if (result.items.length === 0) {
         updateDraftByScope(scope, (current) => ({
           ...current,
           discoverError: {
-            title: "获取模型失败：接口返回 0 个模型",
-            detail:
-              "目标服务返回了空的模型列表；请检查接口权限，或点击下方「手动添加模型」继续配置。",
+            title: modelDiscoveryCopy.empty,
+            detail: modelDiscoveryCopy.manualFallback,
           },
         }));
         return;
       }
-      const existingIds = new Set(draft.models.map((row) => row.id.trim()).filter(Boolean));
-      const precheckAll = existingIds.size === 0 && result.items.length <= 5;
+      const precheckAll = current.models.length === 0 && result.items.length <= 5;
       setPickerNotice(undefined);
+      setPickerVisibleCount(PICKER_PAGE_SIZE);
       setModal({
         kind: "discover",
         scope,
-        baseUrl: urlCheck.value.replace(/\/+$/u, ""),
-        protocol: result.protocol,
         search: "",
         items: result.items.map((item) => ({
           id: item.id,
@@ -1539,10 +1586,11 @@ export function ModelConfigWorkspace({
           contextWindow: item.contextWindow,
           maxTokens: item.maxTokens,
           pricing: item.pricing,
-          checked: precheckAll || existingIds.has(item.id),
+          checked: precheckAll,
         })),
       });
     } catch (reason) {
+      if (matchingDraft() === undefined) return;
       clearToast();
       updateDraftByScope(scope, (current) => ({
         ...current,
@@ -1560,25 +1608,29 @@ export function ModelConfigWorkspace({
       setModal(undefined);
       return;
     }
-    const picked = modal.items.filter((item) => item.checked);
-    if (picked.length === 0) return;
-
     const existingById = new Map(draft.models.map((row) => [row.id.trim(), row]));
     const modalIds = new Set(modal.items.map((item) => item.id));
-    const manualExtras = draft.models.filter(
-      (row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()),
+    const isDiscover = modal.kind === "discover";
+    const picked = modal.items.filter(
+      (item) => item.checked && (!isDiscover || !existingById.has(item.id)),
     );
+    if (picked.length === 0) return;
+    const manualExtras = isDiscover
+      ? draft.models
+      : draft.models.filter((row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()));
     const availableSlots = Math.max(0, MAX_PROVIDER_MODELS - manualExtras.length);
     if (picked.length > availableSlots) {
-      setPickerNotice(
-        `单个供应商最多保存 ${MAX_PROVIDER_MODELS} 个模型（当前保留 ${manualExtras.length} 个手工模型，最多再勾选 ${availableSlots} 个）。`,
-      );
+      setPickerNotice(modelDiscoveryCopy.limit(MAX_PROVIDER_MODELS, availableSlots));
       return;
     }
 
     const nextPickedRows: EditableModelRow[] = picked.map((item) => {
       const existing = existingById.get(item.id);
       if (existing !== undefined) return existing;
+      const maxTokens = Math.min(
+        item.maxTokens ?? DEFAULT_MANUAL_MAX_TOKENS,
+        item.contextWindow ?? DEFAULT_MANUAL_CONTEXT_WINDOW,
+      );
       return {
         uid: nextUid("pick"),
         id: item.id,
@@ -1592,7 +1644,10 @@ export function ModelConfigWorkspace({
         supportsImages: item.supportsImages,
         contextWindow:
           item.contextWindow === undefined ? "" : formatTokenEditable(item.contextWindow),
-        maxTokens: item.maxTokens === undefined ? "" : formatTokenEditable(item.maxTokens),
+        maxTokens:
+          item.maxTokens === undefined && maxTokens === DEFAULT_MANUAL_MAX_TOKENS
+            ? ""
+            : formatTokenEditable(maxTokens),
         currency: item.pricing?.currency ?? "USD",
         inputPrice:
           item.pricing?.inputPerMillion === undefined ? "" : String(item.pricing.inputPerMillion),
@@ -1606,7 +1661,9 @@ export function ModelConfigWorkspace({
       };
     });
 
-    const combined = [...nextPickedRows, ...manualExtras];
+    const combined = isDiscover
+      ? [...manualExtras, ...nextPickedRows]
+      : [...nextPickedRows, ...manualExtras];
     updateDraftByScope(modal.scope, (current) => {
       const nextErrors = { ...current.errors };
       delete nextErrors.models;
@@ -1619,7 +1676,11 @@ export function ModelConfigWorkspace({
     });
     setModal(undefined);
     setPickerNotice(undefined);
-    showToast(`已更新草稿模型列表（共 ${combined.length} 个），点击「保存」后生效`);
+    showToast(
+      isDiscover
+        ? modelDiscoveryCopy.addedToDraft(nextPickedRows.length)
+        : `已更新草稿模型列表（共 ${combined.length} 个），点击「保存」后生效`,
+    );
   };
 
   const handleSaveDraft = async (scope: DraftScope, event?: FormEvent) => {
@@ -2787,21 +2848,22 @@ export function ModelConfigWorkspace({
                 {modelErr && <span className="mc-error-dot" title="模型区存在填写错误" />}
               </button>
               <div className="mc-section-actions">
-                {draft.isCustom ? (
+                <button
+                  type="button"
+                  className="mc-btn mc-btn-sm"
+                  disabled={discoverBusy || catalogBusy || isSaving}
+                  onClick={(event) => void handleDiscoverModels(scope, event.currentTarget)}
+                >
+                  {discoverBusy ? <LoaderIcon /> : <DownloadIcon />}
+                  <span>
+                    {discoverBusy ? modelDiscoveryCopy.loading : modelDiscoveryCopy.fetch}
+                  </span>
+                </button>
+                {hasUnaddedCatalogModels && (
                   <button
                     type="button"
                     className="mc-btn mc-btn-sm"
-                    disabled={discoverBusy || isSaving}
-                    onClick={() => void handleDiscoverModels(scope)}
-                  >
-                    {discoverBusy ? <LoaderIcon /> : <DownloadIcon />}
-                    <span>{discoverBusy ? "正在获取…" : "获取可用模型"}</span>
-                  </button>
-                ) : hasUnaddedCatalogModels ? (
-                  <button
-                    type="button"
-                    className="mc-btn mc-btn-sm"
-                    disabled={catalogBusy || isSaving}
+                    disabled={catalogBusy || discoverBusy || isSaving}
                     onClick={() => void handleOpenCatalogPicker(scope)}
                   >
                     {catalogBusy ? <LoaderIcon /> : <SearchIcon />}
@@ -2809,7 +2871,7 @@ export function ModelConfigWorkspace({
                       {isLargeCatalog ? `从目录勾选（${catMeta.modelCount}）` : "从目录补充"}
                     </span>
                   </button>
-                ) : null}
+                )}
               </div>
             </div>
 
@@ -2845,11 +2907,7 @@ export function ModelConfigWorkspace({
                     role={draft.errors.models ? "alert" : undefined}
                   >
                     {draft.errors.models ??
-                      (draft.isCustom
-                        ? "暂无模型。可点右上角「获取可用模型」自动拉取勾选，或点下方「手动添加模型」。"
-                        : catalogBusy
-                          ? "正在读取内置模型目录…"
-                          : "暂无模型，可点击下方「添加模型」手动填写。")}
+                      (catalogBusy ? "正在读取内置模型目录…" : modelDiscoveryCopy.emptyDraft)}
                   </div>
                 ) : (
                   <>
@@ -3391,8 +3449,14 @@ export function ModelConfigWorkspace({
         item.id.toLocaleLowerCase("en-US").includes(query) ||
         item.name.toLocaleLowerCase("en-US").includes(query),
     );
-    const checkedCount = modal.items.filter((item) => item.checked).length;
     const isDiscover = modal.kind === "discover";
+    const draftRows = getDraftByScope(modal.scope)?.models ?? [];
+    const addedIds = new Set(isDiscover ? draftRows.map((row) => row.id.trim()) : []);
+    const checkedCount = modal.items.filter(
+      (item) => item.checked && !addedIds.has(item.id),
+    ).length;
+    const availableSlots = Math.max(0, MAX_PROVIDER_MODELS - draftRows.length);
+    const renderedItems = isDiscover ? visibleItems.slice(0, pickerVisibleCount) : visibleItems;
 
     return (
       <div
@@ -3418,14 +3482,12 @@ export function ModelConfigWorkspace({
             <div>
               <h3 className="admin-section-title" id="mc-modal-title">
                 {isDiscover
-                  ? `选择可用模型（接口返回 ${modal.items.length} 个）`
+                  ? modelDiscoveryCopy.pickerTitle(modal.items.length)
                   : `从 ${modal.displayName} 目录勾选模型（共 ${modal.totalCount} 个）`}
               </h3>
-              <p className="mc-modal-subtitle">
-                {isDiscover
-                  ? `${formatDiscoverEndpointLabel(modal.baseUrl, modal.protocol)} · 仅更新草稿，点「保存」后生效`
-                  : "按需勾选要启用的模型，避免一次展开上百条表单"}
-              </p>
+              {!isDiscover && (
+                <p className="mc-modal-subtitle">按需勾选要启用的模型，避免一次展开上百条表单</p>
+              )}
             </div>
             <button
               type="button"
@@ -3444,12 +3506,15 @@ export function ModelConfigWorkspace({
               <SearchIcon />
               <input
                 type="search"
+                ref={pickerSearchRef}
                 className="mc-input mc-input-sm"
                 aria-label="搜索模型 ID 或名称"
                 placeholder="搜索模型 ID 或名称…"
                 value={modal.search}
                 onChange={(event) => {
                   const value = event.target.value;
+                  setPickerVisibleCount(PICKER_PAGE_SIZE);
+                  if (pickerListRef.current !== null) pickerListRef.current.scrollTop = 0;
                   setModal((current) =>
                     current === undefined ? current : { ...current, search: value },
                   );
@@ -3462,18 +3527,20 @@ export function ModelConfigWorkspace({
                   type="button"
                   className="mc-text-link-btn"
                   onClick={() => {
-                    const draft = getDraftByScope(modal.scope);
                     const modalIds = new Set(modal.items.map((item) => item.id));
-                    const manualCount =
-                      draft?.models.filter(
-                        (row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()),
-                      ).length ?? 0;
+                    const manualCount = isDiscover
+                      ? draftRows.length
+                      : draftRows.filter(
+                          (row) => row.id.trim() !== "" && !modalIds.has(row.id.trim()),
+                        ).length;
                     const maxSelectable = Math.max(0, MAX_PROVIDER_MODELS - manualCount);
                     const visibleIds = new Set(visibleItems.map((item) => item.id));
-                    let selected = modal.items.filter((item) => item.checked).length;
+                    let selected = checkedCount;
                     let truncated = false;
                     const nextItems = modal.items.map((item) => {
-                      if (!visibleIds.has(item.id) || item.checked) return item;
+                      if (!visibleIds.has(item.id) || addedIds.has(item.id) || item.checked) {
+                        return item;
+                      }
                       if (selected < maxSelectable) {
                         selected += 1;
                         return { ...item, checked: true };
@@ -3486,7 +3553,7 @@ export function ModelConfigWorkspace({
                     );
                     setPickerNotice(
                       truncated
-                        ? `单个供应商最多保存 ${MAX_PROVIDER_MODELS} 个模型，已按上限勾选前 ${maxSelectable} 个。`
+                        ? modelDiscoveryCopy.limit(MAX_PROVIDER_MODELS, maxSelectable)
                         : undefined,
                     );
                   }}
@@ -3514,8 +3581,11 @@ export function ModelConfigWorkspace({
                   取消全选
                 </button>
               </div>
-              <span className="mc-tnum">
-                已选 <strong>{checkedCount}</strong> 个（当前展示 {visibleItems.length} 项）
+              <span className="mc-tnum" aria-live="polite">
+                已选 <strong>{checkedCount}</strong> 个
+                {isDiscover
+                  ? query !== "" && ` · ${modelDiscoveryCopy.matchCount(visibleItems.length)}`
+                  : `（当前展示 ${visibleItems.length} 项）`}
               </span>
             </div>
             {pickerNotice !== undefined && (
@@ -3523,11 +3593,12 @@ export function ModelConfigWorkspace({
                 {pickerNotice}
               </p>
             )}
-            <div className="mc-picker-list">
+            <div className="mc-picker-list" ref={pickerListRef}>
               {visibleItems.length === 0 ? (
                 <div className="mc-picker-empty">没有匹配的模型</div>
               ) : (
-                visibleItems.map((item) => {
+                renderedItems.map((item) => {
+                  const alreadyAdded = addedIds.has(item.id);
                   const capacityLabel =
                     item.contextWindow !== undefined && item.maxTokens !== undefined
                       ? `${formatTokenCompact(item.contextWindow)} / ${formatTokenCompact(item.maxTokens)}`
@@ -3543,14 +3614,21 @@ export function ModelConfigWorkspace({
                   return (
                     <label
                       key={item.id}
-                      className={`mc-picker-row${item.checked ? " is-checked" : ""}`}
+                      className={`mc-picker-row${item.checked ? " is-checked" : ""}${alreadyAdded ? " is-added" : ""}`}
                     >
                       <span className="mc-picker-row-left">
                         <input
                           type="checkbox"
-                          checked={item.checked}
+                          checked={alreadyAdded || item.checked}
+                          disabled={alreadyAdded}
                           onChange={(event) => {
                             const checked = event.target.checked;
+                            if (isDiscover && checked && checkedCount >= availableSlots) {
+                              setPickerNotice(
+                                modelDiscoveryCopy.limit(MAX_PROVIDER_MODELS, availableSlots),
+                              );
+                              return;
+                            }
                             setModal((current) =>
                               current === undefined
                                 ? current
@@ -3567,8 +3645,10 @@ export function ModelConfigWorkspace({
                           }}
                         />
                         <span className="mc-picker-row-copy">
-                          <code>{item.id}</code>
-                          {item.name !== "" && item.name !== item.id && <small>{item.name}</small>}
+                          <code title={item.id}>{item.id}</code>
+                          {item.name !== "" && item.name !== item.id && (
+                            <small title={item.name}>{item.name}</small>
+                          )}
                           {item.protocol !== undefined && (
                             <span className="mc-tag mc-tag-muted mc-picker-row-protocol">
                               {modelProtocolOption(item.protocol).shortLabel}
@@ -3577,8 +3657,12 @@ export function ModelConfigWorkspace({
                         </span>
                       </span>
                       <span className="mc-picker-row-meta">
-                        <div>{capacityLabel}</div>
-                        {priceLabel !== undefined && (
+                        {alreadyAdded ? (
+                          <span className="mc-tag mc-tag-muted">{modelDiscoveryCopy.added}</span>
+                        ) : (
+                          <div>{capacityLabel}</div>
+                        )}
+                        {!alreadyAdded && priceLabel !== undefined && (
                           <div className="mc-picker-row-price">{priceLabel}</div>
                         )}
                       </span>
@@ -3586,12 +3670,21 @@ export function ModelConfigWorkspace({
                   );
                 })
               )}
+              {renderedItems.length < visibleItems.length && (
+                <button
+                  type="button"
+                  className="mc-picker-more mc-text-link-btn"
+                  onClick={() => setPickerVisibleCount((count) => count + PICKER_PAGE_SIZE)}
+                >
+                  {modelDiscoveryCopy.showMore}
+                </button>
+              )}
             </div>
           </div>
           <div className="mc-modal-foot">
             <span className="mc-field-hint">
               {isDiscover
-                ? "未返回容量的模型保存时自动套用 128K / 16K，也可展开微调。"
+                ? modelDiscoveryCopy.capacityDefault
                 : "已自动带入内置目录能力与 USD 参考单价。"}
             </span>
             <div className="mc-modal-foot-actions">
@@ -3611,7 +3704,7 @@ export function ModelConfigWorkspace({
                 disabled={checkedCount === 0}
                 onClick={handleApplyPicker}
               >
-                {isDiscover ? `加入列表（${checkedCount}）` : `更新列表（${checkedCount}）`}
+                {isDiscover ? modelDiscoveryCopy.add(checkedCount) : `更新列表（${checkedCount}）`}
               </button>
             </div>
           </div>

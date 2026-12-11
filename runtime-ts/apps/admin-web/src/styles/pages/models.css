@@ -1603,6 +1603,15 @@
   background: var(--surface-subtle);
 }
 
+.mc-picker-row.is-added {
+  cursor: default;
+}
+
+.mc-picker-more {
+  display: block;
+  margin: 10px auto;
+}
+
 .mc-picker-row-left {
   display: flex;
   align-items: center;
@@ -1758,6 +1767,16 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
+  }
+
+  .mc-picker-row-left {
+    max-width: 100%;
+  }
+
+  .mc-picker-row-copy code,
+  .mc-picker-row-copy small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .mc-picker-row-meta {

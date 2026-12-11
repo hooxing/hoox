@@ -301,7 +301,7 @@ describe("Provider 连接探针", () => {
     ).rejects.toThrow("记忆连接测试失败：HTTP 403");
   });
 
-  it("probeModel 与 discoverModels 按四种协议分发并规范化 Anthropic /v1 前缀", async () => {
+  it("probeModel 按协议分发并规范化 Anthropic /v1 前缀", async () => {
     const requests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
     const fetcher = vi.fn<typeof fetch>(async (url, init) => {
       requests.push({
@@ -339,35 +339,6 @@ describe("Provider 连接探针", () => {
         return new Response(
           JSON.stringify({
             candidates: [{ finishReason: "STOP", content: { parts: [{ text: "OK" }] } }],
-          }),
-          { status: 200 },
-        );
-      }
-      if (href.includes("/v1/models?limit=1000")) {
-        return new Response(
-          JSON.stringify({
-            data: [{ id: "claude-sonnet-4-5", display_name: "Claude Sonnet 4.5" }],
-          }),
-          { status: 200 },
-        );
-      }
-      if (href.includes("/models?pageSize=1000")) {
-        return new Response(
-          JSON.stringify({
-            models: [
-              {
-                name: "models/gemini-2.5-pro",
-                displayName: "Gemini 2.5 Pro",
-                inputTokenLimit: 1_048_576,
-                outputTokenLimit: 65_536,
-                supportedGenerationMethods: ["generateContent"],
-              },
-              {
-                name: "models/text-embedding-004",
-                displayName: "Embedding",
-                supportedGenerationMethods: ["embedContent"],
-              },
-            ],
           }),
           { status: 200 },
         );
@@ -422,35 +393,24 @@ describe("Provider 连接探针", () => {
       "google-key",
     );
 
-    const discoveredAnthropic = await probes.discoverModels?.({
-      protocol: "anthropic-messages",
-      baseUrl: "https://api.anthropic.com/v1",
-      apiKey: "anthropic-key",
-      providerKey: "anthropic",
-    });
-    expect(discoveredAnthropic).toEqual([{ id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" }]);
-
-    const discoveredGemini = await probes.discoverModels?.({
-      protocol: "google-generative-ai",
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      apiKey: "google-key",
-      providerKey: "google",
-    });
-    expect(discoveredGemini).toEqual([
-      {
-        id: "gemini-2.5-pro",
-        name: "Gemini 2.5 Pro",
-        contextWindow: 1_048_576,
-        maxTokens: 65_536,
-      },
-    ]);
-
     expect(requests.map((item) => `${item.method} ${item.url}`)).toEqual([
       "POST https://api.openai.com/v1/responses",
       "POST https://api.anthropic.com/v1/messages",
       "POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
-      "GET https://api.anthropic.com/v1/models?limit=1000",
-      "GET https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
     ]);
+  });
+
+  it("模型列表出站启用公网 HTTPS 目标校验", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const probes = createProviderProbes(configuration);
+    await expect(
+      probes.discoverModels?.({
+        protocol: "openai-responses",
+        baseUrl: "https://127.0.0.1/v1",
+        apiKey: "placeholder-provider-key",
+      }),
+    ).rejects.toThrow("仅支持可公开访问的 HTTPS 接口地址");
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

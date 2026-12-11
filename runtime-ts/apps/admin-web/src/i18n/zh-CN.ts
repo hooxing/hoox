@@ -1,4 +1,11 @@
 export const zhCN = {
+  sandboxBrowserVerified: "浏览器模板已通过探测。",
+  sandboxBrowserTemplateMissing: "请配置预装浏览器的沙箱模板并运行探测。",
+  sandboxBrowserUnverified: "请在沙箱服务验证浏览器模板。",
+  sandboxNotManaged: "当前未使用后台管理沙箱模板。",
+  trajectorySubtask: "子任务",
+  trajectoryUnknownError: "运行错误",
+  trajectoryUserInput: "用户输入",
   copyIdentifier: "复制标识符",
   unnamedConversation: "未命名对话",
   noticeRunActivity: "运行状态已更新",

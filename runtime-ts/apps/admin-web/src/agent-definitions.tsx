@@ -1,4 +1,5 @@
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { Identifier } from "./identifier.js";
 import { displayError, operationDetail } from "./admin-error-message.js";
 import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { createPortal } from "react-dom";
@@ -43,7 +44,11 @@ import {
 } from "react";
 import { subscribeAdminSession } from "./admin-session.js";
 import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.js";
-import { AgentDefinitionEditor, AgentWorkbenchPreview } from "./agent-definition-editor.js";
+import {
+  AgentDefinitionEditor,
+  AgentWorkbenchPreview,
+  sandboxBrowserSummary,
+} from "./agent-definition-editor.js";
 import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
 import {
   AgentInlineEvaluationPanel,
@@ -593,7 +598,9 @@ function SessionAgentDefinitionsPage({
     boundAgentItem?.revision?.displayName ??
     (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
-      : effectiveUserApp.boundAgentDefinitionId);
+      : t === zh
+        ? effectiveUserApp.boundAgentDefinitionId
+        : t("agentNameUnavailable"));
   const boundAgentRevision =
     effectiveUserApp.agent?.currentRevision ?? boundAgentItem?.revision?.revision;
   const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
@@ -1985,7 +1992,10 @@ function AgentHistory({
   if (!history.data || !definition) return <Spin aria-label={t("readingVersionHistory")} />;
   const historyReconnecting = history.isError;
 
-  const displayedName = currentSummary?.displayName ?? items[0]?.displayName ?? id;
+  const displayedName =
+    currentSummary?.displayName ??
+    items[0]?.displayName ??
+    (t === zh ? id : t("agentNameUnavailable"));
   const isRevoked = definition.status === "revoked";
   const revokedCurrentItem =
     isRevoked && definition.currentRevisionId
@@ -2018,7 +2028,9 @@ function AgentHistory({
     currentBoundListItem?.revision?.displayName ??
     (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
-      : effectiveUserApp.boundAgentDefinitionId);
+      : t === zh
+        ? effectiveUserApp.boundAgentDefinitionId
+        : t("agentNameUnavailable"));
   const currentBoundAgentRevision =
     effectiveUserApp.agent?.currentRevision ?? currentBoundListItem?.revision?.revision;
   const isPublishedOverview =
@@ -2200,21 +2212,25 @@ function AgentHistory({
                   showCopy={false}
                 />
               )}
-              <Tooltip
-                title={
-                  <span style={{ whiteSpace: "pre-line" }}>
-                    {t(
-                      "agentIdCurrentlineVersion",
-                      id,
-                      currentPublishedRevision
-                        ? t("agentDefinitionsLabel2", currentPublishedRevision)
-                        : t("noneYet"),
-                    )}
-                  </span>
-                }
-              >
-                <code className="agent-id-hint">{id}</code>
-              </Tooltip>
+              {t === zh ? (
+                <Tooltip
+                  title={
+                    <span style={{ whiteSpace: "pre-line" }}>
+                      {t(
+                        "agentIdCurrentlineVersion",
+                        id,
+                        currentPublishedRevision
+                          ? t("agentDefinitionsLabel2", currentPublishedRevision)
+                          : t("noneYet"),
+                      )}
+                    </span>
+                  }
+                >
+                  <code className="agent-id-hint">{id}</code>
+                </Tooltip>
+              ) : (
+                <Identifier value={id} />
+              )}
               <span>·</span>
               <span>{t("updateOn", formatTimestamp(definition.updatedAt, localeOf(t)))}</span>
             </div>
@@ -2998,7 +3014,7 @@ function AgentHistory({
                       <>
                         <p>
                           {t("callInWhenCreatingThe")}
-                          <code>agentDefinitionId: &quot;{id}&quot;</code>
+                          <code>agentDefinitionId{t === zh && <>: &quot;{id}&quot;</>}</code>
                           {t("canBeCalledAndIs", " ")}
                         </p>
                         <div>
@@ -3724,7 +3740,7 @@ function AgentHistory({
           browserBlockedSummary={
             sandboxBrowserStatus?.status === "missing_template" ||
             sandboxBrowserStatus?.status === "unverified"
-              ? sandboxBrowserStatus.summary
+              ? sandboxBrowserSummary(sandboxBrowserStatus, t)
               : undefined
           }
           targetBrowserEnabled={(() => {

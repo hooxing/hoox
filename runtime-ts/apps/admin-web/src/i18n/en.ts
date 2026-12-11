@@ -2,6 +2,14 @@ import type { MessagePattern } from "@hoox/ui-theme/locale";
 import type { zhCN } from "./zh-CN.js";
 
 export const en = {
+  sandboxBrowserVerified: "The sandbox browser template passed its checks.",
+  sandboxBrowserTemplateMissing:
+    "Configure a sandbox template with a browser installed and run its checks.",
+  sandboxBrowserUnverified: "Verify the browser template in sandbox settings.",
+  sandboxNotManaged: "Sandbox templates are managed by the deployment.",
+  trajectorySubtask: "Subtask",
+  trajectoryUnknownError: "Run error",
+  trajectoryUserInput: "User input",
   copyIdentifier: "Copy identifier",
   unnamedConversation: "Untitled conversation",
   noticeRunActivity: "Run status updated",
@@ -336,14 +344,14 @@ export const en = {
   addClientTool: "+Add Client Tool",
   toolName: "Tool Name",
   clientToolName: "Client Tool Name",
-  waitingTimeLimitMsOptional: "This is the first time I've seen this",
+  waitingTimeLimitMsOptional: "Wait timeout in milliseconds (optional)",
   clientToolWaitingTime: "Client tool waiting time",
   description2: "Description",
   clientToolDescription: "Client Tool Description",
   parameterSchemaJson: "This is a list of characters that have appeared in the game.",
   clientToolParametersSchema: "This is a list of software tools",
   removeClientTool: "Remove Client Tool",
-  selfCarryingSkillUpTo: "This is the first time that a person has ever had a disability.",
+  selfCarryingSkillUpTo: "Built-in skills (up to 64)",
   uploadNewSkill: "+ Upload new skills",
   spaceInstalledSkyl: "Skill is installed using Space",
   mergeInstalledSkillSpaceAfter:
@@ -532,8 +540,7 @@ export const en = {
   appendTo: "Append to ",
   uploadingYamlFiles: "Uploading YAML files",
   agentYamlConfiguration: "Agent YAML is configured",
-  agentYamlConfigurationForPasting:
-    "This is the first time that a user has access to a web browser.",
+  agentYamlConfigurationForPasting: "Paste agent YAML with schemaVersion: 1",
   doNotContainAModel:
     "It does not include models and external tool certificates; import only creates or adds draft versions, and will not be automatically published.",
   configurationIsValidAndCan: "Configuration is valid and can be imported.",
@@ -561,7 +568,7 @@ export const en = {
   readingVersionHistory: "Reading version history",
   overview: "Overview",
   configure: "Configure",
-  versionAndRelease: "Version and Release",
+  versionAndRelease: "Versions and publishing",
   draftV: "Draft v {1}",
   online: "{1} online",
   evaluations: "Evaluations",
@@ -585,7 +592,7 @@ export const en = {
   goToTheEvaluationCenter: "Go to the evaluation center",
   setAsUser2: "Set to user-side agent",
   disableAgent: "Disable agent",
-  agentDetailsDivision: "Agent Details Division",
+  agentDetailsDivision: "Agent details",
   reconnectingVersionHistoryUpdatingTemporarily:
     "It is being reconnected, version history updates temporarily failed, and the current draft has been preserved.",
   theAgentHasBeenWithdrawn:
@@ -617,13 +624,12 @@ export const en = {
   viewDifferences: "View Differences",
   toEvaluate: "To evaluate",
   overviewOfKeyOperations: "Overview of key operations",
-  almostDaysToBecomeFully: "Almost 7 days to become fully operational",
+  almostDaysToBecomeFully: "Production runs in 7 days",
   reading: "Reading...",
   numbers: "Numbers",
   noRunningDataAvailable: "No running data available",
   successRateP50Delay: "Success rate {1} · P50 Delayed {2}",
-  statisticalOfficialDialogueOnlyNormal:
-    "This is a list of official languages of the United States.",
+  statisticalOfficialDialogueOnlyNormal: "Counts live conversations (normal origin).",
   recentEvaluationReferenceDraftVersion: "Recent evaluation reference (draft version {1})",
   recentEvaluationReferences: "Recent evaluation references",
   notAssessed: "Not assessed",
@@ -635,7 +641,7 @@ export const en = {
   bindUserClosed: "It's not working, it's not working",
   allApiKeyCallable: "All API keys are available",
   unpublished: "Unpublished",
-  weVeGotThePower: "We've got the power on the line",
+  weVeGotThePower: "Live capabilities",
   currentDraftCapability: "Current Draft Capability",
   tools: "Tools ",
   platformDefaultTool: "Platform default tool {1} {2}",
@@ -649,7 +655,7 @@ export const en = {
   modelBinding: "Model binding",
   currentlyInForce: "Currently in force: {1}",
   toolAssembly: "Tool assembly",
-  implementationAndLongTermMemory: "Implementation and long-term memory",
+  implementationAndLongTermMemory: "Execution and memory",
   freeDestruction: "Free Destruction",
   timeOut: "Time out",
   memoryFollowsThePlatform: "Memory follows the platform",
@@ -659,12 +665,11 @@ export const en = {
   sandboxBrowserClosed: "Sandbox Browser Closed",
   automaticallyMountBuiltInBrowser:
     "Automatically install the built-in browser skill (needs ≥ 2 GiB)",
-  customizedBasicOperatingRulesHarness:
-    "This is the first time that a user has used the Harness Prompt.",
+  customizedBasicOperatingRulesHarness: "Custom harness prompt",
   basicOperatingRulesUsePlatform: "Basic operating rules using platforms by default",
   agentCommandExtractBytes: "Instructions to select agent ({1} edition · {2} {3} {4} / {5} bytes)",
   viewFullText: "View full text",
-  recentVersionDevelopments: "Recent Version Developments",
+  recentVersionDevelopments: "Recent revisions",
   allVersions: "All Versions",
   live: "Live",
   change: " • Change: {1}",
@@ -674,7 +679,7 @@ export const en = {
     "Automatically collected early drafts of the {1} that had been replaced",
   expandView: "Expand View",
   deliveryStatus: "Delivery status",
-  bringUserApp: "This is the first time I've seen this",
+  bringUserApp: "User app (/app)",
   inUse: "In use",
   bindedClosed: "Binded. Closed",
   unableToBindAfterRecovery: "Cancelled; restored and bound",
@@ -695,7 +700,7 @@ export const en = {
     "The agent has been removed and cannot be tied to the user app. Please restore the server to the user app and then go to the user app setup.",
   youCanOnlyBindYour:
     "The user interface can only bind to the released agent. Please complete the configuration and release the first version.",
-  publicApiV1Threads: "This is the first time I've ever seen a video.",
+  publicApiV1Threads: "Public API (/v1/threads)",
   unableToCall2: "Unable to call",
   toBePublished: "To be published",
   callInWhenCreatingThe: "The caller enters when creating the session ",
@@ -848,7 +853,7 @@ export const en = {
   determinationsOfCertainty: "Determinations of certainty",
   singleDelayForReference: "Single delay for reference",
   noHistoricalReferenceAvailable: "No historical reference available",
-  referenceTokenInputOutput: "This is the first time that a token has been used.",
+  referenceTokenInputOutput: "Reference tokens (input / output)",
   theCurrentSelectedVersionHas:
     "The current version has been installed with all the tools involved in the asserting of the assessment collection.",
   toolsMissingEarlyWarning: "Tools missing early warning:",
@@ -1009,7 +1014,7 @@ export const en = {
   uploadSkillsPackage: "Upload Skills Package",
   uploadUpdate: "Upload update: {1}",
   skillsKitInformation: "Skills kit information",
-  standardKeyUsingNamespacePrefix: "This is the first time that a user has access to a web browser",
+  standardKeyUsingNamespacePrefix: "Canonical key (namespace prefix)",
   publisher: "Publisher",
   advancedRetrospectiveInformationOptional: "Advanced retrospective information (optional)",
   importsFromTheGitRepository:
@@ -1387,7 +1392,7 @@ export const en = {
   approvalsSuccessfullyLaunched: "Successful launch of the {1} rating batch",
   batchId: "Batch ID:",
   nintendoSomeTargetsLackThe:
-    "Tip: Some targets lack the tools required to make claims, and when settled, the corresponding claims will be judged as failure as usual.",
+    "Some targets lack required tools. Affected assertions will fail when scored.",
   goToResultsMatrix: "Go to Results Matrix",
   evaluationSetVersionUpdatedTo: "The rating is updated to v {1}",
   theLaunchMustBePreceded:
@@ -1750,7 +1755,7 @@ export const en = {
   copyIdentification: "Copy Identification",
   viewesExamplesAndResultsMatrices: "Viewes examples and results matrices.",
   toProtectTheEvaluationText:
-    "In order to protect the authenticity of the appraisal and the protected annexes, the local authenticity cache has been immediately removed and the download has been suspended.",
+    "Local evaluation content was cleared and downloads were stopped to protect restricted data.",
   confirmingEvaluationRightsAndMetadata: "Confirming the assessment of clusters and metadata",
   articleUsage: " • Article {1} usage",
   active: "Active",
@@ -2002,8 +2007,7 @@ export const en = {
   selectFile: "Select File",
   filesSelected: "{1} files selected ({2} {3})",
   standardKeysPlus: "Standard Keys (Plus)",
-  forExampleIncidentPostortemSop:
-    "This is the first time that a police officer has been arrested in the country.",
+  forExampleIncidentPostortemSop: "e.g. incident-postmortem-sop",
   forExampleIncidentPostortemSop2: "For example: {1}.incident-postmortem-sop",
   forExampleOnLineAccident: "For example: online accident retrieval specifications",
   whatSTheSceneOf: "Explain in what scenario the skill is loaded and how it is produced",
@@ -2276,7 +2280,7 @@ export const en = {
   forExampleCompanyTransitStations: "For example, company transit stations",
   interfaceProtocol: "Interface protocol",
   originalMultiAgreement: "Original multi-agreement",
-  interfaceAddressBaseUrl: "This is the first time that a user has access to a web browser. ",
+  interfaceAddressBaseUrl: "Base URL ",
   thereWasAFillingError: "There was a filling error in the model area",
   checkFromDirectory: "Check from directory ({1})",
   supplementFromDirectory: "Supplement from Directory",
@@ -2285,7 +2289,7 @@ export const en = {
   addModel: "Add Model",
   theContextAndMaximumOutput:
     "When manually added, the context with the maximum output can be left blank, and when saved, use 128K/16K by default.",
-  advancedSettings: "Advanced Settings",
+  advancedSettings: "Advanced settings",
   anAdvancedSettingHasA: "An advanced setting has a filling error",
   vendorIdentification: "Vendor identification",
   theOfficialAddressIsUsed:
@@ -2488,7 +2492,7 @@ export const en = {
   endTime: "End Time",
   all2: "All {1}",
   businessSourcesDefaultExclusionPlaygroup:
-    "This is the first time that the game has been played in the United States.",
+    "Production sources (excludes Playground and evaluations)",
   applyFilter: "Apply Filter",
   theFilterConditionsHaveBeen:
     "Selection conditions have been modified; click on the application to update the results after the selection process.",
@@ -3034,17 +3038,17 @@ export const en = {
     "The OIDC automatically detects (recommends, fills in the Issuer URL)",
   standardOauthManuallyFilledPermissions:
     "Standard OAuth 2.0 (Manual authorization / Token / UserInfo address)",
-  issuerDiscoveryUrlHttpsOnly: "This is the first time that the website has been updated.",
+  issuerDiscoveryUrlHttpsOnly: "Issuer or discovery URL (HTTPS only)",
   serviceendAutomaticRead: "Serviceend Automatic Read ",
   doNotNeedToSpell: ", do not need to spell the endpoint manually.",
   agencyUrlHttpsOnly: "Authorization URL (HTTPS only)",
-  tokenUrlHttpsOnly: "This is the first time I've seen this.",
+  tokenUrlHttpsOnly: "Token URL (HTTPS only)",
   userinfoUrlHttpsOnly: "UserInfo URLs (HTTPS only)",
   fillID: "Fill in the client ID",
   savesUsingTheServiceEnd: "The root key is encrypted and not returned using the server end.",
   tokenPeerRecognitionOptional: "Token endpoint identification method (optional)",
   defaultSelectAutomaticallyByThe: "Default: automatically selected by the server)",
-  clientSecondBasicHttpBasic: "This is the first time I've ever seen a client.",
+  clientSecondBasicHttpBasic: "client_secret_basic (HTTP Basic header)",
   statementFieldSubmission: "The client_secret_post is submitted in the form field.",
   returnAddressRedirectUriPlease: "Redirect URI - Please copy to your identity source white list)",
   callBackToTheAddress: "Call back to the address",
@@ -3109,7 +3113,7 @@ export const en = {
   b: "B",
   supportDegreeAloftSearchOf:
     "Supported by Baidu Seil AI web page search (supported by search only, not crawling)",
-  apiKeyEGBce: "This is the first time that a user has access to a web browser.",
+  apiKeyEGBce: "Paste a Baidu Qianfan API key (e.g. bce-v3/...)",
   supportPublicWebSearchAnd: "This is a great way to get to know your friends and family.",
   pasteTavilyApiKeySuch: "It's the only way to get the most out of your business.",
   searchThePublicNetworkAnd:

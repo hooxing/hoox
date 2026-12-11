@@ -259,6 +259,20 @@ export type AgentEditorMode = "full" | "config" | "tools" | "create";
 
 type SandboxBrowserStatus = NonNullable<AdminAgentDefinitionList["sandboxBrowserStatus"]>;
 
+export function sandboxBrowserSummary(status: SandboxBrowserStatus, t: AdminTranslate): string {
+  if (t === zh) return status.summary;
+  return t(
+    (
+      {
+        ready: "sandboxBrowserVerified",
+        missing_template: "sandboxBrowserTemplateMissing",
+        unverified: "sandboxBrowserUnverified",
+        unmanaged: "sandboxNotManaged",
+      } as const
+    )[status.status],
+  );
+}
+
 function AgentBrowserCapabilitySection({
   browserEnabled,
   tools,
@@ -391,7 +405,7 @@ function AgentBrowserCapabilitySection({
               type="success"
               showIcon
               title={t("sandboxBrowserTemplateReady")}
-              description={sandboxBrowserStatus.summary}
+              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
             />
           )}
 
@@ -400,7 +414,7 @@ function AgentBrowserCapabilitySection({
               type="warning"
               showIcon
               title={t("theSandboxTemplateCurrentlyIn")}
-              description={sandboxBrowserStatus.summary}
+              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
               action={
                 onOpenSandboxSettings ? (
                   <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
@@ -416,7 +430,7 @@ function AgentBrowserCapabilitySection({
               type="warning"
               showIcon
               title={t("theBrowserSandboxTemplateHas")}
-              description={sandboxBrowserStatus.summary}
+              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
               action={
                 onOpenSandboxSettings ? (
                   <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
@@ -432,7 +446,7 @@ function AgentBrowserCapabilitySection({
               type="info"
               showIcon
               title={t("noHostSandboxTemplateIs")}
-              description={sandboxBrowserStatus.summary}
+              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
               action={
                 onOpenSandboxSettings ? (
                   <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>

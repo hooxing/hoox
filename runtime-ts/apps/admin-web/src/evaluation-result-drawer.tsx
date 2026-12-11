@@ -574,7 +574,10 @@ export function EvaluationResultDrawer({
           <div className="eval-drawer-meta">
             <span className="eval-target-inline">
               {t("objectives")}
-              <strong>{agentName ?? column?.target.definitionId ?? "—"}</strong>
+              <strong>
+                {agentName ??
+                  (t === zh ? (column?.target.definitionId ?? "—") : t("agentNameUnavailable"))}
+              </strong>
               {column ? (
                 <>
                   <span>·</span>

@@ -89,7 +89,8 @@ async function mockApi(page: Page, authenticated: boolean, theme: "dark" | "ligh
     createdAt: date,
     updatedAt: date,
     createdBy: actor.userId,
-    creatorDisplayName: actor.displayName,
+    createdByDisplayName: actor.displayName,
+    displayName: name,
     content: {
       displayName: name,
       description: "面向全球供应链团队的事故复盘与沟通助手。",
@@ -394,8 +395,19 @@ async function capture(page: Page, info: TestInfo, name: string) {
   const widths = await page.evaluate(() => ({
     document: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
+    overflow: [...document.querySelectorAll<HTMLElement>("main *")]
+      .filter(
+        (element) =>
+          element.getBoundingClientRect().right > window.innerWidth + 1 &&
+          element.getBoundingClientRect().width > 0 &&
+          !element.closest("[aria-hidden=true]"),
+      )
+      .slice(0, 10)
+      .map((element) => element.getAttribute("class") ?? element.tagName),
   }));
-  expect(widths.document).toBeLessThanOrEqual(widths.viewport);
+  expect(widths.document, `${name}: ${widths.overflow.join(", ")}`).toBeLessThanOrEqual(
+    widths.viewport,
+  );
   await page.screenshot({ path: info.outputPath(`admin-en-${name}.png`), animations: "disabled" });
 }
 

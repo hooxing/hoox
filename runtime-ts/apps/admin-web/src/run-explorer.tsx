@@ -431,7 +431,9 @@ function extractRunError(
           : parsedTraj.message,
       location: t(
         "eventLocation",
-        trajError.sessionLabel ? trajError.sessionLabel + " · " : "",
+        trajError.sessionLabel
+          ? (t === zh ? trajError.sessionLabel : t("trajectorySubtask")) + " · "
+          : "",
         trajError.turn,
       ),
       trajectoryRecordId: trajError.id,
@@ -1284,7 +1286,9 @@ export function RunExplorerDetail({
                 )}
               </div>
               <div className="run-error-summary-message">
-                {operationDetail(extractedError.message, extractedError.code, t)}
+                {extractedError.code === undefined && t !== zh
+                  ? t("trajectoryUnknownError")
+                  : operationDetail(extractedError.message, extractedError.code, t)}
               </div>
               {extractedError.location && (
                 <div className="run-error-summary-loc">{extractedError.location}</div>
@@ -1650,6 +1654,29 @@ function TrajectoryDetail({ detail }: { readonly detail: unknown }) {
   );
 }
 
+function trajectoryRecordLabel(record: RunTrajectoryRecordDto, t: AdminTranslate): string {
+  if (t === zh) return record.label;
+  switch (record.kind) {
+    case "tool":
+    case "subtool":
+      return toolAction(record.label, record.summary, t);
+    case "assistant":
+      return t("response");
+    case "reasoning":
+      return t("logic");
+    case "user":
+      return t("trajectoryUserInput");
+    default:
+      return t(record.isError ? "trajectoryUnknownError" : "noticeRunActivity");
+  }
+}
+
+function trajectoryRecordTitle(record: RunTrajectoryRecordDto, t: AdminTranslate): string {
+  if (t === zh) return `${record.sessionLabel} · ${record.label}: ${record.summary}`;
+  const label = trajectoryRecordLabel(record, t);
+  return record.sessionLabel ? `${t("trajectorySubtask")} · ${label}` : label;
+}
+
 export function DeepSeekTrajectoryDebugger({
   trajectory,
   questionShown = false,
@@ -1858,8 +1885,12 @@ export function DeepSeekTrajectoryDebugger({
                   <button
                     type="button"
                     key={record.id}
-                    aria-label={`${record.sessionLabel && (t === zh ? record.sessionLabel : t("subtask", ""))} ${record.label} ${record.summary}`}
-                    title={`${record.sessionLabel && (t === zh ? record.sessionLabel : t("subtask", ""))} · ${record.label}: ${record.summary}`}
+                    aria-label={
+                      t === zh
+                        ? `${record.sessionLabel} ${record.label} ${record.summary}`
+                        : trajectoryRecordTitle(record, t)
+                    }
+                    title={trajectoryRecordTitle(record, t)}
                     aria-pressed={selectedId === record.id}
                     className={`trajectory-bar ${record.kind}${record.isError ? " is-error" : ""} ${selectedId === record.id ? "selected" : ""}`}
                     style={{

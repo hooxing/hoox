@@ -2659,3 +2659,31 @@
   background: var(--color-alert-soft);
   color: var(--color-alert-text);
 }
+
+@media (max-width: 680px) {
+  html[lang="en"] .agent-page-wide {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  html[lang="en"] .agent-overview-grid > *,
+  html[lang="en"] .agent-kv-item > *,
+  html[lang="en"] .agent-col-stack,
+  html[lang="en"] .agent-detail-tabs > * {
+    min-width: 0;
+  }
+
+  html[lang="en"] .agent-kv-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  html[lang="en"] .agent-kpi-meta {
+    white-space: normal;
+  }
+
+  html[lang="en"] .agent-detail-tabs :is([role="tablist"], .ant-tabs-nav-list) {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+}

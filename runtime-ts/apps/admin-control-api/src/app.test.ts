@@ -1424,6 +1424,18 @@ describe("后台控制 API", () => {
       expect.objectContaining({ id: "deepseek-chat", contextWindow: 128_000 }),
     ]);
 
+    const unauthenticatedDiscovery = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/model-providers/discover",
+      payload: {
+        providerKey: "anthropic",
+        baseUrl: "https://api.anthropic.com",
+        reuseCredentialFromRevision: 1,
+      },
+    });
+    expect(unauthenticatedDiscovery.statusCode).toBe(401);
+    expect(control.discoverModels).not.toHaveBeenCalled();
+
     const discovered = await app.inject({
       method: "POST",
       url: "/v1/admin/control/model-providers/discover",

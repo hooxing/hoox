@@ -4,13 +4,13 @@ import {
   type AdminControlStatisticsPort,
   type AgentMetricsBucket,
   type AgentMetricsQuery,
-  compactionMaxOutputTokensConflictMessage,
   type ControlAuditEvent,
   type ControlMutationContext,
   type ControlMutationResult,
   type ControlObjectKind,
   type ControlOperatorRole,
   type ControlRevision,
+  compactionMaxOutputTokensConflictMessage,
   defaultModelConfiguration,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
@@ -24,13 +24,14 @@ import {
   type PlatformUserPage,
   type PlatformUserStatus,
   type PlatformUserSummary,
-  resolveModelProtocol,
   type RuntimeControlConfigurationPort,
   type RuntimeControlConfigurationSnapshot,
   type RuntimeSettingsConfiguration,
   type RuntimeStatistics,
+  resolveModelProtocol,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
+import { sameModelProviderBaseUrl } from "@hoox/protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import {
@@ -122,6 +123,42 @@ function safeNonnegativeNumber(value: string, name: string): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${name} 无效`);
   return parsed;
+}
+
+async function modelCredentialForSave(
+  client: PoolClient,
+  providerKey: string,
+  revision: number,
+  baseUrl: string,
+): Promise<
+  | { readonly outcome: "conflict"; readonly detail: string }
+  | {
+      readonly outcome: "resolved";
+      readonly credential: EncryptedModelProviderCredential | undefined;
+    }
+> {
+  const source = await client.query<{
+    readonly configuration: { readonly baseUrl?: unknown; readonly credential?: unknown } | null;
+  }>(
+    `SELECT configuration FROM admin_control_config_revisions
+      WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2`,
+    [providerKey, revision],
+  );
+  const configuration = source.rows[0]?.configuration;
+  const credential = configuration?.credential;
+  if (
+    typeof configuration?.baseUrl === "string" &&
+    !sameModelProviderBaseUrl(configuration.baseUrl, baseUrl)
+  ) {
+    return { outcome: "conflict", detail: "接口地址已更改，请重新填写 API Key 后保存" };
+  }
+  return {
+    outcome: "resolved",
+    credential:
+      typeof configuration?.baseUrl === "string" && isEncryptedModelProviderCredential(credential)
+        ? credential
+        : undefined,
+  };
 }
 
 export function mapSavedModelProviderConfiguration(value: unknown): ModelProviderConfiguration {
@@ -508,16 +545,14 @@ export class PgAdminControlRepository
             if (apiKey !== undefined) {
               credential = this.credentialCipher.encrypt(key, apiKey);
             } else if (reuseCredentialFromRevision !== undefined) {
-              const source = await client.query<{ readonly configuration: unknown }>(
-                "SELECT configuration FROM admin_control_config_revisions WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2",
-                [key, reuseCredentialFromRevision],
+              const reused = await modelCredentialForSave(
+                client,
+                key,
+                reuseCredentialFromRevision,
+                configuration.baseUrl,
               );
-              const raw = source.rows[0]?.configuration;
-              const candidate =
-                typeof raw === "object" && raw !== null
-                  ? (raw as Record<string, unknown>).credential
-                  : undefined;
-              if (isEncryptedModelProviderCredential(candidate)) credential = candidate;
+              if (reused.outcome === "conflict") return reused;
+              credential = reused.credential;
             }
             if (credential === undefined) {
               return {
@@ -607,17 +642,14 @@ export class PgAdminControlRepository
             if (apiKey !== undefined) {
               credential = this.credentialCipher.encrypt(key, apiKey);
             } else if (reuseCredentialFromRevision !== undefined) {
-              const source = await client.query<{ readonly configuration: unknown }>(
-                `SELECT configuration FROM admin_control_config_revisions
-                  WHERE object_kind='model_provider' AND object_key=$1 AND revision=$2`,
-                [key, reuseCredentialFromRevision],
+              const reused = await modelCredentialForSave(
+                client,
+                key,
+                reuseCredentialFromRevision,
+                configuration.baseUrl,
               );
-              const raw = source.rows[0]?.configuration;
-              const candidate =
-                typeof raw === "object" && raw !== null
-                  ? (raw as Record<string, unknown>).credential
-                  : undefined;
-              if (isEncryptedModelProviderCredential(candidate)) credential = candidate;
+              if (reused.outcome === "conflict") return reused;
+              credential = reused.credential;
             }
             if (credential === undefined) {
               return {
@@ -717,10 +749,8 @@ export class PgAdminControlRepository
         [providerKey, revision],
       );
       const raw = result.rows[0]?.configuration;
-      const credential =
-        typeof raw === "object" && raw !== null
-          ? (raw as Record<string, unknown>).credential
-          : undefined;
+      if (typeof raw !== "object" || raw === null) return undefined;
+      const credential = (raw as Record<string, unknown>).credential;
       return isEncryptedModelProviderCredential(credential)
         ? this.credentialCipher.decrypt(providerKey, credential)
         : this.legacyModelApiKey;

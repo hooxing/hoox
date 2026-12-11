@@ -438,7 +438,7 @@ export function createProviderProbes(
       try {
         return await discoverProviderModels({
           ...input,
-          timeoutMs: modelProbeTimeoutMs,
+          timeoutMs: 10_000,
         });
       } catch (error) {
         if (error instanceof ModelProtocolProbeError) {

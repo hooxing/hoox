@@ -1,8 +1,16 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
 const SESSION_KEY = "hoox.admin-session.v1";
+const upstreamOpenRouterModels = createPiModelCatalog().findModels({
+  providerId: "openrouter",
+  limit: 300,
+});
+const longOpenRouterModels = [...upstreamOpenRouterModels]
+  .sort((left, right) => right.id.length - left.id.length)
+  .slice(0, 2);
 
 async function saveScreenshot(
   page: Page,
@@ -320,6 +328,7 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   let mode: "empty" | "multi" = "empty";
   let saveConflictMode: "none" | "compaction" | "concurrency" = "none";
   let discoverFail = false;
+  let lastDiscoveryRequest: Record<string, unknown> | undefined;
 
   await page.route("**/api/**", async (route) => {
     const { pathname } = new URL(route.request().url());
@@ -393,6 +402,7 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
       return ok({ items: deepseekCatalogModels.slice(0, 1) });
     }
     if (pathname === "/v1/admin/control/model-providers/discover") {
+      lastDiscoveryRequest = request.postDataJSON() as Record<string, unknown>;
       if (discoverFail) {
         return route.fulfill({
           status: 503,
@@ -405,6 +415,26 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
               retryable: true,
             },
           },
+        });
+      }
+      if (lastDiscoveryRequest.providerKey === "openrouter") {
+        const featured = [
+          ...longOpenRouterModels,
+          ...upstreamOpenRouterModels.filter((model) => model.id === "anthropic/claude-sonnet-4.6"),
+        ];
+        return ok({
+          protocol: "openai-completions",
+          items: [
+            ...featured,
+            ...upstreamOpenRouterModels.filter(
+              (model) => !featured.some((featuredModel) => featuredModel.id === model.id),
+            ),
+          ].map(({ id, name, contextWindow, maxTokens }) => ({
+            id,
+            name,
+            contextWindow,
+            maxTokens,
+          })),
         });
       }
       return ok({
@@ -673,6 +703,52 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await expect(page.getByRole("dialog")).toContainText("从 OpenRouter 目录勾选模型（共 276 个）");
   await saveScreenshot(page, info, "04-catalog-openrouter-modal-desktop.png", false);
   await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "获取可用模型" }).click();
+  const upstreamPicker = page.getByRole("dialog");
+  await expect(upstreamPicker).toContainText(`接口返回 ${upstreamOpenRouterModels.length} 个`);
+  expect(upstreamOpenRouterModels.length).toBeGreaterThan(200);
+  expect(lastDiscoveryRequest).toEqual({
+    providerKey: "openrouter",
+    protocol: "openai-completions",
+    baseUrl: "https://openrouter.ai/api/v1",
+    reuseCredentialFromRevision: 2,
+  });
+  await expect(upstreamPicker.getByRole("checkbox")).toHaveCount(60);
+  await upstreamPicker.getByRole("button", { name: "显示更多" }).click();
+  await expect(upstreamPicker.getByRole("checkbox")).toHaveCount(120);
+  const search = upstreamPicker.getByRole("searchbox");
+  await search.fill("anthropic/claude-sonnet-4.6");
+  const added = upstreamPicker.locator(".mc-picker-row", {
+    has: page.getByText("anthropic/claude-sonnet-4.6", { exact: true }),
+  });
+  await expect(added.getByRole("checkbox")).toBeDisabled();
+  await expect(added.getByText("已添加")).toBeVisible();
+  for (const model of longOpenRouterModels) {
+    await search.fill(model.id);
+    await upstreamPicker
+      .locator(".mc-picker-row", {
+        has: page.getByText(model.id, { exact: true }),
+      })
+      .getByRole("checkbox")
+      .check();
+  }
+  await search.clear();
+  await saveScreenshot(page, info, "model-discovery-light.png", false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    upstreamPicker.getByText(longOpenRouterModels[0]?.id ?? "", { exact: true }),
+  ).toBeVisible();
+  await saveScreenshot(page, info, "model-discovery-mobile.png", false);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "外观" }).selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "获取可用模型" }).click();
+  await expect(upstreamPicker).toBeVisible();
+  await saveScreenshot(page, info, "model-discovery-dark.png", false);
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "外观" }).selectOption("light");
 
   // 5. 桌面端：自定义接口 + 获取可用模型弹窗
   await page.getByRole("button", { name: "添加模型供应商" }).click();

@@ -814,6 +814,9 @@ importers:
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@hoox/vendor-fluent-emoji-animals':
+        specifier: workspace:*
+        version: link:../../vendor/fluent-emoji-animals
       react:
         specifier: 19.1.1
         version: 19.1.1
@@ -863,6 +866,8 @@ importers:
         version: 4.0.4
 
   runtime-ts/vendor/deepseek-v4-tokenizer: {}
+
+  runtime-ts/vendor/fluent-emoji-animals: {}
 
 packages:
 

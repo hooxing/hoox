@@ -1,7 +1,7 @@
-import { type Translate, zh, type Message, message, useWorkspaceCopy } from "./i18n/copy.js";
 import type { UiLocale } from "@hoox/ui-theme/locale";
-import { useState } from "react";
-import { apiErrorCopy, ApiError, type TeamMember, type TeamSummary } from "./api.js";
+import { UserAvatar } from "@hoox/ui-theme/user-avatar";
+import { ApiError, apiErrorCopy, type TeamMember, type TeamSummary } from "./api.js";
+import { type Message, message, type Translate, zh } from "./i18n/copy.js";
 
 /**
  * 团队页面与账号菜单、邀请确认页共享的纯展示规则：角色文案、头像、日期与错误文案。
@@ -38,47 +38,25 @@ export function memberDisplayName(
   return t("unnamedMember");
 }
 
-function avatarToneIndex(seed: string): number {
-  let hash = 0;
-  for (const ch of seed) hash = (hash * 31 + ch.charCodeAt(0)) % 6;
-  return (Math.abs(hash) % 6) + 1;
-}
-
-function isSafeAvatarRef(avatarRef: string | null | undefined): avatarRef is string {
-  if (!avatarRef) return false;
-  const trimmed = avatarRef.trim();
-  return (
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("data:image/") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("http://")
-  );
-}
-
 export function MemberAvatar({
+  userId,
   displayName,
   avatarRef,
   size = "md",
 }: {
+  readonly userId?: string | null | undefined;
   readonly displayName: string;
   readonly avatarRef?: string | null | undefined;
   readonly size?: "sm" | "md" | "lg";
 }) {
-  const { t } = useWorkspaceCopy();
-  const [failedAvatarRef, setFailedAvatarRef] = useState<string>();
-  const tone = avatarToneIndex(displayName);
   const sizeClass = size === "md" ? "" : ` is-${size}`;
-  if (isSafeAvatarRef(avatarRef) && failedAvatarRef !== avatarRef) {
-    return (
-      <span className={`team-avatar is-tone-${tone}${sizeClass}`}>
-        <img src={avatarRef} alt={displayName} onError={() => setFailedAvatarRef(avatarRef)} />
-      </span>
-    );
-  }
   return (
-    <span className={`team-avatar is-tone-${tone}${sizeClass}`} aria-hidden="true">
-      {teamMonogram(displayName, t)}
-    </span>
+    <UserAvatar
+      userId={userId}
+      displayName={displayName}
+      avatarRef={avatarRef}
+      className={`team-avatar${sizeClass}`}
+    />
   );
 }
 

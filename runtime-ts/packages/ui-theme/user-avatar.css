@@ -1,0 +1,81 @@
+:root {
+  --user-avatar-bg-0: #f6e3d3;
+  --user-avatar-bg-1: #dfe8cf;
+  --user-avatar-bg-2: #dbe6f3;
+  --user-avatar-bg-3: #f3dde4;
+  --user-avatar-bg-4: #e7e0f2;
+  --user-avatar-bg-5: #f5ecc8;
+  --user-avatar-bg-6: #d5ebe6;
+  --user-avatar-bg-7: #ece7df;
+  --user-avatar-ring: inset 0 0 0 1px rgba(15, 23, 42, 0.05);
+}
+
+/* 暗色模式采用柔和低眩光彩灰底色与微描边，确保深浅动物轮廓在深色表面均清晰可辨。 */
+[data-theme="dark"] {
+  --user-avatar-bg-0: #4c3b2e;
+  --user-avatar-bg-1: #34432e;
+  --user-avatar-bg-2: #2f3e4f;
+  --user-avatar-bg-3: #4a343d;
+  --user-avatar-bg-4: #3d364d;
+  --user-avatar-bg-5: #49412b;
+  --user-avatar-bg-6: #2b433f;
+  --user-avatar-bg-7: #403d37;
+  --user-avatar-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.hoox-user-avatar {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow: var(--user-avatar-ring);
+  user-select: none;
+}
+
+.hoox-user-avatar[data-avatar-tone="0"] {
+  background: var(--user-avatar-bg-0);
+}
+
+.hoox-user-avatar[data-avatar-tone="1"] {
+  background: var(--user-avatar-bg-1);
+}
+
+.hoox-user-avatar[data-avatar-tone="2"] {
+  background: var(--user-avatar-bg-2);
+}
+
+.hoox-user-avatar[data-avatar-tone="3"] {
+  background: var(--user-avatar-bg-3);
+}
+
+.hoox-user-avatar[data-avatar-tone="4"] {
+  background: var(--user-avatar-bg-4);
+}
+
+.hoox-user-avatar[data-avatar-tone="5"] {
+  background: var(--user-avatar-bg-5);
+}
+
+.hoox-user-avatar[data-avatar-tone="6"] {
+  background: var(--user-avatar-bg-6);
+}
+
+.hoox-user-avatar[data-avatar-tone="7"] {
+  background: var(--user-avatar-bg-7);
+}
+
+.hoox-user-avatar > img.hoox-user-avatar-animal {
+  display: block;
+  width: 74%;
+  height: 74%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.hoox-user-avatar > img.hoox-user-avatar-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

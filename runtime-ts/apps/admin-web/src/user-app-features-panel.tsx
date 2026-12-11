@@ -10,6 +10,7 @@ import {
   PlusOutlined,
   TeamOutlined,
 } from "@ant-design/icons";
+import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { Alert, Button, Input, Spin, Tag } from "antd";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AdminControlApiContract } from "./control-api.js";
@@ -69,11 +70,6 @@ function candidateLabel(candidate: TeamCreatorCandidateDto | undefined): string 
   const email = candidate?.email?.trim();
   if (email) return email.split("@")[0] ?? email;
   return "已选用户";
-}
-
-function candidateInitial(label: string): string {
-  const first = Array.from(label.trim())[0];
-  return first ? first.toLocaleUpperCase() : "用";
 }
 
 export function UserAppFeaturesPanel({
@@ -408,9 +404,11 @@ export function UserAppFeaturesPanel({
                             const label = candidateLabel(user);
                             return (
                               <span className="user-app-user-chip" key={userId}>
-                                <span className="user-app-chip-avatar" aria-hidden="true">
-                                  {candidateInitial(label)}
-                                </span>
+                                <UserAvatar
+                                  userId={userId}
+                                  displayName={label}
+                                  className="user-app-chip-avatar"
+                                />
                                 <strong>{label}</strong>
                                 {user?.email && (
                                   <span className="user-app-chip-email">{user.email}</span>
@@ -455,9 +453,11 @@ export function UserAppFeaturesPanel({
                             return (
                               <li className="user-app-candidate-row" key={candidate.userId}>
                                 <div className="user-app-candidate-info">
-                                  <span className="user-app-candidate-avatar" aria-hidden="true">
-                                    {candidateInitial(label)}
-                                  </span>
+                                  <UserAvatar
+                                    userId={candidate.userId}
+                                    displayName={label}
+                                    className="user-app-candidate-avatar"
+                                  />
                                   <div>
                                     <strong>{label}</strong>
                                     {candidate.email && (

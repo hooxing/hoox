@@ -444,17 +444,8 @@
 }
 
 .platform-operator-avatar {
-  display: grid;
   width: 28px;
   height: 28px;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid var(--avatar-border);
-  border-radius: 50%;
-  color: var(--color-accent);
-  background: var(--color-brand-pine);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-bold);
 }
 
 .platform-operator strong {

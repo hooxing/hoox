@@ -530,15 +530,8 @@
 }
 
 .user-app-chip-avatar {
-  display: inline-grid;
   width: 20px;
   height: 20px;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--ink-secondary);
-  background: var(--surface-subtle);
-  font-size: 10px;
-  font-weight: 600;
 }
 
 .user-app-chip-email {
@@ -600,16 +593,8 @@
 }
 
 .user-app-candidate-avatar {
-  display: inline-grid;
   width: 28px;
   height: 28px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 8px;
-  color: var(--ink-secondary);
-  background: var(--surface-subtle);
-  font-size: 12px;
-  font-weight: 600;
 }
 
 .user-app-team-quota-grid {

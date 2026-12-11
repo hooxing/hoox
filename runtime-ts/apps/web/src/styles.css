@@ -477,51 +477,16 @@ a:focus-visible {
 }
 
 .team-avatar {
-  display: grid;
   width: 34px;
   height: 34px;
-  flex: 0 0 auto;
-  place-items: center;
-  overflow: hidden;
-  border-radius: 10px;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-}
-.team-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .team-avatar.is-sm {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
-  font-size: 12px;
 }
 .team-avatar.is-lg {
   width: 42px;
   height: 42px;
-  border-radius: 12px;
-  font-size: 16px;
-}
-.team-avatar.is-tone-1 {
-  background: #2f5b4a;
-}
-.team-avatar.is-tone-2 {
-  background: #3f5878;
-}
-.team-avatar.is-tone-3 {
-  background: #7b5a3c;
-}
-.team-avatar.is-tone-4 {
-  background: #5a4e76;
-}
-.team-avatar.is-tone-5 {
-  background: #3b6b63;
-}
-.team-avatar.is-tone-6 {
-  background: #7a4b54;
 }
 
 .team-btn {
@@ -3723,22 +3688,12 @@ small {
   background: var(--surface-hover);
 }
 .account-avatar {
-  display: grid;
   width: 32px;
   height: 32px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: var(--radius-md);
-  color: var(--action-primary-text);
-  background: var(--action-primary);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
 }
 .account-avatar.large {
   width: 38px;
   height: 38px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
 }
 .account-menu-copy {
   display: grid;

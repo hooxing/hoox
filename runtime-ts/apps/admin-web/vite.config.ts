@@ -50,6 +50,13 @@ export default defineConfig(() => {
               new URL("../../vendor/lobe-provider-icons/LICENSE", import.meta.url),
             ),
           });
+          this.emitFile({
+            type: "asset",
+            fileName: "licenses/fluent-emoji-animals.txt",
+            source: readFileSync(
+              new URL("../../vendor/fluent-emoji-animals/LICENSE", import.meta.url),
+            ),
+          });
         },
       },
     ],

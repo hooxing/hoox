@@ -149,6 +149,7 @@ function resolveControlErrorMessage(
 }
 
 export interface AdminControlActor {
+  readonly userId?: string;
   readonly displayName?: string;
   readonly email?: string;
 }

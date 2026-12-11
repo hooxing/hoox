@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "./testing/track-query-clients.js";
+import "./testing/admin-component.js";
 
 import type {
   AdminControlOverviewDto,
@@ -563,12 +564,17 @@ describe("ModelConfigWorkspace 改版交互", () => {
     await settle();
 
     const selectEl = requireEl(
-      container.querySelector<HTMLSelectElement>('select[aria-label="选择平台默认模型"]'),
+      container.querySelector('[role="combobox"][aria-label="选择平台默认模型"]'),
       "平台默认模型选择器",
     );
-    await act(async () => {
-      setControlValue(selectEl, JSON.stringify(["deepseek", "deepseek-v4-pro"]));
-    });
+    act(() => selectEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await settle();
+    const option = requireEl(
+      document.querySelector<HTMLElement>('[title="DeepSeek / DeepSeek V4 Pro"]'),
+      "DeepSeek V4 Pro 选项",
+    );
+    expect(option.querySelector(".mc-provider-icon-image")).not.toBeNull();
+    await act(async () => option.click());
     await settle();
 
     expect(onSaveProvider).toHaveBeenCalledWith(

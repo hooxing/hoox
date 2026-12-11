@@ -33,7 +33,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       {
-        name: "admin-font-licenses",
+        name: "admin-asset-licenses",
         generateBundle() {
           const require = createRequire(import.meta.url);
           for (const family of ["geist", "jetbrains-mono"]) {
@@ -43,6 +43,13 @@ export default defineConfig(() => {
               source: readFileSync(require.resolve(`@fontsource-variable/${family}/LICENSE`)),
             });
           }
+          this.emitFile({
+            type: "asset",
+            fileName: "licenses/lobe-provider-icons.txt",
+            source: readFileSync(
+              new URL("../../vendor/lobe-provider-icons/LICENSE", import.meta.url),
+            ),
+          });
         },
       },
     ],

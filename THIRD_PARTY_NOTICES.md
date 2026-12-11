@@ -24,6 +24,10 @@
 
 文件类型图标使用现有精确版本依赖 `lucide-react@0.544.0`（ISC）。仅导入应用实际使用的 Lucide 图标组件，按需随 Web 应用打包；无额外图标资源包或运行时 CDN 请求。许可证及版本由依赖包和 `pnpm-lock.yaml` 固定。
 
+## 模型供应商图标
+
+管理后台使用 `@lobehub/icons-static-svg@1.107.0`（MIT）的内置供应商图标子集。SVG 与许可随后台构建分发。完整许可和固定来源见 [LICENSE](runtime-ts/vendor/lobe-provider-icons/LICENSE) 与 [SOURCE.md](runtime-ts/vendor/lobe-provider-icons/SOURCE.md)。
+
 ## Anthropic 文档 Skills（docx / pptx / xlsx / pdf）
 
 `runtime-ts/managed-skills/docx/`、`runtime-ts/managed-skills/pptx/`、`runtime-ts/managed-skills/xlsx/` 与 `runtime-ts/managed-skills/pdf/` 来源于 [anthropics/skills](https://github.com/anthropics/skills)，使用 Apache License 2.0，上游提交固定为 `c82f95bc9d46711013adb11f692bcd915f559ce0`。

@@ -532,7 +532,7 @@ export const zhCN = {
   noMatchingAgents: "没有符合条件的 Agent。",
   noVersionsYet: "尚无版本",
   builtinDefault: "默认内置",
-  agentIdCopied: "已复制 Agent ID",
+  agentIdCopied: "已复制 Agent 标识",
   versionN: "第 {1} 版",
   inUseByUserApp: "用户端使用中",
   entryApp: "入口：/app",

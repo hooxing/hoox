@@ -835,7 +835,9 @@ test.describe("Admin trim batch 4", () => {
         await shot("4a-agent-list");
         await expect(table).not.toContainText(agent.id);
         await page.getByRole("button", { name: `${zh ? "管理" : "Manage"} ${name}` }).click();
-        await page.getByRole("menuitem", { name: zh ? "复制 Agent ID" : "Copy agent ID" }).click();
+        await page
+          .getByRole("menuitem", { name: zh ? "复制 Agent 标识" : "Copy agent ID" })
+          .click();
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(agent.id);
         await publish.click();
         await expect(page).toHaveURL(/\/agent-definitions\/agent_locale\?tab=delivery$/u);

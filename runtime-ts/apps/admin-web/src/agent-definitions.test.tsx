@@ -4355,9 +4355,9 @@ describe("已撤销 Agent 的独立恢复", () => {
     await waitForAssertion(() => {
       expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
     });
-    clickMenuItem("复制 Agent ID");
+    clickMenuItem("复制 Agent 标识");
     expect(writeText).toHaveBeenCalledWith(definition.id);
-    await waitForAssertion(() => expect(document.body.textContent).toContain("已复制 Agent ID"));
+    await waitForAssertion(() => expect(document.body.textContent).toContain("已复制 Agent 标识"));
   });
 
   it("启用沙箱浏览器时展示内置 browser Skill、提示模板未配置并自动补齐必需内置工具", async () => {

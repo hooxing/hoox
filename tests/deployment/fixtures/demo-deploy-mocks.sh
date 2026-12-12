@@ -204,6 +204,17 @@ docker() {
 }
 
 curl() {
+  local url="${!#}" host
+  if [[ "$url" =~ ^https?://([^/]+)\.hooxing\.cv/ || "$url" == *://hooxing.cv/* ]]; then
+    host="${url#*://}"
+    host="${host%%/*}"
+    case "$url" in
+      https://*) [[ " $* " == *" --resolve $host:443:127.0.0.1 "* ]] || return 1 ;;
+      http://*) [[ " $* " == *" --resolve $host:80:127.0.0.1 "* ]] || return 1 ;;
+    esac
+    printf 'ingress %s\n' "$url" >>"$MOCK_LOG"
+    if [[ "$MOCK_MODE" == alias-tls-failure && "$host" == www.hooxing.cv ]]; then return 60; fi
+  fi
   if [[ "$*" == *'/api/internal/deploy-gate'* ]]; then
     printf 'nginx probe\n' >>"$MOCK_LOG"
     if [[ -f "$FIXTURE_ROOT/nginx-active" && "$MOCK_MODE" != nginx-gate-failure ]]; then
@@ -217,11 +228,23 @@ curl() {
     printf 'curl signin\n' >>"$MOCK_LOG"
   fi
   if [[ "$*" == *'--write-out'* ]]; then
-    if [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* || "$MOCK_MODE" == candidate-stop-failure ) ]]; then
+    if [[ "$*" == *'%{redirect_url}'* ]]; then
+      case "$url" in
+        http://*) printf '301 https://%s' "${url#http://}" ;;
+        https://app.hooxing.cv/)
+          if [[ "$MOCK_MODE" == alias-root-failure ]]; then
+            printf '302 https://hoox.aisay.cc/app'
+          else
+            printf '302 https://app.hooxing.cv/app'
+          fi ;;
+        https://admin.hooxing.cv/) printf '302 https://admin.hooxing.cv/admin/' ;;
+        *) printf '200 ' ;;
+      esac
+    elif [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* || "$MOCK_MODE" == candidate-stop-failure ) ]]; then
       printf '500'
     elif [[ "$*" == *'/sign-in/email'* && "$MOCK_MODE" == existing-account-signin-failure* ]]; then
       printf '401'
-    elif [[ "$*" == *'/v1/admin/control/overview'* ]]; then
+    elif [[ "$*" == *'/v1/admin/control/overview'* && "$*" != *'--config'* ]]; then
       printf '401'
     else
       printf '200'
@@ -251,6 +274,7 @@ mock_sudo() {
   local configuration="$FIXTURE_ROOT/nginx-site"
   local bootstrap="$FIXTURE_ROOT/nginx-bootstrap"
   local token="$FIXTURE_ROOT/nginx-token"
+  local https="$FIXTURE_ROOT/nginx-https"
   local source target
   case "$1:$2" in
     test:-f)
@@ -258,11 +282,15 @@ mock_sudo() {
         */hoox-demo.conf) test -f "$configuration" ;;
         */hoox-demo-bootstrap.conf) test -f "$bootstrap" ;;
         */hoox-demo-admin-token.conf) test -f "$token" ;;
+        */hoox-demo-https.conf) test -f "$https" ;;
+        /etc/letsencrypt/live/hooxing.cv/fullchain.pem) [[ "$MOCK_MODE" != alias-chain-missing ]] ;;
+        /etc/letsencrypt/live/hooxing.cv/privkey.pem) [[ "$MOCK_MODE" != alias-key-missing ]] ;;
         *) return 0 ;;
       esac ;;
     cat:*/hoox-demo.conf) command cat "$configuration" ;;
     cat:*/hoox-demo-bootstrap.conf) command cat "$bootstrap" ;;
     cat:*/hoox-demo-admin-token.conf) command cat "$token" ;;
+    cat:*/hoox-demo-https.conf) command cat "$https" ;;
     install:-o)
       source="${@: -2:1}"
       target="${@: -1}"
@@ -270,6 +298,7 @@ mock_sudo() {
         /etc/nginx/conf.d/hoox-demo.conf) source="$configuration" ;;
         /etc/nginx/conf.d/hoox-demo-bootstrap.conf) source="$bootstrap" ;;
         /etc/nginx/hoox-demo-admin-token.conf) source="$token" ;;
+        /etc/nginx/hoox-demo-https.conf) source="$https" ;;
       esac
       if [[ "$target" == /etc/nginx/hoox-demo-admin-token.conf ]]; then
         command cp "$source" "$token"
@@ -281,6 +310,8 @@ mock_sudo() {
       source="${@: -2:1}"
       if [[ "${@: -1}" == /etc/nginx/conf.d/hoox-demo-bootstrap.conf ]]; then
         command cp "$source" "$bootstrap"
+      elif [[ "${@: -1}" == /etc/nginx/hoox-demo-https.conf ]]; then
+        command cp "$source" "$https"
       else
         if grep -q 'old config' "$source"; then
           printf 'nginx restore\n' >>"$MOCK_LOG"
@@ -294,6 +325,7 @@ mock_sudo() {
         */hoox-demo.conf) command rm -f "$configuration" ;;
         */hoox-demo-bootstrap.conf) command rm -f "$bootstrap" ;;
         */hoox-demo-admin-token.conf) command rm -f "$token" ;;
+        */hoox-demo-https.conf) command rm -f "$https" ;;
       esac ;;
     systemctl:reload)
       printf 'nginx reload\n' >>"$MOCK_LOG"

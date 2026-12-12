@@ -6,10 +6,15 @@ release_id="${RELEASE_ID:?RELEASE_ID is required}"
 image="${HOOX_DEMO_IMAGE:?HOOX_DEMO_IMAGE is required}"
 domain="${HOOX_DEMO_DOMAIN:-hoox.aisay.cc}"
 bucket="${HOOX_DEMO_BUCKET:-agent-runtime-demo}"
+alias_domains=(hooxing.cv www.hooxing.cv hoox.hooxing.cv app.hooxing.cv admin.hooxing.cv)
 LC_ALL=C
 if (( ${#domain} > 253 )) ||
   [[ ! "$domain" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; then
   echo "Demo 域名格式无效" >&2
+  exit 2
+fi
+if [[ " ${alias_domains[*]} " == *" $domain "* ]]; then
+  echo "Demo 主域名与别名重复" >&2
   exit 2
 fi
 if (( ${#bucket} < 3 || ${#bucket} > 63 )) ||
@@ -38,9 +43,12 @@ nginx_configuration_touched=false
 nginx_previous_configuration=""
 nginx_bootstrap_configuration=""
 nginx_previous_admin_token=""
+nginx_previous_https=""
 nginx_admin_token="/etc/nginx/hoox-demo-admin-token.conf"
+nginx_https="/etc/nginx/hoox-demo-https.conf"
 
-if [[ ! -f "$compose_file" || ! -f "$release_dir/postgres-init.sh" ]]; then
+if [[ ! -f "$compose_file" || ! -f "$release_dir/postgres-init.sh" ||
+  ! -f "$release_dir/nginx.conf.template" || ! -f "$release_dir/nginx-https.conf.template" ]]; then
   echo "Demo 发布包不完整" >&2
   exit 2
 fi
@@ -49,6 +57,15 @@ for file in infra.env migration.env api.env admin-control.env scheduler.env work
     echo "Demo 服务器缺少共享配置：$file" >&2
     exit 2
   fi
+done
+for certificate_domain in "$domain" "${alias_domains[0]}"; do
+  for file in fullchain.pem privkey.pem; do
+    certificate_file="/etc/letsencrypt/live/$certificate_domain/$file"
+    if ! sudo test -f "$certificate_file"; then
+      echo "Demo 缺少 Nginx TLS 证书文件：$certificate_file" >&2
+      exit 2
+    fi
+  done
 done
 
 shared_value() {
@@ -201,7 +218,7 @@ wait_http() {
     curl_options+=(--config "$curl_config")
   fi
   for ((attempt = 1; attempt <= attempts; attempt += 1)); do
-    if curl "${curl_options[@]}" "$url" >/dev/null; then
+    if curl "${curl_options[@]}" "${@:4}" "$url" >/dev/null; then
       return 0
     fi
     sleep 2
@@ -246,11 +263,23 @@ backup_nginx_configuration() {
   fi
 }
 
+demo_https() {
+  local host="$1" path="$2"
+  shift 2
+  curl --noproxy '*' --resolve "$host:443:127.0.0.1" --silent --show-error --max-time 30 \
+    "$@" "https://$host$path"
+}
+
 restore_nginx() {
   if [[ -n "$nginx_previous_admin_token" ]]; then
     sudo install -o root -g root -m 0600 "$nginx_previous_admin_token" "$nginx_admin_token" || return 1
   else
     sudo rm -f "$nginx_admin_token" || return 1
+  fi
+  if [[ -n "$nginx_previous_https" ]]; then
+    sudo install -m 0644 "$nginx_previous_https" "$nginx_https" || return 1
+  else
+    sudo rm -f "$nginx_https" || return 1
   fi
   if [[ -n "$nginx_previous_configuration" ]]; then
     sudo install -m 0644 "$nginx_previous_configuration" /etc/nginx/conf.d/hoox-demo.conf || return 1
@@ -344,22 +373,24 @@ if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
   echo "Demo Admin Control Token 格式无效" >&2
   exit 1
 fi
-if ! sudo test -f "/etc/letsencrypt/live/$domain/fullchain.pem" || ! sudo test -f "/etc/letsencrypt/live/$domain/privkey.pem"; then
-  echo "Demo TLS 证书尚未初始化" >&2
-  exit 1
-fi
 new_temporary_file nginx_candidate
+new_temporary_file nginx_https_candidate
 new_temporary_file admin_token_candidate
 new_temporary_file admin_curl_config
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo.conf nginx_previous_configuration
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo-bootstrap.conf nginx_bootstrap_configuration
 backup_nginx_configuration "$nginx_admin_token" nginx_previous_admin_token
-sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@BUCKET@@/$bucket/g" \
+backup_nginx_configuration "$nginx_https" nginx_previous_https
+printf -v aliases_host_map '%s $host; ' "${alias_domains[@]}"
+sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@ALIASES@@/${alias_domains[*]}/g" \
+  -e "s/@@ALIASES_HOST_MAP@@/$aliases_host_map/g" -e "s/@@ALIAS_CERT@@/${alias_domains[0]}/g" \
   "$release_dir/nginx.conf.template" >"$nginx_candidate"
+sed -e "s/@@BUCKET@@/$bucket/g" "$release_dir/nginx-https.conf.template" >"$nginx_https_candidate"
 printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
   >"$admin_token_candidate"
 nginx_configuration_touched=true
 sudo install -o root -g root -m 0600 "$admin_token_candidate" "$nginx_admin_token"
+sudo install -m 0644 "$nginx_https_candidate" "$nginx_https"
 sudo install -m 0644 "$nginx_candidate" /etc/nginx/conf.d/hoox-demo.conf
 sudo rm -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf
 sudo nginx -t
@@ -369,8 +400,8 @@ sudo systemctl reload nginx
 # reload 仅发信号；确认新规则已在本机 TLS 入口提供服务后，才能启动注册内部命令的 API。
 internal_response=""
 for ((attempt = 1; attempt <= 30; attempt += 1)); do
-  internal_response="$(curl --silent --show-error --max-time 5 --resolve "$domain:443:127.0.0.1" \
-    --write-out '%{http_code}' "https://$domain/api/internal/deploy-gate")" || internal_response=""
+  internal_response="$(demo_https "$domain" /api/internal/deploy-gate --max-time 5 \
+    --write-out '%{http_code}')" || internal_response=""
   live_nginx_workers="$(pgrep -f '^nginx: worker process')" || [[ $? == 1 ]]
   old_worker_alive=false
   for pid in $old_nginx_workers; do
@@ -389,6 +420,13 @@ if [[ "$old_worker_alive" == "true" ]]; then
   echo "Demo Nginx 旧 worker 未在期限内退出，未开始候选接管" >&2
   exit 1
 fi
+for host in "${alias_domains[@]}"; do
+  if ! internal_response="$(demo_https "$host" /api/internal/deploy-gate --max-time 5 --write-out '%{http_code}')" ||
+    [[ "$internal_response" != $'Hoox internal route blocked\n404' ]]; then
+    echo "Demo Nginx TLS 或内部路由隔离检查未通过：$host" >&2
+    exit 1
+  fi
+done
 
 # 重建前仍连着上一 epoch 的数据库；切换数据卷时这是保住配置的最后时机。
 export_runtime_config before-deploy
@@ -480,7 +518,7 @@ set +a
 compose up -d api web
 wait_http "http://127.0.0.1:3001/live"
 wait_http "http://127.0.0.1:4173/"
-wait_http "https://$domain/api/ready"
+wait_http "https://$domain/api/ready" 60 "" --noproxy '*' --resolve "$domain:443:127.0.0.1"
 
 account_payload="$(python3 - <<'PY'
 import json, os
@@ -507,13 +545,11 @@ new_temporary_file cookie_jar
 new_temporary_file account_response
 if [[ "$demo_account_exists" == "false" ]]; then
   # 已有账号继续使用原凭据；注册关闭、重复注册防护或邮件发送策略不应阻断重复发布。
-  signup_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "$account_response" --write-out '%{http_code}' \
+  signup_status="$(demo_https "$domain" /api/api/auth/sign-up/email --output "$account_response" --write-out '%{http_code}' \
   --header 'Content-Type: application/json' \
   --header "Origin: https://$domain" \
   --header "Referer: https://$domain/" \
-  --cookie-jar "$cookie_jar" \
-  --data "$account_payload" \
-    "https://$domain/api/api/auth/sign-up/email")"
+  --cookie-jar "$cookie_jar" --data "$account_payload")"
   if [[ "$signup_status" != "200" && "$signup_status" != "201" && "$signup_status" != "409" && "$signup_status" != "422" ]]; then
     echo "Demo 账号注册失败：HTTP $signup_status" >&2
     exit 1
@@ -539,20 +575,16 @@ print(json.dumps({
 }, ensure_ascii=False))
 PY
 )"
-signin_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "$account_response" --write-out '%{http_code}' \
-  --header 'Content-Type: application/json' \
-  --header "Origin: https://$domain" \
-  --header "Referer: https://$domain/" \
-  --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
-  --data "$signin_payload" \
-  "https://$domain/api/api/auth/sign-in/email")"
-if [[ "$signin_status" != "200" ]]; then
+signin_status="$(demo_https "$domain" /api/api/auth/sign-in/email --output "$account_response" --write-out '%{http_code}' \
+  --header 'Content-Type: application/json' --header 'Sec-Fetch-Site: same-origin' \
+  --header "Origin: https://$domain" --header "Referer: https://$domain/" \
+  --cookie "$cookie_jar" --cookie-jar "$cookie_jar" --data "$signin_payload")"
+if [[ "$signin_status" != 200 ]]; then
   echo "Demo 账号登录初始化失败：HTTP $signin_status" >&2
   exit 1
 fi
-exchange_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output "$account_response" --write-out '%{http_code}' \
-  --request POST --header "Origin: https://$domain" --cookie "$cookie_jar" \
-  "https://$domain/api/v1/auth/exchange")"
+exchange_status="$(demo_https "$domain" /api/v1/auth/exchange --output "$account_response" --write-out '%{http_code}' \
+  --request POST --header "Origin: https://$domain" --cookie "$cookie_jar")"
 if [[ "$exchange_status" != "200" ]]; then
   echo "Demo 账号 Session 交换失败" >&2
   exit 1
@@ -568,7 +600,6 @@ print(token)
 PY
 )"
 printf 'header = "Authorization: Bearer %s"\n' "$admin_access_token" >"$admin_curl_config"
-rm -f "$cookie_jar" "$account_response"
 
 account_record="$(printf '%s\n' \
   "SELECT user_id||'|'||personal_tenant_id FROM :\"runtime_schema\".user_accounts WHERE normalized_email=lower(:'demo_email') LIMIT 1;" \
@@ -607,15 +638,47 @@ done
 wait_worker_started
 wait_http "http://127.0.0.1:3001/ready"
 wait_http "http://127.0.0.1:3003/ready"
-wait_http "https://$domain/api/ready"
-wait_http "https://$domain/admin/"
-unauthorized_status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' \
-  "https://$domain/v1/admin/control/overview")"
-if [[ "$unauthorized_status" != "401" ]]; then
-  echo "Demo 后台 API 未拒绝无会话请求" >&2
-  exit 1
-fi
-wait_http "https://$domain/v1/admin/control/overview" 60 "$admin_curl_config"
+admin_overview="/v1/admin/control/overview"
+wait_http "https://$domain$admin_overview" 60 "$admin_curl_config" --noproxy '*' --resolve "$domain:443:127.0.0.1"
+for host in "$domain" "${alias_domains[@]}"; do
+  expected_root="200 "
+  case "$host" in
+    app.hooxing.cv) expected_root="302 https://$host/app" ;;
+    admin.hooxing.cv) expected_root="302 https://$host/admin/" ;;
+  esac
+  http_redirect="$(curl --noproxy '*' --resolve "$host:80:127.0.0.1" --silent --show-error --max-time 5 \
+    --output /dev/null --write-out '%{http_code} %{redirect_url}' "http://$host/")"
+  root_response="$(demo_https "$host" / --output /dev/null --write-out '%{http_code} %{redirect_url}')"
+  if [[ "$http_redirect" != "301 https://$host/" || "$root_response" != "$expected_root" ]]; then
+    echo "Demo 域名的 HTTP 跳转或 HTTPS 根入口与预期不符：$host" >&2
+    exit 1
+  fi
+  for path in /app /admin/ /api/ready; do
+    status="$(demo_https "$host" "$path" --output /dev/null --write-out '%{http_code}')"
+    if [[ "$status" != 200 ]]; then
+      echo "Demo 域名自检失败：$host$path 返回 HTTP $status" >&2
+      exit 1
+    fi
+  done
+  unauthorized_status="$(demo_https "$host" "$admin_overview" --output /dev/null --write-out '%{http_code}')"
+  admin_status="$(demo_https "$host" "$admin_overview" --config "$admin_curl_config" --output /dev/null --write-out '%{http_code}')"
+  if [[ "$unauthorized_status" != 401 || "$admin_status" != 200 ]]; then
+    echo "Demo 后台鉴权自检失败：$host（无会话 HTTP $unauthorized_status，有会话 HTTP $admin_status）" >&2
+    exit 1
+  fi
+  logout_cookie="$cookie_jar"
+  if [[ "$host" != "$domain" ]]; then
+    # 用无会话 Cookie 触发现有 CSRF 检查，避免部署探针耗尽同一来源 IP 的登录限额。
+    logout_cookie="hoox-deploy-origin-probe=1"
+  fi
+  logout_status="$(demo_https "$host" /api/api/auth/sign-out --output /dev/null --write-out '%{http_code}' \
+    --request POST --header "Origin: https://$host" --cookie "$logout_cookie")"
+  if [[ "$logout_status" != 200 ]]; then
+    echo "Demo 账号退出失败：$host 返回 HTTP $logout_status" >&2
+    exit 1
+  fi
+done
+rm -f "$cookie_jar" "$account_response"
 
 ln -sfn "$release_dir" "$root/current"
 copy_atomically "$compose_env" "$accepted_env"

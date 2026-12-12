@@ -82,6 +82,7 @@ export interface ApiDependencies {
   readonly experience?: RunExperienceReadPort;
   readonly modelWireTraces?: ModelWireTraceReadPort;
   readonly blobs?: BlobStore;
+  readonly downloadBlobsByHost?: (host: string | undefined) => BlobStore | undefined;
   readonly threadContext?: ThreadContextReadPort;
   readonly threadContinuity?: ThreadContinuityReadPort;
   readonly teamCollaboration?: TeamCollaborationPort;

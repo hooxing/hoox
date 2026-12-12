@@ -152,7 +152,7 @@ describe("Demo 持续部署契约", () => {
   });
 
   it("Demo 公网不能经 API 前缀访问内部命令", () => {
-    const nginx = source("deploy/demo/nginx.conf.template");
+    const nginx = source("deploy/demo/nginx-https.conf.template");
     expect(nginx).toMatch(/location = \/api\/internal\s*\{\s*return 404;\s*\}/u);
     expect(nginx).toMatch(
       /location \^~ \/api\/internal\/\s*\{[^}]*return 404 "Hoox internal route blocked\\n";\s*\}/u,
@@ -163,7 +163,7 @@ describe("Demo 持续部署契约", () => {
   it("后台关键词不进入 Fastify 或 Demo Nginx 访问日志", () => {
     const api = source("runtime-ts/apps/admin-control-api/src/app.ts");
     const routes = source("runtime-ts/apps/admin-control-api/src/run-explorer-routes.ts");
-    const nginx = source("deploy/demo/nginx.conf.template");
+    const nginx = source("deploy/demo/nginx-https.conf.template");
     expect(api).toContain('"req.body"');
     expect(routes).toContain('app.post<{ Body: RunListQuery }>(\n    "/v1/admin/control/runs"');
     expect(nginx).not.toContain("$request_body");
@@ -286,7 +286,7 @@ describe("Demo 持续部署契约", () => {
     expect(deploy).toContain("nginx_bootstrap_configuration");
     expect(deploy).toContain("/etc/nginx/hoox-demo-admin-token.conf");
     expect(deploy).toContain("-o root -g root -m 0600");
-    expect(deploy).toContain("https://$domain/v1/admin/control/overview");
+    expect(deploy).toContain('admin_overview="/v1/admin/control/overview"');
     expect(deploy).toContain("admin_access_token");
     expect(deploy).toContain("--force-recreate api admin-control admin-web scheduler worker");
     expect(deploy).toContain("compose up -d --force-recreate postgres minio");
@@ -306,15 +306,16 @@ describe("Demo 持续部署契约", () => {
   });
 
   it("CLI 白名单独立校验完整令牌、方法和 URI，畸形字段不能绕过后台会话校验", () => {
-    const nginx = source("deploy/demo/nginx.conf.template");
-    expect(nginx).toContain("map $http_authorization $hoox_demo_cli_token_format");
-    expect(nginx).toContain('"~^Bearer hoox_at_[A-Za-z0-9_-]{43}$" 1;');
-    expect(nginx).toContain("map $request_method $hoox_demo_cli_method");
-    expect(nginx).toContain("map $request_uri $hoox_demo_cli_uri");
-    expect(nginx).toContain(
+    const nginx = source("deploy/demo/nginx-https.conf.template");
+    const site = source("deploy/demo/nginx.conf.template");
+    expect(site).toContain("map $http_authorization $hoox_demo_cli_token_format");
+    expect(site).toContain('"~^Bearer hoox_at_[A-Za-z0-9_-]{43}$" 1;');
+    expect(site).toContain("map $request_method $hoox_demo_cli_method");
+    expect(site).toContain("map $request_uri $hoox_demo_cli_uri");
+    expect(site).toContain(
       'map "$hoox_demo_cli_token_format:$hoox_demo_cli_method:$hoox_demo_cli_uri" $hoox_demo_cli_access',
     );
-    expect(nginx).not.toContain('map "$http_authorization:$request_method:$request_uri"');
+    expect(site).not.toContain('map "$http_authorization:$request_method:$request_uri"');
     const tokenPattern = /^Bearer hoox_at_[A-Za-z0-9_-]+$/u;
     const token = `Bearer hoox_at_${"x".repeat(43)}`;
     const uriKind = (method: string, uri: string) => {
@@ -367,11 +368,11 @@ describe("Demo 持续部署契约", () => {
   });
 
   it("安全头继承到全部 HTTPS 路径及错误响应，HTTP 不设置 HSTS", () => {
-    const nginx = source("deploy/demo/nginx.conf.template");
-    const [redirect, tls] = nginx.split("listen 443 ssl http2;");
+    const nginx = source("deploy/demo/nginx-https.conf.template");
+    const redirect = source("deploy/demo/nginx.conf.template").split("listen 443 ssl http2;")[0];
     expect(redirect).toContain("server_tokens off;");
     expect(redirect).not.toContain("Strict-Transport-Security");
-    const tlsDefaults = tls?.split("    location ", 1)[0];
+    const tlsDefaults = nginx.split("    location ", 1)[0];
     expect(tlsDefaults).toContain("server_tokens off;");
     for (const header of [
       'Strict-Transport-Security "max-age=31536000"',
@@ -389,11 +390,11 @@ describe("Demo 持续部署契约", () => {
     expect(reportOnly).toContain("style-src 'self' 'unsafe-inline'");
     expect(reportOnly).toContain("img-src 'self' data: blob: https:");
     expect(reportOnly).toContain("font-src 'self' data: https:");
-    expect(tls?.slice(tlsDefaults?.length)).not.toContain("add_header ");
+    expect(nginx.slice(tlsDefaults?.length)).not.toContain("add_header ");
   });
 
   it("同一 HTTPS 域名明确隔离用户 API、后台入口和 Demo 对象桶", () => {
-    const nginx = source("deploy/demo/nginx.conf.template");
+    const nginx = source("deploy/demo/nginx-https.conf.template");
     const apiExample = source("deploy/demo/api.env.example");
     const adminExample = source("deploy/demo/admin-control.env.example");
     expect(nginx).toContain("location /api/");
@@ -405,17 +406,27 @@ describe("Demo 持续部署契约", () => {
       `return 413 '{"version":"v1","requestId":"$request_id","error":{"code":"PAYLOAD_TOO_LARGE","message":"请求体超过允许大小","retryable":false}}';`,
     );
     expect(upload).toContain("proxy_pass http://127.0.0.1:3001/v1/resources/uploads;");
-    expect(nginx).toContain("proxy_set_header Host @@DOMAIN@@;");
-    expect(nginx).toContain("return 301 https://@@DOMAIN@@$request_uri;");
-    expect(nginx).toContain("location = /admin {\n        return 308 https://@@DOMAIN@@/admin/;");
-    expect(nginx).toContain("return 308 https://@@DOMAIN@@/admin/runs;");
+    const site = source("deploy/demo/nginx.conf.template");
+    expect(site).toContain("default @@DOMAIN@@;");
+    expect(site).toContain("return 301 https://$hoox_demo_host$request_uri;");
+    expect(site).toContain("app.hooxing.cv:/ /app;");
+    expect(site).toContain("admin.hooxing.cv:/ /admin/;");
+    expect(nginx).toContain(
+      "return 302 https://$hoox_demo_host$hoox_demo_root_redirect$is_args$args;",
+    );
+    expect(upload).toContain("proxy_set_header Host $hoox_demo_host;");
+    expect(nginx).not.toMatch(/proxy_set_header Host (?:\$http_host|\$host|@@DOMAIN@@);/u);
+    expect(nginx).toContain(
+      "location = /admin {\n        return 308 https://$hoox_demo_host/admin/;",
+    );
+    expect(nginx).toContain("return 308 https://$hoox_demo_host/admin/runs;");
     const bucket = nginx.split("location ^~ /@@BUCKET@@/ {")[1]?.split("\n    }")[0];
-    expect(bucket).toContain("proxy_set_header Host $http_host;");
+    expect(bucket).toContain("proxy_set_header Host $hoox_demo_host;");
     expect(nginx).toContain("location ^~ /@@BUCKET@@/");
     expect(nginx).toContain("location ^~ /admin/");
     expect(nginx).toContain("location ^~ /v1/admin/");
     expect(nginx).toContain("location = /trajectory");
-    expect(nginx).toContain("return 308 https://@@DOMAIN@@/admin/runs;");
+    expect(nginx).toContain("return 308 https://$hoox_demo_host/admin/runs;");
     expect(nginx).toContain("location ^~ /trajectory/");
     expect(nginx).not.toContain("auth_basic");
     expect(nginx).toContain("location = /_hoox_demo_admin_access");
@@ -429,6 +440,9 @@ describe("Demo 持续部署契约", () => {
     expect(nginx).toContain("proxy_pass http://127.0.0.1:19000");
     expect(nginx).not.toContain("DEV_ADMIN_CONTROL_TOKEN");
     expect(apiExample).toContain("DEMO_PUBLIC_ORIGIN=https://hoox.aisay.cc");
+    expect(apiExample).toContain(
+      "BETTER_AUTH_TRUSTED_ORIGINS=https://hoox.aisay.cc,https://hooxing.cv,https://www.hooxing.cv,https://hoox.hooxing.cv,https://app.hooxing.cv,https://admin.hooxing.cv",
+    );
     expect(apiExample).toContain("DEMO_ADMIN_USER_ID=user_demo_pending");
     expect(apiExample).toContain("DEV_AUTH_ENABLED=false");
     expect(adminExample).toContain("ADMIN_CONTROL_DATABASE_URL=");

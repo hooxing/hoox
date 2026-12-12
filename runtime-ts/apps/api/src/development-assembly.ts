@@ -39,6 +39,7 @@ import {
   normalizeDevelopmentLoopbackHost,
 } from "./development-boundary.js";
 import { createEmbeddedIdentityAuthService } from "./embedded-identity-auth.js";
+import { demoDownloadBlobsByHost } from "./file-delivery.js";
 import { createLocalAccountAuthService } from "./local-account-auth.js";
 import type { ApiProcessConfiguration } from "./process-entry.js";
 import { createTeamInvitationMail } from "./team-invitation-mail.js";
@@ -114,24 +115,35 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
         ttlMilliseconds: cursorTtlMilliseconds,
         maximumTtlMilliseconds: cursorMaximumTtlMilliseconds,
       });
-      const blobs = createS3BlobStore(
-        {
-          endpoint: configuration.objectStorage.endpoint,
-          publicEndpoint: configuration.objectStorage.publicEndpoint,
-          bucket: configuration.objectStorage.bucket,
-          region: configuration.objectStorage.region,
-          accessKeyId: configuration.objectStorage.accessKeyId,
-          secretAccessKey: configuration.objectStorage.secretAccessKey,
-          forcePathStyle: configuration.objectStorage.forcePathStyle,
-          ...(configuration.objectStorage.conditionalWrite === undefined
-            ? {}
-            : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
-          // Worker 将 Workspace/Artifact 对象置于这个受控前缀；下载端必须解析同一物理命名空间。
-          prefix: RUNTIME_BLOB_OBJECT_PREFIX,
-          maxBlobSizeBytes: MAX_RESOURCE_UPLOAD_BYTES,
-        },
-        persistence.blobLifecycle,
-      );
+      const createRuntimeBlobs = (publicEndpoint: string) =>
+        createS3BlobStore(
+          {
+            endpoint: configuration.objectStorage.endpoint,
+            publicEndpoint,
+            bucket: configuration.objectStorage.bucket,
+            region: configuration.objectStorage.region,
+            accessKeyId: configuration.objectStorage.accessKeyId,
+            secretAccessKey: configuration.objectStorage.secretAccessKey,
+            forcePathStyle: configuration.objectStorage.forcePathStyle,
+            ...(configuration.objectStorage.conditionalWrite === undefined
+              ? {}
+              : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
+            // Worker 将 Workspace/Artifact 对象置于这个受控前缀；下载端必须解析同一物理命名空间。
+            prefix: RUNTIME_BLOB_OBJECT_PREFIX,
+            maxBlobSizeBytes: MAX_RESOURCE_UPLOAD_BYTES,
+          },
+          persistence.blobLifecycle,
+        );
+      const blobs = createRuntimeBlobs(configuration.objectStorage.publicEndpoint);
+      const downloadBlobsByHost =
+        configuration.demoPublicAccessEnabled && configuration.objectStorage.forcePathStyle
+          ? demoDownloadBlobsByHost({
+              publicOrigin: configuration.identityAuth.baseURL,
+              trustedOrigins: configuration.identityAuth.trustedOrigins,
+              publicEndpoint: configuration.objectStorage.publicEndpoint,
+              create: createRuntimeBlobs,
+            })
+          : undefined;
       const skillBlobs = createS3BlobStore(
         {
           endpoint: configuration.objectStorage.endpoint,
@@ -228,6 +240,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
         baseURL: configuration.identityAuth.baseURL,
         secret: configuration.identityAuth.secret,
         trustedOrigins: configuration.identityAuth.trustedOrigins,
+        useTrustedHost: configuration.demoPublicAccessEnabled,
       });
       const teamInvitationMail = createTeamInvitationMail({
         persistence,
@@ -297,6 +310,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           experience: persistence.experience,
           modelWireTraces: persistence.modelWireTraces,
           blobs,
+          ...(downloadBlobsByHost === undefined ? {} : { downloadBlobsByHost }),
           resourceUploads,
           resourceAttachments: new ResourceAttachmentResolver(persistence.resourceCatalog),
           ...(configuration.historyFilesystemEnabled

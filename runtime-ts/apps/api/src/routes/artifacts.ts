@@ -19,7 +19,7 @@ import { ApiFailure, type ApiService } from "../service.js";
 
 export function registerArtifactRoutes(
   app: FastifyInstance,
-  dependencies: Pick<ApiDependencies, "experience" | "blobs">,
+  dependencies: Pick<ApiDependencies, "experience" | "blobs" | "downloadBlobsByHost">,
   service: Pick<ApiService, "getRun">,
   authenticate: AuthenticateRequest,
 ): void {
@@ -184,9 +184,11 @@ export function registerArtifactRoutes(
               throw new ApiFailure("invalid_state");
             }
           }
+          const downloadBlobs =
+            dependencies.downloadBlobsByHost?.(request.headers.host) ?? dependencies.blobs;
           const delivery = textPreview
             ? undefined
-            : await dependencies.blobs?.presignDownload({
+            : await downloadBlobs?.presignDownload({
                 scope: { tenantId: auth.scope.tenantId },
                 blob: artifact.artifact.blob,
                 ttlSeconds: 300,

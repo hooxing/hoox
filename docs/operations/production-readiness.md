@@ -34,7 +34,15 @@
 - 内部端点 `/internal/` 仅供控制面从私网/回环调用；反向代理**必须**拒绝直接或重写访问（含 `/api/internal/` 去前缀转发）。
 - `API_PUBLIC_ORIGIN` 为浏览器/API 对外 HTTPS origin；`S3_PUBLIC_ENDPOINT` **必须**使用独立的专用对象 origin，禁止经应用同源路径代理对象正文。
 - 首次初始化管理员（非直接回环或生产环境）必须配置至少 32 字节的 `INSTALLATION_SETUP_TOKEN`；初始化完成后令牌不能再次提权。模型、沙箱、品牌与用户端功能开关可在 `/admin/` 在线配置。
-- 参考文件：`Dockerfile.demo`、`deploy/demo/docker-compose.yml`、`deploy/demo/nginx.conf.template`、`deploy/demo/*.env.example` 与 `deploy/production.env.example`（均为字段参考，不可直接作为凭据文件）。
+- 参考文件包括 `Dockerfile.demo`、`deploy/demo/docker-compose.yml`、`deploy/demo/nginx*.conf.template`、`deploy/demo/*.env.example` 与 `deploy/production.env.example`。凭据由部署环境提供。
+
+### Demo 公网入口
+
+默认公开地址为 `https://hoox.aisay.cc`。`hooxing.cv`、`www.hooxing.cv` 和 `hoox.hooxing.cv` 的根地址打开官网，`app.hooxing.cv` 和 `admin.hooxing.cv` 的根地址在本域跳到 `/app` 和 `/admin/`。六个域名共用 HTTPS 路由，各自建立浏览器登录态。
+
+发布前，在 `/etc/letsencrypt/live/hooxing.cv/` 准备覆盖五个别名的 `fullchain.pem` 和 `privkey.pem`，由证书续期流程重载 Nginx。`hoox.aisay.cc` 使用独立证书。发布脚本在切换配置前检查两张证书文件，并从服务器回环地址验证入口、内部路由隔离与后台鉴权。
+
+在 `/opt/hoox-demo/shared/api.env` 按 [Demo API 配置样例](../../deploy/demo/api.env.example) 设置 `BETTER_AUTH_TRUSTED_ORIGINS`。API 和后台的 `DEMO_PUBLIC_ORIGIN` 使用 `https://hoox.aisay.cc` 生成默认公开链接（含团队邀请邮件）。已有第三方登录的部署需要在供应商侧登记各域名的 `/api/auth/callback/<provider>` 回调。Demo 的同源对象桶按访问域名签发下载地址。
 
 ## 秘密分片与共享密钥
 

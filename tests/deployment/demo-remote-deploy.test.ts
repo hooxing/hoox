@@ -118,8 +118,11 @@ function baseSharedEnvFiles(): Record<string, string> {
 function writeReleaseFiles(releaseDir: string): void {
   mkdirSync(releaseDir, { recursive: true });
   writeFileSync(join(releaseDir, "docker-compose.yml"), composeFixture(baseServices));
-  for (const file of ["postgres-init.sh", "nginx.conf.template"]) {
-    writeFileSync(join(releaseDir, file), "");
+  for (const file of ["postgres-init.sh", "nginx.conf.template", "nginx-https.conf.template"]) {
+    writeFileSync(
+      join(releaseDir, file),
+      readFileSync(new URL(`../../deploy/demo/${file}`, import.meta.url)),
+    );
   }
 }
 
@@ -157,6 +160,7 @@ function deploy(
   }
   writeFileSync(join(root, "nginx-site"), "old config\n");
   writeFileSync(join(root, "nginx-token"), "old token config\n");
+  writeFileSync(join(root, "nginx-https"), "old shared routes\n");
   prepare?.(root);
   return deployInRoot(root, mode, environment);
 }
@@ -212,6 +216,62 @@ function deployInRoot(
 
 // Git Bash 的 60 轮启动探测在并发负载下较慢；不启动场景受 60 秒硬超时约束，其余场景为 15 秒。
 describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
+  it.each([
+    ["alias-chain-missing", "fullchain.pem"],
+    ["alias-key-missing", "privkey.pem"],
+  ])("缺少别名证书文件时保留线上配置（%s）", (mode, file) => {
+    const result = deploy(mode);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`/etc/letsencrypt/live/hooxing.cv/${file}`);
+    expect(result.log).toBe("");
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(readFileSync(join(result.root, "nginx-https"), "utf8")).toBe("old shared routes\n");
+    expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe("old token config\n");
+  });
+
+  it("生成两张 TLS 证书共用的路由并逐个核对公网别名", () => {
+    const result = deploy("success");
+    expect(result.status, result.stderr).toBe(0);
+    const site = readFileSync(join(result.root, "nginx-site"), "utf8");
+    const routes = readFileSync(join(result.root, "nginx-https"), "utf8");
+    expect(site.match(/include \/etc\/nginx\/hoox-demo-https\.conf;/gu)).toHaveLength(2);
+    expect(site).toContain("ssl_certificate /etc/letsencrypt/live/hoox.aisay.cc/fullchain.pem;");
+    expect(site).toContain("ssl_certificate /etc/letsencrypt/live/hooxing.cv/fullchain.pem;");
+    for (const host of [
+      "hooxing.cv",
+      "www.hooxing.cv",
+      "hoox.hooxing.cv",
+      "app.hooxing.cv",
+      "admin.hooxing.cv",
+    ]) {
+      expect(site).toContain(`${host} $host;`);
+      expect(result.log).toContain(`ingress http://${host}/\n`);
+      for (const path of [
+        "/",
+        "/app",
+        "/admin/",
+        "/api/ready",
+        "/v1/admin/control/overview",
+        "/api/api/auth/sign-out",
+      ]) {
+        expect(result.log).toContain(`ingress https://${host}${path}\n`);
+      }
+    }
+    expect(routes).toContain("location ^~ /agent-runtime-demo/");
+    expect(site + routes).not.toContain("@@");
+  });
+
+  it.each([
+    ["alias-tls-failure", "TLS 或内部路由隔离检查未通过：www.hooxing.cv"],
+    ["alias-root-failure", "HTTPS 根入口与预期不符：app.hooxing.cv"],
+  ])("别名自检失败时恢复当前站点与共用路由（%s）", (mode, diagnostic) => {
+    const result = deploy(mode);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(diagnostic);
+    expect(result.log).toContain("nginx restore");
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(readFileSync(join(result.root, "nginx-https"), "utf8")).toBe("old shared routes\n");
+  });
   it.each([
     { name: "域名注入", environment: { HOOX_DEMO_DOMAIN: "demo.invalid;return" } },
     { name: "桶名保留路由", environment: { HOOX_DEMO_BUCKET: "admin" } },
@@ -678,7 +738,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe("old token config\n");
   });
 
-  it("备份三个 Nginx 文件时不把配置或令牌送入 sudo 输出审计", () => {
+  it("备份 Nginx 文件时不把配置或令牌送入 sudo 输出审计", () => {
     const oldToken = "test-placeholder-previous-admin-control-token";
     const tokenConfiguration = `proxy_set_header Authorization "Bearer ${oldToken}";\n`;
     const result = deploy(
@@ -703,6 +763,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       "/etc/nginx/conf.d/hoox-demo.conf",
       "/etc/nginx/conf.d/hoox-demo-bootstrap.conf",
       "/etc/nginx/hoox-demo-admin-token.conf",
+      "/etc/nginx/hoox-demo-https.conf",
     ]);
     expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe(tokenConfiguration);
     expect(readFileSync(join(result.root, "nginx-bootstrap"), "utf8")).toBe(

@@ -489,6 +489,25 @@ export const en = {
   enable: "Enable",
   memorySubjectToPlatform: "Subject to the platform memory configuration.",
   memoryOffHint: "Doesn’t read or write long-term memory.",
+  agentVerify: "Verify",
+  agentPublishDelivery: "Publish & deliver",
+  agentDraftEditing: "Draft v{1} · Editing",
+  agentDraftPending: "Draft v{1} · Unpublished",
+  agentNoLiveVersion: "No live version",
+  agentContinueEditing: "Continue editing",
+  agentDelivery: "Delivery",
+  agentDeliverUserApp: "Built-in user app",
+  agentDeliverApi: "API access",
+  agentUserAppAddress: "User app URL",
+  agentApiSetup:
+    "Create a thread with an API key that has the threads:create scope. Paste the copied agent ID and use a new idempotency key for each thread.",
+  agentManageApiKeys: "Manage API keys",
+  agentPublicApiGuide: "Read the API documentation",
+  agentTrialRun: "Playground",
+  selectVersionToTry: "Select a version to try",
+  agentVerificationAdminsOnly:
+    "Agent management access is required to run Playground and evaluations.",
+  agentInstructionsPlaceholder: "Describe the agent’s role, responsibilities, and boundaries.",
   saveNewDraftBar: "Save new draft actions",
   editingSaveAsVersion: "Editing · will be saved as version {1} draft",
   editingSaveAsNew: "Editing · will be saved as a new draft",
@@ -690,18 +709,16 @@ export const en = {
   agentRestoredLive: "The agent is live again, now using {1}",
   versionPublishedLive: "{1} is now live",
   restoredApiHint:
-    "All valid API keys can now call this agent. The audit log records it as restored. To offer it to end users through the built-in app, set it as the user app agent.",
-  userAppAutoFollows:
-    "This agent is used by the built-in user app. /app has switched to the latest published version automatically, so you don’t need to reconnect it.",
-  publishedApiHint:
-    "All valid API keys can now call this agent. To offer it directly to end users through the built-in app, set it as the user app agent.",
+    "The audit log records this restore. Go to Publish & deliver to connect the user app or view the API guide.",
+  userAppAutoFollows: "The user app is using the latest published version of this agent.",
+  publishedApiHint: "Go to Publish & deliver to connect the user app or view the API guide.",
   supersededDraftsCollapsed: {
     count: 1,
     one: "{1} earlier unpublished draft was collapsed and marked “Superseded”.",
     other: "{1} earlier unpublished drafts were collapsed and marked “Superseded”.",
   },
   appLinkCopied: "/app link copied",
-  copyAppLink: "Copy /app link",
+  copyAppLink: "Copy user app URL",
   refreshVersions: "Refresh versions",
   pendingDraftAria: "Draft pending publish",
   pendingDraftLabel: "Draft pending publish:",
@@ -804,11 +821,11 @@ export const en = {
   callerPassesPrefix: "Pass ",
   callerPassesSuffix: "{1}when creating a conversation to use this agent from any workspace.",
   copyAgentId: "Copy agent ID",
+  copyAgentRevisionDigest: "Copy version digest",
   revokedNoApiCalls:
     "This agent is revoked and doesn’t accept new API calls. Restore it to bring it live and allow calls again.",
   callableAfterPublish: "Once published, any valid API key on the platform can call it.",
   versionHistory: "Version history",
-  hoverVersionForRawId: "Hover a version label to see its raw ID",
   unsavedDraftBlocksAction:
     "You have unsaved draft changes. Save or discard the draft before you revoke or publish.",
   collapsedSupersededDrafts: {

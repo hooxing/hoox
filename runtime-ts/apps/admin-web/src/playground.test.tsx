@@ -120,8 +120,8 @@ describe("后台 Playground", () => {
     const mocksField = field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）");
     expect(mocksField.closest("details")?.open).toBe(false);
     const helpId = mocksField.getAttribute("aria-describedby");
-    expect(helpId).toBe("playground-mocks-help");
-    expect(page.querySelector(`#${helpId}`)?.textContent).toContain(
+    expect(helpId).toBeTruthy();
+    expect(document.getElementById(helpId ?? "")?.textContent).toContain(
       "Mock 仅覆盖已登记的外部工具与客户端工具；Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
     );
   });

@@ -450,11 +450,24 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
-    select(field<HTMLSelectElement>(view, "工具配置"), "configured");
-    const add = () => act(() => button(view, "添加客户端工具").click());
+    act(() =>
+      button(
+        view,
+        "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
+      ).click(),
+    );
+    const advanced = view.querySelector<HTMLDetailsElement>(".agent-edit-advanced");
+    if (!advanced) throw new Error("未找到高级设置");
+    advanced.open = true;
+    const add = () => act(() => button(view, "+ 添加客户端工具").click());
     add();
     add();
-    act(() => button(view, "移除客户端工具").click());
+    const [removeFirst] = [...view.querySelectorAll("button")].filter(
+      (item) => item.textContent?.replace(/\s+/gu, "") === "移除客户端工具",
+    );
+    act(() => removeFirst?.click());
+    const toggle = view.querySelector<HTMLButtonElement>(".agent-client-tool-toggle");
+    if (toggle?.getAttribute("aria-expanded") === "false") act(() => toggle.click());
     const byLabel = (label: string) => {
       const el = view.querySelector<HTMLInputElement | HTMLTextAreaElement>(
         `[aria-label="${label}"]`,
@@ -518,7 +531,7 @@ describe("后台 Agent 管理", () => {
     expect(history.textContent).not.toContain("设置可用范围");
     expect(history.textContent).not.toContain("评测与门槛");
 
-    clickTab(history, "版本与发布");
+    clickTab(history, "发布与交付");
     await settle();
     select(field<HTMLSelectElement>(history, "对比版本"), previous.id);
     await settle();
@@ -588,13 +601,13 @@ describe("后台 Agent 管理", () => {
     expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("会议纪要 · 0.5.0");
     expect(api.saveAgentRevision).not.toHaveBeenCalled();
 
-    act(() => button(view, "编辑为新草稿").click());
+    act(() => button(view, "继续编辑").click());
     await settle();
     expect(view.querySelectorAll('button[type="submit"]')).toHaveLength(1);
     expect(button(view, "保存新草稿").disabled).toBe(true);
     act(() => button(view, "改为跟随默认模型").click());
     expect(button(view, "保存新草稿").disabled).toBe(true);
-    clickTab(view, "工具与 Skill");
+    clickTab(view, "配置");
     const skillVersion = field<HTMLSelectElement>(view, "会议纪要 的版本");
     expect(skillVersion.value).toBe("0.5.0");
     select(skillVersion, "2.0.0");
@@ -618,7 +631,6 @@ describe("后台 Agent 管理", () => {
     };
     const view = render(
       <AgentDefinitionEditor
-        mode="config"
         initial={{
           ...current.content,
           memory: { mode: "configured", longTermEnabled: true },
@@ -743,7 +755,6 @@ describe("后台 Agent 管理", () => {
           welcomeMessage,
           suggestedQuestions: [`  ${questions[0]}  `, " ", ...questions],
         }}
-        mode="config"
         builtinToolLimit={[]}
         pinnedModelOptions={[]}
         saving={false}
@@ -874,7 +885,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(view, "版本与发布");
+    clickTab(view, "发布与交付");
     await settle();
 
     const activeSel = view.querySelector<HTMLSelectElement>('select[aria-label="当前查看版本"]');
@@ -918,7 +929,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(diffView, "版本与发布");
+    clickTab(diffView, "发布与交付");
     await settle();
     const sel2 = diffView.querySelector<HTMLSelectElement>('select[aria-label="当前查看版本"]');
     if (!sel2) throw new Error("缺少当前查看版本选择器");
@@ -943,7 +954,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(view, "工具与 Skill");
+    clickTab(view, "配置");
     await settle();
     act(() => button(view, "编辑为新草稿").click());
     await settle();
@@ -1010,7 +1021,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(view, "版本与发布");
+    clickTab(view, "发布与交付");
     await settle();
 
     const timeline = view.querySelector(".agent-rev-timeline");
@@ -1025,7 +1036,7 @@ describe("后台 Agent 管理", () => {
     expect(timeline?.textContent).toContain("中间草稿一");
   });
 
-  it("新建页不含场景模板和回复语言，提供就绪检查、工作台预览与可展开 Harness 编辑", async () => {
+  it("新建页复用配置表单，提供工作台预览和折叠的高级设置", async () => {
     const api = fixture(true);
     const onOpen = vi.fn();
     const view = render(
@@ -1038,7 +1049,7 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
     expect(view.textContent).toContain("新建 Agent");
-    expect(view.textContent).toContain("创建就绪检查");
+    expect(view.textContent).not.toContain("创建就绪检查");
     expect(view.textContent).toContain("工作台展示预览");
     expect(view.textContent).toContain("这是 Agent 的基础行为说明，修改会影响所有对话");
     expect(view.textContent).not.toContain("回复语言");
@@ -1048,9 +1059,10 @@ describe("后台 Agent 管理", () => {
     enter(field<HTMLTextAreaElement>(view, "简介（必填）"), "核查入库异常");
     enter(field<HTMLTextAreaElement>(view, "Agent 指令（必填）"), "使用中文核对入库单");
 
-    const harnessToggle = view.querySelector<HTMLButtonElement>(".agent-harness-toggle");
-    if (!harnessToggle) throw new Error("缺少 Harness 展开按钮");
-    act(() => harnessToggle.click());
+    const advanced = view.querySelector<HTMLDetailsElement>(".agent-edit-advanced");
+    expect(advanced?.open).toBe(false);
+    act(() => advanced?.querySelector("summary")?.click());
+    expect(advanced?.open).toBe(true);
     const harnessInput = view.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="基础运行规则（Harness Prompt）"]',
     );
@@ -1090,7 +1102,12 @@ describe("后台 Agent 管理", () => {
       field<HTMLTextAreaElement>(container, "版本说明（可选，最多 2000 字符）"),
       "补充了新行为",
     );
-    select(field<HTMLSelectElement>(container, "工具配置"), "configured");
+    act(() =>
+      button(
+        container,
+        "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
+      ).click(),
+    );
     expect(container.textContent).not.toContain("执行命令");
     expect(field<HTMLInputElement>(container, "读取文件").checked).toBe(true);
     act(() => button(container, "保存新草稿").click());
@@ -1126,7 +1143,12 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
-    select(field<HTMLSelectElement>(container, "工具配置"), "configured");
+    act(() =>
+      button(
+        container,
+        "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
+      ).click(),
+    );
     expect(container.textContent).toContain("mcp__docs__search · 文档 MCP");
     expect(container.textContent).not.toContain("inputSchema");
     expect(container.textContent).not.toContain("凭据");
@@ -1210,7 +1232,7 @@ describe("后台 Agent 管理", () => {
     const choice = Array.from(model.options).find((option) => option.text === "model-a · main");
     if (!choice) throw new Error("未找到固定模型选项");
     select(model, choice.value);
-    select(field<HTMLSelectElement>(container, "长期记忆"), "disabled");
+    act(() => button(container, "关闭不读取也不写入长期记忆。").click());
     act(() => button(container, "保存新草稿").click());
     await settle();
     expect(onSave).toHaveBeenLastCalledWith(
@@ -1288,7 +1310,6 @@ describe("后台 Agent 管理", () => {
     };
     const container = render(
       <AgentDefinitionEditor
-        mode="config"
         initial={{
           ...current.content,
           model: { ...openrouterSonnet, providerRevision: 1 },
@@ -1471,7 +1492,8 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(container.textContent).toContain("交付状态");
+    clickTab(container, "发布与交付");
+    expect(container.textContent).toContain("用户端地址");
     expect(container.textContent).not.toContain("设置可用范围");
     expect(container.querySelector('a[href*="?agent="]')).toBeNull();
     act(() => button(container, "设为用户端 Agent").click());
@@ -1502,7 +1524,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(container, "版本与发布");
+    clickTab(container, "发布与交付");
     await settle();
     act(() => button(container, "撤销").click());
     await settle();
@@ -1660,7 +1682,7 @@ describe("后台 Agent 管理", () => {
         ),
       );
       await settle();
-      clickTab(container, "版本与发布");
+      clickTab(container, "发布与交付");
       await settle();
       act(() => button(container, "查看版本 3").click());
       await settle();
@@ -1780,7 +1802,7 @@ describe("后台 Agent 管理", () => {
         ),
       );
       await settle();
-      clickTab(container, "版本与发布");
+      clickTab(container, "发布与交付");
       await settle();
       select(field<HTMLSelectElement>(container, "当前查看"), draftRevision.id);
       await settle();
@@ -1906,7 +1928,6 @@ describe("后台 Agent 管理", () => {
     );
     const pinnedContainer = render(
       <AgentDefinitionEditor
-        mode="config"
         initial={{ ...current.content, harnessPrompt: defaultHarnessPrompt }}
         defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={["read"]}
@@ -1956,7 +1977,6 @@ describe("后台 Agent 管理", () => {
     );
     const defaultContainer = render(
       <AgentDefinitionEditor
-        mode="config"
         initial={current.content}
         defaultHarnessPrompt={defaultHarnessPrompt}
         builtinToolLimit={["read"]}
@@ -2007,7 +2027,7 @@ describe("后台 Agent 管理", () => {
     enter(harnessTextarea, "临时自定义 Harness 规则");
 
     // 切到「工具与 Skill」标签配置内置工具与客户端工具 Schema。
-    clickTab(container, "工具与 Skill");
+    clickTab(container, "配置");
     await settle();
     const explicitToolsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".agent-choice-card"),
@@ -2085,8 +2105,8 @@ describe("后台 Agent 管理", () => {
     await settle();
     enter(field<HTMLInputElement>(container, "显示名称"), "尚未保存的新草稿名");
 
-    // 切到版本与发布，尝试点击旧版（revision_first）的「编辑为新草稿」。
-    clickTab(container, "版本与发布");
+    // 切到发布与交付，尝试点击旧版（revision_first）的「编辑为新草稿」。
+    clickTab(container, "发布与交付");
     await settle();
     const editButtons = Array.from(container.querySelectorAll("button")).filter(
       (item) => item.textContent?.replace(/\s+/gu, "") === "编辑为新草稿",
@@ -2106,8 +2126,8 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(field<HTMLInputElement>(container, "显示名称").value).toBe("尚未保存的新草稿名");
 
-    // 再次从版本与发布切换并点击「放弃改动并继续」：切换为基于旧版编辑。
-    clickTab(container, "版本与发布");
+    // 再次从发布与交付切换并点击「放弃改动并继续」：切换为基于旧版编辑。
+    clickTab(container, "发布与交付");
     await settle();
     const editButtonsAgain = Array.from(container.querySelectorAll("button")).filter(
       (item) => item.textContent?.replace(/\s+/gu, "") === "编辑为新草稿",
@@ -2159,7 +2179,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(container, "版本与发布");
+    clickTab(container, "发布与交付");
     await settle();
     select(field<HTMLSelectElement>(container, "对比版本"), baseRev.id);
     await settle();
@@ -2282,7 +2302,7 @@ describe("后台 Agent 管理", () => {
       await flush(10);
       select(field<HTMLSelectElement>(container, "查看版本"), draftRevision.id);
       await flush(10);
-      act(() => button(container, "编辑为新草稿").click());
+      act(() => button(container, "继续编辑").click());
       await flush(10);
 
       const nameInput = field<HTMLInputElement>(container, "显示名称");
@@ -2314,7 +2334,7 @@ describe("后台 Agent 管理", () => {
       expect(api.listAgentDefinitions).toHaveBeenCalledTimes(2);
       expect(container.textContent).not.toContain("SECRET_PROD_REAUTH_HARNESS");
       expect(container.textContent).not.toContain("生产重验防闪烁输入");
-      expect(container.textContent).not.toContain("编辑为新草稿");
+      expect(container.textContent).not.toContain("继续编辑");
       expect(container.textContent).not.toContain("评测与门槛");
       const cachedPayloads = queryClient
         .getQueryCache()
@@ -2397,7 +2417,7 @@ describe("后台 Agent 管理", () => {
             <AgentDefinitionsPage
               api={api}
               evaluationRedesignApi={evaluationFixture()}
-              destination={{ kind: "detail", id: definition.id }}
+              destination={{ kind: "detail", id: definition.id, initialRevisionId: draftA.id }}
               onOpen={vi.fn()}
               onBack={vi.fn()}
             />
@@ -2405,7 +2425,7 @@ describe("后台 Agent 管理", () => {
         ),
       );
       await settle();
-      clickTab(container, "版本与发布");
+      clickTab(container, "发布与交付");
       await settle();
       select(field<HTMLSelectElement>(container, "当前查看"), draftA.id);
       await settle();
@@ -2445,7 +2465,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(ordinaryView, "版本与发布");
+    clickTab(ordinaryView, "发布与交付");
     await settle();
     select(field<HTMLSelectElement>(ordinaryView, "对比版本"), previous.id);
     await settle();
@@ -2455,7 +2475,6 @@ describe("后台 Agent 管理", () => {
 
   it("有未保存草稿时禁用撤销/发布等基线变更操作并提示请先保存或放弃草稿，离开页面按钮先确认", async () => {
     const api = fixture(true);
-    const onOpenPlayground = vi.fn();
     const onOpenEvaluations = vi.fn();
     const container = render(
       <AgentDefinitionsPage
@@ -2464,7 +2483,6 @@ describe("后台 Agent 管理", () => {
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
         onBack={vi.fn()}
-        onOpenPlayground={onOpenPlayground}
         onOpenEvaluations={onOpenEvaluations}
       />,
     );
@@ -2482,12 +2500,12 @@ describe("后台 Agent 管理", () => {
     enter(harnessTextarea, "保留中的自定义 Harness");
 
     // 切到概览：脏稿期间基线变更入口（如设为用户端 Agent）必须禁用，保持未保存改动。
-    clickTab(container, "概览");
+    clickTab(container, "配置");
     await settle();
     expect(container.textContent).not.toContain("设置可用范围");
 
-    // 切到版本与发布：撤销按钮在脏稿期间必须禁用并提示「请先保存或放弃草稿」。
-    clickTab(container, "版本与发布");
+    // 切到发布与交付：撤销按钮在脏稿期间必须禁用并提示「请先保存或放弃草稿」。
+    clickTab(container, "发布与交付");
     await settle();
     const revokeButtons = Array.from(container.querySelectorAll("button")).filter(
       (item) => item.textContent?.replace(/\s+/gu, "") === "撤销",
@@ -2508,19 +2526,9 @@ describe("后台 Agent 管理", () => {
       )?.value,
     ).toBe("保留中的自定义 Harness");
 
-    // 点击「Playground 试跑」先弹出脏稿确认，取消则不离开且保留草稿。
-    act(() => button(container, "Playground 试跑").click());
+    clickTab(container, "验证");
     await settle();
-    expect(onOpenPlayground).not.toHaveBeenCalled();
-    expect(document.querySelector<HTMLElement>('[role="dialog"]')?.textContent).toContain(
-      "放弃当前未保存的草稿改动？",
-    );
-    act(() => button(document.body, "继续编辑").click());
-    await settle();
-    expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
-
-    // 点击「前往评测中心 ↗」弹出确认，确认后才执行跳转。
-    act(() => button(container, "前往评测中心 ↗").click());
+    act(() => button(container, "全部评测集 ↗").click());
     await settle();
     expect(onOpenEvaluations).not.toHaveBeenCalled();
     act(() => button(document.body, "放弃改动并继续").click());
@@ -2796,7 +2804,7 @@ describe("后台 Agent 管理", () => {
         />,
       );
       await settle();
-      if (action === "revokeAgentRevision") clickTab(view, "版本与发布");
+      if (action !== "publishRevision") clickTab(view, "发布与交付");
       await settle();
       act(() => button(view, open).click());
       await settle();
@@ -2847,7 +2855,7 @@ describe("后台 Agent 管理", () => {
         />,
       );
       await advanceAgentTimers(20);
-      clickTab(view, "版本与发布");
+      clickTab(view, "发布与交付");
       await advanceAgentTimers(20);
       act(() => button(view, "撤销").click());
       await advanceAgentTimers(20);
@@ -2946,7 +2954,7 @@ describe("后台 Agent 管理", () => {
         />,
       );
       await advanceAgentTimers(20);
-      clickTab(view, "版本与发布");
+      clickTab(view, "发布与交付");
       select(field<HTMLSelectElement>(view, "对比版本"), previous.id);
       await advanceAgentTimers(20);
       const comparison = Promise.withResolvers<AgentRevisionDto>();
@@ -2959,6 +2967,7 @@ describe("后台 Agent 管理", () => {
       vi.mocked(evaluation.listSuites).mockClear();
       api.readAgentRevision.mockClear();
 
+      clickTab(view, "发布与交付");
       act(() => button(view, "停用 Agent").click());
       await advanceAgentTimers(20);
       act(() => button(document.body, "确认停用").click());
@@ -3021,6 +3030,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
+    clickTab(view, "发布与交付");
     act(() => button(view, "停用 Agent").click());
     await settle();
     const confirm = button(document.body, "确认停用");
@@ -3074,7 +3084,7 @@ describe("后台 Agent 管理", () => {
     act(() => button(view, "编辑为新草稿").click());
     await settle();
     enter(field<HTMLInputElement>(view, "显示名称"), "尚未保存的名称");
-    clickTab(view, "版本与发布");
+    clickTab(view, "发布与交付");
     await settle();
     const republishBtn = button(view, "发布此版本");
     expect(republishBtn.disabled).toBe(true);
@@ -3172,7 +3182,7 @@ describe("后台 Agent 管理", () => {
 
     try {
       await settle();
-      clickTab(container, "版本与发布");
+      clickTab(container, "发布与交付");
       await settle();
       select(field<HTMLSelectElement>(container, "当前查看"), draftA.id);
       await settle();
@@ -3281,7 +3291,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(view, "版本与发布");
+    clickTab(view, "发布与交付");
     select(field<HTMLSelectElement>(view, "对比版本"), draft.id);
     // revision / sampled / newReview 依次故意挂起，按明确调用与 UI 禁用信号等待，避免 settle 每次空等 1000ms。
     await waitForAssertion(() =>
@@ -3320,7 +3330,7 @@ describe("后台 Agent 管理", () => {
       </QueryClientProvider>,
     );
     await settle();
-    clickTab(view, "评测");
+    clickTab(view, "验证");
     await settle();
     const launchBtn = button(view, "发起评测");
     const suiteQuery = client
@@ -3373,7 +3383,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    clickTab(view, "版本与发布");
+    clickTab(view, "发布与交付");
     await settle();
     const download = button(view, "导出此版本 YAML");
     act(() => download.click());
@@ -3558,7 +3568,8 @@ describe("后台 Agent 管理", () => {
 
     // 不应因为存在更早的旧草稿而弹出黄色催发布横幅
     expect(container.textContent).not.toContain("尚未发布，工作台当前仍使用");
-    // 已绑定用户端时详情头提供纯净 /app 入口，绝不拼 ?agent=
+    clickTab(container, "发布与交付");
+    // 交付区使用部署配置的公共入口。
     expect(container.querySelector('a[href*="?agent="]')).toBeNull();
     const userAppLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
     expect(userAppLink).not.toBeNull();
@@ -3566,9 +3577,9 @@ describe("后台 Agent 管理", () => {
     expect(container.textContent).toContain("林晓");
     expect(container.textContent).not.toContain("usr_01955555-aaaa");
 
-    // 切换到「版本与发布」标签页
+    // 切换到「发布与交付」标签页
     const versionsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-      (node) => node.textContent?.includes("版本与发布"),
+      (node) => node.textContent?.includes("发布与交付"),
     );
     expect(versionsTab).toBeDefined();
     act(() => versionsTab?.click());
@@ -3601,7 +3612,7 @@ describe("后台 Agent 管理", () => {
       expect.any(Object),
     );
     expect(container.textContent).toContain("已发布上线");
-    expect(container.textContent).toContain("复制 /app 链接");
+    expect(container.textContent).toContain("复制用户端地址");
   });
 
   it("未发布草稿详情使用「草稿」表述，不误称「线上」", async () => {
@@ -3639,9 +3650,10 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
 
-    expect(container.textContent).toContain("当前草稿能力");
-    expect(container.textContent).toContain("草稿配置摘要");
-    expect(container.textContent).not.toContain("线上配置摘要");
+    expect(container.querySelector(".agent-detail-head")?.textContent).toContain(
+      "草稿 v1 · 待发布",
+    );
+    expect(container.querySelector(".agent-detail-head")?.textContent).toContain("尚未上线");
   });
 
   it("新建 Agent 页支持原地上传并发布 Skill，无需离开当前表单即可自动绑定", async () => {
@@ -3798,7 +3810,7 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
 
-    clickTab(view, "版本与发布");
+    clickTab(view, "发布与交付");
     await settle();
 
     const republishButtons = [...view.querySelectorAll<HTMLButtonElement>("button")].filter(
@@ -3931,7 +3943,7 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
 
-    clickTab(view, "评测");
+    clickTab(view, "验证");
     await settle();
 
     expect(view.textContent).toContain("第 3 版草稿待发布");
@@ -4097,7 +4109,7 @@ describe("已撤销 Agent 的独立恢复", () => {
     expect(view.textContent).toContain("恢复后可绑定");
     act(() => button(view, "恢复").click());
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(revokedDef.id, {
-      tab: "versions",
+      tab: "delivery",
       action: "restore",
     });
 
@@ -4138,16 +4150,17 @@ describe("已撤销 Agent 的独立恢复", () => {
     expect(view.textContent).toContain("第 3 版已永久撤销且不可解除");
     expect(view.textContent).not.toContain("待发布草稿");
     expect(view.textContent).not.toContain("发布第 4 版");
+    clickTab(view, "发布与交付");
     expect(view.textContent).toContain("已撤销 · 恢复后可绑定");
     expect(view.textContent).toContain("已撤销 · 不可调用");
 
     // 评测页：不渲染跳过评测直接发布
-    clickTab(view, "评测");
+    clickTab(view, "验证");
     await settle();
     expect(view.textContent).not.toContain("跳过评测，直接发布");
 
-    // 版本与发布页：已撤销当前版本标「撤销前当前版本」且无发布按钮；其他未撤销版本的「发布此版本」禁用并带提示
-    clickTab(view, "版本与发布");
+    // 发布与交付页：已撤销当前版本标「撤销前当前版本」且无发布按钮；其他未撤销版本的「发布此版本」禁用并带提示
+    clickTab(view, "发布与交付");
     await settle();
     const findRow = (revision: number) =>
       [...view.querySelectorAll("li")].find((item) =>
@@ -4352,7 +4365,6 @@ describe("已撤销 Agent 的独立恢复", () => {
     const onOpenSandboxSettings = vi.fn();
     const container = render(
       <AgentDefinitionEditor
-        mode="tools"
         initial={{
           displayName: "浏览器测试助手",
           description: "验证沙箱浏览器开关与工具前置条件",

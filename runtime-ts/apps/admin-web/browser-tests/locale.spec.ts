@@ -148,6 +148,14 @@ async function mockApi(
     id: "revision_locale_draft",
     revision: 14,
     status: "draft",
+    versionNotes: "Added a suggested prompt for regional escalation and customer handovers.",
+    content: {
+      ...revision.content,
+      suggestedQuestions: [
+        ...questions,
+        "Who needs a handover brief before reopening the affected distribution center?",
+      ],
+    },
   };
   const { content: draftContent, ...draftMetadata } = draft;
   const empty = { items: [] };
@@ -335,6 +343,12 @@ async function mockApi(
         },
       ],
     },
+    "/v1/admin/control/evaluation-suites/suite_locale/batch-preview": {
+      suiteContentVersion: 7,
+      totalCases: 1,
+      totalRuns: 1,
+      missingTools: [],
+    },
     "/v1/admin/control/evaluation-suites/suite_locale/batches": { items: [] },
     "/v1/admin/control/evaluation-suites/suite_locale/matrix": {
       baselineBatchId: null,
@@ -453,7 +467,14 @@ async function mockApi(
     [`/v1/admin/control/agent-definitions/${agent.id}/revisions`]: {
       definition: agent,
       items: includePublishDraft
-        ? [{ ...draftMetadata, displayName: draftContent.displayName }, revisionSummary]
+        ? [
+            {
+              ...draftMetadata,
+              displayName: draftContent.displayName,
+              changedSections: ["display"],
+            },
+            revisionSummary,
+          ]
         : [revisionSummary],
     },
     [`/v1/admin/control/agent-definitions/${agent.id}/revisions/${revision.id}`]: revision,
@@ -649,6 +670,7 @@ async function mockApi(
     }
     return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
   });
+  return { data, revision, revisionSummary, draft };
 }
 
 async function capture(
@@ -816,7 +838,7 @@ test.describe("Admin trim batch 4", () => {
         await page.getByRole("menuitem", { name: zh ? "复制 Agent ID" : "Copy agent ID" }).click();
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(agent.id);
         await publish.click();
-        await expect(page).toHaveURL(/\/agent-definitions\/agent_locale\?tab=versions$/u);
+        await expect(page).toHaveURL(/\/agent-definitions\/agent_locale\?tab=delivery$/u);
 
         stage = "published";
         await page.goto("/admin/agent-definitions");
@@ -996,6 +1018,236 @@ test.describe("Admin trim batch 2", () => {
   }
 });
 
+test.describe("Admin trim batch 3", () => {
+  for (const [language, theme] of [
+    ["zh-CN", "light"],
+    ["zh-CN", "dark"],
+    ["en", "light"],
+    ["en", "dark"],
+  ] as const) {
+    test(`${language} ${theme} opens legacy sections and supports verification and delivery`, async ({
+      page,
+      context,
+    }, info) => {
+      const { revision } = await mockApi(page, true, theme);
+      await page.addInitScript(
+        (locale) => localStorage.setItem("hoox.ui-locale", locale),
+        language,
+      );
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const zh = language === "zh-CN";
+      const detail = `/admin/agent-definitions/${agent.id}`;
+      const userAppOrigin = "https://app.hooxing.cv";
+      await page.route(`**${detail}**`, async (route) => {
+        const response = await route.fetch();
+        const html = await response.text();
+        expect(html).toContain('<meta name="hoox-user-origin" content="" />');
+        await route.fulfill({
+          response,
+          body: html.replace(
+            '<meta name="hoox-user-origin" content="" />',
+            `<meta name="hoox-user-origin" content="${userAppOrigin}" />`,
+          ),
+        });
+      });
+      const configuration = zh ? "配置" : "Configuration";
+      const verify = zh ? "验证" : "Verify";
+      const delivery = zh ? "发布与交付" : "Publish & deliver";
+      const shot = (name: string) =>
+        capture(page, info, `trim-b3-${theme}-${name}`, false, language);
+
+      await page.goto(`${detail}?tab=overview`);
+      const header = page.locator(".agent-detail-head");
+      await expect(header.getByRole("heading", { name })).toBeVisible();
+      await expect(header).not.toContainText(agent.id);
+      await expect(header).not.toContainText("Reviews incidents and prepares updates");
+      const copyIdLabel = zh ? "复制 Agent 标识" : "Copy agent ID";
+      const copyId = header.getByRole("button", { name: copyIdLabel });
+      await expect(copyId).toHaveText(copyIdLabel);
+      await expect(page.getByRole("tab")).toHaveText([configuration, verify, delivery]);
+      const edit = header.getByRole("button", { name: zh ? "编辑为新草稿" : "Edit as new draft" });
+      await edit.click();
+      await expect(header.locator("button[type=submit]")).toHaveCount(0);
+      await expect(page.locator(".agent-save-dock button[type=submit]")).toHaveCount(1);
+      await expect(page.locator(".agent-edit-advanced")).not.toHaveAttribute("open", "");
+      await shot("configuration");
+      await copyId.click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(agent.id);
+
+      await page.goto(`${detail}?tab=tools&revisionId=${revisionId}`);
+      await expect(page.getByRole("tab", { selected: true })).toHaveText(configuration);
+      await expect(page.locator("#agent-sec-tools")).toBeInViewport();
+
+      await page.goto(`${detail}?tab=evaluations&revisionId=${revisionId}`);
+      await expect(page.getByRole("tab", { selected: true })).toHaveText(verify);
+      await expect(page.locator(".agent-verify-playground select")).toHaveValue(revisionId);
+      const launchForm = page.locator(".agent-eval-launch-form");
+      const concurrency = launchForm.getByRole("spinbutton", {
+        name: zh ? "最大并发数" : "Max concurrency",
+        includeHidden: true,
+      });
+      const advanced = launchForm.locator("summary");
+      await expect(advanced).toHaveText(zh ? "高级设置" : "Advanced settings");
+      await expect(concurrency).toBeHidden();
+      await shot("verification");
+      await advanced.press("Enter");
+      await expect(concurrency).toBeVisible();
+      await expect(concurrency).toHaveValue("4");
+      const preview = page.waitForRequest((request) => {
+        if (!request.url().endsWith("/batch-preview")) return false;
+        return request.postDataJSON().maxConcurrency === 6;
+      });
+      await concurrency.fill("6");
+      await preview;
+      await advanced.press("Enter");
+      await expect(concurrency).toBeHidden();
+      const message = "Prepare a regional escalation brief for the distribution center closure.";
+      await page.getByRole("textbox", { name: zh ? "用户消息" : "User message" }).fill(message);
+      await page.route("**/playground/runs", (route) =>
+        route.fulfill({
+          json: {
+            data: { tenantId: "tenant_locale", runId: "run_locale", threadId: "thread_locale" },
+          },
+        }),
+      );
+      const request = page.waitForRequest((request) => request.url().endsWith("/playground/runs"));
+      await page.getByRole("button", { name: zh ? "发起运行" : "Start run" }).click();
+      expect((await request).postDataJSON()).toEqual({
+        definitionId: agent.id,
+        revisionId,
+        message,
+        mocks: {},
+      });
+      await expect(page.locator(".playground-trace-caption")).toBeVisible();
+
+      await page.goto(`${detail}?tab=versions`);
+      await expect(page.getByRole("tab", { selected: true })).toHaveText(delivery);
+      const endpoint = new URL("/api/v1/threads", page.url()).href;
+      await expect(page.locator(".agent-delivery-example")).toContainText(endpoint);
+      await expect(page.locator(".agent-delivery-example")).toContainText("YOUR_AGENT_ID");
+      await expect(page.locator(".agent-delivery-example")).toContainText("Idempotency-Key");
+      await expect(page.locator(".agent-delivery-example")).toContainText('"title"');
+      await expect(page.locator(".agent-delivery-example")).not.toContainText(agent.id);
+      const copyLink = page.getByRole("button", {
+        name: zh ? "复制用户端地址" : "Copy user app URL",
+      });
+      const userAppUrl = `${userAppOrigin}/`;
+      const address = page.locator(".agent-delivery-address");
+      await expect(address.locator("code")).toHaveText(userAppUrl);
+      await expect(address.getByRole("link")).toHaveAttribute("href", userAppUrl);
+      const revisionNotes = page.locator(".agent-notes-banner");
+      await expect(revisionNotes).not.toContainText("sha256:");
+      await expect(revisionNotes).not.toContainText(revision.digest.slice(0, 12));
+      const copyDigest = revisionNotes.getByRole("button", {
+        name: zh ? "复制版本摘要" : "Copy version digest",
+      });
+      await expect(copyDigest).toBeVisible();
+      await shot("delivery");
+      await copyLink.click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(userAppUrl);
+      await copyDigest.click();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(revision.digest);
+    });
+  }
+  test("publishes the draft, switches the user app, and exports the released YAML", async ({
+    page,
+  }, info) => {
+    const { data, revision, revisionSummary, draft } = await mockApi(
+      page,
+      true,
+      "light",
+      true,
+      true,
+    );
+    await page.addInitScript(() => localStorage.setItem("hoox.ui-locale", "zh-CN"));
+    const revisionsPath = `/v1/admin/control/agent-definitions/${agent.id}/revisions`;
+    const draftPath = `${revisionsPath}/${draft.id}`;
+    const appPath = "/v1/admin/control/user-app";
+    data[appPath] = {
+      enabled: true,
+      agentDefinitionId: "agent_default",
+      generation: 7,
+      agent: {
+        id: "agent_default",
+        displayName: "Hoox 默认助手",
+        description: "帮助团队核对公开资料、整理内部会议纪要、回答通用问题。",
+        suggestedQuestions: [],
+      },
+    };
+    await page.route(`**${draftPath}/publish`, (route) => {
+      expect(route.request().postDataJSON()).toEqual({ expectedGeneration: agent.generation });
+      const published = { ...agent, generation: agent.generation + 1, currentRevisionId: draft.id };
+      const { content, ...metadata } = draft;
+      data[draftPath] = { ...draft, status: "published" };
+      data[revisionsPath] = {
+        definition: published,
+        items: [
+          { ...metadata, displayName: content.displayName, status: "published" },
+          revisionSummary,
+        ],
+      };
+      return route.fulfill({ json: { data: published } });
+    });
+    await page.route(`**${appPath}`, (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      expect(route.request().postDataJSON()).toMatchObject({
+        enabled: true,
+        expectedGeneration: 7,
+        agentDefinitionId: agent.id,
+      });
+      data[appPath] = {
+        enabled: true,
+        agentDefinitionId: agent.id,
+        generation: 8,
+        agent: {
+          id: agent.id,
+          displayName: name,
+          description: draft.content.description,
+          suggestedQuestions: questions,
+        },
+      };
+      return route.fulfill({ json: { data: data[appPath] } });
+    });
+    await page.route(`**${draftPath}/export`, (route) =>
+      route.fulfill({
+        contentType: "application/yaml",
+        body: "schemaVersion: 1\n",
+      }),
+    );
+
+    await page.goto(`/admin/agent-definitions/${agent.id}?tab=delivery`);
+    const header = page.locator(".agent-detail-head");
+    await expect(header).toContainText("草稿 v14 · 待发布");
+    await expect(page.getByLabel("当前查看版本")).toHaveValue(draft.id);
+    await expect(page.getByLabel("对比版本")).toHaveValue(revision.id);
+    await capture(page, info, "trim-b3-light-before-publish", false, "zh-CN");
+    await header.getByRole("button", { name: "发布第 14 版" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确认发布" }).click();
+    await expect(header).toContainText("第 14 版线上");
+    await expect(header).not.toContainText("待发布");
+    await expect(page.getByRole("tab", { name: "发布与交付", selected: true })).toBeVisible();
+    await expect(page.locator(".agent-delivery-address code")).toHaveText(
+      new URL("/app", page.url()).href,
+    );
+
+    const bind = page.getByRole("button", { name: "设为用户端 Agent" });
+    await expect(bind).toBeEnabled();
+    await bind.click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /确认切换为/u })
+      .click();
+    await expect(page.locator(".agent-delivery-channels")).toContainText("使用中");
+    await header.scrollIntoViewIfNeeded();
+    await capture(page, info, "trim-b3-light-after-publish", false, "zh-CN");
+    const exported = page.waitForEvent("download");
+    await page.getByRole("button", { name: "导出此版本 YAML" }).click();
+    expect((await exported).suggestedFilename()).toContain(draft.id);
+  });
+});
+
 test.describe("Admin language", () => {
   test.use({ locale: "en-US", timezoneId: "UTC", actionTimeout: 10000 });
 
@@ -1025,7 +1277,7 @@ test.describe("Admin language", () => {
     for (const language of ["EN", "中文"] as const) {
       await page.goto("/admin/agent-definitions/draft/new");
       await chooseLanguage(page, "EN");
-      const editor = page.locator(".agent-create-grid");
+      const editor = page.locator(".agent-config-layout");
       await editor.locator('input[id$="-display-name"]').fill("Incident reviewer");
       await editor.locator('textarea[id$="-description"]').fill("Review operational incidents.");
       const prompt = editor.locator('textarea[id$="-instructions"]');
@@ -1182,11 +1434,11 @@ test.describe("Admin language", () => {
             ).toBeVisible();
           if (route.startsWith("user-app"))
             await expect(page.getByText(/HTTP 502/u)).toHaveCount(0);
-          if (route === "integration-api-keys")
+          if (route === "integrations")
             await expect(
               page.getByText("Incident reporting service", { exact: true }),
             ).toBeVisible();
-          if (route === "integration-webhooks")
+          if (route === "integrations/webhooks")
             await expect(page.getByText("Incident status updates", { exact: true })).toBeVisible();
           await capture(page, info, `${width}-${theme}-${route.replace(/[/?=]/gu, "-")}`);
         }

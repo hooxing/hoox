@@ -47,12 +47,6 @@ import {
   webProviderDisplayName,
 } from "./web-tools-helpers.js";
 
-const lines = (text: string) =>
-  text
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
 const TOOL_GROUP_ORDER = [
   legacy("filesAndCommands"),
   legacy("tasksAndDelivery"),
@@ -68,7 +62,7 @@ function ManageExternalToolsLink() {
   );
 }
 
-export function AgentWorkbenchPreview({
+function AgentWorkbenchPreview({
   suggestedQuestions,
 }: {
   readonly suggestedQuestions?: readonly string[] | undefined;
@@ -246,8 +240,6 @@ function buildContentForSave(
     suggestedQuestions,
   };
 }
-
-export type AgentEditorMode = "full" | "config" | "tools" | "create";
 
 export interface AgentConfigurationLinks {
   readonly memory?: (() => void) | undefined;
@@ -478,12 +470,11 @@ export function AgentDefinitionEditor({
   onSkillPublished,
   saving,
   writeDisabled = false,
-  mode = "full",
+  creating = false,
   readOnly = false,
   nextRevisionNumber,
   controlledWorkspace,
   onControlledWorkspaceChange,
-  onNavigateTools,
   onOpenSandboxSettings,
   platformMemoryEnabled,
   availabilityKnown = true,
@@ -507,12 +498,11 @@ export function AgentDefinitionEditor({
   readonly onSkillPublished?: ((skill: InlinePublishedSkill) => void) | undefined;
   readonly saving: boolean;
   readonly writeDisabled?: boolean | undefined;
-  readonly mode?: AgentEditorMode | undefined;
+  readonly creating?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly nextRevisionNumber?: number | undefined;
   readonly controlledWorkspace?: AgentDraftWorkspace | undefined;
   readonly onControlledWorkspaceChange?: ((next: AgentDraftWorkspace) => void) | undefined;
-  readonly onNavigateTools?: (() => void) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
   readonly platformMemoryEnabled?: boolean | undefined;
   readonly availabilityKnown?: boolean | undefined;
@@ -551,7 +541,6 @@ export function AgentDefinitionEditor({
     content,
     harness,
     questionItems,
-    questionsText,
     clientToolSchemaDrafts,
     clientToolRowIds,
     versionNotes,
@@ -1184,14 +1173,6 @@ export function AgentDefinitionEditor({
     });
   }
 
-  function updateQuestionsText(nextText: string) {
-    updateWorkspace((previous) => ({
-      ...previous,
-      questionsText: nextText,
-      questionItems: lines(nextText).map((text) => ({ id: crypto.randomUUID(), text })),
-    }));
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || readOnly || writeDisabled) return;
@@ -1202,10 +1183,7 @@ export function AgentDefinitionEditor({
       if (instructionError) throw new Error(instructionError);
       if (harnessError) throw new Error(harnessError);
       if (unavailableModel) throw new Error(t("pinnedModelUnavailable"));
-      const suggestedQuestions =
-        mode === "config" || mode === "tools" || mode === "create"
-          ? questionItems.map((item) => item.text.trim()).filter(Boolean)
-          : lines(questionsText);
+      const suggestedQuestions = questionItems.map((item) => item.text.trim()).filter(Boolean);
       if (
         suggestedQuestions.length > 12 ||
         suggestedQuestions.some((item) => utf8ByteLength(item) > 500)
@@ -1418,7 +1396,7 @@ export function AgentDefinitionEditor({
     />
   ) : null;
 
-  if (readOnly && (mode === "config" || mode === "tools")) {
+  if (readOnly) {
     const modelMeta = currentPinnedModel && pinnedCatalogByKey.get(selectedModelKey);
     const modelLabel = currentPinnedModel
       ? `${modelMeta?.modelName ?? currentPinnedModel.modelId} · ${modelMeta?.providerDisplayName ?? currentPinnedModel.providerKey}`
@@ -1429,7 +1407,6 @@ export function AgentDefinitionEditor({
     return (
       <AgentConfigurationSummary
         content={content}
-        toolsOnly={mode === "tools"}
         availabilityKnown={availabilityKnown}
         modelLabel={modelLabel}
         builtinToolLimit={builtinToolLimit}
@@ -1437,17 +1414,8 @@ export function AgentDefinitionEditor({
         externalToolOptions={externalToolOptions}
         skillOptions={effectiveSkillOptions}
         versions={versionsSummary}
-        onNavigateTools={onNavigateTools}
         effects={
           <>
-            {mode === "config" &&
-              !unavailableModel &&
-              (currentPinnedModel || defaultModelSummary) && (
-                <div className="agent-effect-head">
-                  <strong>{t("model")}</strong>
-                  <span>{modelLabel}</span>
-                </div>
-              )}
             {availabilityKnown && (
               <div className="agent-effect-head">
                 <strong>{t("builtinTools")}</strong>
@@ -1555,9 +1523,11 @@ export function AgentDefinitionEditor({
     <section className="agent-save-dock" aria-label={t("saveNewDraftBar")}>
       <div className="agent-save-dock-left">
         <Tag color="processing">
-          {nextRevisionNumber
-            ? t("editingSaveAsVersion", nextRevisionNumber)
-            : t("editingSaveAsNew")}
+          {creating
+            ? t("editingSaveAsVersion", 1)
+            : nextRevisionNumber
+              ? t("editingSaveAsVersion", nextRevisionNumber)
+              : t("editingSaveAsNew")}
         </Tag>
         <Input
           aria-label={t("versionNoteOptional")}
@@ -1578,785 +1548,385 @@ export function AgentDefinitionEditor({
           {t("cancel")}
         </Button>
         <Button type="primary" htmlType="submit" loading={saving} disabled={submitBlocked}>
-          {t("saveNewDraft")}
+          {t(creating ? "saveAsDraftV1" : "saveNewDraft")}
         </Button>
       </Space>
     </section>
   );
 
-  if (mode === "create") {
-    const checks = [
-      { label: t("displayName"), ok: !missingName, err: false },
-      { label: t("description"), ok: !missingDescription, err: false },
-      {
-        label: t("agentInstructions"),
-        ok: !missingInstructions && !instructionError,
-        err: Boolean(instructionError),
-      },
-      ...(harnessError ? [{ label: t("harnessPrompt"), ok: false, err: true }] : []),
-    ];
-    const allReady = checks.every((item) => item.ok);
-    const capabilitySummary = configured
-      ? t(
-          "currentAssembly",
-          builtinCounts.effectiveSelected,
-          builtinCounts.preselectedInactive > 0
-            ? t("unappliedToolSelection", builtinCounts.preselectedInactive)
-            : "",
-          configured.externalTools.length,
-          content.skillVersions.length,
-          browserEnabled ? t("browserSuffix") : "",
-        )
-      : t(
-          "currentAssemblyPlatformDefault",
-          builtinCounts.effectiveLimit,
-          builtinCounts.inactiveLimit > 0 ? t("inactiveWebTools", builtinCounts.inactiveLimit) : "",
-          content.skillVersions.length,
-          browserEnabled ? t("browserSuffix") : "",
-        );
-    return (
-      <>
-        <form className="agent-create-grid" noValidate onSubmit={(event) => void submit(event)}>
-          <div className="agent-col-stack">
-            <Card id="create-sec-display" title={t("sectionDisplayInfo")}>
-              <div className="agent-fields">
-                <label className="agent-field" htmlFor={`${formId}-display-name`}>
-                  <span>{t("displayNameRequired")}</span>
-                  <Input
-                    id={`${formId}-display-name`}
-                    value={content.displayName}
-                    maxLength={200}
-                    required
-                    placeholder={t("displayNamePlaceholder")}
-                    onChange={(event) => change("displayName", event.target.value)}
-                    status={nameError ? "error" : ""}
-                    aria-invalid={nameError}
-                    aria-describedby={nameError ? `${formId}-display-name-error` : undefined}
-                  />
-                  {nameError && (
-                    <Typography.Text type="danger" id={`${formId}-display-name-error`}>
-                      {t("displayNameMissing")}
-                    </Typography.Text>
-                  )}
-                </label>
-                <label className="agent-field" htmlFor={`${formId}-description`}>
-                  <span>{t("descriptionRequired")}</span>
-                  <Input.TextArea
-                    id={`${formId}-description`}
-                    rows={2}
-                    value={content.description}
-                    maxLength={2048}
-                    required
-                    placeholder={t("descriptionPlaceholder")}
-                    onChange={(event) => change("description", event.target.value)}
-                    status={descriptionError ? "error" : ""}
-                    aria-invalid={descriptionError}
-                    aria-describedby={descriptionError ? `${formId}-description-error` : undefined}
-                  />
-                  {descriptionError && (
-                    <Typography.Text type="danger" id={`${formId}-description-error`}>
-                      {t("descriptionMissing")}
-                    </Typography.Text>
-                  )}
-                </label>
-                <div className="agent-field">
-                  <div className="agent-field-header-row">
-                    <span>{t("suggestedQuestionsOptional")}</span>
-                    <Button
-                      size="small"
-                      htmlType="button"
-                      disabled={questionItems.length >= 12}
-                      onClick={() =>
-                        updateQuestionItems((current) => [
-                          ...current,
-                          { id: crypto.randomUUID(), text: "" },
-                        ])
-                      }
-                    >
-                      {t("addQuestion")}
-                    </Button>
-                  </div>
-                  {questionItems.length === 0 ? (
-                    <Typography.Text type="secondary">
-                      {t("suggestedQuestionsHint")}
-                    </Typography.Text>
-                  ) : (
-                    <div className="agent-question-list">
-                      {questionItems.map((item, index) => (
-                        <div key={item.id} className="agent-question-row">
-                          <Input
-                            aria-label={t("suggestedQuestionN", index + 1)}
-                            value={item.text}
-                            placeholder={t("suggestedQuestionPlaceholder")}
-                            onChange={(event) =>
-                              updateQuestionItems((current) =>
-                                current.map((entry) =>
-                                  entry.id === item.id
-                                    ? { ...entry, text: event.target.value }
-                                    : entry,
-                                ),
-                              )
-                            }
-                          />
-                          <Button
-                            size="small"
-                            htmlType="button"
-                            onClick={() =>
-                              updateQuestionItems((current) =>
-                                current.filter((entry) => entry.id !== item.id),
-                              )
-                            }
-                          >
-                            {t("remove")}
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </Card>
+  const totalEffectiveTools = configured
+    ? builtinCounts.effectiveSelected +
+      configured.externalTools.length +
+      configured.clientTools.length
+    : 0;
+  const bytePercent = Math.min(
+    100,
+    Math.round((instructionBytes / AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES) * 100),
+  );
+  return (
+    <>
+      <form className="agent-config-layout" noValidate onSubmit={(event) => void submit(event)}>
+        <div className="agent-col-stack">
+          <Card id="agent-sec-display" title={t("agentManagementInfo")}>
+            <div className="agent-field-grid-2">
+              <label className="agent-field" htmlFor={`${formId}-display-name`}>
+                <span>{t("displayNameRequired")}</span>
+                <Input
+                  id={`${formId}-display-name`}
+                  value={content.displayName}
+                  maxLength={200}
+                  placeholder={t("displayNamePlaceholder")}
+                  required
+                  disabled={readOnly}
+                  onChange={(event) => change("displayName", event.target.value)}
+                  status={nameError ? "error" : ""}
+                  aria-invalid={nameError}
+                />
+                {nameError && (
+                  <Typography.Text type="danger">{t("displayNameMissing")}</Typography.Text>
+                )}
+              </label>
+              <label className="agent-field" htmlFor={`${formId}-description`}>
+                <span>{t("descriptionRequired")}</span>
+                <Input.TextArea
+                  id={`${formId}-description`}
+                  rows={2}
+                  value={content.description}
+                  maxLength={2048}
+                  placeholder={t("descriptionPlaceholder")}
+                  required
+                  disabled={readOnly}
+                  onChange={(event) => change("description", event.target.value)}
+                  status={descriptionError ? "error" : ""}
+                  aria-invalid={descriptionError}
+                />
+                {descriptionError && (
+                  <Typography.Text type="danger">{t("descriptionMissing")}</Typography.Text>
+                )}
+              </label>
+            </div>
+          </Card>
 
-            <Card id="create-sec-instructions" title={t("sectionInstructions")}>
-              <div className="agent-fields">
-                <label className="agent-field" htmlFor={`${formId}-instructions`}>
-                  <span>{t("agentInstructionsLabelRequired")}</span>
+          <Card id="agent-sec-instructions" title={t("agentInstructions")}>
+            <div className="agent-fields">
+              <div className="agent-field">
+                <div className="agent-field-header-row">
+                  <label htmlFor={`${formId}-instructions`}>
+                    <strong>{t("agentInstructionsLabelRequired")}</strong>
+                  </label>
+                  <span className="agent-muted-text">{t("instructionsInlineHint2")}</span>
+                </div>
+                <div className={`agent-prompt-frame${instructionsMessage ? " is-error" : ""}`}>
                   <Input.TextArea
                     id={`${formId}-instructions`}
+                    variant="borderless"
                     rows={8}
+                    aria-label={t("agentInstructionsLabelRequired")}
+                    placeholder={t("agentInstructionsPlaceholder")}
                     required
+                    disabled={readOnly}
                     value={content.operatorInstructions}
-                    placeholder={t("agentInstructionsHint")}
                     aria-describedby={instructionsHelpId}
                     aria-invalid={Boolean(instructionsMessage)}
-                    status={instructionsMessage ? "error" : ""}
                     onChange={(event) => change("operatorInstructions", event.target.value)}
                   />
-                  <span id={instructionsHelpId} role="status" className="agent-field-status">
-                    {t(
-                      "instructionBytes",
-                      instructionBytes.toLocaleString(localeOf(t)),
-                      " ",
-                      AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString(localeOf(t)),
-                    )}
-                    {instructionsMessage
-                      ? ` · ${instructionsMessage}`
-                      : t("instructionsInlineHint")}
-                  </span>
-                </label>
+                  <div className="agent-prompt-footer" id={instructionsHelpId} role="status">
+                    <div className="agent-byte-meter">
+                      <span className="agent-mono">
+                        {t(
+                          "instructionBytes",
+                          instructionBytes.toLocaleString(localeOf(t)),
+                          " ",
+                          AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString(localeOf(t)),
+                        )}
+                      </span>
+                      <div className="agent-byte-bar" aria-hidden="true">
+                        <div
+                          className={`agent-byte-fill${instructionBytes > AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES ? " is-over" : ""}`}
+                          style={{ width: `${bytePercent}%` }}
+                        />
+                      </div>
+                    </div>
+                    <span>
+                      {instructionsMessage && (
+                        <Typography.Text type="danger">{instructionsMessage}</Typography.Text>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Card>
 
-                <AgentHarnessPromptEditor
-                  harness={harness}
-                  defaultHarnessPrompt={defaultHarnessPrompt}
-                  readOnly={false}
-                  defaultOpen={false}
-                  onChangeText={(nextText) =>
-                    updateWorkspace((previous) => ({
-                      ...previous,
-                      harness: updateHarnessDraftText(nextText),
-                    }))
-                  }
-                  onReset={() =>
-                    updateWorkspace((previous) => ({
-                      ...previous,
-                      harness: resetHarnessDraftState(defaultHarnessPrompt),
-                    }))
+          <Card id="agent-sec-model" title={t("model")}>
+            <div className="agent-fields">
+              <label className="agent-field">
+                <span className="agent-field-header-row">
+                  <span>{t("useModel")}</span>
+                  <Typography.Text type="secondary">
+                    {content.model.mode === "pinned"
+                      ? t("currentPinnedModel")
+                      : t("currentPlatformDefault")}
+                  </Typography.Text>
+                </span>
+                <select
+                  aria-label={t("model")}
+                  value={selectedModelKey}
+                  disabled={readOnly}
+                  onChange={(event) => selectPinnedModel(event.target.value)}
+                >
+                  <option value="platform_default">
+                    {defaultModelSummary
+                      ? t("platformDefaultCurrent", defaultModelSummary)
+                      : t("platformDefault")}
+                  </option>
+                  {renderPinnedModelOptions()}
+                </select>
+                <Typography.Text type="secondary">{t("modelListNote")}</Typography.Text>
+              </label>
+              {outdatedPinnedModel && newerModelOption && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={t(
+                    "modelSnapshotStale",
+                    outdatedProviderName ?? outdatedPinnedModel.providerKey,
+                  )}
+                  action={
+                    !readOnly && (
+                      <Button size="small" onClick={() => change("model", newerModelOption)}>
+                        {t("updateToLatest")}
+                      </Button>
+                    )
                   }
                 />
+              )}
+              {unavailableModelNotice}
+            </div>
+          </Card>
+
+          <Card
+            id="agent-sec-tools"
+            title={t("toolsAndSkills")}
+            extra={
+              <Tag>
+                {content.tools.mode === "platform_default"
+                  ? t("followPlatformSetting")
+                  : builtinCounts.preselectedInactive > 0
+                    ? t("toolsInEffect", totalEffectiveTools, builtinCounts.preselectedInactive)
+                    : t("toolsSelected", totalEffectiveTools)}
+              </Tag>
+            }
+          >
+            <div className="agent-fields">
+              <div className="agent-choice-grid">
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  className={`agent-choice-card${content.tools.mode === "platform_default" ? " is-selected" : ""}`}
+                  onClick={() => switchToolsMode("platform_default")}
+                >
+                  <strong>{t("followRunSettings")}</strong>
+                  <span>{t("followRunSettingsHint2")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  className={`agent-choice-card${content.tools.mode === "configured" ? " is-selected" : ""}`}
+                  onClick={() => switchToolsMode("configured")}
+                >
+                  <strong>{t("selectToolsExplicitly")}</strong>
+                  <span>{t("selectToolsExplicitlyHint2")}</span>
+                </button>
               </div>
-            </Card>
 
-            <Card id="create-sec-model" title={t("sectionModelExecution")}>
-              <div className="agent-fields">
-                <div className="agent-field-grid-2">
-                  <label className="agent-field">
-                    <span>{t("model")}</span>
-                    <select
-                      value={selectedModelKey}
-                      onChange={(event) => selectPinnedModel(event.target.value)}
-                    >
-                      <option value="platform_default">
-                        {defaultModelSummary
-                          ? t("platformDefaultCurrent", defaultModelSummary)
-                          : t("platformDefault")}
-                      </option>
-                      {renderPinnedModelOptions()}
-                    </select>
-                  </label>
-                  <label className="agent-field">
-                    <span>{t("sandboxIdleBehavior")}</span>
-                    <select
-                      value={content.sandboxIdleAction}
-                      onChange={(event) =>
-                        change(
-                          "sandboxIdleAction",
-                          event.target.value === "kill" ? "kill" : "pause",
-                        )
-                      }
-                    >
-                      <option value="pause">{t("idlePause")}</option>
-                      <option value="kill">{t("idleDestroy")}</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="agent-field-grid-2">
-                  <label className="agent-field">
-                    <span>{t("longTermMemory")}</span>
-                    <select
-                      value={
-                        content.memory.mode === "platform_default"
-                          ? "platform_default"
-                          : content.memory.longTermEnabled
-                            ? "enabled"
-                            : "disabled"
-                      }
-                      onChange={(event) =>
-                        change(
-                          "memory",
-                          event.target.value === "platform_default"
-                            ? { mode: "platform_default" }
-                            : {
-                                mode: "configured",
-                                longTermEnabled: event.target.value === "enabled",
-                              },
-                        )
-                      }
-                    >
-                      <option value="platform_default">{t("followPlatformSetting")}</option>
-                      <option value="enabled">{t("memoryEnabled")}</option>
-                      <option value="disabled">{t(t === zh ? "close" : "notEnabledOption")}</option>
-                    </select>
-                  </label>
-                  {defaultModelSummary && (
-                    <div className="agent-field">
-                      <span>{t("currentPlatformDefaultModel")}</span>
-                      <div className="agent-default-summary-box">{defaultModelSummary}</div>
-                    </div>
-                  )}
-                </div>
-                {memoryNotice}
-                {unavailableModelNotice}
-              </div>
-            </Card>
+              {ptcConflictNotice}
+              {unavailableToolsNotice}
+              {unavailableExternalNotice}
+              {content.tools.mode === "platform_default" && renderPlatformDefaultWebToolsNotice()}
 
-            <Card
-              id="create-sec-tools"
-              title={t("sectionToolsSkills")}
-              extra={
-                <Tag color="blue">
-                  {configured
-                    ? t(
-                        "toolsExplicitSummary",
-                        builtinCounts.effectiveSelected +
-                          configured.externalTools.length +
-                          configured.clientTools.length,
-                        builtinCounts.preselectedInactive > 0
-                          ? t("unappliedToolSelection", builtinCounts.preselectedInactive)
-                          : "",
-                      )
-                    : t("toolsFollowDefaultSummary", builtinCounts.effectiveLimit)}
-                </Tag>
-              }
-            >
-              <div className="agent-fields">
-                <div className="agent-choice-grid">
-                  <button
-                    type="button"
-                    className={`agent-choice-card${content.tools.mode === "platform_default" ? " is-selected" : ""}`}
-                    onClick={() => switchToolsMode("platform_default")}
-                  >
-                    <strong>{t("followRunSettings")}</strong>
-                    <span>{t("followRunSettingsHint")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`agent-choice-card${content.tools.mode === "configured" ? " is-selected" : ""}`}
-                    onClick={() => switchToolsMode("configured")}
-                  >
-                    <strong>{t("selectToolsExplicitly")}</strong>
-                    <span>{t("selectToolsExplicitlyHint")}</span>
-                  </button>
-                </div>
-
-                {unavailableToolsNotice}
-                {unavailableExternalNotice}
-                {content.tools.mode === "platform_default" && (
-                  <>
-                    <div className="agent-default-summary-box">
-                      {t("followingPlatformEnabled", " ")}
-                      <strong>{t("builtinToolCount", builtinCounts.effectiveLimit)}</strong>
-                      {builtinCounts.inactiveLimit > 0
-                        ? t("webToolsInactive", builtinCounts.inactiveLimit)
-                        : ""}
-                      {t("followingPlatformHint")}
-                    </div>
-                    {renderPlatformDefaultWebToolsNotice()}
-                  </>
-                )}
-
-                {configured && (
-                  <>
-                    <fieldset className="agent-tool-section">
-                      <legend>{builtinToolsLegend}</legend>
-                      {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
-                        <Typography.Text type="secondary">
-                          {t("noBuiltinToolsEnabled")}
-                        </Typography.Text>
-                      ) : (
-                        <div className="agent-tool-groups">
-                          {renderWebToolsGroup(false)}
-                          {visibleBuiltinGroups.map(({ group, items }) => {
-                            const selectedInGroup = items.filter((item) =>
-                              configured.builtinTools.includes(item.name),
-                            ).length;
-                            const renderTiles = () => (
-                              <div className="agent-tool-tile-grid">
-                                {items.map((tool) => {
-                                  const checked = configured.builtinTools.includes(tool.name);
-                                  const allowed = builtinToolLimit.includes(tool.name);
-                                  const tileDisabled = !allowed && !checked;
-                                  return (
-                                    <label
-                                      key={tool.name}
-                                      className={`agent-tool-tile${checked ? " is-checked" : ""}${!allowed ? " is-disabled-limit" : ""}`}
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={checked}
-                                        disabled={tileDisabled}
-                                        onChange={(event) =>
-                                          change("tools", {
-                                            ...configured,
-                                            builtinTools: event.target.checked
-                                              ? [...configured.builtinTools, tool.name]
-                                              : configured.builtinTools.filter(
-                                                  (name) => name !== tool.name,
-                                                ),
-                                          })
-                                        }
-                                      />
-                                      <span className="agent-tool-tile-body">
-                                        <strong>
-                                          {tool.label}{" "}
-                                          <code className="agent-tool-code">{tool.name}</code>
-                                        </strong>
-                                        <small>
-                                          {allowed ? tool.description : t("disabledOnPlatform")}
-                                        </small>
-                                      </span>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            );
-                            if (group === legacy("agentCollaboration")) {
-                              return (
-                                <details key={group} className="agent-collapsible-block">
-                                  <summary>
-                                    <span>
-                                      {t("toolGroupSummary", group, items.length, selectedInGroup)}
+              {configured && (
+                <>
+                  <fieldset className="agent-tool-section">
+                    <legend>{builtinToolsLegend}</legend>
+                    {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
+                      <Typography.Text type="secondary">
+                        {t("noBuiltinToolsEnabled")}
+                      </Typography.Text>
+                    ) : (
+                      <div className="agent-tool-groups">
+                        {renderWebToolsGroup(readOnly)}
+                        {visibleBuiltinGroups.map(({ group, items }) => (
+                          <div key={group} className="agent-tool-group">
+                            <div className="agent-tool-group-title">
+                              {group === legacy("filesAndCommands")
+                                ? t("filesAndCommands")
+                                : group === legacy("tasksAndDelivery")
+                                  ? t("tasksAndDelivery")
+                                  : group}
+                            </div>
+                            <div className="agent-tool-tile-grid">
+                              {items.map((tool) => {
+                                const checked = configured.builtinTools.includes(tool.name);
+                                const allowed = builtinToolLimit.includes(tool.name);
+                                const tileDisabled = readOnly || (!allowed && !checked);
+                                return (
+                                  <label
+                                    key={tool.name}
+                                    className={`agent-tool-tile${checked ? " is-checked" : ""}${!allowed ? " is-disabled-limit" : ""}`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={tileDisabled}
+                                      onChange={(event) =>
+                                        change("tools", {
+                                          ...configured,
+                                          builtinTools: event.target.checked
+                                            ? [...configured.builtinTools, tool.name]
+                                            : configured.builtinTools.filter(
+                                                (name) => name !== tool.name,
+                                              ),
+                                        })
+                                      }
+                                    />
+                                    <span className="agent-tool-tile-body">
+                                      <strong>
+                                        {tool.label}{" "}
+                                        <code className="agent-tool-code">{tool.name}</code>
+                                      </strong>
+                                      <small>
+                                        {allowed ? tool.description : t("disabledOnPlatform")}
+                                      </small>
                                     </span>
-                                    <span className="agent-muted-text">{t("expandToSelect")}</span>
-                                  </summary>
-                                  <div className="agent-collapsible-body">{renderTiles()}</div>
-                                </details>
-                              );
-                            }
-                            return (
-                              <div key={group} className="agent-tool-group">
-                                <div className="agent-tool-group-title">
-                                  {group === legacy("filesAndCommands")
-                                    ? t("filesAndCommands")
-                                    : group === legacy("tasksAndDelivery")
-                                      ? t("tasksAndDelivery")
-                                      : group}
-                                </div>
-                                {renderTiles()}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </fieldset>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </fieldset>
 
-                    <fieldset className="agent-tool-section">
-                      <legend>
-                        {externalToolOptions.length > 0
-                          ? t("publishedExternalTools", configured.externalTools.length)
-                          : t("publishedExternalToolsTitle")}
-                      </legend>
-                      <div className="agent-ext-list">
-                        {externalToolOptions.map((tool) => {
-                          const selected = configured.externalTools.some(
-                            (item) => item.versionId === tool.toolVersionId,
-                          );
-                          return (
-                            <label
-                              key={tool.toolVersionId}
-                              className={`agent-ext-row${selected ? " is-checked" : ""}`}
-                            >
-                              <span className="agent-ext-left">
-                                <input
-                                  type="checkbox"
-                                  checked={selected}
-                                  onChange={(event) =>
-                                    change("tools", {
-                                      ...configured,
-                                      externalTools: event.target.checked
-                                        ? [
-                                            ...configured.externalTools,
-                                            { kind: tool.source, versionId: tool.toolVersionId },
-                                          ]
-                                        : configured.externalTools.filter(
-                                            (item) => item.versionId !== tool.toolVersionId,
-                                          ),
-                                    })
-                                  }
-                                />
-                                <span>
-                                  <strong>
-                                    {tool.modelToolName} · {tool.batchName}
-                                  </strong>
-                                  {tool.description && (
-                                    <span className="agent-ext-desc">{tool.description}</span>
-                                  )}
-                                </span>
+                  <fieldset className="agent-tool-section">
+                    <legend>
+                      {externalToolOptions.length > 0 || unavailableExternalTools.length > 0
+                        ? t("publishedExternalToolsSelected", configured.externalTools.length)
+                        : t("publishedExternalToolsTitle")}
+                    </legend>
+                    <div className="agent-ext-list">
+                      {externalToolOptions.map((tool) => {
+                        const selected = configured.externalTools.some(
+                          (item) => item.versionId === tool.toolVersionId,
+                        );
+                        return (
+                          <label
+                            key={tool.toolVersionId}
+                            className={`agent-ext-row${selected ? " is-checked" : ""}`}
+                          >
+                            <span className="agent-ext-left">
+                              <input
+                                type="checkbox"
+                                checked={selected}
+                                disabled={readOnly}
+                                onChange={(event) =>
+                                  change("tools", {
+                                    ...configured,
+                                    externalTools: event.target.checked
+                                      ? [
+                                          ...configured.externalTools,
+                                          { kind: tool.source, versionId: tool.toolVersionId },
+                                        ]
+                                      : configured.externalTools.filter(
+                                          (item) => item.versionId !== tool.toolVersionId,
+                                        ),
+                                  })
+                                }
+                              />
+                              <span>
+                                <strong>
+                                  {tool.modelToolName} · {tool.batchName}
+                                </strong>
+                                {tool.description && (
+                                  <span className="agent-ext-desc">{tool.description}</span>
+                                )}
                               </span>
-                              <code className="agent-mono agent-muted-text">
-                                {tool.toolVersionId}
-                              </code>
-                            </label>
-                          );
-                        })}
-                        {externalToolOptions.length === 0 && (
+                            </span>
+                            <code className="agent-mono agent-muted-text">
+                              <Identifier value={tool.toolVersionId} />
+                            </code>
+                          </label>
+                        );
+                      })}
+                      {unavailableExternalTools.map((tool) => (
+                        <label key={tool.versionId} className="agent-ext-row is-revoked">
+                          <span className="agent-ext-left">
+                            <input
+                              type="checkbox"
+                              checked
+                              disabled={readOnly}
+                              onChange={() =>
+                                change("tools", {
+                                  ...configured,
+                                  externalTools: configured.externalTools.filter(
+                                    (selected) => selected.versionId !== tool.versionId,
+                                  ),
+                                })
+                              }
+                            />
+                            <span>{t("unavailableVersionRevoked", tool.versionId)}</span>
+                          </span>
+                          <Tag color="error">{t("unavailable")}</Tag>
+                        </label>
+                      ))}
+                      {externalToolOptions.length === 0 &&
+                        unavailableExternalTools.length === 0 && (
                           <Typography.Text type="secondary">
                             <ManageExternalToolsLink />
                           </Typography.Text>
                         )}
-                      </div>
-                    </fieldset>
-
-                    <details className="agent-collapsible-block">
-                      <summary>
-                        <span>{t("advancedToolSettings")}</span>
-                        <span className="agent-muted-text">
-                          {configured.toolCallingMode === "ptc"
-                            ? t("programmaticCalling")
-                            : t("nativeCalling")}
-                          {t("clientToolCountSuffix", " ", configured.clientTools.length)}
-                        </span>
-                      </summary>
-                      <div className="agent-collapsible-body agent-fields">
-                        <label className="agent-field">
-                          <span>{t("toolCallingMode")}</span>
-                          <select
-                            value={configured.toolCallingMode}
-                            onChange={(event) =>
-                              change("tools", {
-                                ...configured,
-                                toolCallingMode: event.target.value === "ptc" ? "ptc" : "native",
-                              })
-                            }
-                          >
-                            <option value="native">{t("nativeCallingRecommended")}</option>
-                            <option value="ptc">{t("programmaticCallingOption")}</option>
-                          </select>
-                        </label>
-                        {ptcConflictNotice}
-                        <div className="agent-field-header-row">
-                          <span>{t("clientToolsLimit")}</span>
-                          <Button
-                            size="small"
-                            htmlType="button"
-                            disabled={configured.clientTools.length >= 64}
-                            onClick={addClientTool}
-                          >
-                            {t("addClientTool")}
-                          </Button>
-                        </div>
-                        {configured.clientTools.map((tool, index) => {
-                          const rowId = clientToolRowIds[index] ?? String(index);
-                          const schemaError = validateClientToolSchemaDraft(
-                            clientToolSchemaDrafts[index] ?? "",
-                            t,
-                          );
-                          return (
-                            <div key={rowId} className="agent-client-tool-card">
-                              <div className="agent-client-tool-body">
-                                <div className="agent-field-grid-2">
-                                  <div className="agent-field">
-                                    <span>{t("toolName")}</span>
-                                    <Input
-                                      aria-label={t("clientToolName")}
-                                      value={tool.name}
-                                      maxLength={100}
-                                      onChange={(event) =>
-                                        change("tools", {
-                                          ...configured,
-                                          clientTools: configured.clientTools.map(
-                                            (item, itemIndex) =>
-                                              itemIndex === index
-                                                ? { ...item, name: event.target.value }
-                                                : item,
-                                          ),
-                                        })
-                                      }
-                                    />
-                                  </div>
-                                  <div className="agent-field">
-                                    <span>{t("waitTimeoutMs")}</span>
-                                    <Input
-                                      aria-label={t("clientToolWaitTimeout")}
-                                      type="number"
-                                      min={1000}
-                                      max={86400000}
-                                      value={tool.waitTimeoutMs ?? ""}
-                                      onChange={(event) =>
-                                        change("tools", {
-                                          ...configured,
-                                          clientTools: configured.clientTools.map(
-                                            (item, itemIndex) =>
-                                              itemIndex === index
-                                                ? event.target.value === ""
-                                                  ? (() => {
-                                                      const {
-                                                        waitTimeoutMs: _waitTimeoutMs,
-                                                        ...rest
-                                                      } = item;
-                                                      return rest;
-                                                    })()
-                                                  : {
-                                                      ...item,
-                                                      waitTimeoutMs: Number(event.target.value),
-                                                    }
-                                                : item,
-                                          ),
-                                        })
-                                      }
-                                    />
-                                  </div>
-                                </div>
-                                <div className="agent-field">
-                                  <span>{t("toolDescription")}</span>
-                                  <Input
-                                    aria-label={t("clientToolDescription")}
-                                    value={tool.description}
-                                    maxLength={1000}
-                                    onChange={(event) =>
-                                      change("tools", {
-                                        ...configured,
-                                        clientTools: configured.clientTools.map(
-                                          (item, itemIndex) =>
-                                            itemIndex === index
-                                              ? { ...item, description: event.target.value }
-                                              : item,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                </div>
-                                <div className="agent-field">
-                                  <span>{t("parameterSchemaJson")}</span>
-                                  <Input.TextArea
-                                    aria-label={t("clientToolParameterSchema")}
-                                    rows={3}
-                                    status={schemaError ? "error" : ""}
-                                    value={clientToolSchemaDrafts[index] ?? ""}
-                                    onChange={(event) =>
-                                      updateClientToolSchemaDraft(index, event.target.value)
-                                    }
-                                  />
-                                  {schemaError && (
-                                    <Typography.Text type="danger">{schemaError}</Typography.Text>
-                                  )}
-                                </div>
-                                <div>
-                                  <Button
-                                    size="small"
-                                    danger
-                                    type="text"
-                                    htmlType="button"
-                                    onClick={() => removeClientTool(index)}
-                                  >
-                                    {t("removeClientTool")}
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </details>
-                  </>
-                )}
-
-                <div className="agent-skill-create-divider">{browserCapabilitySection}</div>
-
-                <div className="agent-skill-create-divider">
-                  <div className="agent-field-header-row">
-                    <strong>{t("bundledSkillsLimit")}</strong>
-                    {skillApi !== undefined && (
-                      <Button
-                        size="small"
-                        type="primary"
-                        htmlType="button"
-                        onClick={() => setSkillUploadOpen(true)}
-                      >
-                        {t("uploadNewSkill")}
-                      </Button>
-                    )}
-                  </div>
-                  <div className="agent-toggle-line">
-                    <div>
-                      <strong>{t("useWorkspaceSkills")}</strong>
-                      <div className="agent-muted-text">{t("useWorkspaceSkillsHint")}</div>
                     </div>
-                    <Switch
-                      aria-label={t("useWorkspaceSkills")}
-                      checked={content.includeTenantSkills}
-                      onChange={(checked) => change("includeTenantSkills", checked)}
-                    />
+                  </fieldset>
+                </>
+              )}
+              <div className="agent-skill-create-divider agent-fields">
+                <div className="agent-field-header-row">
+                  <strong>{t("bundledSkills")}</strong>
+                  {canInlineUploadSkill && (
+                    <Button size="small" htmlType="button" onClick={() => setSkillUploadOpen(true)}>
+                      {t("uploadNewSkill")}
+                    </Button>
+                  )}
+                </div>
+                <div className="agent-toggle-line">
+                  <div>
+                    <strong>{t("useWorkspaceSkills")}</strong>
+                    <div className="agent-muted-text">{t("useWorkspaceSkillsHint")}</div>
                   </div>
-                  {staleSkillNotice}
-                  <AgentSkillSelector
-                    options={effectiveSkillOptions}
-                    value={content.skillVersions}
-                    hideLegend
-                    allowInlineUpload={canInlineUploadSkill}
-                    onChange={(value) => change("skillVersions", value)}
+                  <Switch
+                    aria-label={t("useWorkspaceSkills")}
+                    checked={content.includeTenantSkills}
+                    disabled={readOnly}
+                    onChange={(checked) => change("includeTenantSkills", checked)}
                   />
                 </div>
+                {staleSkillNotice}
+                <AgentSkillSelector
+                  options={effectiveSkillOptions}
+                  value={content.skillVersions}
+                  disabled={readOnly}
+                  hideLegend
+                  allowInlineUpload={canInlineUploadSkill}
+                  onChange={(value) => change("skillVersions", value)}
+                />
               </div>
-            </Card>
+            </div>
+          </Card>
 
-            <Card id="create-sec-notes" title={t("sectionVersionNote")}>
-              <div className="agent-fields">
-                <div className="agent-field-grid-2">
-                  <label className="agent-field" htmlFor={`${formId}-version-notes`}>
-                    <span>{t("versionNoteOptional")}</span>
-                    <Input
-                      id={`${formId}-version-notes`}
-                      maxLength={2000}
-                      value={versionNotes}
-                      onChange={(event) =>
-                        updateWorkspace((previous) => ({
-                          ...previous,
-                          versionNotes: event.target.value,
-                        }))
-                      }
-                      placeholder={t("versionNoteHint")}
-                    />
-                  </label>
-                </div>
-                <Typography.Text type="secondary">{t("publishHint")}</Typography.Text>
-              </div>
-            </Card>
-
-            {error && <Alert type="error" showIcon title={error} />}
-          </div>
-
-          <aside className="agent-sticky-aside">
-            <Card title={t("creationReadiness")}>
-              <nav className="agent-create-anchor-nav" aria-label={t("jumpToSection")}>
-                <a href="#create-sec-display">{t("sectionNavDisplay")}</a>
-                <a href="#create-sec-instructions">{t("sectionNavInstructions")}</a>
-                <a href="#create-sec-model">{t("sectionNavModel")}</a>
-                <a href="#create-sec-tools">{t("sectionNavTools")}</a>
-                <a href="#create-sec-notes">{t("sectionNavVersionNote")}</a>
-              </nav>
-              <ul className="agent-check-list">
-                {checks.map((item) => (
-                  <li key={item.label} className="agent-check-item">
-                    <span className="agent-check-label">
-                      <span
-                        className={`agent-check-dot ${item.err ? "is-err" : item.ok ? "is-ok" : "is-pend"}`}
-                      />
-                      <span>{item.label}</span>
-                    </span>
-                    <span
-                      className={`agent-check-status ${item.err ? "is-err" : item.ok ? "is-ok" : "is-pend"}`}
-                    >
-                      {item.err ? t("needsFixing") : item.ok ? t("ready") : t("toFillIn")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <div className="agent-default-summary-box" style={{ marginBottom: 12 }}>
-                {capabilitySummary}
-              </div>
-              <div className="agent-create-submit-box">
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  block
-                  loading={saving}
-                  disabled={submitBlocked}
-                >
-                  {allReady ? t("saveAsDraftV1") : t("saveNewDraft")}
-                </Button>
-                <Button block onClick={onCancel} disabled={saving}>
-                  {t("cancel")}
-                </Button>
-                <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: "center" }}>
-                  {t("draftVisibilityHint")}
-                </Typography.Text>
-              </div>
-            </Card>
-
-            <Card title={t("workspaceShowPreview")}>
-              <AgentWorkbenchPreview suggestedQuestions={questionItems.map((item) => item.text)} />
-            </Card>
-          </aside>
-        </form>
-        {skillUploadModal}
-      </>
-    );
-  }
-
-  if (mode === "config") {
-    const bytePercent = Math.min(
-      100,
-      Math.round((instructionBytes / AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES) * 100),
-    );
-    return (
-      <form className="agent-config-layout" noValidate onSubmit={(event) => void submit(event)}>
-        <div className="agent-col-stack">
-          <Card id="agent-sec-display" title={t("agentManagementInfo")}>
+          <Card title={t("suggestedQuestions")}>
             <div className="agent-display-split">
               <div className="agent-fields">
-                <label className="agent-field" htmlFor={`${formId}-display-name`}>
-                  <span>{t("displayNameRequired")}</span>
-                  <Input
-                    id={`${formId}-display-name`}
-                    value={content.displayName}
-                    maxLength={200}
-                    required
-                    disabled={readOnly}
-                    onChange={(event) => change("displayName", event.target.value)}
-                    status={nameError ? "error" : ""}
-                    aria-invalid={nameError}
-                  />
-                  {nameError && (
-                    <Typography.Text type="danger">{t("displayNameMissing")}</Typography.Text>
-                  )}
-                </label>
-                <label className="agent-field" htmlFor={`${formId}-description`}>
-                  <span>{t("descriptionRequired")}</span>
-                  <Input.TextArea
-                    id={`${formId}-description`}
-                    rows={2}
-                    value={content.description}
-                    maxLength={2048}
-                    required
-                    disabled={readOnly}
-                    onChange={(event) => change("description", event.target.value)}
-                    status={descriptionError ? "error" : ""}
-                    aria-invalid={descriptionError}
-                  />
-                  {descriptionError && (
-                    <Typography.Text type="danger">{t("descriptionMissing")}</Typography.Text>
-                  )}
-                </label>
                 <div className="agent-field">
                   <div className="agent-field-header-row">
                     <span>{t("suggestedQuestionsLimits")}</span>
@@ -2416,7 +1986,6 @@ export function AgentDefinitionEditor({
                   )}
                 </div>
               </div>
-
               <div className="agent-field">
                 <Typography.Text strong>{t("workspaceShowPreview")}</Typography.Text>
                 <AgentWorkbenchPreview
@@ -2426,136 +1995,10 @@ export function AgentDefinitionEditor({
             </div>
           </Card>
 
-          <Card id="agent-sec-instructions" title={t("agentInstructions")}>
-            <div className="agent-fields">
-              <div className="agent-field">
-                <div className="agent-field-header-row">
-                  <label htmlFor={`${formId}-instructions`}>
-                    <strong>{t("agentInstructionsLabelRequired")}</strong>
-                  </label>
-                  <span className="agent-muted-text">{t("instructionsInlineHint2")}</span>
-                </div>
-                <div className={`agent-prompt-frame${instructionsMessage ? " is-error" : ""}`}>
-                  <Input.TextArea
-                    id={`${formId}-instructions`}
-                    variant="borderless"
-                    rows={10}
-                    required
-                    disabled={readOnly}
-                    value={content.operatorInstructions}
-                    aria-describedby={instructionsHelpId}
-                    aria-invalid={Boolean(instructionsMessage)}
-                    onChange={(event) => change("operatorInstructions", event.target.value)}
-                  />
-                  <div className="agent-prompt-footer" id={instructionsHelpId} role="status">
-                    <div className="agent-byte-meter">
-                      <span className="agent-mono">
-                        {t(
-                          "instructionBytes",
-                          instructionBytes.toLocaleString(localeOf(t)),
-                          " ",
-                          AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString(localeOf(t)),
-                        )}
-                      </span>
-                      <div className="agent-byte-bar" aria-hidden="true">
-                        <div
-                          className={`agent-byte-fill${instructionBytes > AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES ? " is-over" : ""}`}
-                          style={{ width: `${bytePercent}%` }}
-                        />
-                      </div>
-                    </div>
-                    <span>
-                      {instructionsMessage ? (
-                        <Typography.Text type="danger">{instructionsMessage}</Typography.Text>
-                      ) : (
-                        <Typography.Text type="success">{t("validationPassed")}</Typography.Text>
-                      )}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </Card>
-
-          <Card id="agent-sec-model" title={t("model")}>
-            <div className="agent-fields">
-              <label className="agent-field">
-                <span className="agent-field-header-row">
-                  <span>{t("useModel")}</span>
-                  <Typography.Text type="secondary">
-                    {content.model.mode === "pinned"
-                      ? t("currentPinnedModel")
-                      : t("currentPlatformDefault")}
-                  </Typography.Text>
-                </span>
-                <select
-                  aria-label={t("model")}
-                  value={selectedModelKey}
-                  disabled={readOnly}
-                  onChange={(event) => selectPinnedModel(event.target.value)}
-                >
-                  <option value="platform_default">
-                    {defaultModelSummary
-                      ? t("platformDefaultCurrent", defaultModelSummary)
-                      : t("platformDefault")}
-                  </option>
-                  {renderPinnedModelOptions()}
-                </select>
-                <Typography.Text type="secondary">{t("modelListNote")}</Typography.Text>
-              </label>
-              {outdatedPinnedModel && newerModelOption && (
-                <Alert
-                  type="info"
-                  showIcon
-                  title={t(
-                    "modelSnapshotStale",
-                    outdatedProviderName ?? outdatedPinnedModel.providerKey,
-                  )}
-                  action={
-                    !readOnly && (
-                      <Button size="small" onClick={() => change("model", newerModelOption)}>
-                        {t("updateToLatest")}
-                      </Button>
-                    )
-                  }
-                />
-              )}
-              {unavailableModelNotice}
-            </div>
-          </Card>
-
-          <Card
-            title={t("toolsAndSkills")}
-            extra={
-              onNavigateTools && (
-                <Button type="link" size="small" onClick={onNavigateTools}>
-                  {t("toolsAndSkillsArrow")}
-                </Button>
-              )
-            }
-          >
-            <div className="agent-fields">
-              <span>
-                {configured
-                  ? t(
-                      "toolsSelected",
-                      configured.builtinTools.length +
-                        configured.externalTools.length +
-                        configured.clientTools.length,
-                    )
-                  : t("followRunSettings")}
-              </span>
-              {unavailableToolsNotice}
-              {unavailableExternalNotice}
-              {staleSkillNotice}
-              {ptcConflictNotice}
-            </div>
-          </Card>
-
           <Card id="agent-sec-runtime">
             <details
               className="agent-edit-advanced"
-              open={browserPrerequisiteBlocked || Boolean(harnessError) || undefined}
+              open={browserPrerequisiteBlocked || Boolean(harnessError) || ptcConflict || undefined}
             >
               <summary>
                 <strong>{t("advancedSettings")}</strong>
@@ -2658,6 +2101,225 @@ export function AgentDefinitionEditor({
                   </div>
                   {memoryNotice}
                 </div>
+                {configured && (
+                  <>
+                    <div className="agent-field">
+                      <div className="agent-field-header-row">
+                        <span>{t("toolCallingMode")}</span>
+                        <span className="agent-muted-text">{t("clientToolsNeedNative")}</span>
+                      </div>
+                      <div className="agent-choice-grid">
+                        <button
+                          type="button"
+                          disabled={readOnly}
+                          className={`agent-choice-card${configured.toolCallingMode === "native" ? " is-selected" : ""}`}
+                          onClick={() =>
+                            change("tools", { ...configured, toolCallingMode: "native" })
+                          }
+                        >
+                          <strong>{t("nativeToolCalling")}</strong>
+                          <span>{t("nativeCallingCompat")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={readOnly}
+                          className={`agent-choice-card${configured.toolCallingMode === "ptc" ? " is-selected" : ""}`}
+                          onClick={() => change("tools", { ...configured, toolCallingMode: "ptc" })}
+                        >
+                          <strong>{t("programmaticToolCallingPtc")}</strong>
+                          <span>{t("ptcNoClientTools")}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <fieldset className="agent-tool-section">
+                      <div className="agent-field-header-row">
+                        <legend style={{ margin: 0 }}>{t("clientToolsLimit")}</legend>
+                        {!readOnly && (
+                          <Button
+                            size="small"
+                            htmlType="button"
+                            disabled={configured.clientTools.length >= 64}
+                            onClick={addClientTool}
+                          >
+                            {t("addClientTool")}
+                          </Button>
+                        )}
+                      </div>
+                      {configured.clientTools.length === 0 ? (
+                        <Typography.Text type="secondary">
+                          {t("noClientToolsDeclared")}
+                        </Typography.Text>
+                      ) : (
+                        <div className="agent-client-tool-list">
+                          {configured.clientTools.map((tool, index) => {
+                            const rowId = clientToolRowIds[index] ?? String(index);
+                            const isOpen = expandedClientTools.has(rowId);
+                            const schemaError = validateClientToolSchemaDraft(
+                              clientToolSchemaDrafts[index] ?? "",
+                              t,
+                            );
+                            return (
+                              <div key={rowId} className="agent-client-tool-card">
+                                <div className="agent-client-tool-head">
+                                  <button
+                                    type="button"
+                                    className="agent-client-tool-toggle"
+                                    aria-expanded={isOpen}
+                                    onClick={() =>
+                                      setExpandedClientTools((previous) => {
+                                        const next = new Set(previous);
+                                        if (next.has(rowId)) next.delete(rowId);
+                                        else next.add(rowId);
+                                        return next;
+                                      })
+                                    }
+                                  >
+                                    <strong className="agent-mono">
+                                      {tool.name || t("unnamedClientTool")}
+                                    </strong>
+                                    <Tag color={schemaError ? "error" : "success"}>
+                                      {schemaError ? t("schemaNeedsFixing") : t("schemaValid")}
+                                    </Tag>
+                                    <span className="agent-muted-text agent-mono">
+                                      {t("waitTimeoutColon")}
+                                      {(tool.waitTimeoutMs ?? 300_000).toLocaleString(localeOf(t))}{" "}
+                                      ms
+                                    </span>
+                                  </button>
+                                  <Space size={6}>
+                                    <Button
+                                      size="small"
+                                      htmlType="button"
+                                      onClick={() =>
+                                        setExpandedClientTools((previous) => {
+                                          const next = new Set(previous);
+                                          if (next.has(rowId)) next.delete(rowId);
+                                          else next.add(rowId);
+                                          return next;
+                                        })
+                                      }
+                                    >
+                                      {isOpen ? t("collapse") : t("expand")}
+                                    </Button>
+                                    {!readOnly && (
+                                      <Button
+                                        size="small"
+                                        danger
+                                        type="text"
+                                        htmlType="button"
+                                        onClick={() => removeClientTool(index)}
+                                      >
+                                        {t("removeClientTool")}
+                                      </Button>
+                                    )}
+                                  </Space>
+                                </div>
+                                {isOpen && (
+                                  <div className="agent-client-tool-body">
+                                    <div className="agent-field-grid-2">
+                                      <div className="agent-field">
+                                        <span>{t("toolName")}</span>
+                                        <Input
+                                          aria-label={t("clientToolName")}
+                                          value={tool.name}
+                                          maxLength={100}
+                                          disabled={readOnly}
+                                          onChange={(event) =>
+                                            change("tools", {
+                                              ...configured,
+                                              clientTools: configured.clientTools.map(
+                                                (item, itemIndex) =>
+                                                  itemIndex === index
+                                                    ? { ...item, name: event.target.value }
+                                                    : item,
+                                              ),
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                      <div className="agent-field">
+                                        <span>{t("waitTimeoutDefault")}</span>
+                                        <Input
+                                          aria-label={t("clientToolWaitTimeout")}
+                                          type="number"
+                                          min={1000}
+                                          max={86400000}
+                                          disabled={readOnly}
+                                          value={tool.waitTimeoutMs ?? ""}
+                                          onChange={(event) =>
+                                            change("tools", {
+                                              ...configured,
+                                              clientTools: configured.clientTools.map(
+                                                (item, itemIndex) =>
+                                                  itemIndex === index
+                                                    ? event.target.value === ""
+                                                      ? (() => {
+                                                          const {
+                                                            waitTimeoutMs: _waitTimeoutMs,
+                                                            ...rest
+                                                          } = item;
+                                                          return rest;
+                                                        })()
+                                                      : {
+                                                          ...item,
+                                                          waitTimeoutMs: Number(event.target.value),
+                                                        }
+                                                    : item,
+                                              ),
+                                            })
+                                          }
+                                        />
+                                      </div>
+                                    </div>
+                                    <div className="agent-field">
+                                      <span>{t("toolDescription")}</span>
+                                      <Input
+                                        aria-label={t("clientToolDescription")}
+                                        value={tool.description}
+                                        maxLength={1000}
+                                        disabled={readOnly}
+                                        onChange={(event) =>
+                                          change("tools", {
+                                            ...configured,
+                                            clientTools: configured.clientTools.map(
+                                              (item, itemIndex) =>
+                                                itemIndex === index
+                                                  ? { ...item, description: event.target.value }
+                                                  : item,
+                                            ),
+                                          })
+                                        }
+                                      />
+                                    </div>
+                                    <div className="agent-field">
+                                      <span>{t("parameterSchemaJson")}</span>
+                                      <Input.TextArea
+                                        aria-label={t("clientToolParameterSchema")}
+                                        rows={4}
+                                        disabled={readOnly}
+                                        status={schemaError ? "error" : ""}
+                                        value={clientToolSchemaDrafts[index] ?? ""}
+                                        onChange={(event) =>
+                                          updateClientToolSchemaDraft(index, event.target.value)
+                                        }
+                                      />
+                                      {schemaError && (
+                                        <Typography.Text type="danger">
+                                          {schemaError}
+                                        </Typography.Text>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </fieldset>
+                  </>
+                )}
               </div>
             </details>
           </Card>
@@ -2667,948 +2329,7 @@ export function AgentDefinitionEditor({
           {saveDock}
         </div>
       </form>
-    );
-  }
-
-  if (mode === "tools") {
-    const totalEffectiveTools = configured
-      ? builtinCounts.effectiveSelected +
-        configured.externalTools.length +
-        configured.clientTools.length
-      : 0;
-    return (
-      <form className="agent-form" noValidate onSubmit={(event) => void submit(event)}>
-        <Card
-          title={t("toolConfiguration")}
-          extra={
-            <Tag>
-              {content.tools.mode === "platform_default"
-                ? t("followPlatformSetting")
-                : builtinCounts.preselectedInactive > 0
-                  ? t("toolsInEffect", totalEffectiveTools, builtinCounts.preselectedInactive)
-                  : t("toolsSelected", totalEffectiveTools)}
-            </Tag>
-          }
-        >
-          <div className="agent-fields">
-            <div className="agent-choice-grid">
-              <button
-                type="button"
-                disabled={readOnly}
-                className={`agent-choice-card${content.tools.mode === "platform_default" ? " is-selected" : ""}`}
-                onClick={() => switchToolsMode("platform_default")}
-              >
-                <strong>{t("followRunSettings")}</strong>
-                <span>{t("followRunSettingsHint2")}</span>
-              </button>
-              <button
-                type="button"
-                disabled={readOnly}
-                className={`agent-choice-card${content.tools.mode === "configured" ? " is-selected" : ""}`}
-                onClick={() => switchToolsMode("configured")}
-              >
-                <strong>{t("selectToolsExplicitly")}</strong>
-                <span>{t("selectToolsExplicitlyHint2")}</span>
-              </button>
-            </div>
-
-            {unavailableModelNotice}
-            {unavailableToolsNotice}
-            {unavailableExternalNotice}
-            {content.tools.mode === "platform_default" && renderPlatformDefaultWebToolsNotice()}
-
-            {configured && (
-              <>
-                <div className="agent-field">
-                  <div className="agent-field-header-row">
-                    <span>{t("toolCallingMode")}</span>
-                    <span className="agent-muted-text">{t("clientToolsNeedNative")}</span>
-                  </div>
-                  <div className="agent-choice-grid">
-                    <button
-                      type="button"
-                      disabled={readOnly}
-                      className={`agent-choice-card${configured.toolCallingMode === "native" ? " is-selected" : ""}`}
-                      onClick={() => change("tools", { ...configured, toolCallingMode: "native" })}
-                    >
-                      <strong>{t("nativeToolCalling")}</strong>
-                      <span>{t("nativeCallingCompat")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={readOnly}
-                      className={`agent-choice-card${configured.toolCallingMode === "ptc" ? " is-selected" : ""}`}
-                      onClick={() => change("tools", { ...configured, toolCallingMode: "ptc" })}
-                    >
-                      <strong>{t("programmaticToolCallingPtc")}</strong>
-                      <span>{t("ptcNoClientTools")}</span>
-                    </button>
-                  </div>
-                  {ptcConflictNotice}
-                </div>
-
-                <fieldset className="agent-tool-section">
-                  <legend>{builtinToolsLegend}</legend>
-                  {visibleBuiltinGroups.length === 0 && visibleWebTools.length === 0 ? (
-                    <Typography.Text type="secondary">{t("noBuiltinToolsEnabled")}</Typography.Text>
-                  ) : (
-                    <div className="agent-tool-groups">
-                      {renderWebToolsGroup(readOnly)}
-                      {visibleBuiltinGroups.map(({ group, items }) => (
-                        <div key={group} className="agent-tool-group">
-                          <div className="agent-tool-group-title">
-                            {group === legacy("filesAndCommands")
-                              ? t("filesAndCommands")
-                              : group === legacy("tasksAndDelivery")
-                                ? t("tasksAndDelivery")
-                                : group}
-                          </div>
-                          <div className="agent-tool-tile-grid">
-                            {items.map((tool) => {
-                              const checked = configured.builtinTools.includes(tool.name);
-                              const allowed = builtinToolLimit.includes(tool.name);
-                              const tileDisabled = readOnly || (!allowed && !checked);
-                              return (
-                                <label
-                                  key={tool.name}
-                                  className={`agent-tool-tile${checked ? " is-checked" : ""}${!allowed ? " is-disabled-limit" : ""}`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    disabled={tileDisabled}
-                                    onChange={(event) =>
-                                      change("tools", {
-                                        ...configured,
-                                        builtinTools: event.target.checked
-                                          ? [...configured.builtinTools, tool.name]
-                                          : configured.builtinTools.filter(
-                                              (name) => name !== tool.name,
-                                            ),
-                                      })
-                                    }
-                                  />
-                                  <span className="agent-tool-tile-body">
-                                    <strong>
-                                      {tool.label}{" "}
-                                      <code className="agent-tool-code">{tool.name}</code>
-                                    </strong>
-                                    <small>
-                                      {allowed ? tool.description : t("disabledOnPlatform")}
-                                    </small>
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </fieldset>
-
-                <fieldset className="agent-tool-section">
-                  <legend>
-                    {externalToolOptions.length > 0 || unavailableExternalTools.length > 0
-                      ? t("publishedExternalToolsSelected", configured.externalTools.length)
-                      : t("publishedExternalToolsTitle")}
-                  </legend>
-                  <div className="agent-ext-list">
-                    {externalToolOptions.map((tool) => {
-                      const selected = configured.externalTools.some(
-                        (item) => item.versionId === tool.toolVersionId,
-                      );
-                      return (
-                        <label
-                          key={tool.toolVersionId}
-                          className={`agent-ext-row${selected ? " is-checked" : ""}`}
-                        >
-                          <span className="agent-ext-left">
-                            <input
-                              type="checkbox"
-                              checked={selected}
-                              disabled={readOnly}
-                              onChange={(event) =>
-                                change("tools", {
-                                  ...configured,
-                                  externalTools: event.target.checked
-                                    ? [
-                                        ...configured.externalTools,
-                                        { kind: tool.source, versionId: tool.toolVersionId },
-                                      ]
-                                    : configured.externalTools.filter(
-                                        (item) => item.versionId !== tool.toolVersionId,
-                                      ),
-                                })
-                              }
-                            />
-                            <span>
-                              <strong>
-                                {tool.modelToolName} · {tool.batchName}
-                              </strong>
-                              {tool.description && (
-                                <span className="agent-ext-desc">{tool.description}</span>
-                              )}
-                            </span>
-                          </span>
-                          <code className="agent-mono agent-muted-text">
-                            <Identifier value={tool.toolVersionId} />
-                          </code>
-                        </label>
-                      );
-                    })}
-                    {unavailableExternalTools.map((tool) => (
-                      <label key={tool.versionId} className="agent-ext-row is-revoked">
-                        <span className="agent-ext-left">
-                          <input
-                            type="checkbox"
-                            checked
-                            disabled={readOnly}
-                            onChange={() =>
-                              change("tools", {
-                                ...configured,
-                                externalTools: configured.externalTools.filter(
-                                  (selected) => selected.versionId !== tool.versionId,
-                                ),
-                              })
-                            }
-                          />
-                          <span>{t("unavailableVersionRevoked", tool.versionId)}</span>
-                        </span>
-                        <Tag color="error">{t("unavailable")}</Tag>
-                      </label>
-                    ))}
-                    {externalToolOptions.length === 0 && unavailableExternalTools.length === 0 && (
-                      <Typography.Text type="secondary">
-                        <ManageExternalToolsLink />
-                      </Typography.Text>
-                    )}
-                  </div>
-                </fieldset>
-
-                <fieldset className="agent-tool-section">
-                  <div className="agent-field-header-row">
-                    <legend style={{ margin: 0 }}>{t("clientToolsLimit")}</legend>
-                    {!readOnly && (
-                      <Button
-                        size="small"
-                        htmlType="button"
-                        disabled={configured.clientTools.length >= 64}
-                        onClick={addClientTool}
-                      >
-                        {t("addClientTool")}
-                      </Button>
-                    )}
-                  </div>
-                  {configured.clientTools.length === 0 ? (
-                    <Typography.Text type="secondary">{t("noClientToolsDeclared")}</Typography.Text>
-                  ) : (
-                    <div className="agent-client-tool-list">
-                      {configured.clientTools.map((tool, index) => {
-                        const rowId = clientToolRowIds[index] ?? String(index);
-                        const isOpen = expandedClientTools.has(rowId);
-                        const schemaError = validateClientToolSchemaDraft(
-                          clientToolSchemaDrafts[index] ?? "",
-                          t,
-                        );
-                        return (
-                          <div key={rowId} className="agent-client-tool-card">
-                            <div className="agent-client-tool-head">
-                              <button
-                                type="button"
-                                className="agent-client-tool-toggle"
-                                aria-expanded={isOpen}
-                                onClick={() =>
-                                  setExpandedClientTools((previous) => {
-                                    const next = new Set(previous);
-                                    if (next.has(rowId)) next.delete(rowId);
-                                    else next.add(rowId);
-                                    return next;
-                                  })
-                                }
-                              >
-                                <strong className="agent-mono">
-                                  {tool.name || t("unnamedClientTool")}
-                                </strong>
-                                <Tag color={schemaError ? "error" : "success"}>
-                                  {schemaError ? t("schemaNeedsFixing") : t("schemaValid")}
-                                </Tag>
-                                <span className="agent-muted-text agent-mono">
-                                  {t("waitTimeoutColon")}
-                                  {(tool.waitTimeoutMs ?? 300_000).toLocaleString(localeOf(t))} ms
-                                </span>
-                              </button>
-                              <Space size={6}>
-                                <Button
-                                  size="small"
-                                  htmlType="button"
-                                  onClick={() =>
-                                    setExpandedClientTools((previous) => {
-                                      const next = new Set(previous);
-                                      if (next.has(rowId)) next.delete(rowId);
-                                      else next.add(rowId);
-                                      return next;
-                                    })
-                                  }
-                                >
-                                  {isOpen ? t("collapse") : t("expand")}
-                                </Button>
-                                {!readOnly && (
-                                  <Button
-                                    size="small"
-                                    danger
-                                    type="text"
-                                    htmlType="button"
-                                    onClick={() => removeClientTool(index)}
-                                  >
-                                    {t("removeClientTool")}
-                                  </Button>
-                                )}
-                              </Space>
-                            </div>
-                            {isOpen && (
-                              <div className="agent-client-tool-body">
-                                <div className="agent-field-grid-2">
-                                  <div className="agent-field">
-                                    <span>{t("toolName")}</span>
-                                    <Input
-                                      aria-label={t("clientToolName")}
-                                      value={tool.name}
-                                      maxLength={100}
-                                      disabled={readOnly}
-                                      onChange={(event) =>
-                                        change("tools", {
-                                          ...configured,
-                                          clientTools: configured.clientTools.map(
-                                            (item, itemIndex) =>
-                                              itemIndex === index
-                                                ? { ...item, name: event.target.value }
-                                                : item,
-                                          ),
-                                        })
-                                      }
-                                    />
-                                  </div>
-                                  <div className="agent-field">
-                                    <span>{t("waitTimeoutDefault")}</span>
-                                    <Input
-                                      aria-label={t("clientToolWaitTimeout")}
-                                      type="number"
-                                      min={1000}
-                                      max={86400000}
-                                      disabled={readOnly}
-                                      value={tool.waitTimeoutMs ?? ""}
-                                      onChange={(event) =>
-                                        change("tools", {
-                                          ...configured,
-                                          clientTools: configured.clientTools.map(
-                                            (item, itemIndex) =>
-                                              itemIndex === index
-                                                ? event.target.value === ""
-                                                  ? (() => {
-                                                      const {
-                                                        waitTimeoutMs: _waitTimeoutMs,
-                                                        ...rest
-                                                      } = item;
-                                                      return rest;
-                                                    })()
-                                                  : {
-                                                      ...item,
-                                                      waitTimeoutMs: Number(event.target.value),
-                                                    }
-                                                : item,
-                                          ),
-                                        })
-                                      }
-                                    />
-                                  </div>
-                                </div>
-                                <div className="agent-field">
-                                  <span>{t("toolDescription")}</span>
-                                  <Input
-                                    aria-label={t("clientToolDescription")}
-                                    value={tool.description}
-                                    maxLength={1000}
-                                    disabled={readOnly}
-                                    onChange={(event) =>
-                                      change("tools", {
-                                        ...configured,
-                                        clientTools: configured.clientTools.map(
-                                          (item, itemIndex) =>
-                                            itemIndex === index
-                                              ? { ...item, description: event.target.value }
-                                              : item,
-                                        ),
-                                      })
-                                    }
-                                  />
-                                </div>
-                                <div className="agent-field">
-                                  <span>{t("parameterSchemaJson")}</span>
-                                  <Input.TextArea
-                                    aria-label={t("clientToolParameterSchema")}
-                                    rows={4}
-                                    disabled={readOnly}
-                                    status={schemaError ? "error" : ""}
-                                    value={clientToolSchemaDrafts[index] ?? ""}
-                                    onChange={(event) =>
-                                      updateClientToolSchemaDraft(index, event.target.value)
-                                    }
-                                  />
-                                  {schemaError && (
-                                    <Typography.Text type="danger">{schemaError}</Typography.Text>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </fieldset>
-              </>
-            )}
-          </div>
-        </Card>
-
-        <Card
-          title={t("sandboxBrowser")}
-          extra={
-            <Tag color={browserEnabled ? "success" : "default"}>
-              {browserEnabled ? t("enabled") : t("optionalFeatures")}
-            </Tag>
-          }
-        >
-          {browserCapabilitySection}
-        </Card>
-
-        <Card
-          title={t("bundledSkills")}
-          extra={
-            <Space size={8}>
-              <Tag>{t("selectedOf64", content.skillVersions.length)}</Tag>
-              {!readOnly && skillApi !== undefined && (
-                <Button
-                  size="small"
-                  type="primary"
-                  htmlType="button"
-                  onClick={() => setSkillUploadOpen(true)}
-                >
-                  {t("uploadNewSkill")}
-                </Button>
-              )}
-            </Space>
-          }
-        >
-          <div className="agent-fields">
-            <div className="agent-toggle-line">
-              <div>
-                <strong>{t("useWorkspaceSkills")}</strong>
-                <div className="agent-muted-text">{t("useWorkspaceSkillsHint")}</div>
-              </div>
-              <Switch
-                aria-label={t("useWorkspaceSkills")}
-                checked={content.includeTenantSkills}
-                disabled={readOnly}
-                onChange={(checked) => change("includeTenantSkills", checked)}
-              />
-            </div>
-            {staleSkillNotice}
-            <AgentSkillSelector
-              options={effectiveSkillOptions}
-              value={content.skillVersions}
-              disabled={readOnly}
-              hideLegend
-              allowInlineUpload={canInlineUploadSkill}
-              onChange={(value) => change("skillVersions", value)}
-            />
-          </div>
-        </Card>
-        {skillUploadModal}
-
-        {error && <Alert type="error" showIcon title={error} />}
-
-        {saveDock}
-      </form>
-    );
-  }
-
-  // 默认 full 模式：单表单呈现完整字段，供独立编辑器复用与自动化测试验证。
-  return (
-    <form className="agent-form" noValidate onSubmit={(event) => void submit(event)}>
-      <Card title={t("displayInfo")}>
-        <div className="agent-fields">
-          <label className="agent-field" htmlFor={`${formId}-display-name`}>
-            <span>{t("displayNameRequired")}</span>
-            <Input
-              id={`${formId}-display-name`}
-              value={content.displayName}
-              maxLength={200}
-              required
-              disabled={readOnly}
-              onChange={(event) => change("displayName", event.target.value)}
-              status={nameError ? "error" : ""}
-              aria-invalid={nameError}
-              aria-describedby={nameError ? `${formId}-display-name-error` : undefined}
-            />
-            {nameError && (
-              <Typography.Text type="danger" id={`${formId}-display-name-error`}>
-                {t("displayNameMissing")}
-              </Typography.Text>
-            )}
-          </label>
-          <label className="agent-field" htmlFor={`${formId}-description`}>
-            <span>{t("descriptionRequired")}</span>
-            <Input.TextArea
-              id={`${formId}-description`}
-              rows={2}
-              value={content.description}
-              maxLength={2048}
-              required
-              disabled={readOnly}
-              onChange={(event) => change("description", event.target.value)}
-              status={descriptionError ? "error" : ""}
-              aria-invalid={descriptionError}
-              aria-describedby={descriptionError ? `${formId}-description-error` : undefined}
-            />
-            {descriptionError && (
-              <Typography.Text type="danger" id={`${formId}-description-error`}>
-                {t("descriptionMissing")}
-              </Typography.Text>
-            )}
-          </label>
-          <label className="agent-field" htmlFor={`${formId}-questions`}>
-            <span>{t("suggestedQuestionsPerLine")}</span>
-            <Input.TextArea
-              id={`${formId}-questions`}
-              rows={3}
-              value={questionsText}
-              disabled={readOnly}
-              onChange={(event) => updateQuestionsText(event.target.value)}
-            />
-          </label>
-        </div>
-      </Card>
-      <Card title={t("instructionsAndModel")}>
-        <div className="agent-fields">
-          <label className="agent-field" htmlFor={`${formId}-instructions`}>
-            <span>{t("agentInstructionsLabelRequired")}</span>
-            <Input.TextArea
-              id={`${formId}-instructions`}
-              rows={8}
-              required
-              disabled={readOnly}
-              value={content.operatorInstructions}
-              aria-describedby={instructionsHelpId}
-              aria-invalid={Boolean(instructionsMessage)}
-              status={instructionsMessage ? "error" : ""}
-              onChange={(event) => change("operatorInstructions", event.target.value)}
-            />
-            <span id={instructionsHelpId} role="status">
-              {t(
-                "instructionBytes",
-                instructionBytes.toLocaleString(localeOf(t)),
-                " ",
-                AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString(localeOf(t)),
-              )}
-              {instructionsMessage ? ` · ${instructionsMessage}` : ""}
-            </span>
-          </label>
-          <AgentHarnessPromptEditor
-            harness={harness}
-            defaultHarnessPrompt={defaultHarnessPrompt}
-            readOnly={readOnly}
-            defaultOpen
-            onChangeText={(nextText) =>
-              updateWorkspace((previous) => ({
-                ...previous,
-                harness: updateHarnessDraftText(nextText),
-              }))
-            }
-            onReset={() =>
-              updateWorkspace((previous) => ({
-                ...previous,
-                harness: resetHarnessDraftState(defaultHarnessPrompt),
-              }))
-            }
-          />
-          <label className="agent-field">
-            <span>{t("model")}</span>
-            <select
-              value={selectedModelKey}
-              disabled={readOnly}
-              onChange={(event) => selectPinnedModel(event.target.value)}
-            >
-              <option value="platform_default">{t("platformDefault")}</option>
-              {renderPinnedModelOptions()}
-            </select>
-          </label>
-          {outdatedPinnedModel && newerModelOption && (
-            <Alert
-              type="info"
-              showIcon
-              title={t(
-                "modelSnapshotStale",
-                outdatedProviderName ?? outdatedPinnedModel.providerKey,
-              )}
-              action={
-                !readOnly && (
-                  <Button size="small" onClick={() => change("model", newerModelOption)}>
-                    {t("updateToLatest")}
-                  </Button>
-                )
-              }
-            />
-          )}
-          <Typography.Text type="secondary">{t("modelFollowOrPin")}</Typography.Text>
-        </div>
-      </Card>
-      <Card title={t("toolsAndSkills")}>
-        <div className="agent-fields">
-          {unavailableToolsNotice}
-          {unavailableExternalNotice}
-          {staleSkillNotice}
-          <label className="agent-field">
-            <span>{t("toolConfiguration")}</span>
-            <select
-              value={content.tools.mode}
-              disabled={readOnly}
-              onChange={(event) =>
-                switchToolsMode(
-                  event.target.value === "configured" ? "configured" : "platform_default",
-                )
-              }
-            >
-              <option value="platform_default">{t("followRunSettings")}</option>
-              <option value="configured">{t("selectToolsExplicitly")}</option>
-            </select>
-          </label>
-          {content.tools.mode === "platform_default" && renderPlatformDefaultWebToolsNotice()}
-          {configured && (
-            <>
-              <fieldset className="agent-tool-list">
-                <legend>{t("builtinTools")}</legend>
-                {visibleWebTools.length > 0 && webToolsConfiguration?.enabled === false && (
-                  <Alert
-                    className="agent-web-tools-alert"
-                    type="warning"
-                    showIcon
-                    title={t("webToolsNotEnabledOnPlatform")}
-                    description={t("webToolsPreselectHint")}
-                    action={
-                      onOpenWebTools ? (
-                        <Button
-                          size="small"
-                          type="primary"
-                          htmlType="button"
-                          onClick={onOpenWebTools}
-                        >
-                          {t("goToWebToolsSettings")}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                )}
-                {[
-                  ...visibleWebTools,
-                  ...adminRuntimeTools(t).filter(
-                    (tool) =>
-                      builtinToolLimit.includes(tool.name) ||
-                      configured.builtinTools.includes(tool.name),
-                  ),
-                ].map((tool) => (
-                  <label key={tool.name}>
-                    <input
-                      type="checkbox"
-                      checked={configured.builtinTools.includes(tool.name)}
-                      onChange={(event) =>
-                        change("tools", {
-                          ...configured,
-                          builtinTools: event.target.checked
-                            ? [...configured.builtinTools, tool.name]
-                            : configured.builtinTools.filter((name) => name !== tool.name),
-                        })
-                      }
-                      disabled={
-                        readOnly ||
-                        (!builtinToolLimit.includes(tool.name) &&
-                          !configured.builtinTools.includes(tool.name))
-                      }
-                    />
-                    {tool.label}
-                    {!builtinToolLimit.includes(tool.name) && t("disabledOnPlatformParen")}
-                  </label>
-                ))}
-                {builtinToolLimit.length === 0 && unavailableTools.length === 0 && (
-                  <Typography.Text type="secondary">{t("noBuiltinToolsEnabled")}</Typography.Text>
-                )}
-              </fieldset>
-              <label className="agent-field">
-                <span>{t("toolCallingMode")}</span>
-                <select
-                  value={configured.toolCallingMode}
-                  disabled={readOnly}
-                  onChange={(event) =>
-                    change("tools", {
-                      ...configured,
-                      toolCallingMode: event.target.value === "ptc" ? "ptc" : "native",
-                    })
-                  }
-                >
-                  <option value="native">{t("nativeToolCallingPlain")}</option>
-                  <option value="ptc">{t("programmaticToolCalling")}</option>
-                </select>
-              </label>
-              <fieldset className="agent-tool-list">
-                <legend>{t("clientTools")}</legend>
-                {configured.clientTools.map((tool, index) => (
-                  <div className="agent-fields" key={clientToolRowIds[index]}>
-                    <div className="agent-field">
-                      <span>{t("toolName")}</span>
-                      <Input
-                        aria-label={t("clientToolName")}
-                        value={tool.name}
-                        maxLength={100}
-                        disabled={readOnly}
-                        onChange={(event) =>
-                          change("tools", {
-                            ...configured,
-                            clientTools: configured.clientTools.map((item, itemIndex) =>
-                              itemIndex === index ? { ...item, name: event.target.value } : item,
-                            ),
-                          })
-                        }
-                      />
-                    </div>
-                    <div className="agent-field">
-                      <span>{t("toolDescription")}</span>
-                      <Input
-                        aria-label={t("clientToolDescription")}
-                        value={tool.description}
-                        maxLength={1000}
-                        disabled={readOnly}
-                        onChange={(event) =>
-                          change("tools", {
-                            ...configured,
-                            clientTools: configured.clientTools.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? { ...item, description: event.target.value }
-                                : item,
-                            ),
-                          })
-                        }
-                      />
-                    </div>
-                    <div className="agent-field">
-                      <span>{t("parameterSchemaJson")}</span>
-                      <Input.TextArea
-                        aria-label={t("clientToolParameterSchema")}
-                        rows={4}
-                        disabled={readOnly}
-                        value={clientToolSchemaDrafts[index] ?? ""}
-                        onChange={(event) => updateClientToolSchemaDraft(index, event.target.value)}
-                      />
-                    </div>
-                    <div className="agent-field">
-                      <span>{t("waitTimeoutDefault")}</span>
-                      <Input
-                        aria-label={t("clientToolWaitTimeout")}
-                        type="number"
-                        min={1000}
-                        max={86400000}
-                        disabled={readOnly}
-                        value={tool.waitTimeoutMs ?? ""}
-                        onChange={(event) =>
-                          change("tools", {
-                            ...configured,
-                            clientTools: configured.clientTools.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? event.target.value === ""
-                                  ? (() => {
-                                      const { waitTimeoutMs: _waitTimeoutMs, ...rest } = item;
-                                      return rest;
-                                    })()
-                                  : { ...item, waitTimeoutMs: Number(event.target.value) }
-                                : item,
-                            ),
-                          })
-                        }
-                      />
-                    </div>
-                    <Button
-                      htmlType="button"
-                      disabled={readOnly}
-                      onClick={() => removeClientTool(index)}
-                    >
-                      {t("removeClientTool")}
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  htmlType="button"
-                  disabled={readOnly || configured.clientTools.length >= 64}
-                  onClick={addClientTool}
-                >
-                  {t("addClientToolPlain")}
-                </Button>
-                {ptcConflict && (
-                  <Typography.Text type="danger">
-                    {t("ptcWithClientToolsUnsupported2")}
-                  </Typography.Text>
-                )}
-              </fieldset>
-            </>
-          )}
-          {configured && (
-            <fieldset className="agent-tool-list">
-              <legend>{t("publishedExternalToolsTitle")}</legend>
-              {externalToolOptions.map((tool) => {
-                const selected = configured.externalTools.some(
-                  (item) => item.versionId === tool.toolVersionId,
-                );
-                return (
-                  <label key={tool.toolVersionId}>
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      disabled={readOnly}
-                      onChange={(event) =>
-                        change("tools", {
-                          ...configured,
-                          externalTools: event.target.checked
-                            ? [
-                                ...configured.externalTools,
-                                { kind: tool.source, versionId: tool.toolVersionId },
-                              ]
-                            : configured.externalTools.filter(
-                                (item) => item.versionId !== tool.toolVersionId,
-                              ),
-                        })
-                      }
-                    />
-                    {tool.modelToolName} · {tool.batchName} · {tool.toolVersionId}
-                    {tool.description && (
-                      <Typography.Text type="secondary"> — {tool.description}</Typography.Text>
-                    )}
-                  </label>
-                );
-              })}
-              {unavailableExternalTools.map((tool) => (
-                <label key={tool.versionId}>
-                  <input
-                    type="checkbox"
-                    checked
-                    disabled={readOnly}
-                    onChange={() =>
-                      change("tools", {
-                        ...configured,
-                        externalTools: configured.externalTools.filter(
-                          (selected) => selected.versionId !== tool.versionId,
-                        ),
-                      })
-                    }
-                  />
-                  {t("unavailableVersionRevoked", tool.versionId)}
-                </label>
-              ))}
-              {externalToolOptions.length === 0 && unavailableExternalTools.length === 0 && (
-                <Typography.Text type="secondary">
-                  <ManageExternalToolsLink />
-                </Typography.Text>
-              )}
-            </fieldset>
-          )}
-          <AgentSkillSelector
-            options={effectiveSkillOptions}
-            value={content.skillVersions}
-            disabled={readOnly}
-            onChange={(value) => change("skillVersions", value)}
-          />
-          <label>
-            <input
-              type="checkbox"
-              checked={content.includeTenantSkills}
-              disabled={readOnly}
-              onChange={(event) => change("includeTenantSkills", event.target.checked)}
-            />
-            {t("useWorkspaceSkillsLabel", " ")}
-          </label>
-        </div>
-      </Card>
-      <Card title={t("executionSettings")}>
-        <div className="agent-fields">
-          {browserCapabilitySection}
-          {memoryNotice}
-          <label className="agent-field">
-            <span>{t("sandboxIdleBehavior2")}</span>
-            <select
-              value={content.sandboxIdleAction}
-              disabled={readOnly}
-              onChange={(event) =>
-                change("sandboxIdleAction", event.target.value === "kill" ? "kill" : "pause")
-              }
-            >
-              <option value="pause">{t("pause")}</option>
-              <option value="kill">{t("destroy")}</option>
-            </select>
-          </label>
-          <label className="agent-field">
-            <span>{t("longTermMemory")}</span>
-            <select
-              value={
-                content.memory.mode === "platform_default"
-                  ? "platform_default"
-                  : content.memory.longTermEnabled
-                    ? "enabled"
-                    : "disabled"
-              }
-              disabled={readOnly}
-              onChange={(event) =>
-                change(
-                  "memory",
-                  event.target.value === "platform_default"
-                    ? { mode: "platform_default" }
-                    : { mode: "configured", longTermEnabled: event.target.value === "enabled" },
-                )
-              }
-            >
-              <option value="platform_default">{t("followPlatformSetting")}</option>
-              <option value="enabled">{t("enabledSubjectToPlatform")}</option>
-              <option value="disabled">{t(t === zh ? "close" : "notEnabledOption")}</option>
-            </select>
-          </label>
-        </div>
-      </Card>
-      <Card title={t("versionNote")}>
-        <label className="agent-field" htmlFor={`${formId}-version-notes`}>
-          <span>{t("versionNoteOptional")}</span>
-          <Input.TextArea
-            id={`${formId}-version-notes`}
-            rows={4}
-            maxLength={2000}
-            showCount
-            disabled={readOnly}
-            value={versionNotes}
-            onChange={(event) =>
-              updateWorkspace((previous) => ({ ...previous, versionNotes: event.target.value }))
-            }
-            placeholder={t("versionNotePlaceholder")}
-          />
-        </label>
-        <Typography.Text type="secondary">{t("versionNoteImmutable")}</Typography.Text>
-      </Card>
-      {error && <Alert type="error" showIcon title={error} />}
-      {!readOnly && (
-        <Space>
-          <Button type="primary" htmlType="submit" loading={saving} disabled={submitBlocked}>
-            {t("saveNewDraft")}
-          </Button>
-          <Button onClick={onCancel} disabled={saving}>
-            {t("cancel")}
-          </Button>
-        </Space>
-      )}
-    </form>
+      {skillUploadModal}
+    </>
   );
 }

@@ -135,7 +135,7 @@ export function AgentNextStep({
                 {done[index] ? <CheckOutlined aria-label={t("ready")} /> : index + 1}
               </span>
               {index === 2 && target !== undefined && modelReady && !done[index] ? (
-                <Link to="/playground">
+                <Link to={`/agent-definitions/${encodeURIComponent(target)}?tab=verify`}>
                   {label} · {t("optional")}
                 </Link>
               ) : (

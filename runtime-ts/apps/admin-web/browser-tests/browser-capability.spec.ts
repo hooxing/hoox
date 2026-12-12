@@ -419,6 +419,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
   await expect(page.locator(".agent-summary-grid")).toBeVisible();
   await page.getByRole("button", { name: "编辑为新草稿" }).click();
+  await page.locator(".agent-edit-advanced summary").click();
   const browserSwitch = page.getByRole("switch", { name: "启用沙箱浏览器" });
   await browserSwitch.click();
   await expect(page.getByText("内置 Skill：browser")).toBeVisible();
@@ -442,6 +443,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   };
   await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
   await page.getByRole("button", { name: "编辑为新草稿" }).click();
+  await page.locator(".agent-edit-advanced summary").click();
   await page.getByRole("switch", { name: "启用沙箱浏览器" }).click();
   await expect(page.getByText("沙箱浏览器模板已就绪")).toBeVisible();
   await page.getByText("沙箱浏览器能力").scrollIntoViewIfNeeded();
@@ -508,9 +510,9 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
 
   await page.locator(".agent-inline-select select").selectOption(historicalDraft.id);
   await expect(page.getByText(/Pinned model regional-research/u)).toBeVisible();
-  await page.getByRole("button", { name: "Edit as new draft" }).click();
+  await page.getByRole("button", { name: "Continue editing" }).click();
   await expect(saveDraft).toBeDisabled();
-  await page.locator(".agent-edit-advanced summary").click();
+  await expect(page.locator(".agent-edit-advanced")).toHaveAttribute("open", "");
   await expect(
     page.locator(".agent-notice.is-blocking").filter({ hasText: "PTC conflicts" }),
   ).toBeVisible();

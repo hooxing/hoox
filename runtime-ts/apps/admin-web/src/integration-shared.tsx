@@ -11,13 +11,7 @@ import {
 } from "./integration-api.js";
 import { PageActionTarget } from "./platform-page.js";
 
-function resolvePublicApiOrigin(): string {
-  const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
-  if (origin && /^https?:\/\/[^/\s]+$/iu.test(origin)) {
-    return `${origin}/api`;
-  }
-  return "https://your-hoox.example/api";
-}
+import { resolvePublicApiOrigin } from "./site-route.js";
 
 function workspaceName(workspace: IntegrationTenantDto | undefined, t: AdminTranslate): string {
   const name = workspace?.displayName.trim();

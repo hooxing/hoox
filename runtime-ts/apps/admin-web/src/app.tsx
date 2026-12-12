@@ -1518,6 +1518,7 @@ function UserAppSettingsRoute({
 
 function AgentDefinitionsRoute({
   api,
+  playgroundRunApi,
   kind,
   onboardingApi,
   evaluationRedesignApi,
@@ -1528,6 +1529,7 @@ function AgentDefinitionsRoute({
   onUpdateUserApp,
 }: {
   readonly api: AgentDefinitionApiContract;
+  readonly playgroundRunApi?: RunExplorerApiContract | undefined;
   readonly kind: "list" | "create" | "detail";
   readonly onboardingApi?: AgentOnboardingApi;
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
@@ -1548,6 +1550,8 @@ function AgentDefinitionsRoute({
   const initialTab =
     rawTab === "overview" ||
     rawTab === "config" ||
+    rawTab === "verify" ||
+    rawTab === "delivery" ||
     rawTab === "tools" ||
     rawTab === "versions" ||
     rawTab === "evaluations"
@@ -1555,11 +1559,6 @@ function AgentDefinitionsRoute({
       : undefined;
   const initialRevisionId = searchParams.get("revisionId") ?? undefined;
   const initialOpenRestore = searchParams.get("action") === "restore";
-  const loadAgentMetrics =
-    typeof controlApi.agentMetrics === "function"
-      ? (query: Parameters<AdminControlApiContract["agentMetrics"]>[0]) =>
-          controlApi.agentMetrics(query)
-      : undefined;
   const loadPlatformDefaults =
     typeof controlApi.overview === "function"
       ? async () => {
@@ -1608,7 +1607,6 @@ function AgentDefinitionsRoute({
           : { kind }
       }
       evaluationRedesignApi={evaluationRedesignApi}
-      loadAgentMetrics={loadAgentMetrics}
       loadPlatformDefaults={loadPlatformDefaults}
       loadPinnedModelCatalog={loadPinnedModelCatalog}
       loadWebToolsConfiguration={loadWebToolsConfiguration}
@@ -1637,7 +1635,8 @@ function AgentDefinitionsRoute({
         const query = params.toString();
         navigate(`${base}/${encodeURIComponent(id)}${query ? `?${query}` : ""}`);
       }}
-      onOpenPlayground={() => navigate("/playground")}
+      playgroundRunApi={playgroundRunApi}
+      onOpenApiKeys={() => navigate("/integrations")}
       onOpenSuite={(suiteId, options) => {
         const query = buildEvaluationContextQuery({
           definitionId: options?.definitionId,
@@ -2134,6 +2133,7 @@ function AdminPlatform({
                       <AgentDefinitionsRoute
                         api={agentApi}
                         kind="detail"
+                        playgroundRunApi={runApi}
                         evaluationRedesignApi={evaluationRedesignApi}
                         controlApi={activeControlApi}
                         skillApi={apiClient}

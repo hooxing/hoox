@@ -202,6 +202,9 @@ export function createApiApp(
           ...(normalizedDependencies.resourceFilesystem.threadAttachments === undefined
             ? {}
             : { threadAttachments: normalizedDependencies.resourceFilesystem.threadAttachments }),
+          ...(normalizedDependencies.downloadBlobsByHost === undefined
+            ? {}
+            : { downloadBlobsByHost: normalizedDependencies.downloadBlobsByHost }),
           blobs: normalizedDependencies.blobs,
         },
   );

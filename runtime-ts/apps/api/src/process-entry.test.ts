@@ -269,6 +269,17 @@ describe("API 进程入口", () => {
         DEMO_PUBLIC_ACCESS_ENABLED: "true",
         DEMO_ADMIN_USER_ID: "user_demo_admin",
         DEMO_PUBLIC_ORIGIN: "https://hoox.example.invalid",
+        BETTER_AUTH_TRUSTED_ORIGINS: "https://hoox.example.invalid,https://*.example.invalid",
+        S3_PUBLIC_ENDPOINT: "https://hoox.example.invalid",
+      },
+      "DEMO_PUBLIC_ACCESS_REQUIRES_HTTPS_ORIGINS",
+    ],
+    [
+      {
+        DEV_AUTH_ENABLED: "false",
+        DEMO_PUBLIC_ACCESS_ENABLED: "true",
+        DEMO_ADMIN_USER_ID: "user_demo_admin",
+        DEMO_PUBLIC_ORIGIN: "https://hoox.example.invalid",
         BETTER_AUTH_TRUSTED_ORIGINS: "https://hoox.example.invalid/path",
         S3_PUBLIC_ENDPOINT: "https://hoox.example.invalid",
       },

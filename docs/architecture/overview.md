@@ -87,6 +87,7 @@ sequenceDiagram
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。
+- **Demo 域名边界**：Nginx 按明确的域名名单转发 Host，各域名的浏览器 Cookie 独立。API 使用可信 HTTPS origin 生成当前域名的身份回调和同源对象下载签名。团队邀请邮件使用部署配置的默认公开地址。参见 [Demo 公网入口](../operations/production-readiness.md#demo-公网入口)。
 - **模型列表获取**：后台控制面以现有平台角色权限预览供应商目录。服务端只连接通过出站校验的公网 HTTPS 地址，固定已校验 IP 并拒绝重定向。已保存凭据绑定原配置地址，变更地址须填写密钥。选中模型加入表单，保存后按现有配置发布规则生效。详见[模型供应商配置](../reference/configuration.md#后台管理)。
 
 ## 连续上下文与沙箱生命周期

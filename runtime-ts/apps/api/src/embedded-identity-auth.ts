@@ -73,30 +73,41 @@ export function createEmbeddedIdentityAuthService(input: {
   readonly baseURL: string;
   readonly secret: string;
   readonly trustedOrigins?: readonly string[];
+  readonly useTrustedHost?: boolean;
 }): EmbeddedIdentityAuthService {
-  let cached:
-    | Readonly<{
-        readonly versionToken: number;
-        readonly auth: EmbeddedBetterAuth;
-        readonly configuration: IdentityConfiguration;
-        readonly retryDiscoveryAt: Promise<number> | undefined;
-      }>
-    | undefined;
+  const originsByHost = new Map(
+    input.useTrustedHost
+      ? input.trustedOrigins?.map((origin) => [new URL(origin).host, origin] as const)
+      : undefined,
+  );
+  const originFor = (headers: Headers) =>
+    originsByHost.get(headers.get("host") ?? "") ?? input.baseURL;
+  const cache = new Map<
+    string,
+    Readonly<{
+      readonly versionToken: number;
+      readonly auth: EmbeddedBetterAuth;
+      readonly configuration: IdentityConfiguration;
+      readonly retryDiscoveryAt: Promise<number> | undefined;
+    }>
+  >();
 
-  const resolve = async (retryCustomDiscovery = false) => {
+  const resolve = async (retryCustomDiscovery = false, origin = input.baseURL) => {
     const persisted = await input.configurations.read(input.secret);
     const configuration = persisted?.configuration ?? emptyIdentityConfiguration();
+    const cached = cache.get(origin);
     // 并发读取可能逆序完成；旧快照不能触发发现或替换已生效的认证实例。
     if (cached !== undefined && cached.versionToken > configuration.versionToken) return cached;
     if (cached?.versionToken === configuration.versionToken) {
       const current = cached;
       if (!retryCustomDiscovery || current.retryDiscoveryAt === undefined) return current;
-      if (Date.now() < (await current.retryDiscoveryAt) || cached !== current)
-        return cached ?? current;
+      const retryAt = await current.retryDiscoveryAt;
+      const latest = cache.get(origin);
+      if (Date.now() < retryAt || latest !== current) return latest ?? current;
     }
     const auth = createEmbeddedBetterAuth({
       database: input.database,
-      baseURL: input.baseURL,
+      baseURL: origin,
       secret: input.secret,
       configuration,
       secrets: persisted?.secrets ?? { providerSecrets: {} },
@@ -113,13 +124,14 @@ export function createEmbeddedIdentityAuthService(input: {
             () => Date.now() + OIDC_DISCOVERY_RETRY_MS,
           )
         : undefined;
-    cached = Object.freeze({
+    const resolved = Object.freeze({
       versionToken: configuration.versionToken,
       auth,
       configuration,
       retryDiscoveryAt,
     });
-    return cached;
+    cache.set(origin, resolved);
+    return resolved;
   };
 
   return Object.freeze({
@@ -130,7 +142,15 @@ export function createEmbeddedIdentityAuthService(input: {
       readonly body?: string;
     }) {
       const method = request.method.toUpperCase();
-      const path = new URL(request.path, input.baseURL).pathname;
+      const origin = originFor(request.headers);
+      const url = new URL(request.path, origin);
+      if (url.origin !== new URL(origin).origin) {
+        return Response.json(
+          { code: "BAD_REQUEST", message: "Invalid request URL" },
+          { status: 400 },
+        );
+      }
+      const path = url.pathname;
       const restrictedEmailOtpRoute =
         path === "/api/auth/sign-in/email-otp" ||
         path === "/api/auth/forget-password/email-otp" ||
@@ -172,8 +192,8 @@ export function createEmbeddedIdentityAuthService(input: {
           );
         }
       }
-      return (await resolve(requestsCustomProvider(path, request.body))).auth.handler(
-        new Request(new URL(request.path, input.baseURL), {
+      return (await resolve(requestsCustomProvider(path, request.body), origin)).auth.handler(
+        new Request(url, {
           method,
           headers: request.headers,
           ...(method === "GET" || method === "HEAD" || request.body === undefined
@@ -186,7 +206,7 @@ export function createEmbeddedIdentityAuthService(input: {
       return (await resolve()).configuration;
     },
     async exchange(headers: Headers) {
-      const current = await resolve();
+      const current = await resolve(false, originFor(headers));
       const session = await current.auth.api.getSession({ headers });
       if (session === null) throw new ApiFailure("unauthorized");
       if (current.configuration.emailVerificationEnabled && !session.user.emailVerified) {

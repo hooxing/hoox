@@ -22,7 +22,10 @@ import { ApiFailure } from "../service.js";
 
 export function registerHistoryFileRoutes(
   app: FastifyInstance,
-  dependencies: Pick<ApiDependencies, "blobs" | "historyFiles" | "resourceUploads">,
+  dependencies: Pick<
+    ApiDependencies,
+    "blobs" | "downloadBlobsByHost" | "historyFiles" | "resourceUploads"
+  >,
   authenticate: AuthenticateRequest,
   authenticateSelectedTenant: AuthenticateSelectedTenant,
 ): void {
@@ -116,7 +119,8 @@ export function registerHistoryFileRoutes(
           if (disposition === "preview" && !isInlineBinaryPreviewMediaType(file.mediaType)) {
             throw new ApiFailure("invalid_state");
           }
-          const delivery = await blobs.presignDownload({
+          const downloadBlobs = dependencies.downloadBlobsByHost?.(request.headers.host) ?? blobs;
+          const delivery = await downloadBlobs.presignDownload({
             scope: { tenantId: auth.scope.tenantId },
             blob: { kind: "stable", ...file.object },
             ttlSeconds: 300,

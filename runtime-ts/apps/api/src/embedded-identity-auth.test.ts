@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const authState = vi.hoisted(() => ({
-  handler: vi.fn(async () => Response.json({ ok: true })),
+  handler: vi.fn(async (_request: Request) => Response.json({ ok: true })),
   getSession: vi.fn(),
   getProviders: vi.fn<() => Promise<{ id: string }[]>>(),
 }));
@@ -57,7 +57,10 @@ const configuration = {
   },
 } as const;
 
-function fixture(identityConfiguration: IdentityConfiguration = configuration) {
+function fixture(
+  identityConfiguration: IdentityConfiguration = configuration,
+  options?: { useTrustedHost: boolean; trustedOrigins: readonly string[] },
+) {
   const database = {
     query: vi.fn(async (_text: string, _values?: readonly unknown[]) => ({
       rows: [{ present: 1 }],
@@ -83,6 +86,7 @@ function fixture(identityConfiguration: IdentityConfiguration = configuration) {
     localAccounts: localAccounts as never,
     baseURL: "https://hoox.example.com",
     secret: "test-better-auth-secret-at-least-thirty-two-bytes",
+    ...options,
   });
   return { service, database, localAccounts };
 }
@@ -101,6 +105,32 @@ beforeEach(() => {
           $context: authState.getProviders().then((socialProviders) => ({ socialProviders })),
         }) as never,
     );
+});
+
+it("Demo 根据可信 Host 生成认证地址且隔离未知 Host 和转发头", async () => {
+  const primary = "https://hoox.example.com";
+  const alias = "https://app.example.com";
+  const { service } = fixture(configuration, {
+    useTrustedHost: true,
+    trustedOrigins: [primary, alias],
+  });
+  for (const [host, origin] of [
+    ["app.example.com", alias],
+    ["unknown.example.com", primary],
+    ["app.example.com", alias],
+  ]) {
+    const response = await service.handle({
+      method: "GET",
+      path: "/api/auth/callback/custom",
+      headers: new Headers({ host, "x-forwarded-host": "www.example.com" }),
+    });
+    expect(response.status).toBe(200);
+    expect(authState.handler.mock.lastCall?.[0].url).toBe(`${origin}/api/auth/callback/custom`);
+  }
+  expect(createEmbeddedBetterAuth).toHaveBeenCalledTimes(2);
+  expect(createEmbeddedBetterAuth).toHaveBeenCalledWith(
+    expect.objectContaining({ baseURL: alias, trustedOrigins: [primary, alias] }),
+  );
 });
 
 describe("内嵌邮箱验证码边界", () => {

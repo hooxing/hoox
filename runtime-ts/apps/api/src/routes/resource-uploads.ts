@@ -23,6 +23,7 @@ import {
   type ResourceUploadPort,
 } from "@hoox/resource";
 import type { FastifyInstance } from "fastify";
+import type { ApiDependencies } from "../dependencies.js";
 import { isInlineBinaryPreviewMediaType, validateFileDeliveryUrl } from "../file-delivery.js";
 import { requireIdempotencyKey, singleHeader, success } from "../http.js";
 import type { AuthenticateRequest } from "../request-auth.js";
@@ -32,11 +33,12 @@ export function registerResourceUploadRoutes(
   app: FastifyInstance,
   resourceUploads: ResourceUploadPort | undefined,
   authenticate: AuthenticateRequest,
-  downloads?: Readonly<{
-    resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
-    threadAttachments?: ThreadAttachmentFilesystemCatalog;
-    blobs: BlobStore;
-  }>,
+  downloads?: Pick<ApiDependencies, "downloadBlobsByHost"> &
+    Readonly<{
+      resolveCloudDownload?: ResourceFilesystemCatalog["resolve"];
+      threadAttachments?: ThreadAttachmentFilesystemCatalog;
+      blobs: BlobStore;
+    }>,
 ): void {
   if (resourceUploads !== undefined) {
     app.post<{ Body: Buffer }>(
@@ -125,7 +127,7 @@ export function registerResourceUploadRoutes(
             versionId: resourceVersionId(request.params.versionId),
           };
           const delivery = await resolveDelivery(
-            downloads.blobs,
+            downloads.downloadBlobsByHost?.(request.headers.host) ?? downloads.blobs,
             identity.tenantId,
             "artifact-download",
             () => resolveCloudDownload(identity),
@@ -168,7 +170,7 @@ export function registerResourceUploadRoutes(
               versionId: resourceVersionId(request.params.versionId),
             };
             const delivery = await resolveDelivery(
-              downloads.blobs,
+              downloads.downloadBlobsByHost?.(request.headers.host) ?? downloads.blobs,
               auth.scope.tenantId,
               disposition,
               () => threadAttachments.resolveThreadAttachment(lookup),

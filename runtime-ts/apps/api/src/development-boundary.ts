@@ -89,6 +89,7 @@ export function assertDemoPublicAccessConfiguration(input: {
     const parsed = new URL(origin);
     if (
       parsed.protocol !== "https:" ||
+      parsed.hostname.includes("*") ||
       parsed.username !== "" ||
       parsed.password !== "" ||
       parsed.pathname !== "/" ||

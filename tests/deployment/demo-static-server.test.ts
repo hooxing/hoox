@@ -101,9 +101,9 @@ it("Demo 爬虫文件支持中英文首页 hreflang、绝对 OG/Twitter 图与�
     readFile("runtime-ts/apps/web/en/index.html", "utf8"),
     readFile("runtime-ts/apps/web/workspace.html", "utf8"),
     readFile("runtime-ts/apps/web/robots.txt", "utf8"),
-    readFile("deploy/demo/nginx.conf.template", "utf8"),
+    readFile("deploy/demo/nginx-https.conf.template", "utf8"),
   ]);
-  expect(nginx).toContain("proxy_set_header X-Hoox-Public-Origin https://@@DOMAIN@@;");
+  expect(nginx).toContain("proxy_set_header X-Hoox-Public-Origin https://$hoox_demo_host;");
   await withStaticServer(
     {
       "index.html": landing,

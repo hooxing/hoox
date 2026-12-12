@@ -434,7 +434,7 @@ function extractRunError(
       location: t(
         "occurredAtTurn",
         trajError.sessionLabel
-          ? (t === zh ? trajError.sessionLabel : t("trajectorySubtask")) + " · "
+          ? `${t === zh ? trajError.sessionLabel : t("trajectorySubtask")} · `
           : "",
         trajError.turn,
       ),

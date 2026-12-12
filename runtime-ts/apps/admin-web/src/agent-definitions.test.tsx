@@ -740,10 +740,19 @@ describe("后台 Agent 管理", () => {
     ).toEqual(questions);
     expect(preview?.textContent).not.toContain(current.content.displayName);
     expect(preview?.textContent).not.toContain(current.content.description);
-    expect(page.textContent).not.toContain("欢迎语");
+    expect(preview?.textContent).not.toContain(welcomeMessage);
+    const welcomeField = field<HTMLTextAreaElement>(page, "欢迎语");
+    const advanced = page.querySelector<HTMLDetailsElement>("details.agent-edit-advanced");
+    expect(advanced?.open).toBe(false);
+    expect(welcomeField.closest("details")).toBe(advanced);
+    expect(welcomeField.value).toBe(welcomeMessage);
+    enter(field<HTMLInputElement>(page, "显示名称（必填）"), "入库单助手");
     act(() => button(page, "保存新草稿").click());
     await settle();
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ welcomeMessage }), "");
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ displayName: "入库单助手", welcomeMessage }),
+      "",
+    );
   });
 
   it("配置页支持整段编辑 Harness 基础系统 Prompt、校验边界与恢复默认省略字段", async () => {

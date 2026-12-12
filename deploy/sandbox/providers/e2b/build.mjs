@@ -46,6 +46,10 @@ function parseArgs(argv) {
       options.help = true;
       continue;
     }
+    if (arg === "--json") {
+      options.json = true;
+      continue;
+    }
     if (
       (arg === "--variant" ||
         arg === "--image" ||
@@ -73,6 +77,8 @@ function usage() {
     "  --alias <template-name>     E2B 模板名称（默认 hoox-office-base / hoox-office-browser）",
     "  --cpu <count>               vCPU 核数（默认 2）",
     "  --memory <mb>               内存 MiB（偶数；office 默认 1024，browser 默认且最低 2048）",
+    "  --json                      只输出模板结果 JSON，省略供应商构建日志",
+    "  私有仓库读取凭据由 E2B_REGISTRY_USERNAME 和 E2B_REGISTRY_PASSWORD 成对提供。",
   ].join("\n");
 }
 
@@ -106,6 +112,13 @@ async function main() {
     );
   }
 
+  const username = process.env.E2B_REGISTRY_USERNAME;
+  const password = process.env.E2B_REGISTRY_PASSWORD;
+  if (Boolean(username) !== Boolean(password)) {
+    throw new Error("E2B_REGISTRY_USERNAME 和 E2B_REGISTRY_PASSWORD 必须成对提供。");
+  }
+  const credentials = username && password ? { username, password } : undefined;
+
   let e2bModule;
   try {
     e2bModule = requireSandboxDependency("e2b");
@@ -122,7 +135,10 @@ async function main() {
     );
   }
 
-  let template = Template().fromImage(args.image).setWorkdir("/workspace").setUser("user");
+  let template = Template()
+    .fromImage(args.image, credentials)
+    .setWorkdir("/workspace")
+    .setUser("user");
   if (args.variant === "browser") {
     // E2B envd 的命令执行不会自动继承全部 OCI ENV，显式写入模板元数据确保运行期可见。
     template = template.setEnvs({
@@ -130,11 +146,20 @@ async function main() {
       AGENT_BROWSER_ARGS: "--no-sandbox,--disable-dev-shm-usage",
     });
   }
-  const buildInfo = await Template.build(template, alias, {
-    cpuCount,
-    memoryMB,
-    ...(typeof defaultBuildLogger === "function" ? { onBuildLogs: defaultBuildLogger() } : {}),
-  });
+  const logBuild = !args.json && !credentials && typeof defaultBuildLogger === "function";
+  let buildInfo;
+  try {
+    buildInfo = await Template.build(template, alias, {
+      cpuCount,
+      memoryMB,
+      ...(logBuild ? { onBuildLogs: defaultBuildLogger() } : {}),
+    });
+  } catch (error) {
+    if (logBuild) throw error;
+    throw new Error(
+      `E2B ${args.variant} 模板注册失败。请在 E2B 控制台检查构建记录与镜像拉取权限。`,
+    );
+  }
 
   console.log(
     JSON.stringify({

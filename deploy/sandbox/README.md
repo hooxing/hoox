@@ -48,7 +48,7 @@ deploy/sandbox/build.sh --variant browser --provider cube --tag v1 \
 
 ## 三家沙箱适配与注册
 
-> **镜像发布说明**：仓库 CI（`.github/workflows/sandbox-images.yml`）当前仅执行构建与冒烟验收，**不会自动推送**镜像到 GHCR。自托管部署者需自行构建并推送至可访问的 OCI 仓库（如 GHCR、Docker Hub 或腾讯云 TCR）。若本机为 Apple Silicon / `aarch64` 而目标沙箱为 `linux/amd64`，请为 `deploy/sandbox/build.sh` 追加 `--platform linux/amd64`。
+PR 和提交触发的沙箱 CI 负责构建与冒烟验收，镜像发布由部署者手动触发。Hoox 官方仓库提供 E2B 的 GitHub Actions 发布流程。自托管部署者也可自行构建并推送至供应商可访问的 OCI 仓库。ARM 构建机面向 `linux/amd64` 目标时，请为 `deploy/sandbox/build.sh` 追加 `--platform linux/amd64`。
 
 三家 Provider 共用 `hoox-office-base` / `hoox-office-browser`，只叠加 10–25 行极薄 `envd` 适配层：
 
@@ -75,7 +75,15 @@ cubemastercli tpl create-from-image \
 
 E2B 构建系统会自动注入官方 `envd`。`providers/e2b/build.mjs` 会自动设置工作目录 `/workspace`、非 root 默认用户 `user`（`uid=1000`），并在 `--variant browser` 时显式写入 `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium` 与 `AGENT_BROWSER_ARGS=--no-sandbox,--disable-dev-shm-usage` 模板环境变量（强制要求 `--memory >= 2048`，避免 E2B 默认 512 MiB OOM）。
 
-#### 方式 A：从已推送的 OCI 镜像注册（推荐）
+#### 使用 GitHub Actions 发布和注册
+
+1. 仓库管理员在 `hooxing/hoox` 的 **Settings → Secrets and variables → Actions** 新建仓库 secret `E2B_API_KEY`，使用目标 E2B 团队有构建权限的 Key。
+2. CTO 在 **Actions → 沙箱镜像构建与冒烟 → Run workflow** 选择 `main` 后触发。发布任务只在官方仓库的 `main` 手动运行。两版 `linux/amd64` 镜像通过断网验收后推到 `ghcr.io/hooxing/hoox-office-base` 和 `ghcr.io/hooxing/hoox-office-browser`，标签取提交 SHA 的前 12 位。任务按推送得到的 digest 注册 E2B 办公版（2 vCPU、1024 MiB）和浏览器版（2 vCPU、2048 MiB），alias 包含相同的短 SHA。
+3. CTO 在运行摘要查看两个镜像 digest、模板 ID 与 alias。发布成功后，后台管理员按[部署验收与回滚](#新模板的部署验收与回滚)使用新 ID。
+
+E2B 在自己的构建环境拉取 GHCR 镜像。使用匿名拉取时，两份 GHCR 包必须公开。GHCR 首次创建的包默认为私有，管理员可以在首次推送后将两包设为公开，再重跑失败的发布任务。保持私有时，在触发前设置仓库 secrets `E2B_REGISTRY_USERNAME` 与 `E2B_REGISTRY_PASSWORD`，其中密码为对两份镜像有读取权限的经典 PAT（`read:packages`）。已存在的包若拒绝推送，在包设置中授予 `hooxing/hoox` 的 Actions 写权限。GitHub 提供的任务令牌用于推送，私有镜像拉取使用单独的只读凭据。
+
+#### 从自行推送的 OCI 镜像注册
 
 先在仓库根目录运行 `corepack pnpm install --frozen-lockfile`，安装注册脚本使用的 `@hoox/sandbox` SDK 版本。构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：
 
@@ -92,9 +100,9 @@ E2B_API_KEY=<key> node deploy/sandbox/providers/e2b/build.mjs \
   --memory 2048
 ```
 
-> 若使用 GitHub Packages（GHCR），请先 `docker login ghcr.io` 并推送到 `ghcr.io/<org>/hoox-office-browser:v1`（设为公开，或在自定义构建脚本中向 `Template().fromImage(image, { username, password })` 传入只读拉取凭据）。
+如果 OCI 镜像是私有的，在运行注册脚本前通过环境提供 `E2B_REGISTRY_USERNAME` 和 `E2B_REGISTRY_PASSWORD`。脚本会把这对只读凭据交给 E2B 构建服务。
 
-#### 方式 B：无本地 Docker / 无镜像仓库 / `aarch64` 宿主机（E2B 云端直接构建）
+#### 无镜像仓库时使用 E2B 云端直接构建
 
 当运维机没有 Docker、未登录任何 OCI 仓库，或受限于 `aarch64` 跨架构构建时，可直接用仓库已安装的 `e2b` v2 SDK（`Template().fromDockerfile(...)`）或 `e2b template build` 将 `deploy/sandbox` 上下文上传到 E2B 云端构建 `linux/amd64` 模板（需在 `Template` 链中显式调用 `.setWorkdir("/workspace").setUser("user")`，浏览器版补充 `.setEnvs({ AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/chromium", AGENT_BROWSER_ARGS: "--no-sandbox,--disable-dev-shm-usage" })` 与 `memoryMB: 2048`）：
 

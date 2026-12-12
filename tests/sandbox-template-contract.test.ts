@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const repositoryRoot = new URL("../", import.meta.url);
@@ -165,8 +167,8 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(browserDockerfile).toContain("≥ 2 GiB");
     expect(readme).toContain("≥ 2 GiB");
     expect(readme).toContain("如何加包和重建");
-    expect(readme).toContain("不会自动推送");
-    expect(readme).toContain("E2B 云端直接构建");
+    expect(readme).toContain("使用 GitHub Actions 发布和注册");
+    expect(readme).toContain("使用 E2B 云端直接构建");
   });
 
   it("三家沙箱适配层保持极薄并共用统一基础镜像", () => {
@@ -199,7 +201,7 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(ags).toContain("EXPOSE 49983");
 
     expect(e2bBuild).toContain("minMemoryMB: 2048");
-    expect(e2bBuild).toContain("Template().fromImage");
+    expect(e2bBuild).toContain(".fromImage(args.image, credentials)");
     expect(e2bBuild).toContain('.setUser("user")');
     expect(e2bBuild).toContain("setEnvs(");
     expect(e2bBuild).toContain("AGENT_BROWSER_EXECUTABLE_PATH");
@@ -209,6 +211,7 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     const officeSmoke = readText("deploy/sandbox/smoke/smoke-office.sh");
     const browserSmoke = readText("deploy/sandbox/smoke/smoke-browser.sh");
     const tracedSmoke = readText("deploy/sandbox/smoke/run-traced-smoke.sh");
+    const imageSmoke = readText("deploy/sandbox/smoke/smoke-images.sh");
     const workflow = readText(".github/workflows/sandbox-images.yml");
 
     expect(officeSmoke).toContain("ls -A /workspace");
@@ -232,11 +235,116 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(tracedSmoke).toContain("smoke-office.sh");
     expect(tracedSmoke).toContain("smoke-browser.sh");
     expect(tracedSmoke).toContain("check-install-trace.py");
-    expect(workflow).toMatch(/--network none[\s\S]*?run-traced-smoke\.sh office/u);
-    expect(workflow).toMatch(
+    expect(imageSmoke).toMatch(/--network none[\s\S]*?run-traced-smoke\.sh office/u);
+    expect(imageSmoke).toMatch(
       /--network none[^\n]*--memory=2g[\s\S]*?run-traced-smoke\.sh browser/u,
     );
+    expect(workflow).toContain("bash deploy/sandbox/smoke/smoke-images.sh ci");
     expect(workflow).toContain("http://127.0.0.1:49983/health");
+  });
+
+  it("只从官方 main 手动验收、推送并注册 E2B 模板", () => {
+    const workflow = readText(".github/workflows/sandbox-images.yml");
+    const [smoke, release] = workflow.split("\n  publish-e2b:\n");
+
+    expect(smoke).not.toMatch(/packages: write|E2B_API_KEY|docker push/u);
+    expect(release).toContain(
+      "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'",
+    );
+    expect(release).toMatch(/permissions:\n      contents: read\n      packages: write\n    env:/u);
+    expect(release).toContain('build.sh --variant browser --platform linux/amd64 --tag "$tag"');
+    expect(release).toContain('tag="${GITHUB_SHA:0:12}"');
+    expect(release).toMatch(/smoke-images\.sh[\s\S]+docker push[\s\S]+build\.mjs --json/u);
+    expect(release).toContain("GITHUB_TOKEN: ${{ github.token }}");
+    expect(release).toContain("E2B_API_KEY: ${{ secrets.E2B_API_KEY }}");
+    expect(release).toContain('"$IMAGE_REGISTRY" "$image" "$digest" >> "$GITHUB_OUTPUT"');
+    expect(release).toContain(
+      'register_template office "$OFFICE_IMAGE" "hoox-office-base-$IMAGE_TAG" 1024',
+    );
+    expect(release).toContain(
+      'register_template browser "$BROWSER_IMAGE" "hoox-office-browser-$IMAGE_TAG" 2048',
+    );
+  });
+
+  it.each([false, true])("E2B 注册 JSON 模式的私有镜像构建失败=%s", (failBuild) => {
+    const script = fileURLToPath(new URL("deploy/sandbox/providers/e2b/build.mjs", repositoryRoot));
+    const fakeSdk = `
+      const assert = require("node:assert/strict");
+      function Template() {
+        return {
+          fromImage(image, credentials) {
+            assert.equal(image, process.argv[process.argv.indexOf("--image") + 1]);
+            assert.deepEqual(credentials, { username: "test-user", password: "test-credential" });
+            return this;
+          },
+          setWorkdir(path) { assert.equal(path, "/workspace"); return this; },
+          setUser(user) { assert.equal(user, "user"); return this; },
+          setEnvs(envs) { assert.equal(envs.AGENT_BROWSER_EXECUTABLE_PATH, "/usr/bin/chromium"); return this; },
+        };
+      }
+      Template.build = async (_, alias, options) => {
+        assert.equal(alias, "hoox-office-browser-test");
+        assert.deepEqual(options, { cpuCount: 2, memoryMB: 2048 });
+        if (${failBuild}) throw new Error("test-credential");
+        return { templateId: "test-template" };
+      };
+      module.exports = { Template };
+    `;
+    const hook = `
+      import { registerHooks } from "node:module";
+      let sdkUrl;
+      registerHooks({
+        resolve(specifier, context, next) {
+          const result = next(specifier, context);
+          if (specifier === "e2b") sdkUrl = result.url;
+          return result;
+        },
+        load(url, context, next) {
+          if (url === sdkUrl) {
+            return { format: "commonjs", source: ${JSON.stringify(fakeSdk)}, shortCircuit: true };
+          }
+          return next(url, context);
+        },
+      });
+    `;
+    const image = `ghcr.io/hooxing/hoox-office-browser@sha256:${"a".repeat(64)}`;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(hook)}`,
+        script,
+        "--json",
+        "--variant",
+        "browser",
+        "--image",
+        image,
+        "--alias",
+        "hoox-office-browser-test",
+        "--cpu",
+        "2",
+        "--memory",
+        "2048",
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          E2B_REGISTRY_USERNAME: "test-user",
+          E2B_REGISTRY_PASSWORD: "test-credential",
+        },
+      },
+    );
+
+    expect(result.status).toBe(failBuild ? 1 : 0);
+    expect(result.stderr).not.toContain("test-credential");
+    if (failBuild) {
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("E2B browser 模板注册失败");
+    } else {
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout)).toMatchObject({ image, templateId: "test-template" });
+    }
   });
 
   it("托管 Anthropic 文档 Skills 均保留许可证、NOTICE 与中文适配 frontmatter", () => {

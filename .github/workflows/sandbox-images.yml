@@ -31,59 +31,11 @@ jobs:
         # actions/checkout v4.2.2
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
-      - name: 构建文档版基础镜像（hoox-office-base）
-        run: |
-          docker build \
-            -f deploy/sandbox/base/Dockerfile \
-            -t hoox-office-base:ci \
-            deploy/sandbox
-          docker images hoox-office-base:ci
+      - name: 构建办公版和浏览器版镜像
+        run: deploy/sandbox/build.sh --variant browser --platform linux/amd64 --tag ci
 
-      - name: 运行文档版中文全格式与内置 Skills 冒烟
-        run: |
-          docker run --rm --network none --user 1000:1000 \
-            -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
-            -v "$PWD/runtime-ts/managed-skills:/mnt/managed-skills:ro" \
-            -e MANAGED_SKILLS_DIR=/mnt/managed-skills \
-            hoox-office-base:ci \
-            bash /mnt/smoke/run-traced-smoke.sh office
-          docker run --rm --network none --user 1000:1000 \
-            -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
-            hoox-office-base:ci \
-            python3 /mnt/smoke/test-install-trace.py
-
-      - name: 回归验证 csv-to-pdf 防公式注入与中文转换
-        run: |
-          docker run --rm --user 0:0 \
-            -v "$PWD/runtime-ts/managed-skills/csv-to-pdf/scripts/csv_to_pdf.py:/tmp/csv_to_pdf.py:ro" \
-            hoox-office-base:ci \
-            bash -euxo pipefail -c '
-              test -z "$(ls -A /workspace)"
-              mkdir -p /resources/resource_smoke/version_smoke
-              python3 -c "import base64; from pathlib import Path; name=base64.b64decode(\"JCh0b3VjaCBwd25lZClgdG91Y2ggcHduZWQyYC5jc3Y=\").decode(); (Path(\"/resources/resource_smoke/version_smoke\") / name).write_text(\"名称,内容\n公式前缀,=1+1\n\", encoding=\"utf-8\")"
-              cd /tmp
-              python3 /tmp/csv_to_pdf.py --resource-id resource_smoke --version-id version_smoke
-              test ! -e /tmp/pwned
-              test ! -e /tmp/pwned2
-              test -s /workspace/output/csv-to-pdf-1c16388190c5ac9c33552bef.pdf
-              pdftotext /workspace/output/csv-to-pdf-1c16388190c5ac9c33552bef.pdf - | grep -F "=1+1"
-            '
-
-      - name: 构建文档 + 浏览器版镜像（hoox-office-browser）
-        run: |
-          docker build \
-            -f deploy/sandbox/browser/Dockerfile \
-            --build-arg BASE_IMAGE=hoox-office-base:ci \
-            -t hoox-office-browser:ci \
-            deploy/sandbox
-          docker images hoox-office-browser:ci
-
-      - name: 运行浏览器版 agent-browser 冒烟（2 GiB 内存限制）
-        run: |
-          docker run --rm --network none --user 1000:1000 --memory=2g \
-            -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
-            hoox-office-browser:ci \
-            bash /mnt/smoke/run-traced-smoke.sh browser
+      - name: 运行办公版、浏览器版和 Skills 断网冒烟
+        run: bash deploy/sandbox/smoke/smoke-images.sh ci
 
       - name: 构建并探活 CubeSandbox 适配层（文档版与浏览器版）
         run: |
@@ -137,3 +89,87 @@ jobs:
             deploy/sandbox
           node --check deploy/sandbox/providers/e2b/build.mjs
           node deploy/sandbox/providers/e2b/build.mjs --help >/dev/null
+
+  publish-e2b:
+    name: 推送沙箱镜像并注册 E2B 模板
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_REGISTRY: ghcr.io/hooxing
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: 构建并验收待发布镜像
+        id: images
+        shell: bash
+        run: |
+          tag="${GITHUB_SHA:0:12}"
+          deploy/sandbox/build.sh --variant browser --platform linux/amd64 --tag "$tag"
+          bash deploy/sandbox/smoke/smoke-images.sh "$tag"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
+        with:
+          run_install: false
+      - name: 安装 Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: 安装注册脚本依赖
+        run: pnpm --filter '@hoox/sandbox...' install --frozen-lockfile
+
+      - name: 推送已验收的镜像
+        id: push
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ steps.images.outputs.tag }}
+        run: |
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          printf '## 已推送的镜像\n\n' >> "$GITHUB_STEP_SUMMARY"
+          for variant in base browser; do
+            image="hoox-office-$variant"
+            remote="$IMAGE_REGISTRY/$image:$IMAGE_TAG"
+            docker tag "$image:$IMAGE_TAG" "$remote"
+            docker push "$remote" | tee "$DOCKER_CONFIG/push.log"
+            digest="$(awk -v tag="$IMAGE_TAG:" '$1 == tag && $2 == "digest:" { print $3 }' "$DOCKER_CONFIG/push.log")"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo '无法确认 GHCR 镜像 digest。' >&2
+              exit 1
+            fi
+            printf '%s_image=%s/%s@%s\n' "$variant" "$IMAGE_REGISTRY" "$image" "$digest" >> "$GITHUB_OUTPUT"
+            printf -- '- `%s` → `%s`\n' "$remote" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: 注册 E2B 模板
+        shell: bash
+        env:
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          E2B_REGISTRY_USERNAME: ${{ secrets.E2B_REGISTRY_USERNAME }}
+          E2B_REGISTRY_PASSWORD: ${{ secrets.E2B_REGISTRY_PASSWORD }}
+          IMAGE_TAG: ${{ steps.images.outputs.tag }}
+          OFFICE_IMAGE: ${{ steps.push.outputs.base_image }}
+          BROWSER_IMAGE: ${{ steps.push.outputs.browser_image }}
+        run: |
+          : "${E2B_API_KEY:?请设置仓库 secret E2B_API_KEY}"
+          printf '\n## 已注册的 E2B 模板\n\n' >> "$GITHUB_STEP_SUMMARY"
+          register_template() {
+            local variant="$1" image="$2" alias="$3" memory="$4" result template_id
+            result="$(node deploy/sandbox/providers/e2b/build.mjs --json \
+              --variant "$variant" --image "$image" --alias "$alias" --cpu 2 --memory "$memory")"
+            template_id="$(jq -er '.templateId | strings | select(test("^[a-zA-Z0-9_-]+$"))' <<< "$result")"
+            printf -- '- `%s` · ID `%s`\n' "$alias" "$template_id" >> "$GITHUB_STEP_SUMMARY"
+          }
+          register_template office "$OFFICE_IMAGE" "hoox-office-base-$IMAGE_TAG" 1024
+          register_template browser "$BROWSER_IMAGE" "hoox-office-browser-$IMAGE_TAG" 2048

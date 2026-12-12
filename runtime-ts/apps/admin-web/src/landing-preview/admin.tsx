@@ -55,6 +55,10 @@ function AgentPane() {
         userAppSettings={userAppSettings}
         playgroundRunApi={playgroundRunApi}
         playgroundStartRun={noWrite}
+        apiExample={{
+          baseUrl: "https://admin.rideops.example/api",
+          title: demoText("月度复盘"),
+        }}
         onOpen={() => {}}
         onBack={() => {}}
       />

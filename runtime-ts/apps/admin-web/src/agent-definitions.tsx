@@ -111,13 +111,21 @@ import { startPlaygroundRun } from "./playground-api.js";
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
 import { resolvePublicApiOrigin } from "./site-route.js";
 
-function buildAgentApiExample() {
+type AgentApiExample = { readonly baseUrl: string; readonly title: string };
+
+function buildAgentApiExample(
+  { baseUrl, title }: AgentApiExample = {
+    baseUrl: resolvePublicApiOrigin(),
+    title: "Customer support",
+  },
+) {
+  const payload = JSON.stringify({ title, agentDefinitionId: "YOUR_AGENT_ID" });
   return [
-    `curl --fail-with-body -X POST ${resolvePublicApiOrigin()}/v1/threads`,
+    `curl --fail-with-body -X POST ${baseUrl}/v1/threads`,
     '  -H "Authorization: Bearer $HOOX_API_KEY"',
     '  -H "Content-Type: application/json"',
     '  -H "Idempotency-Key: $HOOX_REQUEST_ID"',
-    `  -d '{"title":"Customer support","agentDefinitionId":"YOUR_AGENT_ID"}'`,
+    `  -d '${payload.replaceAll("'", "'\\''")}'`,
   ].join(" \\\n");
 }
 
@@ -226,6 +234,7 @@ type AgentDefinitionsPageProps = {
   readonly playgroundRunApi?: RunExplorerApiContract | undefined;
   readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
+  readonly apiExample?: AgentApiExample | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenLaunch?:
@@ -268,6 +277,7 @@ function SessionAgentDefinitionsPage({
   playgroundRunApi,
   playgroundStartRun,
   onOpenApiKeys,
+  apiExample,
   onOpenSuite,
   onOpenEvaluations,
   onOpenRun,
@@ -587,6 +597,7 @@ function SessionAgentDefinitionsPage({
           playgroundRunApi={playgroundRunApi}
           playgroundStartRun={playgroundStartRun}
           onOpenApiKeys={onOpenApiKeys}
+          apiExample={apiExample}
           onOpenSuite={onOpenSuite}
           onOpenEvaluations={onOpenEvaluations}
           onOpenRun={onOpenRun}
@@ -1370,6 +1381,7 @@ function AgentHistory({
   playgroundRunApi,
   playgroundStartRun = startPlaygroundRun,
   onOpenApiKeys,
+  apiExample,
   onOpenSuite,
   onOpenEvaluations,
   onOpenRun,
@@ -1410,6 +1422,7 @@ function AgentHistory({
   readonly playgroundRunApi?: RunExplorerApiContract | undefined;
   readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
+  readonly apiExample?: AgentApiExample | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
@@ -2474,7 +2487,7 @@ function AgentHistory({
                         </Button>
                       )}
                     </Space>
-                    <pre className="agent-delivery-example">{buildAgentApiExample()}</pre>
+                    <pre className="agent-delivery-example">{buildAgentApiExample(apiExample)}</pre>
                     <a
                       href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
                       target="_blank"

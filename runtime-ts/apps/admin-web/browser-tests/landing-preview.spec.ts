@@ -9,6 +9,7 @@ const cases = [
     liveVersion: "第 3 版线上",
     history: "全部版本 →",
     liveDelivery: "用户端已使用本 Agent 的最新已发布版本。",
+    apiTitle: "月度复盘",
     evaluation: "去评测",
     tryRun: "试跑",
     message: "用户消息",
@@ -23,6 +24,7 @@ const cases = [
     liveVersion: "Version 3 live",
     history: "All versions →",
     liveDelivery: "The user app is using the latest published version of this agent.",
+    apiTitle: "Monthly review",
     evaluation: "Run evaluation",
     tryRun: "Playground",
     message: "User message",
@@ -51,6 +53,10 @@ for (const copy of cases) {
     await page.getByRole("button", { name: copy.history, exact: true }).click();
     await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText(copy.liveDelivery, { exact: true })).toBeVisible();
+    await expect(page.getByText("https://app.rideops.example/", { exact: true })).toBeVisible();
+    const apiExample = page.locator(".agent-delivery-example");
+    await expect(apiExample).toContainText("POST https://admin.rideops.example/api/v1/threads");
+    await expect(apiExample).toContainText(`"title":"${copy.apiTitle}"`);
     await expect(page.locator("body")).not.toContainText("0".repeat(64));
 
     await page.getByRole("button", { name: copy.evaluation, exact: true }).click();

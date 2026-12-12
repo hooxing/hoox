@@ -349,7 +349,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await saveScreenshot(page, info, "01-list-revoked.png");
 
-  // 2. 点击「查看详情」切到「版本与发布」，验证禁用发布按钮与提示条
+  // 2. 点击「查看详情」切到「发布与交付」，验证禁用发布按钮与提示条
   const revokedRow = page.locator("tr", { hasText: "客服工单助手" });
   await revokedRow.getByRole("button", { name: "查看详情" }).click();
   await expect(
@@ -360,15 +360,15 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await selectedTab.focus();
   await page.keyboard.press("ArrowRight");
   await expect(selectedTab).toBeFocused();
-  await expect(selectedTab).toContainText("配置");
+  await expect(selectedTab).toContainText("验证");
   await page.keyboard.press("Home");
-  await expect(selectedTab).toContainText("概览");
+  await expect(selectedTab).toContainText("配置");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("tab", { name: /版本与发布/ }).click();
+  await page.getByRole("tab", { name: /发布与交付/ }).click();
   await expect(page.getByText("撤销前当前版本")).toBeVisible();
   await saveScreenshot(page, info, "02-detail-revoked.png");
 

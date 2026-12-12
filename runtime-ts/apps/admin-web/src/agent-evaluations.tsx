@@ -205,6 +205,7 @@ interface AgentInlineEvaluationPanelProps {
   readonly definitionId: string;
   readonly agentName: string;
   readonly currentRevisionId?: string | undefined;
+  readonly initialRevisionId?: string | undefined;
   readonly latestDraft?: AgentRevisionSummaryItem | undefined;
   readonly revisions: readonly AgentRevisionSummaryItem[];
   readonly definitionRevoked: boolean;
@@ -260,6 +261,7 @@ function AgentInlineEvaluationForm({
   definitionId,
   agentName,
   currentRevisionId,
+  initialRevisionId,
   latestDraft,
   revisions,
   definitionRevoked,
@@ -286,6 +288,7 @@ function AgentInlineEvaluationForm({
   const revisionMap = useMemo(() => buildRevisionLabelMap(revisions), [revisions]);
 
   const defaultRevisionId =
+    testableRevisions.find((item) => item.id === initialRevisionId)?.id ??
     latestDraft?.id ??
     (currentRevisionId && testableRevisions.some((item) => item.id === currentRevisionId)
       ? currentRevisionId

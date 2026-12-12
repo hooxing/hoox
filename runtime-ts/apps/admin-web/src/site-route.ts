@@ -11,3 +11,11 @@ export function publicSiteHref(): string {
     document.head.querySelector<HTMLMetaElement>('meta[name="hoox-public-origin"]')?.content;
   return origin ? `${origin}/` : "/";
 }
+
+export function resolvePublicApiOrigin(): string {
+  const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
+  if (origin && /^https?:\/\/[^/\s]+$/iu.test(origin)) {
+    return `${origin}/api`;
+  }
+  return "https://your-hoox.example/api";
+}

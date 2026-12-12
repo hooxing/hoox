@@ -1,5 +1,5 @@
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { Identifier } from "./identifier.js";
+import { CopyIdButton } from "./identifier.js";
 import { displayError, operationDetail } from "./admin-error-message.js";
 import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { createPortal } from "react-dom";
@@ -7,15 +7,13 @@ import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
-  AgentMetricsQueryDto,
-  AgentMetricsRowDto,
   AgentPinnedModelReferenceDto,
   AgentRevisionContentDto,
   AgentRevisionDto,
   AgentRevisionSection,
   WebToolsConfiguration,
 } from "@hoox/protocol";
-import { AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES, agentRevisionChangedFields } from "@hoox/protocol";
+import { agentRevisionChangedFields } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -47,7 +45,6 @@ import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.j
 import {
   AgentDefinitionEditor,
   type AgentConfigurationLinks,
-  AgentWorkbenchPreview,
   sandboxBrowserSummary,
 } from "./agent-definition-editor.js";
 import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
@@ -81,11 +78,7 @@ import {
   defaultEvaluationRedesignApi,
   type EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
-import {
-  formatLatencyMs,
-  formatPassRate,
-  triggerBlobDownload,
-} from "./evaluation-redesign-session.js";
+import { formatPassRate, triggerBlobDownload } from "./evaluation-redesign-session.js";
 import {
   buildRevisionLabelMap,
   formatRevisionLabel,
@@ -103,13 +96,22 @@ import {
   userAppHref,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
-import {
-  isWebToolName,
-  isWebToolPlatformEffective,
-  WEB_TOOL_CATALOG,
-} from "./web-tools-helpers.js";
+import { PlaygroundWorkspace } from "./playground.js";
+import { startPlaygroundRun } from "./playground-api.js";
+import type { RunExplorerApiContract } from "./run-explorer-api.js";
+import { resolvePublicApiOrigin } from "./site-route.js";
 
-export const agentStatusLabels = (t: AdminTranslate = zh) =>
+function buildAgentApiExample() {
+  return [
+    `curl --fail-with-body -X POST ${resolvePublicApiOrigin()}/v1/threads`,
+    '  -H "Authorization: Bearer $HOOX_API_KEY"',
+    '  -H "Content-Type: application/json"',
+    '  -H "Idempotency-Key: $HOOX_REQUEST_ID"',
+    `  -d '{"title":"Customer support","agentDefinitionId":"YOUR_AGENT_ID"}'`,
+  ].join(" \\\n");
+}
+
+const agentStatusLabels = (t: AdminTranslate = zh) =>
   ({
     draft: t("draft"),
     published: t("published"),
@@ -124,29 +126,20 @@ const revisionKey = (session: string, scope: string, id: string, revisionId?: st
     ? agentSessionKey(session, "revision", scope, id, revisionId)
     : agentSessionKey(session, "revision", scope, id);
 
-export type AgentDetailTab = "overview" | "config" | "tools" | "versions" | "evaluations";
+type AgentDetailTab = "config" | "verify" | "delivery";
+export type AgentDetailLinkTab = AgentDetailTab | "overview" | "tools" | "versions" | "evaluations";
 
-export function useAgentDefinitions(api: AgentDefinitionApiContract, session?: string) {
-  const { session: fallbackSession } = useAgentSessionIdentity(api);
-  const effectiveSession = session ?? fallbackSession;
-  return useQuery({
-    queryKey: listKey(effectiveSession),
-    queryFn: () => api.listAgentDefinitions(),
-    gcTime: 0,
-    staleTime: 0,
-  });
-}
-
-export function useAgentHistory(api: AgentDefinitionApiContract, id: string, session?: string) {
-  const { session: fallbackSession } = useAgentSessionIdentity(api);
-  const effectiveSession = session ?? fallbackSession;
-  return useQuery({
-    queryKey: historyKey(effectiveSession, id),
-    queryFn: () => api.listAgentRevisions(id),
-    enabled: id !== "",
-    gcTime: 0,
-    staleTime: 0,
-  });
+function resolveDetailTab(tab: AgentDetailLinkTab | undefined): AgentDetailTab {
+  switch (tab) {
+    case "evaluations":
+    case "verify":
+      return "verify";
+    case "versions":
+    case "delivery":
+      return "delivery";
+    default:
+      return "config";
+  }
 }
 
 export const AgentBreadcrumbTarget = createContext<HTMLElement | null>(null);
@@ -193,15 +186,12 @@ type AgentDefinitionsPageProps = {
     | {
         readonly kind: "detail";
         readonly id: string;
-        readonly initialTab?: AgentDetailTab | undefined;
+        readonly initialTab?: AgentDetailLinkTab | undefined;
         readonly initialRevisionId?: string | undefined;
         readonly initialOpenRestore?: boolean | undefined;
       };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
-  readonly loadAgentMetrics?:
-    | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
-    | undefined;
   readonly loadPlatformDefaults?:
     | (() => Promise<{
         readonly modelSummary: string | undefined;
@@ -222,7 +212,8 @@ type AgentDefinitionsPageProps = {
   readonly configurationLinks?: AgentConfigurationLinks | undefined;
   readonly onOpen: (id?: string, options?: AgentOpenOptions) => void;
   readonly onBack: () => void;
-  readonly onOpenPlayground?: (() => void) | undefined;
+  readonly playgroundRunApi?: RunExplorerApiContract | undefined;
+  readonly onOpenApiKeys?: (() => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenLaunch?:
@@ -250,7 +241,6 @@ function SessionAgentDefinitionsPage({
   destination,
   evaluationRedesignApi,
   skillApi,
-  loadAgentMetrics,
   loadPlatformDefaults,
   loadPinnedModelCatalog,
   loadWebToolsConfiguration,
@@ -262,7 +252,8 @@ function SessionAgentDefinitionsPage({
   configurationLinks,
   onOpen,
   onBack,
-  onOpenPlayground,
+  playgroundRunApi,
+  onOpenApiKeys,
   onOpenSuite,
   onOpenEvaluations,
   onOpenRun,
@@ -407,7 +398,6 @@ function SessionAgentDefinitionsPage({
         agentSessionKey(session, "inline-eval-suite"),
         agentSessionKey(session, "inline-eval-preview"),
         agentSessionKey(session, "inline-eval-matrix"),
-        agentSessionKey(session, "overview-metrics"),
       ];
       for (const key of scopedKeys) {
         void client.cancelQueries({ queryKey: key });
@@ -583,7 +573,6 @@ function SessionAgentDefinitionsPage({
             void refetchList({ cancelRefetch: false });
           }}
           evaluationRedesignApi={evaluationRedesignApi}
-          loadAgentMetrics={loadAgentMetrics}
           userAppSettings={userAppSettings}
           onUpdateUserApp={onUpdateUserApp}
           onOpenUserAppSettings={onOpenUserAppSettings}
@@ -592,7 +581,8 @@ function SessionAgentDefinitionsPage({
           listItems={items}
           onRevalidatePermissions={revalidatePermissions}
           onBack={onBack}
-          onOpenPlayground={onOpenPlayground}
+          playgroundRunApi={playgroundRunApi}
+          onOpenApiKeys={onOpenApiKeys}
           onOpenSuite={onOpenSuite}
           onOpenEvaluations={onOpenEvaluations}
           onOpenRun={onOpenRun}
@@ -614,9 +604,7 @@ function SessionAgentDefinitionsPage({
     boundAgentItem?.revision?.displayName ??
     (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
-      : t === zh
-        ? effectiveUserApp.boundAgentDefinitionId
-        : t("agentNameUnavailable"));
+      : t("agentNameUnavailable"));
   const boundAgentRevision =
     effectiveUserApp.agent?.currentRevision ?? boundAgentItem?.revision?.revision;
   const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
@@ -921,7 +909,7 @@ function SessionAgentDefinitionsPage({
                                   type="link"
                                   disabled={writeLocked}
                                   onClick={() =>
-                                    onOpen(definition.id, { tab: "versions", action: "restore" })
+                                    onOpen(definition.id, { tab: "delivery", action: "restore" })
                                   }
                                 >
                                   {t("restore")}
@@ -1264,12 +1252,12 @@ function CreateAgent({
       <div className="agent-page-heading">
         <div>
           <Typography.Title level={2}>{t("newAgent")}</Typography.Title>
-          <Typography.Text type="secondary">{t("newAgentPageHint")}</Typography.Text>
+          <Typography.Text type="secondary">{t("draftVisibilityHint")}</Typography.Text>
         </div>
         <Button onClick={onBack}>{t("backToList")}</Button>
       </div>
       <AgentDefinitionEditor
-        mode="create"
+        creating
         defaultHarnessPrompt={defaultHarnessPrompt}
         defaultModelSummary={defaultModelSummary}
         builtinToolLimit={builtinToolLimit}
@@ -1316,136 +1304,12 @@ type RevokeWork = {
   readonly current: boolean;
 };
 
-function summarizeMetrics(rows: readonly AgentMetricsRowDto[]) {
-  if (rows.length === 0) return undefined;
-  let totalRuns = 0;
-  let totalSucceeded = 0;
-  const p50Values: number[] = [];
-  for (const row of rows) {
-    totalRuns += row.runCount;
-    totalSucceeded += row.succeededCount;
-    if (row.latencyP50Ms !== null) p50Values.push(row.latencyP50Ms);
-  }
-  const successRate = totalRuns > 0 ? totalSucceeded / totalRuns : null;
-  p50Values.sort((a, b) => a - b);
-  const medianP50 =
-    p50Values.length > 0 ? (p50Values[Math.floor(p50Values.length / 2)] ?? null) : null;
-  return { totalRuns, successRate, medianP50 };
-}
-
-function summarizeModel(
-  model: AgentRevisionContentDto["model"],
-  t: AdminTranslate = zh,
-): {
-  readonly primary: string;
-  readonly secondary: string;
-} {
-  if (model.mode === "platform_default") {
-    return { primary: t("platformDefault"), secondary: t("modelFollowsServiceDefault") };
-  }
-  return {
-    primary: model.modelId,
-    secondary: t("pinnedModel", model.providerKey),
-  };
-}
-
-function summarizeTools(
-  tools: AgentRevisionContentDto["tools"],
-  webToolsConfiguration?: WebToolsConfiguration,
-  t: AdminTranslate = zh,
-): {
-  readonly total: number | undefined;
-  readonly headline: string;
-  readonly detail: string;
-} {
-  if (tools.mode === "platform_default") {
-    return {
-      total: undefined,
-      headline: t("followRunSettings"),
-      detail:
-        webToolsConfiguration === undefined
-          ? t("platformDefaultBuiltinTools")
-          : webToolsConfiguration.enabled
-            ? webToolsConfiguration.searchProvider === null
-              ? t("platformDefaultToolsFetchOnly")
-              : t("platformDefaultToolsWithWeb")
-            : t("platformDefaultBuiltinNoWeb"),
-    };
-  }
-  const effectiveBuiltinCount = tools.builtinTools.filter((name) =>
-    isWebToolPlatformEffective(name, webToolsConfiguration),
-  ).length;
-  const preselectedInactive = tools.builtinTools.length - effectiveBuiltinCount;
-  const total = effectiveBuiltinCount + tools.externalTools.length + tools.clientTools.length;
-  const selectedWebItems = WEB_TOOL_CATALOG(t).filter((item) =>
-    tools.builtinTools.some((name) => isWebToolName(name) && name === item.name),
-  );
-  const modeLabel =
-    tools.toolCallingMode === "ptc" ? t("programmaticToolCallingPtc") : t("nativeToolCalling");
-  const webParts: string[] = [];
-  if (selectedWebItems.length > 0) {
-    if (webToolsConfiguration?.enabled === false) {
-      webParts.push(
-        t(
-          "preselectedNotEnabled",
-          selectedWebItems.map((item) => item.label).join(localeOf(t) === "en" ? ", " : "、"),
-        ),
-      );
-    } else if (
-      webToolsConfiguration?.enabled === true &&
-      webToolsConfiguration.searchProvider === null
-    ) {
-      const activeLabels = selectedWebItems
-        .filter((item) => item.name !== "web_search")
-        .map((item) => item.label);
-      const pendingLabels = selectedWebItems
-        .filter((item) => item.name === "web_search")
-        .map((item) => item.label);
-      if (activeLabels.length > 0)
-        webParts.push(t("includes", activeLabels.join(localeOf(t) === "en" ? ", " : "、")));
-      if (pendingLabels.length > 0) {
-        webParts.push(
-          t("preselectedNoSearchProvider", pendingLabels.join(localeOf(t) === "en" ? ", " : "、")),
-        );
-      }
-    } else {
-      webParts.push(
-        t(
-          "includes",
-          selectedWebItems.map((item) => item.label).join(localeOf(t) === "en" ? ", " : "、"),
-        ),
-      );
-    }
-  }
-  const webSuffix = webParts.length === 0 ? "" : ` · ${webParts.join(" · ")}`;
-  return {
-    total,
-    headline:
-      preselectedInactive > 0
-        ? t(
-            "explicitConfigWithInactive",
-            effectiveBuiltinCount,
-            tools.externalTools.length,
-            tools.clientTools.length,
-            preselectedInactive,
-          )
-        : t(
-            "explicitConfig",
-            effectiveBuiltinCount,
-            tools.externalTools.length,
-            tools.clientTools.length,
-          ),
-    detail: `${modeLabel}${webSuffix}`,
-  };
-}
-
 type PendingDiscardAction =
   | { readonly kind: "cancel" }
   | { readonly kind: "navigate"; readonly run: () => void }
   | {
       readonly kind: "switch";
       readonly revisionId: string;
-      readonly preferredTab?: "config" | "tools";
     };
 
 function AgentHistory({
@@ -1472,7 +1336,6 @@ function AgentHistory({
   skillApi,
   onSkillPublished,
   evaluationRedesignApi,
-  loadAgentMetrics,
   userAppSettings,
   onUpdateUserApp,
   onOpenUserAppSettings,
@@ -1481,7 +1344,8 @@ function AgentHistory({
   listItems,
   onRevalidatePermissions,
   onBack,
-  onOpenPlayground,
+  playgroundRunApi,
+  onOpenApiKeys,
   onOpenSuite,
   onOpenEvaluations,
   onOpenRun,
@@ -1491,7 +1355,7 @@ function AgentHistory({
   readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly id: string;
-  readonly initialTab?: AgentDetailTab | undefined;
+  readonly initialTab?: AgentDetailLinkTab | undefined;
   readonly initialRevisionId?: string | undefined;
   readonly initialOpenRestore?: boolean | undefined;
   readonly canManage: boolean;
@@ -1509,9 +1373,6 @@ function AgentHistory({
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly onSkillPublished?: (() => void) | undefined;
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
-  readonly loadAgentMetrics?:
-    | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
-    | undefined;
   readonly userAppSettings?: UserAppSettingsDto | undefined;
   readonly onUpdateUserApp?:
     | ((input: UpdateUserAppSettingsInput) => Promise<UserAppSettingsDto>)
@@ -1522,7 +1383,8 @@ function AgentHistory({
   readonly listItems?: Readonly<AdminAgentDefinitionList["items"]> | undefined;
   readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
-  readonly onOpenPlayground?: (() => void) | undefined;
+  readonly playgroundRunApi?: RunExplorerApiContract | undefined;
+  readonly onOpenApiKeys?: (() => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
@@ -1588,12 +1450,20 @@ function AgentHistory({
     }
   });
 
-  const [activeTab, setActiveTab] = useState<AgentDetailTab>(() => {
-    if (initialTab === "evaluations" && !canManage) return "overview";
-    return initialTab ?? "overview";
-  });
+  const [activeTab, setActiveTab] = useState(() => resolveDetailTab(initialTab));
+  const [toolsLinkPending, setToolsLinkPending] = useState(initialTab === "tools");
   const [selected, setSelected] = useState<string | undefined>(initialRevisionId);
-  const [comparison, setComparison] = useState("");
+  const [previousLink, setPreviousLink] = useState({ initialTab, initialRevisionId });
+  if (
+    previousLink.initialTab !== initialTab ||
+    previousLink.initialRevisionId !== initialRevisionId
+  ) {
+    setPreviousLink({ initialTab, initialRevisionId });
+    setActiveTab(resolveDetailTab(initialTab));
+    setToolsLinkPending(initialTab === "tools");
+    setSelected(initialRevisionId);
+  }
+  const [comparison, setComparison] = useState<string>();
   const [onlyChanged, setOnlyChanged] = useState(true);
   const [expandedDraftGroups, setExpandedDraftGroups] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -1601,7 +1471,6 @@ function AgentHistory({
   const [rebindOpen, setRebindOpen] = useState(false);
   const [rebindBusy, setRebindBusy] = useState(false);
   const [rebindError, setRebindError] = useAdminNotice();
-  const [copiedAgentId, setCopiedAgentId] = useState(false);
   const [draftSession, setDraftSession] = useState<DraftEditSession>();
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
@@ -1676,10 +1545,9 @@ function AgentHistory({
   const safeSelected =
     selected && items.some((item) => item.id === selected) ? selected : undefined;
   const activeRevisionId =
-    (canManage && (activeTab === "config" || activeTab === "tools")
-      ? draftSession?.revisionId
-      : undefined) ??
+    (canManage && activeTab === "config" ? draftSession?.revisionId : undefined) ??
     safeSelected ??
+    (activeTab === "config" ? undefined : latestDraft?.id) ??
     (definition?.currentRevisionId && items.some((item) => item.id === definition.currentRevisionId)
       ? definition.currentRevisionId
       : undefined) ??
@@ -1702,25 +1570,19 @@ function AgentHistory({
     );
 
   const active = useAgentRevision(readRevision, session, permissionScope, id, activeRevisionId);
-  const overviewRevisionId =
-    (definition?.currentRevisionId && items.some((item) => item.id === definition.currentRevisionId)
-      ? definition.currentRevisionId
-      : undefined) ?? items[0]?.id;
-  const overviewRevision = useAgentRevision(
-    readRevision,
-    session,
-    permissionScope,
-    id,
-    overviewRevisionId === activeRevisionId ? undefined : overviewRevisionId,
-  );
-  const safeComparison =
-    comparison && items.some((item) => item.id === comparison) ? comparison : "";
+  const defaultComparison = items.some(
+    (item) => item.id === activeRevisionId && item.status === "draft",
+  )
+    ? onlineRevisionId
+    : undefined;
+  const comparisonId = comparison ?? defaultComparison;
+  const safeComparison = items.some((item) => item.id === comparisonId) ? (comparisonId ?? "") : "";
   const compare = useAgentRevision(
     readRevision,
     session,
     permissionScope,
     id,
-    activeTab === "versions" && safeComparison !== activeRevisionId
+    activeTab === "delivery" && safeComparison !== activeRevisionId
       ? safeComparison || undefined
       : undefined,
   );
@@ -1731,13 +1593,6 @@ function AgentHistory({
     active.data &&
     (allowDraftDisplay || active.data.status !== "draft")
       ? active.data
-      : undefined;
-  const overview = overviewRevisionId === activeRevisionId ? active : overviewRevision;
-  const resolvedOverviewRevision =
-    !isNotFoundError(overview.error) &&
-    overview.data &&
-    (allowDraftDisplay || overview.data.status !== "draft")
-      ? overview.data
       : undefined;
   const safeCompareData =
     compare.isSuccess && compare.data && (allowDraftDisplay || compare.data.status !== "draft")
@@ -1750,32 +1605,16 @@ function AgentHistory({
     session,
     definitionId: id,
     read: readEvaluation,
-    enabled: canManage,
+    enabled: canManage && activeTab === "delivery" && latestDraft !== undefined,
   });
 
-  const metricsWindow = useMemo(() => {
-    const to = new Date();
-    const from = new Date(to.valueOf() - 7 * 86_400_000);
-    return { from: from.toISOString(), to: to.toISOString() };
-  }, []);
-
-  const metricsQuery = useQuery({
-    queryKey: agentSessionKey(session, "overview-metrics", id, metricsWindow.from),
-    queryFn: () =>
-      read(
-        () =>
-          loadAgentMetrics?.({
-            from: metricsWindow.from,
-            to: metricsWindow.to,
-            agentDefinitionId: id,
-            origin: "normal",
-          }) ?? Promise.resolve([]),
-      ),
-    enabled: typeof loadAgentMetrics === "function" && activeTab === "overview",
-    staleTime: 30_000,
-    gcTime: 0,
-    retry: false,
-  });
+  const configPanelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!toolsLinkPending || activeTab !== "config" || !safeActiveData) return;
+    const tools = configPanelRef.current?.querySelector("#agent-sec-tools");
+    tools?.scrollIntoView?.({ block: "start" });
+    setToolsLinkPending(false);
+  }, [activeTab, safeActiveData, toolsLinkPending]);
 
   // 编辑器挂载前固定基线，避免首个输入事件漏记脏稿。
   useLayoutEffect(() => {
@@ -1798,7 +1637,7 @@ function AgentHistory({
     );
   }
 
-  function applyStartEditDraft(targetRevisionId: string, preferredTab?: "config" | "tools") {
+  function applyStartEditDraft(targetRevisionId: string) {
     if (
       !definition ||
       definition.status === "revoked" ||
@@ -1825,11 +1664,7 @@ function AgentHistory({
           ?.definition.generation ?? definition.generation,
       newRevisionId: revisionId(),
     });
-    if (preferredTab) {
-      setActiveTab(preferredTab);
-    } else if (activeTab !== "config" && activeTab !== "tools") {
-      setActiveTab("config");
-    }
+    setActiveTab("config");
   }
 
   function cancelEditDraft() {
@@ -1839,7 +1674,7 @@ function AgentHistory({
     setDraftBaseWorkspace(undefined);
   }
 
-  function requestStartEditDraft(targetRevisionId: string, preferredTab?: "config" | "tools") {
+  function requestStartEditDraft(targetRevisionId: string) {
     if (
       !definition ||
       definition.status === "revoked" ||
@@ -1847,18 +1682,17 @@ function AgentHistory({
     )
       return;
     if (isEditing && draftSession?.revisionId === targetRevisionId) {
-      setActiveTab(preferredTab ?? "config");
+      setActiveTab("config");
       return;
     }
     if (isDraftDirty) {
       setPendingDiscardAction({
         kind: "switch",
         revisionId: targetRevisionId,
-        ...(preferredTab ? { preferredTab } : {}),
       });
       return;
     }
-    applyStartEditDraft(targetRevisionId, preferredTab);
+    applyStartEditDraft(targetRevisionId);
   }
 
   function requestCancelEditDraft() {
@@ -1902,7 +1736,7 @@ function AgentHistory({
       pending.run();
       return;
     }
-    applyStartEditDraft(pending.revisionId, pending.preferredTab);
+    applyStartEditDraft(pending.revisionId);
   }
 
   async function refreshDetail() {
@@ -2026,9 +1860,7 @@ function AgentHistory({
   const historyReconnecting = history.isError;
 
   const displayedName =
-    currentSummary?.displayName ??
-    items[0]?.displayName ??
-    (t === zh ? id : t("agentNameUnavailable"));
+    currentSummary?.displayName ?? items[0]?.displayName ?? t("agentNameUnavailable");
   const isRevoked = definition.status === "revoked";
   const revokedCurrentItem =
     isRevoked && definition.currentRevisionId
@@ -2043,68 +1875,37 @@ function AgentHistory({
   const busy = mutation.isPending;
   const nextRevisionNumber = (items[0]?.revision ?? 0) + 1;
   const groupedHistory = groupConsecutiveDrafts(items, currentPublishedRevision);
-  const effectiveUserApp: UserAppSettingsDto = userAppSettings ?? {
-    enabled: true,
-    boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
-    generation: 0,
-  };
-  const isBoundToUserApp = definition.id === effectiveUserApp.boundAgentDefinitionId;
+  const deliverySettings = userAppSettings?.degraded ? undefined : userAppSettings;
+  const boundAgentId = deliverySettings?.boundAgentDefinitionId;
+  const isBoundToUserApp = definition.id === boundAgentId;
   const isLiveInUserApp =
-    isBoundToUserApp && effectiveUserApp.enabled && definition.status === "published";
+    isBoundToUserApp && deliverySettings?.enabled === true && definition.status === "published";
   const isBoundButClosed =
-    isBoundToUserApp && !effectiveUserApp.enabled && definition.status === "published";
-  const currentBoundListItem = listItems?.find(
-    (item) => item.definition.id === effectiveUserApp.boundAgentDefinitionId,
-  );
+    isBoundToUserApp && deliverySettings?.enabled === false && definition.status === "published";
+  const currentBoundListItem = listItems?.find((item) => item.definition.id === boundAgentId);
   const currentBoundAgentName =
-    effectiveUserApp.agent?.displayName ??
+    deliverySettings?.agent?.displayName ??
     currentBoundListItem?.revision?.displayName ??
-    (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
+    (boundAgentId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
-      : t === zh
-        ? effectiveUserApp.boundAgentDefinitionId
-        : t("agentNameUnavailable"));
+      : t("agentNameUnavailable"));
   const currentBoundAgentRevision =
-    effectiveUserApp.agent?.currentRevision ?? currentBoundListItem?.revision?.revision;
-  const isPublishedOverview =
-    onlineRevisionId !== undefined &&
-    resolvedOverviewRevision?.id === onlineRevisionId &&
-    resolvedOverviewRevision.status === "published";
-  const copyAppLink = () => {
-    const shareUrl = publicUserAppUrl();
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(shareUrl).catch(() => undefined);
+    deliverySettings?.agent?.currentRevision ?? currentBoundListItem?.revision?.revision;
+  const copyAppLink = async () => {
+    try {
+      await navigator.clipboard.writeText(publicUserAppUrl());
+      setCopiedWorkbenchLink(true);
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedWorkbenchLink(false), 2200);
+    } catch {
+      setTransferError(adminNotice("copyError"));
     }
-    setCopiedWorkbenchLink(true);
-    window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedWorkbenchLink(false), 2200);
-  };
-  const copyAgentId = () => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(id).catch(() => undefined);
-    }
-    setCopiedAgentId(true);
-    window.setTimeout(() => setCopiedAgentId(false), 2200);
   };
 
-  const latestEvalBatch = recentEvalBatches.batches[0];
   const latestDraftBatch = latestDraft
     ? recentEvalBatches.batches.find((batch) => batch.target.revisionId === latestDraft.id)
     : undefined;
 
-  const evaluationSummary = latestDraftBatch ?? latestEvalBatch;
-  const overviewToolsSummary = resolvedOverviewRevision
-    ? summarizeTools(resolvedOverviewRevision.content.tools, webToolsConfiguration, t)
-    : undefined;
-  const overviewCapCount =
-    resolvedOverviewRevision && overviewToolsSummary?.total !== undefined
-      ? overviewToolsSummary.total + resolvedOverviewRevision.content.skillVersions.length
-      : resolvedOverviewRevision?.content.skillVersions.length;
-  const metricsSummary = summarizeMetrics(metricsQuery.data ?? []);
-
-  const currentInfo = definition.currentRevisionId
-    ? lookupRevisionLabel(revisionMap, id, definition.currentRevisionId)
-    : undefined;
   const latestDraftInfo = latestDraft
     ? lookupRevisionLabel(revisionMap, id, latestDraft.id)
     : undefined;
@@ -2113,44 +1914,14 @@ function AgentHistory({
     void run(write, message).catch(() => undefined);
   }
 
-  const tabs: readonly {
-    readonly key: AgentDetailTab;
-    readonly label: string;
-    readonly pill?: { readonly text: string; readonly tone?: "default" | "warn" | "fail" };
-  }[] = [
-    { key: "overview", label: t("overview") },
+  const tabs: readonly { key: AgentDetailTab; label: string }[] = [
     { key: "config", label: t("configuration") },
-    {
-      key: "tools",
-      label: t("toolsAndSkills"),
-      ...(overviewCapCount !== undefined && overviewCapCount > 0
-        ? { pill: { text: String(overviewCapCount) } }
-        : {}),
-    },
-    {
-      key: "versions",
-      label: t("versionsAndPublishing"),
-      ...(latestDraft && !isRevoked
-        ? { pill: { text: t("draftVersion", latestDraft.revision), tone: "warn" } }
-        : currentPublishedRevision !== undefined
-          ? { pill: { text: t("versionLive", currentPublishedRevision) } }
-          : items.length > 0
-            ? { pill: { text: String(items.length) } }
-            : {}),
-    },
-    ...(canManage
-      ? [
-          {
-            key: "evaluations" as const,
-            label: t("evaluations"),
-            ...(recentEvalBatches.batches.length > 0
-              ? { pill: { text: t("batchCount", recentEvalBatches.batches.length) } }
-              : {}),
-          },
-        ]
-      : []),
+    { key: "verify", label: t("agentVerify") },
+    { key: "delivery", label: t("agentPublishDelivery") },
   ];
 
+  const editRevisionId = safeSelected ?? latestDraft?.id ?? activeRevisionId;
+  const continueEditing = latestDraft !== undefined && editRevisionId === latestDraft.id;
   const revisionInfo = items.find((item) => item.id === activeRevisionId);
   const guardedSettings = (open: (() => void) | undefined) =>
     open ? () => guardNavigation(open) : undefined;
@@ -2215,171 +1986,76 @@ function AgentHistory({
           </>,
           breadcrumbTarget,
         )}
-      {/* 统一 Agent 详情页头 */}
       <div className="agent-detail-head">
         <div className="agent-detail-identity">
           <div className="agent-detail-title-block">
             <div className="agent-detail-title-row">
-              <Typography.Title level={1} style={{ margin: 0 }}>
-                {displayedName}
-              </Typography.Title>
-              <RevisionStatus status={definition.status} />
-              {isLiveInUserApp && (
-                <Tag color="success">
-                  <span className="user-app-live-dot" />
-                  {t("inUseByUserAppLeading")}
-                </Tag>
-              )}
-              {isBoundButClosed && <Tag color="warning">{t("connectedUserAppOff")}</Tag>}
+              <Typography.Title level={1}>{displayedName}</Typography.Title>
             </div>
             <div className="agent-detail-sub">
-              {resolvedOverviewRevision?.content.description && (
-                <>
-                  <span>{resolvedOverviewRevision.content.description}</span>
-                  <span>·</span>
-                </>
-              )}
-              {currentSummary && definition.currentRevisionId && (
-                <RevisionLabel
-                  revisionId={definition.currentRevisionId}
-                  info={currentInfo}
-                  fallbackStatus={currentSummary.status}
-                  showCopy={false}
-                />
-              )}
-              {t === zh ? (
-                <Tooltip
-                  title={
-                    <span style={{ whiteSpace: "pre-line" }}>
-                      {t(
-                        "agentIdAndLiveVersion",
-                        id,
-                        currentPublishedRevision
-                          ? t("versionN", currentPublishedRevision)
-                          : t("noneYet"),
-                      )}
-                    </span>
-                  }
-                >
-                  <code className="agent-id-hint">{id}</code>
-                </Tooltip>
+              {currentPublishedRevision === undefined ? (
+                <Tag>
+                  {t(
+                    isRevoked
+                      ? "revoked"
+                      : definition.status === "disabled"
+                        ? "disabled"
+                        : "agentNoLiveVersion",
+                  )}
+                </Tag>
               ) : (
-                <Identifier value={id} />
+                <Tag color="success">{t("versionLive", currentPublishedRevision)}</Tag>
               )}
-              <span>·</span>
-              <span>{t("updatedAt", formatTimestamp(definition.updatedAt, localeOf(t)))}</span>
+              {isEditing ? (
+                <Tag color="processing">{t("agentDraftEditing", nextRevisionNumber)}</Tag>
+              ) : latestDraft && !isRevoked ? (
+                <Tag color="warning">{t("agentDraftPending", latestDraft.revision)}</Tag>
+              ) : null}
+              <CopyIdButton value={id} label={t("copyAgentId")} />
             </div>
           </div>
         </div>
-
-        <Space wrap className="agent-head-actions">
-          {!isEditing && isLiveInUserApp && (
-            <Button href={userAppHref()}>
-              {t("openUserAppTrailing")}
-              <ExportOutlined />
-            </Button>
-          )}
-          {!isEditing && isBoundButClosed && onOpenUserAppSettings && (
-            <Button onClick={() => guardNavigation(onOpenUserAppSettings)}>
-              {t("turnOnUserAppLink")}
-            </Button>
-          )}
-          {canManage && (
-            <>
-              {onOpenPlayground && (
-                <Button onClick={() => guardNavigation(onOpenPlayground)}>
-                  {t("tryInPlayground")}
-                </Button>
-              )}
-              {!isRevoked && !isEditing && (
+        {canManage && !isEditing && (
+          <Space wrap className="agent-head-actions">
+            {isRevoked ? (
+              <Button
+                type="primary"
+                disabled={baselineLocked}
+                title={baselineLockReason}
+                onClick={openRestoreModal}
+              >
+                {t("restoreAgent")}
+              </Button>
+            ) : (
+              <>
+                {!latestDraft && playgroundRunApi && activeTab !== "verify" && (
+                  <Button onClick={() => setActiveTab("verify")}>{t("tryInPlayground")}</Button>
+                )}
                 <Button
-                  disabled={writeLocked || !activeRevisionId}
+                  type={latestDraft ? "default" : "primary"}
+                  disabled={writeLocked || !editRevisionId}
                   onClick={() => {
-                    if (activeRevisionId) requestStartEditDraft(activeRevisionId);
+                    if (editRevisionId) requestStartEditDraft(editRevisionId);
                   }}
                 >
-                  {t("editAsNewDraft")}
+                  {t(continueEditing ? "agentContinueEditing" : "editAsNewDraft")}
                 </Button>
-              )}
-              {isRevoked && !isEditing && (
-                <Button
-                  type="primary"
-                  disabled={baselineLocked}
-                  title={baselineLockReason}
-                  onClick={openRestoreModal}
-                >
-                  {t("restoreAgent")}
-                </Button>
-              )}
-              {latestDraft && !isRevoked && !isEditing && (
-                <Button
-                  type="primary"
-                  disabled={baselineLocked}
-                  onClick={() => requestPublish(latestDraft.id)}
-                >
-                  {t("publishVersionN", latestDraft.revision)}
-                </Button>
-              )}
-              {(onOpenEvaluations || (definition.status === "published" && !isEditing)) && (
-                <details
-                  className="agent-more-actions"
-                  onBlur={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget))
-                      event.currentTarget.open = false;
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape") return;
-                    event.currentTarget.open = false;
-                    event.currentTarget.querySelector("summary")?.focus();
-                  }}
-                >
-                  <summary aria-label={t("moreAgentActions")}>···</summary>
-                  <div className="agent-more-panel">
-                    {onOpenEvaluations && (
-                      <Button
-                        onClick={() =>
-                          guardNavigation(() =>
-                            onOpenEvaluations(id, latestDraft?.id ?? activeRevisionId),
-                          )
-                        }
-                      >
-                        {t("goToEvaluations")}
-                      </Button>
-                    )}
-                    {!isEditing &&
-                      definition.status === "published" &&
-                      !isBoundToUserApp &&
-                      onUpdateUserApp && (
-                        <Button
-                          disabled={baselineLocked}
-                          onClick={() => {
-                            setRebindError(undefined);
-                            setRebindOpen(true);
-                          }}
-                        >
-                          {t("setAsUserAppAgent")}
-                        </Button>
-                      )}
-                    {definition.status === "published" && !isEditing && (
-                      <Button
-                        disabled={baselineLocked}
-                        onClick={() => {
-                          mutation.reset();
-                          setDeactivateOpen(true);
-                        }}
-                      >
-                        {t("disableAgent")}
-                      </Button>
-                    )}
-                  </div>
-                </details>
-              )}
-            </>
-          )}
-        </Space>
+                {latestDraft && (
+                  <Button
+                    type="primary"
+                    disabled={baselineLocked}
+                    title={baselineLockReason}
+                    onClick={() => requestPublish(latestDraft.id)}
+                  >
+                    {t("publishVersionN", latestDraft.revision)}
+                  </Button>
+                )}
+              </>
+            )}
+          </Space>
+        )}
       </div>
 
-      {/* 统一 5 标签栏 */}
       <div
         className="admin-tabs agent-detail-tabs"
         role="tablist"
@@ -2413,11 +2089,6 @@ function AgentHistory({
             onClick={() => setActiveTab(tab.key)}
           >
             <span>{tab.label}</span>
-            {tab.pill && (
-              <span className={`agent-tab-pill${tab.pill.tone ? ` is-${tab.pill.tone}` : ""}`}>
-                {tab.pill.text}
-              </span>
-            )}
           </button>
         ))}
       </div>
@@ -2445,19 +2116,6 @@ function AgentHistory({
               ? t("versionN", revokedCurrentItem.revision)
               : t("previousPublishedRevision"),
           )}
-          action={
-            canManage && !isEditing ? (
-              <Button
-                size="small"
-                type="primary"
-                disabled={baselineLocked}
-                title={baselineLockReason}
-                onClick={openRestoreModal}
-              >
-                {t("restoreAgent")}
-              </Button>
-            ) : undefined
-          }
         />
       )}
       {publishedSuccess && (
@@ -2495,38 +2153,6 @@ function AgentHistory({
                 : ""}
             </span>
           </div>
-          <Space wrap size={8}>
-            {isLiveInUserApp ? (
-              <>
-                <Button size="small" href={userAppHref()}>
-                  {t("openUserAppTrailing")}
-                  <ExportOutlined />
-                </Button>
-                <Button
-                  size="small"
-                  icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
-                  onClick={copyAppLink}
-                >
-                  {copiedWorkbenchLink ? t("appLinkCopied") : t("copyAppLink")}
-                </Button>
-              </>
-            ) : (
-              canManage &&
-              onUpdateUserApp && (
-                <Button
-                  size="small"
-                  type="primary"
-                  disabled={baselineLocked}
-                  onClick={() => {
-                    setRebindError(undefined);
-                    setRebindOpen(true);
-                  }}
-                >
-                  {t("setAsUserAppAgent")}
-                </Button>
-              )
-            )}
-          </Space>
         </section>
       )}
       {notice && <Alert type="success" showIcon title={notice} />}
@@ -2549,9 +2175,81 @@ function AgentHistory({
         />
       )}
 
-      {/* Tab 1: 概览 */}
-      {activeTab === "overview" && (
-        <div className="agent-tab-panel">
+      {activeTab === "config" && (
+        <div
+          className="agent-tab-panel"
+          ref={configPanelRef}
+          role="tabpanel"
+          aria-label={t("configuration")}
+        >
+          {renderContextBar()}
+          {active.isError ? (
+            <Alert type="error" showIcon title={displayError(active.error, t)} />
+          ) : safeActiveData ? (
+            <AgentDefinitionEditor
+              key={`${activeTab}-${draftSession?.newRevisionId ?? safeActiveData.id}`}
+              readOnly={!isEditing}
+              availabilityKnown={canManage}
+              initial={safeActiveData.content}
+              defaultHarnessPrompt={defaultHarnessPrompt}
+              defaultModelSummary={defaultModelSummary}
+              platformMemoryEnabled={platformMemoryEnabled}
+              builtinToolLimit={builtinToolLimit}
+              sandboxBrowserStatus={sandboxBrowserStatus}
+              pinnedModelOptions={pinnedModelOptions}
+              pinnedModelCatalog={pinnedModelCatalog}
+              webToolsConfiguration={webToolsConfiguration}
+              onOpenWebTools={guardedSettings(onOpenWebTools)}
+              externalToolOptions={externalToolOptions}
+              skillOptions={skillOptions}
+              skillApi={skillApi}
+              onSkillPublished={onSkillPublished}
+              nextRevisionNumber={nextRevisionNumber}
+              controlledWorkspace={isEditing ? draftWorkspace : undefined}
+              onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
+              onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
+              configurationLinks={guardedConfigurationLinks}
+              versionsSummary={
+                <Card
+                  title={t("versionHistory")}
+                  extra={
+                    <Button size="small" type="link" onClick={() => setActiveTab("delivery")}>
+                      {t("allVersionsArrow")}
+                    </Button>
+                  }
+                >
+                  <ul className="agent-mini-rev-list">
+                    {items
+                      .filter((item) => !isSupersededDraft(item, currentPublishedRevision))
+                      .slice(0, 3)
+                      .map((item) => (
+                        <li key={item.id} className="agent-mini-rev-row">
+                          <RevisionLabel
+                            revisionId={item.id}
+                            info={lookupRevisionLabel(revisionMap, id, item.id)}
+                            fallbackStatus={item.status}
+                          />
+                          <span className="agent-muted-text">
+                            {formatTimestamp(item.createdAt, localeOf(t))}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </Card>
+              }
+              saving={busy}
+              writeDisabled={writeLocked}
+              onCancel={requestCancelEditDraft}
+              onSave={saveDraft}
+            />
+          ) : (
+            <Spin />
+          )}
+        </div>
+      )}
+
+      {activeTab === "delivery" && (
+        <div className="agent-tab-panel" role="tabpanel" aria-label={t("agentPublishDelivery")}>
           {latestDraft && !isRevoked && (
             <section className="agent-draft-banner" aria-label={t("pendingDraftAria")}>
               <div className="agent-draft-banner-copy">
@@ -2596,19 +2294,16 @@ function AgentHistory({
                   size="small"
                   onClick={() => {
                     setSelected(latestDraft.id);
-                    setComparison(
-                      definition.currentRevisionId &&
-                        definition.currentRevisionId !== latestDraft.id
-                        ? definition.currentRevisionId
-                        : "",
-                    );
-                    setActiveTab("versions");
+                    setComparison(onlineRevisionId ?? "");
+                    document
+                      .getElementById("agent-revision-comparison")
+                      ?.scrollIntoView?.({ block: "start" });
                   }}
                 >
                   {t("viewDiff")}
                 </Button>
                 {canManage && (
-                  <Button size="small" onClick={() => setActiveTab("evaluations")}>
+                  <Button size="small" onClick={() => setActiveTab("verify")}>
                     {t("runEvaluation")}
                   </Button>
                 )}
@@ -2616,897 +2311,573 @@ function AgentHistory({
             </section>
           )}
 
-          {/* 3 张真实指标卡 */}
-          <section className="agent-kpi-grid" aria-label={t("keyRunsOverview")}>
-            <div className="agent-kpi-card">
-              <div className="agent-kpi-label">{t("productionRuns7d")}</div>
-              <div className={metricsSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
-                {metricsQuery.isLoading ? (
-                  t("loadingEllipsis")
-                ) : metricsSummary ? (
-                  <>
-                    {metricsSummary.totalRuns.toLocaleString(localeOf(t))}{" "}
-                    <small>{t("runsUnit")}</small>
-                  </>
-                ) : (
-                  t("noRunData")
-                )}
-              </div>
-              <div className="agent-kpi-meta">
-                {metricsSummary
-                  ? t(
-                      "successRateLatency",
-                      metricsSummary.successRate !== null
-                        ? formatPassRate(metricsSummary.successRate)
-                        : "—",
-                      formatLatencyMs(metricsSummary.medianP50),
-                    )
-                  : t("liveConversationsOnly")}
-              </div>
-            </div>
-
-            <div className="agent-kpi-card">
-              {canManage ? (
-                <>
-                  <div className="agent-kpi-label">
-                    {latestDraft
-                      ? t("latestEvaluationDraft", latestDraft.revision)
-                      : t("latestEvaluation")}
-                  </div>
-                  <div className={evaluationSummary ? "agent-kpi-val is-number" : "agent-kpi-val"}>
-                    {recentEvalBatches.loading
-                      ? t("loadingEllipsis")
-                      : evaluationSummary
-                        ? formatPassRate(evaluationSummary.passRate)
-                        : t("notEvaluatedYet")}
-                  </div>
-                  <div className="agent-kpi-meta">
-                    {evaluationSummary
-                      ? t(
-                          "evaluationPassedSummary",
-                          evaluationSummary.passedCases,
-                          evaluationSummary.totalCases,
-                          evaluationSummary.suiteName,
-                        )
-                      : t("evaluateFirstHint")}
-                    <button
-                      type="button"
-                      className="agent-inline-link"
-                      onClick={() => setActiveTab("evaluations")}
-                    >
-                      {t("goToEvaluationArrow")}
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="agent-kpi-label">{t("status")}</div>
-                  <div className="agent-kpi-val">{agentStatusLabels(t)[definition.status]}</div>
-                  <div className="agent-kpi-meta">
-                    {isLiveInUserApp
-                      ? t("inUseByUserAppPath")
-                      : isBoundButClosed
-                        ? t("connectedUserAppOffShort")
-                        : definition.status === "published"
-                          ? t("allApiKeysCanCall")
-                          : t("notPubliclyPublished")}
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="agent-kpi-card">
-              <div className="agent-kpi-label">
-                {isPublishedOverview ? t("liveCapabilities") : t("draftCapabilities")}
-                {resolvedOverviewRevision
-                  ? t("versionParen", resolvedOverviewRevision.revision)
-                  : ""}
-              </div>
+          <Card title={t("agentDelivery")}>
+            <div className="agent-delivery-channels">
               <div
-                className={
-                  overviewToolsSummary?.total !== undefined
-                    ? "agent-kpi-val is-number"
-                    : "agent-kpi-val"
-                }
+                className={`user-app-delivery-row${
+                  isLiveInUserApp ? " is-active" : isBoundButClosed ? " is-warning" : ""
+                }`}
               >
-                {resolvedOverviewRevision ? (
-                  overviewToolsSummary?.total !== undefined ? (
-                    <>
-                      {overviewToolsSummary.total} <small>{t("toolsPrefix")}</small>
-                      {resolvedOverviewRevision.content.skillVersions.length} <small>Skill</small>
-                    </>
+                <div className="user-app-delivery-head">
+                  <strong>
+                    {isLiveInUserApp && <span className="user-app-live-dot" />}
+                    {t("agentDeliverUserApp")}
+                  </strong>
+                  {definition.status === "published" && !deliverySettings ? (
+                    <Tag>{t("statusUnknown")}</Tag>
+                  ) : isLiveInUserApp ? (
+                    <Tag color="success">{t("inUse")}</Tag>
+                  ) : isBoundButClosed ? (
+                    <Tag color="warning">{t("connectedOff")}</Tag>
+                  ) : definition.status === "published" ? (
+                    <Tag>{t("notConnected")}</Tag>
+                  ) : isRevoked ? (
+                    <Tag color="error">{t("revokedRestoreToConnect")}</Tag>
                   ) : (
-                    <>
-                      {t(
-                        "platformDefaultToolsSummary",
-                        resolvedOverviewRevision.content.skillVersions.length,
-                        " ",
+                    <Tag>
+                      {definition.status === "disabled"
+                        ? t("disabledCannotConnect")
+                        : t("connectAfterPublish")}
+                    </Tag>
+                  )}
+                </div>
+                {definition.status === "published" && (
+                  <div className="agent-delivery-address">
+                    <div className="user-app-delivery-head">
+                      <span>{t("agentUserAppAddress")}</span>
+                      {deliverySettings && (
+                        <Tag>{t(deliverySettings.enabled ? "enabled" : "disabled")}</Tag>
                       )}
-                      {t === zh && <small>Skill</small>}
-                    </>
-                  )
+                    </div>
+                    <code>{publicUserAppUrl()}</code>
+                    <Space wrap size={6}>
+                      <Button
+                        size="small"
+                        icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
+                        onClick={() => void copyAppLink()}
+                      >
+                        {copiedWorkbenchLink ? t("linkCopied") : t("copyAppLink")}
+                      </Button>
+                      {deliverySettings?.enabled && (
+                        <Button size="small" href={userAppHref()} target="_blank" rel="noreferrer">
+                          {t("openUserAppTrailing")}
+                          <ExportOutlined />
+                        </Button>
+                      )}
+                    </Space>
+                  </div>
+                )}
+                {isLiveInUserApp ? (
+                  <p>{t("userAppAutoFollows")}</p>
+                ) : isBoundButClosed ? (
+                  <>
+                    {onOpenUserAppSettings && (
+                      <Button
+                        size="small"
+                        type="primary"
+                        onClick={() => guardNavigation(onOpenUserAppSettings)}
+                      >
+                        {t("goTurnOnUserApp")}
+                      </Button>
+                    )}
+                  </>
+                ) : definition.status === "published" ? (
+                  <>
+                    {deliverySettings && (
+                      <p>
+                        {t("userAppCurrentlyUsingPrefix")}
+                        <strong>{currentBoundAgentName}</strong>
+                        {currentBoundAgentRevision !== undefined &&
+                          t("versionParen", currentBoundAgentRevision)}
+                        {t("userAppCurrentlyUsingSuffix")}
+                      </p>
+                    )}
+                    {canManage && deliverySettings && onUpdateUserApp && (
+                      <div>
+                        <Button
+                          size="small"
+                          disabled={baselineLocked}
+                          onClick={() => {
+                            setRebindError(undefined);
+                            setRebindOpen(true);
+                          }}
+                        >
+                          {t("setAsUserAppAgent")}
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                ) : isRevoked ? (
+                  <p>{t("revokedCannotConnect")}</p>
                 ) : (
-                  t("loadingEllipsis")
+                  <p>{t("onlyPublishedCanConnect")}</p>
+                )}
+                {definition.status === "published" &&
+                  onOpenUserAppSettings &&
+                  !isBoundButClosed && (
+                    <div>
+                      <Button
+                        size="small"
+                        type="link"
+                        onClick={() => guardNavigation(onOpenUserAppSettings)}
+                      >
+                        {t("viewUserAppSettings")}
+                      </Button>
+                    </div>
+                  )}
+              </div>
+
+              <div className="user-app-delivery-row">
+                <div className="user-app-delivery-head">
+                  <strong>{t("agentDeliverApi")}</strong>
+                  <Tag color={isRevoked ? "error" : "default"}>
+                    {definition.status === "published"
+                      ? t("published")
+                      : isRevoked
+                        ? t("revokedNotCallableDot")
+                        : t("pendingPublish")}
+                  </Tag>
+                </div>
+                {definition.status === "published" ? (
+                  <>
+                    <p>{t("agentApiSetup")}</p>
+                    <Space wrap size={8}>
+                      <CopyIdButton value={id} label={t("copyAgentId")} showLabel />
+                      {onOpenApiKeys && (
+                        <Button size="small" onClick={() => guardNavigation(onOpenApiKeys)}>
+                          {t("agentManageApiKeys")}
+                        </Button>
+                      )}
+                    </Space>
+                    <pre className="agent-delivery-example">{buildAgentApiExample()}</pre>
+                    <a
+                      href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {t("agentPublicApiGuide")}
+                    </a>
+                  </>
+                ) : isRevoked ? (
+                  <p>{t("revokedNoApiCalls")}</p>
+                ) : (
+                  <p>{t("callableAfterPublish")}</p>
                 )}
               </div>
-              <div className="agent-kpi-meta">
-                {resolvedOverviewRevision
-                  ? resolvedOverviewRevision.content.tools.mode === "platform_default"
-                    ? t("usePlatformDefaultTools")
-                    : t(
-                        "configuredToolsSummary",
-                        resolvedOverviewRevision.content.tools.toolCallingMode === "ptc"
-                          ? t("programmaticCalling")
-                          : t("nativeCalling"),
-                      )
-                  : t("loadingVersionSnapshot")}
-              </div>
             </div>
-          </section>
+          </Card>
 
-          <div className="agent-overview-grid">
-            <div className="agent-col-stack">
-              <Card
-                title={
-                  resolvedOverviewRevision
-                    ? t(
-                        "nameWithVersion",
-                        isPublishedOverview ? t("liveConfigSummary") : t("draftConfigSummary"),
-                        resolvedOverviewRevision.revision,
-                      )
-                    : isPublishedOverview
-                      ? t("liveConfigSummary")
-                      : t("draftConfigSummary")
-                }
-                extra={
-                  <Button size="small" onClick={() => setActiveTab("config")}>
-                    {t("viewFullConfig")}
-                  </Button>
-                }
-              >
-                {resolvedOverviewRevision ? (
-                  <div className="agent-fields">
-                    <dl className="agent-kv-grid">
-                      <div className="agent-kv-item">
-                        <dt>{t("modelBinding")}</dt>
-                        <dd>
-                          {summarizeModel(resolvedOverviewRevision.content.model, t).primary}
-                          <span className="agent-kv-sub">
-                            {resolvedOverviewRevision.content.model.mode === "platform_default" &&
-                            defaultModelSummary
-                              ? t("currentlyInEffect", defaultModelSummary)
-                              : summarizeModel(resolvedOverviewRevision.content.model, t).secondary}
-                          </span>
-                        </dd>
-                      </div>
-                      <div className="agent-kv-item">
-                        <dt>{t("toolAssembly")}</dt>
-                        <dd>
-                          {overviewToolsSummary?.headline}
-                          <span className="agent-kv-sub">{overviewToolsSummary?.detail}</span>
-                        </dd>
-                      </div>
-                      <div className="agent-kv-item">
-                        <dt>{t("executionAndLongTermMemory")}</dt>
-                        <dd>
-                          {resolvedOverviewRevision.content.sandboxIdleAction === "kill"
-                            ? t("idleDestroyLabel")
-                            : t("idlePauseLabel")}{" "}
-                          ·{" "}
-                          {resolvedOverviewRevision.content.memory.mode === "platform_default"
-                            ? t("memoryFollowsPlatform")
-                            : resolvedOverviewRevision.content.memory.longTermEnabled
-                              ? t("longTermMemoryOn")
-                              : t("longTermMemoryOff")}{" "}
-                          ·{" "}
-                          {resolvedOverviewRevision.content.browserEnabled
-                            ? t("sandboxBrowserOn")
-                            : t("sandboxBrowserOff")}
-                          <span className="agent-kv-sub">
-                            {resolvedOverviewRevision.content.browserEnabled
-                              ? t("browserSkillMounted")
-                              : resolvedOverviewRevision.content.harnessPrompt !== undefined
-                                ? t("harnessCustomized")
-                                : t("harnessPlatformDefaultLabel")}
-                          </span>
-                        </dd>
-                      </div>
-                    </dl>
-
-                    <div className="agent-prompt-snippet">
-                      <div className="agent-prompt-snippet-head">
-                        <span>
-                          {t(
-                            "instructionsExcerpt",
-                            resolvedOverviewRevision.revision,
-                            " ",
-                            utf8ByteLength(
-                              resolvedOverviewRevision.content.operatorInstructions,
-                            ).toLocaleString(localeOf(t)),
-                            " ",
-                            AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString(localeOf(t)),
-                          )}
-                        </span>
+          <div className="agent-versions-workspace">
+            <Card title={t("versionHistory")}>
+              {isDraftDirty && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={t("unsavedDraftBlocksAction")}
+                  style={{ marginBottom: 12 }}
+                />
+              )}
+              <ul className="agent-rev-timeline">
+                {groupedHistory.map((entry) => {
+                  if (entry.kind === "superseded-group") {
+                    const isExpanded =
+                      expandedDraftGroups.has(entry.key) ||
+                      entry.items.some((item) => item.id === activeRevisionId);
+                    const first = entry.items[0];
+                    const last = entry.items[entry.items.length - 1];
+                    return (
+                      <li
+                        key={`fold-${entry.key}`}
+                        className="agent-rev-fold-wrapper agent-rev-superseded-wrapper"
+                      >
                         <button
                           type="button"
-                          className="agent-inline-link"
-                          onClick={() => setActiveTab("config")}
+                          className="agent-draft-fold-row is-superseded"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedDraftGroups((previous) => {
+                              const next = new Set(previous);
+                              if (next.has(entry.key)) next.delete(entry.key);
+                              else next.add(entry.key);
+                              return next;
+                            })
+                          }
                         >
-                          {t("viewFullText")}
-                        </button>
-                      </div>
-                      <div className="agent-prompt-snippet-body">
-                        {resolvedOverviewRevision.content.operatorInstructions}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <Spin />
-                )}
-              </Card>
-
-              <Card
-                title={t("recentVersionActivity")}
-                extra={
-                  <Button size="small" onClick={() => setActiveTab("versions")}>
-                    {t("allVersionsArrow")}
-                  </Button>
-                }
-              >
-                <ul className="agent-mini-rev-list">
-                  {items
-                    .filter((item) => !isSupersededDraft(item, currentPublishedRevision))
-                    .slice(0, 5)
-                    .map((item) => {
-                      const info = lookupRevisionLabel(revisionMap, id, item.id);
-                      return (
-                        <li key={item.id} className="agent-mini-rev-row">
-                          <div className="agent-mini-rev-copy">
-                            <div className="agent-mini-rev-title">
-                              <RevisionLabel
-                                revisionId={item.id}
-                                info={info}
-                                fallbackStatus={item.status}
-                              />
-                              {item.id === onlineRevisionId && (
-                                <Tag color="success">{t("currentlyLive")}</Tag>
-                              )}
-                            </div>
-                            <div className="agent-mini-rev-meta">
-                              {formatTimestamp(item.createdAt, localeOf(t))} ·{" "}
-                              {formatAgentCreator(item, t)}
-                              {item.changedSections && item.changedSections.length > 0
-                                ? t(
-                                    "changesPrefix",
-                                    item.changedSections
-                                      .map((sec) => sectionLabels(t)[sec])
-                                      .join(localeOf(t) === "en" ? ", " : "、"),
-                                  )
-                                : item.revision === 1
-                                  ? t("initialVersion")
-                                  : ""}
-                            </div>
-                          </div>
-                          <Button
-                            size="small"
-                            onClick={() => {
-                              setSelected(item.id);
-                              setActiveTab("versions");
-                            }}
-                          >
-                            {t("details")}
-                          </Button>
-                        </li>
-                      );
-                    })}
-                  {supersededDrafts.length > 0 && (
-                    <li className="agent-mini-rev-row">
-                      <div className="agent-mini-rev-meta">
-                        {t("supersededDraftsHidden", supersededDrafts.length)}
-                      </div>
-                      <Button size="small" type="link" onClick={() => setActiveTab("versions")}>
-                        {t("expandToView")}
-                      </Button>
-                    </li>
-                  )}
-                </ul>
-              </Card>
-            </div>
-
-            <div className="agent-col-stack">
-              <Card title={t("deliveryStatus")}>
-                <div className="user-app-delivery-stack">
-                  <div
-                    className={`user-app-delivery-row${
-                      isLiveInUserApp ? " is-active" : isBoundButClosed ? " is-warning" : ""
-                    }`}
-                  >
-                    <div className="user-app-delivery-head">
-                      <strong>
-                        {isLiveInUserApp && <span className="user-app-live-dot" />}
-                        {t("builtinUserAppPath")}
-                      </strong>
-                      {isLiveInUserApp ? (
-                        <Tag color="success">{t("inUse")}</Tag>
-                      ) : isBoundButClosed ? (
-                        <Tag color="warning">{t("connectedOff")}</Tag>
-                      ) : definition.status === "published" ? (
-                        <Tag>{t("notConnected")}</Tag>
-                      ) : isRevoked ? (
-                        <Tag color="error">{t("revokedRestoreToConnect")}</Tag>
-                      ) : (
-                        <Tag>
-                          {definition.status === "disabled"
-                            ? t("disabledCannotConnect")
-                            : t("connectAfterPublish")}
-                        </Tag>
-                      )}
-                    </div>
-                    {isLiveInUserApp ? (
-                      <>
-                        <p>
-                          {t("endUserAccessPrefix")}
-                          <code>/app</code>
-                          {t("endUserAccessSuffix")}
-                          {currentPublishedRevision
-                            ? t("currentVersionParen", currentPublishedRevision)
-                            : ""}
-                          {t === zh ? "。" : "."}
-                        </p>
-                        <Space wrap size={6}>
-                          <Button size="small" href={userAppHref()}>
-                            {t("openUserAppTrailing")}
-                            <ExportOutlined />
-                          </Button>
-                          <Button
-                            size="small"
-                            icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
-                            onClick={copyAppLink}
-                          >
-                            {copiedWorkbenchLink ? t("linkCopied") : t("copyAppLink")}
-                          </Button>
-                          {onOpenUserAppSettings && (
-                            <Button
-                              size="small"
-                              type="link"
-                              onClick={() => guardNavigation(onOpenUserAppSettings)}
-                            >
-                              {t("userAppSettingsArrow")}
-                            </Button>
-                          )}
-                        </Space>
-                      </>
-                    ) : isBoundButClosed ? (
-                      <>
-                        <p>
-                          {t("connectedButAppOff", " ")}
-                          <code>/app</code>
-                          {t("andJoiner")}
-                          <code>/</code>
-                          {t("return404")}
-                        </p>
-                        {onOpenUserAppSettings && (
-                          <Button
-                            size="small"
-                            type="primary"
-                            onClick={() => guardNavigation(onOpenUserAppSettings)}
-                          >
-                            {t("goTurnOnUserApp")}
-                          </Button>
-                        )}
-                      </>
-                    ) : definition.status === "published" ? (
-                      <>
-                        <p>
-                          {t("userAppCurrentlyUsingPrefix")}
-                          <strong>{currentBoundAgentName}</strong>
-                          {t("userAppCurrentlyUsingSuffix")}
-                        </p>
-                        <Space wrap size={6}>
-                          {canManage && onUpdateUserApp && (
-                            <Button
-                              size="small"
-                              type="primary"
-                              disabled={baselineLocked}
-                              onClick={() => {
-                                setRebindError(undefined);
-                                setRebindOpen(true);
-                              }}
-                            >
-                              {t("setAsUserAppAgent")}
-                            </Button>
-                          )}
-                          {onOpenUserAppSettings && (
-                            <Button
-                              size="small"
-                              type="link"
-                              onClick={() => guardNavigation(onOpenUserAppSettings)}
-                            >
-                              {t("viewUserAppSettings")}
-                            </Button>
-                          )}
-                        </Space>
-                      </>
-                    ) : isRevoked ? (
-                      <p>{t("revokedCannotConnect")}</p>
-                    ) : (
-                      <p>{t("onlyPublishedCanConnect")}</p>
-                    )}
-                  </div>
-
-                  <div className="user-app-delivery-row">
-                    <div className="user-app-delivery-head">
-                      <strong>{t("publicApiThreads")}</strong>
-                      <Tag color={isRevoked ? "error" : "default"}>
-                        {definition.status === "published"
-                          ? t("allApiKeysCanCall")
-                          : isRevoked
-                            ? t("revokedNotCallableDot")
-                            : t("pendingPublish")}
-                      </Tag>
-                    </div>
-                    {definition.status === "published" ? (
-                      <>
-                        <p>
-                          {t("callerPassesPrefix")}
-                          <code>agentDefinitionId: &quot;{id}&quot;</code>
-                          {t("callerPassesSuffix", " ")}
-                        </p>
-                        <div>
-                          <Button
-                            size="small"
-                            icon={copiedAgentId ? <CheckOutlined /> : <CopyOutlined />}
-                            onClick={copyAgentId}
-                          >
-                            {copiedAgentId ? t("agentIdCopied") : t("copyAgentId")}
-                          </Button>
-                        </div>
-                      </>
-                    ) : isRevoked ? (
-                      <p>{t("revokedNoApiCalls")}</p>
-                    ) : (
-                      <p>{t("callableAfterPublish")}</p>
-                    )}
-                  </div>
-                </div>
-              </Card>
-
-              <Card
-                title={t("workspaceShowPreview")}
-                extra={
-                  isLiveInUserApp ? (
-                    <Button size="small" type="link" href={userAppHref()}>
-                      {t("openUserAppTrailing")}
-                      <ExportOutlined />
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {resolvedOverviewRevision ? (
-                  <AgentWorkbenchPreview
-                    suggestedQuestions={resolvedOverviewRevision.content.suggestedQuestions}
-                  />
-                ) : (
-                  <Spin />
-                )}
-              </Card>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {(activeTab === "config" || activeTab === "tools") && (
-        <div className="agent-tab-panel">
-          {renderContextBar()}
-          {active.isError ? (
-            <Alert type="error" showIcon title={displayError(active.error, t)} />
-          ) : safeActiveData ? (
-            <AgentDefinitionEditor
-              key={`${activeTab}-${draftSession?.newRevisionId ?? safeActiveData.id}`}
-              mode={activeTab}
-              readOnly={!isEditing}
-              availabilityKnown={canManage}
-              initial={safeActiveData.content}
-              defaultHarnessPrompt={defaultHarnessPrompt}
-              defaultModelSummary={defaultModelSummary}
-              platformMemoryEnabled={platformMemoryEnabled}
-              builtinToolLimit={builtinToolLimit}
-              sandboxBrowserStatus={sandboxBrowserStatus}
-              pinnedModelOptions={pinnedModelOptions}
-              pinnedModelCatalog={pinnedModelCatalog}
-              webToolsConfiguration={webToolsConfiguration}
-              onOpenWebTools={guardedSettings(onOpenWebTools)}
-              externalToolOptions={externalToolOptions}
-              skillOptions={skillOptions}
-              skillApi={skillApi}
-              onSkillPublished={onSkillPublished}
-              nextRevisionNumber={nextRevisionNumber}
-              controlledWorkspace={isEditing ? draftWorkspace : undefined}
-              onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
-              onNavigateTools={() => setActiveTab("tools")}
-              onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
-              configurationLinks={guardedConfigurationLinks}
-              versionsSummary={
-                <Card
-                  title={t("versionHistory")}
-                  extra={
-                    <Button size="small" type="link" onClick={() => setActiveTab("versions")}>
-                      {t("allVersionsArrow")}
-                    </Button>
-                  }
-                >
-                  <ul className="agent-mini-rev-list">
-                    {items
-                      .filter((item) => !isSupersededDraft(item, currentPublishedRevision))
-                      .slice(0, 3)
-                      .map((item) => (
-                        <li key={item.id} className="agent-mini-rev-row">
-                          <RevisionLabel
-                            revisionId={item.id}
-                            info={lookupRevisionLabel(revisionMap, id, item.id)}
-                            fallbackStatus={item.status}
-                          />
-                          <span className="agent-muted-text">
-                            {formatTimestamp(item.createdAt, localeOf(t))}
+                          <span>
+                            {t(
+                              "collapsedSupersededDrafts",
+                              entry.items.length,
+                              t(
+                                "draftVersionRange",
+                                String(first?.revision ?? ""),
+                                entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
+                              ),
+                            )}
                           </span>
-                        </li>
-                      ))}
-                  </ul>
-                </Card>
+                          <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
+                        </button>
+                        {isExpanded && (
+                          <ul className="agent-rev-timeline agent-rev-nested">
+                            {entry.items.map((item) => (
+                              <RevisionHistoryRow
+                                key={item.id}
+                                item={item}
+                                info={lookupRevisionLabel(revisionMap, id, item.id)}
+                                isCurrent={item.id === onlineRevisionId}
+                                isRevokedCurrent={
+                                  isRevoked && item.id === definition.currentRevisionId
+                                }
+                                isSuperseded
+                                isSelected={activeRevisionId === item.id}
+                                canManage={canManage}
+                                definitionRevoked={isRevoked}
+                                busy={busy}
+                                editLocked={writeLocked}
+                                baselineLocked={baselineLocked}
+                                baselineLockReason={baselineLockReason}
+                                nested
+                                onSelect={() => setSelected(item.id)}
+                                onEdit={() => requestStartEditDraft(item.id)}
+                                onPublish={() => requestPublish(item.id)}
+                                onRevoke={() => {
+                                  mutation.reset();
+                                  setReason("");
+                                  setRevokeWork({
+                                    revisionId: item.id,
+                                    revision: item.revision,
+                                    generation: definition.generation,
+                                    current: item.id === definition.currentRevisionId,
+                                  });
+                                }}
+                              />
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  }
+                  if (entry.kind === "draft-group") {
+                    const isExpanded =
+                      expandedDraftGroups.has(entry.key) ||
+                      entry.items.some((item) => item.id === activeRevisionId);
+                    const first = entry.items[0];
+                    const last = entry.items[entry.items.length - 1];
+                    return (
+                      <li key={`fold-${entry.key}`} className="agent-rev-fold-wrapper">
+                        <button
+                          type="button"
+                          className="agent-draft-fold-row"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedDraftGroups((previous) => {
+                              const next = new Set(previous);
+                              if (next.has(entry.key)) next.delete(entry.key);
+                              else next.add(entry.key);
+                              return next;
+                            })
+                          }
+                        >
+                          <span>
+                            {t(
+                              "collapsedIntermediateDrafts",
+                              entry.items.length,
+                              t(
+                                "draftVersionRange",
+                                String(first?.revision ?? ""),
+                                entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
+                              ),
+                            )}
+                          </span>
+                          <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
+                        </button>
+                        {isExpanded && (
+                          <ul className="agent-rev-timeline agent-rev-nested">
+                            {entry.items.map((item) => (
+                              <RevisionHistoryRow
+                                key={item.id}
+                                item={item}
+                                info={lookupRevisionLabel(revisionMap, id, item.id)}
+                                isCurrent={item.id === onlineRevisionId}
+                                isRevokedCurrent={
+                                  isRevoked && item.id === definition.currentRevisionId
+                                }
+                                isSelected={activeRevisionId === item.id}
+                                canManage={canManage}
+                                definitionRevoked={isRevoked}
+                                busy={busy}
+                                editLocked={writeLocked}
+                                baselineLocked={baselineLocked}
+                                baselineLockReason={baselineLockReason}
+                                nested
+                                onSelect={() => setSelected(item.id)}
+                                onEdit={() => requestStartEditDraft(item.id)}
+                                onPublish={() => requestPublish(item.id)}
+                                onRevoke={() => {
+                                  mutation.reset();
+                                  setReason("");
+                                  setRevokeWork({
+                                    revisionId: item.id,
+                                    revision: item.revision,
+                                    generation: definition.generation,
+                                    current: item.id === definition.currentRevisionId,
+                                  });
+                                }}
+                              />
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  }
+
+                  const item = entry.item;
+                  return (
+                    <RevisionHistoryRow
+                      key={item.id}
+                      item={item}
+                      info={lookupRevisionLabel(revisionMap, id, item.id)}
+                      isCurrent={item.id === onlineRevisionId}
+                      isRevokedCurrent={isRevoked && item.id === definition.currentRevisionId}
+                      isSelected={activeRevisionId === item.id}
+                      canManage={canManage}
+                      definitionRevoked={isRevoked}
+                      busy={busy}
+                      editLocked={writeLocked}
+                      baselineLocked={baselineLocked}
+                      baselineLockReason={baselineLockReason}
+                      onSelect={() => setSelected(item.id)}
+                      onEdit={() => requestStartEditDraft(item.id)}
+                      onPublish={() => requestPublish(item.id)}
+                      onRevoke={() => {
+                        mutation.reset();
+                        setReason("");
+                        setRevokeWork({
+                          revisionId: item.id,
+                          revision: item.revision,
+                          generation: definition.generation,
+                          current: item.id === definition.currentRevisionId,
+                        });
+                      }}
+                    />
+                  );
+                })}
+              </ul>
+            </Card>
+
+            <Card
+              id="agent-revision-comparison"
+              title={
+                safeActiveData
+                  ? t("versionDetailsAndCompare", safeActiveData.revision)
+                  : t("versionDetails")
               }
-              saving={busy}
-              writeDisabled={writeLocked}
-              onCancel={requestCancelEditDraft}
-              onSave={saveDraft}
-            />
-          ) : (
-            <Spin />
+            >
+              <div className="agent-diff-toolbar">
+                <div className="agent-diff-pickers">
+                  <label className="agent-field agent-inline-picker">
+                    <span>{t("currentlyViewing")}</span>
+                    <select
+                      aria-label={t("currentlyViewingVersion")}
+                      value={activeRevisionId ?? ""}
+                      onChange={(event) => setSelected(event.target.value)}
+                    >
+                      {items.map((item) => {
+                        const info = lookupRevisionLabel(revisionMap, id, item.id);
+                        return (
+                          <option key={item.id} value={item.id}>
+                            {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  {items.length > 1 && (
+                    <CompareSelect
+                      items={items}
+                      activeId={activeRevisionId}
+                      comparison={safeComparison}
+                      revisionMap={revisionMap}
+                      definitionId={id}
+                      onCompare={setComparison}
+                    />
+                  )}
+                </div>
+                <Space wrap size={8}>
+                  {safeComparison && safeComparison !== activeRevisionId && (
+                    <>
+                      <label className="agent-only-changed-toggle">
+                        <input
+                          type="checkbox"
+                          checked={onlyChanged}
+                          onChange={(event) => setOnlyChanged(event.target.checked)}
+                        />
+                        <span>{t("diffFieldsOnly")}</span>
+                      </label>
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          if (!activeRevisionId || !safeComparison) return;
+                          const prevActive = activeRevisionId;
+                          setSelected(safeComparison);
+                          setComparison(prevActive);
+                        }}
+                      >
+                        {t("swap")}
+                      </Button>
+                    </>
+                  )}
+                  {canManage && safeActiveData && (
+                    <Button
+                      size="small"
+                      disabled={accessState.status !== "confirmed"}
+                      onClick={() => exportYaml(safeActiveData.id)}
+                    >
+                      {t("exportVersionYaml")}
+                    </Button>
+                  )}
+                </Space>
+              </div>
+
+              {hideDraftForRevalidation ? (
+                <Spin aria-label={t("reviewingDraftAccess")} />
+              ) : active.isError ? (
+                <Alert type="error" showIcon title={displayError(active.error, t)} />
+              ) : safeActiveData ? (
+                <div className="agent-diff-body">
+                  <section className="agent-notes-banner" aria-label={t("versionNoteFullText")}>
+                    <div className="agent-notes-banner-head">
+                      <strong>{t("versionNote")}</strong>
+                      <Space size={8} wrap>
+                        <RevisionLabel
+                          revisionId={safeActiveData.id}
+                          info={lookupRevisionLabel(revisionMap, id, safeActiveData.id)}
+                          fallbackStatus={safeActiveData.status}
+                        />
+                        <span className="agent-mono agent-muted-text" title={safeActiveData.digest}>
+                          sha256:{safeActiveData.digest.slice(0, 12)}…
+                        </span>
+                      </Space>
+                    </div>
+                    <pre className="agent-notes-pre">
+                      {safeActiveData.versionNotes?.trim()
+                        ? safeActiveData.versionNotes
+                        : t("noVersionNote")}
+                    </pre>
+                  </section>
+                  <RevisionContent
+                    revision={safeActiveData}
+                    comparison={safeCompareData}
+                    onlyChanged={onlyChanged}
+                  />
+                </div>
+              ) : (
+                <Spin />
+              )}
+              {compare.isError && (
+                <Alert type="error" showIcon title={displayError(compare.error, t)} />
+              )}
+              {compare.isFetching && <Spin aria-label={t("loadingComparisonVersion")} />}
+            </Card>
+          </div>
+          {canManage && definition.status === "published" && (
+            <div>
+              <Button
+                danger
+                disabled={baselineLocked || isEditing}
+                onClick={() => {
+                  mutation.reset();
+                  setDeactivateOpen(true);
+                }}
+              >
+                {t("disableAgent")}
+              </Button>
+            </div>
           )}
         </div>
       )}
 
-      {/* Tab 4: 版本与发布 */}
-      {activeTab === "versions" && (
-        <div className="agent-versions-workspace">
-          <Card
-            title={t("versionHistory")}
-            extra={<span className="agent-muted-text">{t("hoverVersionForRawId")}</span>}
-          >
-            {isDraftDirty && (
-              <Alert
-                type="info"
-                showIcon
-                title={t("unsavedDraftBlocksAction")}
-                style={{ marginBottom: 12 }}
-              />
-            )}
-            <ul className="agent-rev-timeline">
-              {groupedHistory.map((entry) => {
-                if (entry.kind === "superseded-group") {
-                  const isExpanded =
-                    expandedDraftGroups.has(entry.key) ||
-                    entry.items.some((item) => item.id === activeRevisionId);
-                  const first = entry.items[0];
-                  const last = entry.items[entry.items.length - 1];
-                  return (
-                    <li
-                      key={`fold-${entry.key}`}
-                      className="agent-rev-fold-wrapper agent-rev-superseded-wrapper"
-                    >
-                      <button
-                        type="button"
-                        className="agent-draft-fold-row is-superseded"
-                        aria-expanded={isExpanded}
-                        onClick={() =>
-                          setExpandedDraftGroups((previous) => {
-                            const next = new Set(previous);
-                            if (next.has(entry.key)) next.delete(entry.key);
-                            else next.add(entry.key);
-                            return next;
-                          })
-                        }
-                      >
-                        <span>
-                          {t(
-                            "collapsedSupersededDrafts",
-                            entry.items.length,
-                            t(
-                              "draftVersionRange",
-                              String(first?.revision ?? ""),
-                              entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
-                            ),
-                          )}
-                        </span>
-                        <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
-                      </button>
-                      {isExpanded && (
-                        <ul className="agent-rev-timeline agent-rev-nested">
-                          {entry.items.map((item) => (
-                            <RevisionHistoryRow
-                              key={item.id}
-                              item={item}
-                              info={lookupRevisionLabel(revisionMap, id, item.id)}
-                              isCurrent={item.id === onlineRevisionId}
-                              isRevokedCurrent={
-                                isRevoked && item.id === definition.currentRevisionId
-                              }
-                              isSuperseded
-                              isSelected={activeRevisionId === item.id}
-                              canManage={canManage}
-                              definitionRevoked={isRevoked}
-                              busy={busy}
-                              editLocked={writeLocked}
-                              baselineLocked={baselineLocked}
-                              baselineLockReason={baselineLockReason}
-                              nested
-                              onSelect={() => setSelected(item.id)}
-                              onEdit={() => requestStartEditDraft(item.id, "config")}
-                              onPublish={() => requestPublish(item.id)}
-                              onRevoke={() => {
-                                mutation.reset();
-                                setReason("");
-                                setRevokeWork({
-                                  revisionId: item.id,
-                                  revision: item.revision,
-                                  generation: definition.generation,
-                                  current: item.id === definition.currentRevisionId,
-                                });
-                              }}
-                            />
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  );
-                }
-                if (entry.kind === "draft-group") {
-                  const isExpanded =
-                    expandedDraftGroups.has(entry.key) ||
-                    entry.items.some((item) => item.id === activeRevisionId);
-                  const first = entry.items[0];
-                  const last = entry.items[entry.items.length - 1];
-                  return (
-                    <li key={`fold-${entry.key}`} className="agent-rev-fold-wrapper">
-                      <button
-                        type="button"
-                        className="agent-draft-fold-row"
-                        aria-expanded={isExpanded}
-                        onClick={() =>
-                          setExpandedDraftGroups((previous) => {
-                            const next = new Set(previous);
-                            if (next.has(entry.key)) next.delete(entry.key);
-                            else next.add(entry.key);
-                            return next;
-                          })
-                        }
-                      >
-                        <span>
-                          {t(
-                            "collapsedIntermediateDrafts",
-                            entry.items.length,
-                            t(
-                              "draftVersionRange",
-                              String(first?.revision ?? ""),
-                              entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
-                            ),
-                          )}
-                        </span>
-                        <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
-                      </button>
-                      {isExpanded && (
-                        <ul className="agent-rev-timeline agent-rev-nested">
-                          {entry.items.map((item) => (
-                            <RevisionHistoryRow
-                              key={item.id}
-                              item={item}
-                              info={lookupRevisionLabel(revisionMap, id, item.id)}
-                              isCurrent={item.id === onlineRevisionId}
-                              isRevokedCurrent={
-                                isRevoked && item.id === definition.currentRevisionId
-                              }
-                              isSelected={activeRevisionId === item.id}
-                              canManage={canManage}
-                              definitionRevoked={isRevoked}
-                              busy={busy}
-                              editLocked={writeLocked}
-                              baselineLocked={baselineLocked}
-                              baselineLockReason={baselineLockReason}
-                              nested
-                              onSelect={() => setSelected(item.id)}
-                              onEdit={() => requestStartEditDraft(item.id, "config")}
-                              onPublish={() => requestPublish(item.id)}
-                              onRevoke={() => {
-                                mutation.reset();
-                                setReason("");
-                                setRevokeWork({
-                                  revisionId: item.id,
-                                  revision: item.revision,
-                                  generation: definition.generation,
-                                  current: item.id === definition.currentRevisionId,
-                                });
-                              }}
-                            />
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  );
-                }
-
-                const item = entry.item;
-                return (
-                  <RevisionHistoryRow
-                    key={item.id}
-                    item={item}
-                    info={lookupRevisionLabel(revisionMap, id, item.id)}
-                    isCurrent={item.id === onlineRevisionId}
-                    isRevokedCurrent={isRevoked && item.id === definition.currentRevisionId}
-                    isSelected={activeRevisionId === item.id}
-                    canManage={canManage}
-                    definitionRevoked={isRevoked}
-                    busy={busy}
-                    editLocked={writeLocked}
-                    baselineLocked={baselineLocked}
-                    baselineLockReason={baselineLockReason}
-                    onSelect={() => setSelected(item.id)}
-                    onEdit={() => requestStartEditDraft(item.id, "config")}
-                    onPublish={() => requestPublish(item.id)}
-                    onRevoke={() => {
-                      mutation.reset();
-                      setReason("");
-                      setRevokeWork({
-                        revisionId: item.id,
-                        revision: item.revision,
-                        generation: definition.generation,
-                        current: item.id === definition.currentRevisionId,
-                      });
-                    }}
-                  />
-                );
-              })}
-            </ul>
-          </Card>
-
-          <Card
-            title={
-              safeActiveData
-                ? t("versionDetailsAndCompare", safeActiveData.revision)
-                : t("versionDetails")
-            }
-          >
-            <div className="agent-diff-toolbar">
-              <div className="agent-diff-pickers">
-                <label className="agent-field agent-inline-picker">
-                  <span>{t("currentlyViewing")}</span>
-                  <select
-                    aria-label={t("currentlyViewingVersion")}
-                    value={activeRevisionId ?? ""}
-                    onChange={(event) => setSelected(event.target.value)}
-                  >
-                    {items.map((item) => {
-                      const info = lookupRevisionLabel(revisionMap, id, item.id);
-                      return (
-                        <option key={item.id} value={item.id}>
-                          {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
-                {items.length > 1 && (
-                  <CompareSelect
-                    items={items}
-                    activeId={activeRevisionId}
-                    comparison={safeComparison}
-                    revisionMap={revisionMap}
+      {activeTab === "verify" && (
+        <div className="agent-tab-panel" role="tabpanel" aria-label={t("agentVerify")}>
+          {canManage ? (
+            <>
+              {playgroundRunApi && (
+                <section className="agent-verify-playground" aria-label={t("agentTrialRun")}>
+                  <Typography.Title level={3}>{t("agentTrialRun")}</Typography.Title>
+                  <PlaygroundWorkspace
                     definitionId={id}
-                    onCompare={setComparison}
+                    revision={
+                      safeActiveData && revisionInfo?.status !== "revoked"
+                        ? revisionInfo
+                        : undefined
+                    }
+                    runApi={playgroundRunApi}
+                    disabled={writeLocked || !safeActiveData || historyReconnecting}
+                    showMocks={
+                      safeActiveData?.content.tools.mode === "configured" &&
+                      (safeActiveData.content.tools.externalTools.length > 0 ||
+                        safeActiveData.content.tools.clientTools.length > 0)
+                    }
+                    startRun={(input, key) =>
+                      access.write(permissionScope, "evaluation", () =>
+                        startPlaygroundRun(input, key),
+                      )
+                    }
+                    selectors={(running) => (
+                      <label className="agent-field">
+                        <span>{t("version")}</span>
+                        <select
+                          aria-label={t("selectVersionToTry")}
+                          value={activeRevisionId ?? ""}
+                          disabled={running || hideDraftForRevalidation}
+                          onChange={(event) => setSelected(event.target.value)}
+                        >
+                          {items.map((item) => (
+                            <option
+                              key={item.id}
+                              value={item.id}
+                              disabled={item.status === "revoked"}
+                            >
+                              {formatRevisionLabel(
+                                {
+                                  info: lookupRevisionLabel(revisionMap, id, item.id),
+                                  fallbackStatus: item.status,
+                                },
+                                t,
+                              )}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   />
-                )}
-              </div>
-              <Space wrap size={8}>
-                {safeComparison && safeComparison !== activeRevisionId && (
-                  <>
-                    <label className="agent-only-changed-toggle">
-                      <input
-                        type="checkbox"
-                        checked={onlyChanged}
-                        onChange={(event) => setOnlyChanged(event.target.checked)}
-                      />
-                      <span>{t("diffFieldsOnly")}</span>
-                    </label>
-                    <Button
-                      size="small"
-                      onClick={() => {
-                        if (!activeRevisionId || !safeComparison) return;
-                        const prevActive = activeRevisionId;
-                        setSelected(safeComparison);
-                        setComparison(prevActive);
-                      }}
-                    >
-                      {t("swap")}
-                    </Button>
-                  </>
-                )}
-                {canManage && safeActiveData && (
-                  <Button
-                    size="small"
-                    disabled={accessState.status !== "confirmed"}
-                    onClick={() => exportYaml(safeActiveData.id)}
-                  >
-                    {t("exportVersionYaml")}
-                  </Button>
-                )}
-              </Space>
-            </div>
-
-            {hideDraftForRevalidation ? (
-              <Spin aria-label={t("reviewingDraftAccess")} />
-            ) : active.isError ? (
-              <Alert type="error" showIcon title={displayError(active.error, t)} />
-            ) : safeActiveData ? (
-              <div className="agent-diff-body">
-                <section className="agent-notes-banner" aria-label={t("versionNoteFullText")}>
-                  <div className="agent-notes-banner-head">
-                    <strong>{t("versionNote")}</strong>
-                    <Space size={8} wrap>
-                      <RevisionLabel
-                        revisionId={safeActiveData.id}
-                        info={lookupRevisionLabel(revisionMap, id, safeActiveData.id)}
-                        fallbackStatus={safeActiveData.status}
-                      />
-                      <span className="agent-mono agent-muted-text" title={safeActiveData.digest}>
-                        sha256:{safeActiveData.digest.slice(0, 12)}…
-                      </span>
-                    </Space>
-                  </div>
-                  <pre className="agent-notes-pre">
-                    {safeActiveData.versionNotes?.trim()
-                      ? safeActiveData.versionNotes
-                      : t("noVersionNote")}
-                  </pre>
                 </section>
-                <RevisionContent
-                  revision={safeActiveData}
-                  comparison={safeCompareData}
-                  onlyChanged={onlyChanged}
-                />
-              </div>
-            ) : (
-              <Spin />
-            )}
-            {compare.isError && (
-              <Alert type="error" showIcon title={displayError(compare.error, t)} />
-            )}
-            {compare.isFetching && <Spin aria-label={t("loadingComparisonVersion")} />}
-          </Card>
-        </div>
-      )}
-
-      {/* Tab 5: 评测（就地选集、发起、看结果并发布） */}
-      {activeTab === "evaluations" && canManage && (
-        <div className="agent-tab-panel">
-          <AgentInlineEvaluationPanel
-            key={`${session}:${id}`}
-            api={evaluationRedesignApi}
-            session={session}
-            definitionId={id}
-            agentName={displayedName}
-            currentRevisionId={onlineRevisionId}
-            latestDraft={isRevoked ? undefined : latestDraft}
-            revisions={items}
-            definitionRevoked={isRevoked}
-            read={readEvaluation}
-            write={(request) => access.write(permissionScope, "evaluation", request)}
-            writeLocked={writeLocked}
-            isScopeCurrent={() => access.isCurrent(permissionScope)}
-            baselineLocked={baselineLocked}
-            baselineLockReason={baselineLockReason}
-            onRequestPublish={requestPublish}
-            onOpenSuite={guardedOpenSuite}
-            onOpenEvaluations={guardedOpenEvaluations}
-            onOpenRun={guardedOpenRun}
-          />
+              )}
+              <AgentInlineEvaluationPanel
+                key={`${session}:${id}`}
+                api={evaluationRedesignApi}
+                session={session}
+                definitionId={id}
+                agentName={displayedName}
+                currentRevisionId={onlineRevisionId}
+                initialRevisionId={activeRevisionId}
+                latestDraft={isRevoked ? undefined : latestDraft}
+                revisions={items}
+                definitionRevoked={isRevoked}
+                read={readEvaluation}
+                write={(request) => access.write(permissionScope, "evaluation", request)}
+                writeLocked={writeLocked}
+                isScopeCurrent={() => access.isCurrent(permissionScope)}
+                baselineLocked={baselineLocked}
+                baselineLockReason={baselineLockReason}
+                onRequestPublish={requestPublish}
+                onOpenSuite={guardedOpenSuite}
+                onOpenEvaluations={guardedOpenEvaluations}
+                onOpenRun={guardedOpenRun}
+              />
+            </>
+          ) : (
+            <Alert type="info" showIcon title={t("agentVerificationAdminsOnly")} />
+          )}
         </div>
       )}
 
@@ -3690,7 +3061,7 @@ function AgentHistory({
         </Modal>
       )}
 
-      {canManage && onUpdateUserApp && (
+      {canManage && deliverySettings && onUpdateUserApp && (
         <RebindUserAppModal
           open={rebindOpen}
           currentAgentName={currentBoundAgentName}
@@ -3703,15 +3074,18 @@ function AgentHistory({
             if (!rebindBusy) setRebindOpen(false);
           }}
           onConfirm={() => {
-            if (rebindBusy) return;
+            if (rebindBusy || !canStartBaselineWrite()) return;
             setRebindBusy(true);
             setRebindError(undefined);
-            void onUpdateUserApp({
-              expectedGeneration: effectiveUserApp.generation,
-              requestId: crypto.randomUUID(),
-              enabled: effectiveUserApp.enabled,
-              boundAgentDefinitionId: id,
-            })
+            void access
+              .write(permissionScope, "baseline", () =>
+                onUpdateUserApp({
+                  expectedGeneration: deliverySettings.generation,
+                  requestId: crypto.randomUUID(),
+                  enabled: deliverySettings.enabled,
+                  boundAgentDefinitionId: id,
+                }),
+              )
               .then(() => {
                 setRebindOpen(false);
                 setNotice(adminNotice("userAppSwitched", displayedName));
@@ -3762,7 +3136,7 @@ function AgentHistory({
                   })
               : undefined
           }
-          onGoToEvaluations={() => setActiveTab("evaluations")}
+          onGoToEvaluations={() => setActiveTab("verify")}
           browserBlockedSummary={
             sandboxBrowserStatus?.status === "missing_template" ||
             sandboxBrowserStatus?.status === "unverified"
@@ -3770,13 +3144,13 @@ function AgentHistory({
               : undefined
           }
           targetBrowserEnabled={(() => {
-            const loaded = [safeActiveData, resolvedOverviewRevision, safeCompareData].find(
+            const loaded = [safeActiveData, safeCompareData].find(
               (candidate) => candidate?.id === publishTarget.revisionId,
             );
             return loaded === undefined ? undefined : loaded.content.browserEnabled === true;
           })()}
           loadTargetBrowserEnabled={async () => {
-            const target = await api.readAgentRevision(id, publishTarget.revisionId);
+            const target = await read(() => api.readAgentRevision(id, publishTarget.revisionId));
             return target.content.browserEnabled === true;
           }}
           onOpenSandboxSettings={onOpenSandboxSettings}
@@ -3784,6 +3158,9 @@ function AgentHistory({
             if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
             const publishedItem = items.find((item) => item.id === publishTarget.revisionId);
             setPublishTarget(undefined);
+            setSelected(publishTarget.revisionId);
+            setComparison(undefined);
+            setActiveTab("delivery");
             setNotice(undefined);
             setPublishedSuccess({
               revision: publishedItem?.revision,
@@ -3821,6 +3198,8 @@ function AgentHistory({
             setRestoreOpen(false);
             setNotice(undefined);
             setSelected(restoredRevision.id);
+            setComparison(undefined);
+            setActiveTab("delivery");
             setPublishedSuccess({
               revision: restoredRevision.revision,
               kind: "restored",

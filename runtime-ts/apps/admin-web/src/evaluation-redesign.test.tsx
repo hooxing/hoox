@@ -823,7 +823,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         await settle();
         expect(readAdminAccessToken()).toBe(originalToken);
         expect(root.textContent).toContain("会话失效或权限已变化");
-        expect(root.textContent).toContain("版本与发布");
+        expect(root.textContent).toContain("发布与交付");
         expect(root.textContent).not.toContain("发起前预检");
         expect(root.textContent).not.toContain("[已脱敏导入用例]");
         expect(document.body.textContent).not.toContain("已为测试订单退款。");
@@ -909,7 +909,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
     const evalTab = [...view.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
-      el.textContent?.includes("评测"),
+      el.textContent?.includes("验证"),
     );
     if (!evalTab) throw new Error("未找到评测标签");
     act(() => evalTab.click());
@@ -1163,7 +1163,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     });
   });
 
-  it("从 Agent 详情页可通过「前往评测中心 ↗」携带上下文跳入评测中心，不默认包含已归档评测集，矩阵可展开只读历史批次", async () => {
+  it("从 Agent 验证页可通过「全部评测集 ↗」携带上下文跳入评测中心，不默认包含已归档评测集，矩阵可展开只读历史批次", async () => {
     const firstColumn = evaluationRedesignFixtures.matrix.data.columns[0];
     if (!firstColumn) throw new Error("缺少矩阵夹具列");
     const historicBatch = {
@@ -1190,12 +1190,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         }
         agentApi={agents}
         evaluationRedesignApi={api}
-        initialPath="/agent-definitions/agent_refund"
+        initialPath="/agent-definitions/agent_refund?tab=verify"
       />,
     );
     await settle();
 
-    act(() => button(root, "前往评测中心 ↗").click());
+    act(() => button(root, "全部评测集 ↗").click());
     await settle();
     expect(api.listSuites).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -1336,7 +1336,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
     const evalTab = [...evalView.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
-      el.textContent?.includes("评测"),
+      el.textContent?.includes("验证"),
     );
     if (!evalTab) throw new Error("未找到评测标签");
     act(() => evalTab.click());

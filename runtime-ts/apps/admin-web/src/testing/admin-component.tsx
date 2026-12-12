@@ -31,9 +31,13 @@ export function field<T extends HTMLInputElement | HTMLTextAreaElement | HTMLSel
   root: ParentNode,
   name: string,
 ) {
-  const result = Array.from(root.querySelectorAll("label"))
-    .find((item) => item.textContent?.startsWith(name))
-    ?.querySelector<T>("input, textarea, select");
+  const labelled = Array.from(root.querySelectorAll<T>("input, textarea, select")).find((item) =>
+    item.getAttribute("aria-label")?.startsWith(name),
+  );
+  const result =
+    labelled ??
+    (Array.from(root.querySelectorAll("label")).find((item) => item.textContent?.startsWith(name))
+      ?.control as T | null | undefined);
   if (!result) throw new Error(`未找到字段：${name}`);
   return result;
 }

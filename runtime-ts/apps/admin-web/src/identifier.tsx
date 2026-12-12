@@ -8,12 +8,20 @@ export function Identifier({ value }: { readonly value: string }) {
   return <CopyIdButton value={value} label={t("copyIdentifier")} />;
 }
 
-export function CopyIdButton({ value, label }: { readonly value: string; readonly label: string }) {
+export function CopyIdButton({
+  value,
+  label,
+  showLabel = false,
+}: {
+  readonly value: string;
+  readonly label: string;
+  readonly showLabel?: boolean;
+}) {
   const { t } = useAdminCopy();
   const { message } = App.useApp();
   return (
     <Button
-      type="text"
+      type={showLabel ? "default" : "text"}
       size="small"
       title={label}
       aria-label={label}
@@ -26,6 +34,8 @@ export function CopyIdButton({ value, label }: { readonly value: string; readonl
           void message.error(t("copyError"));
         }
       }}
-    />
+    >
+      {showLabel ? label : undefined}
+    </Button>
   );
 }

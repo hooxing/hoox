@@ -427,11 +427,11 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
       .builtinTools,
   ).toEqual(["read", "edit", "exec_command", "web_fetch"]);
 
-  // 5. 平台关闭状态下检查 Agent 概览页 KPI 只计入 3 个实际生效工具（不含预选未生效的 web_fetch）
+  // 配置摘要仅将生效工具计入可用数量，仍展示预选的网页工具。
   await page.goto("/admin/agent-definitions/agent_research");
-  await expect(page.getByText("3 工具 · 0 Skill")).toBeVisible();
-  await expect(page.getByText(/另预选 1 项未生效/u)).toBeVisible();
-  await saveScreenshot(page, info, "10-agent-overview-platform-off-desktop.png");
+  await expect(page.getByText("3 项可用", { exact: true })).toBeVisible();
+  await expect(page.getByText("读取网页 · 暂不生效")).toBeVisible();
+  await saveScreenshot(page, info, "10-agent-summary-platform-off-desktop.png");
 
   // 点击「前往配置网页工具」可正确跳转到 /admin/web-tools
   await page.goto("/admin/agent-definitions/agent_research?tab=tools");

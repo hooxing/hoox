@@ -187,7 +187,6 @@ describe("Agent 编辑页网页工具配置", () => {
     const onSave = vi.fn(async () => undefined);
     const view = render(
       <AgentDefinitionEditor
-        mode="tools"
         initial={{
           ...revision.content,
           tools: {
@@ -239,7 +238,7 @@ describe("Agent 编辑页网页工具配置", () => {
     const onOpenWebTools = vi.fn();
     const view = render(
       <AgentDefinitionEditor
-        mode="create"
+        creating
         initial={{
           ...revision.content,
           tools: {
@@ -273,7 +272,7 @@ describe("Agent 编辑页网页工具配置", () => {
     expect(onOpenWebTools).toHaveBeenCalledOnce();
   });
 
-  it("Agent 概览页在平台关闭网页工具或未选搜索供应商时仅将生效工具计入 KPI 与标签角标", async () => {
+  it("Agent 配置摘要只将生效的网页工具计入可用数量，并说明未生效原因", async () => {
     const api = agentApiFixture();
     const configuredRevision: AgentRevisionDto = {
       ...revision,
@@ -302,10 +301,10 @@ describe("Agent 编辑页网页工具配置", () => {
       />,
     );
     await settle();
-    expect(offView.textContent).toContain("2 工具 · 0 Skill");
-    expect(offView.textContent).not.toContain("4 工具 · 0 Skill");
-    expect(offView.textContent).toContain("另预选 2 项未生效");
-    expect(offView.textContent).toContain("已预选搜索网页、读取网页（平台未启用）");
+    expect(offView.textContent).toContain("2 项可用");
+    expect(offView.textContent).toContain("平台尚未启用网页工具");
+    expect(offView.textContent).toContain("搜索网页 · 暂不生效");
+    expect(offView.textContent).toContain("读取网页 · 暂不生效");
 
     const fetchOnlyView = render(
       <AgentDefinitionsPage
@@ -325,9 +324,8 @@ describe("Agent 编辑页网页工具配置", () => {
       />,
     );
     await settle();
-    expect(fetchOnlyView.textContent).toContain("3 工具 · 0 Skill");
-    expect(fetchOnlyView.textContent).toContain(
-      "含读取网页 · 已预选搜索网页（平台未选搜索供应商）",
-    );
+    expect(fetchOnlyView.textContent).toContain("3 项可用");
+    expect(fetchOnlyView.textContent).toContain("搜索网页 · 暂不生效");
+    expect(fetchOnlyView.textContent).not.toContain("读取网页 · 暂不生效");
   });
 });

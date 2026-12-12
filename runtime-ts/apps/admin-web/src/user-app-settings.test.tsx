@@ -483,7 +483,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
       <AgentDefinitionsPage
         api={api}
         evaluationRedesignApi={evaluationApi}
-        destination={{ kind: "detail", id: legalDefinition.id }}
+        destination={{ kind: "detail", id: legalDefinition.id, initialTab: "delivery" }}
         userAppSettings={{
           enabled: true,
           boundAgentDefinitionId: legalDefinition.id,
@@ -494,10 +494,8 @@ describe("P3 后台用户端设置与导航收敛", () => {
         onBack={vi.fn()}
       />,
     );
-    // 就绪信号：详情卡片「交付状态」已渲染，且「停用 Agent」入口可用。
     await waitForAssertion(() => {
-      expect(container.textContent).toContain("用户端使用中");
-      expect(container.textContent).toContain("交付状态");
+      expect(container.querySelector(".agent-delivery-channels")?.textContent).toContain("使用中");
       findButton(container, "停用 Agent");
     });
     act(() => findButton(container, "停用 Agent").click());

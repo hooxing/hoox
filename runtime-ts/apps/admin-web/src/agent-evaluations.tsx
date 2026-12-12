@@ -18,7 +18,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useState } from "react";
 import { agentSessionKey } from "./agent-harness.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -205,6 +205,7 @@ interface AgentInlineEvaluationPanelProps {
   readonly definitionId: string;
   readonly agentName: string;
   readonly currentRevisionId?: string | undefined;
+  readonly initialRevisionId?: string | undefined;
   readonly latestDraft?: AgentRevisionSummaryItem | undefined;
   readonly revisions: readonly AgentRevisionSummaryItem[];
   readonly definitionRevoked: boolean;
@@ -260,6 +261,7 @@ function AgentInlineEvaluationForm({
   definitionId,
   agentName,
   currentRevisionId,
+  initialRevisionId,
   latestDraft,
   revisions,
   definitionRevoked,
@@ -286,6 +288,7 @@ function AgentInlineEvaluationForm({
   const revisionMap = useMemo(() => buildRevisionLabelMap(revisions), [revisions]);
 
   const defaultRevisionId =
+    testableRevisions.find((item) => item.id === initialRevisionId)?.id ??
     latestDraft?.id ??
     (currentRevisionId && testableRevisions.some((item) => item.id === currentRevisionId)
       ? currentRevisionId
@@ -296,6 +299,7 @@ function AgentInlineEvaluationForm({
   const [selectedRevisionId, setSelectedRevisionId] = useState<string>(defaultRevisionId);
   const [selectedSuiteId, setSelectedSuiteId] = useState<string>("");
   const [maxConcurrency, setMaxConcurrency] = useState<number>(4);
+  const concurrencyId = useId();
   const [launchedSuiteIds, setLaunchedSuiteIds] = useState<readonly string[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>();
   const [revFilter, setRevFilter] = useState<string>("all");
@@ -704,43 +708,45 @@ function AgentInlineEvaluationForm({
                 </div>
               </div>
 
+              <details className="agent-eval-advanced">
+                <summary>{t("advancedSettings")}</summary>
+                <label className="agent-eval-concurrency-label" htmlFor={concurrencyId}>
+                  {t("maxConcurrency")}
+                  <InputNumber
+                    id={concurrencyId}
+                    size="small"
+                    min={1}
+                    max={32}
+                    value={maxConcurrency}
+                    onChange={(value) => setMaxConcurrency(value ?? 4)}
+                    style={{ width: 64 }}
+                  />
+                </label>
+              </details>
+
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
                   {executionNotice ?? t("realExecutionNotice")}
                 </Typography.Text>
-                <Space size={8} wrap>
-                  <span className="agent-eval-concurrency-label">
-                    {t("concurrency")}
-                    <InputNumber
-                      aria-label={t("maxConcurrency")}
-                      size="small"
-                      min={1}
-                      max={32}
-                      value={maxConcurrency}
-                      onChange={(value) => setMaxConcurrency(value ?? 4)}
-                      style={{ width: 64 }}
-                    />
-                  </span>
-                  <Button
-                    type="primary"
-                    loading={launchMutation.isPending}
-                    disabled={!canLaunchSelected || writeLocked}
-                    title={
-                      suiteDetail && !suiteDetail.permissions.canLaunch
-                        ? t("noPermissionRunSuite")
-                        : suiteDetail && suiteDetail.caseCount === 0
-                          ? t("suiteHasNoCases")
-                          : undefined
-                    }
-                    onClick={() => {
-                      setLaunchError(undefined);
-                      setLaunchNotice(undefined);
-                      launchMutation.mutate();
-                    }}
-                  >
-                    {t("startEvaluation")}
-                  </Button>
-                </Space>
+                <Button
+                  type="primary"
+                  loading={launchMutation.isPending}
+                  disabled={!canLaunchSelected || writeLocked}
+                  title={
+                    suiteDetail && !suiteDetail.permissions.canLaunch
+                      ? t("noPermissionRunSuite")
+                      : suiteDetail && suiteDetail.caseCount === 0
+                        ? t("suiteHasNoCases")
+                        : undefined
+                  }
+                  onClick={() => {
+                    setLaunchError(undefined);
+                    setLaunchNotice(undefined);
+                    launchMutation.mutate();
+                  }}
+                >
+                  {t("startEvaluation")}
+                </Button>
               </div>
 
               {launchNotice && (

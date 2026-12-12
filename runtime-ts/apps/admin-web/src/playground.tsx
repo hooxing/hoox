@@ -2,10 +2,11 @@ import { displayError } from "./admin-error-message.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
-import type { AdminAgentDefinitionList } from "@hoox/protocol";
+import type { AdminAgentDefinitionList, AdminAgentRevisionHistory } from "@hoox/protocol";
+import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Input, Spin } from "antd";
-import { type FormEvent, useId, useRef, useState } from "react";
-import { agentStatusLabels, useAgentDefinitions, useAgentHistory } from "./agent-definitions.js";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { agentSessionKey, useAgentSessionIdentity } from "./agent-harness.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { startPlaygroundRun, type PlaygroundReceipt } from "./playground-api.js";
 import { RunExplorerDetail } from "./run-explorer.js";
@@ -18,7 +19,12 @@ type PlaygroundProps = {
 
 export function PlaygroundPage({ agentApi, runApi }: PlaygroundProps) {
   const { t } = useAdminCopy();
-  const list = useAgentDefinitions(agentApi);
+  const { session } = useAgentSessionIdentity(agentApi);
+  const list = useQuery({
+    queryKey: agentSessionKey(session, "definitions"),
+    queryFn: () => agentApi.listAgentDefinitions(),
+    gcTime: 0,
+  });
   if (list.isError)
     return (
       <Alert
@@ -32,80 +38,41 @@ export function PlaygroundPage({ agentApi, runApi }: PlaygroundProps) {
   if (!list.data.canManage)
     return <Alert type="warning" showIcon title={t("playgroundAdminsOnly")} />;
   if (!list.data.items.length) return <Empty description={t("noAgentsToTry")} />;
-  return <PlaygroundWorkspace agentApi={agentApi} runApi={runApi} items={list.data.items} />;
+  return (
+    <div className="admin-page agent-page-wide workspace-page playground-page">
+      <WorkspacePageHead title="Playground" description={t("playgroundIntro")} />
+      <StandalonePlayground agentApi={agentApi} runApi={runApi} items={list.data.items} />
+    </div>
+  );
 }
 
-function PlaygroundWorkspace({
+function StandalonePlayground({
   agentApi,
   runApi,
   items,
 }: PlaygroundProps & { readonly items: AdminAgentDefinitionList["items"] }) {
   const { t } = useAdminCopy();
-  const messageId = useId();
+  const { session } = useAgentSessionIdentity(agentApi);
   const [definitionId, setDefinitionId] = useState("");
   const [revisionId, setRevisionId] = useState("");
-  const [message, setMessage] = useState("");
-  const [mocksJson, setMocksJson] = useState("{}");
-  const [accepted, setAccepted] = useState<{ receipt: PlaygroundReceipt; version: string }>();
-  const [error, setError] = useAdminNotice();
-  const [busy, setBusy] = useState(false);
-  const key = useRef<string | undefined>(undefined);
-  const history = useAgentHistory(agentApi, definitionId);
-  const revision = history.data?.items.find(
-    (item) => item.id === revisionId && item.status !== "revoked",
-  );
-  let mocks: Readonly<Record<string, unknown>> | undefined;
-  try {
-    const parsed: unknown = JSON.parse(mocksJson);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      mocks = parsed as Readonly<Record<string, unknown>>;
-    }
-  } catch {
-    mocks = undefined;
-  }
-  const ready =
-    !busy &&
-    !history.isError &&
-    revision !== undefined &&
-    message.trim() !== "" &&
-    mocks !== undefined;
-
-  function resetSubmission() {
-    key.current = undefined;
-    setError(undefined);
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!ready) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      // 响应丢失时沿用同一键；修改输入或成功受理后再生成新键。
-      key.current ??= crypto.randomUUID();
-      if (mocks === undefined) return;
-      const result = await startPlaygroundRun(
-        { definitionId, revisionId, message, mocks },
-        key.current,
-      );
-      setAccepted({
-        receipt: result,
-        version: t("agentVersionLabel", revision.displayName, revision.revision),
-      });
-      setMessage("");
-      key.current = undefined;
-    } catch (reason) {
-      setError(errorNotice(reason, adminNotice("runStartError")));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const history = useQuery({
+    queryKey: agentSessionKey(session, "history", definitionId),
+    queryFn: () => agentApi.listAgentRevisions(definitionId),
+    enabled: definitionId !== "",
+    gcTime: 0,
+  });
 
   return (
-    <div className="admin-page agent-page-wide workspace-page playground-page">
-      <WorkspacePageHead title="Playground" description={t("playgroundIntro")} />
-      <div className="playground-workspace">
-        <div className="admin-card playground-form" onChange={resetSubmission}>
+    <PlaygroundWorkspace
+      key={session}
+      definitionId={definitionId}
+      revision={history.data?.items.find(
+        (item) => item.id === revisionId && item.status !== "revoked",
+      )}
+      runApi={runApi}
+      disabled={history.isError}
+      selectors={(busy) => (
+        <>
           <label className="agent-field">
             <span>Agent</span>
             <select
@@ -144,7 +111,7 @@ function PlaygroundWorkspace({
               </option>
               {history.data?.items.map((item) => (
                 <option key={item.id} value={item.id} disabled={item.status === "revoked"}>
-                  {t("versionOptionLabel", item.revision, agentStatusLabels(t)[item.status])}
+                  {t("versionOptionLabel", item.revision, t(item.status))}
                 </option>
               ))}
             </select>
@@ -156,65 +123,147 @@ function PlaygroundWorkspace({
               action={<Button onClick={() => void history.refetch()}>{t("retry")}</Button>}
             />
           )}
+        </>
+      )}
+    />
+  );
+}
+
+export function PlaygroundWorkspace({
+  definitionId,
+  revision,
+  runApi,
+  disabled,
+  showMocks = true,
+  selectors,
+  startRun = startPlaygroundRun,
+}: {
+  readonly definitionId: string;
+  readonly revision: AdminAgentRevisionHistory["items"][number] | undefined;
+  readonly runApi: RunExplorerApiContract;
+  readonly disabled: boolean;
+  readonly showMocks?: boolean;
+  readonly selectors: (busy: boolean) => ReactNode;
+  readonly startRun?: typeof startPlaygroundRun;
+}) {
+  const { t } = useAdminCopy();
+  const messageId = useId();
+  const mocksId = useId();
+  const [message, setMessage] = useState("");
+  const [mocksJson, setMocksJson] = useState("{}");
+  const [accepted, setAccepted] = useState<{ receipt: PlaygroundReceipt; version: string }>();
+  const [error, setError] = useAdminNotice();
+  const [busy, setBusy] = useState(false);
+  const submission = useRef<{ target: string; key: string } | undefined>(undefined);
+  let mocks: Readonly<Record<string, unknown>> | undefined;
+  try {
+    const parsed: unknown = JSON.parse(showMocks ? mocksJson : "{}");
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      mocks = parsed as Readonly<Record<string, unknown>>;
+    }
+  } catch {
+    mocks = undefined;
+  }
+  const ready =
+    !busy && !disabled && revision !== undefined && message.trim() !== "" && mocks !== undefined;
+
+  function resetSubmission() {
+    submission.current = undefined;
+    setError(undefined);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ready || mocks === undefined) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      // 响应丢失时沿用同一键；修改输入或成功受理后再生成新键。
+      const target = JSON.stringify([definitionId, revision.id, showMocks]);
+      if (submission.current?.target !== target) {
+        submission.current = { target, key: crypto.randomUUID() };
+      }
+      const result = await startRun(
+        { definitionId, revisionId: revision.id, message, mocks },
+        submission.current.key,
+      );
+      setAccepted({
+        receipt: result,
+        version: t("agentVersionLabel", revision.displayName, revision.revision),
+      });
+      setMessage("");
+      submission.current = undefined;
+    } catch (reason) {
+      setError(errorNotice(reason, adminNotice("runStartError")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="playground-workspace">
+      <div className="admin-card playground-form" onChange={resetSubmission}>
+        {selectors(busy)}
+        {showMocks && (
           <details className="playground-advanced">
             <summary>{t("advancedSettings")}</summary>
-            <label className="agent-field" htmlFor="playground-mocks">
+            <label className="agent-field" htmlFor={mocksId}>
               <span>{t("mockToolResults")}</span>
               <Input.TextArea
-                id="playground-mocks"
+                id={mocksId}
                 rows={6}
                 spellCheck={false}
                 value={mocksJson}
                 disabled={busy}
                 onChange={(event) => setMocksJson(event.target.value)}
-                aria-describedby="playground-mocks-help"
+                aria-describedby={`${mocksId}-help`}
               />
             </label>
-            <p id="playground-mocks-help" className="playground-note">
+            <p id={`${mocksId}-help`} className="playground-note">
               {t("mockToolResultsHint")}
             </p>
           </details>
-          {mocks === undefined && <Alert type="error" showIcon title={t("mockConfigInvalid")} />}
-        </div>
-        <aside className="playground-trace" aria-label={t("executionTrace")}>
-          {accepted ? (
-            <>
-              <p className="playground-trace-caption" role="status">
-                {accepted.version}
-              </p>
-              <RunExplorerDetail
-                key={`${accepted.receipt.tenantId}/${accepted.receipt.runId}`}
-                api={runApi}
-                tenantId={accepted.receipt.tenantId}
-                runId={accepted.receipt.runId}
-                live
-              />
-            </>
-          ) : null}
-        </aside>
-        <form
-          id="playground-run"
-          className="admin-card playground-composer"
-          onSubmit={(event) => void submit(event)}
-          onChange={resetSubmission}
-        >
-          <label className="agent-field" htmlFor={messageId}>
-            <Input.TextArea
-              id={messageId}
-              aria-label={t("userMessage")}
-              rows={2}
-              placeholder={t("userMessagePlaceholder")}
-              value={message}
-              disabled={busy}
-              onChange={(event) => setMessage(event.target.value)}
-            />
-          </label>
-          {error && <Alert type="error" showIcon title={error} />}
-          <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
-            {t("startRun")}
-          </Button>
-        </form>
+        )}
+        {mocks === undefined && <Alert type="error" showIcon title={t("mockConfigInvalid")} />}
       </div>
+      <aside className="playground-trace" aria-label={t("executionTrace")}>
+        {accepted ? (
+          <>
+            <p className="playground-trace-caption" role="status">
+              {accepted.version}
+            </p>
+            <RunExplorerDetail
+              key={`${accepted.receipt.tenantId}/${accepted.receipt.runId}`}
+              api={runApi}
+              tenantId={accepted.receipt.tenantId}
+              runId={accepted.receipt.runId}
+              live
+            />
+          </>
+        ) : null}
+      </aside>
+      <form
+        id="playground-run"
+        className="admin-card playground-composer"
+        onSubmit={(event) => void submit(event)}
+        onChange={resetSubmission}
+      >
+        <label className="agent-field" htmlFor={messageId}>
+          <Input.TextArea
+            id={messageId}
+            aria-label={t("userMessage")}
+            rows={2}
+            placeholder={t("userMessagePlaceholder")}
+            value={message}
+            disabled={busy}
+            onChange={(event) => setMessage(event.target.value)}
+          />
+        </label>
+        {error && <Alert type="error" showIcon title={error} />}
+        <Button type="primary" htmlType="submit" loading={busy} disabled={!ready}>
+          {t("startRun")}
+        </Button>
+      </form>
     </div>
   );
 }

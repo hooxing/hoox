@@ -38,11 +38,28 @@
 
 ### Demo 公网入口
 
-默认公开地址为 `https://hoox.aisay.cc`。`hooxing.cv`、`www.hooxing.cv` 和 `hoox.hooxing.cv` 的根地址打开官网，`app.hooxing.cv` 和 `admin.hooxing.cv` 的根地址在本域跳到 `/app` 和 `/admin/`。六个域名共用 HTTPS 路由，各自建立浏览器登录态。
+官网主地址为 `https://hooxing.cv`，用户端入口为 `https://app.hooxing.cv`，后台入口为 `https://admin.hooxing.cv`。两个应用入口在各自域名内跳转到现有的 `/app` 和 `/admin/` 路由。`www.hooxing.cv` 和 `hoox.hooxing.cv` 也提供官网，备用域名 `https://hoox.aisay.cc` 保留同站路径。各域名独立建立浏览器登录态。
 
-发布前，在 `/etc/letsencrypt/live/hooxing.cv/` 准备覆盖五个别名的 `fullchain.pem` 和 `privkey.pem`，由证书续期流程重载 Nginx。`hoox.aisay.cc` 使用独立证书。发布脚本在切换配置前检查两张证书文件，并从服务器回环地址验证入口、内部路由隔离与后台鉴权。
+主域名和四个子域名使用 `/etc/letsencrypt/live/hooxing.cv/` 的 `fullchain.pem` 和 `privkey.pem`。备用域名使用 `/etc/letsencrypt/live/hoox.aisay.cc/` 的同名文件。证书续期后重载 Nginx。已启用第三方登录时，在供应商侧登记各登录域名的 `/api/auth/callback/<provider>` 回调。
 
-在 `/opt/hoox-demo/shared/api.env` 按 [Demo API 配置样例](../../deploy/demo/api.env.example) 设置 `BETTER_AUTH_TRUSTED_ORIGINS`。API 和后台的 `DEMO_PUBLIC_ORIGIN` 使用 `https://hoox.aisay.cc` 生成默认公开链接（含团队邀请邮件）。已有第三方登录的部署需要在供应商侧登记各域名的 `/api/auth/callback/<provider>` 回调。Demo 的同源对象桶按访问域名签发下载地址。
+发布工作流设置 `HOOX_DEMO_DOMAIN=hooxing.cv`。在 `/opt/hoox-demo/shared` 的配置文件中设置以下字段。API 使用用户端 origin 生成邮件中的 `/join` 链接。后台使用同一 origin 判断邮件邀请是否就绪，缺省时报告邮件邀请未就绪，后台其它功能仍可使用。
+
+| 文件 | 变量 | 值 |
+| --- | --- | --- |
+| `api.env`、`admin-control.env` | `DEMO_PUBLIC_ORIGIN` | `https://app.hooxing.cv` |
+| `api.env` | `BETTER_AUTH_TRUSTED_ORIGINS` | `https://hooxing.cv,https://www.hooxing.cv,https://hoox.hooxing.cv,https://app.hooxing.cv,https://admin.hooxing.cv,https://hoox.aisay.cc` |
+
+使用本机 path-style MinIO 时，`S3_PUBLIC_ENDPOINT` 可以使用任一已列出的 Demo HTTPS origin，下载按访问域名签名。使用外部 S3 或 OSS 时，沿用对象存储提供的 `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`、`S3_FORCE_PATH_STYLE` 和桶配置，外部下载地址按配置的对象存储域名签名。
+
+切换前，将候选版本的 `deploy/demo/` 放入 `/opt/hoox-demo/releases/domain-preflight/`，将线上 `shared/*.env` 复制到受限的暂存目录并填写上表。使用发布账号运行以下预检。成功后备份并替换线上两个 env 文件，再合并触发部署，运行中的容器由发布流程接管。
+
+```sh
+RELEASE_ID=domain-preflight HOOX_DEMO_DOMAIN=hooxing.cv \
+  bash /opt/hoox-demo/releases/domain-preflight/remote-deploy.sh \
+  --preflight-only /opt/hoox-demo/shared-domain-staging
+```
+
+发布时会再次核对域名配置、证书链和 Nginx 候选配置，失败即停止。切换后从服务器回环验证各域名入口、内部路由隔离和后台鉴权。页面链接配置见 [Web 构建与部署说明](../../runtime-ts/apps/web/README.md)。
 
 ## 秘密分片与共享密钥
 

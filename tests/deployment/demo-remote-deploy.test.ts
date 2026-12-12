@@ -26,6 +26,15 @@ afterEach(() => {
 });
 
 const webhookKey = "webhook-root-placeholder-at-least-32-bytes";
+const publicOrigins = [
+  "hooxing.cv",
+  "www.hooxing.cv",
+  "hoox.hooxing.cv",
+  "app.hooxing.cv",
+  "admin.hooxing.cv",
+  "hoox.aisay.cc",
+].map((host) => `https://${host}`);
+const demoPublicOrigin = "DEMO_PUBLIC_ORIGIN=https://app.hooxing.cv\n";
 const s3Configuration = [
   "S3_ENDPOINT=http://127.0.0.1:19000",
   "S3_BUCKET=agent-runtime-demo",
@@ -46,7 +55,15 @@ const webhookFiles = {
     "DATABASE_WEBHOOK_DISPATCHER_ROLE=hoox_demo_webhook_dispatcher\nDATABASE_WEBHOOK_DISPATCHER_PASSWORD=placeholder-password\nDATABASE_TRAJECTORY_DIRECTORY_ROLE=trajectory_directory\nDATABASE_TRAJECTORY_DIRECTORY_PASSWORD=directory-placeholder\n",
   migration:
     "DATABASE_WEBHOOK_DISPATCHER_ROLE=hoox_demo_webhook_dispatcher\nDATABASE_TRAJECTORY_DIRECTORY_ROLE=trajectory_directory\n",
-  api: `WEBHOOK_SECRET_ENCRYPTION_KEY=${webhookKey}\n`,
+  api: [
+    demoPublicOrigin.trimEnd(),
+    "S3_ENDPOINT=http://127.0.0.1:19000",
+    "S3_PUBLIC_ENDPOINT=https://hooxing.cv",
+    "S3_FORCE_PATH_STYLE=true",
+    `BETTER_AUTH_TRUSTED_ORIGINS=${publicOrigins.join(",")}`,
+    `WEBHOOK_SECRET_ENCRYPTION_KEY=${webhookKey}`,
+    "",
+  ].join("\n"),
   scheduler:
     s3Configuration +
     [
@@ -108,7 +125,7 @@ function baseSharedEnvFiles(): Record<string, string> {
     "infra.env": `POSTGRES_USER=test_user\nPOSTGRES_DB=test_db\nDATABASE_SCHEMA=test_schema\n${webhookFiles.infra}`,
     "migration.env": webhookFiles.migration,
     "api.env": webhookFiles.api,
-    "admin-control.env": `${s3Configuration}DEV_ADMIN_CONTROL_TOKEN=test-placeholder-token-with-at-least-32-characters\n`,
+    "admin-control.env": `${s3Configuration}${demoPublicOrigin}DEV_ADMIN_CONTROL_TOKEN=test-placeholder-token-with-at-least-32-characters\n`,
     "scheduler.env": webhookFiles.scheduler,
     "worker.env": "",
     "demo-account.env": "DEMO_ACCOUNT_EMAIL=demo@example.invalid\n",
@@ -219,7 +236,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   it.each([
     ["alias-chain-missing", "fullchain.pem"],
     ["alias-key-missing", "privkey.pem"],
-  ])("缺少别名证书文件时保留线上配置（%s）", (mode, file) => {
+  ])("缺少主域名证书文件时保留线上配置（%s）", (mode, file) => {
     const result = deploy(mode);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain(`/etc/letsencrypt/live/hooxing.cv/${file}`);
@@ -227,6 +244,92 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
     expect(readFileSync(join(result.root, "nginx-https"), "utf8")).toBe("old shared routes\n");
     expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe("old token config\n");
+  });
+
+  it.each([
+    ["certificate-host-mismatch", 2, "Demo Nginx TLS 证书链或域名校验失败：admin.hooxing.cv"],
+    ["nginx-preflight-failure", 2, "Demo Nginx 候选配置预检失败"],
+  ])("候选 TLS 或 Nginx 配置无效时在接管前停止（%s）", (mode, code, diagnostic) => {
+    const result = deploy(mode);
+    expect(result.status).toBe(code);
+    expect(result.stderr).toContain(diagnostic);
+    expect(result.log).not.toMatch(/docker|nginx (install|reload|restore)/u);
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
+  });
+
+  it("fs.protected_regular=2 时 Nginx PID 和备份写入私有目录内的未创建文件", () => {
+    const result = deploy("protected-regular");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toContain("nginx preflight pid\n");
+    expect(result.log.match(/^nginx backup destination$/gmu)).toHaveLength(3);
+    expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
+  });
+
+  it.each([
+    ["api.env", "DEMO_PUBLIC_ORIGIN", "https://hoox.aisay.cc"],
+    ["admin-control.env", "DEMO_PUBLIC_ORIGIN", "https://hooxing.cv"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "https://other.example.invalid"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "https://hooxing.cv,https://www.hooxing.cv"],
+    ["api.env", "BETTER_AUTH_TRUSTED_ORIGINS", publicOrigins.slice(0, -1).join(",")],
+    ["api.env", "BETTER_AUTH_TRUSTED_ORIGINS", `${publicOrigins.join(",")},https://*.hooxing.cv`],
+    [
+      "api.env",
+      "BETTER_AUTH_TRUSTED_ORIGINS",
+      `${publicOrigins.join(",")},https://hooxing.cv www.hooxing.cv`,
+    ],
+  ])("%s 的 %s 域名配置不符时停止发布", (file, key, value) => {
+    const env = baseSharedEnvFiles()[file] as string;
+    const configuration = env.replace(new RegExp(`^${key}=.*$`, "mu"), `${key}=${value}`);
+    const result = deploy("success", undefined, { [file]: configuration });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(key);
+    expect(result.log).toBe("");
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+  });
+
+  it("同源 MinIO 公开入口允许使用任一 Demo 域名", () => {
+    const apiEnv = webhookFiles.api.replace(
+      "S3_PUBLIC_ENDPOINT=https://hooxing.cv",
+      "S3_PUBLIC_ENDPOINT=https://hoox.aisay.cc",
+    );
+    const result = deploy("success", undefined, { "api.env": apiEnv });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("外部 OSS 的 virtual-hosted 配置通过部署预检并原样交给 API", () => {
+    const ossEndpoint = "https://s3.oss-ap-northeast-2.aliyuncs.com";
+    const apiEnv = webhookFiles.api
+      .replace("S3_ENDPOINT=http://127.0.0.1:19000", `S3_ENDPOINT=${ossEndpoint}`)
+      .replace("S3_PUBLIC_ENDPOINT=https://hooxing.cv", `S3_PUBLIC_ENDPOINT=${ossEndpoint}`)
+      .replace("S3_FORCE_PATH_STYLE=true", "S3_FORCE_PATH_STYLE=false");
+    const configuration = `${apiEnv}S3_BUCKET=demo-fixture\n`;
+    const result = deploy("success", undefined, { "api.env": configuration });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(result.root, "shared/api.env"), "utf8")).toBe(configuration);
+  });
+
+  it("可以在更新线上共享配置前仅预检暂存文件", () => {
+    const result = deploy(
+      "success",
+      (root) => {
+        mkdirSync(join(root, "staged"));
+        for (const [file, env] of Object.entries(baseSharedEnvFiles())) {
+          writeFileSync(join(root, "staged", file), env);
+        }
+        writeFileSync(join(root, "shared/api.env"), "DEMO_PUBLIC_ORIGIN=https://hoox.aisay.cc\n");
+      },
+      {},
+      { MOCK_PREFLIGHT_ONLY: "1" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("预检通过");
+    expect(result.log).not.toMatch(/docker|nginx (install|reload|restore)/u);
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(readFileSync(join(result.root, "shared/api.env"), "utf8")).toBe(
+      "DEMO_PUBLIC_ORIGIN=https://hoox.aisay.cc\n",
+    );
+    expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
   });
 
   it("生成两张 TLS 证书共用的路由并逐个核对公网别名", () => {
@@ -237,13 +340,13 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(site.match(/include \/etc\/nginx\/hoox-demo-https\.conf;/gu)).toHaveLength(2);
     expect(site).toContain("ssl_certificate /etc/letsencrypt/live/hoox.aisay.cc/fullchain.pem;");
     expect(site).toContain("ssl_certificate /etc/letsencrypt/live/hooxing.cv/fullchain.pem;");
-    for (const host of [
-      "hooxing.cv",
-      "www.hooxing.cv",
-      "hoox.hooxing.cv",
-      "app.hooxing.cv",
-      "admin.hooxing.cv",
-    ]) {
+    expect(site).toContain("default hooxing.cv;");
+    expect(site).toContain(
+      "server_name hooxing.cv www.hooxing.cv hoox.hooxing.cv app.hooxing.cv admin.hooxing.cv;",
+    );
+    expect(site).toContain("server_name hoox.aisay.cc;");
+    for (const origin of publicOrigins) {
+      const host = new URL(origin).hostname;
       expect(site).toContain(`${host} $host;`);
       expect(result.log).toContain(`ingress http://${host}/\n`);
       for (const path of [
@@ -257,6 +360,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
         expect(result.log).toContain(`ingress https://${host}${path}\n`);
       }
     }
+    expect(routes).toContain("proxy_set_header X-Hoox-Public-Origin https://hooxing.cv;");
     expect(routes).toContain("location ^~ /agent-runtime-demo/");
     expect(site + routes).not.toContain("@@");
   });
@@ -843,7 +947,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     ["scheduler.env", webhookFiles.scheduler.replace("/test_db", "/other_db"), "scheduler.env"],
     [
       "api.env",
-      "WEBHOOK_SECRET_ENCRYPTION_KEY=different-key-placeholder-at-least-32-bytes\n",
+      webhookFiles.api.replace(webhookKey, "different-key-placeholder-at-least-32-bytes"),
       "api.env",
     ],
   ])("Scheduler 配置 %s 缺失或不一致时在任何发布动作前失败", (file, value, message) => {

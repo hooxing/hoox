@@ -99,6 +99,7 @@ import {
   type UpdateUserAppSettingsInput,
   USER_APP_FALLBACK_AGENT_ID,
   type UserAppSettingsDto,
+  userAppHref,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
 import {
@@ -637,7 +638,7 @@ function SessionAgentDefinitionsPage({
             {boundAgentName}
             {boundAgentRevision !== undefined && t("versionParen", boundAgentRevision)}
             {effectiveUserApp.enabled && (
-              <a className="agent-summary-link" href="/app">
+              <a className="agent-summary-link" href={userAppHref()}>
                 {t("openUserApp")}
               </a>
             )}
@@ -2245,7 +2246,7 @@ function AgentHistory({
 
         <Space wrap className="agent-head-actions">
           {!isEditing && isLiveInUserApp && (
-            <Button href="/app">
+            <Button href={userAppHref()}>
               {t("openUserAppTrailing")}
               <ExportOutlined />
             </Button>
@@ -2469,7 +2470,7 @@ function AgentHistory({
           <Space wrap size={8}>
             {isLiveInUserApp ? (
               <>
-                <Button size="small" href="/app">
+                <Button size="small" href={userAppHref()}>
                   {t("openUserAppTrailing")}
                   <ExportOutlined />
                 </Button>
@@ -2925,7 +2926,7 @@ function AgentHistory({
                           {t === zh ? "。" : "."}
                         </p>
                         <Space wrap size={6}>
-                          <Button size="small" href="/app">
+                          <Button size="small" href={userAppHref()}>
                             {t("openUserAppTrailing")}
                             <ExportOutlined />
                           </Button>
@@ -3046,7 +3047,7 @@ function AgentHistory({
                 title={t("userAppWelcomePreview")}
                 extra={
                   isLiveInUserApp ? (
-                    <Button size="small" type="link" href="/app">
+                    <Button size="small" type="link" href={userAppHref()}>
                       {t("openUserAppTrailing")}
                       <ExportOutlined />
                     </Button>

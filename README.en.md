@@ -24,9 +24,9 @@
 
 <p align="center">
   <strong>English</strong> · <a href="README.md">简体中文</a> ·
-  <a href="https://hoox.aisay.cc/">Website (ZH)</a> ·
-  <a href="https://hoox.aisay.cc/app">Live Demo</a> ·
-  <a href="https://hoox.aisay.cc/admin/">Admin Console</a> (sign-up required, API origin <code>https://hoox.aisay.cc/api</code>) ·
+  <a href="https://hooxing.cv/">Website (ZH)</a> ·
+  <a href="https://app.hooxing.cv/">Live Demo</a> ·
+  <a href="https://admin.hooxing.cv/">Admin Console</a> (sign-up required, API origin <code>https://hooxing.cv/api</code>) ·
   <a href="docs/README.md">Docs (ZH)</a> ·
   <a href="https://github.com/hooxing/hoox/discussions">Discussions</a>
 </p>

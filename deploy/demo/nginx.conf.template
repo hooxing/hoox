@@ -23,7 +23,17 @@ map "$hoox_demo_cli_token_format:$hoox_demo_cli_method:$hoox_demo_cli_uri" $hoox
 }
 map $host $hoox_demo_host {
     default @@DOMAIN@@;
-    @@ALIASES_HOST_MAP@@
+    @@HOST_MAP@@
+}
+
+map $hoox_demo_host $hoox_demo_user_origin {
+    default "";
+    ~^(?:(?:www|hoox|app|admin)\.)?hooxing\.cv$ https://app.hooxing.cv;
+}
+
+map $hoox_demo_host $hoox_demo_admin_origin {
+    default "";
+    ~^(?:(?:www|hoox|app|admin)\.)?hooxing\.cv$ https://admin.hooxing.cv;
 }
 
 map "$hoox_demo_host:$uri" $hoox_demo_root_redirect {
@@ -35,7 +45,7 @@ map "$hoox_demo_host:$uri" $hoox_demo_root_redirect {
 server {
     listen 80;
     listen [::]:80;
-    server_name @@DOMAIN@@ @@ALIASES@@;
+    server_name @@CERT_HOSTS@@ @@BACKUP_DOMAIN@@;
     server_tokens off;
 
     location ^~ /.well-known/acme-challenge/ {
@@ -50,19 +60,19 @@ server {
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name @@DOMAIN@@;
+    server_name @@CERT_HOSTS@@;
 
-    ssl_certificate /etc/letsencrypt/live/@@DOMAIN@@/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/@@DOMAIN@@/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/hooxing.cv/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/hooxing.cv/privkey.pem;
     include /etc/nginx/hoox-demo-https.conf;
 }
 
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name @@ALIASES@@;
+    server_name @@BACKUP_DOMAIN@@;
 
-    ssl_certificate /etc/letsencrypt/live/@@ALIAS_CERT@@/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/@@ALIAS_CERT@@/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/@@BACKUP_DOMAIN@@/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/@@BACKUP_DOMAIN@@/privkey.pem;
     include /etc/nginx/hoox-demo-https.conf;
 }

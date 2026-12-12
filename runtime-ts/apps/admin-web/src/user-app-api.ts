@@ -270,9 +270,19 @@ export function isValidOidcIssuerUrl(value: string): boolean {
   }
 }
 
+export function userAppHref(): string {
+  const origin =
+    typeof document !== "undefined" &&
+    document.head.querySelector<HTMLMetaElement>('meta[name="hoox-user-origin"]')?.content;
+  return origin ? `${origin}/` : "/app";
+}
+
 export function publicUserAppUrl(): string {
-  if (typeof window === "undefined" || !window.location?.origin) return "/app";
-  return `${window.location.origin}/app`;
+  const href = userAppHref();
+  if (href === "/app" && typeof window !== "undefined" && window.location?.origin) {
+    return `${window.location.origin}${href}`;
+  }
+  return href;
 }
 
 export const DEFAULT_ADMIN_USER_APP_FEATURES: UserAppFeatures = Object.freeze({

@@ -119,6 +119,7 @@ import {
   createDegradedUserAppSettings,
   type UpdateUserAppSettingsInput,
   type UserAppSettingsDto,
+  userAppHref,
 } from "./user-app-api.js";
 import { UserAppSettingsPage, type UserAppSettingsTab } from "./user-app-settings.js";
 import { WebToolsWorkspace } from "./web-tools-workspace.js";
@@ -1894,7 +1895,7 @@ function AdminPlatform({
             {userAppEnabled ? (
               <a
                 className="platform-workbench-link"
-                href="/app"
+                href={userAppHref()}
                 aria-label={t("openUserApp")}
                 title={t("goToUserAppPath")}
               >

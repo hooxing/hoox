@@ -40,6 +40,7 @@ import {
   type UserAppBoundAgentSummary,
   type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
+  userAppHref,
 } from "./user-app-api.js";
 import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
 import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
@@ -817,7 +818,7 @@ export function UserAppSettingsPage({
                             {copiedUrl ? t("addressCopied") : t("copyAccessUrl")}
                           </Button>
                           <PageAction>
-                            <Button type="primary" href="/app">
+                            <Button type="primary" href={userAppHref()}>
                               {t("openUserAppTrailing")}
                               <ExportOutlined />
                             </Button>

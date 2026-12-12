@@ -3,16 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import { demoDownloadBlobsByHost } from "./file-delivery.js";
 
 describe("Demo 下载域名", () => {
-  const publicOrigin = "https://hoox.example.com";
+  const site = "https://hoox.example.com";
   const alias = "https://app.example.com";
 
   it("按可信别名创建并复用签名客户端", () => {
     const aliasBlobs = {} as BlobStore;
     const create = vi.fn(() => aliasBlobs);
     const lookup = demoDownloadBlobsByHost({
-      publicEndpoint: publicOrigin,
-      publicOrigin,
-      trustedOrigins: [publicOrigin, alias],
+      publicEndpoint: site,
+      trustedOrigins: [alias, site],
       create,
     });
     expect(lookup("unknown.example.com")).toBeUndefined();
@@ -26,8 +25,7 @@ describe("Demo 下载域名", () => {
     const create = vi.fn();
     const lookup = demoDownloadBlobsByHost({
       publicEndpoint: "https://objects.example.com",
-      publicOrigin,
-      trustedOrigins: [publicOrigin, alias],
+      trustedOrigins: [alias, site],
       create,
     });
     expect(lookup("app.example.com")).toBeUndefined();

@@ -11,7 +11,11 @@ import { useEffect, useState } from "react";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { PlatformDate } from "./platform-page.js";
-import { USER_APP_FALLBACK_AGENT_ID, type UserAppSettingsDto } from "./user-app-api.js";
+import {
+  USER_APP_FALLBACK_AGENT_ID,
+  type UserAppSettingsDto,
+  userAppHref,
+} from "./user-app-api.js";
 
 const BUILTIN_AGENT_ID = USER_APP_FALLBACK_AGENT_ID;
 
@@ -365,7 +369,7 @@ export function AdminStartPage({
               {latestPublishedCustomAgent ? (
                 <>
                   {userAppEnabled && (
-                    <Button size="small" type="default" href="/app">
+                    <Button size="small" type="default" href={userAppHref()}>
                       {t("openUserAppTrailing")}
                       <ExportOutlined />
                     </Button>
@@ -400,7 +404,7 @@ export function AdminStartPage({
                     {t("userAppSettings")}
                   </Button>
                   {userAppEnabled && (
-                    <Button size="small" href="/app">
+                    <Button size="small" href={userAppHref()}>
                       {t("openUserAppTrailing")}
                       <ExportOutlined />
                     </Button>
@@ -479,7 +483,7 @@ export function AdminStartPage({
                     </div>
                     <div className="start-agent-actions">
                       {isLiveInUserApp && (
-                        <Button size="small" href="/app">
+                        <Button size="small" href={userAppHref()}>
                           {t("openUserAppTrailing")}
                           <ExportOutlined />
                         </Button>

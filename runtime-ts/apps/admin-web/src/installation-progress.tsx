@@ -1,3 +1,4 @@
+import { userAppHref } from "./user-app-api.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -59,7 +60,7 @@ export function InstallationProgress({
         </button>
         {" · "}
         {userAppEnabled ? (
-          <a href="/app">{t("openUserAppOrLater")}</a>
+          <a href={userAppHref()}>{t("openUserAppOrLater")}</a>
         ) : (
           <Link to="/user-app">{t("goToUserAppSettings")}</Link>
         )}

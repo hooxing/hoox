@@ -93,6 +93,8 @@ describe("Demo 持续部署契约", () => {
     expect(workflow.match(/secrets\.DEMO_GHCR_TOKEN/gu)).toHaveLength(2);
     expect(workflow).not.toContain("secrets.GITHUB_TOKEN");
     expect(workflow).toContain('"https://$HOOX_DEMO_DOMAIN/admin/runs"');
+    expect(workflow).toContain("HOOX_DEMO_DOMAIN: hooxing.cv");
+    expect(workflow).toContain("for host in app.hooxing.cv admin.hooxing.cv;");
     const actions = [...workflow.matchAll(/^\s*uses:\s*([^\s]+)$/gmu)].map((match) => match[1]);
     expect(actions.length).toBeGreaterThan(0);
     expect(actions.every((action) => /@[0-9a-f]{40}$/u.test(action ?? ""))).toBe(true);
@@ -128,7 +130,7 @@ describe("Demo 持续部署契约", () => {
     expect(workflow).toContain("ServerAliveCountMax 3");
     expect(
       workflow.match(/--connect-timeout 10 --max-time 20 --retry-max-time 120/gu),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
   });
 
   it("Demo 镜像构建用户端、后台端及其统一 API", () => {
@@ -439,9 +441,11 @@ describe("Demo 持续部署契约", () => {
     expect(nginx).not.toContain("127.0.0.1:4188");
     expect(nginx).toContain("proxy_pass http://127.0.0.1:19000");
     expect(nginx).not.toContain("DEV_ADMIN_CONTROL_TOKEN");
-    expect(apiExample).toContain("DEMO_PUBLIC_ORIGIN=https://hoox.aisay.cc");
+    expect(apiExample).toContain("DEMO_PUBLIC_ORIGIN=https://app.hooxing.cv");
+    expect(adminExample).toContain("DEMO_PUBLIC_ORIGIN=https://app.hooxing.cv");
+    expect(apiExample).toContain("S3_PUBLIC_ENDPOINT=https://hooxing.cv");
     expect(apiExample).toContain(
-      "BETTER_AUTH_TRUSTED_ORIGINS=https://hoox.aisay.cc,https://hooxing.cv,https://www.hooxing.cv,https://hoox.hooxing.cv,https://app.hooxing.cv,https://admin.hooxing.cv",
+      "BETTER_AUTH_TRUSTED_ORIGINS=https://hooxing.cv,https://www.hooxing.cv,https://hoox.hooxing.cv,https://app.hooxing.cv,https://admin.hooxing.cv,https://hoox.aisay.cc",
     );
     expect(apiExample).toContain("DEMO_ADMIN_USER_ID=user_demo_pending");
     expect(apiExample).toContain("DEV_AUTH_ENABLED=false");

@@ -138,7 +138,6 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
       const downloadBlobsByHost =
         configuration.demoPublicAccessEnabled && configuration.objectStorage.forcePathStyle
           ? demoDownloadBlobsByHost({
-              publicOrigin: configuration.identityAuth.baseURL,
               trustedOrigins: configuration.identityAuth.trustedOrigins,
               publicEndpoint: configuration.objectStorage.publicEndpoint,
               create: createRuntimeBlobs,

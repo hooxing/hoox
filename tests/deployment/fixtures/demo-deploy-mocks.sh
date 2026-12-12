@@ -205,7 +205,7 @@ docker() {
 
 curl() {
   local url="${!#}" host
-  if [[ "$url" =~ ^https?://([^/]+)\.hooxing\.cv/ || "$url" == *://hooxing.cv/* ]]; then
+  if [[ "$url" =~ ^https?://([^/]+)\.hooxing\.cv/ || "$url" == *://hooxing.cv/* || "$url" == *://hoox.aisay.cc/* ]]; then
     host="${url#*://}"
     host="${host%%/*}"
     case "$url" in
@@ -275,7 +275,7 @@ mock_sudo() {
   local bootstrap="$FIXTURE_ROOT/nginx-bootstrap"
   local token="$FIXTURE_ROOT/nginx-token"
   local https="$FIXTURE_ROOT/nginx-https"
-  local source target
+  local source target pid_path pid_dir
   case "$1:$2" in
     test:-f)
       case "$3" in
@@ -287,6 +287,20 @@ mock_sudo() {
         /etc/letsencrypt/live/hooxing.cv/privkey.pem) [[ "$MOCK_MODE" != alias-key-missing ]] ;;
         *) return 0 ;;
       esac ;;
+    openssl:verify)
+      [[ "$MOCK_MODE" != certificate-host-mismatch || "$6" != admin.hooxing.cv ]]
+      ;;
+    nginx:-t)
+      if [[ "${3:-}" == -c ]]; then
+        if [[ "$MOCK_MODE" == protected-regular ]]; then
+          pid_path="$(sed -n 's/^pid "\([^"]*\)";/\1/p' "$4")"
+          pid_dir="${pid_path%/*}"
+          [[ -d "$pid_dir" && "$pid_dir" != "$TMPDIR" && ! -e "$pid_path" ]] || return 77
+          : >"$pid_path"
+          printf 'nginx preflight pid\n' >>"$MOCK_LOG"
+        fi
+        [[ "$MOCK_MODE" != nginx-preflight-failure ]]
+      fi ;;
     cat:*/hoox-demo.conf) command cat "$configuration" ;;
     cat:*/hoox-demo-bootstrap.conf) command cat "$bootstrap" ;;
     cat:*/hoox-demo-admin-token.conf) command cat "$token" ;;
@@ -304,6 +318,10 @@ mock_sudo() {
         command cp "$source" "$token"
       else
         [[ "$3" == "$(id -u)" && "$5" == "$(id -g)" ]] || return 1
+        if [[ "$MOCK_MODE" == protected-regular ]]; then
+          [[ -d "${target%/*}" && "${target%/*}" != "$TMPDIR" && ! -e "$target" ]] || return 77
+          printf 'nginx backup destination\n' >>"$MOCK_LOG"
+        fi
         command install -m "$7" "$source" "$target"
       fi ;;
     install:-m)
@@ -352,4 +370,8 @@ rm() {
   command rm "$@"
 }
 
-source "$DEPLOY_SCRIPT"
+if [[ "${MOCK_PREFLIGHT_ONLY:-}" == 1 ]]; then
+  source "$DEPLOY_SCRIPT" --preflight-only "$FIXTURE_ROOT/staged"
+else
+  source "$DEPLOY_SCRIPT"
+fi

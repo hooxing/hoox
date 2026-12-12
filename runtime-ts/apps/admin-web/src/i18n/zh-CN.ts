@@ -1022,7 +1022,7 @@ export const zhCN = {
   themeSystem: "跟随系统",
   themeLight: "日间",
   themeDark: "夜间",
-  goToUserAppPath: "前往自带用户端（/app）",
+  goToUserAppPath: "前往用户端",
   userAppOffReturns404: "自带用户端已关闭，访问 /app 与 / 将返回 404",
   userAppIsOff: "用户端已关闭",
   signOutError: "退出失败，请检查连接后重试。",

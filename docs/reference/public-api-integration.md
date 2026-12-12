@@ -24,7 +24,7 @@ npm install /绝对路径/hoox-sdk-0.2.0.tgz
 # npm install @hoox/sdk@0.2.0
 ```
 
-设置下列值，示例占位符必须由自己的安全配置替换。`HOOX_API_ORIGIN` 须与当前部署一致（可直接在后台「API Key」页查看）：若反向代理将 Hoox 放在 `/api` 下，保留此前缀、不要加 `/v1`（例如在线 Demo 为 `https://hoox.aisay.cc/api`）；直连本地开发 API 时使用 `http://127.0.0.1:3001`。
+设置下列值，示例占位符必须由自己的安全配置替换。`HOOX_API_ORIGIN` 须与当前部署一致（可直接在后台「API Key」页查看）：若反向代理将 Hoox 放在 `/api` 下，保留此前缀、不要加 `/v1`（例如在线 Demo 为 `https://hooxing.cv/api`）；直连本地开发 API 时使用 `http://127.0.0.1:3001`。
 
 ```sh
 export HOOX_API_ORIGIN='https://hoox.example.invalid/api'

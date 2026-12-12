@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
+import { renderLandingBody } from "../../runtime-ts/apps/web/landing-html.mjs";
 
 async function withStaticServer(
   files: Record<string, string>,
@@ -103,7 +104,7 @@ it("Demo 爬虫文件支持中英文首页 hreflang、绝对 OG/Twitter 图与�
     readFile("runtime-ts/apps/web/robots.txt", "utf8"),
     readFile("deploy/demo/nginx-https.conf.template", "utf8"),
   ]);
-  expect(nginx).toContain("proxy_set_header X-Hoox-Public-Origin https://$hoox_demo_host;");
+  expect(nginx).toContain("proxy_set_header X-Hoox-Public-Origin https://@@DOMAIN@@;");
   await withStaticServer(
     {
       "index.html": landing,
@@ -196,6 +197,44 @@ it("Demo 爬虫文件支持中英文首页 hreflang、绝对 OG/Twitter 图与�
       expect((await fetch(`${origin}/does-not-exist`)).status).toBe(404);
     },
   );
+});
+
+it("回环代理配置双语官网和两端的入口，缺省或非法 origin 时回退同站路径", async () => {
+  const [workspace, admin] = await Promise.all([
+    readFile("runtime-ts/apps/web/workspace.html", "utf8"),
+    readFile("runtime-ts/apps/admin-web/index.html", "utf8"),
+  ]);
+  const headers = {
+    "x-hoox-user-origin": "https://app.example.invalid",
+    "x-hoox-admin-origin": "https://admin.example.invalid",
+  };
+  await withStaticServer(
+    {
+      "index.html": renderLandingBody("zh-CN"),
+      "en/index.html": renderLandingBody("en"),
+      "workspace.html": workspace,
+    },
+    async (origin) => {
+      for (const path of ["/", "/en/"]) {
+        const page = await (await fetch(`${origin}${path}`, { headers })).text();
+        expect(page.match(/href="https:\/\/app\.example\.invalid\/"/gu)).toHaveLength(2);
+        expect(page).toContain('href="https://admin.example.invalid/"');
+        const defaults = await (await fetch(`${origin}${path}`)).text();
+        expect(defaults).toContain('href="/app"');
+        expect(defaults).toContain('href="/admin/"');
+      }
+      const app = await (await fetch(`${origin}/app`, { headers })).text();
+      expect(app).toContain('name="hoox-admin-origin" content="https://admin.example.invalid"');
+      const invalid = { "x-hoox-admin-origin": "https://admin.example.invalid/admin" };
+      const fallback = await (await fetch(`${origin}/app`, { headers: invalid })).text();
+      expect(fallback).toContain('name="hoox-admin-origin" content=""');
+    },
+  );
+  await withStaticServer({ "index.html": admin }, async (origin) => {
+    const page = await (await fetch(`${origin}/runs`, { headers })).text();
+    expect(page).toContain('name="hoox-user-origin" content="https://app.example.invalid"');
+    expect(await (await fetch(origin)).text()).toContain('name="hoox-user-origin" content=""');
+  });
 });
 
 it("用户端开关控制中英文营销首页和全部工作台入口，不控制静态文件或后台站点", async () => {

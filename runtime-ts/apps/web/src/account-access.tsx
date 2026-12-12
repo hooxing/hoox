@@ -718,6 +718,13 @@ export function AccountAccess({
   );
 }
 
+function adminEntryHref(): string {
+  const origin =
+    typeof document !== "undefined" &&
+    document.head.querySelector<HTMLMetaElement>('meta[name="hoox-admin-origin"]')?.content;
+  return origin ? `${origin}/` : "/admin/start";
+}
+
 export function AccountMenu({
   profile,
   canAccessAdmin = false,
@@ -853,7 +860,7 @@ export function AccountMenu({
               <span>{t("manage")}</span>
               <a
                 className="account-menu-admin-link"
-                href="/admin/start"
+                href={adminEntryHref()}
                 onClick={() => setOpen(false)}
               >
                 <ShieldCheck size={17} />

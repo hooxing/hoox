@@ -61,7 +61,12 @@ describe("Hoox 项目身份契约", () => {
 
   it("页面、文档和模型身份统一使用 Hoox", () => {
     expect(readText("README.md")).toContain("# Hoox");
-    expect(readText("README.md")).toContain("hoox.aisay.cc");
+    for (const readme of ["README.md", "README.en.md"]) {
+      const content = readText(readme);
+      for (const host of ["hooxing.cv", "app.hooxing.cv", "admin.hooxing.cv"]) {
+        expect(content).toContain(`href="https://${host}/"`);
+      }
+    }
     expect(readText("runtime-ts/apps/web/index.html")).toContain(
       "<title>Hoox，10 分钟交付你的 Agent</title>",
     );

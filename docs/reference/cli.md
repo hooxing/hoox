@@ -18,7 +18,7 @@ CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。构�
 
 CLI 访问后台控制面，不访问公开 API。`HOOX_URL` 必须指向后台 API 的 origin，例如 `https://control.example.invalid`；不能包含用户信息、路径、查询或片段。远程地址必须 HTTPS；本机 `localhost`、`127.0.0.1` 和 `[::1]` 可以使用 HTTP，开发默认管理 API 端口为 `3003`。CLI 不自动加载 `.env`。
 
-Demo 使用 `HOOX_URL=https://hoox.aisay.cc`（不要添加 `/api` 或 `/v1/admin`），并要求后台「后台访问令牌」（`hoox_at_` 前缀）。Demo 代理只把 CLI 所需的 Agent 配置读取和导入路由交给后台访问令牌校验；不接受公开 API Key、开发固定凭据或后台 JWT 作为该入口的凭据。
+Demo 使用 `HOOX_URL=https://admin.hooxing.cv`（不要添加 `/api` 或 `/v1/admin`），并要求后台「后台访问令牌」（`hoox_at_` 前缀）。Demo 代理只把 CLI 所需的 Agent 配置读取和导入路由交给后台访问令牌校验；不接受公开 API Key、开发固定凭据或后台 JWT 作为该入口的凭据。
 
 凭据从 `HOOX_TOKEN` 或 `--token-file <file>` 读取，指定文件时优先使用文件；文件可以带结尾换行，最大 8192 字节。不要在命令参数中放明文令牌，CLI 不提供 `--token` 参数，也不打印凭据、底层网络异常或原始错误响应。
 

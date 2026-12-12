@@ -32,7 +32,7 @@ A `.docx` is a ZIP archive of XML files. Choose your approach by task:
 
 ## Creating with docx-js — gotchas
 
-`docx` is preinstalled — do not run `npm install` first; write the script and `require('docx')` directly. Only if that require fails: `npm install docx`. The model knows the API; these are the footguns:
+办公版和浏览器版镜像已预装 `docx` 和 `python-docx`。先直接 `require('docx')`。若自定义模板无法加载 Node 模块，优先尝试已有的 `python-docx`。两者都不可用时，说明缺失的依赖并请部署者更新模板。以下是 `docx` 的使用要点。
 
 - **Page size defaults to A4.** For US Letter set `page: { size: { width: 12240, height: 15840 } }` (DXA; 1440 = 1″).
 - **Landscape:** pass portrait dimensions and `orientation: PageOrientation.LANDSCAPE` — docx-js swaps width/height internally.
@@ -103,4 +103,4 @@ The script writes `comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `co
 
 ## Dependencies
 
-`docx` (npm, preinstalled — install only if `require('docx')` fails) · `pandoc` · LibreOffice (`soffice`) · `pdftoppm` (Poppler)
+`docx` 或 `python-docx` · `pandoc` · LibreOffice (`soffice`) · `pdftoppm` (Poppler)

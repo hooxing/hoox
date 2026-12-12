@@ -77,7 +77,7 @@ E2B 构建系统会自动注入官方 `envd`。`providers/e2b/build.mjs` 会自�
 
 #### 方式 A：从已推送的 OCI 镜像注册（推荐）
 
-先构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：
+先在仓库根目录运行 `corepack pnpm install --frozen-lockfile`，安装注册脚本使用的 `@hoox/sandbox` SDK 版本。构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：
 
 ```bash
 deploy/sandbox/build.sh --variant browser --provider none --platform linux/amd64 --tag v1
@@ -156,17 +156,41 @@ docker push ccr.ccs.tencentyun.com/<namespace>/hoox-office-browser-ags:v1
 
 ```bash
 # 1. 文档版中文全格式冒烟（以非 root uid=1000 运行，同时校验内置文档 Skills 脚本）
-docker run --rm --user 1000:1000 \
+docker run --rm --network none --user 1000:1000 \
   -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
   -v "$PWD/runtime-ts/managed-skills:/mnt/managed-skills:ro" \
   -e MANAGED_SKILLS_DIR=/mnt/managed-skills \
-  hoox-office-base:local bash /mnt/smoke/smoke-office.sh
+  hoox-office-base:local bash /mnt/smoke/run-traced-smoke.sh office
 
 # 2. 浏览器版冒烟（验证 agent-browser 打开中文页面、交互点击与截图）
-docker run --rm --user 1000:1000 --memory=2g \
+docker run --rm --network none --user 1000:1000 --memory=2g \
   -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
-  hoox-office-browser:local bash /mnt/smoke/smoke-browser.sh
+  hoox-office-browser:local bash /mnt/smoke/run-traced-smoke.sh browser
 
 # 3. 将仓库内置的 4 个文档 Skills（docx / pptx / xlsx / pdf）幂等发布到 Hoox Skill Center
 corepack pnpm skill:publish:office
 ```
+
+镜像冒烟使用合成输入，校验产物并检查 Shell 执行轨迹。网页夹具通过容器内的回环 HTTP 服务提供。办公版验证静态标题与表格提取，浏览器版额外验证动态表格、下载和截图。
+
+## 新模板的部署验收与回滚
+
+部署者用已验收的提交构建镜像，使用提交号或发布版本作为新标签。按上文的供应商流程推送、注册新模板，记录提交号、镜像 digest、模板 ID 和规格。E2B 注册办公版时使用 `--variant office`，浏览器版使用 `--variant browser`。推送需要目标镜像仓库写权限，E2B 构建需要供应商 API Key，AGS 需要创建沙箱工具和拉取 TCR 镜像的权限，CubeSandbox 需要模板创建权限。凭据由部署者保管。
+
+部署者先在隔离部署中固定候选模板，用具备相应 Skill 和工具权限的 Agent 发起以下普通模式（`native`）任务。每项使用新 Thread，分别核对交付物与实际 Run 轨迹。
+
+| 任务 | 产物验收 |
+| --- | --- |
+| 从合成季度数据生成带中文标题、项目和金额的 DOCX、PPTX，并分别转成 PDF | 原件可打开，两个 PDF 的页数、标题和金额吻合，中文预览可读。 |
+| 上传 [合成 CSV](smoke/sales.csv)，去重后输出带公式的 XLSX 和中文柱状图 PNG | 原表 4 行，去重后 3 行，公式重算合计 735，PNG 可解码且标题和标签可读。 |
+| 上传含文本层和已知数值的两页 PDF，提取指定页表格到 CSV，并导出该页的 PDF 和预览 | CSV 的每列与原表一致，导出 PDF 为一页，预览可读。 |
+| 从部署者控制的公网测试页提取标题与表格。启用浏览器的部署再从有 JS 动态表格的页面提取行并截图 | 静态正文可直接用 `web_fetch`。实际标题、行值与夹具一致，动态截图能看到加载后的表格。 |
+
+管理员用现有的轨迹读取权限，按 `cursor` 保存每个 Attempt 的完整 `/v1/admin/control/runs/{tenantId}/{runId}/trajectory?attemptId={attemptId}` 响应。只对合成验收数据执行，按分页顺序传入文件。静态任务如果走 `web_fetch`，显式指定该工具。检查器识别常见包管理器的安装命令，缺页、序号缺失和工具事件截断都会令验收失败。
+
+```bash
+python3 deploy/sandbox/smoke/check-install-trace.py trajectory-page-1.json trajectory-page-2.json
+python3 deploy/sandbox/smoke/check-install-trace.py --required-tool web_fetch trajectory-web.json
+```
+
+验证通过后，部署管理员在「沙箱服务」保存新供应商配置，填入办公及可选浏览器模板 ID，验证连接并应用分配。观察新实例的交付失败、冷启动和费用。需要回滚时重新应用上一已验证的配置版本，新实例使用旧模板。已绑定的实例按原配置恢复和清理，相关供应商模板保留到绑定会话退出。[后台沙箱配置](../../docs/reference/configuration.md#后台沙箱配置)

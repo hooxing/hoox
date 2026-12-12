@@ -208,6 +208,7 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
   it("冒烟脚本与专用沙箱 CI 工作流覆盖文档版、浏览器版与 envd 探活", () => {
     const officeSmoke = readText("deploy/sandbox/smoke/smoke-office.sh");
     const browserSmoke = readText("deploy/sandbox/smoke/smoke-browser.sh");
+    const tracedSmoke = readText("deploy/sandbox/smoke/run-traced-smoke.sh");
     const workflow = readText(".github/workflows/sandbox-images.yml");
 
     expect(officeSmoke).toContain("ls -A /workspace");
@@ -217,6 +218,7 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(officeSmoke).toContain("chinese-weasy.pdf");
     expect(officeSmoke).toContain("UnicodeCIDFont");
     expect(officeSmoke).toContain("qpdf --check");
+    expect(officeSmoke).toContain("smoke-web.py");
 
     expect(browserSmoke).toContain("ls -A /workspace");
     expect(browserSmoke).toContain("AGENT_BROWSER_DOWNLOAD_PATH=/workspace/downloads");
@@ -227,8 +229,13 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
 
     expect(workflow).toContain("deploy/sandbox/**");
     expect(workflow).toContain("runtime-ts/managed-skills/**");
-    expect(workflow).toContain("smoke-office.sh");
-    expect(workflow).toContain("smoke-browser.sh");
+    expect(tracedSmoke).toContain("smoke-office.sh");
+    expect(tracedSmoke).toContain("smoke-browser.sh");
+    expect(tracedSmoke).toContain("check-install-trace.py");
+    expect(workflow).toMatch(/--network none[\s\S]*?run-traced-smoke\.sh office/u);
+    expect(workflow).toMatch(
+      /--network none[^\n]*--memory=2g[\s\S]*?run-traced-smoke\.sh browser/u,
+    );
     expect(workflow).toContain("http://127.0.0.1:49983/health");
   });
 

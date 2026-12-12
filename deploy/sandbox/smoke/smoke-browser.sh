@@ -86,11 +86,15 @@ cat >"${WORK_DIR}/index.html" <<'HTML'
       <p>验证无界面 Chromium、中文字体渲染与 agent-browser 交互截图链路。</p>
       <button id="action-btn" type="button">确认点击</button>
       <p id="status">等待交互</p>
+      <table><thead><tr><th>项目</th><th>合计</th></tr></thead><tbody id="sales"></tbody></table>
       <a id="download-link" href="/sample.txt" download="sample.txt">下载样例</a>
     </div>
     <script>
       document.getElementById("action-btn").addEventListener("click", () => {
         document.getElementById("status").textContent = "点击成功：中文渲染正常";
+        const row = document.getElementById("sales").insertRow();
+        row.insertCell().textContent = "基础设施";
+        row.insertCell().textContent = "300";
       });
     </script>
   </body>
@@ -145,6 +149,8 @@ agent-browser --session "${SESSION_NAME}" click "${BTN_REF}"
 STATUS_TEXT="$(agent-browser --session "${SESSION_NAME}" get text "#status")"
 echo "点击后状态文本：${STATUS_TEXT}"
 printf '%s\n' "${STATUS_TEXT}" | grep -F "点击成功：中文渲染正常" >/dev/null
+test "$(agent-browser --session "${SESSION_NAME}" get text '#sales td:first-child')" = '基础设施'
+test "$(agent-browser --session "${SESSION_NAME}" get text '#sales td:last-child')" = '300'
 
 DOWNLOAD_PATH="${AGENT_BROWSER_DOWNLOAD_PATH}/sample.txt"
 agent-browser --session "${SESSION_NAME}" download "#download-link" "${DOWNLOAD_PATH}"

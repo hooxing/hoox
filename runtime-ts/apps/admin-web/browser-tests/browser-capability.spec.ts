@@ -11,6 +11,7 @@ async function saveScreenshot(
   filename: string,
   fullPage = true,
 ): Promise<void> {
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
   const localPath = info.outputPath(filename);
   await page.screenshot({ path: localPath, fullPage, animations: "disabled" });
   const exportDir = process.env.HOOX_IMPL_SCREENSHOT_DIR;

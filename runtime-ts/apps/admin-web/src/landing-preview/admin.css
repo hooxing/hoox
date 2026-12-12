@@ -88,26 +88,12 @@ body {
   }
   .preview-admin
     :is(
-      .agent-config-layout,
+      .agent-summary-grid,
       .agent-eval-launch-grid,
       .agent-eval-form-row,
       .agent-eval-results-split
     ) {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .preview-admin .agent-config-layout .agent-section-rail {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
-    padding: 4px;
-  }
-  .preview-admin .agent-config-layout .agent-rail-link {
-    padding: 5px 7px;
-    font-size: 12px;
-  }
-  .preview-admin .agent-config-layout .agent-rail-num,
-  .preview-admin .agent-config-layout .agent-rail-sep {
-    display: none;
   }
   .preview-admin .agent-eval-batch-summary {
     flex-wrap: wrap;

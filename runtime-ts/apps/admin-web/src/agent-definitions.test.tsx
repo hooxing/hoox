@@ -512,6 +512,147 @@ describe("后台 Agent 管理", () => {
     expect(api.readAgentRevision).toHaveBeenCalledWith(definition.id, previous.id);
   });
 
+  it("只读摘要保留每个版本的原始配置，发布版和草稿共用查看入口", async () => {
+    const api = fixture(true);
+    const draft = {
+      ...previous,
+      revision: 3,
+      status: "draft" as const,
+      content: {
+        ...previous.content,
+        model: {
+          mode: "pinned" as const,
+          providerKey: "former-provider",
+          providerRevision: 2,
+          modelId: "retired-model",
+        },
+        skillVersions: [{ skillId: "skill_notes", version: "0.5.0" }],
+      },
+    };
+    api.listAgentRevisions.mockResolvedValue({
+      definition,
+      items: [summary(draft), summary(current)],
+    });
+    api.readAgentRevision.mockImplementation(async (_id, id) =>
+      id === draft.id ? draft : current,
+    );
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{
+          kind: "detail",
+          id: definition.id,
+          initialTab: "config",
+          initialRevisionId: current.id,
+        }}
+        loadPlatformDefaults={async () => ({ modelSummary: "Model A", memoryEnabled: false })}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("新版指令");
+    expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("Model A");
+    expect(view.querySelector("[data-notice-tone=inert]")?.textContent).toContain(
+      "长期记忆跟随平台",
+    );
+    expect(view.querySelector("form")).toBeNull();
+    expect(
+      [...view.querySelectorAll("button")].filter((item) => item.textContent === "编辑为新草稿"),
+    ).toHaveLength(1);
+
+    select(field<HTMLSelectElement>(view, "查看版本"), draft.id);
+    await settle();
+    expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("旧版指令");
+    expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("retired-model");
+    expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("会议纪要 · 0.5.0");
+    expect(api.saveAgentRevision).not.toHaveBeenCalled();
+
+    act(() => button(view, "编辑为新草稿").click());
+    await settle();
+    expect(view.querySelectorAll('button[type="submit"]')).toHaveLength(1);
+    expect(button(view, "保存新草稿").disabled).toBe(true);
+    act(() => button(view, "改为跟随默认模型").click());
+    expect(button(view, "保存新草稿").disabled).toBe(true);
+    clickTab(view, "工具与 Skill");
+    const skillVersion = field<HTMLSelectElement>(view, "会议纪要 的版本");
+    expect(skillVersion.value).toBe("0.5.0");
+    select(skillVersion, "2.0.0");
+    expect(button(view, "保存新草稿").disabled).toBe(false);
+    act(() => button(view, "保存新草稿").click());
+    await settle();
+    expect(api.saveAgentRevision.mock.calls[0]?.[1].content).toMatchObject({
+      model: { mode: "platform_default" },
+      skillVersions: [{ skillId: "skill_notes", version: "2.0.0" }],
+    });
+  });
+
+  it("修复 PTC 冲突后允许保存，平台记忆关闭与浏览器探测失败保留原选择", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const openSandbox = vi.fn();
+    const openMemory = vi.fn();
+    const clientTool = {
+      name: "lookup_ticket",
+      description: "查询工单",
+      inputSchema: { type: "object", additionalProperties: false },
+    };
+    const view = render(
+      <AgentDefinitionEditor
+        mode="config"
+        initial={{
+          ...current.content,
+          memory: { mode: "configured", longTermEnabled: true },
+          browserEnabled: true,
+          tools: {
+            mode: "configured",
+            builtinTools: ["exec_command", "skill"],
+            externalTools: [],
+            clientTools: [clientTool],
+            toolCallingMode: "ptc",
+          },
+        }}
+        platformMemoryEnabled={false}
+        configurationLinks={{ memory: openMemory }}
+        onOpenSandboxSettings={openSandbox}
+        sandboxBrowserStatus={{
+          status: "unverified",
+          configuredProviders: ["e2b"],
+          missingProviders: [],
+          minMemoryMb: 2048,
+          summary: "模板内存不足。",
+        }}
+        builtinToolLimit={["exec_command", "skill"]}
+        pinnedModelOptions={[]}
+        saving={false}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      view.querySelector('[role="alert"][data-notice-tone="blocking"]')?.textContent,
+    ).toContain("PTC 与 1 个客户端工具冲突");
+    expect(view.querySelectorAll('[role="status"][data-notice-tone="inert"]')).toHaveLength(2);
+    const save = button(view, "保存新草稿");
+    expect(save.disabled).toBe(true);
+    act(() => button(view, "前往沙箱服务探测").click());
+    act(() => button(view, "记忆服务").click());
+    expect(openSandbox).toHaveBeenCalledOnce();
+    expect(openMemory).toHaveBeenCalledOnce();
+    act(() => button(view, "切回原生调用").click());
+    expect(save.disabled).toBe(false);
+    act(() => save.click());
+    await settle();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        memory: { mode: "configured", longTermEnabled: true },
+        browserEnabled: true,
+        tools: expect.objectContaining({ clientTools: [clientTool], toolCallingMode: "native" }),
+      }),
+      "",
+    );
+  });
+
   it("后台详情路径保留 Agent 分组菜单选中项", async () => {
     const api = fixture(false);
     const container = render(
@@ -621,7 +762,7 @@ describe("后台 Agent 管理", () => {
     clickTab(view, "配置");
     await settle();
 
-    expect(view.textContent).toContain("这是 Agent 的基础行为说明，修改会影响所有对话");
+    expect(view.textContent).toContain("基础运行规则使用平台默认");
     expect(view.textContent).not.toContain("回复语言");
 
     act(() => button(view, "编辑为新草稿").click());
@@ -999,7 +1140,7 @@ describe("后台 Agent 管理", () => {
     );
     act(() => button(container, "保存新草稿").click());
     expect(onSave).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("请移除已不可选的外部工具版本");
+    expect(container.textContent).toContain("请移除不可用引用后再保存草稿");
     act(() => field<HTMLInputElement>(container, "已不可选版本：old_version").click());
     act(() => button(container, "保存新草稿").click());
     await settle();
@@ -1181,7 +1322,6 @@ describe("后台 Agent 管理", () => {
       "Claude Sonnet 4.6（1M · 图片 · $3）",
     ]);
     expect(optionTexts.some((text) => text.includes("版本"))).toBe(false);
-    expect(container.textContent).toContain("所有供应商已启用模型均可发布");
     expect(container.textContent).toContain("OpenRouter 的密钥或模型参数刚刚更新");
   });
 

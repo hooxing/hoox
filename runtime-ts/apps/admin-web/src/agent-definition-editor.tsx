@@ -11,7 +11,8 @@ import {
   type WebToolsConfiguration,
 } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Switch, Tag, Typography } from "antd";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
+import { AgentConfigurationSummary } from "./agent-configuration-summary.js";
 import {
   type AgentDraftWorkspace,
   createAgentDraftWorkspace,
@@ -24,6 +25,7 @@ import {
   validateHarnessPromptInput,
   validateOperatorInstructionsInput,
 } from "./agent-harness.js";
+import { AgentNotice } from "./agent-notice.js";
 import { AgentSkillSelector } from "./agent-skill-selector.js";
 import type { SkillAdminApiContract } from "./api.js";
 import { type InlinePublishedSkill, InlineSkillUploadModal } from "./inline-skill-upload-modal.js";
@@ -38,6 +40,7 @@ import {
   countBuiltinToolAvailability,
   formatBuiltinToolsLegend,
   formatWebToolsActiveSummary,
+  isWebToolPlatformEffective,
   WEB_TOOL_CATALOG,
   type WebToolCatalogItem,
   webFetchModeLabel,
@@ -246,10 +249,24 @@ function buildContentForSave(
 
 export type AgentEditorMode = "full" | "config" | "tools" | "create";
 
+export interface AgentConfigurationLinks {
+  readonly memory?: (() => void) | undefined;
+  readonly models?: (() => void) | undefined;
+  readonly runtime?: (() => void) | undefined;
+  readonly externalTools?: (() => void) | undefined;
+  readonly skills?: (() => void) | undefined;
+}
+
 type SandboxBrowserStatus = NonNullable<AdminAgentDefinitionList["sandboxBrowserStatus"]>;
 
 export function sandboxBrowserSummary(status: SandboxBrowserStatus, t: AdminTranslate): string {
   if (t === zh) return status.summary;
+  if (status.probeFailureCode === "BROWSER_MEMORY_INSUFFICIENT") {
+    return t("agentBrowserMemoryInsufficient", status.minMemoryMb);
+  }
+  if (status.probeFailureCode === "BROWSER_RUNTIME_UNAVAILABLE") {
+    return t("agentBrowserRuntimeUnavailable");
+  }
   return t(
     (
       {
@@ -271,6 +288,7 @@ function AgentBrowserCapabilitySection({
   onToggle,
   onFixRequiredTools,
   onOpenSandboxSettings,
+  onOpenRuntimeSettings,
 }: {
   readonly browserEnabled: boolean;
   readonly tools: AgentRevisionContentDto["tools"];
@@ -280,6 +298,7 @@ function AgentBrowserCapabilitySection({
   readonly onToggle: (checked: boolean) => void;
   readonly onFixRequiredTools: () => void;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
+  readonly onOpenRuntimeSettings?: (() => void) | undefined;
 }) {
   const { t } = useAdminCopy();
   const platformMissingRequired =
@@ -344,33 +363,31 @@ function AgentBrowserCapabilitySection({
           </div>
 
           {platformMissingRequired && (
-            <Alert
-              type="error"
-              showIcon
+            <AgentNotice
+              tone="blocking"
               title={t("browserToolsNotEnabledInPlatform")}
-              description={t("browserNeedsPlatformTools")}
-            />
+              actions={
+                onOpenRuntimeSettings
+                  ? [{ label: t("navRunSettings"), onClick: onOpenRuntimeSettings }]
+                  : []
+              }
+            >
+              {t("browserNeedsPlatformTools")}
+            </AgentNotice>
           )}
 
           {!platformMissingRequired && configuredMissingRequired && (
-            <Alert
-              type="warning"
-              showIcon
+            <AgentNotice
+              tone="blocking"
               title={t("browserNeedsBuiltinTools")}
-              description={t("explicitToolsMissingRequired")}
-              action={
-                !readOnly ? (
-                  <Button
-                    size="small"
-                    type="primary"
-                    htmlType="button"
-                    onClick={onFixRequiredTools}
-                  >
-                    {t("addRequiredTools")}
-                  </Button>
-                ) : undefined
+              actions={
+                !readOnly
+                  ? [{ label: t("addRequiredTools"), onClick: onFixRequiredTools, primary: true }]
+                  : []
               }
-            />
+            >
+              {t("explicitToolsMissingRequired")}
+            </AgentNotice>
           )}
 
           {!platformMissingRequired && !configuredMissingRequired && configuredMissingRead && (
@@ -399,51 +416,45 @@ function AgentBrowserCapabilitySection({
           )}
 
           {sandboxBrowserStatus?.status === "missing_template" && (
-            <Alert
-              type="warning"
-              showIcon
+            <AgentNotice
+              tone="inert"
               title={t("browserTemplateMissing")}
-              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
-              action={
-                onOpenSandboxSettings ? (
-                  <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
-                    {t("goToSandboxService")}
-                  </Button>
-                ) : undefined
+              actions={
+                onOpenSandboxSettings
+                  ? [{ label: t("goToSandboxService"), onClick: onOpenSandboxSettings }]
+                  : []
               }
-            />
+            >
+              {sandboxBrowserSummary(sandboxBrowserStatus, t)} {t("agentNoticeSaveStillWorks")}
+            </AgentNotice>
           )}
 
           {sandboxBrowserStatus?.status === "unverified" && (
-            <Alert
-              type="warning"
-              showIcon
+            <AgentNotice
+              tone="inert"
               title={t("browserTemplateUnverified")}
-              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
-              action={
-                onOpenSandboxSettings ? (
-                  <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
-                    {t("goToSandboxServiceChecks")}
-                  </Button>
-                ) : undefined
+              actions={
+                onOpenSandboxSettings
+                  ? [{ label: t("goToSandboxServiceChecks"), onClick: onOpenSandboxSettings }]
+                  : []
               }
-            />
+            >
+              {sandboxBrowserSummary(sandboxBrowserStatus, t)} {t("agentNoticeSaveStillWorks")}
+            </AgentNotice>
           )}
 
           {sandboxBrowserStatus?.status === "unmanaged" && (
-            <Alert
-              type="info"
-              showIcon
+            <AgentNotice
+              tone="inert"
               title={t("noManagedTemplatePublished")}
-              description={sandboxBrowserSummary(sandboxBrowserStatus, t)}
-              action={
-                onOpenSandboxSettings ? (
-                  <Button size="small" htmlType="button" onClick={onOpenSandboxSettings}>
-                    {t("configureSandboxService")}
-                  </Button>
-                ) : undefined
+              actions={
+                onOpenSandboxSettings
+                  ? [{ label: t("configureSandboxService"), onClick: onOpenSandboxSettings }]
+                  : []
               }
-            />
+            >
+              {sandboxBrowserSummary(sandboxBrowserStatus, t)} {t("agentNoticeSaveStillWorks")}
+            </AgentNotice>
           )}
         </div>
       )}
@@ -474,6 +485,10 @@ export function AgentDefinitionEditor({
   onControlledWorkspaceChange,
   onNavigateTools,
   onOpenSandboxSettings,
+  platformMemoryEnabled,
+  availabilityKnown = true,
+  configurationLinks,
+  versionsSummary,
   onSave,
   onCancel,
 }: {
@@ -499,9 +514,20 @@ export function AgentDefinitionEditor({
   readonly onControlledWorkspaceChange?: ((next: AgentDraftWorkspace) => void) | undefined;
   readonly onNavigateTools?: (() => void) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
+  readonly platformMemoryEnabled?: boolean | undefined;
+  readonly availabilityKnown?: boolean | undefined;
+  readonly configurationLinks?: AgentConfigurationLinks | undefined;
+  readonly versionsSummary?: ReactNode;
   readonly onSave: (content: AgentRevisionContentDto, versionNotes?: string) => Promise<void>;
   readonly onCancel: () => void;
 }) {
+  const {
+    memory: onOpenMemorySettings,
+    models: onOpenModelSettings,
+    runtime: onOpenRuntimeSettings,
+    externalTools: onOpenExternalTools,
+    skills: onOpenSkillLibrary,
+  } = configurationLinks ?? {};
   const { t } = useAdminCopy();
   const formId = useId();
   const [localWorkspace, setLocalWorkspace] = useState<AgentDraftWorkspace>(() =>
@@ -662,6 +688,7 @@ export function AgentDefinitionEditor({
         newerModelOption.providerKey)
       : undefined;
   const unavailableModel =
+    availabilityKnown &&
     currentPinnedModel !== undefined &&
     !pinnedModels.has(selectedModelKey) &&
     newerModelOption === undefined
@@ -699,17 +726,20 @@ export function AgentDefinitionEditor({
     </>
   );
   const configured = content.tools.mode === "configured" ? content.tools : undefined;
-  const unavailableTools =
-    configured?.builtinTools.filter((tool) => !builtinToolLimit.includes(tool)) ?? [];
-  const unavailableExternalTools =
-    configured?.externalTools.filter(
-      (tool) => !externalToolOptions.some((option) => option.toolVersionId === tool.versionId),
-    ) ?? [];
+  const unavailableTools = !availabilityKnown
+    ? []
+    : (configured?.builtinTools.filter((tool) => !builtinToolLimit.includes(tool)) ?? []);
+  const unavailableExternalTools = !availabilityKnown
+    ? []
+    : (configured?.externalTools.filter(
+        (tool) => !externalToolOptions.some((option) => option.toolVersionId === tool.versionId),
+      ) ?? []);
   const ptcConflict = Boolean(
     configured && configured.toolCallingMode === "ptc" && configured.clientTools.length > 0,
   );
   const browserEnabled = content.browserEnabled === true;
   const browserPlatformToolsMissing =
+    availabilityKnown &&
     browserEnabled &&
     (!builtinToolLimit.includes("exec_command") || !builtinToolLimit.includes("skill"));
   const browserConfiguredToolsMissing =
@@ -718,6 +748,17 @@ export function AgentDefinitionEditor({
     (!configured.builtinTools.includes("exec_command") ||
       !configured.builtinTools.includes("skill"));
   const browserPrerequisiteBlocked = browserPlatformToolsMissing || browserConfiguredToolsMissing;
+  const memoryInert =
+    platformMemoryEnabled === false &&
+    (content.memory.mode === "platform_default" || content.memory.longTermEnabled);
+  const staleSkillCount = !availabilityKnown
+    ? 0
+    : content.skillVersions.filter(
+        (item) =>
+          !effectiveSkillOptions.some(
+            (option) => option.skillId === item.skillId && option.versions.includes(item.version),
+          ),
+      ).length;
 
   function ensureBrowserBuiltinTools(tools: AgentRevisionContentDto["tools"]) {
     if (tools.mode !== "configured") return tools;
@@ -767,6 +808,7 @@ export function AgentDefinitionEditor({
       onToggle={toggleBrowserEnabled}
       onFixRequiredTools={fixBrowserRequiredTools}
       onOpenSandboxSettings={onOpenSandboxSettings}
+      onOpenRuntimeSettings={onOpenRuntimeSettings}
     />
   );
 
@@ -793,7 +835,7 @@ export function AgentDefinitionEditor({
     () =>
       countBuiltinToolAvailability(
         builtinToolLimit,
-        configured?.builtinTools,
+        configured?.builtinTools.filter((name) => builtinToolLimit.includes(name)),
         webToolsConfiguration,
       ),
     [builtinToolLimit, configured?.builtinTools, webToolsConfiguration],
@@ -804,20 +846,15 @@ export function AgentDefinitionEditor({
     if (webToolsConfiguration === undefined) return null;
     if (!webToolsConfiguration.enabled) {
       return (
-        <Alert
-          className="agent-web-tools-alert"
-          type="warning"
-          showIcon
+        <AgentNotice
+          tone="inert"
           title={t("webToolsNotEnabledOnPlatform")}
-          description={t("webToolsFollowPlatformHint")}
-          action={
-            onOpenWebTools ? (
-              <Button size="small" type="primary" htmlType="button" onClick={onOpenWebTools}>
-                {t("goToWebToolsSettings")}
-              </Button>
-            ) : undefined
+          actions={
+            onOpenWebTools ? [{ label: t("goToWebToolsSettings"), onClick: onOpenWebTools }] : []
           }
-        />
+        >
+          {t("agentWebToolsFollowPlatformHint")}
+        </AgentNotice>
       );
     }
     return (
@@ -841,13 +878,11 @@ export function AgentDefinitionEditor({
     );
   };
 
-  const describeWebToolTile = (tool: WebToolCatalogItem, allowed: boolean): string => {
-    if (!allowed) return t("disabledOnPlatform");
+  const describeWebToolTile = (tool: WebToolCatalogItem): string => {
     if (webToolsConfiguration === undefined) return tool.description;
-    if (!webToolsConfiguration.enabled) return t("webToolPreselectable", tool.description);
     if (tool.name === "web_search") {
       return webToolsConfiguration.searchProvider === null
-        ? t("noSearchProviderPreselectable")
+        ? tool.description
         : t(
             "currentProvider",
             tool.description,
@@ -863,6 +898,14 @@ export function AgentDefinitionEditor({
 
   const renderWebToolsGroup = (groupReadOnly: boolean) => {
     if (!configured || visibleWebTools.length === 0) return null;
+    const selectable = visibleWebTools.filter(
+      (tool) =>
+        builtinToolLimit.includes(tool.name) &&
+        isWebToolPlatformEffective(tool.name, webToolsConfiguration),
+    );
+    const unavailableSelections = visibleWebTools.filter(
+      (tool) => !selectable.includes(tool) && configured.builtinTools.includes(tool.name),
+    );
     const platformDisabled = webToolsConfiguration?.enabled === false;
     const missingSearchProvider =
       webToolsConfiguration?.enabled === true && webToolsConfiguration.searchProvider === null;
@@ -899,73 +942,81 @@ export function AgentDefinitionEditor({
           )}
         </div>
         {platformDisabled && (
-          <Alert
-            className="agent-web-tools-alert"
-            type="warning"
-            showIcon
+          <AgentNotice
+            tone="inert"
             title={t("webToolsNotEnabledOnPlatform")}
-            description={t("webToolsPreselectHint")}
-            action={
-              onOpenWebTools ? (
-                <Button size="small" type="primary" htmlType="button" onClick={onOpenWebTools}>
-                  {t("goToWebToolsSettings")}
-                </Button>
-              ) : undefined
+            actions={
+              onOpenWebTools ? [{ label: t("goToWebToolsSettings"), onClick: onOpenWebTools }] : []
             }
-          />
+          >
+            {t("agentWebToolsDisabledHint")}
+          </AgentNotice>
         )}
         {missingSearchProvider && (
-          <Alert
-            className="agent-web-tools-alert"
-            type="info"
-            showIcon
+          <AgentNotice
+            tone="inert"
             title={t("platformNoSearchProvider")}
-            description={t(
-              "onlyFetchAvailable",
+            actions={
+              onOpenWebTools ? [{ label: t("goToWebToolsSettings"), onClick: onOpenWebTools }] : []
+            }
+          >
+            {t(
+              "agentWebSearchDisabledHint",
               webFetchModeLabel(webToolsConfiguration.fetchProvider, t),
             )}
-            action={
-              onOpenWebTools ? (
-                <Button size="small" htmlType="button" onClick={onOpenWebTools}>
-                  {t("goToWebToolsSettings")}
-                </Button>
-              ) : undefined
-            }
-          />
+          </AgentNotice>
         )}
-        <div className="agent-tool-tile-grid">
-          {visibleWebTools.map((tool) => {
-            const checked = configured.builtinTools.includes(tool.name);
-            const allowed = builtinToolLimit.includes(tool.name);
-            const tileDisabled = groupReadOnly || (!allowed && !checked);
-            return (
-              <label
-                key={tool.name}
-                className={`agent-tool-tile${checked ? " is-checked" : ""}${!allowed ? " is-disabled-limit" : ""}${platformDisabled ? " is-web-disabled" : ""}`}
+        {selectable.length > 0 && (
+          <div className="agent-tool-tile-grid">
+            {selectable.map((tool) => {
+              const checked = configured.builtinTools.includes(tool.name);
+              return (
+                <label key={tool.name} className={`agent-tool-tile${checked ? " is-checked" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={groupReadOnly}
+                    onChange={(event) =>
+                      change("tools", {
+                        ...configured,
+                        builtinTools: event.target.checked
+                          ? [...configured.builtinTools, tool.name]
+                          : configured.builtinTools.filter((name) => name !== tool.name),
+                      })
+                    }
+                  />
+                  <span className="agent-tool-tile-body">
+                    <strong>
+                      {tool.label} <code className="agent-tool-code">{tool.name}</code>
+                    </strong>
+                    <small>{describeWebToolTile(tool)}</small>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+        {unavailableSelections.map((tool) => (
+          <div key={tool.name} className="agent-inactive-tool">
+            <span>
+              <strong>{tool.label}</strong> ·{" "}
+              {t(builtinToolLimit.includes(tool.name) ? "agentNotEffective" : "disabledOnPlatform")}
+            </span>
+            {!groupReadOnly && (
+              <Button
+                size="small"
+                onClick={() =>
+                  change("tools", {
+                    ...configured,
+                    builtinTools: configured.builtinTools.filter((name) => name !== tool.name),
+                  })
+                }
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={tileDisabled}
-                  onChange={(event) =>
-                    change("tools", {
-                      ...configured,
-                      builtinTools: event.target.checked
-                        ? [...configured.builtinTools, tool.name]
-                        : configured.builtinTools.filter((name) => name !== tool.name),
-                    })
-                  }
-                />
-                <span className="agent-tool-tile-body">
-                  <strong>
-                    {tool.label} <code className="agent-tool-code">{tool.name}</code>
-                  </strong>
-                  <small>{describeWebToolTile(tool, allowed)}</small>
-                </span>
-              </label>
-            );
-          })}
-        </div>
+                {t("removeItem", tool.label)}
+              </Button>
+            )}
+          </div>
+        ))}
       </div>
     );
   };
@@ -989,7 +1040,9 @@ export function AgentDefinitionEditor({
           : {
               mode: "configured",
               // 切到显式选择工具时，默认以平台当前启用的内置工具作为勾选起点，无需从 0 逐个全选。
-              builtinTools: [...builtinToolLimit],
+              builtinTools: builtinToolLimit.filter((name) =>
+                isWebToolPlatformEffective(name, webToolsConfiguration),
+              ),
               externalTools: [],
               clientTools: [],
               toolCallingMode: "native",
@@ -1161,14 +1214,7 @@ export function AgentDefinitionEditor({
       }
       if (unavailableTools.length > 0) throw new Error(t("removeDisabledBuiltinTools"));
       if (unavailableExternalTools.length > 0) throw new Error(t("removeUnavailableExternalTools"));
-      if (
-        content.skillVersions.some(
-          (item) =>
-            !effectiveSkillOptions.some(
-              (option) => option.skillId === item.skillId && option.versions.includes(item.version),
-            ),
-        )
-      ) {
+      if (staleSkillCount > 0) {
         throw new Error(t("selectOrRemoveSkillVersion"));
       }
       if (Array.from(versionNotes).length > 2000) throw new Error(t("versionNoteTooLong"));
@@ -1208,9 +1254,159 @@ export function AgentDefinitionEditor({
     }
   }
 
+  // 「必须处理才能保存」的项一律挡住保存；「选了但不生效」的项不在此列。
   const submitBlocked = Boolean(
-    instructionError || harnessError || ptcConflict || browserPrerequisiteBlocked || writeDisabled,
+    instructionError ||
+      harnessError ||
+      ptcConflict ||
+      browserPrerequisiteBlocked ||
+      unavailableModel ||
+      unavailableTools.length > 0 ||
+      unavailableExternalTools.length > 0 ||
+      staleSkillCount > 0 ||
+      writeDisabled,
   );
+
+  const memoryNotice = memoryInert ? (
+    <AgentNotice
+      tone="inert"
+      title={t(
+        content.memory.mode === "platform_default" ? "agentMemoryFollowingOff" : "memoryInertTitle",
+      )}
+      actions={
+        onOpenMemorySettings ? [{ label: t("navMemory"), onClick: onOpenMemorySettings }] : []
+      }
+    >
+      {t(readOnly ? "memoryInertSummary" : "memoryInertBody")}
+    </AgentNotice>
+  ) : null;
+
+  const ptcConflictNotice =
+    ptcConflict && configured ? (
+      <AgentNotice
+        tone="blocking"
+        title={t(readOnly ? "agentPtcConflict" : "ptcConflictTitle", configured.clientTools.length)}
+        actions={
+          readOnly
+            ? []
+            : [
+                {
+                  label: t("switchToNative"),
+                  onClick: () => change("tools", { ...configured, toolCallingMode: "native" }),
+                },
+                {
+                  label: t("removeClientToolsAction"),
+                  onClick: () => {
+                    updateWorkspace((previous) => ({
+                      ...previous,
+                      content: {
+                        ...previous.content,
+                        tools: { ...configured, clientTools: [] },
+                      },
+                      clientToolSchemaDrafts: [],
+                      clientToolRowIds: [],
+                    }));
+                    setExpandedClientTools(new Set());
+                  },
+                },
+              ]
+        }
+      >
+        {t("ptcConflictBody")}
+      </AgentNotice>
+    ) : null;
+
+  const replacementModel = latestPinnedModelOptions[0];
+  const unavailableModelNotice = unavailableModel ? (
+    <AgentNotice
+      tone="blocking"
+      title={t("pinnedModelGoneTitle", unavailableModel.modelId)}
+      actions={[
+        ...(!readOnly
+          ? [
+              ...(replacementModel
+                ? [
+                    {
+                      label: t(
+                        "switchToModelAction",
+                        pinnedCatalogByKey.get(pinnedModelKey(replacementModel))?.modelName ??
+                          replacementModel.modelId,
+                      ),
+                      onClick: () => change("model", replacementModel),
+                    },
+                  ]
+                : []),
+              {
+                label: t("followDefaultModelAction"),
+                onClick: () => change("model", { mode: "platform_default" }),
+              },
+            ]
+          : []),
+        ...(onOpenModelSettings
+          ? [{ label: t("goToModelSettings"), onClick: onOpenModelSettings }]
+          : []),
+      ]}
+    >
+      {t(readOnly ? "agentPinnedModelUnavailableReason" : "agentPinnedModelFix")}
+    </AgentNotice>
+  ) : null;
+
+  const staleSkillNotice =
+    staleSkillCount > 0 ? (
+      <AgentNotice
+        tone="blocking"
+        title={t("staleSkillTitle", staleSkillCount)}
+        actions={
+          onOpenSkillLibrary ? [{ label: t("goToSkillLibrary"), onClick: onOpenSkillLibrary }] : []
+        }
+      >
+        {t(readOnly ? "agentStaleSkillReason" : "staleSkillBody")}
+      </AgentNotice>
+    ) : null;
+
+  const unavailableToolsNotice =
+    configured && unavailableTools.length > 0 ? (
+      <AgentNotice
+        tone="blocking"
+        title={t("unavailableBuiltinToolsTitle", unavailableTools.length)}
+        actions={[
+          ...(!readOnly
+            ? [
+                {
+                  label: t("agentRemoveUnavailableTools"),
+                  onClick: () =>
+                    change("tools", {
+                      ...configured,
+                      builtinTools: configured.builtinTools.filter(
+                        (name) => !unavailableTools.includes(name),
+                      ),
+                    }),
+                },
+              ]
+            : []),
+          ...(onOpenRuntimeSettings
+            ? [{ label: t("navRunSettings"), onClick: onOpenRuntimeSettings }]
+            : []),
+        ]}
+      >
+        {!readOnly && t("removeDisabledBuiltinTools")}
+      </AgentNotice>
+    ) : null;
+
+  const unavailableExternalNotice =
+    unavailableExternalTools.length > 0 ? (
+      <AgentNotice
+        tone="blocking"
+        title={t("unavailableExternalToolsTitle", unavailableExternalTools.length)}
+        actions={
+          onOpenExternalTools
+            ? [{ label: t("navExternalTools"), onClick: onOpenExternalTools }]
+            : []
+        }
+      >
+        {t(readOnly ? "agentExternalToolsUnavailableReason" : "agentExternalToolsFix")}
+      </AgentNotice>
+    ) : null;
 
   const canInlineUploadSkill = skillApi !== undefined && !readOnly;
   const skillUploadModal = canInlineUploadSkill ? (
@@ -1221,6 +1417,172 @@ export function AgentDefinitionEditor({
       onPublished={handleInlineSkillPublished}
     />
   ) : null;
+
+  if (readOnly && (mode === "config" || mode === "tools")) {
+    const modelMeta = currentPinnedModel && pinnedCatalogByKey.get(selectedModelKey);
+    const modelLabel = currentPinnedModel
+      ? `${modelMeta?.modelName ?? currentPinnedModel.modelId} · ${modelMeta?.providerDisplayName ?? currentPinnedModel.providerKey}`
+      : (defaultModelSummary ?? t("statusUnknown"));
+    const browserStatus = sandboxBrowserStatus?.status;
+    const webToolsInactive =
+      builtinCounts.preselectedInactive > 0 || (!configured && builtinCounts.inactiveLimit > 0);
+    return (
+      <AgentConfigurationSummary
+        content={content}
+        toolsOnly={mode === "tools"}
+        availabilityKnown={availabilityKnown}
+        modelLabel={modelLabel}
+        builtinToolLimit={builtinToolLimit}
+        webToolsConfiguration={webToolsConfiguration}
+        externalToolOptions={externalToolOptions}
+        skillOptions={effectiveSkillOptions}
+        versions={versionsSummary}
+        onNavigateTools={onNavigateTools}
+        effects={
+          <>
+            {mode === "config" &&
+              !unavailableModel &&
+              (currentPinnedModel || defaultModelSummary) && (
+                <div className="agent-effect-head">
+                  <strong>{t("model")}</strong>
+                  <span>{modelLabel}</span>
+                </div>
+              )}
+            {availabilityKnown && (
+              <div className="agent-effect-head">
+                <strong>{t("builtinTools")}</strong>
+                <Tag>
+                  {t(
+                    "agentToolsCurrentlyAvailable",
+                    configured ? builtinCounts.effectiveSelected : builtinCounts.effectiveLimit,
+                  )}
+                </Tag>
+              </div>
+            )}
+            {unavailableModelNotice}
+            {unavailableToolsNotice}
+            {unavailableExternalNotice}
+            {staleSkillNotice}
+            {ptcConflictNotice}
+            {webToolsInactive && webToolsConfiguration && (
+              <AgentNotice
+                tone="inert"
+                title={t(
+                  webToolsConfiguration.enabled
+                    ? "platformNoSearchProvider"
+                    : "webToolsNotEnabledOnPlatform",
+                )}
+                actions={
+                  onOpenWebTools
+                    ? [{ label: t("goToWebToolsSettings"), onClick: onOpenWebTools }]
+                    : []
+                }
+              >
+                {webToolsConfiguration.enabled
+                  ? t(
+                      "agentWebSearchDisabledHint",
+                      webFetchModeLabel(webToolsConfiguration.fetchProvider, t),
+                    )
+                  : t("agentWebToolsDisabledHint")}
+              </AgentNotice>
+            )}
+            {webToolsConfiguration?.enabled &&
+              !webToolsInactive &&
+              (configured?.builtinTools ?? builtinToolLimit).some(
+                (name) =>
+                  (name === "web_search" || name === "web_fetch") &&
+                  builtinToolLimit.includes(name),
+              ) && (
+                <div className="agent-effect-head">
+                  <strong>{t("webTools")}</strong>
+                  <Tag color="success">{t("enabledOnPlatform")}</Tag>
+                  <span>{formatWebToolsActiveSummary(webToolsConfiguration, t)}</span>
+                </div>
+              )}
+            {memoryNotice}
+            {platformMemoryEnabled === true &&
+              (content.memory.mode === "platform_default" || content.memory.longTermEnabled) && (
+                <div className="agent-effect-head">
+                  <strong>{t("longTermMemory")}</strong>
+                  <Tag color="success">{t("enabled")}</Tag>
+                </div>
+              )}
+            {browserEnabled &&
+              (browserPlatformToolsMissing || browserConfiguredToolsMissing ? (
+                <AgentNotice
+                  tone="blocking"
+                  title={t(
+                    browserPlatformToolsMissing
+                      ? "browserToolsNotEnabledInPlatform"
+                      : "browserNeedsBuiltinTools",
+                  )}
+                  actions={
+                    browserPlatformToolsMissing && onOpenRuntimeSettings
+                      ? [{ label: t("navRunSettings"), onClick: onOpenRuntimeSettings }]
+                      : []
+                  }
+                />
+              ) : sandboxBrowserStatus && browserStatus !== "ready" ? (
+                <AgentNotice
+                  tone="inert"
+                  title={t("sandboxBrowser")}
+                  actions={
+                    onOpenSandboxSettings
+                      ? [{ label: t("goToSandboxService"), onClick: onOpenSandboxSettings }]
+                      : []
+                  }
+                >
+                  {sandboxBrowserSummary(sandboxBrowserStatus, t)}
+                </AgentNotice>
+              ) : (
+                <div className="agent-effect-head">
+                  <strong>{t("sandboxBrowser")}</strong>
+                  <Tag color={browserStatus === "ready" ? "success" : "default"}>
+                    {t(browserStatus === "ready" ? "ready" : "statusUnknown")}
+                  </Tag>
+                </div>
+              ))}
+            {!availabilityKnown && (
+              <span className="agent-muted-text">{t("agentAvailabilityReadOnly")}</span>
+            )}
+          </>
+        }
+      />
+    );
+  }
+
+  const saveDock = !readOnly && (
+    <section className="agent-save-dock" aria-label={t("saveNewDraftBar")}>
+      <div className="agent-save-dock-left">
+        <Tag color="processing">
+          {nextRevisionNumber
+            ? t("editingSaveAsVersion", nextRevisionNumber)
+            : t("editingSaveAsNew")}
+        </Tag>
+        <Input
+          aria-label={t("versionNoteOptional")}
+          maxLength={2000}
+          value={versionNotes}
+          onChange={(event) =>
+            updateWorkspace((previous) => ({
+              ...previous,
+              versionNotes: event.target.value,
+            }))
+          }
+          placeholder={t("versionNoteInline")}
+          style={{ maxWidth: 420 }}
+        />
+      </div>
+      <Space>
+        <Button onClick={onCancel} disabled={saving}>
+          {t("cancel")}
+        </Button>
+        <Button type="primary" htmlType="submit" loading={saving} disabled={submitBlocked}>
+          {t("saveNewDraft")}
+        </Button>
+      </Space>
+    </section>
+  );
 
   if (mode === "create") {
     const checks = [
@@ -1472,6 +1834,8 @@ export function AgentDefinitionEditor({
                     </div>
                   )}
                 </div>
+                {memoryNotice}
+                {unavailableModelNotice}
               </div>
             </Card>
 
@@ -1514,6 +1878,8 @@ export function AgentDefinitionEditor({
                   </button>
                 </div>
 
+                {unavailableToolsNotice}
+                {unavailableExternalNotice}
                 {content.tools.mode === "platform_default" && (
                   <>
                     <div className="agent-default-summary-box">
@@ -1696,9 +2062,7 @@ export function AgentDefinitionEditor({
                             <option value="ptc">{t("programmaticCallingOption")}</option>
                           </select>
                         </label>
-                        {ptcConflict && (
-                          <Alert type="error" showIcon title={t("ptcWithClientToolsUnsupported")} />
-                        )}
+                        {ptcConflictNotice}
                         <div className="agent-field-header-row">
                           <span>{t("clientToolsLimit")}</span>
                           <Button
@@ -1853,6 +2217,7 @@ export function AgentDefinitionEditor({
                       onChange={(checked) => change("includeTenantSkills", checked)}
                     />
                   </div>
+                  {staleSkillNotice}
                   <AgentSkillSelector
                     options={effectiveSkillOptions}
                     value={content.skillVersions}
@@ -1955,47 +2320,8 @@ export function AgentDefinitionEditor({
     );
     return (
       <form className="agent-config-layout" noValidate onSubmit={(event) => void submit(event)}>
-        <aside className="agent-section-rail" aria-label={t("sectionNavLabel")}>
-          <a className="agent-rail-link" href="#agent-sec-display">
-            <span>
-              <span className="agent-rail-num">01</span>
-              {t("displayInfo")}
-            </span>
-          </a>
-          <a className="agent-rail-link" href="#agent-sec-instructions">
-            <span>
-              <span className="agent-rail-num">02</span>
-              {t("instructions")}
-            </span>
-          </a>
-          <a className="agent-rail-link" href="#agent-sec-model">
-            <span>
-              <span className="agent-rail-num">03</span>
-              {t("model")}
-            </span>
-          </a>
-          <a className="agent-rail-link" href="#agent-sec-runtime">
-            <span>
-              <span className="agent-rail-num">04</span>
-              {t("executionAndMemory")}
-            </span>
-          </a>
-          {onNavigateTools && (
-            <>
-              <div className="agent-rail-sep" />
-              <button
-                type="button"
-                className="agent-rail-link agent-rail-jump"
-                onClick={onNavigateTools}
-              >
-                {t("toolsAndSkillsArrow")}
-              </button>
-            </>
-          )}
-        </aside>
-
         <div className="agent-col-stack">
-          <Card id="agent-sec-display" title={t("sectionDisplayInfo")}>
+          <Card id="agent-sec-display" title={t("agentManagementInfo")}>
             <div className="agent-display-split">
               <div className="agent-fields">
                 <label className="agent-field" htmlFor={`${formId}-display-name`}>
@@ -2100,7 +2426,7 @@ export function AgentDefinitionEditor({
             </div>
           </Card>
 
-          <Card id="agent-sec-instructions" title={t("sectionInstructions")}>
+          <Card id="agent-sec-instructions" title={t("agentInstructions")}>
             <div className="agent-fields">
               <div className="agent-field">
                 <div className="agent-field-header-row">
@@ -2148,33 +2474,10 @@ export function AgentDefinitionEditor({
                   </div>
                 </div>
               </div>
-
-              <AgentHarnessPromptEditor
-                harness={harness}
-                defaultHarnessPrompt={defaultHarnessPrompt}
-                readOnly={readOnly}
-                defaultOpen
-                onChangeText={(nextText) =>
-                  updateWorkspace((previous) => ({
-                    ...previous,
-                    harness: updateHarnessDraftText(nextText),
-                  }))
-                }
-                onReset={() =>
-                  updateWorkspace((previous) => ({
-                    ...previous,
-                    harness: resetHarnessDraftState(defaultHarnessPrompt),
-                  }))
-                }
-              />
             </div>
           </Card>
 
-          <Card
-            id="agent-sec-model"
-            title={t("sectionModel")}
-            extra={<span className="mc-tag mc-tag-brand">{t("allEnabledModelsPublishable")}</span>}
-          >
+          <Card id="agent-sec-model" title={t("model")}>
             <div className="agent-fields">
               <label className="agent-field">
                 <span className="agent-field-header-row">
@@ -2217,110 +2520,151 @@ export function AgentDefinitionEditor({
                   }
                 />
               )}
-              {unavailableModel && <Alert type="warning" showIcon title={t("pinnedModelGone")} />}
+              {unavailableModelNotice}
             </div>
           </Card>
 
-          <Card id="agent-sec-runtime" title={t("sectionExecutionMemory")}>
+          <Card
+            title={t("toolsAndSkills")}
+            extra={
+              onNavigateTools && (
+                <Button type="link" size="small" onClick={onNavigateTools}>
+                  {t("toolsAndSkillsArrow")}
+                </Button>
+              )
+            }
+          >
             <div className="agent-fields">
-              <div className="agent-field">
-                <span>{t("sandboxIdleBehavior2")}</span>
-                <div className="agent-choice-grid">
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    className={`agent-choice-card${content.sandboxIdleAction === "pause" ? " is-selected" : ""}`}
-                    onClick={() => change("sandboxIdleAction", "pause")}
-                  >
-                    <strong>{t("idlePauseShort")}</strong>
-                    <span>{t("idlePauseHint")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    className={`agent-choice-card${content.sandboxIdleAction === "kill" ? " is-selected" : ""}`}
-                    onClick={() => change("sandboxIdleAction", "kill")}
-                  >
-                    <strong>{t("idleDestroyShort")}</strong>
-                    <span>{t("idleDestroyHint")}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="agent-field">
-                <span>{t("sandboxBrowser")}</span>
-                {browserCapabilitySection}
-              </div>
-
-              <div className="agent-field">
-                <span>{t("longTermMemory")}</span>
-                <div className="agent-choice-grid-3">
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    className={`agent-choice-card${content.memory.mode === "platform_default" ? " is-selected" : ""}`}
-                    onClick={() => change("memory", { mode: "platform_default" })}
-                  >
-                    <strong>{t("followPlatformSetting")}</strong>
-                    <span>{t("memoryMatchesGlobal")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    className={`agent-choice-card${content.memory.mode === "configured" && content.memory.longTermEnabled ? " is-selected" : ""}`}
-                    onClick={() => change("memory", { mode: "configured", longTermEnabled: true })}
-                  >
-                    <strong>{t("enable")}</strong>
-                    <span>{t("memorySubjectToPlatform")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={readOnly}
-                    className={`agent-choice-card${content.memory.mode === "configured" && !content.memory.longTermEnabled ? " is-selected" : ""}`}
-                    onClick={() => change("memory", { mode: "configured", longTermEnabled: false })}
-                  >
-                    <strong>{t(t === zh ? "close" : "notEnabledOption")}</strong>
-                    <span>{t("memoryOffHint")}</span>
-                  </button>
-                </div>
-              </div>
+              <span>
+                {configured
+                  ? t(
+                      "toolsSelected",
+                      configured.builtinTools.length +
+                        configured.externalTools.length +
+                        configured.clientTools.length,
+                    )
+                  : t("followRunSettings")}
+              </span>
+              {unavailableToolsNotice}
+              {unavailableExternalNotice}
+              {staleSkillNotice}
+              {ptcConflictNotice}
             </div>
+          </Card>
+
+          <Card id="agent-sec-runtime">
+            <details
+              className="agent-edit-advanced"
+              open={browserPrerequisiteBlocked || Boolean(harnessError) || undefined}
+            >
+              <summary>
+                <strong>{t("advancedSettings")}</strong>
+                <span>{t("agentAdvancedSettingsSummary")}</span>
+              </summary>
+              <div className="agent-fields">
+                <AgentHarnessPromptEditor
+                  harness={harness}
+                  defaultHarnessPrompt={defaultHarnessPrompt}
+                  readOnly={readOnly}
+                  defaultOpen
+                  onChangeText={(nextText) =>
+                    updateWorkspace((previous) => ({
+                      ...previous,
+                      harness: updateHarnessDraftText(nextText),
+                    }))
+                  }
+                  onReset={() =>
+                    updateWorkspace((previous) => ({
+                      ...previous,
+                      harness: resetHarnessDraftState(defaultHarnessPrompt),
+                    }))
+                  }
+                />
+                <label className="agent-field" htmlFor={`${formId}-welcome`}>
+                  <span>{t("welcomeMessage")}</span>
+                  <Input.TextArea
+                    id={`${formId}-welcome`}
+                    rows={2}
+                    value={content.welcomeMessage ?? ""}
+                    maxLength={2048}
+                    disabled={readOnly}
+                    onChange={(event) => change("welcomeMessage", event.target.value)}
+                  />
+                </label>
+
+                <div className="agent-field">
+                  <span>{t("sandboxIdleBehavior2")}</span>
+                  <div className="agent-choice-grid">
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      className={`agent-choice-card${content.sandboxIdleAction === "pause" ? " is-selected" : ""}`}
+                      onClick={() => change("sandboxIdleAction", "pause")}
+                    >
+                      <strong>{t("idlePauseShort")}</strong>
+                      <span>{t("idlePauseHint")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      className={`agent-choice-card${content.sandboxIdleAction === "kill" ? " is-selected" : ""}`}
+                      onClick={() => change("sandboxIdleAction", "kill")}
+                    >
+                      <strong>{t("idleDestroyShort")}</strong>
+                      <span>{t("idleDestroyHint")}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="agent-field">
+                  <span>{t("sandboxBrowser")}</span>
+                  {browserCapabilitySection}
+                </div>
+
+                <div className="agent-field">
+                  <span>{t("longTermMemory")}</span>
+                  <div className="agent-choice-grid-3">
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      className={`agent-choice-card${content.memory.mode === "platform_default" ? " is-selected" : ""}`}
+                      onClick={() => change("memory", { mode: "platform_default" })}
+                    >
+                      <strong>{t("followPlatformSetting")}</strong>
+                      <span>{t("memoryMatchesGlobal")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      className={`agent-choice-card${content.memory.mode === "configured" && content.memory.longTermEnabled ? " is-selected" : ""}`}
+                      onClick={() =>
+                        change("memory", { mode: "configured", longTermEnabled: true })
+                      }
+                    >
+                      <strong>{t("enable")}</strong>
+                      <span>{t("memorySubjectToPlatform")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      className={`agent-choice-card${content.memory.mode === "configured" && !content.memory.longTermEnabled ? " is-selected" : ""}`}
+                      onClick={() =>
+                        change("memory", { mode: "configured", longTermEnabled: false })
+                      }
+                    >
+                      <strong>{t(t === zh ? "close" : "notEnabledOption")}</strong>
+                      <span>{t("memoryOffHint")}</span>
+                    </button>
+                  </div>
+                  {memoryNotice}
+                </div>
+              </div>
+            </details>
           </Card>
 
           {error && <Alert type="error" showIcon title={error} />}
 
-          {!readOnly && (
-            <section className="agent-save-dock" aria-label={t("saveNewDraftBar")}>
-              <div className="agent-save-dock-left">
-                <Tag color="processing">
-                  {nextRevisionNumber
-                    ? t("editingSaveAsVersion", nextRevisionNumber)
-                    : t("editingSaveAsNew")}
-                </Tag>
-                <Input
-                  aria-label={t("versionNoteOptional")}
-                  maxLength={2000}
-                  value={versionNotes}
-                  onChange={(event) =>
-                    updateWorkspace((previous) => ({
-                      ...previous,
-                      versionNotes: event.target.value,
-                    }))
-                  }
-                  placeholder={t("versionNoteInline")}
-                  style={{ maxWidth: 420 }}
-                />
-              </div>
-              <Space>
-                <Button onClick={onCancel} disabled={saving}>
-                  {t("cancel")}
-                </Button>
-                <Button type="primary" htmlType="submit" loading={saving} disabled={submitBlocked}>
-                  {t("saveNewDraft")}
-                </Button>
-              </Space>
-            </section>
-          )}
+          {saveDock}
         </div>
       </form>
     );
@@ -2368,6 +2712,9 @@ export function AgentDefinitionEditor({
               </button>
             </div>
 
+            {unavailableModelNotice}
+            {unavailableToolsNotice}
+            {unavailableExternalNotice}
             {content.tools.mode === "platform_default" && renderPlatformDefaultWebToolsNotice()}
 
             {configured && (
@@ -2397,25 +2744,7 @@ export function AgentDefinitionEditor({
                       <span>{t("ptcNoClientTools")}</span>
                     </button>
                   </div>
-                  {ptcConflict && (
-                    <Alert
-                      type="error"
-                      showIcon
-                      title={t("ptcWithClientToolsUnsupported")}
-                      action={
-                        !readOnly ? (
-                          <Button
-                            size="small"
-                            onClick={() =>
-                              change("tools", { ...configured, toolCallingMode: "native" })
-                            }
-                          >
-                            {t("switchToNative")}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  )}
+                  {ptcConflictNotice}
                 </div>
 
                 <fieldset className="agent-tool-section">
@@ -2785,6 +3114,7 @@ export function AgentDefinitionEditor({
                 onChange={(checked) => change("includeTenantSkills", checked)}
               />
             </div>
+            {staleSkillNotice}
             <AgentSkillSelector
               options={effectiveSkillOptions}
               value={content.skillVersions}
@@ -2799,43 +3129,7 @@ export function AgentDefinitionEditor({
 
         {error && <Alert type="error" showIcon title={error} />}
 
-        {!readOnly && (
-          <section className="agent-save-dock" aria-label={t("saveNewDraftBar")}>
-            <div className="agent-save-dock-left">
-              <Tag color="processing">
-                {nextRevisionNumber
-                  ? t("editingSaveAsVersion", nextRevisionNumber)
-                  : t("editingSaveAsNew")}
-              </Tag>
-              <Input
-                aria-label={t("versionNoteOptional")}
-                maxLength={2000}
-                value={versionNotes}
-                onChange={(event) =>
-                  updateWorkspace((previous) => ({
-                    ...previous,
-                    versionNotes: event.target.value,
-                  }))
-                }
-                placeholder={t("versionNoteInline")}
-                style={{ maxWidth: 420 }}
-              />
-            </div>
-            <Space>
-              <Button onClick={onCancel} disabled={saving}>
-                {t("cancel")}
-              </Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={saving}
-                disabled={submitBlocked || ptcConflict}
-              >
-                {t("saveNewDraft")}
-              </Button>
-            </Space>
-          </section>
-        )}
+        {saveDock}
       </form>
     );
   }
@@ -2972,6 +3266,9 @@ export function AgentDefinitionEditor({
       </Card>
       <Card title={t("toolsAndSkills")}>
         <div className="agent-fields">
+          {unavailableToolsNotice}
+          {unavailableExternalNotice}
+          {staleSkillNotice}
           <label className="agent-field">
             <span>{t("toolConfiguration")}</span>
             <select
@@ -3242,6 +3539,7 @@ export function AgentDefinitionEditor({
       <Card title={t("executionSettings")}>
         <div className="agent-fields">
           {browserCapabilitySection}
+          {memoryNotice}
           <label className="agent-field">
             <span>{t("sandboxIdleBehavior2")}</span>
             <select

@@ -46,6 +46,7 @@ import { subscribeAdminSession } from "./admin-session.js";
 import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.js";
 import {
   AgentDefinitionEditor,
+  type AgentConfigurationLinks,
   AgentWorkbenchPreview,
   sandboxBrowserSummary,
 } from "./agent-definition-editor.js";
@@ -201,7 +202,12 @@ type AgentDefinitionsPageProps = {
   readonly loadAgentMetrics?:
     | ((query: AgentMetricsQueryDto) => Promise<readonly AgentMetricsRowDto[]>)
     | undefined;
-  readonly loadDefaultModelSummary?: (() => Promise<string | undefined>) | undefined;
+  readonly loadPlatformDefaults?:
+    | (() => Promise<{
+        readonly modelSummary: string | undefined;
+        readonly memoryEnabled: boolean | undefined;
+      }>)
+    | undefined;
   readonly loadPinnedModelCatalog?: (() => Promise<readonly PinnedModelCatalogEntry[]>) | undefined;
   readonly loadWebToolsConfiguration?:
     | (() => Promise<WebToolsConfiguration | undefined>)
@@ -213,6 +219,7 @@ type AgentDefinitionsPageProps = {
   readonly onOpenUserAppSettings?: (() => void) | undefined;
   readonly onOpenWebTools?: (() => void) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
+  readonly configurationLinks?: AgentConfigurationLinks | undefined;
   readonly onOpen: (id?: string, options?: AgentOpenOptions) => void;
   readonly onBack: () => void;
   readonly onOpenPlayground?: (() => void) | undefined;
@@ -244,7 +251,7 @@ function SessionAgentDefinitionsPage({
   evaluationRedesignApi,
   skillApi,
   loadAgentMetrics,
-  loadDefaultModelSummary,
+  loadPlatformDefaults,
   loadPinnedModelCatalog,
   loadWebToolsConfiguration,
   userAppSettings,
@@ -252,6 +259,7 @@ function SessionAgentDefinitionsPage({
   onOpenUserAppSettings,
   onOpenWebTools,
   onOpenSandboxSettings,
+  configurationLinks,
   onOpen,
   onBack,
   onOpenPlayground,
@@ -412,12 +420,12 @@ function SessionAgentDefinitionsPage({
     }
   }, [client, permissionScope, session]);
 
-  const defaultModelQuery = useQuery({
-    queryKey: agentSessionKey(session, "default-model-summary"),
-    queryFn: () => loadDefaultModelSummary?.() ?? Promise.resolve(undefined),
+  const platformDefaultsQuery = useQuery({
+    queryKey: agentSessionKey(session, "platform-defaults"),
+    queryFn: () => loadPlatformDefaults?.() ?? Promise.resolve(undefined),
     enabled:
       !denied &&
-      typeof loadDefaultModelSummary === "function" &&
+      typeof loadPlatformDefaults === "function" &&
       (destination.kind === "create" || destination.kind === "detail"),
     staleTime: 30_000,
     gcTime: 0,
@@ -516,7 +524,10 @@ function SessionAgentDefinitionsPage({
             return result.isSuccess && result.data.canManage;
           }}
           defaultHarnessPrompt={defaultHarnessPrompt}
-          defaultModelSummary={defaultModelQuery.data}
+          defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
+          platformMemoryEnabled={
+            platformDefaultsQuery.isSuccess ? platformDefaultsQuery.data?.memoryEnabled : undefined
+          }
           builtinToolLimit={builtinToolLimit}
           sandboxBrowserStatus={sandboxBrowserStatus}
           pinnedModelOptions={pinnedModelOptions}
@@ -530,6 +541,7 @@ function SessionAgentDefinitionsPage({
             void refetchList({ cancelRefetch: false });
           }}
           onOpenSandboxSettings={onOpenSandboxSettings}
+          configurationLinks={configurationLinks}
           onOpen={onOpen}
           onBack={onBack}
         />
@@ -554,7 +566,10 @@ function SessionAgentDefinitionsPage({
           initialOpenRestore={destination.initialOpenRestore}
           canManage={canManage}
           defaultHarnessPrompt={defaultHarnessPrompt}
-          defaultModelSummary={defaultModelQuery.data}
+          defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
+          platformMemoryEnabled={
+            platformDefaultsQuery.isSuccess ? platformDefaultsQuery.data?.memoryEnabled : undefined
+          }
           builtinToolLimit={builtinToolLimit}
           sandboxBrowserStatus={sandboxBrowserStatus}
           pinnedModelOptions={pinnedModelOptions}
@@ -573,6 +588,7 @@ function SessionAgentDefinitionsPage({
           onUpdateUserApp={onUpdateUserApp}
           onOpenUserAppSettings={onOpenUserAppSettings}
           onOpenSandboxSettings={onOpenSandboxSettings}
+          configurationLinks={configurationLinks}
           listItems={items}
           onRevalidatePermissions={revalidatePermissions}
           onBack={onBack}
@@ -1168,6 +1184,7 @@ function CreateAgent({
   verifyCanManageAfterCreate,
   defaultHarnessPrompt,
   defaultModelSummary,
+  platformMemoryEnabled,
   builtinToolLimit,
   sandboxBrowserStatus,
   pinnedModelOptions,
@@ -1179,6 +1196,7 @@ function CreateAgent({
   skillApi,
   onSkillPublished,
   onOpenSandboxSettings,
+  configurationLinks,
   onOpen,
   onBack,
 }: {
@@ -1190,6 +1208,7 @@ function CreateAgent({
   readonly verifyCanManageAfterCreate: () => Promise<boolean>;
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
+  readonly platformMemoryEnabled?: boolean | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly sandboxBrowserStatus?: AdminAgentDefinitionList["sandboxBrowserStatus"] | undefined;
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
@@ -1201,6 +1220,7 @@ function CreateAgent({
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly onSkillPublished?: (() => void) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
+  readonly configurationLinks?: AgentConfigurationLinks | undefined;
   readonly onOpen: (id: string) => void;
   readonly onBack: () => void;
 }) {
@@ -1263,6 +1283,8 @@ function CreateAgent({
         skillApi={skillApi}
         onSkillPublished={onSkillPublished}
         onOpenSandboxSettings={onOpenSandboxSettings}
+        configurationLinks={configurationLinks}
+        platformMemoryEnabled={platformMemoryEnabled}
         saving={create.isPending}
         writeDisabled={writeLocked}
         onCancel={onBack}
@@ -1438,6 +1460,7 @@ function AgentHistory({
   canManage,
   defaultHarnessPrompt,
   defaultModelSummary,
+  platformMemoryEnabled,
   builtinToolLimit,
   sandboxBrowserStatus,
   pinnedModelOptions,
@@ -1454,6 +1477,7 @@ function AgentHistory({
   onUpdateUserApp,
   onOpenUserAppSettings,
   onOpenSandboxSettings,
+  configurationLinks,
   listItems,
   onRevalidatePermissions,
   onBack,
@@ -1473,6 +1497,7 @@ function AgentHistory({
   readonly canManage: boolean;
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
+  readonly platformMemoryEnabled?: boolean | undefined;
   readonly builtinToolLimit: readonly string[];
   readonly sandboxBrowserStatus?: AdminAgentDefinitionList["sandboxBrowserStatus"] | undefined;
   readonly pinnedModelOptions: readonly AgentPinnedModelReferenceDto[];
@@ -1493,6 +1518,7 @@ function AgentHistory({
     | undefined;
   readonly onOpenUserAppSettings?: (() => void) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
+  readonly configurationLinks?: AgentConfigurationLinks | undefined;
   readonly listItems?: Readonly<AdminAgentDefinitionList["items"]> | undefined;
   readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
@@ -2125,54 +2151,56 @@ function AgentHistory({
       : []),
   ];
 
-  const renderContextBar = (tab: "config" | "tools") => (
-    <div className={`agent-context-bar${isEditing ? " is-editing" : ""}`}>
-      <div className="agent-context-left">
-        <label className="agent-inline-select">
-          <span>{t("viewVersion")}</span>
-          <select
-            aria-label={t("selectVersionToView")}
-            value={activeRevisionId ?? ""}
-            disabled={isEditing}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            {items.map((item) => {
-              const info = lookupRevisionLabel(revisionMap, id, item.id);
-              return (
-                <option key={item.id} value={item.id}>
-                  {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-        <Tag color={isEditing ? "processing" : "default"}>
-          {isEditing ? t("editingSaveAsVersion", nextRevisionNumber) : t("readOnlyReview")}
-        </Tag>
-        {isDraftDirty && <Tag color="warning">{t("unsavedChanges")}</Tag>}
-      </div>
-      {canManage && definition.status !== "revoked" && (
-        <Space>
-          {isEditing ? (
-            <Button size="small" onClick={requestCancelEditDraft} disabled={busy}>
-              {t("exitEditing")}
-            </Button>
-          ) : (
-            <Button
-              size="small"
-              type="primary"
-              disabled={writeLocked || !activeRevisionId}
-              onClick={() => {
-                if (activeRevisionId) requestStartEditDraft(activeRevisionId, tab);
-              }}
+  const revisionInfo = items.find((item) => item.id === activeRevisionId);
+  const guardedSettings = (open: (() => void) | undefined) =>
+    open ? () => guardNavigation(open) : undefined;
+  const guardedConfigurationLinks = {
+    memory: guardedSettings(configurationLinks?.memory),
+    models: guardedSettings(configurationLinks?.models),
+    runtime: guardedSettings(configurationLinks?.runtime),
+    externalTools: guardedSettings(configurationLinks?.externalTools),
+    skills: guardedSettings(configurationLinks?.skills),
+  };
+  const renderContextBar = () =>
+    isEditing ? (
+      <Alert
+        type="info"
+        showIcon
+        title={t("editingAgentDraftFrom", nextRevisionNumber, revisionInfo?.revision ?? "")}
+      />
+    ) : (
+      <div className="agent-context-bar">
+        <div className="agent-context-left">
+          <label className="agent-inline-select">
+            <span>{t("viewVersion")}</span>
+            <select
+              aria-label={t("selectVersionToView")}
+              value={activeRevisionId ?? ""}
+              onChange={(event) => setSelected(event.target.value)}
             >
-              {t("editAsNewDraft")}
-            </Button>
+              {items.map((item) => {
+                const info = lookupRevisionLabel(revisionMap, id, item.id);
+                return (
+                  <option key={item.id} value={item.id}>
+                    {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+          {revisionInfo && (
+            <span className="agent-version-context">
+              {formatTimestamp(revisionInfo.createdAt, localeOf(t))} ·{" "}
+              {formatAgentCreator(revisionInfo, t)}
+              {revisionInfo.versionNotes?.trim() && (
+                <> · {t("versionNoteLabel", revisionInfo.versionNotes)}</>
+              )}
+            </span>
           )}
-        </Space>
-      )}
-    </div>
-  );
+        </div>
+        <Tag>{t("agentReadOnly")}</Tag>
+      </div>
+    );
 
   return (
     <div className="agent-page agent-page-wide">
@@ -3067,70 +3095,27 @@ function AgentHistory({
         </div>
       )}
 
-      {/* Tab 2: 配置 */}
-      {activeTab === "config" && (
+      {(activeTab === "config" || activeTab === "tools") && (
         <div className="agent-tab-panel">
-          {renderContextBar("config")}
+          {renderContextBar()}
           {active.isError ? (
             <Alert type="error" showIcon title={displayError(active.error, t)} />
           ) : safeActiveData ? (
             <AgentDefinitionEditor
-              key={
-                isEditing
-                  ? `edit-config-${draftSession?.newRevisionId}`
-                  : `view-config-${safeActiveData.id}`
-              }
-              mode="config"
+              key={`${activeTab}-${draftSession?.newRevisionId ?? safeActiveData.id}`}
+              mode={activeTab}
               readOnly={!isEditing}
+              availabilityKnown={canManage}
               initial={safeActiveData.content}
               defaultHarnessPrompt={defaultHarnessPrompt}
               defaultModelSummary={defaultModelSummary}
-              builtinToolLimit={builtinToolLimit}
-              sandboxBrowserStatus={sandboxBrowserStatus}
-              pinnedModelOptions={pinnedModelOptions}
-              pinnedModelCatalog={pinnedModelCatalog}
-              externalToolOptions={externalToolOptions}
-              skillOptions={skillOptions}
-              nextRevisionNumber={nextRevisionNumber}
-              controlledWorkspace={isEditing ? draftWorkspace : undefined}
-              onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
-              onNavigateTools={() => setActiveTab("tools")}
-              onOpenSandboxSettings={onOpenSandboxSettings}
-              saving={busy}
-              writeDisabled={writeLocked}
-              onCancel={requestCancelEditDraft}
-              onSave={saveDraft}
-            />
-          ) : (
-            <Spin />
-          )}
-        </div>
-      )}
-
-      {/* Tab 3: 工具与 Skill */}
-      {activeTab === "tools" && (
-        <div className="agent-tab-panel">
-          {renderContextBar("tools")}
-          {active.isError ? (
-            <Alert type="error" showIcon title={displayError(active.error, t)} />
-          ) : safeActiveData ? (
-            <AgentDefinitionEditor
-              key={
-                isEditing
-                  ? `edit-tools-${draftSession?.newRevisionId}`
-                  : `view-tools-${safeActiveData.id}`
-              }
-              mode="tools"
-              readOnly={!isEditing}
-              initial={safeActiveData.content}
-              defaultHarnessPrompt={defaultHarnessPrompt}
-              defaultModelSummary={defaultModelSummary}
+              platformMemoryEnabled={platformMemoryEnabled}
               builtinToolLimit={builtinToolLimit}
               sandboxBrowserStatus={sandboxBrowserStatus}
               pinnedModelOptions={pinnedModelOptions}
               pinnedModelCatalog={pinnedModelCatalog}
               webToolsConfiguration={webToolsConfiguration}
-              onOpenWebTools={onOpenWebTools ? () => guardNavigation(onOpenWebTools) : undefined}
+              onOpenWebTools={guardedSettings(onOpenWebTools)}
               externalToolOptions={externalToolOptions}
               skillOptions={skillOptions}
               skillApi={skillApi}
@@ -3138,7 +3123,37 @@ function AgentHistory({
               nextRevisionNumber={nextRevisionNumber}
               controlledWorkspace={isEditing ? draftWorkspace : undefined}
               onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
-              onOpenSandboxSettings={onOpenSandboxSettings}
+              onNavigateTools={() => setActiveTab("tools")}
+              onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
+              configurationLinks={guardedConfigurationLinks}
+              versionsSummary={
+                <Card
+                  title={t("versionHistory")}
+                  extra={
+                    <Button size="small" type="link" onClick={() => setActiveTab("versions")}>
+                      {t("allVersionsArrow")}
+                    </Button>
+                  }
+                >
+                  <ul className="agent-mini-rev-list">
+                    {items
+                      .filter((item) => !isSupersededDraft(item, currentPublishedRevision))
+                      .slice(0, 3)
+                      .map((item) => (
+                        <li key={item.id} className="agent-mini-rev-row">
+                          <RevisionLabel
+                            revisionId={item.id}
+                            info={lookupRevisionLabel(revisionMap, id, item.id)}
+                            fallbackStatus={item.status}
+                          />
+                          <span className="agent-muted-text">
+                            {formatTimestamp(item.createdAt, localeOf(t))}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </Card>
+              }
               saving={busy}
               writeDisabled={writeLocked}
               onCancel={requestCancelEditDraft}

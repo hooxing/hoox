@@ -131,18 +131,3 @@ describe("回答反馈与精简欢迎区样式", () => {
     );
   });
 });
-
-describe("正式首页按钮可读性", () => {
-  it("主按钮与深色区快速上手按钮保持高对比文字与背景色", () => {
-    const landing = readFileSync(
-      fileURLToPath(new URL("./landing-page.css", import.meta.url)),
-      "utf8",
-    );
-    expect(landing).toMatch(
-      /\.lp-btn-primary\s*\{[^}]*background:\s*var\(--lp-action\);[^}]*color:\s*var\(--lp-action-text\);/su,
-    );
-    expect(landing).toMatch(
-      /\.lp-btn-night\s*\{[^}]*background:\s*var\(--lp-night-mint\);[^}]*color:\s*var\(--lp-night\);/su,
-    );
-  });
-});

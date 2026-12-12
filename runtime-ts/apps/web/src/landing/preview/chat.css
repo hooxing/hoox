@@ -1,0 +1,28 @@
+html,
+body {
+  margin: 0;
+  background: #fff;
+  min-width: 0;
+}
+#root {
+  padding: 16px;
+}
+.hoox-chat {
+  width: 100%;
+  min-height: 414px;
+  box-sizing: border-box;
+}
+.hoox-chat-messages {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+@media (max-width: 500px) {
+  #root {
+    padding: 10px;
+  }
+  .hoox-chat {
+    min-height: 390px;
+  }
+}

@@ -14,7 +14,7 @@ it("中英文首页模板包含完整 SEO 元数据、统一主题色和 JSON-LD
   ] as const) {
     const html = readFileSync(new URL(`../${template}`, import.meta.url), "utf8");
     expect(html).toContain(`lang="${lang}"`);
-    expect(html).toContain('<meta name="theme-color" content="#177654" />');
+    expect(html).toContain('<meta name="theme-color" content="#0B3D2E" />');
     expect(html).toContain(`property="og:image" content="${ogImage}"`);
     expect(html).toContain(`name="twitter:image" content="${ogImage}"`);
     expect(html).toContain('type="application/ld+json"');

@@ -917,7 +917,10 @@ export interface SaveModelProviderResult {
 }
 
 export interface ModelConfigWorkspaceProps {
-  readonly api: AdminControlApiContract;
+  readonly api: Pick<
+    AdminControlApiContract,
+    "findPiModelCatalogModels" | "discoverModelProviderModels"
+  >;
   readonly revisions: readonly ModelProviderRevisionDto[];
   readonly revisionsLoaded: boolean;
   readonly catalogProviders: readonly PiModelCatalogProviderDto[];

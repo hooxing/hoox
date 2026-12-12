@@ -14,6 +14,10 @@
       "types": "./dist/src/locale.d.ts",
       "default": "./dist/src/locale.js"
     },
+    "./locale-preference": {
+      "types": "./dist/src/locale-preference.d.ts",
+      "default": "./dist/src/locale-preference.js"
+    },
     "./branding": {
       "types": "./branding.tsx",
       "default": "./dist/branding.js"

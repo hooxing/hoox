@@ -1,0 +1,21 @@
+html,
+body {
+  margin: 0;
+}
+#preview-notice {
+  position: fixed;
+  z-index: 2000;
+  top: calc(var(--preview-visible-top, 0px) + 12px);
+  left: 50%;
+  width: max-content;
+  max-width: 92%;
+  padding: 9px 15px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: #16382e;
+  color: white;
+  box-shadow: 0 3px 16px #0002;
+  font:
+    13px / 1.4 system-ui,
+    sans-serif;
+}

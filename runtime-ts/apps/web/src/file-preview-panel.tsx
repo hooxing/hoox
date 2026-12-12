@@ -673,7 +673,7 @@ export function FilePreviewPanel({
           title={t("previewContentLabel", target.source.name)}
           ref={frame}
           sandbox="allow-same-origin"
-          srcDoc={previewFrameHtml}
+          srcDoc={previewFrameHtml.replace("<html>", `<html lang="${locale}">`)}
           onLoad={() => setFrameReady(true)}
         />
       )}

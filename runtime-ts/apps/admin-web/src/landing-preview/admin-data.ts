@@ -8,6 +8,8 @@ import type {
 import type { AgentDefinitionApiContract } from "../control-api.js";
 import type { ModelConfigWorkspaceProps } from "../model-config-workspace.js";
 import type { EvaluationRedesignApiContract } from "../evaluation-redesign-api.js";
+import type { RunExplorerApiContract } from "../run-explorer-api.js";
+import type { UserAppSettingsDto } from "../user-app-api.js";
 import { date, deliver, docxName, docxType, input, summary } from "@hoox/landing-demo/story";
 import { noWrite, demoText } from "@hoox/landing-demo/frame";
 
@@ -211,6 +213,18 @@ const definition = {
   createdAt: "2026-12-02T09:00:00Z",
   updatedAt: date,
 } as const;
+export const userAppSettings = {
+  enabled: true,
+  boundAgentDefinitionId: agentId,
+  generation: 1,
+} satisfies UserAppSettingsDto;
+
+export const playgroundRunApi = {
+  listRuns: async () => ({ items: [], contentAccess: true }),
+  getRun: noWrite,
+  readRunContent: noWrite,
+} satisfies RunExplorerApiContract;
+
 const history = {
   definition,
   items: versions.map(({ content: _content, ...item }) => item),

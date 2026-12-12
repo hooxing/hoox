@@ -917,6 +917,7 @@ export interface SaveModelProviderResult {
 }
 
 export interface ModelConfigWorkspaceProps {
+  readonly translate?: AdminTranslate;
   readonly api: Pick<
     AdminControlApiContract,
     "findPiModelCatalogModels" | "discoverModelProviderModels"
@@ -945,6 +946,7 @@ export interface ModelConfigWorkspaceProps {
 }
 
 export function ModelConfigWorkspace({
+  translate,
   api,
   revisions,
   revisionsLoaded,
@@ -958,7 +960,8 @@ export function ModelConfigWorkspace({
   onProbeProvider,
   onActivateProvider,
 }: ModelConfigWorkspaceProps) {
-  const { t } = useAdminCopy();
+  const { locale, t: adminTranslate } = useAdminCopy();
+  const t = translate ?? adminTranslate;
   const stageRef = useRef<HTMLDivElement>(null);
   const catalogCacheRef = useRef(new Map<string, readonly PiModelCatalogModelDto[]>());
   const firstRunPopulatedForRef = useRef<string | undefined>(undefined);
@@ -3621,8 +3624,8 @@ export function ModelConfigWorkspace({
               </div>
               <span className="mc-tnum" aria-live="polite">
                 {t("selectedPrefix")}
-                <strong>{t === zh ? checkedCount : t("modelCount", checkedCount)}</strong>
-                {t === zh && t("selectedSuffix")}
+                <strong>{locale === "zh-CN" ? checkedCount : t("modelCount", checkedCount)}</strong>
+                {locale === "zh-CN" && t("selectedSuffix")}
                 {isDiscover
                   ? query !== "" && ` · ${modelDiscoveryCopy(t).matchCount(visibleItems.length)}`
                   : t("currentlyShowingItems", visibleItems.length)}
@@ -3842,7 +3845,9 @@ export function ModelConfigWorkspace({
               {t(
                 "defaultModelSummary",
                 providers.length,
-                t === zh ? totalEnabledModels : t("enabledModelCount", totalEnabledModels),
+                locale === "zh-CN"
+                  ? totalEnabledModels
+                  : t("enabledModelCount", totalEnabledModels),
               )}
             </small>
           </div>

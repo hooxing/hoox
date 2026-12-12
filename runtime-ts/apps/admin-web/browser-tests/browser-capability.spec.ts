@@ -467,6 +467,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   const version = page.getByRole("combobox", { name: "选择查看版本" });
   await version.selectOption(liveRevision.id);
   await expect(page.getByText("管理信息", { exact: true })).toBeVisible();
+  await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light.png", false);
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   const sidebar = page.locator(".platform-sider");
@@ -484,7 +485,6 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await expect(toggle).toHaveAccessibleName("收起");
   await toggle.press("Space");
   await expect(instructions).not.toHaveAttribute("open", "");
-  await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light.png");
 
   await page.getByRole("button", { name: "编辑为新草稿" }).click();
   await expect(page.getByRole("button", { name: "保存新草稿" })).toHaveCount(1);
@@ -494,7 +494,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await page.locator(".platform-theme-toggle").selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByText("Basics", { exact: true })).toBeVisible();
-  await saveScreenshot(page, info, "admin-trim-1a-summary-en-dark.png");
+  await saveScreenshot(page, info, "admin-trim-1a-summary-en-dark.png", false);
   await page.getByRole("button", { name: "Edit as new draft" }).click();
   const saveDraft = page.getByRole("button", { name: "Save new draft" });
   await expect(saveDraft).toHaveCount(1);

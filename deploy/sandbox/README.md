@@ -77,7 +77,7 @@ E2B 构建系统会自动注入官方 `envd`。`providers/e2b/build.mjs` 会自�
 
 #### 方式 A：从已推送的 OCI 镜像注册（推荐）
 
-先构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：
+先在仓库根目录运行 `corepack pnpm install --frozen-lockfile`，安装注册脚本使用的 `@hoox/sandbox` SDK 版本。构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：
 
 ```bash
 deploy/sandbox/build.sh --variant browser --provider none --platform linux/amd64 --tag v1

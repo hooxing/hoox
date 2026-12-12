@@ -14,7 +14,12 @@
  *     --image ghcr.io/<org>/hoox-office-browser:latest \
  *     --alias hoox-office-browser
  */
+import { createRequire } from "node:module";
 import process from "node:process";
+
+const requireSandboxDependency = createRequire(
+  new URL("../../../../runtime-ts/packages/sandbox/package.json", import.meta.url),
+);
 
 const VARIANT_DEFAULTS = Object.freeze({
   office: Object.freeze({
@@ -103,10 +108,10 @@ async function main() {
 
   let e2bModule;
   try {
-    e2bModule = await import("e2b");
+    e2bModule = requireSandboxDependency("e2b");
   } catch {
     throw new Error(
-      "未找到 e2b SDK。请在已安装 e2b>=2 的目录运行（例如仓库内 corepack pnpm install 后执行，或 npm install e2b）。",
+      "未找到 @hoox/sandbox 声明的 e2b SDK。请先在仓库根目录执行 corepack pnpm install --frozen-lockfile。",
     );
   }
 

@@ -233,7 +233,9 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(tracedSmoke).toContain("smoke-browser.sh");
     expect(tracedSmoke).toContain("check-install-trace.py");
     expect(workflow).toMatch(/--network none[\s\S]*?run-traced-smoke\.sh office/u);
-    expect(workflow).toMatch(/--network none[^\n]*--memory=2g[\s\S]*?run-traced-smoke\.sh browser/u);
+    expect(workflow).toMatch(
+      /--network none[^\n]*--memory=2g[\s\S]*?run-traced-smoke\.sh browser/u,
+    );
     expect(workflow).toContain("http://127.0.0.1:49983/health");
   });
 

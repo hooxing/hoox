@@ -134,7 +134,7 @@ const enabledWebTools: WebToolsConfiguration = {
 };
 
 describe("Agent 编辑页网页工具配置", () => {
-  it("平台未启用网页工具时，在默认模式与显式选择模式均展示提示和配置入口，并允许独立预选保存", async () => {
+  it("平台未启用网页工具时提供配置入口，切换显式模式不会新增未生效的工具", async () => {
     const api = agentApiFixture();
     const onOpenWebTools = vi.fn();
     const view = render(
@@ -155,7 +155,7 @@ describe("Agent 编辑页网页工具配置", () => {
     act(() => button(view, "前往配置网页工具").click());
     expect(onOpenWebTools).toHaveBeenCalledOnce();
 
-    // 进入草稿编辑，切换显式选择工具，独立取消 web_search、保留 web_fetch
+    // 切换显式模式时只默认勾选当前可用工具。
     act(() => button(view, "编辑为新草稿").click());
     await settle();
     const explicitBtn = [...view.querySelectorAll<HTMLButtonElement>(".agent-choice-card")].find(
@@ -166,16 +166,8 @@ describe("Agent 编辑页网页工具配置", () => {
     await settle();
 
     expect(view.textContent).toContain("平台尚未启用网页工具");
-    expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用，另预选 2 项未生效）");
-    expect(view.textContent).toContain("已生效 2 项工具（另预选 2 项）");
-    const searchBox = webToolCheckbox(view, "web_search");
-    const fetchBox = webToolCheckbox(view, "web_fetch");
-    expect(searchBox.checked).toBe(true);
-    expect(fetchBox.checked).toBe(true);
-
-    act(() => searchBox.click());
-    expect(searchBox.checked).toBe(false);
-    expect(fetchBox.checked).toBe(true);
+    expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用）");
+    expect(view.querySelector(".agent-web-tools-group input")).toBeNull();
 
     act(() => button(view, "保存新草稿").click());
     await settle();
@@ -183,7 +175,7 @@ describe("Agent 编辑页网页工具配置", () => {
     const saved = vi.mocked(api.saveAgentRevision).mock.calls[0]?.[1];
     expect(saved?.content.tools).toEqual({
       mode: "configured",
-      builtinTools: ["read", "exec_command", "web_fetch"],
+      builtinTools: ["read", "exec_command"],
       externalTools: [],
       clientTools: [],
       toolCallingMode: "native",
@@ -192,6 +184,7 @@ describe("Agent 编辑页网页工具配置", () => {
 
   it("平台已启用但未选搜索供应商时，提示仅 web_fetch 可用并提供去配置入口", async () => {
     const onOpenWebTools = vi.fn();
+    const onSave = vi.fn(async () => undefined);
     const view = render(
       <AgentDefinitionEditor
         mode="tools"
@@ -216,7 +209,7 @@ describe("Agent 编辑页网页工具配置", () => {
         }}
         onOpenWebTools={onOpenWebTools}
         saving={false}
-        onSave={vi.fn(async () => {})}
+        onSave={onSave}
         onCancel={vi.fn()}
       />,
     );
@@ -224,7 +217,19 @@ describe("Agent 编辑页网页工具配置", () => {
     expect(view.textContent).toContain("平台尚未选择搜索供应商");
     expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用，另预选 1 项未生效）");
     expect(view.textContent).toContain("Tavily");
-    expect(view.textContent).toContain("平台未选搜索供应商，暂不生效（可预选）");
+    expect(view.querySelector(".agent-inactive-tool")?.textContent).toContain(
+      "搜索网页 · 暂不生效",
+    );
+    expect(view.querySelectorAll(".agent-web-tools-group input")).toHaveLength(1);
+    expect(webToolCheckbox(view, "web_fetch").checked).toBe(true);
+    act(() => button(view, "保存新草稿").click());
+    await settle();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tools: expect.objectContaining({ builtinTools: ["read", "web_search", "web_fetch"] }),
+      }),
+      "",
+    );
     act(() => button(view, "前往配置网页工具").click());
     expect(onOpenWebTools).toHaveBeenCalledOnce();
   });

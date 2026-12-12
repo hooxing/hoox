@@ -228,6 +228,82 @@ export const en = {
   image: "Image",
   modelOptionUnavailable: "{1} · {2} (unavailable)",
   usingPreviousConfig: "(using the previous configuration)",
+  agentBrowserMemoryInsufficient:
+    "The browser probe found insufficient sandbox memory. The template requires at least {1} MiB.",
+  agentBrowserRuntimeUnavailable: "The template's browser runtime failed its sandbox probe.",
+  agentManagementInfo: "Basics",
+  agentViewToolSettings: "View tool configuration",
+  agentModelPinned: "Pinned model",
+  agentNotEffective: "Inactive",
+  agentTenantSkills: "Space skills",
+  agentHarnessWithBytes: "Customized ({1} bytes)",
+  agentEffectiveConfiguration: "What takes effect",
+  agentToolsCurrentlyAvailable: { count: 1, one: "{1} available", other: "{1} available" },
+  editingAgentDraftFrom:
+    "Editing draft v{1} based on v{2}. The live configuration updates when you publish the draft.",
+  agentReadOnly: "Read-only",
+  agentAvailabilityReadOnly:
+    "Agent management access is required to check platform model and tool availability.",
+  agentAdvancedSettingsSummary: "Harness, sandbox, long-term memory, and welcome message",
+  agentNoticeSaveStillWorks:
+    "You can save the draft. Browser tools take effect when the sandbox is ready.",
+  memoryInertTitle: "Long-term memory is selected but inactive",
+  agentMemoryFollowingOff: "Long-term memory follows the platform, which has it turned off",
+  memoryInertSummary:
+    "The platform's memory service (Mem0) is off. The Agent cannot read or write memory during runs.",
+  memoryInertBody:
+    "The platform's memory service (Mem0) is off. You can save the draft now. This setting takes effect when the platform turns memory on.",
+  agentPtcConflict: {
+    count: 1,
+    one: "PTC conflicts with {1} client tool",
+    other: "PTC conflicts with {1} client tools",
+  },
+  ptcConflictTitle: {
+    count: 1,
+    one: "PTC conflicts with {1} client tool. Resolve the conflict to save.",
+    other: "PTC conflicts with {1} client tools. Resolve the conflict to save.",
+  },
+  ptcConflictBody: "Client tools return results through the SDK and require native tool calling.",
+  removeClientToolsAction: "Remove client tools",
+  pinnedModelGoneTitle: "Pinned model {1} is unavailable",
+  agentPinnedModelUnavailableReason:
+    "This model is currently unavailable on the platform. This version retains the pinned reference.",
+  agentPinnedModelFix:
+    "This model is currently unavailable on the platform. Choose an available model to save the draft.",
+  switchToModelAction: "Switch to {1}",
+  followDefaultModelAction: "Follow the default model",
+  goToModelSettings: "Open model settings",
+  staleSkillTitle: {
+    count: 1,
+    one: "{1} referenced Skill version is unavailable",
+    other: "{1} referenced Skill versions are unavailable",
+  },
+  agentStaleSkillReason:
+    "These versions are unavailable in the Skill library. This version retains their references.",
+  staleSkillBody:
+    "These versions are unavailable in the Skill library. Replace or remove their references to save the draft.",
+  goToSkillLibrary: "Open the Skill library",
+  agentRemoveUnavailableTools: "Remove unavailable tools",
+  unavailableBuiltinToolsTitle: {
+    count: 1,
+    one: "The platform has disabled {1} selected built-in tool",
+    other: "The platform has disabled {1} selected built-in tools",
+  },
+  unavailableExternalToolsTitle: {
+    count: 1,
+    one: "{1} referenced external tool version is unavailable",
+    other: "{1} referenced external tool versions are unavailable",
+  },
+  agentExternalToolsUnavailableReason:
+    "These versions may have been revoked. This version retains their references.",
+  agentExternalToolsFix:
+    "These versions may have been revoked. Remove the unavailable references to save the draft.",
+  agentWebToolsFollowPlatformHint:
+    "This Agent follows the platform settings. Web tools take effect once the platform configures and enables them.",
+  agentWebToolsDisabledHint:
+    "Enable web tools on the platform to select them. Existing selections can be saved and stay inactive until then.",
+  agentWebSearchDisabledHint:
+    "Only page fetch ({1}) is available to select. Existing search selections can be saved and take effect once a search provider is configured.",
   webToolsNotEnabledOnPlatform: "Web tools aren’t enabled on the platform",
   webToolsFollowPlatformHint:
     "This agent follows the platform’s default tools. Once the platform enables web tools, it gets web search and web fetch automatically. To preselect them for this agent, switch to “Select tools explicitly”.",

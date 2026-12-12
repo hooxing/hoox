@@ -388,19 +388,25 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   await assertContainerFitsViewport(page, ".wt-stage");
   await saveScreenshot(page, info, "06-web-tools-saved-mobile.png");
 
-  // 4. 联动：平台关闭时进入 Agent 工具页 -> 看到清晰提示与「前往配置网页工具」入口，并支持预选勾选
+  // 4. 平台关闭时保留已引用的网页工具，提供配置入口与显式移除操作
   webToolsState = { ...webToolsState, enabled: false };
+  agentTools = {
+    mode: "configured",
+    builtinTools: ["read", "edit", "exec_command", "web_search", "web_fetch"],
+    externalTools: [],
+    clientTools: [],
+    toolCallingMode: "native",
+  };
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/admin/agent-definitions/agent_research?tab=tools");
   await expect(page.getByText("平台尚未启用网页工具")).toBeVisible();
   await expect(page.getByRole("button", { name: "前往配置网页工具" })).toBeVisible();
 
   await page.getByRole("button", { name: "编辑为新草稿" }).first().click();
-  await page.locator(".agent-choice-card", { hasText: "显式选择工具" }).click();
   await expect(page.locator(".agent-web-tools-group")).toContainText("平台尚未启用网页工具");
   await expect(page.getByText("内置工具（已选 3 / 3 平台可用，另预选 2 项未生效）")).toBeVisible();
-  await expect(page.locator(".agent-tool-tile", { hasText: "web_search" })).toBeVisible();
-  await expect(page.locator(".agent-tool-tile", { hasText: "web_fetch" })).toBeVisible();
+  await expect(page.locator(".agent-web-tools-group input")).toHaveCount(0);
+  await expect(page.locator(".agent-inactive-tool")).toHaveCount(2);
   await page.locator(".agent-tool-tile", { hasText: "exec_command" }).scrollIntoViewIfNeeded();
   await saveScreenshot(page, info, "04-agent-tools-platform-disabled-desktop.png", false);
 
@@ -408,12 +414,12 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   await setNarrowViewport(page);
   await page.locator(".agent-web-tools-group").scrollIntoViewIfNeeded();
   await assertContainerFitsViewport(page, ".agent-web-tools-group");
-  await assertContainerFitsViewport(page, ".agent-web-tools-alert");
+  await assertContainerFitsViewport(page, ".agent-web-tools-group .agent-notice");
   await saveScreenshot(page, info, "07-agent-tools-platform-disabled-mobile.png", false);
 
   // 取消勾选 web_search，仅保留 web_fetch 并保存新草稿
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator(".agent-tool-tile", { hasText: "web_search" }).click();
+  await page.getByRole("button", { name: "移除 搜索网页" }).click();
   await page.getByRole("button", { name: "保存新草稿" }).click();
   await expect.poll(() => lastSavedDraftPayload).toBeTruthy();
   expect(

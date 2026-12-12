@@ -9,6 +9,7 @@ export const zhCN = {
   trajectoryUnknownError: "运行错误",
   copyWorkspaceId: "复制空间标识",
   copyUserId: "复制用户标识",
+  copyConfigurationId: "复制配置标识",
   copyIdentifier: "复制标识符",
   unnamedConversation: "未命名对话",
   noticeRunActivity: "运行状态已更新",
@@ -1946,7 +1947,6 @@ export const zhCN = {
   protocolAnthropic: "支持 Anthropic Messages 协议（需 https://，末尾可带或不带 /v1）。",
   protocolGemini:
     "支持 Google Gemini 原生协议（需 https://，例如 https://generativelanguage.googleapis.com/v1beta）。",
-  suspectedKeyHidden: "疑似密钥（已隐藏）",
   enterRealUrl: "需手填实际地址，例如 {1}",
   baseUrlNeedsFix: "接口地址待修复",
   tokenCountHint: "请输入正整数或 K/M 简写（如 128K、1M）。",
@@ -2283,6 +2283,7 @@ export const zhCN = {
   noTrendToShow: "暂无可显示的趋势",
   noRunsInPeriod: "这段时间没有运行记录",
   versionComparisonDetails: "版本对比与明细",
+  hideMetricDetails: "收起明细",
   metricsDefinitions:
     "成功/失败/结果未知率以已结束或结果未知运行为分母；工具失败率按失败调用数/工具调用数计算。延迟为运行创建至最新执行结束（含排队）的 P50/P90/P99；平均轮次按已记录模型生成次数计算。",
   agentVersionColumn: "Agent / 版本",

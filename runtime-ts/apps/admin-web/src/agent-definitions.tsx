@@ -771,10 +771,10 @@ function SessionAgentDefinitionsPage({
           <div className="agent-table-wrap">
             <table className="agent-table admin-table">
               <colgroup>
-                <col style={{ width: "18%" }} />
+                <col style={{ width: "29%" }} />
                 <col style={{ width: "8%" }} />
-                <col style={{ width: "25%" }} />
-                <col style={{ width: "15%" }} />
+                <col style={{ width: "17%" }} />
+                <col style={{ width: "12%" }} />
                 <col style={{ width: "15%" }} />
                 <col />
               </colgroup>
@@ -832,9 +832,10 @@ function SessionAgentDefinitionsPage({
                                 <button
                                   type="button"
                                   className="agent-name-link"
+                                  title={name}
                                   onClick={() => onOpen(definition.id)}
                                 >
-                                  {name}
+                                  <span>{name}</span>
                                 </button>
                                 {isBuiltin && <Tag>{t("builtinDefault")}</Tag>}
                               </div>

@@ -171,6 +171,16 @@
   display: grid;
   gap: 4px;
 }
+.audit-identity {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.audit-identity .ant-btn {
+  flex: 0 0 auto;
+}
 .audit-list time,
 .audit-change small,
 .user-identity small,
@@ -329,42 +339,33 @@
 .platform-agent-metrics :is(td, th) {
   white-space: normal;
 }
-.metric-row-toggle {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  text-align: start;
-  background: none;
-  border: 0;
-  color: var(--ink-primary);
-  cursor: pointer;
-  max-width: 100%;
-  padding: 6px 0;
+.metric-row-toggle.quiet-button {
+  gap: 6px;
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-size: var(--text-xs);
 }
-.metric-row-toggle > span {
-  min-width: 0;
-}
-.metric-row-toggle :is(strong, small) {
+.metric-row-agent :is(strong, small) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.metric-row-toggle small,
+.metric-row-agent small,
 .metric-row-details dt {
   color: var(--ink-secondary);
 }
-.metric-row-toggle small {
+.metric-row-agent small {
   display: flex;
   align-items: baseline;
   gap: 4px;
 }
-.metric-row-toggle small > span {
+.metric-row-agent small > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.metric-row-toggle time {
+.metric-row-agent time {
   flex: none;
 }
 .metric-row-details {

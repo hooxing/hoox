@@ -2035,6 +2035,7 @@ function AdminPlatform({
                         navigation={operationsNav}
                         onNavigate={(path) => navigate(path)}
                         api={activeControlApi}
+                        actor={access.actor}
                       />
                     }
                   />
@@ -2055,6 +2056,7 @@ function AdminPlatform({
                         view="audits"
                         navigation={operationsNav}
                         api={activeControlApi}
+                        actor={access.actor}
                       />
                     }
                   />

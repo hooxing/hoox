@@ -13,6 +13,7 @@ export const en = {
   trajectoryUnknownError: "Run error",
   copyWorkspaceId: "Copy workspace ID",
   copyUserId: "Copy user ID",
+  copyConfigurationId: "Copy configuration ID",
   copyIdentifier: "Copy identifier",
   unnamedConversation: "Untitled conversation",
   noticeRunActivity: "Run status updated",
@@ -2207,7 +2208,6 @@ export const en = {
     "Supports the Anthropic Messages protocol (https:// required; a trailing /v1 is optional).",
   protocolGemini:
     "Supports the native Google Gemini protocol (https:// required, for example https://generativelanguage.googleapis.com/v1beta).",
-  suspectedKeyHidden: "Possible key (hidden)",
   enterRealUrl: "Enter the actual URL, for example {1}",
   baseUrlNeedsFix: "Base URL needs fixing",
   tokenCountHint: "Enter a positive integer or a K/M shorthand (such as 128K or 1M).",
@@ -2600,6 +2600,7 @@ export const en = {
   noTrendToShow: "No trend to show",
   noRunsInPeriod: "No runs in this period",
   versionComparisonDetails: "Version comparison and details",
+  hideMetricDetails: "Hide details",
   metricsDefinitions:
     "Success, failure, and unknown rates use finished or unknown-result runs as the denominator. Tool failure rate is failed tool calls ÷ tool calls. Latency is P50/P90/P99 from run creation to the last execution ending (including queue time). Average turns is based on recorded model generations.",
   agentVersionColumn: "Agent / version",

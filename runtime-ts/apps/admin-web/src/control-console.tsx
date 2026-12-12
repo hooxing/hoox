@@ -1,4 +1,4 @@
-import { Identifier } from "./identifier.js";
+import { CopyIdButton } from "./identifier.js";
 import { adminNotice, useAdminNotice, apiErrorNotice } from "./i18n/notice.js";
 import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { adminRuntimeTools } from "./runtime-tool-catalog.js";
@@ -14,12 +14,13 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { type FormEvent, type ReactNode, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import {
+  type AdminControlActor,
   adminControlOverviewQueryKey,
   AdminControlApi,
   type AdminControlApiContract,
 } from "./control-api.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
-import { displayedProviderKey } from "./model-config-helpers.js";
+import { isSecretLikeProviderKey } from "./model-config-helpers.js";
 import { ModelConfigWorkspace } from "./model-config-workspace.js";
 import {
   AgentMetricsDashboard,
@@ -68,11 +69,29 @@ const auditActionLabels = (t: AdminTranslate = zh) =>
 function AuditTrail({
   items,
   onOpenAll,
+  actor,
+  overview,
 }: {
   readonly items: readonly ControlAuditEventDto[];
   readonly onOpenAll?: (() => void) | undefined;
+  readonly actor?: AdminControlActor | undefined;
+  readonly overview?: AdminControlOverviewDto | undefined;
 }) {
   const { t } = useAdminCopy();
+  const model = overview?.activeModel?.configuration;
+  const memory = overview?.activeMemory?.configuration;
+
+  function configurationName({ objectKind, objectKey }: ControlAuditEventDto) {
+    if (objectKind === "runtime_settings") return t("navRunSettings");
+    if (objectKind === "memory_provider") {
+      return memory?.providerKey === objectKey ? memory.displayName : t("navMemory");
+    }
+    if (model?.providerKey === objectKey) return model.displayName;
+    const provider = localPiModelCatalogProviders.find(
+      ({ providerId }) => providerId === objectKey,
+    );
+    return provider?.displayName ?? t("navModels");
+  }
   return (
     <section
       className={`admin-card platform-audit${onOpenAll ? " is-preview" : ""}`}
@@ -95,23 +114,35 @@ function AuditTrail({
         <p className="empty-state">{t("noConfigChanges2")}</p>
       ) : (
         <div className="audit-list">
-          {items.map((item) => (
-            <article key={item.auditId}>
-              <span className="audit-change">
-                <strong>
-                  {auditActionLabels(t)[item.action]} · {displayedProviderKey(item.objectKey, t)}
-                </strong>
-                {item.reason && <small>{item.reason}</small>}
-              </span>
-              <span>
-                <Identifier value={item.actorUserId} />
-              </span>
-              <span className={`audit-outcome ${item.outcome}`}>
-                {item.outcome === "succeeded" ? t("succeeded") : t("failed")}
-              </span>
-              <PlatformDate value={item.createdAt} />
-            </article>
-          ))}
+          {items.map((item) => {
+            const actorName =
+              actor?.userId === item.actorUserId ? actor.displayName?.trim() : undefined;
+            return (
+              <article key={item.auditId}>
+                <span className="audit-change">
+                  <span className="audit-identity">
+                    <strong>
+                      {auditActionLabels(t)[item.action]} · {configurationName(item)}
+                    </strong>
+                    {!onOpenAll && !isSecretLikeProviderKey(item.objectKey) && (
+                      <CopyIdButton value={item.objectKey} label={t("copyConfigurationId")} />
+                    )}
+                  </span>
+                  {item.reason && <small>{item.reason}</small>}
+                </span>
+                <span className="audit-identity">
+                  <span>
+                    {actorName && actorName !== item.actorUserId ? actorName : t("unknownUser")}
+                  </span>
+                  <CopyIdButton value={item.actorUserId} label={t("copyUserId")} />
+                </span>
+                <span className={`audit-outcome ${item.outcome}`}>
+                  {item.outcome === "succeeded" ? t("succeeded") : t("failed")}
+                </span>
+                <PlatformDate value={item.createdAt} />
+              </article>
+            );
+          })}
         </div>
       )}
     </section>
@@ -658,6 +689,7 @@ export function AdminControlConsole(props: {
   readonly api?: AdminControlApiContract;
   readonly onNavigate?: ((path: string) => void) | undefined;
   readonly navigation?: ReactNode;
+  readonly actor?: AdminControlActor | undefined;
 }) {
   // 按 view 隔离挂载边界：同级路由切换时重建 useQuery observer，使过期或曾失败的共享查询按
   // refetchOnMount 语义自动重拉（fresh 缓存仍零请求复用），并自然清空视图级临时错误态。
@@ -669,11 +701,13 @@ function AdminControlConsoleView({
   api = defaultControlApi,
   onNavigate,
   navigation,
+  actor,
 }: {
   readonly view: ControlView;
   readonly api?: AdminControlApiContract;
   readonly onNavigate?: ((path: string) => void) | undefined;
   readonly navigation?: ReactNode;
+  readonly actor?: AdminControlActor | undefined;
 }) {
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
@@ -738,6 +772,8 @@ function AdminControlConsoleView({
     ) : (
       <AuditTrail
         items={view === "operations" ? auditsQuery.data.slice(0, 3) : auditsQuery.data}
+        actor={actor}
+        overview={overview}
         {...(view === "operations" && onNavigate
           ? { onOpenAll: () => onNavigate("/operations/audit") }
           : {})}

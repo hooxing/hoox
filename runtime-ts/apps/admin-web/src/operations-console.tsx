@@ -1,3 +1,4 @@
+import { DownOutlined, UpOutlined } from "@ant-design/icons";
 import type {
   AdminControlOverviewDto,
   AgentMetricsQueryDto,
@@ -355,35 +356,37 @@ function metricOptions(
 function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
   const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
+  const agentName = metricLabel(item, "agentDefinitionId", t);
+  const version = metricLabel(item, "agentRevisionId", t);
   return (
     <>
       <tr>
         <td>
-          <button
-            type="button"
-            className="metric-row-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-            <span>
-              <strong title={item.agentDefinitionId ?? undefined}>
-                {metricLabel(item, "agentDefinitionId", t)}
-              </strong>
-              <small title={item.agentRevisionId ?? undefined}>
-                <span>{metricLabel(item, "agentRevisionId", t)}</span> ·{" "}
-                <time dateTime={item.windowStart}>
-                  {new Date(item.windowStart).toLocaleString(localeOf(t), {
-                    month: "long",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })}
-                </time>
-              </small>
-            </span>
-          </button>
+          <div className="metric-row-agent">
+            <strong title={agentName}>{agentName}</strong>
+            <small>
+              <span title={version}>{version}</span> ·{" "}
+              <time dateTime={item.windowStart}>
+                {new Date(item.windowStart).toLocaleString(localeOf(t), {
+                  month: "long",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                })}
+              </time>
+            </small>
+            <button
+              type="button"
+              className="quiet-button metric-row-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />}
+              {t(open ? "hideMetricDetails" : "viewDetailsPlain")}
+              <span className="sr-only"> {agentName}</span>
+            </button>
+          </div>
         </td>
         <td>{item.runCount}</td>
         <td>{formatRate(item.successRate, t)}</td>
@@ -442,7 +445,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd title={label === t("workspace") ? item.tenantId : undefined}>{value}</dd>
+                  <dd>{value}</dd>
                 </div>
               ))}
             </dl>

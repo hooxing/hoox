@@ -26,6 +26,8 @@ const agent: AgentDefinitionDto = {
   updatedAt: date,
 };
 const name = "Global supply chain incident review and customer communications";
+const longAgentName =
+  "International partner shipment exception review, customer support queue routing, and cross-region escalation for critical supplier incidents";
 const workspaceName = "International logistics · Supply chain risk and incident response";
 const legacyWelcome = "Send a full incident report to the duty manager.";
 const questions = [
@@ -548,21 +550,19 @@ async function mockApi(
         ...(data[path] as AdminAgentDefinitionList),
         items:
           stage === "draft"
-            ? [name, "Partner shipment exception review and support queue triage"].map(
-                (displayName, index) => {
-                  const id = index === 0 ? agent.id : "agent_partner_shipments";
-                  return {
-                    definition: { ...agent, id, status: "draft", currentRevisionId: undefined },
-                    revision: {
-                      ...revisionSummary,
-                      id: index === 0 ? revisionId : "revision_partner_shipments",
-                      definitionId: id,
-                      displayName,
-                      status: "draft",
-                    },
-                  };
-                },
-              )
+            ? [name, longAgentName].map((displayName, index) => {
+                const id = index === 0 ? agent.id : "agent_partner_shipments";
+                return {
+                  definition: { ...agent, id, status: "draft", currentRevisionId: undefined },
+                  revision: {
+                    ...revisionSummary,
+                    id: index === 0 ? revisionId : "revision_partner_shipments",
+                    definitionId: id,
+                    displayName,
+                    status: "draft",
+                  },
+                };
+              })
             : stage === "published"
               ? [{ definition: agent, revision: revisionSummary }]
               : [],
@@ -780,23 +780,42 @@ test.describe("Admin trim batch 4", () => {
         await expect(card.getByRole("heading")).toHaveText(
           zh ? "新建你的第一个 Agent" : "Create your first agent",
         );
-        await create.click();
-        await blank.click();
+        await card.getByRole("button", { name: zh ? "新建 Agent" : "New agent" }).click();
         await expect(page).toHaveURL(/\/agent-definitions\/draft\/new$/u);
 
         stage = "draft";
         await page.goto("/admin/agent-definitions");
         await expect(card.getByRole("heading")).toContainText(name);
         await expect(card).toContainText(zh ? "已完成 3 / 4 步" : "3 of 4 steps done");
+        const table = page.getByRole("table");
+        const longName = table.getByRole("button", { name: longAgentName, exact: true });
+        await longName.hover();
+        await expect(longName).toHaveAttribute("title", longAgentName);
+        const nameLayout = await longName.locator("span").evaluate((element) => ({
+          displayed: element.clientHeight,
+          full: element.scrollHeight,
+          clamp: getComputedStyle(element).webkitLineClamp,
+        }));
+        expect(nameLayout.clamp).toBe("2");
+        expect(nameLayout.full).toBeGreaterThan(nameLayout.displayed);
+        const [nameColumn, , versionColumn] = await table.getByRole("columnheader").all();
+        expect((await nameColumn?.boundingBox())?.width).toBeGreaterThan(
+          (await versionColumn?.boundingBox())?.width ?? 0,
+        );
         await create.click();
         await expect(blank).toBeVisible();
-        await shot("4a-agent-list");
         await page.keyboard.press("Escape");
-        await expect(page.getByRole("table")).not.toContainText(agent.id);
+        await expect(blank).toBeHidden();
+        const publish = card.getByRole("button", { name: zh ? "前往发布" : "Go to publishing" });
+        await expect(publish).toBeVisible();
+        await expect(publish).toBeEnabled();
+        await publish.click({ trial: true });
+        await shot("4a-agent-list");
+        await expect(table).not.toContainText(agent.id);
         await page.getByRole("button", { name: `${zh ? "管理" : "Manage"} ${name}` }).click();
         await page.getByRole("menuitem", { name: zh ? "复制 Agent ID" : "Copy agent ID" }).click();
         expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(agent.id);
-        await card.getByRole("button", { name: zh ? "前往发布" : "Go to publishing" }).click();
+        await publish.click();
         await expect(page).toHaveURL(/\/agent-definitions\/agent_locale\?tab=versions$/u);
 
         stage = "published";
@@ -814,8 +833,25 @@ test.describe("Admin trim batch 4", () => {
         await expect(
           page.getByRole("heading", { name: zh ? "平台状态" : "Platform status" }),
         ).toBeVisible();
-        await expect(page.getByRole("button", { name: new RegExp(name, "u") })).toBeVisible();
+        const details = page.getByRole("button", {
+          name: `${zh ? "查看明细" : "View details"} ${name}`,
+        });
+        await expect(details).toHaveAttribute("aria-expanded", "false");
+        const recent = page.locator(".platform-audit.is-preview");
+        await expect(recent).toContainText(actor.displayName);
+        await expect(recent).toContainText("OpenRouter");
+        await expect(recent).not.toContainText(actor.userId);
         await shot("4b-operations");
+        await recent.getByRole("button", { name: zh ? "复制用户标识" : "Copy user ID" }).click();
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(actor.userId);
+        await details.click();
+        const collapse = page.getByRole("button", {
+          name: `${zh ? "收起明细" : "Hide details"} ${name}`,
+        });
+        await expect(collapse).toHaveAttribute("aria-expanded", "true");
+        await expect(page.locator(".metric-row-details")).toContainText(workspaceName);
+        await collapse.click();
+        await expect(details).toHaveAttribute("aria-expanded", "false");
       });
     }
   }

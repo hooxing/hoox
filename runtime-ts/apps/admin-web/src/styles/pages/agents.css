@@ -298,6 +298,8 @@
 }
 
 .agent-name-link {
+  max-width: 100%;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -306,6 +308,14 @@
   font-weight: var(--weight-semibold);
   cursor: pointer;
   text-align: left;
+}
+
+.agent-name-link > span {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .agent-name-link:hover {

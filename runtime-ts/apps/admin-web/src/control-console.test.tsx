@@ -832,7 +832,10 @@ describe("统一平台管理导航", () => {
     await navigateAdmin(container, "审计");
     await settle();
     expect(api.listAudits).toHaveBeenCalledWith(100);
-    expect(container.textContent).toContain("user_operator");
+    expect(container.textContent).toContain("未知用户");
+    expect(container.textContent).not.toContain("user_operator");
+    expect(container.querySelector('button[aria-label="复制用户标识"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="复制配置标识"]')).not.toBeNull();
     expect(container.textContent).toContain("使用配置");
     expect(container.textContent).toContain("成功");
     expect(container.textContent).not.toContain("1234");
@@ -1411,16 +1414,20 @@ describe("统一平台管理导航", () => {
         origin: "evaluation",
       }),
     );
-    const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle")!;
+    const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle");
+    if (!rowToggle) throw new Error("指标明细入口缺失");
+    expect(rowToggle.textContent).toContain("查看明细");
+    expect(rowToggle.getAttribute("aria-expanded")).toBe("false");
     act(() => rowToggle.click());
+    expect(rowToggle.textContent).toContain("收起明细");
     expect(rowToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(rowToggle.querySelector('[title="agent_alpha"]')?.textContent).toBe("出行助手");
-    expect(rowToggle.querySelector('[title="revision_alpha"]')?.textContent).toContain(
-      "第 3 版 · 增加预报",
+    expect(rowToggle.parentElement?.querySelector('[title="出行助手"]')?.textContent).toBe(
+      "出行助手",
     );
-    expect(container.querySelector('.metric-row-details [title="tenant_alpha"]')?.textContent).toBe(
-      "林晓的个人空间",
-    );
+    expect(
+      rowToggle.parentElement?.querySelector('[title="第 3 版 · 增加预报"]')?.textContent,
+    ).toContain("第 3 版 · 增加预报");
+    expect(container.querySelector(".metric-row-details")?.textContent).toContain("林晓的个人空间");
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
       '.platform-agent-metrics a[href*="/runs?"]',
     );

@@ -18,7 +18,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { agentSessionKey } from "./agent-harness.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -51,6 +51,7 @@ import {
 import { formatTimestamp } from "./format-time.js";
 
 type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
+export const EvaluationExecutionNotice = createContext<string | undefined>(undefined);
 
 export function findOnlineRevision(
   definition: AgentDefinitionDto | undefined,
@@ -276,6 +277,7 @@ function AgentInlineEvaluationForm({
   readonly guard: ReturnType<typeof useEvaluationOperationGuard>;
 }) {
   const { t } = useAdminCopy();
+  const executionNotice = useContext(EvaluationExecutionNotice);
   const queryClient = useQueryClient();
   const testableRevisions = useMemo(
     () => revisions.filter((item) => item.status === "draft" || item.status === "published"),
@@ -704,7 +706,7 @@ function AgentInlineEvaluationForm({
 
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
-                  {t("realExecutionNotice")}
+                  {executionNotice ?? t("realExecutionNotice")}
                 </Typography.Text>
                 <Space size={8} wrap>
                   <span className="agent-eval-concurrency-label">

@@ -1,0 +1,293 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <path
+      id="hk"
+      d="M838 500 553 219c-21-20-45-29-78-29H329c-100 0-180 90-180 200v375c0 141 110 256 248 256 97 0 174-62 174-141L439 750v92c0 28-18 48-40 48-62 0-114-53-114-125V386c0-42 21-70 63-70h91v211h399Z"
+    />
+    <symbol id="logo" viewBox="140 166 1650 475">
+      <g transform="translate(1.5 17) scale(.998 .986)" fill="currentColor">
+        <g transform="translate(81.5 98.4) scale(.48 .477)">
+          <use href="#hk" />
+          <use href="#hk" transform="rotate(180 650 606)" />
+        </g>
+        <path d="M727 279h42v96h130v-96h42v227h-42v-95H769v95h-42Z" />
+        <path d="M1221 379a122 120 0 1 0 0 30h-43a80 79 0 1 1 0-30Z" />
+        <path d="M1264 379a122 120 0 1 1 0 30h42a80 79 0 1 0 0-30Z" />
+        <path d="M1523 279h53l190 227h-51Z" />
+        <path d="m1682 380-24-30 58-71h52l-65 76Z" />
+        <path d="m1611 408 24 27-58 71h-51l61-71Z" />
+      </g>
+    </symbol>
+  </defs>
+</svg>
+<main>
+  <section class="hero dark" id="top">
+    <div class="cut dark" data-k="sun" data-t="0">
+      <div class="pin dark">
+        <header>
+          <a href="#top" aria-label="Hoox 首页"
+            ><svg aria-hidden="true"><use href="#logo" /></svg></a
+          >
+          <nav aria-label="主导航">
+            <a class="w" href="https://github.com/hooxing/hoox/tree/main/docs">文档</a
+            ><a href="https://github.com/hooxing/hoox">GitHub</a>
+            <fieldset class="landing-language" aria-label="语言">
+              <button type="button" lang="zh-CN" title="中文" aria-pressed="true">中文</button
+              ><button type="button" lang="en" title="English" aria-pressed="false">EN</button>
+            </fieldset>
+          </nav>
+        </header>
+        <h1><span>10 分钟交付</span><span>你的 Agent。</span></h1>
+        <div class="call">
+          <p class="sub">面向开发者的开源云端 Agent 平台。<br>从启动服务，到交给你的客户。</p>
+          <div class="btns">
+            <a class="btn" href="#start">现在开始</a><a class="btn o" href="/app">在线体验</a>
+          </div>
+        </div>
+        <div class="ride">
+          <div class="sun"></div>
+          <canvas class="lines" aria-hidden="true"></canvas
+          ><canvas
+            class="horse"
+            role="img"
+            aria-label="一匹铜版画风格的马在亮黄绿圆日前奔跑"
+          ></canvas>
+        </div>
+        <button class="pause" type="button" aria-label="暂停动画">
+          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h3v10H2zM7 1h3v10H7z" /></svg>
+        </button>
+        <div class="B ">
+          <div class="top">
+            <span class="time">第 0 到 4 分钟</span>
+            <p class="sub">四行命令，数据库、存储、后台和用户端一起启动。</p>
+          </div>
+          <h2>启动服务</h2>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lime">
+    <div class="body" id="start">
+      <div class="in grid">
+        <div>
+          <h3>复制，粘贴，<br>回车</h3>
+          <p class="lead">先装好 Git、Node.js 24.18.0、pnpm 10.15.1 和 Docker。</p>
+        </div>
+        <div class="term">
+          <pre id="cmd">git clone https://github.com/hooxing/hoox.git
+cd hoox
+corepack pnpm install --frozen-lockfile
+corepack pnpm quickstart</pre>
+          <button class="btn" id="copy" type="button">复制命令</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="dark">
+    <div class="cut lime" data-k="cursor" data-t="4">
+      <div class="pin lime">
+        <div class="A cmd" aria-hidden="true">corepack pnpm quickstart<i></i></div>
+        <div class="B dark">
+          <div class="top">
+            <span class="time">第 4 到 6 分钟</span>
+            <p class="sub">在管理后台填上地址和密钥，选好模型。</p>
+          </div>
+          <h2>接入模型</h2>
+        </div>
+      </div>
+    </div>
+    <div class="body">
+      <div class="in">
+        <div class="preview-slot" id="slot-admin-model" data-preview-title="模型服务"></div>
+        <div class="facts">
+          <div>
+            <h4>用你自己的密钥</h4>
+            <p>费用直接付给模型厂商，Hoox 不加价。</p>
+          </div>
+          <div>
+            <h4>接什么都行</h4>
+            <p>OpenAI、Anthropic、Gemini、DeepSeek，以及兼容 OpenAI 接口的模型。</p>
+          </div>
+          <div>
+            <h4>随时换</h4>
+            <p>在后台改一下，不用动代码。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chalk">
+    <div class="cut dark" data-k="lines" data-t="6">
+      <div class="pin dark">
+        <div class="A names" aria-hidden="true">
+          <span>OpenAI</span><span>Anthropic</span><span>Gemini</span><span>DeepSeek</span>
+        </div>
+        <div class="B chalk">
+          <div class="top">
+            <span class="time">第 6 到 9 分钟</span>
+            <p class="sub">写指令，接工具，试跑满意就发布。</p>
+          </div>
+          <h2>配置发布</h2>
+        </div>
+      </div>
+    </div>
+    <div class="body">
+      <div class="in">
+        <div class="tabs" role="tablist" aria-label="管理后台" id="adm"></div>
+        <p class="sub" id="admt" aria-live="polite"></p>
+        <div class="preview-slot" id="slot-admin-agent" data-preview-title="Agent 详情"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lime">
+    <div class="cut chalk" data-k="door" data-t="9">
+      <div class="pin chalk">
+        <div class="B lime">
+          <div class="top">
+            <span class="time">第 9 到 10 分钟</span>
+            <p class="sub">发一个链接，或者接进你自己的产品。</p>
+          </div>
+          <h2>交给客户</h2>
+        </div>
+        <div class="A" aria-hidden="true">
+          <div class="half"><b>发布</b></div>
+          <div class="half"><b>发布</b></div>
+        </div>
+      </div>
+    </div>
+    <div class="body">
+      <div class="in">
+        <div class="grid">
+          <div>
+            <h3>白标用户端，<br>不用写前端</h3>
+            <p class="lead">换上你的产品名、Logo 和主色，把链接发给客户。</p>
+          </div>
+          <div class="preview-slot" id="slot-user-app" data-preview-title="青行运营台"></div>
+        </div>
+        <div class="gap">
+          <h3 style="margin-bottom:clamp(28px,3vw,48px)">已有产品，接进去</h3>
+          <div class="grid r">
+            <div class="term code">
+              <div class="tabs" role="tablist" aria-label="接入方式" id="cds"></div>
+              <pre id="cd"></pre>
+              <a id="cl" href="https://github.com/hooxing/hoox">看文档</a>
+            </div>
+            <div class="preview-slot" id="slot-chat-embed" data-preview-title="嵌入聊天组件"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="dark">
+    <div class="cut lime" data-k="box" data-t="10">
+      <div class="pin lime">
+        <div class="B dark col">
+          <div class="top">
+            <span class="time">客户开始派活</span>
+            <p class="sub">文件和代码都在隔离的云端沙箱里处理。</p>
+          </div>
+          <h2>完成任务</h2>
+        </div>
+        <div class="A lime crate" aria-hidden="true">
+          <span>一个对话<br>一间沙箱</span>
+        </div>
+      </div>
+    </div>
+    <div class="body">
+      <div class="in">
+        <div class="preview-slot" id="slot-run" data-preview-title="共享单车复盘任务"></div>
+        <div class="facts">
+          <div>
+            <h4>沙箱自己选</h4>
+            <p>E2B、CubeSandbox 或腾讯云 AGS，后台切换。</p>
+          </div>
+          <div>
+            <h4>断了接着跑</h4>
+            <p>服务中断后，从已保存的进度自动恢复。</p>
+          </div>
+          <div>
+            <h4>客户互相隔离</h4>
+            <p>数据在 PostgreSQL 里按行隔离，谁也看不到别人的。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lime">
+    <div class="cut dark" data-k="horse" data-t="10">
+      <div class="pin dark">
+        <div class="A" aria-hidden="true"></div>
+        <div class="B lime">
+          <div class="top">
+            <span class="time">10 分钟到了</span>
+            <p class="sub">打开终端，现在开始计时。</p>
+          </div>
+          <h2>轮到你了</h2>
+        </div>
+        <canvas class="horse2" aria-hidden="true"></canvas>
+      </div>
+    </div>
+    <div class="body">
+      <div class="in">
+        <div class="bar10">
+          <div><b>4</b>启动服务</div>
+          <div><b>2</b>接入模型</div>
+          <div><b>3</b>配置发布</div>
+          <div><b>1</b>交付</div>
+        </div>
+        <p class="note">
+          单位是分钟，按环境已经装好估算。第一次要下载镜像，可能要 10 到 30
+          分钟。处理文件和代码，还要先接一个云端沙箱。
+        </p>
+        <div class="btns" style="margin-top:34px">
+          <a class="btn k" href="#start">复制命令</a><a class="btn o" href="/admin/">体验管理后台</a
+          ><a class="btn o" href="/app">体验用户端</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="dark">
+  <div class="in">
+    <div class="faq">
+      <div>
+        <h4>收费吗？</h4>
+        <p>Hoox 免费，Apache-2.0 许可，可以商用。模型和沙箱按各家的价格付。</p>
+      </div>
+      <div>
+        <h4>数据在哪儿？</h4>
+        <p>自己部署，就存在你选的服务器和存储里。对话内容会发给你选的模型。</p>
+      </div>
+      <div>
+        <h4>能上生产吗？</h4>
+        <p>
+          现在是 v0.1.3，建议先小范围试用，<a
+            href="https://github.com/hooxing/hoox/blob/main/docs/operations/production-readiness.md"
+            >看上线说明</a
+          >。
+        </p>
+      </div>
+    </div>
+    <svg class="big" viewBox="140 160 1650 490" role="img" aria-label="Hoox">
+      <use href="#logo" x="140" y="166" width="1650" height="475" />
+    </svg>
+    <nav aria-label="页脚">
+      <span>开源云端 Agent 平台</span
+      ><span
+        ><a href="https://github.com/hooxing/hoox">GitHub</a
+        ><a href="https://github.com/hooxing/hoox/tree/main/docs">文档</a><!-- hoox:policies -->
+        <fieldset class="landing-language" aria-label="语言">
+          <button type="button" lang="zh-CN" title="中文" aria-pressed="true">中文</button
+          ><button type="button" lang="en" title="English" aria-pressed="false">EN</button>
+        </fieldset></span
+      >
+    </nav>
+  </div>
+</footer>
+<div class="clock" aria-hidden="true"><i></i><span></span></div>

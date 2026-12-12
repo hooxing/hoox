@@ -1,16 +1,14 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { build } from "vite";
-import {
-  applyRobotsOrigin,
-  applySiteOrigin,
-  parseSiteOrigin,
-  renderSitemap,
-} from "./landing-metadata.mjs";
+import { landingHtml } from "./landing-html.mjs";
+import { applyRobotsOrigin, parseSiteOrigin, renderSitemap } from "./landing-metadata.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
+const adminRoot = fileURLToPath(new URL("../admin-web/", import.meta.url));
 const outDir = join(root, "dist");
 const { values } = parseArgs({
   options: {
@@ -35,66 +33,102 @@ function policyLink(key) {
 }
 
 const links = { privacyUrl: policyLink("privacy-url"), termsUrl: policyLink("terms-url") };
-const escapeAttribute = (value) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-const attributes = [
-  ["privacy-url", links.privacyUrl],
-  ["terms-url", links.termsUrl],
-]
-  .filter(([, value]) => value !== undefined)
-  .map(([key, value]) => ` data-${key}="${escapeAttribute(value)}"`)
-  .join("");
-
-const temp = await mkdtemp(join(root, ".landing-build-"));
-try {
-  await build({
-    root,
-    build: { ssr: "src/landing-prerender.tsx", outDir: temp, copyPublicDir: false },
-  });
-  const { renderLanding } = await import(pathToFileURL(join(temp, "landing-prerender.js")).href);
-  const landingMarkupZh = renderLanding({ ...links, locale: "zh-CN" });
-  const landingMarkupEn = renderLanding({ ...links, locale: "en" });
-  await build({
-    root,
-    build: {
-      outDir,
-      rollupOptions: {
-        input: {
-          index: join(root, "index.html"),
-          en: join(root, "en/index.html"),
-          workspace: join(root, "workspace.html"),
-        },
+await build({
+  root,
+  build: {
+    outDir,
+    rollupOptions: {
+      input: {
+        index: join(root, "index.html"),
+        en: join(root, "en/index.html"),
+        workspace: join(root, "workspace.html"),
       },
     },
+  },
+  plugins: [landingHtml({ origin, links })],
+});
+
+// 各展示入口在所属应用中装配真实组件，独立构建以免改变工作台或后台的产品分包。
+for (const [appRoot, entries] of [
+  [root, ["chat", "workspace"]],
+  [adminRoot, ["admin"]],
+]) {
+  await build({
+    root: appRoot,
+    configFile: false,
+    envFile: false,
+    publicDir: false,
+    esbuild: { jsx: "automatic" },
+    worker: { format: "es" },
     plugins: [
       {
-        name: "hoox-landing-prerender",
-        transformIndexHtml(html, context) {
-          if (context.path === "/index.html") {
-            return applySiteOrigin(html, origin, "zh-CN").replace(
-              '<div id="root"></div>',
-              () => `<div id="root" data-prerendered${attributes}>${landingMarkupZh}</div>`,
-            );
-          }
-          if (context.path === "/en/index.html") {
-            return applySiteOrigin(html, origin, "en").replace(
-              '<div id="root"></div>',
-              () => `<div id="root" data-prerendered${attributes}>${landingMarkupEn}</div>`,
-            );
-          }
-          return undefined;
+        name: "hoox-preview-csp",
+        transformIndexHtml: {
+          order: "pre",
+          handler() {
+            return [
+              {
+                tag: "meta",
+                attrs: {
+                  "http-equiv": "Content-Security-Policy",
+                  content: [
+                    "default-src 'none'",
+                    "script-src 'self'",
+                    "style-src 'self' 'unsafe-inline'",
+                    "img-src 'self' data: blob:",
+                    "font-src 'self' data:",
+                    "connect-src 'none'",
+                    "frame-src 'self' blob:",
+                    "worker-src 'self' blob:",
+                    "form-action 'none'",
+                    "base-uri 'none'",
+                  ].join("; "),
+                },
+                injectTo: "head-prepend",
+              },
+            ];
+          },
         },
       },
     ],
+    build: {
+      outDir,
+      emptyOutDir: false,
+      assetsDir: `landing-preview/assets/${entries[0]}`,
+      modulePreload: { polyfill: false },
+      rollupOptions: {
+        input: entries.map((entry) => join(appRoot, "landing-preview", `${entry}.html`)),
+        onwarn(warning, warn) {
+          if (warning.code === "MODULE_LEVEL_DIRECTIVE" && warning.message.includes('"use client"'))
+            return;
+          warn(warning);
+        },
+      },
+    },
   });
-  const robotsPath = join(outDir, "robots.txt");
-  const robots = await readFile(join(root, "robots.txt"), "utf8");
-  await writeFile(robotsPath, applyRobotsOrigin(robots, origin));
-  await writeFile(join(outDir, "sitemap.xml"), renderSitemap(origin));
-} finally {
-  await rm(temp, { recursive: true, force: true });
 }
+
+const licenses = join(outDir, "licenses");
+await mkdir(licenses, { recursive: true });
+const adminRequire = createRequire(join(adminRoot, "package.json"));
+await Promise.all([
+  copyFile(join(root, "src/landing/OFL-Noto-Sans-SC.txt"), join(licenses, "noto-sans-sc.txt")),
+  copyFile(
+    new URL("../../vendor/lobe-provider-icons/LICENSE", import.meta.url),
+    join(licenses, "lobe-provider-icons.txt"),
+  ),
+  ...["geist", "jetbrains-mono"].map((family) =>
+    copyFile(
+      adminRequire.resolve(`@fontsource-variable/${family}/LICENSE`),
+      join(licenses, `${family}.txt`),
+    ),
+  ),
+  copyFile(
+    join(root, "src/landing/preview/CC-BY-4.0.txt"),
+    join(licenses, "bike-sharing-cc-by-4.0.txt"),
+  ),
+  copyFile(join(root, "src/landing/preview/SOURCE.md"), join(licenses, "landing-sources.md")),
+]);
+const robots = await readFile(join(root, "robots.txt"), "utf8");
+await writeFile(join(outDir, "robots.txt"), applyRobotsOrigin(robots, origin));
+await writeFile(join(outDir, "sitemap.xml"), renderSitemap(origin));

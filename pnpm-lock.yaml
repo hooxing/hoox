@@ -143,6 +143,9 @@ importers:
       '@hoox/chat-ui':
         specifier: workspace:*
         version: link:../../packages/chat-ui
+      '@hoox/landing-demo':
+        specifier: workspace:*
+        version: link:../../packages/landing-demo
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -373,9 +376,15 @@ importers:
       '@hoox/chat-ui':
         specifier: workspace:*
         version: link:../../packages/chat-ui
+      '@hoox/landing-demo':
+        specifier: workspace:*
+        version: link:../../packages/landing-demo
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@hoox/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@hoox/ui-theme':
         specifier: workspace:*
         version: link:../../packages/ui-theme
@@ -556,6 +565,8 @@ importers:
       '@types/pg':
         specifier: 8.20.0
         version: 8.20.0
+
+  runtime-ts/packages/landing-demo: {}
 
   runtime-ts/packages/memory: {}
 

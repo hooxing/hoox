@@ -418,7 +418,7 @@ function isUnavailableResource(reason: unknown): boolean {
   return reason instanceof ApiError && [401, 403, 404, 410].includes(reason.status);
 }
 
-function AuthenticatedWorkspace({
+export function AuthenticatedWorkspace({
   apiClient,
   accountProfile,
   initialTeamId,

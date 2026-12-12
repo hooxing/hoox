@@ -1363,7 +1363,10 @@ function summarizeTools(
   if (selectedWebItems.length > 0) {
     if (webToolsConfiguration?.enabled === false) {
       webParts.push(
-        t("preselectedNotEnabled", selectedWebItems.map((item) => item.label).join("、")),
+        t(
+          "preselectedNotEnabled",
+          selectedWebItems.map((item) => item.label).join(localeOf(t) === "en" ? ", " : "、"),
+        ),
       );
     } else if (
       webToolsConfiguration?.enabled === true &&
@@ -1375,12 +1378,20 @@ function summarizeTools(
       const pendingLabels = selectedWebItems
         .filter((item) => item.name === "web_search")
         .map((item) => item.label);
-      if (activeLabels.length > 0) webParts.push(t("includes", activeLabels.join("、")));
+      if (activeLabels.length > 0)
+        webParts.push(t("includes", activeLabels.join(localeOf(t) === "en" ? ", " : "、")));
       if (pendingLabels.length > 0) {
-        webParts.push(t("preselectedNoSearchProvider", pendingLabels.join("、")));
+        webParts.push(
+          t("preselectedNoSearchProvider", pendingLabels.join(localeOf(t) === "en" ? ", " : "、")),
+        );
       }
     } else {
-      webParts.push(t("includes", selectedWebItems.map((item) => item.label).join("、")));
+      webParts.push(
+        t(
+          "includes",
+          selectedWebItems.map((item) => item.label).join(localeOf(t) === "en" ? ", " : "、"),
+        ),
+      );
     }
   }
   const webSuffix = webParts.length === 0 ? "" : ` · ${webParts.join(" · ")}`;
@@ -2533,7 +2544,9 @@ function AgentHistory({
                   {latestDraft.changedSections && latestDraft.changedSections.length > 0
                     ? t(
                         "changedSections",
-                        latestDraft.changedSections.map((sec) => sectionLabels(t)[sec]).join("、"),
+                        latestDraft.changedSections
+                          .map((sec) => sectionLabels(t)[sec])
+                          .join(localeOf(t) === "en" ? ", " : "、"),
                       )
                     : ""}
                   {canManage && latestDraftBatch
@@ -2838,7 +2851,7 @@ function AgentHistory({
                                     "changesPrefix",
                                     item.changedSections
                                       .map((sec) => sectionLabels(t)[sec])
-                                      .join("、"),
+                                      .join(localeOf(t) === "en" ? ", " : "、"),
                                   )
                                 : item.revision === 1
                                   ? t("initialVersion")
@@ -3871,7 +3884,9 @@ function RevisionHistoryRow({
             ? t("noConfigChanges")
             : t(
                 "changesLabel",
-                item.changedSections.map((section) => sectionLabels(t)[section]).join("、"),
+                item.changedSections
+                  .map((section) => sectionLabels(t)[section])
+                  .join(localeOf(t) === "en" ? ", " : "、"),
               )}
       </div>
       <Space wrap size={6} className="agent-rev-item-actions">

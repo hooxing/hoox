@@ -8,24 +8,22 @@ const admin = "runtime-ts/apps/admin-web";
 const web = "runtime-ts/apps/web";
 const chat = "runtime-ts/packages/chat-ui";
 const theme = "runtime-ts/packages/ui-theme";
-const catalogsAndLanding = new Set([
+const catalogs = new Set([
   `${admin}/src/i18n/zh-CN.ts`,
   `${admin}/src/i18n/en.ts`,
   `${web}/src/i18n/zh-CN.ts`,
   `${web}/src/i18n/en.ts`,
   `${chat}/src/chat-copy.ts`,
-  `${web}/src/landing-copy.ts`,
-  `${web}/src/landing-page.tsx`,
-  `${web}/src/landing-prerender.tsx`,
-  `${web}/src/landing-page.css`,
 ]);
+const landingCopyRoots = [`${web}/src/landing/`, `${admin}/src/landing-preview/`];
 const han = /\p{Script=Han}/u;
 const violations = [];
 
 function check(path) {
   const name = relative(root, path).split("\\").join("/");
   if (
-    catalogsAndLanding.has(name) ||
+    catalogs.has(name) ||
+    landingCopyRoots.some((directory) => name.startsWith(directory)) ||
     /\.(?:test|spec)\.[^.]+$/u.test(name) ||
     name.includes("/src/testing/")
   )

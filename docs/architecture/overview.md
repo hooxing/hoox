@@ -118,12 +118,14 @@ sequenceDiagram
 | `api` | 身份解析、协议校验、`TenantScope`、命令接收、读取投影与公开 API v1 | 直接执行 Agent 或绕过事务写多步领域状态 |
 | `agent-worker` | 领取 Run、驱动模型与工具、维护执行事实、收敛完成语义 | 公开 HTTP 身份入口或无授权访问宿主机 |
 | `scheduler` | Sandbox 清理与生命周期、轨迹/Blob 回收、Webhook Outbox 投递、定时任务、标题生成 | 读取主模型密钥、API JWT 私钥或扫描未授权 Tenant |
-| `web` | SSR 预渲染公开首页（`/`）与用户工作台 SPA（`/app`） | 依赖数据库、内部 Repository 或 development 秘密 |
+| `web` | 静态公开首页（`/`、`/en/`）与用户工作台 SPA（`/app`） | 依赖数据库、内部 Repository 或 development 秘密 |
 | `admin-control-api` | 统一后台 API（模型、记忆、沙箱、Agent、评测、品牌、统计及内嵌 Skill 路由） | 复用普通 Runtime 权限或合并 Admin Control 与 Skill Publisher 数据库角色 |
 | `admin-web` | 平台管理后台前端 | 与用户端共享浏览器会话键 |
 | `trajectory-web` | 仅本地 development 读取诊断轨迹镜像 | 作为 Demo 或生产服务暴露 |
 
-用户端工作台与管理后台通过 `@hoox/ui-theme/locale` 在浏览器解析界面语言，同源页面共享手动选择。翻译、日期与数量格式化仅发生在展示层。界面语言不进入 HTTP 业务请求、Run 上下文或模型提示词。
+公开首页、用户端工作台与管理后台通过 `@hoox/ui-theme` 在浏览器解析界面语言，同源页面共享手动选择。翻译、日期与数量格式化仅发生在展示层。界面语言不进入 HTTP 业务请求、Run 上下文或模型提示词。
+
+首页的展示入口在各前端应用内装配，经 Web 构建独立输出为静态 iframe。展示只使用预设数据和内存存储，并由 iframe 的内容安全策略禁用网络连接。
 
 ## 仓库结构与依赖规则
 

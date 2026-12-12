@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest";
+import { renderLandingBody } from "../../landing-html.mjs";
+
+afterEach(() => {
+  window.localStorage.clear();
+  document.body.replaceChildren();
+  vi.resetModules();
+});
+
+it.each([
+  ["zh-CN", "10 分钟交付", "模型服务"],
+  ["en", "Ship your agent", "Model providers"],
+] as const)("直接输出 %s 首页正文与站内导航", (locale, heading, previewTitle) => {
+  document.body.innerHTML = renderLandingBody(locale, {
+    termsUrl: "https://hoox.example.org/terms?ref=home&lang=en",
+  });
+  expect(document.querySelector("h1 span")?.textContent).toBe(heading);
+  expect(document.querySelector("#slot-admin-model")?.getAttribute("data-preview-title")).toBe(
+    previewTitle,
+  );
+  expect(document.querySelector(".hero a[href='/app']")).not.toBeNull();
+  expect(document.querySelector("a[href='/admin/']")).not.toBeNull();
+  expect(document.querySelector("[data-policy]")?.getAttribute("href")).toBe(
+    "https://hoox.example.org/terms?ref=home&lang=en",
+  );
+  expect(
+    document.querySelector(".landing-language [aria-pressed=true]")?.getAttribute("lang"),
+  ).toBe(locale);
+  expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("首页沿用产品语言并将手动选择写回同一个键", async () => {
+  const storageKey = "hoox.ui-locale";
+  localStorage.setItem(storageKey, "en");
+  localStorage.setItem("hoox.auth-session.v2", "fixture");
+  document.documentElement.lang = "zh-CN";
+  document.body.innerHTML = renderLandingBody("zh-CN");
+  await import("./locale.js");
+  expect(document.documentElement.lang).toBe("en");
+  expect(document.querySelector("h1 span")?.textContent).toBe("Ship your agent");
+
+  document.querySelector<HTMLButtonElement>('button[lang="zh-CN"]')?.click();
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(document.querySelector("h1 span")?.textContent).toBe("10 分钟交付");
+  expect(localStorage.getItem(storageKey)).toBe("zh-CN");
+  expect(localStorage.getItem("hoox.auth-session.v2")).toBe("fixture");
+});

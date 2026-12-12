@@ -467,10 +467,23 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   const version = page.getByRole("combobox", { name: "选择查看版本" });
   await version.selectOption(liveRevision.id);
   await expect(page.getByText("管理信息", { exact: true })).toBeVisible();
-  await expect(page.locator(".agent-summary-instructions")).not.toHaveAttribute("open", "");
-  await page.locator(".agent-summary-instructions summary").click();
-  await expect(page.locator(".agent-summary-instructions pre")).toBeVisible();
-  await page.locator(".agent-summary-instructions summary").click();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  const sidebar = page.locator(".platform-sider");
+  await expect(sidebar).toBeInViewport({ ratio: 0.99 });
+  await expect(sidebar).toHaveCSS("height", "920px");
+  await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light-scrolled.png", false);
+
+  const instructions = page.locator(".agent-summary-instructions");
+  const toggle = instructions.locator("summary");
+  await expect(instructions).not.toHaveAttribute("open", "");
+  await expect(toggle).toHaveCSS("list-style-type", "none");
+  await expect(toggle).toHaveAccessibleName("查看全文 →");
+  await toggle.press("Enter");
+  await expect(instructions.locator("pre")).toBeVisible();
+  await expect(toggle).toHaveAccessibleName("收起");
+  await toggle.press("Space");
+  await expect(instructions).not.toHaveAttribute("open", "");
   await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light.png");
 
   await page.getByRole("button", { name: "编辑为新草稿" }).click();

@@ -2773,6 +2773,21 @@
   cursor: pointer;
 }
 
+.agent-summary-instructions > summary {
+  list-style: none;
+}
+
+.agent-summary-instructions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-summary-instructions-open,
+.agent-summary-instructions-close {
+  color: var(--admin-select-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .agent-summary-instructions-preview {
   display: -webkit-box;
   overflow: hidden;

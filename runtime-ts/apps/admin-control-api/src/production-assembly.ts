@@ -525,7 +525,12 @@ function deploymentSettings(
       true,
       "模型与记忆凭据的稳定平台主密钥，不能调用任何 Provider",
     ),
-    descriptor("MODEL_API_KEY", "secret", true, "没有 active 模型配置时的兼容回退凭据"),
+    descriptor(
+      "MODEL_API_KEY",
+      "secret",
+      configuration.providerSecrets.modelApiKey !== "",
+      "没有 active 模型配置时的兼容回退凭据",
+    ),
     descriptor(
       "MEM0_API_KEY",
       "secret",

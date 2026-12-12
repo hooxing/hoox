@@ -98,12 +98,16 @@ function controlApiFixture(
   return { getControlAccess: access } as unknown as AdminControlApiContract;
 }
 
-function mount(api: SkillAdminApiContract, controlApi = controlApiFixture()): HTMLDivElement {
+function mount(
+  api: SkillAdminApiContract,
+  controlApi = controlApiFixture(),
+  initialPath = "/skills",
+): HTMLDivElement {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
-  act(() => root.render(<App apiClient={api} controlApi={controlApi} initialPath="/skills" />));
+  act(() => root.render(<App apiClient={api} controlApi={controlApi} initialPath={initialPath} />));
   return container;
 }
 
@@ -225,6 +229,7 @@ describe("技能发布管理界面", () => {
         })),
       }),
       controlApiFixture(async () => ({ allowed: false })),
+      "/operations/users",
     );
     await settle();
     expect(container.querySelector("h1")?.textContent).toBe("Skill 自助发布");
@@ -254,7 +259,7 @@ describe("技能发布管理界面", () => {
       }),
     );
     await settle();
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("开始使用");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("Agent");
     expect(container.querySelector(".platform-menu")?.textContent).toContain("平台管理");
     expect(container.querySelector(".platform-menu")?.textContent).not.toContain("Skill 管理");
   });
@@ -269,9 +274,9 @@ describe("技能发布管理界面", () => {
       }),
     );
     await settle();
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("开始使用");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("Agent");
     expect(container.querySelector(".platform-menu")?.textContent).toContain("平台管理");
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 管理");
+    expect(container.querySelector(".admin-section-nav")?.textContent).toContain("Skill 管理");
   });
 
   it("权限查询失败显示错误并允许重试，不推断用户角色", async () => {
@@ -297,9 +302,9 @@ describe("技能发布管理界面", () => {
     if (retry === undefined) throw new Error("未找到权限查询重试按钮");
     await act(async () => retry.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await settle();
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("开始使用");
+    expect(container.querySelector(".platform-menu")?.textContent).toContain("Agent");
     expect(container.querySelector(".platform-menu")?.textContent).toContain("平台管理");
-    expect(container.querySelector(".platform-menu")?.textContent).toContain("Skill 管理");
+    expect(container.querySelector(".admin-section-nav")?.textContent).toContain("Skill 管理");
   });
 
   it("平台 Skill 管理员可以创建命名空间、授予并撤销发布者", async () => {

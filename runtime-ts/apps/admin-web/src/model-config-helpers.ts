@@ -136,10 +136,6 @@ export function isSecretLikeProviderKey(raw: string): boolean {
   return normalized === REDACTED_PROVIDER_KEY || SECRET_LIKE_PROVIDER_KEY_PATTERN.test(normalized);
 }
 
-export function displayedProviderKey(raw: string, t: AdminTranslate = zh): string {
-  return isSecretLikeProviderKey(raw) ? t("suspectedKeyHidden") : raw;
-}
-
 export function extractTemplatePlaceholder(url: string): string | undefined {
   return TEMPLATE_PLACEHOLDER_PATTERN.exec(url)?.[0];
 }

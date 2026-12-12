@@ -446,7 +446,12 @@ describe("网页工具后台配置界面", () => {
     );
     await settle();
 
-    expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("网页工具");
+    expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain(
+      "工具与 Skill",
+    );
+    expect(container.querySelector('.admin-section-nav [aria-current="page"]')?.textContent).toBe(
+      "网页工具",
+    );
     expect(container.querySelector("h1")?.textContent).toBe("网页工具");
     expect(container.textContent).toContain("平台网页工具");
   });

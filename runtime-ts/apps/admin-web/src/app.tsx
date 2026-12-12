@@ -1,4 +1,4 @@
-import { adminBasePath, adminSignInPath, publicSiteHref } from "./site-route.js";
+import { adminBasePath, adminSignInPath } from "./site-route.js";
 import { Identifier } from "./identifier.js";
 import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { LanguageSwitch } from "@hoox/ui-theme/locale";
@@ -7,30 +7,21 @@ import { default as zhCN } from "antd/es/locale/zh_CN.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   AppstoreAddOutlined,
-  AuditOutlined,
   BarChartOutlined,
-  BulbOutlined,
   ClusterOutlined,
-  CompassOutlined,
   ContainerOutlined,
-  ControlOutlined,
-  DashboardOutlined,
   ExperimentOutlined,
   ExportOutlined,
   GlobalOutlined,
   IdcardOutlined,
-  KeyOutlined,
   LineChartOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  PlayCircleOutlined,
   RobotOutlined,
-  SearchOutlined,
   SettingOutlined,
   ShareAltOutlined,
   StopOutlined,
-  TeamOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
 import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
@@ -50,8 +41,10 @@ import {
 } from "react";
 import {
   BrowserRouter,
+  NavLink,
   MemoryRouter,
   Navigate,
+  Outlet,
   Route,
   Routes,
   useLocation,
@@ -72,6 +65,7 @@ import {
   writeAdminThemeMode,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
+import type { AgentOnboardingApi } from "./agent-next-step.js";
 import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import {
   AdminApiError,
@@ -115,7 +109,6 @@ import {
   skillMetadataLabels,
 } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
-import { AdminStartPage } from "./start-page.js";
 import {
   createDegradedUserAppSettings,
   type UpdateUserAppSettingsInput,
@@ -1134,23 +1127,13 @@ const { Content, Header, Sider } = Layout;
 
 const PLATFORM_SUBMENU_KEY = "platform-management";
 
-const platformNavigationItems = (t: AdminTranslate = zh): NonNullable<MenuProps["items"]> => [
-  { key: "/overview", icon: <DashboardOutlined />, label: t("navOverview") },
-  { key: "/analytics", icon: <BarChartOutlined />, label: t("navAnalytics") },
-  { key: "/users", icon: <TeamOutlined />, label: t("navUsers") },
-  { key: "/memory", icon: <BulbOutlined />, label: t("navMemory") },
-  { key: "/sandboxes", icon: <ContainerOutlined />, label: t("navSandboxes") },
-  { key: "/access-tokens", icon: <IdcardOutlined />, label: t("adminAccessTokens") },
-  { key: "/settings", icon: <ControlOutlined />, label: t("navRunSettings") },
-  { key: "/audits", icon: <AuditOutlined />, label: t("navAuditLog") },
-];
-
-const PLATFORM_MENU_KEYS = (t: AdminTranslate = zh) =>
-  new Set(
-    platformNavigationItems(t)
-      .map((item) => (item && "key" in item ? String(item.key) : ""))
-      .filter(Boolean),
-  );
+const PLATFORM_MENU_KEYS = new Set([
+  "/models",
+  "/external-tools",
+  "/settings",
+  "/operations",
+  "/access-tokens",
+]);
 
 function buildAdminNavigation(
   controlAccess: boolean,
@@ -1160,101 +1143,134 @@ function buildAdminNavigation(
 ): NonNullable<MenuProps["items"]> {
   if (!controlAccess) {
     return publicationAccess
-      ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: t("skills") }]
+      ? [{ key: "/skills", icon: <AppstoreAddOutlined aria-hidden="true" />, label: t("skills") }]
       : [];
   }
   return [
+    { key: "/agent-definitions", icon: <RobotOutlined aria-hidden="true" />, label: "Agent" },
     {
-      key: "/start",
-      icon: <CompassOutlined />,
-      label: t("navGetStarted"),
+      key: "/evaluations",
+      icon: <ExperimentOutlined aria-hidden="true" />,
+      label: t("navEvaluationSets"),
+      ...{ "aria-label": t("navEvaluationSets") },
     },
     {
-      type: "group",
-      label: t("navBuild"),
-      children: [
-        { key: "/models", icon: <ClusterOutlined />, label: t("navModels") },
-        { key: "/agent-definitions", icon: <RobotOutlined />, label: t("agents") },
-        ...(publicationAccess
-          ? [{ key: "/skills", icon: <AppstoreAddOutlined />, label: t("skills") }]
-          : []),
-        { key: "/web-tools", icon: <SearchOutlined />, label: t("webTools") },
-        { key: "/external-tools", icon: <ToolOutlined />, label: t("navExternalTools") },
-      ],
+      key: "/user-app",
+      icon: <GlobalOutlined aria-hidden="true" />,
+      label: (
+        <span className="platform-nav-user-app-label">
+          <span>{t("navUserApp")}</span>
+          <span className={`platform-nav-pill ${userAppEnabled ? "is-on" : "is-off"}`}>
+            {userAppEnabled ? t("statusOn") : t("statusOff")}
+          </span>
+        </span>
+      ),
     },
     {
-      type: "group",
-      label: t("navVerify"),
-      children: [
-        {
-          key: "/evaluations",
-          icon: <ExperimentOutlined aria-hidden="true" />,
-          label: t("evaluations"),
-          ...{ "aria-label": t("evaluations") },
-        },
-        { key: "/playground", icon: <PlayCircleOutlined />, label: "Playground" },
-      ],
+      key: "/integrations",
+      icon: <ShareAltOutlined aria-hidden="true" />,
+      label: t("apiAccessTitle"),
     },
-    {
-      type: "group",
-      label: t("navPublishAndRuns"),
-      children: [
-        {
-          key: "/user-app",
-          icon: <GlobalOutlined />,
-          label: (
-            <span className="platform-nav-user-app-label">
-              <span>{t("navUserApp")}</span>
-              <span className={`platform-nav-pill ${userAppEnabled ? "is-on" : "is-off"}`}>
-                {userAppEnabled ? t("statusOn") : t("statusOff")}
-              </span>
-            </span>
-          ),
-        },
-        { key: "/runs", icon: <LineChartOutlined />, label: t("navRuns") },
-        { key: "/integration-api-keys", icon: <KeyOutlined />, label: t("apiKeysTitle") },
-        { key: "/integration-webhooks", icon: <ShareAltOutlined />, label: t("webhooksTitle") },
-      ],
-    },
+    { key: "/runs", icon: <LineChartOutlined aria-hidden="true" />, label: t("navRuns") },
     {
       key: PLATFORM_SUBMENU_KEY,
-      icon: <SettingOutlined />,
+      icon: <SettingOutlined aria-hidden="true" />,
       label: t("navPlatform"),
-      children: platformNavigationItems(t),
+      children: [
+        { key: "/models", icon: <ClusterOutlined aria-hidden="true" />, label: t("navModelGroup") },
+        {
+          key: "/external-tools",
+          icon: <ToolOutlined aria-hidden="true" />,
+          label: t("navToolsAndSkills"),
+        },
+        {
+          key: "/settings",
+          icon: <ContainerOutlined aria-hidden="true" />,
+          label: t("navRuntimeEnvironment"),
+        },
+        {
+          key: "/operations",
+          icon: <BarChartOutlined aria-hidden="true" />,
+          label: t("navOperations"),
+        },
+        {
+          key: "/access-tokens",
+          icon: <IdcardOutlined aria-hidden="true" />,
+          label: t("navAdminCredentials"),
+        },
+      ],
     },
   ];
 }
 
 const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> => ({
-  "/start": t("navGetStarted"),
   "/user-app": t("navUserApp"),
-  "/overview": t("navOverview"),
-  "/analytics": t("navAnalytics"),
+  "/operations": t("navOperations"),
   "/external-tools": t("navExternalTools"),
   "/web-tools": t("webTools"),
-  "/integration-api-keys": t("apiKeysTitle"),
-  "/integration-webhooks": t("webhooksTitle"),
+  "/integrations": t("apiAccessTitle"),
   "/playground": "Playground",
   "/evaluations": t("evaluations"),
   "/agent-definitions": t("agents"),
   "/runs": t("navRuns"),
-  "/users": t("navUsers"),
   "/access-tokens": t("adminAccessTokens"),
   "/models": t("navModels"),
   "/memory": t("navMemory"),
   "/sandboxes": t("navSandboxes"),
   "/skills": t("skills"),
-  "/audits": t("navAuditLog"),
   "/settings": t("navRunSettings"),
 });
 
 /** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
-function navigationKey(pathname: string): string {
-  if (pathname.startsWith("/external-tools/")) return "/external-tools";
-  if (pathname.startsWith("/runs/")) return "/runs";
-  if (pathname.startsWith("/agent-definitions/")) return "/agent-definitions";
-  if (pathname.startsWith("/evaluations/")) return "/evaluations";
-  return pathname;
+function pageKey(pathname: string): string {
+  return `/${pathname.split("/")[1] ?? ""}`;
+}
+
+function menuKey(pathname: string, controlAccess: boolean): string {
+  const page = pageKey(pathname);
+  if (page === "/playground") return "/agent-definitions";
+  if (page === "/memory" || page === "/sandboxes") return "/settings";
+  if (page === "/web-tools" || (page === "/skills" && controlAccess)) return "/external-tools";
+  return page;
+}
+
+function LegacyAdminRoute({ to, tab }: { to: string; tab?: string }) {
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  if (tab !== undefined) params.set("tab", tab);
+  return <Navigate to={{ pathname: to, search: params.toString(), hash }} replace />;
+}
+
+function AdminSectionNav({
+  label,
+  links,
+}: {
+  label: string;
+  links: ReadonlyArray<readonly [path: string, label: string]>;
+}) {
+  const { search } = useLocation();
+  return (
+    <nav className="admin-section-nav" aria-label={label}>
+      {links.map(([path, title]) => (
+        <NavLink
+          key={path}
+          to={{ pathname: path, search: search === "?setup=1" ? search : "" }}
+          end={path !== "/external-tools"}
+        >
+          {title}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+function AdminSectionLayout(props: Parameters<typeof AdminSectionNav>[0]) {
+  return (
+    <>
+      <AdminSectionNav {...props} />
+      <Outlet />
+    </>
+  );
 }
 
 function buildEvaluationContextQuery(options?: {
@@ -1504,6 +1520,7 @@ function AgentDefinitionsRoute({
   api,
   playgroundRunApi,
   kind,
+  onboardingApi,
   evaluationRedesignApi,
   controlApi,
   skillApi,
@@ -1514,6 +1531,7 @@ function AgentDefinitionsRoute({
   readonly api: AgentDefinitionApiContract;
   readonly playgroundRunApi?: RunExplorerApiContract | undefined;
   readonly kind: "list" | "create" | "detail";
+  readonly onboardingApi?: AgentOnboardingApi;
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly controlApi: AdminControlApiContract;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -1576,6 +1594,7 @@ function AgentDefinitionsRoute({
   return (
     <AgentDefinitionsPage
       api={api}
+      onboardingApi={onboardingApi}
       destination={
         kind === "detail"
           ? {
@@ -1617,7 +1636,7 @@ function AgentDefinitionsRoute({
         navigate(`${base}/${encodeURIComponent(id)}${query ? `?${query}` : ""}`);
       }}
       playgroundRunApi={playgroundRunApi}
-      onOpenApiKeys={() => navigate("/integration-api-keys")}
+      onOpenApiKeys={() => navigate("/integrations")}
       onOpenSuite={(suiteId, options) => {
         const query = buildEvaluationContextQuery({
           definitionId: options?.definitionId,
@@ -1735,19 +1754,19 @@ function AdminPlatform({
       active = false;
     };
   }, [activeControlApi, apiClient, permissionRetry]);
-  const activeKey = navigationKey(location.pathname);
+  const activeKey = menuKey(location.pathname, controlAccess);
   const { configuration: branding } = useBranding();
-  const pageTitle = pageTitles(t)[activeKey] ?? t("navGetStarted");
+  const pageTitle = pageTitles(t)[pageKey(location.pathname)] ?? t("agents");
   const [breadcrumbTarget, setBreadcrumbTarget] = useState<HTMLDivElement | null>(null);
   const agentDetail = /^\/agent-definitions\/[^/]+\/?$/u.test(location.pathname);
   const customName = branding.productName !== "Hoox";
 
   const [openKeys, setOpenKeys] = useState<string[]>(() =>
-    PLATFORM_MENU_KEYS().has(activeKey) ? [PLATFORM_SUBMENU_KEY] : [],
+    PLATFORM_MENU_KEYS.has(activeKey) ? [PLATFORM_SUBMENU_KEY] : [],
   );
 
   useEffect(() => {
-    if (PLATFORM_MENU_KEYS().has(activeKey)) {
+    if (PLATFORM_MENU_KEYS.has(activeKey)) {
       setOpenKeys((current) =>
         current.includes(PLATFORM_SUBMENU_KEY) ? current : [...current, PLATFORM_SUBMENU_KEY],
       );
@@ -1796,9 +1815,28 @@ function AdminPlatform({
     userAppEnabled,
     t,
   );
-  const fallbackPath = controlAccess ? "/start" : publicationAccess ? "/skills" : "/";
+  const fallbackPath = controlAccess ? "/agent-definitions" : "/skills";
   const actorDisplayName = resolveAdminActorDisplayName(access?.actor, t("administrator"));
   const actorRoleLabel = controlAccess ? t("platformAdmin") : t("skillPublisher");
+  const operationsNav = (
+    <AdminSectionNav
+      label={t("navOperations")}
+      links={[
+        ["/operations", t("operationsMetrics")],
+        ["/operations/users", t("operationsUsers")],
+        ["/operations/audit", t("operationsAudit")],
+      ]}
+    />
+  );
+  const integrationsNav = (
+    <AdminSectionNav
+      label={t("apiAccessTitle")}
+      links={[
+        ["/integrations", t("apiKeysTitle")],
+        ["/integrations/webhooks", t("webhooksTitle")],
+      ]}
+    />
+  );
 
   return (
     <Layout className="platform-admin-shell">
@@ -1849,20 +1887,11 @@ function AdminPlatform({
           {...(collapsed ? {} : { openKeys })}
           onOpenChange={(keys) => setOpenKeys(keys)}
           onClick={({ key }) => {
-            if (key === PLATFORM_SUBMENU_KEY) return;
-            navigate({ pathname: key, search: location.search === "?setup=1" ? "?setup=1" : "" });
+            const pathname = key === "/external-tools" && publicationAccess ? "/skills" : key;
+            navigate({ pathname, search: location.search === "?setup=1" ? "?setup=1" : "" });
           }}
         />
         <div className="platform-sider-footer">
-          <a
-            className="platform-workbench-link"
-            href={publicSiteHref()}
-            aria-label={t("publicSite")}
-            title={t("publicSite")}
-          >
-            <GlobalOutlined aria-hidden="true" />
-            {!collapsed && <span>{t("publicSite")}</span>}
-          </a>
           <PlatformBuildInfo
             collapsed={collapsed}
             releaseId={controlAccess ? access.demoReleaseId : undefined}
@@ -1882,18 +1911,8 @@ function AdminPlatform({
               />
             </Tooltip>
             <div className="platform-page-context">
-              {location.pathname === "/overview" ? (
-                <nav className="platform-breadcrumb" aria-label={t("breadcrumb")}>
-                  <button type="button" onClick={() => navigate("/start")}>
-                    {t("navGetStarted")}
-                  </button>
-                  <span aria-hidden="true">/</span>
-                  <strong>{pageTitle}</strong>
-                </nav>
-              ) : (
-                !agentDetail && (
-                  <strong className="workspace-breadcrumb-fallback">{pageTitle}</strong>
-                )
+              {!agentDetail && (
+                <strong className="workspace-breadcrumb-fallback">{pageTitle}</strong>
               )}
               <div ref={setBreadcrumbTarget} className="platform-breadcrumb" />
             </div>
@@ -1963,19 +1982,7 @@ function AdminPlatform({
             <Routes>
               {controlAccess && (
                 <>
-                  <Route
-                    path="/start"
-                    element={
-                      <AdminStartPage
-                        controlApi={activeControlApi}
-                        agentApi={agentApi}
-                        evaluationApi={evaluationRedesignApi}
-                        publicationAccess={publicationAccess}
-                        userAppSettings={userAppSettings}
-                        onNavigate={(path) => navigate(path)}
-                      />
-                    }
-                  />
+                  <Route path="/start" element={<LegacyAdminRoute to="/agent-definitions" />} />
                   <Route
                     path="/user-app"
                     element={
@@ -1989,40 +1996,66 @@ function AdminPlatform({
                   />
                   <Route
                     path="/branding"
-                    element={<Navigate to="/user-app?tab=branding" replace />}
+                    element={<LegacyAdminRoute to="/user-app" tab="branding" />}
                   />
-                  <Route path="/identity" element={<Navigate to="/user-app?tab=auth" replace />} />
+                  <Route
+                    path="/identity"
+                    element={<LegacyAdminRoute to="/user-app" tab="auth" />}
+                  />
                   <Route
                     path="/access-tokens"
                     element={<AdminAccessTokensPage api={defaultManagementApi} />}
                   />
-                  <Route path="/integration-api-keys" element={<IntegrationApiKeysPage />} />
-                  <Route path="/integration-webhooks" element={<IntegrationWebhooksPage />} />
                   <Route
-                    path="/overview"
+                    path="/integration-api-keys"
+                    element={<LegacyAdminRoute to="/integrations" />}
+                  />
+                  <Route
+                    path="/integration-webhooks"
+                    element={<LegacyAdminRoute to="/integrations/webhooks" />}
+                  />
+                  <Route
+                    path="/integrations"
+                    element={<IntegrationApiKeysPage navigation={integrationsNav} />}
+                  />
+                  <Route
+                    path="/integrations/webhooks"
+                    element={<IntegrationWebhooksPage navigation={integrationsNav} />}
+                  />
+                  <Route path="/overview" element={<LegacyAdminRoute to="/operations" />} />
+                  <Route path="/analytics" element={<LegacyAdminRoute to="/operations" />} />
+                  <Route path="/users" element={<LegacyAdminRoute to="/operations/users" />} />
+                  <Route path="/audits" element={<LegacyAdminRoute to="/operations/audit" />} />
+                  <Route
+                    path="/operations"
                     element={
                       <AdminControlConsole
-                        view="overview"
+                        view="operations"
+                        navigation={operationsNav}
                         onNavigate={(path) => navigate(path)}
-                        {...(controlApi === undefined ? {} : { api: controlApi })}
+                        api={activeControlApi}
+                        actor={access.actor}
                       />
                     }
                   />
                   <Route
-                    path="/analytics"
-                    element={
-                      <AdminControlConsole
-                        view="analytics"
-                        {...(controlApi === undefined ? {} : { api: controlApi })}
-                      />
-                    }
-                  />
-                  <Route
-                    path="/users"
+                    path="/operations/users"
                     element={
                       <AdminControlConsole
                         view="users"
-                        {...(controlApi === undefined ? {} : { api: controlApi })}
+                        navigation={operationsNav}
+                        api={activeControlApi}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/operations/audit"
+                    element={
+                      <AdminControlConsole
+                        view="audits"
+                        navigation={operationsNav}
+                        api={activeControlApi}
+                        actor={access.actor}
                       />
                     }
                   />
@@ -2036,29 +2069,40 @@ function AdminPlatform({
                     }
                   />
                   <Route
-                    path="/memory"
                     element={
-                      <AdminControlConsole
-                        view="memory"
-                        {...(controlApi === undefined ? {} : { api: controlApi })}
+                      <AdminSectionLayout
+                        label={t("navToolsAndSkills")}
+                        links={[
+                          ...(publicationAccess ? [["/skills", t("skills")] as const] : []),
+                          ["/web-tools", t("webTools")],
+                          ["/external-tools", t("navMcp")],
+                        ]}
                       />
                     }
-                  />
-                  <Route path="/web-tools" element={<WebToolsWorkspace api={activeControlApi} />} />
-                  <Route
-                    path="/external-tools"
-                    element={<ExternalToolsPage api={defaultManagementApi} />}
-                  />
-                  <Route
-                    path="/external-tools/http-preview"
-                    element={<ExternalToolsPage api={defaultManagementApi} httpPreview />}
-                  />
+                  >
+                    {publicationAccess && (
+                      <Route path="/skills" element={<SkillConsole apiClient={apiClient} />} />
+                    )}
+                    <Route
+                      path="/web-tools"
+                      element={<WebToolsWorkspace api={activeControlApi} />}
+                    />
+                    <Route
+                      path="/external-tools"
+                      element={<ExternalToolsPage api={defaultManagementApi} />}
+                    />
+                    <Route
+                      path="/external-tools/http-preview"
+                      element={<ExternalToolsPage api={defaultManagementApi} httpPreview />}
+                    />
+                  </Route>
                   <Route
                     path="/agent-definitions"
                     element={
                       <AgentDefinitionsRoute
                         api={agentApi}
                         kind="list"
+                        onboardingApi={{ control: activeControlApi, runs: runApi }}
                         evaluationRedesignApi={evaluationRedesignApi}
                         controlApi={activeControlApi}
                         skillApi={apiClient}
@@ -2149,32 +2193,34 @@ function AdminPlatform({
                     path="/runs/:tenantId/:runId"
                     element={<RunExplorerDetailRoute api={runApi} agentApi={agentApi} />}
                   />
-                  <Route path="/sandboxes" element={<SandboxConfigurationPanel />} />
                   <Route
-                    path="/settings"
                     element={
-                      <AdminControlConsole
-                        view="settings"
-                        {...(controlApi === undefined ? {} : { api: controlApi })}
+                      <AdminSectionLayout
+                        label={t("navRuntimeEnvironment")}
+                        links={[
+                          ["/settings", t("navExecutionPolicy")],
+                          ["/sandboxes", t("navSandboxes")],
+                          ["/memory", t("navMemory")],
+                        ]}
                       />
                     }
-                  />
-                  <Route
-                    path="/audits"
-                    element={
-                      <AdminControlConsole
-                        view="audits"
-                        {...(controlApi === undefined ? {} : { api: controlApi })}
-                      />
-                    }
-                  />
+                  >
+                    <Route
+                      path="/settings"
+                      element={<AdminControlConsole view="settings" api={activeControlApi} />}
+                    />
+                    <Route path="/sandboxes" element={<SandboxConfigurationPanel />} />
+                    <Route
+                      path="/memory"
+                      element={<AdminControlConsole view="memory" api={activeControlApi} />}
+                    />
+                  </Route>
                 </>
               )}
-              {publicationAccess && (
+              {!controlAccess && publicationAccess && (
                 <Route path="/skills" element={<SkillConsole apiClient={apiClient} />} />
               )}
-              <Route path="/" element={<Navigate to={fallbackPath} replace />} />
-              <Route path="*" element={<Navigate to={fallbackPath} replace />} />
+              <Route path="*" element={<LegacyAdminRoute to={fallbackPath} />} />
             </Routes>
           </AgentBreadcrumbTarget.Provider>
         </Content>
@@ -2316,13 +2362,7 @@ export function App({
 
   // 注入客户端时使用内存路由，隔离测试与嵌入场景的全局地址；真实管理台使用浏览器地址形成可复制入口。
   return apiClient !== undefined || controlApi !== undefined ? (
-    <MemoryRouter
-      initialEntries={[
-        initialPath ?? (apiClient !== undefined && controlApi === undefined ? "/skills" : "/start"),
-      ]}
-    >
-      {platform}
-    </MemoryRouter>
+    <MemoryRouter initialEntries={[initialPath ?? "/"]}>{platform}</MemoryRouter>
   ) : (
     <BrowserRouter {...(basename === undefined ? {} : { basename })}>{platform}</BrowserRouter>
   );

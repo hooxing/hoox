@@ -1,3 +1,4 @@
+import { DownOutlined, UpOutlined } from "@ant-design/icons";
 import type {
   AdminControlOverviewDto,
   AgentMetricsQueryDto,
@@ -355,43 +356,47 @@ function metricOptions(
 function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
   const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
+  const agentName = metricLabel(item, "agentDefinitionId", t);
+  const version = metricLabel(item, "agentRevisionId", t);
   return (
     <>
       <tr>
         <td>
-          <button
-            type="button"
-            className="metric-row-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-            <span>
-              <strong title={item.agentDefinitionId ?? undefined}>
-                {metricLabel(item, "agentDefinitionId", t)}
-              </strong>
-              <small title={item.agentRevisionId ?? undefined}>
-                <span>{metricLabel(item, "agentRevisionId", t)}</span> ·{" "}
-                <time dateTime={item.windowStart}>
-                  {new Date(item.windowStart).toLocaleString(localeOf(t), {
-                    month: "long",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })}
-                </time>
-              </small>
-            </span>
-          </button>
+          <div className="metric-row-agent">
+            <strong title={agentName}>{agentName}</strong>
+            <small>
+              <span title={version}>{version}</span> ·{" "}
+              <time dateTime={item.windowStart}>
+                {new Date(item.windowStart).toLocaleString(localeOf(t), {
+                  month: "long",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                })}
+              </time>
+            </small>
+            <button
+              type="button"
+              className="quiet-button metric-row-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <UpOutlined aria-hidden="true" /> : <DownOutlined aria-hidden="true" />}
+              {t(open ? "hideMetricDetails" : "viewDetailsPlain")}
+              <span className="sr-only"> {agentName}</span>
+            </button>
+          </div>
         </td>
         <td>{item.runCount}</td>
         <td>{formatRate(item.successRate, t)}</td>
         <td>{formatDuration(item.latencyP50Ms ?? undefined, t)}</td>
         <td>
-          {item.cost === null
-            ? t("noPriceConfigured")
-            : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}
+          {item.cost === null ? (
+            <a href={`${adminBasePath}models`}>{t("configureModelPrices")}</a>
+          ) : (
+            `${item.currency ?? ""} ${item.cost.toFixed(6)}`
+          )}
         </td>
       </tr>
       {open && (
@@ -440,7 +445,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd title={label === t("workspace") ? item.tenantId : undefined}>{value}</dd>
+                  <dd>{value}</dd>
                 </div>
               ))}
             </dl>
@@ -455,7 +460,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
 export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiContract }) {
   const { t } = useAdminCopy();
   const initialTo = new Date();
-  const initialFrom = new Date(initialTo.valueOf() - 30 * 86_400_000);
+  const initialFrom = new Date(initialTo.valueOf() - 7 * 86_400_000);
   const initialQuery = {
     from: initialFrom.toISOString(),
     to: initialTo.toISOString(),
@@ -558,113 +563,6 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           <p>{t("agentMetricsSubtitle")}</p>
         </div>
       </section>
-      <form
-        id="platform-metric-filters"
-        className="control-form platform-metric-filters"
-        onSubmit={submit}
-      >
-        <label>
-          {t("startTime")}
-          <input
-            type="datetime-local"
-            value={filters.from}
-            onChange={(event) => setFilters({ ...filters, from: event.target.value })}
-          />
-        </label>
-        <label>
-          {t("endTime")}
-          <input
-            type="datetime-local"
-            value={filters.to}
-            onChange={(event) => setFilters({ ...filters, to: event.target.value })}
-          />
-        </label>
-        {metricFilters(t).map(([key, label, allLabel]) => (
-          <label key={key} htmlFor={`metrics-${key}`}>
-            {label}
-            <Select
-              id={`metrics-${key}`}
-              aria-label={label}
-              allowClear
-              showSearch={{ optionFilterProp: "label" }}
-              placeholder={t === zh ? t("allOfType", label) : allLabel}
-              value={filters[key] || null}
-              onChange={(id: string | undefined) =>
-                setFilters({
-                  ...filters,
-                  [key]: id ?? "",
-                  ...(key === "agentDefinitionId" ? { agentRevisionId: "" } : {}),
-                })
-              }
-              options={metricOptions(options, key, filters.agentDefinitionId, t)}
-            />
-          </label>
-        ))}
-        <label>
-          {t("source")}
-          <select
-            aria-label={t("source")}
-            value={filters.origin}
-            onChange={(event) =>
-              setFilters({ ...filters, origin: event.target.value as typeof filters.origin })
-            }
-          >
-            <option value="">{t("productionSources")}</option>
-            <option value="normal">{t("sourceUserApp")}</option>
-            <option value="api">API</option>
-            <option value="playground">Playground</option>
-            <option value="evaluation">{t("evaluations")}</option>
-          </select>
-        </label>
-        <button className="quiet-button" type="submit" disabled={busy}>
-          {busy ? t("loadingEllipsis") : t("applyFilters")}
-        </button>
-      </form>
-      {hasUnappliedFilters && (
-        <p role="status" className="muted-note">
-          {t("filtersChangedApply")}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="empty-state">
-          {error}
-        </p>
-      )}
-      <section className="metric-section">
-        <div className="metric-section-heading">
-          <div>
-            <h3>{t("runTrend")}</h3>
-          </div>
-        </div>
-        {trend.length ? (
-          <figure className="metric-chart" aria-label={t("runsPerHour")}>
-            <div className="metric-axis">
-              <span>
-                {Math.max(...trend.map((p) => p.count))}
-                {t("runsSuffix")}
-              </span>
-              <span>0</span>
-            </div>
-            <div className="platform-metric-trend">
-              {trend.map((point) => (
-                <span
-                  key={point.date}
-                  title={t("hourRuns", formatDate(point.date, t), point.count)}
-                  style={{ height: `${point.height}%` }}
-                />
-              ))}
-            </div>
-            <figcaption>
-              <span>{formatDate(trend[0]?.date, t)}</span>
-              {trend.length > 1 && <span>{formatDate(trend.at(-1)?.date, t)}</span>}
-            </figcaption>
-          </figure>
-        ) : (
-          <p className="empty-state">
-            {busy ? t("loadingEllipsis2") : error ? t("noTrendToShow") : t("noRunsInPeriod")}
-          </p>
-        )}
-      </section>
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
@@ -713,6 +611,116 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
           </table>
         </div>
       </section>
+      <details className="control-panel operations-detail-panel">
+        <summary>{t("operationsRunDetails")}</summary>
+        <form
+          id="platform-metric-filters"
+          className="control-form platform-metric-filters"
+          onSubmit={submit}
+        >
+          <label>
+            {t("startTime")}
+            <input
+              type="datetime-local"
+              value={filters.from}
+              onChange={(event) => setFilters({ ...filters, from: event.target.value })}
+            />
+          </label>
+          <label>
+            {t("endTime")}
+            <input
+              type="datetime-local"
+              value={filters.to}
+              onChange={(event) => setFilters({ ...filters, to: event.target.value })}
+            />
+          </label>
+          {metricFilters(t).map(([key, label, allLabel]) => (
+            <label key={key} htmlFor={`metrics-${key}`}>
+              {label}
+              <Select
+                id={`metrics-${key}`}
+                aria-label={label}
+                allowClear
+                showSearch={{ optionFilterProp: "label" }}
+                placeholder={t === zh ? t("allOfType", label) : allLabel}
+                value={filters[key] || null}
+                onChange={(id: string | undefined) =>
+                  setFilters({
+                    ...filters,
+                    [key]: id ?? "",
+                    ...(key === "agentDefinitionId" ? { agentRevisionId: "" } : {}),
+                  })
+                }
+                options={metricOptions(options, key, filters.agentDefinitionId, t)}
+              />
+            </label>
+          ))}
+          <label>
+            {t("source")}
+            <select
+              aria-label={t("source")}
+              value={filters.origin}
+              onChange={(event) =>
+                setFilters({ ...filters, origin: event.target.value as typeof filters.origin })
+              }
+            >
+              <option value="">{t("productionSources")}</option>
+              <option value="normal">{t("sourceUserApp")}</option>
+              <option value="api">API</option>
+              <option value="playground">Playground</option>
+              <option value="evaluation">{t("evaluations")}</option>
+            </select>
+          </label>
+          <button className="quiet-button" type="submit" disabled={busy}>
+            {busy ? t("loadingEllipsis") : t("applyFilters")}
+          </button>
+        </form>
+        {hasUnappliedFilters && (
+          <p role="status" className="muted-note">
+            {t("filtersChangedApply")}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="empty-state">
+            {error}
+          </p>
+        )}
+        <section className="metric-section">
+          <div className="metric-section-heading">
+            <div>
+              <h3>{t("runTrend")}</h3>
+            </div>
+          </div>
+          {trend.length ? (
+            <figure className="metric-chart" aria-label={t("runsPerHour")}>
+              <div className="metric-axis">
+                <span>
+                  {Math.max(...trend.map((p) => p.count))}
+                  {t("runsSuffix")}
+                </span>
+                <span>0</span>
+              </div>
+              <div className="platform-metric-trend">
+                {trend.map((point) => (
+                  <span
+                    key={point.date}
+                    title={t("hourRuns", formatDate(point.date, t), point.count)}
+                    style={{ height: `${point.height}%` }}
+                  />
+                ))}
+              </div>
+              <figcaption>
+                <span>{formatDate(trend[0]?.date, t)}</span>
+                {trend.length > 1 && <span>{formatDate(trend.at(-1)?.date, t)}</span>}
+              </figcaption>
+            </figure>
+          ) : (
+            <p className="empty-state">
+              {busy ? t("loadingEllipsis2") : error ? t("noTrendToShow") : t("noRunsInPeriod")}
+            </p>
+          )}
+        </section>
+      </details>
     </div>
   );
 }

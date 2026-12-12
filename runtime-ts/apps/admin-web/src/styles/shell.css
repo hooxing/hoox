@@ -476,6 +476,32 @@
   max-width: none;
 }
 
+.admin-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+  margin-bottom: 20px;
+}
+
+.admin-section-nav a {
+  border-bottom: 2px solid transparent;
+  padding: 8px 2px;
+  color: var(--ink-secondary);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.admin-section-nav a:hover,
+.admin-section-nav a[aria-current="page"] {
+  color: var(--ink-primary);
+}
+
+.admin-section-nav a[aria-current="page"] {
+  border-bottom-color: var(--color-primary);
+  font-weight: var(--weight-semibold);
+}
+
 /* ── 权限检查、未登录与首次初始化页面 ── */
 .admin-login-required {
   display: grid;

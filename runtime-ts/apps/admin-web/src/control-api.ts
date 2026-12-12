@@ -847,3 +847,4 @@ export type ExternalToolApiContract = Pick<
   | "revokeToolBatch"
   | "previewHttpTool"
 >;
+export const adminControlOverviewQueryKey = ["admin-control", "overview"] as const;

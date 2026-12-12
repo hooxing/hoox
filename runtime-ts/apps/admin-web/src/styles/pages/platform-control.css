@@ -45,20 +45,22 @@
 
 .platform-workspace .overview-ops-stack {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   margin-top: 12px;
 }
 .overview-stack-chip {
   display: grid;
-  grid-template-columns: minmax(85px, 0.6fr) minmax(0, 2fr) auto;
-  gap: 16px;
-  align-items: center;
-  min-height: 56px;
-  padding: 12px 0;
-  border: 0;
-  border-top: 1px solid var(--border-hairline);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-content: start;
+  padding: 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-input);
   background: transparent;
   color: var(--ink-body);
   text-align: start;
+  overflow-wrap: anywhere;
 }
 .overview-stack-chip:hover {
   background: var(--surface-subtle);
@@ -67,28 +69,56 @@
   font-size: 13px;
   color: var(--ink-secondary);
 }
+
+.overview-stack-chip > span:first-child {
+  grid-column: 1 / -1;
+}
 .platform-statistics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   margin-bottom: 20px;
-  padding: 8px 24px;
+}
+
+.platform-statistics article {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-card);
   box-shadow: var(--shadow-card);
 }
-.platform-statistics article {
-  display: grid;
-  align-content: center;
-  gap: 6px;
-  padding: 16px 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+
+.platform-statistics article small {
+  color: var(--ink-secondary);
 }
 
-.platform-statistics article:first-child strong,
+.operations-metrics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-block: 20px;
+}
+
+.operations-detail-panel > summary {
+  cursor: pointer;
+}
+
+.operations-detail-panel[open] > summary {
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1150px) {
+  .operations-metrics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.platform-statistics article strong,
 .model-usage-grid .operation-metric:first-child strong {
   font-size: var(--text-metric);
   line-height: 1.1;
@@ -140,6 +170,16 @@
 .sandbox-browser-cell {
   display: grid;
   gap: 4px;
+}
+.audit-identity {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.audit-identity .ant-btn {
+  flex: 0 0 auto;
 }
 .audit-list time,
 .audit-change small,
@@ -289,46 +329,43 @@
 }
 .platform-agent-metrics table {
   min-width: 560px;
+  table-layout: fixed;
 }
+
+.platform-agent-metrics th:first-child {
+  width: 36%;
+}
+
 .platform-agent-metrics :is(td, th) {
-  white-space: nowrap;
+  white-space: normal;
 }
-.metric-row-toggle {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  text-align: start;
-  background: none;
-  border: 0;
-  color: var(--ink-primary);
-  cursor: pointer;
-  max-width: min(30vw, 380px);
-  padding: 6px 0;
+.metric-row-toggle.quiet-button {
+  gap: 6px;
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-size: var(--text-xs);
 }
-.metric-row-toggle > span {
-  min-width: 0;
-}
-.metric-row-toggle :is(strong, small) {
+.metric-row-agent :is(strong, small) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.metric-row-toggle small,
+.metric-row-agent small,
 .metric-row-details dt {
   color: var(--ink-secondary);
 }
-.metric-row-toggle small {
+.metric-row-agent small {
   display: flex;
   align-items: baseline;
   gap: 4px;
 }
-.metric-row-toggle small > span {
+.metric-row-agent small > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.metric-row-toggle time {
+.metric-row-agent time {
   flex: none;
 }
 .metric-row-details {
@@ -584,9 +621,6 @@
   .platform-statistics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .platform-statistics article:nth-child(n + 3) {
-    border-top: 1px solid var(--border-hairline);
-  }
 }
 @media (max-width: 640px) {
   .platform-workspace .control-panel,
@@ -594,11 +628,9 @@
   .platform-workspace .metric-section {
     padding: 18px 16px;
   }
-  .overview-stack-chip {
-    grid-template-columns: auto 1fr auto;
-  }
-  .overview-stack-chip > span:first-child {
-    grid-column: auto;
+  .platform-workspace .overview-ops-stack {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
   .operation-metric-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -674,6 +706,18 @@
 }
 .platform-audit .audit-list {
   margin: 0;
+}
+
+.platform-audit.is-preview .audit-list {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.platform-audit.is-preview .audit-change {
+  grid-column: 1 / -1;
+}
+
+.platform-audit.is-preview .audit-list article {
+  gap: 6px 12px;
 }
 .audit-list article:first-child {
   border-top: 0;

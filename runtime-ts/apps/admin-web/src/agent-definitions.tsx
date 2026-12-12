@@ -3,7 +3,14 @@ import { CopyIdButton } from "./identifier.js";
 import { displayError, operationDetail } from "./admin-error-message.js";
 import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { createPortal } from "react-dom";
-import { CheckOutlined, CopyOutlined, ExportOutlined } from "@ant-design/icons";
+import {
+  CheckOutlined,
+  CopyOutlined,
+  DownOutlined,
+  EllipsisOutlined,
+  ExportOutlined,
+  PlusOutlined,
+} from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
@@ -17,8 +24,10 @@ import { agentRevisionChangedFields } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  App,
   Button,
   Card,
+  Dropdown,
   Empty,
   Input,
   Modal,
@@ -56,6 +65,7 @@ import {
   useAgentRecentEvaluationBatches,
 } from "./agent-evaluations.js";
 import { AgentRestoreModal } from "./agent-restore-modal.js";
+import { AgentNextStep, type AgentOnboardingApi, useAgentModelReady } from "./agent-next-step.js";
 import {
   type AgentDraftWorkspace,
   agentSessionKey,
@@ -192,6 +202,7 @@ type AgentDefinitionsPageProps = {
       };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
+  readonly onboardingApi?: AgentOnboardingApi | undefined;
   readonly loadPlatformDefaults?:
     | (() => Promise<{
         readonly modelSummary: string | undefined;
@@ -241,6 +252,7 @@ function SessionAgentDefinitionsPage({
   destination,
   evaluationRedesignApi,
   skillApi,
+  onboardingApi,
   loadPlatformDefaults,
   loadPinnedModelCatalog,
   loadWebToolsConfiguration,
@@ -265,6 +277,7 @@ function SessionAgentDefinitionsPage({
   readonly sessionToken: string | undefined;
 }) {
   const { t } = useAdminCopy();
+  const { message } = App.useApp();
   const client = useQueryClient();
   const purge = usePurgeAgentSession(session);
   const [access] = useState(() => new AgentAccess(sessionToken));
@@ -281,22 +294,6 @@ function SessionAgentDefinitionsPage({
   const [rebindBusy, setRebindBusy] = useState(false);
   const [rebindError, setRebindError] = useAdminNotice();
   const [rebindNotice, setRebindNotice] = useAdminNotice();
-  const [copiedListAgentId, setCopiedListAgentId] = useState<string>();
-  const listCopyTimerRef = useRef<number | undefined>(undefined);
-
-  useEffect(() => () => window.clearTimeout(listCopyTimerRef.current), []);
-
-  const copyListAgentId = (agentId: string) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(agentId).catch(() => undefined);
-    }
-    setCopiedListAgentId(agentId);
-    window.clearTimeout(listCopyTimerRef.current);
-    listCopyTimerRef.current = window.setTimeout(() => {
-      setCopiedListAgentId((current) => (current === agentId ? undefined : current));
-    }, 2000);
-  };
-
   useLayoutEffect(() => {
     access.start();
     const unsubscribe = subscribeAdminSession(access.checkToken);
@@ -445,6 +442,10 @@ function SessionAgentDefinitionsPage({
     gcTime: 0,
     retry: false,
   });
+  const modelReady = useAgentModelReady(
+    destination.kind === "list" ? onboardingApi : undefined,
+    !denied && accessState.canManage ? query.data : undefined,
+  );
 
   if (denied) {
     return <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh")} />;
@@ -631,43 +632,71 @@ function SessionAgentDefinitionsPage({
   return (
     <div className="agent-page agent-page-wide">
       {reconnectingBanner}
-      <div className="agent-page-heading">
+      <div className="agent-page-heading agent-list-heading">
         <div>
-          <Typography.Title level={1}>{t("agents")}</Typography.Title>
-          <Typography.Text type="secondary">
-            {t("agentsSummary", items.length, counts.published, " ")}
-            {effectiveUserApp.enabled
-              ? t("userAppCurrentlyConnected")
-              : t("userAppOffPreviouslyConnected")}{" "}
-            {boundAgentName}
-            {boundAgentRevision !== undefined && t("versionParen", boundAgentRevision)}
-            {effectiveUserApp.enabled && (
-              <a className="agent-summary-link" href={userAppHref()}>
-                {t("openUserApp")}
-              </a>
-            )}
-            {onOpenUserAppSettings && (
-              <button
-                type="button"
-                className="agent-inline-link agent-summary-link"
-                onClick={onOpenUserAppSettings}
-              >
-                {t("userAppSettings")}
-              </button>
-            )}
-          </Typography.Text>
+          <Typography.Title level={1}>Agent</Typography.Title>
+          {items.length > 0 && (
+            <Typography.Text type="secondary">
+              {t("agentsSummary", items.length, counts.published, " ")}
+              {effectiveUserApp.enabled
+                ? t("userAppCurrentlyConnected")
+                : t("userAppOffPreviouslyConnected")}{" "}
+              {boundAgentName}
+              {boundAgentRevision !== undefined && t("versionParen", boundAgentRevision)}
+              {effectiveUserApp.enabled && (
+                <a className="agent-summary-link" href={userAppHref()}>
+                  {t("openUserApp")}
+                </a>
+              )}
+              {onOpenUserAppSettings && (
+                <button
+                  type="button"
+                  className="agent-inline-link agent-summary-link"
+                  onClick={onOpenUserAppSettings}
+                >
+                  {t("userAppSettings")}
+                </button>
+              )}
+            </Typography.Text>
+          )}
         </div>
         {canManage && (
-          <Space>
-            <Button disabled={writeLocked} onClick={() => setImportOpen(true)}>
-              {t("importYaml")}
+          <Dropdown
+            trigger={["click"]}
+            placement="bottomRight"
+            disabled={writeLocked}
+            menu={{
+              items: [
+                { key: "create", label: t("createBlankAgent"), disabled: modelReady === false },
+                { key: "import", label: t("importYaml") },
+              ],
+              onClick: ({ key }) => {
+                if (key === "import") setImportOpen(true);
+                else onOpen();
+              },
+            }}
+          >
+            <Button
+              type={modelReady === false ? "default" : "primary"}
+              disabled={writeLocked}
+              icon={<PlusOutlined />}
+              aria-label={t("newAgent")}
+            >
+              {t("newAgent")} <DownOutlined />
             </Button>
-            <Button type="primary" disabled={writeLocked} onClick={() => onOpen()}>
-              {t("newAgent")}
-            </Button>
-          </Space>
+          </Dropdown>
         )}
       </div>
+      {canManage && onboardingApi && modelReady !== undefined && (
+        <AgentNextStep
+          agents={items}
+          api={onboardingApi}
+          modelReady={modelReady}
+          writeLocked={writeLocked}
+          onCreate={() => onOpen()}
+          onPublish={(id) => onOpen(id, { tab: "delivery" })}
+        />
+      )}
       {importResult && <Alert type="success" showIcon title={importResult} />}
       {rebindNotice && <Alert type="success" showIcon title={rebindNotice} />}
       {canManage && (
@@ -687,7 +716,11 @@ function SessionAgentDefinitionsPage({
         />
       )}
       {items.length === 0 ? (
-        <Empty description={t("noAgentsToShow")} />
+        modelReady === false ? (
+          <p className="admin-card empty-state large">{t("noAgentsBeforeModel")}</p>
+        ) : (
+          <Empty description={t("noAgentsToShow")} />
+        )
       ) : (
         <section className="agent-list-panel admin-card">
           <div className="agent-list-toolbar">
@@ -728,10 +761,10 @@ function SessionAgentDefinitionsPage({
           <div className="agent-table-wrap">
             <table className="agent-table admin-table">
               <colgroup>
-                <col style={{ width: "18%" }} />
+                <col style={{ width: "29%" }} />
                 <col style={{ width: "8%" }} />
-                <col style={{ width: "25%" }} />
-                <col style={{ width: "15%" }} />
+                <col style={{ width: "17%" }} />
+                <col style={{ width: "12%" }} />
                 <col style={{ width: "15%" }} />
                 <col />
               </colgroup>
@@ -754,9 +787,7 @@ function SessionAgentDefinitionsPage({
                   </tr>
                 ) : (
                   filteredItems.map(({ definition, revision }) => {
-                    const name =
-                      revision?.displayName ??
-                      (t === zh ? definition.id : t("agentNameUnavailable"));
+                    const name = revision?.displayName || t("agentNameUnavailable");
                     const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
                     const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
                     const isPublished = definition.status === "published";
@@ -788,44 +819,15 @@ function SessionAgentDefinitionsPage({
                           <div className="agent-list-cell">
                             <div className="agent-list-identity">
                               <div className="agent-list-name-row">
-                                <Tooltip title={`ID: ${definition.id}`}>
-                                  <button
-                                    type="button"
-                                    className="agent-name-link"
-                                    onClick={() => onOpen(definition.id)}
-                                  >
-                                    {name}
-                                  </button>
-                                </Tooltip>
-                                {isBuiltin && <Tag>{t("builtinDefault")}</Tag>}
-                              </div>
-                              <div className="agent-list-id-row">
-                                <Tooltip
-                                  title={
-                                    copiedListAgentId === definition.id
-                                      ? t("agentIdCopied")
-                                      : t("clickToCopyAgentId")
-                                  }
+                                <button
+                                  type="button"
+                                  className="agent-name-link"
+                                  title={name}
+                                  onClick={() => onOpen(definition.id)}
                                 >
-                                  <button
-                                    type="button"
-                                    className={`agent-id-copy-chip${copiedListAgentId === definition.id ? " is-copied" : ""}`}
-                                    aria-label={t("copyAgentIdN", definition.id)}
-                                    onClick={() => copyListAgentId(definition.id)}
-                                  >
-                                    <code className="agent-id-copy-text">{definition.id}</code>
-                                    <span className="agent-id-copy-state" aria-hidden="true">
-                                      {copiedListAgentId === definition.id ? (
-                                        <>
-                                          <CheckOutlined />
-                                          {t("copiedSuffix")}
-                                        </>
-                                      ) : (
-                                        <CopyOutlined />
-                                      )}
-                                    </span>
-                                  </button>
-                                </Tooltip>
+                                  <span>{name}</span>
+                                </button>
+                                {isBuiltin && <Tag>{t("builtinDefault")}</Tag>}
                               </div>
                             </div>
                           </div>
@@ -919,6 +921,29 @@ function SessionAgentDefinitionsPage({
                             <Button size="small" onClick={() => onOpen(definition.id)}>
                               {t("viewDetails")}
                             </Button>
+                            <Dropdown
+                              trigger={["click"]}
+                              menu={{
+                                items: [
+                                  { key: "copy", label: t("copyAgentId"), icon: <CopyOutlined /> },
+                                ],
+                                onClick: async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(definition.id);
+                                    void message.success(t("agentIdCopied"));
+                                  } catch {
+                                    void message.error(t("copyError"));
+                                  }
+                                },
+                              }}
+                            >
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<EllipsisOutlined />}
+                                aria-label={t("agentRowActions", name)}
+                              />
+                            </Dropdown>
                           </Space>
                         </td>
                       </tr>
@@ -935,12 +960,7 @@ function SessionAgentDefinitionsPage({
           open={rebindTargetId !== undefined}
           currentAgentName={boundAgentName}
           currentAgentRevision={boundAgentRevision}
-          targetAgentName={
-            rebindTargetItem?.revision?.displayName ??
-            rebindTargetItem?.definition.id ??
-            rebindTargetId ??
-            ""
-          }
+          targetAgentName={rebindTargetItem?.revision?.displayName || t("agentNameUnavailable")}
           targetAgentRevision={rebindTargetItem?.revision?.revision}
           confirmLoading={rebindBusy}
           error={rebindError}

@@ -23,11 +23,13 @@ const scopeOptions = (
 
 export function IntegrationApiKeysPage({
   api = integrationApi,
+  navigation,
 }: {
   readonly api?: IntegrationApi;
+  readonly navigation?: ReactNode;
 }) {
   return (
-    <IntegrationTenant kind="api-keys" api={api}>
+    <IntegrationTenant kind="api-keys" api={api} navigation={navigation}>
       {(tenant, toolbar, creating) => (
         <KeyEditor api={api} tenant={tenant} toolbar={toolbar} creating={creating} />
       )}

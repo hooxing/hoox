@@ -126,16 +126,10 @@ describe("后台 Playground", () => {
     );
   });
 
-  it("Agent 菜单直达；只读角色不能选版本或发起运行", async () => {
+  it("原 Playground 链接归入 Agent，只读角色不能选版本或发起运行", async () => {
     const { page, fetcher } = mount({ canManage: false });
     await settle();
-    expect(page.querySelector(".ant-menu-item-selected")?.textContent).toBe("Playground");
-    expect(
-      page
-        .querySelector(".ant-menu-item-selected")
-        ?.closest(".ant-menu-item-group")
-        ?.querySelector(".ant-menu-item-group-title")?.textContent,
-    ).toBe("验证");
+    expect(page.querySelector(".ant-menu-item-selected")?.textContent).toBe("Agent");
     expect(page.textContent).toContain("只有 Agent 管理员");
     expect(page.querySelector("form")).toBeNull();
     expect(

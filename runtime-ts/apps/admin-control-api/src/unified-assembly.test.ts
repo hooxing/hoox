@@ -277,6 +277,28 @@ describe("统一后台 API 固定装配", () => {
     }
   });
 
+  it.each([true, false])("概览只报告部署模型凭据是否已配置（%s）", async (configured) => {
+    const config = configuration();
+    const running = await startDevelopmentAdminControlApiProcess({
+      ...config,
+      providerSecrets: {
+        ...config.providerSecrets,
+        modelApiKey: configured ? "example-model-key" : "",
+      },
+    });
+    try {
+      const [dependencies] = mocks.createApp.mock.calls[0] as unknown as [
+        AdminControlApiDependencies,
+      ];
+      const overview = await dependencies.control.overview("user_admin");
+      expect(
+        overview.deploymentSettings.find((setting) => setting.key === "MODEL_API_KEY"),
+      ).toMatchObject({ configured });
+    } finally {
+      await running.close();
+    }
+  });
+
   it("单 listener 同时装配控制面与 Skill 发布资源，并保持两个 PG 角色", async () => {
     const running = await startDevelopmentAdminControlApiProcess(configuration());
     try {

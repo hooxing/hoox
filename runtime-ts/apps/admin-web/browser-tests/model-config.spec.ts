@@ -804,12 +804,14 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await expect(page.getByText("无法切换默认模型：与上下文压缩上限冲突")).toBeVisible();
   await saveScreenshot(page, info, "08-errors-conflicts-desktop.png");
 
-  // 8. 联动：Agent 编辑页 03 · 模型（分组下拉、无内部版本号、旧快照更新提示）
+  // 8. 联动：在 Agent 摘要核对模型，编辑时可查看供应商分组和旧快照更新提示。
   await page.goto("/admin/agent-definitions/agent_coder?tab=config");
-  await page.getByRole("button", { name: "编辑为新草稿" }).first().click();
-  await expect(page.getByText("所有供应商已启用模型均可发布")).toBeVisible();
-  await expect(page.getByText(/OpenRouter 的密钥或模型参数刚刚更新/u)).toBeVisible();
+  await expect(page.locator(".agent-summary-grid")).toBeVisible();
+  await page.getByRole("button", { name: "编辑为新草稿" }).click();
   const modelCard = page.locator("#agent-sec-model");
+  await expect(modelCard.getByRole("combobox", { name: "模型" })).toBeVisible();
+  await expect(modelCard.locator('optgroup[label="OpenRouter"] option').first()).toHaveCount(1);
+  await expect(modelCard.getByText(/OpenRouter 的密钥或模型参数刚刚更新/u)).toBeVisible();
   await modelCard.scrollIntoViewIfNeeded();
   await saveScreenshot(page, info, "13-agent-model-picker-desktop.png", false);
 });

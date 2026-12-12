@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentRevisionDto } from "@hoox/protocol";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
 const SESSION_KEY = "hoox.admin-session.v1";
@@ -24,6 +25,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await page.addInitScript(
     ({ key, value }) => {
       window.localStorage.setItem(key, value);
+      window.localStorage.setItem("hoox.admin-theme.v1", "light");
     },
     {
       key: SESSION_KEY,
@@ -35,11 +37,12 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   );
 
   let sandboxBrowserStatus: {
-    status: "missing_template" | "ready";
+    status: "missing_template" | "ready" | "unverified";
     configuredProviders: ("cube" | "e2b" | "tencent-ags")[];
     missingProviders: ("cube" | "e2b" | "tencent-ags")[];
     minMemoryMb: number;
     summary: string;
+    probeFailureCode?: "BROWSER_MEMORY_INSUFFICIENT";
   } = {
     status: "missing_template",
     configuredProviders: [],
@@ -138,7 +141,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
 
   const savedPayloads: unknown[] = [];
 
-  const revisions = [
+  const revisions: (AgentRevisionDto & { displayName: string })[] = [
     {
       id: "rev_research_1",
       definitionId: agentDef.id,
@@ -152,12 +155,21 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
       createdByDisplayName: "林涛",
       content: {
         displayName: "网页调研与资料整理助手",
-        description: "结合文档分析与网页交互完成竞品信息采集、截图核验与报告整理",
+        description:
+          "为产品、研究和客户交付团队核对公开资料。记录每个页面的来源、核验时间和适用范围，整理产品定价与技术说明，在结论中标出有待确认的项目。",
         suggestedQuestions: [
           "帮我打开产品发布页并整理更新亮点",
           "抓取指定页面的定价表并生成对比说明",
         ],
-        operatorInstructions: "你是专业调研助手。引用网页信息时务必标明来源与核验日期。",
+        operatorInstructions: [
+          "你是网页调研助理，负责整理来自公开文档、产品发布和供应商定价页的信息。",
+          "开始前，确认用户需要比较的市场、币种和时间范围。对来源不足的条目保留待核对标记。",
+          "优先使用原始发布与官网文档。对变化频繁的价格条款记录检索日期、地区和计费单位。",
+          "遇到网页内容与下载文档不一致时，分别记录两处证据，并向用户解释还需要谁确认。",
+          "使用清晰的表格呈现结论。为每个条目附上原始链接、对应章节和适用的有效期。",
+          "交付前检查所有引用能否打开，保留截图、采集时间和未知项。不要猜测供应商条款。",
+          "如用户只需要一页简报，先写本次调研结论，再附上可复核的明细与后续事项。",
+        ].join("\n\n"),
         model: { mode: "platform_default" as const },
         tools: {
           mode: "configured" as const,
@@ -173,6 +185,40 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
       },
     },
   ];
+  const liveRevision = revisions[0];
+  if (!liveRevision) throw new Error("缺少线上版本夹具");
+  const historicalDraft: (typeof revisions)[number] = {
+    ...liveRevision,
+    id: "rev_research_2",
+    revision: 2,
+    status: "draft",
+    versionNotes: "验证旧模型和 Skill 停用后的草稿编辑行为",
+    content: {
+      ...liveRevision.content,
+      model: {
+        mode: "pinned",
+        providerKey: "research-provider",
+        providerRevision: 1,
+        modelId: "regional-research-and-document-classification-2026-preview",
+      },
+      skillVersions: [{ skillId: "research-references", version: "1.0.0" }],
+      memory: { mode: "configured", longTermEnabled: true },
+      browserEnabled: true,
+      tools: {
+        mode: "configured",
+        builtinTools: ["exec_command", "read", "skill"],
+        externalTools: [],
+        clientTools: [
+          {
+            name: "lookup_source_document",
+            description: "Retrieve source metadata from the application.",
+            inputSchema: { type: "object", additionalProperties: false },
+          },
+        ],
+        toolCallingMode: "ptc",
+      },
+    },
+  };
 
   await page.route("**/api/v1/**", async (route) => {
     const { pathname } = new URL(route.request().url());
@@ -286,21 +332,28 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
         sandboxBrowserStatus,
         pinnedModelOptions: [],
         externalToolOptions: [],
-        skillOptions: [],
+        skillOptions: [
+          {
+            skillId: "research-references",
+            displayName: "公开资料引用与定价证据校验",
+            description: "核对引用来源、缩写、有效期和区域定价范围。",
+            versions: ["2.0.0"],
+          },
+        ],
         items: [
           {
             definition: agentDef,
             revision: {
-              id: revisions[0].id,
-              definitionId: revisions[0].definitionId,
-              revision: revisions[0].revision,
-              status: revisions[0].status,
-              displayName: revisions[0].displayName,
-              versionNotes: revisions[0].versionNotes,
-              digest: revisions[0].digest,
-              createdAt: revisions[0].createdAt,
-              createdBy: revisions[0].createdBy,
-              createdByDisplayName: revisions[0].createdByDisplayName,
+              id: liveRevision.id,
+              definitionId: liveRevision.definitionId,
+              revision: liveRevision.revision,
+              status: liveRevision.status,
+              displayName: liveRevision.displayName,
+              versionNotes: liveRevision.versionNotes,
+              digest: liveRevision.digest,
+              createdAt: liveRevision.createdAt,
+              createdBy: liveRevision.createdBy,
+              createdByDisplayName: liveRevision.createdByDisplayName,
             },
           },
         ],
@@ -335,7 +388,9 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
       });
     }
     if (pathname.startsWith(`/v1/admin/control/agent-definitions/${agentDef.id}/revisions/`)) {
-      return data(revisions[0]);
+      return data(
+        revisions.find((revision) => pathname.endsWith(`/${revision.id}`)) ?? liveRevision,
+      );
     }
     if (pathname === "/v1/admin/control/agent-metrics") {
       return data({ items: [] });
@@ -361,8 +416,8 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
 
   // 2) Agent 详情「工具与 Skill」：开启沙箱浏览器 -> 提示模板未带浏览器并支持一键跳沙箱服务
   await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
-  await expect(page.getByText("沙箱浏览器能力")).toBeVisible();
-  await page.getByRole("button", { name: "编辑为新草稿" }).first().click();
+  await expect(page.locator(".agent-summary-grid")).toBeVisible();
+  await page.getByRole("button", { name: "编辑为新草稿" }).click();
   const browserSwitch = page.getByRole("switch", { name: "启用沙箱浏览器" });
   await browserSwitch.click();
   await expect(page.getByText("内置 Skill：browser")).toBeVisible();
@@ -373,6 +428,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await saveScreenshot(page, info, "agent-browser-missing-template.png", false);
 
   await page.getByRole("button", { name: "前往沙箱服务" }).click();
+  await page.getByRole("button", { name: "放弃改动并继续" }).click();
   await expect(page).toHaveURL(/\/admin\/sandboxes$/u);
 
   // 3) 沙箱模板已全部就绪时回到 Agent 工具与 Skill 页：展示绿色就绪状态并保存草稿
@@ -384,7 +440,7 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
     summary: "当前生效的沙箱模板均已配置浏览器版并通过校验（内存至少 2048 MiB / 2 GiB）。",
   };
   await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
-  await page.getByRole("button", { name: "编辑为新草稿" }).first().click();
+  await page.getByRole("button", { name: "编辑为新草稿" }).click();
   await page.getByRole("switch", { name: "启用沙箱浏览器" }).click();
   await expect(page.getByText("沙箱浏览器模板已就绪")).toBeVisible();
   await page.getByText("沙箱浏览器能力").scrollIntoViewIfNeeded();
@@ -395,4 +451,57 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   expect(savedPayloads[0]).toMatchObject({
     content: { browserEnabled: true },
   });
+
+  revisions.unshift(historicalDraft);
+  sandboxBrowserStatus = {
+    status: "unverified",
+    configuredProviders: ["tencent-ags"],
+    missingProviders: [],
+    minMemoryMb: 2048,
+    probeFailureCode: "BROWSER_MEMORY_INSUFFICIENT",
+    summary: "浏览器探测发现模板内存不足，当前仅 939 MiB。模板需要至少 2048 MiB。",
+  };
+  const configUrl = `/admin/agent-definitions/${agentDef.id}?tab=config`;
+  await page.goto(configUrl);
+  const version = page.getByRole("combobox", { name: "选择查看版本" });
+  await version.selectOption(liveRevision.id);
+  await expect(page.getByText("管理信息", { exact: true })).toBeVisible();
+  await expect(page.locator(".agent-summary-instructions")).not.toHaveAttribute("open", "");
+  await page.locator(".agent-summary-instructions summary").click();
+  await expect(page.locator(".agent-summary-instructions pre")).toBeVisible();
+  await page.locator(".agent-summary-instructions summary").click();
+  await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light.png");
+
+  await page.getByRole("button", { name: "编辑为新草稿" }).click();
+  await expect(page.getByRole("button", { name: "保存新草稿" })).toHaveCount(1);
+  await saveScreenshot(page, info, "admin-trim-1b-edit-zh-light.png");
+  await page.locator(".agent-save-dock button").first().click();
+  await page.locator(".ui-language-switch").getByRole("button", { name: "EN" }).click();
+  await page.locator(".platform-theme-toggle").selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByText("Basics", { exact: true })).toBeVisible();
+  await saveScreenshot(page, info, "admin-trim-1a-summary-en-dark.png");
+  await page.getByRole("button", { name: "Edit as new draft" }).click();
+  const saveDraft = page.getByRole("button", { name: "Save new draft" });
+  await expect(saveDraft).toHaveCount(1);
+  await expect(saveDraft).toBeEnabled();
+  const advancedBottom = await page.locator(".agent-edit-advanced").boundingBox();
+  const dock = await page.locator(".agent-save-dock").boundingBox();
+  if (!advancedBottom || !dock) throw new Error("缺少高级设置或保存栏");
+  expect(dock.y).toBeGreaterThan(advancedBottom.y + advancedBottom.height);
+  await saveScreenshot(page, info, "admin-trim-1b-edit-en-dark.png");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.locator(".agent-inline-select select").selectOption(historicalDraft.id);
+  await expect(page.getByText(/Pinned model regional-research/u)).toBeVisible();
+  await page.getByRole("button", { name: "Edit as new draft" }).click();
+  await expect(saveDraft).toBeDisabled();
+  await page.locator(".agent-edit-advanced summary").click();
+  await expect(
+    page.locator(".agent-notice.is-blocking").filter({ hasText: "PTC conflicts" }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".agent-notice.is-inert").filter({ hasText: "memory is selected" }),
+  ).toBeVisible();
+  await saveScreenshot(page, info, "admin-trim-1c-unavailable-en-dark.png");
 });

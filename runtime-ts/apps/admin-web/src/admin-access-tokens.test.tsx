@@ -40,7 +40,7 @@ describe("后台访问令牌", () => {
     );
     await settle();
     expect(root.querySelector(".platform-page-context strong")?.textContent).toBe("后台访问令牌");
-    expect(root.querySelector('[role="menuitem"][aria-label="评测"]')).not.toBeNull();
+    expect(root.querySelector('[role="menuitem"][aria-label="评测集"]')).not.toBeNull();
   });
 
   it("创建时仅展示一次明文，并允许撤销", async () => {

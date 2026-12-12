@@ -7,6 +7,7 @@ import type {
   AgentRevisionDto,
 } from "@hoox/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntApp } from "antd";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
@@ -87,6 +88,24 @@ function clickTab(root: ParentNode, label: string) {
   );
   if (!tab) throw new Error(`未找到标签页：${label}`);
   act(() => tab.click());
+}
+
+function clickMenuItem(label: string) {
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent?.trim() === label,
+  );
+  if (!item) throw new Error(`未找到菜单项：${label}`);
+  act(() => item.click());
+}
+
+async function openYamlImport(root: ParentNode) {
+  const trigger = root.querySelector<HTMLButtonElement>('button[aria-label="新建 Agent"]');
+  if (!trigger) throw new Error("缺少新建 Agent 菜单");
+  act(() => trigger.click());
+  await waitForAssertion(() => {
+    expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
+  });
+  clickMenuItem("导入 YAML");
 }
 
 function fixture(canManage: boolean) {
@@ -283,7 +302,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    act(() => button(view, "导入 YAML").click());
+    await openYamlImport(view);
     const textarea = document.body.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Agent YAML 配置"]',
     );
@@ -325,7 +344,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    act(() => button(document.body, "导入 YAML").click());
+    await openYamlImport(document.body);
     const textarea = document.body.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Agent YAML 配置"]',
     );
@@ -667,7 +686,7 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
     expect(api.listAgentRevisions).toHaveBeenCalledWith(definition.id, expect.any(AbortSignal));
-    expect(container.querySelector(".ant-menu-item-selected")?.textContent).toContain("Agent 管理");
+    expect(container.querySelector(".ant-menu-item-selected")?.textContent).toBe("Agent");
   });
 
   it("标记草稿必填项并在字段旁提示，允许省略欢迎语和建议问题，且已移除回复语言与可用范围入口", async () => {
@@ -2711,7 +2730,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    act(() => button(view, "导入 YAML").click());
+    await openYamlImport(view);
     const yaml = document.body.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Agent YAML 配置"]',
     );
@@ -4296,7 +4315,7 @@ describe("已撤销 Agent 的独立恢复", () => {
     expect(confirmButtons.at(-1)?.disabled).toBe(true);
   });
 
-  it("Agent 列表页展示 Agent ID 并支持一键复制", async () => {
+  it("Agent 列表隐藏原始 ID，行菜单可复制 ID", async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
@@ -4304,25 +4323,28 @@ describe("已撤销 Agent 的独立恢复", () => {
     });
     const api = fixture(true);
     const root = render(
-      <AgentDefinitionsPage
-        api={api}
-        evaluationRedesignApi={evaluationFixture()}
-        destination={{ kind: "list" }}
-        onOpen={vi.fn()}
-        onBack={vi.fn()}
-      />,
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={evaluationFixture()}
+          destination={{ kind: "list" }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
     );
     await settle();
 
-    const copyBtn = root.querySelector<HTMLButtonElement>(
-      `button[aria-label="复制 Agent ID ${definition.id}"]`,
-    );
-    if (!copyBtn) throw new Error("缺少 Agent 列表复制 ID 按钮");
-    expect(copyBtn.textContent).toContain(definition.id);
-
-    act(() => copyBtn.click());
+    expect(root.textContent).not.toContain(definition.id);
+    const actions = root.querySelector<HTMLButtonElement>('button[aria-label="管理 新版助手"]');
+    if (!actions) throw new Error("缺少 Agent 行菜单");
+    act(() => actions.click());
+    await waitForAssertion(() => {
+      expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
+    });
+    clickMenuItem("复制 Agent ID");
     expect(writeText).toHaveBeenCalledWith(definition.id);
-    expect(copyBtn.textContent).toContain("已复制");
+    await waitForAssertion(() => expect(document.body.textContent).toContain("已复制 Agent ID"));
   });
 
   it("启用沙箱浏览器时展示内置 browser Skill、提示模板未配置并自动补齐必需内置工具", async () => {

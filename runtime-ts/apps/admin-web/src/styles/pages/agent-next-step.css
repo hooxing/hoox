@@ -1,0 +1,93 @@
+.agent-next-step {
+  display: grid;
+  gap: 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  margin-block: 0 20px;
+  padding: 18px 24px;
+  background: var(--color-accent-soft);
+}
+
+.agent-next-step-heading,
+.agent-next-step-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.agent-next-step-heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-next-step-heading h2 {
+  margin: 4px 0 0;
+  font-size: var(--text-lg);
+}
+
+.agent-next-step-heading p {
+  margin: 6px 0 0;
+  color: var(--ink-secondary);
+}
+
+.agent-next-step-action {
+  border-radius: var(--radius-pill);
+  padding: 7px 16px;
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+  text-decoration: none;
+}
+
+.agent-next-step-action:hover {
+  color: var(--color-on-primary);
+  background: var(--color-primary-hover);
+}
+
+.agent-next-step-progress ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.agent-next-step-progress li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+}
+
+.agent-next-step-progress li > span {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 50%;
+  color: var(--ink-secondary);
+  background: var(--surface-card);
+  font-weight: var(--weight-semibold);
+}
+
+.agent-next-step-progress li[aria-current="step"] {
+  color: var(--ink-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.agent-next-step-progress li[aria-current="step"] > span {
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+}
+
+.agent-next-step-progress li > .is-done {
+  background: var(--surface-nav-active);
+}
+
+.agent-next-step-progress small {
+  color: var(--ink-secondary);
+}

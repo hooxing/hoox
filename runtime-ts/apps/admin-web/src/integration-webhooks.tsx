@@ -18,11 +18,13 @@ const events: readonly WebhookEventType[] = [
 
 export function IntegrationWebhooksPage({
   api = integrationApi,
+  navigation,
 }: {
   readonly api?: IntegrationApi;
+  readonly navigation?: ReactNode;
 }) {
   return (
-    <IntegrationTenant kind="webhooks" api={api}>
+    <IntegrationTenant kind="webhooks" api={api} navigation={navigation}>
       {(tenant, toolbar, creating) => (
         <WebhookEditor api={api} tenant={tenant} toolbar={toolbar} creating={creating} />
       )}

@@ -27,10 +27,12 @@ function workspaceName(workspace: IntegrationTenantDto | undefined, t: AdminTran
 export function IntegrationTenant({
   kind,
   children,
+  navigation,
   api = integrationApi,
 }: {
   readonly kind: "api-keys" | "webhooks";
   readonly api?: IntegrationApi;
+  readonly navigation?: ReactNode;
   readonly children: (tenant: string, toolbar: ReactNode, creating: boolean) => ReactNode;
 }) {
   const { t } = useAdminCopy();
@@ -171,7 +173,15 @@ export function IntegrationTenant({
     <div className="admin-page integration-page">
       <header className="admin-page-head">
         <div>
-          <h1>{t(kind === "api-keys" ? "apiKeysTitle" : "webhooksTitle")}</h1>
+          <h1>
+            {t(
+              navigation
+                ? "apiAccessTitle"
+                : kind === "api-keys"
+                  ? "apiKeysTitle"
+                  : "webhooksTitle",
+            )}
+          </h1>
           <p className="admin-head-meta">
             {t(kind === "api-keys" ? "apiKeysSubtitle" : "webhooksSubtitle")}
           </p>
@@ -188,6 +198,7 @@ export function IntegrationTenant({
           </Button>
         </div>
       </header>
+      {navigation}
       {tenant ? (
         <section key={tenant} aria-label={t("workspaceN", selectedName)}>
           <PageActionTarget.Provider value={headerAction}>

@@ -75,7 +75,10 @@ describe("后台外部工具", () => {
     "直接访问 %s 无管理权限时不渲染注册或预览表单",
     async (path) => {
       const { root, fetcher } = await mount(Response.json({ error: {} }, { status: 403 }), path);
-      expect(root.querySelector(".ant-menu-item-selected")?.textContent).toContain("外部工具");
+      expect(root.querySelector(".ant-menu-item-selected")?.textContent).toContain("工具与 Skill");
+      expect(root.querySelector('.admin-section-nav [aria-current="page"]')?.textContent).toBe(
+        "MCP",
+      );
       expect(root.textContent).toContain("当前账号没有访问控制面的权限");
       expect(root.querySelector("form")).toBeNull();
       expect(root.textContent).not.toContain("新建 MCP 草稿");

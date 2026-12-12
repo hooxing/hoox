@@ -67,8 +67,8 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 ### 模型与上下文
 
 - `MODEL_BASE_URL`、`MODEL_API_KEY` 和 `MODEL_ID` 定义没有 active 后台配置时的兼容回退模型（固定走 `openai-completions`），三项可全部留空或同时填写；填写部署模型时上下文、最大输出和图片能力仍必填。Worker 启动只依赖 PG、S3 与角色校验；模型或沙箱未配置、配置读取失败时不领取任务，对应 readiness 为未就绪，进程保持运行，配置可用后自动恢复。开发预检有模型时按当前默认模型协议执行受限文本探活，不依赖 `/models`。读取或解密已发布凭据失败时失败关闭，不使用旧部署凭据掩盖故障。
-- 日常 Provider 密钥在后台模型页面写入；“保存并使用”由服务端一次原子保存并启用，列表中的“使用”切换已保存供应商。已有托管模型快照继续固定旧 Run 的配置与密钥，新配置只影响之后首次建立模型配置快照的 Run。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 是 Admin API 与 Worker 共享的稳定加密根，production 至少 32 字节且不能用于调用模型。
-- 后台“运行设置”可选工具调用模式：`native`（正常、默认）或 `ptc`（实验）。模式在 Worker 首次建立 Run 配置快照时固定，已有快照及该 Run 的子 Agent/恢复不受切换影响；缺字段的旧配置使用正常模式。PTC 的执行与限额见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。
+- 日常 Provider 密钥在后台「平台管理 → 模型」写入；“保存并使用”由服务端一次原子保存并启用，列表中的“使用”切换已保存供应商。已有托管模型快照继续固定旧 Run 的配置与密钥，新配置只影响之后首次建立模型配置快照的 Run。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 是 Admin API 与 Worker 共享的稳定加密根，production 至少 32 字节且不能用于调用模型。
+- 后台「平台管理 → 运行环境 → 执行策略」中的运行设置可选择 `native`（正常、默认）或 `ptc`（实验）。模式在 Worker 首次建立 Run 配置快照时固定，已有快照及该 Run 的子 Agent/恢复不受切换影响；缺字段的旧配置使用正常模式。PTC 的执行与限额见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。
 - 后台工具选择使用 `enabledTools`：省略代表旧配置全启用，显式 `[]` 关闭全部业务工具；保存页面勾选会固定名单，新增工具需主动选择。工具选择与模式共享 Run 快照和保存审计，正常/PTC 及子 Agent 都遵守；不立即影响已有快照，不取消已创建的定时任务。保留 `exec_command` 时命令仍可读写文件，开关不能替代沙箱隔离。框架编排和展示机制不属于业务开关。
 - Context window、最大输出和图片能力是显式可信配置，不能只依赖模型名称猜测。
 - Thread 队列、Context 读写与统一输入路由均为唯一执行路径，不提供旧路径或急停降级环境变量。对应 `THREAD_*_V2_ENABLED` 键已从 development 与 production 配置契约删除；若运行环境残留这些键，API 与 Worker 启动失败，必须从部署配置中删除。Compaction、Sandbox 复用和 Subagent 功能可独立配置。
@@ -183,7 +183,7 @@ corepack pnpm config:check:production
 
 空安装无需填写 `SANDBOX_*`、`CUBESANDBOX_*`、`E2B_*` 或 `TENCENT_AGS_*`。Worker/Scheduler 常驻等待，模型与沙箱配置可用后自动处理新任务；配置进度显示的是后台保存状态，不替代实际依赖探针。仅启用 E2B 或 AGS 时不要求 Cube URL 和模板。
 
-后台“沙箱服务”支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
+后台「平台管理 → 运行环境 → 沙箱服务」支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
 
 管理员保存版本、测试连接后，选择单供应商或按权重分配并点击“应用分配”；新实例开始使用新配置，旧实例保持创建时的版本。测试会真实创建并释放沙箱；配置了 `browserTemplateId` 时还会实测沙箱内存 ≥ 2048 MiB（2 GiB）并验证 `agent-browser` 与无界面 Chromium 可正常启动。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
 

@@ -20,11 +20,24 @@ async function saveScreenshot(
 }
 
 async function openPlatformMenu(page: Page, label: string): Promise<void> {
-  const direct = page.locator(".ant-menu-item", { hasText: label });
-  if ((await direct.count()) === 0) {
+  const groups: Record<string, string> = {
+    用户: "运营",
+    审计: "运营",
+    记忆服务: "运行环境",
+    执行策略: "运行环境",
+  };
+  const group = groups[label];
+  if (group) {
+    const tab = page.locator(".admin-section-nav").getByRole("link", { name: label, exact: true });
+    if (!(await tab.isVisible())) await openPlatformMenu(page, group);
+    await tab.click();
+    return;
+  }
+  const direct = page.locator(".platform-menu").getByRole("menuitem", { name: label, exact: true });
+  if (!(await direct.isVisible())) {
     await page.locator(".ant-menu-submenu-title", { hasText: "平台管理" }).click();
   }
-  await page.locator(".ant-menu-item", { hasText: label }).click();
+  await direct.click();
 }
 
 test("控制面各标签页切换、用户搜索不触发概览请求及操作后刷新", async ({ page }, info) => {
@@ -370,7 +383,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   await saveScreenshot(page, info, "01-overview.png");
 
   // 2. 用户管理 + 搜索（不触发 overview）+ 状态变更刷新（仅刷新一次 users，不二次拉取）
-  await openPlatformMenu(page, "用户管理");
+  await openPlatformMenu(page, "用户");
   await expect(page.getByText("林知夏")).toBeVisible();
   await expect(page.getByText("陈思语")).toBeVisible();
   expect(counts.users).toBe(1);
@@ -394,7 +407,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   expect(counts.audits).toBe(1);
 
   // 3. 模型服务（此前 users 操作标脏了 overview，进入时按需拉取一次）+ 测试连接操作刷新
-  await openPlatformMenu(page, "模型服务");
+  await openPlatformMenu(page, "模型");
   await expect(page.locator(".mc-default-model-bar")).toContainText("平台默认模型");
   await expect(page.getByText("未测试")).toBeVisible();
   expect(counts.overview).toBe(2);
@@ -421,7 +434,7 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   expect(counts.overview).toBe(4);
 
   // 5. 运行设置（复用 fresh overview 与 modelProviders 缓存）
-  await openPlatformMenu(page, "运行设置");
+  await openPlatformMenu(page, "执行策略");
   await expect(page.getByRole("heading", { name: "运行设置", level: 1 })).toBeVisible();
   expect(counts.overview).toBe(4);
   expect(counts.modelProviders).toBe(2);
@@ -432,17 +445,18 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   await expect.poll(() => counts.overview).toBe(5);
   expect(counts.modelProviders).toBe(2);
 
-  // 6. 操作审计（验证上述模型测试后的新审计事件可见，且不触发 overview 请求）
-  await openPlatformMenu(page, "操作审计");
+  // 6. 从运营进入审计。指标先刷新近期摘要，审计页另读完整列表。
+  await openPlatformMenu(page, "审计");
   await expect(page.getByRole("heading", { name: "配置变更记录" })).toBeVisible();
   await expect(page.getByText("测试连接成功")).toBeVisible();
-  expect(counts.audits).toBe(2);
+  expect(counts.audits).toBe(3);
   expect(counts.overview).toBe(5);
   await saveScreenshot(page, info, "07-audits.png");
 
   // 7. 数据运营（复用 fresh overview 缓存）
-  await openPlatformMenu(page, "数据运营");
-  await expect(page.getByRole("heading", { name: "数据运营", level: 1 })).toBeVisible();
+  await openPlatformMenu(page, "运营");
+  await expect(page.getByRole("heading", { name: "运营", level: 1 })).toBeVisible();
+  await page.getByText("用量与队列明细", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "模型用量与吞吐" })).toBeVisible();
   expect(counts.overview).toBe(5);
   await saveScreenshot(page, info, "08-analytics.png");
@@ -608,7 +622,7 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
   expect(overviewCalls).toBe(1);
 
   failOverview = false;
-  await openPlatformMenu(page, "模型服务");
+  await openPlatformMenu(page, "模型");
   await expect(page.locator(".mc-default-model-bar")).toContainText("平台默认模型");
   await expect(page.locator(".mc-inline-alert")).toBeHidden();
   expect(overviewCalls).toBe(2);
@@ -618,11 +632,11 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.locator(".mc-inline-alert.is-warning")).toContainText("并发冲突");
 
-  await openPlatformMenu(page, "概览驾驶舱");
+  await openPlatformMenu(page, "运营");
   await expect(page.getByText("DeepSeek / deepseek-chat")).toBeVisible();
   await expect(page.locator(".error-banner")).toBeHidden();
 
-  await openPlatformMenu(page, "模型服务");
+  await openPlatformMenu(page, "模型");
   await expect(page.locator(".mc-default-model-bar")).toContainText("平台默认模型");
   await expect(page.locator(".mc-inline-alert")).toBeHidden();
 });

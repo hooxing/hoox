@@ -233,7 +233,25 @@ function requiredControl<T extends HTMLInputElement | HTMLTextAreaElement | HTML
   return control;
 }
 
-function navigationItem(container: HTMLElement, label: string): HTMLElement {
+async function navigateAdmin(container: HTMLElement, label: string): Promise<void> {
+  const groups: Record<string, string> = {
+    用户: "运营",
+    审计: "运营",
+    执行策略: "运行环境",
+    记忆服务: "运行环境",
+  };
+  const group = groups[label];
+  const link = () =>
+    [...container.querySelectorAll<HTMLElement>(".admin-section-nav a")].find(
+      (candidate) => candidate.textContent?.trim() === label,
+    );
+  if (group) {
+    if (!link()) await navigateAdmin(container, group);
+    const tab = link();
+    if (!tab) throw new Error(`未找到页签：${label}`);
+    act(() => tab.click());
+    return;
+  }
   const findItem = () =>
     [...container.querySelectorAll<HTMLElement>(".ant-menu-item")].find(
       (candidate) =>
@@ -243,14 +261,20 @@ function navigationItem(container: HTMLElement, label: string): HTMLElement {
           ?.textContent?.trim() === label,
     );
   const direct = findItem();
-  if (direct !== undefined) return direct;
+  if (direct !== undefined) {
+    act(() => direct.click());
+    return;
+  }
   const platformTrigger = [
     ...container.querySelectorAll<HTMLElement>(".ant-menu-submenu-title"),
   ].find((candidate) => candidate.textContent?.trim() === "平台管理");
   if (platformTrigger !== undefined) {
     act(() => platformTrigger.click());
     const nested = findItem();
-    if (nested !== undefined) return nested;
+    if (nested !== undefined) {
+      act(() => nested.click());
+      return;
+    }
   }
   throw new Error(`${label}导航缺失`);
 }
@@ -283,7 +307,7 @@ async function mountRuntimeSettings(api: AdminControlApiContract) {
   const root = createRoot(container);
   act(() => root.render(<App controlApi={api} />));
   await settle();
-  act(() => navigationItem(container, "运行设置").click());
+  await navigateAdmin(container, "执行策略");
   await settle();
   return {
     container,
@@ -348,7 +372,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "运行设置").click());
+    await navigateAdmin(container, "执行策略");
     await settle();
     const title = { enabled: true, providerKey: "titles", providerRevision: 1, modelId: "model-a" };
     for (const [selection, compactionEnabled] of [
@@ -396,7 +420,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "运行设置").click());
+    await navigateAdmin(container, "执行策略");
     await settle();
     expect(container.textContent).toContain("保存后无需重启");
     expect(container.textContent).not.toContain("变更原因");
@@ -464,7 +488,7 @@ describe("统一平台管理导航", () => {
       const root = createRoot(container);
       act(() => root.render(<App controlApi={api} />));
       await settle();
-      act(() => navigationItem(container, "运行设置").click());
+      await navigateAdmin(container, "执行策略");
       await settle();
       const modeSelect = () =>
         requiredControl(
@@ -805,7 +829,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "操作审计").click());
+    await navigateAdmin(container, "审计");
     await settle();
     expect(api.listAudits).toHaveBeenCalledWith(100);
     expect(container.textContent).toContain("user_operator");
@@ -824,7 +848,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "用户端").click());
+    await navigateAdmin(container, "用户端");
     await settle();
     const authTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
       el.textContent?.includes("账号方式"),
@@ -951,7 +975,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "用户端").click());
+    await navigateAdmin(container, "用户端");
     await settle();
     const authTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
       el.textContent?.includes("账号方式"),
@@ -1016,10 +1040,10 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} initialPath="/overview" />));
     await settle();
-    expect(container.querySelector(".overview-ops-stack")?.textContent).toContain(
-      hasMemory ? "记忆服务：Mem0" : "记忆服务：由部署配置管理",
-    );
-    act(() => navigationItem(container, "记忆服务").click());
+    expect(
+      container.querySelector(".overview-ops-stack button:nth-child(2) strong")?.textContent,
+    ).toBe(hasMemory ? "Mem0" : "由部署配置管理");
+    await navigateAdmin(container, "记忆服务");
     await settle();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe(
       hasMemory ? "已开启" : "已关闭",
@@ -1060,7 +1084,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "记忆服务").click());
+    await navigateAdmin(container, "记忆服务");
     await settle();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe("已关闭");
     const save = container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]');
@@ -1107,7 +1131,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "记忆服务").click());
+    await navigateAdmin(container, "记忆服务");
     await settle();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe(
       enabled ? "已开启" : "已关闭",
@@ -1161,7 +1185,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "记忆服务").click());
+    await navigateAdmin(container, "记忆服务");
     await settle();
     expect(container.querySelector(".memory-active-state")?.textContent).toBe("状态未知");
     expect(
@@ -1186,7 +1210,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "记忆服务").click());
+    await navigateAdmin(container, "记忆服务");
     await settle();
     const name = requiredControl(
       container.querySelector<HTMLInputElement>('input[name="displayName"]'),
@@ -1242,7 +1266,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "用户端").click());
+    await navigateAdmin(container, "用户端");
     await settle();
     const authTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((el) =>
       el.textContent?.includes("账号方式"),
@@ -1281,7 +1305,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "数据运营").click());
+    await navigateAdmin(container, "运营");
     await settle();
     const accounts = container.querySelector('[aria-labelledby="user-metrics-title"]');
     const conversations = container.querySelector('[aria-labelledby="conversation-metrics-title"]');
@@ -1342,7 +1366,7 @@ describe("统一平台管理导航", () => {
     vi.mocked(api.agentMetrics).mockResolvedValue(metricRows);
     act(() => metricForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settle();
-    expect(metricForm.parentElement?.textContent).toContain("6 分 37 秒");
+    expect(metricForm.closest(".platform-agent-metrics")?.textContent).toContain("6 分 37 秒");
     for (const [label, name] of [
       ["Agent", "出行助手"],
       ["版本", "第 3 版 · 增加预报"],
@@ -1418,7 +1442,7 @@ describe("统一平台管理导航", () => {
     expect(container.querySelector(".trajectory-viewer-link")).toBeNull();
     expect(container.querySelector("iframe")).toBeNull();
 
-    act(() => navigationItem(container, "用户管理").click());
+    await navigateAdmin(container, "用户");
     await settle();
     expect(api.listUsers).toHaveBeenCalledWith({ limit: 100 });
     expect(container.textContent).toContain("customer@example.com");
@@ -1460,7 +1484,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "用户管理").click());
+    await navigateAdmin(container, "用户");
     await settle();
     expect(container.textContent).toContain("customer:42");
     expect(container.textContent).toContain("API 映射 · 无工作台登录身份");
@@ -1488,7 +1512,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "用户管理").click());
+    await navigateAdmin(container, "用户");
     await settle();
     const restore = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent?.trim() === "恢复",
@@ -1532,7 +1556,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent?.trim() === "添加模型供应商",
@@ -1660,7 +1684,7 @@ describe("统一平台管理导航", () => {
     const root = createRoot(container);
     act(() => root.render(<App controlApi={api} />));
     await settle();
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
 
     const editButton = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -1690,7 +1714,7 @@ describe("统一平台管理导航", () => {
     await act(async () => save.click());
     await settle();
     expect(api.saveModelConfiguration).toHaveBeenCalledOnce();
-    expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(api.overview).toHaveBeenCalledOnce();
     expect(vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0]).toMatchObject({
       expectedGeneration: 0,
       displayName: "修改后的供应商",
@@ -1717,7 +1741,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
 
     const defaultBar = container.querySelector<HTMLElement>(".mc-default-model-bar");
@@ -1749,7 +1773,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
 
     expect(container.querySelectorAll(".mc-provider-card")).toHaveLength(2);
@@ -1802,7 +1826,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     expect(container.textContent).not.toContain(secretLikeIdentifier);
     expect(container.textContent).toContain("疑似密钥");
@@ -1831,7 +1855,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent?.trim() === "添加模型供应商",
@@ -1916,7 +1940,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
 
     expect(api.findPiModelCatalogModels).toHaveBeenCalledWith({
@@ -2043,7 +2067,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent?.trim() === "添加模型供应商",
@@ -2139,7 +2163,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     const beforeCalls = vi.mocked(api.listModelProviders).mock.calls.length;
     const beforeOverviewCalls = vi.mocked(api.overview).mock.calls.length;
@@ -2174,7 +2198,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await act(async () => Promise.resolve());
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     const addProvider = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent?.trim() === "添加模型供应商",
@@ -2211,7 +2235,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
 
     expect(container.textContent).toContain("无法确认当前实际使用的模型");
@@ -2253,8 +2277,8 @@ describe("统一平台管理导航", () => {
     await settle();
 
     // 默认进入开始使用页，动态更新文档标题
-    expect(container.textContent).toContain("将你的第一个业务 Agent 上线");
-    expect(document.title).toContain("开始使用");
+    expect(container.querySelector(".ant-menu-item-selected")?.textContent).toBe("Agent");
+    expect(document.title).toContain("Agent 管理");
     expect(document.title).toContain("管理后台");
 
     // 顶栏移除部署类型噪音标签，展示工作台直达入口与真实操作人
@@ -2279,15 +2303,15 @@ describe("统一平台管理导航", () => {
     ]
       .map((icon) => icon.getAttribute("aria-label") ?? icon.className)
       .filter((value) => value.length > 0);
-    expect(menuIcons.length).toBeGreaterThanOrEqual(18);
+    expect(menuIcons.length).toBe(11);
     expect(new Set(menuIcons).size).toBe(menuIcons.length);
 
     // 进入概览驾驶舱：展示 4×2 指标、可点击状态芯片并支持跳转
-    act(() => navigationItem(container, "概览驾驶舱").click());
+    await navigateAdmin(container, "运营");
     await settle();
-    expect(document.title).toContain("概览驾驶舱");
-    expect(container.textContent).toContain("24 小时失败运行");
-    expect(container.textContent).toContain("24 小时成功运行");
+    expect(document.title).toContain("运营");
+    expect(container.textContent).toContain("24 小时成功率");
+    expect(container.textContent).toContain("24 小时 Token");
 
     const modelChip = [...container.querySelectorAll<HTMLButtonElement>("button")].find((node) =>
       node.textContent?.includes("默认模型"),
@@ -2356,12 +2380,12 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "概览驾驶舱").click());
+    await navigateAdmin(container, "运营");
     await settle();
     const overviewAfterOverviewTab = vi.mocked(api.overview).mock.calls.length;
     const auditsAfterOverviewTab = vi.mocked(api.listAudits).mock.calls.length;
 
-    act(() => navigationItem(container, "用户管理").click());
+    await navigateAdmin(container, "用户");
     await settle();
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
     expect(vi.mocked(api.listUsers)).toHaveBeenCalledTimes(1);
@@ -2431,7 +2455,7 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab);
 
     // 切回概览驾驶舱时，先前失效的 overview 与 audits 按需各刷新一次。
-    act(() => navigationItem(container, "概览驾驶舱").click());
+    await navigateAdmin(container, "运营");
     await settle();
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterOverviewTab + 1);
     expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(auditsAfterOverviewTab + 1);
@@ -2456,19 +2480,19 @@ describe("统一平台管理导航", () => {
     await settle();
     const overviewAfterStart = vi.mocked(api.overview).mock.calls.length;
 
-    act(() => navigationItem(container, "概览驾驶舱").click());
+    await navigateAdmin(container, "运营");
     await settle();
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 1);
     expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(1);
 
     // 切换数据运营、记忆服务、运行设置、模型服务均复用 fresh overview 缓存。
-    act(() => navigationItem(container, "数据运营").click());
+    await navigateAdmin(container, "运营");
     await settle();
-    act(() => navigationItem(container, "记忆服务").click());
+    await navigateAdmin(container, "记忆服务");
     await settle();
-    act(() => navigationItem(container, "运行设置").click());
+    await navigateAdmin(container, "执行策略");
     await settle();
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
 
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 1);
@@ -2490,7 +2514,7 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.listAudits)).toHaveBeenCalledTimes(1);
 
     // 切到运行设置并保存：只刷新 overview 一次，不重拉 model-providers。
-    act(() => navigationItem(container, "运行设置").click());
+    await navigateAdmin(container, "执行策略");
     await settle();
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 2);
     expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(2);
@@ -2506,7 +2530,7 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(2);
 
     // 切到操作审计：拉取 100 条审计，不触发 overview 请求。
-    act(() => navigationItem(container, "操作审计").click());
+    await navigateAdmin(container, "审计");
     await settle();
     expect(vi.mocked(api.listAudits)).toHaveBeenLastCalledWith(100);
     expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterStart + 3);
@@ -2569,7 +2593,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "记忆服务").click());
+    await navigateAdmin(container, "记忆服务");
     await settle();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("控制服务暂不可用");
 
@@ -2605,11 +2629,13 @@ describe("统一平台管理导航", () => {
       act(() => root.render(<App controlApi={api} />));
       await settle();
 
-      act(() => navigationItem(container, "概览驾驶舱").click());
+      await navigateAdmin(container, "运营");
       await settle();
       const overviewCalls = vi.mocked(api.overview).mock.calls.length;
 
-      // 超过 10s staleTime 后直接切到同为 overview 消费者的「数据运营」，应自动重拉最新数据。
+      // 超过 10s staleTime 后切回指标页，重新读取共享概览数据。
+      await navigateAdmin(container, "用户");
+      await settle();
       offsetMs += 15_000;
       vi.mocked(api.overview).mockResolvedValue({
         ...overview,
@@ -2619,20 +2645,20 @@ describe("统一平台管理导航", () => {
           users: { ...overview.statistics.users, total: 19 },
         },
       });
-      act(() => navigationItem(container, "数据运营").click());
+      await navigateAdmin(container, "运营");
       await settle();
       expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewCalls + 1);
       expect(container.textContent).toContain("累计产品账号19");
 
       // 在「模型服务」加载 model-providers 后超过 10s，再直接切到「运行设置」，两者均自动重拉。
-      act(() => navigationItem(container, "模型服务").click());
+      await navigateAdmin(container, "模型");
       await settle();
       const overviewAfterModels = vi.mocked(api.overview).mock.calls.length;
       const providersAfterModels = vi.mocked(api.listModelProviders).mock.calls.length;
       expect(providersAfterModels).toBe(1);
 
       offsetMs += 15_000;
-      act(() => navigationItem(container, "运行设置").click());
+      await navigateAdmin(container, "执行策略");
       await settle();
       expect(vi.mocked(api.overview)).toHaveBeenCalledTimes(overviewAfterModels + 1);
       expect(vi.mocked(api.listModelProviders)).toHaveBeenCalledTimes(providersAfterModels + 1);
@@ -2651,13 +2677,13 @@ describe("统一平台管理导航", () => {
       act(() => retryRoot.render(<App controlApi={retryApi} />));
       await settle();
 
-      act(() => navigationItem(retryContainer, "概览驾驶舱").click());
+      await navigateAdmin(retryContainer, "运营");
       await settle();
       expect(retryContainer.textContent).toContain("运营数据暂不可用");
       const failedOverviewCalls = vi.mocked(retryApi.overview).mock.calls.length;
 
       vi.mocked(retryApi.overview).mockResolvedValue(overview);
-      act(() => navigationItem(retryContainer, "模型服务").click());
+      await navigateAdmin(retryContainer, "模型");
       await settle();
       expect(vi.mocked(retryApi.overview)).toHaveBeenCalledTimes(failedOverviewCalls + 1);
       expect(retryContainer.querySelector(".mc-inline-alert")).toBeNull();
@@ -2684,7 +2710,7 @@ describe("统一平台管理导航", () => {
     act(() => root.render(<App controlApi={api} />));
     await settle();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await settle();
     const edit = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent?.trim() === "编辑",
@@ -2699,15 +2725,13 @@ describe("统一平台管理导航", () => {
       "并发冲突",
     );
 
-    act(() => navigationItem(container, "概览驾驶舱").click());
-    await waitForAssertion(() => expect(container.textContent).toContain("概览驾驶舱"));
-    await waitForAssertion(() =>
-      expect(container.querySelector('form button[type="submit"]')).toBeNull(),
-    );
+    await navigateAdmin(container, "运营");
+    await waitForAssertion(() => expect(container.textContent).toContain("运营"));
+    expect(container.querySelector(".mc-inline-alert")).toBeNull();
     await settle();
     expect(container.querySelector(".error-banner")).toBeNull();
 
-    act(() => navigationItem(container, "模型服务").click());
+    await navigateAdmin(container, "模型");
     await waitForAssertion(() =>
       expect(container.querySelector(".mc-default-model-bar")).not.toBeNull(),
     );
@@ -2746,9 +2770,9 @@ describe("统一平台管理导航", () => {
     await settle();
 
     // 先访问概览使 overview 命中缓存，再切到运行设置模拟 model-providers 异步晚到。
-    act(() => navigationItem(container, "概览驾驶舱").click());
+    await navigateAdmin(container, "运营");
     await settle();
-    act(() => navigationItem(container, "运行设置").click());
+    await navigateAdmin(container, "执行策略");
     await act(async () => Promise.resolve());
 
     const pendingSelect = container.querySelector<HTMLSelectElement>(

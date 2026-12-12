@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type {
   AdminAgentDefinitionList,
   AgentDefinitionDto,
+  AgentMetricsRowDto,
   AgentRevisionDto,
 } from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
@@ -94,6 +95,10 @@ async function mockApi(
   theme: "dark" | "light",
   userAppEnabled = true,
   includePublishDraft = false,
+  options?: {
+    onboarding?: () => "empty" | "model-ready" | "draft" | "published";
+    skillOnly?: boolean;
+  },
 ) {
   await page.addInitScript(
     ({ authenticated, theme }) => {
@@ -518,6 +523,114 @@ async function mockApi(
   }
   await page.route(/(?:\/api)?\/v1\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
+    const request = route.request();
+    const send = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "request_fixture", data: value } });
+    if (options?.skillOnly) {
+      if (path === "/v1/admin/control/access") return send({ allowed: false });
+      if (path === "/v1/admin/control/skill-publication-access")
+        return send({ role: "publisher", namespaces: ["fixture-team"] });
+    }
+    const stage = options?.onboarding?.();
+    if (stage && path === "/v1/admin/control/overview") {
+      return send({
+        generation: 1,
+        ...(stage === "empty" ? {} : { activeModel: provider }),
+        statistics,
+        deploymentSettings: [],
+      });
+    }
+    if (stage === "draft" && path === "/v1/admin/control/user-app") {
+      return send({ enabled: true, generation: 1, agentDefinitionId: "agent_default" });
+    }
+    if (stage && path === "/v1/admin/control/agent-definitions") {
+      return send({
+        ...(data[path] as AdminAgentDefinitionList),
+        items:
+          stage === "draft"
+            ? [name, "Partner shipment exception review and support queue triage"].map(
+                (displayName, index) => {
+                  const id = index === 0 ? agent.id : "agent_partner_shipments";
+                  return {
+                    definition: { ...agent, id, status: "draft", currentRevisionId: undefined },
+                    revision: {
+                      ...revisionSummary,
+                      id: index === 0 ? revisionId : "revision_partner_shipments",
+                      definitionId: id,
+                      displayName,
+                      status: "draft",
+                    },
+                  };
+                },
+              )
+            : stage === "published"
+              ? [{ definition: agent, revision: revisionSummary }]
+              : [],
+      });
+    }
+    if (stage && path === "/v1/admin/control/audits") {
+      return send({
+        items: [
+          {
+            auditId: "audit_locale",
+            actorUserId: actor.userId,
+            objectKind: "model_provider",
+            objectKey: "openrouter",
+            revision: 1,
+            action: "publish",
+            outcome: "succeeded",
+            reason: "Activated the model for global incident response.",
+            createdAt: date,
+          },
+        ],
+      });
+    }
+    if (stage && path === "/v1/admin/control/agent-metrics") {
+      const item: AgentMetricsRowDto = {
+        windowStart: date,
+        agentDefinitionId: agent.id,
+        agentRevisionId: revisionId,
+        tenantId: run.tenantId,
+        agentName: name,
+        revisionNumber: revision.revision,
+        tenantName: workspaceName,
+        origin: "api",
+        currency: null,
+        runCount: 2170,
+        succeededCount: 2150,
+        failedCount: 20,
+        resultUnknownCount: 0,
+        successRate: 2150 / 2170,
+        failureRate: 20 / 2170,
+        resultUnknownRate: 0,
+        latencyP50Ms: 3800,
+        latencyP90Ms: 8500,
+        latencyP99Ms: 16100,
+        averageModelRounds: 3.5,
+        feedbackUpCount: 0,
+        feedbackUpRate: null,
+        feedbackDownCount: 0,
+        feedbackDownRate: null,
+        toolCalls: 6531,
+        failedToolCalls: 49,
+        toolFailureRate: 49 / 6531,
+        inputTokens: 20340856,
+        outputTokens: 9025291,
+        cacheReadTokens: 7129923,
+        cost: null,
+      };
+      return send({ items: [item] });
+    }
+    if (stage === "draft" && path === "/v1/admin/control/runs") {
+      const filters = request.postDataJSON();
+      return send({
+        items:
+          filters.origin === "playground"
+            ? [{ ...run, status: "succeeded", origin: "playground" }]
+            : [],
+        contentAccess: false,
+      });
+    }
     if (path === "/api/v1/installation/login") {
       return route.fulfill({
         status: 401,
@@ -585,9 +698,7 @@ function chooseLanguage(page: Page, language: "中文" | "EN") {
 }
 
 const mainPages = [
-  ["start", "Get started"],
-  ["overview", "Overview"],
-  ["analytics", "Analytics"],
+  ["operations", "Operations"],
   ["agent-definitions", "Agents"],
   ["agent-definitions/draft/new", "Agents"],
   ["agent-definitions/agent_locale", "Agents"],
@@ -615,12 +726,143 @@ const mainPages = [
   ["external-tools/http-preview", "External tools"],
   ["skills", "Skills"],
   ["settings", "Run settings"],
-  ["users", "Users"],
-  ["audits", "Audit log"],
+  ["operations/users", "Operations"],
+  ["operations/audit", "Operations"],
   ["access-tokens", "Admin access tokens"],
-  ["integration-api-keys", "API keys"],
-  ["integration-webhooks", "Webhooks"],
+  ["integrations", "API access"],
+  ["integrations/webhooks", "API access"],
 ] as const;
+
+test.describe("Admin trim batch 4", () => {
+  for (const locale of ["zh-CN", "en"] as const) {
+    for (const theme of ["light", "dark"] as const) {
+      test(`${locale} ${theme} shows the next required step and hides completed onboarding`, async ({
+        page,
+        context,
+      }, info) => {
+        let stage: "empty" | "model-ready" | "draft" | "published" = "empty";
+        await mockApi(page, true, theme, true, false, { onboarding: () => stage });
+        await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const zh = locale === "zh-CN";
+        const shot = (name: string) =>
+          capture(page, info, `trim-b4-${theme}-${name}`, false, locale);
+        const sidebar = page.locator(".platform-menu");
+        const card = page.getByRole("region", { name: zh ? "下一步" : "Next step" });
+        const create = page.locator(".agent-page-heading").getByRole("button", {
+          name: zh ? "新建 Agent" : "New agent",
+          exact: true,
+        });
+        const blank = page.getByRole("menuitem", { name: zh ? "从零新建" : "Start blank" });
+        const platform = sidebar.locator(".ant-menu-submenu-title");
+
+        await page.goto("/admin/");
+        await expect(page).toHaveURL(/\/admin\/agent-definitions$/u);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await expect(sidebar.locator(":scope > .ant-menu-item")).toHaveCount(5);
+        await expect(platform).toHaveAttribute("aria-expanded", "false");
+        await expect(card.getByRole("heading")).toHaveText(
+          zh ? "先配置一个模型，才能新建 Agent" : "Add a model before creating your first agent",
+        );
+        await shot("4d-first-run");
+        await create.click();
+        await expect(blank).toHaveAttribute("aria-disabled", "true");
+        await expect(
+          page.getByRole("menuitem", { name: zh ? "导入 YAML" : "Import YAML" }),
+        ).toBeVisible();
+        await page.keyboard.press("Escape");
+        await card.getByRole("link", { name: zh ? "前往配置模型" : "Configure a model" }).click();
+        await expect(page).toHaveURL(/\/models$/u);
+
+        stage = "model-ready";
+        await page.goto("/admin/agent-definitions");
+        await expect(card.getByRole("heading")).toHaveText(
+          zh ? "新建你的第一个 Agent" : "Create your first agent",
+        );
+        await create.click();
+        await blank.click();
+        await expect(page).toHaveURL(/\/agent-definitions\/draft\/new$/u);
+
+        stage = "draft";
+        await page.goto("/admin/agent-definitions");
+        await expect(card.getByRole("heading")).toContainText(name);
+        await expect(card).toContainText(zh ? "已完成 3 / 4 步" : "3 of 4 steps done");
+        await create.click();
+        await expect(blank).toBeVisible();
+        await shot("4a-agent-list");
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("table")).not.toContainText(agent.id);
+        await page.getByRole("button", { name: `${zh ? "管理" : "Manage"} ${name}` }).click();
+        await page.getByRole("menuitem", { name: zh ? "复制 Agent ID" : "Copy agent ID" }).click();
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(agent.id);
+        await card.getByRole("button", { name: zh ? "前往发布" : "Go to publishing" }).click();
+        await expect(page).toHaveURL(/\/agent-definitions\/agent_locale\?tab=versions$/u);
+
+        stage = "published";
+        await page.goto("/admin/agent-definitions");
+        await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+        await expect(card).toHaveCount(0);
+        await platform.click();
+        await expect(sidebar.locator(".ant-menu-sub > .ant-menu-item")).toHaveCount(5);
+        await sidebar
+          .getByRole("menuitem", { name: zh ? "运营" : "Operations", exact: true })
+          .click();
+        await expect(
+          page.getByRole("navigation", { name: zh ? "运营" : "Operations" }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("heading", { name: zh ? "平台状态" : "Platform status" }),
+        ).toBeVisible();
+        await expect(page.getByRole("button", { name: new RegExp(name, "u") })).toBeVisible();
+        await shot("4b-operations");
+      });
+    }
+  }
+
+  test("legacy URLs keep the query and anchor and select their destination", async ({ page }) => {
+    await mockApi(page, true, "light");
+    await page.addInitScript(() => localStorage.setItem("hoox.ui-locale", "en"));
+    const redirects = [
+      ["start", "agent-definitions"],
+      ["overview", "operations"],
+      ["analytics", "operations"],
+      ["users", "operations/users"],
+      ["audits", "operations/audit"],
+      ["integration-api-keys", "integrations"],
+      ["integration-webhooks", "integrations/webhooks"],
+      ["identity", "user-app", "&tab=auth"],
+      ["branding", "user-app", "&tab=branding"],
+    ];
+    for (const [from, to, search = ""] of redirects) {
+      await page.goto(`/admin/${from}?setup=1#history`);
+      await expect(page).toHaveURL(new RegExp(`/admin/${to}\\?setup=1${search}#history$`));
+    }
+    await page.goto("/admin/access-tokens");
+    await expect(page).toHaveURL(/\/admin\/access-tokens$/u);
+    await expect(page.locator(".ant-menu-item-selected")).toHaveText("Admin credentials");
+    await page.locator(".platform-menu").getByRole("menuitem", { name: "API access" }).click();
+    await page.getByRole("link", { name: "Webhooks", exact: true }).click();
+    await expect(page).toHaveURL(/\/admin\/integrations\/webhooks$/u);
+    await expect(page.getByRole("link", { name: "Webhooks", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  test("Skill-only users land on Skill and cannot enter platform sections", async ({ page }) => {
+    await mockApi(page, true, "light", true, false, { skillOnly: true });
+    await page.addInitScript(() => localStorage.setItem("hoox.ui-locale", "en"));
+    for (const path of ["/admin/", "/admin/overview", "/admin/integration-webhooks"]) {
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/admin\/skills$/u);
+      await expect(page.locator(".platform-menu").getByRole("menuitem")).toHaveCount(1);
+      await expect(
+        page.getByRole("heading", { name: "Skill self-service publishing" }),
+      ).toBeVisible();
+    }
+  });
+});
 
 test.describe("Admin trim batch 2", () => {
   for (const language of ["zh-CN", "en"] as const) {

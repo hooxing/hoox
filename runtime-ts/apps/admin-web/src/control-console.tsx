@@ -11,9 +11,13 @@ import type {
   RuntimeToolName,
 } from "@hoox/protocol";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
-import { AdminControlApi, type AdminControlApiContract } from "./control-api.js";
+import {
+  adminControlOverviewQueryKey,
+  AdminControlApi,
+  type AdminControlApiContract,
+} from "./control-api.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import { displayedProviderKey } from "./model-config-helpers.js";
 import { ModelConfigWorkspace } from "./model-config-workspace.js";
@@ -26,8 +30,7 @@ import {
 import { listLocalPiModelCatalogProviders } from "./pi-model-catalog.js";
 
 export type ControlView =
-  | "overview"
-  | "analytics"
+  | "operations"
   | "users"
   | "identity"
   | "models"
@@ -38,8 +41,7 @@ const defaultControlApi = new AdminControlApi();
 
 const controlHeadings = (t: AdminTranslate = zh) =>
   ({
-    overview: [t("navOverview"), t("overviewSubtitle")],
-    analytics: [t("navAnalytics"), t("analyticsSubtitle")],
+    operations: [t("navOperations"), undefined],
     users: [t("navUsers"), t("usersSubtitle")],
     memory: [t("navMemory"), t("memorySubtitle")],
     settings: [t("navRunSettings"), t("runSettingsSubtitle")],
@@ -72,7 +74,10 @@ function AuditTrail({
 }) {
   const { t } = useAdminCopy();
   return (
-    <section className="admin-card platform-audit" aria-label={t("configurationAudit")}>
+    <section
+      className={`admin-card platform-audit${onOpenAll ? " is-preview" : ""}`}
+      aria-label={t("configurationAudit")}
+    >
       <div className="admin-card-head">
         <div>
           <h2>{onOpenAll ? t("recentConfigChanges") : t("configChangeLog")}</h2>
@@ -83,7 +88,7 @@ function AuditTrail({
               {t("viewFullAuditLog")}
             </button>
           )}
-          <span className="count">{items.length.toLocaleString(localeOf(t))}</span>
+          {!onOpenAll && <span className="count">{items.length.toLocaleString(localeOf(t))}</span>}
         </div>
       </div>
       {items.length === 0 ? (
@@ -122,12 +127,40 @@ function Overview({
 }) {
   const { t } = useAdminCopy();
   const stats = overview.statistics;
+  const numberFormat = new Intl.NumberFormat(localeOf(t));
+  const compactNumber = new Intl.NumberFormat(localeOf(t), {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
+  const percentFormat = new Intl.NumberFormat(localeOf(t), {
+    style: "percent",
+    maximumFractionDigits: 1,
+  });
+  const { succeeded24h, failed24h } = stats.runs;
+  const completed24h = succeeded24h + failed24h;
+  const { inputTokens, outputTokens } = stats.modelUsage24h;
   const cards = [
-    [t("totalUsers"), stats.users.total],
-    [t("totalConversations"), stats.conversations.total],
-    [t("successfulRuns24h"), stats.runs.succeeded24h],
-    [t("failedRuns24h"), stats.runs.failed24h],
-  ] as const;
+    [
+      t("totalUsers"),
+      numberFormat.format(stats.users.total),
+      t("operationsNew24h", numberFormat.format(stats.users.registered24h)),
+    ],
+    [
+      t("totalConversations"),
+      numberFormat.format(stats.conversations.total),
+      t("operationsNew24h", numberFormat.format(stats.conversations.created24h)),
+    ],
+    [
+      t("successRate24h"),
+      completed24h > 0 ? percentFormat.format(succeeded24h / completed24h) : "—",
+      t("succeededFailedCounts", numberFormat.format(succeeded24h), numberFormat.format(failed24h)),
+    ],
+    [
+      t("totalTokens24h"),
+      compactNumber.format(inputTokens + outputTokens),
+      t("inputOutputTokens", numberFormat.format(inputTokens), numberFormat.format(outputTokens)),
+    ],
+  ];
   const activeModelText =
     overview.activeModel === undefined
       ? t("managedByDeployment")
@@ -146,22 +179,23 @@ function Overview({
   return (
     <>
       <section className="statistics-grid platform-statistics" aria-label={t("runStatistics")}>
-        {cards.map(([label, count]) => (
+        {cards.map(([label, count, note]) => (
           <article key={label}>
             <span>{label}</span>
-            <strong>{count.toLocaleString(localeOf(t))}</strong>
+            <strong>{count}</strong>
+            <small>{note}</small>
           </article>
         ))}
       </section>
       <section className="control-panel overview-ops-bar" aria-label={t("activeConfiguration")}>
-        <h2>{t("activeConfiguration")}</h2>
+        <h2>{t("platformStatus")}</h2>
         <div className="overview-ops-stack">
           <button
             type="button"
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/models")}
           >
-            <span>{t("defaultModelColon")}</span>
+            <span>{t("defaultModel")}</span>
             <strong>{activeModelText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -172,7 +206,7 @@ function Overview({
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/memory")}
           >
-            <span>{t("memoryServiceColon")}</span>
+            <span>{t("navMemory")}</span>
             <strong>{activeMemoryText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -183,7 +217,7 @@ function Overview({
             className="overview-stack-chip"
             onClick={() => onNavigate?.("/sandboxes")}
           >
-            <span>{t("sandboxServiceColon")}</span>
+            <span>{t("navSandboxes")}</span>
             <strong>{activeSandboxText}</strong>
             <span className="overview-chip-arrow" aria-hidden="true">
               →
@@ -605,7 +639,7 @@ const localPiModelCatalogProviders = listLocalPiModelCatalogProviders();
 const emptyModelProviders: readonly ModelProviderRevisionDto[] = [];
 
 const controlQueryKeys = {
-  overview: ["admin-control", "overview"] as const,
+  overview: adminControlOverviewQueryKey,
   modelProviders: ["admin-control", "model-providers"] as const,
   audits: (limit?: number) =>
     limit === undefined
@@ -623,6 +657,7 @@ export function AdminControlConsole(props: {
   readonly view: ControlView;
   readonly api?: AdminControlApiContract;
   readonly onNavigate?: ((path: string) => void) | undefined;
+  readonly navigation?: ReactNode;
 }) {
   // 按 view 隔离挂载边界：同级路由切换时重建 useQuery observer，使过期或曾失败的共享查询按
   // refetchOnMount 语义自动重拉（fresh 缓存仍零请求复用），并自然清空视图级临时错误态。
@@ -633,10 +668,12 @@ function AdminControlConsoleView({
   view,
   api = defaultControlApi,
   onNavigate,
+  navigation,
 }: {
   readonly view: ControlView;
   readonly api?: AdminControlApiContract;
   readonly onNavigate?: ((path: string) => void) | undefined;
+  readonly navigation?: ReactNode;
 }) {
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
@@ -646,14 +683,10 @@ function AdminControlConsoleView({
   const [busy, setBusy] = useState(false);
 
   const needsOverview =
-    view === "overview" ||
-    view === "analytics" ||
-    view === "settings" ||
-    view === "models" ||
-    view === "memory";
+    view === "operations" || view === "settings" || view === "models" || view === "memory";
   const needsModelProviders = view === "models" || view === "settings";
-  const needsAudits = view === "overview" || view === "audits";
-  const auditLimit = view === "overview" ? 50 : 100;
+  const needsAudits = view === "operations" || view === "audits";
+  const auditLimit = view === "operations" ? 50 : 100;
   const needsCatalogProviders = view === "models";
   const needsUsers = view === "users";
   const needsIdentity = view === "identity";
@@ -704,8 +737,10 @@ function AdminControlConsoleView({
       </p>
     ) : (
       <AuditTrail
-        items={auditsQuery.data}
-        {...(view === "overview" && onNavigate ? { onOpenAll: () => onNavigate("/audits") } : {})}
+        items={view === "operations" ? auditsQuery.data.slice(0, 3) : auditsQuery.data}
+        {...(view === "operations" && onNavigate
+          ? { onOpenAll: () => onNavigate("/operations/audit") }
+          : {})}
       />
     );
   const catalogProviders = catalogProvidersQuery.data ?? localPiModelCatalogProviders;
@@ -832,8 +867,10 @@ function AdminControlConsoleView({
         {view !== "models" && (
           <header className="admin-page-head control-topbar">
             <div>
-              <h1>{controlHeadings(t)[view][0]}</h1>
-              <p className="admin-head-meta">{controlHeadings(t)[view][1]}</p>
+              <h1>{navigation ? t("navOperations") : controlHeadings(t)[view][0]}</h1>
+              {controlHeadings(t)[view][1] && (
+                <p className="admin-head-meta">{controlHeadings(t)[view][1]}</p>
+              )}
             </div>
             <div className="admin-head-actions">
               <button
@@ -847,6 +884,7 @@ function AdminControlConsoleView({
             </div>
           </header>
         )}
+        {navigation}
         {view !== "models" && error !== undefined && (
           <div className="error-banner" role="alert">
             <span>
@@ -867,7 +905,7 @@ function AdminControlConsoleView({
             </button>
           </div>
         )}
-        {view === "overview" ? (
+        {view === "operations" ? (
           overview === undefined ? (
             overviewQuery.isError ? (
               <ControlDataUnavailable
@@ -881,23 +919,14 @@ function AdminControlConsoleView({
           ) : (
             <>
               <Overview value={overview} onNavigate={onNavigate} />
-              {auditTrail}
-            </>
-          )
-        ) : view === "analytics" ? (
-          overview === undefined ? (
-            overviewQuery.isError ? (
-              <ControlDataUnavailable
-                title={t("statsUnavailable")}
-                description={t("checkServiceConnection")}
-              />
-            ) : (
-              <p className="empty-state large">{t("loadingAnalytics")}</p>
-            )
-          ) : (
-            <>
-              <OperationsDashboard value={overview} />
-              <AgentMetricsDashboard api={api} />
+              <div className="operations-metrics-grid">
+                <AgentMetricsDashboard api={api} />
+                {auditTrail}
+              </div>
+              <details className="control-panel operations-detail-panel">
+                <summary>{t("operationsUsageDetails")}</summary>
+                <OperationsDashboard value={overview} />
+              </details>
             </>
           )
         ) : view === "users" ? (

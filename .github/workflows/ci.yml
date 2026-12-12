@@ -608,12 +608,14 @@ jobs:
       - name: 运行管理后台浏览器用例
         run: pnpm test:admin-web:browser
 
-      - name: 上传管理后台英文截图
+      - name: 上传管理后台截图
         if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: admin-english-screenshots
-          path: .tmp/admin-web-browser-results/**/admin-en-*.png
+          name: admin-screenshots
+          path: |
+            .tmp/admin-web-browser-results/**/admin-en-*.png
+            .tmp/admin-web-browser-results/**/admin-zh-CN-*.png
           include-hidden-files: true
 
       - name: 输出失败用例的页面快照（仅文本）

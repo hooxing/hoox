@@ -135,7 +135,14 @@
   padding-bottom: 18px;
 }
 .integration-tenant-select {
-  width: min(280px, 100%);
+  width: 520px;
+  min-width: 0;
+}
+.integration-tenant-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .credential-form-fields label {
   display: grid;
@@ -215,9 +222,6 @@
 @media (max-width: 640px) {
   .integration-toolbar,
   .integration-tenant-field {
-    width: 100%;
-  }
-  .integration-tenant-select {
     width: 100%;
   }
   .credential-list {

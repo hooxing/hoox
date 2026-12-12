@@ -35,6 +35,7 @@ import {
   type PinnedModelCatalogEntry,
 } from "./model-config-helpers.js";
 import type { SkillOptionWithOptionalLabels } from "./skill-version-format.js";
+import { adminBasePath } from "./site-route.js";
 import {
   countBuiltinToolAvailability,
   formatBuiltinToolsLegend,
@@ -58,48 +59,36 @@ const TOOL_GROUP_ORDER = [
   legacy("agentCollaboration"),
 ] as const;
 
+function ManageExternalToolsLink() {
+  const { t } = useAdminCopy();
+  return (
+    <a href={`${adminBasePath}external-tools`} target="_blank" rel="noreferrer">
+      {t("manageExternalTools")}
+    </a>
+  );
+}
+
 export function AgentWorkbenchPreview({
-  displayName,
-  description,
-  welcomeMessage,
   suggestedQuestions,
 }: {
-  readonly displayName: string;
-  readonly description: string;
-  readonly welcomeMessage?: string | undefined;
   readonly suggestedQuestions?: readonly string[] | undefined;
 }) {
   const { t } = useAdminCopy();
-  const title = displayName.trim() || t("unnamedAgent");
-  const summary = description.trim() || t("previewDescriptionHint");
-  const welcome = welcomeMessage?.trim();
-  const questions = (suggestedQuestions ?? []).filter((item) => item.trim().length > 0);
-  const avatarText = Array.from(title)[0] ?? "A";
-  const seenCounts = new Map<string, number>();
-  const keyedQuestions = questions.slice(0, 6).map((question) => {
-    const count = (seenCounts.get(question) ?? 0) + 1;
-    seenCounts.set(question, count);
-    return { key: `${question}\u0000${count}`, question };
-  });
+  const questions = Array.from(
+    new Set((suggestedQuestions ?? []).map((question) => question.trim()).filter(Boolean)),
+  );
   return (
     <section className="agent-wb-preview" aria-label={t("workspaceShowPreview")}>
-      <div className="agent-wb-header">
-        <div className="agent-avatar-box">{avatarText}</div>
-        <div className="agent-wb-meta">
-          <strong>{title}</strong>
-          <span>{summary}</span>
-        </div>
-      </div>
-      <div className="agent-wb-welcome">{welcome ? welcome : t("noWelcomeMessage")}</div>
-      {keyedQuestions.length > 0 && (
-        <div className="agent-wb-questions">
-          {keyedQuestions.map(({ key, question }) => (
-            <div key={key} className="agent-wb-question-item">
-              <span>{question}</span>
-              <span aria-hidden="true">→</span>
-            </div>
+      {questions.length > 0 ? (
+        <ul className="agent-wb-questions">
+          {questions.map((question) => (
+            <li key={question} className="agent-wb-question-item">
+              {question}
+            </li>
           ))}
-        </div>
+        </ul>
+      ) : (
+        <Typography.Text type="secondary">{t("noSuggestedQuestions")}</Typography.Text>
       )}
     </section>
   );
@@ -1606,8 +1595,7 @@ export function AgentDefinitionEditor({
       },
       ...(harnessError ? [{ label: t("harnessPrompt"), ok: false, err: true }] : []),
     ];
-    const readyCount = checks.filter((item) => item.ok).length;
-    const allReady = readyCount === checks.length;
+    const allReady = checks.every((item) => item.ok);
     const capabilitySummary = configured
       ? t(
           "currentAssembly",
@@ -1671,17 +1659,6 @@ export function AgentDefinitionEditor({
                     </Typography.Text>
                   )}
                 </label>
-                <label className="agent-field" htmlFor={`${formId}-welcome`}>
-                  <span>{t("welcomeOptional")}</span>
-                  <Input.TextArea
-                    id={`${formId}-welcome`}
-                    rows={2}
-                    value={content.welcomeMessage ?? ""}
-                    maxLength={2048}
-                    placeholder={t("welcomeHint")}
-                    onChange={(event) => change("welcomeMessage", event.target.value)}
-                  />
-                </label>
                 <div className="agent-field">
                   <div className="agent-field-header-row">
                     <span>{t("suggestedQuestionsOptional")}</span>
@@ -1740,20 +1717,7 @@ export function AgentDefinitionEditor({
               </div>
             </Card>
 
-            <Card
-              id="create-sec-instructions"
-              title={t("sectionInstructions")}
-              extra={
-                <span className="agent-mono agent-muted-text">
-                  {t(
-                    "instructionBytes",
-                    instructionBytes.toLocaleString(localeOf(t)),
-                    " ",
-                    AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES.toLocaleString(localeOf(t)),
-                  )}
-                </span>
-              }
-            >
+            <Card id="create-sec-instructions" title={t("sectionInstructions")}>
               <div className="agent-fields">
                 <label className="agent-field" htmlFor={`${formId}-instructions`}>
                   <span>{t("agentInstructionsLabelRequired")}</span>
@@ -2017,7 +1981,9 @@ export function AgentDefinitionEditor({
 
                     <fieldset className="agent-tool-section">
                       <legend>
-                        {t("publishedExternalTools", configured.externalTools.length)}
+                        {externalToolOptions.length > 0
+                          ? t("publishedExternalTools", configured.externalTools.length)
+                          : t("publishedExternalToolsTitle")}
                       </legend>
                       <div className="agent-ext-list">
                         {externalToolOptions.map((tool) => {
@@ -2064,7 +2030,7 @@ export function AgentDefinitionEditor({
                         })}
                         {externalToolOptions.length === 0 && (
                           <Typography.Text type="secondary">
-                            {t("noPublishedExternalTools")}
+                            <ManageExternalToolsLink />
                           </Typography.Text>
                         )}
                       </div>
@@ -2290,14 +2256,7 @@ export function AgentDefinitionEditor({
           </div>
 
           <aside className="agent-sticky-aside">
-            <Card
-              title={t("creationReadiness")}
-              extra={
-                <span className="agent-muted-text">
-                  {t("readyCount", readyCount, checks.length)}
-                </span>
-              }
-            >
+            <Card title={t("creationReadiness")}>
               <nav className="agent-create-anchor-nav" aria-label={t("jumpToSection")}>
                 <a href="#create-sec-display">{t("sectionNavDisplay")}</a>
                 <a href="#create-sec-instructions">{t("sectionNavInstructions")}</a>
@@ -2345,12 +2304,7 @@ export function AgentDefinitionEditor({
             </Card>
 
             <Card title={t("workspaceShowPreview")}>
-              <AgentWorkbenchPreview
-                displayName={content.displayName}
-                description={content.description}
-                welcomeMessage={content.welcomeMessage}
-                suggestedQuestions={questionItems.map((item) => item.text)}
-              />
+              <AgentWorkbenchPreview suggestedQuestions={questionItems.map((item) => item.text)} />
             </Card>
           </aside>
         </form>
@@ -2463,12 +2417,12 @@ export function AgentDefinitionEditor({
                 </div>
               </div>
 
-              <AgentWorkbenchPreview
-                displayName={content.displayName}
-                description={content.description}
-                welcomeMessage={content.welcomeMessage}
-                suggestedQuestions={questionItems.map((item) => item.text)}
-              />
+              <div className="agent-field">
+                <Typography.Text strong>{t("workspaceShowPreview")}</Typography.Text>
+                <AgentWorkbenchPreview
+                  suggestedQuestions={questionItems.map((item) => item.text)}
+                />
+              </div>
             </div>
           </Card>
 
@@ -2855,7 +2809,9 @@ export function AgentDefinitionEditor({
 
                 <fieldset className="agent-tool-section">
                   <legend>
-                    {t("publishedExternalToolsSelected", configured.externalTools.length)}
+                    {externalToolOptions.length > 0 || unavailableExternalTools.length > 0
+                      ? t("publishedExternalToolsSelected", configured.externalTools.length)
+                      : t("publishedExternalToolsTitle")}
                   </legend>
                   <div className="agent-ext-list">
                     {externalToolOptions.map((tool) => {
@@ -2924,13 +2880,10 @@ export function AgentDefinitionEditor({
                     ))}
                     {externalToolOptions.length === 0 && unavailableExternalTools.length === 0 && (
                       <Typography.Text type="secondary">
-                        {t("noPublishedExternalToolsAvailable")}
+                        <ManageExternalToolsLink />
                       </Typography.Text>
                     )}
                   </div>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("httpToolsNotSupported")}
-                  </Typography.Text>
                 </fieldset>
 
                 <fieldset className="agent-tool-section">
@@ -3224,17 +3177,6 @@ export function AgentDefinitionEditor({
                 {t("descriptionMissing")}
               </Typography.Text>
             )}
-          </label>
-          <label className="agent-field" htmlFor={`${formId}-welcome`}>
-            <span>{t("welcomeMessage")}</span>
-            <Input.TextArea
-              id={`${formId}-welcome`}
-              rows={2}
-              value={content.welcomeMessage ?? ""}
-              maxLength={2048}
-              disabled={readOnly}
-              onChange={(event) => change("welcomeMessage", event.target.value)}
-            />
           </label>
           <label className="agent-field" htmlFor={`${formId}-questions`}>
             <span>{t("suggestedQuestionsPerLine")}</span>
@@ -3572,12 +3514,11 @@ export function AgentDefinitionEditor({
               ))}
               {externalToolOptions.length === 0 && unavailableExternalTools.length === 0 && (
                 <Typography.Text type="secondary">
-                  {t("noPublishedExternalToolsAvailable")}
+                  <ManageExternalToolsLink />
                 </Typography.Text>
               )}
             </fieldset>
           )}
-          <Typography.Text type="secondary">{t("httpToolsNotSupported")}</Typography.Text>
           <AgentSkillSelector
             options={effectiveSkillOptions}
             value={content.skillVersions}

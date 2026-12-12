@@ -1,12 +1,11 @@
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
-import type { AdminHttpToolPreview, AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
+import type { AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
-import type { ExternalToolApiContract } from "./control-api.js";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 function errorText(error: unknown, t: AdminTranslate = zh) {
   if (error instanceof AdminApiError && error.status === 400) {
@@ -175,140 +174,19 @@ export function McpSettingsForm({
   );
 }
 
-export function HttpPreviewPage({ api }: { api: ExternalToolApiContract }) {
+export function HttpPreviewMovedPage() {
   const { t } = useAdminCopy();
-  const [mode, setMode] = useState<"endpoint" | "openapi">("endpoint");
-  const [preview, setPreview] = useState<AdminHttpToolPreview>();
   const navigate = useNavigate();
-  const formId = useId();
-  const action = useToolAction();
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    setPreview(undefined);
-    let object: Record<string, unknown>;
-    try {
-      object = JSON.parse(value(data, "json"));
-      if (!object || typeof object !== "object" || Array.isArray(object)) throw new TypeError();
-    } catch {
-      action.setError(t("enterValidJsonObject"));
-      return;
-    }
-    const common = {
-      toolName: value(data, "toolName").trim(),
-      description: value(data, "description").trim(),
-    };
-    void action.run(async () =>
-      setPreview(
-        await api.previewHttpTool(
-          mode === "openapi"
-            ? { ...common, mode, document: object }
-            : {
-                ...common,
-                mode,
-                inputSchema: object,
-                endpoint: value(data, "endpoint").trim(),
-                method: data.get("method") === "GET" ? "GET" : "POST",
-              },
-        ),
-      ),
-    );
-  }
   return (
     <div className="admin-page agent-page-wide workspace-page external-page external-form-page">
       <WorkspacePageHead
         title={t("httpToolPreview")}
-        description={t("httpToolPreviewHint")}
+        description={t("httpToolPreviewMoved")}
         parent={{ label: t("navExternalTools"), onBack: () => navigate("/external-tools") }}
         actions={
-          <Button type="primary" htmlType="submit" form={formId} loading={action.pending}>
-            {t("generatePreview")}
-          </Button>
+          <Button onClick={() => navigate("/external-tools")}>{t("manageExternalTools")}</Button>
         }
-      />{" "}
-      <Card title={t("toolDeclaration")}>
-        <form
-          id={formId}
-          onSubmit={submit}
-          onChange={() => {
-            setPreview(undefined);
-            action.setError("");
-          }}
-        >
-          <fieldset className="tool-form-fields" disabled={action.pending}>
-            <label className="agent-field">
-              <span>{t("declarationMethod")}</span>
-              <select
-                value={mode}
-                onChange={(e) => setMode(e.target.value === "openapi" ? "openapi" : "endpoint")}
-              >
-                <option value="endpoint">{t("singleEndpoint")}</option>
-                <option value="openapi">{t("openApiSnippet")}</option>
-              </select>
-            </label>
-            <label htmlFor={`${formId}-toolName`} className="agent-field">
-              <span>{t("toolName")}</span>
-              <Input id={`${formId}-toolName`} name="toolName" required maxLength={64} />
-            </label>
-            <label htmlFor={`${formId}-description`} className="agent-field">
-              <span>{t("toolDescriptionLabel")}</span>
-              <Input id={`${formId}-description`} name="description" maxLength={2048} />
-            </label>
-            {mode === "endpoint" && (
-              <>
-                <label htmlFor={`${formId}-endpoint`} className="agent-field">
-                  <span>{t("httpsEndpoint")}</span>
-                  <Input
-                    id={`${formId}-endpoint`}
-                    name="endpoint"
-                    type="url"
-                    required
-                    pattern="https://.+"
-                  />
-                </label>
-                <label className="agent-field">
-                  <span>{t("httpMethod")}</span>
-                  <select name="method">
-                    <option>GET</option>
-                    <option>POST</option>
-                  </select>
-                </label>
-              </>
-            )}
-            <label htmlFor={`${formId}-json`} className="agent-field">
-              <span>
-                {mode === "openapi" ? t("openApiSnippet") : t("parameterSchema")}
-                {t === zh ? "（JSON）" : " (JSON)"}
-              </span>
-              <Input.TextArea
-                key={mode}
-                id={`${formId}-json`}
-                name="json"
-                rows={6}
-                required
-                defaultValue={
-                  mode === "endpoint"
-                    ? '{"type":"object","properties":{},"additionalProperties":false}'
-                    : ""
-                }
-              />
-            </label>
-            {action.error && <Alert type="error" title={action.error} />}
-          </fieldset>
-        </form>
-      </Card>
-      {preview && (
-        <Card title={preview.modelToolName}>
-          <div className="agent-fields">
-            <strong>
-              {preview.method} {preview.endpoint}
-            </strong>
-            <span>{preview.description}</span>
-            <span>{t("parameterSchemaSummary", preview.inputSchemaDigest)}</span>
-            <pre>{JSON.stringify(preview.inputSchema, null, 2)}</pre>
-          </div>
-        </Card>
-      )}
+      />
     </div>
   );
 }

@@ -30,6 +30,20 @@ it.each([
   expect(document.querySelector("iframe")).toBeNull();
 });
 
+it.each(["zh-CN", "en"] as const)("%s 页首与页尾的链接顺序一致且带图标", (locale) => {
+  document.body.innerHTML = renderLandingBody(locale);
+  const links = (selector: string) =>
+    [
+      ...document.querySelectorAll<HTMLAnchorElement>(
+        `${selector} a[href^="https://github.com/hooxing/hoox"]`,
+      ),
+    ]
+      .filter((link) => link.querySelector("svg.ico"))
+      .map((link) => link.querySelector("use")?.getAttribute("href"));
+  expect(links("header nav")).toEqual(["#ico-doc", "#ico-gh"]);
+  expect(links("footer nav")).toEqual(["#ico-doc", "#ico-gh"]);
+});
+
 it("首页沿用产品语言并将手动选择写回同一个键", async () => {
   const storageKey = "hoox.ui-locale";
   localStorage.setItem(storageKey, "en");

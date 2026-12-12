@@ -933,3 +933,17 @@
     overflow-wrap: anywhere;
   }
 }
+.installation-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.installation-topbar > .ui-language-switch {
+  flex: 0 0 auto;
+}
+.installation-topbar--end {
+  justify-content: flex-end;
+  margin-bottom: var(--space-4);
+}

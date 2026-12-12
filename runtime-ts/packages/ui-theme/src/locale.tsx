@@ -9,41 +9,16 @@ import {
   useState,
 } from "react";
 import { localeNames, localeShortNames, localeSwitchLabels } from "./locale-copy.js";
-
-export type UiLocale = "zh-CN" | "en";
+import { readUiLocale, saveUiLocale, type UiLocale } from "./locale-preference.js";
+export type { UiLocale } from "./locale-preference.js";
 
 type LocaleState = {
   readonly locale: UiLocale;
   readonly setLocale: (locale: UiLocale) => void;
 };
 
-const storageKey = "hoox.ui-locale";
 const localeOptions: readonly UiLocale[] = ["zh-CN", "en"];
 const LocaleContext = createContext<LocaleState>({ locale: "zh-CN", setLocale: () => {} });
-
-function isChineseLocale(tag: string): boolean {
-  return /^zh(?:[-_]|$)/iu.test(tag.trim());
-}
-
-function detectSystemLocale(): UiLocale {
-  if (typeof navigator === "undefined") return "en";
-  // 仅依据浏览器语言偏好列表的首选项决定默认语言，避免次选语言覆盖首选语言。
-  const preferred = Array.isArray(navigator.languages)
-    ? navigator.languages.find((value) => typeof value === "string" && value.trim().length > 0)
-    : undefined;
-  const primary = preferred ?? navigator.language ?? "";
-  return isChineseLocale(primary) ? "zh-CN" : "en";
-}
-
-function readLocale(): UiLocale {
-  try {
-    const saved = window.localStorage.getItem(storageKey);
-    if (saved === "en" || saved === "zh-CN") return saved;
-  } catch {
-    // 存储不可用时仍可在当前页面切换语言。
-  }
-  return detectSystemLocale();
-}
 
 export function UiLocaleProvider({
   children,
@@ -53,7 +28,7 @@ export function UiLocaleProvider({
   readonly initialLocale?: UiLocale;
 }) {
   // 首次渲染同步解析语言，避免首屏先渲染默认文案再闪烁切换。
-  const [locale, updateLocale] = useState(() => initialLocale ?? readLocale());
+  const [locale, updateLocale] = useState(() => initialLocale ?? readUiLocale());
   useLayoutEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
@@ -63,11 +38,7 @@ export function UiLocaleProvider({
         locale,
         setLocale: (next) => {
           updateLocale(next);
-          try {
-            window.localStorage.setItem(storageKey, next);
-          } catch {
-            // 存储错误不影响当前页面语言。
-          }
+          saveUiLocale(next);
         },
       }}
     >

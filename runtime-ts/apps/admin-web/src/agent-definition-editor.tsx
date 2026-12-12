@@ -1634,7 +1634,13 @@ export function AgentDefinitionEditor({
                             }
                             return (
                               <div key={group} className="agent-tool-group">
-                                <div className="agent-tool-group-title">{group}</div>
+                                <div className="agent-tool-group-title">
+                                  {group === legacy("filesAndCommands")
+                                    ? t("filesAndCommands")
+                                    : group === legacy("tasksAndDelivery")
+                                      ? t("tasksAndDelivery")
+                                      : group}
+                                </div>
                                 {renderTiles()}
                               </div>
                             );
@@ -2478,7 +2484,13 @@ export function AgentDefinitionEditor({
                       {renderWebToolsGroup(readOnly)}
                       {visibleBuiltinGroups.map(({ group, items }) => (
                         <div key={group} className="agent-tool-group">
-                          <div className="agent-tool-group-title">{group}</div>
+                          <div className="agent-tool-group-title">
+                            {group === legacy("filesAndCommands")
+                              ? t("filesAndCommands")
+                              : group === legacy("tasksAndDelivery")
+                                ? t("tasksAndDelivery")
+                                : group}
+                          </div>
                           <div className="agent-tool-tile-grid">
                             {items.map((tool) => {
                               const checked = configured.builtinTools.includes(tool.name);

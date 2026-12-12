@@ -15,7 +15,9 @@
   "dependencies": {
     "@aiden0z/pptx-renderer": "1.2.4",
     "@hoox/chat-ui": "workspace:*",
+    "@hoox/landing-demo": "workspace:*",
     "@hoox/protocol": "workspace:*",
+    "@hoox/sdk": "workspace:*",
     "@hoox/ui-theme": "workspace:*",
     "@hoox/vendor-deepseek-markdown": "workspace:*",
     "docx-preview": "0.4.0",

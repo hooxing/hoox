@@ -1,0 +1,93 @@
+html,
+body,
+#root {
+  height: auto;
+  min-height: 0;
+  overflow: clip;
+}
+.preview-user {
+  --app-shell-height: 530px;
+}
+.preview-user .workspace {
+  min-height: var(--app-shell-height);
+}
+.preview-run {
+  --app-shell-height: 670px;
+}
+.preview-run .workspace,
+.preview-run .workspace:not(.has-file-preview) > .content {
+  height: auto;
+  min-height: 0;
+  overflow: clip;
+}
+.preview-run .workspace:not(.has-file-preview) .run-area {
+  flex: 0 0 auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+  padding-top: 26px;
+}
+.preview-run .workspace:not(.has-file-preview) .sidebar {
+  height: auto;
+}
+.preview-replay {
+  padding: 4px 24px 16px;
+  text-align: right;
+}
+.preview-run:has(.has-file-preview) .preview-replay {
+  display: none;
+}
+.preview-run .workspace.has-file-preview {
+  height: var(--app-shell-height);
+}
+.preview-run .assistant-transcript {
+  padding-bottom: 0;
+}
+@media (max-width: 820px) {
+  .preview-run .workspace:not(.has-file-preview) .sidebar {
+    height: 100%;
+  }
+  .preview-user {
+    --app-shell-height: 470px;
+  }
+  .preview-run {
+    --app-shell-height: 570px;
+  }
+}
+@media (max-width: 470px) {
+  .preview-user {
+    --app-shell-height: 440px;
+  }
+  .preview-run .workspace:not(.has-file-preview) .run-area {
+    padding-top: 18px;
+  }
+  .preview-run .conversation-title h1 {
+    white-space: normal;
+  }
+  .preview-replay {
+    padding-right: 16px;
+  }
+}
+/* 展示页统一切换语言，避免内嵌工作台单独改变界面语言。 */
+.account-menu-language {
+  display: none;
+}
+
+[data-preview-surface="user"] .account-menu-popover,
+[data-preview-surface="run"] .account-menu-popover {
+  max-height: calc(var(--preview-visible-height, 100vh) - 24px);
+}
+
+@media (max-width: 470px) {
+  :lang(en) .preview-user {
+    --app-shell-height: 520px;
+  }
+  :lang(en) .preview-user .composer textarea {
+    min-height: 132px;
+  }
+  :lang(en) .file-preview-panel .preview-file-title strong {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+  }
+}

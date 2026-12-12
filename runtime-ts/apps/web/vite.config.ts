@@ -4,6 +4,7 @@ import { posix, resolve } from "node:path";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import { defineConfig, loadEnv } from "vite";
 import { userAppClosed } from "./user-app-gate.mjs";
+import { landingHtml } from "./landing-html.mjs";
 import { resolveApiTarget } from "./src/config.js";
 
 // 代理不得把远程安装请求伪装成本地回环；保留 Host 并标记原始远程来源。
@@ -68,7 +69,7 @@ function bypassInternalApi(request: IncomingMessage): false | undefined {
   }
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   // loadEnv 同时读取 .env 文件与进程环境中的 VITE_ 前缀变量，进程环境优先。
   const target = resolveApiTarget(loadEnv(mode, process.cwd(), "VITE_"));
   return {
@@ -87,6 +88,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
+      ...(command === "serve" ? [landingHtml()] : []),
       {
         name: "web-asset-licenses",
         generateBundle(options) {
@@ -113,6 +115,10 @@ export default defineConfig(({ mode }) => {
     publicDir: resolve(import.meta.dirname, "../../public"),
     server: {
       proxy: {
+        "/landing-preview/admin.html": {
+          target: "http://127.0.0.1:4174",
+          rewrite: (path) => `/admin${path}`,
+        },
         "/admin": {
           target: "http://127.0.0.1:4174",
           changeOrigin: false,

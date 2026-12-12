@@ -3,10 +3,10 @@
 import type { AdminMcpDraftDto } from "@hoox/protocol";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
 import type { SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
+import { button, enter, field, render, settle } from "./testing/admin-component.js";
 
 const draft: AdminMcpDraftDto = {
   draftId: "draft_1",
@@ -180,45 +180,29 @@ describe("后台外部工具", () => {
     expect(root.textContent).toContain("已撤销");
     expect(root.textContent).not.toContain("撤销批次");
   });
-  it("HTTP 端点和 OpenAPI 只请求预览，切换声明不保留旧结果", async () => {
-    const { root, click, fill, fetcher } = await mount(
-      ok(overview()),
-      "/external-tools/http-preview",
-    );
-    expect(root.textContent).toContain("预览结果仅供核对，无法加入 Agent");
-    fill("工具名称", "search");
-    fill("HTTPS 端点", draft.endpoint);
-    const preview = {
-      modelToolName: "http__search",
-      method: "GET",
-      endpoint: draft.endpoint,
-      inputSchema: { type: "object" },
-      inputSchemaDigest: "b".repeat(64),
-      publishable: false,
-    };
-    fetcher.mockResolvedValueOnce(ok(preview));
-    await click("生成预览");
-    expect(root.textContent).toContain("http__search");
-    expect(request(fetcher, "/http/preview", "POST")).toMatchObject({
-      mode: "endpoint",
-      method: "GET",
-      inputSchema: { type: "object" },
-    });
-    select(field<HTMLSelectElement>(root, "声明方式"), "openapi");
-    expect(root.textContent).not.toContain("http__search");
-    fill("OpenAPI 片段", "[]");
-    await click("生成预览");
-    expect(root.textContent).toContain("请输入有效的 JSON 对象");
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    fill("OpenAPI 片段", '{"openapi":"3.0.0"}');
-    fetcher.mockResolvedValueOnce(ok(preview));
-    await click("生成预览");
-    expect(JSON.parse(String(fetcher.mock.lastCall?.[1]?.body))).toEqual({
-      toolName: "search",
-      description: "",
-      mode: "openapi",
-      document: { openapi: "3.0.0" },
-    });
-    expect(root.querySelectorAll("button[type=submit]")).toHaveLength(1);
+  it.each([overview(), { drafts: [], batches: [] }])(
+    "外部工具页只提供一个 MCP 新建入口",
+    async (tools) => {
+      const { root } = await mount(ok(tools));
+      const page = root.querySelector(".external-page");
+      expect(page?.textContent).not.toContain("HTTP 工具预览");
+      expect(page?.querySelector('a[href$="/external-tools/http-preview"]')).toBeNull();
+      expect(
+        [...(page?.querySelectorAll("button") ?? [])].filter(
+          (item) => item.textContent === "新建 MCP 草稿",
+        ),
+      ).toHaveLength(1);
+      if (tools.drafts.length === 0) expect(page?.querySelectorAll(".ant-card")).toHaveLength(1);
+    },
+  );
+  it("HTTP 预览旧链接显示兼容说明且不请求预览", async () => {
+    const old = await mount(ok(overview()), "/external-tools/http-preview");
+    expect(old.root.textContent).toContain("HTTP 工具预览已不再提供页面入口，预览接口仍然保留");
+    expect(old.root.textContent).not.toContain("生成预览");
+    expect(old.fetcher).toHaveBeenCalledTimes(1);
+    old.fetcher.mockResolvedValueOnce(ok(overview()));
+    await old.click("管理外部工具");
+    expect(old.root.textContent).toContain("新建 MCP 草稿");
+    expect(old.root.textContent).not.toContain("HTTP 工具预览");
   });
 });

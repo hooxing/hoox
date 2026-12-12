@@ -1,6 +1,3 @@
-import { displayError, operationDetail } from "./admin-error-message.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import type {
   AdminExternalToolBatchDto,
   AdminMcpDraftDto,
@@ -9,9 +6,11 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Input, Space, Spin, Tag, Typography } from "antd";
 import { useId, useState } from "react";
-import { Link } from "react-router-dom";
+import { displayError, operationDetail } from "./admin-error-message.js";
 import type { ExternalToolApiContract } from "./control-api.js";
-import { HttpPreviewPage, McpSettingsForm, useToolAction } from "./external-tool-forms.js";
+import { HttpPreviewMovedPage, McpSettingsForm, useToolAction } from "./external-tool-forms.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export function ExternalToolsPage({
   api,
@@ -40,7 +39,7 @@ export function ExternalToolsPage({
       />
     );
   if (!query.data) return <Spin aria-label={t("loadingExternalTools")} />;
-  if (httpPreview) return <HttpPreviewPage api={api} />;
+  if (httpPreview) return <HttpPreviewMovedPage />;
   const refresh = async () => {
     await query.refetch();
   };
@@ -72,53 +71,58 @@ export function ExternalToolsPage({
         back={() => setSelected(undefined)}
       />
     );
+  const empty = query.data.drafts.length === 0 && query.data.batches.length === 0;
+  const createDraft = (
+    <Button type="primary" onClick={() => setCreating(`mcp_${crypto.randomUUID()}`)}>
+      {t("newMcpDraft")}
+    </Button>
+  );
   return (
     <div className="admin-page agent-page-wide workspace-page external-page">
       <WorkspacePageHead
         title={t("navExternalTools")}
         description={t("externalToolsSubtitle")}
-        actions={
-          <>
-            <Link to="/external-tools/http-preview">{t("httpToolPreview")}</Link>
-            <Button type="primary" onClick={() => setCreating(`mcp_${crypto.randomUUID()}`)}>
-              {t("newMcpDraft")}
-            </Button>
-          </>
-        }
+        actions={empty ? undefined : createDraft}
       />
-      <Card title={t("mcpDrafts")}>
-        {query.data.drafts.length === 0 ? (
-          <Typography.Text type="secondary">{t("noMcpServers")}</Typography.Text>
-        ) : (
-          <ul className="agent-row-list">
-            {query.data.drafts.map((d) => (
-              <li className="agent-row" key={d.draftId}>
-                <div className="agent-row-identity">
-                  <strong>{d.displayName}</strong>
-                  <span>
-                    {d.serverName} · {d.endpoint}
-                  </span>
-                </div>
-                <Tag>
-                  {d.credentialConfigured
-                    ? t("credentialConfigured")
-                    : t("credentialNotConfigured")}
-                </Tag>
-                <Button onClick={() => setSelected(d.draftId)}>{t("manageDraft")}</Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card title={t("publishedBatches")}>
-        {query.data.batches.length === 0 ? (
-          <Typography.Text type="secondary">{t("noPublishedToolVersions")}</Typography.Text>
-        ) : (
-          query.data.batches.map((batch) => (
-            <BatchPanel key={batch.batchId} api={api} batch={batch} refresh={refresh} />
-          ))
-        )}
-      </Card>
+      {empty ? (
+        <Card title={t("noMcpServers")}>{createDraft}</Card>
+      ) : (
+        <>
+          <Card title={t("mcpDrafts")}>
+            {query.data.drafts.length === 0 ? (
+              <Typography.Text type="secondary">{t("noMcpServers")}</Typography.Text>
+            ) : (
+              <ul className="agent-row-list">
+                {query.data.drafts.map((d) => (
+                  <li className="agent-row" key={d.draftId}>
+                    <div className="agent-row-identity">
+                      <strong>{d.displayName}</strong>
+                      <span>
+                        {d.serverName} · {d.endpoint}
+                      </span>
+                    </div>
+                    <Tag>
+                      {d.credentialConfigured
+                        ? t("credentialConfigured")
+                        : t("credentialNotConfigured")}
+                    </Tag>
+                    <Button onClick={() => setSelected(d.draftId)}>{t("manageDraft")}</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <Card title={t("publishedBatches")}>
+            {query.data.batches.length === 0 ? (
+              <Typography.Text type="secondary">{t("noPublishedToolVersions")}</Typography.Text>
+            ) : (
+              query.data.batches.map((batch) => (
+                <BatchPanel key={batch.batchId} api={api} batch={batch} refresh={refresh} />
+              ))
+            )}
+          </Card>
+        </>
+      )}
     </div>
   );
 }

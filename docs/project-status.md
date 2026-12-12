@@ -5,7 +5,7 @@ Hoox 当前版本为 **`v0.1.3`**，处于 `0.x` 活跃开发阶段。本页说�
 ## 已实现的核心能力
 
 - **Agent 构建与版本管理**：后台编辑指令与 Harness Prompt、绑定模型与 Skill、不可变 Revision 快照（发布更新不影响在途 Run）、撤销与显式恢复、Playground 草稿试跑与外部工具 Mock、YAML 导入导出及 [`hoox` CLI](reference/cli.md)。
-- **工具与云端沙箱**：后台注册、探测、发布和撤销远程 MCP 工具（Streamable HTTP，按固定版本接入）；HTTP 工具在后台提供单端点/OpenAPI 片段导入预览，运行时支持 HMAC-SHA256 签名；支持 **E2B、CubeSandbox、腾讯云 AGS** 三种沙箱供应商及后台单供应商/按权重分配；支持原生工具调用与实验性 QuickJS WASM 程序化编排（PTC）。
+- **工具与云端沙箱**：后台注册、探测、发布和撤销远程 MCP 工具（Streamable HTTP，按固定版本接入）；HTTP 工具通过后台控制面 API 提供单端点与 OpenAPI 片段导入预览，运行时支持 HMAC-SHA256 签名；支持 **E2B、CubeSandbox、腾讯云 AGS** 三种沙箱供应商及后台单供应商/按权重分配；支持原生工具调用与实验性 QuickJS WASM 程序化编排（PTC）。
 - **独立评测集与观测**：评测集独立于 Agent 管理，支持规则断言、工具参数断言、**真实 Thread 对话导入（含受保护附件副本与审计）**、**评审模型打分**与多版本矩阵对比（评测结果作为发布参考，不阻断发布）；后台提供指标、成本、用户反馈与运行轨迹；Worker 支持可选 OpenTelemetry（OTLP/HTTP）导出。
 - **自带白标工作台**：支持单 Agent 绑定与启停、[白标品牌定制](reference/branding.md)（产品名、位图 Logo、主色、页脚与 `artifacts` 模块隐藏）、后台五项用户端功能开关（个性化、云盘、定时任务、技能中心、团队，默认开启可逐项关闭）；支持个人/团队双空间、对话派生团队分支、邀请链接（7 天有效）与邮件邀请；内嵌 Better Auth 登录与自定义 OIDC/OAuth 2.0 身份源，后台与用户端会话分离。
 - **产品集成面**：[公开 API v1](reference/public-api.md)（API Key 作用域、`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具回传、文件上传与 Artifact 交付）、无依赖 [TypeScript SDK](reference/sdk-typescript.md)（含 `@hoox/sdk/verify` 接收方验签）、React/原生[可嵌入聊天组件 `@hoox/chat-ui`](reference/chat-embed.md) 与签名 [Webhook](reference/webhooks.md)。
@@ -36,7 +36,7 @@ Hoox 当前版本为 **`v0.1.3`**，处于 `0.x` 活跃开发阶段。本页说�
 
 以下为尚未完成的主要方向（不维护任务复选框；历史阶段以 Git 为准）：
 
-- **HTTP 工具后台发布**：补齐 HTTP 工具的后台正式发布入口（当前后台仅支持导入预览）。
+- **HTTP 工具后台发布**：支持在后台发布 HTTP 工具版本供 Agent 选择。
 - **部署级配置备份与恢复**：提供模型、运行设置与沙箱等部署级配置的可移植加密备份与恢复（Agent YAML 仅覆盖 Agent 定义与引用）。
 - **生产验证与运行质量**：完成上述真实基础设施联合验收，并用真实流量校准上下文压缩、沙箱保留、恢复延迟与外部副作用未知结果的阈值。
 - **身份与治理完善**：补齐账号生命周期、租户配额/限流、成员完整生命周期与资产治理策略。

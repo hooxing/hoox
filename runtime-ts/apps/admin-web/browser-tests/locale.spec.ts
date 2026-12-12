@@ -25,6 +25,13 @@ const agent: AgentDefinitionDto = {
   updatedAt: date,
 };
 const name = "Global supply chain incident review and customer communications";
+const workspaceName = "International logistics · Supply chain risk and incident response";
+const legacyWelcome = "Send a full incident report to the duty manager.";
+const questions = [
+  "Which distribution centers need a route change after the carrier delay?",
+  "Compile a handover summary with customer impact and outstanding decisions.",
+  "Compare the response times for European and Asia-Pacific logistics partners.",
+];
 const suiteName = "Annual enterprise support readiness and escalation coverage";
 const caseName = "Escalate a critical outage";
 const models = createPiModelCatalog().findModels({ providerId: "openrouter", limit: 300 });
@@ -117,7 +124,8 @@ async function mockApi(
       displayName: name,
       description: "Reviews incidents and prepares updates for global supply chain teams.",
       operatorInstructions: "Preserve time zones and cite the original reports.",
-      suggestedQuestions: [],
+      welcomeMessage: legacyWelcome,
+      suggestedQuestions: questions,
       model: { mode: "platform_default" },
       tools: { mode: "platform_default" },
       skillVersions: [],
@@ -340,7 +348,8 @@ async function mockApi(
         id: agent.id,
         displayName: name,
         description: revision.content.description,
-        suggestedQuestions: [],
+        welcomeMessage: legacyWelcome,
+        suggestedQuestions: questions,
       },
     },
     "/v1/admin/control/user-app/features": {
@@ -385,7 +394,7 @@ async function mockApi(
     "/v1/admin/control/audits": empty,
     "/v1/admin/control/agent-metrics": { items: [], trend: [] },
     "/v1/admin/control/users": {
-      ...empty,
+      total: 3,
       items: [
         {
           ...actor,
@@ -395,6 +404,28 @@ async function mockApi(
           activeSessions: 2,
           conversationCount: 1945,
           runCount: 9802,
+        },
+        {
+          userId: "user_locale_mapping",
+          displayName: "Customer incident escalations from the European shipping portal",
+          email: "",
+          source: "api_mapping",
+          status: "active",
+          createdAt: date,
+          lastActiveAt: date,
+          activeSessions: 0,
+          conversationCount: 1278,
+          runCount: 3402,
+        },
+        {
+          userId: "user_locale_missing_name",
+          displayName: "user_locale_missing_name",
+          email: "",
+          status: "disabled",
+          createdAt: date,
+          activeSessions: 0,
+          conversationCount: 0,
+          runCount: 0,
         },
       ],
     },
@@ -426,9 +457,15 @@ async function mockApi(
       items: [
         {
           tenantId: "tenant_locale",
-          displayName: "International operations",
+          displayName: workspaceName,
           kind: "personal",
           isDefault: true,
+        },
+        {
+          tenantId: "tenant_locale_missing_name",
+          displayName: "tenant_locale_missing_name",
+          kind: "team",
+          isDefault: false,
         },
       ],
     },
@@ -501,7 +538,13 @@ async function mockApi(
   });
 }
 
-async function capture(page: Page, info: TestInfo, name: string, fullPage = true) {
+async function capture(
+  page: Page,
+  info: TestInfo,
+  name: string,
+  fullPage = true,
+  language: "en" | "zh-CN" = "en",
+) {
   const widths = await page.evaluate(() => ({
     document: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
@@ -519,9 +562,10 @@ async function capture(page: Page, info: TestInfo, name: string, fullPage = true
     widths.viewport,
   );
   const exportDir = process.env.HOOX_IMPL_SCREENSHOT_DIR;
-  const fileName = `admin-en-${name}`;
+  const fileName = `admin-${language}-${name}`;
   const visibleCopy = await page.locator("body").innerText();
-  expect(visibleCopy.replaceAll("中文", ""), name).not.toMatch(/\p{Unified_Ideograph}/u);
+  if (language === "en")
+    expect(visibleCopy.replaceAll("中文", ""), name).not.toMatch(/\p{Unified_Ideograph}/u);
   if (exportDir) {
     await mkdir(exportDir, { recursive: true });
     await writeFile(join(exportDir, `${fileName}.txt`), visibleCopy);
@@ -577,6 +621,102 @@ const mainPages = [
   ["integration-api-keys", "API keys"],
   ["integration-webhooks", "Webhooks"],
 ] as const;
+
+test.describe("Admin trim batch 2", () => {
+  for (const language of ["zh-CN", "en"] as const) {
+    for (const theme of ["light", "dark"] as const) {
+      test(`${language} ${theme} keeps readable names and shows the user app questions`, async ({
+        page,
+        context,
+      }, info) => {
+        await mockApi(page, true, theme);
+        await page.addInitScript(
+          (locale) => localStorage.setItem("hoox.ui-locale", locale),
+          language,
+        );
+        await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+        const zh = language === "zh-CN";
+        const shot = (name: string) =>
+          capture(page, info, `trim-b2-${theme}-${name}`, false, language);
+
+        await page.goto("/admin/external-tools");
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await expect(page.locator("html")).toHaveAttribute("lang", language);
+        const newDraft = page.getByRole("button", { name: zh ? "新建 MCP 草稿" : "New MCP draft" });
+        await expect(newDraft).toHaveCount(1);
+        await expect(page.locator('a[href$="/external-tools/http-preview"]')).toHaveCount(0);
+        await shot("2a-external-tools");
+
+        await page.goto("/admin/external-tools/http-preview");
+        await expect(
+          page.getByText(zh ? /预览接口仍然保留/ : /preview API is still available/),
+        ).toBeVisible();
+        await shot("2a-legacy-link");
+        await page
+          .getByRole("button", { name: zh ? "管理外部工具" : "Manage external tools" })
+          .last()
+          .click();
+        await expect(newDraft).toBeVisible();
+
+        await page.goto(`/admin/agent-definitions/${agent.id}?tab=config`);
+        await page
+          .getByRole("button", { name: zh ? "编辑为新草稿" : "Edit as new draft" })
+          .first()
+          .click();
+        const preview = page.getByRole("region", {
+          name: zh ? "工作台展示预览" : "User app preview",
+        });
+        await expect(preview.locator(".agent-wb-question-item")).toHaveText(questions);
+        await expect(preview).not.toContainText(name);
+        await expect(preview).not.toContainText(legacyWelcome);
+        await preview.scrollIntoViewIfNeeded();
+        await shot("2b-workspace-preview");
+
+        await page.goto("/admin/user-app?tab=branding");
+        await page.getByRole("button", { name: zh ? "预览" : "Preview", exact: true }).click();
+        const brand = page.getByRole("region", { name: zh ? "品牌预览" : "Brand preview" });
+        await expect(brand).toContainText("Hoox");
+        await expect(brand).not.toContainText(name);
+        await expect(brand).not.toContainText(legacyWelcome);
+        await brand.scrollIntoViewIfNeeded();
+        await shot("2b-brand-preview");
+
+        await page.goto("/admin/integration-api-keys");
+        await expect(page.getByText(workspaceName, { exact: true }).first()).toBeVisible();
+        await expect(page.locator("main")).not.toContainText("tenant_locale");
+        await shot("2c-api-keys");
+        const copySpace = page.getByRole("button", {
+          name: zh ? "复制空间标识" : "Copy workspace ID",
+        });
+        await copySpace.click();
+        await expect
+          .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+          .toBe("tenant_locale");
+        await page.getByRole("combobox", { name: zh ? "选择空间" : "Select workspace" }).click();
+        await page
+          .locator(".ant-select-item-option")
+          .filter({ hasText: zh ? "未知空间" : "Unknown workspace" })
+          .click();
+        await expect(page.locator("main")).not.toContainText("tenant_locale_missing_name");
+        await copySpace.click();
+        await expect
+          .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+          .toBe("tenant_locale_missing_name");
+
+        await page.goto("/admin/users");
+        await expect(page.getByText(actor.displayName, { exact: true }).last()).toBeVisible();
+        await expect(page.getByText(zh ? "未知用户" : "Unknown user")).toBeVisible();
+        await expect(page.locator(".user-list")).not.toContainText("user_locale");
+        await shot("2d-users");
+        const userRow = page.getByRole("row").filter({ hasText: actor.email });
+        await userRow.getByRole("button", { name: zh ? "复制用户标识" : "Copy user ID" }).click();
+        await expect
+          .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+          .toBe(actor.userId);
+      });
+    }
+  }
+});
 
 test.describe("Admin language", () => {
   test.use({ locale: "en-US", timezoneId: "UTC", actionTimeout: 10000 });

@@ -572,6 +572,39 @@ describe("后台 Agent 管理", () => {
     );
   });
 
+  it("工作台预览按用户端规则显示建议问题，编辑后保留旧版欢迎语", async () => {
+    const questions = Array.from({ length: 8 }, (_, index) => `如何查询第 ${index + 1} 批入库单？`);
+    const welcomeMessage = "历史版本的欢迎语";
+    const onSave = vi.fn(async (_content: AgentRevisionContentDto) => undefined);
+    const page = render(
+      <AgentDefinitionEditor
+        initial={{
+          ...current.content,
+          welcomeMessage,
+          suggestedQuestions: [`  ${questions[0]}  `, " ", ...questions],
+        }}
+        mode="config"
+        builtinToolLimit={[]}
+        pinnedModelOptions={[]}
+        saving={false}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    );
+    const preview = page.querySelector('[aria-label="工作台展示预览"]');
+    expect(
+      [...(preview?.querySelectorAll(".agent-wb-question-item") ?? [])].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(questions);
+    expect(preview?.textContent).not.toContain(current.content.displayName);
+    expect(preview?.textContent).not.toContain(current.content.description);
+    expect(page.textContent).not.toContain("欢迎语");
+    act(() => button(page, "保存新草稿").click());
+    await settle();
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ welcomeMessage }), "");
+  });
+
   it("配置页支持整段编辑 Harness 基础系统 Prompt、校验边界与恢复默认省略字段", async () => {
     const api = fixture(true);
     const evalApi = evaluationFixture();

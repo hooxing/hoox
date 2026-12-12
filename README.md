@@ -41,7 +41,7 @@ Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**�
 | 阶段 | 已实现能力 | 参考文档 |
 | --- | --- | --- |
 | **构建与版本** | 后台编辑指令 / Harness Prompt、绑定模型与 Skill、不可变 Revision 快照（发布更新不影响在途任务）、撤销与恢复、YAML 导入导出与 `hoox` CLI 管理 | [Agent 配置](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) |
-| **工具与沙箱** | 远程 MCP（Streamable HTTP）发布与版本固定；HTTP 工具后台导入预览与运行时 HMAC 签名；任意 OpenAI 兼容模型；E2B / CubeSandbox / 腾讯云 AGS 可插拔沙箱；原生调用 + 实验性 QuickJS WASM 程序化编排（PTC） | [架构概览](docs/architecture/overview.md#工具调用模式与-sandbox) · [配置参考](docs/reference/configuration.md#后台沙箱配置) |
+| **工具与沙箱** | 远程 MCP（Streamable HTTP）发布与版本固定；HTTP 工具导入预览 API 与运行时 HMAC 签名；任意 OpenAI 兼容模型；E2B / CubeSandbox / 腾讯云 AGS 可插拔沙箱；原生调用 + 实验性 QuickJS WASM 程序化编排（PTC） | [架构概览](docs/architecture/overview.md#工具调用模式与-sandbox) · [配置参考](docs/reference/configuration.md#后台沙箱配置) |
 | **评测与观测** | Playground 草稿试跑与 Mock；**独立评测集**（规则断言、工具参数断言、**真实对话导入**含受保护附件副本、**评审模型打分**、多版本矩阵对比）；指标、成本、反馈与轨迹；可选 OpenTelemetry（OTLP/HTTP）导出 | [OTel 配置](docs/reference/configuration.md#worker-opentelemetry-配置) · [项目状态](docs/project-status.md) |
 | **交付：工作台** | 单 Agent 绑定与启停、**白标品牌定制**（产品名/Logo/主色/页脚）、后台五项功能开关（个性化/云盘/定时任务/技能中心/团队）、个人↔团队分支协作与邀请链接/邮件、Better Auth + 自定义 OIDC | [品牌设置](docs/reference/branding.md) · [架构概览](docs/architecture/overview.md#协作与-skill-边界) |
 | **交付：嵌入产品** | 公开 API v1（`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具）、无依赖 TypeScript SDK、React/原生聊天组件 `@hoox/chat-ui`、签名 Webhook（`@hoox/sdk/verify`） | [公开 API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [嵌入组件](docs/reference/chat-embed.md) · [Webhook](docs/reference/webhooks.md) |

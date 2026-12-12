@@ -2,12 +2,12 @@
 
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
+import type { SkillAdminApiContract } from "./api.js";
+import { App } from "./app.js";
+import type { AdminControlApiContract } from "./control-api.js";
 import { IntegrationApi } from "./integration-api.js";
 import { IntegrationApiKeysPage } from "./integration-api-keys.js";
 import { IntegrationWebhooksPage } from "./integration-webhooks.js";
-import { App } from "./app.js";
-import type { SkillAdminApiContract } from "./api.js";
-import type { AdminControlApiContract } from "./control-api.js";
 import { button, enter, field, render, settle } from "./testing/admin-component.js";
 
 const key = {
@@ -45,18 +45,20 @@ const tenantItems = [
   { tenantId: "tenant_second", displayName: "第二空间", kind: "team", isDefault: false },
 ];
 async function tenant(root: ParentNode, id: string) {
+  const name = tenantItems.find((item) => item.tenantId === id)?.displayName ?? id;
   await settle();
   const combo = root.querySelector<HTMLInputElement>('[role="combobox"]');
   if (!combo) throw new Error("缺少空间选择器");
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(combo, id);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(combo, name);
     combo.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await settle();
   const option = [...document.querySelectorAll<HTMLElement>(".ant-select-item-option")].find(
-    (item) => item.textContent?.includes(id),
+    (item) => item.textContent?.includes(name),
   );
-  if (!option) throw new Error(`未找到空间：${id}`);
+  if (!option) throw new Error(`未找到空间：${name}`);
+  expect(option.textContent).not.toContain(id);
   act(() => option.click());
   await settle();
   const createButton = root.querySelector<HTMLButtonElement>(".admin-page-head button");
@@ -99,7 +101,9 @@ describe("后台接入页面", () => {
       );
       const root = render(<Page api={new IntegrationApi(fetcher)} />);
       await settle();
-      expect(root.textContent).toContain("当前空间：admin@example.invalid tenant_a");
+      expect(root.textContent).toContain("当前空间：admin@example.invalid");
+      expect(root.textContent).not.toContain("tenant_a");
+      expect(root.querySelector('[aria-label="空间 admin@example.invalid"]')).not.toBeNull();
       expect(root.textContent).not.toContain("未标记默认接入空间");
       expect(fetcher.mock.calls.map(([url]) => String(url))).toContain(
         `/v1/admin/control/integrations/tenant_a/${list}`,
@@ -267,7 +271,8 @@ describe("后台接入页面", () => {
         );
       });
       await settle();
-      expect(root.textContent).toContain("当前空间：第二空间 tenant_second");
+      expect(root.textContent).toContain("当前空间：第二空间");
+      expect(root.textContent).not.toContain("tenant_second");
       expect(root.textContent).not.toContain("old-secret-placeholder");
       expect(root.textContent).not.toContain("一次性凭据");
     },

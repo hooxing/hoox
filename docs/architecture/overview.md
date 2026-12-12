@@ -98,7 +98,7 @@ sequenceDiagram
 ## 工具调用模式与 Sandbox
 
 - **原生与 PTC 双模式**：后台或 Agent 配置可选 `native`（默认）或 `ptc`（实验性程序化工具编排）。原生模式允许模型在同一轮请求多个工具；每个 Pi Session 逐个执行并持久化匹配的调用和结果，再开始下一个工具。`ptc` 仅向模型暴露 `run_code({ code })`，在每次独立的 QuickJS WASM 上下文中执行异步 JavaScript，通过 `tools[工具名](参数)` **串行**调用已启用工具，减少中间结果往返模型上下文；固定限额为 **30 秒、32 MiB guest heap、64 次工具调用、64 KiB 日志与返回值合计输出**，无宿主文件/网络/进程能力。
-- **外部工具**：远程 MCP（Streamable HTTP）可在后台注册、探测、发布与撤销，按固定版本接入 Session；HTTP 工具运行时支持 HKDF-SHA256 派生密钥的 HMAC-SHA256 签名，后台当前仅提供导入预览。凭据加密存储，不进入模型上下文。
+- **外部工具**：远程 MCP（Streamable HTTP）可在后台注册、探测、发布与撤销，按固定版本接入 Session；HTTP 工具运行时支持 HKDF-SHA256 派生密钥的 HMAC-SHA256 签名，后台控制面 API 支持单端点与 OpenAPI 片段的导入预览。凭据加密存储，不进入模型上下文。
 - **内置网页工具**：`web_search`、`web_fetch` 在 Worker 通过 `tool-router` 受控执行，不启动沙箱。平台设置实时生效；供应商 Key 使用与模型相同的加密机制和独立绑定；正文不可信，仅持久化受控回执。内置抓取逐跳校验并固定套接字目标 IP，详见[网页工具](../reference/web-tools.md)。
 - **可插拔 Sandbox Provider**：`@hoox/sandbox` 统一适配 `e2b`、`cube`（CubeSandbox）与 `tencent-ags`（腾讯云 AGS），支持后台版本化配置、单供应商切换或按权重分配新实例。已有会话始终绑定创建时的供应商版本，不做跨供应商自动故障转移。
 - **公开 Run 附件**：通过公开接口上传的字节不自动入轮；创建 Run 时按顺序引用 `{resourceId, versionId}`，按同租户、同用户及 Thread 文件可见范围校验。云盘关闭时，首次使用未绑定的上传文件须与 Run 写入原子地提交 Thread 绑定；引用进入最新 user turn，不改变 system/developer prompt。

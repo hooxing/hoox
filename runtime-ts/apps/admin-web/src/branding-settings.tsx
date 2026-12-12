@@ -1,29 +1,22 @@
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { PageAction } from "./platform-page.js";
 import {
+  type BrandConfiguration,
   DEFAULT_BRANDING,
   MAX_BRAND_LOGO_BYTES,
   normalizeBranding,
-  validateBrandLogo,
-  type BrandConfiguration,
   type SaveBrandingRequest,
+  validateBrandLogo,
 } from "@hoox/protocol";
 import { brandingTokens, useBranding } from "@hoox/ui-theme/branding";
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { AdminControlApi } from "./control-api.js";
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
-import type { UserAppBoundAgentSummary } from "./user-app-api.js";
+import { AdminControlApi } from "./control-api.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { PageAction } from "./platform-page.js";
 
 const defaultApi = new AdminControlApi();
 type BrandingApi = Pick<AdminControlApi, "getBranding" | "saveBranding">;
-export function BrandingSettings({
-  api = defaultApi,
-  boundAgent,
-}: {
-  readonly api?: BrandingApi;
-  readonly boundAgent?: UserAppBoundAgentSummary | undefined;
-}) {
+export function BrandingSettings({ api = defaultApi }: { readonly api?: BrandingApi }) {
   const { t } = useAdminCopy();
   const { update, defaultTokens } = useBranding();
   const [draft, setDraft] = useState<BrandConfiguration>(() => normalizeBranding(DEFAULT_BRANDING));
@@ -270,14 +263,6 @@ export function BrandingSettings({
         >
           <img src={preview.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("logoPreview")} />
           <h2>{preview.productName}</h2>
-          {boundAgent && (
-            <div className="branding-preview-agent">
-              <strong>{boundAgent.displayName}</strong>
-              {(boundAgent.welcomeMessage ?? boundAgent.description) && (
-                <p>{boundAgent.welcomeMessage ?? boundAgent.description}</p>
-              )}
-            </div>
-          )}
           <button type="button">{t("accentButtonPreview")}</button>
           {preview.footerLinks.map((link) => (
             <a

@@ -1029,10 +1029,7 @@ export function UserAppSettingsPage({
         )}
 
         {activeTab === "branding" && (
-          <BrandingSettings
-            {...(brandingApi === undefined ? {} : { api: brandingApi })}
-            boundAgent={boundAgentSummary}
-          />
+          <BrandingSettings {...(brandingApi === undefined ? {} : { api: brandingApi })} />
         )}
 
         <DisableUserAppModal

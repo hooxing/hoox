@@ -1,20 +1,20 @@
-import { adminBasePath } from "./site-route.js";
-import { Identifier } from "./identifier.js";
-import { adminNotice, useAdminNotice } from "./i18n/notice.js";
-import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { Select } from "antd";
-import { PlatformDate } from "./platform-page.js";
 import type {
+  AdminControlOverviewDto,
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
-  AdminControlOverviewDto,
   PlatformUserPageDto,
   PlatformUserSummaryDto,
 } from "@hoox/protocol";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
+import { Select } from "antd";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminControlApiContract } from "./control-api.js";
+import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { CopyIdButton } from "./identifier.js";
+import { PlatformDate } from "./platform-page.js";
 import { formatDuration, isoToLocalInput, localInputToIso } from "./run-explorer.js";
+import { adminBasePath } from "./site-route.js";
 
 function formatDate(value: string | undefined, t: AdminTranslate = zh): string {
   if (value === undefined) return t("noActivityYet");
@@ -732,23 +732,21 @@ function UserRow({
 }) {
   const { t } = useAdminCopy();
   const nextStatus = user.status === "active" ? "disabled" : "active";
+  const name = user.displayName.trim();
+  const email = user.source === "api_mapping" ? "" : user.email.trim();
+  const displayName = (name !== user.userId && name) || email || t("unknownUser");
+  const detail = user.source === "api_mapping" ? t("apiMappedNoLogin") : email;
   return (
     <>
       <tr className={`user-row ${user.status}`}>
         <td>
           <div className="platform-user-identity">
-            <UserAvatar
-              userId={user.userId}
-              displayName={user.displayName}
-              className="user-avatar"
-            />
+            <UserAvatar userId={user.userId} displayName={displayName} className="user-avatar" />
             <span className="user-identity">
-              <strong>{user.displayName}</strong>
-              <small>{user.source === "api_mapping" ? t("apiMappedNoLogin") : user.email}</small>
-              <code>
-                <Identifier value={user.userId} />
-              </code>
+              <strong>{displayName}</strong>
+              {detail && detail !== displayName && <small>{detail}</small>}
             </span>
+            <CopyIdButton value={user.userId} label={t("copyUserId")} />
           </div>
         </td>
         <td>{user.conversationCount.toLocaleString(localeOf(t))}</td>

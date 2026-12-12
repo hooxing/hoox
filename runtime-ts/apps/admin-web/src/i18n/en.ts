@@ -11,6 +11,8 @@ export const en = {
   sandboxNotManaged: "Not using an admin-managed sandbox template.",
   trajectorySubtask: "Subtask",
   trajectoryUnknownError: "Run error",
+  copyWorkspaceId: "Copy workspace ID",
+  copyUserId: "Copy user ID",
   copyIdentifier: "Copy identifier",
   unnamedConversation: "Untitled conversation",
   noticeRunActivity: "Run status updated",
@@ -173,9 +175,7 @@ export const en = {
   tasksAndDelivery: "Tasks and delivery",
   agentCollaboration: "Agent collaboration",
   unnamedAgent: "Untitled agent",
-  previewDescriptionHint: "Appears here once you add a description.",
   workspaceShowPreview: "User app preview",
-  noWelcomeMessage: "(No welcome message yet)",
   harnessPrompt: "Harness prompt",
   custom: "Custom",
   default: "Default",
@@ -278,8 +278,6 @@ export const en = {
   descriptionRequired: "Description (required)",
   descriptionPlaceholder: "Describe what the agent does and where its responsibilities end.",
   descriptionMissing: "Enter a description.",
-  welcomeOptional: "Welcome message (optional)",
-  welcomeHint: "The greeting users see when they select this agent in the user app",
   suggestedQuestionsOptional: "Suggested questions (optional, up to 12)",
   addQuestion: "+ Add question",
   suggestedQuestionsHint:
@@ -335,8 +333,7 @@ export const en = {
   },
   expandToSelect: "Expand to select ▾",
   publishedExternalTools: "Published external tools (MCP, {1} selected)",
-  noPublishedExternalTools:
-    "No published external tools to select. Publish an MCP batch from the “External tools” page later.",
+  manageExternalTools: "Manage external tools",
   advancedToolSettings: "Advanced tool settings: call mode and client tools (SDK callbacks)",
   clientToolCountSuffix: " · {1}{2} client tools ▾",
   programmaticCalling: "Programmatic calling",
@@ -367,7 +364,6 @@ export const en = {
   publishHint:
     "After publishing, any valid API key can call this agent. To deliver it to the built-in user app (/app), connect it with one click on the details page or in “User app settings”.",
   creationReadiness: "Creation readiness",
-  readyCount: "{1} / {2} ready",
   jumpToSection: "Jump to section",
   sectionNavDisplay: "01 Display",
   sectionNavInstructions: "02 Instructions",
@@ -442,9 +438,6 @@ export const en = {
   publishedExternalToolsSelected: "Published external tools ({1} selected)",
   unavailableVersionRevoked: "Unavailable version: {1} (may have been revoked)",
   unavailable: "Unavailable",
-  noPublishedExternalToolsAvailable: "No published external tools available.",
-  httpToolsNotSupported:
-    "HTTP tools can’t be published or added to an agent yet. Admins can preview endpoint declarations or OpenAPI snippets on the “External tools” page.",
   noClientToolsDeclared: "No client tools declared yet.",
   unnamedClientTool: "Unnamed client tool",
   schemaNeedsFixing: "Schema needs fixing",
@@ -730,7 +723,6 @@ export const en = {
   revokedNoApiCalls:
     "This agent is revoked and doesn’t accept new API calls. Restore it to bring it live and allow calls again.",
   callableAfterPublish: "Once published, any valid API key on the platform can call it.",
-  userAppWelcomePreview: "User app welcome page preview",
   versionHistory: "Version history",
   hoverVersionForRawId: "Hover a version label to see its raw ID",
   unsavedDraftBlocksAction:
@@ -1885,24 +1877,14 @@ export const en = {
   idempotentHint:
     "{1}Submitting again doesn’t run it twice. Select this only if the service guarantees it.",
   credentialAfterSave: "After you save the draft, you can add a credential separately.",
-  enterValidJsonObject: "Enter a valid JSON object.",
   httpToolPreview: "HTTP tool preview",
-  httpToolPreviewHint:
-    "Check the tool declaration and parameter format. The preview is for review only and can’t be added to an agent.",
-  generatePreview: "Generate preview",
-  toolDeclaration: "Tool declaration",
-  declarationMethod: "Declaration method",
-  singleEndpoint: "Single endpoint",
-  openApiSnippet: "OpenAPI snippet",
-  toolDescriptionLabel: "Tool description",
-  httpMethod: "HTTP method",
-  parameterSchema: "Parameter schema",
-  parameterSchemaSummary: "Parameter schema summary: {1}",
+  httpToolPreviewMoved:
+    "Use the “External tools” page to add MCP servers. HTTP tool preview is no longer offered here; the preview API is still available.",
   loadingExternalTools: "Loading external tools…",
   externalToolsSubtitle:
     "Register an MCP service and check its connection. Once published, agents can use it.",
   mcpDrafts: "MCP drafts",
-  noMcpServers: "No MCP servers registered yet.",
+  noMcpServers: "No connected MCP servers",
   credentialConfigured: "Credential configured",
   credentialNotConfigured: "No credential configured",
   manageDraft: "Manage draft",

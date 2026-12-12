@@ -3044,7 +3044,7 @@ function AgentHistory({
               </Card>
 
               <Card
-                title={t("userAppWelcomePreview")}
+                title={t("workspaceShowPreview")}
                 extra={
                   isLiveInUserApp ? (
                     <Button size="small" type="link" href={userAppHref()}>
@@ -3056,9 +3056,6 @@ function AgentHistory({
               >
                 {resolvedOverviewRevision ? (
                   <AgentWorkbenchPreview
-                    displayName={resolvedOverviewRevision.content.displayName}
-                    description={resolvedOverviewRevision.content.description}
-                    welcomeMessage={resolvedOverviewRevision.content.welcomeMessage}
                     suggestedQuestions={resolvedOverviewRevision.content.suggestedQuestions}
                   />
                 ) : (

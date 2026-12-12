@@ -1542,12 +1542,16 @@ function AgentDefinitionsRoute({
       ? (query: Parameters<AdminControlApiContract["agentMetrics"]>[0]) =>
           controlApi.agentMetrics(query)
       : undefined;
-  const loadDefaultModelSummary =
+  const loadPlatformDefaults =
     typeof controlApi.overview === "function"
       ? async () => {
           const overview = await controlApi.overview();
-          if (!overview.activeModel) return undefined;
-          return `${overview.activeModel.configuration.displayName} / ${overview.activeModel.configuration.defaultModelId}`;
+          const model = overview.activeModel?.configuration;
+          return {
+            modelSummary: model ? `${model.displayName} / ${model.defaultModelId}` : undefined,
+            memoryEnabled:
+              overview.activeMemory?.configuration.enabled ?? (model ? false : undefined),
+          };
         }
       : undefined;
   const loadPinnedModelCatalog =
@@ -1586,7 +1590,7 @@ function AgentDefinitionsRoute({
       }
       evaluationRedesignApi={evaluationRedesignApi}
       loadAgentMetrics={loadAgentMetrics}
-      loadDefaultModelSummary={loadDefaultModelSummary}
+      loadPlatformDefaults={loadPlatformDefaults}
       loadPinnedModelCatalog={loadPinnedModelCatalog}
       loadWebToolsConfiguration={loadWebToolsConfiguration}
       userAppSettings={userAppSettings}
@@ -1594,6 +1598,13 @@ function AgentDefinitionsRoute({
       onOpenUserAppSettings={() => navigate("/user-app")}
       onOpenWebTools={() => navigate("/web-tools")}
       onOpenSandboxSettings={() => navigate("/sandboxes")}
+      configurationLinks={{
+        memory: () => navigate("/memory"),
+        models: () => navigate("/models"),
+        runtime: () => navigate("/settings"),
+        externalTools: () => navigate("/external-tools"),
+        ...(canPublishSkills ? { skills: () => navigate("/skills") } : {}),
+      }}
       {...(canPublishSkills && skillApi !== undefined ? { skillApi } : {})}
       onBack={() => navigate(base)}
       onOpen={(id, options) => {

@@ -35,7 +35,7 @@ installGuards();
 document.addEventListener(
   "click",
   (event) => {
-    if (!(event.target instanceof Element) || !event.target.closest(".agent-rail-jump")) return;
+    if (!(event.target instanceof Element) || !event.target.closest(".agent-tools-jump")) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     window.frameElement?.dispatchEvent(new Event("landing-tools"));
@@ -68,7 +68,10 @@ function AgentPane() {
         api={agentApi}
         evaluationRedesignApi={evaluationApi}
         destination={{ kind: "detail", id: agentId, initialTab: tab }}
-        loadDefaultModelSummary={async () => modelName}
+        loadPlatformDefaults={async () => ({
+          modelSummary: modelName,
+          memoryEnabled: overview.activeMemory?.configuration.enabled ?? false,
+        })}
         loadPinnedModelCatalog={async () => buildPinnedModelCatalog(modelRevisions)}
         userAppSettings={{
           enabled: false,

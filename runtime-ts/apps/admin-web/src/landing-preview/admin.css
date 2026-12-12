@@ -22,12 +22,7 @@ body {
 .preview-admin {
   padding: clamp(15px, 3vw, 40px);
 }
-.preview-admin .agent-detail-tabs,
-.preview-admin .agent-id-hint,
-.preview-admin .agent-detail-sub > span:has(+ .agent-id-hint),
-.preview-admin .agent-detail-sub > .agent-id-hint + span,
-.preview-admin .agent-notes-banner-head span[title^="000000"],
-.preview-admin .agent-versions-workspace > .ant-card .ant-card-extra > .agent-muted-text {
+.preview-admin .mc-provider-key-label {
   display: none;
 }
 .preview-admin .models-stage,
@@ -36,20 +31,6 @@ body {
 }
 .preview-admin .models-stage > :is(.mc-provider-stack, .mc-default-model-bar, .mc-inline-alert) {
   width: 100%;
-}
-.preview-admin #agent-sec-instructions {
-  order: -1;
-}
-.preview-admin #agent-sec-instructions textarea {
-  field-sizing: content;
-  min-height: 9em;
-  max-height: none;
-  resize: none;
-}
-.preview-admin #agent-sec-instructions textarea:disabled {
-  color: var(--ink-body);
-  -webkit-text-fill-color: var(--ink-body);
-  opacity: 1;
 }
 .mc-modal-backdrop,
 .ant-modal-wrap,
@@ -77,14 +58,6 @@ body {
   .preview-admin .agent-head-actions {
     width: 100%;
     max-width: 100%;
-  }
-  .preview-admin .agent-inline-select > span {
-    flex: 0 0 auto;
-  }
-  .preview-admin .agent-inline-select select {
-    flex: 1 1 0;
-    min-width: 0;
-    width: 0;
   }
   .preview-admin
     :is(

@@ -480,10 +480,6 @@ pre {
   color: #fff;
   border-color: var(--f);
 }
-.tabs + p {
-  margin-bottom: 22px;
-  min-height: 1.65em;
-}
 .code {
   display: flex;
   flex-direction: column;

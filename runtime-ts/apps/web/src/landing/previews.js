@@ -1,15 +1,5 @@
 import { onLocaleChange, restoreScroll } from "./locale.js";
 
-let agentFrame;
-let activeTab = "config";
-
-export function selectAgentTab(tab) {
-  activeTab = tab;
-  if (!agentFrame) return;
-  agentFrame.dataset.agentTab = tab;
-  agentFrame.dispatchEvent(new Event("landing-tab"));
-}
-
 const frames = new Map([
   ["slot-admin-model", ["admin", "model"]],
   ["slot-admin-agent", ["admin", "agent"]],
@@ -22,13 +12,6 @@ function mountPreview(slot, entry, surface) {
   const frame = document.createElement("iframe");
   frame.setAttribute("credentialless", "");
   frame.referrerPolicy = "no-referrer";
-  if (surface === "agent") {
-    agentFrame = frame;
-    frame.dataset.agentTab = activeTab;
-    frame.addEventListener("landing-tools", () =>
-      document.querySelectorAll("#adm button")[1]?.click(),
-    );
-  }
   let lifecycle;
   let replayed = false;
 

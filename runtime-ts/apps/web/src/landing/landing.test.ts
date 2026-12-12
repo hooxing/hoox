@@ -10,7 +10,7 @@ afterEach(() => {
 
 it.each([
   ["zh-CN", "10 分钟交付", "模型服务"],
-  ["en", "Ship your agent", "Model providers"],
+  ["en", "Ship your agent", "Models"],
 ] as const)("直接输出 %s 首页正文与站内导航", (locale, heading, previewTitle) => {
   document.body.innerHTML = renderLandingBody(locale, {
     termsUrl: "https://hoox.example.org/terms?ref=home&lang=en",
@@ -28,6 +28,16 @@ it.each([
     document.querySelector(".landing-language [aria-pressed=true]")?.getAttribute("lang"),
   ).toBe(locale);
   expect(document.querySelector("iframe")).toBeNull();
+});
+
+it.each([
+  ["zh-CN", "「下一步」前往「模型服务」", "在「发布与交付」绑定用户端"],
+  ["en", "follow Next step to Models", "In Publish & deliver, connect the user app"],
+] as const)("%s 首页说明当前的首次配置与交付路径", (locale, onboarding, delivery) => {
+  document.body.innerHTML = renderLandingBody(locale);
+  expect(document.body.textContent).toContain(onboarding);
+  expect(document.body.textContent).toContain(delivery);
+  expect(document.querySelector("#adm")).toBeNull();
 });
 
 it.each(["zh-CN", "en"] as const)("%s 页首与页尾的链接顺序一致且带图标", (locale) => {

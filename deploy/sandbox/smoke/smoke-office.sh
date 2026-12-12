@@ -4,12 +4,13 @@
 #   1. 空工作区基线（/workspace 必须完全为空且对运行账号可写）、合规约束（无 Ghostscript / 无 PyMuPDF）与中文字体别名映射
 #   2. 中文 DOCX（docx npm + python-docx + pandoc + LibreOffice PDF + pdftoppm）
 #   3. 中文 PPTX（pptxgenjs + react-icons/sharp + python-pptx + LibreOffice PDF + pdftoppm）
-#   4. 中文 XLSX（openpyxl 公式 + LibreOffice 重算 + pandas + markitdown）
+#   4. 清洗中文 CSV、写入 XLSX 并用 LibreOffice 重算公式
 #   5. 中文 PDF（WeasyPrint + ReportLab CID + pypdf 合并 + qpdf 校验 + pdfplumber + pypdfium2 + pdf2image）
-#   6. Matplotlib 中文图表渲染
+#   6. 用清洗后的数据渲染 Matplotlib 中文图表
 #   7. 可选：设置 MANAGED_SKILLS_DIR=/path/to/runtime-ts/managed-skills 时，顺带验证内置文档 Skills 脚本
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hoox-office-smoke.XXXXXX")"
 cleanup() {
   rm -rf -- "${WORK_DIR}"
@@ -128,6 +129,7 @@ doc = Document(sys.argv[1])
 full_text = "\n".join(p.text for p in doc.paragraphs)
 assert "年度季度营收报告" in full_text, full_text
 assert "北京研发中心" in full_text, full_text
+assert [cell.text for cell in doc.tables[0].rows[1].cells] == ["云沙箱产品线", "¥1,280,000"]
 print("OK: python-docx 读取中文 DOCX 正常")
 PY
 
@@ -136,6 +138,7 @@ soffice --headless --nologo --nodefault --nolockcheck --norestore \
   "-env:UserInstallation=file://${WORK_DIR}/lo-docx" \
   --convert-to pdf --outdir "${WORK_DIR}" "${WORK_DIR}/chinese-report.docx"
 pdftotext "${WORK_DIR}/chinese-report.pdf" - | grep -F "年度季度营收报告" >/dev/null
+test "$(pdfinfo "${WORK_DIR}/chinese-report.pdf" | awk '/^Pages:/ {print $2}')" = 1
 pdftoppm -png -r 100 "${WORK_DIR}/chinese-report.pdf" "${WORK_DIR}/docx-page"
 
 echo "==> [3/6] 中文 PPTX 生成（pptxgenjs + react-icons/sharp）、转换与渲染验证"
@@ -200,6 +203,7 @@ python3 - "${WORK_DIR}/chinese-deck.pptx" <<'PY'
 import sys
 from pptx import Presentation
 prs = Presentation(sys.argv[1])
+assert len(prs.slides) == 1
 texts = []
 for slide in prs.slides:
     for shape in slide.shapes:
@@ -215,28 +219,34 @@ soffice --headless --nologo --nodefault --nolockcheck --norestore \
   "-env:UserInstallation=file://${WORK_DIR}/lo-pptx" \
   --convert-to pdf --outdir "${WORK_DIR}" "${WORK_DIR}/chinese-deck.pptx"
 pdftotext "${WORK_DIR}/chinese-deck.pdf" - | grep -F "季度产品复盘" >/dev/null
+test "$(pdfinfo "${WORK_DIR}/chinese-deck.pdf" | awk '/^Pages:/ {print $2}')" = 1
 pdftoppm -png -r 100 "${WORK_DIR}/chinese-deck.pdf" "${WORK_DIR}/pptx-slide"
 
-echo "==> [4/6] 中文 XLSX 生成、公式重算、pandas 与 markitdown 验证"
-python3 - "${WORK_DIR}/chinese-budget.xlsx" <<'PY'
+echo "==> [4/6] 清洗中文 CSV、生成 XLSX 并重算公式"
+python3 - "${SCRIPT_DIR}/sales.csv" "${WORK_DIR}/chinese-budget.xlsx" <<'PY'
 import sys
 import openpyxl
+import pandas as pd
 from openpyxl.styles import Font
 
+raw = pd.read_csv(sys.argv[1])
+clean = raw.drop_duplicates()
+assert len(raw) == 4 and len(clean) == 3
 wb = openpyxl.Workbook()
 ws = wb.active
 ws.title = "财务汇总"
 title_font = Font(name="Noto Sans CJK SC", bold=True)
-ws.append(["项目", "第一季度", "第二季度", "合计"])
+ws.append([*clean.columns, "合计"])
 for cell in ws[1]:
     cell.font = title_font
-ws.append(["基础设施", 120, 180, "=SUM(B2:C2)"])
-ws.append(["研发投入", 200, 250, "=SUM(B3:C3)"])
-ws.append(["总计", "=SUM(B2:B3)", "=SUM(C2:C3)", "=SUM(D2:D3)"])
-for row in ws.iter_rows(min_row=2, max_row=4, min_col=2, max_col=4):
+for row_number, values in enumerate(clean.itertuples(index=False, name=None), start=2):
+    ws.append([*values, f"=SUM(B{row_number}:C{row_number})"])
+last_item = ws.max_row
+ws.append(["总计", *(f"=SUM({column}2:{column}{last_item})" for column in "BCD")])
+for row in ws.iter_rows(min_row=2, min_col=2, max_col=4):
     for cell in row:
         cell.number_format = "¥#,##0"
-wb.save(sys.argv[1])
+wb.save(sys.argv[2])
 PY
 
 mkdir -p "${WORK_DIR}/recalc"
@@ -251,8 +261,10 @@ import pandas as pd
 
 wb = openpyxl.load_workbook(sys.argv[1], data_only=True)
 ws = wb["财务汇总"]
-assert ws["D2"].value == 300, ws["D2"].value
-assert ws["D4"].value == 750, ws["D4"].value
+assert ws.max_row == 5
+assert [ws[f"D{row}"].value for row in range(2, 6)] == [300, 450, -15, 735]
+formulas = openpyxl.load_workbook(sys.argv[1])["财务汇总"]
+assert all(formulas[f"D{row}"].data_type == "f" for row in range(2, 6))
 
 df = pd.read_excel(sys.argv[1], sheet_name="财务汇总")
 assert "项目" in df.columns and "基础设施" in df["项目"].values
@@ -263,7 +275,7 @@ markitdown "${WORK_DIR}/recalc/chinese-budget.xlsx" | grep -F "财务汇总" >/d
 
 echo "==> [5/6] 中文 PDF 生成（WeasyPrint + ReportLab）、合并（pypdf）、校验（qpdf）与提取（pdfplumber）"
 python3 - "${WORK_DIR}" <<'PY'
-import pathlib, sys
+import csv, pathlib, sys
 import pdfplumber
 import pypdfium2
 from pdf2image import convert_from_path
@@ -323,7 +335,9 @@ with pdfplumber.open(str(merged_pdf)) as pdf:
     first_text = pdf.pages[0].extract_text() or ""
     assert "中文排版验证报告" in first_text, first_text
     tables = pdf.pages[0].extract_tables()
-    assert tables and any("响应时间" in str(row) for row in tables[0]), tables
+    assert tables == [[["指标", "数值"], ["响应时间", "120ms"]]], tables
+    with (work / "pdf-table.csv").open("w", encoding="utf-8", newline="") as output:
+        csv.writer(output, lineterminator="\n").writerows(tables[0])
 
 # 验证 pypdfium2 与 pdf2image 渲染能力
 doc = pypdfium2.PdfDocument(str(merged_pdf))
@@ -339,21 +353,26 @@ PY
 
 qpdf --check "${WORK_DIR}/chinese-merged.pdf" >/dev/null
 pdftotext "${WORK_DIR}/chinese-merged.pdf" - | grep -F "中文排版验证报告" >/dev/null
+grep -Fx '响应时间,120ms' "${WORK_DIR}/pdf-table.csv" >/dev/null
 
 echo "==> [6/6] Matplotlib 中文图表与已渲染页面像素自检"
 python3 - "${WORK_DIR}" <<'PY'
-import pathlib, sys
+import pathlib, sys, warnings
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import pandas as pd
 from PIL import Image, ImageStat
 
 work = pathlib.Path(sys.argv[1])
 chart_path = work / "chinese-chart.png"
+cleaned = pd.read_excel(work / "recalc" / "chinese-budget.xlsx", sheet_name="财务汇总")
+items = cleaned.iloc[:-1]
+warnings.filterwarnings("error", message=r"Glyph .* missing from font")
 
 fig, ax = plt.subplots(figsize=(6, 4))
-ax.bar(["第一季度", "第二季度", "同比变化"], [120, 180, -15])
-ax.set_title("中文柱状图与负号测试")
+ax.bar(items["项目"], items["合计"])
+ax.set_title("项目收支合计")
 ax.set_ylabel("数值")
 fig.tight_layout()
 fig.savefig(chart_path, dpi=120)
@@ -380,4 +399,5 @@ if [ -n "${MANAGED_SKILLS_DIR:-}" ] && [ -d "${MANAGED_SKILLS_DIR}" ]; then
   echo "OK: Anthropic 文档 Skills 脚本在沙箱内运行通过"
 fi
 
+python3 "${SCRIPT_DIR}/smoke-web.py"
 echo "==> hoox-office-base 全部中文冒烟验收通过"

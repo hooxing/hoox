@@ -41,12 +41,16 @@ jobs:
 
       - name: 运行文档版中文全格式与内置 Skills 冒烟
         run: |
-          docker run --rm --user 1000:1000 \
+          docker run --rm --network none --user 1000:1000 \
             -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
             -v "$PWD/runtime-ts/managed-skills:/mnt/managed-skills:ro" \
             -e MANAGED_SKILLS_DIR=/mnt/managed-skills \
             hoox-office-base:ci \
-            bash /mnt/smoke/smoke-office.sh
+            bash /mnt/smoke/run-traced-smoke.sh office
+          docker run --rm --network none --user 1000:1000 \
+            -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
+            hoox-office-base:ci \
+            python3 /mnt/smoke/test-install-trace.py
 
       - name: 回归验证 csv-to-pdf 防公式注入与中文转换
         run: |
@@ -76,10 +80,10 @@ jobs:
 
       - name: 运行浏览器版 agent-browser 冒烟（2 GiB 内存限制）
         run: |
-          docker run --rm --user 1000:1000 --memory=2g \
+          docker run --rm --network none --user 1000:1000 --memory=2g \
             -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
             hoox-office-browser:ci \
-            bash /mnt/smoke/smoke-browser.sh
+            bash /mnt/smoke/run-traced-smoke.sh browser
 
       - name: 构建并探活 CubeSandbox 适配层（文档版与浏览器版）
         run: |

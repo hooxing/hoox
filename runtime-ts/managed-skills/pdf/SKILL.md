@@ -255,8 +255,10 @@ pdftk input.pdf rotate 1east output rotated.pdf
 ## Common Tasks
 
 ### Extract Text from Scanned PDFs
+
+扫描件可用预装的 `pdf2image` 转图。以下 OCR 示例仅适用于部署者已预装 Tesseract、目标语言数据和 `pytesseract` 的模板。如果 OCR 依赖缺失，说明当前可交付页面图像，并请部署者为后续任务配置 OCR。
+
 ```python
-# Requires: pip install pytesseract pdf2image
 import pytesseract
 from pdf2image import convert_from_path
 

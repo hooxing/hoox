@@ -51,8 +51,8 @@ export async function noWrite(): Promise<never> {
 export function installGuards(): void {
   const writeAction =
     locale === "en"
-      ? /^(test connection|check connection|check again|fetch available models|retest|test the connection|set as (platform )?default|enable|disable|save|confirm|publish$|submit|deactivate|revoke|delete|sign out|start evaluation|launch evaluation|run evaluation|send|stop run|queue next task|cancel run|cancel batch)\b/iu
-      : /^(测试连接|重新测试|使用已保存密钥测试连接|检查连接|重新检查|获取可用模型|切换默认|设为默认|设为平台默认|启用|停用|保存|确认|提交|发布|上线|恢复|撤销|删除|登出|退出登录|发起评测|启动评测|发送|停止运行|排队下一任务|取消运行|取消批次)/u;
+      ? /^(test connection|check connection|check again|fetch available models|retest|test the connection|set as (platform )?default|enable|disable|save|confirm|publish$|submit|deactivate|revoke|delete|sign out|start evaluation|launch evaluation|send|stop run|queue next task|cancel run|cancel batch)\b/iu
+      : /^(测试连接|重新测试|使用已保存密钥测试连接|验证连接|重新验证|检查连接|重新检查|获取可用模型|切换默认|设为默认|设为平台默认|启用|停用|保存|确认|提交|发布|上线|恢复|撤销|删除|登出|退出登录|发起评测|启动评测|发送|停止运行|排队下一任务|取消运行|取消批次)/u;
   const openDialog = /^(发布(第 \d+ 版|此版本|新版本)|编辑为新草稿)$/u;
   document.addEventListener(
     "submit",
@@ -84,7 +84,7 @@ export function installGuards(): void {
         }
       }
       const button = event.target.closest("button");
-      if (!button) return;
+      if (!button || button.matches('[role="tab"]')) return;
       const submit = button.matches(".send-button, .hoox-chat-composer button[type=submit]");
       const label = button.textContent?.trim().replace(/\s+/gu, " ") || button.ariaLabel || "";
       if (

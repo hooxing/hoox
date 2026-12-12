@@ -224,6 +224,7 @@ type AgentDefinitionsPageProps = {
   readonly onOpen: (id?: string, options?: AgentOpenOptions) => void;
   readonly onBack: () => void;
   readonly playgroundRunApi?: RunExplorerApiContract | undefined;
+  readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
@@ -265,6 +266,7 @@ function SessionAgentDefinitionsPage({
   onOpen,
   onBack,
   playgroundRunApi,
+  playgroundStartRun,
   onOpenApiKeys,
   onOpenSuite,
   onOpenEvaluations,
@@ -583,6 +585,7 @@ function SessionAgentDefinitionsPage({
           onRevalidatePermissions={revalidatePermissions}
           onBack={onBack}
           playgroundRunApi={playgroundRunApi}
+          playgroundStartRun={playgroundStartRun}
           onOpenApiKeys={onOpenApiKeys}
           onOpenSuite={onOpenSuite}
           onOpenEvaluations={onOpenEvaluations}
@@ -1365,6 +1368,7 @@ function AgentHistory({
   onRevalidatePermissions,
   onBack,
   playgroundRunApi,
+  playgroundStartRun = startPlaygroundRun,
   onOpenApiKeys,
   onOpenSuite,
   onOpenEvaluations,
@@ -1404,6 +1408,7 @@ function AgentHistory({
   readonly onRevalidatePermissions: () => Promise<unknown>;
   readonly onBack: () => void;
   readonly playgroundRunApi?: RunExplorerApiContract | undefined;
+  readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
   readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
@@ -2841,7 +2846,7 @@ function AgentHistory({
                     }
                     startRun={(input, key) =>
                       access.write(permissionScope, "evaluation", () =>
-                        startPlaygroundRun(input, key),
+                        playgroundStartRun(input, key),
                       )
                     }
                     selectors={(running) => (

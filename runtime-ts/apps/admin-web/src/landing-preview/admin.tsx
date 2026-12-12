@@ -7,13 +7,13 @@ import zhCN from "antd/es/locale/zh_CN.js";
 import enUS from "antd/es/locale/en_US.js";
 import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AgentDefinitionsPage, type AgentDetailLinkTab } from "../agent-definitions.js";
+import { AgentDefinitionsPage } from "../agent-definitions.js";
 import { ModelConfigWorkspace } from "../model-config-workspace.js";
 import { applyAdminThemeMode, buildAntdThemeConfig } from "../admin-theme.js";
 import { buildPinnedModelCatalog } from "../model-config-helpers.js";
 import { EvaluationExecutionNotice } from "../agent-evaluations.js";
+import { type AdminTranslate, zh } from "../i18n/copy.js";
 import {
   agentApi,
   agentId,
@@ -22,7 +22,9 @@ import {
   modelName,
   modelRevisions,
   overview,
+  playgroundRunApi,
   providers,
+  userAppSettings,
 } from "./admin-data.js";
 import { installGuards, noWrite, demoText, locale } from "@hoox/landing-demo/frame";
 
@@ -32,39 +34,27 @@ const queryClient = new QueryClient({
 });
 applyAdminThemeMode("light");
 installGuards();
-function readAgentTab(): AgentDetailLinkTab {
-  const value = window.frameElement?.getAttribute("data-agent-tab");
-  return value === "tools" || value === "versions" || value === "evaluations" ? value : "config";
-}
+
+const modelPreviewCopy: AdminTranslate = (key, ...args) =>
+  zh(key, ...args).replaceAll("测试", "验证");
 
 function AgentPane() {
-  const [tab, setTab] = useState(readAgentTab);
-  useEffect(() => {
-    const frame = window.frameElement;
-    const select = () => setTab(readAgentTab());
-    frame?.addEventListener("landing-tab", select);
-    select();
-    return () => frame?.removeEventListener("landing-tab", select);
-  }, []);
   return (
     <EvaluationExecutionNotice.Provider
       value={demoText("离线展示，可查看用例、筛选历史批次并展开结果。")}
     >
       <AgentDefinitionsPage
-        key={tab}
         api={agentApi}
         evaluationRedesignApi={evaluationApi}
-        destination={{ kind: "detail", id: agentId, initialTab: tab }}
+        destination={{ kind: "detail", id: agentId }}
         loadPlatformDefaults={async () => ({
           modelSummary: modelName,
           memoryEnabled: overview.activeMemory?.configuration.enabled ?? false,
         })}
         loadPinnedModelCatalog={async () => buildPinnedModelCatalog(modelRevisions)}
-        userAppSettings={{
-          enabled: false,
-          boundAgentDefinitionId: demoText("其他工作台"),
-          generation: 1,
-        }}
+        userAppSettings={userAppSettings}
+        playgroundRunApi={playgroundRunApi}
+        playgroundStartRun={noWrite}
         onOpen={() => {}}
         onBack={() => {}}
       />
@@ -75,6 +65,7 @@ function ModelPane() {
   return (
     <ModelConfigWorkspace
       api={modelApi}
+      {...(locale === "zh-CN" ? { translate: modelPreviewCopy } : {})}
       revisions={modelRevisions}
       revisionsLoaded
       overview={overview}

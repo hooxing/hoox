@@ -79,7 +79,9 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
     return (
       <main className="installation-page">
         <section className="installation-card" aria-labelledby="installation-title">
-          <LanguageSwitch />
+          <div className="installation-topbar installation-topbar--end">
+            <LanguageSwitch />
+          </div>
           <h1 id="installation-title">
             {error ? t("serviceUnreachableTitle") : t("connectingService")}
           </h1>
@@ -142,18 +144,20 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
   return (
     <main className="installation-page">
       <section className="installation-card" aria-labelledby="installation-title">
-        <LanguageSwitch />
-        <a
-          className="installation-brand"
-          href={
-            import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
-              ? import.meta.env.BASE_URL
-              : "/admin/"
-          }
-        >
-          <BrandLogo src={HOOX_APP_ICON_PATH} showName={false} alt="" />
-          <span>{branding.productName}</span>
-        </a>
+        <div className="installation-topbar">
+          <a
+            className="installation-brand"
+            href={
+              import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
+                ? import.meta.env.BASE_URL
+                : "/admin/"
+            }
+          >
+            <BrandLogo src={HOOX_APP_ICON_PATH} showName={false} alt="" />
+            <span>{branding.productName}</span>
+          </a>
+          <LanguageSwitch />
+        </div>
         <p className="installation-eyebrow">
           {status.initialized ? t("adminConsole") : t("setupStep1")}
         </p>

@@ -11,6 +11,10 @@ export class WorkspaceNavigation {
   #generation = 0;
   #selectedThreadId: string | undefined;
 
+  constructor(threadId?: string) {
+    this.#selectedThreadId = threadId;
+  }
+
   capture(): NavigationGeneration {
     return Object.freeze({
       selectedThreadId: this.#selectedThreadId,

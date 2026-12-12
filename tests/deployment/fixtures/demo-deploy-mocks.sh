@@ -235,9 +235,12 @@ curl() {
           if [[ "$MOCK_MODE" == alias-root-failure ]]; then
             printf '302 https://hoox.aisay.cc/app'
           else
-            printf '302 https://app.hooxing.cv/app'
+            printf '200 '
           fi ;;
-        https://admin.hooxing.cv/) printf '302 https://admin.hooxing.cv/admin/' ;;
+        https://*.hooxing.cv/app/threads/thread_probe\?mode=root)
+          printf '308 https://app.hooxing.cv/threads/thread_probe?mode=root' ;;
+        https://*.hooxing.cv/admin/runs\?mode=root)
+          printf '308 https://admin.hooxing.cv/runs?mode=root' ;;
         *) printf '200 ' ;;
       esac
     elif [[ "$*" == *'/sign-up/email'* && ( "$MOCK_MODE" == explicit-failure* || "$MOCK_MODE" == cleanup-failure* || "$MOCK_MODE" == existing-account* || "$MOCK_MODE" == candidate-stop-failure ) ]]; then
@@ -249,6 +252,10 @@ curl() {
     else
       printf '200'
     fi
+  elif [[ "$*" == *'X-Hoox-Mount:'* ]]; then
+    printf '<meta name="hoox-root-mount" content="%s" />' "$([[ "$MOCK_MODE" == root-mount-failure ]] || printf '1')"
+  elif [[ "$url" == https://app.hooxing.cv/ || "$url" == https://admin.hooxing.cv/ ]]; then
+    printf '<meta name="hoox-root-mount" content="1" />'
   fi
 }
 

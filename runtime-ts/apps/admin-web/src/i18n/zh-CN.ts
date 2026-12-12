@@ -83,6 +83,7 @@ export const zhCN = {
   showingFirstIssues: "（仅展示前 100 项）",
   searchAction: "搜索",
   fetchAction: "抓取",
+  publicSite: "官网",
   platformLinks: "平台链接",
   adminTitle: "{1} 管理后台",
   adminTokensLoadError: "无法读取后台访问令牌。",

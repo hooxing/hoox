@@ -38,7 +38,7 @@ if (( ${#bucket} < 3 || ${#bucket} > 63 )) ||
   exit 2
 fi
 case "$bucket" in
-  api|admin|trajectory)
+  api|v1|app|admin|threads|join|assets|brand|licenses|trajectory)
     echo "Demo 对象桶名称与保留路由冲突" >&2
     exit 2
     ;;
@@ -423,6 +423,7 @@ if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
   exit 1
 fi
 new_temporary_file nginx_candidate
+new_temporary_file nginx_compatibility_candidate
 new_temporary_file nginx_https_candidate
 new_temporary_file admin_token_candidate
 new_temporary_file nginx_preflight
@@ -433,18 +434,25 @@ printf -v host_map '%s $host; ' "${hosts[@]}"
 sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@CERT_HOSTS@@/${certificate_hosts[*]}/g" \
   -e "s/@@HOST_MAP@@/$host_map/g" -e "s/@@BACKUP_DOMAIN@@/$backup_domain/g" \
   "$release_dir/nginx.conf.template" >"$nginx_candidate"
+sed -e '/^    app\.hooxing\.cv workspace;$/d' -e '/^    admin\.hooxing\.cv admin;$/d' \
+  "$nginx_candidate" >"$nginx_compatibility_candidate"
 sed -e "s/@@BUCKET@@/$bucket/g" -e "s/@@DOMAIN@@/$domain/g" \
   "$release_dir/nginx-https.conf.template" >"$nginx_https_candidate"
 printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
   >"$admin_token_candidate"
 sed "s|include $nginx_admin_token;|include \"$admin_token_candidate\";|g" \
   "$nginx_https_candidate" >"$nginx_preflight_https"
-{
-  printf 'error_log stderr;\npid "%s/nginx.pid";\nevents {}\nhttp {\n  access_log off;\n' "$nginx_scratch_dir"
-  sed "s|include $nginx_https;|include \"$nginx_preflight_https\";|g" "$nginx_candidate"
-  printf '}\n'
-} >"$nginx_preflight"
-if ! sudo nginx -t -c "$nginx_preflight"; then
+test_nginx_candidate() {
+  local pid_file="$nginx_scratch_dir/$2.pid"
+  {
+    printf 'error_log stderr;\npid "%s";\nevents {}\nhttp {\n  access_log off;\n' "$pid_file"
+    sed "s|include $nginx_https;|include \"$nginx_preflight_https\";|g" "$1"
+    printf '}\n'
+  } >"$nginx_preflight"
+  sudo nginx -t -c "$nginx_preflight"
+}
+if ! test_nginx_candidate "$nginx_candidate" nginx ||
+  ! test_nginx_candidate "$nginx_compatibility_candidate" compatibility; then
   echo "Demo Nginx 候选配置预检失败，未切换线上配置" >&2
   exit 2
 fi
@@ -479,10 +487,16 @@ backup_nginx_configuration /etc/nginx/conf.d/hoox-demo.conf nginx_previous_confi
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo-bootstrap.conf nginx_bootstrap_configuration
 backup_nginx_configuration "$nginx_admin_token" nginx_previous_admin_token
 backup_nginx_configuration "$nginx_https" nginx_previous_https
+nginx_initial_candidate="$nginx_candidate"
+# 首次切换时保留旧镜像的入口，待新静态服务能实际输出根挂载页面后再开放永久跳转。
+if [[ -z "$nginx_previous_configuration" ]] ||
+  ! grep -Fq '    app.hooxing.cv workspace;' "$nginx_previous_configuration"; then
+  nginx_initial_candidate="$nginx_compatibility_candidate"
+fi
 nginx_configuration_touched=true
 sudo install -o root -g root -m 0600 "$admin_token_candidate" "$nginx_admin_token"
 sudo install -m 0644 "$nginx_https_candidate" "$nginx_https"
-sudo install -m 0644 "$nginx_candidate" /etc/nginx/conf.d/hoox-demo.conf
+sudo install -m 0644 "$nginx_initial_candidate" /etc/nginx/conf.d/hoox-demo.conf
 sudo rm -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf
 sudo nginx -t
 # 旧 worker 可能仍在处理 reload 前接入的连接，必须先退出。
@@ -730,28 +744,60 @@ done
 wait_worker_started
 wait_http "http://127.0.0.1:3001/ready"
 wait_http "http://127.0.0.1:3003/ready"
+for mount in workspace:4173 admin:4174; do
+  if ! curl --noproxy '*' --fail --silent --show-error --max-time 5 \
+    --header "X-Hoox-Mount: ${mount%:*}" "http://127.0.0.1:${mount#*:}/" |
+    grep -F 'name="hoox-root-mount" content="1"' >/dev/null; then
+    echo "Demo 静态服务根挂载检查失败：${mount%:*}" >&2
+    exit 1
+  fi
+done
+if [[ "$nginx_initial_candidate" != "$nginx_candidate" ]]; then
+  sudo install -m 0644 "$nginx_candidate" /etc/nginx/conf.d/hoox-demo.conf
+  sudo nginx -t
+  sudo systemctl reload nginx
+  wait_http "https://app.hooxing.cv/threads/thread_probe" 15 "" --noproxy '*' --resolve 'app.hooxing.cv:443:127.0.0.1'
+fi
 admin_overview="/v1/admin/control/overview"
 wait_http "https://$domain$admin_overview" 60 "$admin_curl_config" --noproxy '*' --resolve "$domain:443:127.0.0.1"
 for host in "${hosts[@]}"; do
-  expected_root="200 "
+  expected_mount=""
+  legacy_paths=(/app /admin/)
+  legacy_targets=()
   case "$host" in
-    app.hooxing.cv) expected_root="302 https://$host/app" ;;
-    admin.hooxing.cv) expected_root="302 https://$host/admin/" ;;
+    app.hooxing.cv|admin.hooxing.cv)
+      expected_mount="1"
+      legacy_paths=('/app/threads/thread_probe?mode=root' '/admin/runs?mode=root')
+      legacy_targets=('https://app.hooxing.cv/threads/thread_probe?mode=root' 'https://admin.hooxing.cv/runs?mode=root')
+      ;;
   esac
   http_redirect="$(curl --noproxy '*' --resolve "$host:80:127.0.0.1" --silent --show-error --max-time 5 \
     --output /dev/null --write-out '%{http_code} %{redirect_url}' "http://$host/")"
   root_response="$(demo_https "$host" / --output /dev/null --write-out '%{http_code} %{redirect_url}')"
-  if [[ "$http_redirect" != "301 https://$host/" || "$root_response" != "$expected_root" ]]; then
+  if [[ "$http_redirect" != "301 https://$host/" || "$root_response" != "200 " ]]; then
     echo "Demo 域名的 HTTP 跳转或 HTTPS 根入口与预期不符：$host" >&2
     exit 1
   fi
-  for path in /app /admin/ /api/ready; do
-    status="$(demo_https "$host" "$path" --output /dev/null --write-out '%{http_code}')"
-    if [[ "$status" != 200 ]]; then
-      echo "Demo 域名自检失败：$host$path 返回 HTTP $status" >&2
+  if [[ -n "$expected_mount" ]] &&
+    ! demo_https "$host" / --fail | grep -F 'name="hoox-root-mount" content="1"' >/dev/null; then
+    echo "Demo 域名根路径未挂载应用：$host" >&2
+    exit 1
+  fi
+  for i in "${!legacy_paths[@]}"; do
+    path="${legacy_paths[i]}"
+    status="$(demo_https "$host" "$path" --output /dev/null --write-out '%{http_code} %{redirect_url}')"
+    expected="200 "
+    if [[ "${#legacy_targets[@]}" != 0 ]]; then expected="308 ${legacy_targets[i]}"; fi
+    if [[ "$status" != "$expected" ]]; then
+      echo "Demo 域名旧入口检查失败：$host$path" >&2
       exit 1
     fi
   done
+  status="$(demo_https "$host" /api/ready --output /dev/null --write-out '%{http_code}')"
+  if [[ "$status" != 200 ]]; then
+    echo "Demo 域名自检失败：$host/api/ready 返回 HTTP $status" >&2
+    exit 1
+  fi
   unauthorized_status="$(demo_https "$host" "$admin_overview" --output /dev/null --write-out '%{http_code}')"
   admin_status="$(demo_https "$host" "$admin_overview" --config "$admin_curl_config" --output /dev/null --write-out '%{http_code}')"
   if [[ "$unauthorized_status" != 401 || "$admin_status" != 200 ]]; then

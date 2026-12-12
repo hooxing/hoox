@@ -1,3 +1,4 @@
+import { adminBasePath } from "./site-route.js";
 import { Identifier } from "./identifier.js";
 import { adminNotice, useAdminNotice } from "./i18n/notice.js";
 import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
@@ -547,7 +548,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     if (item.agentRevisionId) params.set("agentRevisionId", item.agentRevisionId);
     if (item.tenantId) params.set("tenantId", item.tenantId);
     params.set("origin", item.origin);
-    return `${import.meta.env.BASE_URL}runs?${params.toString()}`;
+    return `${adminBasePath}runs?${params.toString()}`;
   };
   return (
     <div className="operations-dashboard platform-agent-metrics">

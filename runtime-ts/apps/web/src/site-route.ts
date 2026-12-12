@@ -1,5 +1,52 @@
 export const TEAM_JOIN_PATH = "/join";
 const TEAM_INVITE_TOKEN_STORAGE_KEY = "hoox.team-invite.token.v1";
+const routeId = /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/u;
+
+function metaContent(name: string): string | undefined {
+  return typeof document === "undefined"
+    ? undefined
+    : document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content;
+}
+
+export function workspaceHomePath(): string {
+  return metaContent("hoox-root-mount") === "1" ? "/" : "/app";
+}
+
+export function adminEntryHref(path?: string): string {
+  const origin = metaContent("hoox-admin-origin");
+  return origin ? `${origin}${path ?? "/"}` : `/admin${path ?? "/start"}`;
+}
+
+export function publicSiteHref(): string {
+  const origin = metaContent("hoox-public-origin");
+  return origin ? `${origin}/` : "/";
+}
+
+export function readWorkspaceLocation(location: Pick<Location, "pathname" | "search">): {
+  readonly threadId: string | undefined;
+  readonly teamId: string | undefined;
+} {
+  const prefix = workspaceHomePath().replace(/\/$/u, "");
+  const match = /^\/threads\/([A-Za-z0-9][A-Za-z0-9_-]{2,127})\/?$/u.exec(
+    location.pathname.slice(prefix.length),
+  );
+  const threadId = location.pathname.startsWith(prefix) ? match?.[1] : undefined;
+  const team = new URLSearchParams(location.search).get("team");
+  const workspaceRoute =
+    threadId !== undefined || location.pathname === `${prefix}/` || location.pathname === prefix;
+  return { threadId, teamId: workspaceRoute && team && routeId.test(team) ? team : undefined };
+}
+
+export function pushWorkspaceLocation(threadId: string | undefined, teamId: string | undefined) {
+  const home = workspaceHomePath();
+  const pathname =
+    threadId === undefined
+      ? home
+      : `${home.replace(/\/$/u, "")}/threads/${encodeURIComponent(threadId)}`;
+  const search = teamId === undefined ? "" : `?${new URLSearchParams({ team: teamId })}`;
+  if (pathname === window.location.pathname && search === window.location.search) return;
+  window.history.pushState(null, "", `${pathname}${search}`);
+}
 
 export function isTeamJoinRoute(location: Pick<Location, "pathname">): boolean {
   return location.pathname === TEAM_JOIN_PATH || location.pathname === `${TEAM_JOIN_PATH}/`;

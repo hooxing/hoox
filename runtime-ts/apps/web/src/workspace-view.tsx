@@ -1,3 +1,4 @@
+import { publicSiteHref } from "./site-route.js";
 import { zh, type Translate, useWorkspaceCopy, type MessageKey } from "./i18n/copy.js";
 import type { UiLocale } from "@hoox/ui-theme/locale";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
@@ -2418,9 +2419,14 @@ export function NavigationSidebar({
       }}
     >
       <div className="brand-row">
-        <div className="brand">
+        <a
+          className="brand"
+          href={publicSiteHref()}
+          aria-label={t("publicSite")}
+          title={t("publicSite")}
+        >
           <BrandLogo className="brand-logo" src={HOOX_HORIZONTAL_PATH} alt="Hoox" />
-        </div>
+        </a>
         <button
           className="mobile-only icon-button"
           type="button"

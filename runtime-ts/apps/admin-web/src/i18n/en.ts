@@ -87,6 +87,7 @@ export const en = {
   showingFirstIssues: " (first 100 shown)",
   searchAction: "Search",
   fetchAction: "Fetch",
+  publicSite: "Website",
   platformLinks: "Platform links",
   adminTitle: "{1} admin console",
   adminTokensLoadError: "Couldn’t load admin access tokens.",

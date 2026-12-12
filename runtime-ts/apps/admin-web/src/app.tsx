@@ -1,3 +1,4 @@
+import { adminBasePath, adminSignInPath, publicSiteHref } from "./site-route.js";
 import { Identifier } from "./identifier.js";
 import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { LanguageSwitch } from "@hoox/ui-theme/locale";
@@ -1816,7 +1817,7 @@ function AdminPlatform({
             src={
               collapsed || customName
                 ? HOOX_APP_ICON_PATH
-                : `${import.meta.env.BASE_URL}brand/hoox-horizontal${themeMode === "dark" ? "-reversed" : ""}.svg`
+                : `${adminBasePath}brand/hoox-horizontal${themeMode === "dark" ? "-reversed" : ""}.svg`
             }
             alt=""
             aria-hidden="true"
@@ -1843,6 +1844,15 @@ function AdminPlatform({
           }}
         />
         <div className="platform-sider-footer">
+          <a
+            className="platform-workbench-link"
+            href={publicSiteHref()}
+            aria-label={t("publicSite")}
+            title={t("publicSite")}
+          >
+            <GlobalOutlined aria-hidden="true" />
+            {!collapsed && <span>{t("publicSite")}</span>}
+          </a>
           <PlatformBuildInfo
             collapsed={collapsed}
             releaseId={controlAccess ? access.demoReleaseId : undefined}
@@ -2278,7 +2288,7 @@ export function App({
     </ConfigProvider>
   );
 
-  const basename = browserRouterBasename(import.meta.env.BASE_URL, t);
+  const basename = browserRouterBasename(adminBasePath, t);
 
   if (apiClient === undefined && controlApi === undefined && readAdminAccessToken() === undefined) {
     return (
@@ -2287,15 +2297,7 @@ export function App({
           <p className="eyebrow">{branding.productName} Admin</p>
           <h1>{t("signInToAdminConsole", branding.productName)}</h1>
           <p>{t("adminNoBasicAuth", branding.productName, " ")}</p>
-          <a
-            href={
-              import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
-                ? import.meta.env.BASE_URL
-                : "/admin/"
-            }
-          >
-            {t("goToAdminSignIn")}
-          </a>
+          <a href={adminSignInPath}>{t("goToAdminSignIn")}</a>
         </section>
       </main>
     );

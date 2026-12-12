@@ -258,6 +258,7 @@ it("用户端开关控制中英文营销首页和全部工作台入口，不控�
         "favicon.ico": "icon",
       },
       async (origin) => {
+        const headers = { "x-hoox-mount": "workspace" };
         for (const path of [
           "/",
           "/index.html",
@@ -277,6 +278,7 @@ it("用户端开关控制中英文营销首页和全部工作台入口，不控�
           ).toBe(404);
         }
         expect((await fetch(`${origin}/favicon.ico`)).status).toBe(200);
+        expect((await fetch(`${origin}/threads/thread_orders`, { headers })).status).toBe(404);
         disabled = false;
         expect(await (await fetch(`${origin}/`)).text()).toBe("Hoox 首页");
         expect(await (await fetch(`${origin}/en/`)).text()).toBe("Hoox English Home");
@@ -298,4 +300,64 @@ it("用户端开关控制中英文营销首页和全部工作台入口，不控�
       api.close((error) => (error ? reject(error) : resolve())),
     );
   }
+});
+
+it("根挂载复用工作台与后台构建，保留同站入口与静态资源的缓存语义", async () => {
+  const [workspace, admin] = await Promise.all([
+    readFile("runtime-ts/apps/web/workspace.html", "utf8"),
+    readFile("runtime-ts/apps/admin-web/index.html", "utf8"),
+  ]);
+  const asset = "export {};";
+  await withStaticServer(
+    {
+      "index.html": "<title>官网</title>",
+      "en/index.html": "<title>Website</title>",
+      "workspace.html": workspace,
+      "manifest.webmanifest": '{"start_url":"/app"}',
+      "assets/example.js": asset,
+    },
+    async (origin) => {
+      const headers = {
+        "x-hoox-mount": "workspace",
+        "x-hoox-public-origin": "https://hoox.example.invalid",
+      };
+      for (const path of ["/", "/threads/thread_example?team=tenant_example", "/join"]) {
+        const response = await fetch(`${origin}${path}`, { headers });
+        expect(response.headers.get("cache-control")).toBe("no-cache");
+        const html = await response.text();
+        expect(html).toContain('name="hoox-root-mount" content="1"');
+        expect(html).toContain('name="hoox-public-origin" content="https://hoox.example.invalid"');
+        expect(html).toContain('href="/workspace.webmanifest"');
+      }
+      expect(await (await fetch(origin)).text()).toContain("<title>官网</title>");
+      for (const path of ["/en/", "/admin/runs", "/assets/missing.js"]) {
+        expect((await fetch(`${origin}${path}`, { headers })).status).toBe(404);
+      }
+      const manifest = await fetch(`${origin}/workspace.webmanifest`, { headers });
+      expect(await manifest.json()).toEqual({ start_url: "/" });
+      expect(manifest.headers.get("cache-control")).toBe("no-cache");
+      const original = await fetch(`${origin}/manifest.webmanifest`);
+      expect(await original.json()).toEqual({ start_url: "/app" });
+      const resource = await fetch(`${origin}/assets/example.js`, { headers });
+      expect(resource.headers.get("cache-control")).toContain("immutable");
+      expect(await resource.text()).toBe(asset);
+    },
+  );
+  await withStaticServer(
+    {
+      "index.html": admin.replaceAll('href="/brand/', 'href="/admin/brand/'),
+      "brand/favicon-32.png": "icon",
+    },
+    async (origin) => {
+      const headers = { "x-hoox-mount": "admin" };
+      for (const path of ["/", "/runs", "/agent-definitions/agent_example"]) {
+        const page = await (await fetch(`${origin}${path}`, { headers })).text();
+        expect(page).toContain('name="hoox-root-mount" content="1"');
+        expect(page).toContain('href="/brand/favicon-32.png"');
+      }
+      expect(await (await fetch(origin)).text()).toContain('href="/admin/brand/favicon-32.png"');
+      expect((await fetch(`${origin}/brand/favicon-32.png`, { headers })).status).toBe(200);
+      expect((await fetch(`${origin}/assets/missing.js`, { headers })).status).toBe(404);
+    },
+  );
 });

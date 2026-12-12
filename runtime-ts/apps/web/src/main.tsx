@@ -70,6 +70,9 @@ import {
   clearPendingInviteToken,
   consumeInviteTokenFromWindow,
   isTeamJoinRoute,
+  pushWorkspaceLocation,
+  readWorkspaceLocation,
+  workspaceHomePath,
 } from "./site-route.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, isRunRecovering, workspaceReducer } from "./state.js";
@@ -432,7 +435,12 @@ export function AuthenticatedWorkspace({
   const { t, text } = useWorkspaceCopy();
   const initialCompact = window.matchMedia(compactWorkspaceMedia).matches;
   const { configuration: branding } = useBranding();
-  const [state, dispatch] = useReducer(workspaceReducer, initialWorkspaceState);
+  const [initialLocation] = useState(() => readWorkspaceLocation(window.location));
+  const initialWorkspaceTeamId = initialTeamId ?? initialLocation.teamId;
+  const [state, dispatch] = useReducer(workspaceReducer, {
+    ...initialWorkspaceState,
+    selectedThreadId: initialLocation.threadId,
+  });
   const [uploadFiles, setUploadFiles] = useState<readonly File[]>([]);
   const [historyFiles, setHistoryFiles] = useState<readonly HistoryFile[]>([]);
   const [pendingInputs, setPendingInputs] = useState<readonly PendingConversationInput[]>([]);
@@ -457,8 +465,8 @@ export function AuthenticatedWorkspace({
   const [userAppFeatures, setUserAppFeatures] = useState<UserAppFeatures>(() =>
     initialUserAppFeatures(apiClient.getPublicUserAppFeatures !== undefined),
   );
-  const [activeTeamId, setActiveTeamId] = useState<string | undefined>(initialTeamId);
-  const workspaceTenantRef = useRef<string | undefined>(initialTeamId);
+  const [activeTeamId, setActiveTeamId] = useState(initialWorkspaceTeamId);
+  const workspaceTenantRef = useRef(initialWorkspaceTeamId);
   const threadListRequestRef = useRef(0);
   const deletedThreadIdsRef = useRef(new Map<string | undefined, Set<string>>());
   const {
@@ -489,7 +497,7 @@ export function AuthenticatedWorkspace({
     [],
   );
   const { ask, dialog } = useActionDialog();
-  const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>(initialTeamId);
+  const [selectedTeamId, setSelectedTeamId] = useState(initialWorkspaceTeamId);
   const [personalThreads, setPersonalThreads] = useState<readonly Thread[]>([]);
   const [browsedTeamThreads, setBrowsedTeamThreads] = useState<{
     readonly teamId: string;
@@ -500,7 +508,7 @@ export function AuthenticatedWorkspace({
   const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [personalThreadsLoading, setPersonalThreadsLoading] = useState(false);
   const [teamThreadsLoading, setTeamThreadsLoading] = useState(false);
-  const [cloudTeamId, setCloudTeamId] = useState<string | undefined>(initialTeamId);
+  const [cloudTeamId, setCloudTeamId] = useState(initialWorkspaceTeamId);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [teamManagementOpen, setTeamManagementOpen] = useState(false);
   const [teamSidebarPreferences, setTeamSidebarPreferences] = useState<
@@ -511,7 +519,8 @@ export function AuthenticatedWorkspace({
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
   const runReconcileRef = useRef<(() => void) | undefined>(undefined);
-  const navigationRef = useRef(new WorkspaceNavigation());
+  const [navigation] = useState(() => new WorkspaceNavigation(initialLocation.threadId));
+  const navigationRef = useRef(navigation);
   const mobileNavigationToggleRef = useRef<HTMLButtonElement>(null);
   const runAreaRef = useRef<HTMLElement>(null);
   const runContentRef = useRef<HTMLDivElement>(null);
@@ -519,7 +528,9 @@ export function AuthenticatedWorkspace({
   const followedThreadRef = useRef<string | undefined>(undefined);
   const sendInFlightRef = useRef(false);
   const uploadIdempotencyKeysRef = useRef(new WeakMap<File, string>());
-  const initialSelectionAppliedRef = useRef(false);
+  const initialSelectionAppliedRef = useRef(
+    initialLocation.threadId !== undefined || initialLocation.teamId !== undefined,
+  );
   const skillCenterApi = useMemo(() => resolveSkillCenterApi(apiClient), [apiClient]);
   const automationCenterApi = useMemo(() => resolveAutomationCenterApi(apiClient), [apiClient]);
   const cloudDriveApi = useMemo(() => resolveCloudDriveApi(apiClient), [apiClient]);
@@ -625,7 +636,8 @@ export function AuthenticatedWorkspace({
     }));
   }, [activeTeamId, apiClient, teams]);
 
-  const selectThread = useCallback((threadId: string | undefined) => {
+  const selectThread = useCallback((threadId: string | undefined, updateLocation = true) => {
+    if (updateLocation) pushWorkspaceLocation(threadId, workspaceTenantRef.current);
     navigationRef.current.navigate(threadId);
     currentRunPollRef.current.invalidate();
     dispatch({ type: "select", threadId });
@@ -641,7 +653,7 @@ export function AuthenticatedWorkspace({
   }, []);
 
   const switchWorkspace = useCallback(
-    (teamId: string | undefined, threadId?: string) => {
+    (teamId: string | undefined, threadId?: string, updateLocation = true) => {
       const previousTeamId = workspaceTenantRef.current;
       apiClient.setTenantId?.(teamId);
       workspaceTenantRef.current = teamId;
@@ -657,10 +669,20 @@ export function AuthenticatedWorkspace({
       }
       // 用户显式进入新会话时必须保持空白，不能被刷新逻辑自动选回已有任务。
       initialSelectionAppliedRef.current = true;
-      selectThread(threadId);
+      selectThread(threadId, updateLocation);
     },
     [apiClient, selectThread],
   );
+
+  useEffect(() => {
+    const restoreLocation = () => {
+      if (isTeamJoinRoute(window.location)) return;
+      const { threadId, teamId } = readWorkspaceLocation(window.location);
+      switchWorkspace(teamId, threadId, false);
+    };
+    window.addEventListener("popstate", restoreLocation);
+    return () => window.removeEventListener("popstate", restoreLocation);
+  }, [switchWorkspace]);
 
   const selectWorkspaceThread = useCallback(
     (teamId: string | undefined, threadId: string) => {
@@ -767,10 +789,10 @@ export function AuthenticatedWorkspace({
   }, [switchWorkspace, teamWorkspaceApi, teamsEnabled]);
 
   useEffect(() => {
-    if (initialTeamId !== undefined) {
-      apiClient.setTenantId?.(initialTeamId);
+    if (initialWorkspaceTeamId !== undefined) {
+      apiClient.setTenantId?.(initialWorkspaceTeamId);
     }
-  }, [apiClient, initialTeamId]);
+  }, [apiClient, initialWorkspaceTeamId]);
 
   useEffect(() => {
     void refreshTeams();
@@ -922,7 +944,7 @@ export function AuthenticatedWorkspace({
           expectedNavigation.selectedThreadId === undefined &&
           navigationRef.current.isCurrent(expectedNavigation)
         ) {
-          selectThread(initialThreadId);
+          selectThread(initialThreadId, false);
         }
       }
       if (navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
@@ -934,6 +956,31 @@ export function AuthenticatedWorkspace({
       if (isCurrent()) setLoading(false);
     }
   }, [activeTeamId, apiClient, selectThread]);
+
+  useEffect(() => {
+    const threadId = state.selectedThreadId;
+    if (
+      loading ||
+      threadId === undefined ||
+      state.threads.some((thread) => thread.id === threadId) ||
+      apiClient.getThread === undefined
+    )
+      return;
+    const expected = navigation.capture();
+    let stopped = false;
+    void apiClient.getThread(threadId).then(
+      (thread) => {
+        if (!stopped && navigation.isCurrent(expected)) dispatch({ type: "threadCreated", thread });
+      },
+      (reason: unknown) => {
+        if (!stopped && navigation.isCurrent(expected))
+          setError(workspaceError(reason, message("loadConversationError")));
+      },
+    );
+    return () => {
+      stopped = true;
+    };
+  }, [apiClient, loading, navigation, state.selectedThreadId, state.threads]);
 
   useEffect(() => {
     void refreshThreads();
@@ -1476,9 +1523,11 @@ export function AuthenticatedWorkspace({
         fileReferences,
         idempotencyKey(threadId),
       );
+      const createdThread = createdNewThreadId !== undefined;
       createdNewThreadId = undefined;
       if (receipt.disposition !== "rejected") clearSentInput(threadId, request);
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
+      if (createdThread) pushWorkspaceLocation(threadId, workspaceTenantRef.current);
       const run =
         receipt.queuedRun ??
         (receipt.queuedRunId === undefined
@@ -2588,7 +2637,7 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
           setInviteToken(undefined);
           setJoinRoute(false);
           try {
-            window.history.replaceState(null, "", "/app");
+            window.history.replaceState(null, "", workspaceHomePath());
           } catch {
             // 忽略受限历史栈错误。
           }

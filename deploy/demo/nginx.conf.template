@@ -36,10 +36,51 @@ map $hoox_demo_host $hoox_demo_admin_origin {
     ~^(?:(?:www|hoox|app|admin)\.)?hooxing\.cv$ https://admin.hooxing.cv;
 }
 
-map "$hoox_demo_host:$uri" $hoox_demo_root_redirect {
+map $hoox_demo_host $hoox_demo_site_origin {
     default "";
-    app.hooxing.cv:/ /app;
-    admin.hooxing.cv:/ /admin/;
+    ~^(?:(?:www|hoox|app|admin)\.)?hooxing\.cv$ https://hooxing.cv;
+}
+
+map $hoox_demo_host $hoox_demo_mount {
+    default "";
+    app.hooxing.cv workspace;
+    admin.hooxing.cv admin;
+}
+
+map $hoox_demo_mount $hoox_demo_static_port {
+    default 4173;
+    admin 4174;
+}
+
+map "$hoox_demo_host:$hoox_demo_mount:$uri" $hoox_demo_root_redirect {
+    default "";
+    app.hooxing.cv::/ /app;
+    admin.hooxing.cv::/ /admin/;
+}
+
+# 使用原始 URI 保留旧收藏链接的编码与查询，目标 origin 由部署配置固定。
+map "$request_method:$hoox_demo_mount:$request_uri" $hoox_demo_workspace_redirect {
+    default "";
+    ~^(?:GET|HEAD):(?:workspace|admin):/app(?:/(?<hoox_legacy_app_path>[^?]*))?(?<hoox_legacy_app_query>\?.*)?$ https://app.hooxing.cv/$hoox_legacy_app_path$hoox_legacy_app_query;
+    ~^(?:GET|HEAD):admin:(?<hoox_legacy_join_path>/join/?(?:\?.*)?)$ https://app.hooxing.cv$hoox_legacy_join_path;
+}
+
+map "$request_method:$hoox_demo_mount:$request_uri" $hoox_demo_admin_redirect {
+    default "";
+    ~^(?:GET|HEAD):(?:workspace|admin):/admin(?:/(?<hoox_legacy_admin_path>[^?]*))?(?<hoox_legacy_admin_query>\?.*)?$ https://admin.hooxing.cv/$hoox_legacy_admin_path$hoox_legacy_admin_query;
+}
+
+map $hoox_demo_mount $hoox_demo_trajectory_target {
+    default https://$hoox_demo_host/admin/runs;
+    workspace https://admin.hooxing.cv/runs;
+    admin https://admin.hooxing.cv/runs;
+}
+
+# 允许发布回滚时重新验证永久跳转。
+map "$hoox_demo_mount:$status" $hoox_demo_redirect_expires {
+    default off;
+    workspace:308 -1;
+    admin:308 -1;
 }
 
 server {

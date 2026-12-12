@@ -16,4 +16,5 @@ corepack pnpm --filter @hoox/web build --site-origin https://hoox.example.org \
 
 - `--site-origin` 是 HTTP(S) 源，不含路径、查询、片段和凭据。省略时不发布 canonical，且 sitemap 不列出 URL；Demo 的 Nginx 使用部署域名为此类构建补齐站点元数据和 sitemap，不使用访问者提供的 Host。该 Demo 上游只应监听回环。
 - `--privacy-url` 和 `--terms-url` 分别接受不含凭据的 HTTP(S) 链接；未配置的入口不显示。应用不提供隐私或条款正文。
+- 官网体验链接默认使用 `/app`、`/admin/`。用户端账号菜单和后台的用户端入口默认分别使用 `/admin/start` 和 `/app`。使用 `scripts/demo-static-server.mjs` 提供静态页面时，回环代理可通过 `X-Hoox-User-Origin` 和 `X-Hoox-Admin-Origin` 注入两个入口的 HTTP(S) origin，值只包含协议、主机和可选端口。代理应覆盖或清除客户端传入的同名头。Demo 在 hooxing.cv 系列域名配置两个应用子域名，备用域名使用同站路径。
 - 静态服务为 `/` 和 `/index.html` 提供 `index.html`，为 `/en/` 提供英文首页，按实际文件提供 `/landing-preview/` 下的文档和资源。`/app`、`/join` 及其他工作台页面路由（包括旧 OAuth 错误回调）进入带 `noindex` 的 `workspace.html`。`robots.txt` 使用 `text/plain`，`sitemap.xml` 使用 `application/xml`。Demo 静态服务已实现这些规则。

@@ -1150,7 +1150,7 @@ export const en = {
   themeSystem: "System",
   themeLight: "Light",
   themeDark: "Dark",
-  goToUserAppPath: "Go to the user app (/app)",
+  goToUserAppPath: "Go to the user app",
   userAppOffReturns404: "The user app is off. /app and / return HTTP 404.",
   userAppIsOff: "User app is off",
   signOutError: "Couldn’t sign out. Check your connection and try again.",

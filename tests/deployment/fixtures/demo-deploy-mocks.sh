@@ -205,7 +205,7 @@ docker() {
 
 curl() {
   local url="${!#}" host
-  if [[ "$url" =~ ^https?://([^/]+)\.hooxing\.cv/ || "$url" == *://hooxing.cv/* ]]; then
+  if [[ "$url" =~ ^https?://([^/]+)\.hooxing\.cv/ || "$url" == *://hooxing.cv/* || "$url" == *://hoox.aisay.cc/* ]]; then
     host="${url#*://}"
     host="${host%%/*}"
     case "$url" in
@@ -287,6 +287,13 @@ mock_sudo() {
         /etc/letsencrypt/live/hooxing.cv/privkey.pem) [[ "$MOCK_MODE" != alias-key-missing ]] ;;
         *) return 0 ;;
       esac ;;
+    openssl:verify)
+      [[ "$MOCK_MODE" != certificate-host-mismatch || "$6" != admin.hooxing.cv ]]
+      ;;
+    nginx:-t)
+      if [[ "${3:-}" == -c ]]; then
+        [[ "$MOCK_MODE" != nginx-preflight-failure ]]
+      fi ;;
     cat:*/hoox-demo.conf) command cat "$configuration" ;;
     cat:*/hoox-demo-bootstrap.conf) command cat "$bootstrap" ;;
     cat:*/hoox-demo-admin-token.conf) command cat "$token" ;;
@@ -352,4 +359,8 @@ rm() {
   command rm "$@"
 }
 
-source "$DEPLOY_SCRIPT"
+if [[ "${MOCK_PREFLIGHT_ONLY:-}" == 1 ]]; then
+  source "$DEPLOY_SCRIPT" --preflight-only "$FIXTURE_ROOT/staged"
+else
+  source "$DEPLOY_SCRIPT"
+fi

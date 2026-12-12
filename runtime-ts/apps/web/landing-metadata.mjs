@@ -1,6 +1,6 @@
 const canonicalSlot = "<!-- hoox:canonical -->";
 const openGraphPaths = ["/brand/hoox-open-graph.png", "/brand/hoox-open-graph-en.png"];
-const defaultPublicOrigin = "https://hoox.aisay.cc";
+const defaultPublicOrigin = "https://hooxing.cv";
 
 export function parseSiteOrigin(value) {
   if (typeof value !== "string") return undefined;

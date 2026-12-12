@@ -31,7 +31,7 @@ jobs:
     env:
       IMAGE_NAME: ghcr.io/hooxing/hoox-demo
       HOOX_DEMO_ROOT: /opt/hoox-demo
-      HOOX_DEMO_DOMAIN: hoox.aisay.cc
+      HOOX_DEMO_DOMAIN: hooxing.cv
       HOOX_DEMO_BUCKET: agent-runtime-demo
       REMOTE_DOCKER_CONFIG: /opt/hoox-demo/shared/.docker-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -155,6 +155,9 @@ jobs:
           curl --fail --silent --show-error --connect-timeout 10 --max-time 20 --retry-max-time 120 --retry 12 --retry-delay 5 "https://$HOOX_DEMO_DOMAIN/api/ready" >/dev/null
           curl --fail --silent --show-error --connect-timeout 10 --max-time 20 --retry-max-time 120 --retry 12 --retry-delay 5 "https://$HOOX_DEMO_DOMAIN/" >/dev/null
           curl --fail --location --silent --show-error --connect-timeout 10 --max-time 20 --retry-max-time 120 --retry 12 --retry-delay 5 "https://$HOOX_DEMO_DOMAIN/admin/runs" >/dev/null
+          for host in app.hooxing.cv admin.hooxing.cv; do
+            curl --fail --location --silent --show-error --connect-timeout 10 --max-time 20 --retry-max-time 120 --retry 12 --retry-delay 5 "https://$host/" >/dev/null
+          done
 
       - name: 清理发布凭据
         if: always() && steps.ssh.outcome == 'success'

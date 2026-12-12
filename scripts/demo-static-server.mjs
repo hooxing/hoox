@@ -125,18 +125,45 @@ const server = createServer(async (request, response) => {
     response.end();
     return;
   }
-  // Demo 的 Web 只监听回环；Nginx 用配置域名覆盖此头，不信任访问者提供的源。
+  // 静态服务只信任回环代理覆盖的部署配置头。
   const fromLoopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
     request.socket.remoteAddress,
   );
   const origin =
     hasWorkspace && fromLoopback && parseSiteOrigin(request.headers["x-hoox-public-origin"]);
+  const userOrigin = fromLoopback && parseSiteOrigin(request.headers["x-hoox-user-origin"]);
+  const adminOrigin = fromLoopback && parseSiteOrigin(request.headers["x-hoox-admin-origin"]);
+  if (
+    hasWorkspace &&
+    (path === index || path === enIndex) &&
+    (origin || userOrigin || adminOrigin)
+  ) {
+    const locale = path === enIndex ? "en" : "zh-CN";
+    let html = applySiteOrigin(readFileSync(path, "utf8"), origin, locale);
+    if (userOrigin) html = html.replaceAll('href="/app"', `href="${userOrigin}/"`);
+    if (adminOrigin) html = html.replaceAll('href="/admin/"', `href="${adminOrigin}/"`);
+    response.end(html);
+    return;
+  }
+  if (path === workspace && adminOrigin) {
+    response.end(
+      readFileSync(path, "utf8").replace(
+        'name="hoox-admin-origin" content=""',
+        `name="hoox-admin-origin" content="${adminOrigin}"`,
+      ),
+    );
+    return;
+  }
+  if (!hasWorkspace && path === index && userOrigin) {
+    response.end(
+      readFileSync(path, "utf8").replace(
+        'name="hoox-user-origin" content=""',
+        `name="hoox-user-origin" content="${userOrigin}"`,
+      ),
+    );
+    return;
+  }
   if (origin) {
-    if (path === index || path === enIndex) {
-      const locale = path === enIndex ? "en" : "zh-CN";
-      response.end(applySiteOrigin(readFileSync(path, "utf8"), origin, locale));
-      return;
-    }
     if (path === robots) {
       response.end(applyRobotsOrigin(readFileSync(path, "utf8"), origin));
       return;

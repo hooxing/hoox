@@ -24,9 +24,9 @@
 
 <p align="center">
   <strong>简体中文</strong> · <a href="README.en.md">English</a> ·
-  <a href="https://hoox.aisay.cc/">官网</a> ·
-  <a href="https://hoox.aisay.cc/app">Demo 工作台</a> ·
-  <a href="https://hoox.aisay.cc/admin/">Demo 后台</a>（开放邮箱注册，API 根地址 <code>https://hoox.aisay.cc/api</code>）·
+  <a href="https://hooxing.cv/">官网</a> ·
+  <a href="https://app.hooxing.cv/">Demo 工作台</a> ·
+  <a href="https://admin.hooxing.cv/">Demo 后台</a>（开放邮箱注册，API 根地址 <code>https://hooxing.cv/api</code>）·
   <a href="docs/README.md">文档中心</a> ·
   <a href="https://github.com/hooxing/hoox/discussions">讨论区</a>
 </p>

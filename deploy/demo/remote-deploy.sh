@@ -3,20 +3,35 @@ set -euo pipefail
 
 root="${HOOX_DEMO_ROOT:-/opt/hoox-demo}"
 release_id="${RELEASE_ID:?RELEASE_ID is required}"
-image="${HOOX_DEMO_IMAGE:?HOOX_DEMO_IMAGE is required}"
-domain="${HOOX_DEMO_DOMAIN:-hoox.aisay.cc}"
+preflight_only=false
+shared_dir="$root/shared"
+case "$#:${1:-}" in
+  0:) image="${HOOX_DEMO_IMAGE:?HOOX_DEMO_IMAGE is required}" ;;
+  1:--preflight-only|2:--preflight-only)
+    preflight_only=true
+    shared_dir="${2:-$shared_dir}"
+    image=""
+    ;;
+  *) echo "用法：remote-deploy.sh [--preflight-only [共享配置目录]]" >&2; exit 2 ;;
+esac
+domain="${HOOX_DEMO_DOMAIN:-hooxing.cv}"
 bucket="${HOOX_DEMO_BUCKET:-agent-runtime-demo}"
-alias_domains=(hooxing.cv www.hooxing.cv hoox.hooxing.cv app.hooxing.cv admin.hooxing.cv)
+certificate_hosts=(hooxing.cv www.hooxing.cv hoox.hooxing.cv app.hooxing.cv admin.hooxing.cv)
+backup_domain=hoox.aisay.cc
 LC_ALL=C
 if (( ${#domain} > 253 )) ||
   [[ ! "$domain" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; then
   echo "Demo 域名格式无效" >&2
   exit 2
 fi
-if [[ " ${alias_domains[*]} " == *" $domain "* ]]; then
-  echo "Demo 主域名与别名重复" >&2
-  exit 2
+if [[ "$domain" != "${certificate_hosts[0]}" ]]; then
+  if [[ " ${certificate_hosts[*]} " == *" $domain "* ]]; then
+    echo "Demo 主域名与子域名重复" >&2
+    exit 2
+  fi
+  backup_domain="$domain"
 fi
+hosts=("${certificate_hosts[@]}" "$backup_domain")
 if (( ${#bucket} < 3 || ${#bucket} > 63 )) ||
   [[ ! "$bucket" =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ || "$bucket" == *..* || "$bucket" == *.-* || "$bucket" == *-. || "$bucket" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Demo 对象桶名称格式无效" >&2
@@ -29,7 +44,6 @@ case "$bucket" in
     ;;
 esac
 release_dir="$root/releases/$release_id"
-shared_dir="$root/shared"
 compose_file="$release_dir/docker-compose.yml"
 compose_env="$shared_dir/compose.env"
 compose_input_env="$compose_env"
@@ -58,7 +72,7 @@ for file in infra.env migration.env api.env admin-control.env scheduler.env work
     exit 2
   fi
 done
-for certificate_domain in "$domain" "${alias_domains[0]}"; do
+for certificate_domain in "${certificate_hosts[0]}" "$backup_domain"; do
   for file in fullchain.pem privkey.pem; do
     certificate_file="/etc/letsencrypt/live/$certificate_domain/$file"
     if ! sudo test -f "$certificate_file"; then
@@ -67,10 +81,51 @@ for certificate_domain in "$domain" "${alias_domains[0]}"; do
     fi
   done
 done
+for host in "${hosts[@]}"; do
+  certificate_domain="${certificate_hosts[0]}"
+  if [[ "$host" == "$backup_domain" ]]; then certificate_domain="$backup_domain"; fi
+  chain="/etc/letsencrypt/live/$certificate_domain/fullchain.pem"
+  if ! sudo openssl verify -purpose sslserver -verify_hostname "$host" -untrusted "$chain" "$chain" >/dev/null 2>&1; then
+    echo "Demo Nginx TLS 证书链或域名校验失败：$host" >&2
+    exit 2
+  fi
+done
 
 shared_value() {
   sed -n "s/^$2=//p" "$shared_dir/$1" | tail -n 1
 }
+
+verify_public_configuration() {
+  local file origin trusted host
+  for file in api.env admin-control.env; do
+    if [[ "$(shared_value "$file" DEMO_PUBLIC_ORIGIN)" != https://app.hooxing.cv ]]; then
+      echo "Demo $file 的 DEMO_PUBLIC_ORIGIN 必须为 https://app.hooxing.cv" >&2
+      return 1
+    fi
+  done
+  if [[ "$(shared_value api.env S3_PUBLIC_ENDPOINT)" != "https://$domain" ]]; then
+    echo "Demo api.env 的 S3_PUBLIC_ENDPOINT 必须为 https://$domain" >&2
+    return 1
+  fi
+  trusted="$(shared_value api.env BETTER_AUTH_TRUSTED_ORIGINS)"
+  for host in "${hosts[@]}"; do
+    if [[ ",$trusted," != *",https://$host,"* ]]; then
+      echo "Demo api.env 的 BETTER_AUTH_TRUSTED_ORIGINS 缺少 https://$host" >&2
+      return 1
+    fi
+  done
+  local -a origins
+  IFS=, read -r -a origins <<<"$trusted"
+  for origin in "${origins[@]}"; do
+    if [[ ! "$origin" =~ ^https://[a-z0-9.-]+$ || " ${hosts[*]} " != *" ${origin#https://} "* ]]; then
+      echo "Demo api.env 的 BETTER_AUTH_TRUSTED_ORIGINS 含未配置的 HTTPS 源" >&2
+      return 1
+    fi
+  done
+}
+if ! verify_public_configuration; then
+  exit 2
+fi
 
 # 目录读取与 Webhook 投递使用独立凭据。部署前跨文件校对，不将密码或 DSN 写入日志。
 verify_scheduler_database() {
@@ -346,6 +401,44 @@ rollback() {
   cleanup
   exit "$status"
 }
+# 在替换 Nginx 文件或启动容器之前，校验候选路由及证书与私钥的匹配情况。
+trap cleanup EXIT
+DEV_ADMIN_CONTROL_TOKEN="$(shared_value admin-control.env DEV_ADMIN_CONTROL_TOKEN)"
+if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
+  (( ${#DEV_ADMIN_CONTROL_TOKEN} < 32 || ${#DEV_ADMIN_CONTROL_TOKEN} > 512 )); then
+  echo "Demo Admin Control Token 格式无效" >&2
+  exit 1
+fi
+new_temporary_file nginx_candidate
+new_temporary_file nginx_https_candidate
+new_temporary_file admin_token_candidate
+new_temporary_file nginx_preflight
+new_temporary_file nginx_preflight_https
+new_temporary_file nginx_preflight_pid
+printf -v host_map '%s $host; ' "${hosts[@]}"
+sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@CERT_HOSTS@@/${certificate_hosts[*]}/g" \
+  -e "s/@@HOST_MAP@@/$host_map/g" -e "s/@@BACKUP_DOMAIN@@/$backup_domain/g" \
+  "$release_dir/nginx.conf.template" >"$nginx_candidate"
+sed -e "s/@@BUCKET@@/$bucket/g" -e "s/@@DOMAIN@@/$domain/g" \
+  "$release_dir/nginx-https.conf.template" >"$nginx_https_candidate"
+printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
+  >"$admin_token_candidate"
+sed "s|include $nginx_admin_token;|include \"$admin_token_candidate\";|g" \
+  "$nginx_https_candidate" >"$nginx_preflight_https"
+{
+  printf 'error_log stderr;\npid "%s";\nevents {}\nhttp {\n  access_log off;\n' "$nginx_preflight_pid"
+  sed "s|include $nginx_https;|include \"$nginx_preflight_https\";|g" "$nginx_candidate"
+  printf '}\n'
+} >"$nginx_preflight"
+if ! sudo nginx -t -c "$nginx_preflight"; then
+  echo "Demo Nginx 候选配置预检失败，未切换线上配置" >&2
+  exit 2
+fi
+if [[ "$preflight_only" == "true" ]]; then
+  echo "Demo 域名、共享配置与 Nginx 候选配置预检通过"
+  exit 0
+fi
+
 # EXIT 覆盖显式 exit，且只在主 shell 回滚，避免命令替换中的失败重复恢复。
 trap rollback EXIT
 new_temporary_file candidate_compose_env "$compose_env.XXXXXX"
@@ -367,27 +460,11 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   "${sandbox_env_mounts[@]}" \
   "$image" node scripts/prepare-demo-sandbox-key.mjs
 # 旧版没有内部端点；先排空旧网关，再允许候选改动数据库或启动 API。
-DEV_ADMIN_CONTROL_TOKEN="$(sed -n 's/^DEV_ADMIN_CONTROL_TOKEN=//p' "$shared_dir/admin-control.env" | tail -n 1)"
-if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
-  (( ${#DEV_ADMIN_CONTROL_TOKEN} < 32 || ${#DEV_ADMIN_CONTROL_TOKEN} > 512 )); then
-  echo "Demo Admin Control Token 格式无效" >&2
-  exit 1
-fi
-new_temporary_file nginx_candidate
-new_temporary_file nginx_https_candidate
-new_temporary_file admin_token_candidate
 new_temporary_file admin_curl_config
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo.conf nginx_previous_configuration
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo-bootstrap.conf nginx_bootstrap_configuration
 backup_nginx_configuration "$nginx_admin_token" nginx_previous_admin_token
 backup_nginx_configuration "$nginx_https" nginx_previous_https
-printf -v aliases_host_map '%s $host; ' "${alias_domains[@]}"
-sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@ALIASES@@/${alias_domains[*]}/g" \
-  -e "s/@@ALIASES_HOST_MAP@@/$aliases_host_map/g" -e "s/@@ALIAS_CERT@@/${alias_domains[0]}/g" \
-  "$release_dir/nginx.conf.template" >"$nginx_candidate"
-sed -e "s/@@BUCKET@@/$bucket/g" "$release_dir/nginx-https.conf.template" >"$nginx_https_candidate"
-printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
-  >"$admin_token_candidate"
 nginx_configuration_touched=true
 sudo install -o root -g root -m 0600 "$admin_token_candidate" "$nginx_admin_token"
 sudo install -m 0644 "$nginx_https_candidate" "$nginx_https"
@@ -420,7 +497,8 @@ if [[ "$old_worker_alive" == "true" ]]; then
   echo "Demo Nginx 旧 worker 未在期限内退出，未开始候选接管" >&2
   exit 1
 fi
-for host in "${alias_domains[@]}"; do
+for host in "${hosts[@]}"; do
+  if [[ "$host" == "$domain" ]]; then continue; fi
   if ! internal_response="$(demo_https "$host" /api/internal/deploy-gate --max-time 5 --write-out '%{http_code}')" ||
     [[ "$internal_response" != $'Hoox internal route blocked\n404' ]]; then
     echo "Demo Nginx TLS 或内部路由隔离检查未通过：$host" >&2
@@ -640,7 +718,7 @@ wait_http "http://127.0.0.1:3001/ready"
 wait_http "http://127.0.0.1:3003/ready"
 admin_overview="/v1/admin/control/overview"
 wait_http "https://$domain$admin_overview" 60 "$admin_curl_config" --noproxy '*' --resolve "$domain:443:127.0.0.1"
-for host in "$domain" "${alias_domains[@]}"; do
+for host in "${hosts[@]}"; do
   expected_root="200 "
   case "$host" in
     app.hooxing.cv) expected_root="302 https://$host/app" ;;

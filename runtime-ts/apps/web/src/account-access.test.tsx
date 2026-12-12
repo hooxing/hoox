@@ -578,7 +578,10 @@ describe("侧栏用户设置菜单", () => {
     expect(disabled.querySelector(".account-menu-teams")).toBeNull();
   });
 
-  it("仅当服务端明确授予 canAccessAdmin 时在用户菜单显示「进入管理后台」入口", () => {
+  it.each([
+    ["", "/admin/start"],
+    ["https://admin.example.invalid", "https://admin.example.invalid/"],
+  ])("仅向获准账号展示配置的后台入口（%s）", (origin, href) => {
     const commonProps = {
       profile: developmentAccount,
       teamsEnabled: true,
@@ -586,16 +589,24 @@ describe("侧栏用户设置菜单", () => {
       onSignOut: vi.fn(),
     };
 
-    const regular = mount(<AccountMenu {...commonProps} />);
-    act(() => regular.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
-    expect(regular.querySelector('a[href="/admin/start"]')).toBeNull();
-    expect(regular.textContent).not.toContain("进入管理后台");
+    const meta = document.createElement("meta");
+    meta.name = "hoox-admin-origin";
+    meta.content = origin;
+    document.head.append(meta);
+    try {
+      const regular = mount(<AccountMenu {...commonProps} />);
+      act(() => regular.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+      expect(regular.querySelector(".account-menu-admin-link")).toBeNull();
+      expect(regular.textContent).not.toContain("进入管理后台");
 
-    const admin = mount(<AccountMenu {...commonProps} canAccessAdmin />);
-    act(() => admin.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
-    const adminLink = admin.querySelector<HTMLAnchorElement>('a[href="/admin/start"]');
-    expect(adminLink).not.toBeNull();
-    expect(adminLink?.textContent).toContain("进入管理后台");
+      const admin = mount(<AccountMenu {...commonProps} canAccessAdmin />);
+      act(() => admin.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+      const adminLink = admin.querySelector<HTMLAnchorElement>(".account-menu-admin-link");
+      expect(adminLink?.getAttribute("href")).toBe(href);
+      expect(adminLink?.textContent).toContain("进入管理后台");
+    } finally {
+      meta.remove();
+    }
   });
 
   it("登录界面不再展示内部实现脚注", async () => {

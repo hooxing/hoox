@@ -26,7 +26,7 @@ export HOOX_API_KEY="hoox_sk_REPLACE_WITH_SECRET"
 
 ## 健康检查
 
-健康检查不使用 `/v1` 前缀，也不要求 API Key。直连进程时使用 `/live`（进程存活）和 `/ready`（依赖就绪）；Demo 经反向代理使用 `/api/live` 与 `/api/ready`，没有 `/api/v1/live`。Demo 的 `HOOX_API_ORIGIN` 为 `https://hoox.aisay.cc/api`。
+健康检查不使用 `/v1` 前缀，也不要求 API Key。直连进程时使用 `/live`（进程存活）和 `/ready`（依赖就绪）；Demo 经反向代理使用 `/api/live` 与 `/api/ready`，没有 `/api/v1/live`。Demo 的 `HOOX_API_ORIGIN` 为 `https://hooxing.cv/api`。
 
 ## 终端用户映射
 

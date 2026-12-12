@@ -18,7 +18,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useState } from "react";
 import { agentSessionKey } from "./agent-harness.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -299,6 +299,7 @@ function AgentInlineEvaluationForm({
   const [selectedRevisionId, setSelectedRevisionId] = useState<string>(defaultRevisionId);
   const [selectedSuiteId, setSelectedSuiteId] = useState<string>("");
   const [maxConcurrency, setMaxConcurrency] = useState<number>(4);
+  const concurrencyId = useId();
   const [launchedSuiteIds, setLaunchedSuiteIds] = useState<readonly string[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>();
   const [revFilter, setRevFilter] = useState<string>("all");
@@ -709,9 +710,10 @@ function AgentInlineEvaluationForm({
 
               <details className="agent-eval-advanced">
                 <summary>{t("advancedSettings")}</summary>
-                <label className="agent-eval-concurrency-label">
+                <label className="agent-eval-concurrency-label" htmlFor={concurrencyId}>
                   {t("maxConcurrency")}
                   <InputNumber
+                    id={concurrencyId}
                     size="small"
                     min={1}
                     max={32}

@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -284,8 +285,15 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
       }
       Template.build = async (_, alias, options) => {
         assert.equal(alias, "hoox-office-browser-test");
-        assert.deepEqual(options, { cpuCount: 2, memoryMB: 2048 });
-        if (${failBuild}) throw new Error("test-credential");
+        assert.equal(options.cpuCount, 2);
+        assert.equal(options.memoryMB, 2048);
+        assert.equal(options.apiKey, "e2b_0123abcd");
+        options.onBuildLogs({ message: "Template created with ID: test-template" });
+        options.onBuildLogs({ message: "Waiting for logs..." });
+        if (${failBuild}) {
+          options.onBuildLogs({ message: "test-credential" });
+          throw Object.assign(new Error("failed to pull image, test-credential"), { name: "BuildError" });
+        }
         return { templateId: "test-template" };
       };
       module.exports = { Template };
@@ -330,6 +338,7 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
         encoding: "utf8",
         env: {
           ...process.env,
+          E2B_API_KEY: "  e2b_0123abcd\r\n",
           E2B_REGISTRY_USERNAME: "test-user",
           E2B_REGISTRY_PASSWORD: "test-credential",
         },
@@ -340,10 +349,74 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(result.stderr).not.toContain("test-credential");
     if (failBuild) {
       expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("E2B browser 模板注册失败");
+      expect(result.stderr).toContain(
+        "E2B browser 模板注册失败（远端构建）。E2B_IMAGE_PULL_FAILED",
+      );
     } else {
       expect(result.stderr).toBe("");
       expect(JSON.parse(result.stdout)).toMatchObject({ image, templateId: "test-template" });
+    }
+  });
+
+  it.each([0, 401, 403])("锁定版 E2B SDK 的申请构建诊断，状态码 %i", async (status) => {
+    const apiKey = status === 0 ? "test-invalid-format" : "e2b_0123abcd";
+    let requests = 0;
+    let authorization: string | string[] | undefined;
+    const server = createServer((request, response) => {
+      requests += 1;
+      authorization = request.headers["x-api-key"];
+      request.resume();
+      response.writeHead(status || 500, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ message: `test-provider-body ${apiKey}` }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("冒烟服务地址无效");
+      const args = [
+        fileURLToPath(new URL("deploy/sandbox/providers/e2b/build.mjs", repositoryRoot)),
+        "--json",
+        "--image",
+        "example.invalid/test-image:fixture",
+      ];
+      const env = {
+        ...process.env,
+        E2B_API_KEY: apiKey,
+        E2B_API_URL: `http://127.0.0.1:${address.port}`,
+        E2B_VALIDATE_API_KEY: "true",
+        E2B_REGISTRY_USERNAME: "",
+        E2B_REGISTRY_PASSWORD: "",
+      };
+      const result = await new Promise<{ code: number | null; stderr: string; stdout: string }>(
+        (resolve, reject) => {
+          const child = spawn(process.execPath, args, { env, timeout: 5000 });
+          let stderr = "";
+          let stdout = "";
+          child.stderr.setEncoding("utf8").on("data", (chunk) => {
+            stderr += chunk;
+          });
+          child.stdout.setEncoding("utf8").on("data", (chunk) => {
+            stdout += chunk;
+          });
+          child.once("error", reject);
+          child.once("close", (code) => resolve({ code, stderr, stdout }));
+        },
+      );
+      expect(result.code).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).not.toContain(apiKey);
+      expect(result.stderr).not.toContain("test-provider-body");
+      expect(result.stderr).toContain("申请构建");
+      if (status === 0) {
+        expect(requests).toBe(0);
+        expect(result.stderr).toContain("E2B_API_KEY_FORMAT");
+      } else {
+        expect(requests).toBe(1);
+        expect(authorization).toBe(apiKey);
+        expect(result.stderr).toContain(`HTTP ${status}`);
+      }
+    } finally {
+      server.close();
     }
   });
 

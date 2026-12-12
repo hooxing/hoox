@@ -83,6 +83,8 @@ E2B 构建系统会自动注入官方 `envd`。`providers/e2b/build.mjs` 会自�
 
 E2B 在自己的构建环境拉取 GHCR 镜像。使用匿名拉取时，两份 GHCR 包必须公开。GHCR 首次创建的包默认为私有，管理员可以在首次推送后将两包设为公开，再重跑失败的发布任务。保持私有时，在触发前设置仓库 secrets `E2B_REGISTRY_USERNAME` 与 `E2B_REGISTRY_PASSWORD`，其中密码为对两份镜像有读取权限的经典 PAT（`read:packages`）。已存在的包若拒绝推送，在包设置中授予 `hooxing/hoox` 的 Actions 写权限。GitHub 提供的任务令牌用于推送，私有镜像拉取使用单独的只读凭据。
 
+注册步骤会在日志中标出申请构建、提交镜像定义或远端构建阶段。收到 `E2B_API_KEY_FORMAT` 时，从 E2B 的 API Keys 页面复制 `e2b_` 开头的 Key。HTTP 401 时检查 Key 是否有效，HTTP 403 时检查目标团队和模板构建权限。收到 `E2B_IMAGE_PULL_FAILED` 时核对 digest 和 GHCR 拉取权限。其他远端构建失败可以在 E2B 控制台查看对应 alias 的构建记录。
+
 #### 从自行推送的 OCI 镜像注册
 
 先在仓库根目录运行 `corepack pnpm install --frozen-lockfile`，安装注册脚本使用的 `@hoox/sandbox` SDK 版本。构建并推送 `linux/amd64` 统一基础镜像（ARM 宿主机加 `--platform linux/amd64`），再通过 E2B Build System 2.0 注册模板：

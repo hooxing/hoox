@@ -275,7 +275,7 @@ mock_sudo() {
   local bootstrap="$FIXTURE_ROOT/nginx-bootstrap"
   local token="$FIXTURE_ROOT/nginx-token"
   local https="$FIXTURE_ROOT/nginx-https"
-  local source target
+  local source target pid_path pid_dir
   case "$1:$2" in
     test:-f)
       case "$3" in
@@ -292,6 +292,13 @@ mock_sudo() {
       ;;
     nginx:-t)
       if [[ "${3:-}" == -c ]]; then
+        if [[ "$MOCK_MODE" == protected-regular ]]; then
+          pid_path="$(sed -n 's/^pid "\([^"]*\)";/\1/p' "$4")"
+          pid_dir="${pid_path%/*}"
+          [[ -d "$pid_dir" && "$pid_dir" != "$TMPDIR" && ! -e "$pid_path" ]] || return 77
+          : >"$pid_path"
+          printf 'nginx preflight pid\n' >>"$MOCK_LOG"
+        fi
         [[ "$MOCK_MODE" != nginx-preflight-failure ]]
       fi ;;
     cat:*/hoox-demo.conf) command cat "$configuration" ;;
@@ -311,6 +318,10 @@ mock_sudo() {
         command cp "$source" "$token"
       else
         [[ "$3" == "$(id -u)" && "$5" == "$(id -g)" ]] || return 1
+        if [[ "$MOCK_MODE" == protected-regular ]]; then
+          [[ -d "${target%/*}" && "${target%/*}" != "$TMPDIR" && ! -e "$target" ]] || return 77
+          printf 'nginx backup destination\n' >>"$MOCK_LOG"
+        fi
         command install -m "$7" "$source" "$target"
       fi ;;
     install:-m)

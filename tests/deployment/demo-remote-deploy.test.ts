@@ -258,6 +258,14 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
   });
 
+  it("fs.protected_regular=2 时 Nginx PID 和备份写入私有目录内的未创建文件", () => {
+    const result = deploy("protected-regular");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toContain("nginx preflight pid\n");
+    expect(result.log.match(/^nginx backup destination$/gmu)).toHaveLength(3);
+    expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
+  });
+
   it.each([
     ["api.env", "DEMO_PUBLIC_ORIGIN", "https://hoox.aisay.cc"],
     ["admin-control.env", "DEMO_PUBLIC_ORIGIN", "https://hooxing.cv"],
@@ -321,6 +329,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readFileSync(join(result.root, "shared/api.env"), "utf8")).toBe(
       "DEMO_PUBLIC_ORIGIN=https://hoox.aisay.cc\n",
     );
+    expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
   });
 
   it("生成两张 TLS 证书共用的路由并逐个核对公网别名", () => {

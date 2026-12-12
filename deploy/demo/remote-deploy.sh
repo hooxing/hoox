@@ -54,6 +54,7 @@ forward_repair="$shared_dir/forward-repair-required"
 temporary_files=()
 candidate_took_over=false
 nginx_configuration_touched=false
+nginx_scratch_dir=""
 nginx_previous_configuration=""
 nginx_bootstrap_configuration=""
 nginx_previous_admin_token=""
@@ -309,15 +310,21 @@ wait_worker_started() {
 }
 
 cleanup() {
+  local cleanup_failed=false
   if (( ${#temporary_files[@]} > 0 )) && ! rm -f -- "${temporary_files[@]}"; then
+    cleanup_failed=true
+  fi
+  if [[ -n "$nginx_scratch_dir" ]] && ! rm -rf -- "$nginx_scratch_dir"; then
+    cleanup_failed=true
+  fi
+  if [[ "$cleanup_failed" == true ]]; then
     echo "Demo 发布临时文件清理失败，请检查临时目录与 shared 目录中残留的受限文件" >&2
   fi
 }
 
 backup_nginx_configuration() {
-  local source="$1" backup
+  local source="$1" backup="$nginx_scratch_dir/$2"
   if sudo test -f "$source"; then
-    new_temporary_file backup || return 1
     # sudo 可能审计标准输出；令牌等配置只在文件之间复制。
     sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "$source" "$backup" || return 1
     printf -v "$2" '%s' "$backup"
@@ -420,7 +427,8 @@ new_temporary_file nginx_https_candidate
 new_temporary_file admin_token_candidate
 new_temporary_file nginx_preflight
 new_temporary_file nginx_preflight_https
-new_temporary_file nginx_preflight_pid
+# root 在私有目录内创建 PID 和备份，避免在粘滞目录中打开其他用户预建的文件。
+nginx_scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/hoox-demo-preflight.XXXXXX")"
 printf -v host_map '%s $host; ' "${hosts[@]}"
 sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@CERT_HOSTS@@/${certificate_hosts[*]}/g" \
   -e "s/@@HOST_MAP@@/$host_map/g" -e "s/@@BACKUP_DOMAIN@@/$backup_domain/g" \
@@ -432,7 +440,7 @@ printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN
 sed "s|include $nginx_admin_token;|include \"$admin_token_candidate\";|g" \
   "$nginx_https_candidate" >"$nginx_preflight_https"
 {
-  printf 'error_log stderr;\npid "%s";\nevents {}\nhttp {\n  access_log off;\n' "$nginx_preflight_pid"
+  printf 'error_log stderr;\npid "%s/nginx.pid";\nevents {}\nhttp {\n  access_log off;\n' "$nginx_scratch_dir"
   sed "s|include $nginx_https;|include \"$nginx_preflight_https\";|g" "$nginx_candidate"
   printf '}\n'
 } >"$nginx_preflight"

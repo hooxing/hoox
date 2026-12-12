@@ -30,6 +30,11 @@ function bypassInternalApi(request: IncomingMessage): false | undefined {
 export default defineConfig(() => {
   return {
     base: "/admin/",
+    experimental: {
+      renderBuiltUrl(_filename, { hostType }) {
+        return hostType === "html" ? undefined : { relative: true };
+      },
+    },
     plugins: [
       react(),
       {

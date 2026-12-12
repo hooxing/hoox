@@ -38,7 +38,7 @@
 
 ### Demo 公网入口
 
-官网主地址为 `https://hooxing.cv`，用户端入口为 `https://app.hooxing.cv`，后台入口为 `https://admin.hooxing.cv`。两个应用入口在各自域名内跳转到现有的 `/app` 和 `/admin/` 路由。`www.hooxing.cv` 和 `hoox.hooxing.cv` 也提供官网，备用域名 `https://hoox.aisay.cc` 保留同站路径。各域名独立建立浏览器登录态。
+官网主地址为 `https://hooxing.cv`，`www.hooxing.cv` 和 `hoox.hooxing.cv` 也提供官网。`https://app.hooxing.cv/` 直接提供用户端，例如 `/threads/<id>` 和 `/join`。`https://admin.hooxing.cv/` 直接提供后台，例如 `/agent-definitions` 和 `/runs`。两个应用子域名上的旧 `/app` 和 `/admin/` 链接通过 308 转到对应子域名的去前缀地址，保留查询参数。备用域名 `https://hoox.aisay.cc` 和默认自托管保留同站路径。各域名独立建立浏览器登录态。
 
 主域名和四个子域名使用 `/etc/letsencrypt/live/hooxing.cv/` 的 `fullchain.pem` 和 `privkey.pem`。备用域名使用 `/etc/letsencrypt/live/hoox.aisay.cc/` 的同名文件。证书续期后重载 Nginx。已启用第三方登录时，在供应商侧登记各登录域名的 `/api/auth/callback/<provider>` 回调。
 
@@ -51,7 +51,7 @@
 
 使用本机 path-style MinIO 时，`S3_PUBLIC_ENDPOINT` 可以使用任一已列出的 Demo HTTPS origin，下载按访问域名签名。使用外部 S3 或 OSS 时，沿用对象存储提供的 `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`、`S3_FORCE_PATH_STYLE` 和桶配置，外部下载地址按配置的对象存储域名签名。
 
-切换前，将候选版本的 `deploy/demo/` 放入 `/opt/hoox-demo/releases/domain-preflight/`，将线上 `shared/*.env` 复制到受限的暂存目录并填写上表。使用发布账号运行以下预检。成功后备份并替换线上两个 env 文件，再合并触发部署，运行中的容器由发布流程接管。
+切换前，将候选版本的 `deploy/demo/` 放入 `/opt/hoox-demo/releases/domain-preflight/`，将线上 `shared/*.env` 复制到受限的暂存目录，核对上表。使用发布账号运行以下预检。若暂存值有调整，预检通过后备份并更新对应 env 文件。发布工作流安装 Nginx 配置，应用根挂载无需新增环境变量或手工修改 Nginx。
 
 ```sh
 RELEASE_ID=domain-preflight HOOX_DEMO_DOMAIN=hooxing.cv \
@@ -59,7 +59,7 @@ RELEASE_ID=domain-preflight HOOX_DEMO_DOMAIN=hooxing.cv \
   --preflight-only /opt/hoox-demo/shared-domain-staging
 ```
 
-发布时会再次核对域名配置、证书链和 Nginx 候选配置，失败即停止。切换后从服务器回环验证各域名入口、内部路由隔离和后台鉴权。页面链接配置见 [Web 构建与部署说明](../../runtime-ts/apps/web/README.md)。
+发布时会再次核对域名配置、证书链以及根挂载和原入口两套 Nginx 候选配置，失败即停止。首次切换会保留旧入口，待静态服务回环检查确认可提供根挂载页面后再启用永久跳转。切换后从服务器回环验证各域名入口、旧链接跳转、内部路由隔离和后台鉴权。页面链接配置见 [Web 构建与部署说明](../../runtime-ts/apps/web/README.md)。
 
 ## 秘密分片与共享密钥
 

@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { useBranding, BrandLogo } from "@hoox/ui-theme/branding";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
+import { adminBasePath, publicSiteHref } from "./site-route.js";
 
 type InstallationStatus = { initialized: boolean; setupTokenRequired: boolean };
 
@@ -132,7 +133,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
         },
       );
       storeAdminSession(session);
-      if (!status.initialized) window.location.assign(`${import.meta.env.BASE_URL}models?setup=1`);
+      if (!status.initialized) window.location.assign(`${adminBasePath}models?setup=1`);
       else setAuthenticated(true);
     } catch (reason) {
       setError(errorNotice(reason, adminNotice("actionFailed")));
@@ -145,14 +146,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
     <main className="installation-page">
       <section className="installation-card" aria-labelledby="installation-title">
         <div className="installation-topbar">
-          <a
-            className="installation-brand"
-            href={
-              import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
-                ? import.meta.env.BASE_URL
-                : "/admin/"
-            }
-          >
+          <a className="installation-brand" href={publicSiteHref()}>
             <BrandLogo src={HOOX_APP_ICON_PATH} showName={false} alt="" />
             <span>{branding.productName}</span>
           </a>

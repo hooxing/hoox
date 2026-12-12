@@ -193,12 +193,18 @@ test("切换会话清除上一会话的文件活动和快速恢复占位", async
   const { unexpected } = await mockWorkspace(page);
   await expect(page.locator(".run-progress-primary").getByText("正在生成文件")).toBeVisible();
   await page.getByRole("button", { name: cleanThread.title, exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/threads\/thread_clean$/u);
   await expect(page.getByRole("heading", { name: cleanThread.title })).toBeVisible();
   await expect(page.getByText("从一个明确的目标开始")).toHaveCount(0);
   await expect(page.locator(".conversation-empty")).toHaveCount(0);
   await expect(page.getByText("正在生成文件")).toHaveCount(0);
   await expect(page.getByText("正在恢复最新运行…")).toHaveCount(0);
   await capture(page, "02-switch-thread-clean");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: cleanThread.title })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app$/u);
+  await expect(page.getByRole("heading", { name: cleanThread.title })).toHaveCount(0);
   expect(unexpected).toEqual([]);
 });
 
@@ -213,6 +219,7 @@ test("欢迎区不展示创建到选择器，通过侧栏团队新增对话入�
   await page.getByRole("textbox", { name: "发送给 Hoox 的任务" }).fill(teamThread.title);
   await page.getByRole("button", { name: "发送任务", exact: true }).click();
   await expect(page.getByRole("heading", { name: teamThread.title })).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/threads\/thread_team_new\?team=tenant_fixture_team$/u);
   expect(requests.filter((request) => request.path.startsWith("POST "))).toEqual([
     { path: "POST /api/v1/threads", tenant: team.id },
     { path: "POST /api/v1/threads/thread_team_new/inputs", tenant: team.id },

@@ -861,5 +861,6 @@ export const en = {
   toolFileBusy: "Another operation is editing this file.",
   skillUnavailable: "This skill is unavailable.",
   skillContextLimit: "The skill is too large to load into context.",
+  publicSite: "Website",
   platformLinks: "Platform links",
 } satisfies Record<keyof typeof zhCN, MessagePattern>;

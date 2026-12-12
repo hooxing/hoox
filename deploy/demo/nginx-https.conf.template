@@ -1,6 +1,7 @@
     server_tokens off;
     ssl_protocols TLSv1.2 TLSv1.3;
     absolute_redirect off;
+    expires $hoox_demo_redirect_expires;
 
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header Content-Security-Policy "frame-ancestors 'self'" always;
@@ -21,6 +22,8 @@
     }
 
     location = /admin {
+        if ($hoox_demo_admin_redirect != "") { return 308 $hoox_demo_admin_redirect; }
+        if ($hoox_demo_mount != "") { return 404; }
         return 308 https://$hoox_demo_host/admin/;
     }
 
@@ -36,8 +39,12 @@
     }
 
     location ^~ /admin/ {
+        if ($hoox_demo_admin_redirect != "") { return 308 $hoox_demo_admin_redirect; }
+        if ($hoox_demo_mount != "") { return 404; }
         proxy_pass http://127.0.0.1:4174/;
         proxy_http_version 1.1;
+        proxy_set_header X-Hoox-Mount "";
+        proxy_set_header X-Hoox-Public-Origin $hoox_demo_site_origin;
         proxy_set_header X-Hoox-User-Origin $hoox_demo_user_origin;
         proxy_set_header X-Hoox-Admin-Origin "";
         proxy_set_header Host $hoox_demo_host;
@@ -47,11 +54,11 @@
     }
 
     location = /trajectory {
-        return 308 https://$hoox_demo_host/admin/runs;
+        return 308 $hoox_demo_trajectory_target$is_args$args;
     }
 
     location ^~ /trajectory/ {
-        return 308 https://$hoox_demo_host/admin/runs;
+        return 308 $hoox_demo_trajectory_target$is_args$args;
     }
 
     location ^~ /v1/admin/ {
@@ -104,6 +111,14 @@
         return 404;
     }
 
+    location = /v1 {
+        return 404;
+    }
+
+    location /v1/ {
+        return 404;
+    }
+
     location ^~ /api/internal/ {
         default_type text/plain;
         return 404 "Hoox internal route blocked\n";
@@ -131,11 +146,13 @@
     }
 
     location / {
+        if ($hoox_demo_workspace_redirect != "") { return 308 $hoox_demo_workspace_redirect; }
         if ($hoox_demo_root_redirect != "") {
             return 302 https://$hoox_demo_host$hoox_demo_root_redirect$is_args$args;
         }
-        proxy_pass http://127.0.0.1:4173;
+        proxy_pass http://127.0.0.1:$hoox_demo_static_port;
         proxy_http_version 1.1;
+        proxy_set_header X-Hoox-Mount $hoox_demo_mount;
         proxy_set_header X-Hoox-Public-Origin https://@@DOMAIN@@;
         proxy_set_header X-Hoox-User-Origin $hoox_demo_user_origin;
         proxy_set_header X-Hoox-Admin-Origin $hoox_demo_admin_origin;

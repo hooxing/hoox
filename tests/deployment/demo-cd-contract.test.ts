@@ -36,7 +36,9 @@ describe("Demo 持续部署契约", () => {
     const script = source("deploy/demo/remote-deploy.sh");
     const domainValidation = script.indexOf('[[ ! "$domain" =~');
     const bucketValidation = script.indexOf('[[ ! "$bucket" =~');
-    const reservedValidation = script.indexOf("api|admin|trajectory");
+    const reservedValidation = script.indexOf(
+      "api|v1|app|admin|threads|join|assets|brand|licenses|trajectory",
+    );
     const render = script.indexOf('sed -e "s/@@DOMAIN@@/$domain/g"');
     expect(domainValidation).toBeGreaterThan(0);
     expect(bucketValidation).toBeGreaterThan(domainValidation);
@@ -411,24 +413,25 @@ describe("Demo 持续部署契约", () => {
     const site = source("deploy/demo/nginx.conf.template");
     expect(site).toContain("default @@DOMAIN@@;");
     expect(site).toContain("return 301 https://$hoox_demo_host$request_uri;");
-    expect(site).toContain("app.hooxing.cv:/ /app;");
-    expect(site).toContain("admin.hooxing.cv:/ /admin/;");
+    expect(site).toContain("app.hooxing.cv workspace;");
+    expect(site).toContain("admin.hooxing.cv admin;");
+    expect(nginx).toContain("proxy_pass http://127.0.0.1:$hoox_demo_static_port;");
+    expect(nginx).toContain("proxy_set_header X-Hoox-Mount $hoox_demo_mount;");
+    expect(nginx).toContain("return 308 $hoox_demo_workspace_redirect;");
+    expect(nginx).toContain("return 308 $hoox_demo_admin_redirect;");
     expect(nginx).toContain(
       "return 302 https://$hoox_demo_host$hoox_demo_root_redirect$is_args$args;",
     );
     expect(upload).toContain("proxy_set_header Host $hoox_demo_host;");
     expect(nginx).not.toMatch(/proxy_set_header Host (?:\$http_host|\$host|@@DOMAIN@@);/u);
-    expect(nginx).toContain(
-      "location = /admin {\n        return 308 https://$hoox_demo_host/admin/;",
-    );
-    expect(nginx).toContain("return 308 https://$hoox_demo_host/admin/runs;");
+    expect(nginx).toContain("return 308 https://$hoox_demo_host/admin/;");
     const bucket = nginx.split("location ^~ /@@BUCKET@@/ {")[1]?.split("\n    }")[0];
     expect(bucket).toContain("proxy_set_header Host $hoox_demo_host;");
     expect(nginx).toContain("location ^~ /@@BUCKET@@/");
     expect(nginx).toContain("location ^~ /admin/");
     expect(nginx).toContain("location ^~ /v1/admin/");
     expect(nginx).toContain("location = /trajectory");
-    expect(nginx).toContain("return 308 https://$hoox_demo_host/admin/runs;");
+    expect(nginx).toContain("return 308 $hoox_demo_trajectory_target$is_args$args;");
     expect(nginx).toContain("location ^~ /trajectory/");
     expect(nginx).not.toContain("auth_basic");
     expect(nginx).toContain("location = /_hoox_demo_admin_access");

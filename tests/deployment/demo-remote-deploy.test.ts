@@ -349,10 +349,12 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       const host = new URL(origin).hostname;
       expect(site).toContain(`${host} $host;`);
       expect(result.log).toContain(`ingress http://${host}/\n`);
+      const legacyPaths = ["app.hooxing.cv", "admin.hooxing.cv"].includes(host)
+        ? ["/app/threads/thread_probe?mode=root", "/admin/runs?mode=root"]
+        : ["/app", "/admin/"];
       for (const path of [
         "/",
-        "/app",
-        "/admin/",
+        ...legacyPaths,
         "/api/ready",
         "/v1/admin/control/overview",
         "/api/api/auth/sign-out",
@@ -368,6 +370,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   it.each([
     ["alias-tls-failure", "TLS 或内部路由隔离检查未通过：www.hooxing.cv"],
     ["alias-root-failure", "HTTPS 根入口与预期不符：app.hooxing.cv"],
+    ["root-mount-failure", "静态服务根挂载检查失败：workspace"],
   ])("别名自检失败时恢复当前站点与共用路由（%s）", (mode, diagnostic) => {
     const result = deploy(mode);
     expect(result.status).toBe(1);

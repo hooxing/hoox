@@ -42,9 +42,10 @@ const robots = join(root, "robots.txt");
 const sitemap = join(root, "sitemap.xml");
 const workspace = join(root, "workspace.html");
 const hasWorkspace = existsSync(workspace);
+const manifest = join(root, "manifest.webmanifest");
 const crawlerFiles = new Set(["/robots.txt", "/sitemap.xml"]);
 
-function resolveRequestPath(url) {
+function resolveRequestPath(url, rootMount) {
   const pathname = decodeURIComponent(url.pathname);
   const relative = normalize(pathname).replace(/^[/\\]+/u, "");
   const candidate = resolve(root, relative);
@@ -54,6 +55,19 @@ function resolveRequestPath(url) {
     !candidate.startsWith(`${root}\\`)
   ) {
     return undefined;
+  }
+  if (rootMount) {
+    // 深链回退只处理页面。缺失的构建资源必须返回 404，浏览器才能正确报告加载失败。
+    if (/^\/(?:assets|brand|licenses)\//u.test(`/${relative}`)) {
+      return existsSync(candidate) && statSync(candidate).isFile() ? candidate : undefined;
+    }
+    if (!hasWorkspace) return !extname(relative) || candidate === index ? index : undefined;
+    if (url.pathname === "/workspace.webmanifest") return manifest;
+    return /^(?:\/|\/join\/?|\/threads\/[A-Za-z0-9][A-Za-z0-9_-]{2,127}\/?|\/workspace\.html)$/u.test(
+      url.pathname,
+    )
+      ? workspace
+      : undefined;
   }
   const isZhLandingPath = url.pathname === "/" || url.pathname === "/index.html";
   const isEnLandingPath =
@@ -87,11 +101,17 @@ const server = createServer(async (request, response) => {
     response.writeHead(405, { Allow: "GET, HEAD" }).end();
     return;
   }
+  // 静态服务只信任回环代理覆盖的部署配置头。
+  const fromLoopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+    request.socket.remoteAddress,
+  );
+  const rootMount =
+    fromLoopback && request.headers["x-hoox-mount"] === (hasWorkspace ? "workspace" : "admin");
   let parsedUrl;
   let path;
   try {
     parsedUrl = new URL(request.url ?? "/", "http://127.0.0.1");
-    if (hasEnLanding && parsedUrl.pathname === "/en") {
+    if (!rootMount && hasEnLanding && parsedUrl.pathname === "/en") {
       if (hasWorkspace && (await userAppClosed(apiOrigin))) {
         response.writeHead(404, { "Cache-Control": "no-store" }).end();
         return;
@@ -99,7 +119,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(308, { Location: `/en/${parsedUrl.search}` }).end();
       return;
     }
-    path = resolveRequestPath(parsedUrl);
+    path = resolveRequestPath(parsedUrl, rootMount);
   } catch {
     response.writeHead(400).end();
     return;
@@ -115,9 +135,12 @@ const server = createServer(async (request, response) => {
   }
   const extension = extname(path).toLowerCase();
   const isCrawlerFile = path === robots || path === sitemap;
+  const isRootManifest = rootMount && path === manifest;
   response.writeHead(200, {
     "Cache-Control":
-      extension === ".html" || isCrawlerFile ? "no-cache" : "public, max-age=31536000, immutable",
+      extension === ".html" || isCrawlerFile || isRootManifest
+        ? "no-cache"
+        : "public, max-age=31536000, immutable",
     "Content-Type": mimeTypes.get(extension) ?? "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
   });
@@ -125,12 +148,7 @@ const server = createServer(async (request, response) => {
     response.end();
     return;
   }
-  // 静态服务只信任回环代理覆盖的部署配置头。
-  const fromLoopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
-    request.socket.remoteAddress,
-  );
-  const origin =
-    hasWorkspace && fromLoopback && parseSiteOrigin(request.headers["x-hoox-public-origin"]);
+  const origin = fromLoopback && parseSiteOrigin(request.headers["x-hoox-public-origin"]);
   const userOrigin = fromLoopback && parseSiteOrigin(request.headers["x-hoox-user-origin"]);
   const adminOrigin = fromLoopback && parseSiteOrigin(request.headers["x-hoox-admin-origin"]);
   if (
@@ -145,22 +163,25 @@ const server = createServer(async (request, response) => {
     response.end(html);
     return;
   }
-  if (path === workspace && adminOrigin) {
-    response.end(
-      readFileSync(path, "utf8").replace(
-        'name="hoox-admin-origin" content=""',
-        `name="hoox-admin-origin" content="${adminOrigin}"`,
-      ),
-    );
+  if (path === workspace || (!hasWorkspace && path === index)) {
+    let html = readFileSync(path, "utf8");
+    if (origin && (rootMount || !hasWorkspace))
+      html = injectMeta(html, "hoox-public-origin", origin);
+    if (path === workspace && adminOrigin)
+      html = injectMeta(html, "hoox-admin-origin", adminOrigin);
+    if (!hasWorkspace && userOrigin) html = injectMeta(html, "hoox-user-origin", userOrigin);
+    if (rootMount) {
+      html = injectMeta(html, "hoox-root-mount", "1");
+      // Vite 的分包依赖使用相对 URL，只有 HTML 中的首批资源要切换前缀。
+      html = hasWorkspace
+        ? html.replace('href="/manifest.webmanifest"', 'href="/workspace.webmanifest"')
+        : html.replace(/\b(href|src)="\/admin\//gu, '$1="/');
+    }
+    response.end(html);
     return;
   }
-  if (!hasWorkspace && path === index && userOrigin) {
-    response.end(
-      readFileSync(path, "utf8").replace(
-        'name="hoox-user-origin" content=""',
-        `name="hoox-user-origin" content="${userOrigin}"`,
-      ),
-    );
+  if (isRootManifest) {
+    response.end(JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), start_url: "/" }));
     return;
   }
   if (origin) {
@@ -176,6 +197,10 @@ const server = createServer(async (request, response) => {
   }
   createReadStream(path).pipe(response);
 });
+
+function injectMeta(html, name, content) {
+  return html.replace(`name="${name}" content=""`, `name="${name}" content="${content}"`);
+}
 
 server.listen(port, host, () => {
   console.info(`Hoox Demo Web 已监听 ${host}:${server.address().port}`);

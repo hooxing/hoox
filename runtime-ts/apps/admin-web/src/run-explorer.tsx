@@ -1,3 +1,4 @@
+import { adminBasePath } from "./site-route.js";
 import { Identifier } from "./identifier.js";
 import { operationDetail } from "./admin-error-message.js";
 import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
@@ -1320,7 +1321,7 @@ export function RunExplorerDetail({
                 {formatCount(usageMetrics.totalTokens, t)} Token
               </span>
               <a
-                href={`${import.meta.env.BASE_URL}runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`}
+                href={`${adminBasePath}runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`}
               >
                 {t("fullRunRecord")}
               </a>

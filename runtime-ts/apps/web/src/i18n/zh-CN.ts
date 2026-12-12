@@ -805,5 +805,6 @@ export const zhCN = {
   toolFileBusy: "文件正在编辑。",
   skillUnavailable: "技能暂不可用。",
   skillContextLimit: "技能内容超过上下文限制。",
+  publicSite: "官网",
   platformLinks: "平台链接",
 } as const;

@@ -1,3 +1,4 @@
+import { adminEntryHref, publicSiteHref } from "./site-route.js";
 import { message, useWorkspaceCopy, type Message, zh } from "./i18n/copy.js";
 import { LanguageSwitch } from "@hoox/ui-theme/locale";
 import { BrandingFooter, BrandLogo, useBranding } from "@hoox/ui-theme/branding";
@@ -452,13 +453,14 @@ export function AccountAccess({
     <main className="account-access-shell">
       <section className="account-access-card" aria-labelledby="account-access-title">
         <div className="account-access-topbar">
-          <BrandLogo
-            showName={false}
-            className="account-access-brand"
-            src={HOOX_APP_ICON_PATH}
-            alt=""
-            aria-hidden="true"
-          />
+          <a href={publicSiteHref()} aria-label={t("publicSite")} title={t("publicSite")}>
+            <BrandLogo
+              showName={false}
+              className="account-access-brand"
+              src={HOOX_APP_ICON_PATH}
+              alt=""
+            />
+          </a>
           <LanguageSwitch />
         </div>
         <div className="account-access-heading">
@@ -716,13 +718,6 @@ export function AccountAccess({
       </section>
     </main>
   );
-}
-
-function adminEntryHref(): string {
-  const origin =
-    typeof document !== "undefined" &&
-    document.head.querySelector<HTMLMetaElement>('meta[name="hoox-admin-origin"]')?.content;
-  return origin ? `${origin}/` : "/admin/start";
 }
 
 export function AccountMenu({

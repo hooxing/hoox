@@ -144,6 +144,7 @@ function mount(
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.history.replaceState(null, "", "/app");
   window.localStorage.clear();
   window.sessionStorage.clear();
   persistAccountSession(window.localStorage, developmentSession);

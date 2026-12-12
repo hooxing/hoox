@@ -28,7 +28,7 @@ source_revision: c82f95bc9d46711013adb11f692bcd915f559ce0
 | **Quick look** at a sheet | `markitdown file.xlsx` — `## SheetName` per sheet; reads `.xlsm` too. No cell coordinates, so don't plan edits from it |
 | **Read** a model (formulas *and* values) | two `load_workbook` passes — see gotchas |
 
-> `openpyxl`, `pandas`, and `markitdown` are preinstalled — do not run `pip install` first; write the script and import directly. Only if an import fails (or the `markitdown` command is missing): `pip install` the missing package.
+直接导入预装库。`markitdown` 不可用时可以用 `openpyxl` 读取工作簿。缺少当前任务所需的依赖且没有可用替代时，说明缺项并请部署者更新模板。
 
 > Script paths below are relative to this skill's directory.
 
@@ -116,4 +116,4 @@ lone edited cell mid-row is the commonest silent error · guard denominators tha
 
 ## Dependencies
 
-`openpyxl`, `pandas`, `markitdown` (pip, preinstalled — install only if an import fails or the command is missing) · LibreOffice (`soffice`, auto-configured for sandboxed environments via `scripts/office/soffice.py`)
+`openpyxl`、`pandas`、`matplotlib`、`markitdown` · LibreOffice（`scripts/office/soffice.py` 会设置所需的沙箱参数）

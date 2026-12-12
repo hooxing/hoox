@@ -96,17 +96,13 @@ shared_value() {
 }
 
 verify_public_configuration() {
-  local file origin trusted host
+  local file origin trusted host s3_endpoint public_endpoint
   for file in api.env admin-control.env; do
     if [[ "$(shared_value "$file" DEMO_PUBLIC_ORIGIN)" != https://app.hooxing.cv ]]; then
       echo "Demo $file 的 DEMO_PUBLIC_ORIGIN 必须为 https://app.hooxing.cv" >&2
       return 1
     fi
   done
-  if [[ "$(shared_value api.env S3_PUBLIC_ENDPOINT)" != "https://$domain" ]]; then
-    echo "Demo api.env 的 S3_PUBLIC_ENDPOINT 必须为 https://$domain" >&2
-    return 1
-  fi
   trusted="$(shared_value api.env BETTER_AUTH_TRUSTED_ORIGINS)"
   for host in "${hosts[@]}"; do
     if [[ ",$trusted," != *",https://$host,"* ]]; then
@@ -122,6 +118,16 @@ verify_public_configuration() {
       return 1
     fi
   done
+  # 只有接入 Nginx 本机对象桶路由的 MinIO 需要使用 Demo 域名。
+  s3_endpoint="$(shared_value api.env S3_ENDPOINT)"
+  if [[ "${s3_endpoint%/}" == http://127.0.0.1:19000 && "$(shared_value api.env S3_FORCE_PATH_STYLE)" == true ]]; then
+    public_endpoint="$(shared_value api.env S3_PUBLIC_ENDPOINT)"
+    origin="${public_endpoint%/}"
+    if [[ ! "$origin" =~ ^https://[a-z0-9.-]+$ || ",$trusted," != *",$origin,"* ]]; then
+      echo "Demo api.env 的本机 MinIO S3_PUBLIC_ENDPOINT 必须使用已配置的 Demo HTTPS origin" >&2
+      return 1
+    fi
+  fi
 }
 if ! verify_public_configuration; then
   exit 2

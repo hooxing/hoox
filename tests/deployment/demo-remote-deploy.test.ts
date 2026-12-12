@@ -57,7 +57,9 @@ const webhookFiles = {
     "DATABASE_WEBHOOK_DISPATCHER_ROLE=hoox_demo_webhook_dispatcher\nDATABASE_TRAJECTORY_DIRECTORY_ROLE=trajectory_directory\n",
   api: [
     demoPublicOrigin.trimEnd(),
+    "S3_ENDPOINT=http://127.0.0.1:19000",
     "S3_PUBLIC_ENDPOINT=https://hooxing.cv",
+    "S3_FORCE_PATH_STYLE=true",
     `BETTER_AUTH_TRUSTED_ORIGINS=${publicOrigins.join(",")}`,
     `WEBHOOK_SECRET_ENCRYPTION_KEY=${webhookKey}`,
     "",
@@ -259,7 +261,8 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   it.each([
     ["api.env", "DEMO_PUBLIC_ORIGIN", "https://hoox.aisay.cc"],
     ["admin-control.env", "DEMO_PUBLIC_ORIGIN", "https://hooxing.cv"],
-    ["api.env", "S3_PUBLIC_ENDPOINT", "https://hoox.aisay.cc"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "https://other.example.invalid"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "https://hooxing.cv,https://www.hooxing.cv"],
     ["api.env", "BETTER_AUTH_TRUSTED_ORIGINS", publicOrigins.slice(0, -1).join(",")],
     ["api.env", "BETTER_AUTH_TRUSTED_ORIGINS", `${publicOrigins.join(",")},https://*.hooxing.cv`],
     [
@@ -275,6 +278,27 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.stderr).toContain(key);
     expect(result.log).toBe("");
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+  });
+
+  it("同源 MinIO 公开入口允许使用任一 Demo 域名", () => {
+    const apiEnv = webhookFiles.api.replace(
+      "S3_PUBLIC_ENDPOINT=https://hooxing.cv",
+      "S3_PUBLIC_ENDPOINT=https://hoox.aisay.cc",
+    );
+    const result = deploy("success", undefined, { "api.env": apiEnv });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("外部 OSS 的 virtual-hosted 配置通过部署预检并原样交给 API", () => {
+    const ossEndpoint = "https://s3.oss-ap-northeast-2.aliyuncs.com";
+    const apiEnv = webhookFiles.api
+      .replace("S3_ENDPOINT=http://127.0.0.1:19000", `S3_ENDPOINT=${ossEndpoint}`)
+      .replace("S3_PUBLIC_ENDPOINT=https://hooxing.cv", `S3_PUBLIC_ENDPOINT=${ossEndpoint}`)
+      .replace("S3_FORCE_PATH_STYLE=true", "S3_FORCE_PATH_STYLE=false");
+    const configuration = `${apiEnv}S3_BUCKET=demo-fixture\n`;
+    const result = deploy("success", undefined, { "api.env": configuration });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(result.root, "shared/api.env"), "utf8")).toBe(configuration);
   });
 
   it("可以在更新线上共享配置前仅预检暂存文件", () => {

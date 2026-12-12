@@ -3,19 +3,18 @@ import { ApiFailure } from "./service.js";
 
 export function demoDownloadBlobsByHost(input: {
   readonly publicEndpoint: string;
-  readonly publicOrigin: string;
   readonly trustedOrigins: readonly string[];
   readonly create: (publicEndpoint: string) => BlobStore;
 }): (host: string | undefined) => BlobStore | undefined {
   const endpoint = new URL(input.publicEndpoint);
   const aliases = new Map(
-    input.trustedOrigins
-      .map((origin) => new URL(origin))
-      .filter(
-        (origin) => origin.origin !== input.publicOrigin && endpoint.origin === input.publicOrigin,
-      )
-      .map((origin) => [origin.host, origin] as const),
+    input.trustedOrigins.map((origin) => {
+      const url = new URL(origin);
+      return [url.host, url] as const;
+    }),
   );
+  if (aliases.get(endpoint.host)?.origin !== endpoint.origin) return () => undefined;
+  aliases.delete(endpoint.host);
   const stores = new Map<string, BlobStore>();
   return (host) => {
     if (host === undefined) return undefined;

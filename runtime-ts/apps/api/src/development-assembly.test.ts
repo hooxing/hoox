@@ -224,4 +224,49 @@ describe("开发 API 默认装配", () => {
       await running.close();
     }
   });
+
+  it.each([
+    { endpoint: "https://hoox.example.invalid", pathStyle: true, signForAlias: true },
+    { endpoint: "https://oss.example.invalid", pathStyle: true, signForAlias: false },
+    { endpoint: "https://oss.example.invalid", pathStyle: false, signForAlias: false },
+  ])(
+    "公开 Demo 根据存储入口与寻址方式选择签名域名（$endpoint，$pathStyle）",
+    async ({ endpoint, pathStyle, signForAlias }) => {
+      const running = await startApiProcess({
+        environment: {
+          ...developmentEnvironment(),
+          DEV_AUTH_ENABLED: "false",
+          DEMO_PUBLIC_ACCESS_ENABLED: "true",
+          DEMO_ADMIN_USER_ID: "user_demo_admin",
+          DEMO_PUBLIC_ORIGIN: "https://app.example.invalid",
+          BETTER_AUTH_TRUSTED_ORIGINS: "https://app.example.invalid,https://hoox.example.invalid",
+          S3_ENDPOINT: signForAlias ? "http://127.0.0.1:19000" : endpoint,
+          S3_PUBLIC_ENDPOINT: endpoint,
+          S3_FORCE_PATH_STYLE: String(pathStyle),
+        },
+      });
+
+      try {
+        const dependencies = mocks.createApiApp.mock.calls[0]?.[0] as {
+          readonly downloadBlobsByHost?: (host: string) => unknown;
+        };
+        const store = dependencies.downloadBlobsByHost?.("app.example.invalid");
+        if (signForAlias) {
+          expect(store).toBeDefined();
+          expect(mocks.createS3BlobStore).toHaveBeenLastCalledWith(
+            expect.objectContaining({ publicEndpoint: "https://app.example.invalid/" }),
+            expect.anything(),
+          );
+        } else {
+          expect(store).toBeUndefined();
+          expect(mocks.createS3BlobStore).toHaveBeenLastCalledWith(
+            expect.objectContaining({ publicEndpoint: endpoint, forcePathStyle: pathStyle }),
+            expect.anything(),
+          );
+        }
+      } finally {
+        await running.close();
+      }
+    },
+  );
 });

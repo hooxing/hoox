@@ -707,43 +707,44 @@ function AgentInlineEvaluationForm({
                 </div>
               </div>
 
+              <details className="agent-eval-advanced">
+                <summary>{t("advancedSettings")}</summary>
+                <label className="agent-eval-concurrency-label">
+                  {t("maxConcurrency")}
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={32}
+                    value={maxConcurrency}
+                    onChange={(value) => setMaxConcurrency(value ?? 4)}
+                    style={{ width: 64 }}
+                  />
+                </label>
+              </details>
+
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
                   {executionNotice ?? t("realExecutionNotice")}
                 </Typography.Text>
-                <Space size={8} wrap>
-                  <span className="agent-eval-concurrency-label">
-                    {t("concurrency")}
-                    <InputNumber
-                      aria-label={t("maxConcurrency")}
-                      size="small"
-                      min={1}
-                      max={32}
-                      value={maxConcurrency}
-                      onChange={(value) => setMaxConcurrency(value ?? 4)}
-                      style={{ width: 64 }}
-                    />
-                  </span>
-                  <Button
-                    type="primary"
-                    loading={launchMutation.isPending}
-                    disabled={!canLaunchSelected || writeLocked}
-                    title={
-                      suiteDetail && !suiteDetail.permissions.canLaunch
-                        ? t("noPermissionRunSuite")
-                        : suiteDetail && suiteDetail.caseCount === 0
-                          ? t("suiteHasNoCases")
-                          : undefined
-                    }
-                    onClick={() => {
-                      setLaunchError(undefined);
-                      setLaunchNotice(undefined);
-                      launchMutation.mutate();
-                    }}
-                  >
-                    {t("startEvaluation")}
-                  </Button>
-                </Space>
+                <Button
+                  type="primary"
+                  loading={launchMutation.isPending}
+                  disabled={!canLaunchSelected || writeLocked}
+                  title={
+                    suiteDetail && !suiteDetail.permissions.canLaunch
+                      ? t("noPermissionRunSuite")
+                      : suiteDetail && suiteDetail.caseCount === 0
+                        ? t("suiteHasNoCases")
+                        : undefined
+                  }
+                  onClick={() => {
+                    setLaunchError(undefined);
+                    setLaunchNotice(undefined);
+                    launchMutation.mutate();
+                  }}
+                >
+                  {t("startEvaluation")}
+                </Button>
               </div>
 
               {launchNotice && (

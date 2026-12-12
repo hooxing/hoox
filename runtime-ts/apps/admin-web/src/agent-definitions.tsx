@@ -2011,7 +2011,7 @@ function AgentHistory({
               ) : latestDraft && !isRevoked ? (
                 <Tag color="warning">{t("agentDraftPending", latestDraft.revision)}</Tag>
               ) : null}
-              <CopyIdButton value={id} label={t("copyAgentId")} />
+              <CopyIdButton value={id} label={t("copyAgentId")} showLabel />
             </div>
           </div>
         </div>
@@ -2753,9 +2753,11 @@ function AgentHistory({
                           info={lookupRevisionLabel(revisionMap, id, safeActiveData.id)}
                           fallbackStatus={safeActiveData.status}
                         />
-                        <span className="agent-mono agent-muted-text" title={safeActiveData.digest}>
-                          sha256:{safeActiveData.digest.slice(0, 12)}…
-                        </span>
+                        <CopyIdButton
+                          value={safeActiveData.digest}
+                          label={t("copyAgentRevisionDigest")}
+                          showLabel
+                        />
                       </Space>
                     </div>
                     <pre className="agent-notes-pre">

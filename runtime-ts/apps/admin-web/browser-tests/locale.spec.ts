@@ -751,7 +751,7 @@ test.describe("Admin trim batch 3", () => {
       page,
       context,
     }, info) => {
-      await mockApi(page, true, theme);
+      const { revision } = await mockApi(page, true, theme);
       await page.addInitScript(
         (locale) => localStorage.setItem("hoox.ui-locale", locale),
         language,
@@ -759,6 +759,19 @@ test.describe("Admin trim batch 3", () => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const zh = language === "zh-CN";
       const detail = `/admin/agent-definitions/${agent.id}`;
+      const userAppOrigin = "https://app.hooxing.cv";
+      await page.route(`**${detail}**`, async (route) => {
+        const response = await route.fetch();
+        const html = await response.text();
+        expect(html).toContain('<meta name="hoox-user-origin" content="" />');
+        await route.fulfill({
+          response,
+          body: html.replace(
+            '<meta name="hoox-user-origin" content="" />',
+            `<meta name="hoox-user-origin" content="${userAppOrigin}" />`,
+          ),
+        });
+      });
       const configuration = zh ? "配置" : "Configuration";
       const verify = zh ? "验证" : "Verify";
       const delivery = zh ? "发布与交付" : "Publish & deliver";
@@ -770,7 +783,9 @@ test.describe("Admin trim batch 3", () => {
       await expect(header.getByRole("heading", { name })).toBeVisible();
       await expect(header).not.toContainText(agent.id);
       await expect(header).not.toContainText("Reviews incidents and prepares updates");
-      const copyId = header.getByRole("button", { name: zh ? "复制 Agent ID" : "Copy agent ID" });
+      const copyIdLabel = zh ? "复制 Agent 标识" : "Copy agent ID";
+      const copyId = header.getByRole("button", { name: copyIdLabel });
+      await expect(copyId).toHaveText(copyIdLabel);
       await expect(page.getByRole("tab")).toHaveText([configuration, verify, delivery]);
       const edit = header.getByRole("button", { name: zh ? "编辑为新草稿" : "Edit as new draft" });
       await edit.click();
@@ -788,7 +803,26 @@ test.describe("Admin trim batch 3", () => {
       await page.goto(`${detail}?tab=evaluations&revisionId=${revisionId}`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(verify);
       await expect(page.locator(".agent-verify-playground select")).toHaveValue(revisionId);
+      const launchForm = page.locator(".agent-eval-launch-form");
+      const concurrency = launchForm.getByRole("spinbutton", {
+        name: zh ? "最大并发数" : "Max concurrency",
+        includeHidden: true,
+      });
+      const advanced = launchForm.locator("summary");
+      await expect(advanced).toHaveText(zh ? "高级设置" : "Advanced settings");
+      await expect(concurrency).toBeHidden();
       await shot("verification");
+      await advanced.press("Enter");
+      await expect(concurrency).toBeVisible();
+      await expect(concurrency).toHaveValue("4");
+      const preview = page.waitForRequest((request) => {
+        if (!request.url().endsWith("/batch-preview")) return false;
+        return request.postDataJSON().maxConcurrency === 6;
+      });
+      await concurrency.fill("6");
+      await preview;
+      await advanced.press("Enter");
+      await expect(concurrency).toBeHidden();
       const message = "Prepare a regional escalation brief for the distribution center closure.";
       await page.getByRole("textbox", { name: zh ? "用户消息" : "User message" }).fill(message);
       await page.route("**/playground/runs", (route) =>
@@ -810,7 +844,8 @@ test.describe("Admin trim batch 3", () => {
 
       await page.goto(`${detail}?tab=versions`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(delivery);
-      await expect(page.locator(".agent-delivery-example")).toContainText("/v1/threads");
+      const endpoint = new URL("/api/v1/threads", page.url()).href;
+      await expect(page.locator(".agent-delivery-example")).toContainText(endpoint);
       await expect(page.locator(".agent-delivery-example")).toContainText("YOUR_AGENT_ID");
       await expect(page.locator(".agent-delivery-example")).toContainText("Idempotency-Key");
       await expect(page.locator(".agent-delivery-example")).toContainText('"title"');
@@ -818,11 +853,24 @@ test.describe("Admin trim batch 3", () => {
       const copyLink = page.getByRole("button", {
         name: zh ? "复制用户端地址" : "Copy user app URL",
       });
+      const userAppUrl = `${userAppOrigin}/`;
+      const address = page.locator(".agent-delivery-address");
+      await expect(address.locator("code")).toHaveText(userAppUrl);
+      await expect(address.getByRole("link")).toHaveAttribute("href", userAppUrl);
+      const revisionNotes = page.locator(".agent-notes-banner");
+      await expect(revisionNotes).not.toContainText("sha256:");
+      await expect(revisionNotes).not.toContainText(revision.digest.slice(0, 12));
+      const copyDigest = revisionNotes.getByRole("button", {
+        name: zh ? "复制版本摘要" : "Copy version digest",
+      });
+      await expect(copyDigest).toBeVisible();
       await shot("delivery");
       await copyLink.click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(userAppUrl);
+      await copyDigest.click();
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toBe(new URL("/app", page.url()).href);
+        .toBe(revision.digest);
     });
   }
   test("publishes the draft, switches the user app, and exports the released YAML", async ({
@@ -902,6 +950,9 @@ test.describe("Admin trim batch 3", () => {
     await expect(header).toContainText("第 14 版线上");
     await expect(header).not.toContainText("待发布");
     await expect(page.getByRole("tab", { name: "发布与交付", selected: true })).toBeVisible();
+    await expect(page.locator(".agent-delivery-address code")).toHaveText(
+      new URL("/app", page.url()).href,
+    );
 
     const bind = page.getByRole("button", { name: "设为用户端 Agent" });
     await expect(bind).toBeEnabled();

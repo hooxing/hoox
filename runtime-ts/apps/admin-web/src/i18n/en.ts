@@ -813,6 +813,7 @@ export const en = {
   callerPassesPrefix: "Pass ",
   callerPassesSuffix: "{1}when creating a conversation to use this agent from any workspace.",
   copyAgentId: "Copy agent ID",
+  copyAgentRevisionDigest: "Copy version digest",
   revokedNoApiCalls:
     "This agent is revoked and doesn’t accept new API calls. Restore it to bring it live and allow calls again.",
   callableAfterPublish: "Once published, any valid API key on the platform can call it.",

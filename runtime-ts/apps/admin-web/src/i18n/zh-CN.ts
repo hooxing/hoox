@@ -699,7 +699,8 @@ export const zhCN = {
   pendingPublish: "待发布",
   callerPassesPrefix: "调用方在创建会话时传入 ",
   callerPassesSuffix: "{1}即可调用，不再受空间可用范围限制。",
-  copyAgentId: "复制 Agent ID",
+  copyAgentId: "复制 Agent 标识",
+  copyAgentRevisionDigest: "复制版本摘要",
   revokedNoApiCalls:
     "该 Agent 已撤销，当前不接受新的 API 调用。执行「恢复 Agent」上线后即可恢复调用。",
   callableAfterPublish: "发布后即可被平台内所有有效 API Key 调用。",

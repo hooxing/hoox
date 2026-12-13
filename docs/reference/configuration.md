@@ -67,7 +67,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 ### 模型与上下文
 
 - `MODEL_BASE_URL`、`MODEL_API_KEY` 和 `MODEL_ID` 定义没有 active 后台配置时的兼容回退模型（固定走 `openai-completions`），三项可全部留空或同时填写；填写部署模型时上下文、最大输出和图片能力仍必填。Worker 启动只依赖 PG、S3 与角色校验；模型或沙箱未配置、配置读取失败时不领取任务，对应 readiness 为未就绪，进程保持运行，配置可用后自动恢复。开发预检有模型时按当前默认模型协议执行受限文本探活，不依赖 `/models`。读取或解密已发布凭据失败时失败关闭，不使用旧部署凭据掩盖故障。
-- 日常 Provider 密钥在后台「平台管理 → 模型」写入；“保存并使用”由服务端一次原子保存并启用，列表中的“使用”切换已保存供应商。已有托管模型快照继续固定旧 Run 的配置与密钥，新配置只影响之后首次建立模型配置快照的 Run。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 是 Admin API 与 Worker 共享的稳定加密根，production 至少 32 字节且不能用于调用模型。
+- 在「平台管理 → 模型」保存供应商密钥，在「平台默认模型」切换已启用的模型。已有托管模型快照继续固定旧 Run 的配置与密钥，新配置只影响之后首次建立模型配置快照的 Run。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 是 Admin API 与 Worker 共享的稳定加密根，production 至少 32 字节且不能用于调用模型。
 - 后台「平台管理 → 运行环境 → 执行策略」中的运行设置可选择 `native`（正常、默认）或 `ptc`（实验）。模式在 Worker 首次建立 Run 配置快照时固定，已有快照及该 Run 的子 Agent/恢复不受切换影响；缺字段的旧配置使用正常模式。PTC 的执行与限额见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。
 - 后台工具选择使用 `enabledTools`：省略代表旧配置全启用，显式 `[]` 关闭全部业务工具；保存页面勾选会固定名单，新增工具需主动选择。工具选择与模式共享 Run 快照和保存审计，正常/PTC 及子 Agent 都遵守；不立即影响已有快照，不取消已创建的定时任务。保留 `exec_command` 时命令仍可读写文件，开关不能替代沙箱隔离。框架编排和展示机制不属于业务开关。
 - Context window、最大输出和图片能力是显式可信配置，不能只依赖模型名称猜测。
@@ -105,13 +105,13 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - `ADMIN_CONTROL_IDENTITY_API_URL` 默认 `http://127.0.0.1:3001`，指向主 API；HTTP 仅允许字面回环，其他地址须 HTTPS。管理 API 验证真实 Hoox 会话，再由各领域校验角色。`DEV_ADMIN_CONTROL_USER_ID` 和 `DEV_ADMIN_CONTROL_TOKEN` 可同时留空；旧固定开发身份仍可显式成对配置。
 - 团队邀请投影使用与 API 相同的 `API_PUBLIC_ORIGIN`（生产）或 `DEMO_PUBLIC_ORIGIN`（演示），指向提供 `/join` 的用户端 origin。Demo 值为 `https://app.hooxing.cv`，邮件链接使用 `https://app.hooxing.cv/join#invite=…`。未配置可信 HTTPS origin 时，后台仍可管理功能，但会报告邮件未就绪。[Demo 域名配置](../operations/production-readiness.md#demo-公网入口)
 - 管理员密码使用本地账号的 scrypt 凭据，可直接从后台登录，不依赖外部登录供应商。后台退出会撤销服务端会话。同邮箱的新 Better Auth 身份不能静默绑定该本地密码账号。
-- 统一 Admin API 默认监听 `127.0.0.1:3003`，模型、记忆、身份、统计与 Skill 路由共用管理身份。“运行设置”在 `/settings` 配置工具调用模式、工具启用名单、并发、标题模型和上下文压缩开关/参数，一次保存生效；尚未保存时页面展示推荐默认值，并明确标识未保存。数据库、端口、部署角色与平台根秘密保留在部署配置。
-- “身份与登录”配置保存后动态生效；页面不要求填写原因或理解版本，服务端仍执行并发检查并自动记录审计。Provider、SMTP 与短信秘密只返回已配置状态，不回显明文。
-- 模型 Provider 支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种原生协议；内置目录供应商自动带出默认协议（混合协议厂商保留模型级 `protocol` 覆盖，Anthropic 协议自动剥离 `baseUrl` 末尾单个 `/v1`），自定义供应商需显式指定。同一供应商下的模型默认全部启用（可按行停用非默认模型），供 Agent 固定模型与会话标题模型选用；Agent 发布可绑定任意已保存且启用的供应商模型，不限于当前平台默认供应商。超过 10 个模型的大目录在后台默认折叠编辑卡片。多个已保存供应商可分别使用或测试；“测试已保存配置”按默认模型解析协议执行最小文本请求，不测试未保存输入，失败时记录状态并透传脱敏后的原因（HTTP 状态码、网络/格式分类与简短上游信息，绝不回显密钥）。模型能力高级设置保留显式覆盖，页面不展示内部版本或原因输入。
+- 统一 Admin API 默认监听 `127.0.0.1:3003`，模型、记忆、身份、统计与 Skill 路由共用管理身份。「平台管理 → 运行环境 → 执行策略」可配置工具调用模式、工具启用名单、并发、标题模型和上下文压缩开关/参数，一次保存生效；尚未保存时页面展示推荐默认值，并明确标识未保存。数据库、端口、部署角色与平台根秘密保留在部署配置。
+- 「用户端 → 账号方式」配置保存后动态生效；页面不要求填写原因或理解版本，服务端仍执行并发检查并自动记录审计。Provider、SMTP 与短信秘密只返回已配置状态，不回显明文。
+- 模型 Provider 支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种原生协议；内置目录供应商自动带出默认协议（混合协议厂商保留模型级 `protocol` 覆盖，Anthropic 协议自动剥离 `baseUrl` 末尾单个 `/v1`），自定义供应商需显式指定。同一供应商下的模型默认全部启用（可按行停用非默认模型），供 Agent 固定模型与会话标题模型选用；Agent 发布可绑定任意已保存且启用的供应商模型，不限于当前平台默认供应商。超过 10 个模型的大目录在后台默认折叠编辑卡片。多个已保存供应商可分别使用或测试；「测试连接」按默认模型解析协议执行最小文本请求，不测试未保存输入，失败时记录状态并透传脱敏后的原因（HTTP 状态码、网络/格式分类与简短上游信息，绝不回显密钥）。模型能力高级设置保留显式覆盖，页面不展示内部版本或原因输入。
 - 新增或编辑模型供应商时，可用「获取可用模型」按名称或 ID 搜索并多选上游模型，已配置项保留。后台 `POST /v1/admin/control/model-providers/discover` 仅允许平台 operator 与 admin 调用，按当前协议发起只读请求。OpenAI 兼容与 Anthropic 列表支持 `has_more` 和 `after_id` 游标，Gemini 使用 `pageToken`。全部页面合计限时 10 秒、4 MiB、20 页。缺失的容量和能力沿用匹配目录或手工模型默认值。接口不可用时可手动添加，选中的模型在保存后生效。
 - 模型 API Key 为写入型字段。获取列表时用表单新填的密钥，或用 `providerKey` 和 `reuseCredentialFromRevision` 复用原配置地址的密钥。变更接口地址时，获取和保存均须重填密钥。列表出站仅接受公网 HTTPS，连接固定到校验通过的地址，重定向、上游错误正文与凭据不进入客户端响应。
 - 每个模型可选填输入、输出、缓存读取单价（每百万 Token）与币种；从内置 Pi 目录加载模型时会自动预填有效 USD 参考单价（跳过全 0 占位与负值哨兵）并在后台行首展示，可按实际账单修改。单价范围为 `0..1000000`，最多 6 位小数；币种填写三位大写代码。留空不代表免费，涉及未配置单价的 Run 成本显示“未配置单价”。Run 首次生成时固定当时的单价，之后改价只影响后续 Run；历史成本不会重算，不同币种不合并换算。
-- 记忆页可独立配置 Mem0 API Key、开关、地址与超时（也可在 development `.env` 中通过 `MEM0_MEMORY_ENABLED`、`MEM0_API_BASE_URL`、`MEM0_API_KEY`、`MEM0_SCOPE_HMAC_KEY`、`MEM0_REQUEST_TIMEOUT_MS` 调试），不要求先配置模型。密钥加密保存、不回显，留空保留现有密钥；保存后对尚未建立运行快照的新任务生效，无需重启。新部署的作用域秘密由平台稳定主密钥独立派生；已有 `MEM0_SCOPE_HMAC_KEY`（至少 32 字节随机值，用于在数据离开 Runtime 前不可逆映射内部 ID）优先沿用，接管 API Key 后仍必须保留，以免改变已有记忆标识。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 同时保护模型和记忆密钥，必须稳定并备份。当前未提供面向用户的记忆查看/纠错/删除/导出接口，**仅允许合成或脱敏开发数据，production 固定拒绝启用**。
+- 「平台管理 → 运行环境 → 记忆服务」可独立配置 Mem0 API Key、开关、地址与超时（也可在 development `.env` 中通过 `MEM0_MEMORY_ENABLED`、`MEM0_API_BASE_URL`、`MEM0_API_KEY`、`MEM0_SCOPE_HMAC_KEY`、`MEM0_REQUEST_TIMEOUT_MS` 调试），不要求先配置模型。密钥加密保存、不回显，留空保留现有密钥；保存后对尚未建立运行快照的新任务生效，无需重启。新部署的作用域秘密由平台稳定主密钥独立派生；已有 `MEM0_SCOPE_HMAC_KEY`（至少 32 字节随机值，用于在数据离开 Runtime 前不可逆映射内部 ID）优先沿用，接管 API Key 后仍必须保留，以免改变已有记忆标识。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 同时保护模型和记忆密钥，必须稳定并备份。当前未提供面向用户的记忆查看/纠错/删除/导出接口，**仅允许合成或脱敏开发数据，production 固定拒绝启用**。
 - 模型、记忆和运行设置的日常保存使用 `PUT /v1/admin/control/model-providers/current`、`PUT /v1/admin/control/memory-providers/current`、`PUT /v1/admin/control/runtime-settings/current`，均要求控制面 admin、幂等键和内部 `expectedGeneration`。冲突返回 409 并保留当前配置，页面保留输入等待显式刷新。旧模型/记忆草稿与发布接口仅供兼容。
 - 进程内仍使用 Admin Control 与 Skill Publisher 两套数据库连接和角色，Skill Publisher 对象存储凭据不能复用普通 API/Worker 身份。
 - 开发发布 fixture 不等于生产 Skill 目录。
@@ -185,7 +185,7 @@ corepack pnpm config:check:production
 
 后台「平台管理 → 运行环境 → 沙箱服务」支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
 
-管理员保存版本、测试连接后，选择单供应商或按权重分配并点击“应用分配”；新实例开始使用新配置，旧实例保持创建时的版本。测试会真实创建并释放沙箱；配置了 `browserTemplateId` 时还会实测沙箱内存 ≥ 2048 MiB（2 GiB）并验证 `agent-browser` 与无界面 Chromium 可正常启动。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
+保存配置后点击「验证连接」，通过后选择单供应商或按权重分配，点击「应用分配」。新配置只影响新实例。验证会创建并释放真实沙箱。若配置了 `browserTemplateId`，还会检查 2 GiB 内存规格（虚拟机 `MemTotal` 允许低至 1900 MiB）及 `agent-browser` 与无界面 Chromium 启动情况。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
 
 Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
 

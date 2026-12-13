@@ -25,8 +25,8 @@
 <p align="center">
   <strong>简体中文</strong> · <a href="README.en.md">English</a> ·
   <a href="https://hooxing.cv/">官网</a> ·
-  <a href="https://app.hooxing.cv/">Demo 工作台</a> ·
-  <a href="https://admin.hooxing.cv/">Demo 后台</a>（开放邮箱注册，API 根地址 <code>https://hooxing.cv/api</code>）·
+  <a href="https://app.hooxing.cv/">Demo 工作台</a>（邮箱注册）·
+  <a href="https://admin.hooxing.cv/">Demo 后台</a>（需后台权限）· API 根地址 <code>https://hooxing.cv/api</code> ·
   <a href="docs/README.md">文档中心</a> ·
   <a href="https://github.com/hooxing/hoox/discussions">讨论区</a>
 </p>
@@ -41,8 +41,8 @@ Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**�
 | 阶段 | 已实现能力 | 参考文档 |
 | --- | --- | --- |
 | **构建与版本** | 后台编辑指令 / Harness Prompt、绑定模型与 Skill、不可变 Revision 快照（发布更新不影响在途任务）、撤销与恢复、YAML 导入导出与 `hoox` CLI 管理 | [Agent 配置](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) |
-| **工具与沙箱** | 远程 MCP（Streamable HTTP）发布与版本固定；HTTP 工具导入预览 API 与运行时 HMAC 签名；任意 OpenAI 兼容模型；E2B / CubeSandbox / 腾讯云 AGS 可插拔沙箱；原生调用 + 实验性 QuickJS WASM 程序化编排（PTC） | [架构概览](docs/architecture/overview.md#工具调用模式与-sandbox) · [配置参考](docs/reference/configuration.md#后台沙箱配置) |
-| **评测与观测** | Playground 草稿试跑与 Mock；**独立评测集**（规则断言、工具参数断言、**真实对话导入**含受保护附件副本、**评审模型打分**、多版本矩阵对比）；指标、成本、反馈与轨迹；可选 OpenTelemetry（OTLP/HTTP）导出 | [OTel 配置](docs/reference/configuration.md#worker-opentelemetry-配置) · [项目状态](docs/project-status.md) |
+| **工具与沙箱** | 远程 MCP（Streamable HTTP）发布与版本固定；HTTP 工具运行时 HMAC 签名；任意 OpenAI 兼容模型；E2B / CubeSandbox / 腾讯云 AGS 可插拔沙箱；原生调用 + 实验性 QuickJS WASM 程序化编排（PTC） | [架构概览](docs/architecture/overview.md#工具调用模式与-sandbox) · [配置参考](docs/reference/configuration.md#后台沙箱配置) |
+| **验证与观测** | 在 Agent 详情的「验证」试跑草稿（可模拟工具）或运行评测。共享评测集支持规则和工具参数断言、真实对话导入（含受保护附件副本）、模型评分和多版本对比。可查看指标、成本、反馈与轨迹，按需导出 OpenTelemetry 数据（OTLP/HTTP） | [OTel 配置](docs/reference/configuration.md#worker-opentelemetry-配置) · [项目状态](docs/project-status.md) |
 | **交付：工作台** | 单 Agent 绑定与启停、**白标品牌定制**（产品名/Logo/主色/页脚）、后台五项功能开关（个性化/云盘/定时任务/技能中心/团队）、个人↔团队分支协作与邀请链接/邮件、Better Auth + 自定义 OIDC | [品牌设置](docs/reference/branding.md) · [架构概览](docs/architecture/overview.md#协作与-skill-边界) |
 | **交付：嵌入产品** | 公开 API v1（`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具）、无依赖 TypeScript SDK、React/原生聊天组件 `@hoox/chat-ui`、签名 Webhook（`@hoox/sdk/verify`） | [公开 API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [嵌入组件](docs/reference/chat-embed.md) · [Webhook](docs/reference/webhooks.md) |
 | **可靠性与隔离** | Run / ExecutionAttempt 分层与租约恢复、幂等键与提交未知语义（`TRANSACTION_OUTCOME_UNKNOWN`）、Workspace / Resource / Artifact 三类文件分离、PostgreSQL `FORCE RLS` 多租户、统一 `tool-router` 边界 | [架构概览](docs/architecture/overview.md#run-执行与恢复) |
@@ -69,9 +69,11 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm quickstart
 ```
 
-1. 打开 `http://127.0.0.1:4174/admin/`，创建本地管理员（回环访问无需安装令牌），配置模型 Provider、模型、API Key 和 Sandbox。
-2. 在「Agent 管理」导入示例 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话。
-3. 如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`（核对后输入 `yes` 才删除，会永久删除本次 PostgreSQL / MinIO 数据）。
+1. 打开 `http://127.0.0.1:4174/admin/`，创建本地管理员（回环访问无需安装令牌），按引导配置模型供应商、模型、API Key 和[沙箱](docs/reference/configuration.md#后台沙箱配置)。
+2. 在「Agent → 新建 Agent → 导入 YAML」导入 `examples/agents/general-work-assistant.yaml`。打开详情，在「配置」检查草稿，可在「验证」试跑或评测。
+3. 在「发布与交付」发布版本，点击「设为用户端 Agent」并确认。用户端开启后，访问 `http://127.0.0.1:4173/app` 对话。
+
+如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`（核对后输入 `yes` 才删除，会永久删除本次 PostgreSQL / MinIO 数据）。
 
 <details>
 <summary>常见问题与隔离说明（点击展开）</summary>

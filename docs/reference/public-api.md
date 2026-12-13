@@ -40,7 +40,7 @@ ID 区分大小写，为 1–128 个 ASCII 字符：首字符是英文字母或�
 
 未携带声明时保留集成身份及其原属空间，不会自动选择某个终端用户。创建、查询、上传、下载与 SSE 重连都必须重复携带同一个 `Hoox-End-User`，否则将访问另一个空间并通常返回 404。部署方必须先验证自身终端用户身份，再由可信服务端选择该 ID；不能把具有代用户作用域的 Key 发给终端用户或直接信任浏览器传来的身份声明。
 
-映射 User 没有登录账号、密码或工作台 Session，不能直接登录工作台。平台管理员可在后台「用户管理」按外部 ID 或内部 User ID 查找，来源标注为「API 映射」，可停用或恢复。停用后后续携带该映射声明的请求返回 403；恢复不创建新身份或空间。Key 吊销、到期或集成 Membership 失效后，也不能通过该 Key 使用映射。停用不取消已被接受的 Run，也不撤回已签发的短期下载 URL。
+映射 User 没有登录账号、密码或工作台 Session，不能直接登录工作台。平台管理员可在「平台管理 → 运营 → 用户」按外部 ID 或内部 User ID 查找，来源标注为「API 映射 · 无工作台登录身份」，可停用或恢复。停用后后续携带该映射声明的请求返回 403；恢复不创建新身份或空间。Key 吊销、到期或集成 Membership 失效后，也不能通过该 Key 使用映射。停用不取消已被接受的 Run，也不撤回已签发的短期下载 URL。
 
 ```sh
 curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads" \
@@ -75,7 +75,7 @@ curl --fail-with-body -sS "$HOOX_API_ORIGIN/v1/threads" \
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/download` | `runs:read` | 获取 Artifact 下载交付 |
 | `GET /v1/threads/{threadId}/runs/{runId}/artifacts/{artifactId}/content` | `runs:read` | 读取有界原始字节 |
 
-反馈通过 `Hoox-End-User` 映射到集成身份下的终端用户；每位用户对同一 Run 只有一条反馈。API Key 请求缺少该头返回 `400 INVALID_REQUEST`，有效声明但作用域不足仍返回 `403 FORBIDDEN`。API 响应只返回当前用户自己的反馈，Run 不存在、不可见或来源为 Playground/评测时返回 `404`。公开 API Schema 及 SDK 类型以 OpenAPI 文档为准。
+反馈通过 `Hoox-End-User` 映射到集成身份下的终端用户；每位用户对同一 Run 只有一条反馈。API Key 请求缺少该头返回 `400 INVALID_REQUEST`，有效声明但作用域不足仍返回 `403 FORBIDDEN`。API 只返回当前用户自己的反馈。若 Run 不存在、不可见，或来自试跑（`playground`）、评测（`evaluation`），则返回 `404`。公开 API Schema 及 SDK 类型以 OpenAPI 文档为准。
 
 Run 在公开 API 入口创建时，来源由服务端持久化为 `api`；客户端不能在请求体中指定来源。创建 Thread、创建 Run 和上传文件都要求 `Idempotency-Key`；工具回传按 `callId` 去重。相同 Key 与相同请求载荷重放原结果；相同 Key 携带不同载荷返回 409。创建 Thread、创建 Run 和回传工具结果使用 `application/json`，上传使用 `application/octet-stream`；其他媒体类型返回 415。
 

@@ -21,9 +21,10 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm quickstart
 ```
 
-1. 打开 `http://127.0.0.1:4174/admin/`，按首次设置流程创建本地管理员（回环访问无需安装令牌），配置模型 Provider、模型与 API Key，并在「设置 → Sandbox」填写沙箱配置。
-2. 在「Agent 管理」选择「导入 YAML」，导入 `examples/agents/general-work-assistant.yaml`，发布后即可在工作台对话。导入不会修改已有 Agent。
-3. 清理本次启动的容器与数据卷：执行 `corepack pnpm quickstart:clean`，核对清单后输入 `yes` 确认（**会永久删除本次 PostgreSQL / MinIO 数据**；不含本次所有权标记的资源会保留）。`.env` 需自行备份或删除。
+1. 打开 `http://127.0.0.1:4174/admin/` 创建本地管理员（回环访问无需安装令牌）。按引导在「模型」保存供应商、模型与 API Key，再点「沙箱」[配置沙箱并应用分配](reference/configuration.md#后台沙箱配置)。
+2. 在「Agent → 新建 Agent → 导入 YAML」导入 `examples/agents/general-work-assistant.yaml`，创建新草稿，不修改已有 Agent。打开详情，在「配置」检查草稿，可在「验证」试跑或评测。
+3. 在「发布与交付」发布版本，点击「设为用户端 Agent」并确认。用户端开启后，访问 `http://127.0.0.1:4173/app` 对话。
+4. 如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`，核对清单后输入 `yes` 确认（**会永久删除本次 PostgreSQL / MinIO 数据**；不含本次所有权标记的资源会保留）。`.env` 需自行备份或删除。
 
 ### Quickstart 隔离与常见问题
 

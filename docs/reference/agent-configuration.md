@@ -15,8 +15,8 @@
 | `revision.content.displayName` | 字符串，1–200 字符 | Agent 展示名称。 |
 | `revision.content.description` | 字符串，最多 2048 字符 | Agent 简介。 |
 | `revision.content.avatarRef` | 可选字符串，最多 512 字符 | 展示头像引用。 |
-| `revision.content.welcomeMessage` | 可选字符串，最多 2048 字符 | Thread 欢迎语。 |
-| `revision.content.suggestedQuestions` | 字符串数组，最多 12 项；每项 1–500 字符 | 展示给终端用户的问题建议。 |
+| `revision.content.welcomeMessage` | 可选字符串，最多 2048 字符 | 欢迎语，保存在版本中。 |
+| `revision.content.suggestedQuestions` | 字符串数组，最多 12 项；每项 1–500 字符 | 新对话和后台「工作台展示预览」只展示建议问题，去除首尾空白、空项和重复项。 |
 | `revision.content.operatorInstructions` | 字符串，1–32768 UTF-8 字节 | 平台管理员提供的 Agent 指令。 |
 | `revision.content.harnessPrompt` | 可选字符串，1–16384 UTF-8 字节 | 完整替换 Harness 正文；省略使用平台默认。 |
 | `revision.content.model` | `platform_default` 或 `pinned` | 固定模型时使用已保存模型版本引用，不能内嵌凭据。 |

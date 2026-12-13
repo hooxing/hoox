@@ -25,8 +25,8 @@
 <p align="center">
   <strong>English</strong> · <a href="README.md">简体中文</a> ·
   <a href="https://hooxing.cv/">Website (ZH)</a> ·
-  <a href="https://app.hooxing.cv/">Live Demo</a> ·
-  <a href="https://admin.hooxing.cv/">Admin Console</a> (sign-up required, API origin <code>https://hooxing.cv/api</code>) ·
+  <a href="https://app.hooxing.cv/">Live Demo</a> (email sign-up) ·
+  <a href="https://admin.hooxing.cv/">Admin Console</a> (admin access required) · API origin <code>https://hooxing.cv/api</code> ·
   <a href="docs/README.md">Docs (ZH)</a> ·
   <a href="https://github.com/hooxing/hoox/discussions">Discussions</a>
 </p>
@@ -41,8 +41,8 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 | Area | Shipped capabilities | Docs (ZH) |
 | --- | --- | --- |
 | **Build & version** | Admin editor for instructions / harness prompt, model & Skill binding, immutable revision snapshots (updates do not alter in-flight runs), revoke & restore, YAML import/export, `hoox` CLI | [Agent YAML](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) |
-| **Tools & sandboxes** | Remote MCP (Streamable HTTP) publishing with pinned versions; HTTP tools with an import preview API & runtime HMAC signing; any OpenAI-compatible model; pluggable E2B / CubeSandbox / Tencent Cloud AGS sandboxes; native tool calling + experimental QuickJS WASM programmatic orchestration (PTC) | [Architecture](docs/architecture/overview.md#工具调用模式与-sandbox) · [Configuration](docs/reference/configuration.md#后台沙箱配置) |
-| **Evaluate & observe** | Playground drafts & mocks; **standalone evaluation suites** (rule assertions, tool argument assertions, **real thread import** with protected attachment copies, **LLM reviewer scoring**, multi-revision matrix comparison); metrics, cost, feedback & traces; optional OpenTelemetry (OTLP/HTTP) export | [OTel config](docs/reference/configuration.md#worker-opentelemetry-配置) · [Project status](docs/project-status.md) |
+| **Tools & sandboxes** | Remote MCP (Streamable HTTP) publishing with pinned versions; runtime HMAC signing for HTTP tools; any OpenAI-compatible model; pluggable E2B / CubeSandbox / Tencent Cloud AGS sandboxes; native tool calling + experimental QuickJS WASM programmatic orchestration (PTC) | [Architecture](docs/architecture/overview.md#工具调用模式与-sandbox) · [Configuration](docs/reference/configuration.md#后台沙箱配置) |
+| **Verify & observe** | Under **Verify**, try drafts in **Playground** with optional tool mocks or run evaluations. Shared evaluation sets support rule and tool argument assertions, real thread imports with protected attachment copies, model scoring and revision comparisons. View metrics, costs, feedback and traces. Optional OpenTelemetry export via OTLP/HTTP. | [OTel config](docs/reference/configuration.md#worker-opentelemetry-配置) · [Project status](docs/project-status.md) |
 | **Ship: Workbench** | Single-Agent binding, **white-label branding** (name, logo, accent color, footer), 5 per-feature toggles (personalization, cloud drive, scheduled tasks, skill center, teams), personal-to-team conversation branching & invite links/email, Better Auth + custom OIDC | [Branding](docs/reference/branding.md) · [Architecture](docs/architecture/overview.md#协作与-skill-边界) |
 | **Ship: Embed & API** | Public API v1 (`Hoox-End-User` mapping, resumable SSE, client-side tools), zero-dependency TypeScript SDK, React / vanilla `@hoox/chat-ui` widget, signed Webhooks (`@hoox/sdk/verify`) | [Public API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [Chat embed](docs/reference/chat-embed.md) · [Webhooks](docs/reference/webhooks.md) |
 | **Reliability & isolation** | Run / ExecutionAttempt layering with lease recovery, idempotency keys & `TRANSACTION_OUTCOME_UNKNOWN` (`retryable: false`), separated Workspace / Resource / Artifact storage, PostgreSQL `FORCE RLS` multi-tenancy, unified `tool-router` boundary | [Architecture](docs/architecture/overview.md#run-执行与恢复) |
@@ -69,9 +69,11 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm quickstart
 ```
 
-1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and configure a model provider, model, API key, and Sandbox.
-2. Under **Agent Management**, import `examples/agents/general-work-assistant.yaml`, publish it, and start a conversation.
-3. To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
+1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and follow the prompts to configure a model provider, model, API key and [sandbox](docs/reference/configuration.md#后台沙箱配置).
+2. Choose **Agent → New agent → Import YAML** and import `examples/agents/general-work-assistant.yaml`. Review the draft under **Configuration**. Optionally, try it or run evaluations under **Verify**.
+3. In **Publish & deliver**, publish the revision, select **Set as user app agent** and confirm. With the user app enabled, open `http://127.0.0.1:4173/app` to chat.
+
+To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
 
 <details>
 <summary>FAQ and isolation details</summary>

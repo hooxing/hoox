@@ -36,6 +36,12 @@
 - 首次初始化管理员（非直接回环或生产环境）必须配置至少 32 字节的 `INSTALLATION_SETUP_TOKEN`；初始化完成后令牌不能再次提权。模型、沙箱、品牌与用户端功能开关可在 `/admin/` 在线配置。
 - 参考文件包括 `Dockerfile.demo`、`deploy/demo/docker-compose.yml`、`deploy/demo/nginx*.conf.template`、`deploy/demo/*.env.example` 与 `deploy/production.env.example`。凭据由部署环境提供。
 
+### 沙箱镜像与 E2B 模板
+
+在官方仓库 `main` 上手动运行 GitHub Actions [沙箱镜像构建与冒烟](../../.github/workflows/sandbox-images.yml)，验收后将办公版和浏览器版镜像推送到 GHCR，按镜像摘要注册 E2B 模板。相关 PR 和 `main` 推送只做构建与验收。
+
+从运行摘要取得模板 ID，按[部署验收与回滚指南](../../deploy/sandbox/README.md#新模板的部署验收与回滚)验收后，在[后台沙箱服务](../reference/configuration.md#后台沙箱配置)应用分配。凭据配置见 [E2B 注册指南](../../deploy/sandbox/README.md#使用-github-actions-发布和注册)。
+
 ### Demo 公网入口
 
 官网主地址为 `https://hooxing.cv`，`www.hooxing.cv` 和 `hoox.hooxing.cv` 也提供官网。`https://app.hooxing.cv/` 直接提供用户端，例如 `/threads/<id>` 和 `/join`。`https://admin.hooxing.cv/` 直接提供后台，例如 `/agent-definitions` 和 `/runs`。两个应用子域名上的旧 `/app` 和 `/admin/` 链接通过 308 转到对应子域名的去前缀地址，保留查询参数。备用域名 `https://hoox.aisay.cc` 和默认自托管保留同站路径。各域名独立建立浏览器登录态。

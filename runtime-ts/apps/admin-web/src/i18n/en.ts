@@ -2,6 +2,41 @@ import type { MessagePattern } from "@hoox/ui-theme/locale";
 import type { zhCN } from "./zh-CN.js";
 
 export const en = {
+  transferTab: "Import & export",
+  transferLimits: "Concurrent tasks per node {1} · per user {2}",
+  transferTitle: "Runtime configuration",
+  transferInfo:
+    "Back up or move the active platform configuration. Restoring encrypted credentials requires the same platform encryption key.",
+  transferExport: "Export JSON",
+  transferChoose: "Choose JSON file",
+  transferPreview: "Import preview",
+  transferHint: "Choose a backup file to review the changes before importing.",
+  transferScope:
+    "Includes models, execution policy, memory, sandbox providers and routing, and web tools. Accounts, workspaces and conversations are excluded.",
+  transferApply: "Confirm import",
+  transferApplying: "Importing…",
+  transferReady:
+    "Changes take effect immediately. Import replaces the listed settings and credentials. Other settings stay unchanged.",
+  transferSandbox: "Sandbox checks run before routing changes and may take a few minutes.",
+  transferSame: "The configurations match. No import is needed.",
+  transferDone: "Import complete. The runtime configuration is now active.",
+  transferBad: "The file is damaged or invalid. Export a new copy.",
+  transferVersion: "Unsupported file version. Use a version 1 backup.",
+  transferMismatch:
+    "The file could not be verified. The encryption key may differ or the file may have changed. Import is blocked. Check the original key or re-enter the credentials below on their settings pages.",
+  transferConflict:
+    "The configuration changed. Choose the file again to review the latest changes.",
+  transferFailed:
+    "Could not complete the operation. Check sandbox connectivity and service status, then preview the file again.",
+  transferUnknown:
+    "The import outcome is unknown. Check the current configuration before previewing again.",
+  transferRouting: "Sandbox routing",
+  transferAdd: "Add",
+  transferModify: "Update",
+  transferCredential: "Re-enter credential",
+  transferCount: { count: 1, one: "{1} model", other: "{1} models" },
+  transferTooLarge: "The file must be 4 MB or smaller.",
+  transferLoading: "Reading…",
   unavailableSkillName: "Skill name unavailable",
   enabledModelCount: { count: 1, one: "{1} enabled model", other: "{1} enabled models" },
   sandboxBrowserVerified: "The sandbox browser template passed its checks.",

@@ -11,7 +11,7 @@ import {
   isEncryptedModelProviderCredential,
   type ModelProviderCredentialCipher,
 } from "./model-provider-credential.js";
-import { withTransaction } from "./postgres.js";
+import { withControlTransaction } from "./control-transaction.js";
 
 type ConfigRow = {
   enabled: boolean;
@@ -70,14 +70,25 @@ async function read<T extends ConfigRow>(
 
 export class PgAdminWebToolsConfigurationRepository {
   constructor(
-    private readonly pool: Pool,
+    private readonly pool: Pool | PoolClient,
     private readonly cipher: ModelProviderCredentialCipher,
   ) {}
 
   private async transaction<T>(actor: string, operation: (client: PoolClient) => Promise<T>) {
-    return withTransaction(this.pool, async (client) => {
-      await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
-      return operation(client);
+    return withControlTransaction(this.pool, actor, operation);
+  }
+
+  async savedConfiguration(actor: string): Promise<SaveWebToolsConfiguration | undefined> {
+    return this.transaction(actor, async (client) => {
+      const row = await read<SecretRow & { saved: boolean }>(
+        client,
+        `${configColumns}, credentials, updated_by IS NOT NULL AS saved`,
+      );
+      if (!row.saved) return undefined;
+      const apiKeys: NonNullable<SaveWebToolsConfiguration["apiKeys"]> = {};
+      for (const provider of WEB_PROVIDERS)
+        apiKeys[provider] = decrypt(this.cipher, row, provider) ?? null;
+      return { ...config(row), apiKeys };
     });
   }
 

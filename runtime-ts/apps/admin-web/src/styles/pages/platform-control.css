@@ -991,3 +991,47 @@
   justify-content: flex-end;
   margin-bottom: var(--space-4);
 }
+
+.runtime-transfer > .admin-card > .admin-card-head,
+.runtime-transfer footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.runtime-transfer ul {
+  margin: 0;
+  padding: 0;
+}
+.runtime-transfer li {
+  display: grid;
+  grid-template-columns: minmax(140px, 20%) minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+.runtime-transfer li span:nth-child(2) {
+  color: var(--ink-secondary);
+}
+.runtime-transfer footer,
+.runtime-transfer [role] {
+  margin-top: var(--space-5);
+}
+.runtime-transfer footer .workspace-page-meta {
+  flex: 1 1 300px;
+}
+@media (max-width: 720px) {
+  .runtime-transfer li {
+    grid-template-columns: 1fr auto;
+    gap: var(--space-2);
+  }
+  .runtime-transfer li span:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .runtime-transfer li span:empty {
+    display: none;
+  }
+}

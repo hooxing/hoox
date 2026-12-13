@@ -1463,3 +1463,108 @@ test.describe("Admin language", () => {
     }
   }
 });
+
+for (const language of ["zh-CN", "en"] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`runtime config · ${language} · ${theme}`, async ({ page }, info) => {
+      const { data } = await mockApi(page, true, theme);
+      await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), language);
+      const zh = language === "zh-CN";
+      data["/v1/admin/control/access"] = { allowed: true, actor, canTransferRuntimeConfig: true };
+      const file = JSON.stringify({ version: 1 });
+      const token = "a".repeat(64);
+      let applied = 0;
+      const items = [
+        {
+          kind: "model",
+          change: "modify",
+          name: zh ? "OpenRouter · 国际物流异常研判与多语种客户沟通中心" : `OpenRouter · ${name}`,
+          models: longModels.length,
+        },
+        {
+          kind: "title",
+          change: "add",
+          name: zh
+            ? "DeepSeek · 跨境供应链事件跟进与会话标题归纳"
+            : "DeepSeek · Cross-border incident handover and conversation summaries",
+          models: 2,
+        },
+        {
+          kind: "memory",
+          change: "same",
+          name: zh
+            ? "Mem0 · 客户支持与承运商协作偏好"
+            : "Mem0 · Customer support and carrier collaboration preferences",
+        },
+        { kind: "settings", change: "modify", concurrency: { worker: 24, user: 4 } },
+        {
+          kind: "e2b",
+          change: "add",
+          name: zh
+            ? "E2B · 亚太区履约时效分析与库存调度"
+            : "E2B · Asia Pacific fulfillment lead times and inventory planning",
+          weight: 70,
+        },
+        {
+          kind: "tencent-ags",
+          change: "same",
+          name: zh
+            ? "腾讯云 AGS · 华东分拨中心运力与线路规划"
+            : "Tencent Cloud AGS · East China distribution and route planning",
+          weight: 30,
+        },
+        { kind: "routing", change: "modify", weighted: true },
+        {
+          kind: "web",
+          change: "modify",
+          web: { enabled: true, searchProvider: "tavily", fetchProvider: "deepseek" },
+        },
+      ];
+      await page.route("**/control/runtime-config/*", (route) => {
+        const request = route.request();
+        const send = (result: unknown) => route.fulfill({ json: { data: result } });
+        if (request.url().endsWith("/export")) return send({ file });
+        if (request.url().endsWith("/preview")) {
+          if (request.postDataJSON().file !== file)
+            return send({
+              status: "keyMismatch",
+              items: [
+                { kind: "model", change: "credential" },
+                { kind: "e2b", change: "credential" },
+                { kind: "tavily", change: "credential" },
+              ],
+            });
+          return send({ status: "ready", items, token });
+        }
+        expect(request.postDataJSON()).toEqual({ file, token });
+        applied++;
+        return send({ status: "applied", items });
+      });
+      await page.goto("/admin/runtime-config");
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name: zh ? "导出 JSON" : "Export JSON" }).click();
+      const saved = await download;
+      const input = page.locator(".runtime-transfer input");
+      const confirm = page.getByRole("button", { name: zh ? "确认导入" : "Confirm import" });
+      await input.setInputFiles({
+        name: "other.json",
+        mimeType: "application/json",
+        buffer: Buffer.from("{}"),
+      });
+      await expect(page.getByRole("alert")).toContainText(zh ? "已阻止导入" : "Import is blocked");
+      await expect(confirm).toHaveCount(0);
+      if (theme === "dark") await capture(page, info, "runtime-config-locked", true, language);
+      await input.setInputFiles(await saved.path());
+      await expect(confirm).toBeEnabled();
+      await expect(page.locator(".runtime-transfer li")).toHaveCount(items.length);
+      await page.evaluate(() => document.fonts.ready);
+      await capture(page, info, `runtime-config-${theme}`, true, language);
+      expect(applied).toBe(0);
+      await confirm.click();
+      await expect(page.locator(".runtime-transfer [role=status]")).toContainText(
+        zh ? "导入完成" : "Import complete",
+      );
+      expect(applied).toBe(1);
+    });
+  }
+}

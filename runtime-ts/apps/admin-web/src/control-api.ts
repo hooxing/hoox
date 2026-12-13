@@ -40,6 +40,8 @@ import type {
   PublishControlRevisionRequest,
   PublishSandboxRoutingRequest,
   RuntimeSettingsRevisionDto,
+  RuntimeConfigPreview,
+  RuntimeConfigImport,
   SandboxControlDto,
   SandboxProfileRevisionDto,
   SaveMemoryProviderConfigurationRequest,
@@ -157,6 +159,7 @@ export interface AdminControlActor {
 
 export interface AdminControlAccess {
   readonly allowed: boolean;
+  readonly canTransferRuntimeConfig?: boolean;
   readonly demoReleaseId?: string;
   readonly actor?: AdminControlActor;
 }
@@ -212,6 +215,18 @@ export class AdminControlApi {
   }
   saveBranding(input: SaveBrandingRequest): Promise<AdminBranding> {
     return this.request("/branding", { method: "PUT", body: JSON.stringify(input) });
+  }
+  exportRuntimeConfig(): Promise<{ file: string }> {
+    return this.request("/runtime-config/export", { cache: "no-store" });
+  }
+  previewRuntimeConfig(file: string): Promise<RuntimeConfigPreview> {
+    return this.request("/runtime-config/preview", {
+      method: "POST",
+      body: JSON.stringify({ file }),
+    });
+  }
+  importRuntimeConfig(input: RuntimeConfigImport): Promise<RuntimeConfigPreview> {
+    return this.request("/runtime-config/import", { method: "POST", body: JSON.stringify(input) });
   }
   getWebToolsConfiguration(): Promise<WebToolsConfiguration> {
     return this.request("/web-tools", { cache: "no-store" });
@@ -797,6 +812,9 @@ export type AdminControlApiContract = Pick<
       | "listTeamCreatorCandidates"
       | "getBranding"
       | "saveBranding"
+      | "exportRuntimeConfig"
+      | "previewRuntimeConfig"
+      | "importRuntimeConfig"
       | "getWebToolsConfiguration"
       | "saveWebToolsConfiguration"
       | "testWebToolsProvider"

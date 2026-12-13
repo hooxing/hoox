@@ -19,6 +19,7 @@ import type {
   EncryptedModelProviderCredential,
   ModelProviderCredentialCipher,
 } from "./model-provider-credential.js";
+import { withControlTransaction } from "./control-transaction.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
 interface ProfileRow {
@@ -122,7 +123,7 @@ async function readRouting(
 /** 控制面只写不可变版本；凭据投影与密文始终分离。 */
 export class PgSandboxControlRepository {
   constructor(
-    private readonly pool: Pool,
+    private readonly pool: Pool | PoolClient,
     private readonly cipher: ModelProviderCredentialCipher,
   ) {}
 
@@ -131,8 +132,7 @@ export class PgSandboxControlRepository {
     write: boolean,
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
-    return withTransaction(this.pool, async (client) => {
-      await client.query("SELECT set_config('app.user_id',$1,true)", [userId]);
+    return withControlTransaction(this.pool, userId, async (client) => {
       const role = await client.query<{ role: string }>(
         "SELECT role FROM platform_control_operators WHERE user_id=$1 AND status='active'",
         [userId],
@@ -162,6 +162,23 @@ export class PgSandboxControlRepository {
             : await readRouting(client, Number(row.routing_revision)),
         profiles: profiles.rows.map(publicProfile),
       };
+    });
+  }
+
+  async activeProfiles(userId: string) {
+    return this.asActor(userId, true, async (client) => {
+      const result = await client.query<ProfileRow>(
+        `SELECT profile.* FROM sandbox_control_head head
+        JOIN sandbox_routing_targets target ON head.routing_revision=target.routing_revision
+        JOIN sandbox_provider_profiles profile ON profile.provider_key=target.provider_key AND profile.revision=target.profile_revision
+        WHERE head.singleton ORDER BY profile.provider_key`,
+      );
+      return result.rows.map((row) => ({
+        configuration: publicProfile(row).configuration,
+        ...(row.credential === null
+          ? {}
+          : { apiKey: this.cipher.decrypt(`sandbox:${row.provider_key}`, row.credential) }),
+      }));
     });
   }
 

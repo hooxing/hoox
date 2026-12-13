@@ -116,6 +116,7 @@ import {
   userAppHref,
 } from "./user-app-api.js";
 import { UserAppSettingsPage, type UserAppSettingsTab } from "./user-app-settings.js";
+import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
 import { WebToolsWorkspace } from "./web-tools-workspace.js";
 
 const defaultApi = new SkillAdminApi();
@@ -1219,6 +1220,7 @@ const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> =>
   "/sandboxes": t("navSandboxes"),
   "/skills": t("skills"),
   "/settings": t("navRunSettings"),
+  "/runtime-config": t("transferTab"),
 });
 
 /** 菜单与页头按一级路径匹配；Run 详情与评测子路由归属其列表菜单项。 */
@@ -1229,7 +1231,7 @@ function pageKey(pathname: string): string {
 function menuKey(pathname: string, controlAccess: boolean): string {
   const page = pageKey(pathname);
   if (page === "/playground") return "/agent-definitions";
-  if (page === "/memory" || page === "/sandboxes") return "/settings";
+  if (page === "/memory" || page === "/sandboxes" || page === "/runtime-config") return "/settings";
   if (page === "/web-tools" || (page === "/skills" && controlAccess)) return "/external-tools";
   return page;
 }
@@ -2201,6 +2203,9 @@ function AdminPlatform({
                           ["/settings", t("navExecutionPolicy")],
                           ["/sandboxes", t("navSandboxes")],
                           ["/memory", t("navMemory")],
+                          ...(access.canTransferRuntimeConfig
+                            ? [["/runtime-config", t("transferTab")] as const]
+                            : []),
                         ]}
                       />
                     }
@@ -2209,6 +2214,12 @@ function AdminPlatform({
                       path="/settings"
                       element={<AdminControlConsole view="settings" api={activeControlApi} />}
                     />
+                    {access.canTransferRuntimeConfig && (
+                      <Route
+                        path="/runtime-config"
+                        element={<RuntimeConfigTransfer api={activeControlApi} />}
+                      />
+                    )}
                     <Route path="/sandboxes" element={<SandboxConfigurationPanel />} />
                     <Route
                       path="/memory"

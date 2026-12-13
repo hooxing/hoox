@@ -41,6 +41,7 @@ import {
 } from "./model-provider-credential.js";
 import { withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
+import { withControlTransaction } from "./control-transaction.js";
 import { pgTimestamp } from "./row-mappers.js";
 
 type Configuration =
@@ -255,25 +256,6 @@ const revisionProjectionSql = `
          AND event.object_key=revision.object_key AND event.revision=revision.revision
     ) activation_count ON true`;
 
-async function withControlTransaction<T>(
-  pool: Pool,
-  userId: string,
-  operation: (client: PoolClient) => Promise<T>,
-  options: {
-    readonly readOnly?: boolean;
-    readonly isolationLevel?: "READ COMMITTED" | "REPEATABLE READ" | "SERIALIZABLE";
-  } = {},
-): Promise<T> {
-  return await withTransaction(
-    pool,
-    async (client) => {
-      await client.query("SELECT set_config('app.user_id',$1,true)", [userId]);
-      return await operation(client);
-    },
-    options,
-  );
-}
-
 async function projectedRevision(
   client: PoolClient,
   kind: ControlObjectKind,
@@ -422,12 +404,30 @@ export class PgAdminControlRepository
     private readonly pool: Pool,
     private readonly credentialCipher: ModelProviderCredentialCipher,
     private readonly legacyModelApiKey?: string,
-  ) {}
+    transactionClient?: PoolClient,
+  ) {
+    this.db = transactionClient ?? pool;
+  }
+  private readonly db: Pool | PoolClient;
+
+  async recordRuntimeImport(actorUserId: string, changed: number) {
+    return withControlTransaction(this.db, actorUserId, (client) =>
+      recordAudit(client, {
+        actorUserId,
+        kind: "runtime_settings",
+        key: "runtime-config",
+        revision: 1,
+        action: "publish",
+        reason: `导入运行配置（格式 v1），更新 ${changed} 项`,
+        outcome: "succeeded",
+      }),
+    );
+  }
 
   async resolveActor(userId: string): Promise<{ readonly displayName: string } | undefined> {
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         userId,
         async (client) => {
           const result = await client.query<{
@@ -446,7 +446,7 @@ export class PgAdminControlRepository
   async resolveRole(userId: string): Promise<ControlOperatorRole | undefined> {
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         userId,
         async (client) => {
           const result = await client.query<{ readonly role: ControlOperatorRole }>(
@@ -519,7 +519,7 @@ export class PgAdminControlRepository
     kind: "model_provider" | "memory_provider",
   ): Promise<ControlMutationResult<ControlRevision<T>>> {
     try {
-      return await withControlTransaction(this.pool, input.actorUserId, async (client) => {
+      return await withControlTransaction(this.db, input.actorUserId, async (client) => {
         const role = await client.query<{ readonly role: string }>(
           "SELECT role FROM platform_control_operators WHERE user_id=$1 AND status='active'",
           [input.actorUserId],
@@ -631,7 +631,7 @@ export class PgAdminControlRepository
     const key = configuration.providerKey;
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         input.actorUserId,
         async (client) =>
           await idempotentMutation(client, input, async () => {
@@ -797,7 +797,7 @@ export class PgAdminControlRepository
     input: Parameters<AdminControlRepository["saveRuntimeSettingsConfiguration"]>[0],
   ): Promise<ControlMutationResult<ControlRevision<RuntimeSettingsConfiguration>>> {
     try {
-      return await withControlTransaction(this.pool, input.actorUserId, async (client) => {
+      return await withControlTransaction(this.db, input.actorUserId, async (client) => {
         const role = await client.query<{ readonly role: string }>(
           "SELECT role FROM platform_control_operators WHERE user_id=$1 AND status='active'",
           [input.actorUserId],
@@ -873,7 +873,7 @@ export class PgAdminControlRepository
   ): ReturnType<AdminControlRepository["recordProbe"]> {
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         input.actorUserId,
         async (client) =>
           await idempotentMutation<
@@ -948,7 +948,7 @@ export class PgAdminControlRepository
   ): ReturnType<AdminControlRepository["publish"]> {
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         input.actorUserId,
         async (client) =>
           await idempotentMutation<
@@ -1069,7 +1069,7 @@ export class PgAdminControlRepository
   ): ReturnType<AdminControlRepository["updateUserStatus"]> {
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         input.actorUserId,
         async (client) =>
           await idempotentMutation(client, input, async () => {
@@ -1330,7 +1330,9 @@ export class PgAdminControlRepository
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
     try {
-      return await withControlTransaction(this.pool, userId, operation, { readOnly: true });
+      return await withControlTransaction(this.db, userId, operation, {
+        readOnly: true,
+      });
     } catch (error) {
       throw mapPersistenceError(error, "读取后台控制面");
     }
@@ -1375,7 +1377,7 @@ export class PgAdminControlRepository
     const key = forcedKey ?? (configuration as ModelProviderConfiguration).providerKey;
     try {
       return await withControlTransaction(
-        this.pool,
+        this.db,
         context.actorUserId,
         async (client) =>
           await idempotentMutation(client, context, async () => {

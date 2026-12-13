@@ -1,3 +1,18 @@
+import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
+import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
+import {
+  PgAdminControlRepository,
+  PgRuntimeControlConfigurationRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import {
+  PgSandboxControlRepository,
+  PgSandboxConfigurationResolver,
+} from "../../runtime-ts/packages/persistence/src/pg-sandbox-configuration.js";
+import {
+  PgAdminWebToolsConfigurationRepository,
+  PgRuntimeWebToolsConfigurationRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-web-tools-configuration.js";
+import { PgRuntimeConfigTransfer } from "../../runtime-ts/packages/persistence/src/pg-runtime-config-transfer.js";
 import { randomBytes } from "node:crypto";
 import {
   createPersonalTenant,
@@ -786,5 +801,233 @@ describe("真实 PostgreSQL OIDC 配置与用户端 Agent 绑定并发不变量"
       expect(finalSettings.agentDefinitionId).toBe(stateAfterDeact.agentDefinitionId);
       expect(revkStatus).toBe("revoked");
     }
+  });
+});
+
+it("运行配置加密往返、预览防篡改、跨管理员隔离、失败回滚与重复导入", async () => {
+  const { admin, control, runtime } = await createIsolatedControlDatabase();
+  const actor = "user_admin_a";
+  const key = () => randomBytes(32).toString("hex");
+  const cipher = new ModelProviderCredentialCipher(key());
+  const probes = { probeModel: async () => {}, probeMemory: async () => {} };
+  const repository = new PgAdminControlRepository(control, cipher);
+  const service = new AdminControlService(repository, repository, probes, []);
+  const sandbox = new PgSandboxControlRepository(control, cipher);
+  const web = new PgAdminWebToolsConfigurationRepository(control, cipher);
+  const secrets = { model: key(), title: key(), sandbox: key(), memory: key(), web: key() };
+  const transfer = new PgRuntimeConfigTransfer(
+    control,
+    cipher,
+    probes,
+    async (_profile, apiKey) => ({ healthy: apiKey === secrets.sandbox }),
+  );
+  const context = () => ({ actorUserId: actor, idempotencyKey: key(), requestDigest: key() });
+  const blank = await transfer.exportFile(actor);
+  const provider = {
+    providerKey: "openrouter",
+    displayName: "OpenRouter · Global supply chain risk and multilingual incident response",
+    baseUrl: "https://model.example.invalid/v1",
+    protocol: "openai-completions" as const,
+    defaultModelId: "main",
+    models: [
+      {
+        id: "main",
+        name: "Qwen3 Coder 480B A35B Instruct",
+        enabled: true,
+        reasoning: false,
+        input: ["text" as const],
+        contextWindow: 128000,
+        maxTokens: 8192,
+      },
+    ],
+  };
+  await service.createModelDraft(context(), { ...provider, apiKey: key() });
+  const title = await service.createModelDraft(context(), {
+    ...provider,
+    displayName: "OpenRouter · Conversation titles",
+    apiKey: secrets.title,
+  });
+  await service.saveModelConfiguration(context(), {
+    ...provider,
+    apiKey: secrets.model,
+    expectedGeneration: 0,
+  });
+  await service.saveMemoryConfiguration(context(), {
+    providerKey: "mem0",
+    displayName: "Mem0",
+    providerKind: "mem0",
+    enabled: true,
+    baseUrl: "https://memory.example.invalid",
+    apiSecretRef: "managed:memory-api",
+    scopeSecretRef: "platform:memory-scope",
+    requestTimeoutMs: 4000,
+    apiKey: secrets.memory,
+    expectedGeneration: 1,
+  });
+  await service.saveRuntimeSettingsConfiguration(context(), {
+    expectedGeneration: 2,
+    titleGeneration: {
+      enabled: true,
+      providerKey: "openrouter",
+      providerRevision: title.revision,
+      modelId: "main",
+    },
+    workerMaxConcurrentRuns: 16,
+    userMaxConcurrentRunsPerTenant: 4,
+    compactionSoftLimitPercent: 80,
+    compactionTargetPercent: 55,
+    compactionRecentUserTokens: 4096,
+    compactionMaxOutputTokens: 4096,
+    compactionTimeoutMs: 60000,
+  });
+  await web.save(actor, {
+    enabled: true,
+    searchProvider: "tavily",
+    fetchProvider: "tavily",
+    apiKeys: { tavily: secrets.web },
+  });
+  const profile = {
+    providerKey: "e2b" as const,
+    displayName: "E2B · Asia Pacific fulfillment and inventory planning",
+    endpoint: "sandbox.example.invalid",
+    policy: {
+      templateId: "base",
+      sessionTtlSeconds: 3600,
+      operationTimeoutMs: 30000,
+      lifecycleTimeoutMs: 15000,
+      pausedRetentionSeconds: 3600,
+      idleAction: "pause" as const,
+    },
+  };
+  await sandbox.saveProfile(actor, {
+    expectedGeneration: 0,
+    configuration: profile,
+    apiKey: key(),
+  });
+  await sandbox.saveProfile(actor, {
+    expectedGeneration: 1,
+    configuration: profile,
+    apiKey: secrets.sandbox,
+  });
+  await sandbox.probeProfile(actor, "e2b", 2, async () => {});
+  await sandbox.publishRouting(actor, {
+    expectedGeneration: 3,
+    configuration: {
+      mode: "single",
+      targets: [{ providerKey: "e2b", profileRevision: 2, weight: 1 }],
+    },
+  });
+  const blankPreview = await transfer.preview(actor, blank.file);
+  expect(blankPreview.items).toEqual([]);
+  await transfer.importFile(actor, { file: blank.file, token: blankPreview.token ?? "" });
+  expect((await web.resolveKey(actor, "tavily")) === secrets.web).toBe(true);
+  const { file } = await transfer.exportFile(actor);
+  expect(JSON.parse(file).version).toBe(1);
+  expect(Object.values(secrets).some((secret) => file.includes(secret))).toBe(false);
+  expect(file.includes(actor)).toBe(false);
+  await admin.query(`TRUNCATE admin_control_config_revisions,admin_control_commands,admin_control_audits,admin_control_activation_events,sandbox_provider_profiles,sandbox_routing_revisions,sandbox_control_audits CASCADE;
+ UPDATE admin_control_generation SET generation=0;
+ INSERT INTO sandbox_control_head(singleton) VALUES(true);
+ UPDATE web_tools_configuration SET enabled=false,search_provider=null,fetch_provider=null,credentials='{}',updated_by=null`);
+  const counts = async () =>
+    (
+      await admin.query(`SELECT
+ (SELECT count(*) FROM admin_control_config_revisions) revisions,
+ (SELECT count(*) FROM admin_control_commands) commands,
+ (SELECT count(*) FROM admin_control_audits) audits,
+ (SELECT count(*) FROM sandbox_provider_profiles) profiles,
+ (SELECT count(*) FROM sandbox_control_audits) sandbox_audits,
+ (SELECT generation FROM admin_control_generation) generation,
+ (SELECT generation FROM sandbox_control_head) sandbox_generation,
+ (SELECT enabled FROM web_tools_configuration) web`)
+    ).rows;
+  const empty = await counts();
+  const preview = await transfer.preview(actor, file);
+  expect(preview.items.map((i) => i.kind)).toEqual([
+    "model",
+    "title",
+    "memory",
+    "settings",
+    "e2b",
+    "routing",
+    "web",
+  ]);
+  expect(preview.status).toBe("ready");
+  expect(preview.items.every((i) => i.change === "add")).toBe(true);
+  expect(Object.values(secrets).some((secret) => JSON.stringify(preview).includes(secret))).toBe(
+    false,
+  );
+  const token = preview.token ?? "";
+  const other = new PgRuntimeConfigTransfer(
+    control,
+    new ModelProviderCredentialCipher(key()),
+    probes,
+    async () => {},
+  );
+  const mismatch = await other.preview(actor, file);
+  expect(mismatch.status).toBe("keyMismatch");
+  expect(mismatch.items.map((i) => i.kind)).toEqual(["model", "title", "memory", "e2b", "tavily"]);
+  await expect(other.importFile(actor, { file, token })).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+  for (const [bad, status] of [
+    [file.slice(1), "invalid"],
+    [JSON.stringify({ ...JSON.parse(file), version: 9 }), "version"],
+    [file.replace("tavily", "baidu"), "invalid"],
+  ] as const) {
+    expect((await transfer.preview(actor, bad)).status).toBe(status);
+    await expect(transfer.importFile(actor, { file: bad, token })).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+  }
+  await expect(transfer.importFile("user_admin_b", { file, token })).rejects.toMatchObject({
+    code: "CONFLICT",
+  });
+  await expect(transfer.exportFile("tenant_member")).rejects.toMatchObject({
+    code: "NOT_AUTHORIZED",
+  });
+  const failedProbe = new PgRuntimeConfigTransfer(control, cipher, probes, async () => ({
+    healthy: false,
+  }));
+  await expect(failedProbe.importFile(actor, { file, token })).rejects.toMatchObject({
+    code: "PROBE_FAILED",
+  });
+  expect(await counts()).toEqual(empty);
+  await admin.query(
+    "ALTER TABLE sandbox_control_audits ADD CONSTRAINT reject_publish CHECK(action<>'publish_routing')",
+  );
+  await expect(transfer.importFile(actor, { file, token })).rejects.toThrow();
+  expect(await counts()).toEqual(empty);
+  await admin.query("ALTER TABLE sandbox_control_audits DROP CONSTRAINT reject_publish");
+  await transfer.importFile(actor, { file, token });
+  const resolver = new PgRuntimeControlConfigurationRepository(runtime, cipher);
+  expect((await resolver.resolveActiveModelConfiguration())?.apiKey === secrets.model).toBe(true);
+  expect((await resolver.resolveTitleModelConfiguration())?.apiKey === secrets.title).toBe(true);
+  expect((await resolver.resolveActiveRuntimeSettings())?.workerMaxConcurrentRuns).toBe(16);
+  expect((await repository.resolveMemoryCredential(actor, "mem0", 1)) === secrets.memory).toBe(
+    true,
+  );
+  expect(
+    (
+      await new PgRuntimeWebToolsConfigurationRepository(runtime, cipher).resolveConnection(
+        "search",
+      )
+    ).apiKey === secrets.web,
+  ).toBe(true);
+  expect(
+    (await new PgSandboxConfigurationResolver(runtime, cipher).activeProfiles())?.[0]?.apiKey ===
+      secrets.sandbox,
+  ).toBe(true);
+  expect(
+    (await repository.listAudits(actor, 20)).some((event) => event.reason.includes("导入运行配置")),
+  ).toBe(true);
+  const restored = await counts();
+  expect(restored[0]).toMatchObject({ revisions: "4", profiles: "1" });
+  const again = await transfer.preview(actor, file);
+  expect(again.items.map((item) => item.change)).toEqual(again.items.map(() => "same"));
+  await transfer.importFile(actor, { file, token: again.token ?? "" });
+  expect(await counts()).toEqual(restored);
+  await expect(transfer.importFile(actor, { file, token })).rejects.toMatchObject({
+    code: "CONFLICT",
   });
 });

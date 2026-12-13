@@ -24,6 +24,7 @@ import {
   AgentDefinitionValidationError,
   IntegrationAdminError,
   type PgAdminAccessTokenRepository,
+  type PgRuntimeConfigTransfer,
   type PgUserAppFeatureSettingsRepository,
   type PgUserAppRepository,
   UserAppFeatureSettingsError,
@@ -38,6 +39,12 @@ import {
 } from "@hoox/process-runtime";
 import {
   AdminControlOverviewSuccessEnvelopeSchema,
+  RUNTIME_CONFIG_MAX_BYTES,
+  RuntimeConfigExportEnvelope,
+  RuntimeConfigFileSchema,
+  RuntimeConfigImportSchema,
+  RuntimeConfigPreviewEnvelope,
+  type RuntimeConfigImport,
   AdminUserAppFeatureSettingsSuccessEnvelopeSchema,
   AdminUserAppSuccessEnvelopeSchema,
   AgentConfigurationError,
@@ -175,6 +182,7 @@ export interface AdminControlApiDependencies {
   readonly branding?: BrandingAdminPort;
   readonly integrations?: IntegrationAdminPort;
   readonly sandbox?: SandboxControlServicePort;
+  readonly runtimeConfig?: Pick<PgRuntimeConfigTransfer, "exportFile" | "preview" | "importFile">;
   readonly runs?: RunExplorerRouteService;
   readonly externalTools?: ExternalToolAdminService;
   readonly agents?: AgentDefinitionAdminRepositoryPort;
@@ -334,6 +342,53 @@ export function createAdminControlApiApp(
       });
     },
   );
+  if (dependencies.runtimeConfig) {
+    const transfer = dependencies.runtimeConfig;
+    const path = "/v1/admin/control/runtime-config";
+    const bodyLimit = RUNTIME_CONFIG_MAX_BYTES + 1024;
+    app.get(
+      `${path}/export`,
+      { schema: { response: responseSchemas(RuntimeConfigExportEnvelope) } },
+      async (request) =>
+        success(request, await transfer.exportFile(await requireAdministrator(request))),
+    );
+    app.post<{ Body: { file: string } }>(
+      `${path}/preview`,
+      {
+        bodyLimit,
+        preValidation: async (request) => requireJson(request),
+        schema: {
+          body: RuntimeConfigFileSchema,
+          response: responseSchemas(RuntimeConfigPreviewEnvelope),
+        },
+      },
+      async (request) =>
+        success(
+          request,
+          await transfer.preview(await requireAdministrator(request), request.body.file),
+        ),
+    );
+    app.post<{ Body: RuntimeConfigImport }>(
+      `${path}/import`,
+      {
+        bodyLimit,
+        handlerTimeout: 600000,
+        onRequest: async (request) => {
+          request.raw.socket?.setTimeout?.(600000);
+        },
+        preValidation: async (request) => requireJson(request),
+        schema: {
+          body: RuntimeConfigImportSchema,
+          response: responseSchemas(RuntimeConfigPreviewEnvelope),
+        },
+      },
+      async (request) =>
+        success(
+          request,
+          await transfer.importFile(await requireAdministrator(request), request.body),
+        ),
+    );
+  }
   if (dependencies.webTools !== undefined) {
     const { repository, client } = dependencies.webTools;
     const path = "/v1/admin/control/web-tools";
@@ -830,12 +885,16 @@ export function createAdminControlApiApp(
   if (dependencies.controlAccess !== undefined) {
     app.get("/v1/admin/control/access", async (request) => {
       const userId = await actor(request);
-      const allowed = (await dependencies.controlAccess?.resolveRole(userId)) !== undefined;
+      const role = await dependencies.controlAccess?.resolveRole(userId);
+      const allowed = role !== undefined;
       const isSession = singleHeader(request, "authorization")?.startsWith("Bearer hoox_session_");
       const actorProfile =
         allowed && isSession ? await dependencies.controlAccess?.resolveActor?.(userId) : undefined;
       return success(request, {
         allowed,
+        ...(role === "admin" && dependencies.runtimeConfig
+          ? { canTransferRuntimeConfig: true }
+          : {}),
         ...(actorProfile === undefined ? {} : { actor: { userId, ...actorProfile } }),
         ...(allowed && isSession && dependencies.demoReleaseId !== undefined
           ? { demoReleaseId: dependencies.demoReleaseId }

@@ -35,6 +35,7 @@ import {
   ExternalToolDraftCredentialCipher,
   PgExternalToolAdminRepository,
   PgAdminControlRepository,
+  PgRuntimeConfigTransfer,
   PgAdminWebToolsConfigurationRepository,
   PgAdminAccessTokenRepository,
   PgBrandingRepository,
@@ -179,9 +180,39 @@ async function assembleRealService(
         : { conditionalWrite: configuration.objectStorage.conditionalWrite }),
     });
     const activePublisher = publisher;
+    const cipher = new ModelProviderCredentialCipher(
+      configuration.providerSecrets.modelCredentialEncryptionKey,
+    );
+    const probes = createProviderProbes(configuration);
+    const probeSandbox: Parameters<PgSandboxControlRepository["probeProfile"]>[3] = async (
+      profile,
+      apiKey,
+    ) => {
+      try {
+        return await probeConfiguredSandbox({
+          providerKey: profile.providerKey,
+          endpoint: profile.endpoint,
+          ...(profile.cubeProxy === undefined ? {} : { cubeProxy: profile.cubeProxy }),
+          ...(apiKey === undefined ? {} : { apiKey }),
+          ...profile.policy,
+        });
+      } catch (error) {
+        if (error instanceof SandboxProbeError) {
+          return {
+            healthy: false,
+            browserReady: false,
+            failureCode: error.code,
+            ...(error.browserMemoryMb === undefined
+              ? {}
+              : { browserMemoryMb: error.browserMemoryMb }),
+          };
+        }
+        throw error;
+      }
+    };
     const repository = new PgAdminControlRepository(
       controlPool,
-      new ModelProviderCredentialCipher(configuration.providerSecrets.modelCredentialEncryptionKey),
+      cipher,
       configuration.providerSecrets.modelApiKey,
     );
     const accessTokens = new PgAdminAccessTokenRepository(controlPool);
@@ -197,10 +228,7 @@ async function assembleRealService(
     const controlPostgresProbe = () => probePostgres(controlPool, input.expectedRole);
     const skillPostgresProbe = () => probePostgres(skillPublisherPool, input.expectedPublisherRole);
     const objectStorageProbe = () => probeS3StableSkillPublisher(activePublisher);
-    const sandboxRepository = new PgSandboxControlRepository(
-      controlPool,
-      new ModelProviderCredentialCipher(configuration.providerSecrets.modelCredentialEncryptionKey),
-    );
+    const sandboxRepository = new PgSandboxControlRepository(controlPool, cipher);
     const explorer = new PgAdminRunExplorerRepository(controlPool);
     const publications = new SkillPublicationService(
       new PgSkillPublicationAuthorization(skillPublisherPool),
@@ -240,30 +268,7 @@ async function assembleRealService(
           userId: string,
           providerKey: Parameters<typeof sandboxRepository.probeProfile>[1],
           revision: number,
-        ) =>
-          sandboxRepository.probeProfile(userId, providerKey, revision, async (profile, apiKey) => {
-            try {
-              return await probeConfiguredSandbox({
-                providerKey: profile.providerKey,
-                endpoint: profile.endpoint,
-                ...(profile.cubeProxy === undefined ? {} : { cubeProxy: profile.cubeProxy }),
-                ...(apiKey === undefined ? {} : { apiKey }),
-                ...profile.policy,
-              });
-            } catch (error) {
-              if (error instanceof SandboxProbeError) {
-                return {
-                  healthy: false,
-                  browserReady: false,
-                  failureCode: error.code,
-                  ...(error.browserMemoryMb === undefined
-                    ? {}
-                    : { browserMemoryMb: error.browserMemoryMb }),
-                };
-              }
-              throw error;
-            }
-          }),
+        ) => sandboxRepository.probeProfile(userId, providerKey, revision, probeSandbox),
       },
       externalTools: new ExternalToolAdminService(
         new PgExternalToolAdminRepository(
@@ -290,6 +295,7 @@ async function assembleRealService(
       ),
       auth: createAdminAccessTokenAuthResolver(accessTokens, input.auth),
       controlAccess: repository,
+      runtimeConfig: new PgRuntimeConfigTransfer(controlPool, cipher, probes, probeSandbox),
       accessTokens,
       identity: createIdentityAdminService({
         repository: new PgIdentityConfigurationRepository(controlPool),
@@ -299,18 +305,13 @@ async function assembleRealService(
       control: new AdminControlService(
         repository,
         repository,
-        createProviderProbes(configuration),
+        probes,
         deploymentSettings(configuration),
         configuration.runtimeEnvironment,
       ),
       modelCatalog: createPiModelCatalog(),
       webTools: {
-        repository: new PgAdminWebToolsConfigurationRepository(
-          controlPool,
-          new ModelProviderCredentialCipher(
-            configuration.providerSecrets.modelCredentialEncryptionKey,
-          ),
-        ),
+        repository: new PgAdminWebToolsConfigurationRepository(controlPool, cipher),
         client: new WebProviderClient(),
       },
       skills: {

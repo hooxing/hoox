@@ -264,6 +264,7 @@ function fixture(
   userAppFeatures?: AdminControlApiDependencies["userAppFeatures"],
   isolated = false,
   webTools?: AdminControlApiDependencies["webTools"],
+  runtimeConfig?: AdminControlApiDependencies["runtimeConfig"],
 ) {
   const auth: AuthContextResolver = {
     resolve: vi.fn(async (input) =>
@@ -422,6 +423,7 @@ function fixture(
   const dependencies: AdminControlApiDependencies = {
     ...(branding === undefined ? {} : { branding }),
     ...(sandbox === undefined ? {} : { sandbox }),
+    ...(runtimeConfig === undefined ? {} : { runtimeConfig }),
     ...(webTools === undefined ? {} : { webTools }),
     ...(agents === undefined ? {} : { agents }),
     ...(independentEvaluations === undefined ? {} : { independentEvaluations }),
@@ -2268,5 +2270,66 @@ describe("请求头真实路由契约", () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe("运行配置文件", () => {
+  const runtimeConfig = {
+    exportFile: vi.fn(async () => ({ file: "{}" })),
+    preview: vi.fn(async () => ({ status: "ready" as const, items: [], token: "a".repeat(64) })),
+    importFile: vi.fn(async () => ({ status: "applied" as const, items: [] })),
+  };
+  const routes = [
+    { method: "GET", url: "/v1/admin/control/runtime-config/export" },
+    { method: "POST", url: "/v1/admin/control/runtime-config/preview", payload: { file: "{}" } },
+    {
+      method: "POST",
+      url: "/v1/admin/control/runtime-config/import",
+      payload: { file: "{}", token: "a".repeat(64) },
+    },
+  ] as const;
+  it.each(["viewer", "operator", undefined, "admin"])(
+    "拒绝非管理员及限定 Agent 作用域的令牌，角色 %s",
+    async (role) => {
+      const { app } = fixture(
+        undefined,
+        undefined,
+        undefined,
+        { resolveRole: async () => role },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        runtimeConfig,
+      );
+      for (const route of routes) {
+        const authorization = role === "admin" ? "Bearer admin_config_token" : "Bearer admin";
+        expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(403);
+      }
+      for (const method of Object.values(runtimeConfig)) expect(method).not.toHaveBeenCalled();
+    },
+  );
+  it("管理员可下载、预览及确认，响应禁止缓存", async () => {
+    const { app } = fixture(
+      undefined,
+      undefined,
+      undefined,
+      { resolveRole: async () => "admin" },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      runtimeConfig,
+    );
+    for (const route of routes) {
+      const response = await app.inject({ ...route, headers: { authorization: "Bearer admin" } });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toContain("no-store");
+    }
+    expect(runtimeConfig.importFile).toHaveBeenCalledWith("user_admin", routes[2].payload);
   });
 });

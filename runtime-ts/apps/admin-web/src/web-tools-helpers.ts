@@ -163,7 +163,7 @@ export function webFetchModeLabel(
 }
 
 export function formatWebToolsActiveSummary(
-  config: WebToolsConfiguration,
+  config: Pick<WebToolsConfiguration, "enabled" | "fetchProvider" | "searchProvider">,
   t: AdminTranslate = zh,
 ): string {
   if (!config.enabled) return t("statusOff");

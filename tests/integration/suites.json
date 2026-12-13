@@ -230,7 +230,7 @@
       "files": [
         {
           "file": "postgres-control-concurrency.integration.test.ts",
-          "minPassed": 3
+          "minPassed": 4
         }
       ]
     },

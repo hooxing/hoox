@@ -40,6 +40,7 @@ vi.mock("@hoox/tool-router", () => ({
 }));
 
 vi.mock("@hoox/persistence/admin", () => ({
+  PgRuntimeConfigTransfer: class {},
   PgBrandingRepository: class {},
   PgUserAppRepository: class {},
   PgUserAppFeatureSettingsRepository: class {

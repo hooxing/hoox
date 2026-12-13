@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 
 export interface EncryptedModelProviderCredential {
   readonly version: 1;
@@ -57,6 +57,17 @@ export class ModelProviderCredentialCipher {
       decipher.update(Buffer.from(encrypted.ciphertext, encoding)),
       decipher.final(),
     ]).toString("utf8");
+  }
+
+  runtimeConfigSignature(value: string): string {
+    const key = hkdfSync(
+      "sha256",
+      this.key,
+      Buffer.from("hoox-runtime-config"),
+      Buffer.from("preview-v1"),
+      32,
+    );
+    return createHmac("sha256", Buffer.from(key)).update(value).digest("hex");
   }
 
   /** 独立用途派生稳定的记忆隔离密钥，不能随 Mem0 API Key 更新而改变用户标识。 */

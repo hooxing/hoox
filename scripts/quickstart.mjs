@@ -487,7 +487,7 @@ async function main() {
       env: { ...process.env, HOOX_QUICKSTART_DIAGNOSTICS: "true" },
     });
     console.log(`快速开始环境已就绪： http://127.0.0.1:4174/admin/
-先创建本机管理员；随后配置模型。示例 Agent：后台「Agent 配置」→「导入 YAML」，选择 examples/agents/general-work-assistant.yaml。
+先创建本机管理员，再配置模型和沙箱。到「Agent → 新建 Agent → 导入 YAML」选择 examples/agents/general-work-assistant.yaml。
 Compose project：${project}；安全清理命令见 README 常见问题。`);
   } catch (error) {
     console.error(

@@ -86,7 +86,7 @@ corepack pnpm dev:worker:check   # 只读探测 PG、S3 与已配置的 Sandbox/
 corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统一 Admin API 与 Admin Web
 ```
 
-- `dev:up` 支持 `-- --core-only`（省略管理面）、`-- --skip-build`（复用已有 `dist`）、`-- --no-browser`（不自动打开浏览器）；Windows PowerShell 可用 `./scripts/start-development.ps1`（`-CoreOnly`、`-SkipBuild`、`-NoBrowser`）。
+- `dev:up` 支持 `--core-only`（省略管理面）、`--skip-build`（复用已有 `dist`）和 `--no-browser`（不自动打开浏览器），例如 `corepack pnpm dev:up --skip-build --no-browser`。Windows PowerShell 可用 `./scripts/start-development.ps1` 的 `-CoreOnly`、`-SkipBuild`、`-NoBrowser` 参数。
 - 启动器只复用健康服务并启动缺失进程，不修改数据库或外部依赖；日志保存在 `.tmp/development-runtime/`（已被 Git 忽略）。
 - **Scheduler 是完整拓扑的必需进程**（负责 Sandbox 清理、生命周期、定时任务与标题生成）。
 - 首次启动后访问 `http://127.0.0.1:4173/admin/` 创建管理员并配置模型与沙箱；非直接回环或生产安装必须提供至少 32 字节的 `INSTALLATION_SETUP_TOKEN`。

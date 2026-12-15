@@ -1,4 +1,4 @@
-import { runId } from "@hoox/domain";
+import { runId, threadId } from "@hoox/domain";
 import { headerValues } from "@hoox/process-runtime";
 import {
   ErrorEnvelopeSchema,
@@ -10,10 +10,15 @@ import {
   type RunPath,
   RunPathSchema,
 } from "@hoox/protocol";
+import { toRunDto } from "@hoox/protocol-mapper";
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
 import { success } from "../http.js";
-import type { AuthenticateRequest } from "../request-auth.js";
+import type {
+  AuthenticateRequest,
+  AuthenticateRunEventPage,
+  TryAuthenticateExistingRunEventEndUser,
+} from "../request-auth.js";
 import { openRunEventStream } from "../run-event-stream.js";
 import { ApiFailure, type ApiService } from "../service.js";
 
@@ -22,6 +27,8 @@ export function registerRunEventRoutes(
   dependencies: Pick<ApiDependencies, "experience">,
   service: ApiService,
   authenticate: AuthenticateRequest,
+  authenticateRunEventPage: AuthenticateRunEventPage,
+  tryAuthenticateExistingRunEventEndUser?: TryAuthenticateExistingRunEventEndUser,
 ): void {
   const eventStreams = new Set<AbortController>();
   let eventStreamsClosing = false;
@@ -42,23 +49,55 @@ export function registerRunEventRoutes(
         const experience = dependencies.experience;
         if (experience === undefined) throw new ApiFailure("not_found");
         const cursor = streamCursor(request.query, headerValues(request, "last-event-id"));
-        const auth = await authenticate(request, "runs:read");
-        await service.getRun(auth, request.params.threadId, request.params.runId);
+        const initialScope =
+          experience.readEventStreamPage !== undefined &&
+          tryAuthenticateExistingRunEventEndUser !== undefined
+            ? ((await tryAuthenticateExistingRunEventEndUser(request)) ??
+              (await authenticate(request, "runs:read")).scope)
+            : (await authenticate(request, "runs:read")).scope;
+        const targetRun = runId(request.params.runId);
+        const targetThread = threadId(request.params.threadId);
         if (eventStreamsClosing) throw new ApiFailure("dependency_unavailable");
         const controller = new AbortController();
         const abort = () => controller.abort();
         eventStreams.add(controller);
         reply.raw.once("close", abort);
         try {
+          const hasWatch =
+            experience.watchEvents !== undefined && experience.hasEventWake !== false;
+          let initialRead = true;
           const stream = await openRunEventStream({
             cursor,
             signal: controller.signal,
             watch: (wake) =>
-              experience.watchEvents?.(
-                { scope: auth.scope, runId: runId(request.params.runId) },
-                wake,
-              ) ?? (() => {}),
+              experience.watchEvents?.({ scope: initialScope, runId: targetRun }, wake) ??
+              (() => {}),
+            retryMs: hasWatch ? 15_000 : 1_000,
+            retryJitterRatio: hasWatch ? 0.2 : 0,
+            lifetimeJitterRatio: hasWatch ? 0.15 : 0,
             read: async (after) => {
+              if (experience.readEventStreamPage !== undefined) {
+                let scope = initialScope;
+                if (initialRead) {
+                  initialRead = false;
+                } else {
+                  scope = await authenticateRunEventPage(request);
+                }
+                if (
+                  scope.tenantId !== initialScope.tenantId ||
+                  scope.userId !== initialScope.userId
+                )
+                  throw new ApiFailure("not_found");
+                const page = await experience.readEventStreamPage({
+                  scope,
+                  runId: targetRun,
+                  threadId: targetThread,
+                  after,
+                  limit: 32,
+                });
+                if (page.outcome === "not_found") throw new ApiFailure("not_found");
+                return { run: toRunDto(page.run), page };
+              }
               const currentAuth = await authenticate(request, "runs:read");
               const run = await service.getRun(
                 currentAuth,

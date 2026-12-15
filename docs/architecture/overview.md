@@ -84,9 +84,10 @@ sequenceDiagram
 
 - **有界并发**：同一 Thread 最多执行 1 个 Run；单 Worker 默认最多 20 个在途 Run，单用户在同一 Tenant 内默认最多 2 个在途 Run（可在后台「运行设置」调整）；槽位在 PostgreSQL Tenant RLS 短事务中统一占用，不依赖进程内计数。
 - **Thread 受理锁序**：创建 Run 和提交输入先锁 Thread，再锁 execution head。Thread 行锁串行化受理与归档，并允许持有 execution head 的 Worker 执行外键校验。
-- **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租、读取安全点及仅涉及该 Thread 的进度与成功收尾也使用这些行锁；涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
+- **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租、读取安全点及仅涉及该 Thread 的进度与成功收尾也使用这些行锁。首个非空正文立即提交，后续连续文本增量按有界批次持久化，保留逐条序号。工具开始、轮次安全点与终态先排空缓冲。涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
 - **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 按空闲执行槽位批量领取，启用维护时可并行领取不同 Tenant，并且单进程最多并行维护 4 个 Tenant。同 Tenant 的占槽事务串行复核 Thread 和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
+- **Run 事件流**：SSE 每页重新验证当前凭据和代表关系。Run 状态、最新 Attempt 与事件页在同一租户快照读取，并复核 Thread 归属和成员资格。空闲流由通知驱动，仅按有界抖动间隔兜底补读，事件以持久序号续传。
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。
@@ -96,7 +97,7 @@ sequenceDiagram
 
 ## 连续上下文与沙箱生命周期
 
-- **Thread 连续上下文**：同一 Thread 的多轮输入、持久事件与上下文压缩参数在首次运行快照中固定（默认软上限 80%、目标 55%，可在后台「运行设置」覆盖），恢复不改写原快照。
+- **Thread 连续上下文**：同一 Thread 的多轮输入、持久事件与上下文压缩参数在首次运行快照中固定（默认软上限 80%、目标 55%，可在后台「运行设置」覆盖），恢复不改写原快照。重建历史在同一租户快照内读取 Agent 切换边界、可见输入与事件序号。Session 复核已开流的 Rollout 时重新检查双租约、成员资格和能力兼容性。
 - **沙箱按需准备与空闲策略**：纯文本或可直送视觉模型的图片请求不主动创建 Sandbox；存在未直送附件或首次调用沙箱工具时才执行 single-flight 准备。任务结束后按版本绑定策略执行 `pause`（暂停保留）或 `kill`（销毁）；重建沙箱时从已提交的 `WorkspaceRevision` 恢复工作区文件。
 
 ## 工具调用模式与 Sandbox

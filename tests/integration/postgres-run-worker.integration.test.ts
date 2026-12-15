@@ -4006,7 +4006,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       compatibilityDigest,
     });
     if (restarted.outcome !== "ready") throw new Error("重启 history 重建失败");
-    expect(restarted.history.digest).toBe(first.history.digest);
+    expect(JSON.stringify(restarted.history)).toBe(JSON.stringify(first.history));
     expect(JSON.stringify(restarted.history.messages)).toContain("Run A 用户输入");
     expect(JSON.stringify(restarted.history.messages)).toContain("Run A 先核对 Workspace 状态");
     expect(JSON.stringify(restarted.history.messages)).toContain("reasoning_content");
@@ -5861,6 +5861,8 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       modelRuntime.setProvider(faux.provider);
       const blobs = {} as BlobStore;
       const baseRolloutRepository = new PgRuntimeRolloutRepository(runtime);
+      const openedRoot = vi.spyOn(baseRolloutRepository, "openRootStreamFromClaim");
+      const loadedRecovery = vi.spyOn(baseRolloutRepository, "loadRecovery");
       let playgroundRolloutAuthorizationChecked = false;
       let playgroundRolloutAuthorizationFailure: unknown;
       const rolloutRepository = new Proxy(baseRolloutRepository, {
@@ -6043,7 +6045,9 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ).toBe(0);
       expect(faux.state.callCount).toBe(origin === "playground" ? 2 : 1);
       if (origin === "workbench") {
-        expect(prepareHistory).toHaveBeenCalled();
+        expect(openedRoot).toHaveBeenCalledOnce();
+        expect(loadedRecovery).toHaveBeenCalledTimes(2);
+        expect(prepareHistory).toHaveBeenCalledOnce();
         await expect(prepareHistory.mock.results[0]?.value).resolves.toMatchObject({
           messages: [{ role: "runtimeNotice", code: "legacy_history_gap" }],
         });

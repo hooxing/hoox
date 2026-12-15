@@ -137,8 +137,13 @@ export function createApiApp(
     );
     return success(request, branding);
   });
-  const { authenticate, authenticateSelectedTenant, identifyHuman } =
-    createRequestAuthentication(service);
+  const {
+    authenticate,
+    authenticateSelectedTenant,
+    authenticateRunEventPage,
+    tryAuthenticateExistingRunEventEndUser,
+    identifyHuman,
+  } = createRequestAuthentication(service);
 
   if (normalizedDependencies.resourceUploads !== undefined) {
     app.addContentTypeParser(
@@ -216,7 +221,14 @@ export function createApiApp(
     authenticate,
     authenticateSelectedTenant,
   );
-  registerRunEventRoutes(app, normalizedDependencies, service, authenticate);
+  registerRunEventRoutes(
+    app,
+    normalizedDependencies,
+    service,
+    authenticate,
+    authenticateRunEventPage,
+    tryAuthenticateExistingRunEventEndUser,
+  );
   registerRunFeedbackRoutes(app, normalizedDependencies, authenticate);
   registerArtifactRoutes(app, normalizedDependencies, service, authenticate);
   registerModelWireTraceRoutes(app, normalizedDependencies, service, authenticate);

@@ -267,6 +267,62 @@ export class ApiService {
     };
   }
 
+  async tryAuthenticateExistingRunEventEndUser(
+    authorization: string | undefined,
+    tenantSelector: TenantSelector,
+    endUserId: string | undefined,
+  ): Promise<TenantScope | undefined> {
+    const token = authorization?.match(/^Bearer ([^\s]+)$/u)?.[1];
+    const apiKeys = this.dependencies.apiKeys;
+    if (
+      endUserId === undefined ||
+      token === undefined ||
+      !isApiKeyToken(token) ||
+      tenantSelector.kind === "invalid" ||
+      apiKeys?.authenticateExistingEndUser === undefined
+    ) {
+      return undefined;
+    }
+    return apiKeys.authenticateExistingEndUser({
+      token,
+      externalId: endUserId,
+      requiredScope: "runs:read",
+      ...(tenantSelector.kind === "selected" ? { selectedTenantId: tenantSelector.value } : {}),
+    });
+  }
+
+  async authenticateRunEventPage(
+    authorization: string | undefined,
+    requestId: string,
+    tenantSelector: TenantSelector,
+    endUserId: string | undefined,
+  ): Promise<TenantScope> {
+    const token = authorization?.match(/^Bearer ([^\s]+)$/u)?.[1];
+    const apiKeys = this.dependencies.apiKeys;
+    if (
+      endUserId !== undefined &&
+      token !== undefined &&
+      isApiKeyToken(token) &&
+      tenantSelector.kind !== "invalid" &&
+      apiKeys?.authenticateExistingEndUser !== undefined
+    ) {
+      const scope = await apiKeys.authenticateExistingEndUser({
+        token,
+        externalId: endUserId,
+        requiredScope: "runs:read",
+        ...(tenantSelector.kind === "selected" ? { selectedTenantId: tenantSelector.value } : {}),
+      });
+      if (scope === undefined) throw new ApiFailure("unauthorized");
+      return scope;
+    }
+    return (
+      await this.authenticate(authorization, requestId, tenantSelector, {
+        endUserId,
+        requiredScope: "runs:read",
+      })
+    ).scope;
+  }
+
   async listAvailableAgents(auth: AuthContext): Promise<readonly AvailableAgentDto[]> {
     const repository = this.dependencies.agentDefinitions;
     if (repository === undefined) throw new ApiFailure("dependency_unavailable");

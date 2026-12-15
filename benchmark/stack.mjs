@@ -386,13 +386,13 @@ export async function withStack(options, use) {
       CUBESANDBOX_PROXY_SCHEME: "http",
       CUBESANDBOX_SESSION_TTL_SECONDS: "86400",
     };
-    const service = (label, env) =>
+    const service = (name, env) =>
       childProcess(
         process.execPath,
-        [join(directory, "service.mjs"), label],
+        [join(directory, "service.mjs"), env.AGENT_WORKER_ID ? "worker" : name],
         { ...shared, ...env },
         cleanup,
-        label,
+        name,
         true,
       );
     const configs = {
@@ -451,18 +451,33 @@ export async function withStack(options, use) {
         THREAD_SANDBOX_RETENTION_SCHEDULER_ENABLED: "true",
       },
     };
+    for (let number = 2; number <= (options.workerCount ?? 1); number++) {
+      configs[`worker-${number}`] = {
+        ...configs.worker,
+        AGENT_WORKER_ID: `benchmark-worker-${number}`,
+      };
+    }
     const services = {};
     const observers = new Set();
-    let slots = null;
+    const workerSlots = new Map();
+    function totalSlots() {
+      if (workerSlots.size === 0) return null;
+      return [...workerSlots.values()].reduce(
+        (total, { used, limit }) => ({ used: total.used + used, limit: total.limit + limit }),
+        { used: 0, limit: 0 },
+      );
+    }
     async function start(name) {
       const handle = service(name, configs[name]);
       services[name] = handle;
-      if (name === "worker") slots = null;
+      workerSlots.delete(name);
       handle.child.on("message", (message) => {
         if (Array.isArray(message?.observations)) {
           for (const observation of message.observations) {
-            if (observation.kind === "slots") slots = observation;
-            for (const observer of observers) observer(observation);
+            if (observation.kind === "slots") workerSlots.set(name, observation);
+            const event =
+              observation.kind === "slots" ? { ...observation, ...totalSlots() } : observation;
+            for (const observer of observers) observer(event);
           }
         }
       });
@@ -480,11 +495,11 @@ export async function withStack(options, use) {
         : null;
     if (observer) cleanup.push(() => observer.end());
     let checkpoint = 0;
-    const flushObservations = async () => {
+    const checkpointServices = async (resources = false) => {
       const request = ++checkpoint;
-      const acknowledgements = await Promise.all(
-        Object.values(services).map(
-          ({ child, finished }) =>
+      return Promise.all(
+        Object.entries(services).map(
+          ([name, { child, finished }]) =>
             new Promise((resolve) => {
               if (!child.connected) {
                 resolve(false);
@@ -496,26 +511,41 @@ export async function withStack(options, use) {
                 resolve(flushed);
               }
               function receive(message) {
-                if (message?.checkpoint === request) done(true);
+                if (message?.checkpoint === request)
+                  done(resources ? [name, message.memory] : true);
               }
               const timer = setTimeout(done, 1_000, false);
               child.on("message", receive);
-              child.send({ checkpoint: request }, (error) => {
+              child.send({ checkpoint: request, resources }, (error) => {
                 if (error) done(false);
               });
               void finished.then(() => done(false));
             }),
         ),
       );
-      return acknowledgements.filter((flushed) => !flushed).length;
     };
     await use({
       api: { origin, apiKey },
       database,
-      flushObservations,
+      async flushObservations() {
+        return (await checkpointServices()).filter((flushed) => !flushed).length;
+      },
+      async resourceSnapshot() {
+        const atMs = Date.now();
+        const [entries, connections] = await Promise.all([
+          checkpointServices(true),
+          database.connections(),
+        ]);
+        const { rss, heapUsed } = process.memoryUsage();
+        return {
+          atMs,
+          processes: { ...Object.fromEntries(entries.filter(Boolean)), driver: { rss, heapUsed } },
+          connections,
+        };
+      },
       observers,
       get slots() {
-        return slots;
+        return totalSlots();
       },
       versions: {
         pg: pgVersion,

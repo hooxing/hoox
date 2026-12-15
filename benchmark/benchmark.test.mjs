@@ -3,13 +3,49 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { applyTodoWrite } from "@hoox/domain";
 import { expect, it } from "vitest";
 import { createPublicClient, observationKeys, runStep, sseFrames } from "./load-driver.mjs";
-import { modelId, startMockOpenAi } from "./mock-openai.mjs";
+import { modelId, scriptedLoadReply, startMockOpenAi } from "./mock-openai.mjs";
 import { serve } from "./mock-server.mjs";
 import { attachTimings, intervalUnionMs } from "./observations.mjs";
 import { distribution, writeReport } from "./report.mjs";
 import { startSandboxStandIn } from "./sandbox-standin.mjs";
+import { artifactCommand, inputs, longTurnDelayMs, longTurns, mixedLane } from "./scenarios.mjs";
+
+it("多轮负载只计本次输入之后的工具回执，沙箱负载先执行再交付", () => {
+  const user = (content) => ({ role: "user", content });
+  const tools = Array.from({ length: longTurns }, () => ({ role: "tool" }));
+  const initial = scriptedLoadReply([user(inputs.long), ...tools, user(inputs.long)]);
+  expect(initial).toMatchObject({ tool: "todo_write", finishDelayMs: longTurnDelayMs });
+  expect(initial.arguments.todos[0].id).toBe("bench_0");
+  let snapshot;
+  for (let turn = 0; turn < longTurns; turn++) {
+    const reply = scriptedLoadReply([user(inputs.long), ...tools.slice(0, turn)]);
+    snapshot = applyTodoWrite(snapshot, reply.arguments);
+    expect(snapshot.todos.filter(({ status }) => status === "completed")).toHaveLength(turn + 1);
+  }
+  expect(scriptedLoadReply([user(inputs.long), ...tools])).toBeUndefined();
+  const sandbox = user(inputs["sandbox-artifact"]);
+  expect(scriptedLoadReply([sandbox])).toMatchObject({
+    tool: "exec_command",
+    arguments: { cmd: artifactCommand },
+  });
+  expect(scriptedLoadReply([sandbox, ...tools.slice(0, 1)])?.tool).toBe("deliver_file");
+  expect(scriptedLoadReply([sandbox, ...tools.slice(0, 2)])).toBeUndefined();
+});
+
+it("混合负载同一终端用户在三个 Thread 上各有两个并发槽", () => {
+  const lanes = Array.from({ length: 11 }, (_, index) => mixedLane(index));
+  const hot = lanes.filter(({ actor }) => actor === "hot");
+  expect(hot.map(({ thread }) => thread)).toEqual([0, 0, 1, 1, 2, 2]);
+  expect(new Set(lanes.filter(({ actor }) => actor !== "hot").map(({ actor }) => actor)).size).toBe(
+    5,
+  );
+  expect(new Set(lanes.map(({ scenario }) => scenario))).toEqual(
+    new Set(["chat", "long", "tool", "sandbox-artifact"]),
+  );
+});
 
 it("按观测事件的 Attempt 和序号关联提交时间，逐 Run 扣除重叠的模型和工具时间", async () => {
   const sample = {
@@ -139,14 +175,18 @@ it("从分块的 UTF-8 SSE 读取首帧，跳过心跳并合并 data 行", async
 it("固定到达档记录待发时间，续连后通过终态快照记录完成", async () => {
   let posts = 0;
   let reconnects = 0;
+  let threads = 0;
   const api = await serve(async (request, response) => {
-    if (request.url === "/v1/threads" || request.url === "/v1/threads/test-thread/runs") {
+    if (
+      request.url === "/v1/threads" ||
+      /^\/v1\/threads\/test-thread-\d+\/runs$/u.test(request.url)
+    ) {
       for await (const _chunk of request) {
         /* 读取完公共 API 的模拟请求体。 */
       }
       const result =
         request.url === "/v1/threads"
-          ? { id: "test-thread" }
+          ? { id: `test-thread-${++threads}` }
           : { id: `test-run-${++posts}`, status: "queued" };
       response.end(JSON.stringify({ data: result }));
       return;
@@ -176,6 +216,7 @@ it("固定到达档记录待发时间，续连后通过终态快照记录完成"
         lanes: 1,
         warmupMs: 0,
         count: 3,
+        runsPerThread: 2,
         durationMs: 0,
         arrivalRate: 100,
         timeoutMs: 2_000,
@@ -183,6 +224,7 @@ it("固定到达档记录待发时间，续连后通过终态快照记录完成"
       new AbortController().signal,
     );
     expect(posts).toBe(3);
+    expect(threads).toBe(2);
     expect(reconnects).toBe(3);
     expect(result.measure.samples.map((row) => row.scheduledOffsetMs)).toEqual([0, 10, 20]);
     expect(result.measure.samples[2].clientQueueMs).toBeGreaterThan(20);

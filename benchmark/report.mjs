@@ -1,5 +1,7 @@
+import { createWriteStream } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { timingFields } from "./load-driver.mjs";
 
 export function distribution(values) {
@@ -207,7 +209,7 @@ function evaluationSummary(samples, plannedCases) {
 }
 
 export function summarize(results, model, sandbox, smoke, postgresCommitTimestamps = true) {
-  const steps = results.map(({ step, warmup, measure, recovery }) => {
+  const steps = results.map(({ step, warmup, measure, recovery, drain }) => {
     const samples = measure.samples;
     const results = {
       succeeded: 0,
@@ -234,14 +236,31 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
     const windowSeconds = measure.windowMs / 1000;
     const fifo =
       step.scenario === "fifo" ? samples.length === step.count && fifoPassed(samples) : null;
-    const tool =
-      !smoke || !["tool", "sandbox"].includes(step.scenario)
-        ? null
-        : samples.every((sample) => sample.toolSucceeded) &&
-          (step.scenario !== "sandbox" ||
-            (sandbox.commandsExecuted === step.count &&
-              sandbox.created === 1 &&
-              sandbox.resumed === 1));
+    const toolSamples = samples.filter((sample) => typeof sample.toolSucceeded === "boolean");
+    const tool = toolSamples.length
+      ? toolSamples.every((sample) => sample.toolSucceeded) &&
+        (!smoke ||
+          step.scenario !== "sandbox" ||
+          (sandbox.commandsExecuted === step.count &&
+            sandbox.created === 1 &&
+            sandbox.resumed === 1))
+      : null;
+    const deliverySamples = samples.filter(({ scenario }) => scenario === "sandbox-artifact");
+    const deliveryPassed = deliverySamples.length
+      ? deliverySamples.every(({ delivery }) => Boolean(delivery?.sha256))
+      : null;
+    const longSamples = samples.filter(({ scenario }) => scenario === "long");
+    const longPassed = longSamples.length
+      ? longSamples.every(
+          ({ result, sseReconnects }) => result === "succeeded" && sseReconnects > 0,
+        )
+      : null;
+    const workloadEntries =
+      step.scenario === "mixed"
+        ? Object.entries(Object.groupBy(samples, ({ scenario }) => scenario))
+        : [];
+    const hotTenant =
+      step.scenario === "mixed" ? samples.filter(({ actor }) => actor.endsWith("-hot")) : [];
     const smokePassed = smoke
       ? samples.length === step.count &&
         samples.every(
@@ -311,17 +330,92 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
       ),
       clientQueueMs: distribution(samples.map((sample) => sample.clientQueueMs)),
       ...summarizeObservations(measure),
+      ...(step.scenario === "mixed"
+        ? {
+            workloads: Object.fromEntries(
+              workloadEntries.map(([scenario, rows]) => [
+                scenario,
+                {
+                  sampleCount: rows.length,
+                  succeeded: rows.filter((sample) => sample.result === "succeeded").length,
+                  completedPerMinute: windowSeconds
+                    ? (rows.filter(
+                        (sample) =>
+                          sample.result === "succeeded" &&
+                          withinWindow(sample, sample.timingsMs.terminalMs),
+                      ).length *
+                        60) /
+                      windowSeconds
+                    : null,
+                  timingsMs: Object.fromEntries(
+                    timingFields.map((key) => [
+                      key,
+                      distribution(rows.map((sample) => sample.timingsMs[key])),
+                    ]),
+                  ),
+                },
+              ]),
+            ),
+            hotTenant: {
+              submitted: hotTenant.length,
+              queued: hotTenant.filter(({ initialRunStatus }) => initialRunStatus === "queued")
+                .length,
+            },
+          }
+        : {}),
+      ...(deliverySamples.length
+        ? { deliveryMs: distribution(deliverySamples.map(({ delivery }) => delivery?.latencyMs)) }
+        : {}),
+      ...(longSamples.length
+        ? {
+            longRuns: longSamples.map(
+              ({ completedToolTurns, sseReconnects, observedAttempts }) => ({
+                completedToolTurns,
+                sseReconnects,
+                observedAttempts,
+              }),
+            ),
+          }
+        : {}),
+      ...(measure.resources
+        ? {
+            resources: {
+              idle: warmup?.resources?.[0] ?? measure.resources[0] ?? null,
+              measure: measure.resources,
+              failures: measure.resourceFailures,
+            },
+          }
+        : {}),
+      ...(drain
+        ? {
+            drain: {
+              startedAt: drain.startedAt,
+              elapsedMs: drain.elapsedMs,
+              capacity: summarizeObservations(drain).capacity,
+              resources: drain.resources,
+              resourceFailures: drain.resourceFailures,
+            },
+          }
+        : {}),
       assertions: {
         fifo: recovery?.fifo ?? fifo,
         tool,
         observations: observationsPassed,
+        ...(deliveryPassed === null ? {} : { delivery: deliveryPassed }),
+        ...(longPassed === null ? {} : { long: longPassed }),
         ...ciSmokeChecks,
         passed:
           recovery?.passed ??
           evaluation ??
-          ([fifo, tool, smokePassed, observationsPassed, ...Object.values(ciSmokeChecks)].includes(
-            false,
-          )
+          ([
+            fifo,
+            tool,
+            smokePassed,
+            observationsPassed,
+            deliveryPassed,
+            longPassed,
+            ...Object.values(ciSmokeChecks),
+          ].includes(false)
             ? false
             : (fifo ?? tool ?? smokePassed)),
       },
@@ -460,14 +554,17 @@ export async function writeReport(directory, manifest, results, model, sandbox) 
   ].join("\n");
   const files = {
     "manifest.json": `${JSON.stringify(manifest, null, 2)}\n`,
-    "runs.ndjson": samples.map((sample) => `${JSON.stringify(sample)}\n`).join(""),
     "summary.json": `${JSON.stringify(summary, null, 2)}\n`,
     "report.md": report,
   };
-  await Promise.all(
-    Object.entries(files).map(([name, content]) =>
+  function* lines() {
+    for (const sample of samples) yield `${JSON.stringify(sample)}\n`;
+  }
+  await Promise.all([
+    ...Object.entries(files).map(([name, content]) =>
       writeFile(join(directory, name), content, { flag: "wx" }),
     ),
-  );
+    pipeline(lines(), createWriteStream(join(directory, "runs.ndjson"), { flags: "wx" })),
+  ]);
   return summary;
 }

@@ -1,0 +1,1957 @@
+{
+  "schemaVersion": 1,
+  "baselineVersion": "0.1.4",
+  "runs": {
+    "chat": {
+      "arguments": ["--suite", "load", "--runs-per-thread", "40"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 60056810,
+        "sha256": "2f48e674ed50909d571668d688a7bab055b813c99e626471063d5483e55e3d1a"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:01:06.823Z",
+        "endedAt": "2026-12-15T08:25:21.636Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 90996947,
+          "system": 11578220
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c1"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 2,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c2"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 5,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c5"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 10,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c10"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 20,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c20"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 40,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c40"
+        }
+      ]
+    },
+    "chat-unrotated": {
+      "arguments": ["--suite", "load"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 72349795,
+        "sha256": "8890461b9481c5355385d5c301be5d69ec980a8fc9102f6ed4932efc4ee72db7"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "6a77492158901cce05f22e34791ea64e4f369c60",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T07:31:21.335Z",
+        "endedAt": "2026-12-15T07:56:03.133Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 84215367,
+          "system": 10433249
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": null,
+          "scenario": "chat",
+          "id": "c1"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 2,
+          "count": null,
+          "scenario": "chat",
+          "id": "c2"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 5,
+          "count": null,
+          "scenario": "chat",
+          "id": "c5"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 10,
+          "count": null,
+          "scenario": "chat",
+          "id": "c10"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 20,
+          "count": null,
+          "scenario": "chat",
+          "id": "c20"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 40,
+          "count": null,
+          "scenario": "chat",
+          "id": "c40"
+        }
+      ]
+    },
+    "knee-1": {
+      "arguments": ["--suite", "load", "--steps", "40", "--runs-per-thread", "40"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 15959290,
+        "sha256": "3cd6f36c19e3ee81693c4e1c3892b1d5cbae16e3b5c511bf57a18d69a5cc38a4"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:25:51.553Z",
+        "endedAt": "2026-12-15T08:29:58.566Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 23757729,
+          "system": 3000827
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 40,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c40"
+        }
+      ]
+    },
+    "knee-2": {
+      "arguments": ["--suite", "load", "--steps", "40", "--runs-per-thread", "40"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 15911092,
+        "sha256": "587f264639f5c4c7bf2ee3548b4587a265de8ad088276ad3c34e89d201bc15b3"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:30:07.420Z",
+        "endedAt": "2026-12-15T08:34:13.867Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 24014307,
+          "system": 2976085
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 40,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c40"
+        }
+      ]
+    },
+    "knee-3": {
+      "arguments": ["--suite", "load", "--steps", "40", "--runs-per-thread", "40"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 16276908,
+        "sha256": "1a5daa18feda69eeed19b5917054ffca0a1b0edb98b71199e149f71eff890c68"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:34:21.794Z",
+        "endedAt": "2026-12-15T08:38:28.714Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 23944216,
+          "system": 2926980
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 40,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c40"
+        }
+      ]
+    },
+    "dual": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--steps",
+        "40",
+        "--workers",
+        "2",
+        "--runs-per-thread",
+        "40"
+      ],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 16910216,
+        "sha256": "5965ecb3a5535711e3dab610dc5803ec1bd3c8b855a6160fac4710d75b60ab5f"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 2,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:38:37.622Z",
+        "endedAt": "2026-12-15T08:42:42.710Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 26575833,
+          "system": 3211128
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 40,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "c40"
+        }
+      ]
+    },
+    "open": {
+      "arguments": ["--suite", "load", "--arrival-rate", "12.45", "--runs-per-thread", "40"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 16920378,
+        "sha256": "afb63a74d48287982f72a8325a4bb0b4105d7fbb25ea88051013633632a7a17f"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:42:51.667Z",
+        "endedAt": "2026-12-15T08:46:55.390Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 20855043,
+          "system": 2685513
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": 12.45,
+          "mode": "arrival",
+          "lanes": 80,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "arrival"
+        }
+      ]
+    },
+    "tool": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--scenario",
+        "tool",
+        "--steps",
+        "20",
+        "--runs-per-thread",
+        "12"
+      ],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 22038513,
+        "sha256": "da258beb1a08bd0586376a15544efd6b45978d8dd3f49ec5dae48f8bd1fcce11"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:47:05.164Z",
+        "endedAt": "2026-12-15T08:51:08.040Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 22437761,
+          "system": 3017303
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 20,
+          "count": null,
+          "scenario": "tool",
+          "runsPerThread": 12,
+          "id": "c20"
+        }
+      ]
+    },
+    "sandbox": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--scenario",
+        "sandbox-artifact",
+        "--steps",
+        "20",
+        "--runs-per-thread",
+        "12"
+      ],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 23256117,
+        "sha256": "3d1b8f7cf8197d163f2d49a3bf27a72277cca5bc388727f9d8b5a3f6a64e02d5"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:51:20.974Z",
+        "endedAt": "2026-12-15T08:55:24.386Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 26548828,
+          "system": 4299031
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 20,
+          "count": null,
+          "scenario": "sandbox-artifact",
+          "runsPerThread": 12,
+          "id": "c20"
+        }
+      ]
+    },
+    "long": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--scenario",
+        "long",
+        "--steps",
+        "3",
+        "--count",
+        "3",
+        "--timeout-ms",
+        "660000"
+      ],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 62649,
+        "sha256": "23d2eccc9ba481071c9a873ca57e4ba85d07fcb7a75b9bc172a63353b3dbd105"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "952d671b2b069c89fdfefaac09d740eb19429b62",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "longRun": {
+          "toolTurns": 12,
+          "turnDelayMs": 25000
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T09:03:48.475Z",
+        "endedAt": "2026-12-15T09:08:52.220Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 3873969,
+          "system": 859049
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 660000,
+          "warmupMs": 0,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 3,
+          "count": 3,
+          "scenario": "long",
+          "runsPerThread": null,
+          "id": "c3"
+        }
+      ]
+    },
+    "long-invalid-fixture": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--scenario",
+        "long",
+        "--steps",
+        "3",
+        "--count",
+        "3",
+        "--timeout-ms",
+        "660000"
+      ],
+      "exitCode": 1,
+      "rawRuns": {
+        "bytes": 57686,
+        "sha256": "522e3f4934371f338708cda8b5092d8cb72c5700571d339c90c1973df675d9b9"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "9f0114f8d9748be83da6628613f55e0cb287d43f",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "longRun": {
+          "toolTurns": 12,
+          "turnDelayMs": 25000
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T08:55:37.480Z",
+        "endedAt": "2026-12-15T09:00:41.156Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 3624982,
+          "system": 841917
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 660000,
+          "warmupMs": 0,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 3,
+          "count": 3,
+          "scenario": "long",
+          "runsPerThread": null,
+          "id": "c3"
+        }
+      ]
+    },
+    "mixed": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--scenario",
+        "mixed",
+        "--steps",
+        "20",
+        "--measure-seconds",
+        "300",
+        "--timeout-ms",
+        "660000",
+        "--runs-per-thread",
+        "12"
+      ],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 35371988,
+        "sha256": "8e67b47f3064a814c28e0268ed9be01058b336dda682673f559ea5fd8b8ae692"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "952d671b2b069c89fdfefaac09d740eb19429b62",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "longRun": {
+          "toolTurns": 12,
+          "turnDelayMs": 25000
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T09:08:56.321Z",
+        "endedAt": "2026-12-15T09:15:02.188Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 32226288,
+          "system": 4447887
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 660000,
+          "warmupMs": 60000,
+          "durationMs": 300000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 20,
+          "count": null,
+          "scenario": "mixed",
+          "runsPerThread": 12,
+          "id": "c20"
+        }
+      ]
+    },
+    "fifo": {
+      "arguments": ["--suite", "load", "--scenario", "fifo", "--count", "8"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 45198,
+        "sha256": "5366a96b8f1ecaa0a2c0eef41a4f6660f926349a87875007a9f0a1cb1c288747"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "952d671b2b069c89fdfefaac09d740eb19429b62",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T09:15:12.635Z",
+        "endedAt": "2026-12-15T09:15:17.682Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 113910,
+          "system": 20361
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 180000,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 8,
+          "scenario": "fifo",
+          "runsPerThread": null,
+          "id": "fifo"
+        }
+      ]
+    },
+    "recovery": {
+      "arguments": ["--suite", "recovery"],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 143963,
+        "sha256": "fd9d88124a60d22ddae878588da29c06a0f84ce725bd9986cb20ed8087187796"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "952d671b2b069c89fdfefaac09d740eb19429b62",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "recovery",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 1,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 9000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1,
+          "recoveryAttemptObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "recovery": {
+          "pgOutageMs": 3000
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T09:15:26.325Z",
+        "endedAt": "2026-12-15T09:16:34.601Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 1260657,
+          "system": 275141
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 2,
+          "id": "worker-kill",
+          "scenario": "recovery"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 2,
+          "id": "worker-restart",
+          "scenario": "recovery"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 2,
+          "id": "api-restart",
+          "scenario": "recovery"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 2,
+          "id": "postgres-outage",
+          "scenario": "recovery"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 3,
+          "id": "sandbox-loss",
+          "scenario": "recovery"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 3,
+          "id": "model-backoff",
+          "scenario": "recovery"
+        },
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 1,
+          "count": 2,
+          "id": "model-stream-drop",
+          "scenario": "recovery"
+        }
+      ]
+    },
+    "soak": {
+      "arguments": [
+        "--suite",
+        "load",
+        "--arrival-rate",
+        "8.3",
+        "--measure-seconds",
+        "3600",
+        "--drain-seconds",
+        "300",
+        "--runs-per-thread",
+        "40"
+      ],
+      "exitCode": 0,
+      "rawRuns": {
+        "bytes": 173144985,
+        "sha256": "3ec3b4629679fa193bddf5e0c40726ca4b6d43603fbae30f61eacf01d0a3c50c"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "952d671b2b069c89fdfefaac09d740eb19429b62",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "load",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 20,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true,
+          "resourceIntervalMs": 15000,
+          "drainMs": 300000
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "benchmark-mock",
+          "firstTokenMs": 100,
+          "chunkIntervalMs": 50,
+          "chunks": 8,
+          "faults": [],
+          "dropAfterChunks": 1
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T09:16:46.361Z",
+        "endedAt": "2026-12-15T10:22:57.756Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 194149267,
+          "system": 30748187
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 60000,
+          "durationMs": 3600000,
+          "arrivalRate": 8.3,
+          "mode": "arrival",
+          "lanes": 80,
+          "count": null,
+          "scenario": "chat",
+          "runsPerThread": 40,
+          "id": "arrival"
+        }
+      ]
+    },
+    "real": {
+      "arguments": ["--suite", "real", "--concurrency", "2"],
+      "exitCode": 1,
+      "rawRuns": {
+        "bytes": 208817,
+        "sha256": "740a33914a271a037cbbdba5a9d02826f6cfbaf24036a0d9c941009f21ffa1b7"
+      },
+      "schemaVersion": 1,
+      "benchmarkVersion": 1,
+      "revision": {
+        "sha": "952d671b2b069c89fdfefaac09d740eb19429b62",
+        "dirty": false
+      },
+      "scenarioVersion": 1,
+      "seed": 0,
+      "suite": "real",
+      "environment": {
+        "cpu": "Apple M5 (Virtual)",
+        "logicalCpus": 8,
+        "availableCpus": 8,
+        "memoryBytes": 12884901888,
+        "os": "darwin",
+        "osRelease": "27.2.0",
+        "arch": "arm64",
+        "node": "v24.18.0",
+        "pg": "17.12",
+        "minio": "minio-RELEASE.2025-04-22T22-12-26Z version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)",
+        "images": [],
+        "topology": "native-loopback",
+        "containerLimits": null
+      },
+      "configuration": {
+        "freshDatabase": true,
+        "migrationVersion": 87,
+        "processes": {
+          "api": 1,
+          "worker": 1,
+          "scheduler": 1,
+          "driverAndMocks": 1
+        },
+        "worker": {
+          "maxConcurrentRuns": 2,
+          "userMaxConcurrentRunsPerTenant": 2,
+          "pollMs": 100,
+          "leaseMs": 30000
+        },
+        "databasePools": {
+          "apiRuntime": 10,
+          "apiTeamCoordinator": 10,
+          "workerRuntime": 10,
+          "workerCoordinator": 2,
+          "schedulerRuntime": 10,
+          "schedulerBlob": 2,
+          "schedulerDirectory": 2,
+          "benchmarkObserver": 1
+        },
+        "historyTitleGeneration": false,
+        "memory": false,
+        "compaction": false,
+        "telemetrySampleRate": 0,
+        "observations": {
+          "capacityIntervalMs": 100,
+          "postgresCommitTimestamps": true
+        },
+        "model": {
+          "protocol": "openai-completions",
+          "id": "glm-5.3-flash",
+          "provider": "openai-compatible",
+          "pricing": null
+        },
+        "evaluation": {
+          "version": 1,
+          "cases": [
+            "addition",
+            "sorting",
+            "lookup",
+            "extraction",
+            "counting",
+            "formatting",
+            "todo-review",
+            "todo-verify",
+            "artifact-file",
+            "artifact-report",
+            "recall-code",
+            "recall-label"
+          ],
+          "scoring": "deterministic",
+          "agentRevision": "deployment-default",
+          "contextWindow": 32768,
+          "maxOutputTokens": 1024
+        },
+        "sandbox": {
+          "provider": "cube-stand-in",
+          "template": "benchmark-fixed",
+          "region": null,
+          "quota": null
+        }
+      },
+      "measurement": {
+        "startedAt": "2026-12-15T10:24:47.964Z",
+        "endedAt": "2026-12-15T10:25:27.631Z",
+        "interrupted": false,
+        "driverAndMocksCpuMicros": {
+          "user": 842728,
+          "system": 128661
+        }
+      },
+      "steps": [
+        {
+          "timeoutMs": 120000,
+          "warmupMs": 0,
+          "durationMs": 0,
+          "arrivalRate": null,
+          "mode": "closed",
+          "lanes": 2,
+          "count": 28,
+          "id": "real",
+          "scenario": "evaluation"
+        }
+      ]
+    }
+  }
+}

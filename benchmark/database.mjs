@@ -142,6 +142,15 @@ export function createDatabaseObserver(connectionString) {
   const read = (query, values) =>
     withTransaction(pool, (client) => client.query(query, values), { readOnly: true });
   return {
+    async connections() {
+      const { rows } = await read(`
+        SELECT application_name AS name, count(*)::int AS total,
+               count(*) FILTER (WHERE state LIKE 'active%' OR state LIKE 'idle in transaction%')::int AS active
+          FROM pg_stat_activity
+         WHERE datname = current_database() AND pid <> pg_backend_pid()
+         GROUP BY application_name ORDER BY application_name`);
+      return Object.fromEntries(rows.map(({ name, total, active }) => [name, { total, active }]));
+    },
     async snapshot() {
       const before = Date.now();
       const { rows } = await read(`

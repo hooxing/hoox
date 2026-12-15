@@ -123,52 +123,58 @@ it("固定到达档记录待发时间，续连后通过终态快照记录完成"
   }
 });
 
-it("沙箱只将固定命令映射到子进程，校验沙箱数据面凭据", async () => {
-  const key = "benchmark-placeholder";
-  const mock = await startSandboxStandIn(key);
-  try {
-    const created = await fetch(`${mock.origin}/sandboxes`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${key}` },
-      body: JSON.stringify({ templateID: "benchmark-fixed" }),
-    });
-    const session = await created.json();
-    const execute = (command, token) =>
-      new Promise((resolve, reject) => {
-        const request = Buffer.from(JSON.stringify({ process: { args: ["-l", "-c", command] } }));
-        const header = Buffer.alloc(5);
-        header.writeUInt32BE(request.length, 1);
-        const call = httpRequest(
-          `${mock.origin}/process.Process/Start`,
-          {
-            method: "POST",
-            headers: { host: `49983-${session.sandboxID}.bench.invalid`, "x-access-token": token },
-          },
-          async (response) => {
-            const chunks = [];
-            for await (const chunk of response) chunks.push(chunk);
-            resolve({ status: response.statusCode, body: Buffer.concat(chunks) });
-          },
-        );
-        call.on("error", reject);
-        call.end(Buffer.concat([header, request]));
+it.skipIf(process.platform === "win32")(
+  "沙箱只将固定命令映射到子进程，校验沙箱数据面凭据",
+  async () => {
+    const key = "benchmark-placeholder";
+    const mock = await startSandboxStandIn(key);
+    try {
+      const created = await fetch(`${mock.origin}/sandboxes`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}` },
+        body: JSON.stringify({ templateID: "benchmark-fixed" }),
       });
-    const denied = await execute("echo disallowed", session.envdAccessToken);
-    expect(denied.status).toBe(400);
-    const command = "cd -- '/workspace' && exec /bin/bash -c 'echo benchmark-sandbox-ok'";
-    const forbidden = await execute(command, "wrong-placeholder");
-    expect(forbidden.status).toBe(404);
-    const allowed = await execute(command, session.envdAccessToken);
-    expect(allowed.status).toBe(200);
-    const result = allowed.body;
-    const stdout = JSON.parse(result.subarray(5, 5 + result.readUInt32BE(1)).toString()).event.data
-      .stdout;
-    expect(Buffer.from(stdout, "base64").toString()).toBe("benchmark-sandbox-ok\n");
-    expect(mock.stats.commandsExecuted).toBe(1);
-  } finally {
-    await mock.close();
-  }
-});
+      const session = await created.json();
+      const execute = (command, token) =>
+        new Promise((resolve, reject) => {
+          const request = Buffer.from(JSON.stringify({ process: { args: ["-l", "-c", command] } }));
+          const header = Buffer.alloc(5);
+          header.writeUInt32BE(request.length, 1);
+          const call = httpRequest(
+            `${mock.origin}/process.Process/Start`,
+            {
+              method: "POST",
+              headers: {
+                host: `49983-${session.sandboxID}.bench.invalid`,
+                "x-access-token": token,
+              },
+            },
+            async (response) => {
+              const chunks = [];
+              for await (const chunk of response) chunks.push(chunk);
+              resolve({ status: response.statusCode, body: Buffer.concat(chunks) });
+            },
+          );
+          call.on("error", reject);
+          call.end(Buffer.concat([header, request]));
+        });
+      const denied = await execute("echo disallowed", session.envdAccessToken);
+      expect(denied.status).toBe(400);
+      const command = "cd -- '/workspace' && exec /bin/bash -c 'echo benchmark-sandbox-ok'";
+      const forbidden = await execute(command, "wrong-placeholder");
+      expect(forbidden.status).toBe(404);
+      const allowed = await execute(command, session.envdAccessToken);
+      expect(allowed.status).toBe(200);
+      const result = allowed.body;
+      const stdout = JSON.parse(result.subarray(5, 5 + result.readUInt32BE(1)).toString()).event
+        .data.stdout;
+      expect(Buffer.from(stdout, "base64").toString()).toBe("benchmark-sandbox-ok\n");
+      expect(mock.stats.commandsExecuted).toBe(1);
+    } finally {
+      await mock.close();
+    }
+  },
+);
 
 it("写入四份版本化报告，未采集的分位数保留 null", async () => {
   expect(distribution([null, 2, 1])).toEqual({

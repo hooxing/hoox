@@ -4,7 +4,7 @@
 
 ## 运行
 
-使用仓库指定版本的 Node.js、Corepack 和本机 Docker Compose v2。启动器通过本机 Unix socket 访问 Docker，使用自动分配的回环端口。结果目录必须是新目录。
+在 Linux 或 macOS 使用仓库指定版本的 Node.js、Corepack 和本机 Docker Compose v2。启动器通过本机 Unix socket 访问 Docker，使用自动分配的回环端口。结果目录必须是新目录。
 
 ```sh
 corepack pnpm install --frozen-lockfile

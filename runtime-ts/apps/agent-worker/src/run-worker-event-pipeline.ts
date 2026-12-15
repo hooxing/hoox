@@ -61,6 +61,8 @@ export class RunEventPipeline {
   #chain: Promise<void> = Promise.resolve();
   #buffer: RuntimeAgentEvent[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
+  #pendingChains = 0;
+  #flushRequested = false;
   #firstTextSeen = false;
 
   constructor(
@@ -77,15 +79,32 @@ export class RunEventPipeline {
   /** 订阅 root Session 的公开事件，按到达顺序串行持久化。 */
   subscribe(session: Pick<WorkerAgentSessionPort, "subscribe">): () => void {
     const context = this.context;
-    return session.subscribe((event) => {
+    const unsubscribe = session.subscribe((event) => {
       if (!context.eventAcceptanceOpen) return;
       const firstText =
         event.type === "message.delta" && event.delta.length > 0 && !this.#firstTextSeen;
       if (firstText) this.#firstTextSeen = true;
       if (!firstText && (event.type === "message.delta" || event.type === "thinking.delta")) {
         this.#buffer.push(event);
-        if (this.#buffer.length === maxBufferedEvents) this.#flush();
-        else this.#flushTimer ??= setTimeout(() => this.#flush(), maxBufferDelayMs);
+        if (this.#buffer.length >= maxBufferedEvents) {
+          this.#flush();
+        } else {
+          this.#flushTimer ??= setTimeout(() => {
+            this.#flushTimer = undefined;
+            if (this.#pendingChains > 0) {
+              this.#flushRequested = true;
+              return;
+            }
+            this.#flush();
+          }, maxBufferDelayMs);
+        }
+        return;
+      }
+      if (event.type === "message.completed" || event.type === "thinking.completed") {
+        // 连续文本增量与紧随的完成事件合批提交，避免尾部多做一次写入和唤醒。
+        const batch = this.#takeBuffer();
+        batch.push(event);
+        this.#enqueue(batch);
         return;
       }
       this.#flush();
@@ -93,14 +112,25 @@ export class RunEventPipeline {
       const gate = event.type === "tool.started" ? registerToolStarted(context, event) : undefined;
       this.#enqueue([event], gate);
     });
+    return () => {
+      unsubscribe();
+      this.#flush();
+    };
+  }
+
+  #takeBuffer(): RuntimeAgentEvent[] {
+    if (this.#flushTimer !== undefined) clearTimeout(this.#flushTimer);
+    this.#flushTimer = undefined;
+    this.#flushRequested = false;
+    if (this.#buffer.length === 0) return [];
+    const batch = this.#buffer;
+    this.#buffer = [];
+    return batch;
   }
 
   #flush(): void {
-    if (this.#flushTimer !== undefined) clearTimeout(this.#flushTimer);
-    this.#flushTimer = undefined;
-    if (this.#buffer.length === 0) return;
-    const batch = this.#buffer;
-    this.#buffer = [];
+    const batch = this.#takeBuffer();
+    if (batch.length === 0) return;
     this.#enqueue(batch);
   }
 
@@ -110,6 +140,7 @@ export class RunEventPipeline {
   ): void {
     const context = this.context;
     const operations = this.operations;
+    this.#pendingChains += 1;
     this.#chain = this.#chain.then(async () => {
       try {
         if (!context.eventAcceptanceOpen) return;
@@ -139,6 +170,10 @@ export class RunEventPipeline {
         await operations.requestAbort();
       } finally {
         gate?.resolve();
+        this.#pendingChains -= 1;
+        if (this.#pendingChains === 0 && this.#flushRequested) {
+          this.#flush();
+        }
       }
     });
   }

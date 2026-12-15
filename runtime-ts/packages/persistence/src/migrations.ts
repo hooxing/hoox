@@ -101,6 +101,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [86, "sandbox_browser_capability"],
   // 仅放宽 thread_sandbox_sessions.resource_policy_key 的 CHECK 约束，不新增对象或变更 ACL。
   [87, "thread_sandbox_browser_policy_key"],
+  [88, "model_cache_usage"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

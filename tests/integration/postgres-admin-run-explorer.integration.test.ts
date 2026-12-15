@@ -1495,6 +1495,45 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     expect(page.hasMore).toBe(false);
   });
 
+  it("模型用量迁移可回退并保留已记录用量，按内置迁移前滚时只校验权限", async () => {
+    const migrations = await loadMigrations();
+    const migration = migrations.find(({ name }) => name === "model_cache_usage");
+    if (migration === undefined) throw new Error("模型用量迁移缺失");
+    await administrator.query(
+      `INSERT INTO "${schema}".thread_continuity_metric_observations(
+         tenant_id,observation_id,thread_id,run_id,metric_name,value,unit,model_id,model_name
+       ) VALUES('tenant_a','fixture:cache-write','thread_1','run_a1','model_cache_write_tokens',30,'tokens','fixture-model','Fixture Model')`,
+    );
+    try {
+      await migrateDown(migrator, {
+        ...security,
+        targetVersion: migration.version - 1,
+        allowDestructive: true,
+        environment: "test",
+      });
+      await expect(control.query("SELECT * FROM admin_model_usage_24h")).rejects.toMatchObject({
+        code: "42P01",
+      });
+      expect(await migrateUp(migrator, security)).toHaveLength(migrations.length);
+      const stats = await new PgAdminControlRepository(control, {} as never, "unused").read(
+        "user_viewer",
+      );
+      expect(stats.modelUsageByModel24h).toMatchObject([
+        {
+          modelId: "fixture-model",
+          modelName: "Fixture Model",
+          inputTokens: 30,
+          cacheHitRate: 0,
+        },
+      ]);
+    } finally {
+      await administrator.query(
+        `DELETE FROM "${schema}".thread_continuity_metric_observations
+          WHERE tenant_id='tenant_a' AND observation_id='fixture:cache-write'`,
+      );
+    }
+  });
+
   it("Agent 指标迁移可安全回退并重新应用", async () => {
     await administrator.query(
       `INSERT INTO "${schema}".thread_continuity_metric_observations(

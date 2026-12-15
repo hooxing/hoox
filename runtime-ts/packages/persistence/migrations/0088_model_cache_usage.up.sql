@@ -136,3 +136,7 @@ HAVING (grouping(model_id)=1 OR model_id IS NOT NULL)
     SELECT 1 FROM platform_control_operators actor
     WHERE actor.user_id=NULLIF(current_setting('app.user_id',true),'') AND actor.status='active'
   );
+
+DO $$ BEGIN
+  EXECUTE format('GRANT SELECT ON admin_model_usage_24h TO %I',current_setting('app.admin_control_role'));
+END $$;

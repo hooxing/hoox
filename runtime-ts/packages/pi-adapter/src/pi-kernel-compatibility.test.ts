@@ -88,6 +88,7 @@ async function sessionFixture(
     operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
     modelRuntime,
     modelContext: bindTrustedPiModelContextCapability(modelRuntime, model),
+    promptCacheScope: { tenantId: "fixture-tenant", threadId: "fixture-thread" },
     sandbox: new FakeSandboxHandle("pi-kernel-contract"),
     enabledToolNames: ["exec_command"],
     untrustedPromptContent: untrusted,
@@ -173,7 +174,7 @@ describe("Pi 内核替换的 Provider 可见契约", () => {
     }
   });
 
-  it("首轮、工具续轮和后续 prompt 保留传输默认值与各 Session 独立的稳定 ID", async () => {
+  it("首轮、工具续轮和后续 prompt 保留传输默认值，自定义 Provider 不接收缓存路由键", async () => {
     const first = await sessionFixture(true);
     const second = await sessionFixture(false);
     try {
@@ -182,23 +183,11 @@ describe("Pi 内核替换的 Provider 可见契约", () => {
       await second.controller.prompt("另一个 Session");
       expect(first.calls).toHaveLength(3);
       expect(second.calls).toHaveLength(1);
-      const firstId = first.calls[0]?.options.sessionId;
-      const secondId = second.calls[0]?.options.sessionId;
-      expect(firstId).toEqual(expect.any(String));
-      expect(firstId?.length).toBeGreaterThan(0);
-      expect(secondId).toEqual(expect.any(String));
-      expect(secondId?.length).toBeGreaterThan(0);
-      expect(firstId).not.toBe(secondId);
       for (const call of [...first.calls, ...second.calls]) {
         expect(call.options).toMatchObject({ timeoutMs: 300_000, maxRetryDelayMs: 60_000 });
         expect(call.options.maxRetries).toBeUndefined();
-        expect(call.context.systemPrompt).not.toContain(call.options.sessionId);
+        expect(call.options.sessionId).toBeUndefined();
       }
-      expect(first.calls.map((call) => call.options.sessionId)).toEqual([
-        firstId,
-        firstId,
-        firstId,
-      ]);
       expect(second.calls[0]?.context.systemPrompt).toBe(first.calls[0]?.context.systemPrompt);
     } finally {
       first.controller.dispose();

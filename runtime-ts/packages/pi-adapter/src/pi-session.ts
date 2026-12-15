@@ -3,7 +3,6 @@ import type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-pr
 
 export type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
 
-import { randomUUID } from "node:crypto";
 import { types } from "node:util";
 import {
   Agent,
@@ -441,6 +440,7 @@ function bindModelContextCapability(
 }
 
 export interface CreateSafePiSessionOptions {
+  readonly promptCacheScope?: Readonly<{ tenantId: string; threadId: string }>;
   /** 平台工具选择与子智能体委派取交集；缺省全启用，空清单不授予业务工具。 */
   enabledTools?: readonly RuntimeToolName[];
   /** Run 固定的工具编排模式；缺字段保持正常模式。 */
@@ -588,6 +588,7 @@ export async function createSafePiSession(
     appendContext(projectedContext);
   const providerFailure = new DeferredProviderFailure();
   const providerBinding = await resolveProviderBinding(options);
+  const sessionId = promptCacheSessionId(providerBinding.model, options.promptCacheScope);
   const agent = new Agent({
     initialState: {
       // 保留原 Linux 会话实际发送的固定上下文后缀，逻辑目录与宿主路径无关。
@@ -618,8 +619,7 @@ export async function createSafePiSession(
     steeringMode: "all",
     // Rollout 要求 tool_call 后紧接同 ID 的 tool_result；同一轮可以请求多个工具，但执行不能交错。
     toolExecution: "sequential",
-    // 亲和标识只属于传输层；同一内核跨轮稳定，不进入可缓存的系统提示词。
-    sessionId: randomUUID(),
+    ...(sessionId === undefined ? {} : { sessionId }),
     streamFn: providerGatedStream(
       options,
       providerBinding,
@@ -1217,6 +1217,26 @@ function assertResolvedProviderBinding(expected: ProviderBinding, current: Provi
     throw new ProviderBindingDriftError();
 }
 
+function promptCacheSessionId(
+  model: Model<Api>,
+  scope: CreateSafePiSessionOptions["promptCacheScope"],
+): string | undefined {
+  if (scope === undefined) return undefined;
+  const endpoint = URL.parse(model.baseUrl);
+  switch (endpoint?.origin) {
+    case "https://api.openai.com":
+      if (model.api !== "openai-completions" && model.api !== "openai-responses") return undefined;
+      break;
+    case "https://api.z.ai":
+    case "https://open.bigmodel.cn":
+      if (model.api !== "openai-completions") return undefined;
+      break;
+    default:
+      return undefined;
+  }
+  return digestCanonical(["hoox-prompt-cache-v1", scope.tenantId, scope.threadId]);
+}
+
 /** 每次 Pi 真正请求 Provider 前解析并冻结路由，再按最终 Context 计量。 */
 function providerGatedStream(
   options: CreateSafePiSessionOptions,
@@ -1285,11 +1305,18 @@ function providerGatedStream(
           maxRetryDelayMs: dynamicOptions.maxRetryDelayMs ?? 60_000,
           onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
             const transformed = await onPayload?.(payload, payloadModel);
-            return normalizeOfficialDeepSeekV4FlashPayload(
+            const normalized = normalizeOfficialDeepSeekV4FlashPayload(
               binding.model.id,
               transformed === undefined ? payload : transformed,
               binding.model.api,
             );
+            const { sessionId, cacheRetention } = dynamicOptions;
+            return sessionId !== undefined &&
+              cacheRetention !== "none" &&
+              typeof normalized === "object" &&
+              normalized !== null
+              ? { ...normalized, prompt_cache_key: sessionId }
+              : normalized;
           },
           ...(binding.auth.apiKey === undefined ? {} : { apiKey: binding.auth.apiKey }),
           ...(binding.auth.headers === undefined

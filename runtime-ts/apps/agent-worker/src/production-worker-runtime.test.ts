@@ -178,6 +178,8 @@ describe("Agent Worker production polling loop", () => {
 
   it("并行领取不同 Tenant 时共享 Worker 空闲槽位预算", async () => {
     const assignments = [tenantAssignment("a"), tenantAssignment("b")];
+    const claimBatch = vi.fn(async () => assignments.splice(0));
+    const claimOne = vi.fn(async () => undefined);
     const first = deferred<readonly PgClaimedRunDispatch[]>();
     const second = deferred<readonly PgClaimedRunDispatch[]>();
     const release = deferred<void>();
@@ -189,7 +191,7 @@ describe("Agent Worker production polling loop", () => {
       return { outcome: "succeeded" } as const;
     });
     const loop = new AgentWorkerPollingLoop(
-      { claim: async () => assignments.shift(), settle: async () => true },
+      { claim: claimOne, claimBatch, settle: async () => true },
       { claim: claimDispatch, acknowledge: async () => undefined },
       { execute },
       {
@@ -204,6 +206,12 @@ describe("Agent Worker production polling loop", () => {
     loop.start();
     try {
       await vi.waitFor(() => expect(claimDispatch).toHaveBeenCalledTimes(2));
+      expect(claimBatch).toHaveBeenCalledWith({
+        workerId: "worker-loop",
+        leaseMilliseconds: 30_000,
+        limit: 2,
+      });
+      expect(claimOne).not.toHaveBeenCalled();
       expect(claimDispatch.mock.calls.map(([input]) => input.limit)).toEqual([1, 1]);
       first.resolve([claim("a")]);
       second.resolve([claim("b")]);

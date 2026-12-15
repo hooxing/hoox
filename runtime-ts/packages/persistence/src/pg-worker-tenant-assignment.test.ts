@@ -37,11 +37,12 @@ class ScriptedAssignmentClient {
     if (sql.includes("set_config('app.tenant_id'")) return { rows: [], rowCount: 1 };
     if (sql.includes("SELECT 1 FROM tenants"))
       return { rows: [], rowCount: this.mode === "wake-empty" ? 0 : 1 };
-    if (sql.includes("SELECT tenant_id,generation")) {
-      return { rows: [{ tenant_id: "team-dynamic", generation: "6" }], rowCount: 1 };
-    }
-    if (sql.includes("RETURNING generation")) {
-      return { rows: [{ generation: "7" }], rowCount: 1 };
+    if (sql.includes("RETURNING assignment.tenant_id,assignment.generation")) {
+      const rows = [
+        { tenant_id: "team-dynamic", generation: "7", claim_token: "tenant-assignment-token" },
+        { tenant_id: "other-dynamic", generation: "3", claim_token: "other-assignment-token" },
+      ].slice(0, Number(values?.[2]));
+      return { rows, rowCount: rows.length };
     }
     if (sql.includes("SELECT 1 FROM worker_tenant_assignments")) {
       return this.mode === "settle-stale" || this.mode === "settle-expired"
@@ -75,6 +76,7 @@ class ScriptedAssignmentClient {
 
 function poolFor(client: ScriptedAssignmentClient): Pool {
   return {
+    query: client.query.bind(client),
     async connect() {
       return client;
     },
@@ -121,26 +123,34 @@ describe("PostgreSQL 动态 Worker Tenant 调度", () => {
       workerId: "worker-dynamic",
     });
 
-    const selection = coordinator.statements.find((statement) =>
-      statement.sql.includes("SELECT tenant_id,generation"),
-    );
-    const claiming = coordinator.statements.find((statement) =>
-      statement.sql.includes("RETURNING generation"),
-    );
+    expect(coordinator.statements).toHaveLength(1);
+    const [claiming] = coordinator.statements;
     expect(runtime.statements).toEqual([]);
     expect(
       coordinator.statements.some((statement) =>
         statement.sql.includes("set_config('app.worker_id'"),
       ),
     ).toBe(false);
-    expect(selection?.sql).toContain("ORDER BY");
-    expect(selection?.sql).toContain("next_attempt_at");
-    expect(selection?.sql).toContain("updated_at,tenant_id");
-    expect(selection?.sql).toContain("FOR UPDATE SKIP LOCKED");
-    expect(selection?.sql).not.toContain("run_dispatch_outbox");
-    expect(claiming?.sql).toContain("generation=generation+1");
+    expect(claiming?.values).toEqual(["worker-dynamic", 30_000, 1]);
+    expect(claiming?.sql).toContain("ORDER BY");
+    expect(claiming?.sql).toContain("next_attempt_at");
+    expect(claiming?.sql).toContain("updated_at,tenant_id");
+    expect(claiming?.sql).toContain("FOR UPDATE SKIP LOCKED");
+    expect(claiming?.sql).not.toContain("run_dispatch_outbox");
+    expect(claiming?.sql).toContain("generation=assignment.generation+1");
+    expect(claiming?.sql).toContain("gen_random_uuid()");
     expect(claiming?.sql).toContain("clock_timestamp()");
-    expect(coordinator.releasedWith).toBeUndefined();
+    await expect(
+      store.claimBatch({ workerId: "worker-dynamic", leaseMilliseconds: 30_000, limit: 2 }),
+    ).resolves.toEqual([
+      assignment,
+      {
+        tenantId: "other-dynamic",
+        generation: 3,
+        claimToken: "other-assignment-token",
+        workerId: "worker-dynamic",
+      },
+    ]);
   });
 
   it("settle 回到 Tenant RLS 内计算下一次 dispatch，并保留租约栅栏", async () => {

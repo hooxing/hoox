@@ -482,10 +482,22 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   await expect(modelUsage.getByText("43%", { exact: true })).toBeVisible();
   await expect(modelUsage.getByText("5,500", { exact: true })).toBeVisible();
   await expect(modelUsage.getByText("fixture-claude")).toHaveCount(0);
+  await modelUsage.getByRole("combobox", { name: "按模型筛选用量" }).blur();
+  await modelUsage.evaluate((section) => section.scrollIntoView({ block: "center" }));
   await modelUsage.screenshot({
     path: info.outputPath("admin-zh-CN-model-cache-usage.png"),
     animations: "disabled",
   });
+  const language = page.locator(".ui-language-switch");
+  await language.getByRole("button", { name: "EN" }).click();
+  await expect(modelUsage.getByRole("combobox", { name: "Filter usage by model" })).toBeVisible();
+  await expect(modelUsage.getByText("43%", { exact: true })).toBeVisible();
+  await modelUsage.evaluate((section) => section.scrollIntoView({ block: "center" }));
+  await modelUsage.screenshot({
+    path: info.outputPath("admin-en-model-cache-usage.png"),
+    animations: "disabled",
+  });
+  await language.getByRole("button", { name: "中文" }).click();
 
   await expect(page.getByRole("heading", { name: "模型用量与吞吐" })).toBeVisible();
   expect(counts.overview).toBe(5);

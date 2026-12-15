@@ -1334,18 +1334,35 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
   });
 
   it("Admin Control 不取得 Run 底表权限，非控制面会话看不到任何视图行", async () => {
-    for (const table of ["runs", "execution_attempts", "run_events", "threads"]) {
+    for (const table of [
+      "runs",
+      "execution_attempts",
+      "run_events",
+      "threads",
+      "thread_continuity_metric_observations",
+    ]) {
       await expect(control.query(`SELECT * FROM ${table}`)).rejects.toMatchObject({
         code: "42501",
       });
     }
-    for (const view of ["admin_run_directory", "admin_run_event_outline"]) {
+    for (const view of [
+      "admin_run_directory",
+      "admin_run_event_outline",
+      "admin_model_usage_24h",
+    ]) {
       expect((await control.query(`SELECT * FROM ${view}`)).rows).toEqual([]);
     }
+    await expect(runtime.query("SELECT * FROM admin_model_usage_24h")).rejects.toMatchObject({
+      code: "42501",
+    });
     await migrator.query(
       "UPDATE platform_control_operators SET status='disabled' WHERE user_id='user_admin'",
     );
     try {
+      await withTransaction(control, async (client) => {
+        await client.query("SELECT set_config('app.user_id','user_admin',true)");
+        expect((await client.query("SELECT * FROM admin_model_usage_24h")).rows).toEqual([]);
+      });
       await expect(service().listRuns("user_admin")).rejects.toMatchObject({
         code: "NOT_AUTHORIZED",
       });

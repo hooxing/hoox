@@ -31,6 +31,7 @@ jobs:
       quickstart: ${{ steps.proof.outputs.quickstart || steps.classify.outputs.quickstart }}
       macos_process: ${{ steps.proof.outputs.macos_process || steps.classify.outputs.macos_process }}
       browser: ${{ steps.proof.outputs.browser || steps.classify.outputs.browser }}
+      benchmark_smoke: ${{ steps.classify.outputs.benchmark_smoke }}
     steps:
       - name: 检出代码（含 PR 合并双亲）
         # actions/checkout v4.2.2
@@ -310,7 +311,14 @@ jobs:
 
       - name: 构建 M4 与 PostgreSQL 套件依赖
         # 单次拓扑构建覆盖本 Job 全部前序套件，避免多个 pnpm --filter 重复编译共享包；末尾黑盒仍执行 clean 构建。
-        run: pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." --filter "@hoox/agent-worker^..." --filter "@hoox/scheduler^..." --filter "@hoox/admin-control-api^..." build
+        env:
+          BENCHMARK_SMOKE: ${{ matrix.shard == 'worker' && needs.path-gates.outputs.benchmark_smoke == 'true' }}
+        run: |
+          runtime_filters=(--filter '@hoox/agent-worker^...' --filter '@hoox/scheduler^...')
+          if [ "$BENCHMARK_SMOKE" = true ]; then
+            runtime_filters=(--filter '@hoox/agent-worker...' --filter '@hoox/scheduler...')
+          fi
+          pnpm --filter '@hoox/persistence...' --filter '@hoox/api...' --filter '@hoox/admin-control-api^...' "${runtime_filters[@]}" build
 
       - name: 验证 Runtime 模型与模式快照
         if: ${{ matrix.shard == 'platform' }}
@@ -400,6 +408,34 @@ jobs:
           S3_SECRET_ACCESS_KEY: ci-s3-placeholder-secret
           S3_FORCE_PATH_STYLE: "true"
         run: node scripts/integration-suites.mjs run object-storage-conformance
+
+      - name: 运行模拟上游 Benchmark 冒烟
+        id: benchmark-smoke
+        if: ${{ matrix.shard == 'worker' && needs.path-gates.outputs.benchmark_smoke == 'true' }}
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_BOOTSTRAP_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/benchmark
+          S3_ENDPOINT: http://127.0.0.1:19000
+          S3_BUCKET: agent-runtime-ci
+          S3_ACCESS_KEY_ID: ci-s3-placeholder
+          S3_SECRET_ACCESS_KEY: ci-s3-placeholder-secret
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U hooxing benchmark
+          docker exec "$POSTGRES_CONTAINER" psql -U hooxing -d benchmark -v ON_ERROR_STOP=1 \
+            -c 'ALTER DATABASE benchmark SET log_min_error_statement = panic'
+          node benchmark/main.mjs --suite ci-smoke --timeout-ms 15000 --output "$RUNNER_TEMP/benchmark-smoke"
+
+      - name: 上传 Benchmark 冒烟报告
+        if: ${{ !cancelled() && (steps.benchmark-smoke.outcome == 'success' || steps.benchmark-smoke.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: benchmark-smoke
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/benchmark-smoke/manifest.json
+            ${{ runner.temp }}/benchmark-smoke/runs.ndjson
+            ${{ runner.temp }}/benchmark-smoke/summary.json
+            ${{ runner.temp }}/benchmark-smoke/report.md
 
       - name: 运行 M4 真实 PostgreSQL 黑盒 Gate
         if: ${{ matrix.shard == 'worker' }}

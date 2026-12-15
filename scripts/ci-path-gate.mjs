@@ -104,6 +104,9 @@ const MACOS_PROCESS_EXTRA_FILES = new Set([
   "vitest.config.ts",
 ]);
 
+const BENCHMARK_EXTRA_FILES = new Set([".env.example", ".github/scripts/start-ci-seaweedfs.sh"]);
+const allGates = { quickstart: true, macosProcess: true, browser: true, benchmarkSmoke: true };
+
 function normalizePath(raw) {
   return raw.replace(/\\/gu, "/").replace(/^\.\//u, "");
 }
@@ -166,22 +169,21 @@ function matchesMacosProcess(filePath) {
  */
 export function classifyChangedPaths(rawPaths) {
   const paths = rawPaths.map(normalizePath).filter(Boolean);
-  if (paths.length === 0) {
-    return { quickstart: true, macosProcess: true, browser: true };
-  }
+  if (paths.length === 0) return { ...allGates };
   let quickstart = false;
   let macosProcess = false;
   let browser = false;
+  let benchmarkSmoke = false;
   for (const filePath of paths) {
-    if (SHARED_INFRA_FILES.has(filePath)) {
-      return { quickstart: true, macosProcess: true, browser: true };
-    }
+    if (SHARED_INFRA_FILES.has(filePath)) return { ...allGates };
     if (!quickstart && matchesQuickstart(filePath)) quickstart = true;
     if (!macosProcess && matchesMacosProcess(filePath)) macosProcess = true;
     if (!browser && matchesBrowser(filePath)) browser = true;
-    if (quickstart && macosProcess && browser) break;
+    if (BENCHMARK_EXTRA_FILES.has(filePath) || underAnyDir(filePath, ["runtime-ts", "benchmark"]))
+      benchmarkSmoke = true;
+    if (quickstart && macosProcess && browser && benchmarkSmoke) break;
   }
-  return { quickstart, macosProcess, browser };
+  return { quickstart, macosProcess, browser, benchmarkSmoke };
 }
 
 function readPullRequestChangedPaths(cwd) {
@@ -204,18 +206,14 @@ export function evaluatePathGates(options = {}) {
   const eventName = options.eventName ?? process.env.GITHUB_EVENT_NAME ?? "";
   if (eventName !== "pull_request") {
     return {
-      quickstart: true,
-      macosProcess: true,
-      browser: true,
+      ...allGates,
       reason: `非 pull_request 事件（${eventName || "unknown"}），运行完整门禁`,
     };
   }
   const changed = options.changedPaths ?? readPullRequestChangedPaths(options.cwd ?? process.cwd());
   if (changed === undefined || changed.length === 0) {
     return {
-      quickstart: true,
-      macosProcess: true,
-      browser: true,
+      ...allGates,
       reason: "无法可靠解析 PR 变更列表，按失败关闭策略运行完整门禁",
     };
   }
@@ -228,13 +226,13 @@ export function evaluatePathGates(options = {}) {
 function main() {
   const result = evaluatePathGates();
   console.log(
-    `[path-gates] ${result.reason}: quickstart=${result.quickstart}, macos_process=${result.macosProcess}, browser=${result.browser}`,
+    `[path-gates] ${result.reason}: quickstart=${result.quickstart}, macos_process=${result.macosProcess}, browser=${result.browser}, benchmark_smoke=${result.benchmarkSmoke}`,
   );
   const outputPath = process.env.GITHUB_OUTPUT;
   if (outputPath) {
     appendFileSync(
       outputPath,
-      `quickstart=${result.quickstart}\nmacos_process=${result.macosProcess}\nbrowser=${result.browser}\n`,
+      `quickstart=${result.quickstart}\nmacos_process=${result.macosProcess}\nbrowser=${result.browser}\nbenchmark_smoke=${result.benchmarkSmoke}\n`,
     );
   }
 }

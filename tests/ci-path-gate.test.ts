@@ -57,6 +57,7 @@ describe("CI 路径门禁分类器", () => {
           quickstart: true,
           macosProcess: true,
           browser: true,
+          benchmarkSmoke: true,
         },
       );
     }
@@ -67,11 +68,13 @@ describe("CI 路径门禁分类器", () => {
       quickstart: true,
       macosProcess: true,
       browser: true,
+      benchmarkSmoke: true,
     });
     expect(evaluatePathGates({ eventName: "pull_request", changedPaths: [] })).toMatchObject({
       quickstart: true,
       macosProcess: true,
       browser: true,
+      benchmarkSmoke: true,
     });
   });
 
@@ -88,6 +91,7 @@ describe("CI 路径门禁分类器", () => {
       quickstart: false,
       macosProcess: false,
       browser: false,
+      benchmarkSmoke: true,
     });
   });
 
@@ -96,21 +100,24 @@ describe("CI 路径门禁分类器", () => {
       quickstart: true,
       macosProcess: false,
       browser: false,
+      benchmarkSmoke: true,
     });
   });
 
-  it("浏览器测试文件变更仅触发浏览器门禁，前端源码变更触发浏览器与 Quickstart", () => {
+  it("浏览器测试与前端源码均触发浏览器和 Benchmark 门禁，前端源码另触发 Quickstart", () => {
     expect(
       classifyChangedPaths(["runtime-ts/apps/web/browser-tests/file-preview.spec.ts"]),
     ).toEqual({
       quickstart: false,
       macosProcess: false,
       browser: true,
+      benchmarkSmoke: true,
     });
     expect(classifyChangedPaths(["runtime-ts/apps/web/src/main.tsx"])).toEqual({
       quickstart: true,
       macosProcess: false,
       browser: true,
+      benchmarkSmoke: true,
     });
   });
 
@@ -119,16 +126,19 @@ describe("CI 路径门禁分类器", () => {
       quickstart: true,
       macosProcess: true,
       browser: false,
+      benchmarkSmoke: true,
     });
     expect(classifyChangedPaths(["scripts/start-development.mjs"])).toEqual({
       quickstart: true,
       macosProcess: true,
       browser: false,
+      benchmarkSmoke: false,
     });
     expect(classifyChangedPaths(["runtime-ts/packages/process-runtime/src/lifecycle.ts"])).toEqual({
       quickstart: true,
       macosProcess: true,
       browser: true,
+      benchmarkSmoke: true,
     });
   });
 
@@ -148,8 +158,23 @@ describe("CI 路径门禁分类器", () => {
         quickstart: true,
         macosProcess: true,
         browser: true,
+        benchmarkSmoke: true,
       });
     }
+  });
+
+  it("Benchmark 冒烟按工作区、Benchmark 与测试存储配置的变更触发", () => {
+    for (const file of [
+      "runtime-ts/managed-skills/example/SKILL.md",
+      "benchmark/main.mjs",
+      ".env.example",
+      ".github/scripts/start-ci-seaweedfs.sh",
+    ]) {
+      expect(classifyChangedPaths([file]).benchmarkSmoke, file).toBe(true);
+    }
+    expect(
+      classifyChangedPaths(["docs/development.md", "tests/ci-path-gate.test.ts"]).benchmarkSmoke,
+    ).toBe(false);
   });
 
   it("浏览器与 Quickstart 路径清单覆盖完整的工作区传递依赖闭包", () => {

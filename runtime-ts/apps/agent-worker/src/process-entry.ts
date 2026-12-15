@@ -2,6 +2,7 @@ import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import {
   DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
   DEFAULT_WORKER_MAX_CONCURRENT_RUNS,
+  MAX_WORKER_MAX_CONCURRENT_RUNS,
   type ModelProviderModelConfiguration,
 } from "@hoox/admin-control";
 import {
@@ -131,6 +132,7 @@ import type {
   InternalTrajectoryDiagnosticRecord,
   InternalTrajectoryDiagnosticsPort,
 } from "@hoox/trajectory";
+import { ConcurrencyBudget } from "./concurrency-budget.js";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
 import { ModelWireRetentionGate } from "./model-wire-retention-gate.js";
@@ -173,6 +175,7 @@ import {
 } from "./telemetry/configuration.js";
 import type { WorkerTelemetry } from "./telemetry/runtime.js";
 import { createThreadHistoryReader } from "./thread-history-reader.js";
+import { WorkerAdmissionController } from "./worker-admission.js";
 import { performWorkerMaintenance } from "./worker-maintenance.js";
 import { ManifestWorkspaceRuntime } from "./workspace-runtime.js";
 
@@ -277,10 +280,55 @@ const workerEnvironmentSchema = Object.freeze({
   AGENT_WORKER_ID: stringEnvironmentField({ maxLength: 200 }),
   AGENT_WORKER_MAX_CONCURRENT_RUNS: integerEnvironmentField({
     minimum: 1,
-    maximum: 100,
+    maximum: MAX_WORKER_MAX_CONCURRENT_RUNS,
     requiredIn: [],
   }),
   AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT: integerEnvironmentField({
+    minimum: 1,
+    maximum: 100,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_DISPATCH_CLAIM_BATCH_SIZE: integerEnvironmentField({
+    minimum: 1,
+    maximum: 100,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_TENANT_MAINTENANCE_CONCURRENCY: integerEnvironmentField({
+    minimum: 1,
+    maximum: 32,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_STARTUP_CONCURRENCY: integerEnvironmentField({
+    minimum: 1,
+    maximum: MAX_WORKER_MAX_CONCURRENT_RUNS,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_TOOL_EXECUTION_CONCURRENCY: integerEnvironmentField({
+    minimum: 1,
+    maximum: MAX_WORKER_MAX_CONCURRENT_RUNS,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_SANDBOX_PREPARE_CONCURRENCY: integerEnvironmentField({
+    minimum: 1,
+    maximum: MAX_WORKER_MAX_CONCURRENT_RUNS,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_ADMISSION_MAX_RSS_MB: integerEnvironmentField({
+    minimum: 64,
+    maximum: 65_536,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_ADMISSION_MAX_HEAP_MB: integerEnvironmentField({
+    minimum: 64,
+    maximum: 65_536,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_ADMISSION_MAX_EVENT_LOOP_P99_MS: integerEnvironmentField({
+    minimum: 20,
+    maximum: 10_000,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_ADMISSION_MAX_POOL_WAITERS: integerEnvironmentField({
     minimum: 1,
     maximum: 100,
     requiredIn: [],
@@ -420,6 +468,17 @@ export interface WorkerProcessConfiguration {
     workerId: string;
     maxConcurrentRuns: number;
     userMaxConcurrentRunsPerTenant: number;
+    dispatchClaimBatchSize: number;
+    tenantMaintenanceConcurrency: number;
+    startupConcurrency: number;
+    toolExecutionConcurrency: number;
+    sandboxPrepareConcurrency: number;
+    admission: Readonly<{
+      maxRssBytes?: number;
+      maxHeapBytes?: number;
+      maxEventLoopDelayP99Ms: number;
+      maxPoolWaitingCount: number;
+    }>;
     pollIntervalMs: number;
     dispatchLeaseMs: number;
     runLeaseMs: number;
@@ -728,6 +787,21 @@ export function parseWorkerProcessEnvironment(
       userMaxConcurrentRunsPerTenant:
         parsed.values.AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT ??
         DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
+      dispatchClaimBatchSize: parsed.values.AGENT_WORKER_DISPATCH_CLAIM_BATCH_SIZE ?? 25,
+      tenantMaintenanceConcurrency: parsed.values.AGENT_WORKER_TENANT_MAINTENANCE_CONCURRENCY ?? 4,
+      startupConcurrency: parsed.values.AGENT_WORKER_STARTUP_CONCURRENCY ?? 16,
+      toolExecutionConcurrency: parsed.values.AGENT_WORKER_TOOL_EXECUTION_CONCURRENCY ?? 16,
+      sandboxPrepareConcurrency: parsed.values.AGENT_WORKER_SANDBOX_PREPARE_CONCURRENCY ?? 8,
+      admission: Object.freeze({
+        ...(parsed.values.AGENT_WORKER_ADMISSION_MAX_RSS_MB === undefined
+          ? {}
+          : { maxRssBytes: parsed.values.AGENT_WORKER_ADMISSION_MAX_RSS_MB * 1024 * 1024 }),
+        ...(parsed.values.AGENT_WORKER_ADMISSION_MAX_HEAP_MB === undefined
+          ? {}
+          : { maxHeapBytes: parsed.values.AGENT_WORKER_ADMISSION_MAX_HEAP_MB * 1024 * 1024 }),
+        maxEventLoopDelayP99Ms: parsed.values.AGENT_WORKER_ADMISSION_MAX_EVENT_LOOP_P99_MS ?? 250,
+        maxPoolWaitingCount: parsed.values.AGENT_WORKER_ADMISSION_MAX_POOL_WAITERS ?? 32,
+      }),
       pollIntervalMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_POLL_INTERVAL_MS"),
       dispatchLeaseMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_DISPATCH_LEASE_MS"),
       runLeaseMs: Math.min(
@@ -1110,18 +1184,24 @@ async function assembleWorkerRuntime(
   configuration: WorkerProcessConfiguration,
   runtimeMode: "development" | "production",
 ) {
+  const runtimePoolApplicationName =
+    runtimeMode === "production" ? "hoox-agent-worker-production" : "hoox-agent-worker-development";
+  let poolRef: { readonly waitingCount: number } | undefined;
+  const admissionController = new WorkerAdmissionController({
+    ...configuration.worker.admission,
+    poolApplicationName: runtimePoolApplicationName,
+    readPoolWaitingCount: () => poolRef?.waitingCount ?? 0,
+  });
   const pool = createPostgresPool({
     connectionString: configuration.databaseUrl,
     ...(configuration.databaseSsl === undefined ? {} : { ssl: configuration.databaseSsl }),
     schema: configuration.databaseSchema,
     expectedRuntimeRole: configuration.databaseRuntimeRole,
-    applicationName:
-      runtimeMode === "production"
-        ? "hoox-agent-worker-production"
-        : "hoox-agent-worker-development",
+    applicationName: runtimePoolApplicationName,
     // Worker 反复按 Tenant、Thread 与 Attempt 键访问带 RLS 的同一组查询。
     preparedStatements: "generic",
   });
+  poolRef = pool;
   const coordinatorPool = createPostgresPool({
     connectionString: configuration.databaseWorkerCoordinatorUrl,
     ...(configuration.databaseWorkerCoordinatorSsl === undefined
@@ -1612,6 +1692,17 @@ async function assembleWorkerRuntime(
         clock: new SystemWorkerClock(),
         metrics: new PgRecoveryMetrics(pool),
         ...(telemetry === undefined ? {} : { telemetry }),
+        concurrencyBudgets: Object.freeze({
+          startup: new ConcurrencyBudget(configuration.worker.startupConcurrency, "Run 启动"),
+          sandboxPrepare: new ConcurrencyBudget(
+            configuration.worker.sandboxPrepareConcurrency,
+            "Sandbox 准备",
+          ),
+          toolExecution: new ConcurrencyBudget(
+            configuration.worker.toolExecutionConcurrency,
+            "工具执行",
+          ),
+        }),
         continuityMetrics: threadContinuityMetrics,
         ...(runEventDiagnostics === undefined ? {} : { runEventDiagnostics }),
         ...(startupTimingMirror === undefined && workerTelemetry === undefined
@@ -1675,6 +1766,9 @@ async function assembleWorkerRuntime(
           workerMaxConcurrentRuns: configuration.worker.maxConcurrentRuns,
           userMaxConcurrentRunsPerTenant: configuration.worker.userMaxConcurrentRunsPerTenant,
         },
+        dispatchClaimBatchSize: configuration.worker.dispatchClaimBatchSize,
+        tenantMaintenanceLimit: configuration.worker.tenantMaintenanceConcurrency,
+        canAdmit: () => admissionController.canAdmit(),
         resolveConcurrencySettings: () => runtimeConfigurations.resolveActiveRuntimeSettings(),
         reconcileInterruptedRuns: () => tenantAssignments.reconcileInterruptedRuns(),
         canClaim: async () =>
@@ -1734,6 +1828,12 @@ async function assembleWorkerRuntime(
         await titleConsumer.close();
       },
       resources: Object.freeze([
+        Object.freeze({
+          name: "worker-admission",
+          close: async () => {
+            admissionController.close();
+          },
+        }),
         ...(workerTelemetry === undefined
           ? []
           : [{ name: "opentelemetry", close: () => workerTelemetry.close() }]),
@@ -1752,6 +1852,7 @@ async function assembleWorkerRuntime(
       ]),
     });
   } catch (error) {
+    admissionController.close();
     await retentionGate?.close();
     await Promise.all([
       telemetry?.close(),

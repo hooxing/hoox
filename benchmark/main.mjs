@@ -203,7 +203,7 @@ function configuration() {
     ciSmoke,
     leaseMs: recovery ? 9_000 : 30_000,
     workerSlots: values["worker-slots"]
-      ? number(values["worker-slots"], "worker-slots", 1, 100)
+      ? number(values["worker-slots"], "worker-slots", 1, 200)
       : recovery
         ? 1
         : realModel

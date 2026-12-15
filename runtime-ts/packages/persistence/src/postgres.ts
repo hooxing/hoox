@@ -560,7 +560,9 @@ export async function withTenantTransaction<T>(
   );
 }
 
-const transactionRetryDelaysMs = Object.freeze([5, 15, 45]);
+// 高并发突发时，不同租户的 SERIALIZABLE 事务可能因 PostgreSQL SSI 页级谓词锁触发 40001；
+// 增加有界带抖动退避，避免重试同拍碰撞并防止误退化为重复 Attempt。
+const transactionRetryDelaysMs = Object.freeze([5, 10, 20, 40, 80, 120, 180, 250]);
 
 /** 调用方负责证明事务可完整重放；只重试 PostgreSQL 明确拒绝的提交。 */
 export async function withRetriedTenantTransaction<T>(
@@ -576,7 +578,8 @@ export async function withRetriedTenantTransaction<T>(
       const retryDelay = transactionRetryDelaysMs[retry];
       const code = coercedPgErrorCode(error);
       if ((code === "40001" || code === "40P01") && retryDelay !== undefined) {
-        await new Promise<void>((resolve) => setTimeout(resolve, retryDelay));
+        const jitteredDelay = Math.max(1, Math.round(retryDelay * (0.5 + Math.random())));
+        await new Promise<void>((resolve) => setTimeout(resolve, jitteredDelay));
         continue;
       }
       throw error;

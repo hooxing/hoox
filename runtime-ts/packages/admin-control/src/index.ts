@@ -77,6 +77,7 @@ export interface MemoryProviderConfiguration {
 }
 
 export const DEFAULT_WORKER_MAX_CONCURRENT_RUNS = 20;
+export const MAX_WORKER_MAX_CONCURRENT_RUNS = 200;
 export const DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT = 2;
 
 export type TitleGenerationConfiguration =
@@ -829,7 +830,7 @@ export function normalizeRuntimeSettingsConfiguration(
       input.workerMaxConcurrentRuns,
       "单 Worker 并行 Run 上限",
       1,
-      100,
+      MAX_WORKER_MAX_CONCURRENT_RUNS,
     ),
     userMaxConcurrentRunsPerTenant: boundedInteger(
       input.userMaxConcurrentRunsPerTenant,

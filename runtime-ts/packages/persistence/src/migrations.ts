@@ -103,6 +103,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [87, "thread_sandbox_browser_policy_key"],
   // 放宽指标名 CHECK，并新增只读观测视图；视图的 Admin Control 授权写在迁移 SQL 内，不依赖全量收敛。
   [88, "model_cache_write_tokens"],
+  // 仅放宽 runtime_settings.workerMaxConcurrentRuns 的 CHECK 约束，不新增对象或变更 ACL。
+  [89, "worker_max_concurrent_runs_200"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

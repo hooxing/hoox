@@ -96,10 +96,17 @@ export interface PgRunWorkerStateOptions {
   readonly memoryIngestionEnabled?: boolean;
 }
 
-const mutationSerializableRetryDelaysMs = Object.freeze([5, 15, 45]);
+// 高并发下 PG SSI 页级谓词锁触发的 40001/40P01 由数据库明确回滚；带抖动有界退避避免重试同拍碰撞。
+const mutationSerializableRetryDelaysMs = Object.freeze([5, 10, 20, 40, 80, 120, 180]);
 const claimObservations = channel("hoox.postgres.run-claim");
-// 权限消费最多两次 10 秒截止事务，明确回滚重试与 COMMIT 未知确认共用同一上限。
+// 权限消费的非序列化瞬态失败与 COMMIT 未知确认最多两次 10 秒截止事务；
+// 明确回滚的 SERIALIZABLE 40001/40P01 使用独立的有界带抖动退避，仍在短时许可有效期内收敛。
 const permitConsumptionRetryDelaysMs = Object.freeze([0]);
+const permitSerializationRetryDelaysMs = Object.freeze([5, 10, 20, 40, 80, 120, 180]);
+
+function jitteredRetryDelay(baseMs: number): number {
+  return baseMs <= 0 ? 0 : Math.max(1, Math.round(baseMs * (0.5 + Math.random())));
+}
 
 export interface InitializeRunExecutionInput {
   readonly scope: ExecutionScope;
@@ -1905,7 +1912,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       return { outcome: "external_tool_snapshot_invalid" };
     }
     let commitOutcomeUnknown = false;
-    for (let retry = 0; ; retry += 1) {
+    let transientRetry = 0;
+    let serializationRetry = 0;
+    for (;;) {
       try {
         const result = await withTenantTransaction(
           this.pool,
@@ -2012,17 +2021,28 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         }
         if (error instanceof TransactionCommitUnknownError) {
           commitOutcomeUnknown = true;
-        } else if (
-          !isRetryablePersistenceFailure(error) &&
-          !(
-            input.permit.toolVersionId === undefined &&
-            (isPgErrorCode(error, "40001") || isPgErrorCode(error, "40P01"))
-          )
+          const retryDelay = permitConsumptionRetryDelaysMs[transientRetry];
+          if (retryDelay === undefined) return { outcome: "unavailable" };
+          transientRetry += 1;
+          await delay(retryDelay);
+          continue;
+        }
+        if (
+          input.permit.toolVersionId === undefined &&
+          (isPgErrorCode(error, "40001") || isPgErrorCode(error, "40P01"))
         ) {
+          const retryDelay = permitSerializationRetryDelaysMs[serializationRetry];
+          if (retryDelay === undefined) return { outcome: "unavailable" };
+          serializationRetry += 1;
+          await delay(jitteredRetryDelay(retryDelay));
+          continue;
+        }
+        if (!isRetryablePersistenceFailure(error)) {
           return { outcome: "unavailable" };
         }
-        const retryDelay = permitConsumptionRetryDelaysMs[retry];
+        const retryDelay = permitConsumptionRetryDelaysMs[transientRetry];
         if (retryDelay === undefined) return { outcome: "unavailable" };
+        transientRetry += 1;
         await delay(retryDelay);
       }
     }
@@ -2071,7 +2091,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         ) {
           // PostgreSQL 已明确回滚 SERIALIZABLE/deadlock 事务，原幂等命令可安全重放；
           // COMMIT 结果未知仍由上面的独立分支禁止重试。
-          await delay(retryDelay);
+          await delay(jitteredRetryDelay(retryDelay));
           continue;
         }
         return { outcome: "unavailable" };

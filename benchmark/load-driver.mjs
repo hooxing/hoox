@@ -1,0 +1,347 @@
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { inputs } from "./scenarios.mjs";
+
+export const timingFields = [
+  "postReceiptMs",
+  "firstSseFrameMs",
+  "firstPersistedEventMs",
+  "firstTextDeltaMs",
+  "terminalMs",
+];
+const terminalStatuses = new Set(["succeeded", "failed", "cancelled"]);
+const fingerprint = (id) => createHash("sha256").update(id).digest("hex");
+const elapsed = (start) => performance.now() - start;
+const validStatus = (status) =>
+  terminalStatuses.has(status) ||
+  status === "running" ||
+  status === "queued" ||
+  status === "waiting";
+const expectedTool = { tool: "todo_write", sandbox: "exec_command" };
+
+class HttpFailure extends Error {
+  constructor(status) {
+    super("公共 API 请求失败");
+    this.status = status;
+  }
+}
+
+export function createPublicClient({ origin, apiKey }) {
+  // 凭据只随请求发往本轮回环 API，禁止跟随重定向。
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(origin))
+    throw new Error("基准测试要求字面 IPv4 回环 API 地址");
+  return (path, user, signal, body, cursor) =>
+    fetch(`${origin}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      signal,
+      redirect: "error",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "hoox-end-user": user,
+        ...(cursor === undefined ? {} : { "last-event-id": cursor }),
+        ...(body === undefined
+          ? {}
+          : { "content-type": "application/json", "idempotency-key": randomUUID() }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+}
+
+async function data(response) {
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new HttpFailure(response.status);
+  }
+  const { data: result } = await response.json();
+  return result;
+}
+
+export async function* sseFrames(body) {
+  let pending = "";
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) return;
+      pending += next.value;
+      let delimiter = /\r?\n\r?\n/u.exec(pending);
+      while (delimiter) {
+        const raw = pending.slice(0, delimiter.index);
+        pending = pending.slice(delimiter.index + delimiter[0].length);
+        delimiter = /\r?\n\r?\n/u.exec(pending);
+        if (!raw) continue;
+        const lines = raw.split(/\r?\n/u);
+        const value = (field) =>
+          lines
+            .find((line) => line.startsWith(`${field}:`))
+            ?.slice(field.length + 1)
+            .replace(/^ /u, "");
+        const body = lines
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).replace(/^ /u, ""))
+          .join("\n");
+        if (body.length === 0) continue;
+        yield { event: value("event"), id: value("id"), data: body };
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function observe(client, path, user, signal, start, sample) {
+  let cursor;
+  let disconnects = 0;
+  const attempts = new Set();
+  while (!signal.aborted) {
+    let renew = false;
+    try {
+      const response = await client(`${path}/events/stream`, user, signal, undefined, cursor);
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        throw new HttpFailure(response.status);
+      }
+      for await (const frame of sseFrames(response.body)) {
+        const time = elapsed(start);
+        sample.timingsMs.firstSseFrameMs ??= time;
+        if (frame.event === "end") {
+          renew = JSON.parse(frame.data).reason === "renew";
+          break;
+        }
+        if (frame.event !== "run-events") continue;
+        cursor = frame.id ?? cursor;
+        const { run, page } = JSON.parse(frame.data);
+        if (!validStatus(run.status) || !Array.isArray(page.items))
+          throw new Error("无效 Run 事件帧");
+        if (page.attemptId) attempts.add(page.attemptId);
+        sample.observedAttempts = attempts.size;
+        if (page.items.length > 0) sample.timingsMs.firstPersistedEventMs ??= time;
+        for (const item of page.items) {
+          if (item.type === "agent.started") {
+            sample.firstExecutionEventAt ??= item.occurredAt;
+          }
+          if (
+            item.type === "message.delta" &&
+            typeof item.payload?.delta === "string" &&
+            item.payload.delta.length > 0
+          ) {
+            sample.timingsMs.firstTextDeltaMs ??= time;
+          }
+          if (
+            item.type === "tool.completed" &&
+            item.payload?.name === expectedTool[sample.scenario]
+          ) {
+            sample.toolSucceeded = item.payload.isError === false;
+            const code = item.payload.failure?.code;
+            if (typeof code === "string" && /^[A-Z0-9_]{1,64}$/u.test(code))
+              sample.errorCode = code;
+          }
+          if (item.kind === "attempt_state_changed" && item.payload?.stage === "finished") {
+            const code = item.payload.code;
+            if (typeof code === "string" && /^[A-Z0-9_]{1,64}$/u.test(code))
+              sample.errorCode = code;
+          }
+        }
+        if (terminalStatuses.has(run.status)) {
+          sample.timingsMs.terminalMs ??= time;
+          sample.terminalAt ??= run.updatedAt;
+          sample.runStatus = run.status;
+          sample.result = run.status;
+          if (!page.hasMore) return;
+        }
+      }
+    } catch (error) {
+      if (signal.aborted || (error instanceof HttpFailure && error.status < 500)) throw error;
+    }
+    disconnects = renew ? 0 : disconnects + 1;
+    if (disconnects >= 3) return;
+    await sleep(renew ? 20 : 100, undefined, { signal });
+    sample.sseReconnects++;
+  }
+  signal.throwIfAborted();
+}
+
+async function submit(client, lane, step, phase, scheduled, posted, signal) {
+  const deadline = AbortSignal.timeout(step.timeoutMs);
+  const requestSignal = AbortSignal.any([signal, deadline]);
+  const path = `/v1/threads/${encodeURIComponent(lane.thread)}/runs`;
+  const startedAt = new Date().toISOString();
+  const start = performance.now();
+  const sample = {
+    schemaVersion: 1,
+    step: step.id,
+    phase,
+    scenario: step.scenario,
+    index: scheduled.index,
+    actor: lane.user,
+    thread: fingerprint(lane.thread),
+    run: null,
+    startedAt,
+    startedOffsetMs: start - scheduled.phaseStart,
+    scheduledOffsetMs: scheduled.offset,
+    clientQueueMs: Math.max(0, start - scheduled.at),
+    httpStatus: null,
+    accepted: false,
+    initialRunStatus: null,
+    runStatus: null,
+    errorCode: null,
+    result: "unobserved",
+    timingsMs: Object.fromEntries(timingFields.map((key) => [key, null])),
+    firstExecutionEventAt: null,
+    terminalAt: null,
+    observedAttempts: 0,
+    sseReconnects: 0,
+    usage: null,
+    toolSucceeded: expectedTool[step.scenario] ? false : null,
+  };
+  try {
+    const response = await client(path, lane.user, requestSignal, { input: inputs[step.scenario] });
+    sample.httpStatus = response.status;
+    const run = await data(response);
+    sample.timingsMs.postReceiptMs = elapsed(start);
+    if (!validStatus(run?.status) || typeof run.id !== "string") throw new Error("无效 Run 回执");
+    sample.accepted = true;
+    sample.initialRunStatus = run.status;
+    sample.run = fingerprint(run.id);
+    posted?.();
+    await observe(
+      client,
+      `${path}/${encodeURIComponent(run.id)}`,
+      lane.user,
+      requestSignal,
+      start,
+      sample,
+    );
+  } catch (error) {
+    if (sample.timingsMs.terminalMs === null) {
+      if (signal.aborted) sample.result = "client_cancelled";
+      else if (deadline.aborted) sample.result = "client_timeout";
+      else if (!sample.accepted && error instanceof HttpFailure) {
+        sample.timingsMs.postReceiptMs = elapsed(start);
+        sample.result = "http_error";
+      }
+    }
+  } finally {
+    posted?.();
+  }
+  return sample;
+}
+
+async function runPhase({ client, lanes, step, phase, durationMs, count, signal }) {
+  const start = performance.now();
+  const startedAt = new Date().toISOString();
+  const end = start + durationMs;
+  const samples = [];
+  let index = 0;
+  const next = (offset = null) => ({
+    index: index++,
+    offset,
+    at: offset === null ? performance.now() : start + offset,
+    phaseStart: start,
+  });
+  const send = async (lane, scheduled, posted) => {
+    const sample = await submit(client, lane, step, phase, scheduled, posted, signal);
+    samples.push(sample);
+  };
+
+  if (step.scenario === "fifo") {
+    const pending = [];
+    // 回执确定入队顺序，前序执行和 SSE 保持在途，后续提交无需等待前序终态。
+    while (index < count && !signal.aborted) {
+      const task = next();
+      await new Promise((posted) => pending.push(send(lanes[0], task, posted)));
+    }
+    await Promise.all(pending);
+  } else if (step.mode === "arrival") {
+    const planned = count ?? Math.ceil((durationMs * step.arrivalRate) / 1000);
+    // 到达时刻由样本序号决定。槽位不足时，晚发的样本仍保留原定时刻。
+    await Promise.all(
+      lanes.map(async (lane) => {
+        while (!signal.aborted && index < planned) {
+          const task = next((index * 1_000) / step.arrivalRate);
+          const remaining = task.at - performance.now();
+          if (remaining > 0) {
+            await sleep(remaining, undefined, { signal }).catch((error) => {
+              if (!signal.aborted) throw error;
+            });
+          }
+          if (!signal.aborted) await send(lane, task);
+        }
+      }),
+    );
+  } else {
+    await Promise.all(
+      lanes.map(async (lane) => {
+        while (!signal.aborted && (count === null ? performance.now() < end : index < count)) {
+          await send(lane, next());
+        }
+      }),
+    );
+  }
+  const elapsedMs = elapsed(start);
+  if (count === null && elapsedMs < durationMs && !signal.aborted) {
+    await sleep(durationMs - elapsedMs, undefined, { signal }).catch((error) => {
+      if (!signal.aborted) throw error;
+    });
+  }
+  const finishedMs = elapsed(start);
+  const windowMs = count === null ? Math.min(finishedMs, durationMs) : finishedMs;
+  return {
+    startedAt,
+    windowMs,
+    elapsedMs: finishedMs,
+    scheduledCount: index,
+    samples: samples.sort((left, right) => left.index - right.index),
+  };
+}
+
+export async function runStep(client, step, signal) {
+  const laneCount = step.scenario === "fifo" ? 1 : step.lanes;
+  async function createLane(index) {
+    // 每个负载槽位有独立的个人空间。同 Thread 场景只使用一个槽位。
+    const user = `bench-${step.id}-${index + 1}`;
+    const response = await client(
+      "/v1/threads",
+      user,
+      AbortSignal.any([signal, AbortSignal.timeout(step.timeoutMs)]),
+      { title: "基准测试" },
+    );
+    const thread = await data(response);
+    if (typeof thread?.id !== "string") throw new Error("无效 Thread 回执");
+    return { user, thread: thread.id };
+  }
+  const lanes = [];
+  for (let index = 0; index < laneCount; index++) lanes.push(await createLane(index));
+  if (step.scenario === "fifo") {
+    const other = await client(
+      `/v1/threads/${encodeURIComponent(lanes[0].thread)}`,
+      "bench-other-user",
+      AbortSignal.any([signal, AbortSignal.timeout(step.timeoutMs)]),
+    );
+    await other.body?.cancel();
+    if (other.status !== 404) throw new Error("跨租户访问应返回 404");
+  }
+  const warmup =
+    step.warmupMs > 0
+      ? await runPhase({
+          client,
+          lanes,
+          step,
+          phase: "warmup",
+          durationMs: step.warmupMs,
+          count: null,
+          signal,
+        })
+      : null;
+  const measure = await runPhase({
+    client,
+    lanes,
+    step,
+    phase: "measure",
+    durationMs: step.durationMs,
+    count: step.count,
+    signal,
+  });
+  return { step, warmup, measure };
+}

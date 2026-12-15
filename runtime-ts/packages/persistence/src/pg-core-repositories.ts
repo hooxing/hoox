@@ -10,7 +10,11 @@ import { archiveThread, isoTimestamp, renameThread } from "@hoox/domain";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { createRunConfigurationSnapshots } from "./pg-run-agent-snapshot.js";
-import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
+import {
+  notifyRunCancelled,
+  RUN_EVENT_WAKE_CHANNEL,
+  runEventWakeKey,
+} from "./pg-run-event-wake.js";
 import {
   cancelThreadQueuedRun,
   lockThreadExecutionHead,
@@ -501,6 +505,7 @@ async function updateRun(
         threadId: actualThreadId,
         runId: run.id,
       });
+      await notifyRunCancelled(client, scope.tenantId, run.id);
     } else if (run.status === "succeeded" || run.status === "failed") {
       const now = await client.query<{ readonly database_now: Date }>(
         "SELECT clock_timestamp() AS database_now",

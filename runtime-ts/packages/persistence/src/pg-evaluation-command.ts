@@ -28,6 +28,7 @@ import {
 } from "./pg-evaluation-attachment-proxy.js";
 import { createRevisionRun } from "./pg-playground.js";
 import { findFile } from "./pg-resource-filesystem.js";
+import { notifyRunCancelled } from "./pg-run-event-wake.js";
 import { commitUploadOnClient } from "./pg-resource-upload.js";
 import { resourceBlobOperationId } from "./resource-blob-persistence-adapter.js";
 import { inputDigest } from "./pg-run-dispatch.js";
@@ -339,6 +340,7 @@ export class PgEvaluationCommand {
           );
           if (latest.rows[0]?.status !== "cancelled") throw new Error("评测取消需要重试");
         } else {
+          await notifyRunCancelled(client, scope.tenantId, id);
           await cancelThreadQueuedRun(client, {
             tenantId: scope.tenantId,
             threadId: threadId(id),

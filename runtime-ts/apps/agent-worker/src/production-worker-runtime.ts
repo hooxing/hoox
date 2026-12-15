@@ -6,11 +6,12 @@ import {
   type ResolvedSandboxProfile,
 } from "@hoox/admin-control";
 import { type ExecutionPhaseTimingObserver, measureExecutionPhase } from "@hoox/domain";
-import type {
-  PgClaimedRunDispatch,
-  PgClaimedWorkerTenantAssignment,
-  PgRunDispatchOutbox,
-  PgWorkerTenantAssignments,
+import {
+  type PgClaimedRunDispatch,
+  type PgClaimedWorkerTenantAssignment,
+  type PgRunDispatchOutbox,
+  type PgWorkerTenantAssignments,
+  runEventWakeKey,
 } from "@hoox/persistence/run-execution";
 import type {
   CancellationPort,
@@ -76,27 +77,72 @@ export class SystemWorkerClock implements ClockPort {
       },
     });
   }
+
+  startDeadlineHeartbeat(nextDelayMs: () => number, callback: () => Promise<void>): HeartbeatTask {
+    let stopped = false;
+    let active = Promise.resolve();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (stopped) return;
+      const delayMs = Math.max(10, Math.floor(nextDelayMs()));
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (stopped) return;
+        active = active.then(async () => {
+          if (stopped) return;
+          await callback();
+          if (!stopped) arm();
+        });
+      }, delayMs);
+      timer.unref();
+    };
+    arm();
+    return Object.freeze({
+      async stop() {
+        stopped = true;
+        if (timer !== undefined) clearTimeout(timer);
+        timer = undefined;
+        await active;
+      },
+    });
+  }
+}
+
+export interface DatabaseRunCancellationOptions {
+  /** 启用通知唤醒模式：NOTIFY 触发立即复核，定时器仅作为带抖动的有界兜底。 */
+  readonly wakeDriven?: boolean;
+  /** 兜底轮询抖动比例（0..0.5），默认 0.15。 */
+  readonly jitterRatio?: number;
+}
+
+interface CancellationEntry {
+  readonly scope: ExecutionScope;
+  readonly wakeKey: string;
+  readonly controller: AbortController;
+  readonly probe: () => Promise<void>;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  lastActiveCheckAtMs: number;
+  released: boolean;
+  probeInFlight: boolean;
 }
 
 /** 业务取消由 PostgreSQL Run 状态提供；进程信号绝不能伪装成用户取消。 */
 export class DatabaseRunCancellation implements CancellationPort {
-  private readonly entries = new Map<
-    string,
-    {
-      readonly controller: AbortController;
-      readonly timer: NodeJS.Timeout;
-      released: boolean;
-      probeInFlight: boolean;
-    }
-  >();
+  private readonly entries = new Map<string, CancellationEntry>();
+  private readonly wakeIndex = new Map<string, Set<CancellationEntry>>();
+  private readonly wakeDriven: boolean;
+  private readonly jitterRatio: number;
 
   constructor(
     private readonly isCancelled: (scope: ExecutionScope) => Promise<boolean> = async () => false,
     private readonly pollIntervalMs = 1_000,
+    options: DatabaseRunCancellationOptions = {},
   ) {
     if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 10 || pollIntervalMs > 60_000) {
       throw new TypeError("Run 取消轮询间隔无效");
     }
+    this.wakeDriven = options.wakeDriven === true;
+    this.jitterRatio = Math.min(0.5, Math.max(0, options.jitterRatio ?? 0.15));
   }
 
   signalFor(scope: ExecutionScope): AbortSignal {
@@ -105,9 +151,14 @@ export class DatabaseRunCancellation implements CancellationPort {
     if (existing !== undefined) return existing.controller.signal;
 
     const controller = new AbortController();
-    const entry = {
+    const wakeKey = runEventWakeKey(scope.tenantId, scope.runId);
+    const entry: CancellationEntry = {
+      scope,
+      wakeKey,
       controller,
-      timer: undefined as unknown as NodeJS.Timeout,
+      probe: async () => undefined,
+      timer: undefined,
+      lastActiveCheckAtMs: Date.now(),
       released: false,
       probeInFlight: false,
     };
@@ -115,8 +166,12 @@ export class DatabaseRunCancellation implements CancellationPort {
       if (entry.released || entry.probeInFlight || controller.signal.aborted) return;
       entry.probeInFlight = true;
       try {
-        if ((await this.isCancelled(scope)) && !entry.released) {
+        const cancelled = await this.isCancelled(scope);
+        if (entry.released) return;
+        if (cancelled) {
           controller.abort("run_cancelled");
+        } else {
+          entry.lastActiveCheckAtMs = Date.now();
         }
       } catch {
         // 短暂数据库故障不能伪造取消；下一轮继续探测，租约心跳仍负责 fail-closed。
@@ -124,11 +179,49 @@ export class DatabaseRunCancellation implements CancellationPort {
         entry.probeInFlight = false;
       }
     };
-    entry.timer = setInterval(() => void probe(), this.pollIntervalMs);
-    entry.timer.unref();
+    (entry as { probe: () => Promise<void> }).probe = probe;
+
+    if (this.wakeDriven) {
+      this.scheduleFallback(entry);
+    } else {
+      const interval = setInterval(() => void probe(), this.pollIntervalMs);
+      interval.unref();
+      entry.timer = interval;
+      void probe();
+    }
+
     this.entries.set(key, entry);
-    void probe();
+    let group = this.wakeIndex.get(wakeKey);
+    if (group === undefined) {
+      group = new Set<CancellationEntry>();
+      this.wakeIndex.set(wakeKey, group);
+    }
+    group.add(entry);
     return controller.signal;
+  }
+
+  /** 收到 PG NOTIFY 取消唤醒信号后立即向 PG 复核对应 Run 的真实状态，绝不凭通知直接取消。 */
+  wakeByKey(wakeKey: string): void {
+    const group = this.wakeIndex.get(wakeKey);
+    if (group === undefined) return;
+    for (const entry of group) {
+      void entry.probe();
+    }
+  }
+
+  /** 监听建连或断线重连后对所有在途 Run 补查一次，防止断线期间漏通知。 */
+  wakeAll(): void {
+    for (const entry of this.entries.values()) {
+      void entry.probe();
+    }
+  }
+
+  /** 心跳或停止点已在 PG 确认 Run 仍为 running，刷新兜底窗口以跳过冗余取消查询。 */
+  recordActiveCheck(scope: ExecutionScope): void {
+    const entry = this.entries.get(cancellationKey(scope));
+    if (entry !== undefined && !entry.released) {
+      entry.lastActiveCheckAtMs = Date.now();
+    }
   }
 
   release(scope: ExecutionScope): void {
@@ -136,8 +229,41 @@ export class DatabaseRunCancellation implements CancellationPort {
     const entry = this.entries.get(key);
     if (entry === undefined) return;
     entry.released = true;
-    clearInterval(entry.timer);
+    if (entry.timer !== undefined) {
+      if (this.wakeDriven) clearTimeout(entry.timer);
+      else clearInterval(entry.timer);
+      entry.timer = undefined;
+    }
     this.entries.delete(key);
+    const group = this.wakeIndex.get(entry.wakeKey);
+    if (group !== undefined) {
+      group.delete(entry);
+      if (group.size === 0) this.wakeIndex.delete(entry.wakeKey);
+    }
+  }
+
+  private scheduleFallback(entry: CancellationEntry, customDelayMs?: number): void {
+    if (entry.released || entry.controller.signal.aborted) return;
+    const jitter = 1 - this.jitterRatio + 2 * this.jitterRatio * Math.random();
+    const delayMs = Math.max(10, Math.floor(customDelayMs ?? this.pollIntervalMs * jitter));
+    const timer = setTimeout(() => {
+      entry.timer = undefined;
+      if (entry.released || entry.controller.signal.aborted) return;
+      const elapsed = Date.now() - entry.lastActiveCheckAtMs;
+      const minFreshWindow = this.pollIntervalMs * 0.85;
+      if (elapsed < minFreshWindow) {
+        // 心跳或停止点刚刚在 PG 验证过运行中状态，仅等待剩余窗口后复查。
+        this.scheduleFallback(entry, Math.max(50, this.pollIntervalMs - elapsed));
+        return;
+      }
+      void entry.probe().finally(() => {
+        if (!entry.released && !entry.controller.signal.aborted) {
+          this.scheduleFallback(entry);
+        }
+      });
+    }, delayMs);
+    timer.unref();
+    entry.timer = timer;
   }
 }
 

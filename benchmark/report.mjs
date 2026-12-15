@@ -195,6 +195,12 @@ function evaluationSummary(samples, plannedCases) {
       passRate: plannedCases ? passedCases.size / plannedCases : null,
       firstCallCacheHitRate: firstCallCache.rate,
       firstCallCacheSamples: firstCallCache.sampleCount,
+      historyPrefixChecks: rows.reduce(
+        (sum, { evaluation }) => sum + evaluation.historyPrefixChecks,
+        0,
+      ),
+      historyPrefixFailedRuns: rows.filter(({ evaluation }) => !evaluation.historyPrefixStable)
+        .length,
       cacheHitRate: allCallsCache.rate,
       cacheHitRunSamples: allCallsCache.sampleCount,
       totalInput: distribution(rows.map((sample) => sample.usage.totalInput)),
@@ -276,6 +282,12 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
             reply: samples.every((sample) => sample.smoke.reply),
             eventDedupe: samples.every((sample) => sample.smoke.eventDedupe),
             tenantIsolation: measure.tenantIsolation,
+            ...(measure.historyPrefixStable === undefined
+              ? {}
+              : {
+                  historyPrefixStable: measure.historyPrefixStable,
+                  artifactPassed: measure.artifactPassed,
+                }),
           };
     const evaluation =
       step.scenario === "evaluation"

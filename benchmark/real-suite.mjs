@@ -1,9 +1,9 @@
 import { createLane, submitRun } from "./load-driver.mjs";
-import { summarizeUsage } from "./real-model.mjs";
+import { requestHistoryExtends, summarizeUsage } from "./real-model.mjs";
 import { artifact, artifactCommand, artifactPath } from "./scenarios.mjs";
 import { measuredStep, runEvidence, verifyArtifact } from "./verification.mjs";
 
-export const evaluationVersion = 1;
+export const evaluationVersion = 2;
 
 function todo(id, content) {
   return {
@@ -125,6 +125,7 @@ export async function runEvaluation(client, stack, step, signal, pricing, stream
       const lane = await createLane(client, `bench-real-${item.id}`, step, signal);
       cohorts[prefix] = [];
       const turns = item.next ? [item, item.next] : [item];
+      let previousRequest;
       for (const [index, turn] of turns.entries()) {
         if (signal.aborted) return;
         const capture = stack.model.capture(item.id);
@@ -154,6 +155,13 @@ export async function runEvaluation(client, stack, step, signal, pricing, stream
             },
           });
           const calls = capture.calls;
+          const historyChecks = calls.flatMap(({ request }, callIndex) => {
+            const prior = callIndex === 0 ? previousRequest : calls[callIndex - 1].request;
+            return prior === undefined
+              ? []
+              : [requestHistoryExtends(prior, request, { strict: callIndex === 0 })];
+          });
+          previousRequest = calls.at(-1)?.request;
           const toolsPassed =
             turn.tools?.every(({ tool, arguments: expected }) =>
               calls.some((call) =>
@@ -179,6 +187,8 @@ export async function runEvaluation(client, stack, step, signal, pricing, stream
             deliveryMs,
             firstCallUsage: summarizeUsage(calls.slice(0, 1), pricing),
             prefixSha256: calls[0]?.prefix ?? null,
+            historyPrefixStable: calls.length > 0 && historyChecks.every(Boolean),
+            historyPrefixChecks: historyChecks.length,
             capabilitySha256: [...new Set(calls.map((call) => call.capability))],
             modelHttpStatuses: calls.map((call) => call.status),
             passed: false,
@@ -192,22 +202,18 @@ export async function runEvaluation(client, stack, step, signal, pricing, stream
         }
       }
     }
-    for (const [index, cold] of cohorts.cold.entries()) {
-      const warm = cohorts.warm[index];
-      const prefixMatches =
-        cold.evaluation.prefixSha256 !== null &&
-        cold.evaluation.prefixSha256 === warm.evaluation.prefixSha256;
-      const capabilities = new Set([
-        ...cold.evaluation.capabilitySha256,
-        ...warm.evaluation.capabilitySha256,
-      ]);
-      for (const sample of [cold, warm]) {
+    // 冷热组各自生成历史，只有首轮首次请求共享相同输入。
+    const coldPrefix = cohorts.cold[0]?.evaluation.prefixSha256;
+    const initialPrefixMatches =
+      coldPrefix != null && coldPrefix === cohorts.warm[0]?.evaluation.prefixSha256;
+    for (const samples of Object.values(cohorts)) {
+      for (const sample of samples) {
         const evaluation = sample.evaluation;
-        evaluation.prefixMatches = prefixMatches;
+        evaluation.prefixMatches = evaluation.turn === 1 ? initialPrefixMatches : null;
         evaluation.passed =
           sample.result === "succeeded" &&
-          prefixMatches &&
-          capabilities.size === 1 &&
+          evaluation.prefixMatches !== false &&
+          evaluation.historyPrefixStable &&
           evaluation.replyPassed &&
           evaluation.uniqueEvents &&
           evaluation.toolsPassed !== false &&

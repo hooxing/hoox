@@ -119,6 +119,7 @@ export function startMockOpenAi(config) {
           {
             role: "assistant",
             ...(scripted?.content ? { content: scripted.content } : {}),
+            ...(scripted?.reasoning ? { reasoning_content: scripted.reasoning } : {}),
             tool_calls: [
               {
                 index: 0,

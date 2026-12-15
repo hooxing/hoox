@@ -101,6 +101,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [86, "sandbox_browser_capability"],
   // 仅放宽 thread_sandbox_sessions.resource_policy_key 的 CHECK 约束，不新增对象或变更 ACL。
   [87, "thread_sandbox_browser_policy_key"],
+  // 放宽指标名 CHECK，并新增只读观测视图；视图的 Admin Control 授权写在迁移 SQL 内，不依赖全量收敛。
+  [88, "model_cache_write_tokens"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

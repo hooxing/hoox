@@ -2,7 +2,9 @@
 SET LOCAL lock_timeout = '5s';
 
 DROP VIEW IF EXISTS admin_model_usage_observations;
+ALTER TABLE thread_continuity_metric_observations NO FORCE ROW LEVEL SECURITY;
 DELETE FROM thread_continuity_metric_observations WHERE metric_name='model_cache_write_tokens';
+ALTER TABLE thread_continuity_metric_observations FORCE ROW LEVEL SECURITY;
 ALTER TABLE thread_continuity_metric_observations
   DROP CONSTRAINT thread_continuity_metric_observations_metric_name_check;
 ALTER TABLE thread_continuity_metric_observations

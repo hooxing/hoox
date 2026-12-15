@@ -6047,7 +6047,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       if (origin === "workbench") {
         expect(openedRoot).toHaveBeenCalledOnce();
         expect(loadedRecovery).toHaveBeenCalledTimes(2);
-        expect(prepareHistory).toHaveBeenCalled();
+        expect(prepareHistory).toHaveBeenCalledOnce();
         await expect(prepareHistory.mock.results[0]?.value).resolves.toMatchObject({
           messages: [{ role: "runtimeNotice", code: "legacy_history_gap" }],
         });

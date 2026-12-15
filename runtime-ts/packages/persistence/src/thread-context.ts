@@ -962,32 +962,46 @@ async function readCheckpointAwareHistory(
   }
   // 边界取原始历史，而不是 checkpoint 保留的尾部；切回同一 Agent 也不能恢复边界前的协议。
   const rows = await client.query<ContextRow & { handoff: boolean }>(
-    `WITH last_foreign AS (
-       SELECT max(prior.sequence) AS sequence
-         FROM thread_context_entries prior
-         JOIN run_agent_snapshots current_agent ON current_agent.tenant_id=prior.tenant_id
-           AND current_agent.thread_id=prior.thread_id AND current_agent.run_id=$5
-         LEFT JOIN run_agent_snapshots source_agent ON source_agent.tenant_id=prior.tenant_id
-           AND source_agent.thread_id=prior.thread_id AND source_agent.run_id=prior.run_id
-        WHERE prior.tenant_id=$1 AND prior.thread_id=$2 AND prior.sequence<=$4
-          AND prior.run_id IS NOT NULL AND source_agent.definition_id IS DISTINCT FROM current_agent.definition_id
+    `WITH current_agent AS MATERIALIZED (
+       SELECT definition_id FROM run_agent_snapshots
+        WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$5
+     ), last_foreign AS MATERIALIZED (
+       SELECT (
+         SELECT prior.sequence
+           FROM thread_context_entries prior CROSS JOIN current_agent
+           LEFT JOIN run_agent_snapshots source_agent ON source_agent.tenant_id=prior.tenant_id
+             AND source_agent.thread_id=prior.thread_id AND source_agent.run_id=prior.run_id
+          WHERE prior.tenant_id=$1 AND prior.thread_id=$2 AND prior.sequence<=$4
+            AND prior.run_id IS NOT NULL
+            AND source_agent.definition_id IS DISTINCT FROM current_agent.definition_id
+          ORDER BY prior.sequence DESC LIMIT 1
+       ) AS sequence
+     ), visibility AS MATERIALIZED (
+       SELECT CASE WHEN m.status='active' THEN reader.user_id END AS user_id,
+              features.personalization, features.skill_center
+         FROM public_user_app_features features
+         LEFT JOIN run_skill_snapshots reader ON reader.tenant_id=$1 AND reader.run_id=$5
+         LEFT JOIN memberships m ON m.tenant_id=reader.tenant_id AND m.user_id=reader.user_id
      )
      SELECT entry.sequence::text,entry.kind,entry.tool_call_id,entry.tool_name,
             entry.body_inline,entry.body_reference_id,entry.body_sha256,entry.body_size::text,
-            entry.body_incarnation_id::text,entry.body_physical_object_key,entry.occurred_at,
-            CASE WHEN reader.user_id=author.user_id AND m.status='active' AND snapshot.sequence<=$4 AND
-                  (last_foreign.sequence IS NULL OR entry.sequence>last_foreign.sequence) THEN
-                  snapshot.body_inline - (CASE WHEN features.personalization THEN ARRAY[]::text[] ELSE ARRAY['personalization','preferenceCleared'] END) - (CASE WHEN features.skill_center OR snapshot.body_inline->>'tenantSkill' IS DISTINCT FROM 'true' THEN ARRAY[]::text[] ELSE ARRAY['explicitSkillText'] END)
-                  END AS derived_input,
+            entry.body_incarnation_id,entry.body_physical_object_key,entry.occurred_at,
+            derived.payload AS derived_input,
             COALESCE(entry.sequence<=last_foreign.sequence OR source_run.status='cancelled',false) AS handoff
-       FROM thread_context_entries entry CROSS JOIN last_foreign
-       LEFT JOIN thread_context_entries snapshot ON entry.kind='user_message' AND entry.entry_id=entry.attempt_id||'/user-message'
-         AND snapshot.tenant_id=entry.tenant_id AND snapshot.thread_id=entry.thread_id AND snapshot.run_id=entry.run_id
-         AND snapshot.entry_id=entry.attempt_id||'/input-snapshot'
-       LEFT JOIN run_skill_snapshots author ON author.tenant_id=snapshot.tenant_id AND author.run_id=snapshot.run_id
-       LEFT JOIN run_skill_snapshots reader ON reader.tenant_id=entry.tenant_id AND reader.run_id=$5
-       LEFT JOIN memberships m ON m.tenant_id=reader.tenant_id AND m.user_id=reader.user_id
-       CROSS JOIN public_user_app_features features
+       FROM thread_context_entries entry CROSS JOIN last_foreign CROSS JOIN visibility
+       LEFT JOIN LATERAL (
+         SELECT snapshot.body_inline
+                  - (CASE WHEN visibility.personalization THEN ARRAY[]::text[] ELSE ARRAY['personalization','preferenceCleared'] END)
+                  - (CASE WHEN visibility.skill_center OR snapshot.body_inline->>'tenantSkill' IS DISTINCT FROM 'true' THEN ARRAY[]::text[] ELSE ARRAY['explicitSkillText'] END) AS payload
+           FROM thread_context_entries snapshot
+           JOIN run_skill_snapshots author ON author.tenant_id=snapshot.tenant_id AND author.run_id=snapshot.run_id
+          WHERE visibility.user_id=author.user_id AND entry.kind='user_message' AND entry.entry_id=entry.attempt_id||'/user-message'
+            AND (last_foreign.sequence IS NULL OR entry.sequence>last_foreign.sequence)
+            AND snapshot.tenant_id=entry.tenant_id AND snapshot.thread_id=entry.thread_id
+            AND snapshot.run_id=entry.run_id AND snapshot.sequence<=$4
+            AND snapshot.entry_id=entry.attempt_id||'/input-snapshot'
+          LIMIT 1
+       ) derived ON true
        LEFT JOIN runs source_run ON source_run.tenant_id=entry.tenant_id
          AND source_run.thread_id=entry.thread_id AND source_run.id=entry.run_id
       WHERE entry.tenant_id=$1 AND entry.thread_id=$2 AND entry.sequence<=$4

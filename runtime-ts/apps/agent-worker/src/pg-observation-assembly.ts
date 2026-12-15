@@ -1,13 +1,13 @@
 import type { ControlledToolReceiptSource, ToolObservationPolicy } from "@hoox/context-policy";
-import type { RolloutCompatibilityIdentity } from "@hoox/domain";
+import { digestCanonical, type RolloutCompatibilityIdentity } from "@hoox/domain";
 import {
   type BlobStore,
   createDurableTraceBlobPersistence,
   type TraceBlobCommitRepository,
 } from "@hoox/persistence/blob";
 import {
-  PgToolObservationRolloutAdapter,
   type PgRuntimeRolloutRepository,
+  PgToolObservationRolloutAdapter,
   type TrustedRolloutContext,
 } from "@hoox/persistence/run-execution";
 import { type ControlledRolloutProjection, projectLoadedRuntimeRecovery } from "@hoox/pi-adapter";
@@ -37,9 +37,15 @@ export function createPgDurableObservationSession(input: {
   readonly rolloutRepository: PgRuntimeRolloutRepository;
   readonly policy: ToolObservationPolicy;
 }): PreparedPgObservationSession {
-  const prepared = new WeakMap<SessionInput, TrustedRolloutContext>();
+  const prepared = new WeakMap<
+    SessionInput,
+    {
+      readonly context: TrustedRolloutContext;
+      readonly compatibilityDigest: string;
+    }
+  >();
   const createRecorder = createDurableObservationRecorderFactory((session) => {
-    const context = prepared.get(session);
+    const context = prepared.get(session)?.context;
     if (context === undefined) throw new Error("PG Tool Observation Session 尚未从 claim 准备");
     return {
       binding: {
@@ -66,27 +72,35 @@ export function createPgDurableObservationSession(input: {
       ) {
         throw new Error("PG Tool Observation fence 与当前 Session 不匹配");
       }
-      const opened =
-        session.agent === undefined
-          ? await input.rolloutRepository.openRootStreamFromClaim({
-              fence: session.fence,
-              attemptId: session.attemptId,
-              compatibility,
-            })
-          : await input.rolloutRepository.openAgentStreamFromClaim({
-              fence: session.fence,
-              attemptId: session.attemptId,
-              compatibility,
-              agentThreadId: session.agent.agentThreadId,
-              agentKind: session.agent.agentKind,
-            });
-      if (opened.outcome !== "ready") throw new Error("PG Tool Observation root stream 未就绪");
-      prepared.set(session, opened.context);
+      const compatibilityDigest = digestCanonical(compatibility);
+      const existing = prepared.get(session);
+      let context =
+        existing?.compatibilityDigest === compatibilityDigest ? existing.context : undefined;
+      if (context === undefined) {
+        const opened =
+          session.agent === undefined
+            ? await input.rolloutRepository.openRootStreamFromClaim({
+                fence: session.fence,
+                attemptId: session.attemptId,
+                compatibility,
+              })
+            : await input.rolloutRepository.openAgentStreamFromClaim({
+                fence: session.fence,
+                attemptId: session.attemptId,
+                compatibility,
+                agentThreadId: session.agent.agentThreadId,
+                agentKind: session.agent.agentKind,
+              });
+        if (opened.outcome !== "ready") throw new Error("PG Tool Observation root stream 未就绪");
+        context = opened.context;
+      }
+      // 复用已开流的身份，loadRecovery 仍以数据库时钟重验租约、成员资格与能力兼容性。
       const loaded = await input.rolloutRepository.loadRecovery({
-        context: opened.context,
+        context,
         compatibility,
       });
       if (loaded.outcome !== "loaded") throw new Error("PG Tool Observation 恢复身份不兼容");
+      prepared.set(session, { context, compatibilityDigest });
       if (loaded.checkpoint === undefined && loaded.tail.length === 0) return undefined;
       const projected = projectLoadedRuntimeRecovery(loaded);
       if (projected.outcome !== "ready") {

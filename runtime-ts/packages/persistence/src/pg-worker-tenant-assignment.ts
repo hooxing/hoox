@@ -1,6 +1,7 @@
 import type { Notification, Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { reconcileInterruptedRunHeads } from "./pg-interrupted-run.js";
+import { RUN_CANCEL_WAKE_CHANNEL } from "./pg-run-event-wake.js";
 import { withTenantTransaction } from "./postgres.js";
 
 const maximumLeaseMilliseconds = 300_000;
@@ -347,9 +348,17 @@ interface ActiveWakeListener {
   readonly onError: () => void;
 }
 
+export interface WorkerWakeListenerOptions {
+  /** 收到取消唤醒通知时触发（payload 为不可逆路由键）；调用方必须向 PG 复核真实取消状态。 */
+  readonly onCancelWake?: (wakeKey: string) => void;
+  /** 监听建连或断线重连完成后回调，便于补查断线期间可能遗漏的通知。 */
+  readonly onReconnect?: () => void;
+}
+
 /**
- * 使用独占 PostgreSQL 连接监听无载荷唤醒信号。通知只提示“可能有工作”，具体 Tenant、Run
- * 和 Workspace 仍必须通过既有租约与 RLS claim 读取；监听失败时定时轮询继续保证正确性。
+ * 使用独占 PostgreSQL 连接监听唤醒信号（dispatch 唤醒与可选的取消唤醒共用同一连接）。
+ * 通知只提示“可能有变化”，具体 Tenant、Run、取消状态与 Workspace 仍必须通过既有租约与
+ * RLS 事务读取；监听失败时定时轮询继续保证正确性。
  */
 export class PgWorkerDispatchWakeListener {
   private closed = true;
@@ -357,6 +366,8 @@ export class PgWorkerDispatchWakeListener {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private active: ActiveWakeListener | undefined;
   private wake: (() => void) | undefined;
+  private onCancelWake: ((wakeKey: string) => void) | undefined;
+  private onReconnect: (() => void) | undefined;
 
   constructor(
     private readonly pool: Pool,
@@ -371,18 +382,23 @@ export class PgWorkerDispatchWakeListener {
     }
   }
 
-  start(wake: () => void): void {
+  start(wake: () => void, options: WorkerWakeListenerOptions = {}): void {
     if (!this.closed || this.connecting || this.active !== undefined) {
       throw new Error("Worker dispatch 监听器状态无效");
     }
     this.closed = false;
     this.wake = wake;
+    this.onCancelWake = options.onCancelWake;
+    this.onReconnect = options.onReconnect;
     void this.connect();
   }
 
   async close(): Promise<void> {
     this.closed = true;
     this.wake = undefined;
+    const cancelListening = this.onCancelWake !== undefined;
+    this.onCancelWake = undefined;
+    this.onReconnect = undefined;
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     const active = this.active;
@@ -391,6 +407,9 @@ export class PgWorkerDispatchWakeListener {
     active.client.off("notification", active.onNotification);
     active.client.off("error", active.onError);
     await active.client.query(`UNLISTEN ${WORKER_DISPATCH_WAKE_CHANNEL}`).catch(() => undefined);
+    if (cancelListening) {
+      await active.client.query(`UNLISTEN ${RUN_CANCEL_WAKE_CHANNEL}`).catch(() => undefined);
+    }
     active.client.release();
   }
 
@@ -406,7 +425,15 @@ export class PgWorkerDispatchWakeListener {
       }
       const activeClient = client;
       const onNotification = (notification: Notification) => {
-        if (notification.channel === WORKER_DISPATCH_WAKE_CHANNEL) this.wake?.();
+        if (notification.channel === WORKER_DISPATCH_WAKE_CHANNEL) {
+          this.wake?.();
+        } else if (
+          notification.channel === RUN_CANCEL_WAKE_CHANNEL &&
+          notification.payload !== undefined &&
+          notification.payload !== ""
+        ) {
+          this.onCancelWake?.(notification.payload);
+        }
       };
       const onError = () => {
         this.dropAndReconnect(activeClient);
@@ -414,14 +441,21 @@ export class PgWorkerDispatchWakeListener {
       activeClient.on("notification", onNotification);
       activeClient.on("error", onError);
       await activeClient.query(`LISTEN ${WORKER_DISPATCH_WAKE_CHANNEL}`);
+      if (this.onCancelWake !== undefined) {
+        await activeClient.query(`LISTEN ${RUN_CANCEL_WAKE_CHANNEL}`);
+      }
       if (this.closed) {
         activeClient.off("notification", onNotification);
         activeClient.off("error", onError);
         await activeClient.query(`UNLISTEN ${WORKER_DISPATCH_WAKE_CHANNEL}`).catch(() => undefined);
+        if (this.onCancelWake !== undefined) {
+          await activeClient.query(`UNLISTEN ${RUN_CANCEL_WAKE_CHANNEL}`).catch(() => undefined);
+        }
         activeClient.release();
         return;
       }
       this.active = { client: activeClient, onNotification, onError };
+      this.onReconnect?.();
     } catch {
       client?.release(true);
       this.scheduleReconnect();

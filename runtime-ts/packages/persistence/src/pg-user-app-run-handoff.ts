@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { notifyRunCancelled } from "./pg-run-event-wake.js";
 import { cancelThreadQueuedRun } from "./pg-thread-run-queue.js";
 import { enqueueRunStatusWebhook } from "./pg-webhooks.js";
 
@@ -85,6 +86,7 @@ export async function abandonSupersededUserAppRuns(
     ],
   );
   for (const run of parked.rows) {
+    await notifyRunCancelled(client, scope.tenantId, run.id);
     await client.query(
       `UPDATE run_execution_inputs SET answer_text=NULL,updated_at=clock_timestamp()
         WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND answer_text IS NOT NULL`,

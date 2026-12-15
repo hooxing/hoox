@@ -11017,4 +11017,136 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("同租户小批续租按稳定锁序独立判定每条 Run：过期/取消/跨租户各自失败且有效兄弟项正常续租，旧 Attempt 不可提交", async () => {
+    const f1 = await serialQueueFixture("batch-renew-1");
+    const foreign = await fixture("batch-renew-foreign");
+    const now = isoTimestamp("2099-07-26T00:00:00.000Z");
+
+    async function addSiblingRun(suffix: string): Promise<ExecutionScope> {
+      const thread = createThread({
+        id: threadId(`rw-thread-batch-${suffix}`),
+        tenant: f1.tenant,
+        user: f1.user,
+        membership: f1.membership,
+        title: `Batch ${suffix}`,
+        now,
+      });
+      await repositories.threads.create(f1.tenantScope, thread);
+      const run = createRun({ id: runId(`rw-run-batch-${suffix}`), thread, now });
+      await repositories.runs.create(f1.tenantScope, run);
+      const workspace = createWorkspace({ id: workspaceId(`rw-ws-batch-${suffix}`), thread, now });
+      await repositories.workspaces.create(f1.tenantScope, workspace);
+      const scope: ExecutionScope = {
+        tenantId: f1.tenant.id,
+        threadId: thread.id,
+        runId: run.id,
+        rootRunId: run.id,
+        workspaceId: workspace.id,
+      };
+      const input = `batch-${suffix}`;
+      await withTenantTransaction(runtime, f1.tenantScope, (client) =>
+        enqueueThreadFollowUp(client, {
+          tenantId: scope.tenantId,
+          threadId: scope.threadId,
+          runId: scope.runId,
+          clientRequestId: `batch-${run.id}`,
+          requestDigest: requestDigest(input),
+          inputText: input,
+          inputDigest: requestDigest(input),
+        }),
+      );
+      return scope;
+    }
+
+    const validScope = await addSiblingRun("valid");
+    const expiredScope = await addSiblingRun("expired");
+    const cancelledScope = await addSiblingRun("cancelled");
+
+    const persistence = new PgExecutionPersistence(runtime, { heartbeatPool: runtime });
+    const cValid = await persistence.claim({
+      scope: validScope,
+      workerId: "worker-batch",
+      leaseDurationMs: 30_000,
+    });
+    const cExpired = await persistence.claim({
+      scope: expiredScope,
+      workerId: "worker-batch",
+      leaseDurationMs: 30_000,
+    });
+    const cCancelled = await persistence.claim({
+      scope: cancelledScope,
+      workerId: "worker-batch",
+      leaseDurationMs: 30_000,
+    });
+    const cForeign = await persistence.claim({
+      scope: foreign.scope,
+      workerId: "worker-batch",
+      leaseDurationMs: 30_000,
+    });
+    expect(cValid.outcome).toBe("claimed");
+    expect(cExpired.outcome).toBe("claimed");
+    expect(cCancelled.outcome).toBe("claimed");
+    expect(cForeign.outcome).toBe("claimed");
+    if (
+      cValid.outcome !== "claimed" ||
+      cExpired.outcome !== "claimed" ||
+      cCancelled.outcome !== "claimed" ||
+      cForeign.outcome !== "claimed"
+    ) {
+      return;
+    }
+
+    // 让 expiredScope 的租约在数据库时钟上自然过期（保持 expires_at > claimed_at 约束），
+    // 并将 cancelledScope 标记为 cancelled。
+    await withTenantTransaction(runtime, { tenantId: validScope.tenantId }, async (client) => {
+      await client.query(
+        `UPDATE run_claims SET expires_at=clock_timestamp() + interval '40 milliseconds'
+          WHERE tenant_id=$1 AND attempt_id=$2`,
+        [validScope.tenantId, cExpired.snapshot.attempt.attemptId],
+      );
+      await client.query(
+        `UPDATE runs SET status='cancelled',version=version+1,updated_at=clock_timestamp()
+          WHERE tenant_id=$1 AND id=$2`,
+        [validScope.tenantId, cancelledScope.runId],
+      );
+      await client.query("SELECT pg_sleep(0.06)");
+    });
+
+    // 故意乱序传入，验证内部稳定锁序与结果按调用顺序对齐。
+    const results = await persistence.inspectAndRenewBatch({
+      tenantId: validScope.tenantId,
+      items: [
+        { fence: cCancelled.fence, leaseDurationMs: 30_000 },
+        { fence: cValid.fence, leaseDurationMs: 30_000 },
+        { fence: cExpired.fence, leaseDurationMs: 30_000 },
+        { fence: cForeign.fence, leaseDurationMs: 30_000 },
+      ],
+    });
+
+    expect(results[0]).toEqual({ outcome: "cancelled" });
+    expect(results[1]?.outcome).toBe("active");
+    if (results[1]?.outcome === "active") {
+      expect(Date.parse(results[1].fence.runClaim.expiresAt)).toBeGreaterThan(
+        Date.parse(cValid.fence.runClaim.expiresAt),
+      );
+    }
+    expect(results[2]).toEqual({ outcome: "fence_lost" });
+    expect(results[3]).toEqual({ outcome: "scope_mismatch" });
+
+    // 过期旧 Attempt 永远不可提交 mutation。
+    const staleMutation = {
+      schemaVersion: 1 as const,
+      idempotencyKey: `${cExpired.snapshot.attempt.attemptId}/stale-after-expiry`,
+      fence: cExpired.fence,
+      expectedAttemptVersion: cExpired.snapshot.attempt.version,
+      events: [],
+      outbox: [],
+    };
+    const mutated = await persistence.mutate({
+      ...staleMutation,
+      commandDigest: runtimeMutationDigest(staleMutation),
+    });
+    expect(mutated).toEqual({ outcome: "fence_lost" });
+  });
 });

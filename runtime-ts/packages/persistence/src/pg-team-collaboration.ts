@@ -7,6 +7,7 @@ import {
   mapPersistenceError,
   PersistenceError,
 } from "./errors.js";
+import { notifyRunCancelled } from "./pg-run-event-wake.js";
 import { cancelThreadQueuedRun, lockThreadExecutionHead } from "./pg-thread-run-queue.js";
 import {
   lockUserAppFeatures,
@@ -565,7 +566,7 @@ async function cancelTeamPendingWork(client: PoolClient, tenantId: string): Prom
         [tenantId, thread.id],
       );
       // 解散的批量取消同样是 Run 终态转换，必须与转换同事务入队。
-      for (const run of cancelled.rows)
+      for (const run of cancelled.rows) {
         await enqueueRunStatusWebhook(client, {
           tenantId,
           runId: run.id,
@@ -573,6 +574,8 @@ async function cancelTeamPendingWork(client: PoolClient, tenantId: string): Prom
           runVersion: run.version,
           occurredAt: new Date(run.updated_at).toISOString(),
         });
+        await notifyRunCancelled(client, tenantId, run.id);
+      }
 
       const orderedRuns =
         head?.active_run_id === null || head?.active_run_id === undefined

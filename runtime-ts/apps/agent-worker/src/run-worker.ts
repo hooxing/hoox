@@ -14,6 +14,10 @@ import { type RuntimeAgentEvent, renderPersonalizedUserTurn } from "@hoox/pi-ada
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import type { ConcurrencyBudget } from "./concurrency-budget.js";
 import { DurableOperationLane } from "./durable-operation-lane.js";
+import {
+  computeNextHeartbeatDelayMs,
+  type HeartbeatRenewalBatcher,
+} from "./heartbeat-scheduler.js";
 import { assertControlledRolloutProjection, runtimeMutationDigest } from "./mutation-protocol.js";
 import type {
   AgentControlPersistencePort,
@@ -173,6 +177,7 @@ interface WorkerDependencies {
   readonly metrics: RecoveryMetricsPort;
   readonly telemetry?: WorkerTelemetry;
   readonly concurrencyBudgets?: RunWorkerConcurrencyBudgets;
+  readonly heartbeatBatcher?: HeartbeatRenewalBatcher;
   readonly threadContextBodies: ThreadContextBodyPersistencePort;
   readonly threadSandboxes?: ThreadSandboxSessionLifecyclePort;
   readonly continuityMetrics?: ThreadContinuityMetricsPort;
@@ -476,11 +481,23 @@ export class RunWorker {
     );
     let heartbeatInFlight: Promise<void> | undefined;
     let nextHeartbeatExpectedAtMs = Date.now() + this.#heartbeatMs;
-    const heartbeat = this.dependencies.clock.startHeartbeat(this.#heartbeatMs, () => {
+    const computeHeartbeatDelay = (): number => {
+      const delayMs = computeNextHeartbeatDelayMs({
+        fence: context.fence,
+        ...(context.databaseNow === undefined ? {} : { databaseNow: context.databaseNow }),
+        leaseDurationMs: this.#leaseDurationMs,
+        heartbeatMs: this.#heartbeatMs,
+      });
+      nextHeartbeatExpectedAtMs = Date.now() + delayMs;
+      return delayMs;
+    };
+    const onHeartbeatTick = () => {
       if (heartbeatInFlight) return heartbeatInFlight;
       const firedAtMs = Date.now();
       const expectedAtMs = nextHeartbeatExpectedAtMs;
-      nextHeartbeatExpectedAtMs = Math.max(firedAtMs, expectedAtMs) + this.#heartbeatMs;
+      if (this.dependencies.clock.startDeadlineHeartbeat === undefined) {
+        nextHeartbeatExpectedAtMs = Math.max(firedAtMs, expectedAtMs) + this.#heartbeatMs;
+      }
       const scheduledDelayMs = Math.max(0, firedAtMs - expectedAtMs);
       const laneRequestedAt = performance.now();
       const task = (async () => {
@@ -512,7 +529,11 @@ export class RunWorker {
       };
       void task.then(clearHeartbeat, clearHeartbeat);
       return task;
-    });
+    };
+    const heartbeat =
+      this.dependencies.clock.startDeadlineHeartbeat !== undefined
+        ? this.dependencies.clock.startDeadlineHeartbeat(computeHeartbeatDelay, onHeartbeatTick)
+        : this.dependencies.clock.startHeartbeat(this.#heartbeatMs, onHeartbeatTick);
     return {
       requestAbort,
       dispose: async () => {
@@ -1483,6 +1504,7 @@ export class RunWorker {
           return context.stopped;
         }
         acceptInspection(context, inspected);
+        this.dependencies.cancellation.recordActiveCheck?.(context.scope);
         if (inspected.agentRevisionRevoked) context.stopped = "agent_revision_revoked";
         refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
         return context.stopped;
@@ -1496,12 +1518,13 @@ export class RunWorker {
   private async renewHeartbeatWithUnavailableRetry(
     context: ExecutionContext,
   ): Promise<ExecutionContext["stopped"]> {
-    const inspected = await this.inspectAndRenewWithUnavailableRetry(context);
+    const inspected = await this.inspectAndRenewWithUnavailableRetry(context, true);
     if (inspected.outcome !== "active") {
       return inspected.outcome === "cancelled" ? "cancelled" : inspected.outcome;
     }
     if (!inspectionMatches(context, inspected)) return "scope_mismatch";
     acceptInspection(context, inspected);
+    this.dependencies.cancellation.recordActiveCheck?.(context.scope);
     if (inspected.agentRevisionRevoked) return "agent_revision_revoked";
 
     const renewingSandboxLease = context.threadSandboxLease;
@@ -1531,13 +1554,18 @@ export class RunWorker {
 
   private async inspectAndRenewWithUnavailableRetry(
     context: ExecutionContext,
+    allowBatch = false,
   ): Promise<Awaited<ReturnType<ExecutionPersistencePort["inspectAndRenew"]>>> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const inspected = await this.dependencies.persistence.inspectAndRenew({
+        const renewInput = {
           fence: context.fence,
           leaseDurationMs: this.#leaseDurationMs,
-        });
+        };
+        const inspected =
+          allowBatch && this.dependencies.heartbeatBatcher !== undefined
+            ? await this.dependencies.heartbeatBatcher.renew(renewInput)
+            : await this.dependencies.persistence.inspectAndRenew(renewInput);
         if (inspected.outcome !== "unavailable") return inspected;
       } catch {
         // unavailable 会在下面统一进入有界重试；明确 fence/scope 结果绝不重试。

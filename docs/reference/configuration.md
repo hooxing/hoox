@@ -86,6 +86,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - `AGENT_WORKER_MAX_CONCURRENT_RUNS` 控制单 Worker 在途 Run 硬上限，默认 `20`，显式支持 `1..200`；`AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT` 控制同一 Tenant 内单用户上限，默认 `2`（范围 `1..100`）。两者作为启动回退值；后台“运行设置”保存后在后续调度读取，无需重启。读取失败保留上次有效值，初始失败采用启动回退。
 - 领取批量、维护并行度与执行阶段预算彼此解耦：`AGENT_WORKER_DISPATCH_CLAIM_BATCH_SIZE`（`1..100`，默认 `25`）、`AGENT_WORKER_TENANT_MAINTENANCE_CONCURRENCY`（`1..32`，默认 `4`）、`AGENT_WORKER_STARTUP_CONCURRENCY`（`1..200`，默认 `16`）、`AGENT_WORKER_TOOL_EXECUTION_CONCURRENCY`（`1..200`，默认 `16`）和 `AGENT_WORKER_SANDBOX_PREPARE_CONCURRENCY`（`1..200`，默认 `8`）。等待模型流式响应期间立即释放启动、沙箱准备与工具执行预算，仅保留 Session、逻辑槽和双栅栏。
 - 负载准入带滞回控制新 Run 领取，不打断在途 Run 与租约续期：`AGENT_WORKER_ADMISSION_MAX_RSS_MB`（可选，容器环境下省略时默认取 cgroup 内存限额的 70%）、`AGENT_WORKER_ADMISSION_MAX_HEAP_MB`（可选，省略时默认取 V8 `heap_size_limit` 的 80%）、`AGENT_WORKER_ADMISSION_MAX_EVENT_LOOP_P99_MS`（默认 `250`）与 `AGENT_WORKER_ADMISSION_MAX_POOL_WAITERS`（默认 `32`）。任一指标越过上限后停止新领取，待全部指标回落至低水位后恢复。
+- 心跳续租与取消检查解耦于主运行池：`AGENT_WORKER_HEARTBEAT_POOL_MAX_CONNECTIONS`（`1..8`，默认 `2`）为续租与取消复核保留专用连接预算；心跳按数据库时钟与租约截止时间提前打散调度，并可通过 `AGENT_WORKER_HEARTBEAT_BATCH_ENABLED`（默认 `true`，设为 `false` 可切回逐条续租）与 `AGENT_WORKER_HEARTBEAT_BATCH_MAX_SIZE`（`1..64`，默认 `16`）在同租户单次 RLS 事务内小批续租。取消通知仅用于唤醒 Worker 立即复核 PostgreSQL 事实，并保留 `AGENT_WORKER_CANCEL_FALLBACK_INTERVAL_MS`（`1000..30000`，默认 `10000`）带抖动兜底。
 - 单用户上限按 `(tenant_id,user_id)` 统计；同一 Thread 始终最多一个活跃 Run，不设置固定 Tenant 最大运行数。
 - 每轮领取共享 Worker 的空闲槽位预算。单个 Tenant 可在分配到的预算内批量领取，数据库逐条复核用户和 Thread 槽位。
 - 调低上限不会取消在途 Run；新 dispatch 会等到 Worker 与用户活跃数低于新值后再领取。

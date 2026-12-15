@@ -133,6 +133,7 @@ import type {
   InternalTrajectoryDiagnosticsPort,
 } from "@hoox/trajectory";
 import { ConcurrencyBudget } from "./concurrency-budget.js";
+import { HeartbeatRenewalBatcher } from "./heartbeat-scheduler.js";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
 import { ModelWireRetentionGate } from "./model-wire-retention-gate.js";
@@ -333,6 +334,22 @@ const workerEnvironmentSchema = Object.freeze({
     maximum: 100,
     requiredIn: [],
   }),
+  AGENT_WORKER_HEARTBEAT_POOL_MAX_CONNECTIONS: integerEnvironmentField({
+    minimum: 1,
+    maximum: 8,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_HEARTBEAT_BATCH_ENABLED: booleanEnvironmentField({ requiredIn: [] }),
+  AGENT_WORKER_HEARTBEAT_BATCH_MAX_SIZE: integerEnvironmentField({
+    minimum: 1,
+    maximum: 64,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_CANCEL_FALLBACK_INTERVAL_MS: integerEnvironmentField({
+    minimum: 1_000,
+    maximum: 30_000,
+    requiredIn: [],
+  }),
   AGENT_WORKER_POLL_INTERVAL_MS: integerEnvironmentField(WORKER_DISPATCH_POLL_INTERVAL_BOUNDS),
   AGENT_WORKER_DISPATCH_LEASE_MS: integerEnvironmentField({ minimum: 1_000, maximum: 300_000 }),
   AGENT_WORKER_RUN_LEASE_MS: integerEnvironmentField({ minimum: 9_000, maximum: 300_000 }),
@@ -479,6 +496,10 @@ export interface WorkerProcessConfiguration {
       maxEventLoopDelayP99Ms: number;
       maxPoolWaitingCount: number;
     }>;
+    heartbeatPoolMaxConnections: number;
+    heartbeatBatchEnabled: boolean;
+    heartbeatBatchMaxSize: number;
+    cancelFallbackIntervalMs: number;
     pollIntervalMs: number;
     dispatchLeaseMs: number;
     runLeaseMs: number;
@@ -802,6 +823,10 @@ export function parseWorkerProcessEnvironment(
         maxEventLoopDelayP99Ms: parsed.values.AGENT_WORKER_ADMISSION_MAX_EVENT_LOOP_P99_MS ?? 250,
         maxPoolWaitingCount: parsed.values.AGENT_WORKER_ADMISSION_MAX_POOL_WAITERS ?? 32,
       }),
+      heartbeatPoolMaxConnections: parsed.values.AGENT_WORKER_HEARTBEAT_POOL_MAX_CONNECTIONS ?? 2,
+      heartbeatBatchEnabled: parsed.values.AGENT_WORKER_HEARTBEAT_BATCH_ENABLED ?? true,
+      heartbeatBatchMaxSize: parsed.values.AGENT_WORKER_HEARTBEAT_BATCH_MAX_SIZE ?? 16,
+      cancelFallbackIntervalMs: parsed.values.AGENT_WORKER_CANCEL_FALLBACK_INTERVAL_MS ?? 10_000,
       pollIntervalMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_POLL_INTERVAL_MS"),
       dispatchLeaseMs: readRequiredEnvironmentValue(parsed, "AGENT_WORKER_DISPATCH_LEASE_MS"),
       runLeaseMs: Math.min(
@@ -1202,6 +1227,19 @@ async function assembleWorkerRuntime(
     preparedStatements: "generic",
   });
   poolRef = pool;
+  // 为续租与取消复核保留受限专用连接池，避免高并发启动或写入排队挤占租约心跳。
+  const heartbeatPool = createPostgresPool({
+    connectionString: configuration.databaseUrl,
+    ...(configuration.databaseSsl === undefined ? {} : { ssl: configuration.databaseSsl }),
+    schema: configuration.databaseSchema,
+    expectedRuntimeRole: configuration.databaseRuntimeRole,
+    applicationName:
+      runtimeMode === "production"
+        ? "hoox-agent-worker-heartbeat-production"
+        : "hoox-agent-worker-heartbeat-development",
+    maxConnections: configuration.worker.heartbeatPoolMaxConnections,
+    preparedStatements: "generic",
+  });
   const coordinatorPool = createPostgresPool({
     connectionString: configuration.databaseWorkerCoordinatorUrl,
     ...(configuration.databaseWorkerCoordinatorSsl === undefined
@@ -1667,27 +1705,36 @@ async function assembleWorkerRuntime(
       1_000,
       2_000,
     );
-    const runCancellationReader = new PgRunCancellationReader(pool);
+    const runCancellationReader = new PgRunCancellationReader(heartbeatPool);
+    const runCancellation = new DatabaseRunCancellation(
+      runCancellationReader.isCancelled.bind(runCancellationReader),
+      configuration.worker.cancelFallbackIntervalMs,
+      { wakeDriven: true },
+    );
+    const executionPersistence = new PgExecutionPersistence(pool, {
+      heartbeatPool,
+      evaluationArgumentRetentionDays: configuration.model.trajectoryRetentionDays,
+      threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,
+      threadSandboxHandoffLeaseMs: configuration.worker.runLeaseMs,
+      historyFilesystemEnabled: configuration.historyFilesystemEnabled,
+      historyDirectoryTimeZone: configuration.historyDirectoryTimeZone,
+      // 没有 active memory 的 Run 会被 resolver 明确完成，避免配置切换形成悬挂 outbox。
+      memoryIngestionEnabled: true,
+    });
+    const heartbeatBatcher = new HeartbeatRenewalBatcher(executionPersistence, {
+      enabled: configuration.worker.heartbeatBatchEnabled,
+      maxBatchSize: configuration.worker.heartbeatBatchMaxSize,
+    });
     const worker = new RunWorker(
       {
-        persistence: new PgExecutionPersistence(pool, {
-          evaluationArgumentRetentionDays: configuration.model.trajectoryRetentionDays,
-          threadSandboxSessionReuseEnabled: configuration.threadSandbox.reuseEnabled,
-          threadSandboxHandoffLeaseMs: configuration.worker.runLeaseMs,
-          historyFilesystemEnabled: configuration.historyFilesystemEnabled,
-          historyDirectoryTimeZone: configuration.historyDirectoryTimeZone,
-          // 没有 active memory 的 Run 会被 resolver 明确完成，避免配置切换形成悬挂 outbox。
-          memoryIngestionEnabled: true,
-        }),
+        persistence: executionPersistence,
+        heartbeatBatcher,
         revisions: workspaceRuntime,
         sandboxes,
         orphanSandboxes: sandboxes,
         sessions,
         personalizations: new PgPersonalizationSettingsRepository(pool),
-        cancellation: new DatabaseRunCancellation(
-          runCancellationReader.isCancelled.bind(runCancellationReader),
-          configuration.worker.pollIntervalMs,
-        ),
+        cancellation: runCancellation,
         shutdownSignal: shutdown.signal,
         clock: new SystemWorkerClock(),
         metrics: new PgRecoveryMetrics(pool),
@@ -1815,13 +1862,17 @@ async function assembleWorkerRuntime(
       { ...probes, model: async () => undefined, sandbox: async () => undefined },
       () => {
         loop.start();
-        dispatchWakeListener.start(() => loop.wake());
+        dispatchWakeListener.start(() => loop.wake(), {
+          onCancelWake: (wakeKey) => runCancellation.wakeByKey(wakeKey),
+          onReconnect: () => runCancellation.wakeAll(),
+        });
       },
     );
     return Object.freeze({
       stopAccepting: async () => {
         loop.stopAccepting();
         shutdown.request();
+        heartbeatBatcher.flushAll();
         await Promise.all([retentionGate?.close(), dispatchWakeListener.close()]);
         await loop.drain();
         await internalTrajectoryDiagnostics.drain();
@@ -1838,6 +1889,7 @@ async function assembleWorkerRuntime(
           ? []
           : [{ name: "opentelemetry", close: () => workerTelemetry.close() }]),
         Object.freeze({ name: "postgres", close: () => pool.end() }),
+        Object.freeze({ name: "worker-heartbeat-postgres", close: () => heartbeatPool.end() }),
         Object.freeze({ name: "worker-coordinator-postgres", close: () => coordinatorPool.end() }),
       ]),
       readiness: Object.freeze([
@@ -1857,6 +1909,7 @@ async function assembleWorkerRuntime(
     await Promise.all([
       telemetry?.close(),
       pool.end().catch(() => undefined),
+      heartbeatPool.end().catch(() => undefined),
       coordinatorPool.end().catch(() => undefined),
     ]);
     throw error;

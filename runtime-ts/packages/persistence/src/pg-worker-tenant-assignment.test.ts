@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
+import { RUN_CANCEL_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import {
   type PgClaimedWorkerTenantAssignment,
   PgWorkerDispatchWakeListener,
@@ -278,6 +279,44 @@ describe("PostgreSQL 动态 Worker Tenant 调度", () => {
 
     await listener.close();
     expect(client.statements).toContain(`UNLISTEN ${WORKER_DISPATCH_WAKE_CHANNEL}`);
+    expect(client.released).toBe(true);
+  });
+
+  it("共用同一监听连接订阅取消唤醒通道并在建连后触发补查", async () => {
+    class ListenerClient extends EventEmitter {
+      readonly statements: string[] = [];
+      released = false;
+
+      async query(sql: string) {
+        this.statements.push(sql);
+        return { rows: [], rowCount: 0 };
+      }
+
+      release() {
+        this.released = true;
+      }
+    }
+
+    const client = new ListenerClient();
+    const pool = { connect: async () => client } as unknown as Pool;
+    const listener = new PgWorkerDispatchWakeListener(pool, 100);
+    const wake = vi.fn();
+    const onCancelWake = vi.fn();
+    const onReconnect = vi.fn();
+    listener.start(wake, { onCancelWake, onReconnect });
+    await vi.waitFor(() => {
+      expect(client.statements).toContain(`LISTEN ${WORKER_DISPATCH_WAKE_CHANNEL}`);
+      expect(client.statements).toContain(`LISTEN ${RUN_CANCEL_WAKE_CHANNEL}`);
+    });
+    expect(onReconnect).toHaveBeenCalledOnce();
+
+    const key = runEventWakeKey("tenant_a", "run_1");
+    client.emit("notification", { channel: RUN_CANCEL_WAKE_CHANNEL, payload: key });
+    expect(onCancelWake).toHaveBeenCalledExactlyOnceWith(key);
+    expect(wake).not.toHaveBeenCalled();
+
+    await listener.close();
+    expect(client.statements).toContain(`UNLISTEN ${RUN_CANCEL_WAKE_CHANNEL}`);
     expect(client.released).toBe(true);
   });
 

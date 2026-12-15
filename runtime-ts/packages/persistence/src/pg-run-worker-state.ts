@@ -94,6 +94,8 @@ export interface PgRunWorkerStateOptions {
   readonly historyFilesystemEnabled?: boolean;
   readonly historyDirectoryTimeZone?: string;
   readonly memoryIngestionEnabled?: boolean;
+  /** 可选的受限续租专用 PG 连接池；隔离突发领取/写入排队，未提供时回退主池。 */
+  readonly heartbeatPool?: Pool;
 }
 
 // 高并发下 PG SSI 页级谓词锁触发的 40001/40P01 由数据库明确回滚；带抖动有界退避避免重试同拍碰撞。
@@ -1422,133 +1424,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     const leaseDurationMs = boundedDuration(input.leaseDurationMs, "leaseDurationMs");
     try {
       return await withRetriedTenantTransaction(
-        this.pool,
+        this.options.heartbeatPool ?? this.pool,
         { tenantId: input.fence.scope.tenantId },
-        async (client) => {
-          const row = await this.lockFenceState(client, input.fence.scope);
-          if (row === undefined) return { outcome: "fence_lost" } as const;
-          if (!scopeMatches(row, input.fence.scope)) return { outcome: "scope_mismatch" } as const;
-          if (!fenceMatches(row, input.fence)) return { outcome: "fence_lost" } as const;
-          if (row.run_status === "cancelled") return { outcome: "cancelled" } as const;
-          if (row.run_status !== "running") return { outcome: "fence_lost" } as const;
-          const nowResult = await client.query<{ database_now: Date; expires_at: Date }>(
-            `SELECT clock_timestamp() AS database_now,
-                     GREATEST(
-                       clock_timestamp() + ($1::bigint * interval '1 millisecond'),
-                       $2::timestamptz + interval '1 millisecond',
-                       $3::timestamptz + interval '1 millisecond',
-                       $4::timestamptz + interval '1 millisecond',
-                       $5::timestamptz + interval '1 millisecond'
-                     ) AS expires_at`,
-            [
-              leaseDurationMs,
-              row.claim_expires_at,
-              row.lease_expires_at,
-              row.head_writer_expires_at,
-              row.queue_claim_expires_at,
-            ],
-          );
-          const nowRow = nowResult.rows[0];
-          if (nowRow === undefined) throw new Error("数据库时钟查询没有返回行");
-          const databaseNow = dbTimestamp(nowRow.database_now);
-          if (
-            Date.parse(dbTimestamp(row.claim_expires_at)) <= Date.parse(databaseNow) ||
-            Date.parse(dbTimestamp(row.lease_expires_at)) <= Date.parse(databaseNow) ||
-            Date.parse(dbTimestamp(row.head_writer_expires_at)) <= Date.parse(databaseNow) ||
-            Date.parse(dbTimestamp(row.queue_claim_expires_at)) <= Date.parse(databaseNow) ||
-            row.claim_released_at !== null
-          ) {
-            return { outcome: "fence_lost" } as const;
-          }
-          const expiresAt = dbTimestamp(nowRow.expires_at);
-          if (this.options.threadSandboxSessionReuseEnabled === true) {
-            const sandboxLease = await client.query<{
-              session_id: string;
-              lease_id: string;
-              attempt_id: string | null;
-            }>(
-              `SELECT session_id,lease_id,attempt_id
-                 FROM thread_sandbox_leases
-                WHERE tenant_id=$1 AND run_id=$2 AND released_at IS NULL
-                FOR UPDATE`,
-              [input.fence.scope.tenantId, input.fence.scope.runId],
-            );
-            const activeSandboxLease = sandboxLease.rows[0];
-            if (
-              activeSandboxLease !== undefined &&
-              activeSandboxLease.attempt_id !== null &&
-              activeSandboxLease.attempt_id !== String(row.attempt_id)
-            ) {
-              return { outcome: "fence_lost" } as const;
-            }
-            if (activeSandboxLease !== undefined) {
-              const renewed = await client.query(
-                `UPDATE thread_sandbox_leases
-                    SET expires_at=GREATEST(expires_at,$5::timestamptz),updated_at=$6
-                  WHERE tenant_id=$1 AND session_id=$2 AND lease_id=$3 AND run_id=$4
-                    AND released_at IS NULL AND (attempt_id IS NULL OR attempt_id=$7)`,
-                [
-                  input.fence.scope.tenantId,
-                  activeSandboxLease.session_id,
-                  activeSandboxLease.lease_id,
-                  input.fence.scope.runId,
-                  expiresAt,
-                  databaseNow,
-                  row.attempt_id,
-                ],
-              );
-              if (renewed.rowCount !== 1) return { outcome: "fence_lost" } as const;
-            }
-          }
-          const renewed = await client.query<{ writer: boolean; queued: boolean }>(
-            `WITH writer AS (
-               UPDATE thread_execution_heads SET writer_expires_at=$6,updated_at=$7
-                WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
-                  AND writer_token=$4 AND writer_epoch=$5 RETURNING 1
-             ), queued AS (
-               UPDATE thread_follow_up_queue SET claim_expires_at=$6
-                WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
-                  AND claim_token=$4 AND claim_epoch=$5 RETURNING 1
-             ), run_lease AS (
-               UPDATE run_claims SET expires_at=$6,updated_at=$7
-                WHERE tenant_id=$1 AND attempt_id=$8
-             ), workspace_lease AS (
-               UPDATE workspace_write_leases SET expires_at=$6,updated_at=$7
-                WHERE tenant_id=$1 AND workspace_id=$9
-             )
-             SELECT EXISTS (SELECT 1 FROM writer) AS writer,
-                    EXISTS (SELECT 1 FROM queued) AS queued`,
-            [
-              input.fence.scope.tenantId,
-              input.fence.scope.threadId,
-              input.fence.scope.runId,
-              input.fence.runClaim.token,
-              input.fence.runClaim.epoch,
-              expiresAt,
-              databaseNow,
-              row.attempt_id,
-              input.fence.scope.workspaceId,
-            ],
-          );
-          if (renewed.rows[0]?.writer !== true || renewed.rows[0].queued !== true)
-            throw new RuntimeWriteAbort("fence_lost");
-          const state = await this.loadState(client, input.fence.scope, String(row.attempt_id));
-          if (state === undefined) throw new Error("续租后无法读回状态");
-          return {
-            outcome: "active",
-            fence: {
-              scope: input.fence.scope,
-              runClaim: { ...input.fence.runClaim, expiresAt },
-              workspaceLease: { ...input.fence.workspaceLease, expiresAt },
-            },
-            databaseNow,
-            run: state.run,
-            workspace: state.workspace,
-            ...((await isRunAgentRevoked(client, input.fence.scope))
-              ? { agentRevisionRevoked: true }
-              : {}),
-          } as const;
-        },
+        async (client) => await this.renewSingleItemOnClient(client, input.fence, leaseDurationMs),
         "READ COMMITTED",
       );
     } catch (error) {
@@ -1559,6 +1437,320 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             : "unavailable",
       };
     }
+  }
+
+  /**
+   * 同租户小批续租：单次 Tenant RLS 事务按 (threadId, runId) 稳定锁序逐条判定并续租；
+   * 过期、取消或作用域失配项单独返回对应结果且不更新，不影响同批其他有效项提交。
+   */
+  async inspectAndRenewBatch(input: {
+    readonly tenantId: ExecutionScope["tenantId"];
+    readonly items: readonly {
+      readonly fence: ExecutionFence;
+      readonly leaseDurationMs: number;
+    }[];
+  }): Promise<readonly FenceInspectionResult[]> {
+    if (input.items.length === 0) return [];
+    if (input.items.length === 1) {
+      const only = input.items[0];
+      if (only === undefined) return [];
+      if (only.fence.scope.tenantId !== input.tenantId) return [{ outcome: "scope_mismatch" }];
+      return [await this.inspectAndRenew(only)];
+    }
+    const validated = input.items.map((item) => ({
+      fence: item.fence,
+      leaseDurationMs: boundedDuration(item.leaseDurationMs, "leaseDurationMs"),
+    }));
+    const results: FenceInspectionResult[] = new Array<FenceInspectionResult>(validated.length);
+    const sameTenantIndices: number[] = [];
+    for (let index = 0; index < validated.length; index += 1) {
+      const item = validated[index];
+      if (item === undefined || item.fence.scope.tenantId !== input.tenantId) {
+        results[index] = { outcome: "scope_mismatch" };
+      } else {
+        sameTenantIndices.push(index);
+      }
+    }
+    if (sameTenantIndices.length === 0) return results;
+    // 固定按 (threadId, runId, index) 排序加锁，杜绝同租户并发批次间死锁。
+    sameTenantIndices.sort((left, right) => {
+      const a = validated[left]?.fence.scope;
+      const b = validated[right]?.fence.scope;
+      if (a === undefined || b === undefined) return left - right;
+      if (a.threadId !== b.threadId) return a.threadId < b.threadId ? -1 : 1;
+      if (a.runId !== b.runId) return a.runId < b.runId ? -1 : 1;
+      return left - right;
+    });
+    try {
+      await withRetriedTenantTransaction(
+        this.options.heartbeatPool ?? this.pool,
+        { tenantId: input.tenantId },
+        async (client) => {
+          for (const index of sameTenantIndices) {
+            const item = validated[index];
+            if (item === undefined) continue;
+            results[index] = await this.renewSingleItemOnClient(
+              client,
+              item.fence,
+              item.leaseDurationMs,
+            );
+          }
+        },
+        "READ COMMITTED",
+      );
+      return results;
+    } catch (error) {
+      if (error instanceof RuntimeWriteAbort) {
+        // 极端并发异常时退化为逐条续租，确保有效兄弟项不受影响。
+        await Promise.all(
+          sameTenantIndices.map(async (index) => {
+            const item = validated[index];
+            if (item !== undefined) {
+              results[index] = await this.inspectAndRenew(item);
+            }
+          }),
+        );
+        return results;
+      }
+      for (const index of sameTenantIndices) {
+        results[index] = { outcome: "unavailable" };
+      }
+      return results;
+    }
+  }
+
+  private async renewSingleItemOnClient(
+    client: PoolClient,
+    fence: ExecutionFence,
+    leaseDurationMs: number,
+  ): Promise<FenceInspectionResult> {
+    const scope = fence.scope;
+    await client.query(
+      `WITH head AS MATERIALIZED (
+         SELECT tenant_id,thread_id FROM thread_execution_heads
+          WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE
+       )
+       SELECT 1 FROM head
+         LEFT JOIN LATERAL (
+           SELECT 1 FROM thread_follow_up_queue queue
+            WHERE queue.tenant_id=head.tenant_id AND queue.thread_id=head.thread_id
+              AND queue.run_id=$3 FOR UPDATE
+         ) AS queued ON true`,
+      [scope.tenantId, scope.threadId, scope.runId],
+    );
+    const includeSandbox = this.options.threadSandboxSessionReuseEnabled === true;
+    const locked = await client.query(
+      `SELECT attempt.tenant_id,attempt.attempt_id,attempt.run_id,attempt.thread_id,attempt.workspace_id,
+              attempt.root_run_id,attempt.base_revision_id,
+              claim.worker_id,claim.claim_token,claim.claim_epoch,claim.expires_at AS claim_expires_at,
+              claim.workspace_lease_epoch AS claim_workspace_lease_epoch,
+              claim.released_at AS claim_released_at,
+              fence.lease_epoch AS fence_lease_epoch,
+              lease.root_run_id AS lease_root_run_id,lease.epoch AS lease_row_epoch,
+              lease.expires_at AS lease_expires_at,
+              r.status AS run_status,
+              w.current_revision_id,w.lease_epoch,
+              head.active_run_id AS head_active_run_id,
+              head.writer_owner AS head_writer_owner,head.writer_token AS head_writer_token,
+              head.writer_epoch AS head_writer_epoch,
+              head.writer_expires_at AS head_writer_expires_at,
+              queue.state AS queue_state,queue.claim_owner AS queue_claim_owner,
+              queue.claim_token AS queue_claim_token,queue.claim_epoch AS queue_claim_epoch,
+              queue.claim_expires_at AS queue_claim_expires_at,
+              clock_timestamp() AS database_now,
+              GREATEST(
+                clock_timestamp() + ($3::bigint * interval '1 millisecond'),
+                claim.expires_at + interval '1 millisecond',
+                lease.expires_at + interval '1 millisecond',
+                head.writer_expires_at + interval '1 millisecond',
+                queue.claim_expires_at + interval '1 millisecond'
+              ) AS next_expires_at,
+              EXISTS (
+                SELECT 1 FROM run_agent_snapshots snap
+                  JOIN agent_revision_revocations rev ON rev.revision_id=snap.revision_id
+                 WHERE snap.tenant_id=attempt.tenant_id AND snap.thread_id=attempt.thread_id
+                   AND snap.run_id=attempt.run_id
+              ) AS agent_revision_revoked${
+                includeSandbox
+                  ? `,
+              sandbox_lease.session_id AS sandbox_session_id,
+              sandbox_lease.lease_id AS sandbox_lease_id,
+              sandbox_lease.attempt_id AS sandbox_attempt_id`
+                  : ""
+              }
+         FROM execution_attempts attempt
+         JOIN run_claims claim
+           ON claim.tenant_id=attempt.tenant_id AND claim.attempt_id=attempt.attempt_id
+         JOIN runs r ON r.tenant_id=attempt.tenant_id AND r.id=attempt.run_id
+         JOIN workspaces w ON w.tenant_id=attempt.tenant_id AND w.id=attempt.workspace_id
+         JOIN execution_workspace_fences fence
+           ON fence.tenant_id=attempt.tenant_id
+          AND fence.attempt_id=attempt.attempt_id
+          AND fence.lease_epoch=claim.workspace_lease_epoch
+         JOIN workspace_write_leases lease
+           ON lease.tenant_id=attempt.tenant_id
+          AND lease.workspace_id=attempt.workspace_id
+          AND lease.root_run_id=attempt.root_run_id
+          AND lease.epoch=claim.workspace_lease_epoch
+         LEFT JOIN thread_execution_heads head
+           ON head.tenant_id=attempt.tenant_id AND head.thread_id=attempt.thread_id
+         LEFT JOIN thread_follow_up_queue queue
+           ON queue.tenant_id=attempt.tenant_id AND queue.thread_id=attempt.thread_id
+          AND queue.run_id=attempt.run_id${
+            includeSandbox
+              ? `
+         LEFT JOIN LATERAL (
+           SELECT session_id,lease_id,attempt_id
+             FROM thread_sandbox_leases
+            WHERE tenant_id=$1 AND run_id=$2 AND released_at IS NULL
+            ORDER BY session_id,lease_id
+            LIMIT 1
+            FOR UPDATE
+         ) AS sandbox_lease ON true`
+              : ""
+          }
+        WHERE attempt.tenant_id=$1 AND attempt.run_id=$2
+          AND attempt.status IN ('claimed','running','finalizing')
+        ORDER BY attempt.created_at DESC LIMIT 1
+        FOR NO KEY UPDATE OF attempt,claim,r,w,lease`,
+      [scope.tenantId, scope.runId, leaseDurationMs],
+    );
+    const row = locked.rows[0];
+    if (row === undefined) return { outcome: "fence_lost" } as const;
+    if (!scopeMatches(row, scope)) return { outcome: "scope_mismatch" } as const;
+    if (!fenceMatches(row, fence)) return { outcome: "fence_lost" } as const;
+    if (row.run_status === "cancelled") return { outcome: "cancelled" } as const;
+    if (row.run_status !== "running") return { outcome: "fence_lost" } as const;
+    const databaseNow = dbTimestamp(row.database_now);
+    const databaseNowMs = Date.parse(databaseNow);
+    if (
+      Date.parse(dbTimestamp(row.claim_expires_at)) <= databaseNowMs ||
+      Date.parse(dbTimestamp(row.lease_expires_at)) <= databaseNowMs ||
+      Date.parse(dbTimestamp(row.head_writer_expires_at)) <= databaseNowMs ||
+      Date.parse(dbTimestamp(row.queue_claim_expires_at)) <= databaseNowMs ||
+      row.claim_released_at !== null
+    ) {
+      return { outcome: "fence_lost" } as const;
+    }
+    const sandboxSessionId =
+      includeSandbox && typeof row.sandbox_session_id === "string"
+        ? row.sandbox_session_id
+        : undefined;
+    const sandboxLeaseId =
+      includeSandbox && typeof row.sandbox_lease_id === "string" ? row.sandbox_lease_id : undefined;
+    if (
+      sandboxLeaseId !== undefined &&
+      row.sandbox_attempt_id !== null &&
+      row.sandbox_attempt_id !== undefined &&
+      String(row.sandbox_attempt_id) !== String(row.attempt_id)
+    ) {
+      return { outcome: "fence_lost" } as const;
+    }
+    const expiresAt = dbTimestamp(row.next_expires_at);
+    const hasSandboxLease = sandboxSessionId !== undefined && sandboxLeaseId !== undefined;
+    const updateParams: unknown[] = [
+      scope.tenantId,
+      scope.threadId,
+      scope.runId,
+      fence.runClaim.token,
+      fence.runClaim.epoch,
+      expiresAt,
+      databaseNow,
+      row.attempt_id,
+      scope.workspaceId,
+    ];
+    if (hasSandboxLease) {
+      updateParams.push(sandboxSessionId, sandboxLeaseId);
+    }
+    const renewed = await client.query<QueryResultRow>(
+      `WITH run_lease AS (
+         UPDATE run_claims SET expires_at=$6,updated_at=$7
+          WHERE tenant_id=$1 AND attempt_id=$8
+       ), workspace_lease AS (
+         UPDATE workspace_write_leases SET expires_at=$6,updated_at=$7
+          WHERE tenant_id=$1 AND workspace_id=$9
+         RETURNING root_run_id,epoch,expires_at
+       ), writer AS (
+         UPDATE thread_execution_heads SET writer_expires_at=$6,updated_at=$7
+          WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
+            AND writer_token=$4 AND writer_epoch=$5 RETURNING 1
+       ), queued AS (
+         UPDATE thread_follow_up_queue SET claim_expires_at=$6
+          WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
+            AND claim_token=$4 AND claim_epoch=$5 RETURNING 1
+       )${
+         hasSandboxLease
+           ? `, sandbox_lease AS (
+         UPDATE thread_sandbox_leases
+            SET expires_at=GREATEST(expires_at,$6::timestamptz),updated_at=$7
+          WHERE tenant_id=$1 AND session_id=$10 AND lease_id=$11 AND run_id=$3
+            AND released_at IS NULL AND (attempt_id IS NULL OR attempt_id=$8)
+         RETURNING 1
+       )`
+           : ""
+}
+       SELECT EXISTS (SELECT 1 FROM writer) AS writer,
+              EXISTS (SELECT 1 FROM queued) AS queued,
+              ${hasSandboxLease ? "EXISTS (SELECT 1 FROM sandbox_lease)" : "true"} AS sandbox_ok,
+              t.id AS tenant_id, t.kind AS tenant_kind, t.owner_user_id, t.display_name,
+              t.created_by_user_id, t.created_at AS tenant_created_at,
+              tenant_actor.id AS tenant_actor_id, tenant_actor.kind AS tenant_actor_kind,
+              tenant_actor.created_at AS tenant_actor_created_at,
+              th.id AS thread_id, th.created_by_user_id AS thread_created_by_user_id,
+              th.title AS thread_title, th.status AS thread_status,
+              th.created_at AS thread_created_at, th.updated_at AS thread_updated_at,
+              thread_creator.id AS thread_creator_id, thread_creator.kind AS thread_creator_kind,
+              thread_creator.created_at AS thread_creator_created_at,
+              creator_membership.id AS thread_creator_membership_id,
+              creator_membership.role AS thread_creator_membership_role,
+              creator_membership.status AS thread_creator_membership_status,
+              creator_membership.created_at AS thread_creator_membership_created_at,
+              r.id AS run_id, r.status AS run_status, r.origin AS run_origin,
+              r.created_at AS run_created_at, r.updated_at AS run_updated_at,
+              input.root_run_id, input.base_revision_id,
+              w.id AS workspace_id, w.current_revision_number, w.current_revision_id,
+              w.lease_epoch, w.created_at AS workspace_created_at, w.updated_at AS workspace_updated_at,
+              wl.root_run_id AS lease_root_run_id, wl.epoch AS lease_row_epoch,
+              wl.expires_at AS lease_expires_at
+         FROM runs r
+         JOIN threads th ON th.tenant_id=r.tenant_id AND th.id=r.thread_id
+         JOIN tenants t ON t.id=r.tenant_id
+         JOIN app_users tenant_actor
+           ON tenant_actor.id=COALESCE(t.owner_user_id,t.created_by_user_id)
+         JOIN app_users thread_creator ON thread_creator.id=th.created_by_user_id
+         JOIN memberships creator_membership
+           ON creator_membership.tenant_id=th.tenant_id
+          AND creator_membership.user_id=th.created_by_user_id
+          AND creator_membership.status='active'
+         JOIN run_execution_inputs input ON input.tenant_id=r.tenant_id AND input.run_id=r.id
+         JOIN workspaces w ON w.tenant_id=input.tenant_id AND w.id=input.workspace_id
+         LEFT JOIN workspace_lease wl ON true
+        WHERE r.tenant_id=$1 AND r.id=$3`,
+      updateParams,
+    );
+    const renewedRow = renewed.rows[0];
+    if (
+      renewedRow === undefined ||
+      renewedRow.writer !== true ||
+      renewedRow.queued !== true ||
+      renewedRow.sandbox_ok !== true
+    ) {
+      throw new RuntimeWriteAbort("fence_lost");
+    }
+    if (!scopeMatches(renewedRow, scope)) return { outcome: "scope_mismatch" } as const;
+    const aggregate = mapAggregate(renewedRow);
+    return {
+      outcome: "active",
+      fence: {
+        scope,
+        runClaim: { ...fence.runClaim, expiresAt },
+        workspaceLease: { ...fence.workspaceLease, expiresAt },
+      },
+      databaseNow,
+      run: aggregate.run,
+      workspace: aggregate.workspace,
+      ...(row.agent_revision_revoked === true ? { agentRevisionRevoked: true } : {}),
+    } as const;
   }
 
   async checkProviderFeaturePolicy(input: {

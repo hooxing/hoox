@@ -2,10 +2,23 @@ import { createHash } from "node:crypto";
 import type { Notification, Pool, PoolClient } from "pg";
 
 export const RUN_EVENT_WAKE_CHANNEL = "hoox_run_event_wake";
+export const RUN_CANCEL_WAKE_CHANNEL = "hoox_run_cancel_wake";
 
 /** 通知只携带不可逆的路由键；正文和授权仍由 Tenant 事务读取。 */
 export function runEventWakeKey(tenantId: string, runId: string): string {
   return createHash("sha256").update(`${tenantId}\0${runId}`).digest("hex");
+}
+
+/** 与取消状态提交位于同一事务；仅用于唤醒 Worker 立即复核 PG 事实，绝不代替持久状态判定。 */
+export async function notifyRunCancelled(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+): Promise<void> {
+  await client.query("SELECT pg_notify($1, $2)", [
+    RUN_CANCEL_WAKE_CHANNEL,
+    runEventWakeKey(tenantId, runId),
+  ]);
 }
 
 /** 一个 API 进程共用一条独占监听连接；断线不会改变游标或持久事实。 */

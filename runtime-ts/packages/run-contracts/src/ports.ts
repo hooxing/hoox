@@ -785,6 +785,17 @@ export interface ExecutionPersistencePort {
     readonly fence: ExecutionFence;
     readonly leaseDurationMs: number;
   }): Promise<FenceInspectionResult>;
+  /**
+   * 同租户小批续租：单次 Tenant RLS 事务按稳定锁序逐条判定 token、epoch 与有效期；
+   * 单项过期或取消仅该项失败，不影响同批其他有效项。
+   */
+  inspectAndRenewBatch?(input: {
+    readonly tenantId: TenantId;
+    readonly items: readonly {
+      readonly fence: ExecutionFence;
+      readonly leaseDurationMs: number;
+    }[];
+  }): Promise<readonly FenceInspectionResult[]>;
   /** Pi 自己的多轮调用也经过该栅栏；不代替外部副作用的一次性许可。 */
   checkProviderFeaturePolicy?(input: { readonly fence: ExecutionFence }): Promise<{
     readonly outcome:
@@ -1395,6 +1406,8 @@ export interface CancellationPort {
   signalFor(scope: ExecutionScope): AbortSignal;
   /** Run 执行结束后释放轮询、监听器等按 Run 分配的资源。 */
   release?(scope: ExecutionScope): void;
+  /** 心跳或停止点已在 PG 确认 Run 仍为 running 时通知取消检查器，避免冗余兜底查询。 */
+  recordActiveCheck?(scope: ExecutionScope): void;
 }
 
 export interface ScheduledTask {
@@ -1408,6 +1421,8 @@ export interface HeartbeatTask {
 export interface ClockPort {
   schedule(delayMs: number, callback: () => void): ScheduledTask;
   startHeartbeat(intervalMs: number, callback: () => Promise<void>): HeartbeatTask;
+  /** 按数据库时钟与租约截止时间动态提前调度心跳，实现打散与尾延迟收敛。 */
+  startDeadlineHeartbeat?(nextDelayMs: () => number, callback: () => Promise<void>): HeartbeatTask;
 }
 
 /**

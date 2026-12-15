@@ -10,6 +10,7 @@ export * from "../pg-model-wire-trace.js";
 export * from "../pg-recovery-metrics.js";
 export * from "../pg-run-cancellation.js";
 export * from "../pg-run-compaction-settings.js";
+export { RUN_CANCEL_WAKE_CHANNEL, runEventWakeKey } from "../pg-run-event-wake.js";
 export type { PgClaimedRunDispatch } from "../pg-run-dispatch.js";
 export { PgRunDispatchCreation, PgRunDispatchOutbox } from "../pg-run-dispatch.js";
 export { PgBackedSandboxSessionRegistry, PgExecutionPersistence } from "../pg-run-worker-state.js";

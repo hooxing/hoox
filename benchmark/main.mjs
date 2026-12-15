@@ -6,6 +6,9 @@ import { parseArgs } from "node:util";
 import { createPublicClient, runStep } from "./load-driver.mjs";
 import { modelId } from "./mock-openai.mjs";
 import { capacityIntervalMs, createPhaseObserver } from "./observations.mjs";
+import { readRealModelEnvironment } from "./real-model.mjs";
+import { cases, evaluationRunCount, evaluationVersion, runEvaluation } from "./real-suite.mjs";
+import { createRecoveryModel, pgOutageMs, recoverySteps, runRecovery } from "./recovery-suite.mjs";
 import { writeReport } from "./report.mjs";
 import { inputs, scenarioVersion } from "./scenarios.mjs";
 import { withStack } from "./stack.mjs";
@@ -20,6 +23,7 @@ const options = {
   "warmup-seconds": { type: "string" },
   "measure-seconds": { type: "string", default: "180" },
   count: { type: "string" },
+  concurrency: { type: "string", default: "1" },
   "timeout-ms": { type: "string", default: "120000" },
   "first-token-ms": { type: "string", default: "100" },
   "chunk-interval-ms": { type: "string", default: "50" },
@@ -47,7 +51,10 @@ function number(value, name, minimum, maximum, integer = true) {
 function configuration() {
   const { values } = parseArgs({ options });
   if (!values.output) throw new Error("需要指定新的结果目录 --output");
-  if (!["smoke", "load"].includes(values.suite) || !Object.hasOwn(inputs, values.scenario))
+  if (
+    !["smoke", "load", "real", "recovery"].includes(values.suite) ||
+    !Object.hasOwn(inputs, values.scenario)
+  )
     throw new Error("套件或场景无效");
   const native = [values["pg-bin"], values.minio, values.mc].some(Boolean);
   if (native && !(values["pg-bin"] && values.minio && values.mc))
@@ -61,7 +68,7 @@ function configuration() {
   };
   if (model.faults.some((fault) => !["ok", "429", "503", "drop"].includes(fault)))
     throw new Error("故障序列只接受 ok、429、503、drop");
-  if (values.suite === "smoke" && model.faults.some((fault) => fault !== "ok"))
+  if (values.suite !== "load" && model.faults.some((fault) => fault !== "ok"))
     throw new Error("故障注入使用 load 套件");
   const timeoutMs = number(values["timeout-ms"], "timeout-ms", 1, 86_400_000);
   const step = {
@@ -73,8 +80,16 @@ function configuration() {
     lanes: 1,
     count: 1,
   };
+  const realModel = values.suite === "real" ? readRealModelEnvironment() : null;
+  const recovery = values.suite === "recovery" ? createRecoveryModel() : null;
+  if (recovery) model.script = recovery.script;
   let steps;
-  if (values.suite === "smoke") {
+  if (realModel) {
+    const lanes = number(values.concurrency, "concurrency", 1, 2);
+    steps = [{ ...step, id: "real", scenario: "evaluation", count: evaluationRunCount, lanes }];
+  } else if (recovery) {
+    steps = recoverySteps(step);
+  } else if (values.suite === "smoke") {
     steps = [
       { ...step, id: "single", scenario: "chat" },
       { ...step, id: "fifo", scenario: "fifo", count: 3 },
@@ -118,6 +133,10 @@ function configuration() {
     output: resolve(values.output),
     suite: values.suite,
     model,
+    realModel,
+    recovery,
+    leaseMs: recovery ? 9_000 : 30_000,
+    workerSlots: recovery ? 1 : realModel ? steps[0].lanes : 20,
     steps,
     native: native ? { pgBin: values["pg-bin"], minio: values.minio, mc: values.mc } : null,
   };
@@ -165,7 +184,12 @@ async function main() {
           freshDatabase: true,
           migrationVersion: stack.versions.migration,
           processes: { api: 1, worker: 1, scheduler: 1, driverAndMocks: 1 },
-          worker: { maxConcurrentRuns: 20, userMaxConcurrentRunsPerTenant: 2, pollMs: 100 },
+          worker: {
+            maxConcurrentRuns: config.workerSlots,
+            userMaxConcurrentRunsPerTenant: 2,
+            pollMs: 100,
+            leaseMs: config.leaseMs,
+          },
           databasePools: {
             apiRuntime: 10,
             apiTeamCoordinator: 10,
@@ -174,13 +198,35 @@ async function main() {
             schedulerRuntime: 10,
             schedulerBlob: 2,
             schedulerDirectory: 2,
+            benchmarkObserver: 1,
+            ...(config.recovery ? { recoveryAttemptObserver: 1 } : {}),
           },
           historyTitleGeneration: false,
           memory: false,
           compaction: false,
           telemetrySampleRate: 0,
           observations: { capacityIntervalMs, postgresCommitTimestamps: true },
-          model: { protocol: "openai-completions", id: modelId, ...config.model },
+          model: config.realModel
+            ? {
+                protocol: "openai-completions",
+                id: config.realModel.id,
+                provider: config.realModel.provider,
+                pricing: config.realModel.pricing,
+              }
+            : { protocol: "openai-completions", id: modelId, ...config.model },
+          ...(config.realModel
+            ? {
+                evaluation: {
+                  version: evaluationVersion,
+                  cases: cases.map((item) => item.id),
+                  scoring: "deterministic",
+                  agentRevision: "deployment-default",
+                  contextWindow: 32_768,
+                  maxOutputTokens: 1_024,
+                },
+              }
+            : {}),
+          ...(config.recovery ? { recovery: { pgOutageMs } } : {}),
           sandbox: {
             provider: "cube-stand-in",
             template: "benchmark-fixed",
@@ -205,7 +251,26 @@ async function main() {
         for (const step of config.steps) {
           if (controller.signal.aborted) break;
           console.log(`运行 ${step.id}`);
-          results.push(await runStep(client, step, controller.signal, observePhase));
+          if (!config.realModel && !config.recovery) {
+            results.push(await runStep(client, step, controller.signal, observePhase));
+            continue;
+          }
+          const streams = { active: 0 };
+          let result;
+          const measure = await observePhase(streams, async () => {
+            result = config.realModel
+              ? await runEvaluation(
+                  client,
+                  stack,
+                  step,
+                  controller.signal,
+                  config.realModel.pricing,
+                  streams,
+                )
+              : await runRecovery(client, stack, step, controller.signal, config.recovery, streams);
+            return result.measure;
+          });
+          results.push({ ...result, measure });
         }
       } catch {
         runFailure = true;

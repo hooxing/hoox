@@ -207,7 +207,10 @@ export function createPhaseObserver(stack) {
       const phase = await run();
       finishedAt = Date.now();
       clearInterval(timer);
-      const mock429 = stack.modelStats.rateLimited - modelBefore.rateLimited;
+      const mock429 =
+        modelBefore.timedWrites === undefined
+          ? null
+          : stack.modelStats.rateLimited - modelBefore.rateLimited;
       const [, unflushedProcesses] = await Promise.all([pending, stack.flushObservations()]);
       await snapshot();
       const failedDatabaseReads = await attachTimings(phase.samples, stack.database, observations);

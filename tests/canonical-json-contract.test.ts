@@ -27,6 +27,9 @@ const byteProtocols = [
   "runtime-ts/packages/identity/src/production-jwt-auth.test.ts:signature",
   "tests/integration/postgres-cli.integration.test.ts:credential",
   "runtime-ts/packages/tool-router/src/http-external-tool.ts:invoke:signature",
+  // Benchmark 比较模型请求前缀的传输字节，消息与工具定义的键顺序也是测量值。
+  "benchmark/real-model.mjs:requestDigests:capability",
+  "benchmark/real-model.mjs:requestDigests:prefix",
   // 文件、轨迹 Blob、固定 Tool Receipt 的摘要验证实际持久化字节。
   "runtime-ts/packages/persistence/src/pg-skill-filesystem.ts:readMarketMetadata:digest",
   "runtime-ts/packages/persistence/src/run-trajectory-store.ts:persist:sha256",

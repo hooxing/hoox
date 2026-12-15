@@ -838,7 +838,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     runtime = createPostgresPool({
       connectionString: runtimeConnectionString,
       schema,
-      preparedStatements: true,
+      preparedStatements: "generic",
     });
     workerCoordinator = createPostgresPool({
       connectionString: workerCoordinatorUrl.toString(),
@@ -1708,9 +1708,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       persistence.claim({ scope: f.scope, workerId: "worker-b", leaseDurationMs: 30_000 }),
     ]);
     expect(outcomes.filter((result) => result.outcome === "claimed")).toHaveLength(1);
-    expect(
-      outcomes.some((result) => result.outcome === "busy" || result.outcome === "unavailable"),
-    ).toBe(true);
+    expect(outcomes.filter((result) => result.outcome === "busy")).toEqual([{ outcome: "busy" }]);
     const winner = outcomes.find((result) => result.outcome === "claimed");
     if (winner?.outcome !== "claimed") throw new Error("没有 claim 胜者");
     const renewed = await persistence.inspectAndRenew({
@@ -1743,6 +1741,32 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         leaseDurationMs: 30_000,
       }),
     ).resolves.toEqual({ outcome: "fence_lost" });
+  });
+
+  it("并发领取不同 Tenant 的 Run 各自建立一个 Attempt 和双租约", async () => {
+    const fixtures = await Promise.all(
+      Array.from({ length: 12 }, (_, index) => fixture(`parallel-claim-${suffix}-${index}`)),
+    );
+    const outcomes = await Promise.all(
+      fixtures.map(({ scope }, index) =>
+        persistence.claim({ scope, workerId: `parallel-worker-${index}`, leaseDurationMs: 30_000 }),
+      ),
+    );
+    for (const [index, { scope }] of fixtures.entries()) {
+      expect(outcomes[index]).toMatchObject({ outcome: "claimed", fence: { scope } });
+    }
+    const claims = await admin.query<{ run_id: string; count: number }>(
+      `SELECT a.run_id,count(*)::integer AS count
+         FROM "${schema}".execution_attempts a
+         JOIN "${schema}".run_claims c USING (tenant_id,attempt_id)
+         JOIN "${schema}".workspace_write_leases w
+           ON w.tenant_id=a.tenant_id AND w.workspace_id=a.workspace_id
+          AND w.root_run_id=a.root_run_id AND w.epoch=c.workspace_lease_epoch
+        WHERE a.run_id=ANY($1) AND c.released_at IS NULL GROUP BY a.run_id`,
+      [fixtures.map(({ scope }) => scope.runId)],
+    );
+    expect(claims.rows).toHaveLength(fixtures.length);
+    expect(claims.rows.every(({ count }) => count === 1)).toBe(true);
   });
 
   it("Skill 恢复可在空调用集合上按稳定名称排序", async () => {
@@ -1826,19 +1850,28 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       }),
     ).resolves.toEqual({ outcome: "key_conflict" });
 
-    const assignment = await withTransaction(admin, async (client) => {
-      await client.query(
-        `SELECT tenant_id FROM "${schema}".worker_tenant_assignments WHERE tenant_id<>$1 FOR UPDATE`,
-        [scope.tenantId],
-      );
-      return workerTenantAssignments.claim({
-        workerId: "dynamic-dispatch-worker",
-        leaseMilliseconds: 30_000,
+    const claimTenant = () =>
+      withTransaction(admin, async (client) => {
+        await client.query(
+          `SELECT tenant_id FROM "${schema}".worker_tenant_assignments WHERE tenant_id<>$1 FOR UPDATE`,
+          [scope.tenantId],
+        );
+        return workerTenantAssignments.claim({
+          workerId: "dynamic-dispatch-worker",
+          leaseMilliseconds: 30_000,
+        });
       });
-    });
+    const assignment = await claimTenant();
     expect(assignment).toMatchObject({ tenantId: scope.tenantId, generation: 1 });
     if (assignment === undefined) throw new Error("没有动态 Tenant assignment claim 胜者");
-    await expect(workerTenantAssignments.settle(assignment)).resolves.toBe(true);
+    await workerTenantAssignments.retry(assignment);
+    await vi.waitFor(async () => {
+      const next = await claimTenant();
+      if (next === undefined) throw new Error("等待 Tenant assignment 重领");
+      expect(next).toMatchObject({ tenantId: scope.tenantId, generation: 2 });
+      await workerTenantAssignments.retry(assignment);
+      await expect(workerTenantAssignments.settle(next)).resolves.toBe(true);
+    });
 
     const runtimeGlobalCount = await withTransaction(runtime, async (client) => {
       // 旧原型使用过这个 GUC；独立角色策略必须保证普通 Runtime 无法借它打开全局视图。
@@ -2015,6 +2048,68 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(new Set(claims.map((claim) => claim.scope.threadId))).toEqual(
       new Set([f.thread.id, second.id]),
     );
+  });
+
+  it("并发批量领取共享 Tenant 内的用户额度，Attempt 接力后继续占槽", async () => {
+    const f = await serialQueueFixture(`batch-slots-${suffix}`);
+    const threads = [f.thread];
+    for (const number of [2, 3]) {
+      const thread = createThread({
+        id: threadId(`batch-slots-${number}-${suffix}`),
+        tenant: f.tenant,
+        user: f.user,
+        membership: f.membership,
+        title: "并发占槽",
+        now: f.thread.createdAt,
+      });
+      await repositories.threads.create(f.tenantScope, thread);
+      await repositories.workspaces.create(
+        f.tenantScope,
+        createWorkspace({
+          id: workspaceId(`batch-slots-${number}-${suffix}`),
+          thread,
+          now: thread.createdAt,
+        }),
+      );
+      threads.push(thread);
+    }
+    for (const thread of threads) {
+      await expect(
+        runDispatchCreation.createQueuedRun({
+          scope: f.tenantScope,
+          thread,
+          run: createRun({
+            id: runId(`${thread.id}-run`),
+            thread,
+            now: thread.createdAt,
+          }),
+          inputText: "测试并发占槽",
+          idempotency: { key: thread.id, requestHash: requestDigest(thread.id) },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+    }
+    const dispatch = (dispatcherId: string) =>
+      runDispatchOutbox.claim({
+        tenantId: f.tenantScope.tenantId,
+        dispatcherId,
+        limit: 3,
+        leaseMilliseconds: 30_000,
+        userMaxConcurrentRunsPerTenant: 2,
+      });
+    const claims = (await Promise.all([dispatch("batch-a"), dispatch("batch-b")])).flat();
+    expect(claims).toHaveLength(2);
+    expect(new Set(claims.map(({ outboxId }) => outboxId)).size).toBe(2);
+    for (const claim of claims) {
+      await expect(
+        persistence.claim({
+          scope: claim.scope as ExecutionScope,
+          workerId: "batch-execution",
+          leaseDurationMs: 30_000,
+        }),
+      ).resolves.toMatchObject({ outcome: "claimed" });
+      await runDispatchOutbox.acknowledge({ claim, outcome: "dispatched" });
+    }
+    await expect(dispatch("batch-c")).resolves.toEqual([]);
   });
 
   it("直接 Run 入口的首条回执可用于标题生成，重放不重复入队", async () => {

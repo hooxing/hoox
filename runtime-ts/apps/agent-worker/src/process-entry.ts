@@ -917,6 +917,7 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
   readonly authoritative: Pick<InternalTrajectoryDiagnosticsPort, "persist">;
   readonly localMirror?: Pick<InternalTrajectoryDiagnosticsPort, "persist"> | undefined;
   readonly initialSecrets?: readonly string[];
+  readonly maxConcurrentWrites?: number;
   readonly logError?: (
     message: string,
     fields: Readonly<{
@@ -929,6 +930,8 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
 }): InternalTrajectoryDiagnosticsPort & {
   readonly knownSecrets: readonly string[];
   addKnownSecrets(secrets: readonly string[]): void;
+  trackDrain(pending: Promise<void>): void;
+  drain(): Promise<void>;
 } {
   const trajectorySecrets = new Set(
     (input.initialSecrets ?? []).filter((value) => value.length > 0),
@@ -944,6 +947,9 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
       console.warn(message);
     });
   let localMirrorDisabled = false;
+  const writes = new Set<Promise<void>>();
+  const sessionDrains = new Set<Promise<void>>();
+  const writeLimit = input.maxConcurrentWrites ?? Number.POSITIVE_INFINITY;
   const inFlightCounts = new Map<string, number>();
   const failureReasons = new Map<string, TrajectoryFailureReason>();
   const failureKey = (attemptId: string, sequence: number) => `${attemptId}:${sequence}`;
@@ -971,6 +977,14 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
         if (secret.length > 0) trajectorySecrets.add(secret);
       }
     },
+    trackDrain(pending: Promise<void>) {
+      sessionDrains.add(pending);
+      const remove = () => sessionDrains.delete(pending);
+      void pending.then(remove, remove);
+    },
+    async drain() {
+      await Promise.allSettled(sessionDrains);
+    },
     persist: async (
       record: InternalTrajectoryDiagnosticRecord,
       options?: { readonly signal: AbortSignal },
@@ -980,7 +994,13 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
       inFlightCounts.set(key, (inFlightCounts.get(key) ?? 0) + 1);
       let stillTracked = true;
       try {
+        while (writes.size >= writeLimit && !options?.signal.aborted)
+          await Promise.race(writes).catch(() => undefined);
+        if (options?.signal.aborted) return;
         const authoritativePromise = input.authoritative.persist(record, options);
+        writes.add(authoritativePromise);
+        const remove = () => writes.delete(authoritativePromise);
+        void authoritativePromise.then(remove, remove);
         const mirrorPromise =
           input.localMirror === undefined || localMirrorDisabled
             ? undefined
@@ -1099,8 +1119,8 @@ async function assembleWorkerRuntime(
       runtimeMode === "production"
         ? "hoox-agent-worker-production"
         : "hoox-agent-worker-development",
-    // Worker 每个事件都走同一组带 RLS 的事务查询；复用执行计划可把单笔事务的规划开销降到原来的约 1/10。
-    preparedStatements: true,
+    // Worker 反复按 Tenant、Thread 与 Attempt 键访问带 RLS 的同一组查询。
+    preparedStatements: "generic",
   });
   const coordinatorPool = createPostgresPool({
     connectionString: configuration.databaseWorkerCoordinatorUrl,
@@ -1204,6 +1224,7 @@ async function assembleWorkerRuntime(
     );
     const internalTrajectoryDiagnostics = createInternalTrajectoryDiagnosticsPort({
       authoritative: trajectoryStore,
+      maxConcurrentWrites: 2,
       localMirror: localInternalTrajectoryDiagnostics,
       initialSecrets: [
         configuration.model.apiKey,
@@ -1709,6 +1730,7 @@ async function assembleWorkerRuntime(
         shutdown.request();
         await Promise.all([retentionGate?.close(), dispatchWakeListener.close()]);
         await loop.drain();
+        await internalTrajectoryDiagnostics.drain();
         await titleConsumer.close();
       },
       resources: Object.freeze([

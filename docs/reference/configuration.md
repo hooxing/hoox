@@ -52,6 +52,8 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 
 完整逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
 
+Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入两条。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
+
 Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离与并发边界见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 
 Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Runtime 身份逐租户清扫退役 Blob 墓碑。进程启动时运行首轮，之后每分钟检查待清扫项，到期的墓碑只删除对应的退役物理键。墓碑永久保留；清扫成功后该键最早 24 小时后复查，失败则在领取租约到期后重试。无独立开关或间隔变量。
@@ -83,8 +85,10 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - Agent Worker 通过动态 Tenant assignment 发现可执行 Run，并始终在对应 Tenant 的 RLS 上下文中读取业务事实。
 - `AGENT_WORKER_MAX_CONCURRENT_RUNS` 控制单 Worker 在途 Run 上限，默认 `20`；`AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT` 控制同一 Tenant 内单用户上限，默认 `2`。两者范围均为 `1..100`，作为启动回退值；后台“运行设置”保存后在后续调度读取，无需重启。读取失败保留上次有效值，初始失败采用启动回退。
 - 单用户上限按 `(tenant_id,user_id)` 统计；同一 Thread 始终最多一个活跃 Run，不设置固定 Tenant 最大运行数。
+- 每轮领取共享 Worker 的空闲槽位预算。单个 Tenant 可在分配到的预算内批量领取，数据库逐条复核用户和 Thread 槽位。
 - 调低上限不会取消在途 Run；新 dispatch 会等到 Worker 与用户活跃数低于新值后再领取。
 - 新 dispatch 在提交 Worker Tenant assignment 的同一 PostgreSQL 事务中发送无载荷通知，Worker 使用独占连接立即唤醒 claim；通知重复、迟到、丢失或监听断线都不改变 durable 事实，定时轮询继续作为兜底。
+- 维护饱和或维护失败时，Worker 使用当前 assignment 栅栏安排短延迟重试。调度记录写入失败时，其他 Worker 可在原租约到期后接管。
 - Worker ID、轮询、Dispatch lease、Run lease 和超时必须符合测试覆盖的范围；轮询间隔同时决定无通知时的最长兜底等待和监听断线后的重连节奏，不是正常 dispatch 的固定排队延迟。
 - Scheduler 的清理 lease 和轮询不能被配置为绕过 Tenant/RLS 扫描。
 

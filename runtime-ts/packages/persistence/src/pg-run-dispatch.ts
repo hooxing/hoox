@@ -454,75 +454,57 @@ export class PgRunDispatchOutbox {
       for (const row of rows.rows) {
         if (claims.length >= input.limit) break;
         const requestedByUserId = String(row.user_id);
-        const activeThread = await client.query<{ readonly count: string }>(
-          `SELECT count(*)::text AS count
-             FROM (
-               SELECT active_dispatch.run_id
-                 FROM run_dispatch_outbox active_dispatch
-                WHERE active_dispatch.tenant_id=$1 AND active_dispatch.thread_id=$2
-                  AND active_dispatch.state='claimed'
-                  AND active_dispatch.lease_expires_at>=clock_timestamp()
-               UNION
-               SELECT active_attempt.run_id
-                 FROM execution_attempts active_attempt
-                 JOIN run_claims active_claim
-                   ON active_claim.tenant_id=active_attempt.tenant_id
-                  AND active_claim.attempt_id=active_attempt.attempt_id
-                WHERE active_attempt.tenant_id=$1 AND active_attempt.thread_id=$2
-                  AND active_attempt.status IN ('claimed','running','finalizing')
-                  AND active_claim.released_at IS NULL
-                  AND active_claim.expires_at>=clock_timestamp()
-             ) active`,
-          [input.tenantId, String(row.thread_id)],
-        );
-        const activeThreadCount = Number(activeThread.rows[0]?.count);
-        if (!Number.isSafeInteger(activeThreadCount)) {
-          throw new TypeError("Thread 活跃 Run 计数无效");
-        }
-        if (activeThreadCount >= 1) continue;
-        const active = await client.query<{ readonly count: string }>(
-          `SELECT count(*)::text AS count
-             FROM (
-               SELECT claimed.run_id
-                 FROM run_dispatch_outbox claimed
-                 JOIN threads thread
-                   ON thread.tenant_id=claimed.tenant_id AND thread.id=claimed.thread_id
-                 LEFT JOIN run_skill_snapshots snapshot
-                   ON snapshot.tenant_id=claimed.tenant_id AND snapshot.run_id=claimed.run_id
-                WHERE claimed.tenant_id=$1
-                  AND COALESCE(snapshot.user_id,thread.created_by_user_id)=$2
-                  AND claimed.state='claimed' AND claimed.lease_expires_at>=clock_timestamp()
-               UNION
-               SELECT attempt.run_id
-                 FROM execution_attempts attempt
-                 JOIN run_claims claim
-                   ON claim.tenant_id=attempt.tenant_id AND claim.attempt_id=attempt.attempt_id
-                 JOIN threads thread
-                   ON thread.tenant_id=attempt.tenant_id AND thread.id=attempt.thread_id
-                 LEFT JOIN run_skill_snapshots snapshot
-                   ON snapshot.tenant_id=attempt.tenant_id AND snapshot.run_id=attempt.run_id
-                WHERE attempt.tenant_id=$1
-                  AND COALESCE(snapshot.user_id,thread.created_by_user_id)=$2
-                  AND attempt.status IN ('claimed','running','finalizing')
-                  AND claim.released_at IS NULL AND claim.expires_at>=clock_timestamp()
-             ) active`,
-          [input.tenantId, requestedByUserId],
-        );
-        const activeCount = Number(active.rows[0]?.count);
-        if (!Number.isSafeInteger(activeCount)) {
-          throw new TypeError("用户活跃 Run 计数无效");
-        }
-        if (activeCount >= userMaxConcurrentRunsPerTenant) continue;
         const token = randomUUID();
+        // 每条 UPDATE 都重新计数，纳入本批前面已领取的行以及已提交的 Attempt。
         const updated = await client.query<QueryResultRow>(
-          `UPDATE run_dispatch_outbox
+          `WITH active_runs AS (
+             SELECT claimed.run_id,claimed.thread_id,
+                    CASE WHEN thread.id IS NOT NULL
+                         THEN COALESCE(snapshot.user_id,thread.created_by_user_id) END AS user_id
+               FROM run_dispatch_outbox claimed
+               LEFT JOIN threads thread
+                 ON thread.tenant_id=claimed.tenant_id AND thread.id=claimed.thread_id
+               LEFT JOIN run_skill_snapshots snapshot
+                 ON snapshot.tenant_id=claimed.tenant_id AND snapshot.run_id=claimed.run_id
+              WHERE claimed.tenant_id=$1 AND claimed.state='claimed'
+                AND claimed.lease_expires_at>=clock_timestamp()
+             UNION ALL
+             SELECT attempt.run_id,attempt.thread_id,
+                    CASE WHEN thread.id IS NOT NULL
+                         THEN COALESCE(snapshot.user_id,thread.created_by_user_id) END AS user_id
+               FROM execution_attempts attempt
+               JOIN run_claims claim
+                 ON claim.tenant_id=attempt.tenant_id AND claim.attempt_id=attempt.attempt_id
+               LEFT JOIN threads thread
+                 ON thread.tenant_id=attempt.tenant_id AND thread.id=attempt.thread_id
+               LEFT JOIN run_skill_snapshots snapshot
+                 ON snapshot.tenant_id=attempt.tenant_id AND snapshot.run_id=attempt.run_id
+              WHERE attempt.tenant_id=$1 AND attempt.status IN ('claimed','running','finalizing')
+                AND claim.released_at IS NULL AND claim.expires_at>=clock_timestamp()
+           ), slots AS (
+             SELECT count(*) FILTER (WHERE thread_id=$6) AS thread_count,
+                    count(DISTINCT run_id) FILTER (WHERE user_id=$7) AS user_count
+               FROM active_runs
+           )
+           UPDATE run_dispatch_outbox
               SET state='claimed',generation=generation+1,claim_token=$3,claimed_by=$4,
                   lease_expires_at=clock_timestamp()+($5::bigint * interval '1 millisecond'),
                   dispatch_attempts=dispatch_attempts+1,last_error_code=NULL,updated_at=clock_timestamp()
-            WHERE tenant_id=$1 AND outbox_id=$2
+             FROM slots
+            WHERE tenant_id=$1 AND outbox_id=$2 AND slots.thread_count=0 AND slots.user_count<$8
             RETURNING generation`,
-          [input.tenantId, row.outbox_id, token, dispatcherId, input.leaseMilliseconds],
+          [
+            input.tenantId,
+            row.outbox_id,
+            token,
+            dispatcherId,
+            input.leaseMilliseconds,
+            row.thread_id,
+            requestedByUserId,
+            userMaxConcurrentRunsPerTenant,
+          ],
         );
+        if (updated.rowCount === 0) continue;
         const generation = Number(updated.rows[0]?.generation);
         if (!Number.isSafeInteger(generation)) throw new TypeError("Outbox claim generation 无效");
         claims.push(

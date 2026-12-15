@@ -247,7 +247,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     private readonly promptImages?: PromptImageLoaderPort,
     private readonly skillRuntime?: SkillRuntimeService,
     modelContext?: TrustedPiModelContextCapability,
-    private readonly internalTrajectoryDiagnostics?: InternalTrajectoryDiagnosticsPort,
+    private readonly internalTrajectoryDiagnostics?: InternalTrajectoryDiagnosticsPort & {
+      trackDrain?(pending: Promise<void>): void;
+    },
     private readonly updateScheduledTask?: (input: {
       readonly tenantId: string;
       readonly threadId: string;
@@ -1520,10 +1522,12 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               await controller.continueCommittedHistory();
             } else await controller.prompt(prepared.text, prepared.images);
           } finally {
-            // 即使 Provider 失败也只等待当前 Attempt 已创建的诊断任务，且不会改变原异常。
+            // 生产装配在停机时等待逻辑轨迹写入，避免诊断占用 Run 执行槽位。
             await Promise.all([
               attemptWireTraces?.drain(),
-              trajectoryRecorder?.drain(),
+              this.internalTrajectoryDiagnostics?.trackDrain === undefined
+                ? trajectoryRecorder?.drain()
+                : undefined,
               drainModelUsage(),
             ]);
           }
@@ -1624,7 +1628,8 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         durableToolCalls.clear();
         rejectedToolReceipts.clear();
         controller.dispose();
-        void trajectoryRecorder?.drain();
+        if (trajectoryRecorder !== undefined)
+          this.internalTrajectoryDiagnostics?.trackDrain?.(trajectoryRecorder.drain());
         void drainModelUsage();
         attemptWireTraces?.release();
       },

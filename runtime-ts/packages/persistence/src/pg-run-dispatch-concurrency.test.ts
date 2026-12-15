@@ -36,13 +36,9 @@ class ScriptedDispatchClient {
         rowCount: 1,
       };
     }
-    if (sql.includes("SELECT count(*)::text AS count")) {
-      const count = sql.includes("active_dispatch.thread_id=$2")
-        ? this.activeThreadCount
-        : this.activeUserCount;
-      return { rows: [{ count: String(count) }], rowCount: 1 };
-    }
     if (sql.includes("UPDATE run_dispatch_outbox")) {
+      if (this.activeThreadCount > 0 || this.activeUserCount >= Number(values?.[7]))
+        return { rows: [], rowCount: 0 };
       return { rows: [{ generation: "4" }], rowCount: 1 };
     }
     return { rows: [], rowCount: 0 };
@@ -90,14 +86,10 @@ describe("PostgreSQL Run dispatch 用户并发占槽", () => {
     const selectionIndex = client.statements.findIndex((statement) =>
       statement.sql.includes("WITH active_user_runs AS"),
     );
-    const recountIndexes = client.statements
-      .map((statement, index) =>
-        statement.sql.includes("SELECT count(*)::text AS count") ? index : -1,
-      )
-      .filter((index) => index >= 0);
     const updateIndex = client.statements.findIndex((statement) =>
       statement.sql.includes("UPDATE run_dispatch_outbox"),
     );
+    const update = client.statements[updateIndex];
     expect(selection?.sql).toContain("JOIN run_skill_snapshots");
     expect(selection?.sql).toContain("attempt.status IN ('claimed','running','finalizing')");
     expect(selection?.sql).toContain("claim.expires_at>=clock_timestamp()");
@@ -111,9 +103,14 @@ describe("PostgreSQL Run dispatch 用户并发占槽", () => {
     ]);
     expect(advisoryIndex).toBeGreaterThanOrEqual(0);
     expect(selectionIndex).toBeGreaterThan(advisoryIndex);
-    expect(recountIndexes).toHaveLength(2);
-    expect(recountIndexes[0]).toBeGreaterThan(selectionIndex);
-    expect(updateIndex).toBeGreaterThan(recountIndexes[1] ?? -1);
+    expect(updateIndex).toBeGreaterThan(selectionIndex);
+    expect(update?.sql).toContain("count(DISTINCT run_id) FILTER (WHERE user_id=$7)");
+    expect(update?.sql).toContain("slots.thread_count=0 AND slots.user_count<$8");
+    expect(update?.values?.slice(5)).toEqual([
+      "thread-user-limit",
+      "user-a",
+      claimInput.userMaxConcurrentRunsPerTenant,
+    ]);
     expect(client.releasedWith).toBeUndefined();
   });
 
@@ -121,20 +118,12 @@ describe("PostgreSQL Run dispatch 用户并发占槽", () => {
     const client = new ScriptedDispatchClient(0, 2);
 
     await expect(outboxFor(client).claim(claimInput)).resolves.toEqual([]);
-
-    expect(
-      client.statements.some((statement) => statement.sql.includes("UPDATE run_dispatch_outbox")),
-    ).toBe(false);
   });
 
   it("同一 Thread 已有有效执行租约时不领取第二个 Run", async () => {
     const client = new ScriptedDispatchClient(1, 0);
 
     await expect(outboxFor(client).claim(claimInput)).resolves.toEqual([]);
-
-    expect(
-      client.statements.some((statement) => statement.sql.includes("UPDATE run_dispatch_outbox")),
-    ).toBe(false);
   });
 
   it("拒绝越界的用户并发配置", async () => {

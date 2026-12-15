@@ -24,9 +24,10 @@ export interface PostgresPoolOptions {
   readonly transactionDeadlineMs?: number;
   /**
    * 为带参数的单语句查询自动使用按 SQL 文本哈希命名的预备语句，让每条连接复用执行计划。
+   * generic 适用于按稳定键查询且需要跳过首批自定义计划的连接。
    * 只用于直连 PostgreSQL 的进程；事务级连接池（如 PgBouncer transaction 模式）不能开启。
    */
-  readonly preparedStatements?: boolean;
+  readonly preparedStatements?: boolean | "generic";
   readonly onBackgroundError?: (error: ReturnType<typeof mapPersistenceError>) => void;
 }
 
@@ -137,8 +138,13 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
     ),
     // 不把 public 放入业务连接的解析路径，避免同名对象劫持；pg_catalog 仍由 PostgreSQL 隐式提供。
     // RLS 视图展开后的估算成本会触发昂贵的 JIT 编译，短事务应直接执行。
-    options:
-      options.schema === undefined ? "-c jit=off" : `-c search_path=${options.schema} -c jit=off`,
+    options: [
+      ...(options.schema === undefined ? [] : [`-c search_path=${options.schema}`]),
+      "-c jit=off",
+      ...(options.preparedStatements === "generic"
+        ? ["-c plan_cache_mode=force_generic_plan"]
+        : []),
+    ].join(" "),
   };
   const pool = poolObservations.hasSubscribers ? new ObservedPool(config) : new Pool(config);
   if (options.transactionDeadlineMs !== undefined)
@@ -146,7 +152,7 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
       pool,
       boundedInteger(options.transactionDeadlineMs, 10_000, 100, 600_000, "transactionDeadlineMs"),
     );
-  if (options.preparedStatements === true) {
+  if (options.preparedStatements) {
     pool.on("connect", (client) => installPreparedStatementCache(client));
   }
   // pg 的空闲连接错误若没有监听器会变成进程级未捕获错误；回调仍只收到脱敏后的稳定错误。
@@ -417,11 +423,12 @@ export async function withTenantTransaction<T>(
 
 const transactionRetryDelaysMs = Object.freeze([5, 15, 45]);
 
-async function withRetriedTenantTransaction<T>(
+/** 调用方负责证明事务可完整重放；只重试 PostgreSQL 明确拒绝的提交。 */
+export async function withRetriedTenantTransaction<T>(
   pool: Pool,
   context: DatabaseTenantContext,
   operation: (client: PoolClient) => Promise<T>,
-  isolationLevel: "REPEATABLE READ" | "SERIALIZABLE",
+  isolationLevel: NonNullable<TransactionOptions["isolationLevel"]>,
 ): Promise<T> {
   for (let retry = 0; ; retry += 1) {
     try {

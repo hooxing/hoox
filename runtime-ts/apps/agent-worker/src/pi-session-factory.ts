@@ -1387,6 +1387,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 inputTokens: usage.input,
                 outputTokens: usage.output,
                 cacheReadTokens: usage.cacheRead,
+                cacheWriteTokens: usage.cacheWrite,
                 generationDurationMs: Math.max(0, performance.now() - generation.startedAt),
               })
               .catch(() => undefined);

@@ -72,6 +72,9 @@ const baseOverview: AdminControlOverviewDto = {
     automations: { active: 0, failedOccurrences24h: 0 },
     skills: { published: 0, installed: 0 },
     modelUsage24h: {
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      models: [],
       inputTokens: 0,
       outputTokens: 0,
       outputTokensPerSecond: null,
@@ -163,6 +166,7 @@ function mockApi(): AdminControlApiContract {
     overview: vi.fn(async () => baseOverview),
     getControlAccess: vi.fn(async () => ({ allowed: true })),
     agentMetrics: vi.fn(async () => []),
+    modelUsage: vi.fn(),
     getIdentityConfiguration: vi.fn(),
     updateIdentityConfiguration: vi.fn(),
     listModelProviders: vi.fn(async () => []),

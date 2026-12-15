@@ -46,6 +46,7 @@ interface DirectoryRow extends QueryResultRow {
   readonly input_tokens: string;
   readonly output_tokens: string;
   readonly cache_read_tokens: string;
+  readonly cache_write_tokens: string | null;
   readonly generation_duration_ms: string;
   readonly tool_calls: string;
   readonly failed_tool_calls: string;
@@ -64,7 +65,7 @@ const directoryColumns = `tenant_id,run_id,thread_id,status,created_at,updated_a
   thread_title,user_input,user_email,user_display_name,agent_display_name,
   agent_definition_id,agent_revision_id,origin,attempt_count::text,attempts,
   latest_attempt_id,latest_attempt_status,latest_attempt_started_at,latest_attempt_finished_at,
-  model_calls::text,input_tokens,output_tokens,cache_read_tokens,generation_duration_ms,
+  model_calls::text,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,generation_duration_ms,
   tool_calls::text,failed_tool_calls::text,error_count::text`;
 
 const terminalStatuses = new Set<RunExplorerStatus>(["succeeded", "failed", "cancelled"]);
@@ -158,6 +159,9 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
       inputTokens: count(row.input_tokens, "输入 Token"),
       outputTokens: count(row.output_tokens, "输出 Token"),
       cacheReadTokens: count(row.cache_read_tokens, "缓存读取 Token"),
+      ...(row.cache_write_tokens === null
+        ? {}
+        : { cacheWriteTokens: count(row.cache_write_tokens, "缓存写入 Token") }),
       generationDurationMs: nonnegative(row.generation_duration_ms, "模型生成时长"),
     }),
   });

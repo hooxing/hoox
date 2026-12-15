@@ -197,6 +197,9 @@ describe("后台运营协议", () => {
         automations: { active: 1, failedOccurrences24h: 0 },
         skills: { published: 4, installed: 8 },
         modelUsage24h: {
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          models: [],
           inputTokens: 12_000,
           outputTokens: 2_400,
           outputTokensPerSecond: 48,
@@ -208,6 +211,9 @@ describe("后台运营协议", () => {
 
   it("没有用量样本时允许速率和缓存率保持未知", () => {
     const emptyUsage = {
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      models: [],
       inputTokens: 0,
       outputTokens: 0,
       outputTokensPerSecond: null,

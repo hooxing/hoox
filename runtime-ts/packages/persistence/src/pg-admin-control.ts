@@ -27,6 +27,7 @@ import {
   type RuntimeControlConfigurationPort,
   type RuntimeControlConfigurationSnapshot,
   type RuntimeSettingsConfiguration,
+  type ModelUsage24h,
   type RuntimeStatistics,
   resolveModelProtocol,
 } from "@hoox/admin-control";
@@ -68,6 +69,15 @@ interface CommandRow extends QueryResultRow {
   readonly response: unknown;
 }
 
+interface ModelUsageRow extends QueryResultRow {
+  readonly model_id: string;
+  readonly input_tokens: string;
+  readonly output_tokens: string;
+  readonly cache_read_tokens: string;
+  readonly cache_write_tokens: string;
+  readonly generation_duration_ms: string;
+}
+
 interface StatisticsRow extends QueryResultRow {
   readonly generated_at: Date | string;
   readonly users_total: string;
@@ -98,6 +108,7 @@ interface StatisticsRow extends QueryResultRow {
   readonly model_input_tokens_24h: string;
   readonly model_output_tokens_24h: string;
   readonly model_cache_read_tokens_24h: string;
+
   readonly model_generation_duration_ms_24h: string;
 }
 
@@ -1260,17 +1271,7 @@ export class PgAdminControlRepository
       const row = result.rows[0];
       if (row === undefined) throw new Error("运行统计投影缺失");
       const count = (value: string) => safeInteger(value, "运行统计");
-      const uncachedInputTokens = count(row.model_input_tokens_24h);
-      const cacheReadTokens = count(row.model_cache_read_tokens_24h);
-      const inputTokens = safeInteger(
-        String(uncachedInputTokens + cacheReadTokens),
-        "模型总输入 Token",
-      );
-      const outputTokens = count(row.model_output_tokens_24h);
-      const generationDurationMs = safeNonnegativeNumber(
-        row.model_generation_duration_ms_24h,
-        "模型生成时长",
-      );
+      const modelUsage24h = await this.queryModelUsage(client, undefined);
       return Object.freeze({
         generatedAt: pgTimestamp(row.generated_at),
         users: Object.freeze({
@@ -1314,14 +1315,55 @@ export class PgAdminControlRepository
           published: count(row.skills_published),
           installed: count(row.skills_installed),
         }),
-        modelUsage24h: Object.freeze({
-          inputTokens,
-          outputTokens,
-          outputTokensPerSecond:
-            generationDurationMs > 0 ? outputTokens / (generationDurationMs / 1_000) : null,
-          cacheHitRate: inputTokens > 0 ? cacheReadTokens / inputTokens : null,
-        }),
+        modelUsage24h,
       });
+    });
+  }
+
+  async readModelUsage(userId: string, modelId?: string): Promise<ModelUsage24h> {
+    return await this.readAs(userId, (client) => this.queryModelUsage(client, modelId));
+  }
+
+  private async queryModelUsage(
+    client: PoolClient,
+    modelId: string | undefined,
+  ): Promise<ModelUsage24h> {
+    const result = await client.query<ModelUsageRow>(
+      "SELECT model_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,generation_duration_ms FROM admin_model_usage_24h ORDER BY model_id",
+    );
+    const sum = (selector: (row: ModelUsageRow) => string, label: string) =>
+      safeInteger(
+        String(
+          result.rows
+            .filter((row) => modelId === undefined || row.model_id === modelId)
+            .reduce((total, row) => total + safeInteger(selector(row), label), 0),
+        ),
+        label,
+      );
+    const uncachedInputTokens = sum((row) => row.input_tokens, "模型输入 Token");
+    const cacheReadTokens = sum((row) => row.cache_read_tokens, "缓存读取 Token");
+    const cacheWriteTokens = sum((row) => row.cache_write_tokens, "缓存写入 Token");
+    const outputTokens = sum((row) => row.output_tokens, "模型输出 Token");
+    const generationDurationMs = result.rows
+      .filter((row) => modelId === undefined || row.model_id === modelId)
+      .reduce(
+        (total, row) => total + safeNonnegativeNumber(row.generation_duration_ms, "模型生成时长"),
+        0,
+      );
+    const inputTokens = safeInteger(
+      String(uncachedInputTokens + cacheReadTokens + cacheWriteTokens),
+      "模型总输入 Token",
+    );
+    return Object.freeze({
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      outputTokensPerSecond:
+        generationDurationMs > 0 ? outputTokens / (generationDurationMs / 1_000) : null,
+      cacheHitRate: inputTokens > 0 ? cacheReadTokens / inputTokens : null,
+      ...(modelId === undefined ? {} : { modelId }),
+      models: Object.freeze(result.rows.map((row) => row.model_id).filter((id) => id !== "")),
     });
   }
 

@@ -43,6 +43,7 @@ const UsageSchema = Type.Object(
     inputTokens: Type.Integer({ minimum: 0 }),
     outputTokens: Type.Integer({ minimum: 0 }),
     cacheReadTokens: Type.Integer({ minimum: 0 }),
+    cacheWriteTokens: Type.Optional(Type.Integer({ minimum: 0 })),
     generationDurationMs: Type.Number({ minimum: 0 }),
   },
   strict,

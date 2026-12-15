@@ -280,6 +280,29 @@ export const RuntimeSettingsRevisionDtoSchema = revisionSchema(
 );
 export type RuntimeSettingsRevisionDto = Static<typeof RuntimeSettingsRevisionDtoSchema>;
 
+export const ModelUsage24hDtoSchema = Type.Object(
+  {
+    inputTokens: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+    outputTokens: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+    cacheReadTokens: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+    cacheWriteTokens: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+    outputTokensPerSecond: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
+    cacheHitRate: Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]),
+    modelId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+    models: Type.Array(Type.String({ minLength: 1, maxLength: 256 }), { maxItems: 500 }),
+  },
+  strict,
+);
+export type ModelUsage24hDto = Static<typeof ModelUsage24hDtoSchema>;
+
+export const ModelUsageQueryDtoSchema = Type.Object(
+  { modelId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })) },
+  strict,
+);
+export type ModelUsageQueryDto = Static<typeof ModelUsageQueryDtoSchema>;
+
+export const ModelUsageSuccessEnvelopeSchema = successEnvelopeSchema(ModelUsage24hDtoSchema);
+
 export const RuntimeStatisticsDtoSchema = Type.Object(
   {
     generatedAt: IsoTimestampSchema,
@@ -336,15 +359,7 @@ export const RuntimeStatisticsDtoSchema = Type.Object(
       { published: Type.Integer({ minimum: 0 }), installed: Type.Integer({ minimum: 0 }) },
       strict,
     ),
-    modelUsage24h: Type.Object(
-      {
-        inputTokens: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-        outputTokens: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-        outputTokensPerSecond: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
-        cacheHitRate: Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]),
-      },
-      strict,
-    ),
+    modelUsage24h: ModelUsage24hDtoSchema,
   },
   strict,
 );

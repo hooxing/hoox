@@ -59,7 +59,7 @@ function fixture(role: ControlOperatorRole = "admin") {
   };
   const service = new AdminControlService(
     repository as unknown as AdminControlRepository,
-    { read: vi.fn() },
+    { read: vi.fn(), readModelUsage: vi.fn() },
     { probeModel: vi.fn(), probeMemory: vi.fn() },
     [],
   );

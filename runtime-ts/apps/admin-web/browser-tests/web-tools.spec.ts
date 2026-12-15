@@ -156,6 +156,9 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
           automations: { active: 0, failedOccurrences24h: 0 },
           skills: { published: 2, installed: 3 },
           modelUsage24h: {
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            models: [],
             inputTokens: 1000,
             outputTokens: 500,
             outputTokensPerSecond: 40,

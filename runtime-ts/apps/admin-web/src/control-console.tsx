@@ -961,7 +961,7 @@ function AdminControlConsoleView({
               </div>
               <details className="control-panel operations-detail-panel">
                 <summary>{t("operationsUsageDetails")}</summary>
-                <OperationsDashboard value={overview} />
+                <OperationsDashboard value={overview} api={api} />
               </details>
             </>
           )

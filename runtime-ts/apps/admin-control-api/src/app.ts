@@ -51,6 +51,9 @@ import {
   type AgentMetricsQueryDto,
   AgentMetricsQueryDtoSchema,
   AgentMetricsSuccessEnvelopeSchema,
+  type ModelUsageQueryDto,
+  ModelUsageQueryDtoSchema,
+  ModelUsageSuccessEnvelopeSchema,
   ControlAuditListSuccessEnvelopeSchema,
   type ControlRevisionPath,
   ControlRevisionPathSchema,
@@ -159,6 +162,7 @@ type ControlServiceContract = Pick<
   AdminControlService,
   | "overview"
   | "agentMetrics"
+  | "modelUsage"
   | "listModelProviders"
   | "listMemoryProviders"
   | "listRuntimeSettings"
@@ -322,6 +326,20 @@ export function createAdminControlApiApp(
     "/v1/admin/control/overview",
     { schema: { response: responseSchemas(AdminControlOverviewSuccessEnvelopeSchema) } },
     async (request) => success(request, await dependencies.control.overview(await actor(request))),
+  );
+  app.get<{ Querystring: ModelUsageQueryDto }>(
+    "/v1/admin/control/model-usage",
+    {
+      schema: {
+        querystring: ModelUsageQueryDtoSchema,
+        response: responseSchemas(ModelUsageSuccessEnvelopeSchema),
+      },
+    },
+    async (request) =>
+      success(
+        request,
+        await dependencies.control.modelUsage(await actor(request), request.query.modelId),
+      ),
   );
   app.get<{ Querystring: AgentMetricsQueryDto }>(
     "/v1/admin/control/agent-metrics",

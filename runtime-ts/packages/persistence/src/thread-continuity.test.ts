@@ -29,9 +29,13 @@ describe("Thread continuity 指标", () => {
       inputTokens: 100,
       outputTokens: 20,
       cacheReadTokens: 80,
+      cacheWriteTokens: 0,
       generationDurationMs: 500,
     };
     await expect(metrics.recordModelUsage({ ...base, outputTokens: 1.5 })).rejects.toThrow(
+      "模型用量观测无效",
+    );
+    await expect(metrics.recordModelUsage({ ...base, cacheWriteTokens: -1 })).rejects.toThrow(
       "模型用量观测无效",
     );
     await expect(

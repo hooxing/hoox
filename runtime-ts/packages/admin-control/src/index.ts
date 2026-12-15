@@ -155,13 +155,25 @@ export interface RuntimeStatistics {
     readonly failedOccurrences24h: number;
   }>;
   readonly skills: Readonly<{ readonly published: number; readonly installed: number }>;
-  readonly modelUsage24h: Readonly<{
-    /** 未缓存输入与缓存读取之和。 */
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-    readonly outputTokensPerSecond: number | null;
-    readonly cacheHitRate: number | null;
-  }>;
+  readonly modelUsage24h: ModelUsage24h;
+}
+
+/**
+ * 命中率统一为 cacheRead / (input + cacheRead + cacheWrite)，其中 input 为未命中缓存的输入量，
+ * 与 DeepSeek Harness 及 OTLP 口径一致，避免 Provider 报告缓存写入时系统性高估。
+ */
+export interface ModelUsage24h {
+  /** 未缓存输入、缓存读取与缓存写入之和。 */
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly outputTokensPerSecond: number | null;
+  readonly cacheHitRate: number | null;
+  /** 当前筛选的模型；缺省表示全部模型混算。 */
+  readonly modelId?: string;
+  /** 24h 内有用量的模型，供筛选；空串（未知模型）不列出。 */
+  readonly models: readonly string[];
 }
 
 export type PlatformUserStatus = "active" | "disabled";
@@ -432,6 +444,7 @@ export interface AgentMetricsBucket {
 
 export interface AdminControlStatisticsPort {
   read(userId: string): Promise<RuntimeStatistics>;
+  readModelUsage(userId: string, modelId?: string): Promise<ModelUsage24h>;
 }
 
 export interface ProviderProbePort {
@@ -908,6 +921,11 @@ export class AdminControlService {
       statistics,
       deploymentSettings: this.deploymentSettings,
     });
+  }
+
+  async modelUsage(actorUserId: string, modelId?: string): Promise<ModelUsage24h> {
+    requireRole(await this.repository.resolveRole(actorUserId), ["viewer", "operator", "admin"]);
+    return this.statistics.readModelUsage(actorUserId, modelId);
   }
 
   async agentMetrics(

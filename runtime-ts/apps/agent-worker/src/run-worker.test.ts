@@ -692,6 +692,34 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     expect(h.revisions.materializeCount).toBe(1);
   });
 
+  it("首字单独提交，连续增量按上限合批并保留序号", async () => {
+    const deltas = Array.from({ length: 12 }, (_, index) => ({
+      type: "message.delta" as const,
+      delta: String(index),
+    }));
+    const session = new ScriptedAgentSession([
+      { type: "agent.started" },
+      ...deltas,
+      { type: "message.completed", stopReason: "stop" },
+      { type: "agent.settled" },
+    ]);
+    const h = harness([session]);
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
+
+    const batches = h.persistence.mutationCommands
+      .map(({ events }) =>
+        events.filter(
+          (event) => event.kind === "agent_event" && event.payload.type === "message.delta",
+        ),
+      )
+      .filter((events) => events.length > 0);
+    expect(batches.map((events) => events.length)).toEqual([1, 8, 3]);
+    const events = batches.flat();
+    expect(events.map((event) => event.payload)).toEqual(deltas);
+    const first = events[0]?.sequence ?? 0;
+    expect(events.map((event) => event.sequence)).toEqual(deltas.map((_, index) => first + index));
+  });
+
   it("durable mutation 成功后 best-effort 镜像 Run 事件，镜像失败不改变 Run 结果", async () => {
     const persist = vi.fn<RunEventDiagnosticsPort["persist"]>(async () => {
       throw new Error("测试磁盘只读");

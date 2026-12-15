@@ -43,6 +43,11 @@ import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persisten
 import { PgResourceCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-library.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import {
+  PgRunEventWakeListener,
+  RUN_EVENT_WAKE_CHANNEL,
+  runEventWakeKey,
+} from "../../runtime-ts/packages/persistence/src/pg-run-event-wake.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
@@ -70,6 +75,7 @@ const createdRoles: string[] = [];
 const pools: Pool[] = [];
 let admin: Pool;
 let runtime: Pool;
+let eventWake: PgRunEventWakeListener | undefined;
 let schemaCreated = false;
 let app: ReturnType<typeof createApiApp> | undefined;
 let origin: string;
@@ -148,6 +154,7 @@ beforeAll(async () => {
   const database = base.pathname.slice(1);
   if (!/^[a-z_][a-z0-9_]*$/u.test(database)) throw new Error("测试数据库名称无效");
   admin = createPostgresPool({ connectionString: bootstrap, schema, maxConnections: 2 });
+  let runtimeConnectionString = "";
   for (const role of Object.values(roles)) {
     const password = randomBytes(24).toString("hex");
     await admin.query(
@@ -158,6 +165,7 @@ beforeAll(async () => {
     const url = new URL(bootstrap);
     url.username = role;
     url.password = password;
+    if (role === roles.runtimeRole) runtimeConnectionString = url.href;
     const pool = createPostgresPool({ connectionString: url.href, schema, maxConnections: 4 });
     pools.push(pool);
   }
@@ -205,6 +213,9 @@ beforeAll(async () => {
   apiKey = await createIntegrationKey("primary");
   otherTenantKey = await createIntegrationKey("other");
   filesystem = new PgResourceFilesystemCatalog(runtime);
+  eventWake = new PgRunEventWakeListener(
+    createPostgresPool({ connectionString: runtimeConnectionString, schema, maxConnections: 1 }),
+  );
   app = createApiApp(
     {
       auth: { resolve: async () => undefined },
@@ -214,7 +225,7 @@ beforeAll(async () => {
       readUserAppFeaturePolicy: () => readUserAppFeatures(runtime),
       apiKeys: new PgApiKeyRepository(runtime),
       clientToolResults: new PgClientToolResults(runtime),
-      experience: new PgRunExperienceReadRepository(runtime),
+      experience: new PgRunExperienceReadRepository(runtime, eventWake),
       blobs,
       resourceUploads: new ResourceUploadService(uploads, new PgResourceUploadRepository(runtime), {
         maxBytes: 16 * 1024 * 1024,
@@ -259,6 +270,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app?.close();
+  await eventWake?.close();
   await Promise.all(pools.map((pool) => pool.end()));
   if (!admin) return;
   if (!schema.startsWith(`it_sdk_${process.pid}_`)) throw new Error("拒绝清理非本测试的资源");
@@ -382,6 +394,83 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
       ),
     ).resolves.toBe("settled");
     expect(frames).toEqual([page]);
+  });
+
+  it.each(["credential", "membership"])("SSE 在 %s 撤销后停止投递", async (revocation) => {
+    const endUser = `Customer:Revoked-${revocation}`;
+    const client = new HooxClient({ baseUrl: origin, apiKey, endUser });
+    const options = () => ({ idempotencyKey: randomUUID() });
+    const thread = await client.createThread({ title: "撤销事件读取" }, options());
+    const otherThread = await client.createThread({ title: "另一条对话" }, options());
+    const run = await client.createRun(thread.id, { input: "订阅事件" }, options());
+    const { attempt } = await waitingRun(thread, run, 1);
+    await admin.query("UPDATE runs SET status='running' WHERE tenant_id=$1 AND id=$2", [
+      thread.tenantId,
+      run.id,
+    ]);
+    const headers = { Authorization: `Bearer ${apiKey}`, "Hoox-End-User": endUser };
+    const endpoint = (id: string) => `${origin}/v1/threads/${id}/runs/${run.id}/events/stream`;
+    const wrongThread = await fetch(endpoint(otherThread.id), { headers });
+    expect(wrongThread.status).toBe(404);
+    await wrongThread.body?.cancel();
+    const otherTenant = await fetch(endpoint(thread.id), {
+      headers: { ...headers, Authorization: `Bearer ${otherTenantKey}` },
+    });
+    expect(otherTenant.status).toBe(404);
+    await otherTenant.body?.cancel();
+    const response = await fetch(endpoint(thread.id), {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("缺少事件流");
+    const decoder = new TextDecoder();
+    try {
+      let first = "";
+      while (!first.includes("\n\n")) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error("未收到首帧");
+        first += decoder.decode(value, { stream: true });
+      }
+      expect(first).toContain(`${attempt}-`);
+      if (revocation === "credential") {
+        await admin.query("UPDATE api_keys SET revoked_at=clock_timestamp() WHERE key_hash=$1", [
+          hashApiKey(apiKey),
+        ]);
+      } else {
+        await admin.query("UPDATE memberships SET status='revoked' WHERE tenant_id=$1", [
+          thread.tenantId,
+        ]);
+      }
+      await admin.query(
+        `WITH inserted AS (
+           INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+           VALUES($1,$2,99,1,'agent_event',$3) RETURNING sequence
+         )
+         SELECT pg_notify($4,$5) FROM inserted`,
+        [
+          thread.tenantId,
+          attempt,
+          { type: "message.delta", delta: "撤销之后" },
+          RUN_EVENT_WAKE_CHANNEL,
+          runEventWakeKey(thread.tenantId, run.id),
+        ],
+      );
+      // 服务端在通知唤醒后的补读遇到撤销时立即关闭 HTTP 流，不投递撤销后的事件。
+      const tail = await reader.read().catch((error: unknown) => {
+        if (!(error instanceof TypeError)) throw error;
+        return { done: true };
+      });
+      expect(tail.done).toBe(true);
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      if (revocation === "credential") {
+        await admin.query("UPDATE api_keys SET revoked_at=NULL WHERE key_hash=$1", [
+          hashApiKey(apiKey),
+        ]);
+      }
+    }
   });
 
   it.each([false, true])(

@@ -1,5 +1,6 @@
 import type { ApiKeyScope, UserId } from "@hoox/domain";
 import { isExternalEndUserId } from "@hoox/identity";
+import type { TenantScope } from "@hoox/persistence/postgres";
 import {
   authorizationHeader,
   headerValues,
@@ -20,14 +21,27 @@ export type AuthenticateSelectedTenant = (
   requiredScope?: ApiKeyScope,
 ) => Promise<AuthContext>;
 
+export type AuthenticateRunEventPage = (request: FastifyRequest) => Promise<TenantScope>;
+export type TryAuthenticateExistingRunEventEndUser = (
+  request: FastifyRequest,
+) => Promise<TenantScope | undefined>;
+
 export type IdentifyHumanRequest = (request: FastifyRequest) => Promise<UserId>;
 
 export function createRequestAuthentication(
-  service: Pick<ApiService, "authenticate" | "identifyHuman">,
+  service: Pick<
+    ApiService,
+    | "authenticate"
+    | "authenticateRunEventPage"
+    | "tryAuthenticateExistingRunEventEndUser"
+    | "identifyHuman"
+  >,
 ): {
   authenticate: AuthenticateRequest;
   identifyHuman: IdentifyHumanRequest;
   authenticateSelectedTenant: AuthenticateSelectedTenant;
+  authenticateRunEventPage: AuthenticateRunEventPage;
+  tryAuthenticateExistingRunEventEndUser: TryAuthenticateExistingRunEventEndUser;
 } {
   const enforceCredentialBoundary = (
     auth: AuthContext,
@@ -69,7 +83,28 @@ export function createRequestAuthentication(
     );
   const identifyHuman: IdentifyHumanRequest = (request) =>
     service.identifyHuman(authorization(request), requestId(request));
-  return { authenticate, authenticateSelectedTenant, identifyHuman };
+  const authenticateRunEventPage: AuthenticateRunEventPage = (request) =>
+    service.authenticateRunEventPage(
+      authorization(request),
+      requestId(request),
+      tenantSelector(request),
+      endUserId(request),
+    );
+  const tryAuthenticateExistingRunEventEndUser: TryAuthenticateExistingRunEventEndUser = (
+    request,
+  ) =>
+    service.tryAuthenticateExistingRunEventEndUser(
+      authorization(request),
+      tenantSelector(request),
+      endUserId(request),
+    );
+  return {
+    authenticate,
+    authenticateSelectedTenant,
+    authenticateRunEventPage,
+    tryAuthenticateExistingRunEventEndUser,
+    identifyHuman,
+  };
 }
 
 function endUserId(request: FastifyRequest): string | undefined {

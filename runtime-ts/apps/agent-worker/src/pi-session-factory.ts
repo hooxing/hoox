@@ -1263,9 +1263,11 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
             ),
           );
     input.agentControl?.setParentHistory(initialThreadHistory);
+    let externalSteerPending = false;
     controller = await measureStartup("pi_session_create", () =>
       createSafePiSession({
         ...sessionMaterial,
+        promptCacheScope: { tenantId: input.scope.tenantId, threadId: input.scope.threadId },
         ...(input.finalReplyOnly ? { finalReplyOnly: true } : {}),
         ...(input.restoreCommittedRound ? { restoreCommittedRound: true } : {}),
         rolloutProjection: activeRolloutProjection,
@@ -1286,8 +1288,14 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 const persisted = await input.onTurnSafePoint?.(event, waitingForClient);
                 if (waitingForClient) return undefined;
                 if (persisted === undefined) return undefined;
+                const hasNextTurn =
+                  externalSteerPending ||
+                  event.toolResults.length > 0 ||
+                  event.assistant.content.some((item) => item.type === "toolCall") ||
+                  (persisted.steers?.length ?? 0) > 0;
+                externalSteerPending = false;
                 let replacement: ThreadActiveHistoryV1 | undefined;
-                if (this.prepareThreadHistory !== undefined) {
+                if (hasNextTurn && this.prepareThreadHistory !== undefined) {
                   const nextInput = { ...input, contextThroughSequence: persisted.throughSequence };
                   const rebuilt = await this.prepareThreadHistory(nextInput, compatibility);
                   replacement =
@@ -1572,6 +1580,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         return { kind: "completed" };
       },
       steer: async (userInput) => {
+        externalSteerPending = true;
         const prepared = await prepareInput(userInput);
         trajectoryRecorder?.record("runtime", "steer", {
           type: "steer",

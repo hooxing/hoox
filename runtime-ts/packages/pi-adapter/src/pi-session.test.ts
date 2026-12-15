@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeAgentEvent } from "./events.js";
+import { createModelPiProvider } from "./model-protocol.js";
 import {
   assertPiSessionCapabilityManifest,
   assessSafePiSessionContext,
@@ -38,9 +39,86 @@ import { SANDBOX_TOOL_NAMES } from "@hoox/tool-router";
 const disposers: Array<() => void> = [];
 afterEach(() => {
   while (disposers.length) disposers.pop()?.();
+  vi.unstubAllGlobals();
 });
 
 describe("Pi 安全适配", () => {
+  it("仅在允许的端点发送同租户同 Thread 的稳定缓存键，保持模型前缀字节", async () => {
+    const requests: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      requests.push({ body: JSON.parse(String(init.body)), headers: new Headers(init.headers) });
+      return new Response(
+        'data: {"choices":[{"index":0,"delta":{"content":"完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const tenantId = "tenant-cache-test-a";
+    const threadId = "thread-cache-test-a";
+    const run = async (baseUrl: string, scope = { tenantId, threadId }) => {
+      const { model, modelRuntime } = await createModelPiProvider({
+        protocol: "openai-completions",
+        baseUrl,
+        apiKey: "model-key-placeholder",
+        defaultModelId: "fixture",
+        models: [
+          {
+            id: "fixture",
+            name: "Fixture",
+            enabled: true,
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 32768,
+            maxTokens: 256,
+          },
+        ],
+      });
+      const controller = await createSafePiSession({
+        model,
+        modelRuntime,
+        modelContext: bindTestingPiModelContextCapability(modelRuntime, model, {
+          identity: "prompt-cache-test",
+          countTokens: (value) => value.length,
+        }),
+        operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+        promptCacheScope: scope,
+        sandbox: new FakeSandboxHandle("pi-prompt-cache"),
+        authorizeToolEffect: async () => immediateAuthorization(),
+        createToolObservationRecorder: fakeObservationRecorder,
+      });
+      disposers.push(() => controller.dispose());
+      await controller.prompt("固定输入");
+      return requests.at(-1)!;
+    };
+    const first = await run("https://api.z.ai/api/coding/paas/v4");
+    const sameThread = await run("https://api.z.ai/api/coding/paas/v4");
+    const otherThread = await run("https://api.z.ai/api/coding/paas/v4", {
+      tenantId,
+      threadId: "thread-cache-test-b",
+    });
+    const otherTenant = await run("https://api.z.ai/api/coding/paas/v4", {
+      tenantId: "tenant-cache-test-b",
+      threadId,
+    });
+    const openAi = await run("https://api.openai.com/v1");
+    const unlisted = await run("https://example.com/api.openai.com");
+    expect(requests).toHaveLength(6);
+    const key = first.body.prompt_cache_key;
+    expect(key).toMatch(/^[a-f\d]{64}$/u);
+    expect(sameThread.body.prompt_cache_key).toEqual(key);
+    expect(openAi.body.prompt_cache_key).toEqual(key);
+    expect(
+      new Set([key, otherThread.body.prompt_cache_key, otherTenant.body.prompt_cache_key]).size,
+    ).toBe(3);
+    expect(unlisted.body).not.toHaveProperty("prompt_cache_key");
+    expect(unlisted.headers.has("x-session-id")).toBe(false);
+    const prefix = ({ body }: (typeof requests)[number]) =>
+      JSON.stringify({ messages: body.messages, tools: body.tools });
+    for (const request of [first, sameThread, otherThread, otherTenant]) {
+      expect(prefix(request)).toBe(prefix(unlisted));
+      expect(prefix(request)).not.toContain(String(request.body.prompt_cache_key));
+      expect(JSON.stringify(request.body)).not.toMatch(/tenant-cache-test|thread-cache-test/u);
+    }
+  });
   it("Provider 当前输入与后续轮历史都隐藏引用内部标识，用户原话不加标签", async () => {
     const input =
       appendFileReferences("去掉这一段", [

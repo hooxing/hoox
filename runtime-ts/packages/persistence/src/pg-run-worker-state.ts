@@ -2819,6 +2819,12 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         command.releaseFences !== true)
     )
       throw new RuntimeWriteAbort("protocol_invalid");
+    const eventRows: {
+      sequence: number;
+      schema_version: number;
+      kind: RuntimeMutation["events"][number]["kind"];
+      payload: unknown;
+    }[] = [];
     for (const event of command.events) {
       let kind: RuntimeMutation["events"][number]["kind"] = event.kind;
       let payload: unknown = event.payload;
@@ -2860,18 +2866,28 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         kind = "attempt_state_changed";
         payload = { status: "waiting", stage: command.nextStage ?? row.attempt_stage };
       }
+      eventRows.push({
+        sequence: event.sequence,
+        schema_version: event.schemaVersion,
+        kind,
+        payload,
+      });
+    }
+    if (eventRows.length > 0) {
       await client.query(
         `WITH inserted AS (INSERT INTO run_events(
            tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at
-         ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING sequence)
-         SELECT pg_notify($8,$9) FROM inserted`,
+         ) SELECT $1,$2,event.sequence,event.schema_version,event.kind,event.payload,$4
+             FROM jsonb_to_recordset($3::jsonb) AS event(
+               sequence bigint, schema_version integer, kind text, payload jsonb
+             )
+            ORDER BY event.sequence
+           RETURNING sequence)
+         SELECT pg_notify($5,$6) WHERE EXISTS (SELECT 1 FROM inserted)`,
         [
           command.fence.scope.tenantId,
           row.attempt_id,
-          event.sequence,
-          event.schemaVersion,
-          kind,
-          JSON.stringify(payload),
+          JSON.stringify(eventRows),
           databaseNow,
           RUN_EVENT_WAKE_CHANNEL,
           runEventWakeKey(command.fence.scope.tenantId, command.fence.scope.runId),

@@ -10,7 +10,7 @@ import type {
   WorkerAgentSessionPort,
 } from "./ports.js";
 import type { ExecutionContext } from "./run-worker-context.js";
-import { agentEvent } from "./run-worker-events.js";
+import { agentEvent, agentEventAt } from "./run-worker-events.js";
 import {
   applyFinalizationTransition,
   classifyFinalizationTurn,
@@ -54,8 +54,16 @@ export interface RunEventPipelineOperations {
   readPendingThreadSteers(): ReturnType<ExecutionPersistencePort["readPendingThreadSteers"]>;
 }
 
+const maxBufferedEvents = 8;
+const maxBufferDelayMs = 100;
+
 export class RunEventPipeline {
   #chain: Promise<void> = Promise.resolve();
+  #buffer: RuntimeAgentEvent[] = [];
+  #flushTimer: ReturnType<typeof setTimeout> | undefined;
+  #pendingChains = 0;
+  #flushRequested = false;
+  #firstTextSeen = false;
 
   constructor(
     private readonly context: ExecutionContext,
@@ -64,52 +72,109 @@ export class RunEventPipeline {
 
   /** 当前已排队事件全部落盘（或被丢弃）后完成；调用时刻之后入队的事件不在等待范围内。 */
   get drained(): Promise<void> {
+    this.#flush();
     return this.#chain;
   }
 
   /** 订阅 root Session 的公开事件，按到达顺序串行持久化。 */
   subscribe(session: Pick<WorkerAgentSessionPort, "subscribe">): () => void {
     const context = this.context;
-    const operations = this.operations;
-    return session.subscribe((event) => {
+    const unsubscribe = session.subscribe((event) => {
       if (!context.eventAcceptanceOpen) return;
-      const toolStartedGate =
-        event.type === "tool.started" ? registerToolStarted(context, event) : undefined;
-      this.#chain = this.#chain.then(async () => {
-        // 协议拒绝或持久化失败会原子关闭入口；已排队事件只 drain。
-        if (!context.eventAcceptanceOpen) {
-          toolStartedGate?.resolve();
+      const firstText =
+        event.type === "message.delta" && event.delta.length > 0 && !this.#firstTextSeen;
+      if (firstText) this.#firstTextSeen = true;
+      if (!firstText && (event.type === "message.delta" || event.type === "thinking.delta")) {
+        this.#buffer.push(event);
+        if (this.#buffer.length >= maxBufferedEvents) {
+          this.#flush();
+        } else {
+          this.#flushTimer ??= setTimeout(() => {
+            this.#flushTimer = undefined;
+            if (this.#pendingChains > 0) {
+              this.#flushRequested = true;
+              return;
+            }
+            this.#flush();
+          }, maxBufferDelayMs);
+        }
+        return;
+      }
+      if (event.type === "message.completed" || event.type === "thinking.completed") {
+        // 连续文本增量与紧随的完成事件合批提交，避免尾部多做一次写入和唤醒。
+        const batch = this.#takeBuffer();
+        batch.push(event);
+        this.#enqueue(batch);
+        return;
+      }
+      this.#flush();
+      if (event.type === "turn.completed") return;
+      const gate = event.type === "tool.started" ? registerToolStarted(context, event) : undefined;
+      this.#enqueue([event], gate);
+    });
+    return () => {
+      unsubscribe();
+      this.#flush();
+    };
+  }
+
+  #takeBuffer(): RuntimeAgentEvent[] {
+    if (this.#flushTimer !== undefined) clearTimeout(this.#flushTimer);
+    this.#flushTimer = undefined;
+    this.#flushRequested = false;
+    if (this.#buffer.length === 0) return [];
+    const batch = this.#buffer;
+    this.#buffer = [];
+    return batch;
+  }
+
+  #flush(): void {
+    const batch = this.#takeBuffer();
+    if (batch.length === 0) return;
+    this.#enqueue(batch);
+  }
+
+  #enqueue(
+    events: readonly RuntimeAgentEvent[],
+    gate?: ReturnType<typeof registerToolStarted>,
+  ): void {
+    const context = this.context;
+    const operations = this.operations;
+    this.#pendingChains += 1;
+    this.#chain = this.#chain.then(async () => {
+      try {
+        if (!context.eventAcceptanceOpen) return;
+        const firstSequence = context.nextEventSequence;
+        const encoded = events.map((event, index) => agentEventAt(firstSequence + index, event));
+        const started = events[0];
+        const persisted = await operations.applyMutation({
+          idempotencyKey: `${context.attemptId}/event/${firstSequence}`,
+          events: encoded,
+          outbox: [],
+          ...(started?.type === "tool.started"
+            ? { effectInvocation: { callId: started.callId, toolName: started.name } }
+            : {}),
+        });
+        if (!isApplied(persisted)) {
+          closeEventAcceptance(context);
+          context.stopped = stopReasonForFailedMutation(persisted.outcome);
+          await operations.requestAbort();
           return;
         }
-        try {
-          // turn.completed 由 awaited onTurnSafePoint 原子提交；这里不能异步重复写入。
-          if (event.type === "turn.completed") return;
-          const encoded = agentEvent(context, event);
-          const persisted = await operations.applyMutation({
-            idempotencyKey: `${context.attemptId}/event/${encoded.sequence}`,
-            events: [encoded],
-            outbox: [],
-            ...(event.type === "tool.started"
-              ? { effectInvocation: { callId: event.callId, toolName: event.name } }
-              : {}),
-          });
-          if (!isApplied(persisted)) {
-            closeEventAcceptance(context);
-            context.stopped = stopReasonForFailedMutation(persisted.outcome);
-            await operations.requestAbort();
-            return;
-          }
-          if (!context.eventAcceptanceOpen) return;
-          updateAgentState(context, event);
-        } catch {
-          context.adapterRejected = true;
-          context.agentFailure = "EVENT_REJECTED";
-          closeEventAcceptance(context);
-          await operations.requestAbort();
-        } finally {
-          toolStartedGate?.resolve();
+        if (context.eventAcceptanceOpen)
+          for (const event of events) updateAgentState(context, event);
+      } catch {
+        context.adapterRejected = true;
+        context.agentFailure = "EVENT_REJECTED";
+        closeEventAcceptance(context);
+        await operations.requestAbort();
+      } finally {
+        gate?.resolve();
+        this.#pendingChains -= 1;
+        if (this.#pendingChains === 0 && this.#flushRequested) {
+          this.#flush();
         }
-      });
+      }
     });
   }
 
@@ -117,6 +182,7 @@ export class RunEventPipeline {
   persistSubagentToolEvent(event: SubagentToolEvent): Promise<void> {
     const context = this.context;
     const operations = this.operations;
+    this.#flush();
     const gate = event.type === "tool.started" ? registerToolStarted(context, event) : undefined;
     // root 与 Child 共享 Attempt event sequence；必须共用一条编码队列，禁止在进入
     // durable lane 前分别读取同一个 nextEventSequence 并制造伪 conflict。
@@ -159,7 +225,7 @@ export class RunEventPipeline {
     const operations = this.operations;
     // turn 安全点可能从 Pi 的 prepare hook 进入，而流式公开事件仍在异步持久化队列中。
     // 必须先排空已发布事件，禁止 Thread Context 越过 thinking/message 终态。
-    await this.#chain;
+    await this.drained;
     if (!context.eventAcceptanceOpen) throw new Error("Thread Context 写入口已关闭");
     const finalization = classifyFinalizationTurn(context, event);
     const append = await operations.prepareTurnContextAppend(event, finalization.phase);

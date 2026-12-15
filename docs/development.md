@@ -111,6 +111,8 @@ corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统�
 
 ## 常用命令
 
+本地容量或延迟测量使用独立的 [Hoox Benchmark](../benchmark/README.md)。
+
 所有命令在仓库根目录执行；完整脚本定义见根 [`package.json`](../package.json)。
 
 | 命令 | 用途 |

@@ -117,6 +117,7 @@ export default defineConfig({
   },
   test: {
     include: [
+      "benchmark/**/*.test.mjs",
       "tests/**/*.test.ts",
       "tests/**/*.test.tsx",
       "runtime-ts/**/*.test.ts",

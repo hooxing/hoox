@@ -1,0 +1,120 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { readJson, serve } from "./mock-server.mjs";
+import { fixedCommand, inputs } from "./scenarios.mjs";
+
+export const modelId = "benchmark-mock";
+const toolByInput = new Map([
+  [inputs.sandbox, "exec_command"],
+  [inputs.tool, "todo_write"],
+]);
+
+export function startMockOpenAi(config) {
+  const stats = {
+    requests: 0,
+    rateLimited: 0,
+    unavailable: 0,
+    dropped: 0,
+    timedWrites: 0,
+    maxWriteDelayMs: 0,
+  };
+  const recordDelay = (target) => {
+    stats.timedWrites++;
+    stats.maxWriteDelayMs = Math.max(stats.maxWriteDelayMs, performance.now() - target);
+  };
+  return serve(async (request, response, signal) => {
+    if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
+      response.writeHead(404).end();
+      return;
+    }
+    const { messages, stream, model } = await readJson(request);
+    if (model !== modelId || stream !== true || !Array.isArray(messages)) {
+      response.writeHead(400).end();
+      return;
+    }
+    const call = ++stats.requests;
+    const fault = config.faults[call - 1];
+    if (fault === "429" || fault === "503") {
+      stats[fault === "429" ? "rateLimited" : "unavailable"]++;
+      response.writeHead(Number(fault), { "content-type": "application/json" }).end(
+        JSON.stringify({
+          error: {
+            code: fault === "429" ? "rate_limit_exceeded" : "service_unavailable",
+            message: "Benchmark injected failure",
+          },
+        }),
+      );
+      return;
+    }
+
+    const last = messages.at(-1);
+    const text = Array.isArray(last?.content)
+      ? last.content
+          .filter((part) => part.type === "text")
+          .map((part) => part.text)
+          .join("")
+      : last?.content;
+    const toolName = last?.role === "user" ? toolByInput.get(text) : undefined;
+    const envelope = (delta, finishReason, usage) => ({
+      id: `chatcmpl-bench-${call}`,
+      object: "chat.completion.chunk",
+      created: 1_764_000_000,
+      model: modelId,
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
+      ...(usage === undefined ? {} : { usage }),
+    });
+    const write = (delta, finishReason = null, usage) =>
+      response.write(`data: ${JSON.stringify(envelope(delta, finishReason, usage))}\n\n`);
+    response.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache",
+    });
+    response.flushHeaders();
+    const start = performance.now();
+    const waitUntil = async (offset) => {
+      const target = start + offset;
+      await sleep(Math.max(0, target - performance.now()), undefined, { signal });
+      recordDelay(target);
+    };
+    const argument =
+      toolName === "exec_command"
+        ? { cmd: fixedCommand }
+        : { todos: [{ id: "bench", content: "基准测试", status: "completed" }] };
+    const chunks = toolName
+      ? [
+          {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_bench_${call}`,
+                type: "function",
+                function: { name: toolName, arguments: JSON.stringify(argument) },
+              },
+            ],
+          },
+        ]
+      : Array.from({ length: config.chunks }, (_, index) => ({
+          ...(index === 0 ? { role: "assistant" } : {}),
+          content: "基准测试。",
+        }));
+
+    for (const [index, delta] of chunks.entries()) {
+      await waitUntil(config.firstTokenMs + index * config.chunkIntervalMs);
+      write(delta);
+      if (fault === "drop" && index + 1 === Math.min(config.dropAfterChunks, chunks.length)) {
+        stats.dropped++;
+        // 先让当前分片交给 TCP，再制造缺少结束帧的连接失败。
+        await sleep(Math.max(1, config.chunkIntervalMs), undefined, { signal });
+        response.destroy();
+        return;
+      }
+    }
+    await waitUntil(config.firstTokenMs + chunks.length * config.chunkIntervalMs);
+    write({}, toolName ? "tool_calls" : "stop", {
+      prompt_tokens: 16,
+      completion_tokens: chunks.length,
+      total_tokens: 16 + chunks.length,
+    });
+    response.end("data: [DONE]\n\n");
+  }, stats);
+}

@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    command: ["postgres", "-c", "log_min_error_statement=panic"]
+    environment:
+      POSTGRES_DB: benchmark
+      POSTGRES_USER: benchmark_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    ports: ["127.0.0.1::5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U benchmark_admin -d benchmark"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - pg:/var/lib/postgresql/data
+  minio:
+    image: dappros/minio@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+    ports: ["127.0.0.1::9000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - s3:/data
+  mc:
+    image: heyvaldemar/minio-client@sha256:738912df80015b817bbd49bb8c6c0323de1b482e680098ab84b156816100954c
+    profiles: ["setup"]
+    environment:
+      MC_HOST_bench: ${MC_HOST_bench:?required}
+    volumes:
+      - ./minio-policy.json:/benchmark-policy.json:ro
+
+volumes:
+  pg:
+  s3:

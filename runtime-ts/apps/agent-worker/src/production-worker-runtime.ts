@@ -48,6 +48,7 @@ import type { RunWorker, RunWorkerResult } from "./run-worker.js";
 import { prepareHistoryEntrypoints } from "./run-worker-resource-probe.js";
 import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resource-filesystem-materializer.js";
 import { workerObservations } from "./telemetry/observations.js";
+import { DEFAULT_PER_TENANT_CLAIM_LIMIT, TenantFairnessScheduler } from "./tenant-fairness.js";
 
 export interface ScopedCubeVolumePort {
   ensure(scope: ExecutionScope, signal: AbortSignal): Promise<CubeVolumeMount>;
@@ -1065,8 +1066,10 @@ export class AgentWorkerPollingLoop {
   >();
   private concurrencySettings: WorkerRunConcurrencySettings;
   private readonly dispatchClaimBatchSize: number;
+  private readonly perTenantClaimLimit: number;
   private readonly tenantMaintenanceLimit: number;
   private readonly tenantClaimConcurrency: number;
+  private readonly fairness = new TenantFairnessScheduler();
 
   constructor(
     private readonly tenantAssignments: TenantAssignmentQueue,
@@ -1080,6 +1083,8 @@ export class AgentWorkerPollingLoop {
       readonly concurrencySettings?: WorkerRunConcurrencySettings;
       /** 单次 PG dispatch/Tenant 领取批量上限，与 Worker 在途上限解耦（1..100）。 */
       readonly dispatchClaimBatchSize?: number;
+      /** 多租户并发到达时每租户首轮公平领取上限（1..100），空闲槽位可在二轮借用。 */
+      readonly perTenantClaimLimit?: number;
       /** 后台租户维护并行度，与 Run 槽位和领取批量解耦（1..32）。 */
       readonly tenantMaintenanceLimit?: number;
       /** 单轮并行执行 Tenant dispatch 领取的并发上限，保护 PG 池余量（1..32）。 */
@@ -1099,6 +1104,7 @@ export class AgentWorkerPollingLoop {
     };
     const dispatchClaimBatchSize =
       options.dispatchClaimBatchSize ?? DEFAULT_DISPATCH_CLAIM_BATCH_SIZE;
+    const perTenantClaimLimit = options.perTenantClaimLimit ?? DEFAULT_PER_TENANT_CLAIM_LIMIT;
     const tenantMaintenanceLimit =
       options.tenantMaintenanceLimit ?? DEFAULT_TENANT_MAINTENANCE_LIMIT;
     const tenantClaimConcurrency =
@@ -1113,6 +1119,9 @@ export class AgentWorkerPollingLoop {
       !Number.isSafeInteger(dispatchClaimBatchSize) ||
       dispatchClaimBatchSize < 1 ||
       dispatchClaimBatchSize > 100 ||
+      !Number.isSafeInteger(perTenantClaimLimit) ||
+      perTenantClaimLimit < 1 ||
+      perTenantClaimLimit > 100 ||
       !Number.isSafeInteger(tenantMaintenanceLimit) ||
       tenantMaintenanceLimit < 1 ||
       tenantMaintenanceLimit > 32 ||
@@ -1124,6 +1133,7 @@ export class AgentWorkerPollingLoop {
     }
     this.concurrencySettings = Object.freeze({ ...settings });
     this.dispatchClaimBatchSize = dispatchClaimBatchSize;
+    this.perTenantClaimLimit = perTenantClaimLimit;
     this.tenantMaintenanceLimit = tenantMaintenanceLimit;
     this.tenantClaimConcurrency = tenantClaimConcurrency;
   }
@@ -1263,32 +1273,111 @@ export class AgentWorkerPollingLoop {
       Math.min(availableMaintenanceSlots, Math.max(availableRunSlots, 1)),
     );
     if (assignmentCount === 0) return false;
-    const assignments = await this.claimAssignments(assignmentCount);
-    if (assignments.length === 0) return false;
-    // 并行 Tenant 领取共用本轮空闲槽位，并以有界并发度访问 PG，避免突发领取挤占续租连接。
-    const baseBudget = Math.floor(availableRunSlots / assignments.length);
-    const extraSlots = availableRunSlots % assignments.length;
-    let nextIndex = 0;
+    const rawAssignments = await this.claimAssignments(assignmentCount);
+    if (rawAssignments.length === 0) return false;
+    const orderedAssignments = this.fairness.orderAssignments(rawAssignments);
+    const hardBatchCap = Math.min(this.dispatchClaimBatchSize, 100);
+    const states: Array<{
+      readonly assignment: PgClaimedWorkerTenantAssignment;
+      readonly claims: PgClaimedRunDispatch[];
+      settled: boolean;
+      hungry: boolean;
+    }> = orderedAssignments.map((assignment) => ({
+      assignment,
+      claims: [],
+      settled: false,
+      hungry: false,
+    }));
+    const pass1Budgets = this.fairness.computePass1Budgets({
+      tenantCount: states.length,
+      availableRunSlots,
+      perTenantClaimLimit: this.perTenantClaimLimit,
+      dispatchClaimBatchSize: this.dispatchClaimBatchSize,
+    });
     let anyClaimed = false;
-    const workers = Math.min(this.tenantClaimConcurrency, assignments.length);
-    await Promise.all(
-      Array.from({ length: workers }, async () => {
-        while (nextIndex < assignments.length) {
-          const index = nextIndex;
-          nextIndex += 1;
-          const assignment = assignments[index];
-          if (assignment === undefined) return;
-          const slotBudget = Math.min(
-            baseBudget + (index < extraSlots ? 1 : 0),
-            this.dispatchClaimBatchSize,
-            100,
-          );
-          if (await this.claimDispatches(assignment, slotBudget)) {
-            anyClaimed = true;
+    try {
+      // 第一轮按租户公平上限领取，保证低流量租户与恢复租户立即获得槽位；
+      // 未打满预算的租户立即收敛租约并启动执行，打满的饥饿租户留待第二轮借用空闲槽位。
+      let pass1Index = 0;
+      const pass1Workers = Math.min(this.tenantClaimConcurrency, states.length);
+      await Promise.all(
+        Array.from({ length: pass1Workers }, async () => {
+          while (pass1Index < states.length) {
+            const index = pass1Index;
+            pass1Index += 1;
+            const state = states[index];
+            if (state === undefined) return;
+            const budget = pass1Budgets[index] ?? 0;
+            if (!this.closed && budget > 0) {
+              const claims = await this.claimDispatchBatch(state.assignment.tenantId, budget);
+              if (claims.length > 0) {
+                anyClaimed = true;
+                state.claims.push(...claims);
+                this.fairness.markServed(state.assignment.tenantId);
+              }
+              state.hungry =
+                states.length > 1 && claims.length === budget && state.claims.length < hardBatchCap;
+            }
+            if (!state.hungry || this.closed) {
+              await this.finalizeTenantClaim(state);
+            }
           }
-        }
-      }),
-    );
+        }),
+      );
+
+      // 第二轮空闲额度借用（work-conserving）：把第一轮未用完的槽位均分给饥饿租户。
+      const hungryStates = states.filter((state) => !state.settled && state.hungry);
+      const pendingUnlaunched = hungryStates.reduce((sum, state) => sum + state.claims.length, 0);
+      const remainingRunSlots = Math.max(
+        0,
+        this.concurrencySettings.workerMaxConcurrentRuns - this.executions.size - pendingUnlaunched,
+      );
+      if (
+        hungryStates.length > 0 &&
+        remainingRunSlots > 0 &&
+        !this.closed &&
+        (this.options.canAdmit === undefined || this.options.canAdmit())
+      ) {
+        const borrowBudgets = this.fairness.computeBorrowBudgets({
+          hungry: hungryStates.map((state) => ({ alreadyClaimed: state.claims.length })),
+          remainingRunSlots,
+          dispatchClaimBatchSize: this.dispatchClaimBatchSize,
+        });
+        let pass2Index = 0;
+        const pass2Workers = Math.min(this.tenantClaimConcurrency, hungryStates.length);
+        await Promise.all(
+          Array.from({ length: pass2Workers }, async () => {
+            while (pass2Index < hungryStates.length) {
+              const index = pass2Index;
+              pass2Index += 1;
+              const state = hungryStates[index];
+              if (state === undefined) return;
+              const borrowBudget = borrowBudgets[index] ?? 0;
+              try {
+                if (!this.closed && borrowBudget > 0) {
+                  const extraClaims = await this.claimDispatchBatch(
+                    state.assignment.tenantId,
+                    borrowBudget,
+                  );
+                  if (extraClaims.length > 0) {
+                    anyClaimed = true;
+                    state.claims.push(...extraClaims);
+                    this.fairness.markServed(state.assignment.tenantId);
+                  }
+                }
+              } finally {
+                await this.finalizeTenantClaim(state);
+              }
+            }
+          }),
+        );
+      }
+    } finally {
+      const unsettled = states.filter((state) => !state.settled);
+      if (unsettled.length > 0) {
+        await Promise.all(unsettled.map((state) => this.finalizeTenantClaim(state)));
+      }
+    }
     return anyClaimed;
   }
 
@@ -1313,33 +1402,37 @@ export class AgentWorkerPollingLoop {
     }
   }
 
-  private async claimDispatches(
-    assignment: PgClaimedWorkerTenantAssignment,
+  private async claimDispatchBatch(
+    tenantId: string,
     limit: number,
-  ): Promise<boolean> {
-    let claims: readonly PgClaimedRunDispatch[] = [];
+  ): Promise<readonly PgClaimedRunDispatch[]> {
+    if (this.closed || limit <= 0) return [];
     try {
-      if (this.closed) return false;
-      if (limit === 0) return false;
-      try {
-        claims = await this.queue.claim({
-          tenantId: assignment.tenantId,
-          dispatcherId: this.options.workerId,
-          limit,
-          leaseMilliseconds: this.options.dispatchLeaseMs,
-          userMaxConcurrentRunsPerTenant: this.concurrencySettings.userMaxConcurrentRunsPerTenant,
-        });
-      } catch {
-        return false;
-      }
-    } finally {
-      if (this.options.maintenance === undefined) await this.settleAssignment(assignment);
-      else if (!this.closed) {
-        const retry = this.launchMaintenance(assignment);
-        if (retry !== undefined) await retry;
-      }
+      return await this.queue.claim({
+        tenantId,
+        dispatcherId: this.options.workerId,
+        limit,
+        leaseMilliseconds: this.options.dispatchLeaseMs,
+        userMaxConcurrentRunsPerTenant: this.concurrencySettings.userMaxConcurrentRunsPerTenant,
+      });
+    } catch {
+      return [];
     }
-    for (const claim of claims) {
+  }
+
+  private async finalizeTenantClaim(state: {
+    readonly assignment: PgClaimedWorkerTenantAssignment;
+    readonly claims: readonly PgClaimedRunDispatch[];
+    settled: boolean;
+  }): Promise<void> {
+    if (state.settled) return;
+    state.settled = true;
+    if (this.options.maintenance === undefined) await this.settleAssignment(state.assignment);
+    else if (!this.closed) {
+      const retry = this.launchMaintenance(state.assignment);
+      if (retry !== undefined) await retry;
+    }
+    for (const claim of state.claims) {
       if (this.closed) {
         await this.deferClosedClaim(claim);
         continue;
@@ -1350,7 +1443,6 @@ export class AgentWorkerPollingLoop {
       }
       this.launchExecution(claim);
     }
-    return claims.length > 0;
   }
 
   private launchMaintenance(
@@ -1411,8 +1503,10 @@ export class AgentWorkerPollingLoop {
       const result = await this.executeSafely(claim.scope);
       try {
         await this.queue.acknowledge({ claim, ...acknowledgement(result) });
-        if (result.outcome === "interrupted")
+        if (result.outcome === "interrupted") {
+          this.fairness.markRecoveryPriority(claim.scope.tenantId);
           await this.tenantAssignments.reconcileInterruptedTenant?.(claim.scope.tenantId);
+        }
       } catch {
         // claim lease 会过期并由后续 tick 重领；RunWorker 的 Attempt claim 保证执行幂等。
       }

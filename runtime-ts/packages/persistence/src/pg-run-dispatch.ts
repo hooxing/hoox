@@ -446,7 +446,11 @@ export class PgRunDispatchOutbox {
               (outbox.state='ready' AND outbox.next_attempt_at <= clock_timestamp())
               OR (outbox.state='claimed' AND outbox.lease_expires_at < clock_timestamp())
             )
-          ORDER BY COALESCE(active.active_run_count,0),outbox.next_attempt_at,outbox.created_at
+          -- 过期租约或前 3 次中断重试优先恢复；超 3 次仍失败的任务回到普通排序，避免毒丸任务饿死新请求。
+          ORDER BY CASE WHEN (outbox.state='claimed' AND outbox.lease_expires_at < clock_timestamp())
+                             OR (outbox.dispatch_attempts > 0 AND outbox.dispatch_attempts <= 3)
+                        THEN 0 ELSE 1 END,
+                   COALESCE(active.active_run_count,0),outbox.next_attempt_at,outbox.created_at
           LIMIT $3 FOR UPDATE OF outbox SKIP LOCKED`,
         [input.tenantId, userMaxConcurrentRunsPerTenant, candidateLimit],
       );

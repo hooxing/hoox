@@ -176,6 +176,7 @@ import {
 } from "./telemetry/configuration.js";
 import type { WorkerTelemetry } from "./telemetry/runtime.js";
 import { createThreadHistoryReader } from "./thread-history-reader.js";
+import { DEFAULT_PER_TENANT_CLAIM_LIMIT } from "./tenant-fairness.js";
 import { WorkerAdmissionController } from "./worker-admission.js";
 import { performWorkerMaintenance } from "./worker-maintenance.js";
 import { ManifestWorkspaceRuntime } from "./workspace-runtime.js";
@@ -290,6 +291,11 @@ const workerEnvironmentSchema = Object.freeze({
     requiredIn: [],
   }),
   AGENT_WORKER_DISPATCH_CLAIM_BATCH_SIZE: integerEnvironmentField({
+    minimum: 1,
+    maximum: 100,
+    requiredIn: [],
+  }),
+  AGENT_WORKER_PER_TENANT_CLAIM_LIMIT: integerEnvironmentField({
     minimum: 1,
     maximum: 100,
     requiredIn: [],
@@ -486,6 +492,7 @@ export interface WorkerProcessConfiguration {
     maxConcurrentRuns: number;
     userMaxConcurrentRunsPerTenant: number;
     dispatchClaimBatchSize: number;
+    perTenantClaimLimit: number;
     tenantMaintenanceConcurrency: number;
     startupConcurrency: number;
     toolExecutionConcurrency: number;
@@ -809,6 +816,8 @@ export function parseWorkerProcessEnvironment(
         parsed.values.AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT ??
         DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
       dispatchClaimBatchSize: parsed.values.AGENT_WORKER_DISPATCH_CLAIM_BATCH_SIZE ?? 25,
+      perTenantClaimLimit:
+        parsed.values.AGENT_WORKER_PER_TENANT_CLAIM_LIMIT ?? DEFAULT_PER_TENANT_CLAIM_LIMIT,
       tenantMaintenanceConcurrency: parsed.values.AGENT_WORKER_TENANT_MAINTENANCE_CONCURRENCY ?? 4,
       startupConcurrency: parsed.values.AGENT_WORKER_STARTUP_CONCURRENCY ?? 16,
       toolExecutionConcurrency: parsed.values.AGENT_WORKER_TOOL_EXECUTION_CONCURRENCY ?? 16,
@@ -1814,6 +1823,7 @@ async function assembleWorkerRuntime(
           userMaxConcurrentRunsPerTenant: configuration.worker.userMaxConcurrentRunsPerTenant,
         },
         dispatchClaimBatchSize: configuration.worker.dispatchClaimBatchSize,
+        perTenantClaimLimit: configuration.worker.perTenantClaimLimit,
         tenantMaintenanceLimit: configuration.worker.tenantMaintenanceConcurrency,
         canAdmit: () => admissionController.canAdmit(),
         resolveConcurrencySettings: () => runtimeConfigurations.resolveActiveRuntimeSettings(),

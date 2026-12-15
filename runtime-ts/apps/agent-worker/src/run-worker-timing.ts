@@ -1,6 +1,5 @@
-// 单次 Run 的 development 计时采集装配；诊断失败不得阻塞模型请求或改变 Run 语义。
+// 单次 Run 的无正文计时；诊断失败不得阻塞模型请求或改变 Run 语义。
 import type { RunStartupTimingPhase } from "./ports.js";
-import type { ExecutionContext } from "./run-worker-context.js";
 import {
   RunPhaseTimingCollector,
   type RunPhaseTimingDiagnosticsPort,
@@ -9,6 +8,7 @@ import {
   RunStartupTimingCollector,
   type RunStartupTimingDiagnosticsPort,
 } from "./run-startup-diagnostics.js";
+import type { ExecutionContext } from "./run-worker-context.js";
 
 export interface RunTimings {
   readonly phase?: RunPhaseTimingCollector;

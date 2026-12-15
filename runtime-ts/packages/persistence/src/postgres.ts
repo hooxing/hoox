@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { Pool, type PoolClient, type PoolConfig } from "pg";
 import {
   coercedPgErrorCode,
@@ -32,6 +33,56 @@ export interface PostgresPoolOptions {
 const schemaPattern = /^[a-z][a-z0-9_]{0,62}$/;
 const transactionDeadlines = new WeakMap<Pool, number>();
 const isolationLevels = new Set(["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]);
+const poolObservations = channel("hoox.postgres.pool");
+
+type PoolConnectCallback = Parameters<Pool["connect"]>[0];
+
+class ObservedPool extends Pool {
+  override connect(): Promise<PoolClient>;
+  override connect(callback: PoolConnectCallback): void;
+  override connect(callback?: PoolConnectCallback): Promise<PoolClient> | undefined {
+    const atMs = Date.now();
+    const start = performance.now();
+    const queued = this.idleCount === 0 && this.totalCount >= (this.options.max ?? 10);
+    const report = (err: Error | undefined) =>
+      poolObservations.publish({
+        name: this.options.application_name,
+        atMs,
+        durationMs: performance.now() - start,
+        queued,
+        outcome: err ? "failed" : "acquired",
+      });
+    if (callback !== undefined) {
+      super.connect((err, client, done) => {
+        report(err);
+        callback(err, client, done);
+      });
+      this.observeWaiters();
+      return;
+    }
+    const connection = super.connect();
+    this.observeWaiters();
+    return connection.then(
+      (client) => {
+        report(undefined);
+        return client;
+      },
+      (error: Error) => {
+        report(error);
+        throw error;
+      },
+    );
+  }
+
+  private observeWaiters(): void {
+    if (this.waitingCount > 0)
+      poolObservations.publish({
+        name: this.options.application_name,
+        atMs: Date.now(),
+        waiters: this.waitingCount,
+      });
+  }
+}
 
 function boundedInteger(
   value: number | undefined,
@@ -89,7 +140,7 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
     options:
       options.schema === undefined ? "-c jit=off" : `-c search_path=${options.schema} -c jit=off`,
   };
-  const pool = new Pool(config);
+  const pool = poolObservations.hasSubscribers ? new ObservedPool(config) : new Pool(config);
   if (options.transactionDeadlineMs !== undefined)
     transactionDeadlines.set(
       pool,

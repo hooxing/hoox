@@ -113,7 +113,7 @@ function matchesArguments(actual, expected) {
   return actual === expected;
 }
 
-export async function runEvaluation(client, stack, step, signal, pricing) {
+export async function runEvaluation(client, stack, step, signal, pricing, streams) {
   const measurement = measuredStep(step);
   let caseIndex = 0;
 
@@ -134,6 +134,7 @@ export async function runEvaluation(client, stack, step, signal, pricing) {
           let deliveryMs = null;
           const scheduled = measurement.schedule(turnIndex++);
           const sample = await submitRun(client, lane, step, "measure", scheduled, signal, {
+            streams,
             input:
               index === 0
                 ? caseInput(item)

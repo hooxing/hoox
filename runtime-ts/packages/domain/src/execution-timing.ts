@@ -1,6 +1,7 @@
 export const EXECUTION_TIMING_PHASES = [
   "run_queue_wait",
   "sandbox_acquire",
+  "sandbox_prepare",
   "sandbox_create",
   "sandbox_connect",
   "sandbox_initialize",
@@ -31,6 +32,7 @@ export const EXECUTION_TIMING_PHASES = [
 ] as const;
 
 export type ExecutionTimingPhase = (typeof EXECUTION_TIMING_PHASES)[number];
+type SandboxTimingSource = "cold_created" | "running_handoff" | "paused_resumed";
 
 export interface ExecutionPhaseTiming {
   readonly phase: ExecutionTimingPhase;
@@ -40,6 +42,7 @@ export interface ExecutionPhaseTiming {
   readonly status: "succeeded" | "failed";
   readonly toolCallId?: string;
   readonly toolName?: string;
+  readonly sandboxSource?: SandboxTimingSource;
 }
 
 /** 诊断只接收阶段与关联标识，不接收参数、正文、路径或凭据。 */

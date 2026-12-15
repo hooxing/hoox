@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createPublicClient, runStep } from "./load-driver.mjs";
 import { modelId } from "./mock-openai.mjs";
+import { capacityIntervalMs, createPhaseObserver } from "./observations.mjs";
 import { readRealModelEnvironment } from "./real-model.mjs";
 import { cases, evaluationRunCount, evaluationVersion, runEvaluation } from "./real-suite.mjs";
 import { createRecoveryModel, pgOutageMs, recoverySteps, runRecovery } from "./recovery-suite.mjs";
@@ -197,11 +198,14 @@ async function main() {
             schedulerRuntime: 10,
             schedulerBlob: 2,
             schedulerDirectory: 2,
+            benchmarkObserver: 1,
+            ...(config.recovery ? { recoveryAttemptObserver: 1 } : {}),
           },
           historyTitleGeneration: false,
           memory: false,
           compaction: false,
           telemetrySampleRate: 0,
+          observations: { capacityIntervalMs, postgresCommitTimestamps: true },
           model: config.realModel
             ? {
                 protocol: "openai-completions",
@@ -239,6 +243,7 @@ async function main() {
         steps: config.steps,
       };
       const client = createPublicClient(stack.api);
+      const observePhase = createPhaseObserver(stack);
       const results = [];
       let runFailure = false;
       const cpuStart = process.cpuUsage();
@@ -246,12 +251,26 @@ async function main() {
         for (const step of config.steps) {
           if (controller.signal.aborted) break;
           console.log(`运行 ${step.id}`);
-          const result = config.realModel
-            ? await runEvaluation(client, stack, step, controller.signal, config.realModel.pricing)
-            : config.recovery
-              ? await runRecovery(client, stack, step, controller.signal, config.recovery)
-              : await runStep(client, step, controller.signal);
-          results.push(result);
+          if (!config.realModel && !config.recovery) {
+            results.push(await runStep(client, step, controller.signal, observePhase));
+            continue;
+          }
+          const streams = { active: 0 };
+          let result;
+          const measure = await observePhase(streams, async () => {
+            result = config.realModel
+              ? await runEvaluation(
+                  client,
+                  stack,
+                  step,
+                  controller.signal,
+                  config.realModel.pricing,
+                  streams,
+                )
+              : await runRecovery(client, stack, step, controller.signal, config.recovery, streams);
+            return result.measure;
+          });
+          results.push({ ...result, measure });
         }
       } catch {
         runFailure = true;

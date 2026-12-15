@@ -117,7 +117,7 @@ export function createRecoveryModel() {
   };
 }
 
-export async function runRecovery(client, stack, step, parentSignal, mock) {
+export async function runRecovery(client, stack, step, parentSignal, mock, streams) {
   const stage = mock.begin(step.id);
   const controller = new AbortController();
   const signal = AbortSignal.any([
@@ -147,6 +147,7 @@ export async function runRecovery(client, stack, step, parentSignal, mock) {
   function send(lane, role, onReceipt) {
     const evidence = runEvidence();
     const task = submitRun(client, lane, step, "measure", measurement.schedule(index++), signal, {
+      streams,
       input: inputFor(step.id, role),
       onEvent(event, attemptId) {
         evidence.onEvent(event, attemptId);
@@ -193,6 +194,7 @@ export async function runRecovery(client, stack, step, parentSignal, mock) {
         "measure",
         measurement.schedule(index++),
         signal,
+        { streams },
       );
       seed.recovery = { role: "seed" };
       measurement.samples.push(seed);

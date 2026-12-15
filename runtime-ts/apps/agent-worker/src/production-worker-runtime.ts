@@ -45,6 +45,7 @@ import {
 import type { RunWorker, RunWorkerResult } from "./run-worker.js";
 import { prepareHistoryEntrypoints } from "./run-worker-resource-probe.js";
 import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resource-filesystem-materializer.js";
+import { workerObservations } from "./telemetry/observations.js";
 
 export interface ScopedCubeVolumePort {
   ensure(scope: ExecutionScope, signal: AbortSignal): Promise<CubeVolumeMount>;
@@ -968,6 +969,7 @@ export class AgentWorkerPollingLoop {
   start(): void {
     if (this.closed || this.started) throw new Error("Agent Worker polling loop 状态无效");
     this.started = true;
+    this.observeSlots();
     const reconcile = this.options.reconcileInterruptedRuns;
     if (reconcile) {
       const poll = () => {
@@ -1069,7 +1071,10 @@ export class AgentWorkerPollingLoop {
           next.userMaxConcurrentRunsPerTenant >= 1 &&
           next.userMaxConcurrentRunsPerTenant <= 100
         ) {
+          const limitChanged =
+            next.workerMaxConcurrentRuns !== this.concurrencySettings.workerMaxConcurrentRuns;
           this.concurrencySettings = Object.freeze({ ...next });
+          if (limitChanged) this.observeSlots();
         }
       } catch {
         // 短暂读取失败继续采用最后有效值；下调上限只限制新领取，不打断正在运行的任务。
@@ -1171,10 +1176,22 @@ export class AgentWorkerPollingLoop {
       }
     })();
     this.executions.add(execution);
+    this.observeSlots();
     void execution.finally(() => {
       this.executions.delete(execution);
+      this.observeSlots();
       this.wake();
     });
+  }
+
+  private observeSlots(): void {
+    if (workerObservations.hasSubscribers)
+      workerObservations.publish({
+        kind: "slots",
+        atMs: Date.now(),
+        used: this.executions.size,
+        limit: this.concurrencySettings.workerMaxConcurrentRuns,
+      });
   }
 
   private async deferClosedClaim(claim: PgClaimedRunDispatch): Promise<void> {

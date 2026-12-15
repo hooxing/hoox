@@ -8,7 +8,12 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createPostgresPool } from "@hoox/persistence/postgres";
-import { bootstrapDatabase, integrationIdentity, readRunAttempts } from "./database.mjs";
+import {
+  bootstrapDatabase,
+  createDatabaseObserver,
+  integrationIdentity,
+  readRunAttempts,
+} from "./database.mjs";
 import { modelId, startMockOpenAi } from "./mock-openai.mjs";
 import { startRealOpenAi } from "./real-model.mjs";
 import { startSandboxStandIn } from "./sandbox-standin.mjs";
@@ -210,6 +215,8 @@ async function nativeStorage(paths, credentials, cleanup) {
         root,
         "-c",
         "log_min_error_statement=panic",
+        "-c",
+        "track_commit_timestamp=on",
       ],
       localEnvironment,
       cleanup,
@@ -300,6 +307,8 @@ export async function withStack(options, use) {
       credentials.pg,
       secret,
     );
+    const database = createDatabaseObserver(storage.pgPort, credentials.pg);
+    cleanup.push(() => database.close());
     const localModelKey = secret();
     const model = options.realModel
       ? await startRealOpenAi(options.realModel, localModelKey)
@@ -408,9 +417,21 @@ export async function withStack(options, use) {
       },
     };
     const services = {};
+    const observers = new Set();
+    let slots = null;
     async function start(name) {
-      services[name] = service(name, configs[name]);
-      await waitForService(services[name]);
+      const handle = service(name, configs[name]);
+      services[name] = handle;
+      if (name === "worker") slots = null;
+      handle.child.on("message", (message) => {
+        if (Array.isArray(message?.observations)) {
+          for (const observation of message.observations) {
+            if (observation.kind === "slots") slots = observation;
+            for (const observer of observers) observer(observation);
+          }
+        }
+      });
+      await waitForService(handle);
     }
     await Promise.all(Object.keys(configs).map(start));
     const observer =
@@ -419,11 +440,48 @@ export async function withStack(options, use) {
             connectionString: environment.DATABASE_URL,
             schema: environment.DATABASE_SCHEMA,
             applicationName: "hoox-bench-recovery",
+            maxConnections: 1,
           })
         : null;
     if (observer) cleanup.push(() => observer.end());
+    let checkpoint = 0;
+    const flushObservations = async () => {
+      const request = ++checkpoint;
+      const acknowledgements = await Promise.all(
+        Object.values(services).map(
+          ({ child, finished }) =>
+            new Promise((resolve) => {
+              if (!child.connected) {
+                resolve(false);
+                return;
+              }
+              function done(flushed) {
+                clearTimeout(timer);
+                child.off("message", receive);
+                resolve(flushed);
+              }
+              function receive(message) {
+                if (message?.checkpoint === request) done(true);
+              }
+              const timer = setTimeout(done, 1_000, false);
+              child.on("message", receive);
+              child.send({ checkpoint: request }, (error) => {
+                if (error) done(false);
+              });
+              void finished.then(() => done(false));
+            }),
+        ),
+      );
+      return acknowledgements.filter((flushed) => !flushed).length;
+    };
     await use({
       api: { origin, apiKey },
+      database,
+      flushObservations,
+      observers,
+      get slots() {
+        return slots;
+      },
       versions: {
         pg: pgVersion,
         migration: migrationVersion,

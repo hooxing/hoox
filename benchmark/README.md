@@ -53,6 +53,13 @@ node benchmark/main.mjs --suite recovery --output .tmp/benchmark/recovery
 
 ## 输出契约 v1
 
+分段观测默认随本地 Benchmark 启用。Worker 复用现有阶段和模型埋点，通过本轮子进程 IPC 发送计时、分类和关联键。PostgreSQL 观察连接使用本轮独立实例已有的初始化角色执行只读查询，应用继续使用各自的最小权限角色。原始模型报文与 OTLP 正文采集保持关闭，结果文件使用 Thread 和 Run 标识摘要，正文和关联键只在运行中处理。恢复套件的客户端 SSE 计时包含故障期和驱动等待后继进入模型调用的时间。
+
+- `databaseTimingsMs` 以数据库中的入队、激活、Outbox 首次创建和 Attempt 首次领取计算分段。最近的重投就绪时刻仍早于首次领取时，另报首次就绪至重投就绪、重投就绪至领取。`dispatchAttempts` 统计 Outbox 领取次数，`claimFailures` 记录领取事务的固定错误类别。后续 Attempt 间隔从上一次结束算起，可能包含退避或失联恢复。事件交付通过 SSE 的 Attempt 与序号找回 `pg_xact_commit_timestamp`，以数据库提交至客户端收到帧计时。缺值记为 `null`，保留有符号的跨进程差值及采样窗口内的时钟差上界。
+- `modelCalls` 逐次记录 Provider 流开始至结束，以及流解析器收到首个非空正文的偏移。`stages` 记录启动、持久化、Sandbox 准备与工具等阶段。Sandbox 从准备到 Workspace 就绪按冷创建、暂停恢复或运行中交接归类；同一 Run 内相同阶段先求和再算分位数，嵌套阶段可能重叠。
+- `systemTimingsMs` 从每条 Run 的客户端首字或终态耗时扣除窗口内模型区间的并集。首字对应的模型调用只扣至上游首正文，前序模型调用仍计入。终态另报扣除工具执行、Sandbox 创建和连接区间的内部耗时。缺少必要的 Attempt 观测或终态时保留空样本。
+- `summary.json` 的 `capacity` 按 100 ms 记录 Thread、就绪与延迟 Dispatch、执行中 Run、活跃 Thread 和 SSE，并汇总测量至排空的队深、最老排队时长及 Worker 槽位峰值。PG 池取连接耗时含新连接建立；池满时无空闲连接的样本另报。`saturation` 分列公共 API 429、Provider 解析后的 429 与配额错误、模拟上游实际发出的 429 以及沙箱错误事件。一次 Run 可发生多次错误。
+
 四份文件共用 `schemaVersion: 1`。时间戳为 UTC ISO 8601，区间用毫秒，CPU 用微秒。缺失值为 `null`，结果只保存合成场景、关联摘要、状态和计量数据。
 
 ### `manifest.json`
@@ -92,7 +99,7 @@ node benchmark/main.mjs --suite recovery --output .tmp/benchmark/recovery
 
 ### `summary.json` 与 `report.md`
 
-`summary.json` 的 `steps[]` 包含 `id`, `scenario`, `mode`, `window`, `scheduledCount`, `sampleCount`, `acceptedCount`, `terminalCount`, `results`, `denominators`, `rates`, `timingsMs`, `clientQueueMs`, `assertions`。`window` 包含 `startedAt`, `durationMs`, `elapsedMs`, `warmupSamples`。`durationMs` 是测量窗口，`elapsedMs` 含排空。`denominators` 明列 `submitted` 与 `accepted`。`rates` 包含 `timeout`, `successOfAccepted`, `offeredPerSecond`, `acceptedPerSecond`, `completedPerMinute`, `arrivalDeviationPerSecond`。速率只统计窗口内的发起、受理或完成，样本和延迟包含排空时的观察。`assertions` 包含 `fifo`, `tool`, `passed`。
+`summary.json` 的 `steps[]` 包含 `id`, `scenario`, `mode`, `window`, `scheduledCount`, `sampleCount`, `acceptedCount`, `terminalCount`, `results`, `denominators`, `rates`, `timingsMs`, `clientQueueMs`, `assertions`。`window` 包含 `startedAt`, `durationMs`, `elapsedMs`, `warmupSamples`。`durationMs` 是测量窗口，`elapsedMs` 含排空。`denominators` 明列 `submitted` 与 `accepted`。`rates` 包含 `timeout`, `successOfAccepted`, `offeredPerSecond`, `acceptedPerSecond`, `completedPerMinute`, `arrivalDeviationPerSecond`。速率只统计窗口内的发起、受理或完成，样本和延迟包含排空时的观察。`assertions` 包含 `fifo`, `tool`, `observations`, `passed`。
 
 每组分位数固定使用 `p50`, `p95`, `p99`, `sampleCount`, `p99Exploratory`。计算采用最近秩法，缺测值不参与排序，P99 样本少于 1,000 时标为探索性。顶层 `upstream` 和 `sandbox` 记录依赖请求、故障及生命周期计数，模拟模型还记录定时偏差。真实模型套件追加 `evaluation`，包含固定用例通过率、首次调用的加权缓存命中率和每条 Run 的用量及费用分布。恢复套件追加 `recovery`，包含每项故障的检查点、恢复耗时和最终交付断言。`capacityKnee`、`evaluationDelta` 保留为 `null`。
 

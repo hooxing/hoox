@@ -119,8 +119,10 @@ export class PgRunDispatchCreation implements EnqueueOutboxPort {
         const existing = await this.readIdempotency(client, input);
         if (existing !== undefined) return existing;
 
+        // Worker 持有 execution head 时仍会校验 Thread 外键。允许其取得 KEY SHARE，
+        // 同时继续串行化并发提交、归档和其他 Thread 更新。
         const thread = await client.query<{ readonly status: string }>(
-          `SELECT status FROM threads WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+          `SELECT status FROM threads WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`,
           [input.scope.tenantId, input.run.threadId],
         );
         if (thread.rows[0]?.status !== "active") return { outcome: "parent_inactive" } as const;

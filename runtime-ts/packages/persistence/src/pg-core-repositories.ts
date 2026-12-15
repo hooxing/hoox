@@ -10,6 +10,7 @@ import { archiveThread, isoTimestamp, renameThread } from "@hoox/domain";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { isPgUniqueViolation, mapPersistenceError } from "./errors.js";
 import { createRunConfigurationSnapshots } from "./pg-run-agent-snapshot.js";
+import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import {
   cancelThreadQueuedRun,
   lockThreadExecutionHead,
@@ -514,6 +515,10 @@ async function updateRun(
         databaseNow: databaseNow.toISOString(),
       });
     }
+    await client.query("SELECT pg_notify($1, $2)", [
+      RUN_EVENT_WAKE_CHANNEL,
+      runEventWakeKey(scope.tenantId, run.id),
+    ]);
     return { outcome: "updated", version: BigInt(version) };
   }
   return (await findRun(client, scope, run.id)) === undefined

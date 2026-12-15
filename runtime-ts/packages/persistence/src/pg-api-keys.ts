@@ -80,14 +80,14 @@ async function setTenant(client: PoolClient, scope: TenantScope): Promise<void> 
 async function authorizeEndUserMapping(
   client: PoolClient,
   principal: ApiKeyPrincipal,
+  lock = true,
 ): Promise<boolean> {
   const credential = await client.query(
     `SELECT k.id FROM api_keys k JOIN memberships m
        ON m.tenant_id=k.tenant_id AND m.user_id=k.integration_user_id
      WHERE k.tenant_id=$1 AND k.id=$2 AND k.integration_user_id=$3
        AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())
-       AND 'end-users:represent'=ANY(k.scopes) AND m.status='active'
-     FOR SHARE OF k,m`,
+       AND 'end-users:represent'=ANY(k.scopes) AND m.status='active'${lock ? "\n     FOR SHARE OF k,m" : ""}`,
     [principal.tenantId, principal.apiKeyId, principal.userId],
   );
   if (credential.rowCount !== 1) return false;
@@ -346,7 +346,7 @@ export class PgApiKeyRepository implements ApiKeyAuthenticationPort {
       )
         return undefined;
       if (!(await findTenant(client, principal))) return undefined;
-      if (!(await authorizeEndUserMapping(client, principal))) return undefined;
+      if (!(await authorizeEndUserMapping(client, principal, false))) return undefined;
       const mapped = await readEndUserMapping(client, principal, input.externalId);
       return mapped === "disabled" ? undefined : mapped;
     });

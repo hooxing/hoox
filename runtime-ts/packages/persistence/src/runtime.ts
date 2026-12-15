@@ -257,6 +257,10 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
     private readonly eventWake?: PgRunEventWakeListener,
   ) {}
 
+  get hasEventWake(): boolean {
+    return this.eventWake !== undefined;
+  }
+
   watchEvents(
     input: { readonly scope: TenantScope; readonly runId: string },
     wake: () => void,

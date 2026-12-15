@@ -22,16 +22,26 @@ export type AuthenticateSelectedTenant = (
 ) => Promise<AuthContext>;
 
 export type AuthenticateRunEventPage = (request: FastifyRequest) => Promise<TenantScope>;
+export type TryAuthenticateExistingRunEventEndUser = (
+  request: FastifyRequest,
+) => Promise<TenantScope | undefined>;
 
 export type IdentifyHumanRequest = (request: FastifyRequest) => Promise<UserId>;
 
 export function createRequestAuthentication(
-  service: Pick<ApiService, "authenticate" | "authenticateRunEventPage" | "identifyHuman">,
+  service: Pick<
+    ApiService,
+    | "authenticate"
+    | "authenticateRunEventPage"
+    | "tryAuthenticateExistingRunEventEndUser"
+    | "identifyHuman"
+  >,
 ): {
   authenticate: AuthenticateRequest;
   identifyHuman: IdentifyHumanRequest;
   authenticateSelectedTenant: AuthenticateSelectedTenant;
   authenticateRunEventPage: AuthenticateRunEventPage;
+  tryAuthenticateExistingRunEventEndUser: TryAuthenticateExistingRunEventEndUser;
 } {
   const enforceCredentialBoundary = (
     auth: AuthContext,
@@ -80,7 +90,21 @@ export function createRequestAuthentication(
       tenantSelector(request),
       endUserId(request),
     );
-  return { authenticate, authenticateSelectedTenant, authenticateRunEventPage, identifyHuman };
+  const tryAuthenticateExistingRunEventEndUser: TryAuthenticateExistingRunEventEndUser = (
+    request,
+  ) =>
+    service.tryAuthenticateExistingRunEventEndUser(
+      authorization(request),
+      tenantSelector(request),
+      endUserId(request),
+    );
+  return {
+    authenticate,
+    authenticateSelectedTenant,
+    authenticateRunEventPage,
+    tryAuthenticateExistingRunEventEndUser,
+    identifyHuman,
+  };
 }
 
 function endUserId(request: FastifyRequest): string | undefined {

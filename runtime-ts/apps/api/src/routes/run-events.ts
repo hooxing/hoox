@@ -14,7 +14,11 @@ import { toRunDto } from "@hoox/protocol-mapper";
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
 import { success } from "../http.js";
-import type { AuthenticateRequest, AuthenticateRunEventPage } from "../request-auth.js";
+import type {
+  AuthenticateRequest,
+  AuthenticateRunEventPage,
+  TryAuthenticateExistingRunEventEndUser,
+} from "../request-auth.js";
 import { openRunEventStream } from "../run-event-stream.js";
 import { ApiFailure, type ApiService } from "../service.js";
 
@@ -24,6 +28,7 @@ export function registerRunEventRoutes(
   service: ApiService,
   authenticate: AuthenticateRequest,
   authenticateRunEventPage: AuthenticateRunEventPage,
+  tryAuthenticateExistingRunEventEndUser?: TryAuthenticateExistingRunEventEndUser,
 ): void {
   const eventStreams = new Set<AbortController>();
   let eventStreamsClosing = false;
@@ -44,7 +49,12 @@ export function registerRunEventRoutes(
         const experience = dependencies.experience;
         if (experience === undefined) throw new ApiFailure("not_found");
         const cursor = streamCursor(request.query, headerValues(request, "last-event-id"));
-        const auth = await authenticate(request, "runs:read");
+        const initialScope =
+          experience.readEventStreamPage !== undefined &&
+          tryAuthenticateExistingRunEventEndUser !== undefined
+            ? ((await tryAuthenticateExistingRunEventEndUser(request)) ??
+              (await authenticate(request, "runs:read")).scope)
+            : (await authenticate(request, "runs:read")).scope;
         const targetRun = runId(request.params.runId);
         const targetThread = threadId(request.params.threadId);
         if (eventStreamsClosing) throw new ApiFailure("dependency_unavailable");
@@ -53,15 +63,30 @@ export function registerRunEventRoutes(
         eventStreams.add(controller);
         reply.raw.once("close", abort);
         try {
+          const hasWatch =
+            experience.watchEvents !== undefined && experience.hasEventWake !== false;
+          let initialRead = true;
           const stream = await openRunEventStream({
             cursor,
             signal: controller.signal,
             watch: (wake) =>
-              experience.watchEvents?.({ scope: auth.scope, runId: targetRun }, wake) ?? (() => {}),
+              experience.watchEvents?.({ scope: initialScope, runId: targetRun }, wake) ??
+              (() => {}),
+            retryMs: hasWatch ? 15_000 : 1_000,
+            retryJitterRatio: hasWatch ? 0.2 : 0,
+            lifetimeJitterRatio: hasWatch ? 0.15 : 0,
             read: async (after) => {
               if (experience.readEventStreamPage !== undefined) {
-                const scope = await authenticateRunEventPage(request);
-                if (scope.tenantId !== auth.scope.tenantId || scope.userId !== auth.scope.userId)
+                let scope = initialScope;
+                if (initialRead) {
+                  initialRead = false;
+                } else {
+                  scope = await authenticateRunEventPage(request);
+                }
+                if (
+                  scope.tenantId !== initialScope.tenantId ||
+                  scope.userId !== initialScope.userId
+                )
                   throw new ApiFailure("not_found");
                 const page = await experience.readEventStreamPage({
                   scope,

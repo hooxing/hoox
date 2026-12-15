@@ -267,6 +267,30 @@ export class ApiService {
     };
   }
 
+  async tryAuthenticateExistingRunEventEndUser(
+    authorization: string | undefined,
+    tenantSelector: TenantSelector,
+    endUserId: string | undefined,
+  ): Promise<TenantScope | undefined> {
+    const token = authorization?.match(/^Bearer ([^\s]+)$/u)?.[1];
+    const apiKeys = this.dependencies.apiKeys;
+    if (
+      endUserId === undefined ||
+      token === undefined ||
+      !isApiKeyToken(token) ||
+      tenantSelector.kind === "invalid" ||
+      apiKeys?.authenticateExistingEndUser === undefined
+    ) {
+      return undefined;
+    }
+    return apiKeys.authenticateExistingEndUser({
+      token,
+      externalId: endUserId,
+      requiredScope: "runs:read",
+      ...(tenantSelector.kind === "selected" ? { selectedTenantId: tenantSelector.value } : {}),
+    });
+  }
+
   async authenticateRunEventPage(
     authorization: string | undefined,
     requestId: string,

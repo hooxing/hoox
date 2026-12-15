@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { arch, availableParallelism, cpus, platform, release, totalmem } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { createCiSmoke, verifyCiSmokeReport } from "./ci-smoke.mjs";
 import { createPublicClient, runStep } from "./load-driver.mjs";
 import { modelId } from "./mock-openai.mjs";
 import { capacityIntervalMs, createPhaseObserver } from "./observations.mjs";
@@ -52,11 +53,12 @@ function configuration() {
   const { values } = parseArgs({ options });
   if (!values.output) throw new Error("需要指定新的结果目录 --output");
   if (
-    !["smoke", "load", "real", "recovery"].includes(values.suite) ||
+    !["smoke", "ci-smoke", "load", "real", "recovery"].includes(values.suite) ||
     !Object.hasOwn(inputs, values.scenario)
   )
     throw new Error("套件或场景无效");
   const native = [values["pg-bin"], values.minio, values.mc].some(Boolean);
+  if (native && values.suite === "ci-smoke") throw new Error("CI 冒烟使用已准备的回环服务");
   if (native && !(values["pg-bin"] && values.minio && values.mc))
     throw new Error("原生启动需要 --pg-bin、--minio 和 --mc");
   const model = {
@@ -82,9 +84,13 @@ function configuration() {
   };
   const realModel = values.suite === "real" ? readRealModelEnvironment() : null;
   const recovery = values.suite === "recovery" ? createRecoveryModel() : null;
+  const ciSmoke = values.suite === "ci-smoke" ? createCiSmoke(step, model.chunks) : null;
   if (recovery) model.script = recovery.script;
+  if (ciSmoke) model.script = ciSmoke.script;
   let steps;
-  if (realModel) {
+  if (ciSmoke) {
+    steps = ciSmoke.steps;
+  } else if (realModel) {
     const lanes = number(values.concurrency, "concurrency", 1, 2);
     steps = [{ ...step, id: "real", scenario: "evaluation", count: evaluationRunCount, lanes }];
   } else if (recovery) {
@@ -135,8 +141,9 @@ function configuration() {
     model,
     realModel,
     recovery,
+    ciSmoke,
     leaseMs: recovery ? 9_000 : 30_000,
-    workerSlots: recovery ? 1 : realModel ? steps[0].lanes : 20,
+    workerSlots: recovery ? 1 : realModel ? steps[0].lanes : ciSmoke ? 2 : 20,
     steps,
     native: native ? { pgBin: values["pg-bin"], minio: values.minio, mc: values.mc } : null,
   };
@@ -205,7 +212,10 @@ async function main() {
           memory: false,
           compaction: false,
           telemetrySampleRate: 0,
-          observations: { capacityIntervalMs, postgresCommitTimestamps: true },
+          observations: {
+            capacityIntervalMs,
+            postgresCommitTimestamps: stack.postgresCommitTimestamps,
+          },
           model: config.realModel
             ? {
                 protocol: "openai-completions",
@@ -251,23 +261,34 @@ async function main() {
         for (const step of config.steps) {
           if (controller.signal.aborted) break;
           console.log(`运行 ${step.id}`);
-          if (!config.realModel && !config.recovery) {
+          if (!config.realModel && !config.recovery && !config.ciSmoke) {
             results.push(await runStep(client, step, controller.signal, observePhase));
             continue;
           }
           const streams = { active: 0 };
           let result;
           const measure = await observePhase(streams, async () => {
-            result = config.realModel
-              ? await runEvaluation(
-                  client,
-                  stack,
-                  step,
-                  controller.signal,
-                  config.realModel.pricing,
-                  streams,
-                )
-              : await runRecovery(client, stack, step, controller.signal, config.recovery, streams);
+            if (config.ciSmoke) {
+              result = await config.ciSmoke.run(client, step, controller.signal, streams);
+            } else if (config.realModel) {
+              result = await runEvaluation(
+                client,
+                stack,
+                step,
+                controller.signal,
+                config.realModel.pricing,
+                streams,
+              );
+            } else {
+              result = await runRecovery(
+                client,
+                stack,
+                step,
+                controller.signal,
+                config.recovery,
+                streams,
+              );
+            }
             return result.measure;
           });
           results.push({ ...result, measure });
@@ -292,6 +313,7 @@ async function main() {
         )
           process.exitCode = 1;
         console.log(`结果已写入 ${config.output}`);
+        if (config.ciSmoke) await verifyCiSmokeReport(config.output, config.steps);
       }
     });
   } finally {

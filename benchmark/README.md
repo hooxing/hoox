@@ -15,6 +15,8 @@ node benchmark/main.mjs --output .tmp/benchmark/smoke
 
 默认 `smoke` 套件提交一条纯对话、三条同 Thread 在途任务、一条 `todo_write` 和同 Thread 的两次 `exec_command`。FIFO 比对回执确定的提交顺序、后继的排队状态及首个持久化 `agent.started` 时刻，并确认另一租户访问该 Thread 返回 404。沙箱替身通过 Cube 控制面创建、暂停和恢复会话，模拟空 Workspace，通过数据面实际启动 `/bin/echo benchmark-sandbox-ok`。固定命令的参数由替身定义，模型提供的命令只用于匹配。套件断言两次固定命令均完成，且第二次复用首次创建的会话。任一断言失败时命令退出码为 1，并保留测量报告。
 
+`ci-smoke` 由 CI 的 M4 Worker 分片运行。PR 修改 `runtime-ts/`、`benchmark/` 或相关配置时，该分片复用 CI PostgreSQL 和 SeaweedFS，并创建独立的 `benchmark` 数据库。模拟上游与两槽 Worker 处理四条 Run，验证首帧、固定正文、成功终态、SSE 游标续连无重复事件、同 Thread FIFO 及跨租户 Thread 和 Run 事件读取拒绝。CI 按 `benchmark-smoke` 上传四份报告，门禁检查行为和报告字段，延迟与吞吐仅记录。CI PostgreSQL 未开启提交时间记录，对应时延保留 `null`。
+
 无法运行 Docker 时，可同时传入 `--pg-bin /path/to/postgres-17/bin --minio /path/to/minio --mc /path/to/mc`。此模式在新的临时目录启动本机 PostgreSQL 17 和 MinIO。报告记录所用拓扑，跨版本对比时应使用相同拓扑与配置。
 
 ```sh

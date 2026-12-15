@@ -206,7 +206,7 @@ function evaluationSummary(samples, plannedCases) {
   return groups;
 }
 
-export function summarize(results, model, sandbox, smoke) {
+export function summarize(results, model, sandbox, smoke, postgresCommitTimestamps = true) {
   const steps = results.map(({ step, warmup, measure, recovery }) => {
     const samples = measure.samples;
     const results = {
@@ -250,6 +250,14 @@ export function summarize(results, model, sandbox, smoke) {
             timingFields.every((key) => sample.timingsMs[key] !== null),
         )
       : null;
+    const ciSmokeChecks =
+      measure.tenantIsolation === undefined
+        ? {}
+        : {
+            reply: samples.every((sample) => sample.smoke.reply),
+            eventDedupe: samples.every((sample) => sample.smoke.eventDedupe),
+            tenantIsolation: measure.tenantIsolation,
+          };
     const evaluation =
       step.scenario === "evaluation"
         ? samples.length === step.count && samples.every((sample) => sample.evaluation.passed)
@@ -261,8 +269,9 @@ export function summarize(results, model, sandbox, smoke) {
           measure.capacity.failedDatabaseReads === 0 &&
           samples.every(
             (sample) =>
-              sample.databaseTimingsMs?.firstPersistedEventToClient != null &&
-              sample.databaseTimingsMs?.firstPersistedTextToClient != null &&
+              (!postgresCommitTimestamps ||
+                (sample.databaseTimingsMs?.firstPersistedEventToClient != null &&
+                  sample.databaseTimingsMs?.firstPersistedTextToClient != null)) &&
               sample.systemTimingsMs?.toFirstText != null &&
               sample.systemTimingsMs?.toTerminal != null,
           )
@@ -306,10 +315,13 @@ export function summarize(results, model, sandbox, smoke) {
         fifo: recovery?.fifo ?? fifo,
         tool,
         observations: observationsPassed,
+        ...ciSmokeChecks,
         passed:
           recovery?.passed ??
           evaluation ??
-          ([fifo, tool, smokePassed, observationsPassed].includes(false)
+          ([fifo, tool, smokePassed, observationsPassed, ...Object.values(ciSmokeChecks)].includes(
+            false,
+          )
             ? false
             : (fifo ?? tool ?? smokePassed)),
       },
@@ -330,7 +342,13 @@ const formatDistribution = ({ p50, p95, p99, sampleCount, p99Exploratory }) =>
   `${rounded(p50)} / ${rounded(p95)} / ${rounded(p99)}${p99Exploratory && p99 !== null ? "*" : ""} (${sampleCount})`;
 
 export async function writeReport(directory, manifest, results, model, sandbox) {
-  const summary = summarize(results, model, sandbox, manifest.suite === "smoke");
+  const summary = summarize(
+    results,
+    model,
+    sandbox,
+    manifest.suite === "smoke" || manifest.suite === "ci-smoke",
+    manifest.configuration.observations?.postgresCommitTimestamps,
+  );
   const samples = results.flatMap(({ warmup, measure }) => [
     ...(warmup?.samples ?? []),
     ...measure.samples,

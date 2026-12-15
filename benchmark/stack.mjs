@@ -290,6 +290,37 @@ async function nativeStorage(paths, credentials, cleanup) {
   };
 }
 
+function ciStorage() {
+  const { DATABASE_BOOTSTRAP_URL, S3_ENDPOINT, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET } =
+    process.env;
+  const postgres = URL.parse(DATABASE_BOOTSTRAP_URL ?? "");
+  if (
+    postgres?.protocol !== "postgresql:" ||
+    postgres.hostname !== "127.0.0.1" ||
+    postgres.pathname !== "/benchmark" ||
+    postgres.search ||
+    postgres.hash ||
+    !postgres.username ||
+    !postgres.password ||
+    !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/u.test(S3_ENDPOINT ?? "") ||
+    !S3_ACCESS_KEY_ID ||
+    !S3_SECRET_ACCESS_KEY ||
+    !S3_BUCKET
+  ) {
+    throw new Error("CI 冒烟需要回环 benchmark 数据库和回环对象存储");
+  }
+  return {
+    connectionString: postgres.href,
+    s3Origin: S3_ENDPOINT,
+    s3Credentials: { user: S3_ACCESS_KEY_ID, password: S3_SECRET_ACCESS_KEY },
+    bucket: S3_BUCKET,
+    minioVersion: null,
+    images: [],
+    topology: "ci-postgres+seaweedfs+host-runtime",
+    containerLimits: null,
+  };
+}
+
 export async function withStack(options, use) {
   const cleanup = [];
   const credentials = {
@@ -299,15 +330,18 @@ export async function withStack(options, use) {
   };
   let failure;
   try {
-    const storage = options.native
-      ? await nativeStorage(options.native, credentials, cleanup)
-      : await composeStorage(credentials, cleanup, options.suite === "recovery");
-    const { environment, apiKey, pgVersion, migrationVersion } = await bootstrapDatabase(
-      storage.pgPort,
-      credentials.pg,
-      secret,
-    );
-    const database = createDatabaseObserver(storage.pgPort, credentials.pg);
+    const storage =
+      options.suite === "ci-smoke"
+        ? ciStorage()
+        : options.native
+          ? await nativeStorage(options.native, credentials, cleanup)
+          : await composeStorage(credentials, cleanup, options.suite === "recovery");
+    const connectionString =
+      storage.connectionString ??
+      `postgresql://benchmark_admin:${credentials.pg}@127.0.0.1:${storage.pgPort}/benchmark`;
+    const { environment, apiKey, pgVersion, migrationVersion, postgresCommitTimestamps } =
+      await bootstrapDatabase(connectionString, secret);
+    const database = createDatabaseObserver(connectionString);
     cleanup.push(() => database.close());
     const localModelKey = secret();
     const model = options.realModel
@@ -319,7 +353,8 @@ export async function withStack(options, use) {
     cleanup.push(() => sandbox.close());
     const apiPort = await localPort();
     const origin = `http://127.0.0.1:${apiPort}`;
-    const s3Origin = `http://127.0.0.1:${storage.minioPort}`;
+    const s3Origin = storage.s3Origin ?? `http://127.0.0.1:${storage.minioPort}`;
+    const s3Credentials = storage.s3Credentials ?? credentials.app;
     const shared = {
       PATH: localEnvironment.PATH,
       TMPDIR: localEnvironment.TMPDIR,
@@ -330,9 +365,9 @@ export async function withStack(options, use) {
       DATABASE_SCHEMA: environment.DATABASE_SCHEMA,
       S3_ENDPOINT: s3Origin,
       S3_PUBLIC_ENDPOINT: s3Origin,
-      S3_ACCESS_KEY_ID: credentials.app.user,
-      S3_SECRET_ACCESS_KEY: credentials.app.password,
-      S3_BUCKET: "benchmark",
+      S3_ACCESS_KEY_ID: s3Credentials.user,
+      S3_SECRET_ACCESS_KEY: s3Credentials.password,
+      S3_BUCKET: storage.bucket ?? "benchmark",
       S3_REGION: "us-east-1",
       S3_FORCE_PATH_STYLE: "true",
       PROCESS_SHUTDOWN_TIMEOUT_MS: "5000",
@@ -490,6 +525,7 @@ export async function withStack(options, use) {
       },
       topology: storage.topology,
       containerLimits: storage.containerLimits,
+      postgresCommitTimestamps,
       modelStats: model.stats,
       sandboxStats: sandbox.stats,
       model,

@@ -153,6 +153,9 @@ export function createPhaseObserver(stack, resourceIntervalMs) {
     const samples = [];
     const observations = new Map();
     const pools = new Map();
+    const pgQueries = new Map();
+    const heartbeats = [];
+    const sseAuth = [];
     const modelBefore = { ...stack.modelStats };
     let peakSlots = stack.slots?.used ?? null;
     let samplingFailures = 0;
@@ -165,6 +168,20 @@ export function createPhaseObserver(stack, resourceIntervalMs) {
       if (event.kind === "slots") {
         if (event.atMs >= startedAt && event.atMs <= finishedAt)
           peakSlots = Math.max(peakSlots ?? 0, event.used);
+      } else if (event.kind === "heartbeat") {
+        if (event.atMs >= startedAt && event.atMs <= finishedAt) heartbeats.push(event);
+      } else if (event.kind === "sse_auth") {
+        if (event.atMs >= startedAt && event.atMs <= finishedAt) sseAuth.push(event);
+      } else if (event.kind === "pg_query") {
+        if (event.atMs < startedAt || event.atMs > finishedAt) return;
+        const poolName = event.name ?? "unknown";
+        if (!pgQueries.has(poolName)) pgQueries.set(poolName, new Map());
+        const byCategory = pgQueries.get(poolName);
+        const category = event.category ?? "other";
+        if (!byCategory.has(category)) byCategory.set(category, { durationMs: [], failed: 0 });
+        const bucket = byCategory.get(category);
+        bucket.durationMs.push(event.durationMs);
+        if (event.outcome === "failed") bucket.failed++;
       } else if (event.kind === "pool") {
         if (event.atMs < startedAt || event.atMs > finishedAt) return;
         if (!pools.has(event.name))
@@ -236,6 +253,14 @@ export function createPhaseObserver(stack, resourceIntervalMs) {
           samplingFailures,
           unflushedProcesses,
           failedDatabaseReads,
+          heartbeats,
+          sseAuth,
+          pgQueries: Object.fromEntries(
+            [...pgQueries].map(([poolName, byCategory]) => [
+              poolName,
+              Object.fromEntries(byCategory),
+            ]),
+          ),
         },
         mock429,
       };

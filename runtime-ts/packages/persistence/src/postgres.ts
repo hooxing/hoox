@@ -35,6 +35,138 @@ const schemaPattern = /^[a-z][a-z0-9_]{0,62}$/;
 const transactionDeadlines = new WeakMap<Pool, number>();
 const isolationLevels = new Set(["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]);
 const poolObservations = channel("hoox.postgres.pool");
+const queryObservations = channel("hoox.postgres.query");
+const observedClients = new WeakSet<PoolClient>();
+
+function classifyPostgresQuery(sql: string): string {
+  const normalized = sql.replace(/^\s+/u, "").slice(0, 512).toLowerCase();
+  if (
+    normalized.startsWith("begin") ||
+    normalized.startsWith("commit") ||
+    normalized.startsWith("rollback") ||
+    normalized.startsWith("savepoint") ||
+    normalized.startsWith("release ") ||
+    normalized.startsWith("select set_config(")
+  ) {
+    return "tx_control";
+  }
+  if (normalized.includes("run_claims")) {
+    if (normalized.includes("expires_at") && normalized.includes("update"))
+      return "heartbeat_renew";
+    return "run_claim";
+  }
+  if (normalized.includes("run_dispatch_outbox")) return "dispatch_claim";
+  if (normalized.includes("worker_tenant_assignments")) return "tenant_assignment";
+  if (normalized.includes("run_events")) {
+    return normalized.startsWith("insert") ? "run_events_write" : "run_events_read";
+  }
+  if (
+    normalized.includes("api_keys") ||
+    normalized.includes("end_users") ||
+    normalized.includes("memberships")
+  ) {
+    return "auth_lookup";
+  }
+  if (normalized.includes("thread_sandbox") || normalized.includes("sandbox_")) {
+    return "sandbox_state";
+  }
+  if (
+    normalized.includes("thread_context") ||
+    normalized.includes("thread_inputs") ||
+    normalized.includes("tool_observations")
+  ) {
+    return "thread_context";
+  }
+  if (
+    normalized.includes("tombstone") ||
+    normalized.includes("retention") ||
+    normalized.includes("blob_objects")
+  ) {
+    return "scheduler_cleanup";
+  }
+  if (
+    normalized.startsWith("select") &&
+    normalized.includes("from runs") &&
+    normalized.includes("status") &&
+    !normalized.includes("join")
+  ) {
+    return "cancel_check";
+  }
+  if (
+    normalized.includes("runs") ||
+    normalized.includes("thread_execution_heads") ||
+    normalized.includes("thread_follow_up_queue") ||
+    normalized.includes("execution_attempts")
+  ) {
+    return "run_state";
+  }
+  return "other";
+}
+
+function queryTextFromArgs(config: unknown): string | undefined {
+  if (typeof config === "string") return config;
+  if (typeof config === "object" && config !== null && "text" in config) {
+    const text = (config as { text?: unknown }).text;
+    if (typeof text === "string") return text;
+  }
+  return undefined;
+}
+
+function installQueryObserver(client: PoolClient, poolName: string): void {
+  if (observedClients.has(client)) return;
+  observedClients.add(client);
+  const original = client.query.bind(client) as (...args: unknown[]) => unknown;
+  const wrapped = (config: unknown, values?: unknown, callback?: unknown): unknown => {
+    if (!queryObservations.hasSubscribers) return original(config, values, callback);
+    const text = queryTextFromArgs(config);
+    if (text === undefined) return original(config, values, callback);
+    const category = classifyPostgresQuery(text);
+    const atMs = Date.now();
+    const start = performance.now();
+    const publish = (outcome: "ok" | "failed") =>
+      queryObservations.publish({
+        name: poolName,
+        category,
+        atMs,
+        durationMs: performance.now() - start,
+        outcome,
+      });
+    if (typeof values === "function") {
+      const cb = values as (err: unknown, result: unknown) => void;
+      return original(config, (err: unknown, result: unknown) => {
+        publish(err ? "failed" : "ok");
+        cb(err, result);
+      });
+    }
+    if (typeof callback === "function") {
+      const cb = callback as (err: unknown, result: unknown) => void;
+      return original(config, values, (err: unknown, result: unknown) => {
+        publish(err ? "failed" : "ok");
+        cb(err, result);
+      });
+    }
+    const result = original(config, values, callback);
+    if (
+      result !== null &&
+      typeof result === "object" &&
+      "then" in result &&
+      typeof (result as Promise<unknown>).then === "function"
+    ) {
+      return (result as Promise<unknown>).then(
+        (value) => {
+          publish("ok");
+          return value;
+        },
+        (error: unknown) => {
+          publish("failed");
+          throw error;
+        },
+      );
+    }
+    return result;
+  };
+  (client as unknown as { query: typeof wrapped }).query = wrapped;
+}
 
 type PoolConnectCallback = Parameters<Pool["connect"]>[0];
 
@@ -146,7 +278,10 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
         : []),
     ].join(" "),
   };
-  const pool = poolObservations.hasSubscribers ? new ObservedPool(config) : new Pool(config);
+  const pool =
+    poolObservations.hasSubscribers || queryObservations.hasSubscribers
+      ? new ObservedPool(config)
+      : new Pool(config);
   if (options.transactionDeadlineMs !== undefined)
     transactionDeadlines.set(
       pool,
@@ -154,6 +289,10 @@ export function createPostgresPool(options: PostgresPoolOptions): Pool {
     );
   if (options.preparedStatements) {
     pool.on("connect", (client) => installPreparedStatementCache(client));
+  }
+  if (queryObservations.hasSubscribers) {
+    const poolName = config.application_name ?? "hoox";
+    pool.on("connect", (client) => installQueryObserver(client, poolName));
   }
   // pg 的空闲连接错误若没有监听器会变成进程级未捕获错误；回调仍只收到脱敏后的稳定错误。
   pool.on("error", (error) => {

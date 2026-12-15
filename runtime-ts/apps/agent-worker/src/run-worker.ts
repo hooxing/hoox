@@ -101,6 +101,7 @@ import {
   reportWorkspaceVerifyFailure,
   validateWorkspaceCandidate,
 } from "./run-worker-workspace-failures.js";
+import { workerObservations } from "./telemetry/observations.js";
 import type { WorkerTelemetry } from "./telemetry/runtime.js";
 
 export interface RunWorkerOptions {
@@ -464,12 +465,33 @@ export class RunWorker {
       },
     );
     let heartbeatInFlight: Promise<void> | undefined;
+    let nextHeartbeatExpectedAtMs = Date.now() + this.#heartbeatMs;
     const heartbeat = this.dependencies.clock.startHeartbeat(this.#heartbeatMs, () => {
       if (heartbeatInFlight) return heartbeatInFlight;
+      const firedAtMs = Date.now();
+      const expectedAtMs = nextHeartbeatExpectedAtMs;
+      nextHeartbeatExpectedAtMs = Math.max(firedAtMs, expectedAtMs) + this.#heartbeatMs;
+      const scheduledDelayMs = Math.max(0, firedAtMs - expectedAtMs);
+      const laneRequestedAt = performance.now();
       const task = (async () => {
         await context.durableLane.run(async () => {
           if (context.stopped) return;
+          const laneEnteredAt = performance.now();
           const stopped = await this.renewHeartbeatWithUnavailableRetry(context);
+          const finishedAt = performance.now();
+          if (workerObservations.hasSubscribers) {
+            workerObservations.publish({
+              kind: "heartbeat",
+              runId: context.scope.runId,
+              attemptId: context.attemptId,
+              atMs: Date.now(),
+              scheduledDelayMs,
+              laneWaitMs: laneEnteredAt - laneRequestedAt,
+              renewDurationMs: finishedAt - laneEnteredAt,
+              totalMs: scheduledDelayMs + (finishedAt - laneRequestedAt),
+              outcome: stopped ?? "renewed",
+            });
+          }
           if (stopped !== undefined) context.stopped = stopped;
         });
         if (context.stopped) await requestAbort().catch(() => undefined);

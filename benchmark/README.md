@@ -25,8 +25,9 @@ node benchmark/main.mjs --suite load --arrival-rate 25 --output .tmp/benchmark/a
 node benchmark/main.mjs --suite load --steps 1 --count 4 --faults 429,503,drop,ok --output .tmp/benchmark/faults
 ```
 
-- `--suite load` 默认纯对话。`--scenario chat|fifo|tool|sandbox|sandbox-artifact|long|mixed` 选择场景。FIFO 使用一批同 Thread 的提交，`--count` 默认 3。`sandbox-artifact` 逐条验证发布文件的名称和字节，另记内容验证延迟。
-- `long` 在一个 Run 内执行 12 轮 `todo_write`，每轮模型额外等待 25 秒，断言全部工具回执及 SSE 续连。可用 `--steps 2 --count 2 --timeout-ms 660000` 采样。`mixed` 使用至少 11 槽的定时闭环，前六槽为同一终端用户、每对共享一个 Thread，随后一个槽执行长任务，其余槽按纯对话、纯对话、工具、沙箱交付循环分配。混合预热期间长任务槽空闲。
+- `--suite load` 默认纯对话。`--scenario chat|fifo|tool|sandbox|sandbox-artifact|long|long-context|mixed` 选择场景。FIFO 使用一批同 Thread 的提交，`--count` 默认 3。`sandbox-artifact` 逐条验证发布文件的名称和字节，另记内容验证延迟。
+- `long` 在一个 Run 内执行 12 轮 `todo_write`，每轮模型额外等待 25 秒，断言全部工具回执及 SSE 续连。传入 `--long-turn-wait-ms <ms>`（如 30000 或 120000）时改为 2 轮 `todo_write` 加 1 轮最终回复且每轮首分片前静默等待该时长，用于固定长任务并发矩阵。`long-context` 携带约 24 KiB 固定长上下文并执行 2 轮工具调用。`mixed` 使用至少 11 槽的定时闭环，前六槽为同一终端用户、每对共享一个 Thread，随后一个槽执行长任务，其余槽按纯对话、纯对话、工具、沙箱交付循环分配。混合预热期间长任务槽空闲。
+- `--worker-slots` 设置单 Worker 并发槽位（默认 20，受当前产品配置上限约束）。`--observe-mode sse|poll` 默认 `sse`；`poll` 关闭 SSE 订阅改用 Run 快照轮询并在终态后分页读取事件，用于无订阅对照。`--sse-disconnect-limit` 调整非 renew 断连重试次数（默认 3），`--diagnose-exits` 输出子进程退出与异常分类。
 - 闭环档默认 `--steps 1,2,5,10,20,40`，每槽预建一个 Thread，同槽完成上一条后才发起下一条。各档默认预热 `--warmup-seconds 60`、测量 `--measure-seconds 180`，随后排空。`--count` 以条数结束测量，默认跳过预热。改变测量时长时，同一 Thread 的历史会随提交数增长。
 - `--workers` 默认为 1。每 Worker 20 槽并共用本轮数据库、模型及沙箱。池取连接分布汇总各 Worker，等待者峰值按单池采集。
 - 用 `--runs-per-thread 40` 每 40 次提交轮换 Thread，限制容量测量中的上下文增长。共享同一 Thread 的槽共同计数并复用轮换结果。浸泡使用单个定时档，例如 `--arrival-rate 10 --measure-seconds 3600 --drain-seconds 300 --runs-per-thread 40`。`--drain-seconds` 在测量及撤压窗口每 15 秒记录各 Node 进程 RSS、heap 和基准数据库连接状态。撤压观测从待测 Run 排空和观测数据关联完成后开始。
@@ -65,7 +66,7 @@ node benchmark/main.mjs --suite recovery --output .tmp/benchmark/recovery
 - `databaseTimingsMs` 以数据库中的入队、激活、Outbox 首次创建和 Attempt 首次领取计算分段。最近的重投就绪时刻仍早于首次领取时，另报首次就绪至重投就绪、重投就绪至领取。`dispatchAttempts` 统计 Outbox 领取次数，`claimFailures` 记录领取事务的固定错误类别。后续 Attempt 间隔从上一次结束算起，可能包含退避或失联恢复。事件交付通过 SSE 的 Attempt 与序号找回 `pg_xact_commit_timestamp`，以数据库提交至客户端收到帧计时。缺值记为 `null`，保留有符号的跨进程差值及采样窗口内的时钟差上界。
 - `modelCalls` 逐次记录 Provider 流开始至结束，以及流解析器收到首个非空正文的偏移。`stages` 记录启动、持久化、Sandbox 准备与工具等阶段。Sandbox 从准备到 Workspace 就绪按冷创建、暂停恢复或运行中交接归类；同一 Run 内相同阶段先求和再算分位数，嵌套阶段可能重叠。
 - `systemTimingsMs` 从每条 Run 的客户端首字或终态耗时扣除窗口内模型区间的并集。首字对应的模型调用只扣至上游首正文，前序模型调用仍计入。终态另报扣除工具执行、Sandbox 创建和连接区间的内部耗时。缺少必要的 Attempt 观测或终态时保留空样本。
-- `summary.json` 的 `capacity` 按 100 ms 记录 Thread、就绪与延迟 Dispatch、执行中 Run、活跃 Thread 和 SSE，并汇总测量至排空的队深、最老排队时长及 Worker 槽位峰值。PG 池取连接耗时含新连接建立；池满时无空闲连接的样本另报。`saturation` 分列公共 API 429、Provider 解析后的 429 与配额错误、模拟上游实际发出的 429 以及沙箱错误事件。一次 Run 可发生多次错误。
+- `summary.json` 的 `capacity` 按 100 ms 记录 Thread、就绪与延迟 Dispatch、执行中 Run、已过期未释放租约、最小租约余量、活跃 Thread 和 SSE，并汇总测量至排空的队深、最老排队时长及 Worker 槽位峰值。PG 池取连接耗时含新连接建立；池满时无空闲连接的样本另报，并按静态查询类别汇总 `postgresQueries` 次数与分位数。`heartbeats` 分解预定延迟、durable lane 排队、续租提交与总耗时；`sseAuth` 汇总 SSE 授权耗时；`reliability` 汇总重复 Attempt、过期租约峰值、最小租约余量与 SSE 游标连续性；`resourceSummary` 汇总 Worker/API 峰值与降压后 RSS、CPU、事件循环延迟、原生 PostgreSQL 进程树 CPU 及锁等待峰值。`saturation` 分列公共 API 429、Provider 解析后的 429 与配额错误、模拟上游实际发出的 429 以及沙箱错误事件。一次 Run 可发生多次错误。
 
 四份文件共用 `schemaVersion: 1`。时间戳为 UTC ISO 8601，区间用毫秒，CPU 用微秒。缺失值为 `null`，结果只保存合成场景、关联摘要、状态和计量数据。
 

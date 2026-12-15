@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
   createModels,
   fauxAssistantMessage,
@@ -3925,6 +3926,111 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       ),
     );
     expect(active.rows[0]?.active_count).toBe("1");
+  });
+
+  it.each(["runs", "inputs"] as const)(
+    "并发提交 %s 等待 execution head 时允许 Worker 校验 Thread 外键",
+    async (entry) => {
+      const f = await serialQueueFixture(`thread-fk-${entry}-${suffix}`);
+      const makeRun = (label: string) =>
+        createRun({
+          id: runId(`thread-fk-${entry}-${label}-${suffix}`),
+          thread: f.thread,
+          now: f.thread.createdAt,
+        });
+      const creation = new PgRunDispatchCreation(runtime);
+      await expect(
+        creation.createQueuedRun({
+          scope: f.tenantScope,
+          thread: f.thread,
+          run: makeRun("active"),
+          inputText: "当前任务",
+          idempotency: { key: "active-run", requestHash: requestDigest("active") },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+
+      const input = {
+        scope: f.tenantScope,
+        thread: f.thread,
+        inputText: "后续任务",
+        idempotency: { key: "follow-up", requestHash: requestDigest("follow-up") },
+      };
+      const followUp = makeRun("follow-up");
+      let submit: Promise<unknown> | undefined;
+      try {
+        await withTenantTransaction(runtime, f.tenantScope, async (worker) => {
+          await worker.query(
+            `SELECT 1 FROM thread_execution_heads WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE`,
+            [f.tenant.id, f.thread.id],
+          );
+          const { rows } = await worker.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+          const pid = rows[0]?.pid;
+          if (pid === undefined) throw new Error("无法获取 Worker 事务 PID");
+          submit =
+            entry === "runs"
+              ? creation.createQueuedRun({ ...input, run: followUp })
+              : new PgThreadInputRouting(runtime).submit({
+                  ...input,
+                  fallbackRun: followUp,
+                  attachments: [],
+                  mode: "follow_up",
+                  fallbackToFollowUp: true,
+                });
+          await expect
+            .poll(async () => {
+              const { rows } = await admin.query<{ blocked: boolean }>(
+                `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked`,
+                [pid],
+              );
+              return rows[0]?.blocked;
+            })
+            .toBe(true);
+          // 外键检查同样取得 KEY SHARE。NOWAIT 直接检出会形成循环等待的锁模式。
+          await worker.query(
+            `SELECT 1 FROM threads WHERE tenant_id=$1 AND id=$2 FOR KEY SHARE NOWAIT`,
+            [f.tenant.id, f.thread.id],
+          );
+        });
+      } finally {
+        if (submit !== undefined)
+          await expect(submit).resolves.toMatchObject({
+            outcome: entry === "runs" ? "created" : "accepted",
+          });
+      }
+    },
+  );
+
+  it("PG 池观测区分排队与普通取连接并保留查询结果", async () => {
+    const observations: unknown[] = [];
+    const listener = (event: unknown) => observations.push(event);
+    subscribe("hoox.postgres.pool", listener);
+    const pool = createPostgresPool({
+      connectionString: runtimeConnectionString,
+      applicationName: "hoox-test-pool-observation",
+      maxConnections: 1,
+    });
+    try {
+      const client = await pool.connect();
+      const pending = pool.query("SELECT 1 AS value");
+      client.release();
+      await expect(pending).resolves.toMatchObject({ rows: [{ value: 1 }] });
+      expect(observations).toEqual([
+        expect.objectContaining({
+          queued: false,
+          outcome: "acquired",
+          durationMs: expect.any(Number),
+        }),
+        expect.objectContaining({ waiters: 1 }),
+        expect.objectContaining({
+          queued: true,
+          outcome: "acquired",
+          durationMs: expect.any(Number),
+        }),
+      ]);
+    } finally {
+      unsubscribe("hoox.postgres.pool", listener);
+      await pool.end();
+    }
   });
 
   it("阶段 3 在并发 head 写入时重试 auto steer，terminal fallback 保持原 input 顺序", async () => {

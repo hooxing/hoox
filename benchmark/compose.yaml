@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:17.12-alpine
-    command: ["postgres", "-c", "log_min_error_statement=panic"]
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "track_commit_timestamp=on"]
     environment:
       POSTGRES_DB: benchmark
       POSTGRES_USER: benchmark_admin

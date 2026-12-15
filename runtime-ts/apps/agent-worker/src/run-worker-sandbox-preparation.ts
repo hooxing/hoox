@@ -67,6 +67,7 @@ export interface SandboxPreparationInput<Result> {
 
 export class RunSandboxPreparation<Result> {
   #sandbox: SandboxSessionRef | undefined;
+  #source: Extract<ThreadSandboxAcquisition, { readonly outcome: "ready" }>["source"] | undefined;
   #resourceFilesystemMounted = false;
   #preparation: Promise<SandboxSessionRef> | undefined;
   #failureResult: Result | undefined;
@@ -111,7 +112,17 @@ export class RunSandboxPreparation<Result> {
       return this.#sandbox;
     }
     context.sandboxPreparation = "pending";
-    this.#preparation = this.#prepare(preparationTiming).finally(() => {
+    this.#preparation = measureExecutionPhase(
+      preparationTiming && {
+        record: (span) =>
+          preparationTiming.record({
+            ...span,
+            ...(this.#source === undefined ? {} : { sandboxSource: this.#source }),
+          }),
+      },
+      "sandbox_prepare",
+      () => this.#prepare(preparationTiming),
+    ).finally(() => {
       if (context.sandboxPreparation === "pending") delete context.sandboxPreparation;
     });
     return await this.#preparation;
@@ -291,6 +302,7 @@ export class RunSandboxPreparation<Result> {
     acquisition: Extract<ThreadSandboxAcquisition, { readonly outcome: "ready" }>,
   ): void {
     this.#sandbox = acquisition.session;
+    this.#source = acquisition.source;
     this.#resourceFilesystemMounted = acquisition.resourceFilesystemMounted;
     this.input.context.threadSandboxLease = acquisition.lease;
   }
@@ -348,6 +360,7 @@ export class RunSandboxPreparation<Result> {
       throw new Error("Sandbox acquire 失败");
     }
     this.#sandbox = acquisition.session;
+    this.#source = "cold_created";
     this.#resourceFilesystemMounted = true;
     return true;
   }

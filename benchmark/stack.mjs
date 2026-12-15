@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { bootstrapDatabase, integrationIdentity } from "./database.mjs";
+import { bootstrapDatabase, createDatabaseObserver, integrationIdentity } from "./database.mjs";
 import { modelId, startMockOpenAi } from "./mock-openai.mjs";
 import { startSandboxStandIn } from "./sandbox-standin.mjs";
 
@@ -202,6 +202,8 @@ async function nativeStorage(paths, credentials, cleanup) {
       root,
       "-c",
       "log_min_error_statement=panic",
+      "-c",
+      "track_commit_timestamp=on",
     ],
     localEnvironment,
     cleanup,
@@ -288,6 +290,8 @@ export async function withStack(options, use) {
       credentials.pg,
       secret,
     );
+    const database = createDatabaseObserver(storage.pgPort, credentials.pg);
+    cleanup.push(() => database.close());
     const model = await startMockOpenAi(options.model);
     cleanup.push(() => model.close());
     const sandboxKey = secret();
@@ -392,9 +396,53 @@ export async function withStack(options, use) {
         THREAD_SANDBOX_RETENTION_SCHEDULER_ENABLED: "true",
       }),
     ];
+    const observers = new Set();
+    let slots = null;
+    for (const { child } of services) {
+      child.on("message", (message) => {
+        if (Array.isArray(message?.observations)) {
+          for (const observation of message.observations) {
+            if (observation.kind === "slots") slots = observation;
+            for (const observer of observers) observer(observation);
+          }
+        }
+      });
+    }
     await Promise.all(services.map(waitForService));
+    let checkpoint = 0;
+    const flushObservations = async () => {
+      const request = ++checkpoint;
+      const acknowledgements = await Promise.all(
+        services.map(
+          ({ child, finished }) =>
+            new Promise((resolve) => {
+              function done(flushed) {
+                clearTimeout(timer);
+                child.off("message", receive);
+                resolve(flushed);
+              }
+              function receive(message) {
+                if (message?.checkpoint === request) done(true);
+              }
+              const timer = setTimeout(done, 1_000, false);
+              child.on("message", receive);
+              child.send({ checkpoint: request }, (error) => {
+                if (error) done(false);
+              });
+              void finished.then(() => done(false));
+            }),
+        ),
+      );
+      return acknowledgements.filter((flushed) => !flushed).length;
+    };
     await use({
       api: { origin, apiKey },
+      database,
+      flushObservations,
+      observers,
+      get slots() {
+        return slots;
+      },
       versions: {
         pg: pgVersion,
         migration: migrationVersion,

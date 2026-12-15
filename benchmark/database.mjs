@@ -30,9 +30,12 @@ const roles = [
 
 export const integrationIdentity = { userId: "bench-owner", tenantId: "bench-integrations" };
 
+const adminConnection = (port, password) =>
+  `postgresql://benchmark_admin:${password}@127.0.0.1:${port}/benchmark`;
+
 export async function bootstrapDatabase(port, adminPassword, secret) {
   const urlFor = (role, password) => `postgresql://${role}:${password}@127.0.0.1:${port}/benchmark`;
-  const admin = createPostgresPool({ connectionString: urlFor("benchmark_admin", adminPassword) });
+  const admin = createPostgresPool({ connectionString: adminConnection(port, adminPassword) });
   const security = { schema: "agent_runtime" };
   const credentials = [];
   const environment = { DATABASE_SCHEMA: security.schema };
@@ -107,4 +110,73 @@ export async function bootstrapDatabase(port, adminPassword, secret) {
   } finally {
     await persistence.close();
   }
+}
+
+export function createDatabaseObserver(port, password) {
+  const pool = createPostgresPool({
+    connectionString: adminConnection(port, password),
+    schema: "agent_runtime",
+    applicationName: "hoox-bench-observer",
+    maxConnections: 1,
+    statementTimeoutMs: 1000,
+  });
+  const read = (query, values) =>
+    withTransaction(pool, (client) => client.query(query, values), { readOnly: true });
+  return {
+    async snapshot() {
+      const before = Date.now();
+      const { rows } = await read(`
+        SELECT extract(epoch FROM statement_timestamp()) * 1000 AS "atMs",
+               (SELECT count(*)::int FROM thread_follow_up_queue WHERE state='queued') AS "threadQueueDepth",
+               (SELECT extract(epoch FROM statement_timestamp()-min(created_at))*1000
+                  FROM thread_follow_up_queue WHERE state='queued') AS "oldestThreadQueuedMs",
+               (SELECT count(*)::int FROM run_dispatch_outbox
+                 WHERE state='ready' AND next_attempt_at<=statement_timestamp()) AS "readyDispatchDepth",
+               (SELECT extract(epoch FROM statement_timestamp()-min(next_attempt_at))*1000
+                  FROM run_dispatch_outbox WHERE state='ready' AND next_attempt_at<=statement_timestamp()) AS "oldestReadyDispatchMs",
+               (SELECT count(*)::int FROM run_dispatch_outbox
+                 WHERE state='ready' AND next_attempt_at>statement_timestamp()) AS "delayedDispatchDepth",
+               (SELECT count(*)::int FROM runs WHERE status='running') AS "runningRuns",
+               (SELECT count(DISTINCT (tenant_id,thread_id))::int FROM runs
+                 WHERE status IN ('queued','running','waiting')) AS "activeThreads"`);
+      const after = Date.now();
+      const sample = Object.fromEntries(
+        Object.entries(rows[0]).map(([key, value]) => [key, value === null ? null : Number(value)]),
+      );
+      return {
+        ...sample,
+        clockDifferenceBoundMs: Math.max(
+          Math.abs(sample.atMs - before),
+          Math.abs(after - sample.atMs),
+        ),
+      };
+    },
+    async runFacts(targets) {
+      if (targets.length === 0) return [];
+      const { rows } = await read(
+        `SELECT target."runId", run.created_at::text AS "createdAt", queue.created_at::text AS "queuedAt",
+                queue.activated_at::text AS "activatedAt", dispatch.created_at::text AS "dispatchReadyAt",
+                attempts.items AS attempts,
+                pg_xact_commit_timestamp(first_event.xmin)::text AS "firstEventCommittedAt",
+                pg_xact_commit_timestamp(first_text.xmin)::text AS "firstTextCommittedAt"
+           FROM jsonb_to_recordset($1) AS target("runId" text, "firstEventAttempt" text,
+                "firstEventSequence" bigint, "firstTextAttempt" text, "firstTextSequence" bigint)
+           JOIN runs run ON run.id=target."runId"
+           LEFT JOIN thread_follow_up_queue queue ON queue.tenant_id=run.tenant_id AND queue.run_id=run.id
+           LEFT JOIN run_dispatch_outbox dispatch ON dispatch.tenant_id=run.tenant_id AND dispatch.run_id=run.id
+           LEFT JOIN LATERAL (
+             SELECT jsonb_agg(jsonb_build_object('id',attempt_id,'claimedAt',created_at,
+                       'finishedAt',finished_at,'status',status) ORDER BY created_at, attempt_id) AS items
+               FROM execution_attempts WHERE tenant_id=run.tenant_id AND run_id=run.id
+           ) attempts ON true
+           LEFT JOIN run_events first_event ON first_event.tenant_id=run.tenant_id
+                AND first_event.attempt_id=target."firstEventAttempt" AND first_event.sequence=target."firstEventSequence"
+           LEFT JOIN run_events first_text ON first_text.tenant_id=run.tenant_id
+                AND first_text.attempt_id=target."firstTextAttempt" AND first_text.sequence=target."firstTextSequence"`,
+        [JSON.stringify(targets)],
+      );
+      return rows;
+    },
+    close: () => pool.end(),
+  };
 }

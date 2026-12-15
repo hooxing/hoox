@@ -16,6 +16,119 @@ export function distribution(values) {
   };
 }
 
+const databaseFields = {
+  threadQueue: "Thread 排队",
+  dispatchToFirstClaim: "Dispatch → 首次领取",
+  firstClaimToFirstEventCommit: "首次领取 → 首事件提交",
+  firstPersistedEventToClient: "首事件提交 → 客户端",
+  firstPersistedTextToClient: "首正文提交 → 客户端",
+  runCreatedToTerminal: "PG 创建 → 终态",
+  betweenAttempts: "Attempt 间等待",
+};
+const capacityFields = [
+  "threadQueueDepth",
+  "oldestThreadQueuedMs",
+  "readyDispatchDepth",
+  "oldestReadyDispatchMs",
+  "delayedDispatchDepth",
+  "runningRuns",
+  "activeThreads",
+  "sseConnections",
+  "workerSlotsUsed",
+  "workerSlotLimit",
+  "clockDifferenceBoundMs",
+];
+
+function summarizeObservations(measure) {
+  const { samples, capacity } = measure;
+  const models = samples.flatMap((sample) => sample.modelCalls ?? []);
+  const stages = new Map();
+  for (const sample of samples) {
+    const attributed = new Map();
+    for (const { group, phase, durationMs, sandboxSource } of sample.stages ?? []) {
+      const name = [group, phase, sandboxSource].filter(Boolean).join(".");
+      attributed.set(name, (attributed.get(name) ?? 0) + durationMs);
+    }
+    for (const [name, durationMs] of attributed) {
+      if (!stages.has(name)) stages.set(name, []);
+      stages.get(name).push(durationMs);
+    }
+  }
+  return {
+    databaseTimingsMs: Object.fromEntries(
+      Object.keys(databaseFields).map((key) => [
+        key,
+        distribution(samples.flatMap((sample) => sample.databaseTimingsMs?.[key] ?? [])),
+      ]),
+    ),
+    systemTimingsMs: Object.fromEntries(
+      ["toFirstText", "toTerminal", "toTerminalExcludingToolAndSandbox"].map((key) => [
+        key,
+        distribution(samples.map((sample) => sample.systemTimingsMs?.[key])),
+      ]),
+    ),
+    upstreamTimingsMs: {
+      inference: distribution(models.map((model) => model.durationMs)),
+      firstText: distribution(models.map((model) => model.firstTextMs)),
+    },
+    stageTimingsMs: Object.fromEntries(
+      [...stages].map(([key, values]) => [key, distribution(values)]),
+    ),
+    capacity: capacity
+      ? {
+          sampleCount: capacity.samples.length,
+          samplingFailures: capacity.samplingFailures,
+          unflushedProcesses: capacity.unflushedProcesses,
+          failedDatabaseReads: capacity.failedDatabaseReads,
+          peakWorkerSlots: capacity.peakSlots,
+          gauges: Object.fromEntries(
+            capacityFields.map((key) => {
+              const values = capacity.samples.map((sample) => sample[key]);
+              return [
+                key,
+                {
+                  ...distribution(values),
+                  max: values.reduce(
+                    (max, value) => (Number.isFinite(value) ? Math.max(max ?? value, value) : max),
+                    null,
+                  ),
+                },
+              ];
+            }),
+          ),
+          samples: capacity.samples,
+          postgresPools: Object.fromEntries(
+            Object.entries(capacity.pools).map(([name, pool]) => [
+              name,
+              {
+                acquireMs: distribution(pool.durationMs),
+                queuedAcquireMs: distribution(pool.queuedDurationMs),
+                peakWaiters: pool.peakWaiters,
+                failedAcquisitions: pool.failed,
+              },
+            ]),
+          ),
+        }
+      : null,
+    saturation: {
+      http429: samples.filter((sample) => sample.httpStatus === 429).length,
+      provider429: models.filter((model) => model.saturation === "provider_429").length,
+      providerQuota: models.filter((model) => model.saturation === "provider_quota").length,
+      upstreamMock429: measure.mock429 ?? null,
+      sandboxErrors: samples.reduce((count, sample) => count + (sample.sandboxErrors ?? 0), 0),
+      sandboxTerminalErrors: samples.reduce(
+        (count, sample) => count + (sample.sandboxTerminalErrors ?? 0),
+        0,
+      ),
+      sandboxToolErrors: samples.reduce(
+        (count, sample) => count + (sample.sandboxToolErrors ?? 0),
+        0,
+      ),
+      providerCalls: models.length,
+    },
+  };
+}
+
 function fifoPassed(samples) {
   return (
     samples.length > 1 &&
@@ -80,6 +193,19 @@ export function summarize(results, model, sandbox, smoke) {
             timingFields.every((key) => sample.timingsMs[key] !== null),
         )
       : null;
+    const observationsPassed =
+      smoke && measure.capacity
+        ? measure.capacity.samples.length > 0 &&
+          measure.capacity.unflushedProcesses === 0 &&
+          measure.capacity.failedDatabaseReads === 0 &&
+          samples.every(
+            (sample) =>
+              sample.databaseTimingsMs?.firstPersistedEventToClient != null &&
+              sample.databaseTimingsMs?.firstPersistedTextToClient != null &&
+              sample.systemTimingsMs?.toFirstText != null &&
+              sample.systemTimingsMs?.toTerminal != null,
+          )
+        : null;
     return {
       id: step.id,
       scenario: step.scenario,
@@ -114,10 +240,14 @@ export function summarize(results, model, sandbox, smoke) {
         ]),
       ),
       clientQueueMs: distribution(samples.map((sample) => sample.clientQueueMs)),
+      ...summarizeObservations(measure),
       assertions: {
         fifo,
         tool,
-        passed: [fifo, tool, smokePassed].includes(false) ? false : (fifo ?? tool ?? smokePassed),
+        observations: observationsPassed,
+        passed: [fifo, tool, smokePassed, observationsPassed].includes(false)
+          ? false
+          : (fifo ?? tool ?? smokePassed),
       },
     };
   });
@@ -153,6 +283,56 @@ export async function writeReport(directory, manifest, results, model, sandbox) 
     ...rows,
     "",
     "延迟列为 P50 / P95 / P99（样本数），单位 ms。* 表示 P99 样本少于 1,000。吞吐只统计测量窗口内成功的任务，延迟包含排空期间收到的样本。错误结果及各档窗口见 summary.json。",
+    "",
+    "## 分段延迟",
+    "",
+    "| 档位 | 阶段 | P50 / P95 / P99（样本数） |",
+    "| --- | --- | --- |",
+    ...summary.steps.flatMap((step) =>
+      [
+        ...Object.entries(databaseFields).map(([key, title]) => [
+          title,
+          step.databaseTimingsMs[key],
+        ]),
+        ["上游首正文", step.upstreamTimingsMs.firstText],
+        ["上游完整调用", step.upstreamTimingsMs.inference],
+        ["首字前系统开销", step.systemTimingsMs.toFirstText],
+        ["终态前系统开销", step.systemTimingsMs.toTerminal],
+        [
+          "终态前系统开销（扣除工具执行与沙箱创建/连接）",
+          step.systemTimingsMs.toTerminalExcludingToolAndSandbox,
+        ],
+        ...Object.entries(step.stageTimingsMs).filter(([key]) =>
+          /^(startup\.total|execution\.(runtime_persist|sandbox_prepare\..+|tool_execute))$/u.test(
+            key,
+          ),
+        ),
+      ]
+        .filter(([, values]) => values.sampleCount > 0)
+        .map(([title, values]) => `| ${step.id} | ${title} | ${formatDistribution(values)} |`),
+    ),
+    "",
+    "## 容量与饱和",
+    "",
+    "| 档位 | Thread 队深 / 最老 ms | Dispatch 就绪队深 / 最老 ms / 延迟队深 | Worker 已用 / 上限 | 执行中 Run / 活跃 Thread / SSE | HTTP 429 / 模型 429 / 配额 / 沙箱错误 |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...summary.steps
+      .filter((step) => step.capacity)
+      .map(({ id, capacity, saturation }) => {
+        const peak = (...keys) => keys.map((key) => capacity.gauges[key].max ?? "—").join(" / ");
+        return `| ${id} | ${peak("threadQueueDepth")} / ${rounded(capacity.gauges.oldestThreadQueuedMs.max)} | ${peak("readyDispatchDepth")} / ${rounded(capacity.gauges.oldestReadyDispatchMs.max)} / ${peak("delayedDispatchDepth")} | ${capacity.peakWorkerSlots ?? "—"} / ${peak("workerSlotLimit")} | ${peak("runningRuns", "activeThreads", "sseConnections")} | ${saturation.http429} / ${saturation.provider429} / ${saturation.providerQuota} / ${saturation.sandboxErrors} |`;
+      }),
+    "",
+    "| 档位 | PG 池 | 取连接 P95 ms（样本数） | 排队取连接 P95 ms（样本数） | 等待者峰值 | 取连接失败 |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...summary.steps.flatMap((step) =>
+      Object.entries(step.capacity?.postgresPools ?? {}).map(
+        ([name, pool]) =>
+          `| ${step.id} | ${name} | ${rounded(pool.acquireMs.p95)} (${pool.acquireMs.sampleCount}) | ${rounded(pool.queuedAcquireMs.p95)} (${pool.queuedAcquireMs.sampleCount}) | ${pool.peakWaiters} | ${pool.failedAcquisitions} |`,
+      ),
+    ),
+    "",
+    "容量表为测量与排空期间峰值。队列和连接数按间隔采样，Worker 槽位峰值和 PG 等待者峰值通过状态变化记录。时钟误差上界、采样失败、沙箱细分阶段及模拟上游实际 429 次数见 summary.json。",
     "",
   ].join("\n");
   const samples = results.flatMap(({ warmup, measure }) => [

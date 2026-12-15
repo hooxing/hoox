@@ -18,6 +18,7 @@ const validStatus = (status) =>
   status === "queued" ||
   status === "waiting";
 const expectedTool = { tool: "todo_write", sandbox: "exec_command" };
+export const observationKeys = Symbol("本地观测关联键");
 
 class HttpFailure extends Error {
   constructor(status) {
@@ -90,20 +91,24 @@ export async function* sseFrames(body) {
   }
 }
 
-async function observe(client, path, user, signal, start, sample) {
+async function observe(client, path, user, signal, start, sample, streams) {
   let cursor;
   let disconnects = 0;
   const attempts = new Set();
   while (!signal.aborted) {
     let renew = false;
+    let connected = false;
     try {
       const response = await client(`${path}/events/stream`, user, signal, undefined, cursor);
       if (!response.ok || !response.body) {
         await response.body?.cancel();
         throw new HttpFailure(response.status);
       }
+      connected = true;
+      streams.active++;
       for await (const frame of sseFrames(response.body)) {
         const time = elapsed(start);
+        const receivedAt = Date.now();
         sample.timingsMs.firstSseFrameMs ??= time;
         if (frame.event === "end") {
           renew = JSON.parse(frame.data).reason === "renew";
@@ -116,7 +121,10 @@ async function observe(client, path, user, signal, start, sample) {
           throw new Error("无效 Run 事件帧");
         if (page.attemptId) attempts.add(page.attemptId);
         sample.observedAttempts = attempts.size;
-        if (page.items.length > 0) sample.timingsMs.firstPersistedEventMs ??= time;
+        if (page.items.length > 0 && sample.timingsMs.firstPersistedEventMs === null) {
+          sample.timingsMs.firstPersistedEventMs = time;
+          sample[observationKeys].firstEvent = [page.attemptId, page.items[0].sequence, receivedAt];
+        }
         for (const item of page.items) {
           if (item.type === "agent.started") {
             sample.firstExecutionEventAt ??= item.occurredAt;
@@ -126,7 +134,10 @@ async function observe(client, path, user, signal, start, sample) {
             typeof item.payload?.delta === "string" &&
             item.payload.delta.length > 0
           ) {
-            sample.timingsMs.firstTextDeltaMs ??= time;
+            if (sample.timingsMs.firstTextDeltaMs === null) {
+              sample.timingsMs.firstTextDeltaMs = time;
+              sample[observationKeys].firstText = [page.attemptId, item.sequence, receivedAt];
+            }
           }
           if (
             item.type === "tool.completed" &&
@@ -153,6 +164,8 @@ async function observe(client, path, user, signal, start, sample) {
       }
     } catch (error) {
       if (signal.aborted || (error instanceof HttpFailure && error.status < 500)) throw error;
+    } finally {
+      if (connected) streams.active--;
     }
     disconnects = renew ? 0 : disconnects + 1;
     if (disconnects >= 3) return;
@@ -162,7 +175,7 @@ async function observe(client, path, user, signal, start, sample) {
   signal.throwIfAborted();
 }
 
-async function submit(client, lane, step, phase, scheduled, posted, signal) {
+async function submit(client, lane, step, phase, scheduled, posted, signal, streams) {
   const deadline = AbortSignal.timeout(step.timeoutMs);
   const requestSignal = AbortSignal.any([signal, deadline]);
   const path = `/v1/threads/${encodeURIComponent(lane.thread)}/runs`;
@@ -194,6 +207,7 @@ async function submit(client, lane, step, phase, scheduled, posted, signal) {
     sseReconnects: 0,
     usage: null,
     toolSucceeded: expectedTool[step.scenario] ? false : null,
+    [observationKeys]: {},
   };
   try {
     const response = await client(path, lane.user, requestSignal, { input: inputs[step.scenario] });
@@ -204,6 +218,7 @@ async function submit(client, lane, step, phase, scheduled, posted, signal) {
     sample.accepted = true;
     sample.initialRunStatus = run.status;
     sample.run = fingerprint(run.id);
+    sample[observationKeys].runId = run.id;
     posted?.();
     await observe(
       client,
@@ -212,6 +227,7 @@ async function submit(client, lane, step, phase, scheduled, posted, signal) {
       requestSignal,
       start,
       sample,
+      streams,
     );
   } catch (error) {
     if (sample.timingsMs.terminalMs === null) {
@@ -228,7 +244,7 @@ async function submit(client, lane, step, phase, scheduled, posted, signal) {
   return sample;
 }
 
-async function runPhase({ client, lanes, step, phase, durationMs, count, signal }) {
+async function runPhase({ client, lanes, step, phase, durationMs, count, signal, streams }) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const end = start + durationMs;
@@ -241,7 +257,7 @@ async function runPhase({ client, lanes, step, phase, durationMs, count, signal 
     phaseStart: start,
   });
   const send = async (lane, scheduled, posted) => {
-    const sample = await submit(client, lane, step, phase, scheduled, posted, signal);
+    const sample = await submit(client, lane, step, phase, scheduled, posted, signal, streams);
     samples.push(sample);
   };
 
@@ -296,7 +312,8 @@ async function runPhase({ client, lanes, step, phase, durationMs, count, signal 
   };
 }
 
-export async function runStep(client, step, signal) {
+export async function runStep(client, step, signal, observePhase = (_streams, run) => run()) {
+  const streams = { active: 0 };
   const laneCount = step.scenario === "fifo" ? 1 : step.lanes;
   async function createLane(index) {
     // 每个负载槽位有独立的个人空间。同 Thread 场景只使用一个槽位。
@@ -324,24 +341,30 @@ export async function runStep(client, step, signal) {
   }
   const warmup =
     step.warmupMs > 0
-      ? await runPhase({
-          client,
-          lanes,
-          step,
-          phase: "warmup",
-          durationMs: step.warmupMs,
-          count: null,
-          signal,
-        })
+      ? await observePhase(streams, () =>
+          runPhase({
+            client,
+            lanes,
+            step,
+            phase: "warmup",
+            durationMs: step.warmupMs,
+            count: null,
+            signal,
+            streams,
+          }),
+        )
       : null;
-  const measure = await runPhase({
-    client,
-    lanes,
-    step,
-    phase: "measure",
-    durationMs: step.durationMs,
-    count: step.count,
-    signal,
-  });
+  const measure = await observePhase(streams, () =>
+    runPhase({
+      client,
+      lanes,
+      step,
+      phase: "measure",
+      durationMs: step.durationMs,
+      count: step.count,
+      signal,
+      streams,
+    }),
+  );
   return { step, warmup, measure };
 }

@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createPublicClient, runStep } from "./load-driver.mjs";
 import { modelId } from "./mock-openai.mjs";
+import { capacityIntervalMs, createPhaseObserver } from "./observations.mjs";
 import { writeReport } from "./report.mjs";
 import { inputs, scenarioVersion } from "./scenarios.mjs";
 import { withStack } from "./stack.mjs";
@@ -178,6 +179,7 @@ async function main() {
           memory: false,
           compaction: false,
           telemetrySampleRate: 0,
+          observations: { capacityIntervalMs, postgresCommitTimestamps: true },
           model: { protocol: "openai-completions", id: modelId, ...config.model },
           sandbox: {
             provider: "cube-stand-in",
@@ -195,6 +197,7 @@ async function main() {
         steps: config.steps,
       };
       const client = createPublicClient(stack.api);
+      const observePhase = createPhaseObserver(stack);
       const results = [];
       let runFailure = false;
       const cpuStart = process.cpuUsage();
@@ -202,7 +205,7 @@ async function main() {
         for (const step of config.steps) {
           if (controller.signal.aborted) break;
           console.log(`运行 ${step.id}`);
-          results.push(await runStep(client, step, controller.signal));
+          results.push(await runStep(client, step, controller.signal, observePhase));
         }
       } catch {
         runFailure = true;

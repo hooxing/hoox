@@ -1118,9 +1118,7 @@ async function assembleWorkerRuntime(
   let telemetry: WorkerTelemetry | undefined;
   let retentionGate: ModelWireRetentionGate | undefined;
   try {
-    if (configuration.telemetry !== undefined) {
-      telemetry = await assembleWorkerTelemetry(configuration.telemetry);
-    }
+    telemetry = await assembleWorkerTelemetry(configuration.telemetry);
     const blobRepository = new PgBlobLifecycleRepository(pool, {
       objectPrefix: RUNTIME_BLOB_OBJECT_PREFIX,
     });
@@ -1218,14 +1216,15 @@ async function assembleWorkerRuntime(
         configuration.externalToolIdentityRootKey,
       ].filter((value): value is string => typeof value === "string" && value.length > 0),
     });
-    const phaseTimingDiagnostics = createDevelopmentProjectRunPhaseTimingMirror(
+    const phaseTimingMirror = createDevelopmentProjectRunPhaseTimingMirror(
       runtimeMode,
       configuration.model.wireTraceEnabled,
     );
-    const startupTimingDiagnostics = createDevelopmentProjectRunStartupTimingMirror(
+    const startupTimingMirror = createDevelopmentProjectRunStartupTimingMirror(
       runtimeMode,
       configuration.model.wireTraceEnabled,
     );
+    const workerTelemetry = telemetry;
     const { modelRuntime, model } = await createRuntimeModel(configuration.model);
     telemetry?.instrumentModelRuntime(modelRuntime, model);
     const modelContext = await createRuntimeModelContextCapability(modelRuntime, model);
@@ -1594,8 +1593,26 @@ async function assembleWorkerRuntime(
         ...(telemetry === undefined ? {} : { telemetry }),
         continuityMetrics: threadContinuityMetrics,
         ...(runEventDiagnostics === undefined ? {} : { runEventDiagnostics }),
-        ...(startupTimingDiagnostics === undefined ? {} : { startupTimingDiagnostics }),
-        ...(phaseTimingDiagnostics === undefined ? {} : { phaseTimingDiagnostics }),
+        ...(startupTimingMirror === undefined && workerTelemetry === undefined
+          ? {}
+          : {
+              startupTimingDiagnostics: {
+                async persist(record) {
+                  workerTelemetry?.recordStartup(record);
+                  await startupTimingMirror?.persist(record);
+                },
+              },
+            }),
+        ...(phaseTimingMirror === undefined && workerTelemetry === undefined
+          ? {}
+          : {
+              phaseTimingDiagnostics: {
+                async persist(record) {
+                  workerTelemetry?.recordPhase(record);
+                  await phaseTimingMirror?.persist(record);
+                },
+              },
+            }),
         threadContextBodies,
         ...(configuration.threadSandbox.reuseEnabled ? { threadSandboxes } : {}),
         ...(configuration.subagents.enabled
@@ -1686,7 +1703,6 @@ async function assembleWorkerRuntime(
         dispatchWakeListener.start(() => loop.wake());
       },
     );
-    const workerTelemetry = telemetry;
     return Object.freeze({
       stopAccepting: async () => {
         loop.stopAccepting();

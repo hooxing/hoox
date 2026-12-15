@@ -299,6 +299,7 @@ describe("Worker OpenTelemetry", () => {
             "gen_ai.provider.name": model.provider,
             "gen_ai.usage.input_tokens": expect.any(Number),
             "gen_ai.usage.output_tokens": expect.any(Number),
+            "hoox.model.first_text_ms": expect.any(Number),
             "gen_ai.response.finish_reasons": ["stop"],
             "hoox.outcome": "success",
           },
@@ -347,6 +348,7 @@ describe("Worker OpenTelemetry", () => {
             "gen_ai.client.inference.usage.input_tokens",
             "gen_ai.client.inference.usage.output_tokens",
             "gen_ai.client.inference.duration",
+            "hoox.model.first_text.duration",
           ]),
         );
         const counts = metricData().find(

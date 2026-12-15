@@ -4,6 +4,7 @@ import {
   EnvironmentConfigurationError,
   stringEnvironmentField,
 } from "@hoox/process-runtime";
+import { workerObservations } from "./observations.js";
 import type { WorkerTelemetry } from "./runtime.js";
 
 export const telemetryEnvironmentFields = {
@@ -100,7 +101,7 @@ export async function assembleWorkerTelemetry(
   configuration: TelemetryConfiguration | undefined,
   load = () => import("./runtime.js"),
 ): Promise<WorkerTelemetry | undefined> {
-  if (configuration === undefined) return undefined;
+  if (configuration === undefined && !workerObservations.hasSubscribers) return undefined;
   const { createWorkerTelemetry } = await load();
   return createWorkerTelemetry(configuration);
 }

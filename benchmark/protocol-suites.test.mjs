@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import {
   normalizeUsage,
   readRealModelEnvironment,
+  requestDigests,
   startRealOpenAi,
   summarizeUsage,
 } from "./real-model.mjs";
@@ -11,6 +12,14 @@ import { cases, caseInput, evaluationRunCount } from "./real-suite.mjs";
 import { createRecoveryModel, recoverySteps } from "./recovery-suite.mjs";
 
 const pricing = { currency: "USD", input: 1, output: 2, cacheRead: 0.25, cacheWrite: 3 };
+
+it("模型前缀摘要保留工具 Schema 的传输顺序", () => {
+  const messages = [{ role: "system", content: "固定系统提示词" }];
+  const first = requestDigests({ messages, tools: [{ name: "tool", description: "固定工具" }] });
+  const second = requestDigests({ messages, tools: [{ description: "固定工具", name: "tool" }] });
+  expect(first.capability).not.toBe(second.capability);
+  expect(first.prefix).not.toBe(second.prefix);
+});
 
 it("按调用归一化缓存读写与费用，按总输入 Token 加权命中率", () => {
   const usage = [

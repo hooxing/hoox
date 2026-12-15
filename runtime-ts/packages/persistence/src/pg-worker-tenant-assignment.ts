@@ -79,6 +79,8 @@ export interface PgClaimedWorkerTenantAssignment {
   readonly generation: number;
   readonly claimToken: string;
   readonly workerId: string;
+  /** 本次领取来自已过期的旧租约，供调度器优先安排故障恢复。 */
+  readonly recovered?: boolean;
 }
 
 /**
@@ -158,10 +160,13 @@ export class PgWorkerTenantAssignments {
     try {
       const claimed = await this.pools.coordinator.query<QueryResultRow>(
         `WITH selected AS (
-           SELECT tenant_id FROM worker_tenant_assignments
+           SELECT tenant_id,
+                  (state='claimed' AND lease_expires_at<clock_timestamp()) AS was_expired
+             FROM worker_tenant_assignments
             WHERE (state='ready' AND next_attempt_at<=clock_timestamp())
                OR (state='claimed' AND lease_expires_at<clock_timestamp())
-            ORDER BY CASE WHEN state='ready' THEN next_attempt_at ELSE lease_expires_at END,
+            ORDER BY CASE WHEN state='claimed' AND lease_expires_at<clock_timestamp() THEN 0 ELSE 1 END,
+                     CASE WHEN state='ready' THEN next_attempt_at ELSE lease_expires_at END,
                      updated_at,tenant_id
             LIMIT $3 FOR UPDATE SKIP LOCKED
          )
@@ -172,7 +177,7 @@ export class PgWorkerTenantAssignments {
                 updated_at=clock_timestamp()
            FROM selected
           WHERE assignment.tenant_id=selected.tenant_id
-          RETURNING assignment.tenant_id,assignment.generation,assignment.claim_token`,
+          RETURNING assignment.tenant_id,assignment.generation,assignment.claim_token,selected.was_expired`,
         [workerId, leaseMilliseconds, input.limit],
       );
       return Object.freeze(
@@ -186,6 +191,7 @@ export class PgWorkerTenantAssignments {
             generation,
             claimToken: String(row.claim_token),
             workerId,
+            ...(row.was_expired === true ? { recovered: true } : {}),
           });
         }),
       );

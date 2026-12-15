@@ -11149,4 +11149,153 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
     expect(mutated).toEqual({ outcome: "fence_lost" });
   });
+
+  it("过期租约恢复优先于普通新任务，同时严格保持单用户跨 Thread 并发上限与 Thread FIFO", async () => {
+    const f1 = await serialQueueFixture(`fairness-primary-${suffix}`);
+    const f2 = await serialQueueFixture(`fairness-fresh-${suffix}`);
+
+    // 同一用户在 4 个不同 Thread 提交 Run，验证 userMaxConcurrentRunsPerTenant=2 仍严格生效。
+    const extraThreads = [1, 2, 3].map((index) =>
+      createThread({
+        id: threadId(`fairness-thread-${index}-${suffix}`),
+        tenant: f1.tenant,
+        user: f1.user,
+        membership: f1.membership,
+        title: `公平性验证 Thread ${index}`,
+        now: f1.thread.createdAt,
+      }),
+    );
+    for (const thread of extraThreads) {
+      await repositories.threads.create(f1.tenantScope, thread);
+      await repositories.workspaces.create(
+        f1.tenantScope,
+        createWorkspace({
+          id: workspaceId(`fairness-ws-${thread.id}`),
+          thread,
+          now: thread.createdAt,
+        }),
+      );
+    }
+    const allThreads = [f1.thread, ...extraThreads];
+    for (const [index, thread] of allThreads.entries()) {
+      await expect(
+        runDispatchCreation.createQueuedRun({
+          scope: f1.tenantScope,
+          thread,
+          run: createRun({
+            id: runId(`fairness-run-${index}-${suffix}`),
+            thread,
+            now: thread.createdAt,
+          }),
+          inputText: `公平性测试输入 ${index}`,
+          idempotency: {
+            key: `fairness-req-${index}-${suffix}`,
+            requestHash: requestDigest(`fairness-${index}`),
+          },
+        }),
+      ).resolves.toMatchObject({ outcome: "created" });
+    }
+    // 同一 Thread 提交第 2 条跟进 Run，验证 Thread 队首 FIFO 不被打破。
+    const followUpRunId = runId(`fairness-followup-${suffix}`);
+    await expect(
+      runDispatchCreation.createQueuedRun({
+        scope: f1.tenantScope,
+        thread: f1.thread,
+        run: createRun({ id: followUpRunId, thread: f1.thread, now: f1.thread.createdAt }),
+        inputText: "同 Thread 跟进输入",
+        idempotency: {
+          key: `fairness-followup-${suffix}`,
+          requestHash: requestDigest("fairness-followup"),
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+
+    // 先领取 1 条并让其 dispatch 租约自然过期，验证恢复时优先于其他未领取的新 Run。
+    const firstClaim = await runDispatchOutbox.claim({
+      tenantId: f1.tenantScope.tenantId,
+      dispatcherId: "worker-fairness-old",
+      limit: 1,
+      leaseMilliseconds: 30_000,
+      userMaxConcurrentRunsPerTenant: 2,
+    });
+    expect(firstClaim).toHaveLength(1);
+    const [initialClaim] = firstClaim;
+    if (initialClaim === undefined) return;
+    const expiredRunId = initialClaim.scope.runId;
+    await withTenantTransaction(runtime, f1.tenantScope, async (client) => {
+      await client.query(
+        `UPDATE run_dispatch_outbox
+            SET lease_expires_at=clock_timestamp() + interval '40 milliseconds'
+          WHERE tenant_id=$1 AND outbox_id=$2`,
+        [f1.tenantScope.tenantId, initialClaim.outboxId],
+      );
+      await client.query("SELECT pg_sleep(0.06)");
+    });
+
+    const recoveredClaims = await runDispatchOutbox.claim({
+      tenantId: f1.tenantScope.tenantId,
+      dispatcherId: "worker-fairness-new",
+      limit: 4,
+      leaseMilliseconds: 30_000,
+      userMaxConcurrentRunsPerTenant: 2,
+    });
+    // 单用户上限为 2，且过期租约任务必须排在第一位被优先重领，同 Thread 跟进 Run 不得越队。
+    expect(recoveredClaims).toHaveLength(2);
+    expect(recoveredClaims[0]?.scope.runId).toBe(expiredRunId);
+    expect(recoveredClaims.map((claim) => claim.scope.runId)).not.toContain(followUpRunId);
+
+    // 验证 worker_tenant_assignments 过期租约优先于更新的 ready 租约被重领，并携带 recovered: true。
+    await expect(
+      runDispatchCreation.createQueuedRun({
+        scope: f2.tenantScope,
+        thread: f2.thread,
+        run: createRun({
+          id: runId(`fairness-fresh-run-${suffix}`),
+          thread: f2.thread,
+          now: f2.thread.createdAt,
+        }),
+        inputText: "普通新租户输入",
+        idempotency: {
+          key: `fairness-fresh-${suffix}`,
+          requestHash: requestDigest("fairness-fresh"),
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+
+    await withTransaction(admin, async (client) => {
+      // 把两个测试租户之外的既有 assignment 置为 idle，避免受前面用例遗留影响。
+      await client.query(
+        `UPDATE "${schema}".worker_tenant_assignments
+            SET state='idle',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL
+          WHERE tenant_id NOT IN ($1, $2)`,
+        [f1.tenant.id, f2.tenant.id],
+      );
+      // f2 为更早的 ready，f1 为已过期的 claimed；过期租约必须排在第一位被重领。
+      await client.query(
+        `UPDATE "${schema}".worker_tenant_assignments
+            SET state='ready',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
+                next_attempt_at=clock_timestamp() - interval '10 seconds',
+                updated_at=clock_timestamp() - interval '10 seconds'
+          WHERE tenant_id=$1`,
+        [f2.tenant.id],
+      );
+      await client.query(
+        `UPDATE "${schema}".worker_tenant_assignments
+            SET state='claimed',generation=generation+1,claim_token='stale-token',
+                claimed_by='dead-worker',lease_expires_at=clock_timestamp() - interval '1 second',
+                updated_at=clock_timestamp()
+          WHERE tenant_id=$1`,
+        [f1.tenant.id],
+      );
+    });
+
+    const claimedTenants = await workerTenantAssignments.claimBatch({
+      workerId: "worker-fairness-recover",
+      leaseMilliseconds: 30_000,
+      limit: 2,
+    });
+    expect(claimedTenants.map((item) => item.tenantId)).toEqual([f1.tenant.id, f2.tenant.id]);
+    expect(claimedTenants[0]?.recovered).toBe(true);
+    expect(claimedTenants[1]?.recovered).toBeUndefined();
+  });
 });

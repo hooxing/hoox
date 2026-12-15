@@ -902,6 +902,7 @@ interface DispatchQueue {
 }
 
 interface TenantAssignmentQueue {
+  claimBatch?: PgWorkerTenantAssignments["claimBatch"];
   reconcileInterruptedTenant?(tenantId: string): Promise<void>;
   claim(input: {
     readonly workerId: string;
@@ -1094,29 +1095,44 @@ export class AgentWorkerPollingLoop {
       Math.min(availableRunSlots, 1),
       Math.min(availableMaintenanceSlots, Math.max(availableRunSlots, 1)),
     );
+    if (assignmentCount === 0) return false;
+    const assignments = await this.claimAssignments(assignmentCount);
     // 并行 Tenant 领取共用本轮空闲槽位；同一 Tenant 可在分到的预算内批量领取。
     const claimed = await Promise.all(
-      Array.from({ length: assignmentCount }, (_, index) =>
-        this.claimAssignment(
-          Math.floor(availableRunSlots / assignmentCount) +
-            (index < availableRunSlots % assignmentCount ? 1 : 0),
+      assignments.map((assignment, index) =>
+        this.claimDispatches(
+          assignment,
+          Math.floor(availableRunSlots / assignments.length) +
+            (index < availableRunSlots % assignments.length ? 1 : 0),
         ),
       ),
     );
     return claimed.some(Boolean);
   }
 
-  private async claimAssignment(limit: number): Promise<boolean> {
-    let assignment: PgClaimedWorkerTenantAssignment | undefined;
+  private async claimAssignments(
+    limit: number,
+  ): Promise<readonly PgClaimedWorkerTenantAssignment[]> {
+    const input = {
+      workerId: this.options.workerId,
+      leaseMilliseconds: Math.min(this.options.tenantAssignmentLeaseMs, 60_000),
+    };
     try {
-      assignment = await this.tenantAssignments.claim({
-        workerId: this.options.workerId,
-        leaseMilliseconds: Math.min(this.options.tenantAssignmentLeaseMs, 60_000),
-      });
+      if (this.tenantAssignments.claimBatch !== undefined)
+        return await this.tenantAssignments.claimBatch({ ...input, limit });
+      const assignments = await Promise.all(
+        Array.from({ length: limit }, () => this.tenantAssignments.claim(input)),
+      );
+      return assignments.filter((assignment) => assignment !== undefined);
     } catch {
-      return false;
+      return [];
     }
-    if (assignment === undefined) return false;
+  }
+
+  private async claimDispatches(
+    assignment: PgClaimedWorkerTenantAssignment,
+    limit: number,
+  ): Promise<boolean> {
     let claims: readonly PgClaimedRunDispatch[] = [];
     try {
       if (this.closed) return false;

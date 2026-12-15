@@ -1037,46 +1037,71 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             return { outcome: "terminal" } as const;
           }
 
-          await client.query(
-            `UPDATE runs SET status='running', version=version+1, updated_at=$3
-              WHERE tenant_id=$1 AND id=$2`,
-            [input.scope.tenantId, input.scope.runId, databaseNow],
-          );
-          await client.query(
-            `UPDATE workspaces SET lease_epoch=$3, updated_at=$4
-              WHERE tenant_id=$1 AND id=$2`,
-            [input.scope.tenantId, input.scope.workspaceId, leaseEpoch, databaseNow],
-          );
-          await client.query(
-            `INSERT INTO workspace_write_leases(
-               tenant_id, workspace_id, thread_id, root_run_id, epoch, expires_at, updated_at
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-             ON CONFLICT (tenant_id, workspace_id) DO UPDATE SET
-               thread_id=EXCLUDED.thread_id, root_run_id=EXCLUDED.root_run_id,
-               epoch=EXCLUDED.epoch, expires_at=EXCLUDED.expires_at, updated_at=EXCLUDED.updated_at`,
+          const installed = await client.query<{
+            attempt: boolean;
+            writer: boolean;
+            queued: boolean;
+          }>(
+            `WITH claimed_run AS (
+               UPDATE runs SET status='running',version=version+1,updated_at=$9
+                WHERE tenant_id=$1 AND id=$3 RETURNING id
+             ), workspace AS (
+               UPDATE workspaces SET lease_epoch=$12,updated_at=$9
+                WHERE tenant_id=$1 AND id=$4 RETURNING id
+             ), workspace_lease AS (
+               INSERT INTO workspace_write_leases(
+                 tenant_id,workspace_id,thread_id,root_run_id,epoch,expires_at,updated_at
+               ) SELECT $1,workspace.id,$2,$5,$12,$10,$9 FROM workspace
+               ON CONFLICT (tenant_id,workspace_id) DO UPDATE SET
+                 thread_id=EXCLUDED.thread_id,root_run_id=EXCLUDED.root_run_id,
+                 epoch=EXCLUDED.epoch,expires_at=EXCLUDED.expires_at,updated_at=EXCLUDED.updated_at
+             ), attempt AS (
+               INSERT INTO execution_attempts(
+                 tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+                 base_revision_id,current_revision_id,status,stage,projection_version,
+                 feature_resource_generation,feature_personalization
+               ) SELECT $1,$6,claimed_run.id,$2,workspace.id,$5,$13,$14,'claimed','claimed',$15,$16,$17
+                   FROM claimed_run CROSS JOIN workspace RETURNING attempt_id
+             ), workspace_fence AS (
+               INSERT INTO execution_workspace_fences(
+                 tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+                 lease_epoch,initial_expires_at
+               ) SELECT $1,attempt_id,$3,$2,$4,$5,$12,$10 FROM attempt
+             ), run_lease AS (
+               INSERT INTO run_claims(
+                 tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+                 worker_id,claim_token,claim_epoch,workspace_lease_epoch,expires_at
+               ) SELECT $1,attempt_id,$3,$2,$4,$5,$7,$8,$11,$12,$10 FROM attempt
+             ), writer AS (
+               UPDATE thread_execution_heads
+                  SET writer_owner=$7,writer_token=$8,writer_epoch=$11,writer_expires_at=$10,
+                      version=version+1,updated_at=$9
+                WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
+                  AND writer_owner IS NULL AND writer_token IS NULL AND writer_expires_at IS NULL
+                RETURNING 1
+             ), queued AS (
+               UPDATE thread_follow_up_queue
+                  SET claim_owner=$7,claim_token=$8,claim_epoch=$11,claim_expires_at=$10
+                WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
+                  AND claim_owner IS NULL AND claim_token IS NULL AND claim_expires_at IS NULL
+                RETURNING 1
+             )
+             SELECT EXISTS (SELECT 1 FROM attempt) AS attempt,
+                    EXISTS (SELECT 1 FROM writer) AS writer,
+                    EXISTS (SELECT 1 FROM queued) AS queued`,
             [
               input.scope.tenantId,
-              input.scope.workspaceId,
               input.scope.threadId,
-              input.scope.rootRunId,
-              leaseEpoch,
-              expiresAt,
-              databaseNow,
-            ],
-          );
-          await client.query(
-            `INSERT INTO execution_attempts(
-               tenant_id, attempt_id, run_id, thread_id, workspace_id, root_run_id,
-               base_revision_id,current_revision_id,status,stage,projection_version,
-               feature_resource_generation,feature_personalization
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'claimed','claimed',$9,$10,$11)`,
-            [
-              input.scope.tenantId,
-              attemptId,
               input.scope.runId,
-              input.scope.threadId,
               input.scope.workspaceId,
               input.scope.rootRunId,
+              attemptId,
+              workerId,
+              claimToken,
+              databaseNow,
+              expiresAt,
+              claimEpoch,
+              leaseEpoch,
               input.scope.baseRevisionId ?? null,
               row.current_revision_id ?? null,
               projectionVersion,
@@ -1084,74 +1109,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               featureGate?.personalization ?? null,
             ],
           );
-          await client.query(
-            `INSERT INTO execution_workspace_fences(
-               tenant_id, attempt_id, run_id, thread_id, workspace_id, root_run_id,
-               lease_epoch, initial_expires_at
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [
-              input.scope.tenantId,
-              attemptId,
-              input.scope.runId,
-              input.scope.threadId,
-              input.scope.workspaceId,
-              input.scope.rootRunId,
-              leaseEpoch,
-              expiresAt,
-            ],
-          );
-          await client.query(
-            `INSERT INTO run_claims(
-               tenant_id, attempt_id, run_id, thread_id, workspace_id, root_run_id,
-               worker_id, claim_token, claim_epoch, workspace_lease_epoch, expires_at
-             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-            [
-              input.scope.tenantId,
-              attemptId,
-              input.scope.runId,
-              input.scope.threadId,
-              input.scope.workspaceId,
-              input.scope.rootRunId,
-              workerId,
-              claimToken,
-              claimEpoch,
-              leaseEpoch,
-              expiresAt,
-            ],
-          );
-          const writer = await client.query(
-            `UPDATE thread_execution_heads
-                SET writer_owner=$4,writer_token=$5,writer_epoch=$6,writer_expires_at=$7,
-                    version=version+1,updated_at=$8
-              WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
-                AND writer_owner IS NULL AND writer_token IS NULL AND writer_expires_at IS NULL`,
-            [
-              input.scope.tenantId,
-              input.scope.threadId,
-              input.scope.runId,
-              workerId,
-              claimToken,
-              claimEpoch,
-              expiresAt,
-              databaseNow,
-            ],
-          );
-          const queueClaim = await client.query(
-            `UPDATE thread_follow_up_queue
-                SET claim_owner=$4,claim_token=$5,claim_epoch=$6,claim_expires_at=$7
-              WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
-                AND claim_owner IS NULL AND claim_token IS NULL AND claim_expires_at IS NULL`,
-            [
-              input.scope.tenantId,
-              input.scope.threadId,
-              input.scope.runId,
-              workerId,
-              claimToken,
-              claimEpoch,
-              expiresAt,
-            ],
-          );
-          if (writer.rowCount !== 1 || queueClaim.rowCount !== 1) {
+          if (
+            installed.rows[0]?.attempt !== true ||
+            installed.rows[0].writer !== true ||
+            installed.rows[0].queued !== true
+          ) {
             throw new TypeError("Thread writer claim 冲突");
           }
           const clientResume =
@@ -3395,10 +3357,14 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     scope: ExecutionScope,
     includeFeaturePolicy = false,
   ): Promise<QueryResultRow | undefined> {
-    await lockThreadExecutionHead(client, scope.tenantId, scope.threadId);
     await client.query(
-      `SELECT 1 FROM thread_follow_up_queue
-        WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 FOR UPDATE`,
+      `WITH head AS MATERIALIZED (
+         SELECT tenant_id,thread_id FROM thread_execution_heads
+          WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE
+       )
+       SELECT 1 FROM head
+         JOIN thread_follow_up_queue queue USING (tenant_id,thread_id)
+        WHERE queue.run_id=$3 FOR UPDATE OF queue`,
       [scope.tenantId, scope.threadId, scope.runId],
     );
     const result = await client.query(

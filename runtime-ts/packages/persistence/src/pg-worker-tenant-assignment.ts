@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
 import type { Notification, Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError } from "./errors.js";
 import { reconcileInterruptedRunHeads } from "./pg-interrupted-run.js";
-import { withTenantTransaction, withTransaction } from "./postgres.js";
+import { withTenantTransaction } from "./postgres.js";
 
 const maximumLeaseMilliseconds = 300_000;
 export const WORKER_DISPATCH_POLL_INTERVAL_BOUNDS = Object.freeze({
@@ -142,43 +141,53 @@ export class PgWorkerTenantAssignments {
     readonly workerId: string;
     readonly leaseMilliseconds: number;
   }): Promise<PgClaimedWorkerTenantAssignment | undefined> {
+    return (await this.claimBatch({ ...input, limit: 1 }))[0];
+  }
+
+  async claimBatch(input: {
+    readonly workerId: string;
+    readonly leaseMilliseconds: number;
+    readonly limit: number;
+  }): Promise<readonly PgClaimedWorkerTenantAssignment[]> {
     const workerId = workerIdentity(input.workerId);
     const leaseMilliseconds = leaseDuration(input.leaseMilliseconds);
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) {
+      throw new TypeError("Worker Tenant assignment limit 无效");
+    }
     try {
-      return await withTransaction(this.pools.coordinator, async (client) => {
-        const selected = await client.query<QueryResultRow>(
-          `SELECT tenant_id,generation
-             FROM worker_tenant_assignments
+      const claimed = await this.pools.coordinator.query<QueryResultRow>(
+        `WITH selected AS (
+           SELECT tenant_id FROM worker_tenant_assignments
             WHERE (state='ready' AND next_attempt_at<=clock_timestamp())
                OR (state='claimed' AND lease_expires_at<clock_timestamp())
-            ORDER BY
-              CASE WHEN state='ready' THEN next_attempt_at ELSE lease_expires_at END,
-              updated_at,tenant_id
-            LIMIT 1 FOR UPDATE SKIP LOCKED`,
-        );
-        const row = selected.rows[0];
-        if (row === undefined) return undefined;
-        const claimToken = randomUUID();
-        const claimed = await client.query<QueryResultRow>(
-          `UPDATE worker_tenant_assignments
-              SET state='claimed',generation=generation+1,claim_token=$2,claimed_by=$3,
-                  lease_expires_at=clock_timestamp()+($4::bigint * interval '1 millisecond'),
-                  updated_at=clock_timestamp()
-            WHERE tenant_id=$1 AND generation=$5
-            RETURNING generation`,
-          [row.tenant_id, claimToken, workerId, leaseMilliseconds, row.generation],
-        );
-        const generation = Number(claimed.rows[0]?.generation);
-        if (!Number.isSafeInteger(generation)) {
-          throw new TypeError("Worker Tenant assignment generation 无效");
-        }
-        return Object.freeze({
-          tenantId: String(row.tenant_id),
-          generation,
-          claimToken,
-          workerId,
-        });
-      });
+            ORDER BY CASE WHEN state='ready' THEN next_attempt_at ELSE lease_expires_at END,
+                     updated_at,tenant_id
+            LIMIT $3 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE worker_tenant_assignments assignment
+            SET state='claimed',generation=assignment.generation+1,
+                claim_token=gen_random_uuid()::text,claimed_by=$1,
+                lease_expires_at=clock_timestamp()+($2::bigint * interval '1 millisecond'),
+                updated_at=clock_timestamp()
+           FROM selected
+          WHERE assignment.tenant_id=selected.tenant_id
+          RETURNING assignment.tenant_id,assignment.generation,assignment.claim_token`,
+        [workerId, leaseMilliseconds, input.limit],
+      );
+      return Object.freeze(
+        claimed.rows.map((row) => {
+          const generation = Number(row.generation);
+          if (!Number.isSafeInteger(generation)) {
+            throw new TypeError("Worker Tenant assignment generation 无效");
+          }
+          return Object.freeze({
+            tenantId: String(row.tenant_id),
+            generation,
+            claimToken: String(row.claim_token),
+            workerId,
+          });
+        }),
+      );
     } catch (error) {
       throw mapPersistenceError(error, "动态领取 Worker Tenant");
     }

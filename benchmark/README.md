@@ -1,6 +1,6 @@
 # Hoox 本地 Benchmark
 
-基准测试通过公开 API 测量 Hoox 在确定性模型和沙箱替身下的客户端延迟与吞吐。每次启动创建独立 Compose 项目、PostgreSQL 17 实例和私有 MinIO 桶，再在宿主机的回环网络运行 API、Agent Worker、Scheduler 和模拟依赖。启动器只为本轮资源生成凭据，复用应用数据库角色初始化、迁移和 RLS。API 使用限域 Key 与 `Hoox-End-User`，每个并发槽使用独立个人空间。运行结束后启动器清理本轮进程、容器与卷，保留结果目录。
+基准测试通过公开 API 测量 Hoox 的客户端延迟、吞吐、真实模型用量和自动恢复。每次启动创建独立 Compose 项目、PostgreSQL 17 实例和私有 MinIO 桶，再在宿主机的回环网络运行 API、Agent Worker、Scheduler 和沙箱替身。启动器只为本轮资源生成凭据，复用应用数据库角色初始化、迁移和 RLS。API 使用限域 Key 与 `Hoox-End-User`，每个并发槽使用独立个人空间。运行结束后启动器清理本轮进程、容器与卷，保留结果目录。
 
 ## 运行
 
@@ -29,9 +29,31 @@ node benchmark/main.mjs --suite load --steps 1 --count 4 --faults 429,503,drop,o
 - 模拟模型使用 OpenAI Chat Completions SSE。`--first-token-ms` 默认 100，`--chunk-interval-ms` 默认 50，`--chunks` 默认 8。每段正文包含固定的 5 个 Unicode 字符，默认在 500 ms 发送结束帧。工具调用占一段，下一次模型请求按同样节奏输出正文。
 - `--faults` 按模拟服务收到的请求顺序消耗 `ok`、`429`、`503` 和 `drop`，序列结束后正常回复。`--drop-after-chunks` 决定发送几段后断开连接，默认 1。客户端通过公共 API 记录实际 Run 结果。该命令可用于观察故障，恢复质量由独立用例断言。
 
+### 真实模型评测
+
+```sh
+node benchmark/main.mjs --suite real --concurrency 1 --output .tmp/benchmark/real
+```
+
+将独立测试供应商的 `SMOKE_OPENAI_COMPAT_BASE_URL`、`SMOKE_OPENAI_COMPAT_API_KEY` 和 `SMOKE_OPENAI_COMPAT_MODEL` 导出到环境。也可使用 `SMOKE_OPENAI_BASE_URL`、`SMOKE_OPENAI_API_KEY` 和 `SMOKE_OPENAI_MODEL`。两组都设置时使用前一组。端点须支持 HTTPS Chat Completions SSE、工具调用和 `stream_options.include_usage`。可选 `BENCHMARK_MODEL_PRICING` 指定每百万 Token 的单价，字段见 [Benchmark 环境示例](.env.example)。启动器仅读取进程环境，缺少必填变量时在创建资源前退出。回环转发器使用本轮生成的凭据校验 Worker，只处理当前已登记的合成用例，供应商连接禁止重定向。
+
+12 个版本固定的合成用例覆盖回复、`todo_write` 参数、沙箱文件发布、多轮回忆。每个用例先在一个新 Thread 跑冷组，紧接着在另一个新 Thread 跑热组。两组输入逐字相同，每组 14 条 Run。`--concurrency` 接受 1 或 2，表示同时执行的用例数。冷组表示本轮首次发送，供应商此前可能已有缓存。脚本断言每个对应轮次的首个模型请求前缀、system/developer 消息和工具定义一致。评分使用固定规则和交付件原始字节校验。真实模型调用使用隔离 Runtime 的默认 Agent，文件通过确定性沙箱替身和实际对象存储发布。
+
+每条 Run 汇总转发器观测到的全部模型调用，包括多轮工具调用和重试。`totalInput` 使用供应商的 `prompt_tokens`。`input` 为总输入扣除缓存读取、缓存写入，`output` 为生成 Token。缓存读取来自 `prompt_tokens_details.cached_tokens` 或 `prompt_cache_hit_tokens`，兼容协议未报告 `prompt_tokens_details.cache_write_tokens` 时按零处理。KV 命中率为 `Σ cacheRead / Σ totalInput`，报告的冷 / 热组比较只取各用例第一条 Run 的首次模型调用。费用按 `Σ(计费类别 Token × 该类每百万 Token 单价) / 1,000,000` 计算。缺失 Token、缺失适用单价或总输入为零时，相应汇总或比率为 `null`。报告注明有效样本数。模型报文、供应商地址和凭据仅在运行期间使用，文件只保存指标、断言和摘要。
+
+### 无人值守恢复
+
+```sh
+node benchmark/main.mjs --suite recovery --output .tmp/benchmark/recovery
+```
+
+套件使用模拟模型和单槽 Worker，依次测 Worker 强杀、Worker 优雅重启、API 重启、PostgreSQL 停服三秒、已暂停沙箱丢失、模型先后返回 429 / 503、模型 SSE 断流。故障只作用于本轮创建的服务。进程和模型故障在模型收到已持久化文件发布回执后注入。PostgreSQL 停服期间维持模型检查点，恢复后启动器自动拉起因断连退出的进程并放行模型。报告记录退出后重启的服务。沙箱故障先创建并暂停会话，再在下一条 Run 的首次工具调用前丢弃会话，驱动核对新会话创建成功。
+
+驱动先接收同 Thread 队首与后继的回执，等后继已进入模型调用才打开两个 Run 的 SSE。终态后核对队列顺序、事件去重、最终回复、唯一文件及其内容，同时用该 Run 的租户作用域读取持久 Attempt。429 / 503 场景另提交独立租户任务并验证退避时获得唯一 Worker 槽位，跨租户读取队首返回 404。故障、依赖恢复、下次模型进展、后继启动及断言结果随报告保存。`--timeout-ms` 限制每项故障的整个观测窗口，断言失败时退出码为 1。
+
 ## 输出契约 v1
 
-分段观测默认随本地 Benchmark 启用。Worker 复用现有阶段和模型埋点，通过本轮子进程 IPC 发送计时、分类和关联键。PostgreSQL 观察连接使用本轮独立实例已有的初始化角色执行只读查询，应用继续使用各自的最小权限角色。原始模型报文与 OTLP 正文采集保持关闭，结果文件使用 PR 1 的标识摘要，正文和关联键只在运行中处理。
+分段观测默认随本地 Benchmark 启用。Worker 复用现有阶段和模型埋点，通过本轮子进程 IPC 发送计时、分类和关联键。PostgreSQL 观察连接使用本轮独立实例已有的初始化角色执行只读查询，应用继续使用各自的最小权限角色。原始模型报文与 OTLP 正文采集保持关闭，结果文件使用 Thread 和 Run 标识摘要，正文和关联键只在运行中处理。恢复套件的客户端 SSE 计时包含故障期和驱动等待后继进入模型调用的时间。
 
 - `databaseTimingsMs` 以数据库中的入队、激活、Outbox 首次创建和 Attempt 首次领取计算分段。最近的重投就绪时刻仍早于首次领取时，另报首次就绪至重投就绪、重投就绪至领取。`dispatchAttempts` 统计 Outbox 领取次数，`claimFailures` 记录领取事务的固定错误类别。后续 Attempt 间隔从上一次结束算起，可能包含退避或失联恢复。事件交付通过 SSE 的 Attempt 与序号找回 `pg_xact_commit_timestamp`，以数据库提交至客户端收到帧计时。缺值记为 `null`，保留有符号的跨进程差值及采样窗口内的时钟差上界。
 - `modelCalls` 逐次记录 Provider 流开始至结束，以及流解析器收到首个非空正文的偏移。`stages` 记录启动、持久化、Sandbox 准备与工具等阶段。Sandbox 从准备到 Workspace 就绪按冷创建、暂停恢复或运行中交接归类；同一 Run 内相同阶段先求和再算分位数，嵌套阶段可能重叠。
@@ -64,7 +86,8 @@ node benchmark/main.mjs --suite load --steps 1 --count 4 --faults 429,503,drop,o
 | `result` | `succeeded`、`failed`、`cancelled`、`client_timeout`、`client_cancelled`、`http_error` 或 `unobserved`。`unobserved` 表示连接或响应异常后仍缺有效回执或终态 |
 | `timingsMs` | 以下五项客户端计时，共用发送 POST 前的单调时钟起点 |
 | `firstExecutionEventAt`, `terminalAt` | 首个持久化 `agent.started` 和终态快照的服务端时刻，用于 FIFO 断言 |
-| `observedAttempts`, `sseReconnects`, `usage`, `toolSucceeded` | SSE 观察到的不同 Attempt 数、续连数、Run 用量、指定工具是否成功。公开 SSE 可能跳过未连接时的 Attempt，PR 1 的 `usage` 保留 `null` |
+| `observedAttempts`, `sseReconnects`, `usage`, `toolSucceeded` | SSE 观察到的不同 Attempt 数、续连数、Run 用量、指定工具是否成功。公开 SSE 可能跳过未连接时的 Attempt。真实评测补充 `usage`，其余套件保留 `null` |
+| `evaluation`, `recovery` | 对应套件追加的质量、前缀、文件摘要、用量、恢复与队列验证。`evaluation.deliveryMs` 测量从发送至验证 Artifact 内容的时间。`recovery.attempts` 来自租户作用域内的持久记录 |
 
 | `timingsMs` 字段 | 终点 |
 | --- | --- |
@@ -76,8 +99,8 @@ node benchmark/main.mjs --suite load --steps 1 --count 4 --faults 429,503,drop,o
 
 ### `summary.json` 与 `report.md`
 
-`summary.json` 的 `steps[]` 包含 `id`, `scenario`, `mode`, `window`, `scheduledCount`, `sampleCount`, `acceptedCount`, `terminalCount`, `results`, `denominators`, `rates`, `timingsMs`, `clientQueueMs`, `assertions`。`window` 包含 `startedAt`, `durationMs`, `elapsedMs`, `warmupSamples`。`durationMs` 是测量窗口，`elapsedMs` 含排空。`denominators` 明列 `submitted` 与 `accepted`。`rates` 包含 `timeout`, `successOfAccepted`, `offeredPerSecond`, `acceptedPerSecond`, `completedPerMinute`, `arrivalDeviationPerSecond`。速率只统计窗口内的发起、受理或完成，样本和延迟包含排空时的观察。`assertions` 包含 `fifo`, `tool`, `passed`。
+`summary.json` 的 `steps[]` 包含 `id`, `scenario`, `mode`, `window`, `scheduledCount`, `sampleCount`, `acceptedCount`, `terminalCount`, `results`, `denominators`, `rates`, `timingsMs`, `clientQueueMs`, `assertions`。`window` 包含 `startedAt`, `durationMs`, `elapsedMs`, `warmupSamples`。`durationMs` 是测量窗口，`elapsedMs` 含排空。`denominators` 明列 `submitted` 与 `accepted`。`rates` 包含 `timeout`, `successOfAccepted`, `offeredPerSecond`, `acceptedPerSecond`, `completedPerMinute`, `arrivalDeviationPerSecond`。速率只统计窗口内的发起、受理或完成，样本和延迟包含排空时的观察。`assertions` 包含 `fifo`, `tool`, `observations`, `passed`。
 
-每组分位数固定使用 `p50`, `p95`, `p99`, `sampleCount`, `p99Exploratory`。计算采用最近秩法，缺测值不参与排序，P99 样本少于 1,000 时标为探索性。顶层 `upstream` 和 `sandbox` 记录模拟依赖请求、定时偏差、故障及生命周期计数。`capacityKnee`、`evaluationDelta` 保留给采集容量与评测的后续套件，当前值为 `null`。
+每组分位数固定使用 `p50`, `p95`, `p99`, `sampleCount`, `p99Exploratory`。计算采用最近秩法，缺测值不参与排序，P99 样本少于 1,000 时标为探索性。顶层 `upstream` 和 `sandbox` 记录依赖请求、故障及生命周期计数，模拟模型还记录定时偏差。真实模型套件追加 `evaluation`，包含固定用例通过率、首次调用的加权缓存命中率和每条 Run 的用量及费用分布。恢复套件追加 `recovery`，包含每项故障的检查点、恢复耗时和最终交付断言。`capacityKnee`、`evaluationDelta` 保留为 `null`。
 
 `report.md` 是一页摘要，按档位列出五项计时的 P50 / P95 / P99、样本数、吞吐和断言结果。用相同场景版本、拓扑与配置的 `summary.json` 对比绝对值与变化百分比，百分比的基线为零或缺测时保留空值。

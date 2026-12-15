@@ -2,10 +2,30 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { readBody, readJson, serve } from "./mock-server.mjs";
-import { fixedCommand } from "./scenarios.mjs";
+import { artifact, artifactCommand, fixedCommand } from "./scenarios.mjs";
 
 const executeFile = promisify(execFile);
-const wrappedCommand = `cd -- '/workspace' && exec /bin/bash -c '${fixedCommand}'`;
+const wrap = (command) => `cd -- '/workspace' && exec /bin/bash -c '${command}'`;
+const wrappedCommand = wrap(fixedCommand);
+const wrappedArtifactCommand = wrap(artifactCommand);
+const relativePathB64 = Buffer.from(artifact.name).toString("base64");
+
+function fixtureFile(session, operation, path) {
+  if (operation === "stat" && path === "")
+    return { stdout: '{"type":"FILE_TYPE_DIRECTORY"}', exitCode: 0 };
+  if (!session.file || (operation !== "snapshot" && path !== relativePathB64))
+    return operation === "snapshot" ? { stdout: "[]", exitCode: 0 } : { stdout: "", exitCode: 40 };
+  const size = session.file.length;
+  const fingerprint = `${size}:1:1:1:1:81a4`;
+  const contentB64 = session.file.toString("base64");
+  const type = "FILE_TYPE_FILE";
+  const stdout = {
+    stat: JSON.stringify({ type, size }),
+    snapshot: JSON.stringify([{ type, size, relativePathB64, fingerprint, contentB64 }]),
+    read: `CUBEWS1:${fingerprint}\n${contentB64}\nCUBEWS1:${fingerprint}\n`,
+  }[operation];
+  return { stdout, exitCode: 0 };
+}
 
 function frame(value) {
   const payload = Buffer.from(JSON.stringify(value));
@@ -21,8 +41,8 @@ function reply(response, value) {
 export function startSandboxStandIn(controlKey) {
   const sessions = new Map();
   const volumes = new Map();
-  const stats = { created: 0, resumed: 0, paused: 0, killed: 0, commandsExecuted: 0 };
-  return serve(async (request, response) => {
+  const stats = { created: 0, resumed: 0, paused: 0, killed: 0, lost: 0, commandsExecuted: 0 };
+  const server = serve(async (request, response) => {
     const path = request.url;
     const method = request.method;
     if (method === "POST" && path === "/process.Process/Start") {
@@ -44,15 +64,23 @@ export function startSandboxStandIn(controlKey) {
       const script = command?.args?.[2];
       const op = command?.envs?.CUBE_WS_OP;
       let stdout;
-      if (script === wrappedCommand) {
+      let exitCode = 0;
+      if (script === wrappedCommand || script === wrappedArtifactCommand) {
         // 只执行固定二进制和参数。请求提供的脚本、环境和路径均不进入子进程。
         ({ stdout } = await executeFile("/bin/echo", ["benchmark-sandbox-ok"], {
           env: {},
           timeout: 1_000,
         }));
         stats.commandsExecuted++;
-      } else if (op === "snapshot") {
-        stdout = "[]";
+        if (script === wrappedArtifactCommand) {
+          session.file = Buffer.from(stdout);
+          stdout = "";
+        }
+      } else if (["snapshot", "stat", "read"].includes(op)) {
+        ({ stdout, exitCode } = fixtureFile(session, op, command.envs.CUBE_WS_REL_B64));
+      } else if (op === "remove_file" && command.envs.CUBE_WS_REL_B64 === relativePathB64) {
+        delete session.file;
+        stdout = "OK\n";
       } else if (op === "probe" || op === "ensure_directory") {
         stdout = "OK\n";
       } else if (
@@ -73,7 +101,7 @@ export function startSandboxStandIn(controlKey) {
         .end(
           Buffer.concat([
             frame({ event: { data: { stdout: Buffer.from(stdout).toString("base64") } } }),
-            frame({ event: { end: { exitCode: 0 } } }),
+            frame({ event: { end: { exitCode } } }),
           ]),
         );
       return;
@@ -109,7 +137,7 @@ export function startSandboxStandIn(controlKey) {
     if (method === "GET" && (path === "/v2/sandboxes" || path === "/sandboxes")) {
       reply(
         response,
-        [...sessions.values()].map(({ envdAccessToken: _, ...session }) => session),
+        [...sessions.values()].map(({ envdAccessToken: _, file: _file, ...session }) => session),
       );
       return;
     }
@@ -157,4 +185,13 @@ export function startSandboxStandIn(controlKey) {
     }
     response.writeHead(404).end();
   }, stats);
+  return server.then((handle) => ({
+    ...handle,
+    latestSession: () => [...sessions.keys()].at(-1),
+    losePausedSession(id) {
+      if (sessions.get(id)?.state !== "paused") throw new Error("待丢弃的沙箱会话未暂停");
+      sessions.delete(id);
+      stats.lost++;
+    },
+  }));
 }

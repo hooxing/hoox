@@ -10,7 +10,10 @@ import { createApiPersistenceRuntime, createPostgresPool } from "@hoox/persisten
 import { createApiKeyToken, hashApiKey } from "../runtime-ts/packages/identity/dist/index.js";
 import { bootstrapMissingDatabaseRoles } from "../runtime-ts/packages/persistence/dist/database-role-bootstrap.js";
 import { migrateUpWithReport } from "../runtime-ts/packages/persistence/dist/migrations.js";
-import { withTransaction } from "../runtime-ts/packages/persistence/dist/postgres.js";
+import {
+  withTenantTransaction,
+  withTransaction,
+} from "../runtime-ts/packages/persistence/dist/postgres.js";
 import { bootstrapEvaluationRole } from "../runtime-ts/packages/persistence/dist/role-bootstrap.js";
 
 const roles = [
@@ -29,6 +32,17 @@ const roles = [
 ];
 
 export const integrationIdentity = { userId: "bench-owner", tenantId: "bench-integrations" };
+
+export function readRunAttempts(pool, run) {
+  return withTenantTransaction(pool, { tenantId: run.tenantId }, async (client) => {
+    const { rows } = await client.query(
+      `SELECT status,created_at FROM execution_attempts WHERE tenant_id=$1 AND run_id=$2
+       ORDER BY created_at,attempt_id`,
+      [run.tenantId, run.id],
+    );
+    return rows.map((row) => ({ status: row.status, claimedAt: row.created_at.toISOString() }));
+  });
+}
 
 const adminConnection = (port, password) =>
   `postgresql://benchmark_admin:${password}@127.0.0.1:${port}/benchmark`;

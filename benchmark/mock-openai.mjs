@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { readJson, serve } from "./mock-server.mjs";
+import { userText } from "./real-model.mjs";
 import { fixedCommand, inputs } from "./scenarios.mjs";
 
 export const modelId = "benchmark-mock";
@@ -26,13 +27,14 @@ export function startMockOpenAi(config) {
       response.writeHead(404).end();
       return;
     }
-    const { messages, stream, model } = await readJson(request);
+    const { messages, stream, model, tools } = await readJson(request);
     if (model !== modelId || stream !== true || !Array.isArray(messages)) {
       response.writeHead(400).end();
       return;
     }
     const call = ++stats.requests;
-    const fault = config.faults[call - 1];
+    const scripted = await config.script?.(messages, signal, tools);
+    const fault = scripted?.fault ?? config.faults[call - 1];
     if (fault === "429" || fault === "503") {
       stats[fault === "429" ? "rateLimited" : "unavailable"]++;
       response.writeHead(Number(fault), { "content-type": "application/json" }).end(
@@ -47,13 +49,8 @@ export function startMockOpenAi(config) {
     }
 
     const last = messages.at(-1);
-    const text = Array.isArray(last?.content)
-      ? last.content
-          .filter((part) => part.type === "text")
-          .map((part) => part.text)
-          .join("")
-      : last?.content;
-    const toolName = last?.role === "user" ? toolByInput.get(text) : undefined;
+    const text = userText(last);
+    const toolName = scripted?.tool ?? (last?.role === "user" ? toolByInput.get(text) : undefined);
     const envelope = (delta, finishReason, usage) => ({
       id: `chatcmpl-bench-${call}`,
       object: "chat.completion.chunk",
@@ -76,9 +73,10 @@ export function startMockOpenAi(config) {
       recordDelay(target);
     };
     const argument =
-      toolName === "exec_command"
+      scripted?.arguments ??
+      (toolName === "exec_command"
         ? { cmd: fixedCommand }
-        : { todos: [{ id: "bench", content: "基准测试", status: "completed" }] };
+        : { todos: [{ id: "bench", content: "基准测试", status: "completed" }] });
     const chunks = toolName
       ? [
           {
@@ -93,9 +91,9 @@ export function startMockOpenAi(config) {
             ],
           },
         ]
-      : Array.from({ length: config.chunks }, (_, index) => ({
+      : Array.from({ length: scripted?.text ? 1 : config.chunks }, (_, index) => ({
           ...(index === 0 ? { role: "assistant" } : {}),
-          content: "基准测试。",
+          content: scripted?.text ?? "基准测试。",
         }));
 
     for (const [index, delta] of chunks.entries()) {

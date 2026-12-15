@@ -87,6 +87,22 @@ describe("运行设置工具调用模式", () => {
     ).toThrow("工具调用模式必须为 native 或 ptc");
   });
 
+  it("单 Worker 并发显式档位允许 1..200，单用户并发维持 1..100", () => {
+    expect(
+      normalizeRuntimeSettingsConfiguration({ ...configuration, workerMaxConcurrentRuns: 200 })
+        .workerMaxConcurrentRuns,
+    ).toBe(200);
+    expect(() =>
+      normalizeRuntimeSettingsConfiguration({ ...configuration, workerMaxConcurrentRuns: 201 }),
+    ).toThrow("单 Worker 并行 Run 上限");
+    expect(() =>
+      normalizeRuntimeSettingsConfiguration({
+        ...configuration,
+        userMaxConcurrentRunsPerTenant: 101,
+      }),
+    ).toThrow("单用户在 Tenant 内并行 Run 上限");
+  });
+
   it("旧修订读取补充 native，但不改写已存配置", async () => {
     const { repository, service } = fixture();
     const overview = await service.overview("admin");

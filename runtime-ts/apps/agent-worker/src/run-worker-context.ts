@@ -37,6 +37,7 @@ export interface ExecutionContext {
   projectionVersion: number;
   readonly durableLane: DurableOperationLane;
   readonly toolStartedGates: Map<string, ToolStartedGate>;
+  readonly activeToolPermits: Map<string, () => void>;
   readonly cleanupFacts: Map<string, CleanupReceiptFacts>;
   todo?: TodoSnapshot;
   readonly sandboxIdleAction: "pause" | "kill";
@@ -118,6 +119,7 @@ export function createExecutionContext(
     projectionVersion: claim.snapshot.attempt.projectionVersion,
     durableLane,
     toolStartedGates: new Map(),
+    activeToolPermits: new Map(),
     cleanupFacts: new Map(),
     modelCompleted: false,
     eventAcceptanceOpen: true,

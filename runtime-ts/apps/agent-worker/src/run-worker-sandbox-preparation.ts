@@ -2,6 +2,7 @@
 // 所有失败都以 throw 交还 RunWorker.execute 的统一收敛分支；需要改写终态结果时写入
 // failureResult，由收敛分支优先返回。
 import { type ExecutionPhaseTimingObserver, measureExecutionPhase } from "@hoox/domain";
+import type { ConcurrencyBudget } from "./concurrency-budget.js";
 import type {
   AgentSessionFactoryPort,
   RecoveryMetricsPort,
@@ -62,6 +63,7 @@ export interface SandboxPreparationInput<Result> {
   readonly sandboxes: SandboxSessionRegistryPort;
   readonly threadSandboxes?: ThreadSandboxSessionLifecyclePort;
   readonly revisions: WorkspaceRevisionVerifierPort;
+  readonly prepareBudget?: ConcurrencyBudget;
   readonly operations: SandboxPreparationOperations<Result>;
 }
 
@@ -121,7 +123,12 @@ export class RunSandboxPreparation<Result> {
           }),
       },
       "sandbox_prepare",
-      () => this.#prepare(preparationTiming),
+      () => {
+        const prepare = () => this.#prepare(preparationTiming);
+        return this.input.prepareBudget === undefined
+          ? prepare()
+          : this.input.prepareBudget.run(this.input.signal, prepare);
+      },
     ).finally(() => {
       if (context.sandboxPreparation === "pending") delete context.sandboxPreparation;
     });

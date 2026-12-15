@@ -27,6 +27,8 @@ const v84 = m(84, "model_provider_protocols");
 const v85 = m(85, "web_tools_configuration");
 const v86 = m(86, "sandbox_browser_capability");
 const v87 = m(87, "thread_sandbox_browser_policy_key");
+const v88 = m(88, "model_cache_write_tokens");
+const v89 = m(89, "worker_max_concurrent_runs_200");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -73,6 +75,16 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
       "verify",
     ],
     ["浏览器会话策略键约束重复部署只校验 ACL", { migrations: [v86, v87], pending: [] }, "verify"],
+    [
+      "200 槽并发上限约束升级不重绑既有 ACL",
+      { migrations: [v87, v88, v89], pending: [v89] },
+      "verify",
+    ],
+    [
+      "200 槽并发上限约束重复部署只校验 ACL",
+      { migrations: [v87, v88, v89], pending: [] },
+      "verify",
+    ],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

@@ -108,7 +108,18 @@ export class RunEventPipeline {
         return;
       }
       this.#flush();
-      if (event.type === "turn.completed") return;
+      if (event.type === "tool.completed") {
+        const release = context.activeToolPermits.get(event.callId);
+        if (release !== undefined) {
+          context.activeToolPermits.delete(event.callId);
+          release();
+        }
+      }
+      if (event.type === "turn.completed") {
+        for (const release of context.activeToolPermits.values()) release();
+        context.activeToolPermits.clear();
+        return;
+      }
       const gate = event.type === "tool.started" ? registerToolStarted(context, event) : undefined;
       this.#enqueue([event], gate);
     });

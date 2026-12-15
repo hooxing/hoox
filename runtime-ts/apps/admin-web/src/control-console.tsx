@@ -396,7 +396,7 @@ function MemoryProviderWorkspace({
 
 const runtimeSettingFields = (t: AdminTranslate = zh) =>
   [
-    ["workerMaxConcurrentRuns", t("concurrencyPerNode"), 1, 100, 20],
+    ["workerMaxConcurrentRuns", t("concurrencyPerNode"), 1, 200, 20],
     ["userMaxConcurrentRunsPerTenant", t("concurrencyPerUser"), 1, 100, 2],
     ["compactionSoftLimitPercent", t("compressionStartPercent"), 50, 95, 80],
     ["compactionTargetPercent", t("compressionTargetPercent"), 20, 90, 55],

@@ -445,29 +445,65 @@ describe("Agent Worker 进程入口", () => {
     expect(parseWorkerProcessEnvironment(productionEnvironment()).worker).toMatchObject({
       maxConcurrentRuns: 20,
       userMaxConcurrentRunsPerTenant: 2,
+      dispatchClaimBatchSize: 25,
+      tenantMaintenanceConcurrency: 4,
+      startupConcurrency: 16,
+      toolExecutionConcurrency: 16,
+      sandboxPrepareConcurrency: 8,
+      admission: {
+        maxEventLoopDelayP99Ms: 250,
+        maxPoolWaitingCount: 32,
+      },
     });
     const source = {
       ...productionEnvironment(),
-      AGENT_WORKER_MAX_CONCURRENT_RUNS: "12",
+      AGENT_WORKER_MAX_CONCURRENT_RUNS: "200",
       AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT: "3",
+      AGENT_WORKER_DISPATCH_CLAIM_BATCH_SIZE: "30",
+      AGENT_WORKER_TENANT_MAINTENANCE_CONCURRENCY: "6",
+      AGENT_WORKER_STARTUP_CONCURRENCY: "24",
+      AGENT_WORKER_TOOL_EXECUTION_CONCURRENCY: "12",
+      AGENT_WORKER_SANDBOX_PREPARE_CONCURRENCY: "6",
+      AGENT_WORKER_ADMISSION_MAX_RSS_MB: "1024",
+      AGENT_WORKER_ADMISSION_MAX_HEAP_MB: "512",
+      AGENT_WORKER_ADMISSION_MAX_EVENT_LOOP_P99_MS: "300",
+      AGENT_WORKER_ADMISSION_MAX_POOL_WAITERS: "6",
     };
     expect(
       parseWorkerProcessEnvironment(selectWorkerProcessEnvironment(source)).worker,
     ).toMatchObject({
-      maxConcurrentRuns: 12,
+      maxConcurrentRuns: 200,
       userMaxConcurrentRunsPerTenant: 3,
+      dispatchClaimBatchSize: 30,
+      tenantMaintenanceConcurrency: 6,
+      startupConcurrency: 24,
+      toolExecutionConcurrency: 12,
+      sandboxPrepareConcurrency: 6,
+      admission: {
+        maxRssBytes: 1024 * 1024 * 1024,
+        maxHeapBytes: 512 * 1024 * 1024,
+        maxEventLoopDelayP99Ms: 300,
+        maxPoolWaitingCount: 6,
+      },
     });
   });
 
-  it.each(["0", "101", "1.5", "NaN"])("拒绝非法部署并发上限 %s", (value) => {
-    for (const key of [
-      "AGENT_WORKER_MAX_CONCURRENT_RUNS",
-      "AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT",
-    ]) {
-      expect(() =>
-        parseWorkerProcessEnvironment({ ...productionEnvironment(), [key]: value }),
-      ).toThrow(key);
-    }
+  it.each(["0", "201", "1.5", "NaN"])("拒绝非法 Worker 并发上限 %s", (value) => {
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        AGENT_WORKER_MAX_CONCURRENT_RUNS: value,
+      }),
+    ).toThrow("AGENT_WORKER_MAX_CONCURRENT_RUNS");
+  });
+
+  it.each(["0", "101", "1.5", "NaN"])("拒绝非法单用户并发上限 %s", (value) => {
+    expect(() =>
+      parseWorkerProcessEnvironment({
+        ...productionEnvironment(),
+        AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT: value,
+      }),
+    ).toThrow("AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT");
   });
 
   it("Thread Context 保留正文和 Compaction 配置", () => {

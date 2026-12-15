@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
   DEFAULT_WORKER_MAX_CONCURRENT_RUNS,
+  MAX_WORKER_MAX_CONCURRENT_RUNS,
   type ResolvedSandboxProfile,
 } from "@hoox/admin-control";
 import { type ExecutionPhaseTimingObserver, measureExecutionPhase } from "@hoox/domain";
@@ -912,7 +913,9 @@ interface TenantAssignmentQueue {
   retry?(assignment: PgClaimedWorkerTenantAssignment): Promise<void>;
 }
 
-const tenantMaintenanceLimit = 4;
+const DEFAULT_TENANT_MAINTENANCE_LIMIT = 4;
+const DEFAULT_DISPATCH_CLAIM_BATCH_SIZE = 25;
+const DEFAULT_TENANT_CLAIM_CONCURRENCY = 6;
 
 export interface WorkerRunConcurrencySettings {
   readonly workerMaxConcurrentRuns: number;
@@ -935,6 +938,9 @@ export class AgentWorkerPollingLoop {
     { assignment: PgClaimedWorkerTenantAssignment; promise: Promise<void> }
   >();
   private concurrencySettings: WorkerRunConcurrencySettings;
+  private readonly dispatchClaimBatchSize: number;
+  private readonly tenantMaintenanceLimit: number;
+  private readonly tenantClaimConcurrency: number;
 
   constructor(
     private readonly tenantAssignments: TenantAssignmentQueue,
@@ -946,7 +952,15 @@ export class AgentWorkerPollingLoop {
       readonly tenantAssignmentLeaseMs: number;
       readonly dispatchLeaseMs: number;
       readonly concurrencySettings?: WorkerRunConcurrencySettings;
+      /** 单次 PG dispatch/Tenant 领取批量上限，与 Worker 在途上限解耦（1..100）。 */
+      readonly dispatchClaimBatchSize?: number;
+      /** 后台租户维护并行度，与 Run 槽位和领取批量解耦（1..32）。 */
+      readonly tenantMaintenanceLimit?: number;
+      /** 单轮并行执行 Tenant dispatch 领取的并发上限，保护 PG 池余量（1..32）。 */
+      readonly tenantClaimConcurrency?: number;
       readonly canClaim?: () => Promise<boolean>;
+      /** 负载准入检查（RSS/heap/事件循环/PG 池队列滞回）；只限制新领取，不打断在途任务。 */
+      readonly canAdmit?: () => boolean;
       readonly reconcileInterruptedRuns?: () => Promise<void>;
       readonly resolveConcurrencySettings?: () => Promise<WorkerRunConcurrencySettings | undefined>;
       /** 有界后台维护完成后收敛 Tenant 租约，失败时保留待重试的调度记录。 */
@@ -957,17 +971,35 @@ export class AgentWorkerPollingLoop {
       workerMaxConcurrentRuns: DEFAULT_WORKER_MAX_CONCURRENT_RUNS,
       userMaxConcurrentRunsPerTenant: DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
     };
+    const dispatchClaimBatchSize =
+      options.dispatchClaimBatchSize ?? DEFAULT_DISPATCH_CLAIM_BATCH_SIZE;
+    const tenantMaintenanceLimit =
+      options.tenantMaintenanceLimit ?? DEFAULT_TENANT_MAINTENANCE_LIMIT;
+    const tenantClaimConcurrency =
+      options.tenantClaimConcurrency ?? DEFAULT_TENANT_CLAIM_CONCURRENCY;
     if (
       !Number.isSafeInteger(settings.workerMaxConcurrentRuns) ||
       settings.workerMaxConcurrentRuns < 1 ||
-      settings.workerMaxConcurrentRuns > 100 ||
+      settings.workerMaxConcurrentRuns > MAX_WORKER_MAX_CONCURRENT_RUNS ||
       !Number.isSafeInteger(settings.userMaxConcurrentRunsPerTenant) ||
       settings.userMaxConcurrentRunsPerTenant < 1 ||
-      settings.userMaxConcurrentRunsPerTenant > 100
+      settings.userMaxConcurrentRunsPerTenant > 100 ||
+      !Number.isSafeInteger(dispatchClaimBatchSize) ||
+      dispatchClaimBatchSize < 1 ||
+      dispatchClaimBatchSize > 100 ||
+      !Number.isSafeInteger(tenantMaintenanceLimit) ||
+      tenantMaintenanceLimit < 1 ||
+      tenantMaintenanceLimit > 32 ||
+      !Number.isSafeInteger(tenantClaimConcurrency) ||
+      tenantClaimConcurrency < 1 ||
+      tenantClaimConcurrency > 32
     ) {
       throw new TypeError("Worker 部署并发配置无效");
     }
     this.concurrencySettings = Object.freeze({ ...settings });
+    this.dispatchClaimBatchSize = dispatchClaimBatchSize;
+    this.tenantMaintenanceLimit = tenantMaintenanceLimit;
+    this.tenantClaimConcurrency = tenantClaimConcurrency;
   }
 
   start(): void {
@@ -1070,7 +1102,7 @@ export class AgentWorkerPollingLoop {
           next !== undefined &&
           Number.isSafeInteger(next.workerMaxConcurrentRuns) &&
           next.workerMaxConcurrentRuns >= 1 &&
-          next.workerMaxConcurrentRuns <= 100 &&
+          next.workerMaxConcurrentRuns <= MAX_WORKER_MAX_CONCURRENT_RUNS &&
           Number.isSafeInteger(next.userMaxConcurrentRunsPerTenant) &&
           next.userMaxConcurrentRunsPerTenant >= 1 &&
           next.userMaxConcurrentRunsPerTenant <= 100
@@ -1085,29 +1117,53 @@ export class AgentWorkerPollingLoop {
       }
     }
     if (this.closed) return false;
+    if (this.options.canAdmit !== undefined && !this.options.canAdmit()) {
+      return false;
+    }
     const availableRunSlots = Math.max(
       0,
       this.concurrencySettings.workerMaxConcurrentRuns - this.executions.size,
     );
     const availableMaintenanceSlots =
-      this.options.maintenance === undefined ? 0 : tenantMaintenanceLimit - this.maintenances.size;
+      this.options.maintenance === undefined
+        ? 0
+        : Math.max(0, this.tenantMaintenanceLimit - this.maintenances.size);
+    const runAssignmentBudget =
+      this.tenantAssignments.claimBatch === undefined
+        ? Math.min(availableRunSlots, 1)
+        : Math.min(availableRunSlots, this.dispatchClaimBatchSize);
     const assignmentCount = Math.max(
-      Math.min(availableRunSlots, 1),
+      runAssignmentBudget,
       Math.min(availableMaintenanceSlots, Math.max(availableRunSlots, 1)),
     );
     if (assignmentCount === 0) return false;
     const assignments = await this.claimAssignments(assignmentCount);
-    // 并行 Tenant 领取共用本轮空闲槽位；同一 Tenant 可在分到的预算内批量领取。
-    const claimed = await Promise.all(
-      assignments.map((assignment, index) =>
-        this.claimDispatches(
-          assignment,
-          Math.floor(availableRunSlots / assignments.length) +
-            (index < availableRunSlots % assignments.length ? 1 : 0),
-        ),
-      ),
+    if (assignments.length === 0) return false;
+    // 并行 Tenant 领取共用本轮空闲槽位，并以有界并发度访问 PG，避免突发领取挤占续租连接。
+    const baseBudget = Math.floor(availableRunSlots / assignments.length);
+    const extraSlots = availableRunSlots % assignments.length;
+    let nextIndex = 0;
+    let anyClaimed = false;
+    const workers = Math.min(this.tenantClaimConcurrency, assignments.length);
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        while (nextIndex < assignments.length) {
+          const index = nextIndex;
+          nextIndex += 1;
+          const assignment = assignments[index];
+          if (assignment === undefined) return;
+          const slotBudget = Math.min(
+            baseBudget + (index < extraSlots ? 1 : 0),
+            this.dispatchClaimBatchSize,
+            100,
+          );
+          if (await this.claimDispatches(assignment, slotBudget)) {
+            anyClaimed = true;
+          }
+        }
+      }),
     );
-    return claimed.some(Boolean);
+    return anyClaimed;
   }
 
   private async claimAssignments(
@@ -1180,7 +1236,8 @@ export class AgentWorkerPollingLoop {
       return;
     }
     // 维护饱和时仍可领取 Run，未开始的维护重新进入租户调度。
-    if (this.maintenances.size >= tenantMaintenanceLimit) return this.retryAssignment(assignment);
+    if (this.maintenances.size >= this.tenantMaintenanceLimit)
+      return this.retryAssignment(assignment);
     const entry = { assignment, promise: Promise.resolve() };
     entry.promise = Promise.resolve()
       .then(async () => {
@@ -1195,7 +1252,7 @@ export class AgentWorkerPollingLoop {
       })
       .catch(() => this.retryAssignment(entry.assignment))
       .finally(() => {
-        const freedCapacity = this.maintenances.size === tenantMaintenanceLimit;
+        const freedCapacity = this.maintenances.size === this.tenantMaintenanceLimit;
         this.maintenances.delete(assignment.tenantId);
         if (
           freedCapacity &&

@@ -6,6 +6,7 @@ import { PgWebhookOutboxStore } from "./pg-webhooks.js";
 import {
   TransactionCommitUnknownError,
   TransactionDeadlineExceededError,
+  withRetriedSerializableTenantTransaction,
   withTransaction,
 } from "./postgres.js";
 
@@ -203,6 +204,32 @@ describe("PostgreSQL 客户端事务截止时间", () => {
         await rejected;
         expect(release).toHaveBeenCalledExactlyOnceWith(expect.any(Error));
       }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("高并发 SERIALIZABLE 40001 冲突可按有界带抖动退避重试至成功", async () => {
+    vi.useFakeTimers();
+    try {
+      const { pool } = fixture("never");
+      let attempts = 0;
+      const pending = withRetriedSerializableTenantTransaction(
+        pool,
+        { tenantId: "tenant_a" },
+        async () => {
+          attempts += 1;
+          if (attempts <= 5) {
+            const error = new Error("could not serialize access due to read/write dependencies");
+            (error as { code?: string }).code = "40001";
+            throw error;
+          }
+          return "committed";
+        },
+      );
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toBe("committed");
+      expect(attempts).toBe(6);
     } finally {
       vi.useRealTimers();
     }

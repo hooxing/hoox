@@ -61,6 +61,16 @@ interface EventRow extends QueryResultRow {
   readonly payload: unknown;
 }
 
+// 缓存写入来自独立的模型用量观测视图；无观测行时为 NULL，表示未上报（区别于上报 0）。
+const directorySource = `(SELECT directory.*,written.cache_write_tokens
+    FROM admin_run_directory directory
+    LEFT JOIN LATERAL (
+      SELECT sum(usage.value)::text AS cache_write_tokens
+        FROM admin_model_usage_observations usage
+       WHERE usage.tenant_id=directory.tenant_id AND usage.run_id=directory.run_id
+         AND usage.metric_name='model_cache_write_tokens'
+    ) written ON true) admin_run_directory`;
+
 const directoryColumns = `tenant_id,run_id,thread_id,status,created_at,updated_at,
   thread_title,user_input,user_email,user_display_name,agent_display_name,
   agent_definition_id,agent_revision_id,origin,attempt_count::text,attempts,
@@ -205,7 +215,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     const operation = async (client: PoolClient) => {
       const result = await client.query<DirectoryRow>(
         `SELECT ${directoryColumns}
-           FROM admin_run_directory
+           FROM ${directorySource}
           WHERE ($1::text IS NULL OR tenant_id=$1)
             AND ($2::text IS NULL OR status=$2)
             AND ($3::timestamptz IS NULL OR created_at>=$3)
@@ -264,7 +274,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
         const result = await client.query<DirectoryRow>(
-          `SELECT ${directoryColumns} FROM admin_run_directory WHERE tenant_id=$1 AND run_id=$2`,
+          `SELECT ${directoryColumns} FROM ${directorySource} WHERE tenant_id=$1 AND run_id=$2`,
           [input.tenantId, input.runId],
         );
         const row = result.rows[0];

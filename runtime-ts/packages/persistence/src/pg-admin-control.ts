@@ -78,38 +78,14 @@ interface ModelUsageRow {
   readonly generationDurationMs: number;
 }
 
-function usageNumber(value: unknown, label: string, integer: boolean): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isFinite(value) ||
-    value < 0 ||
-    (integer && !Number.isSafeInteger(value))
-  )
-    throw new Error(`${label}无效`);
-  return value;
-}
-
-function parseModelUsageRows(value: unknown): readonly ModelUsageRow[] {
-  if (!Array.isArray(value)) throw new Error("模型用量分组无效");
-  return value.map((entry: Record<string, unknown>) => {
-    if (typeof entry.modelId !== "string") throw new Error("模型用量分组无效");
-    return {
-      modelId: entry.modelId,
-      inputTokens: usageNumber(entry.inputTokens, "模型输入 Token", true),
-      outputTokens: usageNumber(entry.outputTokens, "模型输出 Token", true),
-      cacheReadTokens: usageNumber(entry.cacheReadTokens, "缓存读取 Token", true),
-      cacheWriteTokens: usageNumber(entry.cacheWriteTokens, "缓存写入 Token", true),
-      generationDurationMs: usageNumber(entry.generationDurationMs, "模型生成时长", false),
-    };
-  });
-}
-
 /**
  * 命中率分母为未命中输入、缓存读取与缓存写入之和；未指定模型时合并全部模型。
  * 空串模型（无计价快照）只参与合计，不进入可选模型列表。
  */
-function modelUsageFromRows(value: unknown, modelId: string | undefined): ModelUsage24h {
-  const all = parseModelUsageRows(value);
+function modelUsageFromRows(
+  all: readonly ModelUsageRow[],
+  modelId: string | undefined,
+): ModelUsage24h {
   const rows = all.filter((row) => modelId === undefined || row.modelId === modelId);
   const total = (selector: (row: ModelUsageRow) => number) =>
     rows.reduce((sum, row) => sum + selector(row), 0);
@@ -164,7 +140,6 @@ interface StatisticsRow extends QueryResultRow {
   readonly model_input_tokens_24h: string;
   readonly model_output_tokens_24h: string;
   readonly model_cache_read_tokens_24h: string;
-  readonly model_usage_24h: unknown;
   readonly model_generation_duration_ms_24h: string;
 }
 
@@ -1321,7 +1296,7 @@ export class PgAdminControlRepository
       const row = result.rows[0];
       if (row === undefined) throw new Error("运行统计投影缺失");
       const count = (value: string) => safeInteger(value, "运行统计");
-      const modelUsage24h = modelUsageFromRows(row.model_usage_24h, undefined);
+      const modelUsage24h = await this.queryModelUsage(client, undefined);
       return Object.freeze({
         generatedAt: pgTimestamp(row.generated_at),
         users: Object.freeze({
@@ -1378,12 +1353,42 @@ export class PgAdminControlRepository
     client: PoolClient,
     modelId: string | undefined,
   ): Promise<ModelUsage24h> {
-    const result = await client.query<{ readonly model_usage_24h: unknown }>(
-      "SELECT model_usage_24h FROM admin_runtime_statistics",
+    const result = await client.query<{
+      readonly model_id: string;
+      readonly metric_name: string;
+      readonly total: string | number;
+    }>(
+      `SELECT model_id,metric_name,sum(value) AS total
+         FROM admin_model_usage_observations
+        WHERE origin<>'playground' AND observed_at>=clock_timestamp()-interval '24 hours'
+        GROUP BY model_id,metric_name`,
     );
-    const row = result.rows[0];
-    if (row === undefined) throw new Error("运行统计投影缺失");
-    return modelUsageFromRows(row.model_usage_24h, modelId);
+    const byModel = new Map<string, ModelUsageRow>();
+    for (const row of result.rows) {
+      const total = Number(row.total);
+      if (!Number.isFinite(total) || total < 0) throw new Error("模型用量无效");
+      const current = byModel.get(row.model_id) ?? {
+        modelId: row.model_id,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        generationDurationMs: 0,
+      };
+      const field = {
+        model_input_tokens: "inputTokens",
+        model_output_tokens: "outputTokens",
+        model_cache_read_tokens: "cacheReadTokens",
+        model_cache_write_tokens: "cacheWriteTokens",
+        model_generation_duration_ms: "generationDurationMs",
+      }[row.metric_name] as keyof Omit<ModelUsageRow, "modelId"> | undefined;
+      if (field === undefined) continue;
+      byModel.set(row.model_id, { ...current, [field]: current[field] + total });
+    }
+    return modelUsageFromRows(
+      [...byModel.values()].sort((left, right) => left.modelId.localeCompare(right.modelId)),
+      modelId,
+    );
   }
 
   private async readAs<T>(

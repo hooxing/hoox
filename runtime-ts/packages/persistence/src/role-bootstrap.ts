@@ -1506,6 +1506,7 @@ const adminRunExplorerViews = [
   "admin_run_trajectory_directory",
   "admin_agent_metrics_hourly",
   "admin_run_feedback_content",
+  "admin_model_usage_observations",
 ] as const;
 
 async function hasRunCompactionSettingsState(client: PoolClient, schema: string): Promise<boolean> {
@@ -1592,6 +1593,14 @@ async function hasManagedSandboxState(client: PoolClient, schema: string): Promi
 async function hasClientTools(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     "SELECT to_regclass(format('%I.client_tool_calls',$1::text)) IS NOT NULL AS present",
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
+async function hasModelUsageObservations(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT to_regclass(format('%I.admin_model_usage_observations',$1::text)) IS NOT NULL AS present",
     [schema],
   );
   return result.rows[0]?.present === true;
@@ -3616,7 +3625,10 @@ async function assertAdminControlBoundary(
                             (await hasAgentEvaluationExecutionState(client, context.schema))
                           : row.view_name === "admin_run_feedback_content"
                             ? await hasRunFeedback(client, context.schema)
-                            : runExplorerEnabled;
+                            : row.view_name === "admin_model_usage_observations"
+                              ? runExplorerEnabled &&
+                                (await hasModelUsageObservations(client, context.schema))
+                              : runExplorerEnabled;
     if (row.allowed !== expected) {
       throw new PersistenceError(
         "CONSTRAINT_VIOLATION",
@@ -5190,6 +5202,9 @@ async function grantAdminControlAccess(
     const feedbackView = (await hasRunFeedback(client, context.schema))
       ? `, ${schema}.admin_run_feedback_content`
       : "";
+    const modelUsageView = (await hasModelUsageObservations(client, context.schema))
+      ? `, ${schema}.admin_model_usage_observations`
+      : "";
     await client.query(
       `GRANT SELECT,INSERT ON TABLE ${schema}.admin_run_content_access_audits TO ${control};
        GRANT SELECT ON TABLE ${adminRunExplorerViews
@@ -5197,10 +5212,11 @@ async function grantAdminControlAccess(
            (view) =>
              view !== "admin_run_trajectory_directory" &&
              view !== "admin_agent_metrics_hourly" &&
-             view !== "admin_run_feedback_content",
+             view !== "admin_run_feedback_content" &&
+             view !== "admin_model_usage_observations",
          )
          .map((view) => `${schema}.${view}`)
-         .join(",")}${trajectoryView}${metricsView}${feedbackView} TO ${control}`,
+         .join(",")}${trajectoryView}${metricsView}${feedbackView}${modelUsageView} TO ${control}`,
     );
   }
   if (await hasAdminIntegrationTenantDirectoryState(client, context.schema)) {

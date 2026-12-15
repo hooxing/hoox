@@ -244,7 +244,11 @@ beforeAll(async () => {
     bootstrapEvaluationRole(client, roles.runtimeRole),
   );
   migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-admin-run-explorer-migrations-"));
-  for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+  // 回退套件固定在 0078，仅追加纯增量的 0088（缓存写入观测与视图末尾列），
+  // 使仓储读取新列；0088 的 down 不依赖 0079 之后的结构。
+  for (const migration of (await loadMigrations()).filter(
+    (entry) => entry.version <= 78 || entry.name === "model_cache_write_tokens",
+  )) {
     const prefix = String(migration.version).padStart(4, "0");
     for (const direction of ["up", "down"] as const) {
       await copyFile(

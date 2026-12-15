@@ -1,7 +1,6 @@
--- 回退删除缓存写入观测并恢复旧约束；admin_run_directory 追加的末尾列无害，保留以免破坏依赖视图。
+-- 回退删除缓存写入观测并恢复旧约束；admin_run_directory 与 admin_runtime_statistics 追加的末尾列无害，保留以免破坏依赖视图。
 SET LOCAL lock_timeout = '5s';
 
-DROP VIEW IF EXISTS admin_model_usage_24h;
 DELETE FROM thread_continuity_metric_observations WHERE metric_name='model_cache_write_tokens';
 ALTER TABLE thread_continuity_metric_observations
   DROP CONSTRAINT thread_continuity_metric_observations_metric_name_check;

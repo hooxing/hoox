@@ -93,7 +93,12 @@ describe("PostgreSQL Run dispatch 用户并发占槽", () => {
     expect(selection?.sql).toContain("JOIN run_skill_snapshots");
     expect(selection?.sql).toContain("attempt.status IN ('claimed','running','finalizing')");
     expect(selection?.sql).toContain("claim.expires_at>=clock_timestamp()");
-    expect(selection?.sql).toContain("ORDER BY COALESCE(active.active_run_count,0)");
+    expect(selection?.sql).toContain(
+      "ORDER BY CASE WHEN (outbox.state='claimed' AND outbox.lease_expires_at < clock_timestamp())",
+    );
+    expect(selection?.sql).toContain(
+      "COALESCE(active.active_run_count,0),outbox.next_attempt_at,outbox.created_at",
+    );
     expect(selection?.sql).toContain("AND NOT EXISTS (");
     expect(selection?.sql).toContain("active_attempt.thread_id=outbox.thread_id");
     expect(selection?.sql).toContain("FOR UPDATE OF outbox SKIP LOCKED");

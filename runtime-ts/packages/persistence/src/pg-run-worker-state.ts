@@ -65,6 +65,7 @@ import { wakeWorkerTenant } from "./pg-worker-tenant-assignment.js";
 import {
   TransactionCommitUnknownError,
   withRetriedSerializableTenantTransaction,
+  withRetriedTenantTransaction,
   withTenantTransaction,
 } from "./postgres.js";
 import { mapRun, mapTenant, mapThread, mapWorkspace, pgTimestamp } from "./row-mappers.js";
@@ -876,7 +877,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         this.pool,
         { tenantId: input.scope.tenantId },
         async (client) => {
-          // 先锁策略，再拿 Thread、Run 和 Workspace 锁；诊断 Run 不使用生产 Session 代数。
+          // 先锁策略，再锁 execution head。队首、Run 和 Workspace 在锁内复核，
+          // 同一 Thread 的并发领取等待后读取已提交的栅栏，其他 Thread 无需共享快照。
           const featureGate = await lockRunFeatureGate(client, input.scope);
           if (featureGate?.blocked) return { outcome: "busy" } as const;
           const threadHead = await lockThreadExecutionHead(
@@ -910,7 +912,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                     input.context_through_sequence
                FROM runs r ${aggregateJoins}
               WHERE r.tenant_id=$1 AND r.id=$2
-              FOR UPDATE OF r, w, input`,
+              FOR NO KEY UPDATE OF r, w, input`,
             [input.scope.tenantId, input.scope.runId],
           );
           const row = aggregate.rows[0];
@@ -1428,7 +1430,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             databaseNow,
           } as const;
         },
-        { isolationLevel: "SERIALIZABLE" },
       );
     } catch (error) {
       if (claimObservations.hasSubscribers) {
@@ -1451,7 +1452,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   }): Promise<FenceInspectionResult> {
     const leaseDurationMs = boundedDuration(input.leaseDurationMs, "leaseDurationMs");
     try {
-      return await withRetriedSerializableTenantTransaction(
+      return await withRetriedTenantTransaction(
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
@@ -1530,10 +1531,24 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               if (renewed.rowCount !== 1) return { outcome: "fence_lost" } as const;
             }
           }
-          const writer = await client.query(
-            `UPDATE thread_execution_heads SET writer_expires_at=$6,updated_at=$7
-               WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
-                 AND writer_token=$4 AND writer_epoch=$5`,
+          const renewed = await client.query<{ writer: boolean; queued: boolean }>(
+            `WITH writer AS (
+               UPDATE thread_execution_heads SET writer_expires_at=$6,updated_at=$7
+                WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id=$3
+                  AND writer_token=$4 AND writer_epoch=$5 RETURNING 1
+             ), queued AS (
+               UPDATE thread_follow_up_queue SET claim_expires_at=$6
+                WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
+                  AND claim_token=$4 AND claim_epoch=$5 RETURNING 1
+             ), run_lease AS (
+               UPDATE run_claims SET expires_at=$6,updated_at=$7
+                WHERE tenant_id=$1 AND attempt_id=$8
+             ), workspace_lease AS (
+               UPDATE workspace_write_leases SET expires_at=$6,updated_at=$7
+                WHERE tenant_id=$1 AND workspace_id=$9
+             )
+             SELECT EXISTS (SELECT 1 FROM writer) AS writer,
+                    EXISTS (SELECT 1 FROM queued) AS queued`,
             [
               input.fence.scope.tenantId,
               input.fence.scope.threadId,
@@ -1542,34 +1557,12 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               input.fence.runClaim.epoch,
               expiresAt,
               databaseNow,
+              row.attempt_id,
+              input.fence.scope.workspaceId,
             ],
           );
-          const queue = await client.query(
-            `UPDATE thread_follow_up_queue SET claim_expires_at=$6
-               WHERE tenant_id=$1 AND thread_id=$2 AND run_id=$3 AND state='active'
-                 AND claim_token=$4 AND claim_epoch=$5`,
-            [
-              input.fence.scope.tenantId,
-              input.fence.scope.threadId,
-              input.fence.scope.runId,
-              input.fence.runClaim.token,
-              input.fence.runClaim.epoch,
-              expiresAt,
-            ],
-          );
-          if (writer.rowCount !== 1 || queue.rowCount !== 1) {
-            return { outcome: "fence_lost" } as const;
-          }
-          await client.query(
-            `UPDATE run_claims SET expires_at=$3, updated_at=$4
-              WHERE tenant_id=$1 AND attempt_id=$2`,
-            [input.fence.scope.tenantId, row.attempt_id, expiresAt, databaseNow],
-          );
-          await client.query(
-            `UPDATE workspace_write_leases SET expires_at=$3, updated_at=$4
-              WHERE tenant_id=$1 AND workspace_id=$2`,
-            [input.fence.scope.tenantId, input.fence.scope.workspaceId, expiresAt, databaseNow],
-          );
+          if (renewed.rows[0]?.writer !== true || renewed.rows[0].queued !== true)
+            throw new RuntimeWriteAbort("fence_lost");
           const state = await this.loadState(client, input.fence.scope, String(row.attempt_id));
           if (state === undefined) throw new Error("续租后无法读回状态");
           return {
@@ -1587,9 +1580,15 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               : {}),
           } as const;
         },
+        "READ COMMITTED",
       );
-    } catch {
-      return { outcome: "unavailable" };
+    } catch (error) {
+      return {
+        outcome:
+          error instanceof RuntimeWriteAbort && error.outcome === "fence_lost"
+            ? "fence_lost"
+            : "unavailable",
+      };
     }
   }
 
@@ -1597,12 +1596,13 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     readonly fence: ExecutionFence;
   }): ReturnType<NonNullable<ExecutionPersistencePort["checkProviderFeaturePolicy"]>> {
     try {
-      return await withRetriedSerializableTenantTransaction(
+      return await withRetriedTenantTransaction(
         this.pool,
         input.fence.scope,
         async (client) => {
           return await this.inspectProviderFeaturePolicy(client, input.fence);
         },
+        "READ COMMITTED",
       );
     } catch {
       return { outcome: "unavailable" };
@@ -1871,7 +1871,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     readonly fence: ExecutionFence;
   }): ReturnType<ExecutionPersistencePort["readPendingThreadSteers"]> {
     try {
-      return await withRetriedSerializableTenantTransaction(
+      return await withRetriedTenantTransaction(
         this.pool,
         { tenantId: input.fence.scope.tenantId },
         async (client) => {
@@ -1920,6 +1920,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             }),
           } as const;
         },
+        "READ COMMITTED",
       );
     } catch {
       return { outcome: "unavailable" };
@@ -2071,6 +2072,20 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     if (runtimeMutationDigest(unsigned) !== suppliedDigest) {
       return { outcome: "idempotency_conflict" };
     }
+    // 队首锁与双栅栏覆盖 Attempt 进度、内联 Context 和纯对话终态。
+    // 涉及外部效果、客户端等待或 Workspace 变更的命令继续使用 SERIALIZABLE。
+    const usesThreadLocks =
+      ((command.nextRunStatus === undefined && command.releaseFences !== true) ||
+        command.nextRunStatus === "succeeded") &&
+      command.outbox.length === 0 &&
+      command.workspaceChange === undefined &&
+      (command.threadContextAppend?.entries.every((entry) => entry.body.storage === "inline") ??
+        true) &&
+      command.threadSteer === undefined &&
+      command.threadSandboxTerminal === undefined &&
+      command.pauseForFeaturePolicy !== true &&
+      command.rolloutProjection === undefined &&
+      command.effectInvocation === undefined;
     let result: RuntimeMutationResult | undefined;
     for (let retry = 0; result === undefined; retry += 1) {
       try {
@@ -2078,7 +2093,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           this.pool,
           { tenantId: command.fence.scope.tenantId },
           (client) => this.applyMutation(client, command),
-          { isolationLevel: "SERIALIZABLE" },
+          { isolationLevel: usesThreadLocks ? "READ COMMITTED" : "SERIALIZABLE" },
         );
       } catch (error) {
         if (error instanceof TransactionCommitUnknownError) return { outcome: "response_unknown" };
@@ -3433,7 +3448,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         WHERE attempt.tenant_id=$1 AND attempt.run_id=$2
           AND attempt.status IN ('claimed','running','finalizing')
         ORDER BY attempt.created_at DESC LIMIT 1
-        FOR UPDATE OF attempt,claim,r,w,lease`,
+        FOR NO KEY UPDATE OF attempt,claim,r,w,lease`,
       [scope.tenantId, scope.runId],
     );
     return result.rows[0];
@@ -3474,24 +3489,19 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     | undefined
   > {
     const aggregate = await client.query(
-      `SELECT ${aggregateColumns}, input.root_run_id,input.base_revision_id
+      `SELECT ${aggregateColumns}, input.root_run_id,input.base_revision_id,
+              attempt.attempt_id,attempt.status AS attempt_status,attempt.stage AS attempt_stage,
+              attempt.version AS attempt_version,attempt.next_event_sequence,attempt.projection_version,
+              attempt.model_execution_started,attempt.current_revision_id AS attempt_current_revision_id
          FROM runs r ${aggregateJoins}
-        WHERE r.tenant_id=$1 AND r.id=$2`,
-      [scope.tenantId, scope.runId],
+         JOIN execution_attempts attempt
+           ON attempt.tenant_id=r.tenant_id AND attempt.run_id=r.id
+        WHERE r.tenant_id=$1 AND r.id=$2 AND attempt.attempt_id=$3`,
+      [scope.tenantId, scope.runId, attemptId],
     );
-    const aggregateRow = aggregate.rows[0];
-    if (aggregateRow === undefined || !scopeMatches(aggregateRow, scope)) return undefined;
-    const attempt = await client.query(
-      `SELECT attempt_id,status AS attempt_status,stage AS attempt_stage,
-              version AS attempt_version,next_event_sequence,projection_version,
-              model_execution_started,current_revision_id AS attempt_current_revision_id
-         FROM execution_attempts
-        WHERE tenant_id=$1 AND attempt_id=$2`,
-      [scope.tenantId, attemptId],
-    );
-    const attemptRow = attempt.rows[0];
-    if (attemptRow === undefined) return undefined;
-    return { ...mapAggregate(aggregateRow), attempt: mapAttempt(attemptRow) };
+    const row = aggregate.rows[0];
+    if (row === undefined || !scopeMatches(row, scope)) return undefined;
+    return { ...mapAggregate(row), attempt: mapAttempt(row) };
   }
 }
 

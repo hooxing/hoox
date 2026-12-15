@@ -908,7 +908,10 @@ interface TenantAssignmentQueue {
     readonly leaseMilliseconds: number;
   }): ReturnType<PgWorkerTenantAssignments["claim"]>;
   settle(assignment: PgClaimedWorkerTenantAssignment): Promise<boolean>;
+  retry?(assignment: PgClaimedWorkerTenantAssignment): Promise<void>;
 }
+
+const tenantMaintenanceLimit = 4;
 
 export interface WorkerRunConcurrencySettings {
   readonly workerMaxConcurrentRuns: number;
@@ -945,7 +948,7 @@ export class AgentWorkerPollingLoop {
       readonly canClaim?: () => Promise<boolean>;
       readonly reconcileInterruptedRuns?: () => Promise<void>;
       readonly resolveConcurrencySettings?: () => Promise<WorkerRunConcurrencySettings | undefined>;
-      /** 有界后台维护成功后释放 Tenant 租约；失败或容量不足时保留租约，过期后重试。 */
+      /** 有界后台维护完成后收敛 Tenant 租约，失败时保留待重试的调度记录。 */
       readonly maintenance?: (tenantId: string) => Promise<unknown>;
     },
   ) {
@@ -1081,9 +1084,29 @@ export class AgentWorkerPollingLoop {
       }
     }
     if (this.closed) return false;
-    const hasRunCapacity = this.executions.size < this.concurrencySettings.workerMaxConcurrentRuns;
-    if (!hasRunCapacity && (this.options.maintenance === undefined || this.maintenances.size >= 4))
-      return false;
+    const availableRunSlots = Math.max(
+      0,
+      this.concurrencySettings.workerMaxConcurrentRuns - this.executions.size,
+    );
+    const availableMaintenanceSlots =
+      this.options.maintenance === undefined ? 0 : tenantMaintenanceLimit - this.maintenances.size;
+    const assignmentCount = Math.max(
+      Math.min(availableRunSlots, 1),
+      Math.min(availableMaintenanceSlots, Math.max(availableRunSlots, 1)),
+    );
+    // 并行 Tenant 领取共用本轮空闲槽位；同一 Tenant 可在分到的预算内批量领取。
+    const claimed = await Promise.all(
+      Array.from({ length: assignmentCount }, (_, index) =>
+        this.claimAssignment(
+          Math.floor(availableRunSlots / assignmentCount) +
+            (index < availableRunSlots % assignmentCount ? 1 : 0),
+        ),
+      ),
+    );
+    return claimed.some(Boolean);
+  }
+
+  private async claimAssignment(limit: number): Promise<boolean> {
     let assignment: PgClaimedWorkerTenantAssignment | undefined;
     try {
       assignment = await this.tenantAssignments.claim({
@@ -1097,12 +1120,12 @@ export class AgentWorkerPollingLoop {
     let claims: readonly PgClaimedRunDispatch[] = [];
     try {
       if (this.closed) return false;
-      if (!hasRunCapacity) return false;
+      if (limit === 0) return false;
       try {
         claims = await this.queue.claim({
           tenantId: assignment.tenantId,
           dispatcherId: this.options.workerId,
-          limit: 1,
+          limit,
           leaseMilliseconds: this.options.dispatchLeaseMs,
           userMaxConcurrentRunsPerTenant: this.concurrencySettings.userMaxConcurrentRunsPerTenant,
         });
@@ -1111,7 +1134,10 @@ export class AgentWorkerPollingLoop {
       }
     } finally {
       if (this.options.maintenance === undefined) await this.settleAssignment(assignment);
-      else if (!this.closed) this.launchMaintenance(assignment);
+      else if (!this.closed) {
+        const retry = this.launchMaintenance(assignment);
+        if (retry !== undefined) await retry;
+      }
     }
     for (const claim of claims) {
       if (this.closed) {
@@ -1127,14 +1153,16 @@ export class AgentWorkerPollingLoop {
     return claims.length > 0;
   }
 
-  private launchMaintenance(assignment: PgClaimedWorkerTenantAssignment): void {
+  private launchMaintenance(
+    assignment: PgClaimedWorkerTenantAssignment,
+  ): Promise<void> | undefined {
     const existing = this.maintenances.get(assignment.tenantId);
     if (existing !== undefined) {
       existing.assignment = assignment;
       return;
     }
-    // settle 不涵盖 Blob anchor；未开始或失败的维护必须保留 claimed 租约到期重领。
-    if (this.maintenances.size >= 4) return;
+    // 维护饱和时仍可领取 Run，未开始的维护重新进入租户调度。
+    if (this.maintenances.size >= tenantMaintenanceLimit) return this.retryAssignment(assignment);
     const entry = { assignment, promise: Promise.resolve() };
     entry.promise = Promise.resolve()
       .then(async () => {
@@ -1147,20 +1175,33 @@ export class AgentWorkerPollingLoop {
           if (current === entry.assignment) return;
         } while (!this.closed);
       })
-      .catch(() => {
-        // durable 维护失败不释放 Tenant 租约，也不阻塞已领取的 Run 或其他 Tenant。
-      })
+      .catch(() => this.retryAssignment(entry.assignment))
       .finally(() => {
+        const freedCapacity = this.maintenances.size === tenantMaintenanceLimit;
         this.maintenances.delete(assignment.tenantId);
+        if (
+          freedCapacity &&
+          this.executions.size < this.concurrencySettings.workerMaxConcurrentRuns
+        )
+          this.wake();
       });
     this.maintenances.set(assignment.tenantId, entry);
+    return undefined;
   }
 
   private async settleAssignment(assignment: PgClaimedWorkerTenantAssignment): Promise<void> {
     try {
       await this.tenantAssignments.settle(assignment);
     } catch {
-      // 控制面租约会过期；迟到 settle 受 generation/token 栅栏保护。
+      await this.retryAssignment(assignment);
+    }
+  }
+
+  private async retryAssignment(assignment: PgClaimedWorkerTenantAssignment): Promise<void> {
+    try {
+      await this.tenantAssignments.retry?.(assignment);
+    } catch {
+      // 暂时无法更新调度记录时，租约到期后仍可重领。
     }
   }
 

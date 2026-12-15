@@ -68,7 +68,7 @@ sequenceDiagram
     W->>T: 校验能力并路由工具
     T->>S: 执行受控外部操作
     T-->>W: 返回规范化观察 / 受控回执
-    W->>P: SERIALIZABLE 事务持久化事件、Outbox 与副作用事实
+    W->>P: 通过双栅栏持久化事件、Outbox 与副作用事实
     W->>P: 提交 Workspace / Artifact / Run 终态
     A-->>U: 读取事件（分页 / SSE）与交付物
 ```
@@ -83,8 +83,9 @@ sequenceDiagram
 
 - **有界并发**：同一 Thread 最多执行 1 个 Run；单 Worker 默认最多 20 个在途 Run，单用户在同一 Tenant 内默认最多 2 个在途 Run（可在后台「运行设置」调整）；槽位在 PostgreSQL Tenant RLS 短事务中统一占用，不依赖进程内计数。
 - **Thread 受理锁序**：创建 Run 和提交输入先锁 Thread，再锁 execution head。Thread 行锁串行化受理与归档，并允许持有 execution head 的 Worker 执行外键校验。
+- **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租、读取安全点及仅涉及该 Thread 的进度与成功收尾也使用这些行锁；涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
-- **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。启用维护的 Worker 单进程最多并行维护 4 个 Tenant，同 Tenant 不并发维护；短时调度锁不包住模型、Sandbox 或工具执行。
+- **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 按空闲执行槽位批量领取，启用维护时可并行领取不同 Tenant，并且单进程最多并行维护 4 个 Tenant。同 Tenant 的占槽事务串行复核 Thread 和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。

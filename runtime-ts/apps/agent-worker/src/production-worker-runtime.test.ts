@@ -176,6 +176,46 @@ describe("Agent Worker production polling loop", () => {
     expect(assignmentCalls).toBeGreaterThanOrEqual(2);
   });
 
+  it("并行领取不同 Tenant 时共享 Worker 空闲槽位预算", async () => {
+    const assignments = [tenantAssignment("a"), tenantAssignment("b")];
+    const first = deferred<readonly PgClaimedRunDispatch[]>();
+    const second = deferred<readonly PgClaimedRunDispatch[]>();
+    const release = deferred<void>();
+    const claimDispatch = vi.fn(({ tenantId }: { tenantId: string; limit: number }) =>
+      tenantId === "tenant-a" ? first.promise : second.promise,
+    );
+    const execute = vi.fn(async () => {
+      await release.promise;
+      return { outcome: "succeeded" } as const;
+    });
+    const loop = new AgentWorkerPollingLoop(
+      { claim: async () => assignments.shift(), settle: async () => true },
+      { claim: claimDispatch, acknowledge: async () => undefined },
+      { execute },
+      {
+        workerId: "worker-loop",
+        pollIntervalMs: 10,
+        tenantAssignmentLeaseMs: 30_000,
+        dispatchLeaseMs: 30_000,
+        concurrencySettings: { workerMaxConcurrentRuns: 2, userMaxConcurrentRunsPerTenant: 2 },
+        maintenance: async () => undefined,
+      },
+    );
+    loop.start();
+    try {
+      await vi.waitFor(() => expect(claimDispatch).toHaveBeenCalledTimes(2));
+      expect(claimDispatch.mock.calls.map(([input]) => input.limit)).toEqual([1, 1]);
+      first.resolve([claim("a")]);
+      second.resolve([claim("b")]);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2));
+    } finally {
+      first.resolve([]);
+      second.resolve([]);
+      release.resolve();
+      await loop.close();
+    }
+  });
+
   it("在线提高并发无需重启，下调和读取失败保留在途任务及最后有效设置", async () => {
     const assignments = ["a", "b", "c", "d"].map((suffix) => tenantAssignment(suffix));
     const releases = [deferred<void>(), deferred<void>(), deferred<void>(), deferred<void>()];
@@ -525,12 +565,14 @@ describe("Agent Worker production polling loop", () => {
 
   it("durable maintenance 失败不阻塞 dispatch，并在后续再次领取时重试", async () => {
     const recovered = deferred<void>();
+    const retry = vi.fn(async () => undefined);
     let maintenanceCalls = 0;
     let claimCalls = 0;
     const loop = new AgentWorkerPollingLoop(
       {
         claim: async () => tenantAssignment(),
         settle: async () => true,
+        retry,
       },
       {
         claim: async () => {
@@ -559,6 +601,7 @@ describe("Agent Worker production polling loop", () => {
     await loop.close();
     expect(maintenanceCalls).toBeGreaterThanOrEqual(2);
     expect(claimCalls).toBeGreaterThanOrEqual(2);
+    expect(retry).toHaveBeenCalledWith(tenantAssignment());
   });
 
   it("进程停机信号与业务取消信号相互独立", () => {

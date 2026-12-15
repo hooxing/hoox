@@ -316,6 +316,20 @@ export class PgWorkerTenantAssignments {
       throw mapPersistenceError(error, "收敛 Worker Tenant 调度租约");
     }
   }
+
+  async retry(assignment: PgClaimedWorkerTenantAssignment): Promise<void> {
+    await withTenantTransaction(this.pools.runtime, { tenantId: assignment.tenantId }, (client) =>
+      client.query(
+        `UPDATE worker_tenant_assignments
+            SET state='ready',claim_token=NULL,claimed_by=NULL,lease_expires_at=NULL,
+                next_attempt_at=statement_timestamp()+interval '250 milliseconds',
+                updated_at=statement_timestamp()
+          WHERE tenant_id=$1 AND state='claimed' AND generation=$2
+            AND claim_token=$3 AND claimed_by=$4 AND lease_expires_at>=clock_timestamp()`,
+        [assignment.tenantId, assignment.generation, assignment.claimToken, assignment.workerId],
+      ),
+    );
+  }
 }
 
 interface ActiveWakeListener {

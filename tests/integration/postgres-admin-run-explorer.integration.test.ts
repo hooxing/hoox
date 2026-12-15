@@ -242,7 +242,7 @@ beforeAll(async () => {
     bootstrapEvaluationRole(client, roles.runtimeRole),
   );
   migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-admin-run-explorer-migrations-"));
-  for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+  for (const migration of await loadMigrations()) {
     const prefix = String(migration.version).padStart(4, "0");
     for (const direction of ["up", "down"] as const) {
       await copyFile(
@@ -689,7 +689,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     const providerConfig = (inputPrice: number) => ({
       providerKey: "pinned_provider",
       displayName: "Pinned Provider",
-      protocol: "openai-compatible",
+      protocol: "openai-completions",
       baseUrl: "https://model.example.invalid/v1",
       secretRef: "deployment:model",
       defaultModelId: "pinned-model",
@@ -746,8 +746,30 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       inputTokens: 100_000,
       outputTokens: 20_000,
       cacheReadTokens: 50_000,
+      cacheWriteTokens: 200_000,
+      modelId: "pinned-model",
+      modelName: "Pinned fixture",
       generationDurationMs: 500,
     });
+    const stats = await new PgAdminControlRepository(control, {} as never, "unused").read(
+      "user_viewer",
+    );
+    expect(stats.modelUsageByModel24h).toEqual([
+      {
+        modelId: "pinned-model",
+        modelName: "Pinned fixture",
+        inputTokens: 350_000,
+        outputTokens: 20_000,
+        outputTokensPerSecond: 40_000,
+        cacheHitRate: 50_000 / 350_000,
+      },
+    ]);
+    const run = await new PgAdminRunExplorerRepository(control).getRun({
+      actorUserId: "user_viewer",
+      tenantId: "tenant_b",
+      runId: "run_b1",
+    });
+    expect(run?.usage.cacheWriteTokens).toBe(200_000);
     const result = await administrator.query(
       `SELECT model_id,currency,input_per_million,output_per_million,cache_read_per_million
          FROM "${schema}".run_model_pricing_snapshots WHERE tenant_id='tenant_b' AND run_id='run_b1'`,
@@ -1174,6 +1196,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           model_output_tokens_24h: "40",
         },
       ]);
+      expect(
+        (await client.query("SELECT output_tokens FROM admin_model_usage_24h WHERE all_models"))
+          .rows,
+      ).toEqual([{ output_tokens: "40" }]);
       expect(
         (
           await client.query(

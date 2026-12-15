@@ -20,6 +20,7 @@ export interface RunUsageDto {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
+  readonly cacheWriteTokens?: number;
   readonly generationDurationMs: number;
 }
 

@@ -95,10 +95,32 @@ interface StatisticsRow extends QueryResultRow {
   readonly automation_failed_occurrences_24h: string;
   readonly skills_published: string;
   readonly skills_installed: string;
-  readonly model_input_tokens_24h: string;
-  readonly model_output_tokens_24h: string;
-  readonly model_cache_read_tokens_24h: string;
-  readonly model_generation_duration_ms_24h: string;
+}
+
+interface ModelUsageRow extends QueryResultRow {
+  readonly model_id: string | null;
+  readonly model_name: string | null;
+  readonly all_models: boolean;
+  readonly input_tokens: string;
+  readonly output_tokens: string;
+  readonly cache_read_tokens: string;
+  readonly cache_write_tokens: string;
+  readonly generation_duration_ms: string;
+}
+
+function modelUsageStatistics(row: ModelUsageRow): RuntimeStatistics["modelUsage24h"] {
+  const uncached = safeInteger(row.input_tokens, "未缓存输入 Token");
+  const cacheRead = safeInteger(row.cache_read_tokens, "缓存读取 Token");
+  const cacheWrite = safeInteger(row.cache_write_tokens, "缓存写入 Token");
+  const inputTokens = safeInteger(String(uncached + cacheRead + cacheWrite), "模型总输入 Token");
+  const outputTokens = safeInteger(row.output_tokens, "输出 Token");
+  const duration = safeNonnegativeNumber(row.generation_duration_ms, "模型生成时长");
+  return Object.freeze({
+    inputTokens,
+    outputTokens,
+    outputTokensPerSecond: duration > 0 ? outputTokens / (duration / 1000) : null,
+    cacheHitRate: inputTokens > 0 ? cacheRead / inputTokens : null,
+  });
 }
 
 interface PlatformUserRow extends QueryResultRow {
@@ -1256,21 +1278,21 @@ export class PgAdminControlRepository
 
   async read(userId: string): Promise<RuntimeStatistics> {
     return await this.readAs(userId, async (client) => {
-      const result = await client.query<StatisticsRow>("SELECT * FROM admin_runtime_statistics");
+      const result = await client.query<StatisticsRow>(`SELECT generated_at,
+        users_total,users_registered_24h,users_active_7d,users_disabled,
+        conversations_total,conversations_created_24h,conversations_active_24h,conversations_archived,
+        runs_total,runs_queued,runs_running,runs_succeeded_24h,runs_failed_24h,runs_cancelled_24h,
+        dispatch_pending,dispatch_claimed,sandboxes_active,sandboxes_paused,sandbox_cleanup_pending,
+        memory_pending,memory_failed,automations_active,automation_failed_occurrences_24h,
+        skills_published,skills_installed FROM admin_runtime_statistics`);
       const row = result.rows[0];
       if (row === undefined) throw new Error("运行统计投影缺失");
       const count = (value: string) => safeInteger(value, "运行统计");
-      const uncachedInputTokens = count(row.model_input_tokens_24h);
-      const cacheReadTokens = count(row.model_cache_read_tokens_24h);
-      const inputTokens = safeInteger(
-        String(uncachedInputTokens + cacheReadTokens),
-        "模型总输入 Token",
+      const { rows: modelUsage } = await client.query<ModelUsageRow>(
+        "SELECT * FROM admin_model_usage_24h ORDER BY model_name,model_id",
       );
-      const outputTokens = count(row.model_output_tokens_24h);
-      const generationDurationMs = safeNonnegativeNumber(
-        row.model_generation_duration_ms_24h,
-        "模型生成时长",
-      );
+      const totalUsage = modelUsage.find((row) => row.all_models);
+      if (totalUsage === undefined) throw new Error("模型用量投影缺失");
       return Object.freeze({
         generatedAt: pgTimestamp(row.generated_at),
         users: Object.freeze({
@@ -1314,13 +1336,20 @@ export class PgAdminControlRepository
           published: count(row.skills_published),
           installed: count(row.skills_installed),
         }),
-        modelUsage24h: Object.freeze({
-          inputTokens,
-          outputTokens,
-          outputTokensPerSecond:
-            generationDurationMs > 0 ? outputTokens / (generationDurationMs / 1_000) : null,
-          cacheHitRate: inputTokens > 0 ? cacheReadTokens / inputTokens : null,
-        }),
+        modelUsage24h: modelUsageStatistics(totalUsage),
+        modelUsageByModel24h: Object.freeze(
+          modelUsage.flatMap((row) =>
+            row.model_id && row.model_name
+              ? [
+                  Object.freeze({
+                    ...modelUsageStatistics(row),
+                    modelId: row.model_id,
+                    modelName: row.model_name,
+                  }),
+                ]
+              : [],
+          ),
+        ),
       });
     });
   }

@@ -86,6 +86,7 @@ sequenceDiagram
 - **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租、读取安全点及仅涉及该 Thread 的进度与成功收尾也使用这些行锁；涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
 - **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 按空闲执行槽位批量领取，启用维护时可并行领取不同 Tenant，并且单进程最多并行维护 4 个 Tenant。同 Tenant 的占槽事务串行复核 Thread 和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
+- **模型用量**：Worker 在一次事务中写入同次调用的未缓存输入、缓存读取、缓存写入、输出与时长。后台通过受限视图读取按模型聚合的最近 24 小时用量。总览、Run 浏览与轨迹计算缓存命中率时以三个输入类别之和为分母。
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。

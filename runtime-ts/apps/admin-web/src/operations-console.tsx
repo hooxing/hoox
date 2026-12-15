@@ -83,7 +83,10 @@ export function ControlDataUnavailable({
 export function OperationsDashboard({ value }: { readonly value: AdminControlOverviewDto }) {
   const { t } = useAdminCopy();
   const stats = value.statistics;
-  const usage = stats.modelUsage24h;
+  const [selectedModel, setSelectedModel] = useState<string | undefined>();
+  const models = stats.modelUsageByModel24h ?? [];
+  const selectedUsage = models.find((model) => model.modelId === selectedModel);
+  const usage = selectedUsage ?? stats.modelUsage24h;
   return (
     <div className="operations-dashboard">
       <section className="operations-summary">
@@ -109,7 +112,20 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
               <p>{t("modelUsageHint")}</p>
             </span>
           </div>
-          <span className="metric-window">{t("last24Hours")}</span>
+          <div className="operations-summary-actions">
+            {models.length > 0 && (
+              <Select
+                aria-label={t("usageModelFilter")}
+                value={selectedUsage?.modelId ?? ""}
+                onChange={setSelectedModel}
+                options={[
+                  { label: t("usageAllModels"), value: "" },
+                  ...models.map(({ modelId, modelName }) => ({ label: modelName, value: modelId })),
+                ]}
+              />
+            )}
+            <span className="metric-window">{t("last24Hours")}</span>
+          </div>
         </div>
         <div className="operation-metric-grid model-usage-grid">
           <MetricCard

@@ -150,7 +150,7 @@ export function combineDeepSeekTrajectoryProjections(
     durationOffsetMs += stats.durationMs;
   }
 
-  const cacheEligibleTokens = inputTokens + cacheReadTokens;
+  const cacheEligibleTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
   return {
     turns: [...turns.values()].sort((left, right) => left.turn - right.turn),
     records,
@@ -427,7 +427,7 @@ export function projectInternalTrajectory(
   const modelDurationMs = records
     .filter((record) => record.eventType === "assistant_generation")
     .reduce((sum, record) => sum + (record.durationMs ?? 0), 0);
-  const cacheEligibleTokens = inputTokens + cacheReadTokens;
+  const cacheEligibleTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
   const firstEvent = events[0];
   const lastEvent = events.at(-1);
   return {

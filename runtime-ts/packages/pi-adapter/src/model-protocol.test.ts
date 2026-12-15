@@ -100,7 +100,15 @@ describe("多协议 Pi Provider 与流式/工具/推理/图片回归", () => {
               ],
             },
             { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
-            { choices: [], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } },
+            {
+              choices: [],
+              usage: {
+                prompt_tokens: 7,
+                completion_tokens: 3,
+                total_tokens: 10,
+                ...(modelId === "custom-chat" ? { prompt_cache_hit_tokens: 0 } : {}),
+              },
+            },
           ]) {
             response.write(
               `data: ${JSON.stringify({ id: "test-completion", object: "chat.completion.chunk", created: 1, model: modelId, ...chunk })}\n\n`,
@@ -137,7 +145,14 @@ describe("多协议 Pi Provider 与流式/工具/推理/图片回归", () => {
             },
           );
           expect(result.stopReason).toBe("stop");
-          expect(result.usage).toMatchObject({ input: 7, output: 3, totalTokens: 10 });
+          expect(result.usage).toMatchObject({
+            input: 7,
+            output: 3,
+            totalTokens: 10,
+            cacheRead: 0,
+            cacheReadReported: modelId === "custom-chat",
+            cacheWriteReported: false,
+          });
           const request = requests[0];
           expect(request?.path).toBe("/v1/chat/completions");
           expect(request?.headers.authorization).toBe("Bearer test-only-wire-key");

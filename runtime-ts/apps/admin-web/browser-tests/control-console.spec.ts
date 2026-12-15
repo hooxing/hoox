@@ -197,6 +197,24 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
         outputTokensPerSecond: 58.4,
         cacheHitRate: 0.72,
       },
+      modelUsageByModel24h: [
+        {
+          modelId: "fixture-glm",
+          modelName: "GLM Coding",
+          inputTokens: 19_000,
+          outputTokens: 4_500,
+          outputTokensPerSecond: 50,
+          cacheHitRate: 0.804,
+        },
+        {
+          modelId: "fixture-claude",
+          modelName: "Claude Sonnet",
+          inputTokens: 5_500,
+          outputTokens: 1_700,
+          outputTokensPerSecond: 31.2,
+          cacheHitRate: 0.43,
+        },
+      ],
     },
     deploymentSettings: [
       {
@@ -457,6 +475,18 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
   await openPlatformMenu(page, "运营");
   await expect(page.getByRole("heading", { name: "运营", level: 1 })).toBeVisible();
   await page.getByText("用量与队列明细", { exact: true }).click();
+  const modelUsage = page.locator(".model-usage-section");
+  await expect(modelUsage.getByText("72%", { exact: true })).toBeVisible();
+  await modelUsage.getByRole("combobox", { name: "按模型筛选用量" }).click();
+  await page.getByText("Claude Sonnet", { exact: true }).click();
+  await expect(modelUsage.getByText("43%", { exact: true })).toBeVisible();
+  await expect(modelUsage.getByText("5,500", { exact: true })).toBeVisible();
+  await expect(modelUsage.getByText("fixture-claude")).toHaveCount(0);
+  await modelUsage.screenshot({
+    path: info.outputPath("admin-zh-CN-model-cache-usage.png"),
+    animations: "disabled",
+  });
+
   await expect(page.getByRole("heading", { name: "模型用量与吞吐" })).toBeVisible();
   expect(counts.overview).toBe(5);
   await saveScreenshot(page, info, "08-analytics.png");

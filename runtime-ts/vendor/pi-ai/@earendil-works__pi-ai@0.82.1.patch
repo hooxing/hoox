@@ -1,0 +1,85 @@
+diff --git a/dist/api/anthropic-messages.js b/dist/api/anthropic-messages.js
+index 70ead54dbbbea64daff7350b70ce1c23352cd208..ebcc8ecdeb556a35a40ad35d4c527a0c61f33073 100644
+--- a/dist/api/anthropic-messages.js
++++ b/dist/api/anthropic-messages.js
+@@ -387,6 +387,8 @@ export const stream = (model, context, options) => {
+                     output.usage.output = event.message.usage.output_tokens || 0;
+                     output.usage.cacheRead = event.message.usage.cache_read_input_tokens || 0;
+                     output.usage.cacheWrite = event.message.usage.cache_creation_input_tokens || 0;
++                    output.usage.cacheReadReported = Number.isSafeInteger(event.message.usage.cache_read_input_tokens);
++                    output.usage.cacheWriteReported = Number.isSafeInteger(event.message.usage.cache_creation_input_tokens);
+                     output.usage.cacheWrite1h = event.message.usage.cache_creation?.ephemeral_1h_input_tokens || 0;
+                     // Anthropic doesn't provide total_tokens, compute from components
+                     output.usage.totalTokens =
+@@ -543,9 +545,11 @@ export const stream = (model, context, options) => {
+                         }
+                         if (event.usage.cache_read_input_tokens != null) {
+                             output.usage.cacheRead = event.usage.cache_read_input_tokens;
++                            output.usage.cacheReadReported = Number.isSafeInteger(event.usage.cache_read_input_tokens);
+                         }
+                         if (event.usage.cache_creation_input_tokens != null) {
+                             output.usage.cacheWrite = event.usage.cache_creation_input_tokens;
++                            output.usage.cacheWriteReported = Number.isSafeInteger(event.usage.cache_creation_input_tokens);
+                         }
+                         // Anthropic reports reasoning tokens in `output_tokens_details.thinking_tokens` on the
+                         // final message_delta usage (a subset of output_tokens). SDK 0.91.1 omits the field from
+diff --git a/dist/api/google-generative-ai.js b/dist/api/google-generative-ai.js
+index ea764876ca3440c34a3348e0f5e678d3e2c2c806..61b0b441b14b6338475a68e28fbaf62fbf5072df 100644
+--- a/dist/api/google-generative-ai.js
++++ b/dist/api/google-generative-ai.js
+@@ -158,11 +158,14 @@ export const stream = (model, context, options) => {
+                     }
+                 }
+                 if (chunk.usageMetadata) {
++                    const reportedCacheRead = chunk.usageMetadata.cachedContentTokenCount;
++                    const cacheRead = reportedCacheRead ?? output.usage.cacheRead;
+                     output.usage = {
+-                        input: (chunk.usageMetadata.promptTokenCount || 0) - (chunk.usageMetadata.cachedContentTokenCount || 0),
++                        input: (chunk.usageMetadata.promptTokenCount || 0) - cacheRead,
+                         output: (chunk.usageMetadata.candidatesTokenCount || 0) + (chunk.usageMetadata.thoughtsTokenCount || 0),
+-                        cacheRead: chunk.usageMetadata.cachedContentTokenCount || 0,
++                        cacheRead,
+                         cacheWrite: 0,
++                        cacheReadReported: Number.isSafeInteger(reportedCacheRead) || output.usage.cacheReadReported === true,
+                         reasoning: chunk.usageMetadata.thoughtsTokenCount || 0,
+                         totalTokens: chunk.usageMetadata.totalTokenCount || 0,
+                         cost: {
+diff --git a/dist/api/openai-completions.js b/dist/api/openai-completions.js
+index ed81baa3860fa20cf9d38885f9dd4b6b2f639045..c7f6380caaed14e46f48acc45b7b11eb714ab287 100644
+--- a/dist/api/openai-completions.js
++++ b/dist/api/openai-completions.js
+@@ -1074,6 +1074,8 @@ function parseChunkUsage(rawUsage, model) {
+         output: outputTokens,
+         cacheRead: cacheReadTokens,
+         cacheWrite: cacheWriteTokens,
++        cacheReadReported: Number.isSafeInteger(rawUsage.prompt_tokens_details?.cached_tokens ?? rawUsage.prompt_cache_hit_tokens),
++        cacheWriteReported: Number.isSafeInteger(rawUsage.prompt_tokens_details?.cache_write_tokens),
+         reasoning: rawUsage.completion_tokens_details?.reasoning_tokens || 0,
+         totalTokens: input + outputTokens + cacheReadTokens + cacheWriteTokens,
+         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+diff --git a/dist/api/openai-responses-shared.js b/dist/api/openai-responses-shared.js
+index 254156f94cb83eab1fefe8690269478497977e8d..ba3ef5b959377ac4335871118a25fa1e371b3f60 100644
+--- a/dist/api/openai-responses-shared.js
++++ b/dist/api/openai-responses-shared.js
+@@ -423,6 +423,8 @@ export async function processResponsesStream(openaiStream, output, stream, model
+                 output: response.usage.output_tokens || 0,
+                 cacheRead: cachedTokens,
+                 cacheWrite: cacheWriteTokens,
++                cacheReadReported: Number.isSafeInteger(inputDetails?.cached_tokens),
++                cacheWriteReported: Number.isSafeInteger(inputDetails?.cache_write_tokens),
+                 reasoning: response.usage.output_tokens_details?.reasoning_tokens || 0,
+                 totalTokens: response.usage.total_tokens || 0,
+                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 0a1b76919766126f1c8c4a306b24e8096a5e02d0..845c1541697739c616d17d3b130012615d935969 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -253,6 +253,8 @@ export interface Usage {
+     output: number;
+     cacheRead: number;
+     cacheWrite: number;
++    cacheReadReported?: boolean;
++    cacheWriteReported?: boolean;
+     /** Subset of `cacheWrite` written with 1h retention. Only Anthropic reports this split. */
+     cacheWrite1h?: number;
+     /**

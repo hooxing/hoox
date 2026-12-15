@@ -155,13 +155,21 @@ export interface RuntimeStatistics {
     readonly failedOccurrences24h: number;
   }>;
   readonly skills: Readonly<{ readonly published: number; readonly installed: number }>;
-  readonly modelUsage24h: Readonly<{
-    /** 未缓存输入与缓存读取之和。 */
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-    readonly outputTokensPerSecond: number | null;
-    readonly cacheHitRate: number | null;
-  }>;
+  readonly modelUsage24h: Readonly<ModelUsageStatistics>;
+  readonly modelUsageByModel24h?: readonly Readonly<
+    ModelUsageStatistics & {
+      modelId: string;
+      modelName: string;
+    }
+  >[];
+}
+
+interface ModelUsageStatistics {
+  /** 未缓存输入、缓存读取与缓存写入之和。 */
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly outputTokensPerSecond: number | null;
+  readonly cacheHitRate: number | null;
 }
 
 export type PlatformUserStatus = "active" | "disabled";

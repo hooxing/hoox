@@ -1476,6 +1476,14 @@ async function hasAdminRunTrajectoryState(client: PoolClient, schema: string): P
   return result.rows[0]?.present === true;
 }
 
+async function hasAdminModelUsageState(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    "SELECT to_regclass(format('%I.admin_model_usage_24h',$1::text)) IS NOT NULL AS present",
+    [schema],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAdminIntegrationTenantDirectoryState(
   client: PoolClient,
   schema: string,
@@ -3545,6 +3553,7 @@ async function assertAdminControlBoundary(
       context.schema,
       [
         "admin_runtime_statistics",
+        "admin_model_usage_24h",
         "admin_user_directory",
         "external_tool_selectable_versions",
         ...adminRunExplorerViews,
@@ -3569,6 +3578,14 @@ async function assertAdminControlBoundary(
   const evaluationCellArtifactsEnabled =
     enabled && (await hasEvaluationCellArtifacts(client, context.schema));
   for (const row of viewPrivileges.rows) {
+    if (row.view_name === "admin_model_usage_24h") {
+      if (row.allowed !== (enabled && (await hasAdminModelUsageState(client, context.schema))))
+        throw new PersistenceError(
+          "CONSTRAINT_VIOLATION",
+          `Admin Control 受限视图权限偏离白名单：${row.view_name}.SELECT`,
+        );
+      continue;
+    }
     if (row.view_name === "admin_evaluation_cell_artifacts") {
       if (row.allowed !== evaluationCellArtifactsEnabled)
         throw new PersistenceError(
@@ -5030,6 +5047,9 @@ async function grantAdminControlAccess(
      GRANT UPDATE(generation,updated_at) ON TABLE ${schema}.admin_control_generation TO ${control};
      GRANT SELECT ON TABLE ${schema}.admin_runtime_statistics TO ${control}`,
   );
+  if (await hasAdminModelUsageState(client, context.schema)) {
+    await client.query(`GRANT SELECT ON TABLE ${schema}.admin_model_usage_24h TO ${control}`);
+  }
   if (await tableExists(client, context.schema, "user_app_settings")) {
     const migrator = quoteIdentifier(context.migratorRole);
     await client.query(`ALTER POLICY user_app_owner_read ON ${schema}.user_app_settings TO ${migrator};

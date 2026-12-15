@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { agentThreadId, transitionRun } from "@hoox/domain";
 import { bindTrustedPiModelContextCapability } from "@hoox/pi-adapter";
+import { createModelPiProvider } from "@hoox/pi-adapter/model-protocol";
 import {
   type ThreadActiveHistoryV1,
   threadActiveHistoryDigest,
@@ -361,6 +362,83 @@ describe("Worker OpenTelemetry", () => {
       }
     },
   );
+
+  it("模型缓存上报 0 时写入 Span 和 Counter，缺字段时省略", async () => {
+    let calls = 0;
+    const upstream = await listener((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const usage = {
+        prompt_tokens: 25,
+        completion_tokens: 5,
+        ...(calls++ === 0
+          ? { prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 20 } }
+          : {}),
+      };
+      for (const chunk of [
+        { choices: [{ index: 0, delta: { content: "OK" }, finish_reason: "stop" }] },
+        { choices: [], usage },
+      ]) {
+        response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      }
+      response.end("data: [DONE]\n\n");
+    });
+    const { telemetry, traces, metricData } = memoryTelemetry();
+    try {
+      const { model, modelRuntime } = await createModelPiProvider({
+        protocol: "openai-completions",
+        baseUrl: upstream.endpoint,
+        apiKey: "placeholder",
+        defaultModelId: "test-model",
+        models: [
+          {
+            id: "test-model",
+            name: "Test model",
+            enabled: true,
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 10000,
+            maxTokens: 100,
+          },
+        ],
+      });
+      const { scope } = await workerRun(telemetry);
+      telemetry.instrumentModelRuntime(modelRuntime, model);
+      await telemetry.runAttempt(scope, "attempt-cache", async () => {
+        for (let i = 0; i < 2; i++) {
+          const result = await modelRuntime.complete(model, {
+            messages: [{ role: "user", content: "hi", timestamp: 1 }],
+          });
+          expect(result.stopReason).toBe("stop");
+        }
+        return { outcome: "succeeded" };
+      });
+      await telemetry.flush();
+      const [reported, omitted] = traces
+        .getFinishedSpans()
+        .filter((span) => span.kind === SpanKind.CLIENT);
+      expect(reported?.attributes).toMatchObject({
+        "gen_ai.usage.input_tokens": 25,
+        "gen_ai.usage.cache_read.input_tokens": 0,
+        "gen_ai.usage.cache_write.input_tokens": 20,
+      });
+      expect(omitted?.attributes).toMatchObject({ "gen_ai.usage.input_tokens": 25 });
+      expect(omitted?.attributes["gen_ai.usage.cache_read.input_tokens"]).toBeUndefined();
+      expect(omitted?.attributes["gen_ai.usage.cache_write.input_tokens"]).toBeUndefined();
+      for (const [bucket, value] of [
+        ["cache_read", 0],
+        ["cache_write", 20],
+      ] as const) {
+        expect(
+          metricData().find(
+            (metric) => metric.descriptor.name === `gen_ai.client.inference.usage.${bucket}_tokens`,
+          )?.dataPoints,
+        ).toMatchObject([{ value }]);
+      }
+    } finally {
+      await telemetry.close();
+      await upstream.close();
+    }
+  });
 
   it("等待中的 Run 按 Agent 快照与 checkpoint 恢复，重建 Session 后保留模型与工具子 Span", async () => {
     const { telemetry, traces } = memoryTelemetry({ contentEnabled: true });

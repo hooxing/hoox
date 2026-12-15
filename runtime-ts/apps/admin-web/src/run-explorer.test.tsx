@@ -888,6 +888,7 @@ describe("运行详情", () => {
         usage: {
           inputTokens: 1200,
           cacheReadTokens: 800,
+          cacheWriteTokens: 2000,
           outputTokens: 300,
           generationDurationMs: 1200,
         },
@@ -1002,13 +1003,13 @@ describe("运行详情", () => {
     expect(errorRow).not.toBeNull();
     expect(errorRow?.textContent).toContain("外部退款接口在 30 秒内未返回响应");
 
-    // 上方 KPI 与下方轨迹汇总 Token / 缓存命中率口径一致（800 / 2000 = 40%）
+    // 上方 KPI 与下方轨迹汇总 Token / 缓存命中率口径一致（800 / 4000 = 20%）
     const kpiSection = container.querySelector<HTMLElement>(".run-detail-metrics");
     const trajSummary = container.querySelector<HTMLElement>(".trajectory-summary-stats");
-    expect(kpiSection?.textContent).toContain("40%");
-    expect(kpiSection?.textContent).toContain("2,300");
+    expect(kpiSection?.textContent).toContain("20%");
+    expect(kpiSection?.textContent).toContain("4,300");
     expect(kpiSection?.querySelectorAll(".run-kpi-card")).toHaveLength(4);
-    expect(trajSummary?.textContent).not.toContain("2,300");
+    expect(trajSummary?.textContent).not.toContain("4,300");
 
     // 点击 Agent 名称与执行版本均能回链到 Agent 详情页（版本按钮携带 revisionId）
     act(() => button(container, "退款处理助手 ↗").click());

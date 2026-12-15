@@ -44,7 +44,12 @@ export class PgThreadContinuityMetrics
   async recordModelUsage(
     input: Parameters<ModelUsageMetricsPort["recordModelUsage"]>[0],
   ): Promise<void> {
-    const tokenValues = [input.inputTokens, input.outputTokens, input.cacheReadTokens];
+    const tokenValues = [
+      input.inputTokens,
+      input.outputTokens,
+      input.cacheReadTokens,
+      input.cacheWriteTokens,
+    ];
     if (
       tokenValues.some((value) => !Number.isSafeInteger(value) || value < 0) ||
       !Number.isFinite(input.generationDurationMs) ||
@@ -100,13 +105,14 @@ export class PgThreadContinuityMetrics
       // 同次调用的用量与轮次数在同一事务落库，避免比率和均值读到半组样本。
       await client.query(
         `INSERT INTO thread_continuity_metric_observations(
-           tenant_id,observation_id,thread_id,run_id,metric_name,value,unit
+           tenant_id,observation_id,thread_id,run_id,metric_name,value,unit,model_id,model_name
          ) VALUES
-           ($1,$2 || ':input',$3,$4,'model_input_tokens',$5,'tokens'),
-           ($1,$2 || ':output',$3,$4,'model_output_tokens',$6,'tokens'),
-           ($1,$2 || ':cache-read',$3,$4,'model_cache_read_tokens',$7,'tokens'),
-           ($1,$2 || ':duration',$3,$4,'model_generation_duration_ms',$8,'milliseconds'),
-           ($1,$2 || ':count',$3,$4,'model_generation_count',1,'count')
+           ($1,$2 || ':input',$3,$4,'model_input_tokens',$5,'tokens',$10,$11),
+           ($1,$2 || ':output',$3,$4,'model_output_tokens',$6,'tokens',$10,$11),
+           ($1,$2 || ':cache-read',$3,$4,'model_cache_read_tokens',$7,'tokens',$10,$11),
+           ($1,$2 || ':cache-write',$3,$4,'model_cache_write_tokens',$9,'tokens',$10,$11),
+           ($1,$2 || ':duration',$3,$4,'model_generation_duration_ms',$8,'milliseconds',$10,$11),
+           ($1,$2 || ':count',$3,$4,'model_generation_count',1,'count',$10,$11)
          ON CONFLICT (tenant_id,observation_id) DO NOTHING`,
         [
           input.tenantId,
@@ -117,6 +123,9 @@ export class PgThreadContinuityMetrics
           input.outputTokens,
           input.cacheReadTokens,
           input.generationDurationMs,
+          input.cacheWriteTokens,
+          input.modelId,
+          input.modelName,
         ],
       );
     });

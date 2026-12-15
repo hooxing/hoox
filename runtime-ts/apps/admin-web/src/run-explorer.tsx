@@ -183,7 +183,8 @@ export async function loadTrajectoryPages(
               durationMs: 0,
             },
           );
-          const cacheDenominator = totals.inputTokens + totals.cacheReadTokens;
+          const cacheDenominator =
+            totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
           return {
             ...totals,
             outputTokensPerSecond:
@@ -265,7 +266,8 @@ export function runOriginLabel(origin: string | null, t: AdminTranslate = zh): s
  * 统一以运行账本 run.usage 计算全部 Token 与缓存统计，确保列表、详情顶部 KPI 与详情底部汇总 100% 一致。
  */
 export function computeRunUsageMetrics(usage: RunSummaryDto["usage"]) {
-  const totalInputTokens = usage.inputTokens + usage.cacheReadTokens;
+  const totalInputTokens =
+    usage.inputTokens + usage.cacheReadTokens + (usage.cacheWriteTokens ?? 0);
   const totalTokens = totalInputTokens + usage.outputTokens;
   const cacheHitRate = totalInputTokens > 0 ? usage.cacheReadTokens / totalInputTokens : null;
   const outputTokensPerSecond =
@@ -1476,10 +1478,9 @@ export function RunExplorerDetail({
               {t(
                 "tokenBreakdown",
                 formatCount(run.usage.inputTokens, t),
-                " ",
                 formatCount(run.usage.cacheReadTokens, t),
+                formatCount(run.usage.cacheWriteTokens ?? 0, t),
                 formatCount(run.usage.outputTokens, t),
-                " ",
               )}
             </p>
           </details>

@@ -128,6 +128,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - 「平台管理 → 运行环境 → 记忆服务」可独立配置 Mem0 API Key、开关、地址与超时（也可在 development `.env` 中通过 `MEM0_MEMORY_ENABLED`、`MEM0_API_BASE_URL`、`MEM0_API_KEY`、`MEM0_SCOPE_HMAC_KEY`、`MEM0_REQUEST_TIMEOUT_MS` 调试），不要求先配置模型。密钥加密保存、不回显，留空保留现有密钥；保存后对尚未建立运行快照的新任务生效，无需重启。新部署的作用域秘密由平台稳定主密钥独立派生；已有 `MEM0_SCOPE_HMAC_KEY`（至少 32 字节随机值，用于在数据离开 Runtime 前不可逆映射内部 ID）优先沿用，接管 API Key 后仍必须保留，以免改变已有记忆标识。`MODEL_CREDENTIAL_ENCRYPTION_KEY` 同时保护模型和记忆密钥，必须稳定并备份。当前未提供面向用户的记忆查看/纠错/删除/导出接口，**仅允许合成或脱敏开发数据，production 固定拒绝启用**。
 - 模型、记忆和运行设置的日常保存使用 `PUT /v1/admin/control/model-providers/current`、`PUT /v1/admin/control/memory-providers/current`、`PUT /v1/admin/control/runtime-settings/current`，均要求控制面 admin、幂等键和内部 `expectedGeneration`。冲突返回 409 并保留当前配置，页面保留输入等待显式刷新。旧模型/记忆草稿与发布接口仅供兼容。
 - 进程内仍使用 Admin Control 与 Skill Publisher 两套数据库连接和角色，Skill Publisher 对象存储凭据不能复用普通 API/Worker 身份。
+- 后台「平台管理 → 运营 → 用量与队列明细」可查看最近 24 小时的模型用量并按模型筛选。用量排除 Playground，缓存命中率为缓存读取 Token 除以未缓存输入、缓存读取和缓存写入 Token 之和。历史观测没有模型归属时计入全部模型，旧记录缺少的缓存写入计为零。
 - 开发发布 fixture 不等于生产 Skill 目录。
 
 ### 诊断
@@ -159,6 +160,8 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 仅支持 OTLP/HTTP protobuf，不读取 SDK 的 `OTEL_EXPORTER_OTLP_*` 环境变量。后端需要不同的信号路由或凭据时，由部署方的 Collector 分流。
 
 Worker 导出启动与执行阶段耗时 `hoox.run.stage.duration`、上游首正文耗时 `hoox.model.first_text.duration` 及饱和事件计数 `hoox.run.saturation`。阶段标签包含固定阶段名、结果和适用的沙箱来源。首正文取 Provider 解析后的首个非空文本增量。饱和事件使用固定原因值，覆盖模型限流、配额、沙箱终态错误和沙箱工具错误。以上指标与 `MODEL_WIRE_TRACE_ENABLED`、`OTEL_EXPORT_CONTENT_ENABLED` 分别控制，指标无需启用正文采集。
+
+Worker 按模型导出 `gen_ai.client.inference.usage.cache_read_tokens` 和 `gen_ai.client.inference.usage.cache_write_tokens`。Span 中的缓存 Token 属性保留供应商明确上报的零值。供应商省略对应字段时省略属性和计数样本。现有 `input_tokens` 指标包含未缓存输入、缓存读取和缓存写入。
 
 ## Production 秘密矩阵
 

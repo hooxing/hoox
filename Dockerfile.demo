@@ -6,6 +6,7 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
 RUN corepack enable
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.base.json .pnpmfile.cjs ./
+COPY runtime-ts/vendor/pi-ai ./runtime-ts/vendor/pi-ai
 RUN pnpm fetch --frozen-lockfile
 
 COPY runtime-ts ./runtime-ts

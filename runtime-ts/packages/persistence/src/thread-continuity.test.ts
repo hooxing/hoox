@@ -29,6 +29,9 @@ describe("Thread continuity 指标", () => {
       inputTokens: 100,
       outputTokens: 20,
       cacheReadTokens: 80,
+      cacheWriteTokens: 30,
+      modelId: "fixture",
+      modelName: "Fixture",
       generationDurationMs: 500,
     };
     await expect(metrics.recordModelUsage({ ...base, outputTokens: 1.5 })).rejects.toThrow(

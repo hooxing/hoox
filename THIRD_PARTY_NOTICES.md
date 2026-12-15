@@ -6,7 +6,7 @@
 
 ## Pi Agent Core 与 Pi AI
 
-当前依赖为 `@earendil-works/pi-agent-core@0.82.1` 与 `@earendil-works/pi-ai@0.82.1`，不是 `pi-coding-agent`。两包的安装元数据均声明来源为 `earendil-works/pi`、许可证为 MIT；版权人为 Mario Zechner，依赖图由 pnpm lockfile 固定。
+当前依赖为 `@earendil-works/pi-agent-core@0.82.1` 与 `@earendil-works/pi-ai@0.82.1`，不是 `pi-coding-agent`。两包的安装元数据均声明来源为 `earendil-works/pi`、许可证为 MIT；版权人为 Mario Zechner，依赖图由 pnpm lockfile 固定。Hoox 对 Pi AI 的补丁保留供应商缓存用量字段的上报状态，来源见 [SOURCE.md](runtime-ts/vendor/pi-ai/SOURCE.md)。
 
 完整 MIT 许可证保存在 [third_party/pi/LICENSE](third_party/pi/LICENSE)。现有 [SOURCE.md](third_party/pi/SOURCE.md) 以 `pi-coding-agent` 名义记录同仓库 `v0.82.1` 标签及提交 `b4f293684bba718d59cc1157679bcf6157b3a7f5`；复核仅确认了当前依赖元数据与保留的许可文本，未重新向上游验证标签，不能把旧包名当成当前依赖清单。
 

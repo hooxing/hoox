@@ -92,6 +92,8 @@ export class WorkerTelemetry {
   readonly #saturation;
   readonly #inputTokens;
   readonly #outputTokens;
+  readonly #cacheReadTokens;
+  readonly #cacheWriteTokens;
   readonly #unsent;
   readonly contentEnabled: boolean;
 
@@ -167,6 +169,15 @@ export class WorkerTelemetry {
     this.#outputTokens = meter.createCounter("gen_ai.client.inference.usage.output_tokens", {
       unit: "{token}",
     });
+    this.#cacheReadTokens = meter.createCounter("gen_ai.client.inference.usage.cache_read_tokens", {
+      unit: "{token}",
+    });
+    this.#cacheWriteTokens = meter.createCounter(
+      "gen_ai.client.inference.usage.cache_write_tokens",
+      {
+        unit: "{token}",
+      },
+    );
     this.#unsent = meter.createCounter("hoox.otel.export.unsent");
     this.contentEnabled = configuration?.contentEnabled === true;
   }
@@ -512,13 +523,18 @@ export class WorkerTelemetry {
             span?.setAttribute(`gen_ai.usage.${type}_tokens`, count);
           }
         }
+        for (const [kind, count, reported, counter] of [
+          ["cache_read", usage.cacheRead, usage.cacheReadReported, this.#cacheReadTokens],
+          ["cache_write", usage.cacheWrite, usage.cacheWriteReported, this.#cacheWriteTokens],
+        ] as const) {
+          if (Number.isSafeInteger(count) && count >= 0 && (reported === true || count > 0)) {
+            counter.add(count, labels);
+            span?.setAttribute(`gen_ai.usage.${kind}.input_tokens`, count);
+          }
+        }
         const finishReason = message.stopReason === "toolUse" ? "tool_calls" : message.stopReason;
         if (span !== undefined) {
           span.setAttributes({ ...labels, "gen_ai.response.finish_reasons": [finishReason] });
-          if (usage.cacheRead > 0)
-            span.setAttribute("gen_ai.usage.cache_read.input_tokens", usage.cacheRead);
-          if (usage.cacheWrite > 0)
-            span.setAttribute("gen_ai.usage.cache_write.input_tokens", usage.cacheWrite);
           if (this.contentEnabled && !attempt.suppressContent)
             safely(() => captureModelOutput(span, message, finishReason));
         }

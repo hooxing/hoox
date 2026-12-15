@@ -137,6 +137,15 @@ export function requestDigests({ messages, tools }) {
   };
 }
 
+export function requestHistoryExtends(previous, current, { strict = false } = {}) {
+  const length = previous.messages.length;
+  return (
+    current.messages.length >= length + Number(strict) &&
+    JSON.stringify(previous.tools) === JSON.stringify(current.tools) &&
+    JSON.stringify(previous.messages) === JSON.stringify(current.messages.slice(0, length))
+  );
+}
+
 export async function startRealOpenAi(config, localKey, requestUpstream = fetch) {
   const active = new Map();
   const stats = { requests: 0, rateLimited: 0, unavailable: 0, dropped: 0, uncorrelated: 0 };
@@ -164,7 +173,13 @@ export async function startRealOpenAi(config, localKey, requestUpstream = fetch)
       response.writeHead(400).end();
       return;
     }
-    const call = { ...requestDigests(payload), usage: null, status: null, tools: [] };
+    const call = {
+      ...requestDigests(payload),
+      request: { messages, tools: payload.tools },
+      usage: null,
+      status: null,
+      tools: [],
+    };
     sample.push(call);
     for (const message of messages) {
       for (const tool of message.tool_calls ?? []) {

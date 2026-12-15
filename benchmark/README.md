@@ -15,7 +15,7 @@ node benchmark/main.mjs --output .tmp/benchmark/smoke
 
 默认 `smoke` 套件提交一条纯对话、三条同 Thread 在途任务、一条 `todo_write` 和同 Thread 的两次 `exec_command`。FIFO 比对回执确定的提交顺序、后继的排队状态及首个持久化 `agent.started` 时刻，并确认另一租户访问该 Thread 返回 404。沙箱替身通过 Cube 控制面创建、暂停和恢复会话，模拟空 Workspace，通过数据面实际启动 `/bin/echo benchmark-sandbox-ok`。固定命令的参数由替身定义，模型提供的命令只用于匹配。套件断言两次固定命令均完成，且第二次复用首次创建的会话。任一断言失败时命令退出码为 1，并保留测量报告。
 
-`ci-smoke` 由 CI 的 M4 Worker 分片运行。PR 修改 `runtime-ts/`、`benchmark/` 或相关配置时，该分片复用 CI PostgreSQL 和 SeaweedFS，并创建独立的 `benchmark` 数据库。模拟上游与两槽 Worker 处理四条 Run，验证首帧、固定正文、成功终态、SSE 游标续连无重复事件、同 Thread FIFO 及跨租户 Thread 和 Run 事件读取拒绝。CI 按 `benchmark-smoke` 上传四份报告，门禁检查行为和报告字段，延迟与吞吐仅记录。CI PostgreSQL 未开启提交时间记录，对应时延保留 `null`。
+`ci-smoke` 由 CI 的 M4 Worker 分片运行。PR 修改 `runtime-ts/`、`benchmark/` 或相关配置时，该分片复用 CI PostgreSQL 和 SeaweedFS，并创建独立的 `benchmark` 数据库。模拟上游与两槽 Worker 处理六条 Run，验证首帧、固定正文、成功终态、SSE 游标续连无重复事件、同 Thread FIFO 及跨租户 Thread 和 Run 事件读取拒绝。前缀用例在同一 Thread 先生成、发布并下载核对文件，再提交下一条 Run。四次模型请求逐次验证消息历史及工具定义的序列化字节，覆盖推理、工具调用及文件回执。CI 按 `benchmark-smoke` 上传四份报告，门禁检查行为和报告字段，延迟与吞吐仅记录。CI PostgreSQL 未开启提交时间记录，对应时延保留 `null`。
 
 无法运行 Docker 时，可同时传入 `--pg-bin /path/to/postgres-17/bin --minio /path/to/minio --mc /path/to/mc`。此模式在新的临时目录启动本机 PostgreSQL 17 和 MinIO。报告记录所用拓扑，跨版本对比时应使用相同拓扑与配置。
 
@@ -42,7 +42,9 @@ node benchmark/main.mjs --suite real --concurrency 1 --output .tmp/benchmark/rea
 
 将独立测试供应商的 `SMOKE_OPENAI_COMPAT_BASE_URL`、`SMOKE_OPENAI_COMPAT_API_KEY` 和 `SMOKE_OPENAI_COMPAT_MODEL` 导出到环境。也可使用 `SMOKE_OPENAI_BASE_URL`、`SMOKE_OPENAI_API_KEY` 和 `SMOKE_OPENAI_MODEL`。两组都设置时使用前一组。端点须支持 HTTPS Chat Completions SSE、工具调用和 `stream_options.include_usage`。可选 `BENCHMARK_MODEL_PRICING` 指定每百万 Token 的单价，字段见 [Benchmark 环境示例](.env.example)。启动器仅读取进程环境，缺少必填变量时在创建资源前退出。回环转发器使用本轮生成的凭据校验 Worker，只处理当前已登记的合成用例，供应商连接禁止重定向。
 
-12 个版本固定的合成用例覆盖回复、`todo_write` 参数、沙箱文件发布、多轮回忆。每个用例先在一个新 Thread 跑冷组，紧接着在另一个新 Thread 跑热组。两组输入逐字相同，每组 14 条 Run。`--concurrency` 接受 1 或 2，表示同时执行的用例数。冷组表示本轮首次发送，供应商此前可能已有缓存。脚本断言每个对应轮次的首个模型请求前缀、system/developer 消息和工具定义一致。评分使用固定规则和交付件原始字节校验。真实模型调用使用隔离 Runtime 的默认 Agent，文件通过确定性沙箱替身和实际对象存储发布。
+12 个版本固定的合成用例覆盖回复、`todo_write` 参数、沙箱文件发布、多轮回忆。每个用例先在一个新 Thread 跑冷组，紧接着在另一个新 Thread 跑热组。两组输入逐字相同，每组 14 条 Run。`--concurrency` 接受 1 或 2，表示同时执行的用例数。冷组表示本轮首次发送，供应商此前可能已有缓存。
+
+评测 v2 比对冷、热 Thread 的首次模型请求。之后在每个 Thread 内逐次比对相邻调用，将后一次请求的 `messages` 截取到前一次的长度，按转发器使用的 JSON 序列化比较内容和字段顺序。新 Run 必须追加消息，Run 内的重试可以重发相同历史。system/developer 消息和工具定义须在整个套件内保持一致。冷、热 Thread 独立生成回复、推理与工具调用标识，第 2 轮各自沿用本 Thread 的历史。评分使用固定规则和交付件原始字节校验。真实模型调用使用隔离 Runtime 的默认 Agent，文件通过确定性沙箱替身和实际对象存储发布。
 
 每条 Run 汇总转发器观测到的全部模型调用，包括多轮工具调用和重试。`totalInput` 使用供应商的 `prompt_tokens`。`input` 为总输入扣除缓存读取、缓存写入，`output` 为生成 Token。缓存读取来自 `prompt_tokens_details.cached_tokens` 或 `prompt_cache_hit_tokens`，兼容协议未报告 `prompt_tokens_details.cache_write_tokens` 时按零处理。KV 命中率为 `Σ cacheRead / Σ totalInput`，报告的冷 / 热组比较只取各用例第一条 Run 的首次模型调用。费用按 `Σ(计费类别 Token × 该类每百万 Token 单价) / 1,000,000` 计算。缺失 Token、缺失适用单价或总输入为零时，相应汇总或比率为 `null`。报告注明有效样本数。模型报文、供应商地址和凭据仅在运行期间使用，文件只保存指标、断言和摘要。
 
@@ -92,7 +94,7 @@ node benchmark/main.mjs --suite recovery --output .tmp/benchmark/recovery
 | `timingsMs` | 以下五项客户端计时，共用发送 POST 前的单调时钟起点 |
 | `firstExecutionEventAt`, `terminalAt` | 首个持久化 `agent.started` 和终态快照的服务端时刻，用于 FIFO 断言 |
 | `observedAttempts`, `sseReconnects`, `usage`, `toolSucceeded` | SSE 观察到的不同 Attempt 数、续连数、Run 用量、指定工具是否成功。公开 SSE 可能跳过未连接时的 Attempt。真实评测补充 `usage`，其余套件保留 `null` |
-| `evaluation`, `recovery` | 对应套件追加的质量、前缀、文件摘要、用量、恢复与队列验证。`evaluation.deliveryMs` 测量从发送至验证 Artifact 内容的时间。`recovery.attempts` 来自租户作用域内的持久记录 |
+| `evaluation`, `recovery` | 对应套件追加的质量、前缀、文件摘要、用量、恢复与队列验证。`evaluation.prefixMatches` 记录冷、热组首轮首请求是否一致，后续 Run 为 `null`。`evaluation.historyPrefixStable` 和 `historyPrefixChecks` 记录同 Thread 的前缀断言和比较次数。`evaluation.deliveryMs` 测量从发送至验证 Artifact 内容的时间。`recovery.attempts` 来自租户作用域内的持久记录 |
 
 | `timingsMs` 字段 | 终点 |
 | --- | --- |

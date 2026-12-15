@@ -5,6 +5,7 @@ import {
   normalizeUsage,
   readRealModelEnvironment,
   requestDigests,
+  requestHistoryExtends,
   startRealOpenAi,
   summarizeUsage,
 } from "./real-model.mjs";
@@ -19,6 +20,59 @@ it("模型前缀摘要保留工具 Schema 的传输顺序", () => {
   const second = requestDigests({ messages, tools: [{ description: "固定工具", name: "tool" }] });
   expect(first.capability).not.toBe(second.capability);
   expect(first.prefix).not.toBe(second.prefix);
+});
+
+it("同 Thread 前缀按序列化字节验证思考、工具参数和文件回执", () => {
+  const first = {
+    tools: [{ name: "deliver_file", description: "发布文件" }],
+    messages: [{ role: "user", content: "发布文件" }],
+  };
+  const withTool = {
+    ...first,
+    messages: [
+      ...first.messages,
+      {
+        role: "assistant",
+        reasoning_content: "文件已准备",
+        tool_calls: [
+          {
+            id: "call_file_fixture",
+            function: { name: "deliver_file", arguments: '{"path":"a.txt","name":"a.txt"}' },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "call_file_fixture", content: '{"artifact":"a.txt"}' },
+    ],
+  };
+  const followup = {
+    ...withTool,
+    messages: [...withTool.messages, { role: "user", content: "发布了哪个文件？" }],
+  };
+  const strict = { strict: true };
+  expect(requestHistoryExtends(first, withTool, strict)).toBe(true);
+  expect(requestHistoryExtends(withTool, followup, strict)).toBe(true);
+  expect(requestHistoryExtends(withTool, withTool)).toBe(true);
+  expect(requestHistoryExtends(withTool, withTool, strict)).toBe(false);
+  expect(requestHistoryExtends(withTool, first)).toBe(false);
+
+  for (const change of [
+    (request) => {
+      request.messages[1].reasoning_content += "。";
+    },
+    (request) => {
+      request.messages[1].tool_calls[0].function.arguments = '{"name":"a.txt","path":"a.txt"}';
+    },
+    (request) => {
+      request.messages[2].content += " ";
+    },
+    (request) => {
+      request.tools[0] = { description: "发布文件", name: "deliver_file" };
+    },
+  ]) {
+    const altered = structuredClone(followup);
+    change(altered);
+    expect(requestHistoryExtends(withTool, altered, strict)).toBe(false);
+  }
 });
 
 it("按调用归一化缓存读写与费用，按总输入 Token 加权命中率", () => {

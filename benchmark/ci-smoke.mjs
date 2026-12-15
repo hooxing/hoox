@@ -2,21 +2,32 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLane, submitRun, timingFields } from "./load-driver.mjs";
-import { mockTextChunk } from "./mock-openai.mjs";
-import { userText } from "./real-model.mjs";
-import { measuredStep, runEvidence } from "./verification.mjs";
+import { mockTextChunk, scriptedLoadReply } from "./mock-openai.mjs";
+import { requestHistoryExtends, userText } from "./real-model.mjs";
+import { artifact, inputs } from "./scenarios.mjs";
+import { measuredStep, runEvidence, verifyArtifact } from "./verification.mjs";
 
 const fifoHeadInput = "请输出同线程队首的固定基准测试正文。";
+const prefixFollowup = "请在同线程再次输出固定的基准测试正文。";
+const prefixToolReasoning = "固定工具推理。";
 
 export function createCiSmoke(step, chunks) {
   let successorAccepted = false;
+  const prefixRequests = [];
   return {
     steps: [
       { ...step, id: "single", scenario: "chat" },
       { ...step, id: "fifo", scenario: "fifo", count: 2, lanes: 2 },
       { ...step, id: "tool", scenario: "tool" },
+      { ...step, id: "prefix", scenario: "chat", count: 2 },
     ],
-    async script(messages, signal) {
+    async script(messages, signal, tools) {
+      const input = userText(messages.findLast(({ role }) => role === "user"));
+      if (input === inputs["sandbox-artifact"] || input === prefixFollowup) {
+        prefixRequests.push({ messages, tools });
+        const reply = scriptedLoadReply(messages);
+        if (reply) return { ...reply, reasoning: prefixToolReasoning };
+      }
       if (userText(messages.at(-1)) === fifoHeadInput) {
         // 队首必须在后继收到回执时仍未完成，避免用模拟延迟保证排队。
         while (!successorAccepted) await sleep(20, undefined, { signal });
@@ -26,6 +37,7 @@ export function createCiSmoke(step, chunks) {
       const lane = await createLane(client, `bench-ci-${step.id}`, step, signal);
       const measurement = measuredStep(step);
       let tenantIsolation = null;
+      let artifactPassed = null;
       const send = async (index, options) => {
         const evidence = runEvidence();
         const sample = await submitRun(
@@ -71,11 +83,32 @@ export function createCiSmoke(step, chunks) {
           successorAccepted = true;
         });
         await Promise.all([head, successor]);
+      } else if (step.id === "prefix") {
+        await send(0, {
+          input: inputs["sandbox-artifact"],
+          async afterObserve({ path, signal }) {
+            artifactPassed =
+              (await verifyArtifact(client, path, lane.user, signal, artifact)) !== null;
+          },
+        });
+        await send(1, { input: prefixFollowup });
       } else {
         await send(0);
       }
       const result = measurement.finish();
       result.measure.tenantIsolation = step.scenario === "fifo" ? tenantIsolation === true : null;
+      if (step.id === "prefix") {
+        result.measure.artifactPassed = artifactPassed === true;
+        result.measure.historyPrefixStable =
+          prefixRequests.length === 4 &&
+          prefixRequests[1].messages.at(-2)?.reasoning_content === prefixToolReasoning &&
+          prefixRequests
+            .slice(1)
+            .every((request, index) =>
+              requestHistoryExtends(prefixRequests[index], request, { strict: true }),
+            ) &&
+          prefixRequests.at(-1).messages.at(-2)?.role === "assistant";
+      }
       return result;
     },
   };
@@ -143,6 +176,11 @@ export async function verifyCiSmokeReport(directory, steps) {
         typeof result.assertions?.passed === "boolean",
       `summary.${step.id}.timingsMs / capacity / rates / assertions`,
     );
+    if (step.id === "prefix")
+      check(
+        result.assertions.historyPrefixStable === true && result.assertions.artifactPassed === true,
+        "summary.prefix.assertions",
+      );
     check(report.includes(`| ${step.id} / ${step.scenario} |`), `report.${step.id}`);
   }
   check(runs.length === steps.reduce((total, step) => total + step.count, 0), "runs 样本总数");

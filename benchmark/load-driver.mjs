@@ -22,6 +22,7 @@ const expectedTool = {
   sandbox: "exec_command",
   "sandbox-artifact": "deliver_file",
   long: "todo_write",
+  "long-context": "todo_write",
 };
 export const observationKeys = Symbol("本地观测关联键");
 
@@ -101,9 +102,11 @@ async function observe(client, path, user, signal, start, sample, streams, optio
   let disconnects = 0;
   let resumeAfterFirstEvent = options.resumeAfterFirstEvent;
   const attempts = new Set();
+  const lastSequenceByAttempt = new Map();
   while (!signal.aborted) {
     let renew = false;
     let connected = false;
+    let disconnectKind = "eof";
     try {
       const response = await client(`${path}/events/stream`, user, signal, undefined, cursor);
       if (!response.ok || !response.body) {
@@ -118,6 +121,7 @@ async function observe(client, path, user, signal, start, sample, streams, optio
         sample.timingsMs.firstSseFrameMs ??= time;
         if (frame.event === "end") {
           renew = JSON.parse(frame.data).reason === "renew";
+          if (!renew) disconnectKind = "end_before_terminal";
           break;
         }
         if (frame.event !== "run-events") continue;
@@ -132,6 +136,17 @@ async function observe(client, path, user, signal, start, sample, streams, optio
           sample[observationKeys].firstEvent = [page.attemptId, page.items[0].sequence, receivedAt];
         }
         for (const item of page.items) {
+          if (page.attemptId && Number.isSafeInteger(item.sequence)) {
+            const previous = lastSequenceByAttempt.get(page.attemptId);
+            if (previous !== undefined) {
+              if (item.sequence <= previous) sample.sseDuplicateSequences++;
+              else if (item.sequence > previous + 1) sample.sseSequenceGaps++;
+            }
+            lastSequenceByAttempt.set(
+              page.attemptId,
+              previous === undefined ? item.sequence : Math.max(previous, item.sequence),
+            );
+          }
           options.onEvent?.(item, page.attemptId);
           if (item.type === "agent.started") {
             sample.firstExecutionEventAt ??= item.occurredAt;
@@ -175,14 +190,67 @@ async function observe(client, path, user, signal, start, sample, streams, optio
         }
       }
     } catch (error) {
+      disconnectKind = error instanceof HttpFailure ? `http_${error.status}` : "stream_error";
+      if (sample.sseDisconnectKinds && !signal.aborted)
+        sample.sseDisconnectKinds[disconnectKind] =
+          (sample.sseDisconnectKinds[disconnectKind] ?? 0) + 1;
       if (signal.aborted || (error instanceof HttpFailure && error.status < 500)) throw error;
     } finally {
       if (connected) streams.active--;
     }
+    if (
+      sample.sseDisconnectKinds &&
+      !renew &&
+      disconnectKind !== "stream_error" &&
+      !disconnectKind.startsWith("http_")
+    )
+      sample.sseDisconnectKinds[disconnectKind] =
+        (sample.sseDisconnectKinds[disconnectKind] ?? 0) + 1;
     disconnects = renew ? 0 : disconnects + 1;
-    if (disconnects >= 3) return;
+    if (disconnects >= (options.sseDisconnectLimit ?? 3)) return;
     await sleep(renew ? 20 : 100, undefined, { signal });
     sample.sseReconnects++;
+  }
+  signal.throwIfAborted();
+}
+
+async function observeByPolling(client, path, user, signal, start, sample, options) {
+  const pollIntervalMs = options.pollIntervalMs ?? 2_000;
+  let cursor;
+  const attempts = new Set();
+  while (!signal.aborted) {
+    const run = await data(await client(path, user, signal));
+    const time = elapsed(start);
+    if (!validStatus(run?.status)) throw new Error("无效 Run 快照");
+    if (terminalStatuses.has(run.status)) {
+      sample.timingsMs.terminalMs ??= time;
+      sample.terminalAt ??= run.updatedAt;
+      sample.runStatus = run.status;
+      sample.result = run.status;
+      // 终态后分页读取事件，供工具校验与 Attempt 统计使用，避免轮询期间建立 SSE 订阅。
+      while (!signal.aborted) {
+        const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+        const page = await data(await client(`${path}/events${query}`, user, signal));
+        if (page?.attemptId) attempts.add(page.attemptId);
+        for (const item of page?.items ?? []) {
+          options.onEvent?.(item, page.attemptId);
+          if (item.type === "agent.started") {
+            sample.firstExecutionEventAt ??= item.occurredAt;
+          }
+          if (
+            item.type === "tool.completed" &&
+            item.payload?.name === expectedTool[sample.scenario]
+          ) {
+            sample.toolSucceeded = item.payload.isError === false;
+          }
+        }
+        cursor = page?.nextCursor;
+        if (!page?.hasMore || !cursor) break;
+      }
+      sample.observedAttempts = attempts.size;
+      return;
+    }
+    await sleep(pollIntervalMs, undefined, { signal });
   }
   signal.throwIfAborted();
 }
@@ -218,6 +286,9 @@ export async function submitRun(client, lane, step, phase, scheduled, signal, op
     terminalAt: null,
     observedAttempts: 0,
     sseReconnects: 0,
+    sseSequenceGaps: 0,
+    sseDuplicateSequences: 0,
+    ...(step.sseDisconnectLimit === undefined ? {} : { sseDisconnectKinds: {} }),
     usage: null,
     toolSucceeded: expectedTool[step.scenario] ? false : null,
     [observationKeys]: {},
@@ -237,7 +308,14 @@ export async function submitRun(client, lane, step, phase, scheduled, signal, op
     const runPath = `${path}/${encodeURIComponent(run.id)}`;
     options.posted?.();
     await options.beforeObserve?.({ run, path: runPath, signal: requestSignal });
-    await observe(client, runPath, lane.user, requestSignal, start, sample, streams, options);
+    if (step.observeMode === "poll") {
+      await observeByPolling(client, runPath, lane.user, requestSignal, start, sample, options);
+    } else {
+      await observe(client, runPath, lane.user, requestSignal, start, sample, streams, {
+        sseDisconnectLimit: step.sseDisconnectLimit,
+        ...options,
+      });
+    }
     await options.afterObserve?.({ sample, run, path: runPath, signal: requestSignal });
   } catch (error) {
     if (sample.timingsMs.terminalMs === null) {
@@ -286,7 +364,7 @@ async function runPhase({
     if (lane.rotation) await lane.rotation;
     lane.submissions++;
     const scenario = lane.scenario ?? step.scenario;
-    const long = scenario === "long";
+    const long = scenario === "long" || scenario === "long-context";
     const delivery = scenario === "sandbox-artifact";
     const tools = new Set();
     const sample = await submitRun(client, lane, { ...step, scenario }, phase, scheduled, signal, {
@@ -314,7 +392,8 @@ async function runPhase({
     });
     if (long) {
       sample.completedToolTurns = tools.size;
-      sample.toolSucceeded = tools.size === longTurns;
+      sample.toolSucceeded =
+        tools.size === (scenario === "long-context" ? 2 : (step.longToolTurns ?? longTurns));
     }
     samples.push(sample);
   };

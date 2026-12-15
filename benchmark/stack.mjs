@@ -46,6 +46,56 @@ function command(executable, args, { env = localEnvironment, input, label = exec
   });
 }
 
+function parsePsCpuMicros(value) {
+  const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+(?:\.\d+)?)$/u.exec(value.trim());
+  if (!match) return 0;
+  const days = Number(match[1] ?? 0);
+  const hours = Number(match[2] ?? 0);
+  const minutes = Number(match[3] ?? 0);
+  const seconds = Number(match[4] ?? 0);
+  return Math.round((((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1_000_000);
+}
+
+async function sampleProcessTreeCpu(rootPid) {
+  if (!Number.isSafeInteger(rootPid) || rootPid <= 0 || process.platform === "win32") return null;
+  try {
+    const output = await command("ps", ["-A", "-o", "pid=,ppid=,time="], {
+      label: "采样进程树 CPU",
+    });
+    const rows = output
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [pid, ppid, time] = line.split(/\s+/u);
+        return { pid: Number(pid), ppid: Number(ppid), cpuMicros: parsePsCpuMicros(time ?? "") };
+      })
+      .filter((row) => Number.isSafeInteger(row.pid) && Number.isSafeInteger(row.ppid));
+    const included = new Set([rootPid]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const row of rows) {
+        if (!included.has(row.pid) && included.has(row.ppid)) {
+          included.add(row.pid);
+          grew = true;
+        }
+      }
+    }
+    let totalMicros = 0;
+    let processes = 0;
+    for (const row of rows) {
+      if (included.has(row.pid)) {
+        totalMicros += row.cpuMicros;
+        processes++;
+      }
+    }
+    return processes > 0 ? { totalMicros, processes } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function localPort() {
   const server = createServer().listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -287,6 +337,7 @@ async function nativeStorage(paths, credentials, cleanup) {
     containerLimits: null,
     startPostgres,
     stopPostgres: () => postgres.stop("SIGINT"),
+    postgresCpu: () => sampleProcessTreeCpu(postgres?.child?.pid),
   };
 }
 
@@ -471,7 +522,12 @@ export async function withStack(options, use) {
       const handle = service(name, configs[name]);
       services[name] = handle;
       workerSlots.delete(name);
+      handle.child.once("exit", (code, signal) => {
+        if (options.diagnoseExits) console.log(`基准子进程 ${name} 退出（${code ?? signal}）`);
+      });
       handle.child.on("message", (message) => {
+        if (message?.fatalErrorName && options.diagnoseExits)
+          console.log(`基准子进程 ${name} 异常分类 ${message.fatalErrorName}`);
         if (Array.isArray(message?.observations)) {
           for (const observation of message.observations) {
             if (observation.kind === "slots") workerSlots.set(name, observation);
@@ -532,15 +588,26 @@ export async function withStack(options, use) {
       },
       async resourceSnapshot() {
         const atMs = Date.now();
-        const [entries, connections] = await Promise.all([
+        const [entries, connections, pgStats, postgresCpu] = await Promise.all([
           checkpointServices(true),
           database.connections(),
+          database.pgStats().catch(() => null),
+          storage.postgresCpu ? storage.postgresCpu() : Promise.resolve(null),
         ]);
         const { rss, heapUsed } = process.memoryUsage();
         return {
           atMs,
-          processes: { ...Object.fromEntries(entries.filter(Boolean)), driver: { rss, heapUsed } },
+          processes: {
+            ...Object.fromEntries(entries.filter(Boolean)),
+            driver: {
+              rss,
+              heapUsed,
+              cpuMicros: process.cpuUsage(),
+            },
+          },
           connections,
+          ...(pgStats ? { pgStats } : {}),
+          ...(postgresCpu ? { postgresCpu } : {}),
         };
       },
       observers,

@@ -18,10 +18,15 @@ const toolByInput = new Map([
   [inputs.tool, "todo_write"],
 ]);
 
-export function scriptedLoadReply(messages) {
+export function scriptedLoadReply(messages, longTurnWaitMs) {
   const userIndex = messages.findLastIndex((message) => message.role === "user");
   const input = userText(messages[userIndex]);
-  if (input !== inputs.long && input !== inputs["sandbox-artifact"]) return;
+  if (
+    input !== inputs.long &&
+    input !== inputs["long-context"] &&
+    input !== inputs["sandbox-artifact"]
+  )
+    return;
   const turn = messages.slice(userIndex + 1).filter((message) => message.role === "tool").length;
   if (input === inputs["sandbox-artifact"]) {
     if (turn === 0) return { tool: "exec_command", arguments: { cmd: artifactCommand } };
@@ -29,20 +34,26 @@ export function scriptedLoadReply(messages) {
       return { tool: "deliver_file", arguments: { path: artifactPath, name: artifact.name } };
     return;
   }
-  if (turn < longTurns) {
+  const turns = input === inputs["long-context"] || longTurnWaitMs !== undefined ? 2 : longTurns;
+  if (turn < turns) {
     return {
       tool: "todo_write",
       arguments: {
-        todos: Array.from({ length: longTurns }, (_, index) => ({
+        todos: Array.from({ length: turns }, (_, index) => ({
           id: `bench_${index}`,
           content: `基准测试步骤 ${index + 1}`,
           status: index <= turn ? "completed" : "pending",
         })),
       },
       content: mockTextChunk,
-      finishDelayMs: longTurnDelayMs,
+      ...(longTurnWaitMs === undefined
+        ? input === inputs["long-context"]
+          ? {}
+          : { finishDelayMs: longTurnDelayMs }
+        : { firstTokenMs: longTurnWaitMs }),
     };
   }
+  if (longTurnWaitMs !== undefined) return { firstTokenMs: longTurnWaitMs };
 }
 
 export function startMockOpenAi(config) {
@@ -70,7 +81,8 @@ export function startMockOpenAi(config) {
     }
     const call = ++stats.requests;
     const scripted =
-      (await config.script?.(messages, signal, tools)) ?? scriptedLoadReply(messages);
+      (await config.script?.(messages, signal, tools)) ??
+      scriptedLoadReply(messages, config.longTurnWaitMs);
     const fault = scripted?.fault ?? config.faults[call - 1];
     if (fault === "429" || fault === "503") {
       stats[fault === "429" ? "rateLimited" : "unavailable"]++;
@@ -135,8 +147,9 @@ export function startMockOpenAi(config) {
           content: scripted?.text ?? mockTextChunk,
         }));
 
+    const firstTokenMs = scripted?.firstTokenMs ?? config.firstTokenMs;
     for (const [index, delta] of chunks.entries()) {
-      await waitUntil(config.firstTokenMs + index * config.chunkIntervalMs);
+      await waitUntil(firstTokenMs + index * config.chunkIntervalMs);
       write(delta);
       if (fault === "drop" && index + 1 === Math.min(config.dropAfterChunks, chunks.length)) {
         stats.dropped++;
@@ -147,7 +160,7 @@ export function startMockOpenAi(config) {
       }
     }
     await waitUntil(
-      config.firstTokenMs + chunks.length * config.chunkIntervalMs + (scripted?.finishDelayMs ?? 0),
+      firstTokenMs + chunks.length * config.chunkIntervalMs + (scripted?.finishDelayMs ?? 0),
     );
     write({}, toolName ? "tool_calls" : "stop", {
       prompt_tokens: 16,

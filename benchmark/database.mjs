@@ -145,11 +145,51 @@ export function createDatabaseObserver(connectionString) {
     async connections() {
       const { rows } = await read(`
         SELECT application_name AS name, count(*)::int AS total,
-               count(*) FILTER (WHERE state LIKE 'active%' OR state LIKE 'idle in transaction%')::int AS active
+               count(*) FILTER (WHERE state LIKE 'active%' OR state LIKE 'idle in transaction%')::int AS active,
+               count(*) FILTER (WHERE wait_event_type = 'Lock')::int AS "waitingLock"
           FROM pg_stat_activity
          WHERE datname = current_database() AND pid <> pg_backend_pid()
          GROUP BY application_name ORDER BY application_name`);
-      return Object.fromEntries(rows.map(({ name, total, active }) => [name, { total, active }]));
+      return Object.fromEntries(
+        rows.map(({ name, total, active, waitingLock }) => [name, { total, active, waitingLock }]),
+      );
+    },
+    async pgStats() {
+      const [locksResult, waitEventsResult, dbResult] = await Promise.all([
+        read(`SELECT count(*)::int AS "ungrantedLocks" FROM pg_locks WHERE NOT granted`),
+        read(`
+          SELECT COALESCE(wait_event, 'unknown') AS event, count(*)::int AS count
+            FROM pg_stat_activity
+           WHERE datname = current_database()
+             AND pid <> pg_backend_pid()
+             AND wait_event_type = 'Lock'
+           GROUP BY wait_event
+           ORDER BY wait_event`),
+        read(`
+          SELECT xact_commit::bigint AS "xactCommit",
+                 xact_rollback::bigint AS "xactRollback",
+                 blks_read::bigint AS "blksRead",
+                 blks_hit::bigint AS "blksHit",
+                 deadlocks::bigint AS deadlocks
+            FROM pg_stat_database
+           WHERE datname = current_database()`),
+      ]);
+      const db = dbResult.rows[0];
+      return {
+        ungrantedLocks: Number(locksResult.rows[0]?.ungrantedLocks ?? 0),
+        lockWaitEvents: Object.fromEntries(
+          waitEventsResult.rows.map(({ event, count }) => [event, Number(count)]),
+        ),
+        database: db
+          ? {
+              xactCommit: Number(db.xactCommit),
+              xactRollback: Number(db.xactRollback),
+              blksRead: Number(db.blksRead),
+              blksHit: Number(db.blksHit),
+              deadlocks: Number(db.deadlocks),
+            }
+          : null,
+      };
     },
     async snapshot() {
       const before = Date.now();
@@ -165,6 +205,10 @@ export function createDatabaseObserver(connectionString) {
                (SELECT count(*)::int FROM run_dispatch_outbox
                  WHERE state='ready' AND next_attempt_at>statement_timestamp()) AS "delayedDispatchDepth",
                (SELECT count(*)::int FROM runs WHERE status='running') AS "runningRuns",
+               (SELECT count(*)::int FROM run_claims
+                 WHERE released_at IS NULL AND expires_at<=statement_timestamp()) AS "expiredClaims",
+               (SELECT extract(epoch FROM min(expires_at)-statement_timestamp())*1000
+                  FROM run_claims WHERE released_at IS NULL) AS "minClaimSlackMs",
                (SELECT count(DISTINCT (tenant_id,thread_id))::int FROM runs
                  WHERE status IN ('queued','running','waiting')) AS "activeThreads"`);
       const after = Date.now();

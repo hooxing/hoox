@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { applyTodoWrite } from "@hoox/domain";
 import { expect, it } from "vitest";
-import { createPublicClient, observationKeys, runStep, sseFrames } from "./load-driver.mjs";
+import {
+  createPublicClient,
+  observationKeys,
+  runStep,
+  sseFrames,
+  submitRun,
+} from "./load-driver.mjs";
 import { modelId, scriptedLoadReply, startMockOpenAi } from "./mock-openai.mjs";
 import { serve } from "./mock-server.mjs";
 import { attachTimings, intervalUnionMs } from "./observations.mjs";
@@ -45,6 +51,24 @@ it("混合负载同一终端用户在三个 Thread 上各有两个并发槽", ()
   expect(new Set(lanes.map(({ scenario }) => scenario))).toEqual(
     new Set(["chat", "long", "tool", "sandbox-artifact"]),
   );
+});
+
+it("长任务并发档让两次工具调用和最终回复都等待模型，长上下文档同样执行两轮工具", () => {
+  const messages = [{ role: "user", content: inputs.long }];
+  for (const expectedTool of ["todo_write", "todo_write", undefined]) {
+    const reply = scriptedLoadReply(messages, 120_000);
+    expect(reply.firstTokenMs).toBe(120_000);
+    expect(reply.finishDelayMs).toBeUndefined();
+    expect(reply.tool).toBe(expectedTool);
+    messages.push({ role: "tool" });
+  }
+  const longContext = [{ role: "user", content: inputs["long-context"] }];
+  for (const expectedTool of ["todo_write", "todo_write", undefined]) {
+    const reply = scriptedLoadReply(longContext, 30_000);
+    expect(reply.firstTokenMs).toBe(30_000);
+    expect(reply.tool).toBe(expectedTool);
+    longContext.push({ role: "tool" });
+  }
 });
 
 it("按观测事件的 Attempt 和序号关联提交时间，逐 Run 扣除重叠的模型和工具时间", async () => {
@@ -240,6 +264,84 @@ it("固定到达档记录待发时间，续连后通过终态快照记录完成"
   }
 });
 
+it("SSE 诊断档记录暂态 HTTP 错误并按指定次数续连，同时检测游标缺口与重复序号", async () => {
+  let streams = 0;
+  const client = async (_path, _user, _signal, body) => {
+    if (body) return Response.json({ data: { id: "run", status: "queued" } });
+    if (++streams <= 3) return new Response(null, { status: 503 });
+    return new Response(
+      [
+        'id: a-0\nevent: run-events\ndata: {"run":{"status":"running"},"page":{"attemptId":"a","hasMore":false,"items":[{"sequence":0,"type":"agent.started","occurredAt":"2026-01-01T00:00:00Z"},{"sequence":2,"type":"message.delta","payload":{"delta":"A"}},{"sequence":2,"type":"message.delta","payload":{"delta":"B"}}]}}\n\n',
+        'id: a-3\nevent: run-events\ndata: {"run":{"status":"succeeded","updatedAt":"2026-01-01T00:00:01Z"},"page":{"attemptId":"a","hasMore":false,"items":[{"sequence":3,"type":"message.delta","payload":{"delta":"C"}}]}}\n\n',
+      ].join(""),
+    );
+  };
+  const result = await submitRun(
+    client,
+    { thread: "thread", user: "fixture" },
+    { id: "sse", scenario: "chat", timeoutMs: 2_000, sseDisconnectLimit: 4 },
+    "measure",
+    { index: 0, at: performance.now(), phaseStart: performance.now() },
+    new AbortController().signal,
+  );
+  expect(result).toMatchObject({
+    result: "succeeded",
+    sseReconnects: 3,
+    sseSequenceGaps: 1,
+    sseDuplicateSequences: 1,
+    sseDisconnectKinds: { http_503: 3 },
+  });
+});
+
+it("无订阅轮询对照模式通过 Run 快照与终态事件分页收敛结果", async () => {
+  let polls = 0;
+  const client = async (path, _user, _signal, body) => {
+    if (body) return Response.json({ data: { id: "run-poll", status: "queued" } });
+    if (path.endsWith("/events")) {
+      return Response.json({
+        data: {
+          attemptId: "att-1",
+          hasMore: false,
+          items: [
+            { sequence: 0, type: "agent.started", occurredAt: "2026-01-01T00:00:00Z" },
+            {
+              sequence: 1,
+              type: "tool.completed",
+              payload: { name: "todo_write", callId: "c1", isError: false },
+            },
+          ],
+        },
+      });
+    }
+    polls++;
+    return Response.json({
+      data: {
+        id: "run-poll",
+        status: polls < 2 ? "running" : "succeeded",
+        updatedAt: "2026-01-01T00:00:01Z",
+      },
+    });
+  };
+  const result = await submitRun(
+    client,
+    { thread: "thread", user: "fixture" },
+    { id: "poll", scenario: "tool", observeMode: "poll", timeoutMs: 2_000 },
+    "measure",
+    { index: 0, at: performance.now(), phaseStart: performance.now() },
+    new AbortController().signal,
+    { pollIntervalMs: 10 },
+  );
+  expect(polls).toBe(2);
+  expect(result).toMatchObject({
+    result: "succeeded",
+    toolSucceeded: true,
+    observedAttempts: 1,
+    sseReconnects: 0,
+  });
+  expect(result.timingsMs.firstSseFrameMs).toBeNull();
+  expect(result.timingsMs.terminalMs).toBeGreaterThanOrEqual(0);
+});
+
 it.skipIf(process.platform === "win32")(
   "沙箱只将固定命令映射到子进程，校验沙箱数据面凭据",
   async () => {
@@ -331,6 +433,238 @@ it("写入四份版本化报告，未采集的分位数保留 null", async () =>
       capacityKnee: null,
       evaluationDelta: null,
     });
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+});
+
+it("汇总续租分解、SSE 授权、PG 查询类别、锁等待与降压后 RSS", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "hoox-benchmark-obs-"));
+  try {
+    const manifest = {
+      schemaVersion: 1,
+      suite: "load",
+      revision: { sha: "bench" },
+      environment: { os: "darwin", arch: "arm64", availableCpus: 8, topology: "native-loopback" },
+      measurement: { startedAt: "2026-12-15", endedAt: "2026-12-15" },
+      configuration: {
+        model: { firstTokenMs: 100, longTurnWaitMs: 30_000, chunkIntervalMs: 50, chunks: 8 },
+      },
+    };
+    const sample = {
+      step: "c20",
+      phase: "measure",
+      scenario: "long",
+      accepted: true,
+      result: "succeeded",
+      startedOffsetMs: 0,
+      clientQueueMs: 0,
+      observedAttempts: 1,
+      sseReconnects: 1,
+      sseSequenceGaps: 0,
+      sseDuplicateSequences: 0,
+      timingsMs: {
+        postReceiptMs: 10,
+        firstSseFrameMs: 20,
+        firstPersistedEventMs: 30,
+        firstTextDeltaMs: 30_200,
+        terminalMs: 90_500,
+      },
+      databaseTimingsMs: { betweenAttempts: [] },
+      systemTimingsMs: {
+        toFirstText: 200,
+        toTerminal: 500,
+        toTerminalExcludingToolAndSandbox: 450,
+      },
+      modelCalls: [],
+      stages: [],
+    };
+    const summary = await writeReport(
+      directory,
+      manifest,
+      [
+        {
+          step: { id: "c20", scenario: "long", mode: "closed", arrivalRate: null },
+          measure: {
+            startedAt: "2026-12-15T00:00:00Z",
+            windowMs: 90_500,
+            elapsedMs: 90_500,
+            scheduledCount: 1,
+            samples: [sample],
+            resources: [
+              {
+                atMs: 1_000,
+                processes: {
+                  worker: {
+                    rss: 200 * 2 ** 20,
+                    heapUsed: 80 * 2 ** 20,
+                    cpuMicros: { user: 100_000, system: 50_000 },
+                    loopP99Ms: 5,
+                    loopMaxMs: 10,
+                  },
+                  api: {
+                    rss: 150 * 2 ** 20,
+                    heapUsed: 60 * 2 ** 20,
+                    cpuMicros: { user: 50_000, system: 10_000 },
+                    loopP99Ms: 4,
+                    loopMaxMs: 8,
+                  },
+                },
+                connections: {
+                  "hoox-agent-worker-development": { total: 5, active: 1, waitingLock: 1 },
+                },
+                pgStats: {
+                  ungrantedLocks: 2,
+                  lockWaitEvents: { transactionid: 1 },
+                  database: {
+                    xactCommit: 10,
+                    xactRollback: 0,
+                    blksRead: 0,
+                    blksHit: 100,
+                    deadlocks: 0,
+                  },
+                },
+                postgresCpu: { totalMicros: 1_000_000, processes: 5 },
+              },
+              {
+                atMs: 11_000,
+                processes: {
+                  worker: {
+                    rss: 300 * 2 ** 20,
+                    heapUsed: 120 * 2 ** 20,
+                    cpuMicros: { user: 1_100_000, system: 550_000 },
+                    loopP99Ms: 12,
+                    loopMaxMs: 25,
+                  },
+                  api: {
+                    rss: 180 * 2 ** 20,
+                    heapUsed: 70 * 2 ** 20,
+                    cpuMicros: { user: 550_000, system: 110_000 },
+                    loopP99Ms: 6,
+                    loopMaxMs: 15,
+                  },
+                },
+                connections: {
+                  "hoox-agent-worker-development": { total: 5, active: 2, waitingLock: 0 },
+                },
+                pgStats: {
+                  ungrantedLocks: 0,
+                  lockWaitEvents: {},
+                  database: {
+                    xactCommit: 50,
+                    xactRollback: 0,
+                    blksRead: 0,
+                    blksHit: 500,
+                    deadlocks: 0,
+                  },
+                },
+                postgresCpu: { totalMicros: 3_000_000, processes: 5 },
+              },
+            ],
+            capacity: {
+              samples: [
+                {
+                  threadQueueDepth: 0,
+                  oldestThreadQueuedMs: null,
+                  readyDispatchDepth: 0,
+                  oldestReadyDispatchMs: null,
+                  delayedDispatchDepth: 0,
+                  runningRuns: 1,
+                  expiredClaims: 0,
+                  minClaimSlackMs: 20_500,
+                  activeThreads: 1,
+                  sseConnections: 1,
+                  workerSlotsUsed: 1,
+                  workerSlotLimit: 20,
+                  clockDifferenceBoundMs: 2,
+                },
+              ],
+              pools: {},
+              pgQueries: {
+                "hoox-agent-worker-development": {
+                  heartbeat_renew: { durationMs: [4, 8], failed: 0 },
+                  cancel_check: { durationMs: [2], failed: 0 },
+                },
+              },
+              heartbeats: [
+                {
+                  scheduledDelayMs: 3,
+                  laneWaitMs: 2,
+                  renewDurationMs: 11,
+                  totalMs: 16,
+                  outcome: "renewed",
+                },
+              ],
+              sseAuth: [{ durationMs: 5, outcome: "ok", phase: "authenticate" }],
+              peakSlots: 1,
+              samplingFailures: 0,
+              unflushedProcesses: 0,
+              failedDatabaseReads: 0,
+            },
+          },
+          drain: {
+            startedAt: "2026-12-15T00:01:30Z",
+            elapsedMs: 1_000,
+            samples: [],
+            resources: [
+              {
+                atMs: 12_000,
+                processes: {
+                  worker: {
+                    rss: 210 * 2 ** 20,
+                    heapUsed: 75 * 2 ** 20,
+                    cpuMicros: { user: 1_110_000, system: 550_000 },
+                    loopP99Ms: 3,
+                    loopMaxMs: 5,
+                  },
+                },
+                connections: {},
+              },
+            ],
+            capacity: {
+              samples: [],
+              pools: {},
+              peakSlots: 0,
+              samplingFailures: 0,
+              unflushedProcesses: 0,
+              failedDatabaseReads: 0,
+            },
+          },
+        },
+      ],
+      { requests: 3, maxWriteDelayMs: 1 },
+      { commandsExecuted: 0 },
+    );
+    expect(summary.steps[0].heartbeats).toMatchObject({
+      outcomes: { renewed: 1 },
+      scheduledDelayMs: { p95: 3 },
+      laneWaitMs: { p95: 2 },
+      durationMs: { p95: 11 },
+      totalMs: { p95: 16 },
+    });
+    expect(summary.steps[0].sseAuth).toMatchObject({ count: 1, durationMs: { p95: 5 } });
+    expect(summary.steps[0].reliability).toMatchObject({
+      repeatedAttemptRuns: 0,
+      expiredClaimsMax: 0,
+      minClaimSlackMs: 20_500,
+      sseCursorContinuous: true,
+    });
+    expect(
+      summary.steps[0].capacity.postgresQueries["hoox-agent-worker-development"],
+    ).toMatchObject({
+      heartbeat_renew: { count: 2, failed: 0, durationMs: { p95: 8 } },
+    });
+    expect(summary.steps[0].resourceSummary).toMatchObject({
+      postgresCpuAvgPct: 20,
+      locks: { peakUngrantedLocks: 2, peakLockWaiters: 1, deadlocks: 0 },
+      processes: {
+        worker: { peakRssMiB: 300, postDrainRssMiB: 210, maxLoopMs: 25 },
+      },
+    });
+    const reportText = await readFile(join(directory, "report.md"), "utf8");
+    expect(reportText).toContain("长任务档每轮 30000 ms");
+    expect(reportText).toContain("heartbeat_renew");
+    expect(reportText).toContain("SSE 游标连续");
   } finally {
     await rm(directory, { recursive: true });
   }

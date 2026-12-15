@@ -38,6 +38,11 @@ const options = {
   concurrency: { type: "string", default: "1" },
   "timeout-ms": { type: "string", default: "120000" },
   "first-token-ms": { type: "string", default: "100" },
+  "long-turn-wait-ms": { type: "string" },
+  "worker-slots": { type: "string" },
+  "observe-mode": { type: "string", default: "sse" },
+  "diagnose-exits": { type: "boolean" },
+  "sse-disconnect-limit": { type: "string" },
   "chunk-interval-ms": { type: "string", default: "50" },
   chunks: { type: "string", default: "8" },
   faults: { type: "string", default: "" },
@@ -60,6 +65,12 @@ function number(value, name, minimum, maximum, integer = true) {
   throw new Error(`${name} 超出支持范围`);
 }
 
+function modelLongRunConfiguration(model) {
+  return model.longTurnWaitMs === undefined
+    ? { toolTurns: longTurns, turnDelayMs: longTurnDelayMs }
+    : { toolTurns: 2, everyTurnFirstTokenMs: model.longTurnWaitMs };
+}
+
 function configuration() {
   const { values } = parseArgs({ options });
   if (!values.output) throw new Error("需要指定新的结果目录 --output");
@@ -73,6 +84,9 @@ function configuration() {
   if (native && !(values["pg-bin"] && values.minio && values.mc))
     throw new Error("原生启动需要 --pg-bin、--minio 和 --mc");
   const model = {
+    ...(values["long-turn-wait-ms"]
+      ? { longTurnWaitMs: number(values["long-turn-wait-ms"], "long-turn-wait-ms", 1, 120_000) }
+      : {}),
     firstTokenMs: number(values["first-token-ms"], "first-token-ms", 0, 60_000),
     chunkIntervalMs: number(values["chunk-interval-ms"], "chunk-interval-ms", 0, 60_000),
     chunks: number(values.chunks, "chunks", 1, 10_000),
@@ -95,7 +109,23 @@ function configuration() {
     throw new Error("多 Worker、撤压观测和 Thread 轮换使用 load 套件");
   if (runsPerThread && values.scenario === "fifo")
     throw new Error("FIFO 单批场景不支持 Thread 轮换");
+  if (!["sse", "poll"].includes(values["observe-mode"]))
+    throw new Error("observe-mode 只接受 sse 或 poll");
+  if (values["observe-mode"] === "poll" && values.suite !== "load")
+    throw new Error("无订阅轮询对照仅用于 load 套件");
   const step = {
+    ...(values["observe-mode"] === "sse" ? {} : { observeMode: values["observe-mode"] }),
+    ...(values["sse-disconnect-limit"]
+      ? {
+          sseDisconnectLimit: number(
+            values["sse-disconnect-limit"],
+            "sse-disconnect-limit",
+            1,
+            100,
+          ),
+        }
+      : {}),
+    ...(model.longTurnWaitMs === undefined ? {} : { longToolTurns: 2 }),
     timeoutMs,
     warmupMs: 0,
     durationMs: 0,
@@ -172,8 +202,17 @@ function configuration() {
     recovery,
     ciSmoke,
     leaseMs: recovery ? 9_000 : 30_000,
-    workerSlots: recovery ? 1 : realModel ? steps[0].lanes : ciSmoke ? 2 : 20,
+    workerSlots: values["worker-slots"]
+      ? number(values["worker-slots"], "worker-slots", 1, 100)
+      : recovery
+        ? 1
+        : realModel
+          ? steps[0].lanes
+          : ciSmoke
+            ? 2
+            : 20,
     workerCount,
+    diagnoseExits: values["diagnose-exits"],
     drainMs,
     steps,
     native: native ? { pgBin: values["pg-bin"], minio: values.minio, mc: values.mc } : null,
@@ -256,8 +295,10 @@ async function main() {
                 pricing: config.realModel.pricing,
               }
             : { protocol: "openai-completions", id: modelId, ...config.model },
-          ...(config.steps.some(({ scenario }) => ["long", "mixed"].includes(scenario))
-            ? { longRun: { toolTurns: longTurns, turnDelayMs: longTurnDelayMs } }
+          ...(config.steps.some(({ scenario }) =>
+            ["long", "long-context", "mixed"].includes(scenario),
+          )
+            ? { longRun: modelLongRunConfiguration(config.model) }
             : {}),
           ...(config.realModel
             ? {

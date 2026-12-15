@@ -36,12 +36,111 @@ const capacityFields = [
   "oldestReadyDispatchMs",
   "delayedDispatchDepth",
   "runningRuns",
+  "expiredClaims",
+  "minClaimSlackMs",
   "activeThreads",
   "sseConnections",
   "workerSlotsUsed",
   "workerSlotLimit",
   "clockDifferenceBoundMs",
 ];
+
+function summarizeResources(measureResources, drainResources) {
+  const all = [...(measureResources ?? []), ...(drainResources ?? [])];
+  if (all.length === 0) return null;
+  const processNames = new Set();
+  for (const sample of all) {
+    for (const name of Object.keys(sample.processes ?? {})) processNames.add(name);
+  }
+  const processes = {};
+  for (const name of processNames) {
+    const points = all
+      .filter((sample) => sample.processes?.[name])
+      .map((sample) => ({ atMs: sample.atMs, ...sample.processes[name] }));
+    if (points.length === 0) continue;
+    const peakRssBytes = points.reduce((max, point) => Math.max(max, point.rss ?? 0), 0);
+    const drainPoints = (drainResources ?? [])
+      .filter((sample) => sample.processes?.[name])
+      .map((sample) => sample.processes[name]);
+    const postDrainRssBytes = drainPoints.length > 0 ? (drainPoints.at(-1).rss ?? null) : null;
+    const first = points[0];
+    const last = points.at(-1);
+    const cpuDeltaMicros =
+      first?.cpuMicros && last?.cpuMicros
+        ? last.cpuMicros.user +
+          last.cpuMicros.system -
+          (first.cpuMicros.user + first.cpuMicros.system)
+        : null;
+    const elapsedMs = last.atMs - first.atMs;
+    const avgCpuPct =
+      cpuDeltaMicros !== null && elapsedMs > 0
+        ? (100 * cpuDeltaMicros) / (1_000 * elapsedMs)
+        : null;
+    const loopPoints = points.slice(1);
+    const maxLoopP99Ms = loopPoints.reduce(
+      (max, point) =>
+        Number.isFinite(point.loopP99Ms) ? Math.max(max ?? point.loopP99Ms, point.loopP99Ms) : max,
+      null,
+    );
+    const maxLoopMs = loopPoints.reduce(
+      (max, point) =>
+        Number.isFinite(point.loopMaxMs) ? Math.max(max ?? point.loopMaxMs, point.loopMaxMs) : max,
+      null,
+    );
+    processes[name] = {
+      peakRssMiB: peakRssBytes / 2 ** 20,
+      postDrainRssMiB: postDrainRssBytes === null ? null : postDrainRssBytes / 2 ** 20,
+      avgCpuPct,
+      maxLoopP99Ms,
+      maxLoopMs,
+    };
+  }
+  const pgCpuPoints = all.filter((sample) => Number.isFinite(sample.postgresCpu?.totalMicros));
+  let postgresCpuAvgPct = null;
+  if (pgCpuPoints.length >= 2) {
+    const first = pgCpuPoints[0];
+    const last = pgCpuPoints.at(-1);
+    const elapsedMs = last.atMs - first.atMs;
+    const deltaMicros = last.postgresCpu.totalMicros - first.postgresCpu.totalMicros;
+    if (elapsedMs > 0 && deltaMicros >= 0) {
+      postgresCpuAvgPct = (100 * deltaMicros) / (1_000 * elapsedMs);
+    }
+  }
+  let peakUngrantedLocks = 0;
+  let peakLockWaiters = 0;
+  const lockWaitEvents = {};
+  const dbPoints = all.filter((sample) => sample.pgStats?.database);
+  for (const sample of all) {
+    if (Number.isFinite(sample.pgStats?.ungrantedLocks)) {
+      peakUngrantedLocks = Math.max(peakUngrantedLocks, sample.pgStats.ungrantedLocks);
+    }
+    const waiters = Object.values(sample.connections ?? {}).reduce(
+      (sum, entry) => sum + (entry.waitingLock ?? 0),
+      0,
+    );
+    peakLockWaiters = Math.max(peakLockWaiters, waiters);
+    for (const [event, count] of Object.entries(sample.pgStats?.lockWaitEvents ?? {})) {
+      lockWaitEvents[event] = Math.max(lockWaitEvents[event] ?? 0, count);
+    }
+  }
+  const deadlocks =
+    dbPoints.length >= 2
+      ? Math.max(
+          0,
+          dbPoints.at(-1).pgStats.database.deadlocks - dbPoints[0].pgStats.database.deadlocks,
+        )
+      : null;
+  return {
+    processes,
+    postgresCpuAvgPct,
+    locks: {
+      peakUngrantedLocks,
+      peakLockWaiters,
+      deadlocks,
+      lockWaitEvents,
+    },
+  };
+}
 
 function summarizeObservations(measure) {
   const { samples, capacity } = measure;
@@ -92,6 +191,10 @@ function summarizeObservations(measure) {
                 key,
                 {
                   ...distribution(values),
+                  min: values.reduce(
+                    (min, value) => (Number.isFinite(value) ? Math.min(min ?? value, value) : min),
+                    null,
+                  ),
                   max: values.reduce(
                     (max, value) => (Number.isFinite(value) ? Math.max(max ?? value, value) : max),
                     null,
@@ -112,6 +215,25 @@ function summarizeObservations(measure) {
               },
             ]),
           ),
+          ...(capacity.pgQueries
+            ? {
+                postgresQueries: Object.fromEntries(
+                  Object.entries(capacity.pgQueries).map(([poolName, categories]) => [
+                    poolName,
+                    Object.fromEntries(
+                      Object.entries(categories).map(([category, bucket]) => [
+                        category,
+                        {
+                          count: bucket.durationMs.length,
+                          failed: bucket.failed,
+                          durationMs: distribution(bucket.durationMs),
+                        },
+                      ]),
+                    ),
+                  ]),
+                ),
+              }
+            : {}),
         }
       : null,
     saturation: {
@@ -255,12 +377,31 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
     const deliveryPassed = deliverySamples.length
       ? deliverySamples.every(({ delivery }) => Boolean(delivery?.sha256))
       : null;
-    const longSamples = samples.filter(({ scenario }) => scenario === "long");
+    const longSamples = samples.filter(
+      ({ scenario }) => scenario === "long" || scenario === "long-context",
+    );
     const longPassed = longSamples.length
       ? longSamples.every(
-          ({ result, sseReconnects }) => result === "succeeded" && sseReconnects > 0,
-        )
+          ({ result, sseReconnects }) =>
+            result === "succeeded" && (step.observeMode === "poll" || sseReconnects >= 0),
+        ) &&
+        (step.scenario !== "long" ||
+          step.observeMode === "poll" ||
+          longSamples.every(({ sseReconnects }) => sseReconnects > 0))
       : null;
+    const sseSequenceGaps = samples.reduce((sum, sample) => sum + (sample.sseSequenceGaps ?? 0), 0);
+    const sseDuplicateSequences = samples.reduce(
+      (sum, sample) => sum + (sample.sseDuplicateSequences ?? 0),
+      0,
+    );
+    const sseCursorContinuous =
+      step.observeMode === "poll" ? null : sseSequenceGaps === 0 && sseDuplicateSequences === 0;
+    const repeatedAttemptRuns = samples.filter(
+      (sample) =>
+        (sample.databaseTimingsMs?.betweenAttempts?.length ?? 0) > 0 ||
+        (sample.observedAttempts ?? 0) > 1,
+    ).length;
+    const resourceSummary = summarizeResources(measure.resources, drain?.resources);
     const workloadEntries =
       step.scenario === "mixed"
         ? Object.entries(Object.groupBy(samples, ({ scenario }) => scenario))
@@ -342,6 +483,67 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
       ),
       clientQueueMs: distribution(samples.map((sample) => sample.clientQueueMs)),
       ...summarizeObservations(measure),
+      ...(measure.capacity?.heartbeats
+        ? {
+            heartbeats: {
+              durationMs: distribution(
+                measure.capacity.heartbeats.map(
+                  ({ renewDurationMs, durationMs }) => renewDurationMs ?? durationMs,
+                ),
+              ),
+              scheduledDelayMs: distribution(
+                measure.capacity.heartbeats.map(({ scheduledDelayMs }) => scheduledDelayMs),
+              ),
+              laneWaitMs: distribution(
+                measure.capacity.heartbeats.map(({ laneWaitMs }) => laneWaitMs),
+              ),
+              totalMs: distribution(measure.capacity.heartbeats.map(({ totalMs }) => totalMs)),
+              outcomes: Object.fromEntries(
+                Object.entries(
+                  Object.groupBy(measure.capacity.heartbeats, ({ outcome }) => outcome),
+                ).map(([outcome, samples]) => [outcome, samples.length]),
+              ),
+            },
+          }
+        : {}),
+      ...(measure.capacity?.sseAuth
+        ? {
+            sseAuth: {
+              count: measure.capacity.sseAuth.length,
+              durationMs: distribution(
+                measure.capacity.sseAuth.map(({ durationMs }) => durationMs),
+              ),
+              outcomes: Object.fromEntries(
+                Object.entries(
+                  Object.groupBy(measure.capacity.sseAuth, ({ outcome }) => outcome),
+                ).map(([outcome, rows]) => [outcome, rows.length]),
+              ),
+            },
+          }
+        : {}),
+      reliability: {
+        repeatedAttemptRuns,
+        expiredClaimsMax: measure.capacity
+          ? measure.capacity.samples.reduce(
+              (max, sample) =>
+                Number.isFinite(sample.expiredClaims) ? Math.max(max, sample.expiredClaims) : max,
+              0,
+            )
+          : null,
+        minClaimSlackMs: measure.capacity
+          ? measure.capacity.samples.reduce(
+              (min, sample) =>
+                Number.isFinite(sample.minClaimSlackMs)
+                  ? Math.min(min ?? sample.minClaimSlackMs, sample.minClaimSlackMs)
+                  : min,
+              null,
+            )
+          : null,
+        sseCursorContinuous,
+        sseSequenceGaps,
+        sseDuplicateSequences,
+      },
+      ...(resourceSummary ? { resourceSummary } : {}),
       ...(step.scenario === "mixed"
         ? {
             workloads: Object.fromEntries(
@@ -415,6 +617,7 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
         observations: observationsPassed,
         ...(deliveryPassed === null ? {} : { delivery: deliveryPassed }),
         ...(longPassed === null ? {} : { long: longPassed }),
+        ...(sseCursorContinuous === null ? {} : { sseCursorContinuous }),
         ...ciSmokeChecks,
         passed:
           recovery?.passed ??
@@ -426,6 +629,7 @@ export function summarize(results, model, sandbox, smoke, postgresCommitTimestam
             observationsPassed,
             deliveryPassed,
             longPassed,
+            sseCursorContinuous,
             ...Object.values(ciSmokeChecks),
           ].includes(false)
             ? false
@@ -494,7 +698,7 @@ export async function writeReport(directory, manifest, results, model, sandbox) 
     `- 窗口 ${manifest.measurement.startedAt} 至 ${manifest.measurement.endedAt}${manifest.measurement.interrupted ? "（中断）" : ""}`,
     manifest.suite === "real"
       ? `- 真实模型 ${manifest.configuration.model.id} 收到 ${model.requests} 次请求。沙箱替身完成 ${sandbox.commandsExecuted} 次固定命令。`
-      : `- 模拟首分片 ${manifest.configuration.model.firstTokenMs} ms，每 ${manifest.configuration.model.chunkIntervalMs} ms 一段，共 ${manifest.configuration.model.chunks} 段。模型收到 ${model.requests} 次请求，最大定时写入偏差 ${rounded(model.maxWriteDelayMs)} ms。沙箱完成 ${sandbox.commandsExecuted} 次固定命令。`,
+      : `- 模拟首分片 ${manifest.configuration.model.longTurnWaitMs !== undefined ? `${manifest.configuration.model.firstTokenMs} ms（长任务档每轮 ${manifest.configuration.model.longTurnWaitMs} ms）` : `${manifest.configuration.model.firstTokenMs} ms`}，每 ${manifest.configuration.model.chunkIntervalMs} ms 一段，共 ${manifest.configuration.model.chunks} 段。模型收到 ${model.requests} 次请求，最大定时写入偏差 ${rounded(model.maxWriteDelayMs)} ms。沙箱完成 ${sandbox.commandsExecuted} 次固定命令。`,
     "",
     "| 档位 | 成功/受理/提交 | 超时 / 未观察 | POST | 首 SSE 帧 | 首持久事件 | 首字 | 终态 | 完成/分钟 | 断言 |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -560,6 +764,47 @@ export async function writeReport(directory, manifest, results, model, sandbox) 
           `| ${step.id} | ${name} | ${rounded(pool.acquireMs.p95)} (${pool.acquireMs.sampleCount}) | ${rounded(pool.queuedAcquireMs.p95)} (${pool.queuedAcquireMs.sampleCount}) | ${pool.peakWaiters} | ${pool.failedAcquisitions} |`,
       ),
     ),
+    "",
+    "| 档位 | 心跳成功 / 总数 | 预定延迟 P95 ms | Lane 等待 P95 ms | 续租提交 P95 ms | 总计 P95 ms | 最小租约余量 ms | 过期未释放峰值 | 重复 Attempt | SSE 授权 P95 ms（次数） | SSE 游标连续 |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...summary.steps
+      .filter((step) => step.heartbeats || step.sseAuth)
+      .map((step) => {
+        const hb = step.heartbeats;
+        const hbTotal = hb ? Object.values(hb.outcomes).reduce((sum, count) => sum + count, 0) : 0;
+        const hbOk = hb?.outcomes?.renewed ?? 0;
+        const auth = step.sseAuth;
+        const continuous =
+          step.reliability.sseCursorContinuous === null
+            ? "—"
+            : step.reliability.sseCursorContinuous
+              ? "通过"
+              : `缺口 ${step.reliability.sseSequenceGaps} / 重复 ${step.reliability.sseDuplicateSequences}`;
+        return `| ${step.id} | ${hbOk} / ${hbTotal} | ${rounded(hb?.scheduledDelayMs?.p95 ?? null)} | ${rounded(hb?.laneWaitMs?.p95 ?? null)} | ${rounded(hb?.durationMs?.p95 ?? null)} | ${rounded(hb?.totalMs?.p95 ?? null)} | ${rounded(step.reliability.minClaimSlackMs)} | ${step.reliability.expiredClaimsMax ?? "—"} | ${step.reliability.repeatedAttemptRuns} | ${rounded(auth?.durationMs?.p95 ?? null)} (${auth?.count ?? 0}) | ${continuous} |`;
+      }),
+    "",
+    "| 档位 | PG 池 | 查询类别 | 次数（失败） | 耗时 P50 / P95 ms |",
+    "| --- | --- | --- | --- | --- |",
+    ...summary.steps.flatMap((step) =>
+      Object.entries(step.capacity?.postgresQueries ?? {}).flatMap(([poolName, categories]) =>
+        Object.entries(categories)
+          .sort(([, left], [, right]) => right.count - left.count)
+          .map(
+            ([category, stats]) =>
+              `| ${step.id} | ${poolName} | ${category} | ${stats.count} (${stats.failed}) | ${rounded(stats.durationMs.p50)} / ${rounded(stats.durationMs.p95)} |`,
+          ),
+      ),
+    ),
+    "",
+    "| 档位 | Worker RSS 峰值 / 降压后 MiB | API RSS 峰值 / 降压后 MiB | Worker / API CPU % | 事件循环最大延迟 Worker / API ms | PG CPU % | 锁等待峰值 / 未授权锁峰值 |",
+    "| --- | --- | --- | --- | --- | --- | --- |",
+    ...summary.steps
+      .filter((step) => step.resourceSummary)
+      .map(({ id, resourceSummary: res }) => {
+        const worker = res.processes.worker;
+        const api = res.processes.api;
+        return `| ${id} | ${rounded(worker?.peakRssMiB ?? null)} / ${rounded(worker?.postDrainRssMiB ?? null)} | ${rounded(api?.peakRssMiB ?? null)} / ${rounded(api?.postDrainRssMiB ?? null)} | ${rounded(worker?.avgCpuPct ?? null)} / ${rounded(api?.avgCpuPct ?? null)} | ${rounded(worker?.maxLoopMs ?? null)} / ${rounded(api?.maxLoopMs ?? null)} | ${rounded(res.postgresCpuAvgPct)} | ${res.locks.peakLockWaiters} / ${res.locks.peakUngrantedLocks} |`;
+      }),
     "",
     "容量表为测量与排空期间峰值。队列和连接数按间隔采样，Worker 槽位峰值和 PG 等待者峰值通过状态变化记录。时钟误差上界、采样失败、沙箱细分阶段及模拟上游实际 429 次数见 summary.json。",
     "",

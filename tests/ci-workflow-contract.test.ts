@@ -194,6 +194,24 @@ describe("CI 工作流效率契约", () => {
     );
   });
 
+  it("Benchmark 冒烟在 M4 Worker 分片复用 PostgreSQL 和对象存储并上传四份报告", () => {
+    const job = ciJob("m4-development-blackbox");
+    expect(ciJob("path-gates")).toContain(
+      "benchmark_smoke: $" + "{{ steps.classify.outputs.benchmark_smoke }}",
+    );
+    expect(job).toContain(
+      "if: $" +
+        "{{ matrix.shard == 'worker' && needs.path-gates.outputs.benchmark_smoke == 'true' }}",
+    );
+    expect(job).toContain("-U hooxing benchmark");
+    expect(job.indexOf("run: bash .github/scripts/start-ci-seaweedfs.sh")).toBeLessThan(
+      job.indexOf("node benchmark/main.mjs --suite ci-smoke"),
+    );
+    for (const file of ["manifest.json", "runs.ndjson", "summary.json", "report.md"]) {
+      expect(job).toContain("$" + `{{ runner.temp }}/benchmark-smoke/${file}`);
+    }
+  });
+
   it("工程 Job 经统一 pnpm check 入口校验 OpenAPI、集成套件清单与开发/生产配置契约", () => {
     const packageJson = JSON.parse(source("package.json")) as {
       scripts: Record<string, string>;

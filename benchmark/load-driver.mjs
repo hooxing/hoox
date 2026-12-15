@@ -91,9 +91,10 @@ export async function* sseFrames(body) {
   }
 }
 
-async function observe(client, path, user, signal, start, sample, streams, onEvent) {
+async function observe(client, path, user, signal, start, sample, streams, options) {
   let cursor;
   let disconnects = 0;
+  let resumeAfterFirstEvent = options.resumeAfterFirstEvent;
   const attempts = new Set();
   while (!signal.aborted) {
     let renew = false;
@@ -126,7 +127,7 @@ async function observe(client, path, user, signal, start, sample, streams, onEve
           sample[observationKeys].firstEvent = [page.attemptId, page.items[0].sequence, receivedAt];
         }
         for (const item of page.items) {
-          onEvent?.(item, page.attemptId);
+          options.onEvent?.(item, page.attemptId);
           if (item.type === "agent.started") {
             sample.firstExecutionEventAt ??= item.occurredAt;
           }
@@ -154,6 +155,11 @@ async function observe(client, path, user, signal, start, sample, streams, onEve
             if (typeof code === "string" && /^[A-Z0-9_]{1,64}$/u.test(code))
               sample.errorCode = code;
           }
+        }
+        if (resumeAfterFirstEvent && frame.id && page.items.length > 0) {
+          resumeAfterFirstEvent = false;
+          renew = true;
+          break;
         }
         if (terminalStatuses.has(run.status)) {
           sample.timingsMs.terminalMs ??= time;
@@ -226,16 +232,7 @@ export async function submitRun(client, lane, step, phase, scheduled, signal, op
     const runPath = `${path}/${encodeURIComponent(run.id)}`;
     options.posted?.();
     await options.beforeObserve?.({ run, path: runPath, signal: requestSignal });
-    await observe(
-      client,
-      runPath,
-      lane.user,
-      requestSignal,
-      start,
-      sample,
-      streams,
-      options.onEvent,
-    );
+    await observe(client, runPath, lane.user, requestSignal, start, sample, streams, options);
     await options.afterObserve?.({ sample, run, path: runPath, signal: requestSignal });
   } catch (error) {
     if (sample.timingsMs.terminalMs === null) {

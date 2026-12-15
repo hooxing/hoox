@@ -44,12 +44,8 @@ export function readRunAttempts(pool, run) {
   });
 }
 
-const adminConnection = (port, password) =>
-  `postgresql://benchmark_admin:${password}@127.0.0.1:${port}/benchmark`;
-
-export async function bootstrapDatabase(port, adminPassword, secret) {
-  const urlFor = (role, password) => `postgresql://${role}:${password}@127.0.0.1:${port}/benchmark`;
-  const admin = createPostgresPool({ connectionString: adminConnection(port, adminPassword) });
+export async function bootstrapDatabase(connectionString, secret) {
+  const admin = createPostgresPool({ connectionString });
   const security = { schema: "agent_runtime" };
   const credentials = [];
   const environment = { DATABASE_SCHEMA: security.schema };
@@ -59,13 +55,22 @@ export async function bootstrapDatabase(port, adminPassword, secret) {
     security[property] = role;
     credentials.push({ role, password });
     environment[roleKey] = role;
-    environment[urlKey] = urlFor(role, password);
+    const url = new URL(connectionString);
+    url.username = role;
+    url.password = password;
+    environment[urlKey] = url.href;
   }
   let pgVersion;
+  let postgresCommitTimestamps;
   try {
-    ({
-      rows: [{ server_version: pgVersion }],
-    } = await admin.query("SHOW server_version"));
+    const {
+      rows: [settings],
+    } = await admin.query(
+      `SELECT current_setting('server_version') AS version,
+              current_setting('track_commit_timestamp') = 'on' AS "commitTimestamps"`,
+    );
+    pgVersion = settings.version;
+    postgresCommitTimestamps = settings.commitTimestamps;
     if (!pgVersion.startsWith("17.")) throw new Error("基准测试要求 PostgreSQL 17");
     await withTransaction(admin, async (client) => {
       await client.query("REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE benchmark FROM PUBLIC");
@@ -120,15 +125,15 @@ export async function bootstrapDatabase(port, adminPassword, secret) {
       scopes: ["threads:create", "threads:read", "runs:create", "runs:read", "end-users:represent"],
       now,
     });
-    return { environment, apiKey, pgVersion, migrationVersion };
+    return { environment, apiKey, pgVersion, migrationVersion, postgresCommitTimestamps };
   } finally {
     await persistence.close();
   }
 }
 
-export function createDatabaseObserver(port, password) {
+export function createDatabaseObserver(connectionString) {
   const pool = createPostgresPool({
-    connectionString: adminConnection(port, password),
+    connectionString,
     schema: "agent_runtime",
     applicationName: "hoox-bench-observer",
     maxConnections: 1,
@@ -172,8 +177,10 @@ export function createDatabaseObserver(port, password) {
                 queue.activated_at::text AS "activatedAt", dispatch.created_at::text AS "dispatchReadyAt",
                 dispatch.dispatch_attempts AS "dispatchAttempts", dispatch.next_attempt_at::text AS "dispatchLatestReadyAt",
                 attempts.items AS attempts,
-                pg_xact_commit_timestamp(first_event.xmin)::text AS "firstEventCommittedAt",
-                pg_xact_commit_timestamp(first_text.xmin)::text AS "firstTextCommittedAt"
+                CASE WHEN current_setting('track_commit_timestamp') = 'on'
+                     THEN pg_xact_commit_timestamp(first_event.xmin)::text END AS "firstEventCommittedAt",
+                CASE WHEN current_setting('track_commit_timestamp') = 'on'
+                     THEN pg_xact_commit_timestamp(first_text.xmin)::text END AS "firstTextCommittedAt"
            FROM jsonb_to_recordset($1) AS target("runId" text, "firstEventAttempt" text,
                 "firstEventSequence" bigint, "firstTextAttempt" text, "firstTextSequence" bigint)
            JOIN runs run ON run.id=target."runId"

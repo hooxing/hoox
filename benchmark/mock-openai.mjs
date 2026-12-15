@@ -4,6 +4,7 @@ import { userText } from "./real-model.mjs";
 import { fixedCommand, inputs } from "./scenarios.mjs";
 
 export const modelId = "benchmark-mock";
+export const mockTextChunk = "基准测试。";
 const toolByInput = new Map([
   [inputs.sandbox, "exec_command"],
   [inputs.tool, "todo_write"],
@@ -93,7 +94,7 @@ export function startMockOpenAi(config) {
         ]
       : Array.from({ length: scripted?.text ? 1 : config.chunks }, (_, index) => ({
           ...(index === 0 ? { role: "assistant" } : {}),
-          content: scripted?.text ?? "基准测试。",
+          content: scripted?.text ?? mockTextChunk,
         }));
 
     for (const [index, delta] of chunks.entries()) {

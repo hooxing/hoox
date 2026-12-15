@@ -2,6 +2,7 @@ export interface CiPathGateResult {
   readonly quickstart: boolean;
   readonly macosProcess: boolean;
   readonly browser: boolean;
+  readonly benchmarkSmoke: boolean;
 }
 
 export interface CiPathGateEvaluation extends CiPathGateResult {

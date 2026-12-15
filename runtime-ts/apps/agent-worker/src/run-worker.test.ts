@@ -692,6 +692,106 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     expect(h.revisions.materializeCount).toBe(1);
   });
 
+  it("首字单独提交，连续增量按上限合批并保留序号", async () => {
+    const deltas = Array.from({ length: 12 }, (_, index) => ({
+      type: "message.delta" as const,
+      delta: String(index),
+    }));
+    const session = new ScriptedAgentSession([
+      { type: "agent.started" },
+      ...deltas,
+      { type: "message.completed", stopReason: "stop" },
+      { type: "agent.settled" },
+    ]);
+    const h = harness([session]);
+    await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
+
+    const batches = h.persistence.mutationCommands
+      .map(({ events }) =>
+        events.filter(
+          (event) => event.kind === "agent_event" && event.payload.type === "message.delta",
+        ),
+      )
+      .filter((events) => events.length > 0);
+    expect(batches.map((events) => events.length)).toEqual([1, 8, 3]);
+    const trailingBatch = h.persistence.mutationCommands.find(({ events }) =>
+      events.some(
+        (event) => event.kind === "agent_event" && event.payload.type === "message.completed",
+      ),
+    );
+    expect(
+      trailingBatch?.events.map((event) =>
+        event.kind === "agent_event" ? event.payload.type : event.kind,
+      ),
+    ).toEqual(["message.delta", "message.delta", "message.delta", "message.completed"]);
+    const events = batches.flat();
+    expect(events.map((event) => event.payload)).toEqual(deltas);
+    const first = events[0]?.sequence ?? 0;
+    expect(events.map((event) => event.sequence)).toEqual(deltas.map((_, index) => first + index));
+  });
+
+  it("在途写入期间到达的增量合入同一批次，tool.started 仍作为独立屏障先排空缓冲", async () => {
+    const session = new BlockingAgentSession();
+    let releaseFirstText!: () => void;
+    let firstTextEntered!: () => void;
+    const firstTextBlocked = new Promise<void>((resolve) => {
+      releaseFirstText = resolve;
+    });
+    const enteredFirstText = new Promise<void>((resolve) => {
+      firstTextEntered = resolve;
+    });
+    const h = harness([session]);
+    const originalMutate = h.persistence.mutate.bind(h.persistence);
+    let blockedOnce = false;
+    h.persistence.mutate = async (command) => {
+      if (
+        !blockedOnce &&
+        command.events.some(
+          (event) => event.kind === "agent_event" && event.payload.type === "message.delta",
+        )
+      ) {
+        blockedOnce = true;
+        firstTextEntered();
+        await firstTextBlocked;
+      }
+      return originalMutate(command);
+    };
+    const running = h.worker.execute(h.scope);
+    while (session.prompts.length === 0) await new Promise((resolve) => setTimeout(resolve, 2));
+    session.emit({ type: "agent.started" });
+    session.emit({ type: "message.delta", delta: "首字" });
+    await enteredFirstText;
+    session.emit({ type: "message.delta", delta: "二" });
+    session.emit({ type: "message.delta", delta: "三" });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    session.emit({ type: "message.delta", delta: "四" });
+    releaseFirstText();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    session.emit({ type: "message.delta", delta: "五" });
+    session.emit({ type: "tool.started", callId: "call-barrier", name: "read" });
+    session.emit({ type: "tool.completed", callId: "call-barrier", name: "read", isError: false });
+    session.emit({ type: "message.completed", stopReason: "stop" });
+    session.emit({ type: "agent.settled" });
+    session.complete();
+    await expect(running).resolves.toEqual({ outcome: "succeeded" });
+    const deltaBatches = h.persistence.mutationCommands
+      .map(({ events }) =>
+        events.flatMap((event) =>
+          event.kind === "agent_event" && event.payload.type === "message.delta"
+            ? [event.payload.delta]
+            : [],
+        ),
+      )
+      .filter((batch) => batch.length > 0);
+    // 首字单独提交；在途阻塞超过 100 ms 期间到达的 二/三/四 合并为一批；tool.started 前先排空 五。
+    expect(deltaBatches).toEqual([["首字"], ["二", "三", "四"], ["五"]]);
+    const toolMutation = h.persistence.mutationCommands.find(({ events }) =>
+      events.some((event) => event.kind === "agent_event" && event.payload.type === "tool.started"),
+    );
+    expect(toolMutation?.events).toHaveLength(1);
+    expect(toolMutation?.effectInvocation).toEqual({ callId: "call-barrier", toolName: "read" });
+  });
+
   it("durable mutation 成功后 best-effort 镜像 Run 事件，镜像失败不改变 Run 结果", async () => {
     const persist = vi.fn<RunEventDiagnosticsPort["persist"]>(async () => {
       throw new Error("测试磁盘只读");
@@ -1875,8 +1975,12 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     ]) {
       const event = events.find((candidate) => candidate.payload.type === type);
       if (event === undefined) throw new Error(`缺少测试事件：${type}`);
+      const mutation = execution.persistence.mutationCommands.find((command) =>
+        command.events.some((candidate) => candidate.sequence === event.sequence),
+      );
+      if (mutation === undefined) throw new Error(`缺少事件批次：${type}`);
       const eventIndex = execution.persistence.durableOperations.indexOf(
-        `mutate:attempt-1/event/${event.sequence}`,
+        `mutate:${mutation.idempotencyKey}`,
       );
       expect(eventIndex).toBeGreaterThanOrEqual(0);
       expect(eventIndex).toBeLessThan(contextIndex);

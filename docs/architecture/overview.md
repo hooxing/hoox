@@ -83,7 +83,7 @@ sequenceDiagram
 
 - **有界并发**：同一 Thread 最多执行 1 个 Run；单 Worker 默认最多 20 个在途 Run，单用户在同一 Tenant 内默认最多 2 个在途 Run（可在后台「运行设置」调整）；槽位在 PostgreSQL Tenant RLS 短事务中统一占用，不依赖进程内计数。
 - **Thread 受理锁序**：创建 Run 和提交输入先锁 Thread，再锁 execution head。Thread 行锁串行化受理与归档，并允许持有 execution head 的 Worker 执行外键校验。
-- **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租、读取安全点及仅涉及该 Thread 的进度与成功收尾也使用这些行锁；涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
+- **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租、读取安全点及仅涉及该 Thread 的进度与成功收尾也使用这些行锁。首个非空正文立即提交，后续连续文本增量按有界批次持久化，保留逐条序号。工具开始、轮次安全点与终态先排空缓冲。涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
 - **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 按空闲执行槽位批量领取，启用维护时可并行领取不同 Tenant，并且单进程最多并行维护 4 个 Tenant。同 Tenant 的占槽事务串行复核 Thread 和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
 - **Run 事件流**：SSE 每页重新验证当前凭据和代表关系。Run 状态、最新 Attempt 与事件页在同一租户快照读取，并复核 Thread 归属和成员资格。空闲流由通知驱动，仅按有界抖动间隔兜底补读，事件以持久序号续传。

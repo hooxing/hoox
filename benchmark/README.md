@@ -47,7 +47,7 @@ node benchmark/main.mjs --suite real --concurrency 1 --output .tmp/benchmark/rea
 node benchmark/main.mjs --suite recovery --output .tmp/benchmark/recovery
 ```
 
-套件使用模拟模型和单槽 Worker，依次测 Worker 强杀、Worker 优雅重启、API 重启、PostgreSQL 停服三秒、已暂停沙箱丢失、模型先后返回 429 / 503、模型 SSE 断流。故障只作用于本轮创建的服务。进程和模型故障在模型收到已持久化文件发布回执后注入。PostgreSQL 恢复后启动器自动拉起因断连退出的进程，报告记录退出后重启的服务。沙箱故障先创建并暂停会话，再在下一条 Run 的首次工具调用前丢弃会话，驱动核对新会话创建成功。
+套件使用模拟模型和单槽 Worker，依次测 Worker 强杀、Worker 优雅重启、API 重启、PostgreSQL 停服三秒、已暂停沙箱丢失、模型先后返回 429 / 503、模型 SSE 断流。故障只作用于本轮创建的服务。进程和模型故障在模型收到已持久化文件发布回执后注入。PostgreSQL 停服期间维持模型检查点，恢复后启动器自动拉起因断连退出的进程并放行模型。报告记录退出后重启的服务。沙箱故障先创建并暂停会话，再在下一条 Run 的首次工具调用前丢弃会话，驱动核对新会话创建成功。
 
 驱动先接收同 Thread 队首与后继的回执，等后继已进入模型调用才打开两个 Run 的 SSE。终态后核对队列顺序、事件去重、最终回复、唯一文件及其内容，同时用该 Run 的租户作用域读取持久 Attempt。429 / 503 场景另提交独立租户任务并验证退避时获得唯一 Worker 槽位，跨租户读取队首返回 404。故障、依赖恢复、下次模型进展、后继启动及断言结果随报告保存。`--timeout-ms` 限制每项故障的整个观测窗口，断言失败时退出码为 1。
 

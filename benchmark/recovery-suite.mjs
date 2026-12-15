@@ -229,9 +229,9 @@ export async function runRecovery(client, stack, step, parentSignal, mock) {
         await stack.restart("api", "SIGTERM");
         break;
       case "postgres-outage":
+        // 保持模型检查点，避免把短停服与终态提交中断混为同一个场景。
         await stack.stopPostgres();
         try {
-          stage.released = true;
           await sleep(pgOutageMs, undefined, { signal });
         } finally {
           await stack.startPostgres();
@@ -301,7 +301,8 @@ export async function runRecovery(client, stack, step, parentSignal, mock) {
   const prefixStable =
     stage.checkpoint.length > 0 &&
     new Set(stage.checkpoint.map((entry) => entry.prefix)).size === 1;
-  const newAttempt = /^worker-|^postgres-|^model-/u.test(step.id) ? attempts.length > 1 : null;
+  const requiresNewAttempt = /^worker-|^model-/u.test(step.id);
+  const newAttempt = attempts.length > 1;
   const result = {
     fault: step.id,
     stageError,
@@ -336,7 +337,7 @@ export async function runRecovery(client, stack, step, parentSignal, mock) {
       streamDropPassed &&
       backoffPassed &&
       newSandbox &&
-      newAttempt !== false &&
+      (!requiresNewAttempt || newAttempt) &&
       fifo &&
       artifactSha256 !== null &&
       succeeded(headSample) &&

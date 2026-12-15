@@ -27,6 +27,7 @@ import {
   type RuntimeControlConfigurationPort,
   type RuntimeControlConfigurationSnapshot,
   type RuntimeSettingsConfiguration,
+  type ModelUsage24h,
   type RuntimeStatistics,
   resolveModelProtocol,
 } from "@hoox/admin-control";
@@ -66,6 +67,47 @@ interface RevisionRow extends QueryResultRow {
 interface CommandRow extends QueryResultRow {
   readonly request_digest: string;
   readonly response: unknown;
+}
+
+interface ModelUsageRow {
+  readonly modelId: string;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly generationDurationMs: number;
+}
+
+/**
+ * 命中率分母为未命中输入、缓存读取与缓存写入之和；未指定模型时合并全部模型。
+ * 空串模型（无计价快照）只参与合计，不进入可选模型列表。
+ */
+function modelUsageFromRows(
+  all: readonly ModelUsageRow[],
+  modelId: string | undefined,
+): ModelUsage24h {
+  const rows = all.filter((row) => modelId === undefined || row.modelId === modelId);
+  const total = (selector: (row: ModelUsageRow) => number) =>
+    rows.reduce((sum, row) => sum + selector(row), 0);
+  const outputTokens = total((row) => row.outputTokens);
+  const cacheReadTokens = total((row) => row.cacheReadTokens);
+  const cacheWriteTokens = total((row) => row.cacheWriteTokens);
+  const inputTokens = safeInteger(
+    String(total((row) => row.inputTokens) + cacheReadTokens + cacheWriteTokens),
+    "模型总输入 Token",
+  );
+  const generationDurationMs = total((row) => row.generationDurationMs);
+  return Object.freeze({
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    outputTokensPerSecond:
+      generationDurationMs > 0 ? outputTokens / (generationDurationMs / 1_000) : null,
+    cacheHitRate: inputTokens > 0 ? cacheReadTokens / inputTokens : null,
+    ...(modelId === undefined ? {} : { modelId }),
+    models: Object.freeze(all.map((row) => row.modelId).filter((id) => id !== "")),
+  });
 }
 
 interface StatisticsRow extends QueryResultRow {
@@ -117,12 +159,6 @@ interface PlatformUserRow extends QueryResultRow {
 function safeInteger(value: string, name: string, minimum = 0): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < minimum) throw new Error(`${name} 无效`);
-  return parsed;
-}
-
-function safeNonnegativeNumber(value: string, name: string): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${name} 无效`);
   return parsed;
 }
 
@@ -1260,17 +1296,7 @@ export class PgAdminControlRepository
       const row = result.rows[0];
       if (row === undefined) throw new Error("运行统计投影缺失");
       const count = (value: string) => safeInteger(value, "运行统计");
-      const uncachedInputTokens = count(row.model_input_tokens_24h);
-      const cacheReadTokens = count(row.model_cache_read_tokens_24h);
-      const inputTokens = safeInteger(
-        String(uncachedInputTokens + cacheReadTokens),
-        "模型总输入 Token",
-      );
-      const outputTokens = count(row.model_output_tokens_24h);
-      const generationDurationMs = safeNonnegativeNumber(
-        row.model_generation_duration_ms_24h,
-        "模型生成时长",
-      );
+      const modelUsage24h = await this.queryModelUsage(client, undefined);
       return Object.freeze({
         generatedAt: pgTimestamp(row.generated_at),
         users: Object.freeze({
@@ -1314,15 +1340,55 @@ export class PgAdminControlRepository
           published: count(row.skills_published),
           installed: count(row.skills_installed),
         }),
-        modelUsage24h: Object.freeze({
-          inputTokens,
-          outputTokens,
-          outputTokensPerSecond:
-            generationDurationMs > 0 ? outputTokens / (generationDurationMs / 1_000) : null,
-          cacheHitRate: inputTokens > 0 ? cacheReadTokens / inputTokens : null,
-        }),
+        modelUsage24h,
       });
     });
+  }
+
+  async readModelUsage(userId: string, modelId?: string): Promise<ModelUsage24h> {
+    return await this.readAs(userId, (client) => this.queryModelUsage(client, modelId));
+  }
+
+  private async queryModelUsage(
+    client: PoolClient,
+    modelId: string | undefined,
+  ): Promise<ModelUsage24h> {
+    const result = await client.query<{
+      readonly model_id: string;
+      readonly metric_name: string;
+      readonly total: string | number;
+    }>(
+      `SELECT model_id,metric_name,sum(value) AS total
+         FROM admin_model_usage_observations
+        WHERE origin<>'playground' AND observed_at>=clock_timestamp()-interval '24 hours'
+        GROUP BY model_id,metric_name`,
+    );
+    const byModel = new Map<string, ModelUsageRow>();
+    for (const row of result.rows) {
+      const total = Number(row.total);
+      if (!Number.isFinite(total) || total < 0) throw new Error("模型用量无效");
+      const current = byModel.get(row.model_id) ?? {
+        modelId: row.model_id,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        generationDurationMs: 0,
+      };
+      const field = {
+        model_input_tokens: "inputTokens",
+        model_output_tokens: "outputTokens",
+        model_cache_read_tokens: "cacheReadTokens",
+        model_cache_write_tokens: "cacheWriteTokens",
+        model_generation_duration_ms: "generationDurationMs",
+      }[row.metric_name] as keyof Omit<ModelUsageRow, "modelId"> | undefined;
+      if (field === undefined) continue;
+      byModel.set(row.model_id, { ...current, [field]: current[field] + total });
+    }
+    return modelUsageFromRows(
+      [...byModel.values()].sort((left, right) => left.modelId.localeCompare(right.modelId)),
+      modelId,
+    );
   }
 
   private async readAs<T>(

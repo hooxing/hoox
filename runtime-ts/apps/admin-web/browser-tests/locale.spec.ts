@@ -84,6 +84,9 @@ const statistics = {
   automations: { active: 133, failedOccurrences24h: 0 },
   skills: { published: 43, installed: 103 },
   modelUsage24h: {
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    models: [],
     inputTokens: 60365824,
     outputTokens: 45856038,
     outputTokensPerSecond: 145.4,

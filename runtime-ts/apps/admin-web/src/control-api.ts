@@ -42,6 +42,7 @@ import type {
   RuntimeSettingsRevisionDto,
   RuntimeConfigPreview,
   RuntimeConfigImport,
+  ModelUsage24hDto,
   SandboxControlDto,
   SandboxProfileRevisionDto,
   SaveMemoryProviderConfigurationRequest,
@@ -579,6 +580,14 @@ export class AdminControlApi {
     return this.request("/agent-access", { cache: "no-store", ...(signal ? { signal } : {}) });
   }
 
+  modelUsage(modelId?: string): Promise<ModelUsage24hDto> {
+    const params = new URLSearchParams();
+    if (modelId !== undefined) params.set("modelId", modelId);
+    return this.request(`/model-usage${params.size === 0 ? "" : `?${params.toString()}`}`, {
+      cache: "no-store",
+    });
+  }
+
   async agentMetrics(query: AgentMetricsQueryDto) {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query))
@@ -784,6 +793,7 @@ export type AdminControlApiContract = Pick<
   | "overview"
   | "getControlAccess"
   | "agentMetrics"
+  | "modelUsage"
   | "getIdentityConfiguration"
   | "updateIdentityConfiguration"
   | "listModelProviders"

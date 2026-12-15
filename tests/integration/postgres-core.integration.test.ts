@@ -7763,6 +7763,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
             ["model_input_tokens", 100],
             ["model_output_tokens", 20],
             ["model_cache_read_tokens", 50],
+            ["model_cache_write_tokens", 25],
             ["model_generation_duration_ms", 1000],
           ] as const) {
             await client.query(
@@ -7794,10 +7795,19 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       expect(statistics.users.total).toBe(baseline.users.total + 2);
       expect(statistics.skills.published).toBe(baseline.skills.published + 1);
       expect(statistics.modelUsage24h).toMatchObject({
-        inputTokens: 300,
+        // 总输入 = 未缓存 + 缓存读取 + 缓存写入；命中率分母同口径。
+        inputTokens: 350,
         outputTokens: 40,
+        cacheReadTokens: 100,
+        cacheWriteTokens: 50,
         outputTokensPerSecond: 20,
-        cacheHitRate: 1 / 3,
+        cacheHitRate: 2 / 7,
+      });
+      // 无计价快照的 Run 归入未知模型：按具体模型筛选时不混入。
+      expect(await repository.readModelUsage(first.user.id, "model-without-usage")).toMatchObject({
+        inputTokens: 0,
+        cacheHitRate: null,
+        modelId: "model-without-usage",
       });
       const directory = await repository.listUsers({
         actorUserId: first.user.id,

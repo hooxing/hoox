@@ -125,7 +125,7 @@ describe("projectInternalTrajectory", () => {
       modelDurationMs: 30,
       modelWaitDurationMs: 8,
       outputTokensPerSecond: 20 / 0.03,
-      cacheHitRate: 80 / 180,
+      cacheHitRate: 80 / 185,
       durationMs: 65,
     });
     expect(projection.records.map((record) => record.eventType)).toEqual([

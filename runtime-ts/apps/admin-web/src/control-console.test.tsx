@@ -34,6 +34,9 @@ const overview = {
     automations: { active: 4, failedOccurrences24h: 0 },
     skills: { published: 5, installed: 6 },
     modelUsage24h: {
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      models: [],
       inputTokens: 12_500,
       outputTokens: 2_500,
       outputTokensPerSecond: 62.5,
@@ -73,6 +76,7 @@ function fixture(): AdminControlApiContract {
     getControlAccess: vi.fn(async () => ({ allowed: true })),
     overview: vi.fn(async () => overview),
     agentMetrics: vi.fn(async () => []),
+    modelUsage: vi.fn(),
     getIdentityConfiguration: vi.fn(async () => ({
       versionToken: 0,
       emailPasswordEnabled: true,

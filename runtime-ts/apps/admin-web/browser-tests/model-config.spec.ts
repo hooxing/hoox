@@ -304,6 +304,9 @@ const emptyStats = {
   automations: { active: 0, failedOccurrences24h: 0 },
   skills: { published: 2, installed: 3 },
   modelUsage24h: {
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    models: [],
     inputTokens: 1000,
     outputTokens: 500,
     outputTokensPerSecond: 40,

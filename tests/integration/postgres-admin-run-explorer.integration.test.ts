@@ -195,6 +195,8 @@ async function seed(): Promise<void> {
       ["model_input_tokens", 100, "tokens"],
       ["model_output_tokens", 20, "tokens"],
       ["model_cache_read_tokens", 50, "tokens"],
+      // 上报 0：与没有观测行（历史 Run）区分。
+      ["model_cache_write_tokens", 0, "tokens"],
       ["model_generation_duration_ms", 1000, "milliseconds"],
     ] as const) {
       for (const observation of ["turn_1", "turn_2"]) {
@@ -242,7 +244,11 @@ beforeAll(async () => {
     bootstrapEvaluationRole(client, roles.runtimeRole),
   );
   migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-admin-run-explorer-migrations-"));
-  for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+  // 回退套件固定在 0078，仅追加纯增量的 0088（缓存写入观测与视图末尾列），
+  // 使仓储读取新列；0088 的 down 不依赖 0079 之后的结构。
+  for (const migration of (await loadMigrations()).filter(
+    (entry) => entry.version <= 78 || entry.name === "model_cache_write_tokens",
+  )) {
     const prefix = String(migration.version).padStart(4, "0");
     for (const direction of ["up", "down"] as const) {
       await copyFile(
@@ -746,8 +752,15 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       inputTokens: 100_000,
       outputTokens: 20_000,
       cacheReadTokens: 50_000,
+      cacheWriteTokens: 10_000,
       generationDurationMs: 500,
     });
+    const written = await administrator.query(
+      `SELECT value::text FROM "${schema}".thread_continuity_metric_observations
+        WHERE tenant_id='tenant_b' AND observation_id='integration:model-usage:pinned-revision:cache-write'
+          AND metric_name='model_cache_write_tokens'`,
+    );
+    expect(written.rows).toEqual([{ value: "10000" }]);
     const result = await administrator.query(
       `SELECT model_id,currency,input_per_million,output_per_million,cache_read_per_million
          FROM "${schema}".run_model_pricing_snapshots WHERE tenant_id='tenant_b' AND run_id='run_b1'`,
@@ -1120,6 +1133,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         inputTokens: 200,
         outputTokens: 40,
         cacheReadTokens: 100,
+        cacheWriteTokens: 0,
         generationDurationMs: 2000,
       },
     });

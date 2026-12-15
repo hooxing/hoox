@@ -80,10 +80,41 @@ export function ControlDataUnavailable({
   );
 }
 
-export function OperationsDashboard({ value }: { readonly value: AdminControlOverviewDto }) {
+export function OperationsDashboard({
+  value,
+  api,
+}: {
+  readonly value: AdminControlOverviewDto;
+  readonly api?: Pick<AdminControlApiContract, "modelUsage">;
+}) {
   const { t } = useAdminCopy();
   const stats = value.statistics;
-  const usage = stats.modelUsage24h;
+  const [modelId, setModelId] = useState<string>();
+  const [filtered, setFiltered] =
+    useState<AdminControlOverviewDto["statistics"]["modelUsage24h"]>();
+  const [filterError, setFilterError] = useAdminNotice();
+  const requestSequence = useRef(0);
+  const models = stats.modelUsage24h.models;
+  useEffect(() => {
+    const sequence = ++requestSequence.current;
+    setFilterError(undefined);
+    if (modelId === undefined || api === undefined) {
+      setFiltered(undefined);
+      return;
+    }
+    api
+      .modelUsage(modelId)
+      .then((result) => {
+        if (requestSequence.current === sequence) setFiltered(result);
+      })
+      .catch(() => {
+        if (requestSequence.current !== sequence) return;
+        setFiltered(undefined);
+        setFilterError(adminNotice("metricsLoadError"));
+      });
+  }, [api, modelId, setFilterError]);
+  // 筛选请求未返回前不展示全量数据冒充该模型，避免混算。
+  const usage = modelId === undefined ? stats.modelUsage24h : filtered;
   return (
     <div className="operations-dashboard">
       <section className="operations-summary">
@@ -111,27 +142,53 @@ export function OperationsDashboard({ value }: { readonly value: AdminControlOve
           </div>
           <span className="metric-window">{t("last24Hours")}</span>
         </div>
+        {api !== undefined && models.length > 0 && (
+          <label htmlFor="model-usage-filter" className="model-usage-filter">
+            {t("modelFilter")}
+            <Select
+              id="model-usage-filter"
+              aria-label={t("modelFilter")}
+              allowClear
+              showSearch={{ optionFilterProp: "label" }}
+              placeholder={t("allModels")}
+              value={modelId ?? null}
+              onChange={(id: string | undefined) => setModelId(id)}
+              options={models.map((id) => ({ value: id, label: id }))}
+            />
+          </label>
+        )}
+        {filterError !== undefined && <p role="alert">{filterError}</p>}
         <div className="operation-metric-grid model-usage-grid">
           <MetricCard
             label="Tokens/s"
-            value={formatThroughput(usage.outputTokensPerSecond, t)}
+            value={formatThroughput(usage?.outputTokensPerSecond ?? null, t)}
             note={t("tokensPerSecondHint")}
             tone="positive"
           />
           <MetricCard
             label={t("cacheHitRate")}
-            value={formatRate(usage.cacheHitRate, t)}
+            value={formatRate(usage?.cacheHitRate ?? null, t)}
             note={t("cacheHitHint")}
           />
           <MetricCard
             label={t("inputTokens")}
-            value={usage.inputTokens}
+            value={usage?.inputTokens ?? 0}
             note={t("inputTokensHint")}
           />
           <MetricCard
             label={t("outputTokens")}
-            value={usage.outputTokens}
+            value={usage?.outputTokens ?? 0}
             note={t("outputTokensHint")}
+          />
+          <MetricCard
+            label={t("cacheReadTokens")}
+            value={usage?.cacheReadTokens ?? 0}
+            note={t("cacheReadTokensHint")}
+          />
+          <MetricCard
+            label={t("cacheWriteTokens")}
+            value={usage?.cacheWriteTokens ?? 0}
+            note={t("cacheWriteTokensHint")}
           />
         </div>
       </section>

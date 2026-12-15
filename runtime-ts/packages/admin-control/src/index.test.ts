@@ -305,7 +305,10 @@ describe("后台控制面领域规则", () => {
     } satisfies AdminControlRepository;
     const service = new AdminControlService(
       repository,
-      { read: async () => Promise.reject(new Error("unused")) },
+      {
+        read: async () => Promise.reject(new Error("unused")),
+        readModelUsage: async () => Promise.reject(new Error("unused")),
+      },
       { probeModel: async () => undefined, probeMemory: async () => undefined },
       [],
     );
@@ -347,6 +350,7 @@ describe("后台控制面领域规则", () => {
         read: async () => {
           throw new Error("unused");
         },
+        readModelUsage: async () => Promise.reject(new Error("unused")),
       },
       { probeModel: async () => undefined, probeMemory: async () => undefined },
       [],
@@ -411,6 +415,7 @@ describe("后台控制面领域规则", () => {
         read: async () => {
           throw new Error("unused");
         },
+        readModelUsage: async () => Promise.reject(new Error("unused")),
       },
       { probeModel: async () => undefined, probeMemory: async () => undefined },
       [],
@@ -475,7 +480,10 @@ describe("后台控制面领域规则", () => {
           listUsers: async () => ({ items: [], total: 0 }),
           updateUserStatus: async () => ({ outcome: "not_found" }),
         },
-        { read: async () => Promise.reject(new Error("unused")) },
+        {
+          read: async () => Promise.reject(new Error("unused")),
+          readModelUsage: async () => Promise.reject(new Error("unused")),
+        },
         { probeModel, probeMemory: async () => undefined },
         [],
       );
@@ -574,7 +582,10 @@ describe("后台控制面领域规则", () => {
     } satisfies AdminControlRepository;
     const service = new AdminControlService(
       repository,
-      { read: async () => Promise.reject(new Error("unused")) },
+      {
+        read: async () => Promise.reject(new Error("unused")),
+        readModelUsage: async () => Promise.reject(new Error("unused")),
+      },
       { probeModel: async () => undefined, probeMemory: async () => undefined },
       [],
     );
@@ -630,7 +641,10 @@ describe("后台控制面领域规则", () => {
       } satisfies AdminControlRepository;
       const service = new AdminControlService(
         repository,
-        { read: async () => Promise.reject(new Error("unused")) },
+        {
+          read: async () => Promise.reject(new Error("unused")),
+          readModelUsage: async () => Promise.reject(new Error("unused")),
+        },
         { probeModel: async () => undefined, probeMemory: async () => undefined },
         [],
       );
@@ -699,7 +713,10 @@ describe("后台控制面领域规则", () => {
     } satisfies AdminControlRepository;
     const memoryService = new AdminControlService(
       memoryRepository,
-      { read: async () => Promise.reject(new Error("unused")) },
+      {
+        read: async () => Promise.reject(new Error("unused")),
+        readModelUsage: async () => Promise.reject(new Error("unused")),
+      },
       { probeModel: async () => undefined, probeMemory: async () => undefined },
       [],
     );
@@ -757,7 +774,10 @@ describe("后台控制面领域规则", () => {
     };
     const service = new AdminControlService(
       repository,
-      { read: async () => Promise.reject(new Error("unused")) },
+      {
+        read: async () => Promise.reject(new Error("unused")),
+        readModelUsage: async () => Promise.reject(new Error("unused")),
+      },
       { probeModel: async () => undefined, probeMemory: async () => undefined },
       [],
     );
@@ -839,7 +859,10 @@ describe("后台控制面领域规则", () => {
     ]);
     const service = new AdminControlService(
       repository,
-      { read: async () => Promise.reject(new Error("unused")) },
+      {
+        read: async () => Promise.reject(new Error("unused")),
+        readModelUsage: async () => Promise.reject(new Error("unused")),
+      },
       {
         probeModel: async () => undefined,
         probeMemory: async () => undefined,

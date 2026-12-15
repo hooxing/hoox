@@ -46,6 +46,7 @@ interface DirectoryRow extends QueryResultRow {
   readonly input_tokens: string;
   readonly output_tokens: string;
   readonly cache_read_tokens: string;
+  readonly cache_write_tokens: string | null;
   readonly generation_duration_ms: string;
   readonly tool_calls: string;
   readonly failed_tool_calls: string;
@@ -60,11 +61,21 @@ interface EventRow extends QueryResultRow {
   readonly payload: unknown;
 }
 
+// 缓存写入来自独立的模型用量观测视图；无观测行时为 NULL，表示未上报（区别于上报 0）。
+const directorySource = `(SELECT directory.*,written.cache_write_tokens
+    FROM admin_run_directory directory
+    LEFT JOIN LATERAL (
+      SELECT sum(usage.value)::text AS cache_write_tokens
+        FROM admin_model_usage_observations usage
+       WHERE usage.tenant_id=directory.tenant_id AND usage.run_id=directory.run_id
+         AND usage.metric_name='model_cache_write_tokens'
+    ) written ON true) admin_run_directory`;
+
 const directoryColumns = `tenant_id,run_id,thread_id,status,created_at,updated_at,
   thread_title,user_input,user_email,user_display_name,agent_display_name,
   agent_definition_id,agent_revision_id,origin,attempt_count::text,attempts,
   latest_attempt_id,latest_attempt_status,latest_attempt_started_at,latest_attempt_finished_at,
-  model_calls::text,input_tokens,output_tokens,cache_read_tokens,generation_duration_ms,
+  model_calls::text,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,generation_duration_ms,
   tool_calls::text,failed_tool_calls::text,error_count::text`;
 
 const terminalStatuses = new Set<RunExplorerStatus>(["succeeded", "failed", "cancelled"]);
@@ -158,6 +169,9 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
       inputTokens: count(row.input_tokens, "输入 Token"),
       outputTokens: count(row.output_tokens, "输出 Token"),
       cacheReadTokens: count(row.cache_read_tokens, "缓存读取 Token"),
+      ...(row.cache_write_tokens === null
+        ? {}
+        : { cacheWriteTokens: count(row.cache_write_tokens, "缓存写入 Token") }),
       generationDurationMs: nonnegative(row.generation_duration_ms, "模型生成时长"),
     }),
   });
@@ -201,7 +215,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     const operation = async (client: PoolClient) => {
       const result = await client.query<DirectoryRow>(
         `SELECT ${directoryColumns}
-           FROM admin_run_directory
+           FROM ${directorySource}
           WHERE ($1::text IS NULL OR tenant_id=$1)
             AND ($2::text IS NULL OR status=$2)
             AND ($3::timestamptz IS NULL OR created_at>=$3)
@@ -260,7 +274,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
         const result = await client.query<DirectoryRow>(
-          `SELECT ${directoryColumns} FROM admin_run_directory WHERE tenant_id=$1 AND run_id=$2`,
+          `SELECT ${directoryColumns} FROM ${directorySource} WHERE tenant_id=$1 AND run_id=$2`,
           [input.tenantId, input.runId],
         );
         const row = result.rows[0];

@@ -20,6 +20,8 @@ export interface RunUsageDto {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
+  /** 缺省表示未上报（历史 Run）；0 表示 Provider 上报为 0。 */
+  readonly cacheWriteTokens?: number;
   readonly generationDurationMs: number;
 }
 

@@ -287,6 +287,16 @@ function fixture(
   const control = {
     overview: vi.fn(),
     agentMetrics: vi.fn(async () => []),
+    modelUsage: vi.fn(async (_actor: string, modelId?: string) => ({
+      inputTokens: 100,
+      outputTokens: 10,
+      cacheReadTokens: 60,
+      cacheWriteTokens: 20,
+      outputTokensPerSecond: null,
+      cacheHitRate: 0.6,
+      ...(modelId === undefined ? {} : { modelId }),
+      models: ["model-a", "model-b"],
+    })),
     listModelProviders: vi.fn(async () => [modelRevision]),
     listMemoryProviders: vi.fn(async () => []),
     listRuntimeSettings: vi.fn(
@@ -1053,6 +1063,32 @@ describe("后台控制 API", () => {
       to: "2026-08-02T00:00:00.000Z",
       origin: "evaluation",
     });
+    await app.close();
+  });
+
+  it("模型用量路由需要后台身份，转发模型筛选并返回缓存读写", async () => {
+    const { app, control } = fixture();
+    const url = "/v1/admin/control/model-usage?modelId=model-a";
+    expect((await app.inject({ method: "GET", url })).statusCode).toBe(401);
+    const response = await app.inject({
+      method: "GET",
+      url,
+      headers: { authorization: "Bearer admin" },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(control.modelUsage).toHaveBeenCalledWith("user_admin", "model-a");
+    expect(response.json()).toMatchObject({
+      data: { modelId: "model-a", cacheReadTokens: 60, cacheWriteTokens: 20, cacheHitRate: 0.6 },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/v1/admin/control/model-usage?modelId=",
+          headers: { authorization: "Bearer admin" },
+        })
+      ).statusCode,
+    ).toBe(400);
     await app.close();
   });
 

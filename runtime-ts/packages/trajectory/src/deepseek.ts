@@ -150,7 +150,8 @@ export function combineDeepSeekTrajectoryProjections(
     durationOffsetMs += stats.durationMs;
   }
 
-  const cacheEligibleTokens = inputTokens + cacheReadTokens;
+  // 命中率分母：未命中输入 + 缓存读取 + 缓存写入，与 PG 概览、Run Explorer 及 OTLP 口径一致。
+  const cacheEligibleTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
   return {
     turns: [...turns.values()].sort((left, right) => left.turn - right.turn),
     records,
@@ -427,7 +428,8 @@ export function projectInternalTrajectory(
   const modelDurationMs = records
     .filter((record) => record.eventType === "assistant_generation")
     .reduce((sum, record) => sum + (record.durationMs ?? 0), 0);
-  const cacheEligibleTokens = inputTokens + cacheReadTokens;
+  // 命中率分母：未命中输入 + 缓存读取 + 缓存写入，与 PG 概览、Run Explorer 及 OTLP 口径一致。
+  const cacheEligibleTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
   const firstEvent = events[0];
   const lastEvent = events.at(-1);
   return {

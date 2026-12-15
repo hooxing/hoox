@@ -92,6 +92,8 @@ export class WorkerTelemetry {
   readonly #saturation;
   readonly #inputTokens;
   readonly #outputTokens;
+  readonly #cacheReadTokens;
+  readonly #cacheWriteTokens;
   readonly #unsent;
   readonly contentEnabled: boolean;
 
@@ -167,6 +169,15 @@ export class WorkerTelemetry {
     this.#outputTokens = meter.createCounter("gen_ai.client.inference.usage.output_tokens", {
       unit: "{token}",
     });
+    // 缓存计数器只在 Provider 上报了任意用量时累加（含 0），未上报用量时不产生样本，
+    // 使“上报 0”与“未上报”在后端可区分。
+    this.#cacheReadTokens = meter.createCounter("gen_ai.client.inference.usage.cache_read_tokens", {
+      unit: "{token}",
+    });
+    this.#cacheWriteTokens = meter.createCounter(
+      "gen_ai.client.inference.usage.cache_write_tokens",
+      { unit: "{token}" },
+    );
     this.#unsent = meter.createCounter("hoox.otel.export.unsent");
     this.contentEnabled = configuration?.contentEnabled === true;
   }
@@ -502,7 +513,8 @@ export class WorkerTelemetry {
         const { usage } = message;
         // Pi 的 input 不含缓存命中与写入，GenAI input_tokens 包含所有输入 Token。
         const input = usage.input + usage.cacheRead + usage.cacheWrite;
-        if (input + usage.output > 0) {
+        const usageReported = input + usage.output > 0;
+        if (usageReported) {
           for (const [type, count] of [
             ["input", input],
             ["output", usage.output],
@@ -511,14 +523,21 @@ export class WorkerTelemetry {
             (type === "input" ? this.#inputTokens : this.#outputTokens).add(count, labels);
             span?.setAttribute(`gen_ai.usage.${type}_tokens`, count);
           }
+          for (const [counter, count] of [
+            [this.#cacheReadTokens, usage.cacheRead],
+            [this.#cacheWriteTokens, usage.cacheWrite],
+          ] as const) {
+            if (Number.isSafeInteger(count) && count >= 0) counter.add(count, labels);
+          }
         }
         const finishReason = message.stopReason === "toolUse" ? "tool_calls" : message.stopReason;
         if (span !== undefined) {
           span.setAttributes({ ...labels, "gen_ai.response.finish_reasons": [finishReason] });
-          if (usage.cacheRead > 0)
+          // 用量已上报时 0 也写出（上报 0）；整条用量缺失时不写，表示未上报。
+          if (usageReported) {
             span.setAttribute("gen_ai.usage.cache_read.input_tokens", usage.cacheRead);
-          if (usage.cacheWrite > 0)
             span.setAttribute("gen_ai.usage.cache_write.input_tokens", usage.cacheWrite);
+          }
           if (this.contentEnabled && !attempt.suppressContent)
             safely(() => captureModelOutput(span, message, finishReason));
         }

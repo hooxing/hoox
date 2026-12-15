@@ -44,7 +44,12 @@ export class PgThreadContinuityMetrics
   async recordModelUsage(
     input: Parameters<ModelUsageMetricsPort["recordModelUsage"]>[0],
   ): Promise<void> {
-    const tokenValues = [input.inputTokens, input.outputTokens, input.cacheReadTokens];
+    const tokenValues = [
+      input.inputTokens,
+      input.outputTokens,
+      input.cacheReadTokens,
+      input.cacheWriteTokens,
+    ];
     if (
       tokenValues.some((value) => !Number.isSafeInteger(value) || value < 0) ||
       !Number.isFinite(input.generationDurationMs) ||
@@ -105,7 +110,8 @@ export class PgThreadContinuityMetrics
            ($1,$2 || ':input',$3,$4,'model_input_tokens',$5,'tokens'),
            ($1,$2 || ':output',$3,$4,'model_output_tokens',$6,'tokens'),
            ($1,$2 || ':cache-read',$3,$4,'model_cache_read_tokens',$7,'tokens'),
-           ($1,$2 || ':duration',$3,$4,'model_generation_duration_ms',$8,'milliseconds'),
+           ($1,$2 || ':cache-write',$3,$4,'model_cache_write_tokens',$8,'tokens'),
+           ($1,$2 || ':duration',$3,$4,'model_generation_duration_ms',$9,'milliseconds'),
            ($1,$2 || ':count',$3,$4,'model_generation_count',1,'count')
          ON CONFLICT (tenant_id,observation_id) DO NOTHING`,
         [
@@ -116,6 +122,7 @@ export class PgThreadContinuityMetrics
           input.inputTokens,
           input.outputTokens,
           input.cacheReadTokens,
+          input.cacheWriteTokens,
           input.generationDurationMs,
         ],
       );

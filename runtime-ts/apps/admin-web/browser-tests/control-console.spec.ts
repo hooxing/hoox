@@ -192,6 +192,9 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
       automations: { active: 2, failedOccurrences24h: 0 },
       skills: { published: 4, installed: 7 },
       modelUsage24h: {
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        models: [],
         inputTokens: 24_500,
         outputTokens: 6_200,
         outputTokensPerSecond: 58.4,
@@ -588,6 +591,9 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
           automations: { active: 0, failedOccurrences24h: 0 },
           skills: { published: 1, installed: 1 },
           modelUsage24h: {
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            models: [],
             inputTokens: 1000,
             outputTokens: 200,
             outputTokensPerSecond: 40,

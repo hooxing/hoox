@@ -307,6 +307,9 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
           automations: { active: 0, failedOccurrences24h: 0 },
           skills: { published: 2, installed: 3 },
           modelUsage24h: {
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            models: [],
             inputTokens: 12000,
             outputTokens: 3200,
             outputTokensPerSecond: 48,

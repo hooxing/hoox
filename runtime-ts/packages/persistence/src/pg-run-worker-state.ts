@@ -3363,8 +3363,11 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE
        )
        SELECT 1 FROM head
-         JOIN thread_follow_up_queue queue USING (tenant_id,thread_id)
-        WHERE queue.run_id=$3 FOR UPDATE OF queue`,
+         LEFT JOIN LATERAL (
+           SELECT 1 FROM thread_follow_up_queue queue
+            WHERE queue.tenant_id=head.tenant_id AND queue.thread_id=head.thread_id
+              AND queue.run_id=$3 FOR UPDATE
+         ) AS queued ON true`,
       [scope.tenantId, scope.threadId, scope.runId],
     );
     const result = await client.query(

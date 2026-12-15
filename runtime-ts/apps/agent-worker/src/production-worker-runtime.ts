@@ -1121,7 +1121,9 @@ export class AgentWorkerPollingLoop {
       if (this.tenantAssignments.claimBatch !== undefined)
         return await this.tenantAssignments.claimBatch({ ...input, limit });
       const assignments = await Promise.all(
-        Array.from({ length: limit }, () => this.tenantAssignments.claim(input)),
+        Array.from({ length: limit }, () =>
+          this.tenantAssignments.claim(input).catch(() => undefined),
+        ),
       );
       return assignments.filter((assignment) => assignment !== undefined);
     } catch {

@@ -31,7 +31,12 @@ setInterval(flush, 50).unref();
 process.on("message", (message) => {
   if (!Number.isSafeInteger(message?.checkpoint)) return;
   flush();
-  if (process.connected) process.send({ checkpoint: message.checkpoint }, () => {});
+  if (!process.connected) return;
+  const { rss, heapUsed } = message.resources ? process.memoryUsage() : {};
+  process.send(
+    { checkpoint: message.checkpoint, ...(message.resources ? { memory: { rss, heapUsed } } : {}) },
+    () => {},
+  );
 });
 process.channel?.unref();
 

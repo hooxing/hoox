@@ -25,8 +25,11 @@ node benchmark/main.mjs --suite load --arrival-rate 25 --output .tmp/benchmark/a
 node benchmark/main.mjs --suite load --steps 1 --count 4 --faults 429,503,drop,ok --output .tmp/benchmark/faults
 ```
 
-- `--suite load` 默认纯对话。`--scenario chat|fifo|tool|sandbox` 选择单一场景。FIFO 使用一批同 Thread 的提交，`--count` 默认 3。
+- `--suite load` 默认纯对话。`--scenario chat|fifo|tool|sandbox|sandbox-artifact|long|mixed` 选择场景。FIFO 使用一批同 Thread 的提交，`--count` 默认 3。`sandbox-artifact` 逐条验证发布文件的名称和字节，另记内容验证延迟。
+- `long` 在一个 Run 内执行 12 轮 `todo_write`，每轮模型额外等待 25 秒，断言全部工具回执及 SSE 续连。可用 `--steps 2 --count 2 --timeout-ms 660000` 采样。`mixed` 使用至少 11 槽的定时闭环，前六槽为同一终端用户、每对共享一个 Thread，随后一个槽执行长任务，其余槽按纯对话、纯对话、工具、沙箱交付循环分配。混合预热期间长任务槽空闲。
 - 闭环档默认 `--steps 1,2,5,10,20,40`，每槽预建一个 Thread，同槽完成上一条后才发起下一条。各档默认预热 `--warmup-seconds 60`、测量 `--measure-seconds 180`，随后排空。`--count` 以条数结束测量，默认跳过预热。改变测量时长时，同一 Thread 的历史会随提交数增长。
+- `--workers` 默认为 1。每 Worker 20 槽并共用本轮数据库、模型及沙箱。池取连接分布汇总各 Worker，等待者峰值按单池采集。
+- 用 `--runs-per-thread 40` 每 40 次提交轮换 Thread，限制容量测量中的上下文增长。共享同一 Thread 的槽共同计数并复用轮换结果。浸泡使用单个定时档，例如 `--arrival-rate 10 --measure-seconds 3600 --drain-seconds 300 --runs-per-thread 40`。`--drain-seconds` 在测量及撤压窗口每 15 秒记录各 Node 进程 RSS、heap 和基准数据库连接状态。撤压观测从待测 Run 排空和观测数据关联完成后开始。
 - `--arrival-rate` 的单位为请求/秒。驱动按单调时钟计算计划到达时刻，并行槽数上限由 `--lanes` 设置（默认 80）。迟发样本保留原定时刻和客户端等待时间。`--timeout-ms` 从实际发送 POST 起计，默认 120,000 ms。
 - 模拟模型使用 OpenAI Chat Completions SSE。`--first-token-ms` 默认 100，`--chunk-interval-ms` 默认 50，`--chunks` 默认 8。每段正文包含固定的 5 个 Unicode 字符，默认在 500 ms 发送结束帧。工具调用占一段，下一次模型请求按同样节奏输出正文。
 - `--faults` 按模拟服务收到的请求顺序消耗 `ok`、`429`、`503` 和 `drop`，序列结束后正常回复。`--drop-after-chunks` 决定发送几段后断开连接，默认 1。客户端通过公共 API 记录实际 Run 结果。该命令可用于观察故障，恢复质量由独立用例断言。

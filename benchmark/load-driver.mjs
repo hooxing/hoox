@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { inputs } from "./scenarios.mjs";
+import { inputs, longTurns, mixedLane } from "./scenarios.mjs";
 
 export const timingFields = [
   "postReceiptMs",
@@ -17,7 +17,12 @@ const validStatus = (status) =>
   status === "running" ||
   status === "queued" ||
   status === "waiting";
-const expectedTool = { tool: "todo_write", sandbox: "exec_command" };
+const expectedTool = {
+  tool: "todo_write",
+  sandbox: "exec_command",
+  "sandbox-artifact": "deliver_file",
+  long: "todo_write",
+};
 export const observationKeys = Symbol("本地观测关联键");
 
 class HttpFailure extends Error {
@@ -249,7 +254,17 @@ export async function submitRun(client, lane, step, phase, scheduled, signal, op
   return sample;
 }
 
-async function runPhase({ client, lanes, step, phase, durationMs, count, signal, streams }) {
+async function runPhase({
+  client,
+  lanes,
+  step,
+  phase,
+  durationMs,
+  count,
+  signal,
+  streams,
+  verifyDelivery,
+}) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const end = start + durationMs;
@@ -262,10 +277,45 @@ async function runPhase({ client, lanes, step, phase, durationMs, count, signal,
     phaseStart: start,
   });
   const send = async (lane, scheduled, posted) => {
-    const sample = await submitRun(client, lane, step, phase, scheduled, signal, {
+    if (step.runsPerThread && lane.submissions >= step.runsPerThread)
+      lane.rotation ??= createLane(client, lane.user, step, signal)
+        .then((replacement) => Object.assign(lane, replacement, { submissions: 0 }))
+        .finally(() => {
+          lane.rotation = null;
+        });
+    if (lane.rotation) await lane.rotation;
+    lane.submissions++;
+    const scenario = lane.scenario ?? step.scenario;
+    const long = scenario === "long";
+    const delivery = scenario === "sandbox-artifact";
+    const tools = new Set();
+    const sample = await submitRun(client, lane, { ...step, scenario }, phase, scheduled, signal, {
       posted,
       streams,
+      onEvent: long
+        ? (event) => {
+            if (
+              event.type === "tool.completed" &&
+              event.payload.name === "todo_write" &&
+              !event.payload.isError
+            )
+              tools.add(event.payload.callId);
+          }
+        : undefined,
+      afterObserve: delivery
+        ? async ({ sample, path, signal }) => {
+            sample.delivery = { sha256: null, latencyMs: null };
+            if (sample.result !== "succeeded") return;
+            sample.delivery.sha256 = await verifyDelivery(client, path, lane.user, signal);
+            if (sample.delivery.sha256)
+              sample.delivery.latencyMs = elapsed(scheduled.phaseStart + sample.startedOffsetMs);
+          }
+        : undefined,
     });
+    if (long) {
+      sample.completedToolTurns = tools.size;
+      sample.toolSucceeded = tools.size === longTurns;
+    }
     samples.push(sample);
   };
 
@@ -333,12 +383,28 @@ export async function createLane(client, user, step, signal) {
   return { user, thread: thread.id };
 }
 
-export async function runStep(client, step, signal, observePhase = (_streams, run) => run()) {
+export async function runStep(
+  client,
+  step,
+  signal,
+  observePhase = (_streams, run) => run(),
+  verifyDelivery,
+) {
   const streams = { active: 0 };
   const laneCount = step.scenario === "fifo" ? 1 : step.lanes;
   const lanes = [];
-  for (let index = 0; index < laneCount; index++)
-    lanes.push(await createLane(client, `bench-${step.id}-${index + 1}`, step, signal));
+  const threads = new Map();
+  for (let index = 0; index < laneCount; index++) {
+    const { actor, thread, scenario } =
+      step.scenario === "mixed"
+        ? mixedLane(index)
+        : { actor: String(index + 1), thread: index, scenario: step.scenario };
+    if (!threads.has(thread)) {
+      const lane = await createLane(client, `bench-${step.id}-${actor}`, step, signal);
+      threads.set(thread, { ...lane, scenario, submissions: 0, rotation: null });
+    }
+    lanes.push(threads.get(thread));
+  }
   if (step.scenario === "fifo") {
     const other = await client(
       `/v1/threads/${encodeURIComponent(lanes[0].thread)}`,
@@ -353,13 +419,15 @@ export async function runStep(client, step, signal, observePhase = (_streams, ru
       ? await observePhase(streams, () =>
           runPhase({
             client,
-            lanes,
+            lanes:
+              step.scenario === "mixed" ? lanes.filter((lane) => lane.scenario !== "long") : lanes,
             step,
             phase: "warmup",
             durationMs: step.warmupMs,
             count: null,
             signal,
             streams,
+            verifyDelivery,
           }),
         )
       : null;
@@ -373,6 +441,7 @@ export async function runStep(client, step, signal, observePhase = (_streams, ru
       count: step.count,
       signal,
       streams,
+      verifyDelivery,
     }),
   );
   return { step, warmup, measure };

@@ -1,7 +1,15 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { readJson, serve } from "./mock-server.mjs";
 import { userText } from "./real-model.mjs";
-import { fixedCommand, inputs } from "./scenarios.mjs";
+import {
+  artifact,
+  artifactCommand,
+  artifactPath,
+  fixedCommand,
+  inputs,
+  longTurnDelayMs,
+  longTurns,
+} from "./scenarios.mjs";
 
 export const modelId = "benchmark-mock";
 export const mockTextChunk = "基准测试。";
@@ -9,6 +17,27 @@ const toolByInput = new Map([
   [inputs.sandbox, "exec_command"],
   [inputs.tool, "todo_write"],
 ]);
+
+export function scriptedLoadReply(messages) {
+  const userIndex = messages.findLastIndex((message) => message.role === "user");
+  const input = userText(messages[userIndex]);
+  if (input !== inputs.long && input !== inputs["sandbox-artifact"]) return;
+  const turn = messages.slice(userIndex + 1).filter((message) => message.role === "tool").length;
+  if (input === inputs["sandbox-artifact"]) {
+    if (turn === 0) return { tool: "exec_command", arguments: { cmd: artifactCommand } };
+    if (turn === 1)
+      return { tool: "deliver_file", arguments: { path: artifactPath, name: artifact.name } };
+    return;
+  }
+  if (turn < longTurns) {
+    return {
+      tool: "todo_write",
+      arguments: { todos: [{ id: `bench-${turn}`, content: "基准测试", status: "completed" }] },
+      content: mockTextChunk,
+      finishDelayMs: longTurnDelayMs,
+    };
+  }
+}
 
 export function startMockOpenAi(config) {
   const stats = {
@@ -34,7 +63,8 @@ export function startMockOpenAi(config) {
       return;
     }
     const call = ++stats.requests;
-    const scripted = await config.script?.(messages, signal, tools);
+    const scripted =
+      (await config.script?.(messages, signal, tools)) ?? scriptedLoadReply(messages);
     const fault = scripted?.fault ?? config.faults[call - 1];
     if (fault === "429" || fault === "503") {
       stats[fault === "429" ? "rateLimited" : "unavailable"]++;
@@ -82,6 +112,7 @@ export function startMockOpenAi(config) {
       ? [
           {
             role: "assistant",
+            ...(scripted?.content ? { content: scripted.content } : {}),
             tool_calls: [
               {
                 index: 0,
@@ -108,7 +139,9 @@ export function startMockOpenAi(config) {
         return;
       }
     }
-    await waitUntil(config.firstTokenMs + chunks.length * config.chunkIntervalMs);
+    await waitUntil(
+      config.firstTokenMs + chunks.length * config.chunkIntervalMs + (scripted?.finishDelayMs ?? 0),
+    );
     write({}, toolName ? "tool_calls" : "stop", {
       prompt_tokens: 16,
       completion_tokens: chunks.length,

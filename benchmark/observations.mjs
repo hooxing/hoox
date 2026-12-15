@@ -37,6 +37,7 @@ export async function attachTimings(samples, database, observations) {
       const { runId, firstEvent, firstText } = sample[observationKeys];
       const row = byId.get(runId);
       const events = observations.get(runId) ?? [];
+      observations.delete(runId);
       const retries = row?.attempts
         ?.slice(1)
         .map((attempt, index) => difference(attempt.claimedAt, row.attempts[index].finishedAt));
@@ -147,7 +148,7 @@ export function intervalUnionMs(intervals, start, end) {
   return total;
 }
 
-export function createPhaseObserver(stack) {
+export function createPhaseObserver(stack, resourceIntervalMs) {
   return async (streams, run) => {
     const samples = [];
     const observations = new Map();
@@ -155,6 +156,9 @@ export function createPhaseObserver(stack) {
     const modelBefore = { ...stack.modelStats };
     let peakSlots = stack.slots?.used ?? null;
     let samplingFailures = 0;
+    const resources = [];
+    let resourceFailures = 0;
+    let nextResourceAt = 0;
     const startedAt = Date.now();
     let finishedAt = Infinity;
     function observe(event) {
@@ -194,6 +198,14 @@ export function createPhaseObserver(stack) {
       } catch {
         samplingFailures++;
       }
+      if (resourceIntervalMs && Date.now() >= nextResourceAt) {
+        nextResourceAt = Date.now() + resourceIntervalMs;
+        try {
+          resources.push(await stack.resourceSnapshot());
+        } catch {
+          resourceFailures++;
+        }
+      }
     }
     stack.observers.add(observe);
     await snapshot();
@@ -216,6 +228,7 @@ export function createPhaseObserver(stack) {
       const failedDatabaseReads = await attachTimings(phase.samples, stack.database, observations);
       return {
         ...phase,
+        ...(resourceIntervalMs ? { resources, resourceFailures } : {}),
         capacity: {
           samples,
           pools: Object.fromEntries(pools),

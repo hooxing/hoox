@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { readAttemptEventPayload } from "./attempt-read-status.js";
 import type { BlobStore } from "./blob-store.js";
 import { PersistenceError } from "./errors.js";
@@ -12,6 +13,7 @@ import { PgApiKeyRepository } from "./pg-api-keys.js";
 import { type PgBlobLifecycleOptions, PgBlobLifecycleRepository } from "./pg-blob-lifecycle.js";
 import { PgClientToolResults } from "./pg-client-tool-calls.js";
 import {
+  findRun,
   PgArchiveThreadCommand,
   PgCoreRepositories,
   PgRenamePersonalThreadCommand,
@@ -43,7 +45,12 @@ import { PgTeamInvitationMailOutbox } from "./pg-team-invitation-mail-outbox.js"
 import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
-import { PgTeamRuntimeAccess, readUserAppFeatures } from "./pg-user-app-features.js";
+import {
+  PgTeamRuntimeAccess,
+  readUserAppFeatures,
+  requireTeamTenantRuntime,
+  UserAppFeatureDisabledError,
+} from "./pg-user-app-features.js";
 import type {
   ArchiveThreadCommandPort,
   CoreRepositories,
@@ -204,6 +211,46 @@ export function createApiPersistenceRuntime(
   });
 }
 
+async function readAttemptEventPage(
+  client: PoolClient,
+  input: Parameters<RunExperienceReadPort["listEvents"]>[0],
+) {
+  const attempt = await client.query<{ attempt_id: string }>(
+    `SELECT attempt_id FROM execution_attempts
+    WHERE tenant_id=$1 AND run_id=$2
+    ORDER BY updated_at DESC, created_at DESC, attempt_id DESC LIMIT 1`,
+    [input.scope.tenantId, input.runId],
+  );
+  const attemptId = attempt.rows[0]?.attempt_id;
+  if (attemptId === undefined) {
+    return { outcome: "found", events: [], hasMore: false } as const;
+  }
+  const events = await client.query<{
+    sequence: string;
+    kind: string;
+    payload: Record<string, unknown>;
+    occurred_at: Date | string;
+  }>(
+    `SELECT sequence,kind,payload,occurred_at FROM run_events
+    WHERE tenant_id=$1 AND attempt_id=$2 AND sequence>$3
+    ORDER BY sequence ASC LIMIT $4`,
+    [input.scope.tenantId, attemptId, input.after, input.limit + 1],
+  );
+  const hasMore = events.rows.length > input.limit;
+  return {
+    outcome: "found",
+    attemptId,
+    // 只在固定的最新 Attempt 内判定 hasMore，绝不让 next cursor 跨 Attempt。
+    hasMore,
+    events: events.rows.slice(0, input.limit).map((event) => ({
+      sequence: Number(event.sequence),
+      kind: event.kind,
+      payload: readAttemptEventPayload(event.kind, event.payload),
+      occurredAt: pgTimestamp(event.occurred_at),
+    })),
+  } as const;
+}
+
 export class PgRunExperienceReadRepository implements RunExperienceReadPort {
   constructor(
     private readonly pool: Pool,
@@ -232,46 +279,36 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
             [input.scope.tenantId, input.scope.userId, input.runId],
           );
           if (run.rowCount !== 1) return { outcome: "not_found" } as const;
-          const attempt = await client.query<{ attempt_id: string }>(
-            `SELECT attempt_id FROM execution_attempts
-            WHERE tenant_id=$1 AND run_id=$2
-            ORDER BY updated_at DESC, created_at DESC, attempt_id DESC LIMIT 1`,
-            [input.scope.tenantId, input.runId],
-          );
-          const attemptId = attempt.rows[0]?.attempt_id;
-          if (attemptId === undefined) {
-            return { outcome: "found", events: [], hasMore: false } as const;
-          }
-          const events = await client.query<{
-            sequence: string;
-            kind: string;
-            payload: Record<string, unknown>;
-            occurred_at: Date | string;
-          }>(
-            `SELECT sequence,kind,payload,occurred_at FROM run_events
-            WHERE tenant_id=$1 AND attempt_id=$2 AND sequence>$3
-            ORDER BY sequence ASC LIMIT $4`,
-            [input.scope.tenantId, attemptId, input.after, input.limit + 1],
-          );
-          const hasMore = events.rows.length > input.limit;
-          return {
-            outcome: "found",
-            attemptId,
-            // 只在固定的最新 Attempt 内判定 hasMore，绝不让 next cursor 跨 Attempt。
-            hasMore,
-            events: events.rows.slice(0, input.limit).map((event) => ({
-              sequence: Number(event.sequence),
-              kind: event.kind,
-              payload: readAttemptEventPayload(event.kind, event.payload),
-              occurredAt: pgTimestamp(event.occurred_at),
-            })),
-          } as const;
+          return readAttemptEventPage(client, input);
         },
         // 授权 Run、选定 latest Attempt、读取事件与 hasMore 必须共享一个 MVCC 快照；
         // READ COMMITTED 会让并发 Attempt 切换或旧 Attempt 追加落入后续语句的新快照。
         { readOnly: true, isolationLevel: "REPEATABLE READ" },
       );
     } catch {
+      throw new PersistenceError("UNAVAILABLE", "读取 Run 体验事件暂时不可用");
+    }
+  }
+
+  async readEventStreamPage(
+    input: Parameters<NonNullable<RunExperienceReadPort["readEventStreamPage"]>>[0],
+  ) {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input.scope,
+        async (client) => {
+          const run = await findRun(client, input.scope, input.runId);
+          if (run === undefined || run.entity.threadId !== input.threadId)
+            return { outcome: "not_found" } as const;
+          await requireTeamTenantRuntime(client, input.scope.tenantId, false);
+          const page = await readAttemptEventPage(client, input);
+          return { ...page, run: run.entity };
+        },
+        { readOnly: true, isolationLevel: "REPEATABLE READ" },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
       throw new PersistenceError("UNAVAILABLE", "读取 Run 体验事件暂时不可用");
     }
   }

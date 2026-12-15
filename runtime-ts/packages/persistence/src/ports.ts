@@ -507,6 +507,19 @@ export interface CoreRepositories {
   readonly workspaces: WorkspaceRepository;
 }
 
+interface RunEventPage {
+  readonly outcome: "found";
+  readonly attemptId?: string;
+  readonly events: readonly {
+    readonly sequence: number;
+    readonly kind: string;
+    readonly payload: Readonly<Record<string, unknown>>;
+    readonly occurredAt: string;
+  }[];
+  /** true 表示同一 Attempt 仍有 sequence 大于本页末尾的事件。 */
+  readonly hasMore: boolean;
+}
+
 /** 面向已认证用户的 Run 体验读取投影；实现必须在每次读取时重验 Membership。 */
 export interface RunExperienceReadPort {
   /** 只提示重新读取；通知可重复或丢失，调用方必须保留定时补读与逐次授权。 */
@@ -519,21 +532,14 @@ export interface RunExperienceReadPort {
     readonly runId: Run["id"];
     readonly after: number;
     readonly limit: number;
-  }): Promise<
-    | {
-        readonly outcome: "found";
-        readonly attemptId?: string;
-        readonly events: readonly {
-          readonly sequence: number;
-          readonly kind: string;
-          readonly payload: Readonly<Record<string, unknown>>;
-          readonly occurredAt: string;
-        }[];
-        /** true 表示同一 Attempt 仍有 sequence 大于本页末尾的事件。 */
-        readonly hasMore: boolean;
-      }
-    | { readonly outcome: "not_found" }
-  >;
+  }): Promise<RunEventPage | { readonly outcome: "not_found" }>;
+  readEventStreamPage?(input: {
+    readonly scope: TenantScope;
+    readonly runId: Run["id"];
+    readonly threadId: ThreadId;
+    readonly after: number;
+    readonly limit: number;
+  }): Promise<(RunEventPage & { readonly run: Run }) | { readonly outcome: "not_found" }>;
   listArtifacts(input: { readonly scope: TenantScope; readonly runId: Run["id"] }): Promise<
     | {
         readonly outcome: "found";

@@ -384,6 +384,74 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
     expect(frames).toEqual([page]);
   });
 
+  it.each(["credential", "membership"])("SSE 在 %s 撤销后停止投递", async (revocation) => {
+    const endUser = `Customer:Revoked-${revocation}`;
+    const client = new HooxClient({ baseUrl: origin, apiKey, endUser });
+    const options = () => ({ idempotencyKey: randomUUID() });
+    const thread = await client.createThread({ title: "撤销事件读取" }, options());
+    const otherThread = await client.createThread({ title: "另一条对话" }, options());
+    const run = await client.createRun(thread.id, { input: "订阅事件" }, options());
+    const { attempt } = await waitingRun(thread, run, 1);
+    await admin.query("UPDATE runs SET status='running' WHERE tenant_id=$1 AND id=$2", [
+      thread.tenantId,
+      run.id,
+    ]);
+    const headers = { Authorization: `Bearer ${apiKey}`, "Hoox-End-User": endUser };
+    const endpoint = (id: string) => `${origin}/v1/threads/${id}/runs/${run.id}/events/stream`;
+    const wrongThread = await fetch(endpoint(otherThread.id), { headers });
+    expect(wrongThread.status).toBe(404);
+    await wrongThread.body?.cancel();
+    const otherTenant = await fetch(endpoint(thread.id), {
+      headers: { ...headers, Authorization: `Bearer ${otherTenantKey}` },
+    });
+    expect(otherTenant.status).toBe(404);
+    await otherTenant.body?.cancel();
+    const response = await fetch(endpoint(thread.id), {
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("缺少事件流");
+    const decoder = new TextDecoder();
+    try {
+      let first = "";
+      while (!first.includes("\n\n")) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error("未收到首帧");
+        first += decoder.decode(value, { stream: true });
+      }
+      expect(first).toContain(`${attempt}-`);
+      if (revocation === "credential") {
+        await admin.query("UPDATE api_keys SET revoked_at=clock_timestamp() WHERE key_hash=$1", [
+          hashApiKey(apiKey),
+        ]);
+      } else {
+        await admin.query("UPDATE memberships SET status='revoked' WHERE tenant_id=$1", [
+          thread.tenantId,
+        ]);
+      }
+      await admin.query(
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+         VALUES($1,$2,99,1,'agent_event',$3)`,
+        [thread.tenantId, attempt, { type: "message.delta", delta: "撤销之后" }],
+      );
+      // 服务端在下一次读取遇到撤销时关闭 HTTP 流。
+      const tail = await reader.read().catch((error: unknown) => {
+        if (!(error instanceof TypeError)) throw error;
+        return { done: true };
+      });
+      expect(tail.done).toBe(true);
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      if (revocation === "credential") {
+        await admin.query("UPDATE api_keys SET revoked_at=NULL WHERE key_hash=$1", [
+          hashApiKey(apiKey),
+        ]);
+      }
+    }
+  });
+
   it.each([false, true])(
     "创建 Thread → 流式 Run → 工具回传 → 完成（断线=%s）",
     async (disconnect) => {

@@ -101,21 +101,22 @@ async function findThread(
   return { entity: mapThread(row, mapTenant(row)), version: BigInt(row.thread_version) };
 }
 
-async function findRun(
+export async function findRun(
   client: PoolClient,
   scope: TenantScope,
   runId: string,
 ): Promise<Versioned<Run> | undefined> {
-  const result = await client.query(
-    `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns},
+  const result = await client.query({
+    name: "hoox-find-run",
+    text: `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns},
             r.id AS run_id, r.status AS run_status, r.version AS run_version,
             r.created_at AS run_created_at, r.updated_at AS run_updated_at
        FROM runs r
        JOIN threads th ON th.tenant_id = r.tenant_id AND th.id = r.thread_id
        ${threadJoins}
       WHERE r.tenant_id = $1 AND r.id = $3`,
-    [scope.tenantId, scope.userId, runId],
-  );
+    values: [scope.tenantId, scope.userId, runId],
+  });
   const row = result.rows[0];
   if (row === undefined) return undefined;
   const thread = mapThread(row, mapTenant(row));
@@ -127,6 +128,25 @@ function mapVersionedRun(row: QueryResultRow, thread: Thread): Versioned<Run> {
     entity: mapRun(row, thread),
     version: BigInt(row.run_version),
   };
+}
+
+export async function findTenant(
+  client: PoolClient,
+  scope: TenantScope,
+): Promise<TenantBundle | undefined> {
+  const result = await client.query(
+    `SELECT ${tenantColumns}, ${authColumns}
+       FROM tenants t
+       JOIN memberships auth
+         ON auth.tenant_id = t.id AND auth.user_id = $2 AND auth.status = 'active'
+       JOIN app_users auth_user ON auth_user.id = auth.user_id
+       JOIN app_users tenant_actor
+         ON tenant_actor.id = COALESCE(t.owner_user_id, t.created_by_user_id)
+      WHERE t.id = $1`,
+    [scope.tenantId, scope.userId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? undefined : mapTenantBundle(row);
 }
 
 export class PgTenantRepository implements TenantRepository {
@@ -182,19 +202,7 @@ export class PgTenantRepository implements TenantRepository {
   async get(scope: TenantScope): Promise<TenantBundle | undefined> {
     try {
       return await withTenantTransaction(this.pool, scope, async (client) => {
-        const result = await client.query(
-          `SELECT ${tenantColumns}, ${authColumns}
-             FROM tenants t
-             JOIN memberships auth
-               ON auth.tenant_id = t.id AND auth.user_id = $2 AND auth.status = 'active'
-             JOIN app_users auth_user ON auth_user.id = auth.user_id
-             JOIN app_users tenant_actor
-               ON tenant_actor.id = COALESCE(t.owner_user_id, t.created_by_user_id)
-            WHERE t.id = $1`,
-          [scope.tenantId, scope.userId],
-        );
-        const row = result.rows[0];
-        return row === undefined ? undefined : mapTenantBundle(row);
+        return findTenant(client, scope);
       });
     } catch (error) {
       throw mapPersistenceError(error, "读取租户");

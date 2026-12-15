@@ -1,5 +1,6 @@
 import type { ApiKeyScope, UserId } from "@hoox/domain";
 import { isExternalEndUserId } from "@hoox/identity";
+import type { TenantScope } from "@hoox/persistence/postgres";
 import {
   authorizationHeader,
   headerValues,
@@ -20,14 +21,17 @@ export type AuthenticateSelectedTenant = (
   requiredScope?: ApiKeyScope,
 ) => Promise<AuthContext>;
 
+export type AuthenticateRunEventPage = (request: FastifyRequest) => Promise<TenantScope>;
+
 export type IdentifyHumanRequest = (request: FastifyRequest) => Promise<UserId>;
 
 export function createRequestAuthentication(
-  service: Pick<ApiService, "authenticate" | "identifyHuman">,
+  service: Pick<ApiService, "authenticate" | "authenticateRunEventPage" | "identifyHuman">,
 ): {
   authenticate: AuthenticateRequest;
   identifyHuman: IdentifyHumanRequest;
   authenticateSelectedTenant: AuthenticateSelectedTenant;
+  authenticateRunEventPage: AuthenticateRunEventPage;
 } {
   const enforceCredentialBoundary = (
     auth: AuthContext,
@@ -69,7 +73,14 @@ export function createRequestAuthentication(
     );
   const identifyHuman: IdentifyHumanRequest = (request) =>
     service.identifyHuman(authorization(request), requestId(request));
-  return { authenticate, authenticateSelectedTenant, identifyHuman };
+  const authenticateRunEventPage: AuthenticateRunEventPage = (request) =>
+    service.authenticateRunEventPage(
+      authorization(request),
+      requestId(request),
+      tenantSelector(request),
+      endUserId(request),
+    );
+  return { authenticate, authenticateSelectedTenant, authenticateRunEventPage, identifyHuman };
 }
 
 function endUserId(request: FastifyRequest): string | undefined {

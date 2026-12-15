@@ -19,6 +19,12 @@ export interface ApiKeyAuthenticationPort {
     readonly token: string;
     readonly now: string;
   }): Promise<ApiKeyPrincipal | undefined>;
+  authenticateExistingEndUser?(input: {
+    readonly token: string;
+    readonly externalId: string;
+    readonly requiredScope: ApiKeyScope;
+    readonly selectedTenantId?: string;
+  }): Promise<Readonly<{ userId: UserId; tenantId: TenantId }> | undefined>;
   mapEndUser?(input: {
     readonly principal: ApiKeyPrincipal;
     readonly externalId: string;

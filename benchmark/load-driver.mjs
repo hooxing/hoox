@@ -47,7 +47,7 @@ export function createPublicClient({ origin, apiKey }) {
     });
 }
 
-async function data(response) {
+export async function data(response) {
   if (!response.ok) {
     await response.body?.cancel();
     throw new HttpFailure(response.status);
@@ -90,7 +90,7 @@ export async function* sseFrames(body) {
   }
 }
 
-async function observe(client, path, user, signal, start, sample) {
+async function observe(client, path, user, signal, start, sample, onEvent) {
   let cursor;
   let disconnects = 0;
   const attempts = new Set();
@@ -118,6 +118,7 @@ async function observe(client, path, user, signal, start, sample) {
         sample.observedAttempts = attempts.size;
         if (page.items.length > 0) sample.timingsMs.firstPersistedEventMs ??= time;
         for (const item of page.items) {
+          onEvent?.(item, page.attemptId);
           if (item.type === "agent.started") {
             sample.firstExecutionEventAt ??= item.occurredAt;
           }
@@ -162,7 +163,7 @@ async function observe(client, path, user, signal, start, sample) {
   signal.throwIfAborted();
 }
 
-async function submit(client, lane, step, phase, scheduled, posted, signal) {
+export async function submitRun(client, lane, step, phase, scheduled, signal, options = {}) {
   const deadline = AbortSignal.timeout(step.timeoutMs);
   const requestSignal = AbortSignal.any([signal, deadline]);
   const path = `/v1/threads/${encodeURIComponent(lane.thread)}/runs`;
@@ -196,7 +197,9 @@ async function submit(client, lane, step, phase, scheduled, posted, signal) {
     toolSucceeded: expectedTool[step.scenario] ? false : null,
   };
   try {
-    const response = await client(path, lane.user, requestSignal, { input: inputs[step.scenario] });
+    const response = await client(path, lane.user, requestSignal, {
+      input: options.input ?? inputs[step.scenario],
+    });
     sample.httpStatus = response.status;
     const run = await data(response);
     sample.timingsMs.postReceiptMs = elapsed(start);
@@ -204,26 +207,22 @@ async function submit(client, lane, step, phase, scheduled, posted, signal) {
     sample.accepted = true;
     sample.initialRunStatus = run.status;
     sample.run = fingerprint(run.id);
-    posted?.();
-    await observe(
-      client,
-      `${path}/${encodeURIComponent(run.id)}`,
-      lane.user,
-      requestSignal,
-      start,
-      sample,
-    );
+    const runPath = `${path}/${encodeURIComponent(run.id)}`;
+    options.posted?.();
+    await options.beforeObserve?.({ run, path: runPath, signal: requestSignal });
+    await observe(client, runPath, lane.user, requestSignal, start, sample, options.onEvent);
+    await options.afterObserve?.({ sample, run, path: runPath, signal: requestSignal });
   } catch (error) {
     if (sample.timingsMs.terminalMs === null) {
-      if (signal.aborted) sample.result = "client_cancelled";
-      else if (deadline.aborted) sample.result = "client_timeout";
+      if (requestSignal.reason?.name === "TimeoutError") sample.result = "client_timeout";
+      else if (signal.aborted) sample.result = "client_cancelled";
       else if (!sample.accepted && error instanceof HttpFailure) {
         sample.timingsMs.postReceiptMs = elapsed(start);
         sample.result = "http_error";
       }
     }
   } finally {
-    posted?.();
+    options.posted?.();
   }
   return sample;
 }
@@ -241,7 +240,7 @@ async function runPhase({ client, lanes, step, phase, durationMs, count, signal 
     phaseStart: start,
   });
   const send = async (lane, scheduled, posted) => {
-    const sample = await submit(client, lane, step, phase, scheduled, posted, signal);
+    const sample = await submitRun(client, lane, step, phase, scheduled, signal, { posted });
     samples.push(sample);
   };
 
@@ -296,23 +295,24 @@ async function runPhase({ client, lanes, step, phase, durationMs, count, signal 
   };
 }
 
-export async function runStep(client, step, signal) {
-  const laneCount = step.scenario === "fifo" ? 1 : step.lanes;
-  async function createLane(index) {
-    // 每个负载槽位有独立的个人空间。同 Thread 场景只使用一个槽位。
-    const user = `bench-${step.id}-${index + 1}`;
-    const response = await client(
+export async function createLane(client, user, step, signal) {
+  const thread = await data(
+    await client(
       "/v1/threads",
       user,
       AbortSignal.any([signal, AbortSignal.timeout(step.timeoutMs)]),
       { title: "基准测试" },
-    );
-    const thread = await data(response);
-    if (typeof thread?.id !== "string") throw new Error("无效 Thread 回执");
-    return { user, thread: thread.id };
-  }
+    ),
+  );
+  if (typeof thread?.id !== "string") throw new Error("无效 Thread 回执");
+  return { user, thread: thread.id };
+}
+
+export async function runStep(client, step, signal) {
+  const laneCount = step.scenario === "fifo" ? 1 : step.lanes;
   const lanes = [];
-  for (let index = 0; index < laneCount; index++) lanes.push(await createLane(index));
+  for (let index = 0; index < laneCount; index++)
+    lanes.push(await createLane(client, `bench-${step.id}-${index + 1}`, step, signal));
   if (step.scenario === "fifo") {
     const other = await client(
       `/v1/threads/${encodeURIComponent(lanes[0].thread)}`,

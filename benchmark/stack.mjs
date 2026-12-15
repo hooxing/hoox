@@ -7,8 +7,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { bootstrapDatabase, integrationIdentity } from "./database.mjs";
+import { createPostgresPool } from "@hoox/persistence/postgres";
+import { bootstrapDatabase, integrationIdentity, readRunAttempts } from "./database.mjs";
 import { modelId, startMockOpenAi } from "./mock-openai.mjs";
+import { startRealOpenAi } from "./real-model.mjs";
 import { startSandboxStandIn } from "./sandbox-standin.mjs";
 
 const directory = fileURLToPath(new URL(".", import.meta.url));
@@ -56,17 +58,18 @@ function childProcess(executable, args, env, cleanup, label, ipc = false) {
     child.once("error", () => resolve(true));
     child.once("exit", () => resolve(true));
   });
-  cleanup.push(async () => {
+  async function stop(signal = "SIGTERM") {
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
-    child.kill("SIGTERM");
+    child.kill(signal);
     const timeout = setTimeout(() => child.kill("SIGKILL"), 8_000);
     try {
       await finished;
     } finally {
       clearTimeout(timeout);
     }
-  });
-  return { child, finished, label };
+  }
+  cleanup.push(stop);
+  return { child, finished, label, stop };
 }
 
 async function waitForService({ child, finished, label }) {
@@ -116,10 +119,11 @@ async function provisionBucket(mc, policy, credentials) {
   await mc(["admin", "policy", "attach", "bench", "benchmark", "--user", credentials.user]);
 }
 
-async function composeStorage(credentials, cleanup) {
+async function composeStorage(credentials, cleanup, recovery) {
   const project = `hoox-benchmark-${randomUUID()}`;
   const env = {
     ...localEnvironment,
+    ...(recovery ? { BENCHMARK_PG_PORT: String(await localPort()) } : {}),
     POSTGRES_PASSWORD: credentials.pg,
     MINIO_ROOT_USER: credentials.root.user,
     MINIO_ROOT_PASSWORD: credentials.root.password,
@@ -173,6 +177,8 @@ async function composeStorage(credentials, cleanup) {
     images,
     minioVersion: images.find((image) => image.startsWith("dappros/minio@")),
     containerLimits: { cpu: null, memoryBytes: null },
+    stopPostgres: () => docker(["stop", "--timeout", "2", "postgres"]),
+    startPostgres: () => docker(["up", "-d", "--wait", "--wait-timeout", "90", "postgres"]),
   };
 }
 
@@ -189,32 +195,36 @@ async function nativeStorage(paths, credentials, cleanup) {
     ["-D", pgDir, "-U", "benchmark_admin", "--auth=scram-sha-256", "--pwfile=/dev/stdin"],
     { input: `${credentials.pg}\n`, label: "隔离 initdb" },
   );
-  const postgres = childProcess(
-    pg("postgres"),
-    [
-      "-D",
-      pgDir,
-      "-h",
-      "127.0.0.1",
-      "-p",
-      String(pgPort),
-      "-k",
-      root,
-      "-c",
-      "log_min_error_statement=panic",
-    ],
-    localEnvironment,
-    cleanup,
-    "PostgreSQL",
-  );
-  await waitFor(
-    () =>
-      command(pg("pg_isready"), [...postgresArgs, "-d", "postgres"], { env: pgEnv }).then(
-        () => true,
-        () => false,
-      ),
-    postgres,
-  );
+  let postgres;
+  async function startPostgres() {
+    postgres = childProcess(
+      pg("postgres"),
+      [
+        "-D",
+        pgDir,
+        "-h",
+        "127.0.0.1",
+        "-p",
+        String(pgPort),
+        "-k",
+        root,
+        "-c",
+        "log_min_error_statement=panic",
+      ],
+      localEnvironment,
+      cleanup,
+      "PostgreSQL",
+    );
+    await waitFor(
+      () =>
+        command(pg("pg_isready"), [...postgresArgs, "-d", "postgres"], { env: pgEnv }).then(
+          () => true,
+          () => false,
+        ),
+      postgres,
+    );
+  }
+  await startPostgres();
   await command(pg("createdb"), [...postgresArgs, "benchmark"], { env: pgEnv });
 
   const minioPort = await localPort();
@@ -268,6 +278,8 @@ async function nativeStorage(paths, credentials, cleanup) {
     images: [],
     minioVersion,
     containerLimits: null,
+    startPostgres,
+    stopPostgres: () => postgres.stop("SIGINT"),
   };
 }
 
@@ -282,13 +294,16 @@ export async function withStack(options, use) {
   try {
     const storage = options.native
       ? await nativeStorage(options.native, credentials, cleanup)
-      : await composeStorage(credentials, cleanup);
+      : await composeStorage(credentials, cleanup, options.suite === "recovery");
     const { environment, apiKey, pgVersion, migrationVersion } = await bootstrapDatabase(
       storage.pgPort,
       credentials.pg,
       secret,
     );
-    const model = await startMockOpenAi(options.model);
+    const localModelKey = secret();
+    const model = options.realModel
+      ? await startRealOpenAi(options.realModel, localModelKey)
+      : await startMockOpenAi(options.model);
     cleanup.push(() => model.close());
     const sandboxKey = secret();
     const sandbox = await startSandboxStandIn(sandboxKey);
@@ -336,8 +351,8 @@ export async function withStack(options, use) {
         label,
         true,
       );
-    const services = [
-      service("api", {
+    const configs = {
+      api: {
         API_LISTEN_HOST: "127.0.0.1",
         API_LISTEN_PORT: String(apiPort),
         BETTER_AUTH_SECRET: secret(),
@@ -347,8 +362,8 @@ export async function withStack(options, use) {
         DEV_AUTH_ENABLED: "false",
         DATABASE_TEAM_COORDINATOR_URL: environment.DATABASE_TEAM_COORDINATOR_URL,
         DATABASE_TEAM_COORDINATOR_ROLE: environment.DATABASE_TEAM_COORDINATOR_ROLE,
-      }),
-      service("worker", {
+      },
+      worker: {
         ...cube,
         DATABASE_WORKER_COORDINATOR_URL: environment.DATABASE_WORKER_COORDINATOR_URL,
         DATABASE_WORKER_COORDINATOR_ROLE: environment.DATABASE_WORKER_COORDINATOR_ROLE,
@@ -357,16 +372,16 @@ export async function withStack(options, use) {
         AGENT_WORKER_ID: "benchmark-worker",
         AGENT_WORKER_TENANT_ID: integrationIdentity.tenantId,
         AGENT_WORKER_POLL_INTERVAL_MS: "100",
-        AGENT_WORKER_DISPATCH_LEASE_MS: "30000",
-        AGENT_WORKER_RUN_LEASE_MS: "30000",
+        AGENT_WORKER_DISPATCH_LEASE_MS: String(options.leaseMs),
+        AGENT_WORKER_RUN_LEASE_MS: String(options.leaseMs),
         AGENT_WORKER_RUN_TIMEOUT_MS: "43200000",
-        AGENT_WORKER_MAX_CONCURRENT_RUNS: "20",
+        AGENT_WORKER_MAX_CONCURRENT_RUNS: String(options.workerSlots),
         AGENT_WORKER_USER_MAX_CONCURRENT_RUNS_PER_TENANT: "2",
         DEV_AUTH_ENABLED: "false",
         DEV_AUTH_USER_A_TENANT_ID: integrationIdentity.tenantId,
         MODEL_BASE_URL: `${model.origin}/v1`,
-        MODEL_API_KEY: secret(),
-        MODEL_ID: modelId,
+        MODEL_API_KEY: localModelKey,
+        MODEL_ID: options.realModel?.id ?? modelId,
         MODEL_SUPPORTS_IMAGES: "false",
         MODEL_CONTEXT_WINDOW: "32768",
         MODEL_MAX_OUTPUT_TOKENS: "1024",
@@ -381,8 +396,8 @@ export async function withStack(options, use) {
         THREAD_SANDBOX_SESSION_REUSE_ENABLED: "true",
         THREAD_SANDBOX_LIFECYCLE_TIMEOUT_MS: "5000",
         SUBAGENTS_ENABLED: "false",
-      }),
-      service("scheduler", {
+      },
+      scheduler: {
         ...cube,
         DATABASE_TRAJECTORY_DIRECTORY_URL: environment.DATABASE_TRAJECTORY_DIRECTORY_URL,
         DATABASE_TRAJECTORY_DIRECTORY_ROLE: environment.DATABASE_TRAJECTORY_DIRECTORY_ROLE,
@@ -390,9 +405,23 @@ export async function withStack(options, use) {
         CLEANUP_POLL_INTERVAL_MS: "1000",
         CLEANUP_LEASE_MS: "210000",
         THREAD_SANDBOX_RETENTION_SCHEDULER_ENABLED: "true",
-      }),
-    ];
-    await Promise.all(services.map(waitForService));
+      },
+    };
+    const services = {};
+    async function start(name) {
+      services[name] = service(name, configs[name]);
+      await waitForService(services[name]);
+    }
+    await Promise.all(Object.keys(configs).map(start));
+    const observer =
+      options.suite === "recovery"
+        ? createPostgresPool({
+            connectionString: environment.DATABASE_URL,
+            schema: environment.DATABASE_SCHEMA,
+            applicationName: "hoox-bench-recovery",
+          })
+        : null;
+    if (observer) cleanup.push(() => observer.end());
     await use({
       api: { origin, apiKey },
       versions: {
@@ -405,6 +434,23 @@ export async function withStack(options, use) {
       containerLimits: storage.containerLimits,
       modelStats: model.stats,
       sandboxStats: sandbox.stats,
+      model,
+      sandbox,
+      async restart(name, signal) {
+        await services[name].stop(signal);
+        await start(name);
+      },
+      stopPostgres: storage.stopPostgres,
+      startPostgres: storage.startPostgres,
+      readAttempts: (run) => readRunAttempts(observer, run),
+      async restartExitedServices() {
+        // 模拟进程监督器，只接回因 PG 断连已经退出的进程。
+        const exited = Object.entries(services)
+          .filter(([, { child }]) => child.exitCode !== null || child.signalCode !== null)
+          .map(([name]) => name);
+        await Promise.all(exited.map(start));
+        return exited;
+      },
     });
   } catch (error) {
     failure = error;

@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { applyTodoWrite } from "@hoox/domain";
 import { expect, it } from "vitest";
 import { createPublicClient, observationKeys, runStep, sseFrames } from "./load-driver.mjs";
 import { modelId, scriptedLoadReply, startMockOpenAi } from "./mock-openai.mjs";
@@ -17,7 +18,13 @@ it("多轮负载只计本次输入之后的工具回执，沙箱负载先执行�
   const tools = Array.from({ length: longTurns }, () => ({ role: "tool" }));
   const initial = scriptedLoadReply([user(inputs.long), ...tools, user(inputs.long)]);
   expect(initial).toMatchObject({ tool: "todo_write", finishDelayMs: longTurnDelayMs });
-  expect(initial.arguments.todos[0].id).toBe("bench-0");
+  expect(initial.arguments.todos[0].id).toBe("bench_0");
+  let snapshot;
+  for (let turn = 0; turn < longTurns; turn++) {
+    const reply = scriptedLoadReply([user(inputs.long), ...tools.slice(0, turn)]);
+    snapshot = applyTodoWrite(snapshot, reply.arguments);
+    expect(snapshot.todos.filter(({ status }) => status === "completed")).toHaveLength(turn + 1);
+  }
   expect(scriptedLoadReply([user(inputs.long), ...tools])).toBeUndefined();
   const sandbox = user(inputs["sandbox-artifact"]);
   expect(scriptedLoadReply([sandbox])).toMatchObject({

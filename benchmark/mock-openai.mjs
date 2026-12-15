@@ -32,7 +32,13 @@ export function scriptedLoadReply(messages) {
   if (turn < longTurns) {
     return {
       tool: "todo_write",
-      arguments: { todos: [{ id: `bench-${turn}`, content: "基准测试", status: "completed" }] },
+      arguments: {
+        todos: Array.from({ length: longTurns }, (_, index) => ({
+          id: `bench_${index}`,
+          content: `基准测试步骤 ${index + 1}`,
+          status: index <= turn ? "completed" : "pending",
+        })),
+      },
       content: mockTextChunk,
       finishDelayMs: longTurnDelayMs,
     };

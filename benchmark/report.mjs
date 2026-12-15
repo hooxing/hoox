@@ -19,6 +19,8 @@ export function distribution(values) {
 const databaseFields = {
   threadQueue: "Thread 排队",
   dispatchToFirstClaim: "Dispatch → 首次领取",
+  latestReadyToFirstClaim: "最近一次就绪 → 首次领取",
+  firstReadyToLatestReady: "首次就绪 → 重投就绪",
   firstClaimToFirstEventCommit: "首次领取 → 首事件提交",
   firstPersistedEventToClient: "首事件提交 → 客户端",
   firstPersistedTextToClient: "首正文提交 → 客户端",
@@ -125,6 +127,17 @@ function summarizeObservations(measure) {
         0,
       ),
       providerCalls: models.length,
+      runsWithRepeatedDispatch: samples.filter((sample) => sample.dispatchAttempts > 1).length,
+      claimFailures: Object.fromEntries(
+        ["serialization_failure", "deadlock", "commit_unknown", "unavailable"].map((reason) => [
+          reason,
+          samples.reduce(
+            (total, sample) =>
+              total + (sample.claimFailures ?? []).filter((failure) => failure === reason).length,
+            0,
+          ),
+        ]),
+      ),
     },
   };
 }
@@ -311,6 +324,15 @@ export async function writeReport(directory, manifest, results, model, sandbox) 
         .filter(([, values]) => values.sampleCount > 0)
         .map(([title, values]) => `| ${step.id} | ${title} | ${formatDistribution(values)} |`),
     ),
+    "",
+    "| 档位 | 多次 Dispatch 的 Run | 领取序列化失败 | 领取死锁 | 领取提交未知 | 其他领取失败 |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...summary.steps
+      .filter((step) => step.capacity)
+      .map(
+        ({ id, saturation }) =>
+          `| ${id} | ${saturation.runsWithRepeatedDispatch} | ${saturation.claimFailures.serialization_failure} | ${saturation.claimFailures.deadlock} | ${saturation.claimFailures.commit_unknown} | ${saturation.claimFailures.unavailable} |`,
+      ),
     "",
     "## 容量与饱和",
     "",

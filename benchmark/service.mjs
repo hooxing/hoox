@@ -21,7 +21,12 @@ function record(observation) {
   if (observations.length >= 256) flush();
 }
 subscribe("hoox.postgres.pool", (observation) => record({ kind: "pool", ...observation }));
-if (name === "worker") subscribe("hoox.worker.observation", record);
+if (name === "worker") {
+  subscribe("hoox.worker.observation", record);
+  subscribe("hoox.postgres.run-claim", (observation) =>
+    record({ kind: "claim_failure", ...observation }),
+  );
+}
 setInterval(flush, 50).unref();
 process.on("message", (message) => {
   if (!Number.isSafeInteger(message?.checkpoint)) return;

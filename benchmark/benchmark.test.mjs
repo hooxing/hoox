@@ -40,6 +40,8 @@ it("按观测事件的 Attempt 和序号关联提交时间，逐 Run 扣除重�
           queuedAt: 1010,
           activatedAt: 1015,
           dispatchReadyAt: 1015,
+          dispatchAttempts: 2,
+          dispatchLatestReadyAt: 1025,
           attempts: [{ id: "local-attempt", claimedAt: 1030 }],
           firstEventCommittedAt: 1062,
           firstTextCommittedAt: 1215,
@@ -62,10 +64,14 @@ it("按观测事件的 Attempt 和序号关联提交时间，逐 Run 扣除重�
     startMs: 1350,
     durationMs: 110,
   };
-  await attachTimings([sample], database, new Map([["local-run", [model, tool]]]));
+  const abortedClaim = { kind: "claim_failure", reason: "serialization_failure" };
+  await attachTimings([sample], database, new Map([["local-run", [model, tool, abortedClaim]]]));
+  expect(sample).toMatchObject({ dispatchAttempts: 2, claimFailures: ["serialization_failure"] });
   expect(sample.databaseTimingsMs).toMatchObject({
     threadQueue: 5,
     dispatchToFirstClaim: 15,
+    firstReadyToLatestReady: 10,
+    latestReadyToFirstClaim: 5,
     firstClaimToFirstEventCommit: 32,
     firstPersistedEventToClient: 8,
     firstPersistedTextToClient: 15,

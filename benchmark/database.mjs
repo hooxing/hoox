@@ -156,6 +156,7 @@ export function createDatabaseObserver(port, password) {
       const { rows } = await read(
         `SELECT target."runId", run.created_at::text AS "createdAt", queue.created_at::text AS "queuedAt",
                 queue.activated_at::text AS "activatedAt", dispatch.created_at::text AS "dispatchReadyAt",
+                dispatch.dispatch_attempts AS "dispatchAttempts", dispatch.next_attempt_at::text AS "dispatchLatestReadyAt",
                 attempts.items AS attempts,
                 pg_xact_commit_timestamp(first_event.xmin)::text AS "firstEventCommittedAt",
                 pg_xact_commit_timestamp(first_text.xmin)::text AS "firstTextCommittedAt"

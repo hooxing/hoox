@@ -40,9 +40,20 @@ export async function attachTimings(samples, database, observations) {
       const retries = row?.attempts
         ?.slice(1)
         .map((attempt, index) => difference(attempt.claimedAt, row.attempts[index].finishedAt));
+      const latestReadyToFirstClaim = difference(
+        row?.attempts?.[0]?.claimedAt,
+        row?.dispatchLatestReadyAt,
+      );
+      const firstClaimUsedLatestDispatch =
+        latestReadyToFirstClaim !== null && latestReadyToFirstClaim >= 0;
       sample.databaseTimingsMs = {
         threadQueue: difference(row?.activatedAt, row?.queuedAt),
         dispatchToFirstClaim: difference(row?.attempts?.[0]?.claimedAt, row?.dispatchReadyAt),
+        latestReadyToFirstClaim: firstClaimUsedLatestDispatch ? latestReadyToFirstClaim : null,
+        firstReadyToLatestReady:
+          firstClaimUsedLatestDispatch && row.dispatchAttempts > 1
+            ? difference(row.dispatchLatestReadyAt, row.dispatchReadyAt)
+            : null,
         firstClaimToFirstEventCommit: difference(
           row?.firstEventCommittedAt,
           row?.attempts?.[0]?.claimedAt,
@@ -52,6 +63,10 @@ export async function attachTimings(samples, database, observations) {
         runCreatedToTerminal: difference(sample.terminalAt, row?.createdAt),
         betweenAttempts: retries ?? [],
       };
+      sample.dispatchAttempts = row?.dispatchAttempts ?? null;
+      sample.claimFailures = events
+        .filter(({ kind }) => kind === "claim_failure")
+        .map(({ reason }) => reason);
       const models = events
         .filter((event) => event.kind === "model")
         .sort((a, b) => a.startMs - b.startMs);

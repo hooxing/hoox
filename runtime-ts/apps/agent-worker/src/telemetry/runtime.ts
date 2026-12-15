@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   Api,
   AssistantMessage,
+  AssistantMessageEvent,
+  AssistantMessageEventStream,
   Context,
   Model,
   Models,
@@ -13,8 +15,8 @@ import {
   type Span,
   SpanKind,
   SpanStatusCode,
-  trace,
   type Tracer,
+  trace,
 } from "@opentelemetry/api";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
@@ -25,20 +27,30 @@ import {
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
 import type { ExecutionScope, RuntimeEventV1, RuntimeMutation } from "../ports.js";
+import type { RunPhaseTimingDiagnosticRecord } from "../run-phase-diagnostics.js";
+import type { RunStartupTimingDiagnosticRecord } from "../run-startup-diagnostics.js";
 import type { RunWorkerResult } from "../run-worker.js";
 import type { TelemetryConfiguration } from "./configuration.js";
 import {
+  CONTENT_MAX_BYTES,
   captureModelInput,
   captureModelOutput,
-  CONTENT_MAX_BYTES,
   encodeContent,
   encodeToolResult,
 } from "./content.js";
+import { workerObservations } from "./observations.js";
 import { createOtlpExporters, EXPORT_TIMEOUT_MS, type TelemetryExporters } from "./otlp.js";
 
 const SERVICE = "hoox-agent-worker";
 const MAX_ACTIVE_TOOLS = 128;
 const SHUTDOWN_TIMEOUT_MS = 3000;
+const sandboxToolErrors = new Set([
+  "EXEC_TIMEOUT",
+  "EXEC_UNAVAILABLE",
+  "READ_UNAVAILABLE",
+  "EDIT_UNAVAILABLE",
+  "WRITE_UNAVAILABLE",
+]);
 
 type Result = "success" | "failure" | "unknown";
 type TerminalRun = "succeeded" | "failed" | "cancelled";
@@ -58,7 +70,7 @@ interface Attempt {
 }
 
 export function createWorkerTelemetry(
-  configuration: TelemetryConfiguration,
+  configuration: TelemetryConfiguration | undefined,
   exporters?: TelemetryExporters,
 ): WorkerTelemetry {
   return new WorkerTelemetry(configuration, exporters);
@@ -75,48 +87,59 @@ export class WorkerTelemetry {
   readonly #attemptCount;
   readonly #attemptDuration;
   readonly #modelDuration;
+  readonly #firstText;
+  readonly #stageDuration;
+  readonly #saturation;
   readonly #inputTokens;
   readonly #outputTokens;
   readonly #unsent;
   readonly contentEnabled: boolean;
 
-  constructor(configuration: TelemetryConfiguration, exporters?: TelemetryExporters) {
+  constructor(configuration: TelemetryConfiguration | undefined, exporters?: TelemetryExporters) {
     const resource = resourceFromAttributes({ "service.name": SERVICE });
-    const { traces, metrics } =
+    const sinks =
       exporters ??
-      createOtlpExporters(configuration, (signal, reason, count) => {
-        this.#unsent.add(count, {
-          signal,
-          reason,
-          unit: signal === "traces" ? "span" : reason === "rejected" ? "data_point" : "batch",
-        });
-      });
+      (configuration === undefined
+        ? undefined
+        : createOtlpExporters(configuration, (signal, reason, count) => {
+            this.#unsent.add(count, {
+              signal,
+              reason,
+              unit: signal === "traces" ? "span" : reason === "rejected" ? "data_point" : "batch",
+            });
+          }));
     this.#meterProvider = new MeterProvider({
       resource,
-      readers: [
-        new PeriodicExportingMetricReader({
-          exporter: metrics,
-          exportIntervalMillis: 15_000,
-          exportTimeoutMillis: EXPORT_TIMEOUT_MS + 200,
-        }),
-      ],
+      readers:
+        sinks === undefined
+          ? []
+          : [
+              new PeriodicExportingMetricReader({
+                exporter: sinks.metrics,
+                exportIntervalMillis: 15_000,
+                exportTimeoutMillis: EXPORT_TIMEOUT_MS + 200,
+              }),
+            ],
     });
     this.#tracerProvider = new TracerProvider({
       resource,
       sampler: new ParentBasedSampler({
-        root: new TraceIdRatioBasedSampler(configuration.sampleRate),
+        root: new TraceIdRatioBasedSampler(configuration?.sampleRate ?? 0),
       }),
       spanLimits: { attributeValueLengthLimit: CONTENT_MAX_BYTES },
-      spanProcessors: [
-        new BatchSpanProcessor({
-          exporter: traces,
-          maxQueueSize: 1024,
-          maxExportBatchSize: 64,
-          scheduledDelayMillis: 1000,
-          exportTimeoutMillis: EXPORT_TIMEOUT_MS + 200,
-          selfObsMeterProvider: this.#meterProvider,
-        }),
-      ],
+      spanProcessors:
+        sinks === undefined
+          ? []
+          : [
+              new BatchSpanProcessor({
+                exporter: sinks.traces,
+                maxQueueSize: 1024,
+                maxExportBatchSize: 64,
+                scheduledDelayMillis: 1000,
+                exportTimeoutMillis: EXPORT_TIMEOUT_MS + 200,
+                selfObsMeterProvider: this.#meterProvider,
+              }),
+            ],
     });
     this.#tracer = this.#tracerProvider.getTracer(SERVICE);
     const meter = this.#meterProvider.getMeter(SERVICE);
@@ -135,6 +158,9 @@ export class WorkerTelemetry {
         ],
       },
     });
+    this.#firstText = meter.createHistogram("hoox.model.first_text.duration", { unit: "s" });
+    this.#stageDuration = meter.createHistogram("hoox.run.stage.duration", { unit: "s" });
+    this.#saturation = meter.createCounter("hoox.run.saturation", { unit: "{error}" });
     this.#inputTokens = meter.createCounter("gen_ai.client.inference.usage.input_tokens", {
       unit: "{token}",
     });
@@ -142,7 +168,67 @@ export class WorkerTelemetry {
       unit: "{token}",
     });
     this.#unsent = meter.createCounter("hoox.otel.export.unsent");
-    this.contentEnabled = configuration.contentEnabled;
+    this.contentEnabled = configuration?.contentEnabled === true;
+  }
+
+  recordPhase(record: RunPhaseTimingDiagnosticRecord): void {
+    this.#recordStage(
+      record.context,
+      "execution",
+      record.phase,
+      record.durationMs,
+      Date.parse(record.startedAt),
+      record.status,
+      record.sandboxSource,
+    );
+  }
+
+  recordStartup(record: RunStartupTimingDiagnosticRecord): void {
+    this.#recordStage(
+      record.context,
+      "startup",
+      "total",
+      record.totalDurationMs,
+      Date.parse(record.observedAt) - record.totalDurationMs,
+    );
+    for (const span of record.spans)
+      this.#recordStage(record.context, "startup", span.phase, span.durationMs);
+  }
+
+  #recordStage(
+    scope: { readonly runId: string; readonly attemptId: string },
+    group: "startup" | "execution",
+    phase: string,
+    durationMs: number,
+    startMs?: number,
+    outcome?: string,
+    sandboxSource?: RunPhaseTimingDiagnosticRecord["sandboxSource"],
+  ): void {
+    const attempt = this.#current(scope.attemptId);
+    const labels = {
+      "hoox.stage.group": group,
+      "hoox.stage.name": phase,
+      ...(outcome === undefined ? {} : { "hoox.outcome": outcome }),
+      ...(sandboxSource === undefined ? {} : { "hoox.sandbox.source": sandboxSource }),
+    };
+    this.#stageDuration.record(durationMs / 1000, labels);
+    attempt?.span.addEvent("hoox.run.stage", {
+      ...labels,
+      "hoox.duration_ms": durationMs,
+      ...(startMs === undefined ? {} : { "hoox.started_at_ms": startMs }),
+    });
+    if (workerObservations.hasSubscribers)
+      workerObservations.publish({
+        kind: "stage",
+        runId: scope.runId,
+        attemptId: scope.attemptId,
+        group,
+        phase,
+        durationMs,
+        startMs,
+        outcome,
+        sandboxSource,
+      });
   }
 
   async runAttempt(
@@ -224,15 +310,42 @@ export class WorkerTelemetry {
     if (!attempt) return;
     if (runStatus === "succeeded" || runStatus === "failed" || runStatus === "cancelled")
       attempt.terminal = runStatus;
-    if (!attempt.tools) return;
     safely(() => {
       for (const event of events) {
-        if (event.kind !== "agent_event") continue;
-        const tool = event.payload;
-        if (tool.type !== "tool.started" && tool.type !== "tool.completed") continue;
         // 幂等读回仍可确认首次提交；已经观察过的序号不可再次生成 Span。
         if (event.sequence <= attempt.lastToolSequence) continue;
         attempt.lastToolSequence = event.sequence;
+        if (
+          event.kind === "attempt_state_changed" &&
+          event.payload.stage === "finished" &&
+          "code" in event.payload &&
+          typeof event.payload.code === "string" &&
+          event.payload.code.startsWith("SANDBOX_")
+        ) {
+          this.#saturation.add(1, { "hoox.reason": "sandbox_error" });
+          if (workerObservations.hasSubscribers)
+            workerObservations.publish({
+              kind: "sandbox_error",
+              runId: attempt.attributes["hoox.run.id"],
+            });
+        }
+        if (event.kind !== "agent_event") continue;
+        const tool = event.payload;
+        if (tool.type !== "tool.started" && tool.type !== "tool.completed") continue;
+        if (
+          tool.type === "tool.completed" &&
+          tool.isError &&
+          tool.failure !== undefined &&
+          sandboxToolErrors.has(tool.failure.code)
+        ) {
+          this.#saturation.add(1, { "hoox.reason": "sandbox_tool_error" });
+          if (workerObservations.hasSubscribers)
+            workerObservations.publish({
+              kind: "sandbox_tool_error",
+              runId: attempt.attributes["hoox.run.id"],
+            });
+        }
+        if (!attempt.tools) continue;
         if (tool.type === "tool.started") {
           const state = this.#tool(attempt, tool.callId);
           if (!state) {
@@ -319,14 +432,15 @@ export class WorkerTelemetry {
     this.#instrumented.add(runtime);
   }
 
-  #observeModel<T extends { result(): Promise<AssistantMessage> }>(
+  #observeModel(
     model: Model<Api>,
     context: Context,
-    invoke: () => T,
-  ): T {
+    invoke: () => AssistantMessageEventStream,
+  ): AssistantMessageEventStream {
     const attempt = this.#current();
     if (!attempt) return invoke();
     const startedAt = performance.now();
+    let firstTextMs: number | undefined;
     const attributes = {
       "gen_ai.operation.name": "chat",
       "gen_ai.provider.name": model.provider,
@@ -350,7 +464,7 @@ export class WorkerTelemetry {
       }
       return child;
     });
-    const settle = (message?: AssistantMessage) => {
+    const settle = (message?: AssistantMessage, failure?: unknown) => {
       if (attempt.closed) return;
       const outcome: Result =
         message === undefined || message.stopReason === "aborted"
@@ -364,7 +478,26 @@ export class WorkerTelemetry {
         ...(responseModel === undefined ? {} : { "gen_ai.response.model": responseModel }),
         ...(outcome === "success" ? {} : { "error.type": outcome }),
       };
-      this.#modelDuration.record((performance.now() - startedAt) / 1000, labels);
+      const durationMs = performance.now() - startedAt;
+      const saturation = modelSaturation(message?.errorMessage ?? failure);
+      this.#modelDuration.record(durationMs / 1000, labels);
+      if (saturation !== undefined) this.#saturation.add(1, { "hoox.reason": saturation });
+      if (firstTextMs !== undefined) {
+        this.#firstText.record(firstTextMs / 1000, attributes);
+        span?.setAttribute("hoox.model.first_text_ms", firstTextMs);
+      }
+      if (saturation !== undefined) span?.setAttribute("hoox.reason", saturation);
+      if (workerObservations.hasSubscribers)
+        workerObservations.publish({
+          kind: "model",
+          runId: attempt.attributes["hoox.run.id"],
+          attemptId: attempt.id,
+          startMs: performance.timeOrigin + startedAt,
+          durationMs,
+          firstTextMs,
+          outcome,
+          saturation,
+        });
       if (message !== undefined) {
         const { usage } = message;
         // Pi 的 input 不含缓存命中与写入，GenAI input_tokens 包含所有输入 Token。
@@ -395,19 +528,29 @@ export class WorkerTelemetry {
         finish(span, outcome);
       }
     };
-    let stream: T;
+    let stream: AssistantMessageEventStream;
     try {
       stream = invoke();
     } catch (error) {
-      safely(() => settle());
+      safely(() => settle(undefined, error));
       throw error;
     }
-    // 只旁听最终结果，不消费事件流或改变 Provider 异常传播。
+    // Pi 流只有一个消费者。在 Provider 推送解析事件时计时，随后原样转交。
+    safely(() => {
+      const push = stream.push;
+      stream.push = (event: AssistantMessageEvent) => {
+        if (firstTextMs === undefined && event.type === "text_delta" && event.delta.length > 0) {
+          firstTextMs = performance.now() - startedAt;
+          stream.push = push;
+        }
+        push.call(stream, event);
+      };
+    });
     safely(
       () =>
         void stream.result().then(
           (message) => safely(() => settle(message)),
-          () => safely(() => settle()),
+          (error) => safely(() => settle(undefined, error)),
         ),
     );
     return stream;
@@ -462,6 +605,22 @@ function finish(span: Span, result: Result): void {
     span.setStatus({ code: SpanStatusCode.ERROR });
   }
   span.end();
+}
+
+function modelSaturation(error: unknown): "provider_429" | "provider_quota" | undefined {
+  const message = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  if (
+    /\b(?:insufficient[_ ](?:quota|balance)|quota[_ ]exceeded|resource[_ ]exhausted)\b/iu.test(
+      message,
+    )
+  )
+    return "provider_quota";
+  if (
+    (typeof error === "object" && error !== null && "status" in error && error.status === 429) ||
+    /\b429\b|\brate[_ ]limit(?:ed|[_ ]exceeded)?\b|\btoo many requests\b/iu.test(message)
+  )
+    return "provider_429";
+  return undefined;
 }
 
 function safely<T>(action: () => T): T | undefined {

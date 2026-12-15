@@ -146,13 +146,15 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 | 变量 | 默认值 | 约束 |
 | --- | --- | --- |
-| `OTEL_EXPORT_ENABLED` | `false` | 为 `true` 才加载遥测 SDK，启用 Span 和指标导出。 |
+| `OTEL_EXPORT_ENABLED` | `false` | 为 `true` 启用 Span 和指标导出。 |
 | `OTEL_EXPORT_ENDPOINT` | 无 | 启用时必填。填写 OTLP/HTTP 基地址，可带路径前缀，Worker 追加 `/v1/traces` 和 `/v1/metrics`。不允许 URL 凭据、查询参数或 fragment；跨不可信网络使用 HTTPS。 |
 | `OTEL_EXPORT_HEADERS` | 空 | 可选 JSON 对象，键和值为 HTTP header 名和值，如 `{"Authorization":"Bearer replace-me"}`。两种信号共享请求头；实际凭据仅存于部署秘密，不写入 URL、日志或错误。 |
 | `OTEL_EXPORT_SAMPLE_RATE` | `1` | `0` 到 `1` 的小数。按 Attempt 对整条追踪采样；`0` 只发指标。指标不采样。 |
 | `OTEL_EXPORT_CONTENT_ENABLED` | `false` | 仅对采样到的 Span 生效。开启前按租户敏感数据要求确认后端访问控制和保留期。 |
 
 仅支持 OTLP/HTTP protobuf，不读取 SDK 的 `OTEL_EXPORTER_OTLP_*` 环境变量。后端需要不同的信号路由或凭据时，由部署方的 Collector 分流。
+
+Worker 导出启动与执行阶段耗时 `hoox.run.stage.duration`、上游首正文耗时 `hoox.model.first_text.duration` 及饱和事件计数 `hoox.run.saturation`。阶段标签包含固定阶段名、结果和适用的沙箱来源。首正文取 Provider 解析后的首个非空文本增量。饱和事件使用固定原因值，覆盖模型限流、配额、沙箱终态错误和沙箱工具错误。以上指标与 `MODEL_WIRE_TRACE_ENABLED`、`OTEL_EXPORT_CONTENT_ENABLED` 分别控制，指标无需启用正文采集。
 
 ## Production 秘密矩阵
 

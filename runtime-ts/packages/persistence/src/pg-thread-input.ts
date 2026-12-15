@@ -230,7 +230,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
           }
 
           const thread = await client.query<{ readonly status: string }>(
-            `SELECT status FROM threads WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
+            `SELECT status FROM threads WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`,
             [input.scope.tenantId, input.thread.id],
           );
           if (thread.rows[0]?.status !== "active") return { outcome: "parent_inactive" } as const;

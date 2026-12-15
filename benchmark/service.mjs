@@ -1,3 +1,4 @@
+import { subscribe } from "node:diagnostics_channel";
 import {
   describeRedactedStartupError,
   runServiceProcessMain,
@@ -10,6 +11,30 @@ const entries = {
   scheduler: ["scheduler", "Scheduler"],
 };
 const [app, type] = entries[name];
+const observations = [];
+function flush() {
+  if (observations.length > 0 && process.connected)
+    process.send({ observations: observations.splice(0) }, () => {});
+}
+function record(observation) {
+  observations.push(observation);
+  if (observations.length >= 256) flush();
+}
+subscribe("hoox.postgres.pool", (observation) => record({ kind: "pool", ...observation }));
+if (name === "worker") {
+  subscribe("hoox.worker.observation", record);
+  subscribe("hoox.postgres.run-claim", (observation) =>
+    record({ kind: "claim_failure", ...observation }),
+  );
+}
+setInterval(flush, 50).unref();
+process.on("message", (message) => {
+  if (!Number.isSafeInteger(message?.checkpoint)) return;
+  flush();
+  if (process.connected) process.send({ checkpoint: message.checkpoint }, () => {});
+});
+process.channel?.unref();
+
 const entry = await import(`../runtime-ts/apps/${app}/dist/process-entry.js`);
 
 await runServiceProcessMain({

@@ -4,11 +4,86 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, it } from "vitest";
-import { createPublicClient, runStep, sseFrames } from "./load-driver.mjs";
+import { createPublicClient, observationKeys, runStep, sseFrames } from "./load-driver.mjs";
 import { modelId, startMockOpenAi } from "./mock-openai.mjs";
 import { serve } from "./mock-server.mjs";
+import { attachTimings, intervalUnionMs } from "./observations.mjs";
 import { distribution, writeReport } from "./report.mjs";
 import { startSandboxStandIn } from "./sandbox-standin.mjs";
+
+it("按观测事件的 Attempt 和序号关联提交时间，逐 Run 扣除重叠的模型和工具时间", async () => {
+  const sample = {
+    startedAt: new Date(1_000).toISOString(),
+    terminalAt: new Date(1_490).toISOString(),
+    timingsMs: { firstTextDeltaMs: 230, terminalMs: 500 },
+    [observationKeys]: {
+      runId: "local-run",
+      firstEvent: ["local-attempt", 0, 1070],
+      firstText: ["local-attempt", 3, 1230],
+    },
+  };
+  const database = {
+    async runFacts(targets) {
+      expect(targets).toEqual([
+        {
+          runId: "local-run",
+          firstEventAttempt: "local-attempt",
+          firstEventSequence: 0,
+          firstTextAttempt: "local-attempt",
+          firstTextSequence: 3,
+        },
+      ]);
+      return [
+        {
+          runId: "local-run",
+          createdAt: 1010,
+          queuedAt: 1010,
+          activatedAt: 1015,
+          dispatchReadyAt: 1015,
+          dispatchAttempts: 2,
+          dispatchLatestReadyAt: 1025,
+          attempts: [{ id: "local-attempt", claimedAt: 1030 }],
+          firstEventCommittedAt: 1062,
+          firstTextCommittedAt: 1215,
+        },
+      ];
+    },
+  };
+  const model = {
+    kind: "model",
+    attemptId: "local-attempt",
+    startMs: 1100,
+    durationMs: 300,
+    firstTextMs: 100,
+  };
+  const tool = {
+    kind: "stage",
+    attemptId: "local-attempt",
+    group: "execution",
+    phase: "tool_execute",
+    startMs: 1350,
+    durationMs: 110,
+  };
+  const abortedClaim = { kind: "claim_failure", reason: "serialization_failure" };
+  await attachTimings([sample], database, new Map([["local-run", [model, tool, abortedClaim]]]));
+  expect(sample).toMatchObject({ dispatchAttempts: 2, claimFailures: ["serialization_failure"] });
+  expect(sample.databaseTimingsMs).toMatchObject({
+    threadQueue: 5,
+    dispatchToFirstClaim: 15,
+    firstReadyToLatestReady: 10,
+    latestReadyToFirstClaim: 5,
+    firstClaimToFirstEventCommit: 32,
+    firstPersistedEventToClient: 8,
+    firstPersistedTextToClient: 15,
+  });
+  expect(sample.systemTimingsMs).toEqual({
+    toFirstText: 130,
+    toTerminal: 200,
+    toTerminalExcludingToolAndSandbox: 140,
+  });
+  expect(intervalUnionMs([model, tool], 1200, 1380)).toBe(180);
+  expect(JSON.stringify(sample)).not.toMatch(/local-(?:run|attempt)/u);
+});
 
 it("按请求顺序注入 429、503 和断流，后续回复恢复固定分片", async () => {
   const mock = await startMockOpenAi({

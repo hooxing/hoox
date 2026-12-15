@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import {
   assertRunPersonalizationSnapshot,
   digestCanonical,
@@ -95,6 +96,7 @@ export interface PgRunWorkerStateOptions {
 }
 
 const mutationSerializableRetryDelaysMs = Object.freeze([5, 15, 45]);
+const claimObservations = channel("hoox.postgres.run-claim");
 // 权限消费最多两次 10 秒截止事务，明确回滚重试与 COMMIT 未知确认共用同一上限。
 const permitConsumptionRetryDelaysMs = Object.freeze([0]);
 
@@ -1428,7 +1430,17 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         },
         { isolationLevel: "SERIALIZABLE" },
       );
-    } catch {
+    } catch (error) {
+      if (claimObservations.hasSubscribers) {
+        const reason = isPgErrorCode(error, "40001")
+          ? "serialization_failure"
+          : isPgErrorCode(error, "40P01")
+            ? "deadlock"
+            : error instanceof TransactionCommitUnknownError
+              ? "commit_unknown"
+              : "unavailable";
+        claimObservations.publish({ runId: input.scope.runId, reason });
+      }
       return { outcome: "unavailable" };
     }
   }

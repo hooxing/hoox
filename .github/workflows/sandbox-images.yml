@@ -136,7 +136,7 @@ jobs:
           path: ${{ runner.temp }}/sandbox-images
           merge-multiple: true
 
-      - name: 核对摘要并载入待发布镜像
+      - name: 核对摘要并解压待发布镜像
         id: images
         shell: bash
         env:
@@ -145,9 +145,22 @@ jobs:
           [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           archive="$RUNNER_TEMP/sandbox-images/sandbox-images.tar.zst"
           printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | sha256sum --check --strict
-          docker load --input "$archive"
-          docker image inspect hoox-office-base:ci hoox-office-browser:ci >/dev/null
+          zstd -d "$archive" -o "$RUNNER_TEMP/sandbox-images/images.tar"
           printf 'tag=%s\n' "${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
 
-      - name: 验证交接后的双版镜像仍通过断网冒烟
-        run: bash deploy/sandbox/smoke/smoke-images.sh ci
+      - name: 将已验收的镜像交接到作业专用本地仓库
+        shell: bash
+        run: |
+          cid="$(docker run --rm -d -p 127.0.0.1:5000:5000 registry:2.8.3)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          curl --retry 10 --retry-connrefused --fail --silent http://127.0.0.1:5000/v2/ >/dev/null
+          archive="$RUNNER_TEMP/sandbox-images/images.tar"
+          for variant in base browser; do
+            image="hoox-office-$variant"
+            remote="127.0.0.1:5000/$image:ci"
+            skopeo copy --dest-tls-verify=false --digestfile "$RUNNER_TEMP/pushed-digest" \
+              "docker-archive:$archive:$image:ci" "docker://$remote"
+            digest="$(cat "$RUNNER_TEMP/pushed-digest")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            skopeo inspect --raw --tls-verify=false "docker://127.0.0.1:5000/$image@$digest" >/dev/null
+          done

@@ -158,26 +158,32 @@ export class PgWorkerTenantAssignments {
       throw new TypeError("Worker Tenant assignment limit 无效");
     }
     try {
+      // RETURNING 不保证候选顺序，使用更新前的排序键显式排列返回结果。
       const claimed = await this.pools.coordinator.query<QueryResultRow>(
         `WITH selected AS (
            SELECT tenant_id,
-                  (state='claimed' AND lease_expires_at<clock_timestamp()) AS was_expired
+                  state='claimed' AS was_expired,
+                  CASE WHEN state='ready' THEN next_attempt_at ELSE lease_expires_at END AS eligible_at,
+                  updated_at
              FROM worker_tenant_assignments
             WHERE (state='ready' AND next_attempt_at<=clock_timestamp())
                OR (state='claimed' AND lease_expires_at<clock_timestamp())
-            ORDER BY CASE WHEN state='claimed' AND lease_expires_at<clock_timestamp() THEN 0 ELSE 1 END,
-                     CASE WHEN state='ready' THEN next_attempt_at ELSE lease_expires_at END,
-                     updated_at,tenant_id
+            ORDER BY was_expired DESC,eligible_at,updated_at,tenant_id
             LIMIT $3 FOR UPDATE SKIP LOCKED
+         ), claimed AS (
+           UPDATE worker_tenant_assignments assignment
+              SET state='claimed',generation=assignment.generation+1,
+                  claim_token=gen_random_uuid()::text,claimed_by=$1,
+                  lease_expires_at=clock_timestamp()+($2::bigint * interval '1 millisecond'),
+                  updated_at=clock_timestamp()
+             FROM selected
+            WHERE assignment.tenant_id=selected.tenant_id
+            RETURNING assignment.tenant_id,assignment.generation,assignment.claim_token,
+                      selected.was_expired,selected.eligible_at,selected.updated_at
          )
-         UPDATE worker_tenant_assignments assignment
-            SET state='claimed',generation=assignment.generation+1,
-                claim_token=gen_random_uuid()::text,claimed_by=$1,
-                lease_expires_at=clock_timestamp()+($2::bigint * interval '1 millisecond'),
-                updated_at=clock_timestamp()
-           FROM selected
-          WHERE assignment.tenant_id=selected.tenant_id
-          RETURNING assignment.tenant_id,assignment.generation,assignment.claim_token,selected.was_expired`,
+         SELECT tenant_id,generation,claim_token,was_expired
+           FROM claimed
+          ORDER BY was_expired DESC,eligible_at,updated_at,tenant_id`,
         [workerId, leaseMilliseconds, input.limit],
       );
       return Object.freeze(

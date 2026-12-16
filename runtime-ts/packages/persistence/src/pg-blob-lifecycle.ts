@@ -521,6 +521,38 @@ export class PgBlobLifecycleRepository
     }
   }
 
+  async createTraceCommit(initial: BlobCommitSnapshot): Promise<BlobCommitSnapshot | undefined> {
+    assertCommitSnapshot(initial);
+    if (
+      !/^trace-[a-f0-9]{64}$/u.test(initial.operationId) ||
+      initial.expectedPurpose !== "trace" ||
+      initial.status !== "upload_pending" ||
+      initial.version !== 0
+    )
+      throw new TypeError("轨迹对象初始状态无效");
+    try {
+      return await withTenantTransaction(this.pool, initial.scope, async (client) => {
+        const result = await client.query<CommitRow>(
+          `INSERT INTO blob_commits(tenant_id, operation_id, status, version, snapshot)
+           VALUES ($1, $2, $3, $4, $5::jsonb)
+           ON CONFLICT (tenant_id, operation_id) DO NOTHING
+           RETURNING tenant_id, operation_id, status, version, snapshot`,
+          [
+            initial.scope.tenantId,
+            initial.operationId,
+            initial.status,
+            initial.version,
+            serializeSnapshot(initial),
+          ],
+        );
+        const row = result.rows[0];
+        return row === undefined ? undefined : mapCommit(row);
+      });
+    } catch (error) {
+      throw mapBlobPersistenceError(error, "登记轨迹对象");
+    }
+  }
+
   async create(snapshot: BlobCommitSnapshot): Promise<void> {
     assertCommitSnapshot(snapshot);
     try {

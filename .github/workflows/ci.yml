@@ -371,6 +371,29 @@ jobs:
           DATABASE_MIGRATOR_ROLE: m4_ci_migrator
         run: node scripts/integration-suites.mjs run postgres-runtime-recovery
 
+      - name: 运行 M4 真实 PostgreSQL 黑盒 Gate
+        if: ${{ matrix.shard == 'platform' }}
+        env:
+          RUN_PG_RUN_WORKER_INTEGRATION: "true"
+          M4_PREPROVISIONED_DATABASE: "true"
+          M4_DATABASE_ADMIN_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_BOOTSTRAP_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_WORKER_COORDINATOR_URL: postgresql://m4_ci_worker_coordinator:ci-worker-coordinator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_TRAJECTORY_DIRECTORY_URL: postgresql://m4_ci_trajectory_directory:ci-trajectory-directory-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_RUNTIME_ROLE: m4_ci_runtime
+          DATABASE_MIGRATOR_ROLE: m4_ci_migrator
+          DATABASE_SKILL_PUBLISHER_ROLE: m4_ci_skill_publisher
+          DATABASE_WORKER_COORDINATOR_ROLE: m4_ci_worker_coordinator
+          DATABASE_TRAJECTORY_DIRECTORY_ROLE: m4_ci_trajectory_directory
+          DATABASE_TEAM_COORDINATOR_ROLE: m4_ci_team_coordinator
+          DATABASE_ADMIN_CONTROL_ROLE: m4_ci_admin_control
+          DATABASE_WEBHOOK_DISPATCHER_ROLE: m4_ci_webhook_dispatcher
+          WEBHOOK_DISPATCHER_DATABASE_URL: postgresql://m4_ci_webhook_dispatcher:ci-webhook-dispatcher-placeholder-password@127.0.0.1:5432/agent_runtime_ci
+          DATABASE_SCHEMA: m4_ci_runtime_schema
+        # M4 独立清理运行时依赖的 dist，以此回归验证黑盒不依赖其他 Job 或缓存遗留。
+        run: pnpm test:integration:m4:clean
+
       - name: 验证独立 Worker 进程中断与跨进程接管
         if: ${{ matrix.shard == 'worker' }}
         env:
@@ -436,29 +459,6 @@ jobs:
             ${{ runner.temp }}/benchmark-smoke/runs.ndjson
             ${{ runner.temp }}/benchmark-smoke/summary.json
             ${{ runner.temp }}/benchmark-smoke/report.md
-
-      - name: 运行 M4 真实 PostgreSQL 黑盒 Gate
-        if: ${{ matrix.shard == 'worker' }}
-        env:
-          RUN_PG_RUN_WORKER_INTEGRATION: "true"
-          M4_PREPROVISIONED_DATABASE: "true"
-          M4_DATABASE_ADMIN_URL: postgresql://hooxing:ci-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-          DATABASE_BOOTSTRAP_URL: postgresql://m4_ci_migrator:ci-migrator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-          DATABASE_URL: postgresql://m4_ci_runtime:ci-runtime-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-          DATABASE_WORKER_COORDINATOR_URL: postgresql://m4_ci_worker_coordinator:ci-worker-coordinator-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-          DATABASE_TRAJECTORY_DIRECTORY_URL: postgresql://m4_ci_trajectory_directory:ci-trajectory-directory-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-          DATABASE_RUNTIME_ROLE: m4_ci_runtime
-          DATABASE_MIGRATOR_ROLE: m4_ci_migrator
-          DATABASE_SKILL_PUBLISHER_ROLE: m4_ci_skill_publisher
-          DATABASE_WORKER_COORDINATOR_ROLE: m4_ci_worker_coordinator
-          DATABASE_TRAJECTORY_DIRECTORY_ROLE: m4_ci_trajectory_directory
-          DATABASE_TEAM_COORDINATOR_ROLE: m4_ci_team_coordinator
-          DATABASE_ADMIN_CONTROL_ROLE: m4_ci_admin_control
-          DATABASE_WEBHOOK_DISPATCHER_ROLE: m4_ci_webhook_dispatcher
-          WEBHOOK_DISPATCHER_DATABASE_URL: postgresql://m4_ci_webhook_dispatcher:ci-webhook-dispatcher-placeholder-password@127.0.0.1:5432/agent_runtime_ci
-          DATABASE_SCHEMA: m4_ci_runtime_schema
-        # M4 独立清理运行时依赖的 dist，以此回归验证黑盒不依赖其他 Job 或缓存遗留。
-        run: pnpm test:integration:m4:clean
 
   m4-required:
     name: M4 开发黑盒（Linux PostgreSQL）

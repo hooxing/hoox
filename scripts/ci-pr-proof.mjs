@@ -21,8 +21,10 @@ const mandatory = [
   "PostgreSQL 集成套件（foundation）",
   "PostgreSQL 集成套件（core-remaining）",
 ];
+const oidcJob = "Keycloak OIDC 登录与安全边界";
+const oidcLogin = "真实 Keycloak OIDC 登录端到端测试";
 
-export async function verifiedPullRequest({ repository, sha, before, get }) {
+async function verifiedPullRequest({ repository, sha, before, get, workflow, revisionJob }) {
   if (!shaPattern.test(sha) || !shaPattern.test(before)) return;
   const pulls = await get(`commits/${sha}/pulls?per_page=2`);
   if (pulls.length !== 1) return;
@@ -41,11 +43,11 @@ export async function verifiedPullRequest({ repository, sha, before, get }) {
     return;
 
   const list = await get(
-    `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=1`,
+    `actions/workflows/${workflow}/runs?event=pull_request&head_sha=${head}&per_page=1`,
   );
   const run = list.workflow_runs[0];
   if (
-    run?.path !== ".github/workflows/ci.yml" ||
+    run?.path !== `.github/workflows/${workflow}` ||
     run.event !== "pull_request" ||
     run.status !== "completed" ||
     run.conclusion !== "success" ||
@@ -64,9 +66,9 @@ export async function verifiedPullRequest({ repository, sha, before, get }) {
   );
   if (jobs.length !== count || new Set(jobs.map((job) => job.name)).size !== count) return;
   const byName = new Map(jobs.map((job) => [job.name, job]));
-  if (mandatory.some((name) => byName.get(name)?.conclusion !== "success")) return;
-  const optionalNames = Object.values(optionals);
+  const optionalNames = workflow === "ci.yml" ? Object.values(optionals) : [];
   if (
+    byName.get(revisionJob)?.conclusion !== "success" ||
     jobs.some(
       (job) =>
         job.status !== "completed" ||
@@ -82,11 +84,11 @@ export async function verifiedPullRequest({ repository, sha, before, get }) {
       workflow.path === `${repository}/.github/workflows/ci-tested-revision.yml@${workflow.sha}` &&
       workflow.ref === ref,
   );
-  if (used?.length !== 1 || byName.get("PR 实测版本 / 核对实测提交")?.conclusion !== "success")
-    return;
+  if (used?.length !== 1) return;
   const tested = used[0].sha;
   if (!shaPattern.test(tested)) return;
   const merge = await get(`git/commits/${tested}`);
+  // 代码树同时约束执行的场景脚本、工作流和本地复用工作流版本。
   if (
     merge.sha !== tested ||
     merge.parents.length !== 2 ||
@@ -96,11 +98,33 @@ export async function verifiedPullRequest({ repository, sha, before, get }) {
   )
     return;
 
+  return { runId: run.id, pull: pr.number, tested, tree: merged.tree.sha, byName };
+}
+
+async function mainPushWorkflowProof(env, get, workflow, revisionJob) {
+  if (env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_REF !== "refs/heads/main") return;
+  try {
+    return await verifiedPullRequest({
+      repository: env.GITHUB_REPOSITORY,
+      sha: env.GITHUB_SHA,
+      before: env.CI_PUSH_BEFORE,
+      get,
+      workflow,
+      revisionJob,
+    });
+  } catch {
+    // 包括权限、限流、超时和响应格式异常。不得把缺少证据当作检查已通过。
+    console.log("无法核对 PR 运行证据，本次执行完整 CI");
+  }
+}
+
+export async function mainPushProof(env, get) {
+  const result = await mainPushWorkflowProof(env, get, "ci.yml", "PR 实测版本 / 核对实测提交");
+  if (!result) return;
+  const { byName, ...proof } = result;
+  if (mandatory.some((name) => byName.get(name)?.conclusion !== "success")) return;
   return {
-    runId: run.id,
-    pull: pr.number,
-    tested,
-    tree: merged.tree.sha,
+    ...proof,
     missing: Object.fromEntries(
       Object.entries(optionals).map(([key, name]) => [
         key,
@@ -110,25 +134,29 @@ export async function verifiedPullRequest({ repository, sha, before, get }) {
   };
 }
 
-export async function mainPushProof(env, get) {
-  if (env.GITHUB_EVENT_NAME !== "push" || env.GITHUB_REF !== "refs/heads/main") return;
-  try {
-    return await verifiedPullRequest({
-      repository: env.GITHUB_REPOSITORY,
-      sha: env.GITHUB_SHA,
-      before: env.CI_PUSH_BEFORE,
-      get,
-    });
-  } catch {
-    // 包括权限、限流、超时和响应格式异常。不得把缺少证据当作检查已通过。
-    console.log("无法核对 PR 运行证据，本次执行完整 CI");
+export async function mainPushOidcProof(env, get) {
+  const result = await mainPushWorkflowProof(
+    env,
+    get,
+    "custom-oidc-e2e.yml",
+    "OIDC 实测版本 / 核对实测提交",
+  );
+  if (!result) return;
+  const { byName, ...proof } = result;
+  const steps = byName.get(oidcJob)?.steps;
+  if (!Array.isArray(steps)) return;
+  const login = steps.filter((step) => step?.name === oidcLogin);
+  if (login.length === 1 && login[0].status === "completed" && login[0].conclusion === "success") {
+    return proof;
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const env = process.env;
   const signal = AbortSignal.timeout(15_000);
-  const proof = await mainPushProof(env, async (path) => {
+  const oidc = process.argv[2] === "--oidc";
+  const resolveProof = oidc ? mainPushOidcProof : mainPushProof;
+  const proof = await resolveProof(env, async (path) => {
     const response = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${path}`, {
       signal,
     });
@@ -136,15 +164,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     return response.json();
   });
   if (proof) {
+    const outputs = { reuse: true, ...proof.missing };
     appendFileSync(
       env.GITHUB_OUTPUT,
-      `reuse=true\n${Object.entries(proof.missing)
-        .map(([k, v]) => `${k}=${v}`)
-        .join("\n")}\n`,
+      Object.entries(outputs)
+        .map(([k, v]) => `${k}=${v}\n`)
+        .join(""),
     );
+    const check = oidc ? "真实 OIDC 登录检查" : "CI";
+    const audit = oidc ? "" : "生产依赖审计重新运行。";
     appendFileSync(
       env.GITHUB_STEP_SUMMARY,
-      `复用 [PR #${proof.pull} 的 CI](https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${proof.runId})。实测合成提交 \`${proof.tested}\`，与 main 共享代码树 \`${proof.tree}\`。生产依赖审计重新运行。\n`,
+      `复用 [PR #${proof.pull} 的 ${check}](https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${proof.runId})。实测合成提交 \`${proof.tested}\`，与 main 共享代码树 \`${proof.tree}\`。${audit}\n`,
     );
   } else {
     appendFileSync(env.GITHUB_OUTPUT, "reuse=false\n");

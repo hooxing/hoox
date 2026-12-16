@@ -381,6 +381,30 @@ afterAll(async () => {
 });
 
 describe("Artifact PostgreSQL 持久化", () => {
+  it("SSE 在领取前不返回 Attempt，领取后空页保留 Attempt 身份", async () => {
+    const pending = runId(`artifact_pending_${unique}`);
+    const scope = { tenantId: ids.tenant, userId: ids.user };
+    await withTenantTransaction(runtime, scope, (client) =>
+      client.query(
+        `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at)
+         VALUES($1,$2,$3,'queued',clock_timestamp(),clock_timestamp())`,
+        [ids.tenant, pending, ids.thread],
+      ),
+    );
+    const page = { scope, threadId: ids.thread, after: -1, limit: 1 };
+    const queued = await experienceRepository.readEventStreamPage({ ...page, runId: pending });
+    expect(queued).toMatchObject({ outcome: "found", events: [], hasMore: false });
+    expect(queued).not.toHaveProperty("attemptId");
+    expect(
+      await experienceRepository.readEventStreamPage({ ...page, runId: ids.run }),
+    ).toMatchObject({
+      outcome: "found",
+      attemptId: ids.attempt,
+      events: [],
+      hasMore: false,
+    });
+  });
+
   it("事件读取在 Attempt 切换期间固定快照，并准确维持 limit 与 hasMore", async () => {
     const execution = await seedAdditionalExecution("event_snapshot");
     await withTenantTransaction(runtime, { tenantId: ids.tenant }, (client) =>
@@ -391,6 +415,28 @@ describe("Artifact PostgreSQL 持久化", () => {
         [ids.tenant, execution.attempt],
       ),
     );
+    const stream = {
+      scope: { tenantId: ids.tenant, userId: ids.user },
+      threadId: execution.thread,
+      runId: execution.run,
+      after: -1,
+      limit: 2,
+    };
+    expect(await experienceRepository.readEventStreamPage(stream)).toMatchObject({
+      outcome: "found",
+      attemptId: execution.attempt,
+      hasMore: false,
+      events: [{ sequence: 0 }, { sequence: 1 }],
+    });
+    expect(
+      await experienceRepository.readEventStreamPage({ ...stream, threadId: ids.thread }),
+    ).toEqual({ outcome: "not_found" });
+    expect(
+      await experienceRepository.readEventStreamPage({
+        ...stream,
+        scope: { tenantId: other.tenant, userId: other.user },
+      }),
+    ).toEqual({ outcome: "not_found" });
     const nextAttempt = `artifact_event_snapshot_next_attempt_${unique}`;
     const switchingRepository = new PgRunExperienceReadRepository(
       hookAfterLatestAttemptRead(runtime, async () => {
@@ -451,6 +497,13 @@ describe("Artifact PostgreSQL 持久化", () => {
       attemptId: nextAttempt,
       hasMore: true,
       events: [{ sequence: 0 }, { sequence: 1 }],
+    });
+    expect(await experienceRepository.readEventStreamPage(stream)).toMatchObject(latest);
+    expect(await experienceRepository.readEventStreamPage({ ...stream, after: 2 })).toMatchObject({
+      outcome: "found",
+      attemptId: nextAttempt,
+      hasMore: false,
+      events: [],
     });
     const tail = await experienceRepository.listEvents({
       scope: { tenantId: ids.tenant, userId: ids.user },

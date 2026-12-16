@@ -13,7 +13,7 @@ import { PgApiKeyRepository } from "./pg-api-keys.js";
 import { type PgBlobLifecycleOptions, PgBlobLifecycleRepository } from "./pg-blob-lifecycle.js";
 import { PgClientToolResults } from "./pg-client-tool-calls.js";
 import {
-  findRun,
+  findRunWithTenant,
   PgArchiveThreadCommand,
   PgCoreRepositories,
   PgRenamePersonalThreadCommand,
@@ -48,7 +48,7 @@ import { PgThreadInputRouting } from "./pg-thread-input.js";
 import {
   PgTeamRuntimeAccess,
   readUserAppFeatures,
-  requireTeamTenantRuntime,
+  teamRuntimeEnabled,
   UserAppFeatureDisabledError,
 } from "./pg-user-app-features.js";
 import type {
@@ -225,24 +225,60 @@ async function readAttemptEventPage(
   if (attemptId === undefined) {
     return { outcome: "found", events: [], hasMore: false } as const;
   }
-  const events = await client.query<{
-    sequence: string;
-    kind: string;
-    payload: Record<string, unknown>;
-    occurred_at: Date | string;
-  }>(
+  const events = await client.query<EventRow>(
     `SELECT sequence,kind,payload,occurred_at FROM run_events
     WHERE tenant_id=$1 AND attempt_id=$2 AND sequence>$3
     ORDER BY sequence ASC LIMIT $4`,
     [input.scope.tenantId, attemptId, input.after, input.limit + 1],
   );
-  const hasMore = events.rows.length > input.limit;
+  return mapEventPage(attemptId, events.rows, input.limit);
+}
+
+interface EventRow {
+  sequence: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  occurred_at: Date | string;
+}
+
+async function readStreamEvents(
+  client: PoolClient,
+  input: Parameters<RunExperienceReadPort["listEvents"]>[0],
+) {
+  // 无 Attempt 返回零行，已有 Attempt 的空页保留一行，供 SSE 判断是否要重置游标。
+  const { rows } = await client.query<{ attempt_id: string } & (EventRow | { sequence: null })>({
+    name: "hoox-stream-attempt-events",
+    text: `SELECT latest.attempt_id, page.sequence, page.kind, page.payload, page.occurred_at
+      FROM (
+        SELECT attempt_id FROM execution_attempts
+        WHERE tenant_id=$1 AND run_id=$2
+        ORDER BY updated_at DESC, created_at DESC, attempt_id DESC LIMIT 1
+      ) latest
+      LEFT JOIN LATERAL (
+        SELECT sequence,kind,payload,occurred_at FROM run_events
+        WHERE tenant_id=$1 AND attempt_id=latest.attempt_id AND sequence>$3
+        ORDER BY sequence LIMIT $4
+      ) page ON true
+      ORDER BY page.sequence`,
+    values: [input.scope.tenantId, input.runId, input.after, input.limit + 1],
+  });
+  const attemptId = rows[0]?.attempt_id;
+  if (attemptId === undefined) return { outcome: "found", events: [], hasMore: false } as const;
+  return mapEventPage(
+    attemptId,
+    rows.filter((row) => row.sequence !== null),
+    input.limit,
+  );
+}
+
+function mapEventPage(attemptId: string, events: EventRow[], limit: number) {
+  const hasMore = events.length > limit;
   return {
     outcome: "found",
     attemptId,
     // 只在固定的最新 Attempt 内判定 hasMore，绝不让 next cursor 跨 Attempt。
     hasMore,
-    events: events.rows.slice(0, input.limit).map((event) => ({
+    events: events.slice(0, limit).map((event) => ({
       sequence: Number(event.sequence),
       kind: event.kind,
       payload: readAttemptEventPayload(event.kind, event.payload),
@@ -302,12 +338,13 @@ export class PgRunExperienceReadRepository implements RunExperienceReadPort {
         this.pool,
         input.scope,
         async (client) => {
-          const run = await findRun(client, input.scope, input.runId);
-          if (run === undefined || run.entity.threadId !== input.threadId)
+          const found = await findRunWithTenant(client, input.scope, input.runId);
+          if (found === undefined || found.run.entity.threadId !== input.threadId)
             return { outcome: "not_found" } as const;
-          await requireTeamTenantRuntime(client, input.scope.tenantId, false);
-          const page = await readAttemptEventPage(client, input);
-          return { ...page, run: run.entity };
+          if (found.tenant.kind === "team" && !(await teamRuntimeEnabled(client, false)))
+            throw new UserAppFeatureDisabledError("teams");
+          const page = await readStreamEvents(client, input);
+          return { ...page, run: found.run.entity };
         },
         { readOnly: true, isolationLevel: "REPEATABLE READ" },
       );

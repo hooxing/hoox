@@ -316,11 +316,13 @@ describe("CI 工作流效率契约", () => {
 
     expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).toContain("schedule:");
-    expect(workflow).toContain("push:\n    branches: [main]\n    paths:");
-    expect(workflow).toContain("pull_request:\n    paths:");
+    expect(workflow).toContain("push:\n    branches: [main]\n    paths: &oidc-paths");
+    expect(workflow).toContain("pull_request:\n    paths: *oidc-paths");
     for (const requiredPath of [
       "scripts/start-development.mjs",
+      "scripts/ci-pr-proof.mjs",
       ".env.example",
+      ".github/workflows/ci-tested-revision.yml",
       "scripts/cleanup-quickstart.mjs",
       "runtime-ts/apps/admin-web/src/user-app-settings.tsx",
       "runtime-ts/packages/persistence/**",
@@ -329,6 +331,16 @@ describe("CI 工作流效率契约", () => {
     }
     expect(workflow).toContain("runs-on: ubuntu-latest");
     expect(workflow).toContain("playwright install --with-deps chromium");
+    const revision = ciJob("tested-revision", ".github/workflows/custom-oidc-e2e.yml");
+    expect(revision).toContain("if: github.event_name == 'pull_request'");
+    expect(revision).toContain("uses: ./.github/workflows/ci-tested-revision.yml");
+    const job = ciJob("keycloak-login", ".github/workflows/custom-oidc-e2e.yml");
+    const [, checkout, proof, ...e2e] = job.split(/^ {6}- name: /mu);
+    expect(checkout).toContain("actions/checkout@");
+    expect(proof).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(proof).toContain("run: node scripts/ci-pr-proof.mjs --oidc");
+    for (const step of e2e) expect(step).toContain("steps.proof.outputs.reuse != 'true'");
+    expect(e2e.join("\n")).toContain("run: node scripts/custom-oidc-e2e.mjs");
     expect(workflow).toContain(
       "cancel-in-progress: $" + "{{ github.event_name == 'pull_request' }}",
     );

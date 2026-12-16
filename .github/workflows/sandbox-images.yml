@@ -94,7 +94,7 @@ jobs:
           node deploy/sandbox/providers/e2b/build.mjs --help >/dev/null
 
       - name: 打包通过验收的办公版和浏览器版镜像
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/hooxing/ci-sandbox-transfer-trial' && github.repository == 'hooxing/hoox'
         id: archive
         shell: bash
         run: |
@@ -104,7 +104,7 @@ jobs:
           printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
 
       - name: 上传已验收的镜像包
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/hooxing/ci-sandbox-transfer-trial' && github.repository == 'hooxing/hoox'
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -114,17 +114,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  publish-e2b:
-    name: 推送沙箱镜像并注册 E2B 模板
+  verify-transfer:
+    name: 验证已验收沙箱镜像的跨作业传输
     needs: [build-and-smoke]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/hooxing/ci-sandbox-transfer-trial' && github.repository == 'hooxing/hoox'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: write
-    env:
-      IMAGE_REGISTRY: ghcr.io/hooxing
     steps:
       - name: 检出代码
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -150,61 +147,5 @@ jobs:
           docker image inspect hoox-office-base:ci hoox-office-browser:ci >/dev/null
           printf 'tag=%s\n' "${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
 
-      - name: 安装 pnpm
-        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
-        with:
-          run_install: false
-      - name: 安装 Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .node-version
-      - name: 安装注册脚本依赖
-        run: pnpm --filter '@hoox/sandbox...' install --frozen-lockfile
-
-      - name: 推送已验收的镜像
-        id: push
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          IMAGE_TAG: ${{ steps.images.outputs.tag }}
-        run: |
-          export DOCKER_CONFIG
-          DOCKER_CONFIG="$(mktemp -d)"
-          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          printf '## 已推送的镜像\n\n' >> "$GITHUB_STEP_SUMMARY"
-          for variant in base browser; do
-            image="hoox-office-$variant"
-            remote="$IMAGE_REGISTRY/$image:$IMAGE_TAG"
-            docker tag "$image:ci" "$remote"
-            docker push "$remote" | tee "$DOCKER_CONFIG/push.log"
-            digest="$(awk -v tag="$IMAGE_TAG:" '$1 == tag && $2 == "digest:" { print $3 }' "$DOCKER_CONFIG/push.log")"
-            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo '无法确认 GHCR 镜像 digest。' >&2
-              exit 1
-            fi
-            printf '%s_image=%s/%s@%s\n' "$variant" "$IMAGE_REGISTRY" "$image" "$digest" >> "$GITHUB_OUTPUT"
-            printf -- '- `%s` → `%s`\n' "$remote" "$digest" >> "$GITHUB_STEP_SUMMARY"
-          done
-
-      - name: 注册 E2B 模板
-        shell: bash
-        env:
-          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
-          E2B_REGISTRY_USERNAME: ${{ secrets.E2B_REGISTRY_USERNAME }}
-          E2B_REGISTRY_PASSWORD: ${{ secrets.E2B_REGISTRY_PASSWORD }}
-          IMAGE_TAG: ${{ steps.images.outputs.tag }}
-          OFFICE_IMAGE: ${{ steps.push.outputs.base_image }}
-          BROWSER_IMAGE: ${{ steps.push.outputs.browser_image }}
-        run: |
-          : "${E2B_API_KEY:?请设置仓库 secret E2B_API_KEY}"
-          printf '\n## 已注册的 E2B 模板\n\n' >> "$GITHUB_STEP_SUMMARY"
-          register_template() {
-            local variant="$1" image="$2" alias="$3" memory="$4" result template_id
-            result="$(node deploy/sandbox/providers/e2b/build.mjs --json \
-              --variant "$variant" --image "$image" --alias "$alias" --cpu 2 --memory "$memory")"
-            template_id="$(jq -er '.templateId | strings | select(test("^[a-zA-Z0-9_-]+$"))' <<< "$result")"
-            printf -- '- `%s` · ID `%s`\n' "$alias" "$template_id" >> "$GITHUB_STEP_SUMMARY"
-          }
-          register_template office "$OFFICE_IMAGE" "hoox-office-base-$IMAGE_TAG" 1024
-          register_template browser "$BROWSER_IMAGE" "hoox-office-browser-$IMAGE_TAG" 2048
+      - name: 验证交接后的双版镜像仍通过断网冒烟
+        run: bash deploy/sandbox/smoke/smoke-images.sh ci

@@ -129,10 +129,12 @@ jobs:
           persist-credentials: false
 
       - name: 按 ID 下载本次验收的镜像包
+        if: needs.build-and-smoke.outputs.artifact_id != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.build-and-smoke.outputs.artifact_id }}
           path: ${{ runner.temp }}/sandbox-images
+          merge-multiple: true
 
       - name: 核对摘要并载入待发布镜像
         id: images

@@ -5,7 +5,7 @@ export default defineConfig({
   testMatch: "*.spec.ts",
   outputDir: ".tmp/admin-web-browser-results",
   timeout: 45000,
-  workers: 1,
+  workers: 2,
   use: {
     locale: "zh-CN",
     baseURL: "http://127.0.0.1:4189",

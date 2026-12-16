@@ -45,13 +45,13 @@ class ScriptedAssignmentClient {
           tenant_id: "team-dynamic",
           generation: "7",
           claim_token: "tenant-assignment-token",
-          was_expired: false,
+          was_expired: this.mode === "claim-expired",
         },
         {
           tenant_id: "other-dynamic",
           generation: "3",
           claim_token: "other-assignment-token",
-          was_expired: this.mode === "claim-expired",
+          was_expired: false,
         },
       ].slice(0, Number(values?.[2]));
       return { rows, rowCount: rows.length };
@@ -144,14 +144,16 @@ describe("PostgreSQL 动态 Worker Tenant 调度", () => {
       ),
     ).toBe(false);
     expect(claiming?.values).toEqual(["worker-dynamic", 30_000, 1]);
-    expect(claiming?.sql).toContain("ORDER BY");
-    expect(claiming?.sql).toContain(
-      "CASE WHEN state='claimed' AND lease_expires_at<clock_timestamp() THEN 0 ELSE 1 END",
+    expect(claiming?.sql).toMatch(
+      /ORDER BY was_expired DESC,eligible_at,updated_at,tenant_id\s+LIMIT \$3 FOR UPDATE SKIP LOCKED/u,
+    );
+    expect(claiming?.sql).toMatch(
+      /FROM claimed\s+ORDER BY was_expired DESC,eligible_at,updated_at,tenant_id$/u,
     );
     expect(claiming?.sql).toContain("next_attempt_at");
-    expect(claiming?.sql).toContain("updated_at,tenant_id");
-    expect(claiming?.sql).toContain("selected.was_expired");
-    expect(claiming?.sql).toContain("FOR UPDATE SKIP LOCKED");
+    expect(claiming?.sql).toContain(
+      "selected.was_expired,selected.eligible_at,selected.updated_at",
+    );
     expect(claiming?.sql).not.toContain("run_dispatch_outbox");
     expect(claiming?.sql).toContain("generation=assignment.generation+1");
     expect(claiming?.sql).toContain("gen_random_uuid()");
@@ -175,13 +177,12 @@ describe("PostgreSQL 动态 Worker Tenant 调度", () => {
     await expect(
       expiredStore.claimBatch({ workerId: "worker-dynamic", leaseMilliseconds: 30_000, limit: 2 }),
     ).resolves.toEqual([
-      assignment,
+      { ...assignment, recovered: true },
       {
         tenantId: "other-dynamic",
         generation: 3,
         claimToken: "other-assignment-token",
         workerId: "worker-dynamic",
-        recovered: true,
       },
     ]);
   });

@@ -247,15 +247,33 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
   it("只从官方 main 手动验收、推送并注册 E2B 模板", () => {
     const workflow = readText(".github/workflows/sandbox-images.yml");
     const [smoke, release] = workflow.split("\n  publish-e2b:\n");
+    const manualMain =
+      "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'";
 
-    expect(smoke).not.toMatch(/packages: write|E2B_API_KEY|docker push/u);
-    expect(release).toContain(
-      "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'",
+    expect(smoke).not.toMatch(/packages: write|E2B_API_KEY|docker (?:login|push)/u);
+    const pack = smoke?.indexOf("docker save hoox-office-base:ci hoox-office-browser:ci") ?? -1;
+    expect(pack).toBeGreaterThan(
+      smoke?.indexOf("node deploy/sandbox/providers/e2b/build.mjs --help") ?? -1,
     );
-    expect(release).toMatch(/permissions:\n      contents: read\n      packages: write\n    env:/u);
-    expect(release).toContain('build.sh --variant browser --platform linux/amd64 --tag "$tag"');
-    expect(release).toContain('tag="${GITHUB_SHA:0:12}"');
-    expect(release).toMatch(/smoke-images\.sh[\s\S]+docker push[\s\S]+build\.mjs --json/u);
+    const [, archive, upload] = smoke?.split(/^ {6}- name: (?:打包通过验收|上传已验收)/mu) ?? [];
+    expect(archive).toContain(manualMain);
+    expect(upload).toContain(manualMain);
+    expect(smoke).toContain("artifact_id: $" + "{{ steps.upload.outputs.artifact-id }}");
+    expect(smoke).toContain("archive_sha256: $" + "{{ steps.archive.outputs.sha256 }}");
+    expect(release).toContain("needs: [build-and-smoke]");
+    expect(release).toContain(manualMain);
+    expect(release).toMatch(/permissions:\n {6}contents: read\n {6}packages: write\n {4}env:/u);
+    expect(release).toContain(
+      "artifact-ids: $" + "{{ needs.build-and-smoke.outputs.artifact_id }}",
+    );
+    expect(release).toContain(
+      "ARCHIVE_SHA256: $" + "{{ needs.build-and-smoke.outputs.archive_sha256 }}",
+    );
+    expect(release).toContain('"$' + '{GITHUB_SHA:0:12}"');
+    expect(release).not.toMatch(/build\.sh|smoke-images\.sh/u);
+    expect(release).toMatch(
+      /sha256sum --check --strict[\s\S]+docker load[\s\S]+docker push[\s\S]+build\.mjs --json/u,
+    );
     expect(release).toContain("GITHUB_TOKEN: ${{ github.token }}");
     expect(release).toContain("E2B_API_KEY: ${{ secrets.E2B_API_KEY }}");
     expect(release).toContain('"$IMAGE_REGISTRY" "$image" "$digest" >> "$GITHUB_OUTPUT"');

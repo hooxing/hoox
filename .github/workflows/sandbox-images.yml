@@ -26,6 +26,9 @@ jobs:
     name: 构建双版沙箱镜像并执行冒烟验收
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      archive_sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
       - name: 检出代码
         # actions/checkout v4.2.2
@@ -90,8 +93,30 @@ jobs:
           node --check deploy/sandbox/providers/e2b/build.mjs
           node deploy/sandbox/providers/e2b/build.mjs --help >/dev/null
 
+      - name: 打包通过验收的办公版和浏览器版镜像
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+        id: archive
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/sandbox-images.tar.zst"
+          docker save hoox-office-base:ci hoox-office-browser:ci | zstd -T0 -1 -o "$archive"
+          digest="$(sha256sum "$archive")"
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: 上传已验收的镜像包
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sandbox-images-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sandbox-images.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   publish-e2b:
     name: 推送沙箱镜像并注册 E2B 模板
+    needs: [build-and-smoke]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -106,14 +131,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 构建并验收待发布镜像
+      - name: 按 ID 下载本次验收的镜像包
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build-and-smoke.outputs.artifact_id }}
+          path: ${{ runner.temp }}/sandbox-images
+
+      - name: 核对摘要并载入待发布镜像
         id: images
         shell: bash
+        env:
+          ARCHIVE_SHA256: ${{ needs.build-and-smoke.outputs.archive_sha256 }}
         run: |
-          tag="${GITHUB_SHA:0:12}"
-          deploy/sandbox/build.sh --variant browser --platform linux/amd64 --tag "$tag"
-          bash deploy/sandbox/smoke/smoke-images.sh "$tag"
-          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          archive="$RUNNER_TEMP/sandbox-images/sandbox-images.tar.zst"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | sha256sum --check --strict
+          docker load --input "$archive"
+          docker image inspect hoox-office-base:ci hoox-office-browser:ci >/dev/null
+          printf 'tag=%s\n' "${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d # v4.1.0
@@ -141,7 +176,7 @@ jobs:
           for variant in base browser; do
             image="hoox-office-$variant"
             remote="$IMAGE_REGISTRY/$image:$IMAGE_TAG"
-            docker tag "$image:$IMAGE_TAG" "$remote"
+            docker tag "$image:ci" "$remote"
             docker push "$remote" | tee "$DOCKER_CONFIG/push.log"
             digest="$(awk -v tag="$IMAGE_TAG:" '$1 == tag && $2 == "digest:" { print $3 }' "$DOCKER_CONFIG/push.log")"
             if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then

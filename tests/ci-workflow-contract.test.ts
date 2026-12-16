@@ -45,6 +45,19 @@ describe("CI 工作流效率契约", () => {
     expect(ciJob("m4-development-blackbox")).toContain("pnpm test:integration:m4:clean");
   });
 
+  it("Ubuntu 与 Windows 进程骨架仅在复用 PR 证明时跳过环境准备与测试", () => {
+    const [job, proof, ...fullRun] = ciJob("process-portability").split(/^ {6}- name: /mu);
+    expect(job).toContain("name: 进程骨架（$" + "{{ matrix.os }}）");
+    expect(job).not.toMatch(/^ {4}if:/mu);
+    expect(proof).toContain("if: needs.path-gates.outputs.reuse == 'true'");
+    expect(proof).toContain('test "$GITHUB_EVENT_NAME" = push');
+    expect(proof).toContain('test "$GITHUB_REF" = refs/heads/main');
+    expect(fullRun).toHaveLength(5);
+    for (const step of fullRun) {
+      expect(step).toContain("if: needs.path-gates.outputs.reuse != 'true'");
+    }
+  });
+
   it("每个 M4 套件仅归属一个实际运行的分片，原必需门禁汇总全部结果", () => {
     const job = ciJob("m4-development-blackbox");
     expect(job).toContain("shard: [agent, platform, worker]");

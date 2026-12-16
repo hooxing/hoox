@@ -185,17 +185,25 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      - name: 确认采用已核对的 PR 进程骨架结果
+        if: needs.path-gates.outputs.reuse == 'true'
+        shell: bash
+        run: test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
+
       - name: 检出代码
+        if: needs.path-gates.outputs.reuse != 'true'
         # actions/checkout v4.2.2
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: 安装 pnpm
+        if: needs.path-gates.outputs.reuse != 'true'
         # pnpm/action-setup v4.1.0
         uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
         with:
           run_install: false
 
       - name: 安装 Node.js
+        if: needs.path-gates.outputs.reuse != 'true'
         # actions/setup-node v4.4.0
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -203,6 +211,7 @@ jobs:
           cache: pnpm
 
       - name: 冻结安装依赖
+        if: needs.path-gates.outputs.reuse != 'true'
         run: pnpm install --frozen-lockfile
 
       - name: 运行进程生命周期与入口测试

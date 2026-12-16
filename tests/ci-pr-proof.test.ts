@@ -201,6 +201,21 @@ describe("main 合并提交的 PR 检查证明", () => {
     mutate(d);
     expect(await mainPushProof(env, d.get)).toBeUndefined();
   });
+  it.each(["ubuntu-latest", "windows-latest"])(
+    "%s 的进程骨架缺少成功结果时完整重跑",
+    async (os) => {
+      const d = data();
+      const name = `进程骨架（${os}）`;
+      const rest = d.jobs.filter((job) => job.name !== name);
+      for (const jobs of [rest, [...rest, { name, status: "completed", conclusion: "skipped" }]]) {
+        d.responses["actions/runs/91/attempts/1/jobs?per_page=100"] = {
+          jobs,
+          total_count: jobs.length,
+        };
+        expect(await mainPushProof(env, d.get)).toBeUndefined();
+      }
+    },
+  );
   it("API 出错或缺少权限时完整重跑", async () => {
     expect(
       await mainPushProof(env, async () => {

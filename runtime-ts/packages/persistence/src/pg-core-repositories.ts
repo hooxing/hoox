@@ -112,6 +112,10 @@ export async function findRun(
   scope: TenantScope,
   runId: string,
 ): Promise<Versioned<Run> | undefined> {
+  return (await findRunWithTenant(client, scope, runId))?.run;
+}
+
+export async function findRunWithTenant(client: PoolClient, scope: TenantScope, runId: string) {
   const result = await client.query({
     name: "hoox-find-run",
     text: `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns},
@@ -125,8 +129,8 @@ export async function findRun(
   });
   const row = result.rows[0];
   if (row === undefined) return undefined;
-  const thread = mapThread(row, mapTenant(row));
-  return mapVersionedRun(row, thread);
+  const tenant = mapTenant(row);
+  return { tenant, run: mapVersionedRun(row, mapThread(row, tenant)) };
 }
 
 function mapVersionedRun(row: QueryResultRow, thread: Thread): Versioned<Run> {

@@ -95,12 +95,13 @@ async function findThread(
   scope: TenantScope,
   threadId: string,
 ): Promise<Versioned<Thread> | undefined> {
-  const result = await client.query(
-    `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns}
+  const result = await client.query({
+    name: "hoox-find-thread",
+    text: `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns}
        FROM threads th ${threadJoins}
       WHERE th.tenant_id = $1 AND th.id = $3`,
-    [scope.tenantId, scope.userId, threadId],
-  );
+    values: [scope.tenantId, scope.userId, threadId],
+  });
   const row = result.rows[0];
   if (row === undefined) return undefined;
   return { entity: mapThread(row, mapTenant(row)), version: BigInt(row.thread_version) };
@@ -143,8 +144,9 @@ export async function findTenant(
   client: PoolClient,
   scope: TenantScope,
 ): Promise<TenantBundle | undefined> {
-  const result = await client.query(
-    `SELECT ${tenantColumns}, ${authColumns}
+  const result = await client.query({
+    name: "hoox-find-tenant",
+    text: `SELECT ${tenantColumns}, ${authColumns}
        FROM tenants t
        JOIN memberships auth
          ON auth.tenant_id = t.id AND auth.user_id = $2 AND auth.status = 'active'
@@ -152,8 +154,8 @@ export async function findTenant(
        JOIN app_users tenant_actor
          ON tenant_actor.id = COALESCE(t.owner_user_id, t.created_by_user_id)
       WHERE t.id = $1`,
-    [scope.tenantId, scope.userId],
-  );
+    values: [scope.tenantId, scope.userId],
+  });
   const row = result.rows[0];
   return row === undefined ? undefined : mapTenantBundle(row);
 }

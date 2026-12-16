@@ -257,6 +257,13 @@ export function apiEndUserTests(
         const mapped = await env.apiKeys.mapEndUser(input);
         if (typeof mapped !== "object") throw new Error("终端用户映射缺失");
         mappedScope = mapped;
+        const readMapping = () =>
+          env.apiKeys.authenticateExistingEndUser({
+            token: env.created.token,
+            requiredScope: "threads:read",
+            externalId: input.externalId,
+          });
+        for (let read = 0; read < 6; read++) expect(await readMapping()).toEqual(mapped);
         await env.administrativePool.query(
           `INSERT INTO "${env.schema}".threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at,is_playground)
            VALUES($1,'thread_end_user_directory_playground',$2,'目录隔离','active',$3,$3,true)`,
@@ -301,6 +308,7 @@ export function apiEndUserTests(
         };
         expect((await control.updateUserStatus(mutation)).outcome).toBe("applied");
         expect((await control.updateUserStatus(mutation)).outcome).toBe("replayed");
+        expect(await readMapping()).toBeUndefined();
         expect(await env.apiKeys.mapEndUser(input)).toBe("disabled");
         expect(
           (
@@ -312,6 +320,7 @@ export function apiEndUserTests(
             })
           ).outcome,
         ).toBe("applied");
+        expect(await readMapping()).toEqual(mapped);
         expect(await env.apiKeys.mapEndUser(input)).toEqual(mapped);
         const audits = await env.migratorPool.query(
           "SELECT status FROM admin_user_account_audits WHERE target_user_id=$1 ORDER BY created_at",
@@ -339,6 +348,7 @@ export function apiEndUserTests(
           env.owner.tenant.id,
           env.created.key.id,
         );
+        expect(await readMapping()).toBeUndefined();
         expect(await env.apiKeys.mapEndUser(input)).toBeUndefined();
       } finally {
         if (mappedScope !== undefined) {

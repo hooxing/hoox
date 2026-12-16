@@ -1,6 +1,6 @@
 {
   "name": "hoox",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "开源、可自托管的云端 Agent 平台。写好指令、接上你的工具、上架 Skill，就是你自己的专属 Agent。",
   "private": true,
   "license": "Apache-2.0",
@@ -119,6 +119,7 @@
       "brace-expansion@5.0.8": "5.0.12",
       "fast-uri@3.1.4": "3.1.9",
       "fast-uri@4.1.1": "4.2.3",
+      "fastify>semver": "7.8.6",
       "brace-expansion@1.1.18": "1.1.21",
       "brace-expansion@2.1.4": "2.1.7",
       "@cubesandbox/sdk>undici": "6.29.1",

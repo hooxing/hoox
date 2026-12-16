@@ -36,8 +36,9 @@ export async function createRunConfigurationSnapshots(
   client: PoolClient,
   input: AgentScope & Parameters<typeof createRunSkillSnapshot>[1] & { readonly userApp?: true },
 ): Promise<void> {
-  const inserted = await client.query<SnapshotRow>(
-    `INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content${input.userApp ? ",user_app" : ""})
+  const inserted = await client.query<SnapshotRow>({
+    name: input.userApp ? "hoox-snapshot-user-app-agent" : "hoox-snapshot-thread-agent",
+    text: `INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content${input.userApp ? ",user_app" : ""})
      SELECT t.tenant_id,$3,t.id,d.id,r.id,r.content_digest,r.content${input.userApp ? ",true" : ""}
        FROM threads t
        JOIN agent_definitions d ON d.id=${input.userApp ? "(SELECT s.agent_definition_id FROM public_user_app_settings s WHERE s.enabled AND s.agent IS NOT NULL)" : "t.agent_definition_id"}
@@ -45,8 +46,8 @@ export async function createRunConfigurationSnapshots(
        JOIN agent_revisions r ON r.definition_id=d.id AND r.id=d.current_revision_id AND r.status='published'
       WHERE t.tenant_id=$1 AND t.id=$2
      RETURNING definition_id,revision_id,revision_digest,content`,
-    [input.tenantId, input.threadId, input.runId],
-  );
+    values: [input.tenantId, input.threadId, input.runId],
+  });
   if (inserted.rowCount === 0 && input.userApp) await requireUserAppEnabled(client);
   await finalizeSkillSnapshot(client, input, inserted.rows[0]);
 }

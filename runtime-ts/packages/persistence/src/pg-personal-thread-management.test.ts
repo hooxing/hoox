@@ -5,7 +5,8 @@ import { PgRenamePersonalThreadCommand } from "./pg-core-repositories.js";
 const now = "2026-08-28T03:30:00.000Z";
 
 function successPool() {
-  const query = vi.fn(async (text: string, _values?: readonly unknown[]) => {
+  const query = vi.fn(async (query: string | { text: string }, _values?: readonly unknown[]) => {
+    const text = typeof query === "string" ? query : query.text;
     if (text.includes("FROM tenants AS tenant")) {
       return { rows: [{ kind: "personal", role: "owner", status: "active" }], rowCount: 1 };
     }

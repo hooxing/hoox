@@ -1430,6 +1430,31 @@ describe("PostgreSQL stable blob 生命周期", () => {
     expect(bodySize.rows[0]?.bytes).toBeLessThan(1024);
   });
 
+  it("轨迹对象并发登记只返回新建行，跨租户隔离，丢失提交响应时按原键读回", async () => {
+    const initial: BlobCommitSnapshot = {
+      scope: scopeA,
+      operationId: `trace-${sha256Hex(new TextEncoder().encode(unique))}`,
+      status: "upload_pending",
+      version: 0,
+      expectedPurpose: "trace",
+      expectedSha256: "a".repeat(64),
+      expectedSize: 1,
+    };
+    const results = await Promise.all([
+      repository.createTraceCommit(initial),
+      repository.createTraceCommit(initial),
+    ]);
+    expect(results.filter(Boolean)).toEqual([initial]);
+    expect(await repository.createTraceCommit({ ...initial, expectedSize: 2 })).toBeUndefined();
+    expect(await repository.load(scopeA, initial.operationId)).toEqual(initial);
+    expect(await repository.load(scopeB, initial.operationId)).toBeUndefined();
+    const other = { ...initial, scope: scopeB };
+    await expect(
+      repositoryWithOneLostCommitResponse().createTraceCommit(other),
+    ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    expect(await repository.load(scopeB, initial.operationId)).toEqual(other);
+  });
+
   it("并发 reserve 原子去重，同 operation 可读回且跨 Tenant 隔离", async () => {
     const body = new TextEncoder().encode(`reserve-${unique}`);
     const stagedA1 = staged(scopeA, "reserve-a1", body);

@@ -22,7 +22,9 @@ import {
 export type TraceBlobCommitRepository = BlobCommitStatePort &
   BlobReferenceCommitPort &
   StableBlobLifecycleAllocationPort &
-  Pick<StableBlobGcClaimPort, "resolveLifecycle">;
+  Pick<StableBlobGcClaimPort, "resolveLifecycle"> & {
+    createTraceCommit?(initial: BlobCommitSnapshot): Promise<BlobCommitSnapshot | undefined>;
+  };
 
 /**
  * 生产 Trace adapter 复用唯一的 Blob commit/promotion 状态机。每一步先落 PG 状态，
@@ -50,24 +52,16 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
     const scope = { tenantId: input.tenantId };
     const uploadId = `trace-${operationId}`;
     try {
-      let snapshot = await this.repository.load(scope, operationId);
-      if (snapshot === undefined) {
-        try {
-          await this.repository.create({
-            operationId,
-            scope,
-            status: "upload_pending",
-            version: 0,
-            expectedPurpose: "trace",
-            expectedSha256: input.sha256,
-            expectedSize: input.body.byteLength,
-          });
-        } catch {
-          // 并发 create 可能由另一执行者获胜；只允许从 PG 读回继续。
-        }
-        snapshot = await this.repository.load(scope, operationId);
-        if (snapshot === undefined) return { outcome: "unknown" };
-      }
+      let snapshot = await this.openCommit({
+        operationId,
+        scope,
+        status: "upload_pending",
+        version: 0,
+        expectedPurpose: "trace",
+        expectedSha256: input.sha256,
+        expectedSize: input.body.byteLength,
+      });
+      if (snapshot === undefined) return { outcome: "unknown" };
       for (let step = 0; step < 32; step += 1) {
         if (input.signal?.aborted) return { outcome: "unknown" };
         if (!matchesTraceCommand(snapshot, input.tenantId, input.sha256, input.body.byteLength)) {
@@ -87,6 +81,27 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
     } catch (error) {
       return input.signal?.aborted ? { outcome: "unknown" } : mapTraceFailure(error);
     }
+  }
+
+  private async openCommit(initial: BlobCommitSnapshot): Promise<BlobCommitSnapshot | undefined> {
+    const { scope, operationId } = initial;
+    if (this.repository.createTraceCommit !== undefined) {
+      try {
+        const inserted = await this.repository.createTraceCommit(initial);
+        if (inserted !== undefined) return inserted;
+      } catch {
+        // 提交结果未知或并发登记时，只按原键读回，不能直接用本地初值发起上传。
+      }
+    } else {
+      const existing = await this.repository.load(scope, operationId);
+      if (existing !== undefined) return existing;
+      try {
+        await this.repository.create(initial);
+      } catch {
+        // 旧端口也必须以数据库中的快照为准。
+      }
+    }
+    return this.repository.load(scope, operationId);
   }
 
   /**

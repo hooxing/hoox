@@ -316,8 +316,8 @@ describe("CI 工作流效率契约", () => {
 
     expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).toContain("schedule:");
-    expect(workflow).toContain("push:\n    branches: [main]\n    paths:");
-    expect(workflow).toContain("pull_request:\n    paths:");
+    expect(workflow).toContain("push:\n    branches: [main]\n    paths: &oidc-paths");
+    expect(workflow).toContain("pull_request:\n    paths: *oidc-paths");
     for (const requiredPath of [
       "scripts/start-development.mjs",
       ".env.example",

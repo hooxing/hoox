@@ -68,6 +68,10 @@ describe("CI 工作流效率契约", () => {
         /^        if: \$\{\{ matrix\.shard == '(agent|platform|worker)' \}\}$/mu,
       );
     }
+    const platformSteps = steps.filter((step) =>
+      step.includes("if: $" + "{{ matrix.shard == 'platform' }}"),
+    );
+    expect(platformSteps.at(-1)).toContain("run: pnpm test:integration:m4:clean");
     const gate = ciJob("m4-required");
     expect(gate).toContain("name: M4 开发黑盒（Linux PostgreSQL）");
     expect(gate).toContain("needs: [path-gates, m4-development-blackbox]");
@@ -106,7 +110,7 @@ describe("CI 工作流效率契约", () => {
     }
   });
 
-  it("每个声明在清单中的套件都由对应 CI Job 执行，且 CI 中引用的套件都已声明", () => {
+  it("每个声明在清单中的套件都由对应 CI Job 执行一次，且 CI 中引用的套件都已声明", () => {
     const manifest = JSON.parse(source("tests/integration/suites.json")) as {
       suites: { id: string; job: string }[];
     };
@@ -120,21 +124,22 @@ describe("CI 工作流效率契约", () => {
       for (const match of text.matchAll(/pnpm ([\w:.-]+)/gu)) {
         const script = match[1] ?? "";
         if (scripts[script] !== undefined && !seen.has(script)) {
-          seen.add(script);
-          ids.push(...suitesOf(scripts[script], seen));
+          ids.push(...suitesOf(scripts[script], new Set([...seen, script])));
         }
       }
       return ids;
     };
-    const invoked = new Map<string, string>();
+    const invoked = new Map<string, string[]>();
     for (const jobName of ["m4-development-blackbox", "postgres-integration"]) {
-      for (const id of suitesOf(ciJob(jobName))) invoked.set(id, jobName);
+      for (const id of suitesOf(ciJob(jobName))) {
+        const jobs = invoked.get(id) ?? [];
+        jobs.push(jobName);
+        invoked.set(id, jobs);
+      }
     }
     for (const suite of manifest.suites) {
       if (suite.job === "m4-development-blackbox" || suite.job === "postgres-integration") {
-        expect(invoked.get(suite.id), `套件 ${suite.id} 必须在 ${suite.job} 中执行`).toBe(
-          suite.job,
-        );
+        expect(invoked.get(suite.id), suite.id).toEqual([suite.job]);
       }
     }
     const declared = new Set(manifest.suites.map((suite) => suite.id));
@@ -244,6 +249,7 @@ describe("CI 工作流效率契约", () => {
     expect(job).toContain(buildCommand);
     for (const command of ["run: pnpm test:web:file-preview", "run: pnpm test:admin-web:browser"]) {
       expect(job.indexOf(command)).toBeGreaterThan(job.indexOf(buildCommand));
+      expect(job.lastIndexOf(command)).toBe(job.indexOf(command));
     }
     const config = source("playwright.file-preview.config.ts");
     expect(config).toContain("reuseExistingServer: false");

@@ -82,14 +82,15 @@ async function authorizeEndUserMapping(
   principal: ApiKeyPrincipal,
   lock = true,
 ): Promise<boolean> {
-  const credential = await client.query(
-    `SELECT k.id FROM api_keys k JOIN memberships m
+  const credential = await client.query({
+    name: lock ? "hoox-lock-end-user-key" : "hoox-read-end-user-key",
+    text: `SELECT k.id FROM api_keys k JOIN memberships m
        ON m.tenant_id=k.tenant_id AND m.user_id=k.integration_user_id
      WHERE k.tenant_id=$1 AND k.id=$2 AND k.integration_user_id=$3
        AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())
        AND 'end-users:represent'=ANY(k.scopes) AND m.status='active'${lock ? "\n     FOR SHARE OF k,m" : ""}`,
-    [principal.tenantId, principal.apiKeyId, principal.userId],
-  );
+    values: [principal.tenantId, principal.apiKeyId, principal.userId],
+  });
   if (credential.rowCount !== 1) return false;
   await client.query("SELECT set_config('app.end_user_integration_tenant',$1,true)", [
     principal.tenantId,
@@ -106,11 +107,12 @@ async function readEndUserMapping(
     user_id: string;
     personal_tenant_id: string;
     status: string;
-  }>(
-    `SELECT user_id,personal_tenant_id,status FROM api_end_users
+  }>({
+    name: "hoox-read-end-user-mapping",
+    text: `SELECT user_id,personal_tenant_id,status FROM api_end_users
      WHERE integration_tenant_id=$1 AND external_id=$2`,
-    [principal.tenantId, externalId],
-  );
+    values: [principal.tenantId, externalId],
+  });
   const row = existing.rows[0];
   if (row !== undefined) {
     if (row.status !== "active") return "disabled";
@@ -359,25 +361,28 @@ async function authenticateKey(
 ): Promise<ApiKeyPrincipal | undefined> {
   const keyHash = hashApiKey(token);
   await client.query("SELECT set_config('app.api_key_hash', $1, true)", [keyHash.toString("hex")]);
-  const result = await client.query<ApiKeyRow>(
-    `SELECT ${columns} FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp()) LIMIT 1`,
-    [keyHash],
-  );
+  const result = await client.query<ApiKeyRow>({
+    name: "hoox-read-api-key-by-hash",
+    text: `SELECT ${columns} FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp()) LIMIT 1`,
+    values: [keyHash],
+  });
   const row = result.rows[0];
   if (row === undefined || !bytesEqualConstantTime(row.key_hash, keyHash)) return undefined;
   await client.query(
     "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
     [row.tenant_id, row.integration_user_id],
   );
-  const identity = await client.query<{ kind: string }>(
-    "SELECT kind FROM app_users WHERE id = $1",
-    [row.integration_user_id],
-  );
+  const identity = await client.query<{ kind: string }>({
+    name: "hoox-read-integration-user-kind",
+    text: "SELECT kind FROM app_users WHERE id = $1",
+    values: [row.integration_user_id],
+  });
   if (identity.rows[0]?.kind !== "integration") return undefined;
-  await client.query(
-    "UPDATE api_keys SET last_used_at = clock_timestamp() WHERE tenant_id = $1 AND id = $2 AND (last_used_at IS NULL OR last_used_at < clock_timestamp() - interval '5 minutes')",
-    [row.tenant_id, row.id],
-  );
+  await client.query({
+    name: "hoox-touch-api-key",
+    text: "UPDATE api_keys SET last_used_at = clock_timestamp() WHERE tenant_id = $1 AND id = $2 AND (last_used_at IS NULL OR last_used_at < clock_timestamp() - interval '5 minutes')",
+    values: [row.tenant_id, row.id],
+  });
   return Object.freeze({
     userId: userId(row.integration_user_id),
     tenantId: tenantId(row.tenant_id),

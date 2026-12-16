@@ -13184,12 +13184,16 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
           const client = await appPool.connect();
           return {
             release: (error?: Error) => client.release(error),
-            query: async (text: string, params?: unknown[]) => {
+            query: async (
+              query: string | { text: string; values?: unknown[] },
+              params?: unknown[],
+            ) => {
+              const text = typeof query === "string" ? query : query.text;
               if (!shutDownBeforeSubmit && text.includes("SELECT status FROM memberships")) {
                 shutDownBeforeSubmit = true;
                 await toggle(false, 2);
               }
-              return client.query(text, params);
+              return client.query(query, params);
             },
           };
         },

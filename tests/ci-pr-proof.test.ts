@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mainPushProof } from "../scripts/ci-pr-proof.mjs";
+import { mainPushOidcProof, mainPushProof } from "../scripts/ci-pr-proof.mjs";
 
 const repository = "example/hoox";
 const [sha, before, head, tested, tree] = ["a", "b", "c", "d", "e"].map((ch) => ch.repeat(40)) as [
@@ -230,6 +230,97 @@ describe("main 合并提交的 PR 检查证明", () => {
         requests++;
       }),
     ).toBeUndefined();
+    expect(requests).toBe(0);
+  });
+});
+
+describe("main 合并提交的 OIDC 登录证明", () => {
+  function oidcData() {
+    const d = data();
+    const run = { ...d.run, path: ".github/workflows/custom-oidc-e2e.yml" };
+    const login = {
+      name: "真实 Keycloak OIDC 登录端到端测试",
+      status: "completed",
+      conclusion: "success",
+    };
+    const jobs = [
+      { name: "OIDC 实测版本 / 核对实测提交", status: "completed", conclusion: "success" },
+      {
+        name: "Keycloak OIDC 登录与安全边界",
+        status: "completed",
+        conclusion: "success",
+        steps: [login],
+      },
+    ];
+    d.responses[
+      `actions/workflows/custom-oidc-e2e.yml/runs?event=pull_request&head_sha=${head}&per_page=1`
+    ] = {
+      workflow_runs: [run],
+    };
+    d.responses["actions/runs/91/attempts/1/jobs?per_page=100"] = {
+      jobs,
+      total_count: jobs.length,
+    };
+    return { ...d, run, jobs, login };
+  }
+
+  it("复用同一代码树的 PR 真实登录结果", async () => {
+    expect(await mainPushOidcProof(env, oidcData().get)).toEqual({
+      runId: 91,
+      pull: 42,
+      tested,
+      tree,
+    });
+  });
+
+  function invalid(label: string, alter: (d: ReturnType<typeof oidcData>) => void) {
+    it(`${label}时重新执行真实登录`, async () => {
+      const d = oidcData();
+      alter(d);
+      expect(await mainPushOidcProof(env, d.get)).toBeUndefined();
+    });
+  }
+
+  invalid("仅有普通 CI 结果", (d) => {
+    d.run.path = ".github/workflows/ci.yml";
+  });
+  invalid("未记录实测合成提交", (d) => {
+    d.run.referenced_workflows = [];
+  });
+  invalid("证明属于其他 PR", (d) => {
+    d.run.referenced_workflows[0]!.ref = "refs/pull/43/merge";
+  });
+  invalid("实测合成提交的 base 不同", (d) => {
+    d.actual.parents[0]!.sha = head;
+  });
+  invalid("实测合成提交的 head 不同", (d) => {
+    d.actual.parents[1]!.sha = before;
+  });
+  invalid("实测代码树不同", (d) => {
+    d.actual.tree.sha = before;
+  });
+  invalid("登录作业失效", (d) => {
+    d.jobs[1]!.conclusion = "failure";
+  });
+  invalid("真实登录步骤缺失", (d) => {
+    d.jobs[1]!.steps = [];
+  });
+  invalid("真实登录步骤重复", (d) => {
+    d.jobs[1]!.steps = [d.login, d.login];
+  });
+  invalid("真实登录步骤跳过", (d) => {
+    d.login.conclusion = "skipped";
+  });
+  invalid("真实登录步骤失败", (d) => {
+    d.login.conclusion = "failure";
+  });
+
+  it.each(["pull_request", "schedule", "workflow_dispatch"])("%s 保留真实登录", async (event) => {
+    let requests = 0;
+    const proof = await mainPushOidcProof({ ...env, GITHUB_EVENT_NAME: event }, async () => {
+      requests++;
+    });
+    expect(proof).toBeUndefined();
     expect(requests).toBe(0);
   });
 });

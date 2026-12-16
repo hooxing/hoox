@@ -11210,7 +11210,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       }),
     ).resolves.toMatchObject({ outcome: "created" });
 
-    // 先领取 1 条并让其 dispatch 租约自然过期，验证恢复时优先于其他未领取的新 Run。
+    // 先领取 1 条并将 dispatch 租约设为已过期，验证恢复时优先于其他未领取的新 Run。
     const firstClaim = await runDispatchOutbox.claim({
       tenantId: f1.tenantScope.tenantId,
       dispatcherId: "worker-fairness-old",
@@ -11222,15 +11222,14 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const [initialClaim] = firstClaim;
     if (initialClaim === undefined) return;
     const expiredRunId = initialClaim.scope.runId;
-    await withTenantTransaction(runtime, f1.tenantScope, async (client) => {
-      await client.query(
+    await withTenantTransaction(runtime, f1.tenantScope, (client) =>
+      client.query(
         `UPDATE run_dispatch_outbox
-            SET lease_expires_at=clock_timestamp() + interval '40 milliseconds'
+            SET lease_expires_at=clock_timestamp() - interval '1 second'
           WHERE tenant_id=$1 AND outbox_id=$2`,
         [f1.tenantScope.tenantId, initialClaim.outboxId],
-      );
-      await client.query("SELECT pg_sleep(0.06)");
-    });
+      ),
+    );
 
     const recoveredClaims = await runDispatchOutbox.claim({
       tenantId: f1.tenantScope.tenantId,
@@ -11241,10 +11240,14 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
     // 单用户上限为 2，且过期租约任务必须排在第一位被优先重领，同 Thread 跟进 Run 不得越队。
     expect(recoveredClaims).toHaveLength(2);
-    expect(recoveredClaims[0]?.scope.runId).toBe(expiredRunId);
+    expect(recoveredClaims[0]).toMatchObject({
+      outboxId: initialClaim.outboxId,
+      generation: initialClaim.generation + 1,
+      scope: { runId: expiredRunId },
+    });
     expect(recoveredClaims.map((claim) => claim.scope.runId)).not.toContain(followUpRunId);
 
-    // 验证 worker_tenant_assignments 过期租约优先于更新的 ready 租约被重领，并携带 recovered: true。
+    // 验证较晚到期的旧租约排在已经就绪的普通租户之前，并携带 recovered: true。
     await expect(
       runDispatchCreation.createQueuedRun({
         scope: f2.tenantScope,

@@ -70,9 +70,8 @@ import {
   clearPendingInviteToken,
   consumeInviteTokenFromWindow,
   isTeamJoinRoute,
-  pushWorkspaceLocation,
   readWorkspaceLocation,
-  workspaceHomePath,
+  updateWorkspaceLocation,
 } from "./site-route.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, isRunRecovering, workspaceReducer } from "./state.js";
@@ -421,22 +420,26 @@ function isUnavailableResource(reason: unknown): boolean {
   return reason instanceof ApiError && [401, 403, 404, 410].includes(reason.status);
 }
 
+function clearTeamWorkspaceLocation(): void {
+  if (readWorkspaceLocation(window.location).teamId !== undefined) {
+    updateWorkspaceLocation(undefined, undefined, "replace");
+  }
+}
+
 export function AuthenticatedWorkspace({
   apiClient,
   accountProfile,
-  initialTeamId,
   onSignOut,
 }: {
   readonly apiClient: TeamAwareWorkspaceApi;
   readonly accountProfile: AccountProfile;
-  readonly initialTeamId?: string;
   readonly onSignOut: () => void;
 }) {
   const { t, text } = useWorkspaceCopy();
   const initialCompact = window.matchMedia(compactWorkspaceMedia).matches;
   const { configuration: branding } = useBranding();
   const [initialLocation] = useState(() => readWorkspaceLocation(window.location));
-  const initialWorkspaceTeamId = initialTeamId ?? initialLocation.teamId;
+  const initialWorkspaceTeamId = initialLocation.teamId;
   const [state, dispatch] = useReducer(workspaceReducer, {
     ...initialWorkspaceState,
     selectedThreadId: initialLocation.threadId,
@@ -464,6 +467,9 @@ export function AuthenticatedWorkspace({
   >([]);
   const [userAppFeatures, setUserAppFeatures] = useState<UserAppFeatures>(() =>
     initialUserAppFeatures(apiClient.getPublicUserAppFeatures !== undefined),
+  );
+  const [teamPolicyResolved, setTeamPolicyResolved] = useState(
+    apiClient.getPublicUserAppFeatures === undefined,
   );
   const [activeTeamId, setActiveTeamId] = useState(initialWorkspaceTeamId);
   const workspaceTenantRef = useRef(initialWorkspaceTeamId);
@@ -559,6 +565,7 @@ export function AuthenticatedWorkspace({
   const scheduledTasksEnabled = userAppFeatures.scheduledTasks;
   const skillCenterEnabled = userAppFeatures.skillCenter;
   const activeTeam = teamsEnabled ? teams.find((team) => team.id === activeTeamId) : undefined;
+  const teamScopePending = activeTeamId !== undefined && activeTeam === undefined;
   const selectedTeam = teamsEnabled
     ? (teams.find((team) => team.id === selectedTeamId) ?? teams[0])
     : undefined;
@@ -637,7 +644,7 @@ export function AuthenticatedWorkspace({
   }, [activeTeamId, apiClient, teams]);
 
   const selectThread = useCallback((threadId: string | undefined, updateLocation = true) => {
-    if (updateLocation) pushWorkspaceLocation(threadId, workspaceTenantRef.current);
+    if (updateLocation) updateWorkspaceLocation(threadId, workspaceTenantRef.current);
     navigationRef.current.navigate(threadId);
     currentRunPollRef.current.invalidate();
     dispatch({ type: "select", threadId });
@@ -705,6 +712,7 @@ export function AuthenticatedWorkspace({
   const syncUserAppFeatures = useCallback(async () => {
     if (apiClient.getPublicUserAppFeatures === undefined) {
       setUserAppFeatures(DEFAULT_USER_APP_FEATURES);
+      setTeamPolicyResolved(true);
       return;
     }
     try {
@@ -715,9 +723,14 @@ export function AuthenticatedWorkspace({
         // 契约约定：新路由 404 或不可用时绝不把 404 当作团队已启用。
         setUserAppFeatures(CONSERVATIVE_USER_APP_FEATURES);
       }
+      setTeamPolicyResolved(true);
     } catch {
       // 网络抖动时保留上次已确认的功能状态，不误删用户当前视图。
     }
+  }, [apiClient]);
+
+  useEffect(() => {
+    apiClient.setTenantId?.(workspaceTenantRef.current);
   }, [apiClient]);
 
   useEffect(() => {
@@ -729,7 +742,7 @@ export function AuthenticatedWorkspace({
     if (!cloudDriveEnabled) setCloudDriveOpen(false);
     if (!scheduledTasksEnabled) setAutomationCenterOpen(false);
     if (!skillCenterEnabled) setSkillCenterOpen(false);
-    if (!teamsEnabled) {
+    if (teamPolicyResolved && !teamsEnabled) {
       setCreateTeamOpen(false);
       setTeamManagementOpen(false);
       if (workspaceTenantRef.current !== undefined) {
@@ -742,6 +755,7 @@ export function AuthenticatedWorkspace({
     scheduledTasksEnabled,
     skillCenterEnabled,
     switchWorkspace,
+    teamPolicyResolved,
     teamsEnabled,
   ]);
 
@@ -787,12 +801,6 @@ export function AuthenticatedWorkspace({
       );
     }
   }, [switchWorkspace, teamWorkspaceApi, teamsEnabled]);
-
-  useEffect(() => {
-    if (initialWorkspaceTeamId !== undefined) {
-      apiClient.setTenantId?.(initialWorkspaceTeamId);
-    }
-  }, [apiClient, initialWorkspaceTeamId]);
 
   useEffect(() => {
     void refreshTeams();
@@ -1159,12 +1167,43 @@ export function AuthenticatedWorkspace({
     let pollError: ApiError | undefined;
     let outputError: ApiError | undefined;
     let terminalObserved = false;
+    let artifactRequest = 0;
+    let artifactRetryTimer: number | undefined;
     const clearOutputError = () => {
       if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
       const resolved = outputError;
       outputError = undefined;
       if (resolved !== undefined)
         setError((current) => (current === resolved ? undefined : current));
+    };
+    const refreshArtifacts = async (retry = true) => {
+      if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
+      const request = ++artifactRequest;
+      const isCurrent = () =>
+        !stopped &&
+        currentRunPollRef.current.isCurrent(pollGeneration) &&
+        request === artifactRequest;
+      if (artifactRetryTimer !== undefined) window.clearTimeout(artifactRetryTimer);
+      try {
+        const artifacts = await apiClient.listArtifacts(threadId, runId);
+        if (isCurrent()) dispatch({ type: "artifacts", runId, artifacts });
+      } catch (reason) {
+        if (
+          retry &&
+          isCurrent() &&
+          !isUnavailableResource(reason) &&
+          (!(reason instanceof ApiError) || reason.retryable)
+        ) {
+          artifactRetryTimer = window.setTimeout(() => void refreshArtifacts(false), 500);
+        }
+      }
+    };
+    const observeTerminalStatus = (status: RunStatus) => {
+      if (!["succeeded", "failed", "cancelled"].includes(status)) return;
+      // 终态帧确认交付已提交，文件读取不能等待在途的会话状态对账或 SSE 排空。
+      if (!terminalObserved) void refreshArtifacts();
+      terminalObserved = true;
+      clearOutputError();
     };
     let refreshRequested = false;
     let checkedForFollowUp = false;
@@ -1189,31 +1228,26 @@ export function AuthenticatedWorkspace({
         const requestedRunVersion = observedRunVersion;
         const latest = await apiClient.getRun(threadId, runId);
         if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
-        if (
-          requestedRunVersion === observedRunVersion &&
-          ["succeeded", "failed", "cancelled"].includes(latest.status)
-        ) {
-          terminalObserved = true;
-          clearOutputError();
+        if (requestedRunVersion === observedRunVersion) {
+          observeTerminalStatus(latest.status);
+          if (!terminalObserved) void refreshArtifacts();
         }
 
-        const [eventPage, artifacts, threadContext, continuityStatus, threadSnapshot] =
-          await Promise.all([
-            apiClient.streamEvents === undefined
-              ? drainEventPages(
-                  (after, limit) =>
-                    currentRunPollRef.current.isCurrent(pollGeneration)
-                      ? apiClient.listEvents(threadId, runId, after, limit)
-                      : Promise.reject(new DOMException(zh("runChanged"), "AbortError")),
-                  eventAfterRef.current,
-                  eventAttemptRef.current,
-                )
-              : Promise.resolve(undefined),
-            apiClient.listArtifacts(threadId, runId),
-            apiClient.listThreadContext?.(threadId),
-            apiClient.getThreadContinuity?.(threadId),
-            apiClient.getThread?.(threadId),
-          ]);
+        const [eventPage, threadContext, continuityStatus, threadSnapshot] = await Promise.all([
+          apiClient.streamEvents === undefined
+            ? drainEventPages(
+                (after, limit) =>
+                  currentRunPollRef.current.isCurrent(pollGeneration)
+                    ? apiClient.listEvents(threadId, runId, after, limit)
+                    : Promise.reject(new DOMException(zh("runChanged"), "AbortError")),
+                eventAfterRef.current,
+                eventAttemptRef.current,
+              )
+            : Promise.resolve(undefined),
+          apiClient.listThreadContext?.(threadId),
+          apiClient.getThreadContinuity?.(threadId),
+          apiClient.getThread?.(threadId),
+        ]);
         if (!stopped && currentRunPollRef.current.isCurrent(pollGeneration)) {
           if (failures > 0) setError((current) => (current === pollError ? undefined : current));
           failures = 0;
@@ -1228,7 +1262,6 @@ export function AuthenticatedWorkspace({
           if (threadSnapshot !== undefined) {
             dispatch({ type: "threadUpdated", thread: threadSnapshot });
           }
-          dispatch({ type: "artifacts", runId, artifacts });
           if (apiClient.listThreadContext !== undefined) {
             dispatch({ type: "threadContext", items: threadContext });
           }
@@ -1311,6 +1344,7 @@ export function AuthenticatedWorkspace({
           eventAfterRef.current = page.items.at(-1)?.sequence ?? eventAfterRef.current;
           dispatch({ type: "events", page });
           if (
+            !terminalObserved &&
             page.items.some(
               (event) =>
                 event.type === "tool.completed" &&
@@ -1321,16 +1355,13 @@ export function AuthenticatedWorkspace({
                 !("isError" in event.payload && event.payload.isError === true),
             )
           )
-            void poll();
+            void refreshArtifacts();
         },
         onRun: (run) => {
           if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
           dispatch({ type: "run", run });
-          if (["succeeded", "failed", "cancelled"].includes(run.status)) {
-            terminalObserved = true;
-            clearOutputError();
-          }
           const status = run.status;
+          observeTerminalStatus(status);
           if (observedStatus !== status) {
             observedRunVersion += 1;
             if (observedStatus !== undefined && pollingRunStatuses.has(run.status)) void poll();
@@ -1363,6 +1394,7 @@ export function AuthenticatedWorkspace({
       outputController.abort();
       currentRunPollRef.current.invalidate(pollGeneration);
       if (timer !== undefined) window.clearTimeout(timer);
+      if (artifactRetryTimer !== undefined) window.clearTimeout(artifactRetryTimer);
     };
   }, [apiClient, state.run?.id, state.selectedThreadId]);
 
@@ -1445,6 +1477,7 @@ export function AuthenticatedWorkspace({
         historyFiles.length === 0 &&
         referenceDraft.items.length === 0) ||
       actionLoading ||
+      teamScopePending ||
       sendInFlightRef.current
     )
       return;
@@ -1527,7 +1560,7 @@ export function AuthenticatedWorkspace({
       createdNewThreadId = undefined;
       if (receipt.disposition !== "rejected") clearSentInput(threadId, request);
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
-      if (createdThread) pushWorkspaceLocation(threadId, workspaceTenantRef.current);
+      if (createdThread) updateWorkspaceLocation(threadId, workspaceTenantRef.current);
       const run =
         receipt.queuedRun ??
         (receipt.queuedRunId === undefined
@@ -2148,7 +2181,7 @@ export function AuthenticatedWorkspace({
                 onCancel={() => void cancel()}
                 {...(apiClient.forkThread === undefined || !teamsEnabled
                   ? {}
-                  : activeTeam === undefined
+                  : activeTeamId === undefined
                     ? teams.length > 0
                       ? { onPublishToTeam: publishToTeam }
                       : {}
@@ -2248,7 +2281,7 @@ export function AuthenticatedWorkspace({
                       : { previewHistoryFile: attachmentPreviewLoader }),
                   },
                 })}
-            disabled={actionLoading}
+            disabled={actionLoading || teamScopePending}
             onChange={setInput}
             onFilesChange={setUploadFiles}
             onSubmit={(event) => {
@@ -2440,7 +2473,6 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
       ? consumeInviteTokenFromWindow(window, { persist: accountSession === undefined })
       : undefined,
   );
-  const [initialTeamId, setInitialTeamId] = useState<string>();
   const [sessionEnded, setSessionEnded] = useState(false);
   const [identityRecoveryPending, setIdentityRecoveryPending] = useState(
     accountSession === undefined && apiClient.exchangeIdentitySession !== undefined,
@@ -2504,7 +2536,7 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
       clearPendingInviteToken(window.sessionStorage);
       apiClient.setAccessToken?.(undefined);
       apiClient.setTenantId?.(undefined);
-      setInitialTeamId(undefined);
+      clearTeamWorkspaceLocation();
       setSessionEnded(true);
       setAccountSession(undefined);
     };
@@ -2599,7 +2631,7 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     }
     apiClient.setAccessToken?.(undefined);
     apiClient.setTenantId?.(undefined);
-    setInitialTeamId(undefined);
+    clearTeamWorkspaceLocation();
     if (clearInMemoryInvite) setInviteToken(undefined);
     setSessionEnded(true);
     setAccountSession(undefined);
@@ -2631,20 +2663,14 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
         token={inviteToken}
         accountProfile={accountSession?.profile}
         onAuthenticated={(session) => {
-          setInitialTeamId(undefined);
           setSessionEnded(false);
           setAccountSession(session);
         }}
         onSwitchAccount={handleSwitchAccountOnJoin}
         onNavigateWorkspace={(teamId) => {
-          setInitialTeamId(teamId);
+          updateWorkspaceLocation(undefined, teamId, "replace");
           setInviteToken(undefined);
           setJoinRoute(false);
-          try {
-            window.history.replaceState(null, "", workspaceHomePath());
-          } catch {
-            // 忽略受限历史栈错误。
-          }
         }}
       />
     );
@@ -2655,7 +2681,6 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
       <AccountAccess
         api={authApi}
         onAuthenticated={(session) => {
-          setInitialTeamId(undefined);
           setSessionEnded(false);
           setAccountSession(session);
         }}
@@ -2667,7 +2692,6 @@ export function App({ apiClient = api }: { readonly apiClient?: TeamAwareWorkspa
     <AuthenticatedWorkspace
       apiClient={apiClient}
       accountProfile={accountSession.profile}
-      {...(initialTeamId === undefined ? {} : { initialTeamId })}
       onSignOut={handleSignOut}
     />
   );

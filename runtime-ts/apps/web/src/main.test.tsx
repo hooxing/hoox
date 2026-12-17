@@ -667,6 +667,59 @@ describe("Agent 工作台恢复接入", () => {
     await settle();
   });
 
+  it("终态帧独立刷新交付文件，迟到的运行中快照不能覆盖它", async () => {
+    const active = thread("thread_live_delivery");
+    const running: Run = { ...run("run_live_delivery", active.id), status: "running" };
+    const finished: Run = {
+      ...running,
+      status: "succeeded",
+      updatedAt: "2026-07-29T00:00:01.000Z",
+    };
+    const oldArtifacts = deferred<readonly Artifact[]>();
+    const finish = deferred<void>();
+    const streamEnded = deferred<void>();
+    const listArtifacts = vi
+      .fn<RuntimeApi["listArtifacts"]>()
+      .mockReturnValueOnce(oldArtifacts.promise)
+      .mockResolvedValue([textArtifact()]);
+    let latest = running;
+    const api = apiFixture({
+      listThreads: vi.fn(async () => [active]),
+      listLatestRuns: vi.fn(async () => [latest]),
+      getRun: vi.fn(async () => latest),
+      listArtifacts,
+      streamEvents: vi.fn<RuntimeApi["streamEvents"]>(
+        async (_thread, _run, _cursor, signal, receive) => {
+          const page = { attemptId: "attempt_delivery", hasMore: false, items: [] };
+          receive(page, running);
+          await finish.promise;
+          receive(page, finished);
+          await Promise.race([
+            streamEnded.promise,
+            new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())),
+          ]);
+          return "settled";
+        },
+      ),
+    });
+    const { container } = mount(api);
+    await settle();
+    expect(listArtifacts).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".inline-artifact-delivery")).toBeNull();
+
+    latest = finished;
+    await act(async () => finish.resolve());
+    expect(container.querySelector(".inline-artifact-delivery")?.textContent ?? "").toContain(
+      "report.txt",
+    );
+
+    await act(async () => oldArtifacts.resolve([]));
+    expect(container.querySelector(".inline-artifact-delivery")?.textContent ?? "").toContain(
+      "report.txt",
+    );
+    await act(async () => streamEnded.resolve());
+  });
+
   it.each(["frame", "terminal", "unrelated"] as const)(
     "断线提示延迟显示，按 %s 对账只清除实时输出的错误",
     async (mode) => {
@@ -2655,6 +2708,11 @@ describe("Agent 工作台恢复接入", () => {
       previewTeamInvitation,
       acceptTeamInvitation,
       listTeams: vi.fn(async () => (activeUser === "user_lin" ? [teamA] : [])),
+      createTeam: vi.fn(async () => teamA),
+      listTeamMembers: vi.fn(async () => []),
+      changeTeamMemberRole: vi.fn(),
+      removeTeamMember: vi.fn(async () => undefined),
+      dissolveTeam: vi.fn(async () => undefined),
       listThreads: vi.fn(async () => {
         tenantHeaderAtListThreads.push(currentTenantId);
         return [];
@@ -2693,17 +2751,19 @@ describe("Agent 工作台恢复接入", () => {
     expect(previewTeamInvitation).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("已加入「华东渠道运营部」");
 
-    // 进入团队空间（设置 initialTeamId = team_east）
     const enterTeamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
       (btn) => btn.textContent?.includes("进入团队空间"),
     );
     expect(enterTeamBtn).toBeDefined();
     await act(async () => enterTeamBtn?.click());
     await settle();
-    expect(setTenantId).toHaveBeenCalledWith("team_east");
+    expect(container.textContent).toContain("当前将在「华东渠道运营部」中创建新会话");
+    expect(window.location.pathname + window.location.search).toBe("/app?team=team_east");
+    expect(setTenantId).toHaveBeenLastCalledWith("team_east");
+    expect(tenantHeaderAtListThreads).toEqual(["team_east"]);
 
     // 账号 A 退出登录
-    const accountTrigger = container.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    const accountTrigger = container.querySelector<HTMLButtonElement>(".account-menu-trigger");
     expect(accountTrigger).not.toBeNull();
     act(() => accountTrigger?.click());
     const signOutBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(

@@ -1,5 +1,14 @@
 import { expect, test } from "@playwright/test";
 
+test("DOCX 的 Symbol 项目符号显示为 Unicode 圆点", async ({ page }) => {
+  await page.goto("/browser-tests/file-preview.html");
+  await page.getByRole("button", { name: "预览 sample.docx", exact: true }).click();
+  const bullet = page.frameLocator("iframe").locator("p", { hasText: "核对月度汇总" });
+  await expect(bullet).toBeVisible();
+  const marker = await bullet.evaluate((node) => getComputedStyle(node, "::before").content);
+  expect(marker).toContain("•");
+});
+
 test("DOCX 原生文字选择就近引用，取消选择隐藏浮层，引用进入输入框", async ({ page }, info) => {
   await page.goto("/browser-tests/file-preview.html");
   await page.getByRole("button", { name: "预览 sample.docx", exact: true }).click();

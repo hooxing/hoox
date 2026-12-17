@@ -971,7 +971,7 @@ describe("Agent 工作台恢复接入", () => {
     );
   });
 
-  it("欢迎区不再渲染创建到选择器，通过侧栏团队新增对话入口可创建到目标团队并可切回个人空间", async () => {
+  it("从侧栏在同一团队发送新对话后同步其他成员创建的对话", async () => {
     const team: TeamSummary = {
       id: "tenant_e1_team",
       displayName: "华东运营分析组",
@@ -979,16 +979,21 @@ describe("Agent 工作台恢复接入", () => {
       joinedAt: "2026-08-09T08:00:00.000Z",
     };
     const created = thread("thread_created_in_team");
+    const colleague = thread("thread_created_by_colleague");
+    const teamThreads: Thread[] = [];
     let activeTenant: string | undefined;
     const createThread = vi.fn(async () => {
       expect(activeTenant).toBe(team.id);
+      teamThreads.unshift(created);
       return created;
     });
     const submitThreadInput = vi.fn(async () => {
       expect(activeTenant).toBe(team.id);
       return queuedReceipt(run("run_created_in_team", created.id));
     });
-    const listThreadsForTenant = vi.fn(async (_tenant?: string) => []);
+    const listThreadsForTenant = vi.fn(async (tenant?: string) =>
+      tenant === team.id ? [...teamThreads] : [],
+    );
     const setTenantId = vi.fn((tenant?: string) => {
       activeTenant = tenant;
     });
@@ -1033,6 +1038,9 @@ describe("Agent 工作台恢复接入", () => {
 
     await act(async () => newTeamButton.click());
     await settle();
+    expect(container.querySelector(".team-sidebar-count")?.textContent).toBe("0");
+    teamThreads.unshift(colleague);
+    listThreadsForTenant.mockClear();
     const textarea = container.querySelector<HTMLTextAreaElement>(".composer textarea");
     if (textarea === null) throw new Error("未找到输入框");
     await act(async () => {
@@ -1056,6 +1064,79 @@ describe("Agent 工作台恢复接入", () => {
       [],
       expect.any(String),
     );
+    await waitForAssertion(() =>
+      expect(container.querySelector(".team-sidebar-count")?.textContent).toBe("2"),
+    );
+    expect(container.querySelector('nav[aria-label="团队对话列表"]')?.textContent).toContain(
+      colleague.title,
+    );
+    expect(listThreadsForTenant.mock.calls).toEqual([[team.id]]);
+  });
+
+  it("恢复可见或重新聚焦时刷新当前团队，切换团队后丢弃旧列表响应", async () => {
+    const team: TeamSummary = {
+      id: "team_shared",
+      displayName: "Shared team",
+      role: "member",
+      joinedAt: "2026-08-09T08:00:00.000Z",
+    };
+    const otherTeam: TeamSummary = { ...team, id: "team_other", displayName: "Other team" };
+    const selected = thread("thread_current");
+    const colleague = thread("thread_colleague");
+    const otherThread = thread("thread_other_team");
+    const lateList = deferred<Thread[]>();
+    let teamList: Thread[] | Promise<Thread[]> = [selected];
+    const listThreadsForTenant = vi.fn(async (tenant?: string) => {
+      if (tenant === team.id) return teamList;
+      if (tenant === otherTeam.id) return [otherThread];
+      return [];
+    });
+    window.history.replaceState(null, "", `/app/threads/${selected.id}?team=${team.id}`);
+    const { container } = mount(
+      apiFixture({
+        listThreadsForTenant,
+        listTeams: vi.fn(async () => [team, otherTeam]),
+        createTeam: vi.fn(),
+        listTeamMembers: vi.fn(),
+        changeTeamMemberRole: vi.fn(),
+        removeTeamMember: vi.fn(),
+        dissolveTeam: vi.fn(),
+      }),
+      undefined,
+      true,
+    );
+    await waitForAssertion(() =>
+      expect(container.querySelector(".team-sidebar-count")?.textContent).toBe("1"),
+    );
+    act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    act(() =>
+      container.querySelector<HTMLButtonElement>('.ui-language-switch-option[lang="en"]')?.click(),
+    );
+    await settle();
+    const teamNav = () => container.querySelector('nav[aria-label="Team conversations"]');
+    expect(teamNav()?.querySelector(".thread.selected")?.textContent).toContain(selected.title);
+
+    listThreadsForTenant.mockClear();
+    teamList = [colleague, selected];
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(teamNav()?.textContent).toContain(colleague.title);
+    expect(teamNav()?.querySelector(".thread.selected")?.textContent).toContain(selected.title);
+    expect(listThreadsForTenant.mock.calls).toEqual([[team.id]]);
+
+    teamList = lateList.promise;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(listThreadsForTenant.mock.calls).toEqual([[team.id], [team.id]]);
+    expect(teamNav()?.textContent).toContain(colleague.title);
+
+    await act(async () => {
+      window.history.pushState(null, "", `/app/threads/${otherThread.id}?team=${otherTeam.id}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitForAssertion(() => expect(teamNav()?.textContent).toContain(otherThread.title));
+    await act(async () => lateList.resolve([colleague, selected]));
+    expect(teamNav()?.querySelector(".thread.selected")?.textContent).toContain(otherThread.title);
+    expect(teamNav()?.textContent).not.toContain(colleague.title);
+    expect(container.querySelector(".team-sidebar-count")?.textContent).toBe("1");
   });
 
   it("个人任务永久保留，团队切换只改变团队任务栏，新建会话始终回到个人空间", async () => {

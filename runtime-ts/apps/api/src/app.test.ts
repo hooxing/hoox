@@ -2998,9 +2998,13 @@ describe("Fastify API 契约", () => {
     expect(dissolved).toBe(true);
   });
 
-  it("任务分支复制可见消息快照，并创建独立 Thread", async () => {
+  it.each([
+    { publish: false, title: undefined, kind: "branch" },
+    { publish: true, title: undefined, kind: "team_publish" },
+    { publish: false, title: "自定义 · 分支", kind: "branch" },
+  ])("任务分支复制可见消息并保留约定标题 ($kind, $title)", async ({ publish, title, kind }) => {
     const seeded: Array<Parameters<NonNullable<ApiDependencies["threadForks"]>["seed"]>[0]> = [];
-    const { app } = fixture({
+    const { app, ownerA, state } = fixture({
       enableThreadContext: true,
       threadContextHasClientToolHistory: true,
       threadForks: {
@@ -3011,25 +3015,42 @@ describe("Fastify API 契约", () => {
       },
     });
     openApps.push(app);
+    const team = rehydrateTenant(
+      {
+        id: "tenant_fork_team",
+        kind: "team",
+        displayName: "运营团队",
+        createdByUserId: ownerA.user.id,
+        createdAt: baseTime,
+      },
+      ownerA.user,
+    );
+    state.tenants.set(
+      key({ tenantId: team.id, userId: ownerA.user.id }, ownerA.user.id),
+      teamBundle({ suffix: "fork_team_owner", tenant: team, user: ownerA.user, role: "owner" }),
+    );
+    const sourceTitle = "December report";
     await app.inject({
       method: "POST",
       url: "/v1/threads",
       headers: { authorization: "Bearer token-a", "idempotency-key": "fork-source-thread" },
-      payload: { title: "源任务" },
+      payload: { title: sourceTitle },
     });
     const response = await app.inject({
       method: "POST",
       url: "/v1/threads/thread_1/forks",
       headers: { authorization: "Bearer token-a", "idempotency-key": "fork-child-thread" },
-      payload: {},
+      payload: { ...(publish ? { targetTeamId: team.id } : {}), title },
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json().data).toMatchObject({ id: "thread_2", title: "源任务 · 分支" });
+    expect(response.json().data).toMatchObject({ id: "thread_2", title: title ?? sourceTitle });
     expect(seeded[0]).toMatchObject({
       childThreadId: "thread_2",
       sourceThreadId: "thread_1",
-      kind: "branch",
+      kind,
+      sourceTenantId: ownerA.tenant.id,
+      scope: { tenantId: publish ? team.id : ownerA.tenant.id },
       messages: [
         { role: "user", text: "Run A" },
         { role: "assistant", text: "Run A 回复" },

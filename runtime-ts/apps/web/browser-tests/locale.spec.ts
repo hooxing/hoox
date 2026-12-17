@@ -227,6 +227,70 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
 const toChinese = { name: "中文", exact: true } as const;
 const toEnglish = { name: "EN", exact: true } as const;
 
+for (const locale of ["zh-CN", "en-US"]) {
+  test.describe(`团队对话 (${locale})`, () => {
+    test.use({ locale });
+
+    test("阅读同事回复并新建沿用源标题的分支", async ({ page }, info) => {
+      const english = locale === "en-US";
+      const language = english ? "en" : "zh";
+      const title = english ? "Monthly operations report" : "月度运营报告";
+      const reply = english ? "The monthly figures are ready." : "月度数据已汇总。";
+      const source = { ...thread, title, createdByUserId: "user_colleague" };
+      const child = { ...source, id: "thread_branch", createdByUserId: account.id };
+      const finished = { ...run, status: "succeeded" };
+      let branched = false;
+      let feedbackReads = 0;
+      await mockBrowserApi(page, true);
+      await page.route(/\/api\/v1\/threads(?:[/?]|$)/u, async (route) => {
+        const { pathname } = new URL(route.request().url());
+        const base = `/api/v1/threads/${source.id}`;
+        const data = (value: unknown) => route.fulfill({ json: { data: value } });
+        if (pathname === "/api/v1/threads") {
+          const isTeam = route.request().headers()["x-tenant-id"] === team.id;
+          return data({ items: isTeam ? (branched ? [child, source] : [source]) : [] });
+        }
+        if (pathname === `${base}/forks`) {
+          expect(route.request().method()).toBe("POST");
+          expect(route.request().postDataJSON()).toEqual({});
+          branched = true;
+          return data(child);
+        }
+        if (pathname === base) return data(source);
+        if (pathname === `${base}/runs`) return data({ items: [finished] });
+        if (pathname === `${base}/runs/${run.id}`) return data(finished);
+        if (pathname === `${base}/runs/${run.id}/artifacts`) return data({ items: [] });
+        if (pathname === `${base}/context`)
+          return data({ items: [{ ...messages[1], text: reply }], hasMore: false });
+        if (pathname === `${base}/runs/${run.id}/feedback`) feedbackReads += 1;
+        const childBase = `/api/v1/threads/${child.id}`;
+        if (pathname === childBase) return data(child);
+        if (pathname === `${childBase}/runs`) return data({ items: [] });
+        if (pathname === `${childBase}/context`)
+          return data({
+            items: [{ role: "assistant", sequence: 1, text: reply, createdAt: date }],
+            hasMore: false,
+          });
+        return route.fallback();
+      });
+
+      await page.goto("/app");
+      await page.locator(".team-sidebar-toggle").click();
+      await page.getByRole("button", { name: title, exact: true }).click();
+      await expect(page.getByText(reply, { exact: true })).toBeVisible();
+      await expect(page.locator(".run-feedback")).toHaveCount(0);
+      expect(feedbackReads).toBe(0);
+      await page.screenshot({ path: info.outputPath(`ui-${language}-colleague-feedback.png`) });
+
+      await page.getByRole("button", { name: english ? "New branch" : "新建分支" }).click();
+      await expect(page).toHaveURL(new RegExp(`/threads/${child.id}\\?team=`));
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await expect(page.getByText(reply, { exact: true })).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`ui-${language}-branch-title.png`) });
+    });
+  });
+}
+
 for (const width of [1440, 390]) {
   test.describe(`English workspace at ${width}px`, () => {
     test.use({

@@ -341,6 +341,117 @@ for (const locale of ["zh-CN", "en-US"]) {
       });
     });
 
+    for (const scope of ["personal", "team", "colleague"] as const) {
+      test(`运行结束后直接显示交付文件 (${scope})`, async ({ page }, info) => {
+        const english = locale === "en-US";
+        const fileName = english ? "monthly-report.csv" : "月度运营报告.csv";
+        const reply = english ? "The monthly report is ready." : "月度运营报告已生成。";
+        const owner = scope === "colleague" ? "user_colleague" : account.id;
+        const teamId = scope === "personal" ? undefined : team.id;
+        const entry = { ...thread, createdByUserId: owner };
+        const finished = { ...run, status: "succeeded", updatedAt: "2026-12-09T16:00:01.000Z" };
+        const complete = Promise.withResolvers<void>();
+        const continuityStarted = Promise.withResolvers<void>();
+        const releaseContinuity = Promise.withResolvers<void>();
+        let completed = false;
+        const artifactScopes: (string | undefined)[] = [];
+        const base = `/api/v1/threads/${entry.id}`;
+        const runPath = `${base}/runs/${run.id}`;
+        const finalEvents = [
+          {
+            type: "todo.updated",
+            payload: {
+              snapshot: {
+                schemaVersion: 1,
+                version: 1,
+                todos: Array.from({ length: 5 }, (_, index) => ({
+                  id: `task_${index}`,
+                  content: `${english ? "Report step" : "报告步骤"} ${index + 1}`,
+                  status: "completed",
+                })),
+              },
+            },
+          },
+          { type: "tool.completed", payload: { name: "deliver_file", callId: "deliver" } },
+          { type: "message.delta", payload: { delta: reply } },
+          { type: "message.completed", payload: { stopReason: "stop" } },
+        ].map((event, sequence) => ({
+          ...event,
+          eventId: `attempt_delivery-${sequence}`,
+          sequence,
+          kind: "agent_event",
+          occurredAt: finished.updatedAt,
+        }));
+
+        await mockBrowserApi(page, true);
+        await page.route(/\/api\/v1\/threads(?:[/?]|$)/u, async (route) => {
+          const request = route.request();
+          const { pathname } = new URL(request.url());
+          const tenant = request.headers()["x-tenant-id"];
+          const data = (value: unknown) => route.fulfill({ json: { data: value } });
+          if (pathname === "/api/v1/threads")
+            return data({ items: tenant === teamId ? [entry] : [] });
+          if (pathname === base) return data(entry);
+          if (pathname === `${base}/runs`) return data({ items: [completed ? finished : run] });
+          if (pathname === runPath) return data(completed ? finished : run);
+          if (pathname === `${base}/context`) return data({ items: [messages[0]], hasMore: false });
+          if (pathname === `${base}/continuity`) {
+            continuityStarted.resolve();
+            await releaseContinuity.promise;
+            return data({ queueDepth: 0, contextSequence: 1, compactionWindow: 0 });
+          }
+          if (pathname === `${runPath}/artifacts`) {
+            artifactScopes.push(tenant);
+            return data({ items: completed ? [{ ...artifact, name: fileName }] : [] });
+          }
+          if (pathname === `${runPath}/feedback`) return data({ feedback: null });
+          if (pathname === `${runPath}/events/stream`) {
+            await complete.promise;
+            const frame = {
+              run: finished,
+              page: { attemptId: "attempt_delivery", items: finalEvents, hasMore: false },
+            };
+            return route.fulfill({
+              contentType: "text/event-stream",
+              body: `event: run-events\ndata: ${JSON.stringify(frame)}\n\nevent: end\ndata: {"reason":"settled"}\n\n`,
+            });
+          }
+          return route.fallback();
+        });
+
+        const path = `/app/threads/${entry.id}${teamId === undefined ? "" : `?team=${teamId}`}`;
+        try {
+          await page.goto(path);
+          await expect(page.locator(".conversation-header h1")).toBeVisible();
+          await continuityStarted.promise;
+          const heading = page.getByRole("heading", {
+            name: english ? "Deliverable files" : "交付文件",
+          });
+          await expect(heading).toHaveCount(0);
+          completed = true;
+          complete.resolve();
+          await expect(page.getByText(reply, { exact: true })).toBeVisible();
+          await expect(page.getByText("5/5", { exact: true }).first()).toBeVisible();
+          await expect(heading).toBeVisible({ timeout: 3_000 });
+          await expect(
+            page.getByRole("button", { name: `${english ? "Preview" : "预览"} ${fileName}` }),
+          ).toBeEnabled();
+          await expect(
+            page.getByRole("button", { name: `${english ? "Download" : "下载"} ${fileName}` }),
+          ).toBeEnabled();
+          expect(artifactScopes).toContain(teamId);
+          expect(artifactScopes.every((tenant) => tenant === teamId)).toBe(true);
+          await expect(page).toHaveURL(path);
+          await page.screenshot({
+            path: info.outputPath(`ui-${english ? "en" : "zh"}-delivery-${scope}.png`),
+          });
+        } finally {
+          complete.resolve();
+          releaseContinuity.resolve();
+        }
+      });
+    }
+
     test("阅读同事回复并新建沿用源标题的分支", async ({ page }, info) => {
       const english = locale === "en-US";
       const language = english ? "en" : "zh";

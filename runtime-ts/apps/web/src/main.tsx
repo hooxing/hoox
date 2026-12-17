@@ -1167,12 +1167,43 @@ export function AuthenticatedWorkspace({
     let pollError: ApiError | undefined;
     let outputError: ApiError | undefined;
     let terminalObserved = false;
+    let artifactRequest = 0;
+    let artifactRetryTimer: number | undefined;
     const clearOutputError = () => {
       if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
       const resolved = outputError;
       outputError = undefined;
       if (resolved !== undefined)
         setError((current) => (current === resolved ? undefined : current));
+    };
+    const refreshArtifacts = async (retry = true) => {
+      if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
+      const request = ++artifactRequest;
+      const isCurrent = () =>
+        !stopped &&
+        currentRunPollRef.current.isCurrent(pollGeneration) &&
+        request === artifactRequest;
+      if (artifactRetryTimer !== undefined) window.clearTimeout(artifactRetryTimer);
+      try {
+        const artifacts = await apiClient.listArtifacts(threadId, runId);
+        if (isCurrent()) dispatch({ type: "artifacts", runId, artifacts });
+      } catch (reason) {
+        if (
+          retry &&
+          isCurrent() &&
+          !isUnavailableResource(reason) &&
+          (!(reason instanceof ApiError) || reason.retryable)
+        ) {
+          artifactRetryTimer = window.setTimeout(() => void refreshArtifacts(false), 500);
+        }
+      }
+    };
+    const observeTerminalStatus = (status: RunStatus) => {
+      if (!["succeeded", "failed", "cancelled"].includes(status)) return;
+      // 终态帧确认交付已提交，文件读取不能等待在途的会话状态对账或 SSE 排空。
+      if (!terminalObserved) void refreshArtifacts();
+      terminalObserved = true;
+      clearOutputError();
     };
     let refreshRequested = false;
     let checkedForFollowUp = false;
@@ -1197,31 +1228,26 @@ export function AuthenticatedWorkspace({
         const requestedRunVersion = observedRunVersion;
         const latest = await apiClient.getRun(threadId, runId);
         if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
-        if (
-          requestedRunVersion === observedRunVersion &&
-          ["succeeded", "failed", "cancelled"].includes(latest.status)
-        ) {
-          terminalObserved = true;
-          clearOutputError();
+        if (requestedRunVersion === observedRunVersion) {
+          observeTerminalStatus(latest.status);
+          if (!terminalObserved) void refreshArtifacts();
         }
 
-        const [eventPage, artifacts, threadContext, continuityStatus, threadSnapshot] =
-          await Promise.all([
-            apiClient.streamEvents === undefined
-              ? drainEventPages(
-                  (after, limit) =>
-                    currentRunPollRef.current.isCurrent(pollGeneration)
-                      ? apiClient.listEvents(threadId, runId, after, limit)
-                      : Promise.reject(new DOMException(zh("runChanged"), "AbortError")),
-                  eventAfterRef.current,
-                  eventAttemptRef.current,
-                )
-              : Promise.resolve(undefined),
-            apiClient.listArtifacts(threadId, runId),
-            apiClient.listThreadContext?.(threadId),
-            apiClient.getThreadContinuity?.(threadId),
-            apiClient.getThread?.(threadId),
-          ]);
+        const [eventPage, threadContext, continuityStatus, threadSnapshot] = await Promise.all([
+          apiClient.streamEvents === undefined
+            ? drainEventPages(
+                (after, limit) =>
+                  currentRunPollRef.current.isCurrent(pollGeneration)
+                    ? apiClient.listEvents(threadId, runId, after, limit)
+                    : Promise.reject(new DOMException(zh("runChanged"), "AbortError")),
+                eventAfterRef.current,
+                eventAttemptRef.current,
+              )
+            : Promise.resolve(undefined),
+          apiClient.listThreadContext?.(threadId),
+          apiClient.getThreadContinuity?.(threadId),
+          apiClient.getThread?.(threadId),
+        ]);
         if (!stopped && currentRunPollRef.current.isCurrent(pollGeneration)) {
           if (failures > 0) setError((current) => (current === pollError ? undefined : current));
           failures = 0;
@@ -1236,7 +1262,6 @@ export function AuthenticatedWorkspace({
           if (threadSnapshot !== undefined) {
             dispatch({ type: "threadUpdated", thread: threadSnapshot });
           }
-          dispatch({ type: "artifacts", runId, artifacts });
           if (apiClient.listThreadContext !== undefined) {
             dispatch({ type: "threadContext", items: threadContext });
           }
@@ -1319,6 +1344,7 @@ export function AuthenticatedWorkspace({
           eventAfterRef.current = page.items.at(-1)?.sequence ?? eventAfterRef.current;
           dispatch({ type: "events", page });
           if (
+            !terminalObserved &&
             page.items.some(
               (event) =>
                 event.type === "tool.completed" &&
@@ -1329,16 +1355,13 @@ export function AuthenticatedWorkspace({
                 !("isError" in event.payload && event.payload.isError === true),
             )
           )
-            void poll();
+            void refreshArtifacts();
         },
         onRun: (run) => {
           if (stopped || !currentRunPollRef.current.isCurrent(pollGeneration)) return;
           dispatch({ type: "run", run });
-          if (["succeeded", "failed", "cancelled"].includes(run.status)) {
-            terminalObserved = true;
-            clearOutputError();
-          }
           const status = run.status;
+          observeTerminalStatus(status);
           if (observedStatus !== status) {
             observedRunVersion += 1;
             if (observedStatus !== undefined && pollingRunStatuses.has(run.status)) void poll();
@@ -1371,6 +1394,7 @@ export function AuthenticatedWorkspace({
       outputController.abort();
       currentRunPollRef.current.invalidate(pollGeneration);
       if (timer !== undefined) window.clearTimeout(timer);
+      if (artifactRetryTimer !== undefined) window.clearTimeout(artifactRetryTimer);
     };
   }, [apiClient, state.run?.id, state.selectedThreadId]);
 

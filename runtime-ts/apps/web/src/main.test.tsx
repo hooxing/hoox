@@ -667,6 +667,59 @@ describe("Agent 工作台恢复接入", () => {
     await settle();
   });
 
+  it("终态帧独立刷新交付文件，迟到的运行中快照不能覆盖它", async () => {
+    const active = thread("thread_live_delivery");
+    const running: Run = { ...run("run_live_delivery", active.id), status: "running" };
+    const finished: Run = {
+      ...running,
+      status: "succeeded",
+      updatedAt: "2026-07-29T00:00:01.000Z",
+    };
+    const oldArtifacts = deferred<readonly Artifact[]>();
+    const finish = deferred<void>();
+    const streamEnded = deferred<void>();
+    const listArtifacts = vi
+      .fn<RuntimeApi["listArtifacts"]>()
+      .mockReturnValueOnce(oldArtifacts.promise)
+      .mockResolvedValue([textArtifact()]);
+    let latest = running;
+    const api = apiFixture({
+      listThreads: vi.fn(async () => [active]),
+      listLatestRuns: vi.fn(async () => [latest]),
+      getRun: vi.fn(async () => latest),
+      listArtifacts,
+      streamEvents: vi.fn<RuntimeApi["streamEvents"]>(
+        async (_thread, _run, _cursor, signal, receive) => {
+          const page = { attemptId: "attempt_delivery", hasMore: false, items: [] };
+          receive(page, running);
+          await finish.promise;
+          receive(page, finished);
+          await Promise.race([
+            streamEnded.promise,
+            new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve())),
+          ]);
+          return "settled";
+        },
+      ),
+    });
+    const { container } = mount(api);
+    await settle();
+    expect(listArtifacts).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".inline-artifact-delivery")).toBeNull();
+
+    latest = finished;
+    await act(async () => finish.resolve());
+    expect(container.querySelector(".inline-artifact-delivery")?.textContent ?? "").toContain(
+      "report.txt",
+    );
+
+    await act(async () => oldArtifacts.resolve([]));
+    expect(container.querySelector(".inline-artifact-delivery")?.textContent ?? "").toContain(
+      "report.txt",
+    );
+    await act(async () => streamEnded.resolve());
+  });
+
   it.each(["frame", "terminal", "unrelated"] as const)(
     "断线提示延迟显示，按 %s 对账只清除实时输出的错误",
     async (mode) => {

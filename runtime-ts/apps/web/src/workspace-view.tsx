@@ -35,6 +35,7 @@ import {
   useState,
 } from "react";
 import {
+  ApiError,
   type Artifact,
   type AvailableAgent,
   canPreviewArtifact,
@@ -1368,11 +1369,10 @@ function RunFeedbackControl({
 }) {
   const { t } = useWorkspaceCopy();
   const [feedback, setFeedback] = useState<RunFeedback | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "unavailable">("loading");
   const [comment, setComment] = useState("");
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [rating, setRating] = useState<"up" | "down">();
   const editVersion = useRef(0);
@@ -1383,8 +1383,7 @@ function RunFeedbackControl({
     let active = true;
     const initialEditVersion = editVersion.current;
     const initialMutationVersion = mutationVersion.current;
-    setLoaded(false);
-    setLoadError(false);
+    setLoadState("loading");
     void api
       .getRunFeedback(threadId, runId)
       .then((value) => {
@@ -1397,12 +1396,15 @@ function RunFeedbackControl({
           setComment(value.feedback?.comment ?? "");
           setRating(value.feedback?.rating);
         }
-        if (active) setLoaded(true);
+        if (active) setLoadState("ready");
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (active) {
-          setLoadError(true);
-          setLoaded(true);
+          setLoadState(
+            error instanceof ApiError && (error.status === 403 || error.status === 404)
+              ? "unavailable"
+              : "ready",
+          );
         }
       });
     return () => {
@@ -1445,7 +1447,6 @@ function RunFeedbackControl({
       setComment(value.feedback?.comment ?? "");
       setRating(value.feedback?.rating);
       setOpen(false);
-      setLoadError(false);
     } catch {
       setSaveError(true);
     } finally {
@@ -1463,7 +1464,6 @@ function RunFeedbackControl({
       setComment("");
       setRating(undefined);
       setOpen(false);
-      setLoadError(false);
     } catch {
       setSaveError(true);
     } finally {
@@ -1471,8 +1471,9 @@ function RunFeedbackControl({
     }
   };
 
+  if (loadState === "unavailable") return null;
   const activeRating = open ? rating : feedback?.rating;
-  const isSubmitted = !open && loaded && feedback !== null;
+  const isSubmitted = !open && loadState === "ready" && feedback !== null;
   const visualState = open ? "expanded" : isSubmitted ? "submitted" : "default";
   const upTooltip =
     feedback?.rating === "up" && !open
@@ -1610,7 +1611,7 @@ function RunFeedbackControl({
               <button
                 type="button"
                 className="rf-btn-submit"
-                disabled={pending || !loaded || rating === undefined}
+                disabled={pending || loadState !== "ready" || rating === undefined}
                 onClick={() => void save()}
               >
                 {feedback !== null ? t("save") : t("submit")}
@@ -1618,11 +1619,6 @@ function RunFeedbackControl({
             </div>
           </div>
         </div>
-      )}
-      {loadError && (
-        <span className="rf-error" role="alert">
-          {t("loadFeedbackError")}
-        </span>
       )}
       {saveError && (
         <span className="rf-error" role="alert">

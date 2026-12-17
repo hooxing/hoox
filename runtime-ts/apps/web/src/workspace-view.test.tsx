@@ -4,7 +4,7 @@ import { act, createRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { Artifact, HistoryFile, Run, RunEvent } from "./api.js";
+import { ApiError, type Artifact, type HistoryFile, type Run, type RunEvent } from "./api.js";
 import {
   activeHistoryMention,
   ConversationComposer,
@@ -129,7 +129,35 @@ describe("工作台展示组件", () => {
       await act(async () => root.unmount());
     }
   });
-  it("保存期间锁定附言，保存成功后收起面板并清除读取错误", async () => {
+  it.each([403, 404])("反馈读取返回 %i 时隐藏不可用的反馈控件", async (status) => {
+    const feedbackApi = {
+      getRunFeedback: vi.fn(async () => {
+        throw new ApiError("反馈不可用", status, false);
+      }),
+      putRunFeedback: vi.fn(),
+      deleteRunFeedback: vi.fn(),
+    };
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <ThreadTranscript
+            messages={[]}
+            currentRun={{ ...running, status: "succeeded" }}
+            threadId="thread-1"
+            feedbackApi={feedbackApi}
+          />,
+        ),
+      );
+      expect(feedbackApi.getRunFeedback).toHaveBeenCalledExactlyOnceWith("thread-1", "run-1");
+      expect(container.querySelector(".run-feedback")).toBeNull();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+  it("反馈读取暂不可用时安静降级，仍可主动提交反馈", async () => {
     let resolvePut!: (value: {
       feedback: {
         runId: string;
@@ -165,7 +193,7 @@ describe("工作台展示组件", () => {
           />,
         ),
       );
-      expect(container.textContent).toContain("反馈读取失败");
+      expect(container.querySelector('[role="alert"]')).toBeNull();
       const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback .rf-icon-btn");
       await act(async () => buttons[0]?.click());
       const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
@@ -185,7 +213,7 @@ describe("工作台展示组件", () => {
         }),
       );
       expect(container.querySelector(".run-feedback textarea")).toBeNull();
-      expect(container.textContent).not.toContain("反馈读取失败");
+      expect(container.querySelector('[role="alert"]')).toBeNull();
       expect(container.textContent).toContain("感谢反馈");
       expect(container.textContent).toContain("补充附言");
     } finally {

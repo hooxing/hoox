@@ -1,5 +1,36 @@
 import { expect, test } from "@playwright/test";
 
+for (const locale of ["zh-CN", "en-US"]) {
+  test.describe(`Office 预览 (${locale})`, () => {
+    test.use({ locale });
+
+    const english = locale === "en-US";
+    const language = english ? "en" : "zh";
+    const preview = english ? "Preview" : "预览";
+
+    test("DOCX 的 Symbol 项目符号显示为 Unicode 圆点", async ({ page }, info) => {
+      await page.goto("/browser-tests/file-preview.html");
+      await page.getByRole("button", { name: `${preview} sample.docx`, exact: true }).click();
+      const bullet = page.frameLocator("iframe").locator("p", { hasText: "核对月度汇总" });
+      await expect(bullet).toBeVisible();
+      const marker = await bullet.evaluate((node) => getComputedStyle(node, "::before").content);
+      expect(marker).toContain("•");
+      await page.screenshot({ path: info.outputPath(`ui-${language}-docx-bullet.png`) });
+    });
+
+    test("带组合图的 Excel 工作簿可切换工作表", async ({ page }, info) => {
+      await page.goto("/browser-tests/file-preview.html");
+      await page.getByRole("button", { name: `${preview} sample.xlsx`, exact: true }).click();
+      const sheets = page.getByRole("combobox", { name: english ? "Sheet" : "工作表" });
+      await sheets.selectOption({ label: "明细" });
+      await expect(page.getByRole("table", { name: "明细" })).toBeVisible();
+      await sheets.selectOption({ label: "销售表" });
+      await expect(page.getByRole("table", { name: "销售表" })).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`ui-${language}-xlsx-preview.png`) });
+    });
+  });
+}
+
 test("DOCX 原生文字选择就近引用，取消选择隐藏浮层，引用进入输入框", async ({ page }, info) => {
   await page.goto("/browser-tests/file-preview.html");
   await page.getByRole("button", { name: "预览 sample.docx", exact: true }).click();

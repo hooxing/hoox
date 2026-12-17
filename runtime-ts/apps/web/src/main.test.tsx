@@ -1057,6 +1057,55 @@ describe("Agent 工作台恢复接入", () => {
     expect(setTenantId).toHaveBeenLastCalledWith(undefined);
   });
 
+  it("阅读同事的团队对话时直接呈现回复，无需读取反馈", async () => {
+    const team: TeamSummary = {
+      id: "tenant_product",
+      displayName: "产品团队",
+      role: "member",
+      joinedAt: "2026-08-09T08:00:00.000Z",
+    };
+    const colleagueThread = { ...thread("team_task"), createdByUserId: "user_colleague" };
+    const finished = run("run_team", colleagueThread.id);
+    const getRunFeedback = vi.fn(async () => {
+      throw new ApiError("反馈不可用", 404, false);
+    });
+    const { container } = mount(
+      apiFixture({
+        listTeams: async () => [team],
+        createTeam: vi.fn(),
+        listTeamMembers: vi.fn(),
+        changeTeamMemberRole: vi.fn(),
+        removeTeamMember: vi.fn(),
+        dissolveTeam: vi.fn(),
+        listThreadsForTenant: async (teamId) => (teamId === team.id ? [colleagueThread] : []),
+        listLatestRuns: async () => [finished],
+        getRun: async () => finished,
+        listThreadContext: async () => [
+          {
+            role: "assistant",
+            text: "月度数据已汇总",
+            runId: finished.id,
+            sequence: 1,
+            createdAt: finished.createdAt,
+          },
+        ],
+        getRunFeedback,
+        putRunFeedback: vi.fn(),
+        deleteRunFeedback: vi.fn(),
+      }),
+    );
+    await settle();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>(".team-sidebar-toggle")?.click(),
+    );
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('nav[aria-label="团队对话列表"] .thread')?.click(),
+    );
+    await waitForAssertion(() => expect(container.textContent).toContain("月度数据已汇总"));
+    expect(getRunFeedback).not.toHaveBeenCalled();
+    expect(container.querySelector(".run-feedback")).toBeNull();
+  });
+
   it("个人任务可以在侧栏改名和删除，归档任务不会重新出现在列表", async () => {
     const personalThread = thread("personal_manage");
     const archivedThread = thread("personal_archived", "archived");

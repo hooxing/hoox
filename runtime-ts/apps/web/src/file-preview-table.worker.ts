@@ -1,11 +1,11 @@
-import { LocalError } from "./i18n/message.js";
 import {
   checkOfficeArchive,
   MAX_PREVIEW_CELLS,
-  parseDelimited,
   type PreviewCell,
   type PreviewSheet,
+  parseDelimited,
 } from "./file-preview-data.js";
+import { LocalError } from "./i18n/message.js";
 
 const worker = globalThis as unknown as {
   onmessage: (event: MessageEvent<{ data: ArrayBuffer; name: string }>) => void;
@@ -16,13 +16,7 @@ worker.onmessage = (event) => {
     .then((sheets) => worker.postMessage({ sheets }))
     .catch((error: unknown) =>
       worker.postMessage({
-        error:
-          error instanceof LocalError
-            ? error.copy
-            : {
-                key: "spreadsheetParseError",
-                ...(error instanceof Error ? { chinese: error.message } : {}),
-              },
+        error: error instanceof LocalError ? error.copy : { key: "spreadsheetParseError" },
       }),
     );
 };
@@ -35,9 +29,20 @@ async function parse({ data, name }: { data: ArrayBuffer; name: string }): Promi
       ),
     ];
   checkOfficeArchive(data);
-  const { default: ExcelJS } = await import("exceljs");
+  const [{ default: ExcelJS }, { default: JSZip }] = await Promise.all([
+    import("exceljs"),
+    import("jszip"),
+  ]);
+  const zip = await JSZip.loadAsync(data);
+  const drawings = zip.file(/^xl\/drawings\/[^/]+\.xml$/u);
+  // ExcelJS 按固定前缀解析绘图。表格预览只用单元格，须同时跳过绘图部件和工作表中的引用。
+  for (const drawing of drawings) zip.remove(drawing.name);
+  const cellsOnly =
+    drawings.length === 0
+      ? data
+      : await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(data);
+  await workbook.xlsx.load(cellsOnly, { ignoreNodes: ["drawing"] });
   let count = 0;
   return workbook.worksheets
     .filter((sheet) => sheet.state === "visible")

@@ -174,7 +174,7 @@ export function registerThreadAndRunRoutes(
             sourceAuth.scope,
             threadId(source.id),
           );
-          const title = request.body.title?.trim() || `${source.title} · 分支`;
+          const title = request.body.title?.trim() || source.title;
           const child = await service.createThread(
             targetAuth,
             title,

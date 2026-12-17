@@ -16,6 +16,18 @@ export const previewFrameHtml = `<!doctype html><html><head><meta http-equiv="Co
 *{box-sizing:border-box}html,body{margin:0;background:var(--surface-sunken,#f2f0ed);color:var(--text-primary,#292827);font:16px/1.65 system-ui,sans-serif}body{padding:24px 16px}#page{position:relative;background:white;min-height:100px;margin:0 auto;width:fit-content;min-width:100%;overflow:hidden;border-radius:3px;box-shadow:0 1px 4px #0000000d}::selection{background:var(--preview-selection,#bdd5c9)}pre{margin:0;padding:24px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 ui-monospace,monospace}.markdown{padding:24px;max-width:850px}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px}.textLayer{position:absolute;inset:0;overflow:clip;opacity:1;line-height:1;text-align:initial;transform-origin:0 0;caret-color:CanvasText;z-index:2}.textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}.textLayer span.markedContent{top:0;height:0}.textLayer ::selection{background:var(--preview-selection,#bdd5c9)}#selection-box{position:absolute;pointer-events:none;border:2px solid var(--action-primary,#345447);background:color-mix(in srgb,var(--action-primary,#345447) 12%,transparent);z-index:10000}mark{background:#ffe697;color:inherit}.docx-wrapper{padding:0!important;background:white!important}.docx-wrapper>section.docx{margin:0!important;box-shadow:none!important}a{pointer-events:none;color:inherit}.preview-code{counter-reset:line}.preview-code>span{display:block;counter-increment:line}.preview-code>span:before{content:counter(line);display:inline-block;width:3em;color:#8a94a6;user-select:none}.preview-code .keyword{color:#8052b8}
 </style></head><body><div id="page"></div></body></html>`;
 
+const portableDocxBullets = new Map([
+  ["symbol:\uF0B7", "•"],
+  ["wingdings:\uF0A7", "▪"],
+]);
+
+type DocxNumbering = {
+  format?: string;
+  levelText?: string;
+  bullet?: unknown;
+  rStyle: Record<string, string>;
+};
+
 // Markdown 渲染抛错时，React 会卸载整棵子树且不会再提交；这里把错误交给 renderPreview，避免它一直等待。
 class MarkdownBoundary extends Component<
   { onError: (error: unknown) => void; children: ReactNode },
@@ -139,14 +151,28 @@ export async function renderPreview(
     };
   } else if (kind === "docx") {
     const prepared = await prepareOfficePreview(data);
-    const { renderAsync } = await import("docx-preview");
-    await renderAsync(prepared, root, undefined, {
+    const { parseAsync, renderDocument } = await import("docx-preview");
+    const options = {
       useBase64URL: true,
       renderAltChunks: false,
       renderComments: false,
       ignoreLastRenderedPageBreak: false,
       experimental: false,
-    });
+    };
+    const parsed: { numberingPart?: { domNumberings: DocxNumbering[] } } = await parseAsync(
+      prepared,
+      options,
+    );
+    // docx-preview 直接把编号级别文字写入 CSS。转换符号字体的私用区码位，避免依赖本机字体。
+    for (const level of parsed.numberingPart?.domNumberings ?? []) {
+      if (level.format !== "bullet" || level.bullet || !level.levelText) continue;
+      const font = level.rStyle["font-family"]?.split(",")[0]?.replace(/['"]/gu, "").trim();
+      const marker = portableDocxBullets.get(`${font?.toLowerCase()}:${level.levelText}`);
+      if (marker === undefined) continue;
+      level.levelText = marker;
+      level.rStyle = { ...level.rStyle, "font-family": "sans-serif" };
+    }
+    root.append(...(await renderDocument(parsed, options)));
     const pages = [...root.querySelectorAll<HTMLElement>("section.docx")];
     if (pages.length === 0) throw new LocalError("noPreviewablePages");
     pageCount = pages.length;

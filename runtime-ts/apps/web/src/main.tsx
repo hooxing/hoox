@@ -2176,7 +2176,11 @@ export function AuthenticatedWorkspace({
                     }
                     onPreviewArtifact={(artifactId) => void preview(artifactId)}
                     onDownloadArtifact={(artifactId) => void download(artifactId)}
-                    {...(runFeedbackApi === undefined ? {} : { feedbackApi: runFeedbackApi })}
+                    {...(runFeedbackApi !== undefined &&
+                    (selected.createdByUserId === undefined ||
+                      selected.createdByUserId === accountProfile.id)
+                      ? { feedbackApi: runFeedbackApi }
+                      : {})}
                     threadId={selected.id}
                     pendingInputs={visiblePendingInputs}
                     loadRunEvents={(runId) =>

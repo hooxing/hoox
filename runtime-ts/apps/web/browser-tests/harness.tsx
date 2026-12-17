@@ -1,3 +1,4 @@
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import type { ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { developmentSession, persistAccountSession } from "../src/account-access.js";
@@ -91,4 +92,9 @@ const api: NonNullable<ComponentProps<typeof App>["apiClient"]> = {
   }),
 };
 const root = document.getElementById("preview-check");
-if (root) createRoot(root).render(<App apiClient={api} />);
+if (root)
+  createRoot(root).render(
+    <UiLocaleProvider>
+      <App apiClient={api} />
+    </UiLocaleProvider>,
+  );

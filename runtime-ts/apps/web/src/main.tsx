@@ -473,7 +473,7 @@ export function AuthenticatedWorkspace({
   );
   const [activeTeamId, setActiveTeamId] = useState(initialWorkspaceTeamId);
   const workspaceTenantRef = useRef(initialWorkspaceTeamId);
-  const threadListRequestRef = useRef(0);
+  const threadListRequests = useRef({ active: false, sequence: 0 });
   const deletedThreadIdsRef = useRef(new Map<string | undefined, Set<string>>());
   const {
     input,
@@ -565,6 +565,7 @@ export function AuthenticatedWorkspace({
   const scheduledTasksEnabled = userAppFeatures.scheduledTasks;
   const skillCenterEnabled = userAppFeatures.skillCenter;
   const activeTeam = teamsEnabled ? teams.find((team) => team.id === activeTeamId) : undefined;
+  const confirmedTeamId = activeTeam?.id;
   const teamScopePending = activeTeamId !== undefined && activeTeam === undefined;
   const selectedTeam = teamsEnabled
     ? (teams.find((team) => team.id === selectedTeamId) ?? teams[0])
@@ -671,7 +672,7 @@ export function AuthenticatedWorkspace({
       }
       // 同一空间内新建空会话只清除选择，不清空已加载的导航投影；否则重复点击会让团队任务永久消失。
       if (previousTeamId !== teamId) {
-        threadListRequestRef.current += 1;
+        threadListRequests.current.sequence += 1;
         dispatch({ type: "threads", threads: [] });
       }
       // 用户显式进入新会话时必须保持空白，不能被刷新逻辑自动选回已有任务。
@@ -930,40 +931,46 @@ export function AuthenticatedWorkspace({
     eventAttemptRef.current = state.eventAttemptId;
   }, [state.eventAttemptId, state.priorEventCount, state.events]);
 
-  const refreshThreads = useCallback(async () => {
-    const requestedTeamId = activeTeamId;
-    const request = ++threadListRequestRef.current;
-    const isCurrent = () =>
-      request === threadListRequestRef.current && requestedTeamId === workspaceTenantRef.current;
-    const expectedNavigation = navigationRef.current.capture();
-    setLoading(true);
-    try {
-      const threads =
-        apiClient.listThreadsForTenant === undefined
-          ? await apiClient.listThreads()
-          : await apiClient.listThreadsForTenant(requestedTeamId);
-      if (!isCurrent()) return;
-      dispatch({ type: "threads", threads });
-      if (!initialSelectionAppliedRef.current) {
-        initialSelectionAppliedRef.current = true;
-        const initialThreadId = chooseInitialThread(threads);
-        if (
-          initialThreadId !== undefined &&
-          expectedNavigation.selectedThreadId === undefined &&
-          navigationRef.current.isCurrent(expectedNavigation)
-        ) {
-          selectThread(initialThreadId, false);
+  const refreshThreads = useCallback(
+    async (background = false) => {
+      const requestedTeamId = activeTeamId;
+      const requests = threadListRequests.current;
+      if (!requests.active || requestedTeamId !== workspaceTenantRef.current) return;
+      const request = ++requests.sequence;
+      const isCurrent = () =>
+        request === requests.sequence && requestedTeamId === workspaceTenantRef.current;
+      const expectedNavigation = navigationRef.current.capture();
+      if (!background) setLoading(true);
+      try {
+        const threads =
+          apiClient.listThreadsForTenant === undefined
+            ? await apiClient.listThreads()
+            : await apiClient.listThreadsForTenant(requestedTeamId);
+        // 后台快照可能早于正在发送的新会话，发送结束后会重新读取。
+        if (!isCurrent() || (background && sendInFlightRef.current)) return;
+        dispatch({ type: "threads", threads });
+        if (!initialSelectionAppliedRef.current) {
+          initialSelectionAppliedRef.current = true;
+          const initialThreadId = chooseInitialThread(threads);
+          if (
+            initialThreadId !== undefined &&
+            expectedNavigation.selectedThreadId === undefined &&
+            navigationRef.current.isCurrent(expectedNavigation)
+          ) {
+            selectThread(initialThreadId, false);
+          }
         }
+        if (!background && navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
+      } catch (reason) {
+        if (!background && isCurrent() && navigationRef.current.isCurrent(expectedNavigation)) {
+          setError(workspaceError(reason, message("loadConversationError")));
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
       }
-      if (navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
-    } catch (reason) {
-      if (isCurrent() && navigationRef.current.isCurrent(expectedNavigation)) {
-        setError(workspaceError(reason, message("loadConversationError")));
-      }
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [activeTeamId, apiClient, selectThread]);
+    },
+    [activeTeamId, apiClient, selectThread],
+  );
 
   useEffect(() => {
     const threadId = state.selectedThreadId;
@@ -991,8 +998,33 @@ export function AuthenticatedWorkspace({
   }, [apiClient, loading, navigation, state.selectedThreadId, state.threads]);
 
   useEffect(() => {
+    const requests = threadListRequests.current;
+    requests.active = true;
     void refreshThreads();
+    return () => {
+      requests.active = false;
+      requests.sequence += 1;
+    };
   }, [refreshThreads]);
+
+  useEffect(() => {
+    if (confirmedTeamId === undefined || loading || apiClient.listThreadsForTenant === undefined)
+      return;
+    let inFlight = false;
+    const syncOnResume = () => {
+      if (document.visibilityState === "hidden" || sendInFlightRef.current || inFlight) return;
+      inFlight = true;
+      void refreshThreads(true).finally(() => {
+        inFlight = false;
+      });
+    };
+    window.addEventListener("focus", syncOnResume);
+    document.addEventListener("visibilitychange", syncOnResume);
+    return () => {
+      window.removeEventListener("focus", syncOnResume);
+      document.removeEventListener("visibilitychange", syncOnResume);
+    };
+  }, [apiClient, confirmedTeamId, loading, refreshThreads]);
 
   useEffect(() => {
     if (activeTeamId === undefined) setPersonalThreads(state.threads);
@@ -1485,6 +1517,7 @@ export function AuthenticatedWorkspace({
     let expectedNavigation = navigationRef.current.capture();
     setActionLoading(true);
     let createdNewThreadId: string | undefined;
+    let createdTeamThread = false;
     try {
       // 仅附件任务使用固定请求正文，界面语言不能影响发送给模型的内容。
       const request = input.trim() || zh("attachmentOnlyPrompt");
@@ -1539,6 +1572,7 @@ export function AuthenticatedWorkspace({
         const thread = await apiClient.createThread(deriveThreadTitle(request));
         if (!navigationRef.current.isCurrent(expectedNavigation)) return;
         createdNewThreadId = thread.id;
+        createdTeamThread = activeTeamId !== undefined;
         dispatch({ type: "threadCreated", thread });
         moveInputTo(thread.id);
         expectedNavigation = navigationRef.current.navigate(thread.id);
@@ -1634,6 +1668,7 @@ export function AuthenticatedWorkspace({
     } finally {
       sendInFlightRef.current = false;
       setActionLoading(false);
+      if (createdTeamThread) void refreshThreads(true);
     }
   };
   const renamePersonalTask = async (thread: Thread) => {
@@ -1723,6 +1758,7 @@ export function AuthenticatedWorkspace({
       }
       dispatch({ type: "threadCreated", thread: child });
       selectThread(child.id);
+      if (activeTeamId !== undefined) void refreshThreads(true);
     } catch (reason) {
       setError(
         reason instanceof ApiError

@@ -101,7 +101,14 @@ for (const extension of ["docx", "pptx", "pdf", "png", "txt", "md", "xlsx", "csv
       }
       await pane.getByRole("textbox", { name: "单元格范围" }).fill("A1:B2");
       await pane.getByRole("button", { name: "选择范围", exact: true }).click();
-      if (extension === "xlsx") await expect(pane.getByText("合并区域说明")).toBeVisible();
+      if (extension === "xlsx") {
+        await expect(pane.getByText("合并区域说明")).toBeVisible();
+        await pane.getByRole("combobox", { name: "工作表" }).selectOption({ label: "明细" });
+        await expect(pane.getByRole("table", { name: "明细" })).toBeVisible();
+        await pane.getByRole("combobox", { name: "工作表" }).selectOption({ label: "销售表" });
+        await pane.getByRole("textbox", { name: "单元格范围" }).fill("A1:B2");
+        await pane.getByRole("button", { name: "选择范围", exact: true }).click();
+      }
     } else {
       await expect(pane.locator(".preview-selection-hint")).toBeVisible();
       if (extension !== "png") await pane.getByRole("button", { name: "更多预览操作" }).click();

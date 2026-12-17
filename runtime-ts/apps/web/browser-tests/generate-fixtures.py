@@ -3,6 +3,7 @@ from docx import Document
 from pptx import Presentation
 from pptx.util import Inches
 from openpyxl import Workbook
+from openpyxl.chart import BarChart, LineChart, Reference
 from reportlab.pdfgen import canvas
 from PIL import Image, ImageDraw
 
@@ -30,6 +31,11 @@ workbook=Workbook(); sheet=workbook.active; sheet.title='销售表'
 sheet.append(['区域','收入','同比']); sheet.append(['华东',128,.28]); sheet.append(['华南',116,.16]); sheet.merge_cells('A5:C5'); sheet['A5']='合并区域说明'
 sheet2=workbook.create_sheet('明细'); sheet2.append(['编号','说明']);
 for i in range(220): sheet2.append([i+1,f'项目{i+1}'])
+bars=BarChart(); bars.add_data(Reference(sheet, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+line=LineChart(); line.add_data(Reference(sheet, min_col=3, min_row=1, max_row=3), titles_from_data=True)
+line.y_axis.axId=200
+bars += line
+sheet.add_chart(bars, 'E2')
 workbook.save(root/'sample.xlsx')
 pdf=canvas.Canvas(str(root/'sample.pdf'))
 for i in range(2): pdf.drawString(80,760,f'Preview document page {i+1}'); pdf.drawString(80,720,'Select this sentence and ask the agent to edit it.'); pdf.rect(80,550,300,100); pdf.showPage()

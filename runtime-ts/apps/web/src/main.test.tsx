@@ -2655,6 +2655,11 @@ describe("Agent 工作台恢复接入", () => {
       previewTeamInvitation,
       acceptTeamInvitation,
       listTeams: vi.fn(async () => (activeUser === "user_lin" ? [teamA] : [])),
+      createTeam: vi.fn(async () => teamA),
+      listTeamMembers: vi.fn(async () => []),
+      changeTeamMemberRole: vi.fn(),
+      removeTeamMember: vi.fn(async () => undefined),
+      dissolveTeam: vi.fn(async () => undefined),
       listThreads: vi.fn(async () => {
         tenantHeaderAtListThreads.push(currentTenantId);
         return [];
@@ -2693,17 +2698,19 @@ describe("Agent 工作台恢复接入", () => {
     expect(previewTeamInvitation).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("已加入「华东渠道运营部」");
 
-    // 进入团队空间（设置 initialTeamId = team_east）
     const enterTeamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
       (btn) => btn.textContent?.includes("进入团队空间"),
     );
     expect(enterTeamBtn).toBeDefined();
     await act(async () => enterTeamBtn?.click());
     await settle();
-    expect(setTenantId).toHaveBeenCalledWith("team_east");
+    expect(container.textContent).toContain("当前将在「华东渠道运营部」中创建新会话");
+    expect(window.location.pathname + window.location.search).toBe("/app?team=team_east");
+    expect(setTenantId).toHaveBeenLastCalledWith("team_east");
+    expect(tenantHeaderAtListThreads).toEqual(["team_east"]);
 
     // 账号 A 退出登录
-    const accountTrigger = container.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    const accountTrigger = container.querySelector<HTMLButtonElement>(".account-menu-trigger");
     expect(accountTrigger).not.toBeNull();
     act(() => accountTrigger?.click());
     const signOutBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(

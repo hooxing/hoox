@@ -37,7 +37,11 @@ export function readWorkspaceLocation(location: Pick<Location, "pathname" | "sea
   return { threadId, teamId: workspaceRoute && team && routeId.test(team) ? team : undefined };
 }
 
-export function pushWorkspaceLocation(threadId: string | undefined, teamId: string | undefined) {
+export function updateWorkspaceLocation(
+  threadId: string | undefined,
+  teamId: string | undefined,
+  mode: "push" | "replace" = "push",
+) {
   const home = workspaceHomePath();
   const pathname =
     threadId === undefined
@@ -45,7 +49,9 @@ export function pushWorkspaceLocation(threadId: string | undefined, teamId: stri
       : `${home.replace(/\/$/u, "")}/threads/${encodeURIComponent(threadId)}`;
   const search = teamId === undefined ? "" : `?${new URLSearchParams({ team: teamId })}`;
   if (pathname === window.location.pathname && search === window.location.search) return;
-  window.history.pushState(null, "", `${pathname}${search}`);
+  const href = `${pathname}${search}`;
+  if (mode === "replace") window.history.replaceState(null, "", href);
+  else window.history.pushState(null, "", href);
 }
 
 export function isTeamJoinRoute(location: Pick<Location, "pathname">): boolean {

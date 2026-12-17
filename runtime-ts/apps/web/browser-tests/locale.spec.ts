@@ -231,6 +231,116 @@ for (const locale of ["zh-CN", "en-US"]) {
   test.describe(`团队对话 (${locale})`, () => {
     test.use({ locale });
 
+    test("接受邀请后，新对话的地址、请求和任务列表使用同一个团队", async ({ page }, info) => {
+      const english = locale === "en-US";
+      const language = english ? "en" : "zh";
+      const title = english ? "Prepare the monthly report" : "准备月度运营报告";
+      const workspaceUrl = `/app?team=${team.id}`;
+      const created = {
+        ...thread,
+        title,
+        tenantId: team.id,
+        createdByUserId: account.id,
+      };
+      const firstRun = { ...run, status: "succeeded" };
+      const threadPath = `/api/v1/threads/${created.id}`;
+      const runPath = `${threadPath}/runs/${firstRun.id}`;
+      let joined = false;
+      let threadCreated = false;
+      const writeScopes: (string | undefined)[] = [];
+      await mockBrowserApi(page, true);
+      await page.route("**/api/v1/team-invitations/accept", async (route) => {
+        joined = true;
+        return route.fulfill({ json: { data: { team: { ...team, role: "member" } } } });
+      });
+      await page.route("**/api/v1/me/teams", (route) =>
+        route.fulfill({ json: { data: { items: joined ? [{ ...team, role: "member" }] : [] } } }),
+      );
+      await page.route(/\/api\/v1\/threads(?:[/?]|$)/u, async (route) => {
+        const request = route.request();
+        const { pathname } = new URL(request.url());
+        const scope = request.headers()["x-tenant-id"];
+        const data = (value: unknown) => route.fulfill({ json: { data: value } });
+        if (pathname === "/api/v1/threads") {
+          if (request.method() === "POST") {
+            writeScopes.push(scope);
+            threadCreated = true;
+            return data(created);
+          }
+          return data({ items: threadCreated && scope === team.id ? [created] : [] });
+        }
+        if (pathname === `${threadPath}/inputs` && request.method() === "POST") {
+          writeScopes.push(scope);
+          return data({
+            receiptId: "receipt_fixture",
+            inputSequence: 1,
+            queueSequence: 1,
+            requestedMode: "auto",
+            disposition: "queued",
+            queuedRunId: firstRun.id,
+            queuedRun: firstRun,
+            createdAt: date,
+            updatedAt: date,
+          });
+        }
+        if (pathname === threadPath) return data(created);
+        if (pathname === `${threadPath}/runs`) return data({ items: [firstRun] });
+        if (pathname === runPath) return data(firstRun);
+        if (pathname === `${threadPath}/context`) {
+          return data({
+            items: [
+              { ...messages[0], text: title },
+              { ...messages[1], text: english ? "I’ll prepare the report." : "我会准备这份报告。" },
+            ],
+            hasMore: false,
+          });
+        }
+        if (pathname === `${runPath}/artifacts`) return data({ items: [] });
+        if (pathname === `${runPath}/feedback`) return data({ feedback: null });
+        if (pathname === `${runPath}/events/stream`) {
+          const frame = { run: firstRun, page: { items: [], hasMore: false } };
+          return route.fulfill({
+            contentType: "text/event-stream",
+            body: `event: run-events\ndata: ${JSON.stringify(frame)}\n\nevent: end\ndata: {"reason":"settled"}\n\n`,
+          });
+        }
+        return route.fallback();
+      });
+
+      await page.goto("/join#invite=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopA");
+      await page.getByRole("button", { name: english ? "Join team" : "确认加入团队" }).click();
+      await page
+        .getByRole("button", { name: english ? "Go to team workspace" : "进入团队空间" })
+        .click();
+      const teamWelcome = page.getByText(
+        english
+          ? /starting a conversation in Field operations/u
+          : /当前将在「Field operations」中创建新会话/u,
+      );
+      await expect(teamWelcome).toBeVisible({ timeout: 3_000 });
+      await expect(page).toHaveURL(workspaceUrl);
+      await page.reload();
+      await expect(teamWelcome).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`ui-${language}-joined-team-workspace.png`) });
+
+      await page.locator("textarea").fill(title);
+      await page.getByRole("button", { name: english ? "Send task" : "发送任务" }).click();
+      await expect(page).toHaveURL(`/app/threads/${created.id}?team=${team.id}`);
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Publish to team|发布到团队/u })).toHaveCount(
+        0,
+      );
+      const teamSidebar = page.locator(".team-sidebar-section");
+      const teamToggle = teamSidebar.locator(".team-sidebar-toggle");
+      if ((await teamToggle.getAttribute("aria-expanded")) === "false") await teamToggle.click();
+      await expect(teamSidebar.getByRole("button", { name: title, exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: title, exact: true })).toHaveCount(1);
+      expect(writeScopes).toEqual([team.id, team.id]);
+      await page.screenshot({
+        path: info.outputPath(`ui-${language}-first-team-conversation.png`),
+      });
+    });
+
     test("阅读同事回复并新建沿用源标题的分支", async ({ page }, info) => {
       const english = locale === "en-US";
       const language = english ? "en" : "zh";

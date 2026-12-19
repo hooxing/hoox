@@ -19,6 +19,7 @@ export * from "./evaluation-case-file.js";
 export * from "./external-tools.js";
 export * from "./run-compaction-settings.js";
 export * from "./run-explorer.js";
+export * from "./run-screening.js";
 export * from "./sandbox-configuration.js";
 
 export type ControlOperatorRole = "viewer" | "operator" | "admin";

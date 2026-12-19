@@ -1509,6 +1509,20 @@ const adminRunExplorerViews = [
   "admin_model_usage_observations",
 ] as const;
 
+const runScreeningTables = [
+  "run_screening_settings",
+  "run_screening_batches",
+  "run_screening_results",
+  "run_screening_batch_runs",
+] as const;
+const runScreeningViews = [
+  "admin_run_screening_auto",
+  "admin_run_screening_pending",
+  "admin_run_screening_negative_feedback",
+  "admin_run_screening_inputs",
+  "admin_run_screening_terminal_runs",
+] as const;
+
 async function hasRunCompactionSettingsState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     "SELECT to_regclass(format('%I.run_compaction_settings_snapshots',$1::text)) IS NOT NULL AS present",
@@ -1643,6 +1657,8 @@ export async function activeTablePolicy(
     policy.set("scheduler_retention_heartbeats", new Set(["SELECT"]));
   if (await tableExists(client, schema, "web_tools_configuration"))
     policy.set("web_tools_configuration", new Set(["SELECT"]));
+  if (await tableExists(client, schema, "run_screening_settings"))
+    for (const table of runScreeningTables) policy.set(table, new Set());
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -3173,6 +3189,11 @@ async function assertAdminControlBoundary(
   );
   if (enabled && (await tableExists(client, context.schema, "web_tools_configuration")))
     allowed.set("web_tools_configuration", new Set(["SELECT", "UPDATE"]));
+  const runScreeningEnabled =
+    enabled && (await tableExists(client, context.schema, "run_screening_settings"));
+  if (runScreeningEnabled)
+    for (const table of runScreeningTables)
+      allowed.set(table, new Set(["SELECT", "INSERT", "UPDATE"]));
   if (externalToolsEnabled) {
     allowed.set("external_tool_versions", new Set(["SELECT", "INSERT"]));
     allowed.set("external_tool_credentials", new Set(["INSERT"]));
@@ -3557,6 +3578,7 @@ async function assertAdminControlBoundary(
         "admin_user_directory",
         "external_tool_selectable_versions",
         ...adminRunExplorerViews,
+        ...runScreeningViews,
         "admin_evaluation_review_reservation_actor",
         "admin_evaluation_review_executor",
         "admin_evaluation_review_job",
@@ -3578,6 +3600,14 @@ async function assertAdminControlBoundary(
   const evaluationCellArtifactsEnabled =
     enabled && (await hasEvaluationCellArtifacts(client, context.schema));
   for (const row of viewPrivileges.rows) {
+    if ((runScreeningViews as readonly string[]).includes(row.view_name)) {
+      if (row.allowed !== runScreeningEnabled)
+        throw new PersistenceError(
+          "CONSTRAINT_VIOLATION",
+          `Admin Control 受限视图权限偏离白名单：${row.view_name}.SELECT`,
+        );
+      continue;
+    }
     if (row.view_name === "admin_evaluation_cell_artifacts") {
       if (row.allowed !== evaluationCellArtifactsEnabled)
         throw new PersistenceError(
@@ -4513,6 +4543,17 @@ async function rebindRoleScopedPolicies(
   context: MigrationSecurityContext,
 ): Promise<void> {
   const schema = quoteIdentifier(context.schema);
+  if (await tableExists(client, context.schema, "run_screening_settings")) {
+    const control = quoteIdentifier(context.adminControlRole);
+    const migrator = quoteIdentifier(context.migratorRole);
+    await client.query(
+      `ALTER POLICY run_screening_dispatch_account ON ${schema}.user_accounts TO ${migrator}`,
+    );
+    for (const table of runScreeningTables)
+      await client.query(`
+      ALTER POLICY screening_tenant_actor ON ${schema}.${table} TO ${control};
+      ALTER POLICY screening_dispatch_projection ON ${schema}.${table} TO ${migrator}`);
+  }
   if (await tableExists(client, context.schema, "web_tools_configuration")) {
     const control = quoteIdentifier(context.adminControlRole);
     const runtime = quoteIdentifier(context.runtimeRole);
@@ -4908,6 +4949,10 @@ async function grantAdminControlAccess(
     );
   }
   if (!(await hasAdminControlState(client, context.schema))) return;
+  if (await tableExists(client, context.schema, "run_screening_settings")) {
+    await client.query(`GRANT SELECT,INSERT,UPDATE ON TABLE ${runScreeningTables.map((table) => `${schema}.${table}`).join(",")} TO ${control};
+      GRANT SELECT ON TABLE ${runScreeningViews.map((view) => `${schema}.${view}`).join(",")} TO ${control}`);
+  }
   if (await tableExists(client, context.schema, "web_tools_configuration"))
     await client.query(
       `GRANT SELECT,UPDATE ON TABLE ${schema}.web_tools_configuration TO ${control}`,

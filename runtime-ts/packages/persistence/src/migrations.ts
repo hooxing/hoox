@@ -105,6 +105,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [88, "model_cache_write_tokens"],
   // 仅放宽 runtime_settings.workerMaxConcurrentRuns 的 CHECK 约束，不新增对象或变更 ACL。
   [89, "worker_max_concurrent_runs_200"],
+  [90, "run_screening"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

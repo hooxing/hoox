@@ -134,6 +134,9 @@ vi.mock("@hoox/persistence/admin", () => ({
       mocks.runExplorerRepositoryConstructed(pool);
     }
   },
+  PgRunScreeningRepository: class {
+    tick = vi.fn(async () => false);
+  },
   PgIdentityConfigurationRepository: class {
     constructor(pool: unknown) {
       mocks.identityRepositoryConstructed(pool);

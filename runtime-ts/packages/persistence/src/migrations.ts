@@ -110,6 +110,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 0093 为 0092 的配额表补齐 ACL。内置迁移在同一事务中执行两者，再验证权限。
   [92, "run_screening_quota"],
   [93, "run_screening_quota_acl"],
+  // 完整上下文的视图和按 Key 限流表由迁移直接授权。
+  [94, "run_screening_full_context"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

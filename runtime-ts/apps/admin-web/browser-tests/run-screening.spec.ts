@@ -690,6 +690,15 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await page.getByRole("button", { name: /收起筛选/ }).click();
   await page.getByRole("button", { name: "全部记录", exact: true }).click();
   await expect(page.locator("table").getByText("陆家嘴金融城片区", { exact: false })).toBeVisible();
+  const metricRequest = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname.endsWith("/v1/admin/control/runs") &&
+      request.method() === "POST" &&
+      request.postDataJSON().screeningMetric === "incomplete",
+  );
+  await page.getByRole("combobox", { name: "全部质量指标" }).selectOption("incomplete");
+  expect((await metricRequest).postDataJSON()).toMatchObject({ screeningMetric: "incomplete" });
+  await page.getByRole("button", { name: "全部记录", exact: true }).click();
   await assertActionsNotClipped(page);
   await saveScreenshot(page, info, "01-runs-zh-1440.png", false);
 
@@ -735,6 +744,12 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await expect(page.getByRole("heading", { name: "Run screening" })).toBeVisible();
   await page.getByRole("button", { name: "Screening settings" }).click();
   await expect(page.getByText("External data disclosure")).toBeVisible();
+  await page.getByRole("radio", { name: "Full context" }).check();
+  await expect(page.getByText(/relevant history, agent instructions/)).toBeVisible();
+  await page.getByRole("switch", { name: "Redact user content" }).click();
+  await expect(page.getByText(/may include personal or confidential information/)).toBeVisible();
+  await page.getByRole("switch", { name: "Send attachment and deliverable contents" }).click();
+  await expect(page.getByText(/uploads inspectable text/)).toBeVisible();
   await saveScreenshot(page, info, "04-settings-en-light.png", false);
   await page.keyboard.press("Escape");
 

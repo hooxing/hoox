@@ -240,7 +240,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
              jsonb_strip_nulls(jsonb_build_object('status',screening.screening_status,'category',screening.category,
                'label',screening.label,'source',screening.source,'confidence',screening.confidence)) END AS screening_summary
            FROM ${directorySource}
-           LEFT JOIN (SELECT tenant_id,run_id,status AS screening_status,category,label,source,confidence
+           LEFT JOIN (SELECT tenant_id,run_id,status AS screening_status,category,label,source,confidence,metric_flags
                FROM admin_run_screening_list) screening USING (tenant_id,run_id)
           WHERE ($1::text IS NULL OR tenant_id=$1)
             AND ($2::text IS NULL OR status=$2)
@@ -256,6 +256,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
                  THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$13 END)
             AND ($14::text IS NULL OR screening.label=$14)
             AND ($15::text IS NULL OR COALESCE(screening.screening_status,'not_screened')=$15)
+            AND ($16::text IS NULL OR $16=ANY(screening.metric_flags))
           ORDER BY created_at DESC,tenant_id DESC,run_id DESC
           LIMIT $12`,
         [
@@ -274,6 +275,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           input.screeningCategory ?? null,
           input.screeningLabel ?? null,
           input.screeningStatus ?? null,
+          input.screeningMetric ?? null,
         ],
       );
       if (input.audit !== undefined) {

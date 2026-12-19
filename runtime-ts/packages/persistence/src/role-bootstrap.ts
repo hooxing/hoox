@@ -1524,6 +1524,8 @@ const runScreeningViews = [
 ] as const;
 const adminRunScreeningListView = "admin_run_screening_list";
 const runScreeningQuotaTable = "run_screening_decision_quota";
+const runScreeningKeyRateTable = "run_screening_key_rate";
+const runScreeningContextView = "admin_run_screening_context";
 
 async function hasRunCompactionSettingsState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
@@ -1663,6 +1665,8 @@ export async function activeTablePolicy(
     for (const table of runScreeningTables) policy.set(table, new Set());
   if (await tableExists(client, schema, runScreeningQuotaTable))
     policy.set(runScreeningQuotaTable, new Set());
+  if (await tableExists(client, schema, runScreeningKeyRateTable))
+    policy.set(runScreeningKeyRateTable, new Set());
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -3200,6 +3204,8 @@ async function assertAdminControlBoundary(
       allowed.set(table, new Set(["SELECT", "INSERT", "UPDATE"]));
   if (runScreeningEnabled && (await tableExists(client, context.schema, runScreeningQuotaTable)))
     allowed.set(runScreeningQuotaTable, new Set(["SELECT", "UPDATE"]));
+  if (runScreeningEnabled && (await tableExists(client, context.schema, runScreeningKeyRateTable)))
+    allowed.set(runScreeningKeyRateTable, new Set(["SELECT", "INSERT", "UPDATE"]));
   if (externalToolsEnabled) {
     allowed.set("external_tool_versions", new Set(["SELECT", "INSERT"]));
     allowed.set("external_tool_credentials", new Set(["INSERT"]));
@@ -3585,6 +3591,7 @@ async function assertAdminControlBoundary(
         "external_tool_selectable_versions",
         ...adminRunExplorerViews,
         ...runScreeningViews,
+        runScreeningContextView,
         "admin_evaluation_review_reservation_actor",
         "admin_evaluation_review_executor",
         "admin_evaluation_review_job",
@@ -3605,6 +3612,8 @@ async function assertAdminControlBoundary(
   );
   const evaluationCellArtifactsEnabled =
     enabled && (await hasEvaluationCellArtifacts(client, context.schema));
+  const screeningContextEnabled =
+    runScreeningEnabled && (await tableExists(client, context.schema, runScreeningContextView));
   if (await tableExists(client, context.schema, adminRunScreeningListView)) {
     await assertFeatureViewPrivileges(
       client,
@@ -3614,8 +3623,14 @@ async function assertAdminControlBoundary(
     );
   }
   for (const row of viewPrivileges.rows) {
-    if ((runScreeningViews as readonly string[]).includes(row.view_name)) {
-      if (row.allowed !== runScreeningEnabled)
+    if (
+      (runScreeningViews as readonly string[]).includes(row.view_name) ||
+      row.view_name === runScreeningContextView
+    ) {
+      if (
+        row.allowed !==
+        (row.view_name === runScreeningContextView ? screeningContextEnabled : runScreeningEnabled)
+      )
         throw new PersistenceError(
           "CONSTRAINT_VIOLATION",
           `Admin Control 受限视图权限偏离白名单：${row.view_name}.SELECT`,
@@ -4568,6 +4583,11 @@ async function rebindRoleScopedPolicies(
       ALTER POLICY screening_tenant_actor ON ${schema}.${table} TO ${control};
       ALTER POLICY screening_dispatch_projection ON ${schema}.${table} TO ${migrator}`);
   }
+  if (await tableExists(client, context.schema, runScreeningKeyRateTable))
+    await client.query(
+      `ALTER POLICY screening_key_claim ON ${schema}.${runScreeningKeyRateTable} TO ${quoteIdentifier(context.adminControlRole)};
+       ALTER POLICY screening_key_dispatch ON ${schema}.${runScreeningKeyRateTable} TO ${quoteIdentifier(context.migratorRole)}`,
+    );
   if (await tableExists(client, context.schema, "web_tools_configuration")) {
     const control = quoteIdentifier(context.adminControlRole);
     const runtime = quoteIdentifier(context.runtimeRole);
@@ -4976,6 +4996,12 @@ async function grantAdminControlAccess(
     await client.query(
       `GRANT SELECT,UPDATE ON TABLE ${schema}.${runScreeningQuotaTable} TO ${control}`,
     );
+  if (await tableExists(client, context.schema, runScreeningKeyRateTable))
+    await client.query(
+      `GRANT SELECT,INSERT,UPDATE ON TABLE ${schema}.${runScreeningKeyRateTable} TO ${control}`,
+    );
+  if (await tableExists(client, context.schema, runScreeningContextView))
+    await client.query(`GRANT SELECT ON TABLE ${schema}.${runScreeningContextView} TO ${control}`);
   if (await tableExists(client, context.schema, "web_tools_configuration"))
     await client.query(
       `GRANT SELECT,UPDATE ON TABLE ${schema}.web_tools_configuration TO ${control}`,

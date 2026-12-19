@@ -334,6 +334,45 @@ const legacyAgentContent = {
 };
 
 describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
+  it("从 0093 升级后保留筛查配置并仅向 Admin Control 开放受审计证据", async () => {
+    const env = await createLegacyDatabase({ maxVersion: 93 });
+    await withTransaction(env.admin, async (client) => {
+      await client.query("SET LOCAL session_replication_role=replica");
+      await client.query(
+        `INSERT INTO "${env.schema}".run_screening_settings(tenant_id,actor_user_id,credential)
+          VALUES('tenant_legacy','user_legacy','{"ciphertext":"opaque-fixture"}')`,
+      );
+    });
+    const pending = (await loadMigrations()).filter((migration) => migration.version > 93).length;
+    const upgraded = env.runMigrateCli();
+    expect(upgraded.status, upgraded.stderr).toBe(0);
+    expect(upgraded.stdout).toContain(`HOOX_MIGRATIONS_APPLIED=${pending}`);
+    const control = env.openPool(env.roles.adminControlRole);
+    expect(
+      (
+        await env.admin.query(
+          `SELECT profiles,rate_scope,credential FROM "${env.schema}".run_screening_settings WHERE tenant_id='tenant_legacy'`,
+        )
+      ).rows,
+    ).toEqual([{ profiles: null, rate_scope: null, credential: { ciphertext: "opaque-fixture" } }]);
+    expect(
+      (await control.query("SELECT profiles,rate_scope FROM run_screening_settings")).rows,
+    ).toEqual([]);
+    expect((await control.query("SELECT * FROM admin_run_screening_context")).rows).toEqual([]);
+    expect((await control.query("SELECT * FROM run_screening_key_rate")).rows).toEqual([]);
+    await expect(
+      control.query("SELECT * FROM admin_run_screening_list_base"),
+    ).rejects.toMatchObject({ code: "42501" });
+    const runtime = env.openPool(env.roles.runtimeRole);
+    await expect(runtime.query("SELECT * FROM admin_run_screening_context")).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(runtime.query("SELECT * FROM run_screening_key_rate")).rejects.toMatchObject({
+      code: "42501",
+    });
+    expect(env.runMigrateCli().stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+  });
+
   it("从 0091 用正式迁移 CLI 升级时只为 Admin Control 授予筛查配额表读写权限", async () => {
     const env = await createLegacyDatabase({ maxVersion: 91 });
     const pending = (await loadMigrations()).filter((migration) => migration.version > 91).length;

@@ -465,6 +465,9 @@ importers:
       '@sinclair/typebox':
         specifier: 0.34.52
         version: 0.34.52
+      pdfjs-dist:
+        specifier: 6.3.289
+        version: 6.3.289
 
   runtime-ts/packages/artifact:
     dependencies:

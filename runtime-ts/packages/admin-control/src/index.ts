@@ -20,6 +20,14 @@ export * from "./external-tools.js";
 export * from "./run-compaction-settings.js";
 export * from "./run-explorer.js";
 export * from "./run-screening.js";
+export { canInspectScreeningFile, type ScreeningFile } from "./run-screening-files.js";
+export {
+  defaultScreeningProfile,
+  fullScreeningEstimatedTokens,
+  fullScreeningVersion,
+  screeningStructuredText,
+  type FullScreeningEvidence,
+} from "./run-screening-context.js";
 export * from "./sandbox-configuration.js";
 
 export type ControlOperatorRole = "viewer" | "operator" | "admin";

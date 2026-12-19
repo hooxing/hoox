@@ -9,6 +9,7 @@ import {
   createAdminSessionAuthResolver,
 } from "./session-auth.js";
 import { randomUUID } from "node:crypto";
+import { DEFAULT_AGENT_HARNESS_PROMPT } from "@hoox/prompt-builder";
 import {
   AdminControlService,
   ExternalToolAdminService,
@@ -232,7 +233,24 @@ async function assembleRealService(
     const objectStorageProbe = () => probeS3StableSkillPublisher(activePublisher);
     const sandboxRepository = new PgSandboxControlRepository(controlPool, cipher);
     const explorer = new PgAdminRunExplorerRepository(controlPool);
-    const runScreening = new PgRunScreeningRepository(controlPool, cipher);
+    const runScreening = new PgRunScreeningRepository(controlPool, cipher, undefined, {
+      trajectories: trajectoryStore,
+      blobs: trajectoryBlobs,
+      skills: activePublisher,
+      defaultHarness: DEFAULT_AGENT_HARNESS_PROMPT,
+      platformSecrets: [
+        configuration.betterAuthSecret,
+        ...Object.values(configuration.providerSecrets),
+        ...[configuration.objectStorage, configuration.trajectoryObjectStorage].flatMap(
+          (storage) => [
+            storage.accessKeyId,
+            storage.secretAccessKey,
+            new URL(storage.endpoint).hostname,
+          ],
+        ),
+        ...(configuration.identityApiUrl ? [new URL(configuration.identityApiUrl).hostname] : []),
+      ].filter((value): value is string => typeof value === "string" && value.length > 0),
+    });
     const publications = new SkillPublicationService(
       new PgSkillPublicationAuthorization(skillPublisherPool),
       new PgSkillPublicationRepository(skillPublisherPool, activePublisher),

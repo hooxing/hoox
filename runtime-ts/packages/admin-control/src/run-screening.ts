@@ -1,5 +1,25 @@
-import { redactProbeMessage } from "@hoox/process-runtime";
-import type { RunScreeningCategory, RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
+import type {
+  RunScreeningCategory,
+  RunScreeningDetail,
+  RunScreeningLabel,
+  RunScreeningProfile,
+} from "@hoox/protocol";
+
+import {
+  type FullScreeningEvidence,
+  fullQuestions,
+  fullSlots,
+  prepareFullScreening,
+  protectScreeningText,
+  readFullMetrics,
+} from "./run-screening-context.js";
+import {
+  deleteScreeningFile,
+  prepareScreeningFile,
+  type ScreeningFile,
+  ScreeningFileRequestError,
+  uploadScreeningFile,
+} from "./run-screening-files.js";
 
 export const decisionInputUsdPerMillion = 0.1;
 export const screeningEstimatedTokensPerRun = 3000;
@@ -141,25 +161,21 @@ export interface ScreeningEvidence {
   readonly events: readonly ScreeningEvent[];
   readonly attemptCount?: number;
   readonly previousFileDelivery?: boolean;
+  readonly profile?: RunScreeningProfile;
+  readonly full?: FullScreeningEvidence;
+  readonly files?: readonly ScreeningFile[];
+  readonly filesIncomplete?: boolean;
+  readonly platformSecrets?: readonly string[];
 }
 
-function safeText(value: string, key: string, max: number) {
-  const text = redactProbeMessage(
-    value
-      .replace(/-----BEGIN [^-\n]+-----[\s\S]*?-----END [^-\n]+-----/gu, "[redacted]")
-      .replace(/\bhttps?:\/\/[^\s<>`]+/giu, (url) => {
-        try {
-          return new URL(url).hostname.endsWith(".invalid") ? "[url: reserved .invalid]" : "[url]";
-        } catch {
-          return "[url]";
-        }
-      })
-      .replace(/[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/gu, "[email]")
-      .replace(/(?:\+\d{1,3}[ -]?)?(?:\(?\d{3}\)?[ -]?)\d{3}[ -]?\d{4}\b/gu, "[phone]")
-      .replace(/\b[A-Za-z0-9_+=/-]{32,}\b/gu, "[redacted]"),
-    key,
-    Number.POSITIVE_INFINITY,
-  );
+function safeText(
+  value: string,
+  key: string,
+  max: number,
+  redact: boolean,
+  platformSecrets?: readonly string[],
+) {
+  const text = protectScreeningText(value, key, redact, platformSecrets);
   const points = Array.from(text);
   if (points.length <= max) return text;
   const tail = Math.floor(max / 4);
@@ -357,7 +373,12 @@ function decisionTokens(response: unknown) {
     : undefined;
 }
 
-function parseDecision(response: unknown, evidence: ScreeningEvidence, tokens: number) {
+function parseDecision(
+  response: unknown,
+  evidence: ScreeningEvidence,
+  tokens: number,
+  prepared?: ReturnType<typeof prepareFullScreening>,
+) {
   const data = record(response);
   const answers = record(data.answers);
   const issue = record(answers.issue);
@@ -374,7 +395,11 @@ function parseDecision(response: unknown, evidence: ScreeningEvidence, tokens: n
     category: item.key as RunScreeningCategory,
     probability: item.probability,
   }));
-  const common = { source: "decision", candidates } as const;
+  const common = {
+    source: "decision",
+    candidates,
+    ...(prepared ? { metrics: readFullMetrics(answers, prepared, evidence, choice) } : {}),
+  } as const;
   const category = categoryAnswer.key as RunScreeningCategory;
   const margin = categoryAnswer.confidence - (categoryAnswer.distribution[1]?.probability ?? 0);
   if (
@@ -399,8 +424,13 @@ function parseDecision(response: unknown, evidence: ScreeningEvidence, tokens: n
       } satisfies RunScreeningDetail,
     };
   }
-  const evidenceAnswer = choice(answers.evidence, questions.evidence.criteria);
-  const event = evidence.events[evidenceSlots.indexOf(evidenceAnswer?.key ?? "")];
+  const evidenceAnswer = choice(
+    answers.evidence,
+    prepared ? fullQuestions.evidence.criteria : questions.evidence.criteria,
+  );
+  const event = (prepared?.events ?? evidence.events)[
+    (prepared ? Object.keys(fullSlots) : evidenceSlots).indexOf(evidenceAnswer?.key ?? "")
+  ];
   if (
     issue.noul < 0.75 ||
     categoryAnswer.confidence < 0.65 ||
@@ -454,7 +484,7 @@ async function readDecision(response: Response) {
     const result = await reader.read();
     if (result.done) break;
     size += result.value.byteLength;
-    if (size > 32768) {
+    if (size > 65_536) {
       await reader.cancel();
       return undefined;
     }
@@ -497,70 +527,162 @@ export async function decideRunScreening(
   if (terminal) return { result: terminal, tokens: 0 };
   if (!evidence.input && !evidence.reply && evidence.events.length === 0)
     return fallback("source_unavailable");
-  const input = JSON.stringify({
-    status: evidence.status,
-    negativeFeedback: evidence.negativeFeedback,
-    userInput: safeText(evidence.input, apiKey, 2800),
-    finalReply: safeText(evidence.reply, apiKey, 3600),
-    ...(evidence.replyIncomplete ? { replyIncomplete: true } : {}),
-    attemptCount: evidence.attemptCount ?? 1,
-    ...(evidence.previousFileDelivery ? { previousFileDelivery: true } : {}),
-    events: Object.fromEntries(
-      evidence.events.slice(0, evidenceSlots.length).map((event, index) => [
-        evidenceSlots[index],
-        {
-          type: event.type,
-          ...(event.name ? { name: safeText(event.name, apiKey, 64) } : {}),
-          ...(event.code ? { code: safeText(event.code, apiKey, 64) } : {}),
-          ...(event.laterSameToolSucceeded ? { laterSameToolSucceeded: true } : {}),
-        },
-      ]),
-    ),
-  });
-  let response: Response;
-  const signal = AbortSignal.timeout(12000);
+  const files: { name: string; uri: string; role: ScreeningFile["role"] }[] = [];
   try {
-    response = await request(decisionEndpoint, {
-      method: "POST",
-      redirect: "error",
-      signal,
-      headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({ model: "gemini-decision-2", input, questions }),
-    });
-  } catch {
-    return fallback(signal.aborted ? "provider_timeout" : "provider_unavailable");
+    return await evaluate();
+  } finally {
+    await Promise.all(
+      files.map(({ name }) => deleteScreeningFile(name, apiKey, request).catch(() => undefined)),
+    );
   }
-  if (!response.ok) {
-    if (response.status === 400) {
-      const rejection = record(await readDecision(response).catch(() => undefined));
-      const code = record(rejection.error).code;
-      return fallback(
-        ["safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"].includes(
-          String(code),
-        )
-          ? "provider_blocked"
-          : "provider_request_rejected",
+
+  async function evaluate(): Promise<ScreeningDecisionOutcome> {
+    let filesIncomplete = evidence.filesIncomplete ?? false;
+    if (evidence.profile?.includeFiles)
+      for (const file of evidence.files ?? []) {
+        try {
+          const preparedFile = await prepareScreeningFile(
+            file,
+            apiKey,
+            evidence.profile.redact,
+            evidence.platformSecrets,
+          );
+          if (!preparedFile) {
+            filesIncomplete = true;
+            continue;
+          }
+          filesIncomplete ||= preparedFile.reduced;
+          files.push({
+            ...(await uploadScreeningFile(
+              preparedFile.document,
+              file.role,
+              apiKey,
+              request,
+              AbortSignal.timeout(12_000),
+            )),
+            role: file.role,
+          });
+        } catch (error) {
+          if (error instanceof ScreeningFileRequestError && error.status === 429) {
+            const wait = retryAfterMs(error.retryAfter);
+            return {
+              ...fallback("provider_rate_limited"),
+              ...(wait === undefined ? {} : { retryAfterMs: wait }),
+            };
+          }
+          filesIncomplete = true;
+        }
+      }
+    const effectiveEvidence: ScreeningEvidence =
+      filesIncomplete && evidence.full
+        ? {
+            ...evidence,
+            full: {
+              ...evidence.full,
+              reduced: [...new Set([...evidence.full.reduced, "files" as const])],
+            },
+          }
+        : evidence;
+    const prepared =
+      evidence.profile?.mode === "full"
+        ? prepareFullScreening(effectiveEvidence, apiKey)
+        : undefined;
+    const redact = evidence.profile?.redact ?? true;
+    const input =
+      prepared?.input ??
+      JSON.stringify({
+        status: evidence.status,
+        negativeFeedback: evidence.negativeFeedback,
+        userInput: safeText(evidence.input, apiKey, 2800, redact, evidence.platformSecrets),
+        finalReply: safeText(evidence.reply, apiKey, 3600, redact, evidence.platformSecrets),
+        ...(evidence.replyIncomplete ? { replyIncomplete: true } : {}),
+        attemptCount: evidence.attemptCount ?? 1,
+        ...(evidence.previousFileDelivery ? { previousFileDelivery: true } : {}),
+        ...(filesIncomplete ? { fileEvidenceIncomplete: true } : {}),
+        events: Object.fromEntries(
+          evidence.events.slice(0, evidenceSlots.length).map((event, index) => [
+            evidenceSlots[index],
+            {
+              type: event.type,
+              ...(event.name
+                ? { name: safeText(event.name, apiKey, 64, redact, evidence.platformSecrets) }
+                : {}),
+              ...(event.code
+                ? { code: safeText(event.code, apiKey, 64, redact, evidence.platformSecrets) }
+                : {}),
+              ...(event.laterSameToolSucceeded ? { laterSameToolSucceeded: true } : {}),
+            },
+          ]),
+        ),
+      });
+    let response: Response;
+    const signal = AbortSignal.timeout(12000);
+    try {
+      response = await request(decisionEndpoint, {
+        method: "POST",
+        redirect: "error",
+        signal,
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          model: "gemini-decision-2",
+          input: files.length
+            ? [
+                { type: "text", text: input },
+                ...files.flatMap((file) => [
+                  {
+                    type: "text",
+                    text: `\nFile evidence (${file.role}), sanitized text projection:\n`,
+                  },
+                  {
+                    type: "document",
+                    mime_type: "application/pdf",
+                    uri: file.uri,
+                    resolution: "low",
+                    processing: { page_options: { content_layers: ["page_text"] } },
+                  },
+                ]),
+              ]
+            : input,
+          questions: prepared ? { ...questions, ...fullQuestions } : questions,
+        }),
+      });
+    } catch {
+      return fallback(signal.aborted ? "provider_timeout" : "provider_unavailable");
+    }
+    if (!response.ok) {
+      if (response.status === 400) {
+        const rejection = record(await readDecision(response).catch(() => undefined));
+        const code = record(rejection.error).code;
+        return fallback(
+          ["safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"].includes(
+            String(code),
+          )
+            ? "provider_blocked"
+            : "provider_request_rejected",
+        );
+      }
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 429) {
+        const delay = retryAfterMs(response.headers.get("retry-after"));
+        return {
+          ...fallback("provider_rate_limited"),
+          ...(delay === undefined ? {} : { retryAfterMs: delay }),
+        };
+      }
+      if (response.status === 408) return fallback("provider_timeout");
+      if (response.status >= 400 && response.status < 500)
+        return fallback("provider_request_rejected");
+      return fallback("provider_unavailable");
+    }
+    try {
+      const data = await readDecision(response);
+      const tokens = decisionTokens(data);
+      if (tokens === undefined) return fallback("invalid_response");
+      return (
+        parseDecision(data, evidence, tokens, prepared) ?? fallback("invalid_response", tokens)
       );
+    } catch {
+      return fallback(signal.aborted ? "provider_timeout" : "invalid_response");
     }
-    await response.body?.cancel().catch(() => undefined);
-    if (response.status === 429) {
-      const delay = retryAfterMs(response.headers.get("retry-after"));
-      return {
-        ...fallback("provider_rate_limited"),
-        ...(delay === undefined ? {} : { retryAfterMs: delay }),
-      };
-    }
-    if (response.status === 408) return fallback("provider_timeout");
-    if (response.status >= 400 && response.status < 500)
-      return fallback("provider_request_rejected");
-    return fallback("provider_unavailable");
-  }
-  try {
-    const data = await readDecision(response);
-    const tokens = decisionTokens(data);
-    if (tokens === undefined) return fallback("invalid_response");
-    return parseDecision(data, evidence, tokens) ?? fallback("invalid_response", tokens);
-  } catch {
-    return fallback(signal.aborted ? "provider_timeout" : "invalid_response");
   }
 }

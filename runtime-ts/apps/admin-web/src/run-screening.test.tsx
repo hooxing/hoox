@@ -488,8 +488,8 @@ describe("运行筛查管理后台前端", () => {
       findButton(root, "筛查配置").click();
     });
     await settle();
-    expect(document.body.textContent).toContain("Google Gemini Decisions API");
-    expect(document.body.textContent).toContain("脱敏后的对话文本");
+    expect(document.body.textContent).toContain("发送给 Google 的上下文");
+    expect(document.body.textContent).toContain("平台凭据、内部地址和签名链接始终排除");
 
     const keyInput = document.body.querySelector<HTMLInputElement>(
       'input[aria-label="Gemini Decision API Key"]',

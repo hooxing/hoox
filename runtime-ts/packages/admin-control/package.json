@@ -19,6 +19,7 @@
     "@hoox/protocol": "workspace:*",
     "@hoox/run-contracts": "workspace:*",
     "@hoox/trajectory": "workspace:*",
-    "@sinclair/typebox": "0.34.52"
+    "@sinclair/typebox": "0.34.52",
+    "pdfjs-dist": "6.3.289"
   }
 }

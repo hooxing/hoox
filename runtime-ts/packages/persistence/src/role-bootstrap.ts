@@ -1522,6 +1522,7 @@ const runScreeningViews = [
   "admin_run_screening_inputs",
   "admin_run_screening_terminal_runs",
 ] as const;
+const adminRunScreeningListView = "admin_run_screening_list";
 
 async function hasRunCompactionSettingsState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
@@ -3599,6 +3600,14 @@ async function assertAdminControlBoundary(
   );
   const evaluationCellArtifactsEnabled =
     enabled && (await hasEvaluationCellArtifacts(client, context.schema));
+  if (await tableExists(client, context.schema, adminRunScreeningListView)) {
+    await assertFeatureViewPrivileges(
+      client,
+      context,
+      adminRunScreeningListView,
+      enabled ? [context.adminControlRole] : [],
+    );
+  }
   for (const row of viewPrivileges.rows) {
     if ((runScreeningViews as readonly string[]).includes(row.view_name)) {
       if (row.allowed !== runScreeningEnabled)
@@ -4304,7 +4313,7 @@ async function assertFeatureViewPrivileges(
       "CONSTRAINT_VIOLATION",
       view === "feature_team_creator_accounts"
         ? "团队创建者检索视图权限偏离白名单"
-        : `用户端功能栅栏视图权限偏离白名单：${view}`,
+        : `受限视图权限偏离白名单：${view}`,
     );
   }
 }
@@ -4949,6 +4958,11 @@ async function grantAdminControlAccess(
     );
   }
   if (!(await hasAdminControlState(client, context.schema))) return;
+  if (await tableExists(client, context.schema, adminRunScreeningListView)) {
+    await client.query(
+      `GRANT SELECT ON TABLE ${schema}.${adminRunScreeningListView} TO ${control}`,
+    );
+  }
   if (await tableExists(client, context.schema, "run_screening_settings")) {
     await client.query(`GRANT SELECT,INSERT,UPDATE ON TABLE ${runScreeningTables.map((table) => `${schema}.${table}`).join(",")} TO ${control};
       GRANT SELECT ON TABLE ${runScreeningViews.map((view) => `${schema}.${view}`).join(",")} TO ${control}`);

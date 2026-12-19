@@ -383,6 +383,20 @@ afterEach(() => {
 });
 
 describe("运行筛查管理后台前端", () => {
+  it("没有正文权限时隐藏分类和筛查操作", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.runApi.listRuns).mockResolvedValue({
+      items: [runUnscreened],
+      contentAccess: false,
+    });
+    const root = renderApp("/runs", mocks);
+    await settle();
+    expect(root.querySelector(".run-table tbody tr")).not.toBeNull();
+    expect(root.textContent).not.toContain("全部有问题");
+    expect(root.textContent).not.toContain("单条筛查");
+    expect(root.textContent).not.toContain("未筛查");
+  });
+
   it("运行记录页支持按问题分类过滤、单条筛查、打开证据抽屉并人工改类与加入评测集", async () => {
     const mocks = createMocks();
     const root = renderApp("/runs", mocks);
@@ -395,14 +409,12 @@ describe("运行筛查管理后台前端", () => {
     expect(root.textContent).not.toContain("run_xujiahui_peak");
     expect(root.textContent).not.toContain("tenant_east_ops");
 
-    // 点击「全部有问题」快捷芯片 -> 携带 tenantId 与 screeningCategory: "has_issue" 查询
+    // 分类筛选沿用「全部工作区」，不把第一条记录的空间加入请求。
     await act(async () => {
       findButton(root, "全部有问题").click();
     });
     await settle();
-    expect(mocks.runApi.listRuns).toHaveBeenCalledWith(
-      expect.objectContaining({ tenantId: "tenant_east_ops", screeningCategory: "has_issue" }),
-    );
+    expect(mocks.runApi.listRuns).toHaveBeenLastCalledWith({ screeningCategory: "has_issue" });
 
     // 点击未筛查行的「单条筛查」
     await act(async () => {

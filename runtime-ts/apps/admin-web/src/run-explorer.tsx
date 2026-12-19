@@ -903,7 +903,6 @@ export function RunExplorerList({
       readonly screeningCategory?: RunListFilters["screeningCategory"] | "";
       readonly screeningLabel?: RunScreeningLabel | "";
       readonly screeningStatus?: RunListFilters["screeningStatus"] | "";
-      readonly tenantIdOverride?: string;
     }): RunListFilters => {
       const nextCat =
         overrides?.screeningCategory !== undefined
@@ -913,14 +912,10 @@ export function RunExplorerList({
         overrides?.screeningLabel !== undefined ? overrides.screeningLabel : screeningLabel;
       const nextSt =
         overrides?.screeningStatus !== undefined ? overrides.screeningStatus : screeningStatus;
-      const hasScreeningFilter = Boolean(nextCat || nextLbl || nextSt);
-      const effectiveTenant =
-        overrides?.tenantIdOverride !== undefined
-          ? overrides.tenantIdOverride
-          : tenantId.trim() || (hasScreeningFilter ? (activeTenantId ?? "") : "");
+      const selectedTenant = tenantId.trim();
       const timeRange = resolveTimeRange(timePreset, createdFrom, createdTo);
       return {
-        ...(effectiveTenant ? { tenantId: effectiveTenant } : {}),
+        ...(selectedTenant ? { tenantId: selectedTenant } : {}),
         ...(agentDefinitionId.trim() ? { agentDefinitionId: agentDefinitionId.trim() } : {}),
         ...(agentRevisionId.trim() ? { agentRevisionId: agentRevisionId.trim() } : {}),
         ...(origin ? { origin } : {}),
@@ -933,7 +928,6 @@ export function RunExplorerList({
       };
     },
     [
-      activeTenantId,
       agentDefinitionId,
       agentRevisionId,
       createdFrom,
@@ -957,17 +951,10 @@ export function RunExplorerList({
     const nextCat = next.category !== undefined ? next.category : screeningCategory;
     const nextLbl = next.label !== undefined ? next.label : screeningLabel;
     const nextSt = next.status !== undefined ? next.status : screeningStatus;
-    if ((nextCat || nextLbl || nextSt) && !activeTenantId) {
-      setScreeningNotice(t("screeningSelectWorkspaceFirst"));
-      return;
-    }
     setScreeningNotice(undefined);
     setScreeningCategory(nextCat);
     setScreeningLabel(nextLbl);
     setScreeningStatus(nextSt);
-    if ((nextCat || nextLbl || nextSt) && !tenantId && activeTenantId) {
-      setTenantId(activeTenantId);
-    }
     const built = buildFilters({
       screeningCategory: nextCat,
       screeningLabel: nextLbl,
@@ -1061,6 +1048,7 @@ export function RunExplorerList({
 
   const visibleItems = page?.items ?? [];
   const activeEvidenceRun = evidenceIndex !== undefined ? visibleItems[evidenceIndex] : undefined;
+  const canScreenRuns = Boolean(screeningApi && page?.contentAccess);
 
   return (
     <section
@@ -1075,7 +1063,7 @@ export function RunExplorerList({
             <Button disabled={busy} onClick={() => void load(filters, false)}>
               {t("refresh")}
             </Button>
-            {screeningApi && (
+            {canScreenRuns && (
               <>
                 <Button disabled={!activeTenantId} onClick={() => setSettingsOpen(true)}>
                   {t("screeningSettingsBtn")}
@@ -1291,7 +1279,7 @@ export function RunExplorerList({
           )}
         </form>
 
-        {screeningApi && (
+        {canScreenRuns && (
           <section className="runs-screening-strip" aria-label={t("screeningTitle")}>
             <div className="runs-screening-chips">
               <button
@@ -1401,7 +1389,7 @@ export function RunExplorerList({
                 <thead>
                   <tr>
                     <th>{t("questionAgent")}</th>
-                    {screeningApi && <th>{t("screeningFilterCategoryLabel")}</th>}
+                    {canScreenRuns && <th>{t("screeningFilterCategoryLabel")}</th>}
                     <th>{t("status")}</th>
                     <th>{t("createdAt")}</th>
                     <th>{t("duration")}</th>
@@ -1434,13 +1422,13 @@ export function RunExplorerList({
                       run={run}
                       agentNameById={agentNameById}
                       onOpen={onOpen}
-                      screeningEnabled={Boolean(screeningApi)}
-                      onInspectEvidence={screeningApi ? () => setEvidenceIndex(index) : undefined}
+                      screeningEnabled={canScreenRuns}
+                      onInspectEvidence={canScreenRuns ? () => setEvidenceIndex(index) : undefined}
                       onScreenSingle={
-                        screeningApi ? (item) => void handleScreenSingleRun(item) : undefined
+                        canScreenRuns ? (item) => void handleScreenSingleRun(item) : undefined
                       }
                       onAddToSuite={
-                        screeningApi && evaluationApi
+                        canScreenRuns && evaluationApi
                           ? (item) =>
                               setSuiteTarget({
                                 tenantId: item.tenantId,
@@ -1473,7 +1461,7 @@ export function RunExplorerList({
         )}
       </div>
 
-      {screeningApi && (
+      {canScreenRuns && screeningApi && (
         <>
           <RunScreeningLaunchDrawer
             open={launchOpen}

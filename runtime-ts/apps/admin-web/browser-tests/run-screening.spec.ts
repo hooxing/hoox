@@ -92,7 +92,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
       },
     },
     {
-      tenantId: "tenant_east_ops",
+      tenantId: "tenant_pudong_ops",
       runId: "run_century_overflow",
       threadId: "thread_century",
       threadTitle: "世纪大道站晚高峰淤积复盘",
@@ -425,6 +425,12 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
                 kind: "team",
                 isDefault: true,
               },
+              {
+                tenantId: "tenant_pudong_ops",
+                displayName: "浦东运营空间",
+                kind: "team",
+                isDefault: false,
+              },
             ],
           }),
         ),
@@ -463,10 +469,12 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
     }
     if (path === "/v1/admin/control/runs" && method === "POST") {
       const body = route.request().postDataJSON() as {
+        tenantId?: string;
         screeningCategory?: string;
         screeningStatus?: string;
       };
       const items = runsData.filter((run) => {
+        if (body.tenantId && run.tenantId !== body.tenantId) return false;
         if (body.screeningCategory === "has_issue") {
           return Boolean(
             run.screening?.category &&
@@ -665,6 +673,29 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await page.goto("/admin/runs");
   await expect(page.locator("table").getByText("华东单车调度助手").first()).toBeVisible();
   await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
+  const screeningRequest = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname.endsWith("/v1/admin/control/runs") &&
+      request.method() === "POST" &&
+      request.postDataJSON().screeningCategory === "has_issue",
+  );
+  await page.getByRole("button", { name: "全部有问题", exact: true }).click();
+  expect((await screeningRequest).postDataJSON()).not.toHaveProperty("tenantId");
+  await expect(
+    page
+      .locator("table")
+      .getByText("浦东世纪大道站 4 号口昨天晚高峰淤积告警复盘", { exact: false }),
+  ).toBeVisible();
+  await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
+  await expect(page.locator("table").getByText("陆家嘴金融城片区", { exact: false })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: /更多筛选/ }).click();
+  await expect(page.getByRole("combobox", { name: "空间", exact: true })).toHaveValue("");
+  await saveScreenshot(page, info, "admin-zh-CN-runs-all-workspaces-classified.png");
+  await page.getByRole("button", { name: /收起筛选/ }).click();
+  await page.getByRole("button", { name: "全部记录", exact: true }).click();
+  await expect(page.locator("table").getByText("陆家嘴金融城片区", { exact: false })).toBeVisible();
   await assertActionsNotClipped(page);
   await saveScreenshot(page, info, "01-runs-zh-1440.png", false);
 

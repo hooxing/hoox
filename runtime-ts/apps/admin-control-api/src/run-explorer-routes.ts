@@ -5,7 +5,6 @@ import {
   type RunExplorerService,
   type RunExplorerStatus,
 } from "@hoox/admin-control";
-import { AdminControlServiceError } from "@hoox/admin-control";
 import {
   ErrorEnvelopeSchema,
   RunFeedbackDtoSchema,
@@ -228,15 +227,8 @@ export function registerRunExplorerRoutes(
   app.post<{ Body: RunListQuery }>(
     "/v1/admin/control/runs",
     { schema: { body: RunListQuerySchema, response: responses(RunPageEnvelope) } },
-    async (request) => {
-      const { tenantId, screeningCategory, screeningLabel, screeningStatus } = request.body;
-      if (!tenantId && (screeningCategory || screeningLabel || screeningStatus))
-        throw new AdminControlServiceError("INVALID_INPUT");
-      return helpers.success(
-        request,
-        await runs.listRuns(await helpers.actor(request), request.body),
-      );
-    },
+    async (request) =>
+      helpers.success(request, await runs.listRuns(await helpers.actor(request), request.body)),
   );
   app.get<{
     Params: { readonly tenantId: string; readonly runId: string };

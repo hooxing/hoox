@@ -249,7 +249,10 @@ beforeAll(async () => {
   // 回退套件固定在 0078，再追加运行目录所需的独立投影迁移。
   for (const migration of (await loadMigrations()).filter(
     (entry) =>
-      entry.version <= 78 || ["model_cache_write_tokens", "run_screening"].includes(entry.name),
+      entry.version <= 78 ||
+      ["model_cache_write_tokens", "run_screening", "admin_run_screening_list"].includes(
+        entry.name,
+      ),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
     for (const direction of ["up", "down"] as const) {
@@ -300,6 +303,113 @@ async function auditRows() {
 }
 
 describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
+  it("全部工作区的筛查摘要按租户与 Run 匹配，在分页前过滤且绑定本次正文审计", async () => {
+    const repository = new PgRunScreeningRepository(
+      control,
+      new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
+    );
+    const auditIds: string[] = [];
+    const explorer = service(auditIds);
+    const client = await control.connect();
+    try {
+      await administrator.query(`INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at)
+        VALUES ('tenant_b','run_a1','thread_1','succeeded','2026-11-19T03:00:00Z','2026-11-19T03:00:01Z')`);
+      await repository.review("user_admin", "tenant_b", "run_a1", { category: "no_issue" });
+      await repository.review("user_admin", "tenant_a", "run_a2", {
+        category: "tool",
+        label: "wrong_tool",
+        evidence: { attemptId: "run_a2_attempt", sequence: 3 },
+      });
+      await repository.review("user_admin", "tenant_a", "run_a1", {
+        category: "tool",
+        label: "wrong_tool",
+      });
+
+      const all = await explorer.listRuns("user_admin");
+      expect(
+        all.items.map(({ tenantId, runId, screening }) => [tenantId, runId, screening?.category]),
+      ).toEqual([
+        ["tenant_b", "run_a1", "no_issue"],
+        ["tenant_b", "run_b1", undefined],
+        ["tenant_a", "run_a2", "tool"],
+        ["tenant_a", "run_a1", "tool"],
+      ]);
+      const filter = {
+        screeningCategory: "has_issue",
+        screeningLabel: "wrong_tool",
+        screeningStatus: "completed",
+        limit: 1,
+      } as const;
+      const first = await explorer.listRuns("user_admin", filter);
+      expect(first.items.map(({ runId }) => runId)).toEqual(["run_a2"]);
+      expect(first.items[0]?.screening).toEqual({
+        status: "completed",
+        category: "tool",
+        label: "wrong_tool",
+        source: "manual",
+      });
+      if (!first.nextCursor) throw new Error("筛选结果未返回下一页游标");
+      const second = await explorer.listRuns("user_admin", { ...filter, cursor: first.nextCursor });
+      expect(second.items.map(({ runId }) => runId)).toEqual(["run_a1"]);
+      expect(second.nextCursor).toBeUndefined();
+      expect(
+        (await explorer.listRuns("user_admin", { screeningStatus: "not_screened" })).items.map(
+          ({ runId }) => runId,
+        ),
+      ).toEqual(["run_b1"]);
+
+      const finalAudit = await administrator.query(
+        `SELECT audit_id,returned_run_count,query_summary FROM "${schema}".admin_run_content_access_audits WHERE audit_id=$1`,
+        [auditIds[1]],
+      );
+      expect(finalAudit.rows[0]).toMatchObject({
+        returned_run_count: 1,
+        query_summary: { tenantId: null, screeningCategory: "has_issue" },
+      });
+      expect((await explorer.listRuns("user_viewer")).items.every((item) => !item.screening)).toBe(
+        true,
+      );
+      await expect(
+        explorer.listRuns("user_viewer", { screeningCategory: "has_issue" }),
+      ).rejects.toMatchObject({ code: "NOT_AUTHORIZED" });
+      await expect(runtime.query("SELECT * FROM admin_run_screening_list")).rejects.toMatchObject({
+        code: "42501",
+      });
+
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.user_id','user_admin',true)");
+      expect((await client.query("SELECT * FROM run_screening_results")).rows).toEqual([]);
+      expect((await client.query("SELECT * FROM admin_run_screening_list")).rows).toEqual([]);
+      const scopedId = randomUUID();
+      await client.query(
+        `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
+          VALUES($1,'user_admin','tenant_b','*','{"type":"run_list_screening_scope"}')`,
+        [scopedId],
+      );
+      await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [scopedId]);
+      expect(
+        (await client.query("SELECT tenant_id, run_id FROM admin_run_screening_list")).rows,
+      ).toEqual([{ tenant_id: "tenant_b", run_id: "run_a1" }]);
+      await client.query("COMMIT");
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT set_config('app.user_id','user_admin',true),set_config('app.run_content_audit_id',$1,true)",
+        [scopedId],
+      );
+      expect((await client.query("SELECT * FROM admin_run_screening_list")).rows).toEqual([]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+      await administrator.query(`DELETE FROM "${schema}".run_screening_results WHERE run_id IN ('run_a1','run_a2');
+        DELETE FROM "${schema}".runs WHERE tenant_id='tenant_b' AND id='run_a1'`);
+      await administrator.query(
+        `DELETE FROM "${schema}".admin_run_content_access_audits
+        WHERE audit_id=ANY($1::text[]) OR query_summary->>'type'='run_list_screening_scope'`,
+        [auditIds],
+      );
+    }
+  });
+
   it("运行筛查支持规则、费用预览、自动发现、人工覆核和租户过滤", async () => {
     const decide = vi.fn(async () => ({
       tokens: 123,

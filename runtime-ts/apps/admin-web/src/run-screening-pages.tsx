@@ -900,7 +900,7 @@ export function RunScreeningDetailPage({
                     {filteredResults.map((item, idx) => {
                       const cat = item.screening.category;
                       const tone = screeningCategoryTone(cat);
-                      const conf = formatScreeningConfidence(item.screening.confidence);
+                      const conf = formatScreeningConfidence(item.screening);
                       const src = screeningSourceLabel(item.screening.source, t);
                       const promptText =
                         item.run?.userInput || item.run?.threadTitle || t("screeningUnnamedRun");

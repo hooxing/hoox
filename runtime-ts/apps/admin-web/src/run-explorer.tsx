@@ -581,10 +581,8 @@ function RunRow({
               {screening.label && (
                 <span className="screening-sub-tag">{screeningSubLabel(screening.label, t)}</span>
               )}
-              {formatScreeningConfidence(screening.confidence) && (
-                <span className="screening-conf">
-                  {formatScreeningConfidence(screening.confidence)}
-                </span>
+              {formatScreeningConfidence(screening) && (
+                <span className="screening-conf">{formatScreeningConfidence(screening)}</span>
               )}
             </div>
           ) : screening ? (
@@ -1899,10 +1897,8 @@ export function RunExplorerDetail({
                     {screeningSourceLabel(run.screening.source, t)}
                   </span>
                 )}
-                {formatScreeningConfidence(run.screening.confidence) && (
-                  <span className="screening-conf">
-                    {formatScreeningConfidence(run.screening.confidence)}
-                  </span>
+                {formatScreeningConfidence(run.screening) && (
+                  <span className="screening-conf">{formatScreeningConfidence(run.screening)}</span>
                 )}
               </div>
               <Space wrap size={8}>

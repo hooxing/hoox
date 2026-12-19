@@ -465,8 +465,8 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
               category: "insufficient_evidence",
               source: "rule",
               reasonText: {
-                zh: expect.stringContaining("工具调用报错"),
-                en: expect.stringContaining("A tool call failed"),
+                zh: expect.stringContaining("工具调用返回错误"),
+                en: expect.stringContaining("This tool call returned an error"),
               },
             },
           },
@@ -487,13 +487,31 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         automatic: { enabled: true, agentDefinitionIds: [] },
       });
       expect(await screening.preview("user_admin", scope)).toMatchObject({
-        estimatedInputTokens: 8000,
+        estimatedInputTokens: 3000,
       });
       await administrator.query(
         `UPDATE "${schema}".runs SET origin='api',updated_at=clock_timestamp() WHERE tenant_id='tenant_a' AND id='run_a1'`,
       );
+      await administrator.query(
+        `INSERT INTO "${schema}".run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+        SELECT 'tenant_a','run_a1_attempt',num,1,'agent_event',
+          CASE WHEN num=20 THEN '{"type":"tool.completed","name":"deliver_file","isError":false}'::jsonb
+            WHEN num=321 THEN '{"type":"message.completed","stopReason":"stop"}'::jsonb
+            ELSE jsonb_build_object('type','message.delta','delta',num::text||' ') END
+        FROM generate_series(20,321) num`,
+      );
       expect(await screening.tick()).toBe(true);
       expect(decide).toHaveBeenCalledTimes(1);
+      expect(decide).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reply: expect.stringMatching(/^21 .*320 $/u),
+          events: [
+            expect.objectContaining({ sequence: 20, type: "tool_success", name: "deliver_file" }),
+            expect.objectContaining({ sequence: 321, type: "message.completed" }),
+          ],
+        }),
+        "example-test-key",
+      );
       const explorer = service(auditIds);
       expect(
         (
@@ -537,6 +555,54 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           })
         ).items,
       ).toEqual([]);
+      const selected = { ...scope, runIds: ["run_a1"] };
+      const reused = await screening.launch("user_admin", selected, "reuse-decision-test");
+      expect(reused).toMatchObject({ processed: 1, inputTokens: 123 });
+      const { runIds: _runIds, ...window } = selected;
+      await expect(
+        screening.launch("user_admin", { ...window, refresh: true }, "invalid-refresh-test"),
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+      const refresh = { ...selected, refresh: true as const };
+      const refreshed = await screening.launch("user_admin", refresh, "refresh-decision-test");
+      expect(refreshed).toMatchObject({ status: "queued", total: 1 });
+      expect(await screening.launch("user_admin", refresh, "refresh-decision-test")).toMatchObject({
+        id: refreshed.id,
+      });
+      const runner = new PgRunScreeningRepository(
+        control,
+        new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
+        decide,
+      );
+      expect(await runner.tick()).toBe(true);
+      expect(decide).toHaveBeenCalledTimes(2);
+      expect(await screening.listResults("user_admin", "tenant_a", refreshed.id, {})).toMatchObject(
+        {
+          items: [{ runId: "run_a1", screening: { source: "manual", category: "model" } }],
+        },
+      );
+      const limitedBatch = await screening.launch(
+        "user_admin",
+        { ...refresh, runIds: ["run_a1", "run_a2"] },
+        "refresh-rate-limit-test",
+      );
+      const limited = vi.fn(async () => ({
+        tokens: 0,
+        result: { status: "needs_review" as const, failure: "provider_rate_limited" as const },
+      }));
+      const limitedRunner = new PgRunScreeningRepository(
+        control,
+        new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
+        limited,
+      );
+      expect(await limitedRunner.tick()).toBe(true);
+      expect(await limitedRunner.tick()).toBe(false);
+      expect(limited).toHaveBeenCalledTimes(1);
+      expect(await screening.getBatch("user_admin", "tenant_a", limitedBatch.id)).toMatchObject({
+        total: 2,
+        processed: 1,
+        failed: 1,
+        status: "queued",
+      });
       await expect(runtime.query("SELECT * FROM run_screening_settings")).rejects.toMatchObject({
         code: "42501",
       });
@@ -549,6 +615,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await administrator.query(`DELETE FROM "${schema}".run_screening_batches WHERE tenant_id='tenant_a';
         DELETE FROM "${schema}".run_screening_results WHERE tenant_id='tenant_a';
         DELETE FROM "${schema}".run_screening_settings WHERE tenant_id='tenant_a';
+        DELETE FROM "${schema}".run_events WHERE tenant_id='tenant_a' AND attempt_id='run_a1_attempt' AND sequence BETWEEN 20 AND 321;
         UPDATE "${schema}".runs SET origin='normal',updated_at=created_at+interval '30 seconds' WHERE tenant_id='tenant_a' AND id IN ('run_a1','run_a2')`);
       await administrator.query(
         `DELETE FROM "${schema}".admin_run_content_access_audits

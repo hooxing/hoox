@@ -4,6 +4,7 @@ import {
   decideRunScreening,
   decisionInputUsdPerMillion,
   ruleScreening,
+  type ScreeningEvent,
   type ScreeningEvidence,
   screeningDefaultLimit,
   screeningDisclosure,
@@ -23,7 +24,6 @@ import type {
 import { readFileReferences } from "@hoox/protocol/file-references";
 import { stripAttachmentsFromUserFacingPrompt } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
-import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
 import {
   type EncryptedModelProviderCredential,
@@ -150,6 +150,8 @@ const matchRuns = `FROM admin_run_screening_terminal_runs run
     AND ($5::text IS NULL OR run.agent_revision_id=$5)
     AND ($6::text IS NULL OR run.origin=$6)
     AND ($7::text[] IS NULL OR run.run_id=ANY($7))`;
+const decisionTokensPerMinute = 39_000;
+const decisionQuotaCooldownMs = 60_000;
 const suspicious = `(run.status='failed' OR feedback.run_id IS NOT NULL OR COALESCE(directory.failed_tool_calls,0)>0 OR COALESCE(directory.error_count,0)>0)`;
 const candidates = `WITH matches AS MATERIALIZED (SELECT run.* ${matchRuns})
   SELECT run.run_id, run.created_at, ${suspicious} AS suspicious FROM matches run
@@ -166,6 +168,7 @@ const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancel
 
 function scopeParams(scope: RunScreeningScope) {
   if (
+    (scope.refresh && !scope.runIds?.length) ||
     Date.parse(scope.createdFrom) > Date.parse(scope.createdTo) ||
     !Number.isFinite(Date.parse(scope.createdFrom)) ||
     !Number.isFinite(Date.parse(scope.createdTo))
@@ -200,6 +203,8 @@ function requireRow<T>(value: T | undefined): T {
 
 /** HTTP 与后台领取共用同一份逐租户标注，批次仅保存纳入的 Run。 */
 export class PgRunScreeningRepository {
+  private readonly nextDecisionAt = new Map<string, number>();
+
   constructor(
     private readonly pool: Pool,
     private readonly cipher: ModelProviderCredentialCipher,
@@ -228,12 +233,12 @@ export class PgRunScreeningRepository {
     });
   }
 
-  private dispatch<T extends Record<string, unknown>>(query: string) {
+  private dispatch<T extends Record<string, unknown>>(query: string, params?: unknown[]) {
     return withTransaction(
       this.pool,
       async (client) => {
         await client.query("SELECT set_config('app.run_screening_dispatch','true',true)");
-        return (await client.query<T>(query)).rows[0];
+        return (await client.query<T>(query, params)).rows[0];
       },
       { readOnly: true },
     );
@@ -341,6 +346,8 @@ export class PgRunScreeningRepository {
         scope.runIds?.length ??
         (unboundedBackfill ? screeningMaximumBatchSize + 1 : screeningDefaultLimit);
       const configured = Boolean((await findSettings(client, scope.tenantId))?.credential);
+      if (scope.refresh && !configured)
+        throw new AdminControlServiceError("INVALID_INPUT", "重新判别需要配置 Decision API 密钥");
       const selected = await client.query<{ run_id: string }>(
         `WITH eligible AS (${candidates}), ranked AS (
         SELECT *,row_number() OVER(ORDER BY md5(run_id||$8)) AS sample_rank FROM eligible
@@ -360,8 +367,8 @@ export class PgRunScreeningRepository {
         ON CONFLICT(tenant_id,run_id) DO UPDATE SET state='queued', actor_user_id=EXCLUDED.actor_user_id,
           updated_at=clock_timestamp()
         WHERE (run_screening_results.state IN ('queued','cancelled') OR (run_screening_results.state='done' AND
-               ($4 AND (run_screening_results.machine->>'source' IS DISTINCT FROM 'decision' OR run_screening_results.machine ? 'failure'))))`,
-        [scope.tenantId, actor, ids, configured],
+               ($4 AND ($5 OR run_screening_results.machine->>'source' IS DISTINCT FROM 'decision' OR run_screening_results.machine ? 'failure'))))`,
+        [scope.tenantId, actor, ids, configured, scope.refresh === true],
       );
       await client.query(
         `INSERT INTO run_screening_batch_runs(tenant_id,batch_id,run_id)
@@ -568,9 +575,15 @@ export class PgRunScreeningRepository {
 
   async tick() {
     await this.discoverAutomatic();
-    const job =
-      await this.dispatch<Job>(`SELECT tenant_id,run_id,actor_user_id FROM admin_run_screening_pending
-      ORDER BY updated_at,tenant_id,run_id LIMIT 1`);
+    const now = performance.now();
+    for (const [tenantId, deadline] of this.nextDecisionAt) {
+      if (deadline <= now) this.nextDecisionAt.delete(tenantId);
+    }
+    const job = await this.dispatch<Job>(
+      `SELECT tenant_id,run_id,actor_user_id FROM admin_run_screening_pending
+      WHERE tenant_id <> ALL($1::text[]) ORDER BY updated_at,tenant_id,run_id LIMIT 1`,
+      [[...this.nextDecisionAt.keys()]],
+    );
     if (!job) return false;
     const claim = randomUUID();
     const state = await this.scoped(job.actor_user_id, job.tenant_id, async (client) => {
@@ -604,9 +617,17 @@ export class PgRunScreeningRepository {
         this.evidence(client, job),
       );
       if (input) {
-        outcome = input.apiKey
-          ? await this.decide(input.evidence, input.apiKey)
-          : { result: ruleScreening(input.evidence), tokens: 0 };
+        if (input.apiKey) {
+          outcome = await this.decide(input.evidence, input.apiKey);
+          // 按工作区平滑已登记的 token 消耗。429 后暂停该工作区，保留失败记录供管理员复跑。
+          const delay =
+            outcome.result.failure === "provider_rate_limited"
+              ? decisionQuotaCooldownMs
+              : Math.ceil((outcome.tokens * 60_000) / decisionTokensPerMinute);
+          if (delay) this.nextDecisionAt.set(job.tenant_id, performance.now() + delay);
+        } else {
+          outcome = { result: ruleScreening(input.evidence), tokens: 0 };
+        }
       }
     }
     await this.scoped(job.actor_user_id, job.tenant_id, async (client) => {
@@ -624,9 +645,18 @@ export class PgRunScreeningRepository {
       await client.query<{
         status: ScreeningEvidence["status"];
         latest_attempt_id: string | null;
+        attempt_count: number;
         negative: boolean;
+        previous_file_delivery: boolean;
       }>(
-        `SELECT run.status, directory.latest_attempt_id, feedback.run_id IS NOT NULL AS negative
+        `SELECT run.status,directory.latest_attempt_id,directory.attempt_count::int,
+          feedback.run_id IS NOT NULL AS negative,
+          directory.attempt_count>1 AND EXISTS (
+            SELECT 1 FROM admin_run_event_outline event
+            WHERE event.tenant_id=run.tenant_id AND event.run_id=run.run_id
+              AND event.attempt_id<>directory.latest_attempt_id AND event.kind='agent_event'
+              AND event.payload @> '{"type":"tool.completed","name":"deliver_file","isError":false}'
+          ) AS previous_file_delivery
         FROM admin_run_screening_terminal_runs run JOIN admin_run_directory directory USING (tenant_id,run_id)
         LEFT JOIN admin_run_screening_negative_feedback feedback USING (tenant_id,run_id)
         WHERE run.tenant_id=$1 AND run.run_id=$2`,
@@ -644,7 +674,7 @@ export class PgRunScreeningRepository {
     const input =
       (
         await client.query<{ input: string }>(
-          `SELECT left(input_text,16000) AS input
+          `SELECT input_text AS input
       FROM admin_run_screening_inputs WHERE tenant_id=$1 AND run_id=$2`,
           [job.tenant_id, job.run_id],
         )
@@ -655,63 +685,94 @@ export class PgRunScreeningRepository {
         type: string;
         name: string | null;
         code: string | null;
-        delta: string | null;
-        stop_reason: string | null;
       }>(
-        `SELECT * FROM (SELECT sequence::float8 AS sequence,
+        `SELECT sequence::float8 AS sequence,
         CASE WHEN kind='attempt_state_changed' THEN 'attempt_failed'
              WHEN payload->>'type'='tool.completed' THEN CASE WHEN payload->'isError'='true'::jsonb THEN 'tool_error' ELSE 'tool_success' END
              ELSE payload->>'type' END AS type,
-        left(payload->>'name',128) AS name,left(COALESCE(payload->>'code',payload->'failure'->>'code'),128) AS code,
-        left(payload->>'delta',4000) AS delta,payload->>'stopReason' AS stop_reason
+        left(payload->>'name',128) AS name,left(COALESCE(payload->>'code',payload->'failure'->>'code'),128) AS code
         FROM admin_run_event_content WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
-          AND ((kind='attempt_state_changed' AND payload->>'status'='failed') OR (kind='agent_event' AND
-            payload->>'type' IN ('tool.completed','error','runtime.notice','message.completed','message.delta')))
-        ORDER BY sequence DESC LIMIT 256) event ORDER BY sequence`,
+          AND ((kind='attempt_state_changed' AND payload->>'status' IN ('failed','cancelled')) OR (kind='agent_event' AND
+            payload->>'type' IN ('tool.completed','error','runtime.notice')))
+        ORDER BY sequence DESC LIMIT 256`,
         [job.tenant_id, job.run_id, run.latest_attempt_id],
       )
-    ).rows;
+    ).rows.reverse();
+    const replyEvent = (
+      await client.query<{
+        sequence: number;
+        stop_reason: string | null;
+        reply: string | null;
+      }>(
+        `WITH completions AS MATERIALIZED (
+          SELECT sequence,payload->>'stopReason' AS stop_reason FROM admin_run_event_content
+          WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3 AND kind='agent_event'
+            AND payload->>'type'='message.completed'
+          ORDER BY sequence DESC LIMIT 2
+        )
+        SELECT completion.sequence::float8 AS sequence,completion.stop_reason,body.reply
+        FROM (SELECT * FROM completions ORDER BY sequence DESC LIMIT 1) completion
+        LEFT JOIN LATERAL (
+          SELECT string_agg(segment.text,'' ORDER BY segment.sequence) AS reply
+          FROM (
+            SELECT delta.sequence,delta.payload->>'delta' AS text,
+              sum(octet_length(delta.payload->>'delta')) OVER () AS bytes
+            FROM admin_run_event_content delta
+            WHERE delta.tenant_id=$1 AND delta.run_id=$2 AND delta.attempt_id=$3 AND delta.kind='agent_event'
+              AND delta.payload->>'type'='message.delta' AND delta.sequence<completion.sequence
+              AND delta.sequence>COALESCE((SELECT sequence FROM completions ORDER BY sequence DESC OFFSET 1),-1)
+          ) segment WHERE segment.bytes<=262144
+        ) body ON completion.stop_reason IS DISTINCT FROM 'toolUse'`,
+        [job.tenant_id, job.run_id, run.latest_attempt_id],
+      )
+    ).rows[0];
     const latestSuccessfulTool = new Map<string, number>();
     for (const item of items)
       if (item.type === "tool_success" && item.name)
         latestSuccessfulTool.set(item.name, item.sequence);
-    const steps = items.filter(
-      (item) =>
-        item.type !== "message.delta" &&
-        item.type !== "tool_success" &&
-        (item.type !== "tool_error" ||
-          !item.name ||
-          (latestSuccessfulTool.get(item.name) ?? 0) < item.sequence),
-    );
     const attemptId = run.latest_attempt_id;
-    const failures = steps.filter((item) => item.type !== "message.completed").slice(0, 11);
-    const replyEvent = steps.findLast(
-      (item) => item.type === "message.completed" && item.stop_reason !== "toolUse",
-    );
-    const anchored = [...failures, ...(replyEvent ? [replyEvent] : [])].sort(
-      (a, b) => a.sequence - b.sequence,
-    );
-    const reply =
-      evaluationFinalReply(
-        items.map((item) => ({
+    const events: ScreeningEvent[] = [];
+    const reply = replyEvent?.reply ?? "";
+    if (attemptId) {
+      const runtime = items.filter(
+        (item) => item.type !== "tool_error" && item.type !== "tool_success",
+      );
+      const failures = items.filter((item) => item.type === "tool_error");
+      const successes = items.filter(
+        (item) => item.name && latestSuccessfulTool.get(item.name) === item.sequence,
+      );
+      const selected = [
+        ...new Set([...runtime.slice(0, 1), ...runtime.slice(-3)]),
+        ...failures.slice(0, 4),
+        ...successes.slice(-3),
+      ];
+      for (const item of selected) {
+        events.push({
+          attemptId,
+          sequence: item.sequence,
           type: item.type,
-          payload: { delta: item.delta, stopReason: item.stop_reason },
-        })),
-      ).finalText ?? "";
+          ...(item.name ? { name: item.name } : {}),
+          ...(item.code ? { code: item.code } : {}),
+          ...(item.type === "tool_error" &&
+          item.name &&
+          (latestSuccessfulTool.get(item.name) ?? -1) > item.sequence
+            ? { laterSameToolSucceeded: true }
+            : {}),
+        });
+      }
+      if (replyEvent && reply.trim())
+        events.push({ attemptId, sequence: replyEvent.sequence, type: "message.completed" });
+      events.sort((a, b) => a.sequence - b.sequence);
+    }
     const evidence: ScreeningEvidence = {
       status: run.status,
       negativeFeedback: run.negative,
       input: readFileReferences(stripAttachmentsFromUserFacingPrompt(input)).text,
       reply,
-      events: attemptId
-        ? anchored.map((item) => ({
-            attemptId,
-            sequence: item.sequence,
-            type: item.type,
-            ...(item.name ? { name: item.name } : {}),
-            ...(item.code ? { code: item.code } : {}),
-          }))
-        : [],
+      replyIncomplete: replyEvent?.stop_reason === "length",
+      events,
+      attemptCount: run.attempt_count,
+      previousFileDelivery: run.previous_file_delivery,
     };
     const settings = await findSettings(client, job.tenant_id);
     return {

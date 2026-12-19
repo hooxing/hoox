@@ -107,7 +107,9 @@ const verifyOnlyMigrations = new Map<number, string>([
   [89, "worker_max_concurrent_runs_200"],
   [90, "run_screening"],
   [91, "admin_run_screening_list"],
+  // 0093 为 0092 的配额表补齐 ACL。内置迁移在同一事务中执行两者，再验证权限。
   [92, "run_screening_quota"],
+  [93, "run_screening_quota_acl"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

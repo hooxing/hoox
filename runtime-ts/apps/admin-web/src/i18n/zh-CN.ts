@@ -2973,6 +2973,8 @@ export const zhCN = {
   screeningColClassification: "分类、原因与证据",
   screeningColResultActions: "操作",
   screeningInspectEvidence: "定位证据",
+  screeningRowEvidence: "定位证据",
+  screeningMoreActions: "更多操作",
   screeningAddToSuite: "加入评测集",
   screeningReviewCategory: "人工改类",
   screeningEditAgent: "前往修改 Agent",

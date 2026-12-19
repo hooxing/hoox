@@ -632,11 +632,63 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
     });
   });
 
-  // 1. 中文·日间：运行记录页（原生分类过滤 + 分类胶囊）
+  async function assertActionsNotClipped(page: Page): Promise<void> {
+    const metrics = await page.evaluate(() => {
+      const wrap = document.querySelector<HTMLElement>(".run-table-wrap");
+      const cell = document.querySelector<HTMLElement>(".run-table-actions");
+      const buttons = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          ".run-table tbody tr:first-child .run-table-actions button",
+        ),
+      );
+      if (!wrap || !cell || buttons.length === 0) return null;
+      const wrapRect = wrap.getBoundingClientRect();
+      const cellRect = cell.getBoundingClientRect();
+      const maxButtonRight = Math.max(...buttons.map((b) => b.getBoundingClientRect().right));
+      return {
+        wrapScrollWidth: wrap.scrollWidth,
+        wrapClientWidth: wrap.clientWidth,
+        wrapRight: wrapRect.right,
+        cellRight: cellRect.right,
+        maxButtonRight,
+        buttonCount: buttons.length,
+      };
+    });
+    expect(metrics).not.toBeNull();
+    if (!metrics) return;
+    expect(metrics.buttonCount).toBeGreaterThanOrEqual(3);
+    expect(metrics.maxButtonRight).toBeLessThanOrEqual(metrics.wrapRight + 1);
+    expect(metrics.cellRight).toBeLessThanOrEqual(metrics.wrapRight + 1);
+  }
+
+  // 1. 中文·日间：运行记录页（1440px 与 1280px 均完整展示操作列无截断）
   await page.goto("/admin/runs");
   await expect(page.locator("table").getByText("华东单车调度助手").first()).toBeVisible();
   await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
-  await saveScreenshot(page, info, "01-runs-zh-light.png", false);
+  await assertActionsNotClipped(page);
+  await saveScreenshot(page, info, "01-runs-zh-1440.png", false);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await assertActionsNotClipped(page);
+  await saveScreenshot(page, info, "01b-runs-zh-1280.png", false);
+
+  // 切换英文：检查 1440px、1280px 与 1024px 窄屏均无操作列截断
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await expect(page.locator("table").getByText("Invalid tool parameters").first()).toBeVisible();
+  await assertActionsNotClipped(page);
+  await saveScreenshot(page, info, "01c-runs-en-1440.png", false);
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await assertActionsNotClipped(page);
+  await saveScreenshot(page, info, "01d-runs-en-1280.png", false);
+
+  await page.setViewportSize({ width: 1024, height: 840 });
+  await assertActionsNotClipped(page);
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
 
   // 2. 中文·日间：打开证据与人工改类抽屉
   await page.getByRole("button", { name: "定位证据" }).first().click();
@@ -651,7 +703,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
 
   // 4. 切换为英文·日间：筛查配置抽屉（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
   await page.goto("/admin/evaluations/screening");
-  await page.getByRole("button", { name: "EN" }).click();
+  await page.getByRole("button", { name: "EN", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Run screening" })).toBeVisible();
   await page.getByRole("button", { name: "Screening settings" }).click();
   await expect(page.getByText("External data disclosure")).toBeVisible();

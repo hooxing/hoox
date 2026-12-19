@@ -41,6 +41,21 @@
   white-space: nowrap;
 }
 
+.run-table th,
+.run-table td {
+  padding: 11px 8px;
+}
+
+.run-table th:first-child,
+.run-table td:first-child {
+  padding-left: 16px;
+}
+
+.run-table th:last-child,
+.run-table td:last-child {
+  padding-right: 16px;
+}
+
 .run-table td {
   height: 56px;
 }
@@ -398,9 +413,22 @@
 }
 
 .run-primary-cell {
-  max-width: 320px;
-  min-width: 220px;
+  max-width: 225px;
+  min-width: 150px;
   white-space: normal;
+}
+
+.run-screening-cell {
+  min-width: 116px;
+  max-width: 168px;
+  white-space: normal;
+}
+
+.run-screening-cell-inner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .run-agent-row {
@@ -453,25 +481,62 @@
 
 .run-token-cell {
   white-space: nowrap;
+  max-width: 142px;
+}
+
+.run-table-actions {
+  white-space: nowrap;
+  text-align: right;
 }
 
 .run-table-actions-inner {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 5px;
 }
 
 .run-view-btn {
   height: var(--btn-h-sm);
-  padding: 0 13px;
+  padding: 0 10px;
   border: 1px solid var(--border-control);
   border-radius: var(--radius-pill);
   color: var(--ink-primary);
   background: var(--surface-card);
+  font-size: 12.5px;
   cursor: pointer;
 }
 .run-view-btn:hover {
   background: var(--surface-hover);
+}
+
+.run-action-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--btn-h-sm);
+  height: var(--btn-h-sm);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.run-action-more-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+@media (max-width: 1360px) {
+  .run-table th:last-child,
+  .run-table td.run-table-actions {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--surface-card);
+    box-shadow: -8px 0 14px -10px color-mix(in srgb, var(--ink-primary) 22%, transparent);
+  }
 }
 
 /* 运行详情页头、归属条、错误摘要卡、规整 6 卡 KPI */

@@ -1,26 +1,61 @@
-import { adminBasePath } from "./site-route.js";
-import { Identifier } from "./identifier.js";
-import { operationDetail } from "./admin-error-message.js";
-import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
-import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { createPortal } from "react-dom";
 import {
   ApartmentOutlined,
-  ToolOutlined,
-  MessageOutlined,
+  CopyOutlined,
+  InfoCircleOutlined,
   LoadingOutlined,
+  MessageOutlined,
+  MoreOutlined,
+  ToolOutlined,
 } from "@ant-design/icons";
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
-import { PlaygroundArtifacts } from "./playground-artifacts.js";
-import { CopyOutlined, InfoCircleOutlined } from "@ant-design/icons";
-import { Alert, Button, Space, Tooltip } from "antd";
 import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
+import { projectInternalTrajectory } from "@hoox/trajectory";
+import { Alert, Button, Dropdown, Space, Tooltip } from "antd";
+import {
+  createContext,
+  type FormEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { operationDetail } from "./admin-error-message.js";
+import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import {
+  type AgentRevisionSummaryItem,
+  buildRevisionLabelMap,
+  formatRevisionLabel,
+  lookupRevisionLabel,
+} from "./evaluation-revision-labels.js";
+import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
+import { Identifier } from "./identifier.js";
 import {
   type IntegrationApi,
   type IntegrationTenantDto,
   integrationApi,
 } from "./integration-api.js";
+import { PlatformDate } from "./platform-page.js";
+import { PlaygroundArtifacts } from "./playground-artifacts.js";
+import {
+  type RunDetailDto,
+  type RunExplorerApiContract,
+  type RunListFilters,
+  type RunOrigin,
+  type RunPageDto,
+  type RunStatus,
+  type RunSummaryDto,
+  type RunTimelineRecordDto,
+  type RunTrajectoryDto,
+  type RunTrajectoryPageDto,
+  type RunTrajectoryRecordDto,
+  runOrigins,
+  runStatuses,
+} from "./run-explorer-api.js";
 import { RunScreeningAddToSuiteModal } from "./run-screening-add-to-suite-modal.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
@@ -38,41 +73,8 @@ import {
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
-import { PlatformDate } from "./platform-page.js";
+import { adminBasePath } from "./site-route.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
-import { projectInternalTrajectory } from "@hoox/trajectory";
-import {
-  type FormEvent,
-  createContext,
-  useContext,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type { AgentDefinitionApiContract } from "./control-api.js";
-import {
-  type AgentRevisionSummaryItem,
-  buildRevisionLabelMap,
-  formatRevisionLabel,
-  lookupRevisionLabel,
-} from "./evaluation-revision-labels.js";
-import {
-  type RunDetailDto,
-  type RunExplorerApiContract,
-  type RunListFilters,
-  type RunOrigin,
-  type RunPageDto,
-  type RunStatus,
-  type RunSummaryDto,
-  type RunTimelineRecordDto,
-  type RunTrajectoryDto,
-  type RunTrajectoryPageDto,
-  type RunTrajectoryRecordDto,
-  runOrigins,
-  runStatuses,
-} from "./run-explorer-api.js";
 
 export async function loadTrajectoryPages(
   readPage: NonNullable<RunExplorerApiContract["readTrajectory"]>,
@@ -544,9 +546,9 @@ function RunRow({
         </div>
       </td>
       {screeningEnabled && (
-        <td>
+        <td className="run-screening-cell">
           {screening?.category ? (
-            <div className="screening-diag-head">
+            <div className="run-screening-cell-inner">
               <button
                 type="button"
                 className={`screening-pill is-${screeningCategoryTone(screening.category)}`}
@@ -572,7 +574,7 @@ function RunRow({
               {screeningStatusText(screening.status, t)}
             </span>
           ) : (
-            <Space size={6}>
+            <div className="run-screening-cell-inner">
               <span className="eval-redesign-muted-line">{t("screeningNotScreenedText")}</span>
               {canScreenSingle && onScreenSingle && (
                 <Button
@@ -585,7 +587,7 @@ function RunRow({
                   {t("screeningSingleRun")}
                 </Button>
               )}
-            </Space>
+            </div>
           )}
         </td>
       )}
@@ -622,21 +624,19 @@ function RunRow({
                 onInspectEvidence(run);
               }}
             >
-              {t("screeningInspectEvidence")}
+              {t("screeningRowEvidence")}
             </button>
           )}
-          {screeningEnabled && onAddToSuite && (
-            <button
-              type="button"
-              className="run-view-btn"
-              onClick={(event) => {
-                event.stopPropagation();
-                onAddToSuite(run);
-              }}
-            >
-              {t("screeningAddToSuite")}
-            </button>
-          )}
+          <button
+            type="button"
+            className="run-view-btn"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(run);
+            }}
+          >
+            {t("view")}
+          </button>
           <button
             type="button"
             className="text-button"
@@ -649,16 +649,32 @@ function RunRow({
           >
             <CopyOutlined />
           </button>
-          <button
-            type="button"
-            className="run-view-btn"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(run);
-            }}
-          >
-            {t("view")}
-          </button>
+          {screeningEnabled && onAddToSuite && (
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                items: [
+                  {
+                    key: "add-to-suite",
+                    label: t("screeningAddToSuite"),
+                    onClick: (info) => {
+                      info.domEvent.stopPropagation();
+                      onAddToSuite(run);
+                    },
+                  },
+                ],
+              }}
+            >
+              <button
+                type="button"
+                className="run-action-more-btn"
+                aria-label={t("screeningMoreActions")}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <MoreOutlined />
+              </button>
+            </Dropdown>
+          )}
         </div>
       </td>
     </tr>

@@ -36,9 +36,14 @@ type Settings = {
   enabled_since: Date | null;
   agent_definition_ids: string[];
 };
+type StoredScreeningDetail = RunScreeningDetail & {
+  diagnosticReason?: RunScreeningDetail["reason"];
+  decisionFailure?: RunScreeningDetail["failure"];
+};
+
 type ResultRow = {
   state: "queued" | "processing" | "done" | "cancelled";
-  machine: RunScreeningDetail | null;
+  machine: StoredScreeningDetail | null;
   review: RunScreeningReview | null;
 };
 type Job = { tenant_id: string; run_id: string; actor_user_id: string };
@@ -59,6 +64,34 @@ type BatchRow = {
   category_counts: Partial<Record<RunScreeningCategory, number>> | null;
 };
 
+const compatibleReason: Partial<
+  Record<NonNullable<RunScreeningDetail["reason"]>, RunScreeningDetail["reason"]>
+> = {
+  protocol_failed: "run_failed",
+  persistence_failed: "run_failed",
+  run_cancelled: "insufficient_evidence",
+  reply_issue: "observed_issue",
+  screening_uncertain: "insufficient_evidence",
+};
+const compatibleFailure: Partial<
+  Record<NonNullable<RunScreeningDetail["failure"]>, RunScreeningDetail["failure"]>
+> = {
+  provider_rate_limited: "provider_unavailable",
+  provider_request_rejected: "invalid_response",
+  provider_timeout: "provider_unavailable",
+};
+
+function storeRunScreening(result: RunScreeningDetail): StoredScreeningDetail {
+  const reason = result.reason && compatibleReason[result.reason];
+  const failure = result.failure && compatibleFailure[result.failure];
+  // 回滚时旧进程仍能读取通用原因及失败码。
+  return {
+    ...result,
+    ...(reason ? { reason, diagnosticReason: result.reason } : {}),
+    ...(failure ? { failure, decisionFailure: result.failure } : {}),
+  };
+}
+
 export function projectRunScreening(row: ResultRow | undefined): RunScreeningDetail | undefined {
   if (!row) return undefined;
   const status =
@@ -68,12 +101,15 @@ export function projectRunScreening(row: ResultRow | undefined): RunScreeningDet
         : (row.machine?.status ?? "failed")
       : row.state;
   if (!row.review) {
-    const reason = row.machine?.reason;
+    if (!row.machine) return { status };
+    const { diagnosticReason, decisionFailure, ...machine } = row.machine;
+    const reason = diagnosticReason ?? machine.reason;
     return {
-      ...row.machine,
+      ...machine,
       status,
+      ...(decisionFailure ? { failure: decisionFailure } : {}),
       ...(reason
-        ? { reasonText: screeningReasonText(reason, row.machine?.evidence?.sequence) }
+        ? { reason, reasonText: screeningReasonText(reason, machine.evidence?.sequence) }
         : {}),
     };
   }
@@ -634,7 +670,13 @@ export class PgRunScreeningRepository {
       await client.query(
         `UPDATE run_screening_results SET state='done',claim_id=NULL,lease_until=NULL,machine=$4,input_tokens=$5,updated_at=clock_timestamp()
         WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()`,
-        [job.tenant_id, job.run_id, claim, JSON.stringify(outcome.result), outcome.tokens],
+        [
+          job.tenant_id,
+          job.run_id,
+          claim,
+          JSON.stringify(storeRunScreening(outcome.result)),
+          outcome.tokens,
+        ],
       );
     });
     return true;

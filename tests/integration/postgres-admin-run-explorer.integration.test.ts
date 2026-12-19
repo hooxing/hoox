@@ -603,6 +603,14 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         failed: 1,
         status: "queued",
       });
+      const persisted = await administrator.query(
+        `SELECT machine->>'failure' AS failure, machine->>'decisionFailure' AS decision_failure
+          FROM "${schema}".run_screening_results
+          WHERE tenant_id='tenant_a' AND machine ? 'decisionFailure'`,
+      );
+      expect(persisted.rows).toEqual([
+        { failure: "provider_unavailable", decision_failure: "provider_rate_limited" },
+      ]);
       await expect(runtime.query("SELECT * FROM run_screening_settings")).rejects.toMatchObject({
         code: "42501",
       });

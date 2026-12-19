@@ -29,6 +29,8 @@ const v86 = m(86, "sandbox_browser_capability");
 const v87 = m(87, "thread_sandbox_browser_policy_key");
 const v88 = m(88, "model_cache_write_tokens");
 const v89 = m(89, "worker_max_concurrent_runs_200");
+const v93 = m(93, "run_screening_quota_acl");
+const v94 = m(94, "run_screening_full_context");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -85,6 +87,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
       { migrations: [v87, v88, v89], pending: [] },
       "verify",
     ],
+    ["完整上下文迁移直接授予新对象权限", { migrations: [v93, v94], pending: [v94] }, "verify"],
+    ["完整上下文重复部署只校验 ACL", { migrations: [v93, v94], pending: [] }, "verify"],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

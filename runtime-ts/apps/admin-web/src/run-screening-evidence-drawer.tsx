@@ -5,6 +5,7 @@ import { adminErrorMessage } from "./admin-error-message.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { RunDetailDto, RunExplorerApiContract } from "./run-explorer-api.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
+import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
 import {
   formatScreeningConfidence,
   isIssueCategory,
@@ -23,6 +24,7 @@ export interface RunScreeningEvidenceDrawerProps {
   readonly tenantId: string | undefined;
   readonly runId: string | undefined;
   readonly initialScreening?: RunScreeningDetail | undefined;
+  readonly initialEvidence?: RunScreeningDetail["evidence"] | undefined;
   readonly runApi: RunExplorerApiContract;
   readonly screeningApi: RunScreeningApiContract;
   readonly agentNameById?: ReadonlyMap<string, string> | undefined;
@@ -48,6 +50,7 @@ export function RunScreeningEvidenceDrawer({
   tenantId,
   runId,
   initialScreening,
+  initialEvidence,
   runApi,
   screeningApi,
   agentNameById,
@@ -76,19 +79,23 @@ export function RunScreeningEvidenceDrawer({
   const [reviewEvidenceKey, setReviewEvidenceKey] = useState<string | undefined>(undefined);
   const [savingReview, setSavingReview] = useState(false);
   const [reviewNotice, setReviewNotice] = useState<string>();
+  const [focusedEvidence, setFocusedEvidence] = useState<RunScreeningDetail["evidence"]>();
 
   const pinnedRef = useRef<HTMLElement | null>(null);
+  const evidenceRequest = useRef(0);
 
   useEffect(() => {
     if (!open || !tenantId || !runId) return;
     let active = true;
+    evidenceRequest.current += 1;
     setLoading(true);
     setError(undefined);
     setReviewNotice(undefined);
+    setFocusedEvidence(initialEvidence);
     setScreening(initialScreening);
     const loadRun = async () => {
       try {
-        const loaded = await runApi.readRunContent(tenantId, runId);
+        const loaded = await runApi.readRunContent(tenantId, runId, initialEvidence?.attemptId);
         if (!active) return;
         setDetail(loaded);
         const resolved = loaded.run.screening ?? initialScreening;
@@ -126,15 +133,9 @@ export function RunScreeningEvidenceDrawer({
     void loadRun();
     return () => {
       active = false;
+      evidenceRequest.current += 1;
     };
-  }, [initialScreening, open, runApi, runId, t, tenantId]);
-
-  useEffect(() => {
-    if (!open || loading) return;
-    if (pinnedRef.current && typeof pinnedRef.current.scrollIntoView === "function") {
-      pinnedRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [loading, open]);
+  }, [initialEvidence, initialScreening, open, runApi, runId, t, tenantId]);
 
   const availableLabels = useMemo(
     () => screeningLabelsForCategory(reviewCategory),
@@ -196,7 +197,46 @@ export function RunScreeningEvidenceDrawer({
   const categoryTone = screeningCategoryTone(category);
   const sourceLabel = screeningSourceLabel(screening?.source, t);
   const confText = formatScreeningConfidence(screening);
-  const pinnedSeq = screening?.evidence?.sequence;
+  const pinned = focusedEvidence ?? screening?.evidence;
+  const pinnedSeq = pinned?.attemptId === attemptId ? pinned?.sequence : undefined;
+
+  useEffect(() => {
+    if (!open || loading || !attemptId || pinnedSeq === undefined) return;
+    pinnedRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  }, [loading, open, pinnedSeq, attemptId]);
+
+  async function jump(anchor: NonNullable<RunScreeningDetail["evidence"]>) {
+    if (!tenantId || !runId) return;
+    const requestId = ++evidenceRequest.current;
+    setError(undefined);
+    if (
+      anchor.attemptId === attemptId &&
+      timelineRecords.some(
+        (record) => record.sequence <= anchor.sequence && record.endSequence >= anchor.sequence,
+      )
+    ) {
+      setFocusedEvidence({ ...anchor });
+      if (pinnedSeq === anchor.sequence)
+        pinnedRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      return;
+    }
+    try {
+      const next = await runApi.readRunContent(tenantId, runId, anchor.attemptId);
+      if (evidenceRequest.current !== requestId) return;
+      if (
+        !next.timeline.records.some(
+          (record) => record.sequence <= anchor.sequence && record.endSequence >= anchor.sequence,
+        )
+      ) {
+        setError(t("screeningMetricEvidenceUnavailable"));
+        return;
+      }
+      setDetail(next);
+      setFocusedEvidence(anchor);
+    } catch {
+      if (evidenceRequest.current === requestId) setError(t("screeningMetricEvidenceUnavailable"));
+    }
+  }
 
   const fixAction = (() => {
     if (category === "sandbox" && onOpenSandboxes) {
@@ -314,6 +354,12 @@ export function RunScreeningEvidenceDrawer({
             </section>
           )}
 
+          {screening?.metrics && (
+            <RunScreeningMetricsPanel
+              metrics={screening.metrics}
+              onJump={(anchor) => void jump(anchor)}
+            />
+          )}
           <section className="screening-review-card">
             <div className="screening-auto-row">
               <div>

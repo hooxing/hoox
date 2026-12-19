@@ -1,4 +1,8 @@
-import type { RunScreeningEstimate, RunScreeningSettings } from "@hoox/protocol";
+import type {
+  RunScreeningEstimate,
+  RunScreeningProfile,
+  RunScreeningSettings,
+} from "@hoox/protocol";
 import { Alert, Button, Drawer, Input, Radio, Select, Space, Spin, Switch } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
@@ -10,6 +14,11 @@ export interface ScreeningAgentOption {
   readonly id: string;
   readonly name: string;
 }
+
+const defaultContext = {
+  default: { mode: "summary", redact: true, includeFiles: false },
+  agents: [],
+} satisfies NonNullable<RunScreeningSettings["context"]>;
 
 export interface RunScreeningSettingsDrawerProps {
   readonly open: boolean;
@@ -42,6 +51,9 @@ export function RunScreeningSettingsDrawer({
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [autoScopeMode, setAutoScopeMode] = useState<"all" | "selected">("all");
   const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [context, setContext] =
+    useState<NonNullable<RunScreeningSettings["context"]>>(defaultContext);
+  const [contextAgent, setContextAgent] = useState("");
 
   const [estimate, setEstimate] = useState<RunScreeningEstimate>();
   const [estimating, setEstimating] = useState(false);
@@ -61,6 +73,8 @@ export function RunScreeningSettingsDrawer({
         setAutoEnabled(loaded.automatic.enabled);
         setAutoScopeMode(loaded.automatic.agentDefinitionIds.length > 0 ? "selected" : "all");
         setSelectedAgentIds([...loaded.automatic.agentDefinitionIds]);
+        setContext(loaded.context ?? defaultContext);
+        setContextAgent("");
       })
       .catch((caught) => {
         if (active) setError(adminErrorMessage(caught, t));
@@ -109,9 +123,19 @@ export function RunScreeningSettingsDrawer({
 
   const trimmedKey = apiKeyInput.trim();
   const willHaveKey = clearKey ? false : Boolean(settings?.credentialConfigured || trimmedKey);
-  const disclosureText =
-    (locale === "en" ? settings?.disclosure.en : settings?.disclosure.zh) ||
-    t("screeningDisclosureFallback");
+  const agentProfile = context.agents.find((entry) => entry.agentDefinitionId === contextAgent);
+  const currentProfile = agentProfile?.profile ?? context.default;
+  function updateProfile(change: Partial<RunScreeningProfile>) {
+    if (!contextAgent) setContext({ ...context, default: { ...currentProfile, ...change } });
+    else
+      setContext({
+        ...context,
+        agents: [
+          ...context.agents.filter((entry) => entry.agentDefinitionId !== contextAgent),
+          { agentDefinitionId: contextAgent, profile: { ...currentProfile, ...change } },
+        ],
+      });
+  }
 
   async function handleSave() {
     if (!tenantId) return;
@@ -125,6 +149,7 @@ export function RunScreeningSettingsDrawer({
           enabled: nextAutomaticEnabled,
           agentDefinitionIds: nextAutomaticEnabled ? effectiveAgentIds : [],
         },
+        context,
       });
       setSettings(updated);
       setApiKeyInput("");
@@ -190,11 +215,6 @@ export function RunScreeningSettingsDrawer({
               </span>
             </div>
 
-            <div className="screening-disclosure-box" role="note">
-              <strong>{t("screeningDisclosureTitle")}</strong>
-              <span>{disclosureText}</span>
-            </div>
-
             {clearKey ? (
               <div className="screening-drawer-stack">
                 <Alert type="warning" showIcon title={t("screeningKeyClearedNote")} />
@@ -235,6 +255,81 @@ export function RunScreeningSettingsDrawer({
                 </div>
               </div>
             )}
+          </section>
+          <section className="screening-settings-section">
+            <h3>{t("screeningContextTitle")}</h3>
+            <Select
+              aria-label={t("screeningContextScope")}
+              value={contextAgent}
+              onChange={setContextAgent}
+              options={[
+                { value: "", label: t("screeningContextDefault") },
+                ...agentOptions.map(({ id, name }) => ({ value: id, label: name })),
+              ]}
+            />
+            {agentProfile && (
+              <Button
+                size="small"
+                onClick={() =>
+                  setContext({
+                    ...context,
+                    agents: context.agents.filter((entry) => entry !== agentProfile),
+                  })
+                }
+              >
+                {t("screeningContextReset")}
+              </Button>
+            )}
+            <Radio.Group
+              aria-label={t("screeningContextTitle")}
+              value={currentProfile.mode}
+              onChange={(event) => updateProfile({ mode: event.target.value })}
+              options={[
+                { value: "summary", label: t("screeningContextSummary") },
+                { value: "full", label: t("screeningContextFull") },
+              ]}
+            />
+            <div className="screening-auto-row">
+              <span>{t("screeningContextRedact")}</span>
+              <Switch
+                aria-label={t("screeningContextRedact")}
+                checked={currentProfile.redact}
+                onChange={(redact) => updateProfile({ redact })}
+              />
+            </div>
+            <div className="screening-auto-row">
+              <span>{t("screeningContextFiles")}</span>
+              <Switch
+                aria-label={t("screeningContextFiles")}
+                checked={currentProfile.includeFiles}
+                onChange={(includeFiles) => updateProfile({ includeFiles })}
+              />
+            </div>
+            <div className="screening-disclosure-box" role="note">
+              <strong>{t("screeningDisclosureTitle")}</strong>
+              <span>
+                {t(
+                  currentProfile.mode === "full"
+                    ? "screeningContextFullDisclosure"
+                    : "screeningContextSummaryDisclosure",
+                )}
+              </span>
+              <span>
+                {t(
+                  currentProfile.redact
+                    ? "screeningContextRedactedDisclosure"
+                    : "screeningContextRawDisclosure",
+                )}
+              </span>
+              <span>
+                {t(
+                  currentProfile.includeFiles
+                    ? "screeningContextFilesDisclosure"
+                    : "screeningContextNoFilesDisclosure",
+                )}
+              </span>
+              <span>{t("screeningContextGoogleUse")}</span>
+            </div>
           </section>
 
           <section className="screening-settings-section">

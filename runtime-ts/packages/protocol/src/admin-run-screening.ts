@@ -67,11 +67,13 @@ export const RunScreeningCategoryFilterSchema = Type.Union([
   RunScreeningCategorySchema,
   Type.Literal("has_issue"),
 ]);
+const metricFilter = literals("incomplete", "constraint_violation", "fact_conflict", "better_path");
 export const RunScreeningRunFilterSchema = Type.Object(
   {
     screeningCategory: Type.Optional(RunScreeningCategoryFilterSchema),
     screeningLabel: Type.Optional(RunScreeningLabelSchema),
     screeningStatus: Type.Optional(RunScreeningStatusSchema),
+    screeningMetric: Type.Optional(metricFilter),
   },
   strict,
 );
@@ -85,12 +87,67 @@ export const RunScreeningSummarySchema = Type.Object(
   },
   strict,
 );
+const screeningAnchor = Type.Object({ attemptId: id, sequence: count }, strict);
+const screeningScore = Type.Object(
+  {
+    value: Type.Number({ minimum: 0, maximum: 4 }),
+    confidence: probability,
+    levels: Type.Array(probability, { minItems: 5, maxItems: 5 }),
+  },
+  strict,
+);
+const screeningCoverageSource = literals(
+  "turn",
+  "history",
+  "instructions",
+  "skills",
+  "tools",
+  "attempts",
+  "feedback",
+  "files",
+);
+const screeningMetrics = Type.Object(
+  {
+    questionSetVersion: Type.Literal("full-context-v1"),
+    verifiability: Type.Optional(literals("verifiable", "partial", "insufficient")),
+    expectedOutcome: Type.Optional(literals("deliver", "clarify", "refuse", "report", "cancelled")),
+    completed: Type.Optional(Type.Boolean()),
+    completeness: Type.Optional(screeningScore),
+    replyQuality: Type.Optional(screeningScore),
+    constraints: Type.Optional(literals("followed", "history", "current", "agent")),
+    facts: Type.Optional(literals("supported", "unsupported", "conflict")),
+    toolEfficiency: Type.Optional(screeningScore),
+    failureStage: Type.Optional(
+      literals("understanding", "planning", "tool", "runtime", "delivery"),
+    ),
+    outcomeEvidence: Type.Optional(screeningAnchor),
+    betterPath: Type.Optional(Type.Boolean()),
+    improvement: Type.Optional(
+      Type.Object(
+        {
+          kind: literals("replace_tool", "fewer_steps", "skill", "instructions"),
+          evidence: screeningAnchor,
+        },
+        strict,
+      ),
+    ),
+    coverage: Type.Object(
+      {
+        missing: Type.Array(screeningCoverageSource, { maxItems: 8 }),
+        reduced: Type.Array(screeningCoverageSource, { maxItems: 8 }),
+      },
+      strict,
+    ),
+  },
+  strict,
+);
 export const RunScreeningDetailSchema = Type.Object(
   {
     ...RunScreeningSummarySchema.properties,
     reason: Type.Optional(RunScreeningReasonSchema),
     reasonText: Type.Optional(bilingualText),
-    evidence: Type.Optional(Type.Object({ attemptId: id, sequence: count }, strict)),
+    evidence: Type.Optional(screeningAnchor),
+    metrics: Type.Optional(screeningMetrics),
     candidates: Type.Optional(
       Type.Array(Type.Object({ category: RunScreeningCategorySchema, probability }, strict), {
         maxItems: 11,
@@ -115,11 +172,29 @@ export const RunScreeningDetailSchema = Type.Object(
 
 const agents = Type.Array(id, { uniqueItems: true, maxItems: 100 });
 const auto = Type.Object({ enabled: Type.Boolean(), agentDefinitionIds: agents }, strict);
+const screeningProfile = Type.Object(
+  {
+    mode: literals("summary", "full"),
+    redact: Type.Boolean(),
+    includeFiles: Type.Boolean(),
+  },
+  strict,
+);
+const screeningContextSettings = Type.Object(
+  {
+    default: screeningProfile,
+    agents: Type.Array(Type.Object({ agentDefinitionId: id, profile: screeningProfile }, strict), {
+      maxItems: 100,
+    }),
+  },
+  strict,
+);
 export const RunScreeningSettingsSchema = Type.Object(
   {
     credentialConfigured: Type.Boolean(),
     automatic: auto,
     disclosure: bilingualText,
+    context: Type.Optional(screeningContextSettings),
   },
   strict,
 );
@@ -129,6 +204,7 @@ export const RunScreeningSettingsWriteSchema = Type.Object(
       Type.Union([Type.String({ minLength: 1, maxLength: 512, pattern: "^[!-~]+$" }), Type.Null()]),
     ),
     automatic: Type.Optional(auto),
+    context: Type.Optional(screeningContextSettings),
   },
   { ...strict, minProperties: 1 },
 );
@@ -258,6 +334,9 @@ export type RunScreeningLabel = Static<typeof RunScreeningLabelSchema>;
 export type RunScreeningFilters = Static<typeof RunScreeningRunFilterSchema>;
 export type RunScreeningSummary = Static<typeof RunScreeningSummarySchema>;
 export type RunScreeningDetail = Static<typeof RunScreeningDetailSchema>;
+export type RunScreeningMetrics = Static<typeof screeningMetrics>;
+export type RunScreeningCoverageSource = Static<typeof screeningCoverageSource>;
+export type RunScreeningProfile = Static<typeof screeningProfile>;
 export type RunScreeningScope = Static<typeof RunScreeningScopeSchema>;
 export type RunScreeningSettingsWrite = Static<typeof RunScreeningSettingsWriteSchema>;
 export type RunScreeningReview = Static<typeof RunScreeningReviewSchema>;

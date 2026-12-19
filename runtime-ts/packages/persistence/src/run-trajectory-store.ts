@@ -36,6 +36,7 @@ export interface RunTrajectoryPageInput {
   readonly runId: string;
   readonly attemptId: string;
   readonly limit: number;
+  readonly eventTypes?: readonly string[];
   readonly afterCursor?: Readonly<{
     occurredAt: string;
     agentThreadId: string;
@@ -274,6 +275,7 @@ export class PgRunTrajectoryStore {
                   blob_reference_id,blob_purpose,blob_state,lifecycle_id,incarnation_id,physical_object_key
              FROM admin_run_trajectory_directory
             WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+              AND ($9::text[] IS NULL OR event_type=ANY($9))
               AND ($4::timestamptz IS NULL OR
                 (occurred_at,agent_thread_id,agent_turn_id,sequence)>($4::timestamptz,$5::text,$6::text,$7::bigint))
             ORDER BY occurred_at,agent_thread_id,agent_turn_id,sequence LIMIT $8`,
@@ -286,6 +288,7 @@ export class PgRunTrajectoryStore {
             input.afterCursor?.agentTurnId ?? "",
             input.afterCursor?.sequence ?? 0,
             input.limit + 1,
+            input.eventTypes ?? null,
           ],
         );
         return result.rows;

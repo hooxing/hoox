@@ -72,6 +72,7 @@ import {
 } from "./run-screening-catalog.js";
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
+import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { adminBasePath } from "./site-route.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
@@ -791,6 +792,9 @@ export function RunExplorerList({
   const [screeningStatus, setScreeningStatus] = useState<RunListFilters["screeningStatus"] | "">(
     "",
   );
+  const [screeningMetric, setScreeningMetric] = useState<RunListFilters["screeningMetric"] | "">(
+    "",
+  );
   const [screeningNotice, setScreeningNotice] = useState<string>();
   const [launchOpen, setLaunchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -901,6 +905,7 @@ export function RunExplorerList({
       readonly screeningCategory?: RunListFilters["screeningCategory"] | "";
       readonly screeningLabel?: RunScreeningLabel | "";
       readonly screeningStatus?: RunListFilters["screeningStatus"] | "";
+      readonly screeningMetric?: RunListFilters["screeningMetric"] | "";
     }): RunListFilters => {
       const nextCat =
         overrides?.screeningCategory !== undefined
@@ -910,6 +915,7 @@ export function RunExplorerList({
         overrides?.screeningLabel !== undefined ? overrides.screeningLabel : screeningLabel;
       const nextSt =
         overrides?.screeningStatus !== undefined ? overrides.screeningStatus : screeningStatus;
+      const nextMetric = overrides?.screeningMetric ?? screeningMetric;
       const selectedTenant = tenantId.trim();
       const timeRange = resolveTimeRange(timePreset, createdFrom, createdTo);
       return {
@@ -923,6 +929,7 @@ export function RunExplorerList({
         ...(nextCat ? { screeningCategory: nextCat } : {}),
         ...(nextLbl ? { screeningLabel: nextLbl } : {}),
         ...(nextSt ? { screeningStatus: nextSt } : {}),
+        ...(nextMetric ? { screeningMetric: nextMetric } : {}),
       };
     },
     [
@@ -934,6 +941,7 @@ export function RunExplorerList({
       screeningCategory,
       screeningLabel,
       screeningStatus,
+      screeningMetric,
       search,
       status,
       tenantId,
@@ -945,6 +953,7 @@ export function RunExplorerList({
     readonly category?: RunListFilters["screeningCategory"] | "";
     readonly label?: RunScreeningLabel | "";
     readonly status?: RunListFilters["screeningStatus"] | "";
+    readonly metric?: RunListFilters["screeningMetric"] | "";
   }) => {
     const nextCat = next.category !== undefined ? next.category : screeningCategory;
     const nextLbl = next.label !== undefined ? next.label : screeningLabel;
@@ -953,10 +962,12 @@ export function RunExplorerList({
     setScreeningCategory(nextCat);
     setScreeningLabel(nextLbl);
     setScreeningStatus(nextSt);
+    setScreeningMetric(next.metric ?? screeningMetric);
     const built = buildFilters({
       screeningCategory: nextCat,
       screeningLabel: nextLbl,
       screeningStatus: nextSt,
+      screeningMetric: next.metric ?? screeningMetric,
     });
     setFilters(built);
     void load(built, false);
@@ -1282,8 +1293,10 @@ export function RunExplorerList({
             <div className="runs-screening-chips">
               <button
                 type="button"
-                className={`runs-screening-chip${!screeningCategory && !screeningStatus && !screeningLabel ? " is-active" : ""}`}
-                onClick={() => applyScreeningFilter({ category: "", label: "", status: "" })}
+                className={`runs-screening-chip${!screeningCategory && !screeningStatus && !screeningLabel && !screeningMetric ? " is-active" : ""}`}
+                onClick={() =>
+                  applyScreeningFilter({ category: "", label: "", status: "", metric: "" })
+                }
               >
                 {t("screeningFilterAll")}
               </button>
@@ -1360,6 +1373,24 @@ export function RunExplorerList({
                     {screeningSubLabel(lbl, t)}
                   </option>
                 ))}
+              </select>
+              <select
+                aria-label={t("screeningMetricFilter")}
+                className="runs-screening-select"
+                value={screeningMetric}
+                onChange={(event) =>
+                  applyScreeningFilter({
+                    metric: event.target.value as RunListFilters["screeningMetric"] | "",
+                  })
+                }
+              >
+                <option value="">{t("screeningMetricFilter")}</option>
+                <option value="incomplete">{t("screeningMetricIncomplete")}</option>
+                <option value="constraint_violation">
+                  {t("screeningMetricConstraintViolation")}
+                </option>
+                <option value="fact_conflict">{t("screeningMetricFactConflict")}</option>
+                <option value="better_path">{t("screeningMetricBetterPath")}</option>
               </select>
               {onOpenScreening && (
                 <button type="button" className="text-button" onClick={onOpenScreening}>
@@ -1696,6 +1727,7 @@ export function RunExplorerDetail({
   const [resolvedRevision, setResolvedRevision] = useState<AgentRevisionSummaryItem>();
   const [resolvedAgentName, setResolvedAgentName] = useState<string>();
   const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
+  const [metricEvidence, setMetricEvidence] = useState<RunScreeningDetail["evidence"]>();
   const [suiteModalOpen, setSuiteModalOpen] = useState(false);
   const [screeningBannerNotice, setScreeningBannerNotice] = useState<string>();
   const focusSeqRef = useRef(0);
@@ -1958,6 +1990,15 @@ export function RunExplorerDetail({
                 ))}
               </div>
             )}
+            {run.screening.metrics && screeningApi && (
+              <RunScreeningMetricsPanel
+                metrics={run.screening.metrics}
+                onJump={(anchor) => {
+                  setMetricEvidence(anchor);
+                  setReviewDrawerOpen(true);
+                }}
+              />
+            )}
           </section>
         )}
         {error !== undefined && (
@@ -2200,9 +2241,13 @@ export function RunExplorerDetail({
           tenantId={tenantId}
           runId={runId}
           initialScreening={run?.screening}
+          initialEvidence={metricEvidence}
           runApi={api}
           screeningApi={screeningApi}
-          onClose={() => setReviewDrawerOpen(false)}
+          onClose={() => {
+            setReviewDrawerOpen(false);
+            setMetricEvidence(undefined);
+          }}
           {...(onOpenAgent ? { onOpenAgent: (defId: string) => onOpenAgent(defId) } : {})}
           {...(onOpenSandboxes ? { onOpenSandboxes } : {})}
           {...(onOpenSkills ? { onOpenSkills } : {})}

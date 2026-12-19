@@ -256,6 +256,8 @@ beforeAll(async () => {
         "run_screening",
         "admin_run_screening_list",
         "run_screening_quota",
+        "run_screening_quota_acl",
+        "run_screening_full_context",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
@@ -436,12 +438,12 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       runIds: ["run_a2"],
     };
     const auditIds: string[] = [];
-    const quotaTable = `"${schema}".run_screening_decision_quota`;
+    const quotaTable = `"${schema}".run_screening_key_rate`;
     const releaseBudget = () =>
       administrator.query(`UPDATE ${quotaTable} SET available_at='-infinity'`);
     async function quotaWaitMs() {
       const result = await administrator.query<{ wait: number }>(
-        `SELECT EXTRACT(EPOCH FROM available_at-clock_timestamp())::float8 * 1000 AS wait FROM ${quotaTable}`,
+        `SELECT EXTRACT(EPOCH FROM available_at-clock_timestamp())::float8 * 1000 AS wait FROM ${quotaTable} ORDER BY available_at DESC LIMIT 1`,
       );
       return result.rows[0]?.wait;
     }
@@ -621,11 +623,13 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await releaseBudget();
       expect(await limitedRunner.tick()).toBe(true);
       expect(await quotaWaitMs()).toBeGreaterThan(44_000);
-      expect(await runner.tick()).toBe(false);
+      expect(await runner.tick()).toBe(true);
+      expect(decide).toHaveBeenLastCalledWith(expect.anything(), "example-other-key");
       expect(limited).toHaveBeenCalledTimes(1);
+      expect(await runner.tick()).toBe(false);
       expect(await screening.getBatch("user_admin", "tenant_b", other.id)).toMatchObject({
-        processed: 0,
-        status: "queued",
+        processed: 1,
+        status: "completed",
       });
       expect(await screening.getBatch("user_admin", "tenant_a", limitedBatch.id)).toMatchObject({
         total: 1,
@@ -633,9 +637,6 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         failed: 0,
         status: "queued",
       });
-      await releaseBudget();
-      expect(await runner.tick()).toBe(true);
-      expect(decide).toHaveBeenLastCalledWith(expect.anything(), "example-other-key");
       await releaseBudget();
       expect(await limitedRunner.tick()).toBe(true);
       expect(await quotaWaitMs()).toBeGreaterThan(29_000);
@@ -661,7 +662,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       const recovery = await screening.launch("user_admin", refresh, "refresh-after-rate-limit");
       await releaseBudget();
       expect(await limitedRunner.tick()).toBe(true);
-      expect(await quotaWaitMs()).toBeGreaterThan(14_000);
+      expect(await quotaWaitMs()).toBeGreaterThan(119_000);
       await releaseBudget();
       expect(await runner.tick()).toBe(true);
       expect(await screening.getBatch("user_admin", "tenant_a", recovery.id)).toMatchObject({
@@ -669,6 +670,65 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         failed: 0,
         inputTokens: 123,
       });
+      await screening.saveSettings("user_admin", "tenant_a", {
+        context: { default: { mode: "full", redact: false, includeFiles: false }, agents: [] },
+        automatic: { enabled: false, agentDefinitionIds: [] },
+      });
+      expect(await screening.preview("user_admin", selected)).toMatchObject({
+        estimatedInputTokens: 24_000,
+      });
+      const fullRunner = new PgRunScreeningRepository(
+        control,
+        new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
+        async (input) => {
+          expect(input.profile).toEqual({ mode: "full", redact: false, includeFiles: false });
+          expect(input.full?.sections).toContainEqual(
+            expect.objectContaining({ source: "attempts" }),
+          );
+          return {
+            tokens: 8100,
+            result: {
+              status: "completed",
+              source: "decision",
+              category: "model",
+              metrics: {
+                questionSetVersion: "full-context-v1",
+                coverage: { missing: [], reduced: [] },
+                completed: false,
+                constraints: "current",
+                facts: "conflict",
+                improvement: {
+                  kind: "fewer_steps",
+                  evidence: { attemptId: "run_a1_attempt", sequence: 20 },
+                },
+              },
+            },
+          };
+        },
+      );
+      const fullBatch = await screening.launch("user_admin", selected, "refresh-after-mode-change");
+      expect(fullBatch).toMatchObject({ status: "queued" });
+      expect(await fullRunner.tick()).toBe(true);
+      expect(await screening.listResults("user_admin", "tenant_a", fullBatch.id, {})).toMatchObject(
+        {
+          items: [{ screening: { source: "manual", metrics: { completed: false } } }],
+        },
+      );
+      for (const screeningMetric of [
+        "incomplete",
+        "constraint_violation",
+        "fact_conflict",
+        "better_path",
+      ] as const) {
+        expect(
+          (await explorer.listRuns("user_admin", { screeningMetric })).items.map(
+            (item) => item.runId,
+          ),
+        ).toEqual(["run_a1"]);
+        await expect(explorer.listRuns("user_viewer", { screeningMetric })).rejects.toMatchObject({
+          code: "NOT_AUTHORIZED",
+        });
+      }
       await expect(runtime.query("SELECT * FROM run_screening_settings")).rejects.toMatchObject({
         code: "42501",
       });

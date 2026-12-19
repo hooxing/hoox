@@ -196,6 +196,7 @@ export interface RunTrajectoryReaderPort {
     readonly runId: string;
     readonly attemptId: string;
     readonly limit: number;
+    readonly eventTypes?: readonly string[];
     readonly afterCursor?: Readonly<{
       occurredAt: string;
       agentThreadId: string;
@@ -355,12 +356,13 @@ export class RunExplorerService {
     const search = query.search?.trim();
     if (search !== undefined && search.length > 200) throw new TypeError("关键词过长");
     const auditId = capabilities.includes("run_content.read") ? this.auditId() : undefined;
-    const { screeningCategory, screeningLabel, screeningStatus } = query;
+    const { screeningCategory, screeningLabel, screeningStatus, screeningMetric } = query;
     if (
       auditId === undefined &&
       (screeningCategory !== undefined ||
         screeningLabel !== undefined ||
-        screeningStatus !== undefined)
+        screeningStatus !== undefined ||
+        screeningMetric !== undefined)
     )
       throw new RunExplorerError("NOT_AUTHORIZED");
     const rows = await this.repository.listRuns({
@@ -376,6 +378,7 @@ export class RunExplorerService {
       ...(screeningCategory === undefined ? {} : { screeningCategory }),
       ...(screeningLabel === undefined ? {} : { screeningLabel }),
       ...(screeningStatus === undefined ? {} : { screeningStatus }),
+      ...(screeningMetric === undefined ? {} : { screeningMetric }),
       ...(query.cursor === undefined ? {} : { after: decodeRunExplorerCursor(query.cursor) }),
       limit: limit + 1,
       ...(auditId === undefined
@@ -394,6 +397,7 @@ export class RunExplorerService {
                 ...(screeningCategory === undefined ? {} : { screeningCategory }),
                 ...(screeningLabel === undefined ? {} : { screeningLabel }),
                 ...(screeningStatus === undefined ? {} : { screeningStatus }),
+                ...(screeningMetric === undefined ? {} : { screeningMetric }),
                 search: search ?? null,
                 cursor: query.cursor === undefined ? null : "provided",
                 limit,

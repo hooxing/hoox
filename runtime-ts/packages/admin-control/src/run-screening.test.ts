@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { prepareScreeningFile } from "./run-screening-files.js";
 import { decideRunScreening, ruleScreening } from "./run-screening.js";
 
 const evidence = {
@@ -21,7 +22,7 @@ const evidence = {
 function decisionResponse(
   body: string,
   evidenceSlot: string,
-  { category = "model", issue = 1, withLabel = true } = {},
+  { category = "model", issue = 1, withLabel = true, full = false } = {},
 ) {
   const payload = JSON.parse(body) as {
     questions: Record<string, { criteria: Record<string, string> }>;
@@ -43,12 +44,221 @@ function decisionResponse(
       category: answer("category", category),
       ...(withLabel ? { label: answer("label", "invalid_tool_parameters") } : {}),
       evidence: answer("evidence", evidenceSlot),
+      ...(full
+        ? {
+            verifiable: answer("verifiable", "verifiable"),
+            expected: answer("expected", "deliver"),
+            completed: { type: "noul", noul: 0, confidence: 1 },
+            completeness: {
+              type: "score",
+              score: 2,
+              confidence: 1,
+              probabilities: { 0: 0, 1: 0, 2: 1, 3: 0, 4: 0 },
+            },
+            constraints: answer("constraints", "current"),
+            facts: answer("facts", "conflict"),
+            outcome_evidence: answer("outcome_evidence", evidenceSlot),
+            better_path: { type: "noul", noul: 1, confidence: 1 },
+            better_path_step: answer("better_path_step", evidenceSlot),
+            better_path_kind: answer("better_path_kind", "fewer_steps"),
+          }
+        : {}),
     },
     usage: { total_input_tokens: 32 },
   });
 }
 
 describe("运行筛查判别", () => {
+  it("完整模式发送稳定的 17 题，保留可核对的质量结果与原事件引用", async () => {
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      expect(Object.keys(JSON.parse(body).questions)).toHaveLength(17);
+      expect(body).toContain("sample@example.invalid");
+      expect(body).toContain("报告应保留单位");
+      expect(body).not.toMatch(
+        /attempt_1|private\.internal|opaque-platform-credential|signed-fixture/,
+      );
+      return decisionResponse(body, "event_1", { full: true });
+    });
+    const result = await decideRunScreening(
+      {
+        ...evidence,
+        input: `${evidence.input} opaque-platform-credential https://public.invalid/path?signature=signed-fixture private.internal`,
+        platformSecrets: ["opaque-platform-credential"],
+        profile: { mode: "full", redact: false, includeFiles: false },
+        full: {
+          sections: [{ source: "history", text: "报告应保留单位" }],
+          missing: [],
+          reduced: [],
+        },
+      },
+      "example-key",
+      request,
+    );
+    expect(result.result.metrics).toMatchObject({
+      questionSetVersion: "full-context-v1",
+      completed: false,
+      completeness: { value: 2 },
+      constraints: "current",
+      facts: "conflict",
+      improvement: { kind: "fewer_steps", evidence: { attemptId: "attempt_1", sequence: 14 } },
+    });
+  });
+
+  it("自动收缩超长证据并弃权覆盖有缺口的完成和路径指标", async () => {
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      expect(Buffer.byteLength(body)).toBeLessThan(262_144);
+      const input = JSON.parse(JSON.parse(body).input);
+      expect(input.coverage.reduced).toContain("tools");
+      expect(input.sections[0].text).toMatch(/^开头.*末尾$/su);
+      return decisionResponse(body, "event_1", { full: true });
+    });
+    const result = await decideRunScreening(
+      {
+        ...evidence,
+        profile: { mode: "full", redact: true, includeFiles: false },
+        full: {
+          sections: [{ source: "tools", text: `开头${"结果 ".repeat(100_000)}末尾` }],
+          missing: [],
+          reduced: [],
+        },
+      },
+      "example-key",
+      request,
+    );
+    expect(result.result.metrics).toMatchObject({ coverage: { reduced: ["tools"] } });
+    expect(result.result.metrics?.completed).toBeUndefined();
+    expect(result.result.metrics?.improvement).toBeUndefined();
+  });
+
+  it("回放已尝试报告错误、早期交付与覆盖不足的运行口径", async () => {
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      const input = JSON.parse(JSON.parse(body).input);
+      expect(input.previousFileDelivery).toBe(true);
+      const base = (await decisionResponse(body, "event_1", {
+        category: "no_issue",
+        issue: 0,
+        full: true,
+      }).json()) as { answers: Record<string, unknown> };
+      if (input.userInput.includes("只尝试一次")) {
+        base.answers.expected = {
+          type: "choice",
+          choice: "report",
+          confidence: 1,
+          probabilities: {
+            deliver: 0,
+            clarify: 0,
+            refuse: 0,
+            report: 1,
+            cancelled: 0,
+            insufficient: 0,
+          },
+        };
+      }
+      return Response.json(base);
+    });
+    const base = {
+      ...evidence,
+      status: "succeeded",
+      negativeFeedback: false,
+      attemptCount: 2,
+      previousFileDelivery: true,
+      profile: { mode: "full", redact: true, includeFiles: false },
+    } as const;
+    const report = await decideRunScreening(
+      {
+        ...base,
+        input: "只尝试一次并回报结果",
+        reply: "首次请求返回 404",
+        full: { sections: [], missing: [], reduced: [] },
+      },
+      "example-key",
+      request,
+    );
+    expect(report.result).toMatchObject({
+      category: "no_issue",
+      metrics: { expectedOutcome: "report" },
+    });
+    expect(report.result.metrics?.completed).toBeUndefined();
+    const partial = await decideRunScreening(
+      {
+        ...base,
+        input: "检查所有已配置工具",
+        reply: "已检查若干项工具",
+        full: { sections: [], missing: ["tools", "instructions"], reduced: [] },
+      },
+      "example-key",
+      request,
+    );
+    expect(partial.result.metrics).toMatchObject({
+      coverage: { missing: ["tools", "instructions"] },
+    });
+    expect(partial.result.metrics?.completed).toBeUndefined();
+  });
+
+  it("可检查文件重新生成 PDF，通过目标端点上传并在判别后删除", async () => {
+    const file = {
+      role: "attachment",
+      mediaType: "text/plain",
+      bytes: Buffer.from("汇总 120 条\nCookie: private-cookie\nsample@example.invalid"),
+    } as const;
+    const projected = await prepareScreeningFile(file, "example-key", true);
+    expect(projected?.document.subarray(0, 5).toString()).toBe("%PDF-");
+    const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const doc = getDocument({ data: new Uint8Array(projected?.document ?? []), verbosity: 0 });
+    try {
+      const page = await (await doc.promise).getPage(1);
+      const text = (await page.getTextContent()).items
+        .flatMap((item) => ("str" in item ? [item.str] : []))
+        .join("");
+      expect(text).toContain("汇总 120 条");
+      expect(text).not.toMatch(/private-cookie|sample@example/);
+    } finally {
+      await doc.destroy();
+    }
+    const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const address = String(url);
+      if (address.endsWith("/upload/v1beta/files"))
+        return new Response(null, {
+          headers: { "x-goog-upload-url": `${address}?upload_id=fixture` },
+        });
+      if (address.includes("upload_id=fixture"))
+        return Response.json({
+          file: {
+            name: "files/file-fixture",
+            uri: "https://generativelanguage.googleapis.com/v1beta/files/file-fixture",
+          },
+        });
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const raw = String(init?.body);
+      expect(JSON.parse(raw).input).toContainEqual(
+        expect.objectContaining({
+          type: "document",
+          mime_type: "application/pdf",
+          uri: "https://generativelanguage.googleapis.com/v1beta/files/file-fixture",
+        }),
+      );
+      return decisionResponse(raw, "event_1");
+    });
+    const result = await decideRunScreening(
+      {
+        ...evidence,
+        files: [file],
+        profile: { mode: "summary", redact: true, includeFiles: true },
+      },
+      "example-key",
+      request,
+    );
+    expect(result.tokens).toBe(32);
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenLastCalledWith(
+      expect.stringContaining("/v1beta/files/file-fixture"),
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
   it("使用脱敏的共享正文和固定题组，将概率结果关联到真实事件", async () => {
     const request = vi.fn<typeof fetch>(async (url, init) => {
       expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");

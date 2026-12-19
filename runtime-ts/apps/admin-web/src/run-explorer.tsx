@@ -13,7 +13,31 @@ import {
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import { CopyOutlined, InfoCircleOutlined } from "@ant-design/icons";
-import { Button, Tooltip } from "antd";
+import { Alert, Button, Space, Tooltip } from "antd";
+import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import {
+  type IntegrationApi,
+  type IntegrationTenantDto,
+  integrationApi,
+} from "./integration-api.js";
+import { RunScreeningAddToSuiteModal } from "./run-screening-add-to-suite-modal.js";
+import type { RunScreeningApiContract } from "./run-screening-api.js";
+import {
+  formatScreeningConfidence,
+  isIssueCategory,
+  RUN_SCREENING_CATEGORIES,
+  RUN_SCREENING_LABELS,
+  screeningCategoryLabel,
+  screeningCategoryTone,
+  screeningReasonTextLocalized,
+  screeningSourceLabel,
+  screeningStatusText,
+  screeningSubLabel,
+} from "./run-screening-catalog.js";
+import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
+import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
+import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { PlatformDate } from "./platform-page.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import { projectInternalTrajectory } from "@hoox/trajectory";
@@ -466,14 +490,27 @@ function extractRunError(
   return undefined;
 }
 
+function readableTenantLabel(tenant: IntegrationTenantDto | undefined, t: AdminTranslate): string {
+  const name = tenant?.displayName.trim();
+  return name && name !== tenant?.tenantId ? name : t("unknownWorkspace");
+}
+
 function RunRow({
   run,
   agentNameById,
   onOpen,
+  screeningEnabled = false,
+  onInspectEvidence,
+  onScreenSingle,
+  onAddToSuite,
 }: {
   readonly run: RunSummaryDto;
   readonly agentNameById: ReadonlyMap<string, string>;
   readonly onOpen: (run: RunSummaryDto) => void;
+  readonly screeningEnabled?: boolean;
+  readonly onInspectEvidence?: ((run: RunSummaryDto) => void) | undefined;
+  readonly onScreenSingle?: ((run: RunSummaryDto) => void) | undefined;
+  readonly onAddToSuite?: ((run: RunSummaryDto) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
   const status = run.status;
@@ -486,6 +523,12 @@ function RunRow({
   const revisionText =
     run.agentRevisionNumber !== undefined ? t("versionN", run.agentRevisionNumber) : undefined;
   const userLabel = run.userEmail ?? run.userDisplayName ?? t("unknownUser");
+  const screening = run.screening;
+  const canScreenSingle =
+    screeningEnabled &&
+    !screening &&
+    ["succeeded", "failed", "cancelled"].includes(run.status) &&
+    (run.origin === "normal" || run.origin === "api");
   return (
     <tr className="run-row-clickable" onClick={() => onOpen(run)}>
       <td className="run-primary-cell" title={run.userInput ?? t("noUserInputRecorded")}>
@@ -500,6 +543,52 @@ function RunRow({
           <span>{runOriginLabel(run.origin, t)}</span>
         </div>
       </td>
+      {screeningEnabled && (
+        <td>
+          {screening?.category ? (
+            <div className="screening-diag-head">
+              <button
+                type="button"
+                className={`screening-pill is-${screeningCategoryTone(screening.category)}`}
+                style={{ border: 0, cursor: "pointer" }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onInspectEvidence?.(run);
+                }}
+              >
+                {screeningCategoryLabel(screening.category, t)}
+              </button>
+              {screening.label && (
+                <span className="screening-sub-tag">{screeningSubLabel(screening.label, t)}</span>
+              )}
+              {formatScreeningConfidence(screening.confidence) && (
+                <span className="screening-conf">
+                  {formatScreeningConfidence(screening.confidence)}
+                </span>
+              )}
+            </div>
+          ) : screening ? (
+            <span className="screening-pill is-muted">
+              {screeningStatusText(screening.status, t)}
+            </span>
+          ) : (
+            <Space size={6}>
+              <span className="eval-redesign-muted-line">{t("screeningNotScreenedText")}</span>
+              {canScreenSingle && onScreenSingle && (
+                <Button
+                  size="small"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onScreenSingle(run);
+                  }}
+                >
+                  {t("screeningSingleRun")}
+                </Button>
+              )}
+            </Space>
+          )}
+        </td>
+      )}
       <td>
         <span className={`run-status ${status}`}>{runStatusLabel(status, t)}</span>
       </td>
@@ -524,6 +613,30 @@ function RunRow({
       </td>
       <td className="run-table-actions">
         <div className="run-table-actions-inner">
+          {screeningEnabled && onInspectEvidence && (
+            <button
+              type="button"
+              className="run-view-btn"
+              onClick={(event) => {
+                event.stopPropagation();
+                onInspectEvidence(run);
+              }}
+            >
+              {t("screeningInspectEvidence")}
+            </button>
+          )}
+          {screeningEnabled && onAddToSuite && (
+            <button
+              type="button"
+              className="run-view-btn"
+              onClick={(event) => {
+                event.stopPropagation();
+                onAddToSuite(run);
+              }}
+            >
+              {t("screeningAddToSuite")}
+            </button>
+          )}
           <button
             type="button"
             className="text-button"
@@ -558,11 +671,29 @@ function RunRow({
 export function RunExplorerList({
   api,
   agentApi,
+  screeningApi,
+  evaluationApi,
+  tenantApi,
   onOpen,
+  onOpenScreening,
+  onOpenBatch,
+  onOpenAgent,
+  onOpenSuites,
+  onOpenSandboxes,
+  onOpenSkills,
 }: {
   readonly api: RunExplorerApiContract;
   readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
+  readonly screeningApi?: RunScreeningApiContract | undefined;
+  readonly evaluationApi?: EvaluationRedesignApiContract | undefined;
+  readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
   readonly onOpen: (run: RunSummaryDto) => void;
+  readonly onOpenScreening?: (() => void) | undefined;
+  readonly onOpenBatch?: ((tenantId: string, batchId: string) => void) | undefined;
+  readonly onOpenAgent?: ((definitionId: string) => void) | undefined;
+  readonly onOpenSuites?: (() => void) | undefined;
+  readonly onOpenSandboxes?: (() => void) | undefined;
+  readonly onOpenSkills?: (() => void) | undefined;
 }) {
   const { t } = useAdminCopy();
   const [initialFilters] = useState<RunListFilters>(() => {
@@ -620,6 +751,48 @@ export function RunExplorerList({
     readonly { readonly id: string; readonly name: string }[]
   >([]);
   const [revisionOptions, setRevisionOptions] = useState<readonly AgentRevisionSummaryItem[]>([]);
+  const [tenants, setTenants] = useState<readonly IntegrationTenantDto[]>([]);
+  const [screeningCategory, setScreeningCategory] = useState<
+    RunListFilters["screeningCategory"] | ""
+  >("");
+  const [screeningLabel, setScreeningLabel] = useState<RunScreeningLabel | "">("");
+  const [screeningStatus, setScreeningStatus] = useState<RunListFilters["screeningStatus"] | "">(
+    "",
+  );
+  const [screeningNotice, setScreeningNotice] = useState<string>();
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [evidenceIndex, setEvidenceIndex] = useState<number>();
+  const [suiteTarget, setSuiteTarget] = useState<{
+    readonly tenantId: string;
+    readonly runId: string;
+    readonly defaultCaseName?: string;
+  }>();
+
+  useEffect(() => {
+    if (!screeningApi) return;
+    let active = true;
+    const reader = tenantApi ?? integrationApi;
+    void reader
+      .listTenants()
+      .then((items) => {
+        if (active) setTenants(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [screeningApi, tenantApi]);
+
+  const defaultTenantId = useMemo(
+    () => tenants.find((item) => item.isDefault)?.tenantId ?? tenants[0]?.tenantId,
+    [tenants],
+  );
+  const activeTenantId = tenantId.trim() || defaultTenantId || page?.items[0]?.tenantId;
+  const activeWorkspaceName = useMemo(() => {
+    const matched = tenants.find((item) => item.tenantId === activeTenantId);
+    return matched ? readableTenantLabel(matched, t) : undefined;
+  }, [activeTenantId, t, tenants]);
 
   useEffect(() => {
     let active = true;
@@ -691,18 +864,146 @@ export function RunExplorerList({
     void load(initialFilters, false);
   }, [initialFilters, load]);
 
+  const buildFilters = useCallback(
+    (overrides?: {
+      readonly screeningCategory?: RunListFilters["screeningCategory"] | "";
+      readonly screeningLabel?: RunScreeningLabel | "";
+      readonly screeningStatus?: RunListFilters["screeningStatus"] | "";
+      readonly tenantIdOverride?: string;
+    }): RunListFilters => {
+      const nextCat =
+        overrides?.screeningCategory !== undefined
+          ? overrides.screeningCategory
+          : screeningCategory;
+      const nextLbl =
+        overrides?.screeningLabel !== undefined ? overrides.screeningLabel : screeningLabel;
+      const nextSt =
+        overrides?.screeningStatus !== undefined ? overrides.screeningStatus : screeningStatus;
+      const hasScreeningFilter = Boolean(nextCat || nextLbl || nextSt);
+      const effectiveTenant =
+        overrides?.tenantIdOverride !== undefined
+          ? overrides.tenantIdOverride
+          : tenantId.trim() || (hasScreeningFilter ? (activeTenantId ?? "") : "");
+      const timeRange = resolveTimeRange(timePreset, createdFrom, createdTo);
+      return {
+        ...(effectiveTenant ? { tenantId: effectiveTenant } : {}),
+        ...(agentDefinitionId.trim() ? { agentDefinitionId: agentDefinitionId.trim() } : {}),
+        ...(agentRevisionId.trim() ? { agentRevisionId: agentRevisionId.trim() } : {}),
+        ...(origin ? { origin } : {}),
+        ...(status === "" ? {} : { status }),
+        ...timeRange,
+        ...(search.trim() ? { search: search.trim() } : {}),
+        ...(nextCat ? { screeningCategory: nextCat } : {}),
+        ...(nextLbl ? { screeningLabel: nextLbl } : {}),
+        ...(nextSt ? { screeningStatus: nextSt } : {}),
+      };
+    },
+    [
+      activeTenantId,
+      agentDefinitionId,
+      agentRevisionId,
+      createdFrom,
+      createdTo,
+      origin,
+      screeningCategory,
+      screeningLabel,
+      screeningStatus,
+      search,
+      status,
+      tenantId,
+      timePreset,
+    ],
+  );
+
+  const applyScreeningFilter = (next: {
+    readonly category?: RunListFilters["screeningCategory"] | "";
+    readonly label?: RunScreeningLabel | "";
+    readonly status?: RunListFilters["screeningStatus"] | "";
+  }) => {
+    const nextCat = next.category !== undefined ? next.category : screeningCategory;
+    const nextLbl = next.label !== undefined ? next.label : screeningLabel;
+    const nextSt = next.status !== undefined ? next.status : screeningStatus;
+    if ((nextCat || nextLbl || nextSt) && !activeTenantId) {
+      setScreeningNotice(t("screeningSelectWorkspaceFirst"));
+      return;
+    }
+    setScreeningNotice(undefined);
+    setScreeningCategory(nextCat);
+    setScreeningLabel(nextLbl);
+    setScreeningStatus(nextSt);
+    if ((nextCat || nextLbl || nextSt) && !tenantId && activeTenantId) {
+      setTenantId(activeTenantId);
+    }
+    const built = buildFilters({
+      screeningCategory: nextCat,
+      screeningLabel: nextLbl,
+      screeningStatus: nextSt,
+    });
+    setFilters(built);
+    void load(built, false);
+  };
+
+  const handleScreenSingleRun = async (run: RunSummaryDto) => {
+    if (!screeningApi) return;
+    setError(undefined);
+    try {
+      await screeningApi.launch({
+        tenantId: run.tenantId,
+        createdFrom: run.createdAt,
+        createdTo: run.createdAt,
+        runIds: [run.runId],
+      });
+      setScreeningNotice(t("screeningSingleQueued"));
+      setPage((current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.map((item) =>
+                item.runId === run.runId && item.tenantId === run.tenantId
+                  ? { ...item, screening: { status: "queued" } }
+                  : item,
+              ),
+            }
+          : current,
+      );
+    } catch (reason) {
+      setError(apiErrorNotice(reason));
+    }
+  };
+
+  const handleReviewedRun = (
+    reviewedTenantId: string,
+    reviewedRunId: string,
+    updated: RunScreeningDetail,
+  ) => {
+    setPage((current) =>
+      current
+        ? {
+            ...current,
+            items: current.items.map((item) =>
+              item.tenantId === reviewedTenantId && item.runId === reviewedRunId
+                ? {
+                    ...item,
+                    screening: {
+                      status: updated.status,
+                      ...(updated.category ? { category: updated.category } : {}),
+                      ...(updated.label ? { label: updated.label } : {}),
+                      ...(updated.source ? { source: updated.source } : {}),
+                      ...(updated.confidence !== undefined
+                        ? { confidence: updated.confidence }
+                        : {}),
+                    },
+                  }
+                : item,
+            ),
+          }
+        : current,
+    );
+  };
+
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const timeRange = resolveTimeRange(timePreset, createdFrom, createdTo);
-    const next: RunListFilters = {
-      ...(tenantId.trim().length === 0 ? {} : { tenantId: tenantId.trim() }),
-      ...(agentDefinitionId.trim() ? { agentDefinitionId: agentDefinitionId.trim() } : {}),
-      ...(agentRevisionId.trim() ? { agentRevisionId: agentRevisionId.trim() } : {}),
-      ...(origin ? { origin } : {}),
-      ...(status === "" ? {} : { status }),
-      ...timeRange,
-      ...(search.trim() ? { search: search.trim() } : {}),
-    };
+    const next = buildFilters();
     setFilters(next);
     void load(next, false);
   };
@@ -717,9 +1018,16 @@ export function RunExplorerList({
     setCreatedTo("");
     setOrigin("");
     setTenantId("");
+    setScreeningCategory("");
+    setScreeningLabel("");
+    setScreeningStatus("");
+    setScreeningNotice(undefined);
     setFilters({});
     void load({}, false);
   };
+
+  const visibleItems = page?.items ?? [];
+  const activeEvidenceRun = evidenceIndex !== undefined ? visibleItems[evidenceIndex] : undefined;
 
   return (
     <section
@@ -730,13 +1038,37 @@ export function RunExplorerList({
         title={t("navRuns")}
         description={t("recordsShownHint", page?.items.length ?? 0)}
         actions={
-          <>
+          <Space wrap>
             <Button disabled={busy} onClick={() => void load(filters, false)}>
               {t("refresh")}
             </Button>
-          </>
+            {screeningApi && (
+              <>
+                <Button disabled={!activeTenantId} onClick={() => setSettingsOpen(true)}>
+                  {t("screeningSettingsBtn")}
+                </Button>
+                <Button
+                  type="primary"
+                  disabled={!activeTenantId}
+                  onClick={() => setLaunchOpen(true)}
+                >
+                  {t("screeningScreenCurrentRuns")}
+                </Button>
+              </>
+            )}
+          </Space>
         }
       />
+      {screeningNotice && (
+        <Alert
+          type="info"
+          showIcon
+          closable
+          onClose={() => setScreeningNotice(undefined)}
+          title={screeningNotice}
+          style={{ marginBottom: 16 }}
+        />
+      )}
       <div className="admin-card run-list-card">
         <form id="run-filters" className="run-filters-card" onSubmit={submit}>
           <div className="run-filters-main">
@@ -839,16 +1171,34 @@ export function RunExplorerList({
                 </select>
               </label>
 
-              <label>
-                {t("workspace")}
-                <input
-                  aria-label={t("workspace")}
-                  value={tenantId}
-                  maxLength={256}
-                  placeholder={t("allWorkspaces")}
-                  onChange={(event) => setTenantId(event.target.value)}
-                />
-              </label>
+              {tenants.length > 0 ? (
+                <label>
+                  {t("workspace")}
+                  <select
+                    aria-label={t("workspace")}
+                    value={tenantId}
+                    onChange={(event) => setTenantId(event.target.value)}
+                  >
+                    <option value="">{t("allWorkspaces")}</option>
+                    {tenants.map((item) => (
+                      <option key={item.tenantId} value={item.tenantId}>
+                        {readableTenantLabel(item, t)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label>
+                  {t("workspace")}
+                  <input
+                    aria-label={t("workspace")}
+                    value={tenantId}
+                    maxLength={256}
+                    placeholder={t("allWorkspaces")}
+                    onChange={(event) => setTenantId(event.target.value)}
+                  />
+                </label>
+              )}
 
               {revisionOptions.length > 0 ? (
                 <label>
@@ -908,6 +1258,99 @@ export function RunExplorerList({
           )}
         </form>
 
+        {screeningApi && (
+          <section className="runs-screening-strip" aria-label={t("screeningTitle")}>
+            <div className="runs-screening-chips">
+              <button
+                type="button"
+                className={`runs-screening-chip${!screeningCategory && !screeningStatus && !screeningLabel ? " is-active" : ""}`}
+                onClick={() => applyScreeningFilter({ category: "", label: "", status: "" })}
+              >
+                {t("screeningFilterAll")}
+              </button>
+              <button
+                type="button"
+                className={`runs-screening-chip is-alert${screeningCategory === "has_issue" ? " is-active" : ""}`}
+                onClick={() =>
+                  applyScreeningFilter({ category: "has_issue", label: "", status: "" })
+                }
+              >
+                {t("screeningFilterHasIssue")}
+              </button>
+              <button
+                type="button"
+                className={`runs-screening-chip${screeningStatus === "needs_review" ? " is-active" : ""}`}
+                onClick={() =>
+                  applyScreeningFilter({ category: "", label: "", status: "needs_review" })
+                }
+              >
+                {t("screeningFilterNeedsReview")}
+              </button>
+              <button
+                type="button"
+                className={`runs-screening-chip${screeningStatus === "not_screened" ? " is-active" : ""}`}
+                onClick={() =>
+                  applyScreeningFilter({ category: "", label: "", status: "not_screened" })
+                }
+              >
+                {t("screeningFilterNotScreened")}
+              </button>
+              <button
+                type="button"
+                className={`runs-screening-chip${screeningCategory === "no_issue" ? " is-active" : ""}`}
+                onClick={() =>
+                  applyScreeningFilter({ category: "no_issue", label: "", status: "" })
+                }
+              >
+                {t("screeningFilterNoIssue")}
+              </button>
+            </div>
+            <div className="runs-screening-controls">
+              <select
+                aria-label={t("screeningFilterCategoryLabel")}
+                className="runs-screening-select"
+                value={screeningCategory}
+                onChange={(event) =>
+                  applyScreeningFilter({
+                    category: event.target.value as RunListFilters["screeningCategory"] | "",
+                    status: "",
+                  })
+                }
+              >
+                <option value="">{t("screeningAllCategories")}</option>
+                <option value="has_issue">{t("screeningFilterHasIssue")}</option>
+                {RUN_SCREENING_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {screeningCategoryLabel(cat, t)}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={t("screeningFilterSubLabel")}
+                className="runs-screening-select"
+                value={screeningLabel}
+                onChange={(event) =>
+                  applyScreeningFilter({
+                    label: event.target.value as RunScreeningLabel | "",
+                  })
+                }
+              >
+                <option value="">{t("screeningAllLabels")}</option>
+                {RUN_SCREENING_LABELS.map((lbl) => (
+                  <option key={lbl} value={lbl}>
+                    {screeningSubLabel(lbl, t)}
+                  </option>
+                ))}
+              </select>
+              {onOpenScreening && (
+                <button type="button" className="text-button" onClick={onOpenScreening}>
+                  {t("screeningViewBatches")} ↗
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
         {error !== undefined && (
           <div className="error-banner" role="alert">
             {error}
@@ -925,6 +1368,7 @@ export function RunExplorerList({
                 <thead>
                   <tr>
                     <th>{t("questionAgent")}</th>
+                    {screeningApi && <th>{t("screeningFilterCategoryLabel")}</th>}
                     <th>{t("status")}</th>
                     <th>{t("createdAt")}</th>
                     <th>{t("duration")}</th>
@@ -951,12 +1395,29 @@ export function RunExplorerList({
                   </tr>
                 </thead>
                 <tbody>
-                  {page.items.map((run) => (
+                  {page.items.map((run, index) => (
                     <RunRow
                       key={`${run.tenantId}/${run.runId}`}
                       run={run}
                       agentNameById={agentNameById}
                       onOpen={onOpen}
+                      screeningEnabled={Boolean(screeningApi)}
+                      onInspectEvidence={screeningApi ? () => setEvidenceIndex(index) : undefined}
+                      onScreenSingle={
+                        screeningApi ? (item) => void handleScreenSingleRun(item) : undefined
+                      }
+                      onAddToSuite={
+                        screeningApi && evaluationApi
+                          ? (item) =>
+                              setSuiteTarget({
+                                tenantId: item.tenantId,
+                                runId: item.runId,
+                                ...(item.userInput
+                                  ? { defaultCaseName: item.userInput.slice(0, 48) }
+                                  : {}),
+                              })
+                          : undefined
+                      }
                     />
                   ))}
                 </tbody>
@@ -978,6 +1439,95 @@ export function RunExplorerList({
           </button>
         )}
       </div>
+
+      {screeningApi && (
+        <>
+          <RunScreeningLaunchDrawer
+            open={launchOpen}
+            tenantId={activeTenantId}
+            workspaceName={activeWorkspaceName}
+            api={screeningApi}
+            agentOptions={agentOptions}
+            prefill={{
+              ...(agentDefinitionId ? { agentDefinitionId } : {}),
+              ...(origin === "normal" || origin === "api" ? { origin } : {}),
+              ...(timePreset !== "all" ? { timePreset } : {}),
+            }}
+            onClose={() => setLaunchOpen(false)}
+            onOpenSettings={() => {
+              setLaunchOpen(false);
+              setSettingsOpen(true);
+            }}
+            onLaunched={(batch) => {
+              setScreeningNotice(t("screeningLaunchedNotice"));
+              if (onOpenBatch) onOpenBatch(batch.tenantId, batch.id);
+              else void load(filters, false);
+            }}
+          />
+
+          <RunScreeningSettingsDrawer
+            open={settingsOpen}
+            tenantId={activeTenantId}
+            workspaceName={activeWorkspaceName}
+            api={screeningApi}
+            agentOptions={agentOptions}
+            onClose={() => setSettingsOpen(false)}
+            onSaved={() => setScreeningNotice(t("screeningSettingsSaved"))}
+          />
+
+          <RunScreeningEvidenceDrawer
+            open={activeEvidenceRun !== undefined}
+            tenantId={activeEvidenceRun?.tenantId}
+            runId={activeEvidenceRun?.runId}
+            runApi={api}
+            screeningApi={screeningApi}
+            agentNameById={agentNameById}
+            hasPrev={evidenceIndex !== undefined && evidenceIndex > 0}
+            hasNext={evidenceIndex !== undefined && evidenceIndex < visibleItems.length - 1}
+            onPrev={() => setEvidenceIndex((i) => (i !== undefined && i > 0 ? i - 1 : i))}
+            onNext={() =>
+              setEvidenceIndex((i) => (i !== undefined && i < visibleItems.length - 1 ? i + 1 : i))
+            }
+            onClose={() => setEvidenceIndex(undefined)}
+            onOpenFullRun={(tid, rid) => {
+              const matched = visibleItems.find(
+                (item) => item.tenantId === tid && item.runId === rid,
+              );
+              setEvidenceIndex(undefined);
+              if (matched) onOpen(matched);
+            }}
+            {...(onOpenAgent ? { onOpenAgent } : {})}
+            {...(onOpenSandboxes ? { onOpenSandboxes } : {})}
+            {...(onOpenSkills ? { onOpenSkills } : {})}
+            {...(evaluationApi
+              ? {
+                  onAddToSuite: (tid: string, rid: string, name?: string) =>
+                    setSuiteTarget({
+                      tenantId: tid,
+                      runId: rid,
+                      ...(name ? { defaultCaseName: name } : {}),
+                    }),
+                }
+              : {})}
+            onReviewed={handleReviewedRun}
+          />
+
+          {evaluationApi && (
+            <RunScreeningAddToSuiteModal
+              open={suiteTarget !== undefined}
+              tenantId={suiteTarget?.tenantId}
+              runId={suiteTarget?.runId}
+              defaultCaseName={suiteTarget?.defaultCaseName}
+              evaluationApi={evaluationApi}
+              onClose={() => setSuiteTarget(undefined)}
+              onOpenSuites={onOpenSuites}
+              onImported={(suiteName, caseCount) =>
+                setScreeningNotice(t("screeningImportSuccess", suiteName, caseCount))
+              }
+            />
+          )}
+        </>
+      )}
     </section>
   );
 }
@@ -1089,18 +1639,28 @@ function TimelineRecord({
 export function RunExplorerDetail({
   api,
   agentApi,
+  screeningApi,
+  evaluationApi,
   tenantId,
   runId,
   onBack,
   onOpenAgent,
+  onOpenSuites,
+  onOpenSandboxes,
+  onOpenSkills,
   live = false,
 }: {
   readonly api: RunExplorerApiContract;
   readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
+  readonly screeningApi?: RunScreeningApiContract | undefined;
+  readonly evaluationApi?: EvaluationRedesignApiContract | undefined;
   readonly tenantId: string;
   readonly runId: string;
   readonly onBack?: () => void;
   readonly onOpenAgent?: ((definitionId: string, revisionId?: string) => void) | undefined;
+  readonly onOpenSuites?: (() => void) | undefined;
+  readonly onOpenSandboxes?: (() => void) | undefined;
+  readonly onOpenSkills?: (() => void) | undefined;
   readonly live?: boolean;
 }) {
   const { t } = useAdminCopy();
@@ -1116,6 +1676,9 @@ export function RunExplorerDetail({
   }>();
   const [resolvedRevision, setResolvedRevision] = useState<AgentRevisionSummaryItem>();
   const [resolvedAgentName, setResolvedAgentName] = useState<string>();
+  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
+  const [suiteModalOpen, setSuiteModalOpen] = useState(false);
+  const [screeningBannerNotice, setScreeningBannerNotice] = useState<string>();
   const focusSeqRef = useRef(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload 只用于读取失败后手动刷新，不重新受理 Run。
@@ -1233,28 +1796,154 @@ export function RunExplorerDetail({
           }
           parent={onBack ? { label: t("navRuns"), onBack } : undefined}
           actions={
-            run !== undefined &&
-            run.attempts.length > 0 && (
-              <label className="run-attempt-inline">
-                <span>{t("executionCount")}</span>
-                <select
-                  aria-label={t("selectRunRecord")}
-                  value={detail?.attemptId ?? ""}
-                  onChange={(event) => setAttemptId(event.target.value)}
-                >
-                  {run.attempts.map((attempt, index) => (
-                    <option key={attempt.attemptId} value={attempt.attemptId}>
-                      #{index + 1} · {runStatusLabel(attempt.status, t)} ·{" "}
-                      {formatDate(attempt.createdAt, t)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )
+            <Space wrap>
+              {screeningApi &&
+                run &&
+                !run.screening &&
+                ["succeeded", "failed", "cancelled"].includes(run.status) &&
+                (run.origin === "normal" || run.origin === "api") && (
+                  <Button
+                    onClick={() => {
+                      void screeningApi
+                        .launch({
+                          tenantId,
+                          createdFrom: run.createdAt,
+                          createdTo: run.createdAt,
+                          runIds: [runId],
+                        })
+                        .then(() => {
+                          setScreeningBannerNotice(t("screeningSingleQueued"));
+                          setReload((value) => value + 1);
+                        })
+                        .catch((reason) => setError(apiErrorNotice(reason)));
+                    }}
+                  >
+                    {t("screeningSingleRun")}
+                  </Button>
+                )}
+              {run !== undefined && run.attempts.length > 0 && (
+                <label className="run-attempt-inline">
+                  <span>{t("executionCount")}</span>
+                  <select
+                    aria-label={t("selectRunRecord")}
+                    value={detail?.attemptId ?? ""}
+                    onChange={(event) => setAttemptId(event.target.value)}
+                  >
+                    {run.attempts.map((attempt, index) => (
+                      <option key={attempt.attemptId} value={attempt.attemptId}>
+                        #{index + 1} · {runStatusLabel(attempt.status, t)} ·{" "}
+                        {formatDate(attempt.createdAt, t)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </Space>
           }
         />
       )}
       <div className="admin-card run-detail-body">
+        {screeningBannerNotice && (
+          <Alert
+            type="success"
+            showIcon
+            closable
+            onClose={() => setScreeningBannerNotice(undefined)}
+            title={screeningBannerNotice}
+            style={{ margin: "12px 26px 0" }}
+          />
+        )}
+
+        {!live && run?.screening && (
+          <section
+            className={`screening-verdict-banner${isIssueCategory(run.screening.category) ? "" : " is-clean"}`}
+            style={{ margin: "16px 26px 8px" }}
+            aria-label={t("screeningTitle")}
+          >
+            <div className="screening-verdict-head">
+              <div className="screening-diag-head">
+                <span
+                  className={`screening-pill is-${screeningCategoryTone(run.screening.category)}`}
+                >
+                  {run.screening.category
+                    ? screeningCategoryLabel(run.screening.category, t)
+                    : screeningStatusText(run.screening.status, t)}
+                </span>
+                {run.screening.label && (
+                  <span className="screening-sub-tag">
+                    {screeningSubLabel(run.screening.label, t)}
+                  </span>
+                )}
+                {screeningSourceLabel(run.screening.source, t) && (
+                  <span className="screening-pill is-muted">
+                    {screeningSourceLabel(run.screening.source, t)}
+                  </span>
+                )}
+                {formatScreeningConfidence(run.screening.confidence) && (
+                  <span className="screening-conf">
+                    {formatScreeningConfidence(run.screening.confidence)}
+                  </span>
+                )}
+              </div>
+              <Space wrap size={8}>
+                {run.screening.evidence && (
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      const ev = run.screening?.evidence;
+                      if (!ev) return;
+                      if (ev.attemptId && ev.attemptId !== detail?.attemptId) {
+                        setAttemptId(ev.attemptId);
+                      }
+                      const matchedTimeline = detail?.timeline.records.find(
+                        (rec) => ev.sequence >= rec.sequence && ev.sequence <= rec.endSequence,
+                      );
+                      const matchedTrace = trajectorySnapshot?.records.find(
+                        (rec) =>
+                          rec.id.includes(`:${ev.sequence}`) ||
+                          (matchedTimeline && rec.summary === matchedTimeline.summary),
+                      );
+                      if (matchedTrace) {
+                        focusSeqRef.current += 1;
+                        setFocusRecordRequest({
+                          recordId: matchedTrace.id,
+                          seq: focusSeqRef.current,
+                        });
+                      } else {
+                        setReviewDrawerOpen(true);
+                      }
+                    }}
+                  >
+                    {t("screeningJumpToEvidence")} (#{run.screening.evidence.sequence})
+                  </Button>
+                )}
+                {screeningApi && (
+                  <Button size="small" onClick={() => setReviewDrawerOpen(true)}>
+                    {t("screeningReviewCategory")}
+                  </Button>
+                )}
+                {evaluationApi && (
+                  <Button size="small" type="primary" onClick={() => setSuiteModalOpen(true)}>
+                    {t("screeningAddToSuite")}
+                  </Button>
+                )}
+              </Space>
+            </div>
+            <p className="screening-verdict-reason">
+              {screeningReasonTextLocalized(run.screening, t)}
+            </p>
+            {run.screening.candidates && run.screening.candidates.length > 0 && (
+              <div className="screening-candidates">
+                <span>{t("screeningCandidatesLabel")}</span>
+                {run.screening.candidates.slice(0, 4).map((cand) => (
+                  <span key={cand.category} className="screening-candidate-chip">
+                    {screeningCategoryLabel(cand.category, t)} {Math.round(cand.probability * 100)}%
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
         {error !== undefined && (
           <div className="error-banner" role="alert">
             {error}
@@ -1488,6 +2177,43 @@ export function RunExplorerDetail({
           </details>
         )}
       </div>
+
+      {!live && screeningApi && (
+        <RunScreeningEvidenceDrawer
+          open={reviewDrawerOpen}
+          tenantId={tenantId}
+          runId={runId}
+          initialScreening={run?.screening}
+          runApi={api}
+          screeningApi={screeningApi}
+          onClose={() => setReviewDrawerOpen(false)}
+          {...(onOpenAgent ? { onOpenAgent: (defId: string) => onOpenAgent(defId) } : {})}
+          {...(onOpenSandboxes ? { onOpenSandboxes } : {})}
+          {...(onOpenSkills ? { onOpenSkills } : {})}
+          {...(evaluationApi ? { onAddToSuite: () => setSuiteModalOpen(true) } : {})}
+          onReviewed={(_tid, _rid, updated) => {
+            setDetail((current) =>
+              current ? { ...current, run: { ...current.run, screening: updated } } : current,
+            );
+            setScreeningBannerNotice(t("screeningReviewSaved"));
+          }}
+        />
+      )}
+
+      {!live && evaluationApi && (
+        <RunScreeningAddToSuiteModal
+          open={suiteModalOpen}
+          tenantId={tenantId}
+          runId={runId}
+          defaultCaseName={(run?.userInput || run?.threadTitle || "").slice(0, 48) || undefined}
+          evaluationApi={evaluationApi}
+          onClose={() => setSuiteModalOpen(false)}
+          onOpenSuites={onOpenSuites}
+          onImported={(suiteName, caseCount) =>
+            setScreeningBannerNotice(t("screeningImportSuccess", suiteName, caseCount))
+          }
+        />
+      )}
     </section>
   );
 }

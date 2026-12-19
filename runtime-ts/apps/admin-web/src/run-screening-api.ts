@@ -10,6 +10,8 @@ import {
   type RunScreeningScope,
   type RunScreeningSettings,
   type RunScreeningSettingsWrite,
+  type RunScreeningTrend,
+  type RunScreeningTrendQuery,
 } from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
@@ -17,6 +19,7 @@ import { legacy } from "./i18n/message.js";
 
 export interface RunScreeningApiContract {
   getSettings(tenantId: string): Promise<RunScreeningSettings>;
+  trends(tenantId: string, query: RunScreeningTrendQuery): Promise<RunScreeningTrend>;
   saveSettings(tenantId: string, input: RunScreeningSettingsWrite): Promise<RunScreeningSettings>;
   preview(scope: RunScreeningScope): Promise<RunScreeningEstimate>;
   launch(scope: RunScreeningScope, idempotencyKey?: string): Promise<RunScreeningBatch>;
@@ -71,6 +74,14 @@ export class RunScreeningApi implements RunScreeningApiContract {
 
   getSettings(tenantId: string): Promise<RunScreeningSettings> {
     return this.request(`/${encodeURIComponent(tenantId)}/settings`);
+  }
+
+  trends(tenantId: string, query: RunScreeningTrendQuery): Promise<RunScreeningTrend> {
+    const params = new URLSearchParams();
+    if (query.days !== undefined) params.set("days", String(query.days));
+    if (query.agentDefinitionId) params.set("agentDefinitionId", query.agentDefinitionId);
+    if (query.origin) params.set("origin", query.origin);
+    return this.request(`/${encodeURIComponent(tenantId)}/trends?${params}`);
   }
 
   saveSettings(tenantId: string, input: RunScreeningSettingsWrite): Promise<RunScreeningSettings> {

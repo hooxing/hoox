@@ -29,12 +29,19 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
     automatic: { enabled: false, agentDefinitionIds: [] },
     disclosure: { zh: "脱敏文本发送给 Google", en: "Redacted text is sent to Google" },
   }));
+  const trends = vi.fn(async () => ({
+    from: scope.createdFrom,
+    to: scope.createdTo,
+    totalVersions: 0,
+    questionSetVersion: "full-context-v1" as const,
+    versions: [],
+  }));
   const app = createAdminControlApiApp({
     auth: {
       resolve: async ({ authorization }) =>
         authorization === "Bearer member" ? { userId: userId("user_member") } : undefined,
     },
-    runScreening: { launch, saveSettings } as unknown as RunScreeningRoutesPort,
+    runScreening: { launch, saveSettings, trends } as unknown as RunScreeningRoutesPort,
     control: {} as AdminControlApiDependencies["control"],
     identity: {} as AdminControlApiDependencies["identity"],
     modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
@@ -70,6 +77,22 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
     });
     expect(approved.statusCode).toBe(202);
     expect(launch).toHaveBeenCalledWith("user_member", scope, "screening-request-001");
+    const trendUrl = `${adminRunScreeningPath}/tenant_a/trends`;
+    expect((await app.inject({ url: trendUrl })).statusCode).toBe(401);
+    expect((await app.inject({ url: `${trendUrl}?days=91`, headers })).statusCode).toBe(400);
+    expect(trends).not.toHaveBeenCalled();
+    const aggregated = await app.inject({
+      url: `${trendUrl}?days=7&agentDefinitionId=agent_a&origin=api`,
+      headers,
+    });
+    expect(aggregated.statusCode).toBe(200);
+    expect(aggregated.headers["cache-control"]).toContain("no-store");
+    expect(aggregated.json().data).toMatchObject({ totalVersions: 0, versions: [] });
+    expect(trends).toHaveBeenCalledWith("user_member", "tenant_a", {
+      days: 7,
+      agentDefinitionId: "agent_a",
+      origin: "api",
+    });
   } finally {
     await app.close();
   }

@@ -5,7 +5,7 @@ import type {
   RunScreeningResultPage,
   RunScreeningSettings,
 } from "@hoox/protocol";
-import { Alert, Button, Empty, Input, Select, Space, Spin } from "antd";
+import { Alert, Button, Empty, Input, Segmented, Select, Space, Spin } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
@@ -33,6 +33,7 @@ import {
   screeningSubLabel,
 } from "./run-screening-catalog.js";
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
+import { RunScreeningTrendsPanel } from "./run-screening-trends.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import {
   RunScreeningSettingsDrawer,
@@ -131,6 +132,7 @@ export function RunScreeningListPage({
 
   const [launchOpen, setLaunchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeView, setActiveView] = useState<"batches" | "trends">("batches");
 
   useEffect(() => {
     let active = true;
@@ -289,23 +291,40 @@ export function RunScreeningListPage({
             </div>
           )}
         </div>
-        <Button
-          size="small"
-          disabled={!tenantId}
-          loading={loading}
-          onClick={() => {
-            if (tenantId) void loadWorkspaceData(tenantId);
-          }}
-        >
-          {t("refresh")}
-        </Button>
+        {activeView === "batches" && (
+          <Button
+            size="small"
+            disabled={!tenantId}
+            loading={loading}
+            onClick={() => {
+              if (tenantId) void loadWorkspaceData(tenantId);
+            }}
+          >
+            {t("refresh")}
+          </Button>
+        )}
       </section>
 
-      <section className="eval-redesign-panel">
-        <div className="eval-redesign-toolbar">
-          <strong>{t("screeningBatchesHeading")}</strong>
-        </div>
-
+      <div>
+        <Segmented<"batches" | "trends">
+          aria-label={t("screeningTitle")}
+          value={activeView}
+          onChange={setActiveView}
+          options={[
+            { value: "batches", label: t("screeningBatchesHeading") },
+            { value: "trends", label: t("screeningTrendTab") },
+          ]}
+        />
+      </div>
+      {activeView === "trends" && tenantId && (
+        <RunScreeningTrendsPanel
+          key={tenantId}
+          tenantId={tenantId}
+          api={screeningApi}
+          agentOptions={agentOptions}
+        />
+      )}
+      <section className="eval-redesign-panel" hidden={activeView !== "batches"}>
         {loading && batches.length === 0 ? (
           <div className="eval-redesign-state">
             <Spin />

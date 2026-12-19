@@ -652,6 +652,10 @@
   margin-bottom: 3px;
 }
 
+.screening-disclosure-box > span {
+  display: block;
+}
+
 .screening-auto-row {
   display: flex;
   align-items: center;
@@ -674,4 +678,109 @@
   .screening-estimate-grid {
     grid-template-columns: 1fr;
   }
+}
+.screening-trend-filters,
+.screening-trend-categories {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.screening-trend-filters .ant-select {
+  min-width: 130px;
+}
+
+.screening-trend-table {
+  min-width: 1040px;
+}
+
+.screening-trend-table tr[data-selected="true"] {
+  background: var(--surface-subtle);
+}
+
+.screening-trend-table .text-button {
+  text-align: start;
+}
+
+.screening-trend-quality .screening-cell-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.screening-trend-quality-bar {
+  display: flex;
+  height: 7px;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+}
+
+.screening-trend-quality-bar > span {
+  flex-basis: 0;
+  background: var(--color-accent);
+}
+
+.screening-trend-quality-bar > span[data-band="0"] {
+  opacity: 0.22;
+}
+.screening-trend-quality-bar > span[data-band="1"] {
+  opacity: 0.4;
+}
+.screening-trend-quality-bar > span[data-band="2"] {
+  opacity: 0.58;
+}
+.screening-trend-quality-bar > span[data-band="3"] {
+  opacity: 0.78;
+}
+
+.screening-trend-categories {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.screening-trend-note {
+  margin: 8px 16px;
+}
+
+.screening-trend-daily {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 16px;
+}
+
+.screening-trend-bars {
+  display: flex;
+  gap: 2px;
+  height: 100px;
+  overflow-x: auto;
+}
+
+.screening-trend-bars > button {
+  display: flex;
+  flex: 1 0 8px;
+  align-items: flex-end;
+  padding: 1px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+
+.screening-trend-bars > button > span {
+  display: block;
+  width: 100%;
+  background: var(--border-control);
+}
+
+.screening-trend-bars > button > span[data-judged="true"] {
+  background: var(--color-accent);
+}
+
+.screening-trend-bars > button[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
 }

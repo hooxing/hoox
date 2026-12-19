@@ -757,6 +757,215 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     }
   });
 
+  it("按历史 Agent 版本和 UTC 日期汇总质量趋势，区分筛查范围与指标分母", async () => {
+    const repository = new PgRunScreeningRepository(
+      control,
+      new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
+    );
+    const tested = [
+      {
+        tenant: "tenant_a",
+        id: "trend_delivered",
+        revision: 1,
+        origin: "normal",
+        age: 0,
+        metrics: {
+          expectedOutcome: "deliver",
+          completed: true,
+          constraints: "followed",
+          facts: "supported",
+          replyQuality: { value: 3.4, confidence: 0.9, levels: [0, 0, 0, 0.6, 0.4] },
+        },
+        category: "no_issue",
+      },
+      {
+        tenant: "tenant_a",
+        id: "trend_unfinished",
+        revision: 1,
+        origin: "api",
+        age: 1,
+        metrics: {
+          expectedOutcome: "deliver",
+          completed: false,
+          constraints: "current",
+          facts: "conflict",
+          replyQuality: { value: 1, confidence: 1, levels: [0, 1, 0, 0, 0] },
+        },
+        category: "tool",
+        reviewedCategory: "model",
+      },
+      {
+        tenant: "tenant_a",
+        id: "trend_abstained",
+        revision: 1,
+        origin: "normal",
+        age: 0,
+        metrics: {},
+        category: "insufficient_evidence",
+      },
+      {
+        tenant: "tenant_a",
+        id: "trend_clarification",
+        revision: 1,
+        origin: "normal",
+        age: 0,
+        metrics: { expectedOutcome: "clarify" },
+        category: "no_issue",
+      },
+      {
+        tenant: "tenant_a",
+        id: "trend_summary",
+        revision: 2,
+        origin: "normal",
+        age: 0,
+        category: "tool",
+      },
+      { tenant: "tenant_a", id: "trend_unscreened", revision: 2, origin: "normal", age: 0 },
+      {
+        tenant: "tenant_a",
+        id: "trend_other_question_set",
+        revision: 2,
+        origin: "normal",
+        age: 0,
+        metrics: {
+          questionSetVersion: "future-version",
+          expectedOutcome: "deliver",
+          completed: true,
+        },
+        category: "tool",
+      },
+      {
+        tenant: "tenant_a",
+        id: "trend_provider_failure",
+        revision: 2,
+        origin: "normal",
+        age: 0,
+        failure: "provider_unavailable",
+        category: "insufficient_evidence",
+      },
+      {
+        tenant: "tenant_b",
+        id: "trend_delivered",
+        revision: 1,
+        origin: "normal",
+        age: 0,
+        metrics: { expectedOutcome: "deliver", completed: false },
+        category: "instructions",
+      },
+    ];
+    const ids = tested.map((item) => item.id);
+    try {
+      await withTransaction(administrator, async (client) => {
+        await client.query(`SET LOCAL search_path TO "${schema}"`);
+        await client.query("SET LOCAL session_replication_role=replica");
+        for (const item of tested) {
+          await client.query(
+            `INSERT INTO runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
+             VALUES($1,$2,'thread_1','succeeded',$3,now()-$4::int*interval '1 day',now())`,
+            [item.tenant, item.id, item.origin, item.age],
+          );
+          await client.query(
+            `INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content)
+             SELECT $1,$2,'thread_1',definition_id,id,content_digest,content
+             FROM agent_revisions WHERE definition_id='agent_default' AND revision=$3`,
+            [item.tenant, item.id, item.revision],
+          );
+          if (!item.category) continue;
+          await client.query(
+            `INSERT INTO run_screening_results(tenant_id,run_id,actor_user_id,state,machine,review,reviewed_by,reviewed_at)
+             VALUES($1,$2,'user_admin','done',$3,$4,CASE WHEN $4::jsonb IS NOT NULL THEN 'user_admin' END,
+               CASE WHEN $4::jsonb IS NOT NULL THEN now() END)`,
+            [
+              item.tenant,
+              item.id,
+              JSON.stringify({
+                status: "completed",
+                source: "decision",
+                category: item.category,
+                ...(item.failure ? { failure: item.failure } : {}),
+                ...(item.metrics
+                  ? { metrics: { questionSetVersion: "full-context-v1", ...item.metrics } }
+                  : {}),
+              }),
+              item.reviewedCategory ? JSON.stringify({ category: item.reviewedCategory }) : null,
+            ],
+          );
+        }
+      });
+      await expect(repository.trends("user_viewer", "tenant_a", {})).rejects.toMatchObject({
+        code: "NOT_AUTHORIZED",
+      });
+      const trend = await repository.trends("user_admin", "tenant_a", {
+        days: 7,
+        agentDefinitionId: "agent_default",
+      });
+      expect(trend.totalVersions).toBe(2);
+      expect(trend.versions).toMatchObject([
+        {
+          agentName: "Hoox 默认助手",
+          revision: 1,
+          counts: {
+            eligible: 4,
+            screened: 4,
+            full: 4,
+            completionApplicable: 3,
+            completionJudged: 2,
+            completed: 1,
+            qualityBands: [0, 1, 0, 1, 0],
+            constraintsJudged: 2,
+            violations: 1,
+            factsJudged: 2,
+            conflicts: 1,
+          },
+          categories: { model: 1 },
+          days: [
+            { eligible: 1, completed: 0 },
+            { eligible: 3, completed: 1 },
+          ],
+        },
+        { revision: 2, counts: { eligible: 4, screened: 2, full: 0 }, categories: {} },
+      ]);
+      const apiOnly = await repository.trends("user_admin", "tenant_a", {
+        days: 7,
+        agentDefinitionId: "agent_default",
+        origin: "api",
+      });
+      expect(apiOnly.versions).toMatchObject([
+        { revision: 1, counts: { eligible: 1, conflicts: 1 } },
+      ]);
+      const otherTenant = await repository.trends("user_admin", "tenant_b", {
+        days: 7,
+        agentDefinitionId: "agent_default",
+      });
+      expect(otherTenant.versions).toMatchObject([
+        { revision: 1, counts: { eligible: 1, completed: 0 }, categories: { instructions: 1 } },
+      ]);
+      expect(JSON.stringify(trend)).not.toContain("trend_delivered");
+      const audit = await administrator.query(
+        `SELECT actor_user_id,tenant_id,run_id FROM "${schema}".admin_run_content_access_audits
+         WHERE query_summary->>'type'='run_screening_trends' ORDER BY created_at`,
+      );
+      expect(audit.rows).toEqual([
+        { actor_user_id: "user_admin", tenant_id: "tenant_a", run_id: "*" },
+        { actor_user_id: "user_admin", tenant_id: "tenant_a", run_id: "*" },
+        { actor_user_id: "user_admin", tenant_id: "tenant_b", run_id: "*" },
+      ]);
+    } finally {
+      await administrator.query(
+        `DELETE FROM "${schema}".run_screening_results WHERE run_id=ANY($1)`,
+        [ids],
+      );
+      await administrator.query(
+        `DELETE FROM "${schema}".run_agent_snapshots WHERE run_id=ANY($1)`,
+        [ids],
+      );
+      await administrator.query(`DELETE FROM "${schema}".runs WHERE id=ANY($1)`, [ids]);
+      await administrator.query(
+        `DELETE FROM "${schema}".admin_run_content_access_audits WHERE query_summary->>'type'='run_screening_trends'`,
+      );
+    }
+  });
+
   it("终端用户反馈绑定 Revision、仅本人可读写并进入无正文聚合", async () => {
     await administrator.query(
       `BEGIN; SET LOCAL session_replication_role=replica;

@@ -336,9 +336,10 @@ const legacyAgentContent = {
 describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
   it("从 0091 用正式迁移 CLI 升级时只为 Admin Control 授予筛查配额表读写权限", async () => {
     const env = await createLegacyDatabase({ maxVersion: 91 });
+    const pending = (await loadMigrations()).filter((migration) => migration.version > 91).length;
     const upgrade = env.runMigrateCli();
     expect(upgrade.status, upgrade.stderr).toBe(0);
-    expect(upgrade.stdout).toContain("HOOX_MIGRATIONS_APPLIED=2");
+    expect(upgrade.stdout.split("\n")).toContain(`HOOX_MIGRATIONS_APPLIED=${pending}`);
 
     const control = env.openPool(env.roles.adminControlRole);
     expect(

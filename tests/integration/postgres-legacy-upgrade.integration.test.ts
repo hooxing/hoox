@@ -334,6 +334,39 @@ const legacyAgentContent = {
 };
 
 describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
+  it("从 0091 用正式迁移 CLI 升级时只为 Admin Control 授予筛查配额表读写权限", async () => {
+    const env = await createLegacyDatabase({ maxVersion: 91 });
+    const pending = (await loadMigrations()).filter((migration) => migration.version > 91).length;
+    const upgrade = env.runMigrateCli();
+    expect(upgrade.status, upgrade.stderr).toBe(0);
+    expect(upgrade.stdout.split("\n")).toContain(`HOOX_MIGRATIONS_APPLIED=${pending}`);
+
+    const control = env.openPool(env.roles.adminControlRole);
+    expect(
+      (await control.query("SELECT singleton FROM run_screening_decision_quota")).rows,
+    ).toEqual([{ singleton: true }]);
+    expect(
+      (await control.query("UPDATE run_screening_decision_quota SET available_at=available_at"))
+        .rowCount,
+    ).toBe(1);
+    await expect(
+      control.query("INSERT INTO run_screening_decision_quota DEFAULT VALUES"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(control.query("DELETE FROM run_screening_decision_quota")).rejects.toMatchObject({
+      code: "42501",
+    });
+    const runtime = env.openPool(env.roles.runtimeRole);
+    await expect(runtime.query("SELECT 1 FROM run_screening_decision_quota")).rejects.toMatchObject(
+      {
+        code: "42501",
+      },
+    );
+
+    const replay = env.runMigrateCli();
+    expect(replay.status, replay.stderr).toBe(0);
+    expect(replay.stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+  });
+
   it("从 0046 历史库（缺失 display_name 列授权与新角色）经角色补齐与正式迁移 CLI 升级到最新，权限可用且不扩权", async () => {
     const allMigrations = await loadMigrations();
     const latestVersion = allMigrations.at(-1)?.version;

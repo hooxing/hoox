@@ -220,7 +220,7 @@
       "files": [
         {
           "file": "postgres-legacy-upgrade.integration.test.ts",
-          "minPassed": 3
+          "minPassed": 4
         }
       ]
     },

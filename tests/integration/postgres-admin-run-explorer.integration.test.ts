@@ -349,7 +349,17 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(decide).not.toHaveBeenCalled();
       expect(await screening.listResults("user_admin", "tenant_a", batch.id, {})).toMatchObject({
         items: [
-          { runId: "run_a2", screening: { category: "insufficient_evidence", source: "rule" } },
+          {
+            runId: "run_a2",
+            screening: {
+              category: "insufficient_evidence",
+              source: "rule",
+              reasonText: {
+                zh: expect.stringContaining("工具调用报错"),
+                en: expect.stringContaining("A tool call failed"),
+              },
+            },
+          },
         ],
       });
       const cancelledBatch = await screening.launch(

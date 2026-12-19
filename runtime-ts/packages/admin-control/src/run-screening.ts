@@ -173,6 +173,48 @@ function anchor(event: ScreeningEvent) {
   return { attemptId: event.attemptId, sequence: event.sequence };
 }
 
+const reasonTemplates = {
+  run_failed: { zh: "该运行以失败结束。", en: "The run ended in failure." },
+  negative_feedback: { zh: "该运行收到用户差评。", en: "The run received negative user feedback." },
+  tool_failed: {
+    zh: "工具调用报错，后续记录未显示同一工具调用成功。",
+    en: "A tool call failed and the selected events show no subsequent successful call to the same tool.",
+  },
+  sandbox_failed: { zh: "运行事件记录了沙箱故障。", en: "A run event recorded a sandbox failure." },
+  provider_failed: {
+    zh: "运行事件记录了模型供应商故障。",
+    en: "A run event recorded a model provider failure.",
+  },
+  observed_issue: {
+    zh: "筛查指出此步骤可能与问题有关，请核对原运行轨迹。",
+    en: "Screening identified a possible issue at this step. Check the original run timeline.",
+  },
+  insufficient_evidence: {
+    zh: "现有证据不足以确认归因。",
+    en: "The available evidence is insufficient to confirm a cause.",
+  },
+  no_issue: {
+    zh: "在已检查的运行内容中未发现问题。",
+    en: "Screening found no issue in the inspected run content.",
+  },
+  reviewed: {
+    zh: "此分类已由开发管理员复核。",
+    en: "A developer administrator reviewed this classification.",
+  },
+} satisfies Record<
+  NonNullable<RunScreeningDetail["reason"]>,
+  NonNullable<RunScreeningDetail["reasonText"]>
+>;
+
+export function screeningReasonText(
+  reason: NonNullable<RunScreeningDetail["reason"]>,
+  sequence?: number,
+) {
+  const template = reasonTemplates[reason];
+  if (sequence === undefined) return template;
+  return { zh: `事件 ${sequence}。${template.zh}`, en: `Event ${sequence}. ${template.en}` };
+}
+
 export function ruleScreening(evidence: ScreeningEvidence): RunScreeningDetail {
   const event = evidence.events.find((item) =>
     ["tool_error", "error", "runtime.notice", "attempt_failed"].includes(item.type),

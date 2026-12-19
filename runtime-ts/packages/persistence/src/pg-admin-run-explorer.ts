@@ -187,6 +187,7 @@ function summary(run: RunExplorerRunRecord): RunExplorerSummary {
   const {
     candidates: _candidates,
     reason: _reason,
+    reasonText: _reasonText,
     evidence: _evidence,
     failure: _failure,
     ...status

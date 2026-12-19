@@ -10,6 +10,7 @@ import {
   screeningEstimatedTokensPerRun,
   screeningLabelMatches,
   screeningMaximumBatchSize,
+  screeningReasonText,
 } from "@hoox/admin-control";
 import type {
   RunScreeningDetail,
@@ -64,13 +65,23 @@ export function projectRunScreening(row: ResultRow | undefined): RunScreeningDet
         ? "completed"
         : (row.machine?.status ?? "failed")
       : row.state;
-  if (!row.review) return { ...row.machine, status };
+  if (!row.review) {
+    const reason = row.machine?.reason;
+    return {
+      ...row.machine,
+      status,
+      ...(reason
+        ? { reasonText: screeningReasonText(reason, row.machine?.evidence?.sequence) }
+        : {}),
+    };
+  }
   const evidence = row.review.evidence ?? row.machine?.evidence;
   return {
     status,
     category: row.review.category,
     source: "manual",
     reason: "reviewed",
+    reasonText: screeningReasonText("reviewed", evidence?.sequence),
     ...(row.review.label ? { label: row.review.label } : {}),
     ...(evidence ? { evidence } : {}),
     ...(row.machine?.candidates ? { candidates: row.machine.candidates } : {}),

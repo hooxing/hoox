@@ -7,6 +7,7 @@ const literals = <const T extends readonly string[]>(...values: T) =>
 const id = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$" });
 const count = Type.Integer({ minimum: 0 });
 const probability = Type.Number({ minimum: 0, maximum: 1 });
+const bilingualText = Type.Object({ zh: Type.String(), en: Type.String() }, strict);
 
 export const RunScreeningCategorySchema = literals(
   "model",
@@ -83,6 +84,7 @@ export const RunScreeningDetailSchema = Type.Object(
   {
     ...RunScreeningSummarySchema.properties,
     reason: Type.Optional(RunScreeningReasonSchema),
+    reasonText: Type.Optional(bilingualText),
     evidence: Type.Optional(Type.Object({ attemptId: id, sequence: count }, strict)),
     candidates: Type.Optional(
       Type.Array(Type.Object({ category: RunScreeningCategorySchema, probability }, strict), {
@@ -109,7 +111,7 @@ export const RunScreeningSettingsSchema = Type.Object(
   {
     credentialConfigured: Type.Boolean(),
     automatic: auto,
-    disclosure: Type.Object({ zh: Type.String(), en: Type.String() }, strict),
+    disclosure: bilingualText,
   },
   strict,
 );

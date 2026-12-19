@@ -611,6 +611,42 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
         body: JSON.stringify(envelope({ items: [batchSummary] })),
       });
     }
+    if (path === "/v1/admin/control/run-screenings/tenant_east_ops/trends") {
+      const counts = {
+        eligible: 12,
+        screened: 10,
+        full: 8,
+        completionApplicable: 7,
+        completionJudged: 6,
+        completed: 4,
+        qualityBands: [0, 1, 1, 3, 2],
+        constraintsJudged: 5,
+        violations: 1,
+        factsJudged: 4,
+        conflicts: 1,
+      };
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          envelope({
+            from: "2026-12-12T00:00:00Z",
+            to: "2026-12-19T14:00:00Z",
+            totalVersions: 2,
+            questionSetVersion: "full-context-v1",
+            versions: [7, 6].map((revision) => ({
+              agentDefinitionId: "agent_dispatch",
+              agentRevisionId: `raw_revision_${revision}`,
+              agentName: "华东单车调度助手",
+              revision,
+              counts,
+              categories: { tool: 2, instructions: 1 },
+              days: [{ date: "2026-12-15", ...counts }],
+            })),
+          }),
+        ),
+      });
+    }
     if (path === "/v1/admin/control/run-screenings/tenant_east_ops/batches/batch_dec_peak") {
       return route.fulfill({
         status: 200,
@@ -753,7 +789,28 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await saveScreenshot(page, info, "04-settings-en-light.png", false);
   await page.keyboard.press("Escape");
 
+  await page.getByText("Quality trends", { exact: true }).click();
+  await expect(
+    page.getByRole("columnheader", { name: "Completion rate", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /Version 7/ })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Completion abstention" })).toBeVisible();
+  await expect(page.getByText("raw_revision_7")).toHaveCount(0);
+  await page.getByRole("button", { name: /Version 6/ }).click();
+  await expect(page.getByRole("button", { name: /Version 6/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByText("Factual conflict rate", { exact: true }).last().click();
+  await expect(page.getByText(/25% \(1 \/ 4\) · 12 eligible runs/)).toBeVisible();
+  await saveScreenshot(page, info, "admin-en-run-screening-trends.png", true);
+  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "回复质量分布" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /版本 6/ })).toBeVisible();
+  await saveScreenshot(page, info, "admin-zh-CN-run-screening-trends.png", true);
+
   // 5. 英文·夜间（Neutral Graphite）：运行筛查批次结果页
+  await page.getByRole("button", { name: "EN", exact: true }).click();
   await page.locator("select.platform-theme-toggle").selectOption("dark");
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
   await expect(page.getByText("Category breakdown")).toBeVisible();

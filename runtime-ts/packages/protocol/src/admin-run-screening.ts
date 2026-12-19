@@ -324,6 +324,57 @@ export const RunScreeningPageQuerySchema = Type.Object(
   },
   strict,
 );
+export const RunScreeningTrendQuerySchema = Type.Object(
+  {
+    days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })),
+    agentDefinitionId: Type.Optional(id),
+    origin: Type.Optional(literals("normal", "api")),
+  },
+  strict,
+);
+const trendCounts = {
+  eligible: count,
+  screened: count,
+  full: count,
+  completionApplicable: count,
+  completionJudged: count,
+  completed: count,
+  qualityBands: Type.Array(count, { minItems: 5, maxItems: 5 }),
+  constraintsJudged: count,
+  violations: count,
+  factsJudged: count,
+  conflicts: count,
+};
+export const RunScreeningTrendSchema = Type.Object(
+  {
+    from: IsoTimestampSchema,
+    to: IsoTimestampSchema,
+    totalVersions: count,
+    questionSetVersion: Type.Literal("full-context-v1"),
+    versions: Type.Array(
+      Type.Object(
+        {
+          agentDefinitionId: Type.Union([id, Type.Null()]),
+          agentRevisionId: Type.Union([id, Type.Null()]),
+          agentName: Type.Union([Type.String({ minLength: 1, maxLength: 256 }), Type.Null()]),
+          revision: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+          counts: Type.Object(trendCounts, strict),
+          categories: RunScreeningCategoryCountsSchema,
+          days: Type.Array(
+            Type.Object(
+              { date: Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }), ...trendCounts },
+              strict,
+            ),
+            { maxItems: 90 },
+          ),
+        },
+        strict,
+      ),
+      { maxItems: 40 },
+    ),
+  },
+  strict,
+);
 export const RunScreeningTenantPathSchema = Type.Object({ tenantId: id }, strict);
 export const RunScreeningBatchPathSchema = Type.Object({ tenantId: id, batchId: id }, strict);
 export const RunScreeningRunPathSchema = Type.Object({ tenantId: id, runId: id }, strict);
@@ -346,3 +397,5 @@ export type RunScreeningEstimate = Static<typeof RunScreeningEstimateSchema>;
 export type RunScreeningResultPage = Static<typeof RunScreeningResultPageSchema>;
 export type RunScreeningSettings = Static<typeof RunScreeningSettingsSchema>;
 export type RunScreeningPageQuery = Static<typeof RunScreeningPageQuerySchema>;
+export type RunScreeningTrendQuery = Static<typeof RunScreeningTrendQuerySchema>;
+export type RunScreeningTrend = Static<typeof RunScreeningTrendSchema>;

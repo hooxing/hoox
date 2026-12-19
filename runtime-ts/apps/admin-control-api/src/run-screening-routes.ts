@@ -19,6 +19,9 @@ import {
   type RunScreeningSettingsWrite,
   RunScreeningSettingsWriteSchema,
   RunScreeningTenantPathSchema,
+  type RunScreeningTrendQuery,
+  RunScreeningTrendQuerySchema,
+  RunScreeningTrendSchema,
   successEnvelopeSchema,
 } from "@hoox/protocol";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -26,6 +29,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 export type RunScreeningRoutesPort = Pick<
   PgRunScreeningRepository,
   | "settings"
+  | "trends"
   | "saveSettings"
   | "preview"
   | "launch"
@@ -66,6 +70,23 @@ export function registerRunScreeningRoutes(
       return success(
         request,
         await repository.settings(await actor(request), request.params.tenantId),
+      );
+    },
+  );
+  app.get<{ Params: Tenant; Querystring: RunScreeningTrendQuery }>(
+    `${tenant}/trends`,
+    {
+      schema: {
+        params: RunScreeningTenantPathSchema,
+        querystring: RunScreeningTrendQuerySchema,
+        response: { 200: successEnvelopeSchema(RunScreeningTrendSchema) },
+      },
+    },
+    async (request, reply) => {
+      void reply.header("cache-control", "no-store");
+      return success(
+        request,
+        await repository.trends(await actor(request), request.params.tenantId, request.query),
       );
     },
   );

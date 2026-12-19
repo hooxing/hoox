@@ -29,6 +29,7 @@ import type {
   RunScreeningReview,
   RunScreeningScope,
   RunScreeningSettingsWrite,
+  RunScreeningTrendQuery,
   RunScreeningProfile,
 } from "@hoox/protocol";
 import { readFileReferences } from "@hoox/protocol/file-references";
@@ -42,6 +43,7 @@ import {
   ModelProviderCredentialCipher,
 } from "./model-provider-credential.js";
 import { withTransaction } from "./postgres.js";
+import { readScreeningTrends } from "./pg-run-screening-trends.js";
 
 type Settings = {
   credential: EncryptedModelProviderCredential | null;
@@ -348,6 +350,29 @@ export class PgRunScreeningRepository {
     return this.scoped(actor, tenantId, async (client) =>
       settingsView(await findSettings(client, tenantId)),
     );
+  }
+
+  trends(actor: string, tenantId: string, query: RunScreeningTrendQuery) {
+    return this.scoped(actor, tenantId, async (client) => {
+      const trend = await readScreeningTrends(client, tenantId, query);
+      await client.query(
+        `INSERT INTO admin_run_content_access_audits(
+          audit_id,actor_user_id,tenant_id,run_id,query_summary
+        ) VALUES($1,$2,$3,'*',$4::jsonb)`,
+        [
+          randomUUID(),
+          actor,
+          tenantId,
+          JSON.stringify({
+            type: "run_screening_trends",
+            ...query,
+            from: trend.from,
+            to: trend.to,
+          }),
+        ],
+      );
+      return trend;
+    });
   }
 
   saveSettings(actor: string, tenantId: string, input: RunScreeningSettingsWrite) {

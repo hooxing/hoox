@@ -252,6 +252,13 @@ function createMocks() {
   };
   const screeningApi: RunScreeningApiContract = {
     getSettings: vi.fn(async () => settings),
+    trends: vi.fn(async () => ({
+      from: "2026-12-03T00:00:00Z",
+      to: "2026-12-19T15:00:00Z",
+      totalVersions: 0,
+      questionSetVersion: "full-context-v1" as const,
+      versions: [],
+    })),
     saveSettings: vi.fn(async (_tid, input) => ({
       credentialConfigured:
         input.apiKey === null ? false : Boolean(input.apiKey || settings.credentialConfigured),

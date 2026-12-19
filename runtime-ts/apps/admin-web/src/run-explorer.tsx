@@ -361,6 +361,24 @@ function resolveTimeRange(
   };
 }
 
+/**
+ * 数据库 `created_at` 精确到微秒，而 JS `ISOString` 截断到毫秒；
+ * 单条筛查仍由 `runIds` 精确限定记录，时间窗口向两侧各扩 1 秒避免微秒截断导致误判 NOT_FOUND。
+ */
+function singleRunTimeWindow(createdAt: string): {
+  readonly createdFrom: string;
+  readonly createdTo: string;
+} {
+  const timestamp = Date.parse(createdAt);
+  if (!Number.isFinite(timestamp)) {
+    return { createdFrom: createdAt, createdTo: createdAt };
+  }
+  return {
+    createdFrom: new Date(timestamp - 1_000).toISOString(),
+    createdTo: new Date(timestamp + 1_000).toISOString(),
+  };
+}
+
 interface ExtractedRunError {
   readonly code?: string | undefined;
   readonly message: string;
@@ -804,7 +822,7 @@ export function RunExplorerList({
     () => tenants.find((item) => item.isDefault)?.tenantId ?? tenants[0]?.tenantId,
     [tenants],
   );
-  const activeTenantId = tenantId.trim() || defaultTenantId || page?.items[0]?.tenantId;
+  const activeTenantId = tenantId.trim() || page?.items[0]?.tenantId || defaultTenantId;
   const activeWorkspaceName = useMemo(() => {
     const matched = tenants.find((item) => item.tenantId === activeTenantId);
     return matched ? readableTenantLabel(matched, t) : undefined;
@@ -965,8 +983,7 @@ export function RunExplorerList({
     try {
       await screeningApi.launch({
         tenantId: run.tenantId,
-        createdFrom: run.createdAt,
-        createdTo: run.createdAt,
+        ...singleRunTimeWindow(run.createdAt),
         runIds: [run.runId],
       });
       setScreeningNotice(t("screeningSingleQueued"));
@@ -1823,8 +1840,7 @@ export function RunExplorerDetail({
                       void screeningApi
                         .launch({
                           tenantId,
-                          createdFrom: run.createdAt,
-                          createdTo: run.createdAt,
+                          ...singleRunTimeWindow(run.createdAt),
                           runIds: [runId],
                         })
                         .then(() => {

@@ -525,14 +525,18 @@
 
 .screening-trace-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
 
 .screening-trace-item {
+  min-width: 0;
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid var(--border-hairline);
   background: var(--surface-card);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .screening-trace-item.is-pinned {
@@ -586,6 +590,7 @@
 
 .screening-drawer-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 

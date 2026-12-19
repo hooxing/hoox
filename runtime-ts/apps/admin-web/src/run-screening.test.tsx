@@ -412,6 +412,8 @@ describe("运行筛查管理后台前端", () => {
     expect(mocks.screeningApi.launch).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: "tenant_east_ops",
+        createdFrom: "2026-12-18T00:14:59.000Z",
+        createdTo: "2026-12-18T00:15:01.000Z",
         runIds: ["run_lujiazui_export"],
       }),
     );

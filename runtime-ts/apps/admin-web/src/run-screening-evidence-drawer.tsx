@@ -195,7 +195,7 @@ export function RunScreeningEvidenceDrawer({
   const category = screening?.category;
   const categoryTone = screeningCategoryTone(category);
   const sourceLabel = screeningSourceLabel(screening?.source, t);
-  const confText = formatScreeningConfidence(screening?.confidence);
+  const confText = formatScreeningConfidence(screening);
   const pinnedSeq = screening?.evidence?.sequence;
 
   const fixAction = (() => {

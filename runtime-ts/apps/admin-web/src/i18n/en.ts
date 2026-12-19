@@ -3399,7 +3399,7 @@ export const en = {
   screeningEvidenceEventLabel: "Evidence pin: Event #{1}",
   screeningJumpToEvidence: "Jump to evidence event",
   screeningEvidencePinnedBadge: "Evidence origin",
-  screeningCandidatesLabel: "Model probabilities:",
+  screeningCandidatesLabel: "Model category probabilities",
   screeningLaunchTitle: "Start run screening",
   screeningLaunchDesc:
     "Scan completed user-app and API runs. Uses Gemini Decision API when configured, or falls back to built-in rules.",
@@ -3507,7 +3507,12 @@ export const en = {
   screeningLblBusinessRuleViolation: "Business rule violation",
   screeningFailConfigChanged: "Configuration changed; please re-run screening",
   screeningFailProviderUnavailable: "Decision API temporarily unavailable",
-  screeningFailProviderBlocked: "Decision API rejected request or key invalid",
+  screeningFailProviderBlocked: "Decision API blocked the request on safety grounds",
+  screeningFailProviderRateLimited:
+    "Decision API quota reached after automatic retries. Re-run screening after the quota resets.",
+  screeningFailProviderRequestRejected:
+    "Decision API rejected the request. Check the workspace configuration and provider status.",
+  screeningFailProviderTimeout: "Decision API timed out while screening this run",
   screeningFailInvalidResponse: "Unexpected Decision API response format",
   screeningFailInterrupted: "Screening interrupted",
   screeningFailSourceUnavailable: "Run content unavailable",

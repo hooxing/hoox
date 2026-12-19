@@ -171,6 +171,12 @@ export function screeningFailureLabel(
       return t("screeningFailProviderUnavailable");
     case "provider_blocked":
       return t("screeningFailProviderBlocked");
+    case "provider_rate_limited":
+      return t("screeningFailProviderRateLimited");
+    case "provider_request_rejected":
+      return t("screeningFailProviderRequestRejected");
+    case "provider_timeout":
+      return t("screeningFailProviderTimeout");
     case "invalid_response":
       return t("screeningFailInvalidResponse");
     case "interrupted":
@@ -187,24 +193,28 @@ export function screeningReasonTextLocalized(
   t: AdminTranslate = zh,
 ): string {
   if (!screening) return "";
+  const failure = screeningFailureLabel(screening.failure, t);
+  if (failure) return failure;
   const isEn = localeOf(t) === "en";
   if (screening.reasonText) {
     const text = isEn ? screening.reasonText.en : screening.reasonText.zh;
     if (text.trim()) return text;
   }
-  const failure = screeningFailureLabel(screening.failure, t);
-  if (failure) return failure;
   return t("screeningNoReasonYet");
 }
 
-export function formatScreeningConfidence(confidence: number | undefined): string | undefined {
+export function formatScreeningConfidence(
+  screening: RunScreeningSummary | undefined,
+): string | undefined {
+  const confidence = screening?.status === "completed" ? screening.confidence : undefined;
   if (confidence === undefined || !Number.isFinite(confidence)) return undefined;
   return `${Math.round(confidence * 100)}%`;
 }
 
 export function formatScreeningCostUsd(costUsd: number): string {
   if (!Number.isFinite(costUsd) || costUsd <= 0) return "$0.00";
-  if (costUsd < 0.01) return `<$0.01`;
+  if (costUsd < 0.0001) return "<$0.0001";
+  if (costUsd < 0.1) return `$${costUsd.toFixed(4)}`;
   return `$${costUsd.toFixed(2)}`;
 }
 

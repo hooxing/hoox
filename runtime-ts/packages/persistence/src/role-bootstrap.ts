@@ -1523,6 +1523,7 @@ const runScreeningViews = [
   "admin_run_screening_terminal_runs",
 ] as const;
 const adminRunScreeningListView = "admin_run_screening_list";
+const runScreeningQuotaTable = "run_screening_decision_quota";
 
 async function hasRunCompactionSettingsState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
@@ -1660,6 +1661,8 @@ export async function activeTablePolicy(
     policy.set("web_tools_configuration", new Set(["SELECT"]));
   if (await tableExists(client, schema, "run_screening_settings"))
     for (const table of runScreeningTables) policy.set(table, new Set());
+  if (await tableExists(client, schema, runScreeningQuotaTable))
+    policy.set(runScreeningQuotaTable, new Set());
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -3195,6 +3198,8 @@ async function assertAdminControlBoundary(
   if (runScreeningEnabled)
     for (const table of runScreeningTables)
       allowed.set(table, new Set(["SELECT", "INSERT", "UPDATE"]));
+  if (runScreeningEnabled && (await tableExists(client, context.schema, runScreeningQuotaTable)))
+    allowed.set(runScreeningQuotaTable, new Set(["SELECT", "UPDATE"]));
   if (externalToolsEnabled) {
     allowed.set("external_tool_versions", new Set(["SELECT", "INSERT"]));
     allowed.set("external_tool_credentials", new Set(["INSERT"]));
@@ -4967,6 +4972,10 @@ async function grantAdminControlAccess(
     await client.query(`GRANT SELECT,INSERT,UPDATE ON TABLE ${runScreeningTables.map((table) => `${schema}.${table}`).join(",")} TO ${control};
       GRANT SELECT ON TABLE ${runScreeningViews.map((view) => `${schema}.${view}`).join(",")} TO ${control}`);
   }
+  if (await tableExists(client, context.schema, runScreeningQuotaTable))
+    await client.query(
+      `GRANT SELECT,UPDATE ON TABLE ${schema}.${runScreeningQuotaTable} TO ${control}`,
+    );
   if (await tableExists(client, context.schema, "web_tools_configuration"))
     await client.query(
       `GRANT SELECT,UPDATE ON TABLE ${schema}.web_tools_configuration TO ${control}`,

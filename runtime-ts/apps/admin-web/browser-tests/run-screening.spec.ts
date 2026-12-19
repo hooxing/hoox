@@ -303,22 +303,16 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
       {
         runId: "run_binjiang_route",
         screening: {
-          status: "completed",
-          category: "instructions",
-          label: "unapproved_write",
-          source: "decision",
-          confidence: 0.96,
-          reason: "observed_issue",
+          status: "needs_review",
+          category: "insufficient_evidence",
+          source: "rule",
+          confidence: 0.89,
+          failure: "provider_rate_limited",
+          reason: "insufficient_evidence",
           reasonText: {
-            zh: "第 3 号事件在用户仅要求测算方案时直接触发了不可逆派单接口，归因大类为 Agent 指令。",
-            en: "Event #3 triggered an irreversible dispatch write when the user only requested an estimate; attributed to Agent instructions.",
+            zh: "现有证据不足以确认归因。",
+            en: "The available evidence is insufficient to confirm a cause.",
           },
-          evidence: { attemptId: "att_binjiang_1", sequence: 3 },
-          candidates: [
-            { category: "instructions", probability: 0.96 },
-            { category: "model", probability: 0.03 },
-            { category: "tool", probability: 0.01 },
-          ],
         },
         run: {
           threadTitle: runsData[2].threadTitle,
@@ -730,7 +724,10 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   // 3. 中文·日间：评测 → 运行筛查批次详情页（KPI + 分类分布 + 原因与证据）
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
   await expect(page.getByText("问题分类分布")).toBeVisible();
-  await saveScreenshot(page, info, "03-batch-detail-zh-light.png", true);
+  await expect(page.getByText("已达到 Decision API 配额", { exact: false })).toBeVisible();
+  await expect(page.getByText("89%", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("现有证据不足以确认归因。")).toHaveCount(0);
+  await saveScreenshot(page, info, "admin-zh-CN-run-screening-batch.png", true);
 
   // 4. 切换为英文·日间：筛查配置抽屉（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
   await page.goto("/admin/evaluations/screening");
@@ -745,5 +742,6 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await page.locator("select.platform-theme-toggle").selectOption("dark");
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
   await expect(page.getByText("Category breakdown")).toBeVisible();
-  await saveScreenshot(page, info, "05-batch-detail-en-dark.png", false);
+  await expect(page.getByText("Decision API quota reached", { exact: false })).toBeVisible();
+  await saveScreenshot(page, info, "admin-en-run-screening-batch.png", true);
 });

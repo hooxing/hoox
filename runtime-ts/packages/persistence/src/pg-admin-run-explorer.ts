@@ -19,9 +19,11 @@ import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { mapRunFeedback, type RunFeedbackRow } from "./pg-run-feedback.js";
 import { withTransaction } from "./postgres.js";
+import { projectRunScreening } from "./pg-run-screening.js";
 import { pgTimestamp } from "./row-mappers.js";
 
 interface DirectoryRow extends QueryResultRow {
+  readonly screening?: Parameters<typeof projectRunScreening>[0];
   readonly tenant_id: string;
   readonly run_id: string;
   readonly thread_id: string;
@@ -119,6 +121,7 @@ function mapAttempts(value: unknown): readonly RunExplorerAttempt[] {
 }
 
 function mapRun(row: DirectoryRow): RunExplorerRunRecord {
+  const screening = projectRunScreening(row.screening);
   if (!RUN_EXPLORER_STATUSES.includes(row.status as RunExplorerStatus))
     throw new Error("Run 状态投影损坏");
   const status = row.status as RunExplorerStatus;
@@ -148,6 +151,7 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
     origin,
     attemptCount: count(row.attempt_count, "Attempt 数"),
     attempts: mapAttempts(row.attempts),
+    ...(screening ? { screening } : {}),
     ...(row.latest_attempt_id === null ? {} : { latestAttemptId: row.latest_attempt_id }),
     ...(row.latest_attempt_status === null
       ? {}
@@ -178,9 +182,25 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
 }
 
 function summary(run: RunExplorerRunRecord): RunExplorerSummary {
-  const { attempts: _attempts, ...rest } = run;
-  return Object.freeze(rest);
+  const { attempts: _attempts, screening, ...rest } = run;
+  if (!screening) return Object.freeze(rest);
+  const {
+    candidates: _candidates,
+    reason: _reason,
+    evidence: _evidence,
+    failure: _failure,
+    ...status
+  } = screening;
+  return Object.freeze({ ...rest, screening: status });
 }
+
+const screeningCategory = "COALESCE(screening.review->>'category',screening.machine->>'category')";
+const screeningLabel =
+  "(CASE WHEN screening.review IS NULL THEN screening.machine ELSE screening.review END)->>'label'";
+const screeningStatus = `CASE screening.state WHEN 'done' THEN CASE WHEN screening.review IS NOT NULL THEN 'completed'
+  ELSE COALESCE(screening.machine->>'status','failed') END ELSE COALESCE(screening.state,'not_screened') END`;
+const screeningJoin = `LEFT JOIN LATERAL (SELECT state,machine,review FROM run_screening_results result
+  WHERE result.tenant_id=admin_run_directory.tenant_id AND result.run_id=admin_run_directory.run_id) screening ON true`;
 
 function mapEvent(row: EventRow): RunExplorerEventRow {
   return Object.freeze({
@@ -214,8 +234,8 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
   ): Promise<readonly RunExplorerSummary[]> {
     const operation = async (client: PoolClient) => {
       const result = await client.query<DirectoryRow>(
-        `SELECT ${directoryColumns}
-           FROM ${directorySource}
+        `SELECT ${directoryColumns},to_jsonb(screening) AS screening
+           FROM ${directorySource} ${screeningJoin}
           WHERE ($1::text IS NULL OR tenant_id=$1)
             AND ($2::text IS NULL OR status=$2)
             AND ($3::timestamptz IS NULL OR created_at>=$3)
@@ -226,6 +246,10 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
             AND ($8::text IS NULL OR thread_title ILIKE '%'||$8||'%' OR user_input ILIKE '%'||$8||'%')
             AND ($9::timestamptz IS NULL
                  OR (created_at,tenant_id,run_id) < ($9::timestamptz,$10::text,$11::text))
+            AND ($13::text IS NULL OR CASE WHEN $13='has_issue'
+                 THEN ${screeningCategory} NOT IN ('no_issue','insufficient_evidence') ELSE ${screeningCategory}=$13 END)
+            AND ($14::text IS NULL OR (${screeningLabel})=$14)
+            AND ($15::text IS NULL OR (${screeningStatus})=$15)
           ORDER BY created_at DESC,tenant_id DESC,run_id DESC
           LIMIT $12`,
         [
@@ -241,6 +265,9 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           input.after?.tenantId ?? null,
           input.after?.runId ?? null,
           input.limit,
+          input.screeningCategory ?? null,
+          input.screeningLabel ?? null,
+          input.screeningStatus ?? null,
         ],
       );
       if (input.audit !== undefined) {
@@ -260,6 +287,10 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     try {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+        if (input.audit && input.tenantId)
+          await client.query("SELECT set_config('app.run_screening_tenant_id',$1,true)", [
+            input.tenantId,
+          ]);
         return operation(client);
       });
     } catch (error) {
@@ -273,8 +304,13 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     try {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+        if (input.inputAuditId)
+          await client.query("SELECT set_config('app.run_screening_tenant_id',$1,true)", [
+            input.tenantId,
+          ]);
         const result = await client.query<DirectoryRow>(
-          `SELECT ${directoryColumns} FROM ${directorySource} WHERE tenant_id=$1 AND run_id=$2`,
+          `SELECT ${directoryColumns},to_jsonb(screening) AS screening FROM ${directorySource} ${screeningJoin}
+            WHERE tenant_id=$1 AND run_id=$2`,
           [input.tenantId, input.runId],
         );
         const row = result.rows[0];

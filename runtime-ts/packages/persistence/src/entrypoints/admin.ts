@@ -7,6 +7,7 @@ export * from "../pg-admin-control.js";
 export * from "../pg-admin-access-tokens.js";
 export * from "../pg-branding.js";
 export * from "../pg-admin-run-explorer.js";
+export * from "../pg-run-screening.js";
 export * from "../pg-agent-definition.js";
 export * from "../evaluation-attachment-store.js";
 export * from "../pg-evaluation-attachment-proxy.js";

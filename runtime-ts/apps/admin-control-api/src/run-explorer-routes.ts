@@ -5,7 +5,15 @@ import {
   type RunExplorerService,
   type RunExplorerStatus,
 } from "@hoox/admin-control";
-import { ErrorEnvelopeSchema, RunFeedbackDtoSchema } from "@hoox/protocol";
+import { AdminControlServiceError } from "@hoox/admin-control";
+import {
+  ErrorEnvelopeSchema,
+  RunFeedbackDtoSchema,
+  RunScreeningDetailSchema,
+  type RunScreeningFilters,
+  RunScreeningRunFilterSchema,
+  RunScreeningSummarySchema,
+} from "@hoox/protocol";
 import { type TSchema, Type } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
@@ -25,6 +33,7 @@ const RunListQuerySchema = Type.Object(
     search: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, default: 50 })),
+    ...RunScreeningRunFilterSchema.properties,
   },
   strict,
 );
@@ -76,7 +85,10 @@ const summaryProperties = {
   errorCount: Type.Integer({ minimum: 0 }),
   usage: UsageSchema,
 };
-const RunSummarySchema = Type.Object(summaryProperties, strict);
+const RunSummarySchema = Type.Object(
+  { ...summaryProperties, screening: Type.Optional(RunScreeningSummarySchema) },
+  strict,
+);
 const AttemptSchema = Type.Object(
   {
     attemptId: Type.String(),
@@ -92,6 +104,7 @@ const RunRecordSchema = Type.Object(
     ...summaryProperties,
     attempts: Type.Array(AttemptSchema),
     feedback: Type.Optional(Type.Array(RunFeedbackDtoSchema)),
+    screening: Type.Optional(RunScreeningDetailSchema),
   },
   strict,
 );
@@ -188,7 +201,7 @@ export type RunExplorerRouteService = Pick<
   "listRuns" | "getRunDetail" | "readRunContent" | "readTrajectory"
 >;
 
-interface RunListQuery {
+interface RunListQuery extends RunScreeningFilters {
   readonly tenantId?: string;
   readonly status?: RunExplorerStatus;
   readonly createdFrom?: string;
@@ -215,8 +228,15 @@ export function registerRunExplorerRoutes(
   app.post<{ Body: RunListQuery }>(
     "/v1/admin/control/runs",
     { schema: { body: RunListQuerySchema, response: responses(RunPageEnvelope) } },
-    async (request) =>
-      helpers.success(request, await runs.listRuns(await helpers.actor(request), request.body)),
+    async (request) => {
+      const { tenantId, screeningCategory, screeningLabel, screeningStatus } = request.body;
+      if (!tenantId && (screeningCategory || screeningLabel || screeningStatus))
+        throw new AdminControlServiceError("INVALID_INPUT");
+      return helpers.success(
+        request,
+        await runs.listRuns(await helpers.actor(request), request.body),
+      );
+    },
   );
   app.get<{
     Params: { readonly tenantId: string; readonly runId: string };

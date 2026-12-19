@@ -43,6 +43,7 @@ import {
   PgUserAppFeatureSettingsRepository,
   PgIntegrationAdminRepository,
   PgAdminRunExplorerRepository,
+  PgRunScreeningRepository,
   PgAgentDefinitionRepository,
   PgEvaluationRepository,
   PgEvaluationDriver,
@@ -73,6 +74,7 @@ import { SkillPublicationService } from "@hoox/skill";
 import { type AdminControlApiAppOptions, createAdminControlApiApp } from "./app.js";
 import { createIdentityAdminService } from "./identity-configuration.js";
 import { createPiModelCatalog } from "./pi-model-catalog.js";
+import { startRunScreeningLoop } from "./run-screening-loop.js";
 import type { AdminControlApiProcessConfiguration } from "./process-entry.js";
 
 interface ProcessOptions {
@@ -230,6 +232,7 @@ async function assembleRealService(
     const objectStorageProbe = () => probeS3StableSkillPublisher(activePublisher);
     const sandboxRepository = new PgSandboxControlRepository(controlPool, cipher);
     const explorer = new PgAdminRunExplorerRepository(controlPool);
+    const runScreening = new PgRunScreeningRepository(controlPool, cipher);
     const publications = new SkillPublicationService(
       new PgSkillPublicationAuthorization(skillPublisherPool),
       new PgSkillPublicationRepository(skillPublisherPool, activePublisher),
@@ -288,6 +291,7 @@ async function assembleRealService(
       ),
       agents: new PgAgentDefinitionRepository(controlPool),
       independentEvaluations: evaluations,
+      runScreening,
       runs: new RunExplorerService(
         explorer,
         () => `run_content_${randomUUID().replaceAll("-", "")}`,
@@ -332,6 +336,7 @@ async function assembleRealService(
     await app.listen({ host: configuration.listenHost, port: configuration.listenPort });
     const listeningApp = app;
     const pollMs = configuration.evaluationPollMs ?? 1000;
+    const stopScreening = startRunScreeningLoop(runScreening);
     const stopLoop = startEvaluationLoop(
       new PgEvaluationDriver(
         controlPool,
@@ -376,7 +381,7 @@ async function assembleRealService(
     );
     return Object.freeze({
       stopAccepting: async () => {
-        await Promise.all([stopLoop(), listeningApp.close()]);
+        await Promise.all([stopLoop(), stopScreening(), listeningApp.close()]);
       },
       resources: Object.freeze([
         {

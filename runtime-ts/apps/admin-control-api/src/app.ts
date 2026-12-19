@@ -139,6 +139,7 @@ import type { IdentityAdminService } from "./identity-configuration.js";
 import { type IntegrationAdminPort, registerIntegrationRoutes } from "./integration-routes.js";
 import type { PiModelCatalogPort } from "./pi-model-catalog.js";
 import { type RunExplorerRouteService, registerRunExplorerRoutes } from "./run-explorer-routes.js";
+import { registerRunScreeningRoutes, type RunScreeningRoutesPort } from "./run-screening-routes.js";
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 
 const strict = { additionalProperties: false } as const;
@@ -188,6 +189,7 @@ export interface AdminControlApiDependencies {
   readonly sandbox?: SandboxControlServicePort;
   readonly runtimeConfig?: Pick<PgRuntimeConfigTransfer, "exportFile" | "preview" | "importFile">;
   readonly runs?: RunExplorerRouteService;
+  readonly runScreening?: RunScreeningRoutesPort;
   readonly externalTools?: ExternalToolAdminService;
   readonly agents?: AgentDefinitionAdminRepositoryPort;
   readonly independentEvaluations?: IndependentEvaluationAdminPort;
@@ -523,6 +525,15 @@ export function createAdminControlApiApp(
   }
   if (dependencies.runs !== undefined) {
     registerRunExplorerRoutes(app, dependencies.runs, { actor, success });
+  }
+  if (dependencies.runScreening !== undefined) {
+    registerRunScreeningRoutes(
+      app,
+      dependencies.runScreening,
+      actor,
+      success,
+      requireIdempotencyKey,
+    );
   }
   if (dependencies.userApp) {
     const userApp = dependencies.userApp;

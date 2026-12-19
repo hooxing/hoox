@@ -15,6 +15,8 @@ import {
   enqueueWebhookEvent,
 } from "../../runtime-ts/packages/persistence/src/pg-webhooks.js";
 import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
+import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
+import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
 import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
 import { PgThreadContinuityMetrics } from "../../runtime-ts/packages/persistence/src/thread-continuity.js";
@@ -244,10 +246,10 @@ beforeAll(async () => {
     bootstrapEvaluationRole(client, roles.runtimeRole),
   );
   migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-admin-run-explorer-migrations-"));
-  // 回退套件固定在 0078，仅追加纯增量的 0088（缓存写入观测与视图末尾列），
-  // 使仓储读取新列；0088 的 down 不依赖 0079 之后的结构。
+  // 回退套件固定在 0078，再追加运行目录所需的独立投影迁移。
   for (const migration of (await loadMigrations()).filter(
-    (entry) => entry.version <= 78 || entry.name === "model_cache_write_tokens",
+    (entry) =>
+      entry.version <= 78 || ["model_cache_write_tokens", "run_screening"].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
     for (const direction of ["up", "down"] as const) {
@@ -298,6 +300,144 @@ async function auditRows() {
 }
 
 describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
+  it("运行筛查支持规则、费用预览、自动发现、人工覆核和租户过滤", async () => {
+    const decide = vi.fn(async () => ({
+      tokens: 123,
+      result: {
+        status: "completed" as const,
+        source: "decision" as const,
+        category: "tool" as const,
+        candidates: [{ category: "tool" as const, probability: 0.9 }],
+      },
+    }));
+    const screening = new PgRunScreeningRepository(
+      control,
+      new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
+      decide,
+    );
+    const scope = {
+      tenantId: "tenant_a",
+      createdFrom: "2026-11-19T00:00:00Z",
+      createdTo: "2026-11-20T00:00:00Z",
+      runIds: ["run_a2"],
+    };
+    const auditIds: string[] = [];
+    try {
+      await administrator.query(
+        `UPDATE "${schema}".runs SET origin='normal' WHERE tenant_id='tenant_a' AND id='run_a2'`,
+      );
+      expect(await screening.settings("user_admin", "tenant_a")).toMatchObject({
+        credentialConfigured: false,
+        automatic: { enabled: false },
+      });
+      await expect(screening.settings("user_viewer", "tenant_a")).rejects.toMatchObject({
+        code: "NOT_AUTHORIZED",
+      });
+      await expect(
+        screening.launch("user_admin", { ...scope, tenantId: "tenant_b" }, "ineligible-run"),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await screening.preview("user_admin", scope)).toMatchObject({
+        matchedRuns: 1,
+        suspiciousRuns: 1,
+        plannedRuns: 1,
+      });
+      const batch = await screening.launch("user_admin", scope, "screening-idempotency-key");
+      expect(
+        await screening.launch("user_admin", scope, "screening-idempotency-key"),
+      ).toMatchObject({ id: batch.id });
+      expect(await screening.tick()).toBe(true);
+      expect(decide).not.toHaveBeenCalled();
+      expect(await screening.listResults("user_admin", "tenant_a", batch.id, {})).toMatchObject({
+        items: [
+          { runId: "run_a2", screening: { category: "insufficient_evidence", source: "rule" } },
+        ],
+      });
+      const cancelledBatch = await screening.launch(
+        "user_admin",
+        { ...scope, runIds: ["run_a1"] },
+        "cancel-screening-test",
+      );
+      expect(await screening.cancel("user_admin", "tenant_a", cancelledBatch.id)).toMatchObject({
+        status: "cancelled",
+        cancelled: 1,
+      });
+      expect(await screening.tick()).toBe(false);
+      await screening.saveSettings("user_admin", "tenant_a", {
+        apiKey: "example-test-key",
+        automatic: { enabled: true, agentDefinitionIds: [] },
+      });
+      expect(await screening.preview("user_admin", scope)).toMatchObject({
+        estimatedInputTokens: 8000,
+      });
+      await administrator.query(
+        `UPDATE "${schema}".runs SET origin='api',updated_at=clock_timestamp() WHERE tenant_id='tenant_a' AND id='run_a1'`,
+      );
+      expect(await screening.tick()).toBe(true);
+      expect(decide).toHaveBeenCalledTimes(1);
+      const explorer = service(auditIds);
+      expect(
+        (
+          await explorer.listRuns("user_admin", {
+            tenantId: "tenant_a",
+            screeningStatus: "needs_review",
+          })
+        ).items.map((run) => run.runId),
+      ).toEqual(["run_a2"]);
+      const filtered = await explorer.listRuns("user_admin", {
+        tenantId: "tenant_a",
+        screeningCategory: "tool",
+        limit: 1,
+      });
+      expect(filtered.items.map((run) => run.runId)).toEqual(["run_a1"]);
+      expect(await explorer.getRunDetail("user_admin", "tenant_a", "run_a1")).toMatchObject({
+        run: { screening: { candidates: [{ category: "tool", probability: 0.9 }] } },
+      });
+      await screening.review("user_admin", "tenant_a", "run_a1", {
+        category: "model",
+        label: "invalid_tool_parameters",
+      });
+      expect(
+        (await explorer.listRuns("user_admin", { tenantId: "tenant_a", screeningCategory: "tool" }))
+          .items,
+      ).toEqual([]);
+      expect(
+        (
+          await explorer.listRuns("user_admin", {
+            tenantId: "tenant_a",
+            screeningLabel: "invalid_tool_parameters",
+            limit: 1,
+          })
+        ).items.map((run) => run.runId),
+      ).toEqual(["run_a1"]);
+      expect(
+        (
+          await explorer.listRuns("user_admin", {
+            tenantId: "tenant_b",
+            screeningCategory: "model",
+          })
+        ).items,
+      ).toEqual([]);
+      await expect(runtime.query("SELECT * FROM run_screening_settings")).rejects.toMatchObject({
+        code: "42501",
+      });
+      const metadata = await administrator.query(
+        `SELECT credential->>'ciphertext' AS ciphertext FROM "${schema}".run_screening_settings WHERE tenant_id='tenant_a'`,
+      );
+      expect(metadata.rows[0]?.ciphertext).toBeTruthy();
+      expect(metadata.rows[0]?.ciphertext).not.toBe("example-test-key");
+    } finally {
+      await administrator.query(`DELETE FROM "${schema}".run_screening_batches WHERE tenant_id='tenant_a';
+        DELETE FROM "${schema}".run_screening_results WHERE tenant_id='tenant_a';
+        DELETE FROM "${schema}".run_screening_settings WHERE tenant_id='tenant_a';
+        UPDATE "${schema}".runs SET origin='normal',updated_at=created_at+interval '30 seconds' WHERE tenant_id='tenant_a' AND id IN ('run_a1','run_a2')`);
+      await administrator.query(
+        `DELETE FROM "${schema}".admin_run_content_access_audits
+        WHERE audit_id=ANY($1::text[]) OR query_summary->>'reason'='run_screening'`,
+        [auditIds],
+      );
+    }
+  });
+
   it("终端用户反馈绑定 Revision、仅本人可读写并进入无正文聚合", async () => {
     await administrator.query(
       `BEGIN; SET LOCAL session_replication_role=replica;

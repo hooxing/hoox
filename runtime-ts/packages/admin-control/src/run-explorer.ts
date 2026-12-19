@@ -1,5 +1,6 @@
 import type { RuntimeEventV1 } from "@hoox/run-contracts";
 import type { RunFeedbackDto } from "@hoox/protocol";
+import type { RunScreeningDetail, RunScreeningFilters, RunScreeningSummary } from "@hoox/protocol";
 import {
   type ObservedRuntimeEvent,
   outlineTrajectory,
@@ -40,7 +41,7 @@ export function controlCapabilities(role: OperatorRole | undefined): readonly Co
   return role === undefined ? [] : capabilityMatrix[role];
 }
 
-export interface RunExplorerQuery {
+export interface RunExplorerQuery extends RunScreeningFilters {
   readonly tenantId?: string;
   readonly status?: RunExplorerStatus;
   readonly createdFrom?: string;
@@ -78,6 +79,7 @@ export interface RunExplorerUsage {
 
 /** Run 目录投影。正文字段只在管理员响应中填充；其他角色由服务层清空。 */
 export interface RunExplorerSummary {
+  readonly screening?: RunScreeningSummary;
   readonly tenantId: string;
   readonly runId: string;
   readonly threadId: string;
@@ -107,6 +109,7 @@ export interface RunExplorerSummary {
 }
 
 export interface RunExplorerRunRecord extends RunExplorerSummary {
+  readonly screening?: RunScreeningDetail;
   readonly attempts: readonly RunExplorerAttempt[];
   readonly feedback?: readonly RunFeedbackDto[];
 }
@@ -140,23 +143,25 @@ export interface RunExplorerContent extends RunExplorerDetail {
 
 export interface RunExplorerRepository {
   resolveRole(userId: string): Promise<OperatorRole | undefined>;
-  listRuns(input: {
-    readonly actorUserId: string;
-    readonly tenantId?: string;
-    readonly status?: RunExplorerStatus;
-    readonly createdFrom?: string;
-    readonly createdTo?: string;
-    readonly agentDefinitionId?: string;
-    readonly agentRevisionId?: string;
-    readonly origin?: RunExplorerOrigin;
-    readonly search?: string;
-    readonly after?: RunExplorerCursor;
-    readonly limit: number;
-    readonly audit?: {
-      readonly auditId: string;
-      readonly querySummary: Readonly<Record<string, unknown>>;
-    };
-  }): Promise<readonly RunExplorerSummary[]>;
+  listRuns(
+    input: RunScreeningFilters & {
+      readonly actorUserId: string;
+      readonly tenantId?: string;
+      readonly status?: RunExplorerStatus;
+      readonly createdFrom?: string;
+      readonly createdTo?: string;
+      readonly agentDefinitionId?: string;
+      readonly agentRevisionId?: string;
+      readonly origin?: RunExplorerOrigin;
+      readonly search?: string;
+      readonly after?: RunExplorerCursor;
+      readonly limit: number;
+      readonly audit?: {
+        readonly auditId: string;
+        readonly querySummary: Readonly<Record<string, unknown>>;
+      };
+    },
+  ): Promise<readonly RunExplorerSummary[]>;
   getRun(input: {
     readonly actorUserId: string;
     readonly tenantId: string;
@@ -292,6 +297,7 @@ function redactRunInput<T extends RunExplorerSummary>(run: T): T {
     threadTitle: _threadTitle,
     userInput: _userInput,
     feedback: _feedback,
+    screening: _screening,
     ...safe
   } = run as T & { readonly feedback?: unknown };
   return {
@@ -349,6 +355,15 @@ export class RunExplorerService {
     const search = query.search?.trim();
     if (search !== undefined && search.length > 200) throw new TypeError("关键词过长");
     const auditId = capabilities.includes("run_content.read") ? this.auditId() : undefined;
+    const { screeningCategory, screeningLabel, screeningStatus } = query;
+    if (
+      screeningCategory !== undefined ||
+      screeningLabel !== undefined ||
+      screeningStatus !== undefined
+    ) {
+      if (auditId === undefined) throw new RunExplorerError("NOT_AUTHORIZED");
+      if (tenantId === undefined) throw new TypeError("按筛查结果过滤时必须选择空间");
+    }
     const rows = await this.repository.listRuns({
       actorUserId,
       ...(tenantId === undefined ? {} : { tenantId }),
@@ -359,6 +374,9 @@ export class RunExplorerService {
       ...(agentRevisionId === undefined ? {} : { agentRevisionId }),
       ...(query.origin === undefined ? {} : { origin: query.origin }),
       ...(search === undefined || search.length === 0 ? {} : { search }),
+      ...(screeningCategory === undefined ? {} : { screeningCategory }),
+      ...(screeningLabel === undefined ? {} : { screeningLabel }),
+      ...(screeningStatus === undefined ? {} : { screeningStatus }),
       ...(query.cursor === undefined ? {} : { after: decodeRunExplorerCursor(query.cursor) }),
       limit: limit + 1,
       ...(auditId === undefined
@@ -374,6 +392,9 @@ export class RunExplorerService {
                 agentDefinitionId: agentDefinitionId ?? null,
                 agentRevisionId: agentRevisionId ?? null,
                 origin: query.origin ?? null,
+                ...(screeningCategory === undefined ? {} : { screeningCategory }),
+                ...(screeningLabel === undefined ? {} : { screeningLabel }),
+                ...(screeningStatus === undefined ? {} : { screeningStatus }),
                 search: search ?? null,
                 cursor: query.cursor === undefined ? null : "provided",
                 limit,

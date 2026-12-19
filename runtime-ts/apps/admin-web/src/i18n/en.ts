@@ -3329,8 +3329,6 @@ export const en = {
   screeningAutoAgentsCount: { count: 1, one: "{1} agent selected", other: "{1} agents selected" },
   screeningAutoAllAgents: "Covers all agents in workspace",
   screeningWorkspaceLabel: "Workspace",
-  screeningSelectWorkspaceFirst:
-    "Select a workspace first to filter by screening category or launch screening",
   screeningBatchesHeading: "Screening batches",
   screeningNoBatches:
     "No screening batches yet for this workspace. Start a screening to scan historical runs.",

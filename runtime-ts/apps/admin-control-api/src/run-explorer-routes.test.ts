@@ -170,6 +170,36 @@ describe("后台 Run 浏览器 API", () => {
     await app.close();
   });
 
+  it("正文权限允许省略工作区按筛查结果过滤", async () => {
+    const { app, repository } = fixture("admin");
+    const payload = {
+      screeningCategory: "has_issue",
+      screeningLabel: "wrong_tool",
+      screeningStatus: "completed",
+    };
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/runs",
+      payload,
+      headers,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(repository.listRuns.mock.calls[0]?.[0]).toMatchObject({
+      ...payload,
+      audit: { querySummary: { ...payload, tenantId: null } },
+    });
+    expect(repository.listRuns.mock.calls[0]?.[0]).not.toHaveProperty("tenantId");
+    await app.close();
+
+    const viewer = fixture("viewer");
+    expect(
+      (await viewer.app.inject({ method: "POST", url: "/v1/admin/control/runs", payload, headers }))
+        .statusCode,
+    ).toBe(401);
+    expect(viewer.repository.listRuns).not.toHaveBeenCalled();
+    await viewer.app.close();
+  });
+
   it("无正文权限时详情只有结构，正文接口返回 401 且不读取正文", async () => {
     const { app, repository } = fixture("viewer");
     const detail = await app.inject({

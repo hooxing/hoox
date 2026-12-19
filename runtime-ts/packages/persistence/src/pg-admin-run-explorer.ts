@@ -12,6 +12,7 @@ import {
   type RunExplorerStatus,
   type RunExplorerSummary,
 } from "@hoox/admin-control";
+import type { RunScreeningSummary } from "@hoox/protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { readAttemptEventPayload, readAttemptStatus } from "./attempt-read-status.js";
 import { mapPersistenceError } from "./errors.js";
@@ -24,6 +25,7 @@ import { pgTimestamp } from "./row-mappers.js";
 
 interface DirectoryRow extends QueryResultRow {
   readonly screening?: Parameters<typeof projectRunScreening>[0];
+  readonly screening_summary?: RunScreeningSummary | null;
   readonly tenant_id: string;
   readonly run_id: string;
   readonly thread_id: string;
@@ -181,26 +183,15 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
   });
 }
 
-function summary(run: RunExplorerRunRecord): RunExplorerSummary {
-  const { attempts: _attempts, screening, ...rest } = run;
-  if (!screening) return Object.freeze(rest);
-  const {
-    candidates: _candidates,
-    reason: _reason,
-    reasonText: _reasonText,
-    evidence: _evidence,
-    failure: _failure,
-    ...status
-  } = screening;
-  return Object.freeze({ ...rest, screening: status });
+function summary(row: DirectoryRow): RunExplorerSummary {
+  const { attempts: _attempts, screening: _detail, ...run } = mapRun(row);
+  return Object.freeze({
+    ...run,
+    ...(row.screening_summary ? { screening: row.screening_summary } : {}),
+  });
 }
 
-const screeningCategory = "COALESCE(screening.review->>'category',screening.machine->>'category')";
-const screeningLabel =
-  "(CASE WHEN screening.review IS NULL THEN screening.machine ELSE screening.review END)->>'label'";
-const screeningStatus = `CASE screening.state WHEN 'done' THEN CASE WHEN screening.review IS NOT NULL THEN 'completed'
-  ELSE COALESCE(screening.machine->>'status','failed') END ELSE COALESCE(screening.state,'not_screened') END`;
-const screeningJoin = `LEFT JOIN LATERAL (SELECT state,machine,review FROM run_screening_results result
+const screeningDetailJoin = `LEFT JOIN LATERAL (SELECT state,machine,review FROM run_screening_results result
   WHERE result.tenant_id=admin_run_directory.tenant_id AND result.run_id=admin_run_directory.run_id) screening ON true`;
 
 function mapEvent(row: EventRow): RunExplorerEventRow {
@@ -234,9 +225,23 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     input: Parameters<RunExplorerRepository["listRuns"]>[0],
   ): Promise<readonly RunExplorerSummary[]> {
     const operation = async (client: PoolClient) => {
+      if (input.audit !== undefined) {
+        // 结果查询前绑定本事务的审计范围。返回条数另行追加，避免改写审计。
+        await client.query(
+          `WITH access AS (
+          INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
+          VALUES($1,$2,$3,'*','{"type":"run_list_screening_scope"}') RETURNING audit_id
+        ) SELECT set_config('app.run_content_audit_id',audit_id,true) FROM access`,
+          [randomUUID(), input.actorUserId, input.tenantId ?? "*"],
+        );
+      }
       const result = await client.query<DirectoryRow>(
-        `SELECT ${directoryColumns},to_jsonb(screening) AS screening
-           FROM ${directorySource} ${screeningJoin}
+        `SELECT ${directoryColumns},CASE WHEN screening.screening_status IS NOT NULL THEN
+             jsonb_strip_nulls(jsonb_build_object('status',screening.screening_status,'category',screening.category,
+               'label',screening.label,'source',screening.source,'confidence',screening.confidence)) END AS screening_summary
+           FROM ${directorySource}
+           LEFT JOIN (SELECT tenant_id,run_id,status AS screening_status,category,label,source,confidence
+               FROM admin_run_screening_list) screening USING (tenant_id,run_id)
           WHERE ($1::text IS NULL OR tenant_id=$1)
             AND ($2::text IS NULL OR status=$2)
             AND ($3::timestamptz IS NULL OR created_at>=$3)
@@ -248,9 +253,9 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
             AND ($9::timestamptz IS NULL
                  OR (created_at,tenant_id,run_id) < ($9::timestamptz,$10::text,$11::text))
             AND ($13::text IS NULL OR CASE WHEN $13='has_issue'
-                 THEN ${screeningCategory} NOT IN ('no_issue','insufficient_evidence') ELSE ${screeningCategory}=$13 END)
-            AND ($14::text IS NULL OR (${screeningLabel})=$14)
-            AND ($15::text IS NULL OR (${screeningStatus})=$15)
+                 THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$13 END)
+            AND ($14::text IS NULL OR screening.label=$14)
+            AND ($15::text IS NULL OR COALESCE(screening.screening_status,'not_screened')=$15)
           ORDER BY created_at DESC,tenant_id DESC,run_id DESC
           LIMIT $12`,
         [
@@ -274,24 +279,21 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       if (input.audit !== undefined) {
         await client.query(
           `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary,returned_run_count)
-           VALUES($1,$2,'*','*',NULL,$3::jsonb,$4)`,
+           VALUES($1,$2,$3,'*',NULL,$4::jsonb,$5)`,
           [
             input.audit.auditId,
             input.actorUserId,
+            input.tenantId ?? "*",
             JSON.stringify(input.audit.querySummary),
             Math.min(result.rows.length, input.limit - 1),
           ],
         );
       }
-      return Object.freeze(result.rows.map((row) => summary(mapRun(row))));
+      return Object.freeze(result.rows.map(summary));
     };
     try {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
-        if (input.audit && input.tenantId)
-          await client.query("SELECT set_config('app.run_screening_tenant_id',$1,true)", [
-            input.tenantId,
-          ]);
         return operation(client);
       });
     } catch (error) {
@@ -310,7 +312,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
             input.tenantId,
           ]);
         const result = await client.query<DirectoryRow>(
-          `SELECT ${directoryColumns},to_jsonb(screening) AS screening FROM ${directorySource} ${screeningJoin}
+          `SELECT ${directoryColumns},to_jsonb(screening) AS screening FROM ${directorySource} ${screeningDetailJoin}
             WHERE tenant_id=$1 AND run_id=$2`,
           [input.tenantId, input.runId],
         );

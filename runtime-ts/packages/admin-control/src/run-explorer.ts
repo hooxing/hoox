@@ -357,13 +357,12 @@ export class RunExplorerService {
     const auditId = capabilities.includes("run_content.read") ? this.auditId() : undefined;
     const { screeningCategory, screeningLabel, screeningStatus } = query;
     if (
-      screeningCategory !== undefined ||
-      screeningLabel !== undefined ||
-      screeningStatus !== undefined
-    ) {
-      if (auditId === undefined) throw new RunExplorerError("NOT_AUTHORIZED");
-      if (tenantId === undefined) throw new TypeError("按筛查结果过滤时必须选择空间");
-    }
+      auditId === undefined &&
+      (screeningCategory !== undefined ||
+        screeningLabel !== undefined ||
+        screeningStatus !== undefined)
+    )
+      throw new RunExplorerError("NOT_AUTHORIZED");
     const rows = await this.repository.listRuns({
       actorUserId,
       ...(tenantId === undefined ? {} : { tenantId }),

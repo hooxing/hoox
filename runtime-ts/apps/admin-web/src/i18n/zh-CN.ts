@@ -2924,7 +2924,6 @@ export const zhCN = {
   screeningAutoAgentsCount: "已选 {1} 个 Agent",
   screeningAutoAllAgents: "覆盖空间内全部 Agent",
   screeningWorkspaceLabel: "所属空间",
-  screeningSelectWorkspaceFirst: "请先选择空间后再按问题分类过滤或发起筛查",
   screeningBatchesHeading: "历史筛查批次",
   screeningNoBatches: "当前空间暂无运行筛查记录，点击「发起筛查」开始扫描历史对话。",
   screeningColScope: "筛查范围",

@@ -107,6 +107,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [89, "worker_max_concurrent_runs_200"],
   [90, "run_screening"],
   [91, "admin_run_screening_list"],
+  [92, "run_screening_quota"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

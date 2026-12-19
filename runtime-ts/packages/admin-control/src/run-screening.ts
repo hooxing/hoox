@@ -463,14 +463,28 @@ async function readDecision(response: Response) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
 }
 
+export interface ScreeningDecisionOutcome {
+  result: RunScreeningDetail;
+  tokens: number;
+  retryAfterMs?: number;
+}
+
+function retryAfterMs(header: string | null) {
+  if (!header) return undefined;
+  const now = Date.now();
+  const delay = /^\d+$/u.test(header)
+    ? Number(header) * 1_000
+    : /^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/u.test(header)
+      ? Date.parse(header) - now
+      : Number.NaN;
+  return Number.isSafeInteger(delay) && now + delay <= 8.64e15 ? Math.max(0, delay) : undefined;
+}
+
 export async function decideRunScreening(
   evidence: ScreeningEvidence,
   apiKey: string,
   request = fetch,
-): Promise<{
-  result: RunScreeningDetail;
-  tokens: number;
-}> {
+): Promise<ScreeningDecisionOutcome> {
   const fallback = (failure: RunScreeningDetail["failure"], tokens = 0) => ({
     tokens,
     result: {
@@ -529,7 +543,13 @@ export async function decideRunScreening(
       );
     }
     await response.body?.cancel().catch(() => undefined);
-    if (response.status === 429) return fallback("provider_rate_limited");
+    if (response.status === 429) {
+      const delay = retryAfterMs(response.headers.get("retry-after"));
+      return {
+        ...fallback("provider_rate_limited"),
+        ...(delay === undefined ? {} : { retryAfterMs: delay }),
+      };
+    }
     if (response.status === 408) return fallback("provider_timeout");
     if (response.status >= 400 && response.status < 500)
       return fallback("provider_request_rejected");

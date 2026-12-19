@@ -3096,7 +3096,8 @@ export const zhCN = {
   screeningFailConfigChanged: "配置已变更，需重新发起筛查",
   screeningFailProviderUnavailable: "Decision API 暂时不可用",
   screeningFailProviderBlocked: "Decision API 因安全策略拦截了请求",
-  screeningFailProviderRateLimited: "已达到 Decision API 配额，请在配额恢复后重新筛查。",
+  screeningFailProviderRateLimited:
+    "已达到 Decision API 配额，自动重试仍受限。请在配额恢复后重新筛查。",
   screeningFailProviderRequestRejected: "Decision API 拒绝了请求，请检查工作区配置和供应商状态。",
   screeningFailProviderTimeout: "Decision API 请求超时",
   screeningFailInvalidResponse: "模型返回格式异常",

@@ -115,6 +115,24 @@ describe("运行筛查判别", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
+  it("读取 429 的 Retry-After 秒数和 HTTP 日期", async () => {
+    const request = (header: string) =>
+      vi.fn<typeof fetch>(
+        async () => new Response(null, { status: 429, headers: { "Retry-After": header } }),
+      );
+    const seconds = await decideRunScreening(evidence, "example-key", request("45"));
+    expect(seconds).toMatchObject({
+      retryAfterMs: 45_000,
+      result: { failure: "provider_rate_limited" },
+    });
+    const time = new Date(Date.now() + 360_000).toUTCString();
+    const absolute = await decideRunScreening(evidence, "example-key", request(time));
+    expect(absolute.retryAfterMs).toBeGreaterThan(358_000);
+    expect(absolute.retryAfterMs).toBeLessThanOrEqual(360_000);
+    const invalid = await decideRunScreening(evidence, "example-key", request("12.5"));
+    expect(invalid.retryAfterMs).toBeUndefined();
+  });
+
   it("允许预期的错误回报和澄清通过，题目冲突时保留候选但不标置信度", async () => {
     const sample = { ...evidence, status: "succeeded", negativeFeedback: false } as const;
     const issueAnswer = (issue: number) =>

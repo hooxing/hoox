@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RunExplorerService } from "../../runtime-ts/packages/admin-control/src/index.js";
+import type { ScreeningDecisionOutcome } from "../../runtime-ts/packages/admin-control/src/run-screening.js";
 import {
   loadMigrations,
   migrateDown,
@@ -250,9 +251,12 @@ beforeAll(async () => {
   for (const migration of (await loadMigrations()).filter(
     (entry) =>
       entry.version <= 78 ||
-      ["model_cache_write_tokens", "run_screening", "admin_run_screening_list"].includes(
-        entry.name,
-      ),
+      [
+        "model_cache_write_tokens",
+        "run_screening",
+        "admin_run_screening_list",
+        "run_screening_quota",
+      ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
     for (const direction of ["up", "down"] as const) {
@@ -432,6 +436,15 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       runIds: ["run_a2"],
     };
     const auditIds: string[] = [];
+    const quotaTable = `"${schema}".run_screening_decision_quota`;
+    const releaseBudget = () =>
+      administrator.query(`UPDATE ${quotaTable} SET available_at='-infinity'`);
+    async function quotaWaitMs() {
+      const result = await administrator.query<{ wait: number }>(
+        `SELECT EXTRACT(EPOCH FROM available_at-clock_timestamp())::float8 * 1000 AS wait FROM ${quotaTable}`,
+      );
+      return result.rows[0]?.wait;
+    }
     try {
       await administrator.query(
         `UPDATE "${schema}".runs SET origin='normal' WHERE tenant_id='tenant_a' AND id='run_a2'`,
@@ -573,6 +586,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
         decide,
       );
+      await releaseBudget();
       expect(await runner.tick()).toBe(true);
       expect(decide).toHaveBeenCalledTimes(2);
       expect(await screening.listResults("user_admin", "tenant_a", refreshed.id, {})).toMatchObject(
@@ -580,28 +594,61 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           items: [{ runId: "run_a1", screening: { source: "manual", category: "model" } }],
         },
       );
-      const limitedBatch = await screening.launch(
+      const limitedBatch = await screening.launch("user_admin", refresh, "refresh-rate-limit-test");
+      await screening.saveSettings("user_admin", "tenant_b", { apiKey: "example-other-key" });
+      const other = await screening.launch(
         "user_admin",
-        { ...refresh, runIds: ["run_a1", "run_a2"] },
-        "refresh-rate-limit-test",
+        { ...refresh, tenantId: "tenant_b", runIds: ["run_b1"] },
+        "quota-other-workspace-test",
       );
-      const limited = vi.fn(async () => ({
-        tokens: 0,
-        result: { status: "needs_review" as const, failure: "provider_rate_limited" as const },
-      }));
+      const limited = vi
+        .fn(
+          async (): Promise<ScreeningDecisionOutcome> => ({
+            tokens: 0,
+            result: { status: "needs_review" as const, failure: "provider_rate_limited" as const },
+          }),
+        )
+        .mockResolvedValueOnce({
+          tokens: 0,
+          result: { status: "needs_review", failure: "provider_rate_limited" },
+          retryAfterMs: 45_000,
+        });
       const limitedRunner = new PgRunScreeningRepository(
         control,
         new ModelProviderCredentialCipher("example-screening-credential-encryption-key"),
         limited,
       );
+      await releaseBudget();
       expect(await limitedRunner.tick()).toBe(true);
-      expect(await limitedRunner.tick()).toBe(false);
+      expect(await quotaWaitMs()).toBeGreaterThan(44_000);
+      expect(await runner.tick()).toBe(false);
       expect(limited).toHaveBeenCalledTimes(1);
+      expect(await screening.getBatch("user_admin", "tenant_b", other.id)).toMatchObject({
+        processed: 0,
+        status: "queued",
+      });
       expect(await screening.getBatch("user_admin", "tenant_a", limitedBatch.id)).toMatchObject({
-        total: 2,
+        total: 1,
+        processed: 0,
+        failed: 0,
+        status: "queued",
+      });
+      await releaseBudget();
+      expect(await runner.tick()).toBe(true);
+      expect(decide).toHaveBeenLastCalledWith(expect.anything(), "example-other-key");
+      await releaseBudget();
+      expect(await limitedRunner.tick()).toBe(true);
+      expect(await quotaWaitMs()).toBeGreaterThan(29_000);
+      await releaseBudget();
+      expect(await limitedRunner.tick()).toBe(true);
+      expect(await quotaWaitMs()).toBeGreaterThan(59_000);
+      await releaseBudget();
+      expect(await limitedRunner.tick()).toBe(true);
+      expect(limited).toHaveBeenCalledTimes(4);
+      expect(await screening.getBatch("user_admin", "tenant_a", limitedBatch.id)).toMatchObject({
         processed: 1,
         failed: 1,
-        status: "queued",
+        status: "completed",
       });
       const persisted = await administrator.query(
         `SELECT machine->>'failure' AS failure, machine->>'decisionFailure' AS decision_failure
@@ -611,7 +658,23 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(persisted.rows).toEqual([
         { failure: "provider_unavailable", decision_failure: "provider_rate_limited" },
       ]);
+      const recovery = await screening.launch("user_admin", refresh, "refresh-after-rate-limit");
+      await releaseBudget();
+      expect(await limitedRunner.tick()).toBe(true);
+      expect(await quotaWaitMs()).toBeGreaterThan(14_000);
+      await releaseBudget();
+      expect(await runner.tick()).toBe(true);
+      expect(await screening.getBatch("user_admin", "tenant_a", recovery.id)).toMatchObject({
+        processed: 1,
+        failed: 0,
+        inputTokens: 123,
+      });
       await expect(runtime.query("SELECT * FROM run_screening_settings")).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(
+        runtime.query("SELECT * FROM run_screening_decision_quota"),
+      ).rejects.toMatchObject({
         code: "42501",
       });
       const metadata = await administrator.query(
@@ -620,9 +683,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(metadata.rows[0]?.ciphertext).toBeTruthy();
       expect(metadata.rows[0]?.ciphertext).not.toBe("example-test-key");
     } finally {
-      await administrator.query(`DELETE FROM "${schema}".run_screening_batches WHERE tenant_id='tenant_a';
-        DELETE FROM "${schema}".run_screening_results WHERE tenant_id='tenant_a';
-        DELETE FROM "${schema}".run_screening_settings WHERE tenant_id='tenant_a';
+      await releaseBudget();
+      await administrator.query(`DELETE FROM "${schema}".run_screening_batches WHERE tenant_id IN ('tenant_a','tenant_b');
+        DELETE FROM "${schema}".run_screening_results WHERE tenant_id IN ('tenant_a','tenant_b');
+        DELETE FROM "${schema}".run_screening_settings WHERE tenant_id IN ('tenant_a','tenant_b');
         DELETE FROM "${schema}".run_events WHERE tenant_id='tenant_a' AND attempt_id='run_a1_attempt' AND sequence BETWEEN 20 AND 321;
         UPDATE "${schema}".runs SET origin='normal',updated_at=created_at+interval '30 seconds' WHERE tenant_id='tenant_a' AND id IN ('run_a1','run_a2')`);
       await administrator.query(

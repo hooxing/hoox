@@ -4,6 +4,7 @@ import {
   decideRunScreening,
   decisionInputUsdPerMillion,
   ruleScreening,
+  type ScreeningDecisionOutcome,
   type ScreeningEvent,
   type ScreeningEvidence,
   screeningDefaultLimit,
@@ -166,7 +167,7 @@ const batchProjection = `SELECT batch.*,stats.*,cats.category_counts FROM run_sc
          count(*) FILTER (WHERE result.state='processing')::int AS processing,
          count(*) FILTER (WHERE result.state='done')::int AS processed,
          count(*) FILTER (WHERE COALESCE(result.review->>'category', result.machine->>'category') NOT IN ('no_issue','insufficient_evidence'))::int AS issues,
-         count(*) FILTER (WHERE result.machine ? 'failure')::int AS failed,
+         count(*) FILTER (WHERE result.state='done' AND result.machine ? 'failure')::int AS failed,
          COALESCE(sum(result.input_tokens),0)::float8 AS input_tokens
     FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
    WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
@@ -187,14 +188,16 @@ const matchRuns = `FROM admin_run_screening_terminal_runs run
     AND ($6::text IS NULL OR run.origin=$6)
     AND ($7::text[] IS NULL OR run.run_id=ANY($7))`;
 const decisionTokensPerMinute = 39_000;
-const decisionQuotaCooldownMs = 60_000;
+const decisionMaxRetries = 3;
+const decisionInitialBackoffMs = 15_000;
 const suspicious = `(run.status='failed' OR feedback.run_id IS NOT NULL OR COALESCE(directory.failed_tool_calls,0)>0 OR COALESCE(directory.error_count,0)>0)`;
 const candidates = `WITH matches AS MATERIALIZED (SELECT run.* ${matchRuns})
   SELECT run.run_id, run.created_at, ${suspicious} AS suspicious FROM matches run
     LEFT JOIN admin_run_screening_negative_feedback feedback USING (tenant_id,run_id)
     LEFT JOIN admin_run_directory directory USING (tenant_id,run_id)`;
 
-const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancelled',updated_at=clock_timestamp()
+const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancelled',
+    decision_retries=0,updated_at=clock_timestamp()
   WHERE result.tenant_id=$1 AND result.state='queued'
     AND NOT EXISTS (SELECT 1 FROM run_screening_settings settings WHERE settings.tenant_id=result.tenant_id
       AND result.automatic_since=settings.enabled_since)
@@ -239,8 +242,6 @@ function requireRow<T>(value: T | undefined): T {
 
 /** HTTP 与后台领取共用同一份逐租户标注，批次仅保存纳入的 Run。 */
 export class PgRunScreeningRepository {
-  private readonly nextDecisionAt = new Map<string, number>();
-
   constructor(
     private readonly pool: Pool,
     private readonly cipher: ModelProviderCredentialCipher,
@@ -269,12 +270,12 @@ export class PgRunScreeningRepository {
     });
   }
 
-  private dispatch<T extends Record<string, unknown>>(query: string, params?: unknown[]) {
+  private dispatch<T extends Record<string, unknown>>(query: string) {
     return withTransaction(
       this.pool,
       async (client) => {
         await client.query("SELECT set_config('app.run_screening_dispatch','true',true)");
-        return (await client.query<T>(query, params)).rows[0];
+        return (await client.query<T>(query)).rows[0];
       },
       { readOnly: true },
     );
@@ -611,73 +612,109 @@ export class PgRunScreeningRepository {
 
   async tick() {
     await this.discoverAutomatic();
-    const now = performance.now();
-    for (const [tenantId, deadline] of this.nextDecisionAt) {
-      if (deadline <= now) this.nextDecisionAt.delete(tenantId);
-    }
     const job = await this.dispatch<Job>(
       `SELECT tenant_id,run_id,actor_user_id FROM admin_run_screening_pending
-      WHERE tenant_id <> ALL($1::text[]) ORDER BY updated_at,tenant_id,run_id LIMIT 1`,
-      [[...this.nextDecisionAt.keys()]],
+      ORDER BY updated_at,tenant_id,run_id LIMIT 1`,
     );
     if (!job) return false;
     const claim = randomUUID();
-    const state = await this.scoped(job.actor_user_id, job.tenant_id, async (client) => {
+    const reservation = await this.scoped(job.actor_user_id, job.tenant_id, async (client) => {
       const result = (
-        await client.query<{ state: string }>(
-          `SELECT result.state FROM run_screening_results result
+        await client.query<{
+          state: "queued" | "processing";
+          decision_retries: number;
+          configured: boolean;
+        }>(
+          `SELECT result.state,result.decision_retries,settings.credential IS NOT NULL AS configured
+        FROM run_screening_results result
         JOIN admin_run_screening_pending pending USING (tenant_id,run_id)
+        LEFT JOIN run_screening_settings settings USING (tenant_id)
         WHERE result.tenant_id=$1 AND result.run_id=$2 AND pending.actor_user_id=$3 FOR UPDATE OF result SKIP LOCKED`,
           [job.tenant_id, job.run_id, job.actor_user_id],
         )
       ).rows[0];
       if (!result) return undefined;
+      const decision = result.state === "queued" && result.configured;
+      if (decision) {
+        const quota = await client.query(
+          `UPDATE run_screening_decision_quota
+             SET available_at=clock_timestamp()+interval '1 minute',claim_id=$1
+           WHERE available_at<=clock_timestamp()`,
+          [claim],
+        );
+        if (!quota.rowCount) return undefined;
+      }
       await client.query(
         `UPDATE run_screening_results SET state='processing',claim_id=$3,actor_user_id=$4,lease_until=clock_timestamp()+interval '1 minute'
         WHERE tenant_id=$1 AND run_id=$2`,
         [job.tenant_id, job.run_id, claim, job.actor_user_id],
       );
-      return result.state;
+      return { ...result, decision };
     });
-    if (!state) return false;
+    if (!reservation) return false;
     // 租约过期可能意味着请求已计费。显式报告中断，避免领取者自动重发。
-    let outcome: { result: RunScreeningDetail; tokens: number } = {
+    let outcome: ScreeningDecisionOutcome = {
       result: {
         status: "failed",
-        failure: state === "processing" ? "interrupted" : "source_unavailable",
+        failure: reservation.state === "processing" ? "interrupted" : "source_unavailable",
       },
       tokens: 0,
     };
-    if (state === "queued") {
+    if (reservation.state === "queued") {
       const input = await this.scoped(job.actor_user_id, job.tenant_id, (client) =>
         this.evidence(client, job),
       );
       if (input) {
-        if (input.apiKey) {
-          outcome = await this.decide(input.evidence, input.apiKey);
-          // 按工作区平滑已登记的 token 消耗。429 后暂停该工作区，保留失败记录供管理员复跑。
-          const delay =
-            outcome.result.failure === "provider_rate_limited"
-              ? decisionQuotaCooldownMs
-              : Math.ceil((outcome.tokens * 60_000) / decisionTokensPerMinute);
-          if (delay) this.nextDecisionAt.set(job.tenant_id, performance.now() + delay);
-        } else {
-          outcome = { result: ruleScreening(input.evidence), tokens: 0 };
-        }
+        outcome =
+          input.apiKey && reservation.decision
+            ? await this.decide(input.evidence, input.apiKey)
+            : { result: ruleScreening(input.evidence), tokens: 0 };
       }
     }
     await this.scoped(job.actor_user_id, job.tenant_id, async (client) => {
-      await client.query(
-        `UPDATE run_screening_results SET state='done',claim_id=NULL,lease_until=NULL,machine=$4,input_tokens=$5,updated_at=clock_timestamp()
-        WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()`,
-        [
+      const rateLimited = outcome.result.failure === "provider_rate_limited";
+      if (rateLimited && reservation.decision_retries < decisionMaxRetries) {
+        // 429 明确拒绝了本次请求，可释放租约并让原批次在配额恢复后重领。
+        await client.query(
+          `UPDATE run_screening_results SET state='queued',claim_id=NULL,lease_until=NULL,
+            decision_retries=decision_retries+1,updated_at=clock_timestamp()
+           WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()`,
+          [job.tenant_id, job.run_id, claim],
+        );
+        await client.query(`${cancelUnscheduled} AND result.run_id=$2`, [
           job.tenant_id,
           job.run_id,
-          claim,
-          JSON.stringify(storeRunScreening(outcome.result)),
-          outcome.tokens,
-        ],
-      );
+        ]);
+      } else {
+        await client.query(
+          `UPDATE run_screening_results SET state='done',claim_id=NULL,lease_until=NULL,machine=$4,
+            input_tokens=$5,decision_retries=0,updated_at=clock_timestamp()
+          WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()`,
+          [
+            job.tenant_id,
+            job.run_id,
+            claim,
+            JSON.stringify(storeRunScreening(outcome.result)),
+            outcome.tokens,
+          ],
+        );
+      }
+      if (reservation.decision) {
+        const tokens =
+          outcome.tokens || (outcome.result.failure ? screeningEstimatedTokensPerRun : 0);
+        const delay = rateLimited
+          ? Math.max(
+              1_000,
+              outcome.retryAfterMs ?? decisionInitialBackoffMs * 2 ** reservation.decision_retries,
+            )
+          : Math.ceil((tokens * 60_000) / decisionTokensPerMinute);
+        await client.query(
+          `UPDATE run_screening_decision_quota SET claim_id=NULL,
+           available_at=clock_timestamp()+($2::double precision * interval '1 millisecond')
+           WHERE claim_id=$1`,
+          [claim, delay],
+        );
+      }
     });
     return true;
   }

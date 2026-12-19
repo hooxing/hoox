@@ -3509,7 +3509,7 @@ export const en = {
   screeningFailProviderUnavailable: "Decision API temporarily unavailable",
   screeningFailProviderBlocked: "Decision API blocked the request on safety grounds",
   screeningFailProviderRateLimited:
-    "Decision API quota reached. Re-run screening after the quota resets.",
+    "Decision API quota reached after automatic retries. Re-run screening after the quota resets.",
   screeningFailProviderRequestRejected:
     "Decision API rejected the request. Check the workspace configuration and provider status.",
   screeningFailProviderTimeout: "Decision API timed out while screening this run",

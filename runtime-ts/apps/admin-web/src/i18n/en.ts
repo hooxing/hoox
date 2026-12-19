@@ -3380,6 +3380,8 @@ export const en = {
   screeningColClassification: "Category, reason & evidence",
   screeningColResultActions: "Actions",
   screeningInspectEvidence: "Inspect evidence",
+  screeningRowEvidence: "Evidence",
+  screeningMoreActions: "More actions",
   screeningAddToSuite: "Add to suite",
   screeningReviewCategory: "Reclassify",
   screeningEditAgent: "Edit agent",

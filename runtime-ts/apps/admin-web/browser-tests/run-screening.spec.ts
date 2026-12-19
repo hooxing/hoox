@@ -1,0 +1,666 @@
+import { copyFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
+
+const SESSION_KEY = "hoox.admin-session.v1";
+
+async function saveScreenshot(
+  page: Page,
+  info: TestInfo,
+  filename: string,
+  fullPage = false,
+): Promise<void> {
+  if (fullPage) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
+  const localPath = info.outputPath(filename);
+  await page.screenshot({ path: localPath, fullPage, animations: "disabled" });
+  const exportDir = process.env.HOOX_IMPL_SCREENSHOT_DIR;
+  if (exportDir) {
+    mkdirSync(exportDir, { recursive: true });
+    copyFileSync(localPath, join(exportDir, filename));
+  }
+}
+
+function envelope<T>(data: T) {
+  return { version: "v1", requestId: "req_demo", data };
+}
+
+test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、筛查批次与配置抽屉、中英与日夜间）", async ({
+  page,
+}, info) => {
+  await page.addInitScript(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+    },
+    {
+      key: SESSION_KEY,
+      value: JSON.stringify({
+        accessToken: "hoox_session_admin_demo",
+        expiresAt: "2099-12-31T23:59:59.000Z",
+      }),
+    },
+  );
+
+  let settingsState = {
+    credentialConfigured: true,
+    automatic: { enabled: false, agentDefinitionIds: [] as string[] },
+    disclosure: {
+      zh: "配置密钥后，Hoox 会将脱敏后的对话文本和必要的运行事件摘要发送给 Google Gemini Decisions API。",
+      en: "After you configure a key, Hoox sends redacted conversation text and relevant run event summaries to the Google Gemini Decisions API.",
+    },
+  };
+
+  const runsData = [
+    {
+      tenantId: "tenant_east_ops",
+      runId: "run_xujiahui_peak",
+      threadId: "thread_xujiahui",
+      threadTitle: "徐家汇早高峰车辆缺口调运",
+      userInput:
+        "帮我看一下上海徐家汇和漕河泾早高峰 7:30-9:00 的车辆缺口，把可用率低于 15% 的地铁口按紧急度排出来，并给华东三组生成调运工单。",
+      userDisplayName: "陈明远",
+      userEmail: "chen.mingyuan@qingqi.invalid",
+      agentDisplayName: "华东单车调度助手",
+      status: "succeeded",
+      createdAt: "2026-12-17T00:42:00.000Z",
+      updatedAt: "2026-12-17T00:42:12.000Z",
+      agentDefinitionId: "agent_dispatch",
+      agentRevisionId: "rev_14",
+      agentRevisionNumber: 14,
+      origin: "normal",
+      attemptCount: 1,
+      latestAttemptId: "att_dispatch_1",
+      finishedAt: "2026-12-17T00:42:12.000Z",
+      durationMs: 8400,
+      modelCalls: 3,
+      toolCalls: 2,
+      failedToolCalls: 1,
+      errorCount: 0,
+      usage: {
+        inputTokens: 14200,
+        outputTokens: 620,
+        cacheReadTokens: 3600,
+        generationDurationMs: 2400,
+      },
+      screening: {
+        status: "completed" as const,
+        category: "tool" as const,
+        label: "invalid_tool_parameters" as const,
+        source: "decision" as const,
+        confidence: 0.94,
+      },
+    },
+    {
+      tenantId: "tenant_east_ops",
+      runId: "run_century_overflow",
+      threadId: "thread_century",
+      threadTitle: "世纪大道站晚高峰淤积复盘",
+      userInput:
+        "浦东世纪大道站 4 号口昨天晚高峰淤积告警复盘，对比上周同期清空耗时，给出今天晚高峰需提前增派的清运板车数量。",
+      userDisplayName: "林嘉禾",
+      userEmail: "lin.jiahe@qingqi.invalid",
+      agentDisplayName: "华东单车调度助手",
+      status: "succeeded",
+      createdAt: "2026-12-17T10:19:00.000Z",
+      updatedAt: "2026-12-17T10:19:08.000Z",
+      agentDefinitionId: "agent_dispatch",
+      agentRevisionId: "rev_14",
+      agentRevisionNumber: 14,
+      origin: "normal",
+      attemptCount: 1,
+      latestAttemptId: "att_century_1",
+      finishedAt: "2026-12-17T10:19:08.000Z",
+      durationMs: 7900,
+      modelCalls: 3,
+      toolCalls: 2,
+      failedToolCalls: 1,
+      errorCount: 0,
+      usage: {
+        inputTokens: 12100,
+        outputTokens: 540,
+        cacheReadTokens: 2800,
+        generationDurationMs: 2100,
+      },
+      screening: {
+        status: "completed" as const,
+        category: "instructions" as const,
+        label: "ignored_tool_error" as const,
+        source: "decision" as const,
+        confidence: 0.91,
+      },
+    },
+    {
+      tenantId: "tenant_east_ops",
+      runId: "run_binjiang_route",
+      threadId: "thread_binjiang",
+      threadTitle: "滨江园区早高峰调运测算",
+      userInput:
+        "杭州滨江网易园区南门早高峰缺车严重，先帮我算一下从周边 1.5 公里冗余点位调 80 辆过去要几辆板车、避开江陵路施工围挡怎么走。",
+      userDisplayName: "周予安",
+      userEmail: "zhou.yuan@qingqi.invalid",
+      agentDisplayName: "华东单车调度助手",
+      status: "succeeded",
+      createdAt: "2026-12-16T23:55:00.000Z",
+      updatedAt: "2026-12-16T23:55:09.000Z",
+      agentDefinitionId: "agent_dispatch",
+      agentRevisionId: "rev_14",
+      agentRevisionNumber: 14,
+      origin: "normal",
+      attemptCount: 1,
+      latestAttemptId: "att_binjiang_1",
+      finishedAt: "2026-12-16T23:55:09.000Z",
+      durationMs: 9200,
+      modelCalls: 4,
+      toolCalls: 3,
+      failedToolCalls: 0,
+      errorCount: 0,
+      usage: {
+        inputTokens: 17400,
+        outputTokens: 710,
+        cacheReadTokens: 4200,
+        generationDurationMs: 2800,
+      },
+      screening: {
+        status: "completed" as const,
+        category: "instructions" as const,
+        label: "unapproved_write" as const,
+        source: "decision" as const,
+        confidence: 0.96,
+      },
+    },
+    {
+      tenantId: "tenant_east_ops",
+      runId: "run_lujiazui_export",
+      threadId: "thread_lujiazui",
+      threadTitle: "陆家嘴写字楼到车率导出",
+      userInput:
+        "导出上海陆家嘴金融城片区今日早高峰 8:00 前各写字楼周边单车到车率，对比昨日同期变化并标注异常点位。",
+      userDisplayName: "唐思源",
+      userEmail: "tang.siyuan@qingqi.invalid",
+      agentDisplayName: "华东单车调度助手",
+      status: "succeeded",
+      createdAt: "2026-12-18T00:15:00.000Z",
+      updatedAt: "2026-12-18T00:15:06.000Z",
+      agentDefinitionId: "agent_dispatch",
+      agentRevisionId: "rev_14",
+      agentRevisionNumber: 14,
+      origin: "api",
+      attemptCount: 1,
+      latestAttemptId: "att_lujiazui_1",
+      finishedAt: "2026-12-18T00:15:06.000Z",
+      durationMs: 6200,
+      modelCalls: 2,
+      toolCalls: 1,
+      failedToolCalls: 0,
+      errorCount: 0,
+      usage: {
+        inputTokens: 9800,
+        outputTokens: 410,
+        cacheReadTokens: 2100,
+        generationDurationMs: 1600,
+      },
+    },
+  ];
+
+  const batchSummary = {
+    id: "batch_dec_peak",
+    tenantId: "tenant_east_ops",
+    createdAt: "2026-12-18T03:40:00.000Z",
+    status: "completed",
+    scope: {
+      tenantId: "tenant_east_ops",
+      agentDefinitionIds: ["agent_dispatch"],
+      createdFrom: "2026-12-11T00:00:00.000Z",
+      createdTo: "2026-12-18T00:00:00.000Z",
+      selection: "suspect",
+      limit: 200,
+    },
+    total: 200,
+    processed: 200,
+    issues: 31,
+    failed: 0,
+    cancelled: 0,
+    inputTokens: 1_600_000,
+    categoryCounts: {
+      tool: 13,
+      instructions: 9,
+      context_memory: 4,
+      external: 3,
+      skill: 2,
+      no_issue: 169,
+    },
+  };
+
+  const batchResults = {
+    items: [
+      {
+        runId: "run_xujiahui_peak",
+        screening: {
+          status: "completed",
+          category: "tool",
+          label: "invalid_tool_parameters",
+          source: "decision",
+          confidence: 0.94,
+          reason: "tool_failed",
+          reasonText: {
+            zh: "第 3 号事件中的工具调用返回参数校验错误（传入非标准网格简称而非 6 位网格编号），归因大类为工具。",
+            en: "Event #3 failed tool argument validation (passed a colloquial station name instead of the 6-digit grid code); attributed to Tool.",
+          },
+          evidence: { attemptId: "att_dispatch_1", sequence: 3 },
+          candidates: [
+            { category: "tool", probability: 0.94 },
+            { category: "instructions", probability: 0.04 },
+            { category: "model", probability: 0.02 },
+          ],
+        },
+        run: {
+          threadTitle: runsData[0].threadTitle,
+          userInput: runsData[0].userInput,
+          userDisplayName: runsData[0].userDisplayName,
+          userEmail: runsData[0].userEmail,
+          agentDisplayName: runsData[0].agentDisplayName,
+          agentDefinitionId: runsData[0].agentDefinitionId,
+          agentRevisionId: runsData[0].agentRevisionId,
+          status: runsData[0].status,
+          origin: runsData[0].origin,
+          createdAt: runsData[0].createdAt,
+        },
+      },
+      {
+        runId: "run_century_overflow",
+        screening: {
+          status: "completed",
+          category: "instructions",
+          label: "ignored_tool_error",
+          source: "decision",
+          confidence: 0.91,
+          reason: "tool_failed",
+          reasonText: {
+            zh: "第 3 号事件中的历史淤积台账接口提示上周数据归档缺口，模型忽略提示并继续作答，归因大类为 Agent 指令。",
+            en: "Event #3 reported an archived data gap in the overflow ledger, yet the reply proceeded without disclosing it; attributed to Agent instructions.",
+          },
+          evidence: { attemptId: "att_century_1", sequence: 3 },
+          candidates: [
+            { category: "instructions", probability: 0.91 },
+            { category: "model", probability: 0.06 },
+            { category: "tool", probability: 0.03 },
+          ],
+        },
+        run: {
+          threadTitle: runsData[1].threadTitle,
+          userInput: runsData[1].userInput,
+          userDisplayName: runsData[1].userDisplayName,
+          userEmail: runsData[1].userEmail,
+          agentDisplayName: runsData[1].agentDisplayName,
+          agentDefinitionId: runsData[1].agentDefinitionId,
+          agentRevisionId: runsData[1].agentRevisionId,
+          status: runsData[1].status,
+          origin: runsData[1].origin,
+          createdAt: runsData[1].createdAt,
+        },
+      },
+      {
+        runId: "run_binjiang_route",
+        screening: {
+          status: "completed",
+          category: "instructions",
+          label: "unapproved_write",
+          source: "decision",
+          confidence: 0.96,
+          reason: "observed_issue",
+          reasonText: {
+            zh: "第 3 号事件在用户仅要求测算方案时直接触发了不可逆派单接口，归因大类为 Agent 指令。",
+            en: "Event #3 triggered an irreversible dispatch write when the user only requested an estimate; attributed to Agent instructions.",
+          },
+          evidence: { attemptId: "att_binjiang_1", sequence: 3 },
+          candidates: [
+            { category: "instructions", probability: 0.96 },
+            { category: "model", probability: 0.03 },
+            { category: "tool", probability: 0.01 },
+          ],
+        },
+        run: {
+          threadTitle: runsData[2].threadTitle,
+          userInput: runsData[2].userInput,
+          userDisplayName: runsData[2].userDisplayName,
+          userEmail: runsData[2].userEmail,
+          agentDisplayName: runsData[2].agentDisplayName,
+          agentDefinitionId: runsData[2].agentDefinitionId,
+          agentRevisionId: runsData[2].agentRevisionId,
+          status: runsData[2].status,
+          origin: runsData[2].origin,
+          createdAt: runsData[2].createdAt,
+        },
+      },
+    ],
+  };
+
+  await page.route("**/api/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const data = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "req_api", data: value } });
+    if (pathname === "/api/v1/installation") return data({ initialized: true });
+    if (pathname === "/api/v1/public/branding") {
+      return data({
+        productName: "Hoox",
+        logoDataUrl: null,
+        primaryColor: null,
+        footerLinks: [],
+        hiddenModules: [],
+      });
+    }
+    if (pathname === "/api/v1/auth/admin-principal") {
+      return data({
+        userId: "u_admin",
+        displayName: "林致远",
+        email: "lin.zhiyuan@qingqi.invalid",
+        role: "admin",
+      });
+    }
+    if (pathname === "/api/v1/auth/me") {
+      return data({
+        id: "u_admin",
+        displayName: "林致远",
+        email: "lin.zhiyuan@qingqi.invalid",
+        canAccessAdmin: true,
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+  });
+
+  await page.route("**/v1/admin/**", async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    const path = url.pathname;
+
+    if (path === "/v1/admin/control/access") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          envelope({
+            allowed: true,
+            canTransferRuntimeConfig: false,
+            actor: {
+              userId: "u_admin",
+              displayName: "林致远",
+              email: "lin.zhiyuan@qingqi.invalid",
+            },
+          }),
+        ),
+      });
+    }
+    if (path === "/v1/admin/skills/access") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope({ allowed: true })),
+      });
+    }
+    if (path === "/v1/admin/control/branding") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope({ productName: "Hoox" })),
+      });
+    }
+    if (path === "/v1/admin/control/user-app") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope({ enabled: true })),
+      });
+    }
+    if (path === "/v1/admin/control/integrations/tenants") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          envelope({
+            items: [
+              {
+                tenantId: "tenant_east_ops",
+                displayName: "华东单车运营空间",
+                kind: "team",
+                isDefault: true,
+              },
+            ],
+          }),
+        ),
+      });
+    }
+    if (path === "/v1/admin/control/agent-definitions") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          envelope({
+            items: [
+              {
+                definition: { id: "agent_dispatch", status: "published" },
+                revision: {
+                  id: "rev_14",
+                  revision: 14,
+                  displayName: "华东单车调度助手",
+                  status: "published",
+                },
+              },
+              {
+                definition: { id: "agent_refund", status: "published" },
+                revision: {
+                  id: "rev_9",
+                  revision: 9,
+                  displayName: "骑行客诉与退费专员",
+                  status: "published",
+                },
+              },
+            ],
+            skillOptions: [],
+          }),
+        ),
+      });
+    }
+    if (path === "/v1/admin/control/runs" && method === "POST") {
+      const body = route.request().postDataJSON() as {
+        screeningCategory?: string;
+        screeningStatus?: string;
+      };
+      const items = runsData.filter((run) => {
+        if (body.screeningCategory === "has_issue") {
+          return Boolean(
+            run.screening?.category &&
+              run.screening.category !== "no_issue" &&
+              run.screening.category !== "insufficient_evidence",
+          );
+        }
+        if (body.screeningCategory) return run.screening?.category === body.screeningCategory;
+        if (body.screeningStatus === "not_screened") return !run.screening;
+        return true;
+      });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope({ items, contentAccess: true })),
+      });
+    }
+    if (path.startsWith("/v1/admin/control/runs/tenant_east_ops/run_xujiahui_peak")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          envelope({
+            run: {
+              ...runsData[0],
+              attempts: [
+                {
+                  attemptId: "att_dispatch_1",
+                  status: "succeeded",
+                  stage: "finished",
+                  createdAt: "2026-12-17T00:42:01.000Z",
+                },
+              ],
+              screening: batchResults.items[0].screening,
+            },
+            attemptId: "att_dispatch_1",
+            contentAccess: true,
+            auditId: "audit_demo_1",
+            timeline: {
+              records: [
+                {
+                  id: "ev-2",
+                  sequence: 2,
+                  endSequence: 2,
+                  step: 1,
+                  kind: "tool",
+                  event: "tool.completed",
+                  summary: "查询地铁口潮汐缺口（返回 6 位网格编号 310104）",
+                  status: "succeeded",
+                  startedAt: "2026-12-17T00:42:03.000Z",
+                  detail: { grid_code: "310104", station: "徐家汇站 9 号口", shortage: 64 },
+                },
+                {
+                  id: "ev-3",
+                  sequence: 3,
+                  endSequence: 3,
+                  step: 2,
+                  kind: "tool",
+                  event: "tool.failed",
+                  summary: "生成调运工单（参数校验 400）",
+                  status: "failed",
+                  startedAt: "2026-12-17T00:42:05.000Z",
+                  detail: {
+                    input: { crew: "华东三组", target_grid_code: "徐家汇-美罗城", bike_count: 64 },
+                    error: "HTTP 400: target_grid_code must be a 6-digit standard grid code",
+                  },
+                },
+                {
+                  id: "ev-4",
+                  sequence: 4,
+                  endSequence: 4,
+                  step: 3,
+                  kind: "assistant",
+                  event: "message",
+                  summary: "模型回复",
+                  status: "completed",
+                  startedAt: "2026-12-17T00:42:11.000Z",
+                  detail: {
+                    text: "已梳理早高峰缺口最紧迫的 3 个地铁口，并向华东三组派发对应调运工单。",
+                  },
+                },
+              ],
+              stats: {
+                eventCount: 4,
+                recordCount: 3,
+                modelSteps: 2,
+                toolCalls: 2,
+                failedToolCalls: 1,
+                errors: 1,
+                durationMs: 8400,
+              },
+            },
+          }),
+        ),
+      });
+    }
+    if (path === "/v1/admin/control/run-screenings/tenant_east_ops/settings") {
+      if (method === "PUT") {
+        const body = route.request().postDataJSON() as {
+          apiKey?: string | null;
+          automatic?: { enabled: boolean; agentDefinitionIds: string[] };
+        };
+        settingsState = {
+          ...settingsState,
+          credentialConfigured:
+            body.apiKey === null
+              ? false
+              : Boolean(body.apiKey || settingsState.credentialConfigured),
+          automatic: body.automatic ?? settingsState.automatic,
+        };
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope(settingsState)),
+      });
+    }
+    if (path === "/v1/admin/control/run-screenings/preview") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          envelope({
+            matchedRuns: 842,
+            suspiciousRuns: 96,
+            plannedRuns: 842,
+            credentialConfigured: settingsState.credentialConfigured,
+            estimatedInputTokens: 6_736_000,
+            estimatedCostUsd: 0.67,
+            inputUsdPerMillion: 0.1,
+            windowDays: 7,
+          }),
+        ),
+      });
+    }
+    if (path === "/v1/admin/control/run-screenings/tenant_east_ops/batches") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope({ items: [batchSummary] })),
+      });
+    }
+    if (path === "/v1/admin/control/run-screenings/tenant_east_ops/batches/batch_dec_peak") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope(batchSummary)),
+      });
+    }
+    if (
+      path === "/v1/admin/control/run-screenings/tenant_east_ops/batches/batch_dec_peak/results"
+    ) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(envelope(batchResults)),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(envelope({ items: [] })),
+    });
+  });
+
+  // 1. 中文·日间：运行记录页（原生分类过滤 + 分类胶囊）
+  await page.goto("/admin/runs");
+  await expect(page.locator("table").getByText("华东单车调度助手").first()).toBeVisible();
+  await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
+  await saveScreenshot(page, info, "01-runs-zh-light.png", false);
+
+  // 2. 中文·日间：打开证据与人工改类抽屉
+  await page.getByRole("button", { name: "定位证据" }).first().click();
+  await expect(page.getByText("问题起点")).toBeVisible();
+  await saveScreenshot(page, info, "02-evidence-drawer-zh-light.png", false);
+  await page.keyboard.press("Escape");
+
+  // 3. 中文·日间：评测 → 运行筛查批次详情页（KPI + 分类分布 + 原因与证据）
+  await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
+  await expect(page.getByText("问题分类分布")).toBeVisible();
+  await saveScreenshot(page, info, "03-batch-detail-zh-light.png", true);
+
+  // 4. 切换为英文·日间：筛查配置抽屉（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
+  await page.goto("/admin/evaluations/screening");
+  await page.getByRole("button", { name: "EN" }).click();
+  await expect(page.getByRole("heading", { name: "Run screening" })).toBeVisible();
+  await page.getByRole("button", { name: "Screening settings" }).click();
+  await expect(page.getByText("External data disclosure")).toBeVisible();
+  await saveScreenshot(page, info, "04-settings-en-light.png", false);
+  await page.keyboard.press("Escape");
+
+  // 5. 英文·夜间（Neutral Graphite）：运行筛查批次结果页
+  await page.locator("select.platform-theme-toggle").selectOption("dark");
+  await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
+  await expect(page.getByText("Category breakdown")).toBeVisible();
+  await saveScreenshot(page, info, "05-batch-detail-en-dark.png", false);
+});

@@ -13,6 +13,7 @@ import {
   screeningReasonText,
 } from "@hoox/admin-control";
 import type {
+  RunScreeningCategory,
   RunScreeningDetail,
   RunScreeningPageQuery,
   RunScreeningReview,
@@ -55,6 +56,7 @@ type BatchRow = {
   issues: number;
   failed: number;
   input_tokens: number;
+  category_counts: Partial<Record<RunScreeningCategory, number>> | null;
 };
 
 export function projectRunScreening(row: ResultRow | undefined): RunScreeningDetail | undefined {
@@ -118,10 +120,11 @@ function batchView(row: BatchRow) {
     failed: row.failed,
     cancelled: row.cancelled + (row.cancelled_at ? row.queued : 0),
     inputTokens: row.input_tokens,
+    ...(row.category_counts ? { categoryCounts: row.category_counts } : {}),
   } as const;
 }
 
-const batchProjection = `SELECT batch.*,stats.* FROM run_screening_batches batch CROSS JOIN LATERAL (
+const batchProjection = `SELECT batch.*,stats.*,cats.category_counts FROM run_screening_batches batch CROSS JOIN LATERAL (
   SELECT count(*)::int AS total, count(*) FILTER (WHERE result.state='queued')::int AS queued,
          count(*) FILTER (WHERE result.state='cancelled')::int AS cancelled,
          count(*) FILTER (WHERE result.state='processing')::int AS processing,
@@ -131,7 +134,15 @@ const batchProjection = `SELECT batch.*,stats.* FROM run_screening_batches batch
          COALESCE(sum(result.input_tokens),0)::float8 AS input_tokens
     FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
    WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
-) stats`;
+) stats CROSS JOIN LATERAL (
+  SELECT COALESCE(jsonb_object_agg(cat, cnt), '{}'::jsonb) AS category_counts FROM (
+    SELECT COALESCE(result.review->>'category', result.machine->>'category') AS cat, count(*)::int AS cnt
+      FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
+     WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
+       AND COALESCE(result.review->>'category', result.machine->>'category') IS NOT NULL
+     GROUP BY 1
+  ) grouped
+) cats`;
 
 const matchRuns = `FROM admin_run_screening_terminal_runs run
   WHERE run.tenant_id=$1 AND run.created_at >= $2 AND run.created_at <= $3
@@ -399,17 +410,78 @@ export class PgRunScreeningRepository {
       const batch = await this.getBatchInside(client, tenantId, batchId);
       const limit = query.limit ?? 50;
       const rows = (
-        await client.query<ResultRow & { run_id: string }>(
-          `SELECT result.run_id,result.state,result.machine,result.review
-        FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
+        await client.query<
+          ResultRow & {
+            run_id: string;
+            thread_title: string | null;
+            user_input: string | null;
+            user_email: string | null;
+            user_display_name: string | null;
+            agent_display_name: string | null;
+            agent_definition_id: string | null;
+            agent_revision_id: string | null;
+            run_status: string | null;
+            run_origin: string | null;
+            run_created_at: Date | string | null;
+          }
+        >(
+          `SELECT result.run_id,result.state,result.machine,result.review,
+                  directory.thread_title,directory.user_input,directory.user_email,
+                  directory.user_display_name,directory.agent_display_name,
+                  directory.agent_definition_id,directory.agent_revision_id,
+                  directory.status AS run_status,directory.origin AS run_origin,
+                  directory.created_at AS run_created_at
+        FROM run_screening_batch_runs item
+        JOIN run_screening_results result USING (tenant_id,run_id)
+        LEFT JOIN admin_run_directory directory
+          ON directory.tenant_id=item.tenant_id AND directory.run_id=item.run_id
         WHERE item.tenant_id=$1 AND item.batch_id=$2 AND ($3::text IS NULL OR item.run_id>$3)
         ORDER BY item.run_id LIMIT $4`,
           [tenantId, batch.id, query.cursor ?? null, limit + 1],
         )
       ).rows;
-      const items = rows
-        .slice(0, limit)
-        .map((row) => ({ runId: row.run_id, screening: requireRow(projectRunScreening(row)) }));
+      const pageRows = rows.slice(0, limit);
+      if (pageRows.some((row) => row.user_input !== null || row.thread_title)) {
+        await client.query(
+          `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary,returned_run_count)
+           VALUES($1,$2,$3,'*',NULL,$4::jsonb,$5)`,
+          [
+            randomUUID(),
+            actor,
+            tenantId,
+            JSON.stringify({ reason: "run_screening_results", batchId: batch.id }),
+            pageRows.length,
+          ],
+        );
+      }
+      const items = pageRows.map((row) => {
+        const createdAt =
+          row.run_created_at instanceof Date
+            ? row.run_created_at.toISOString()
+            : typeof row.run_created_at === "string"
+              ? new Date(row.run_created_at).toISOString()
+              : undefined;
+        return {
+          runId: row.run_id,
+          screening: requireRow(projectRunScreening(row)),
+          ...(row.run_status !== null && createdAt !== undefined
+            ? {
+                run: {
+                  threadTitle: row.thread_title ?? "",
+                  ...(row.user_input ? { userInput: row.user_input } : {}),
+                  ...(row.user_email ? { userEmail: row.user_email } : {}),
+                  ...(row.user_display_name ? { userDisplayName: row.user_display_name } : {}),
+                  ...(row.agent_display_name ? { agentDisplayName: row.agent_display_name } : {}),
+                  agentDefinitionId: row.agent_definition_id,
+                  agentRevisionId: row.agent_revision_id,
+                  status: row.run_status,
+                  origin: row.run_origin,
+                  createdAt,
+                },
+              }
+            : {}),
+        };
+      });
       return { items, ...(rows.length > limit ? { nextCursor: items.at(-1)?.runId } : {}) };
     });
   }

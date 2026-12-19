@@ -1,6 +1,11 @@
 import { legacy } from "./i18n/message.js";
 import type { InternalTrajectoryEventV1 } from "@hoox/trajectory";
-import type { RunFeedbackDto } from "@hoox/protocol";
+import type {
+  RunFeedbackDto,
+  RunScreeningDetail,
+  RunScreeningFilters,
+  RunScreeningSummary,
+} from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 
@@ -54,6 +59,7 @@ export interface RunSummaryDto {
   readonly failedToolCalls: number;
   readonly errorCount: number;
   readonly usage: RunUsageDto;
+  readonly screening?: RunScreeningSummary;
 }
 
 export interface RunAttemptDto {
@@ -100,9 +106,10 @@ export interface RunPageDto {
 }
 
 export interface RunDetailDto {
-  readonly run: RunSummaryDto & {
+  readonly run: Omit<RunSummaryDto, "screening"> & {
     readonly attempts: readonly RunAttemptDto[];
     readonly feedback?: readonly RunFeedbackDto[];
+    readonly screening?: RunScreeningDetail;
   };
   readonly attemptId?: string;
   readonly timeline: RunTimelineDto;
@@ -169,7 +176,7 @@ export interface RunContentDto extends RunDetailDto {
   readonly auditId: string;
 }
 
-export interface RunListFilters {
+export interface RunListFilters extends RunScreeningFilters {
   readonly tenantId?: string;
   readonly status?: RunStatus;
   readonly createdFrom?: string;

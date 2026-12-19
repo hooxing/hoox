@@ -1,0 +1,333 @@
+import type { RunScreeningEstimate, RunScreeningSettings } from "@hoox/protocol";
+import { Alert, Button, Drawer, Input, Radio, Select, Space, Spin, Switch } from "antd";
+import { useEffect, useMemo, useState } from "react";
+import { adminErrorMessage } from "./admin-error-message.js";
+import { localeOf, useAdminCopy } from "./i18n/copy.js";
+import type { RunScreeningApiContract } from "./run-screening-api.js";
+import { formatScreeningCostUsd, formatScreeningTokens } from "./run-screening-catalog.js";
+
+export interface ScreeningAgentOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface RunScreeningSettingsDrawerProps {
+  readonly open: boolean;
+  readonly tenantId: string | undefined;
+  readonly workspaceName?: string | undefined;
+  readonly api: RunScreeningApiContract;
+  readonly agentOptions: readonly ScreeningAgentOption[];
+  readonly onClose: () => void;
+  readonly onSaved: (settings: RunScreeningSettings) => void;
+}
+
+export function RunScreeningSettingsDrawer({
+  open,
+  tenantId,
+  workspaceName,
+  api,
+  agentOptions,
+  onClose,
+  onSaved,
+}: RunScreeningSettingsDrawerProps) {
+  const { t } = useAdminCopy();
+  const locale = localeOf(t);
+  const [settings, setSettings] = useState<RunScreeningSettings>();
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [clearKey, setClearKey] = useState(false);
+  const [autoEnabled, setAutoEnabled] = useState(false);
+  const [autoScopeMode, setAutoScopeMode] = useState<"all" | "selected">("all");
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+
+  const [estimate, setEstimate] = useState<RunScreeningEstimate>();
+  const [estimating, setEstimating] = useState(false);
+
+  useEffect(() => {
+    if (!open || !tenantId) return;
+    let active = true;
+    setLoading(true);
+    setError(undefined);
+    setApiKeyInput("");
+    setClearKey(false);
+    void api
+      .getSettings(tenantId)
+      .then((loaded) => {
+        if (!active) return;
+        setSettings(loaded);
+        setAutoEnabled(loaded.automatic.enabled);
+        setAutoScopeMode(loaded.automatic.agentDefinitionIds.length > 0 ? "selected" : "all");
+        setSelectedAgentIds([...loaded.automatic.agentDefinitionIds]);
+      })
+      .catch((caught) => {
+        if (active) setError(adminErrorMessage(caught, t));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, open, t, tenantId]);
+
+  const effectiveAgentIds = useMemo(
+    () => (autoScopeMode === "selected" ? selectedAgentIds : []),
+    [autoScopeMode, selectedAgentIds],
+  );
+
+  // 开启或查看全量筛查配置时，用近 7 天真实运行量估算每 7 天和每 30 天费用。
+  useEffect(() => {
+    if (!open || !tenantId || loading) return;
+    let active = true;
+    setEstimating(true);
+    const now = new Date();
+    const from = new Date(now.getTime() - 7 * 24 * 3_600_000);
+    void api
+      .preview({
+        tenantId,
+        createdFrom: from.toISOString(),
+        createdTo: now.toISOString(),
+        selection: "all",
+        ...(effectiveAgentIds.length > 0 ? { agentDefinitionIds: effectiveAgentIds } : {}),
+      })
+      .then((preview) => {
+        if (active) setEstimate(preview);
+      })
+      .catch(() => {
+        if (active) setEstimate(undefined);
+      })
+      .finally(() => {
+        if (active) setEstimating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, effectiveAgentIds, loading, open, tenantId]);
+
+  const trimmedKey = apiKeyInput.trim();
+  const willHaveKey = clearKey ? false : Boolean(settings?.credentialConfigured || trimmedKey);
+  const disclosureText =
+    (locale === "en" ? settings?.disclosure.en : settings?.disclosure.zh) ||
+    t("screeningDisclosureFallback");
+
+  async function handleSave() {
+    if (!tenantId) return;
+    setSaving(true);
+    setError(undefined);
+    try {
+      const nextAutomaticEnabled = willHaveKey ? autoEnabled : false;
+      const updated = await api.saveSettings(tenantId, {
+        ...(clearKey ? { apiKey: null } : trimmedKey ? { apiKey: trimmedKey } : {}),
+        automatic: {
+          enabled: nextAutomaticEnabled,
+          agentDefinitionIds: nextAutomaticEnabled ? effectiveAgentIds : [],
+        },
+      });
+      setSettings(updated);
+      setApiKeyInput("");
+      setClearKey(false);
+      onSaved(updated);
+      onClose();
+    } catch (caught) {
+      setError(adminErrorMessage(caught, t));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const weeklyRuns = estimate?.matchedRuns ?? 0;
+  const dailyRuns = weeklyRuns > 0 ? Math.max(1, Math.round(weeklyRuns / 7)) : 0;
+  const weeklyCost = estimate?.estimatedCostUsd ?? 0;
+  const monthlyCost = weeklyCost * (30 / 7);
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={t("screeningSettingsTitle")}
+      size="large"
+      destroyOnHidden
+      footer={
+        <div className="screening-drawer-foot">
+          <span className="screening-form-hint">{workspaceName ?? ""}</span>
+          <Space>
+            <Button onClick={onClose}>{t("cancel")}</Button>
+            <Button
+              type="primary"
+              loading={saving}
+              disabled={!tenantId || loading}
+              onClick={() => void handleSave()}
+            >
+              {t("screeningSaveSettingsBtn")}
+            </Button>
+          </Space>
+        </div>
+      }
+    >
+      {loading ? (
+        <div className="eval-redesign-state">
+          <Spin />
+        </div>
+      ) : (
+        <div className="screening-drawer-stack">
+          <p className="screening-form-hint">{t("screeningSettingsDesc")}</p>
+          {error && <Alert type="error" showIcon title={error} />}
+
+          <section className="screening-settings-section">
+            <div className="screening-auto-row">
+              <h3>{t("screeningKeySectionTitle")}</h3>
+              <span
+                className={`screening-pill ${
+                  settings?.credentialConfigured && !clearKey ? "is-lime" : "is-muted"
+                }`}
+              >
+                {settings?.credentialConfigured && !clearKey
+                  ? t("screeningApiKeyConfigured")
+                  : t("screeningApiKeyMissing")}
+              </span>
+            </div>
+
+            <div className="screening-disclosure-box" role="note">
+              <strong>{t("screeningDisclosureTitle")}</strong>
+              <span>{disclosureText}</span>
+            </div>
+
+            {clearKey ? (
+              <div className="screening-drawer-stack">
+                <Alert type="warning" showIcon title={t("screeningKeyClearedNote")} />
+                <div>
+                  <Button size="small" onClick={() => setClearKey(false)}>
+                    {t("screeningKeyUndoClearBtn")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="screening-form-field">
+                <Input.Password
+                  aria-label={t("screeningKeySectionTitle")}
+                  value={apiKeyInput}
+                  autoComplete="new-password"
+                  placeholder={
+                    settings?.credentialConfigured
+                      ? t("screeningKeyPlaceholderReplace")
+                      : t("screeningKeyPlaceholderNew")
+                  }
+                  onChange={(event) => setApiKeyInput(event.target.value)}
+                />
+                <div className="screening-auto-row">
+                  <p className="screening-form-hint">{t("screeningKeyOptionalNote")}</p>
+                  {settings?.credentialConfigured && (
+                    <Button
+                      size="small"
+                      danger
+                      onClick={() => {
+                        setClearKey(true);
+                        setApiKeyInput("");
+                        setAutoEnabled(false);
+                      }}
+                    >
+                      {t("screeningKeyClearBtn")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="screening-settings-section">
+            <div className="screening-auto-row">
+              <div>
+                <h3>{t("screeningAutoSectionTitle")}</h3>
+                <p className="screening-form-hint">{t("screeningAutoSwitchLabel")}</p>
+              </div>
+              <Switch
+                aria-label={t("screeningAutoSectionTitle")}
+                checked={willHaveKey && autoEnabled}
+                disabled={!willHaveKey}
+                onChange={(checked) => setAutoEnabled(checked)}
+              />
+            </div>
+
+            {!willHaveKey && <Alert type="info" showIcon title={t("screeningAutoRequiresKey")} />}
+
+            {willHaveKey && (
+              <>
+                <div className="screening-form-field">
+                  <span className="screening-form-label">{t("screeningAutoScopeLabel")}</span>
+                  <Radio.Group
+                    value={autoScopeMode}
+                    onChange={(event) => {
+                      const next = event.target.value as "all" | "selected";
+                      setAutoScopeMode(next);
+                      if (next === "all") setSelectedAgentIds([]);
+                    }}
+                    options={[
+                      { value: "all", label: t("screeningAutoScopeAll") },
+                      { value: "selected", label: t("screeningAutoScopeSelected") },
+                    ]}
+                  />
+                </div>
+
+                {autoScopeMode === "selected" && (
+                  <div className="screening-form-field">
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      showSearch={{ optionFilterProp: "label" }}
+                      virtual={false}
+                      placeholder={t("screeningFieldAgents")}
+                      value={selectedAgentIds}
+                      onChange={(values) => setSelectedAgentIds(values)}
+                      options={agentOptions.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                    />
+                  </div>
+                )}
+
+                <div className="screening-form-field">
+                  <span className="screening-form-label">{t("screeningAutoCostTitle")}</span>
+                  {estimating ? (
+                    <p className="screening-form-hint">{t("screeningEstimateLoading")}</p>
+                  ) : estimate && weeklyRuns > 0 ? (
+                    <>
+                      <div className="screening-estimate-grid">
+                        <div>
+                          <small>{t("screeningEstimateMatched")}</small>
+                          <strong>{weeklyRuns.toLocaleString(locale)}</strong>
+                        </div>
+                        <div>
+                          <small>{t("screeningEstimateTokens")}</small>
+                          <strong>{formatScreeningTokens(estimate.estimatedInputTokens, t)}</strong>
+                        </div>
+                        <div>
+                          <small>{t("screeningEstimateCost")}</small>
+                          <strong>{formatScreeningCostUsd(weeklyCost)} / 7d</strong>
+                        </div>
+                      </div>
+                      <p className="screening-form-hint">
+                        {t(
+                          "screeningAutoCostSummary",
+                          weeklyRuns.toLocaleString(locale),
+                          dailyRuns.toLocaleString(locale),
+                          formatScreeningCostUsd(weeklyCost),
+                          formatScreeningCostUsd(monthlyCost),
+                        )}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="screening-form-hint">{t("screeningAutoCostZero")}</p>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+    </Drawer>
+  );
+}

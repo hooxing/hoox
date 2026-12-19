@@ -159,6 +159,39 @@ export const RunScreeningReviewSchema = Type.Object(
   },
   strict,
 );
+const RunScreeningCategoryCountsSchema = Type.Partial(
+  Type.Object(
+    {
+      model: count,
+      instructions: count,
+      skill: count,
+      tool: count,
+      sandbox: count,
+      context_memory: count,
+      user_input: count,
+      external: count,
+      other: count,
+      insufficient_evidence: count,
+      no_issue: count,
+    },
+    strict,
+  ),
+);
+const RunScreeningRunContextSchema = Type.Object(
+  {
+    threadTitle: Type.String(),
+    userInput: Type.Optional(Type.String()),
+    userEmail: Type.Optional(Type.String()),
+    userDisplayName: Type.Optional(Type.String()),
+    agentDisplayName: Type.Optional(Type.String()),
+    agentDefinitionId: Type.Union([Type.String(), Type.Null()]),
+    agentRevisionId: Type.Union([Type.String(), Type.Null()]),
+    status: Type.String(),
+    origin: Type.Union([Type.String(), Type.Null()]),
+    createdAt: IsoTimestampSchema,
+  },
+  strict,
+);
 export const RunScreeningBatchSchema = Type.Object(
   {
     id,
@@ -172,12 +205,22 @@ export const RunScreeningBatchSchema = Type.Object(
     failed: count,
     cancelled: count,
     inputTokens: count,
+    categoryCounts: Type.Optional(RunScreeningCategoryCountsSchema),
   },
   strict,
 );
 export const RunScreeningResultPageSchema = Type.Object(
   {
-    items: Type.Array(Type.Object({ runId: id, screening: RunScreeningDetailSchema }, strict)),
+    items: Type.Array(
+      Type.Object(
+        {
+          runId: id,
+          screening: RunScreeningDetailSchema,
+          run: Type.Optional(RunScreeningRunContextSchema),
+        },
+        strict,
+      ),
+    ),
     nextCursor: Type.Optional(id),
   },
   strict,
@@ -209,4 +252,9 @@ export type RunScreeningDetail = Static<typeof RunScreeningDetailSchema>;
 export type RunScreeningScope = Static<typeof RunScreeningScopeSchema>;
 export type RunScreeningSettingsWrite = Static<typeof RunScreeningSettingsWriteSchema>;
 export type RunScreeningReview = Static<typeof RunScreeningReviewSchema>;
+export type RunScreeningBatch = Static<typeof RunScreeningBatchSchema>;
+export type RunScreeningBatchPage = Static<typeof RunScreeningBatchPageSchema>;
+export type RunScreeningEstimate = Static<typeof RunScreeningEstimateSchema>;
+export type RunScreeningResultPage = Static<typeof RunScreeningResultPageSchema>;
+export type RunScreeningSettings = Static<typeof RunScreeningSettingsSchema>;
 export type RunScreeningPageQuery = Static<typeof RunScreeningPageQuerySchema>;

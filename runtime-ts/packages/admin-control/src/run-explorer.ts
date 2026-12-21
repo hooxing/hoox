@@ -126,6 +126,7 @@ export interface RunExplorerPage {
   readonly items: readonly RunExplorerSummary[];
   readonly nextCursor?: string;
   readonly contentAccess: boolean;
+  readonly qualityCoverage?: { readonly judged: number; readonly unjudged: number };
 }
 
 export interface RunExplorerDetail {
@@ -162,6 +163,9 @@ export interface RunExplorerRepository {
       };
     },
   ): Promise<readonly RunExplorerSummary[]>;
+  readQualityCoverage?(
+    input: Parameters<RunExplorerRepository["listRuns"]>[0],
+  ): Promise<NonNullable<RunExplorerPage["qualityCoverage"]>>;
   getRun(input: {
     readonly actorUserId: string;
     readonly tenantId: string;
@@ -365,7 +369,7 @@ export class RunExplorerService {
         screeningMetric !== undefined)
     )
       throw new RunExplorerError("NOT_AUTHORIZED");
-    const rows = await this.repository.listRuns({
+    const input: Parameters<RunExplorerRepository["listRuns"]>[0] = {
       actorUserId,
       ...(tenantId === undefined ? {} : { tenantId }),
       ...(query.status === undefined ? {} : { status: query.status }),
@@ -404,7 +408,12 @@ export class RunExplorerService {
               },
             },
           }),
-    });
+    };
+    const rows = await this.repository.listRuns(input);
+    const qualityCoverage =
+      rows.length === 0 && screeningMetric && auditId && !query.cursor
+        ? await this.repository.readQualityCoverage?.(input)
+        : undefined;
     const items = rows
       .slice(0, limit)
       .map((run) => (capabilities.includes("run_content.read") ? run : redactRunInput(run)));
@@ -421,6 +430,7 @@ export class RunExplorerService {
           }
         : {}),
       contentAccess: capabilities.includes("run_content.read"),
+      ...(qualityCoverage ? { qualityCoverage } : {}),
     });
   }
 

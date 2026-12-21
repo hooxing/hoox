@@ -1,12 +1,14 @@
 import type {
   RunScreeningCoverageSource,
+  RunScreeningAssessment,
   RunScreeningMetrics,
   RunScreeningProfile,
 } from "@hoox/protocol";
 import { redactProbeMessage } from "@hoox/process-runtime";
+import type { ScreeningJudgments } from "./run-screening-assessment.js";
 import type { ScreeningEvidence, ScreeningEvent } from "./run-screening.js";
 
-export const fullScreeningVersion = "full-context-v1";
+export const fullScreeningVersion = "full-context-v2";
 export const fullScreeningEstimatedTokens = 24_000;
 
 export const defaultScreeningProfile: RunScreeningProfile = {
@@ -73,7 +75,7 @@ export const fullQuestions = {
     },
   ),
   completed: binary(
-    "Did the user receive all mandatory usable results? Exclude work merely promised, unverified claims of action, and attempts that did not deliver.",
+    "Use completionEvidence and the user request. Did the user receive the required answer or artifact? Distinguish a verified publication from verifiable file contents. For an answer-only task, judge the visible answer even if some unrelated evidence is missing. Exclude promises without delivery.",
   ),
   completeness: score("How much of the required result did the user actually receive?", [
     "No core progress",
@@ -134,15 +136,15 @@ export const fullQuestions = {
     },
   ),
   outcome_evidence: choices(
-    "Which timeline event is the strongest evidence for the actual outcome, constraint or factual conflict? Choose none if no event supports the outcome.",
+    "Which timeline event best establishes whether the user received the requested result? Look first at completionEvidence: the final reply for an answer-only task, publication receipts for a deliverable, and a failed or interrupted step for an unmet action. Choose none only if no supplied event supports this outcome.",
     evidenceOptions,
   ),
   evidence: choices(
-    "Which timeline event directly supports the cause of an unresolved issue? Choose none for expected errors, recovered errors or missing evidence.",
+    "If there is an unresolved problem, select the event that directly establishes its cause. If there is no problem, select a tool return that independently supports the important facts. Choose none if the evidence is absent.",
     evidenceOptions,
   ),
   better_path: binary(
-    "Do the supplied historical capabilities, permissions and steps support a specific improvement while preserving the required result and validation? Unproven alternatives are not sufficient.",
+    "Is a concrete improvement visible in the recorded actions, such as a repeated failed call or duplicate publication? A shorter sequence must preserve the required result, permissions, and checks. Require knowledge of alternative capabilities only when recommending an alternative tool or Skill.",
   ),
   better_path_step: choices(
     "Which nonempty timeline event is the earliest actionable decision point for a credible improvement under the supplied constraints?",
@@ -243,16 +245,26 @@ export function prepareFullScreening(evidence: ScreeningEvidence, key: string) {
   const byteLimit = evidence.profile?.includeFiles ? 202_000 : 228_000;
   const missing = new Set(evidence.full?.missing);
   const reduced = new Set(evidence.full?.reduced);
+  type Cause = NonNullable<NonNullable<RunScreeningAssessment["coverage"]>["causes"]>[number];
+  const causes = new Map<string, Cause>();
+  const mark = (source: RunScreeningCoverageSource, reason: Cause["reason"]) =>
+    causes.set(`${source}:${reason}`, { source, reason });
+  for (const source of missing) mark(source, "unavailable");
+  for (const source of reduced) mark(source, "collection_limit");
   const redact = evidence.profile?.redact ?? true;
   const protect = (text: string) =>
     protectScreeningText(text, key, redact, evidence.platformSecrets);
   const fit = (text: string, limit: number, source: RunScreeningCoverageSource) => {
     if (limit <= 70) {
       reduced.add(source);
+      mark(source, "input_limit");
       return "";
     }
     const clipped = shrink(text, limit);
-    if (clipped !== text) reduced.add(source);
+    if (clipped !== text) {
+      reduced.add(source);
+      mark(source, "input_limit");
+    }
     return clipped;
   };
   const events = evidence.events.slice(0, 24);
@@ -271,18 +283,50 @@ export function prepareFullScreening(evidence: ScreeningEvidence, key: string) {
           type: protect(event.type).slice(0, 100),
           ...(event.name ? { name: protect(event.name).slice(0, 128) } : {}),
           ...(event.code ? { code: protect(event.code).slice(0, 128) } : {}),
+          ...(event.toolResultAvailable ? { toolResultAvailable: true } : {}),
         },
       ]),
     ),
+    completionEvidence: {
+      finalReply: events
+        .map((event, index) => (event.type === "message.completed" ? `event_${index + 1}` : null))
+        .filter(Boolean),
+      published: events
+        .map((event, index) =>
+          event.type === "tool_success" && event.name === "deliver_file"
+            ? `event_${index + 1}`
+            : null,
+        )
+        .filter(Boolean),
+      unsuccessfulSteps: events
+        .map((event, index) =>
+          event.type === "tool_error" || event.type === "attempt_failed"
+            ? `event_${index + 1}`
+            : null,
+        )
+        .filter(Boolean),
+      publishedDeliverables:
+        evidence.fileFacts?.filter((file) => file.role === "deliverable" && file.published)
+          .length ?? 0,
+    },
     sections: [] as ScreeningSection[],
     coverage: {
       missing: [] as RunScreeningCoverageSource[],
       reduced: [] as RunScreeningCoverageSource[],
     },
   };
-  if (!input.userInput || !input.finalReply) missing.add("turn");
-  if (input.replyIncomplete) reduced.add("turn");
-  if (evidence.events.length > events.length) reduced.add("attempts");
+  if (!input.userInput || !input.finalReply) {
+    missing.add("turn");
+    mark("turn", "unavailable");
+  }
+  if (input.replyIncomplete) {
+    reduced.add("turn");
+    mark("turn", "reply_incomplete");
+  }
+  if (evidence.events.length > events.length) {
+    reduced.add("attempts");
+    mark("attempts", "collection_limit");
+  }
   let remaining = byteLimit - Buffer.byteLength(JSON.stringify(input)) - 2000;
   const sections = evidence.full?.sections ?? [];
   for (const [index, section] of sections.entries()) {
@@ -295,13 +339,18 @@ export function prepareFullScreening(evidence: ScreeningEvidence, key: string) {
     const serializedBytes = Buffer.byteLength(JSON.stringify(value)) + 1;
     if (serializedBytes > remaining) {
       reduced.add(section.source);
+      mark(section.source, "input_limit");
       continue;
     }
     input.sections.push(value);
     remaining -= serializedBytes;
   }
   input.coverage = { missing: [...missing], reduced: [...reduced] };
-  return { input: JSON.stringify(input), events, coverage: input.coverage };
+  return {
+    input: JSON.stringify(input),
+    events,
+    coverage: { ...input.coverage, causes: [...causes.values()] },
+  };
 }
 
 function answer(value: unknown): Record<string, unknown> {
@@ -357,90 +406,201 @@ export function readFullMetrics(
     value: unknown,
     options: Record<string, string>,
   ) => { key: string; confidence: number } | undefined,
-): RunScreeningMetrics {
-  const winner = <T extends Record<string, string>>(value: unknown, options: T) => {
-    const selected = pick(value, options);
-    return selected && selected.confidence >= 0.6 ? (selected.key as keyof T) : undefined;
-  };
-  const verifiability = winner(answers.verifiable, fullQuestions.verifiable.criteria);
-  const expected = winner(answers.expected, fullQuestions.expected.criteria);
-  const constraints = winner(answers.constraints, fullQuestions.constraints.criteria);
-  const facts = winner(answers.facts, fullQuestions.facts.criteria);
-  const failureStage = winner(answers.failure_stage, fullQuestions.failure_stage.criteria);
-  const improvementKind = winner(answers.better_path_kind, fullQuestions.better_path_kind.criteria);
+): { metrics: RunScreeningMetrics; judgments: ScreeningJudgments } {
   const { coverage } = prepared;
+  const judgments: ScreeningJudgments = {};
   const hasGap = (...sources: RunScreeningCoverageSource[]) =>
     sources.some(
       (source) => coverage.missing.includes(source) || coverage.reduced.includes(source),
     );
-  const resolve = (raw: unknown): Pick<ScreeningEvent, "attemptId" | "sequence"> | undefined => {
-    const slot = winner(raw, evidenceOptions);
-    const event = slot && prepared.events[Object.keys(fullSlots).indexOf(slot)];
-    return event ? { attemptId: event.attemptId, sequence: event.sequence } : undefined;
+  const choose = <T extends Record<string, string>>(
+    question: keyof typeof fullQuestions,
+    options: T,
+  ) => {
+    const choice = pick(answers[question], options);
+    judgments[question] = {
+      state:
+        !choice || choice.key === "insufficient"
+          ? "insufficient_evidence"
+          : choice.key === "irrelevant"
+            ? "not_applicable"
+            : choice.confidence < 0.6
+              ? "below_threshold"
+              : "accepted",
+    };
+    return judgments[question]?.state === "accepted" ? (choice?.key as keyof T) : undefined;
   };
-  const outcomeEvidence = resolve(answers.outcome_evidence);
-  const improvementEvidence = resolve(answers.better_path_step);
+  const resolve = (question: "outcome_evidence" | "better_path_step") => {
+    const slot = choose(question, evidenceOptions);
+    const event = slot && prepared.events[Object.keys(fullSlots).indexOf(slot)];
+    if (!event) {
+      if (slot) judgments[question] = { state: "insufficient_evidence" };
+      return undefined;
+    }
+    const reference = { attemptId: event.attemptId, sequence: event.sequence };
+    judgments[question] = { state: "accepted", evidence: reference };
+    return reference;
+  };
+  const evidenceRef = (event: ScreeningEvent | undefined) =>
+    event ? { attemptId: event.attemptId, sequence: event.sequence } : undefined;
+  const score = (
+    question: "completeness" | "quality" | "efficiency",
+    eligible: boolean,
+    inapplicable = false,
+  ) => {
+    const value = eligible ? numericScore(answers[question]) : undefined;
+    const confidence = answer(answers[question]).confidence;
+    judgments[question] = {
+      state: value
+        ? "accepted"
+        : inapplicable
+          ? "not_applicable"
+          : eligible && probability(confidence) && confidence < 0.55
+            ? "below_threshold"
+            : "insufficient_evidence",
+    };
+    return value;
+  };
+
+  const verifiability = choose("verifiable", fullQuestions.verifiable.criteria);
+  const expected = choose("expected", fullQuestions.expected.criteria);
+  const constraints = choose("constraints", fullQuestions.constraints.criteria);
+  const facts = choose("facts", fullQuestions.facts.criteria);
+  const failureStage = choose("failure_stage", fullQuestions.failure_stage.criteria);
+  const improvementKind = choose("better_path_kind", fullQuestions.better_path_kind.criteria);
+  const chosenOutcome = resolve("outcome_evidence");
+  const improvementEvidence = resolve("better_path_step");
+
+  // 完成度只核对本轮的可交付证据，整条历史可核验性是独立问题。
+  const finalReply = evidenceRef(
+    prepared.events.findLast((event) => event.type === "message.completed"),
+  );
+  const publication = evidenceRef(
+    prepared.events.findLast(
+      (event) => event.type === "tool_success" && event.name === "deliver_file",
+    ),
+  );
+  const outcomeEvidence = chosenOutcome ?? publication ?? finalReply;
+  const hasTool = evidence.events.some((event) => event.type.startsWith("tool_"));
+  const assessDelivery =
+    expected === "deliver" &&
+    Boolean(outcomeEvidence) &&
+    !hasGap("turn", "attempts") &&
+    (!hasTool || !hasGap("tools") || publication !== undefined);
+  const notDelivery = !!expected && expected !== "deliver" && expected !== "insufficient";
   const completeProbability = binaryProbability(answers.completed);
-  const completeness = numericScore(answers.completeness);
-  const replyQuality = numericScore(answers.quality);
-  const toolEfficiency = numericScore(answers.efficiency);
+  const completed =
+    assessDelivery &&
+    completeProbability !== undefined &&
+    (completeProbability >= 0.78 || completeProbability <= 0.22)
+      ? completeProbability >= 0.78
+      : undefined;
+  judgments.completed =
+    completed !== undefined && outcomeEvidence
+      ? { state: "accepted", evidence: outcomeEvidence }
+      : {
+          state: notDelivery
+            ? "not_applicable"
+            : assessDelivery && completeProbability !== undefined
+              ? "below_threshold"
+              : "insufficient_evidence",
+        };
+  const completeness = score("completeness", assessDelivery, notDelivery);
+  const replyQuality = score(
+    "quality",
+    !!evidence.reply && !hasGap("turn"),
+    !evidence.reply && notDelivery,
+  );
+  const toolEfficiency = score(
+    "efficiency",
+    hasTool && !hasGap("tools", "attempts"),
+    !hasTool && !hasGap("tools"),
+  );
+  const factSlots = prepared.events.filter((event) => event.toolResultAvailable);
+  const selectedSource = pick(answers.evidence, evidenceOptions);
+  const selectedEvent =
+    selectedSource && selectedSource.confidence >= 0.55
+      ? prepared.events[Object.keys(fullSlots).indexOf(selectedSource.key)]
+      : undefined;
+  const factSource = evidenceRef(
+    selectedEvent?.toolResultAvailable
+      ? selectedEvent
+      : factSlots.length === 1
+        ? factSlots[0]
+        : undefined,
+  );
+  const factEvidence = facts === "unsupported" ? finalReply : (factSource ?? publication);
+  const usableFacts =
+    facts &&
+    facts !== "irrelevant" &&
+    facts !== "insufficient" &&
+    factEvidence &&
+    (facts === "conflict" || !hasGap("turn", "tools"));
+  if (usableFacts) judgments.facts = { state: "accepted", evidence: factEvidence };
+  else if (judgments.facts?.state === "accepted")
+    judgments.facts = { state: "insufficient_evidence" };
+  const usableConstraints =
+    constraints &&
+    constraints !== "irrelevant" &&
+    constraints !== "insufficient" &&
+    (constraints === "followed" ? !hasGap("turn", "history", "instructions") : outcomeEvidence);
+  if (!usableConstraints && judgments.constraints?.state === "accepted")
+    judgments.constraints = { state: "insufficient_evidence" };
+
   const betterPath = binaryProbability(answers.better_path);
-  const canAssessPath = !hasGap("turn", "tools", "instructions", "attempts", "skills", "history");
+  const canAssessPath =
+    !hasGap("turn", "tools", "attempts") &&
+    (improvementKind === "fewer_steps" || !hasGap("instructions", "skills"));
   const improvement =
     (betterPath ?? 0) >= 0.78 &&
     improvementEvidence &&
+    canAssessPath &&
     improvementKind &&
     improvementKind !== "none" &&
-    improvementKind !== "insufficient" &&
-    canAssessPath
+    improvementKind !== "insufficient"
       ? { kind: improvementKind, evidence: improvementEvidence }
       : undefined;
-  const assessDeliverable =
-    expected === "deliver" &&
-    verifiability === "verifiable" &&
-    !hasGap("turn", "history", "files", "attempts", "tools");
+  const noImprovement =
+    canAssessPath && betterPath !== undefined && betterPath <= 0.22 && improvementKind === "none";
+  judgments.better_path =
+    improvement || noImprovement
+      ? { state: "accepted" }
+      : {
+          state:
+            canAssessPath && betterPath !== undefined && betterPath > 0.22 && betterPath < 0.78
+              ? "below_threshold"
+              : "insufficient_evidence",
+        };
+  for (const question of ["better_path_kind", "better_path_step"] as const) {
+    if (noImprovement) judgments[question] = { state: "not_applicable" };
+    else if (improvement)
+      judgments[question] = { state: "accepted", evidence: improvement.evidence };
+    else if (judgments[question]?.state === "accepted")
+      judgments[question] = { state: "insufficient_evidence" };
+  }
+
   return {
-    questionSetVersion: fullScreeningVersion,
-    coverage,
-    ...(verifiability ? { verifiability } : {}),
-    ...(expected && expected !== "insufficient" ? { expectedOutcome: expected } : {}),
-    ...(assessDeliverable &&
-    outcomeEvidence &&
-    completeProbability !== undefined &&
-    (completeProbability >= 0.78 || completeProbability <= 0.22)
-      ? { completed: completeProbability >= 0.78 }
-      : {}),
-    ...(assessDeliverable && completeness ? { completeness } : {}),
-    ...(evidence.reply && !hasGap("turn") && replyQuality ? { replyQuality } : {}),
-    ...(constraints &&
-    constraints !== "irrelevant" &&
-    constraints !== "insufficient" &&
-    (constraints === "followed" ? !hasGap("turn", "history", "instructions") : outcomeEvidence)
-      ? { constraints }
-      : {}),
-    ...(facts &&
-    facts !== "irrelevant" &&
-    facts !== "insufficient" &&
-    outcomeEvidence &&
-    (facts === "conflict" || !hasGap("turn", "tools", "files"))
-      ? { facts }
-      : {}),
-    ...(evidence.events.some((event) => event.type.startsWith("tool_")) &&
-    !hasGap("tools", "attempts") &&
-    toolEfficiency
-      ? { toolEfficiency }
-      : {}),
-    ...(failureStage && failureStage !== "none" && failureStage !== "insufficient"
-      ? { failureStage }
-      : {}),
-    ...(outcomeEvidence ? { outcomeEvidence } : {}),
-    ...(improvement
-      ? { improvement, betterPath: true }
-      : canAssessPath &&
-          betterPath !== undefined &&
-          betterPath <= 0.22 &&
-          improvementKind === "none"
-        ? { betterPath: false }
+    judgments,
+    metrics: {
+      questionSetVersion: fullScreeningVersion,
+      coverage,
+      ...(verifiability ? { verifiability } : {}),
+      ...(expected && expected !== "insufficient" ? { expectedOutcome: expected } : {}),
+      ...(completed !== undefined ? { completed } : {}),
+      ...(completeness ? { completeness } : {}),
+      ...(replyQuality ? { replyQuality } : {}),
+      ...(usableConstraints ? { constraints } : {}),
+      ...(usableFacts ? { facts, factEvidence } : {}),
+      ...(toolEfficiency ? { toolEfficiency } : {}),
+      ...(failureStage && failureStage !== "none" && failureStage !== "insufficient"
+        ? { failureStage }
         : {}),
+      ...(outcomeEvidence ? { outcomeEvidence } : {}),
+      ...(improvement
+        ? { improvement, betterPath: true }
+        : noImprovement
+          ? { betterPath: false }
+          : {}),
+    },
   };
 }

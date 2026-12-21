@@ -8,6 +8,7 @@ import {
   type FullScreeningEvidence,
   fullScreeningEstimatedTokens,
   ruleScreening,
+  screeningAssessment,
   screeningStructuredText,
   type RunTrajectoryReaderPort,
   type ScreeningFile,
@@ -25,6 +26,7 @@ import type {
   RunScreeningCategory,
   RunScreeningCoverageSource,
   RunScreeningDetail,
+  RunScreeningFileFact,
   RunScreeningPageQuery,
   RunScreeningReview,
   RunScreeningScope,
@@ -87,6 +89,7 @@ type BatchRow = {
   failed: number;
   input_tokens: number;
   category_counts: Partial<Record<RunScreeningCategory, number>> | null;
+  historical_results: boolean;
 };
 
 const compatibleReason: Partial<
@@ -115,6 +118,13 @@ function storeRunScreening(
   // 回滚时旧进程仍能读取通用原因及失败码。
   return {
     ...result,
+    assessment:
+      result.assessment ??
+      screeningAssessment({
+        version: requestProfile?.mode === "full" ? "full-context-v2" : "summary-v1",
+        definitions: {},
+        skipped: result.source !== "decision",
+      }),
     ...(requestProfile ? { requestProfile } : {}),
     ...(reason ? { reason, diagnosticReason: result.reason } : {}),
     ...(failure ? { failure, decisionFailure: result.failure } : {}),
@@ -143,6 +153,7 @@ export function projectRunScreening(row: ResultRow | undefined): RunScreeningDet
     };
   }
   const evidence = row.review.evidence ?? row.machine?.evidence;
+  const failure = row.machine?.decisionFailure ?? row.machine?.failure;
   return {
     status,
     category: row.review.category,
@@ -153,6 +164,8 @@ export function projectRunScreening(row: ResultRow | undefined): RunScreeningDet
     ...(evidence ? { evidence } : {}),
     ...(row.machine?.candidates ? { candidates: row.machine.candidates } : {}),
     ...(row.machine?.metrics ? { metrics: row.machine.metrics } : {}),
+    ...(row.machine?.assessment ? { assessment: row.machine.assessment } : {}),
+    ...(failure ? { failure } : {}),
   };
 }
 
@@ -187,26 +200,45 @@ function batchView(row: BatchRow) {
     failed: row.failed,
     cancelled: row.cancelled + (row.cancelled_at ? row.queued : 0),
     inputTokens: row.input_tokens,
+    historicalResults: row.historical_results,
     ...(row.category_counts ? { categoryCounts: row.category_counts } : {}),
   } as const;
 }
 
+const batchResult = `
+  FROM run_screening_batch_runs item
+  JOIN run_screening_results result USING (tenant_id,run_id)
+  LEFT JOIN run_screening_decision_snapshots archived USING (tenant_id,batch_id,run_id)
+  CROSS JOIN LATERAL (
+    SELECT CASE WHEN archived.run_id IS NOT NULL THEN archived.decision->>'state'
+                WHEN item.request_profile IS NULL THEN result.state
+                WHEN result.state IN ('queued','processing') THEN result.state
+                ELSE 'queued' END AS state,
+           CASE WHEN archived.run_id IS NOT NULL THEN archived.decision->'machine'
+                WHEN item.request_profile IS NULL THEN result.machine END AS machine,
+           CASE WHEN archived.run_id IS NOT NULL THEN archived.decision->'review'
+                WHEN item.request_profile IS NULL THEN result.review END AS review,
+           CASE WHEN archived.run_id IS NOT NULL THEN archived.input_tokens
+                WHEN item.request_profile IS NULL THEN result.input_tokens ELSE 0 END AS input_tokens
+  ) frozen`;
+
 const batchProjection = `SELECT batch.*,stats.*,cats.category_counts FROM run_screening_batches batch CROSS JOIN LATERAL (
-  SELECT count(*)::int AS total, count(*) FILTER (WHERE result.state='queued')::int AS queued,
-         count(*) FILTER (WHERE result.state='cancelled')::int AS cancelled,
-         count(*) FILTER (WHERE result.state='processing')::int AS processing,
-         count(*) FILTER (WHERE result.state='done')::int AS processed,
-         count(*) FILTER (WHERE COALESCE(result.review->>'category', result.machine->>'category') NOT IN ('no_issue','insufficient_evidence'))::int AS issues,
-         count(*) FILTER (WHERE result.state='done' AND result.machine ? 'failure')::int AS failed,
-         COALESCE(sum(result.input_tokens),0)::float8 AS input_tokens
-    FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
+  SELECT count(*)::int AS total, count(*) FILTER (WHERE frozen.state='queued')::int AS queued,
+         count(*) FILTER (WHERE frozen.state='cancelled')::int AS cancelled,
+         count(*) FILTER (WHERE frozen.state='processing')::int AS processing,
+         count(*) FILTER (WHERE frozen.state='done')::int AS processed,
+         count(*) FILTER (WHERE COALESCE(frozen.review->>'category',frozen.machine->>'category') NOT IN ('no_issue','insufficient_evidence'))::int AS issues,
+         count(*) FILTER (WHERE frozen.state='done' AND frozen.machine ? 'failure')::int AS failed,
+         COALESCE(sum(frozen.input_tokens),0)::float8 AS input_tokens,
+         COALESCE(bool_and(item.request_profile IS NOT NULL),true) AS historical_results
+    ${batchResult}
    WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
 ) stats CROSS JOIN LATERAL (
   SELECT COALESCE(jsonb_object_agg(cat, cnt), '{}'::jsonb) AS category_counts FROM (
-    SELECT COALESCE(result.review->>'category', result.machine->>'category') AS cat, count(*)::int AS cnt
-      FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
+    SELECT COALESCE(frozen.review->>'category',frozen.machine->>'category') AS cat, count(*)::int AS cnt
+      ${batchResult}
      WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
-       AND COALESCE(result.review->>'category', result.machine->>'category') IS NOT NULL
+       AND COALESCE(frozen.review->>'category',frozen.machine->>'category') IS NOT NULL
      GROUP BY 1
   ) grouped
 ) cats`;
@@ -232,7 +264,8 @@ const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancel
       AND result.automatic_since=settings.enabled_since)
     AND NOT EXISTS (SELECT 1 FROM run_screening_batch_runs item JOIN run_screening_batches batch
       ON batch.tenant_id=item.tenant_id AND batch.id=item.batch_id
-      WHERE item.tenant_id=result.tenant_id AND item.run_id=result.run_id AND batch.cancelled_at IS NULL)`;
+      WHERE item.tenant_id=result.tenant_id AND item.run_id=result.run_id AND batch.cancelled_at IS NULL
+        AND COALESCE(item.evaluation_generation,0)=result.evaluation_generation)`;
 
 function scopeParams(scope: RunScreeningScope) {
   if (
@@ -528,14 +561,23 @@ export class PgRunScreeningRepository {
         throw new AdminControlServiceError("INVALID_INPUT", "请缩小历史回补时间范围");
       if (scope.runIds && scope.runIds.some((id) => !ids.includes(id)))
         throw new AdminControlServiceError("NOT_FOUND");
+      const profiles = JSON.stringify(
+        Object.fromEntries(
+          selected.rows.map((row) => [row.run_id, profileFor(settings, row.agent_definition_id)]),
+        ),
+      );
       await client.query(
         `INSERT INTO run_screening_results(tenant_id,run_id,actor_user_id)
         SELECT $1,id,$2 FROM unnest($3::text[]) AS selected(id)
         ON CONFLICT(tenant_id,run_id) DO UPDATE SET state='queued', actor_user_id=EXCLUDED.actor_user_id,
+          evaluation_generation=run_screening_results.evaluation_generation+CASE WHEN run_screening_results.state IN ('done','cancelled') THEN 1 ELSE 0 END,
+          decision_started_at=CASE WHEN run_screening_results.state='queued' THEN run_screening_results.decision_started_at END,
           updated_at=clock_timestamp()
         WHERE (run_screening_results.state IN ('queued','cancelled') OR (run_screening_results.state='done' AND
                ($4 AND ($5 OR run_screening_results.machine->>'source' IS DISTINCT FROM 'decision'
                  OR run_screening_results.machine ? 'failure'
+                 OR run_screening_results.machine #>> '{assessment,version}' IS DISTINCT FROM
+                    (CASE WHEN $6::jsonb->run_screening_results.run_id->>'mode'='full' THEN 'full-context-v2' ELSE 'summary-v1' END)
                  OR COALESCE(run_screening_results.machine->'requestProfile',$7::jsonb)
                     IS DISTINCT FROM ($6::jsonb->run_screening_results.run_id)))))`,
         [
@@ -544,21 +586,27 @@ export class PgRunScreeningRepository {
           ids,
           configured,
           scope.refresh === true,
-          JSON.stringify(
-            Object.fromEntries(
-              selected.rows.map((row) => [
-                row.run_id,
-                profileFor(settings, row.agent_definition_id),
-              ]),
-            ),
-          ),
+          profiles,
           JSON.stringify(defaultScreeningProfile),
         ],
       );
       await client.query(
-        `INSERT INTO run_screening_batch_runs(tenant_id,batch_id,run_id)
-        SELECT $1,$2,id FROM unnest($3::text[]) AS selected(id)`,
-        [scope.tenantId, inserted.id, ids],
+        `INSERT INTO run_screening_batch_runs(tenant_id,batch_id,run_id,request_profile,evaluation_generation)
+        SELECT $1,$2,result.run_id,$4::jsonb->result.run_id,result.evaluation_generation
+        FROM run_screening_results result WHERE result.tenant_id=$1 AND result.run_id=ANY($3::text[])`,
+        [scope.tenantId, inserted.id, ids, profiles],
+      );
+      await client.query(
+        `INSERT INTO run_screening_decision_snapshots(tenant_id,batch_id,run_id,decision,profile,
+             input_tokens,started_at,finished_at,retries,reused)
+        SELECT item.tenant_id,item.batch_id,item.run_id,
+          jsonb_build_object('state',result.state,'machine',result.machine,'review',result.review),
+          COALESCE(result.machine->'requestProfile',item.request_profile),result.input_tokens,
+          result.decision_started_at,result.updated_at,result.last_decision_retries,true
+        FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
+        WHERE item.tenant_id=$1 AND item.batch_id=$2 AND result.state='done'
+        ON CONFLICT DO NOTHING`,
+        [scope.tenantId, inserted.id],
       );
       return this.getBatchInside(client, scope.tenantId, inserted.id);
     });
@@ -605,6 +653,12 @@ export class PgRunScreeningRepository {
         await client.query<
           ResultRow & {
             run_id: string;
+            snapshot_profile: RunScreeningProfile | null;
+            snapshot_started_at: Date | null;
+            snapshot_finished_at: Date | null;
+            snapshot_input_tokens: number | null;
+            snapshot_retries: number | null;
+            snapshot_reused: boolean | null;
             thread_title: string | null;
             user_input: string | null;
             user_email: string | null;
@@ -617,14 +671,16 @@ export class PgRunScreeningRepository {
             run_created_at: Date | string | null;
           }
         >(
-          `SELECT result.run_id,result.state,result.machine,result.review,
+          `SELECT item.run_id,frozen.state,frozen.machine,frozen.review,
+                  archived.profile AS snapshot_profile,archived.started_at AS snapshot_started_at,
+                  archived.finished_at AS snapshot_finished_at,archived.input_tokens AS snapshot_input_tokens,
+                  archived.retries AS snapshot_retries,archived.reused AS snapshot_reused,
                   directory.thread_title,directory.user_input,directory.user_email,
                   directory.user_display_name,directory.agent_display_name,
                   directory.agent_definition_id,directory.agent_revision_id,
                   directory.status AS run_status,directory.origin AS run_origin,
                   directory.created_at AS run_created_at
-        FROM run_screening_batch_runs item
-        JOIN run_screening_results result USING (tenant_id,run_id)
+        ${batchResult}
         LEFT JOIN admin_run_directory directory
           ON directory.tenant_id=item.tenant_id AND directory.run_id=item.run_id
         WHERE item.tenant_id=$1 AND item.batch_id=$2 AND ($3::text IS NULL OR item.run_id>$3)
@@ -656,6 +712,20 @@ export class PgRunScreeningRepository {
         return {
           runId: row.run_id,
           screening: requireRow(projectRunScreening(row)),
+          ...(row.snapshot_profile && row.snapshot_finished_at
+            ? {
+                snapshot: {
+                  profile: row.snapshot_profile,
+                  inputTokens: row.snapshot_input_tokens ?? 0,
+                  finishedAt: row.snapshot_finished_at.toISOString(),
+                  ...(row.snapshot_started_at
+                    ? { startedAt: row.snapshot_started_at.toISOString() }
+                    : {}),
+                  retries: row.snapshot_retries ?? 0,
+                  reused: row.snapshot_reused ?? false,
+                },
+              }
+            : {}),
           ...(row.run_status !== null && createdAt !== undefined
             ? {
                 run: {
@@ -682,6 +752,17 @@ export class PgRunScreeningRepository {
     return this.scoped(actor, tenantId, async (client) => {
       await client.query(
         `UPDATE run_screening_batches SET cancelled_at=COALESCE(cancelled_at,clock_timestamp()) WHERE tenant_id=$1 AND id=$2`,
+        [tenantId, batchId],
+      );
+      await client.query(
+        `INSERT INTO run_screening_decision_snapshots(tenant_id,batch_id,run_id,decision,
+            profile,input_tokens,finished_at,retries,reused)
+          SELECT item.tenant_id,item.batch_id,item.run_id,'{"state":"cancelled"}'::jsonb,
+                item.request_profile,0,clock_timestamp(),0,false
+          FROM run_screening_batch_runs item JOIN run_screening_results result USING (tenant_id,run_id)
+          WHERE item.tenant_id=$1 AND item.batch_id=$2 AND item.request_profile IS NOT NULL
+            AND item.evaluation_generation=result.evaluation_generation AND result.state='queued'
+          ON CONFLICT DO NOTHING`,
         [tenantId, batchId],
       );
       await client.query(cancelUnscheduled, [tenantId]);
@@ -748,6 +829,8 @@ export class PgRunScreeningRepository {
             AND previous.machine->>'source' IS DISTINCT FROM 'decision' AND NOT COALESCE(previous.machine ? 'failure',false)))))
         ORDER BY run.updated_at,run.run_id LIMIT 100
         ON CONFLICT (tenant_id,run_id) DO UPDATE SET state='queued',automatic_since=EXCLUDED.automatic_since,
+          evaluation_generation=run_screening_results.evaluation_generation+CASE WHEN run_screening_results.state IN ('done','cancelled') THEN 1 ELSE 0 END,
+          decision_started_at=CASE WHEN run_screening_results.state='queued' THEN run_screening_results.decision_started_at END,
           updated_at=clock_timestamp()
         WHERE run_screening_results.automatic_since IS DISTINCT FROM EXCLUDED.automatic_since
           AND (run_screening_results.state IN ('queued','cancelled') OR (run_screening_results.state='done'
@@ -771,8 +854,9 @@ export class PgRunScreeningRepository {
         await client.query<{
           state: "queued" | "processing";
           decision_retries: number;
+          evaluation_generation: string;
         }>(
-          `SELECT result.state,result.decision_retries
+          `SELECT result.state,result.decision_retries,result.evaluation_generation
         FROM run_screening_results result
         JOIN admin_run_screening_pending pending USING (tenant_id,run_id)
         WHERE result.tenant_id=$1 AND result.run_id=$2 AND pending.actor_user_id=$3 FOR UPDATE OF result SKIP LOCKED`,
@@ -807,7 +891,8 @@ export class PgRunScreeningRepository {
         if (!quota.rowCount) return undefined;
       }
       await client.query(
-        `UPDATE run_screening_results SET state='processing',claim_id=$3,actor_user_id=$4,lease_until=clock_timestamp()+interval '3 minutes'
+        `UPDATE run_screening_results SET state='processing',claim_id=$3,actor_user_id=$4,lease_until=clock_timestamp()+interval '3 minutes',
+          decision_started_at=COALESCE(decision_started_at,clock_timestamp())
         WHERE tenant_id=$1 AND run_id=$2`,
         [job.tenant_id, job.run_id, claim, job.actor_user_id],
       );
@@ -827,6 +912,7 @@ export class PgRunScreeningRepository {
       const input = await this.scoped(job.actor_user_id, job.tenant_id, (client) =>
         this.evidence(client, job),
       );
+      requestProfile = input?.evidence.profile;
       if (input?.apiKey && reservation.rateScope) {
         const projected = await this.includeTrajectories(
           job,
@@ -835,9 +921,19 @@ export class PgRunScreeningRepository {
         );
         const current = await this.scoped(job.actor_user_id, job.tenant_id, async (client) => {
           const live = await client.query(
-            `SELECT 1 FROM run_screening_results
-             WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()+interval '60 seconds'`,
-            [job.tenant_id, job.run_id, claim],
+            `SELECT 1 FROM run_screening_results result
+             LEFT JOIN run_screening_settings settings USING (tenant_id)
+             WHERE result.tenant_id=$1 AND result.run_id=$2 AND claim_id=$3
+               AND lease_until>clock_timestamp()+interval '60 seconds'
+               AND (result.automatic_since=settings.enabled_since OR EXISTS (
+                 SELECT 1 FROM run_screening_batch_runs item JOIN run_screening_batches batch
+                   ON batch.tenant_id=item.tenant_id AND batch.id=item.batch_id
+                 WHERE item.tenant_id=result.tenant_id AND item.run_id=result.run_id
+                   AND COALESCE(item.evaluation_generation,0)=result.evaluation_generation
+                   AND (item.request_profile IS NULL OR item.request_profile=$4::jsonb)
+                   AND batch.cancelled_at IS NULL
+               ))`,
+            [job.tenant_id, job.run_id, claim, input.evidence.profile],
           );
           return live.rowCount ? findSettings(client, job.tenant_id) : undefined;
         });
@@ -870,16 +966,32 @@ export class PgRunScreeningRepository {
           job.run_id,
         ]);
       } else {
+        const machine = storeRunScreening(outcome.result, requestProfile);
         await client.query(
-          `UPDATE run_screening_results SET state='done',claim_id=NULL,lease_until=NULL,machine=$4,
-            input_tokens=$5,decision_retries=0,updated_at=clock_timestamp()
-          WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()`,
+          `WITH settled AS (
+            UPDATE run_screening_results SET state='done',claim_id=NULL,lease_until=NULL,machine=$4,
+              input_tokens=$5,last_decision_retries=decision_retries,decision_retries=0,updated_at=clock_timestamp()
+            WHERE tenant_id=$1 AND run_id=$2 AND claim_id=$3 AND lease_until>clock_timestamp()
+            RETURNING *
+          )
+          INSERT INTO run_screening_decision_snapshots(tenant_id,batch_id,run_id,decision,profile,
+              input_tokens,started_at,finished_at,retries,reused)
+          SELECT item.tenant_id,item.batch_id,item.run_id,
+            CASE WHEN item.request_profile=$6::jsonb OR $6::jsonb IS NULL THEN
+              jsonb_build_object('state','done','machine',settled.machine,'review',settled.review)
+            ELSE '{"state":"done","machine":{"status":"failed","failure":"configuration_changed"}}'::jsonb END,
+            item.request_profile,CASE WHEN item.request_profile=$6::jsonb THEN settled.input_tokens ELSE 0 END,
+            settled.decision_started_at,settled.updated_at,settled.last_decision_retries,false
+          FROM settled JOIN run_screening_batch_runs item USING (tenant_id,run_id)
+          WHERE item.evaluation_generation=settled.evaluation_generation AND item.request_profile IS NOT NULL
+          ON CONFLICT DO NOTHING`,
           [
             job.tenant_id,
             job.run_id,
             claim,
-            JSON.stringify(storeRunScreening(outcome.result, requestProfile)),
+            JSON.stringify(machine),
             outcome.tokens,
+            requestProfile ?? null,
           ],
         );
       }
@@ -914,18 +1026,22 @@ export class PgRunScreeningRepository {
         latest_attempt_id: string | null;
         attempt_count: number;
         negative: boolean;
-        previous_file_delivery: boolean;
+        previous_deliverables: { attemptId: string; sequence: number }[];
         agent_definition_id: string | null;
         attempts: { attemptId: string; status: string; stage: string }[];
       }>(
         `SELECT run.status,directory.latest_attempt_id,directory.attempt_count::int,run.agent_definition_id,directory.attempts,
           feedback.run_id IS NOT NULL AS negative,
-          directory.attempt_count>1 AND EXISTS (
-            SELECT 1 FROM admin_run_event_outline event
-            WHERE event.tenant_id=run.tenant_id AND event.run_id=run.run_id
-              AND event.attempt_id<>directory.latest_attempt_id AND event.kind='agent_event'
-              AND event.payload @> '{"type":"tool.completed","name":"deliver_file","isError":false}'
-          ) AS previous_file_delivery
+          COALESCE((
+            SELECT jsonb_agg(jsonb_build_object('attemptId',delivery.attempt_id,'sequence',delivery.sequence) ORDER BY delivery.occurred_at,delivery.sequence)
+            FROM (
+              SELECT event.attempt_id,event.sequence,event.occurred_at FROM admin_run_event_outline event
+              WHERE event.tenant_id=run.tenant_id AND event.run_id=run.run_id
+                AND event.attempt_id<>directory.latest_attempt_id AND event.kind='agent_event'
+                AND event.payload @> '{"type":"tool.completed","name":"deliver_file","isError":false}'
+              ORDER BY event.occurred_at DESC,event.sequence DESC LIMIT 3
+            ) delivery
+          ),'[]'::jsonb) AS previous_deliverables
         FROM admin_run_screening_terminal_runs run JOIN admin_run_directory directory USING (tenant_id,run_id)
         LEFT JOIN admin_run_screening_negative_feedback feedback USING (tenant_id,run_id)
         WHERE run.tenant_id=$1 AND run.run_id=$2`,
@@ -968,12 +1084,14 @@ export class PgRunScreeningRepository {
         type: string;
         name: string | null;
         code: string | null;
+        call_id: string | null;
       }>(
         `SELECT sequence::float8 AS sequence,
         CASE WHEN kind='attempt_state_changed' THEN 'attempt_failed'
              WHEN payload->>'type'='tool.completed' THEN CASE WHEN payload->'isError'='true'::jsonb THEN 'tool_error' ELSE 'tool_success' END
              ELSE payload->>'type' END AS type,
-        left(payload->>'name',128) AS name,left(COALESCE(payload->>'code',payload->'failure'->>'code'),128) AS code
+        left(payload->>'name',128) AS name,left(COALESCE(payload->>'code',payload->'failure'->>'code'),128) AS code,
+        payload->>'callId' AS call_id
         FROM admin_run_event_content WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
           AND ((kind='attempt_state_changed' AND payload->>'status' IN ('failed','cancelled')) OR (kind='agent_event' AND
             payload->>'type' IN ('tool.completed','error','runtime.notice')))
@@ -1037,6 +1155,7 @@ export class PgRunScreeningRepository {
           sequence: item.sequence,
           type: item.type,
           ...(item.name ? { name: item.name } : {}),
+          ...(item.call_id ? { callId: item.call_id } : {}),
           ...(item.code ? { code: item.code } : {}),
           ...(item.type === "tool_error" &&
           item.name &&
@@ -1053,6 +1172,14 @@ export class PgRunScreeningRepository {
       settings?.credential && (profile.mode === "full" || profile.includeFiles)
         ? await this.readContextRows(client, job, profile.mode === "summary")
         : [];
+    if (profile.mode === "full")
+      events.unshift(
+        ...run.previous_deliverables.map((delivery) => ({
+          ...delivery,
+          type: "tool_success",
+          name: "deliver_file",
+        })),
+      );
     const evidence: ScreeningEvidence = {
       status: run.status,
       negativeFeedback: run.negative,
@@ -1061,7 +1188,7 @@ export class PgRunScreeningRepository {
       replyIncomplete: replyEvent?.stop_reason === "length" || replyEvent?.reduced === true,
       events,
       attemptCount: run.attempt_count,
-      previousFileDelivery: run.previous_file_delivery,
+      previousFileDelivery: run.previous_deliverables.length > 0,
       profile,
       ...(this.sources ? { platformSecrets: this.sources.platformSecrets } : {}),
       ...(profile.mode === "full" && settings?.credential
@@ -1138,6 +1265,7 @@ export class PgRunScreeningRepository {
     contextRows: readonly ContextRow[],
   ): Promise<ScreeningEvidence> {
     const files: ScreeningFile[] = [];
+    const fileFacts: RunScreeningFileFact[] = [];
     const descriptions: unknown[] = [];
     const history: unknown[] = [];
     let filesIncomplete = false;
@@ -1205,25 +1333,39 @@ export class PgRunScreeningRepository {
           skillsIncomplete = true;
         }
       }
-      if (row.source !== "files" || body.publication === "failed") continue;
-      const mediaType = body.mediaType;
-      const role = body.role;
-      const size = body.bytes;
+      if (row.source !== "files") continue;
+      const { mediaType, role, previewName, bytes: size } = body;
+      if (role !== "attachment" && role !== "deliverable") continue;
+      const index = fileFacts.length;
+      const published = role === "deliverable" && body.publication === "published";
+      const fact = { role, published, sent: false } as const;
+      fileFacts.push(fact);
       const ref = asRecord(body.blob);
+      const reason = !evidence.profile?.includeFiles
+        ? "disabled"
+        : typeof mediaType !== "string" ||
+            !canInspectScreeningFile(
+              mediaType,
+              typeof previewName === "string" ? previewName : undefined,
+            )
+          ? "unsupported"
+          : typeof size !== "number" || size < 1 || size > 8 * 1024 * 1024 || files.length >= 3
+            ? "too_large"
+            : undefined;
+      if (reason) {
+        fileFacts[index] = { ...fact, reason };
+        filesIncomplete = true;
+        continue;
+      }
       if (
-        !evidence.profile?.includeFiles ||
         !this.sources ||
-        files.length >= 3 ||
         typeof mediaType !== "string" ||
-        !canInspectScreeningFile(mediaType) ||
-        (role !== "attachment" && role !== "deliverable") ||
         typeof size !== "number" ||
-        size < 1 ||
-        size > 8 * 1024 * 1024 ||
         typeof ref.sha256 !== "string" ||
         typeof ref.incarnationId !== "string" ||
         typeof ref.physicalObjectKey !== "string"
       ) {
+        fileFacts[index] = { ...fact, readable: false, reason: "unavailable" };
         filesIncomplete = true;
         continue;
       }
@@ -1241,9 +1383,12 @@ export class PgRunScreeningRepository {
         files.push({
           role,
           mediaType,
+          factIndex: index,
+          ...(typeof previewName === "string" ? { previewName } : {}),
           bytes: await this.sources.blobs.getBytes({ tenantId: job.tenant_id }, blob),
         });
       } catch {
+        fileFacts[index] = { ...fact, readable: false, reason: "unavailable" };
         filesIncomplete = true;
       }
     }
@@ -1251,6 +1396,7 @@ export class PgRunScreeningRepository {
     return {
       ...evidence,
       ...(files.length ? { files } : {}),
+      ...(fileFacts.length ? { fileFacts } : {}),
       ...(filesIncomplete ? { filesIncomplete } : {}),
       ...(full
         ? {
@@ -1294,6 +1440,7 @@ export class PgRunScreeningRepository {
     const reduced = new Set(evidence.full.reduced);
     const entries: unknown[] = [];
     const supplements: unknown[] = [];
+    const resultCalls = new Map<string, Set<string>>();
     if (!trace) missing.add("tools");
     else {
       for (const [index, attempt] of attempts.slice(-6).entries()) {
@@ -1326,12 +1473,24 @@ export class PgRunScreeningRepository {
             const result = asRecord(data.result);
             const content = Array.isArray(result.content) ? result.content.map(asRecord) : [];
             const receipt = asRecord(data.event);
+            const text = content.flatMap((part) =>
+              part.type === "text" && typeof part.text === "string" ? [part.text] : [],
+            );
+            if (
+              item.type === "tool_execution_end" &&
+              typeof data.toolCallId === "string" &&
+              text.some((value) => value.trim())
+            ) {
+              const calls = resultCalls.get(attempt.attemptId) ?? new Set<string>();
+              calls.add(data.toolCallId);
+              resultCalls.set(attempt.attemptId, calls);
+            }
             entries.push({
               attempt: index + 1,
               type: item.type,
               tool: data.toolName ?? receipt.name,
               arguments: data.args,
-              result: content.filter((part) => part.type === "text").map((part) => part.text),
+              result: text,
               error: data.isError ?? receipt.isError,
               ...(item.type === "runtime_tool_event"
                 ? { receipt: receipt.type, code: asRecord(receipt.failure).code }
@@ -1347,6 +1506,11 @@ export class PgRunScreeningRepository {
     }
     return {
       ...evidence,
+      events: evidence.events.map((event) =>
+        event.callId && resultCalls.get(event.attemptId)?.has(event.callId)
+          ? { ...event, toolResultAvailable: true }
+          : event,
+      ),
       full: {
         missing: [...missing],
         reduced: [...reduced],

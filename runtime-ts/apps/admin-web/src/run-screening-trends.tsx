@@ -156,42 +156,48 @@ function DailyTrend({
           }))}
         />
       </div>
-      <div className="screening-trend-bars">
-        {days.map((day) => {
-          const label = `${day.label} · ${ratio(day.n, day.d, locale)} · ${day.n} / ${day.d}`;
-          return (
-            <button
-              type="button"
-              key={day.date}
-              title={label}
-              aria-label={label}
-              aria-pressed={selected?.date === day.date}
-              onClick={() => setSelectedDate(day.date)}
-            >
-              <span
-                aria-hidden="true"
-                data-judged={day.d > 0}
-                style={{ height: day.d ? `max(3px, ${(day.n * 100) / day.d}%)` : "2px" }}
-              />
-            </button>
-          );
-        })}
-      </div>
-      <div className="screening-auto-row screening-form-hint">
-        <span>{days[0]?.label}</span>
-        <span>{days.at(-1)?.label}</span>
-      </div>
-      {selected && (
-        <p className="screening-form-hint">
-          {t(
-            "screeningTrendDailyPoint",
-            selected.label,
-            ratio(selected.n, selected.d, locale),
-            selected.n,
-            selected.d,
-            selected.eligible,
+      {days.some((day) => day.d > 0) ? (
+        <>
+          <div className="screening-trend-bars">
+            {days.map((day) => {
+              const label = `${day.label} · ${ratio(day.n, day.d, locale)} · ${day.n} / ${day.d}`;
+              return (
+                <button
+                  type="button"
+                  key={day.date}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={selected?.date === day.date}
+                  onClick={() => setSelectedDate(day.date)}
+                >
+                  <span
+                    aria-hidden="true"
+                    data-judged={day.d > 0}
+                    style={{ height: day.d ? `max(3px, ${(day.n * 100) / day.d}%)` : "2px" }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="screening-auto-row screening-form-hint">
+            <span>{days[0]?.label}</span>
+            <span>{days.at(-1)?.label}</span>
+          </div>
+          {selected && (
+            <p className="screening-form-hint">
+              {t(
+                "screeningTrendDailyPoint",
+                selected.label,
+                ratio(selected.n, selected.d, locale),
+                selected.n,
+                selected.d,
+                selected.eligible,
+              )}
+            </p>
           )}
-        </p>
+        </>
+      ) : (
+        <p className="screening-form-hint">{t("screeningTrendNoJudged")}</p>
       )}
     </section>
   );
@@ -211,6 +217,9 @@ export function RunScreeningTrendsPanel({
     days: 30,
     agentDefinitionId: null as string | null,
     origin: null as NonNullable<RunScreeningTrendQuery["origin"]> | null,
+    questionSetVersion: "full-context-v2" as NonNullable<
+      RunScreeningTrendQuery["questionSetVersion"]
+    >,
   });
   const [versionKey, setVersionKey] = useState<string>();
   const [data, setData] = useState<RunScreeningTrend>();
@@ -220,10 +229,11 @@ export function RunScreeningTrendsPanel({
     let active = true;
     setData(undefined);
     setError(undefined);
-    const { days, agentDefinitionId, origin } = filters;
+    const { days, agentDefinitionId, origin, questionSetVersion } = filters;
     void api
       .trends(tenantId, {
         days,
+        questionSetVersion,
         ...(agentDefinitionId ? { agentDefinitionId } : {}),
         ...(origin ? { origin } : {}),
       })
@@ -280,6 +290,17 @@ export function RunScreeningTrendsPanel({
           <Button size="small" onClick={() => setFilters((current) => ({ ...current }))}>
             {t("refresh")}
           </Button>
+          <Select<NonNullable<RunScreeningTrendQuery["questionSetVersion"]>>
+            aria-label={t("screeningTrendQuestionSet")}
+            value={filters.questionSetVersion}
+            onChange={(questionSetVersion) =>
+              setFilters((current) => ({ ...current, questionSetVersion }))
+            }
+            options={[
+              { value: "full-context-v2", label: t("screeningTrendQuestionSetV2") },
+              { value: "full-context-v1", label: t("screeningTrendQuestionSetV1") },
+            ]}
+          />
         </div>
       </div>
       {error ? (

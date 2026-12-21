@@ -157,6 +157,15 @@ const RunPageEnvelope = envelope(
       items: Type.Array(RunSummarySchema),
       nextCursor: Type.Optional(Type.String()),
       contentAccess: Type.Boolean(),
+      qualityCoverage: Type.Optional(
+        Type.Object(
+          {
+            judged: Type.Integer({ minimum: 0 }),
+            unjudged: Type.Integer({ minimum: 0 }),
+          },
+          strict,
+        ),
+      ),
     },
     strict,
   ),

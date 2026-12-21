@@ -15,6 +15,7 @@ const evidence = {
       type: "tool_error",
       name: "export",
       code: "INVALID_ARGUMENT",
+      toolResultAvailable: true,
     },
   ],
 } as const;
@@ -96,13 +97,90 @@ describe("运行筛查判别", () => {
       request,
     );
     expect(result.result.metrics).toMatchObject({
-      questionSetVersion: "full-context-v1",
+      questionSetVersion: "full-context-v2",
       completed: false,
       completeness: { value: 2 },
       constraints: "current",
       facts: "conflict",
       improvement: { kind: "fewer_steps", evidence: { attemptId: "attempt_1", sequence: 14 } },
     });
+    expect(result.result.assessment?.questions).toHaveLength(17);
+    expect(result.result.assessment?.questions).toContainEqual(
+      expect.objectContaining({
+        question: "facts",
+        state: "accepted",
+        confidence: 1,
+        distribution: expect.objectContaining({ conflict: 1 }),
+        evidence: { attemptId: "attempt_1", sequence: 14 },
+      }),
+    );
+  });
+
+  it("以发布回执独立采纳完成题，证据依赖和二元低置信分开记录", async () => {
+    const input = {
+      ...evidence,
+      status: "succeeded",
+      negativeFeedback: false,
+      input: "请生成并交付工作笔记",
+      reply: "已交付工作笔记",
+      events: [
+        { attemptId: "attempt_1", sequence: 17, type: "tool_success", name: "deliver_file" },
+      ],
+      profile: { mode: "full", redact: true, includeFiles: true },
+      full: { sections: [], missing: ["history"], reduced: ["files"] },
+      fileFacts: [
+        {
+          role: "deliverable",
+          published: true,
+          readable: false,
+          sent: false,
+          reason: "unavailable",
+        },
+      ],
+    } as const;
+    const request = (p: number) =>
+      vi.fn<typeof fetch>(async (_, init) => {
+        const body = String(init?.body);
+        expect(JSON.parse(JSON.parse(body).input).completionEvidence.published).toEqual([
+          "event_1",
+        ]);
+        const response = (await decisionResponse(body, "none", {
+          full: true,
+          category: "no_issue",
+          issue: 0,
+        }).json()) as {
+          answers: Record<string, unknown>;
+        };
+        response.answers.verifiable = {
+          type: "choice",
+          choice: "partial",
+          confidence: 1,
+          probabilities: { partial: 1, verifiable: 0, insufficient: 0 },
+        };
+        response.answers.completed = { type: "noul", noul: p, confidence: p };
+        return Response.json(response);
+      });
+    const strong = await decideRunScreening(input, "example-key", request(0.9));
+    expect(strong.result.metrics).toMatchObject({
+      completed: true,
+      verifiability: "partial",
+      outcomeEvidence: { sequence: 17 },
+    });
+    expect(strong.result.assessment?.questions).toContainEqual(
+      expect.objectContaining({
+        question: "outcome_evidence",
+        state: "insufficient_evidence",
+      }),
+    );
+    const weak = await decideRunScreening(input, "example-key", request(0.6));
+    expect(weak.result.metrics?.completed).toBeUndefined();
+    expect(weak.result.assessment?.questions).toContainEqual(
+      expect.objectContaining({
+        question: "completed",
+        state: "below_threshold",
+        probability: 0.6,
+      }),
+    );
   });
 
   it("自动收缩超长证据并弃权覆盖有缺口的完成和路径指标", async () => {
@@ -201,11 +279,19 @@ describe("运行筛查判别", () => {
   it("可检查文件重新生成 PDF，通过目标端点上传并在判别后删除", async () => {
     const file = {
       role: "attachment",
-      mediaType: "text/plain",
+      mediaType: "application/octet-stream",
+      previewName: "report.md",
       bytes: Buffer.from("汇总 120 条\nCookie: private-cookie\nsample@example.invalid"),
     } as const;
     const projected = await prepareScreeningFile(file, "example-key", true);
     expect(projected?.document.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(
+      await prepareScreeningFile(
+        { ...file, bytes: Uint8Array.of(0, 12, 255) },
+        "example-key",
+        true,
+      ),
+    ).toBeUndefined();
     const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
     const doc = getDocument({ data: new Uint8Array(projected?.document ?? []), verbosity: 0 });
     try {

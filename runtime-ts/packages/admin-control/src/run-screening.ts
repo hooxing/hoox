@@ -1,6 +1,7 @@
 import type {
   RunScreeningCategory,
   RunScreeningDetail,
+  RunScreeningFileFact,
   RunScreeningLabel,
   RunScreeningProfile,
 } from "@hoox/protocol";
@@ -8,6 +9,7 @@ import type {
 import {
   type FullScreeningEvidence,
   fullQuestions,
+  fullScreeningVersion,
   fullSlots,
   prepareFullScreening,
   protectScreeningText,
@@ -20,6 +22,7 @@ import {
   ScreeningFileRequestError,
   uploadScreeningFile,
 } from "./run-screening-files.js";
+import { screeningAssessment, type ScreeningJudgments } from "./run-screening-assessment.js";
 
 export const decisionInputUsdPerMillion = 0.1;
 export const screeningEstimatedTokensPerRun = 3000;
@@ -149,6 +152,8 @@ export interface ScreeningEvent {
   readonly type: string;
   readonly name?: string;
   readonly code?: string;
+  readonly callId?: string;
+  readonly toolResultAvailable?: boolean;
   readonly laterSameToolSucceeded?: boolean;
 }
 
@@ -165,6 +170,7 @@ export interface ScreeningEvidence {
   readonly full?: FullScreeningEvidence;
   readonly files?: readonly ScreeningFile[];
   readonly filesIncomplete?: boolean;
+  readonly fileFacts?: readonly RunScreeningFileFact[];
   readonly platformSecrets?: readonly string[];
 }
 
@@ -378,30 +384,67 @@ function parseDecision(
   evidence: ScreeningEvidence,
   tokens: number,
   prepared?: ReturnType<typeof prepareFullScreening>,
-) {
-  const data = record(response);
-  const answers = record(data.answers);
+): ScreeningDecisionOutcome {
+  const answers = record(record(response).answers);
   const issue = record(answers.issue);
   const categoryAnswer = choice(answers.category, categories);
+  const full = prepared ? readFullMetrics(answers, prepared, evidence, choice) : undefined;
+  const judgments: ScreeningJudgments = { ...full?.judgments };
+  const definitions = prepared ? { ...questions, ...fullQuestions } : questions;
+  const finish = (result: RunScreeningDetail): ScreeningDecisionOutcome => ({
+    tokens,
+    result: {
+      ...result,
+      source: "decision",
+      ...(categoryAnswer
+        ? {
+            candidates: categoryAnswer.distribution.map((item) => ({
+              category: item.key as RunScreeningCategory,
+              probability: item.probability,
+            })),
+          }
+        : {}),
+      ...(full ? { metrics: full.metrics } : {}),
+      assessment: screeningAssessment({
+        version: prepared ? fullScreeningVersion : "summary-v1",
+        definitions,
+        answers,
+        judgments,
+        ...(evidence.fileFacts ? { files: evidence.fileFacts } : {}),
+        ...(prepared ? { coverage: prepared.coverage } : {}),
+      }),
+    },
+  });
+  const uncertain = () =>
+    finish({
+      status: "needs_review",
+      category: "insufficient_evidence",
+      reason:
+        categoryAnswer?.key === "insufficient_evidence"
+          ? "insufficient_evidence"
+          : "screening_uncertain",
+    });
   if (
     issue.type !== "noul" ||
     !probability(issue.noul) ||
     !probability(issue.confidence) ||
+    Math.abs(Math.max(issue.noul, 1 - issue.noul) - issue.confidence) > 0.02 ||
     !categoryAnswer
-  )
-    return undefined;
-
-  const candidates = categoryAnswer.distribution.map((item) => ({
-    category: item.key as RunScreeningCategory,
-    probability: item.probability,
-  }));
-  const common = {
-    source: "decision",
-    candidates,
-    ...(prepared ? { metrics: readFullMetrics(answers, prepared, evidence, choice) } : {}),
-  } as const;
+  ) {
+    return finish({
+      ...ruleScreening(evidence),
+      status: "needs_review",
+      failure: "invalid_response",
+    });
+  }
   const category = categoryAnswer.key as RunScreeningCategory;
   const margin = categoryAnswer.confidence - (categoryAnswer.distribution[1]?.probability ?? 0);
+  judgments.issue = {
+    state: issue.noul <= 0.5 || issue.noul >= 0.75 ? "accepted" : "below_threshold",
+  };
+  judgments.category = {
+    state: category === "insufficient_evidence" ? "insufficient_evidence" : "below_threshold",
+  };
   if (
     issue.noul <= 0.5 &&
     category === "no_issue" &&
@@ -413,66 +456,61 @@ function parseDecision(
     evidence.input &&
     evidence.reply
   ) {
-    return {
-      tokens,
-      result: {
-        ...common,
-        confidence: categoryAnswer.confidence,
-        status: "completed",
-        category,
-        reason: "no_issue",
-      } satisfies RunScreeningDetail,
-    };
+    judgments.category = { state: "accepted" };
+    judgments.evidence = { state: "not_applicable" };
+    judgments.label = { state: "not_applicable" };
+    return finish({
+      status: "completed",
+      category,
+      reason: "no_issue",
+      confidence: categoryAnswer.confidence,
+    });
   }
-  const evidenceAnswer = choice(
-    answers.evidence,
-    prepared ? fullQuestions.evidence.criteria : questions.evidence.criteria,
-  );
+  const evidenceAnswer = choice(answers.evidence, definitions.evidence.criteria);
   const event = (prepared?.events ?? evidence.events)[
     (prepared ? Object.keys(fullSlots) : evidenceSlots).indexOf(evidenceAnswer?.key ?? "")
   ];
+  const validAnchor = event && supportsCause(category, event) ? anchor(event) : undefined;
+  const acceptableEvidence = validAnchor && evidenceAnswer && evidenceAnswer.confidence >= 0.55;
+  judgments.evidence = acceptableEvidence
+    ? { state: "accepted", evidence: validAnchor }
+    : { state: validAnchor ? "below_threshold" : "insufficient_evidence" };
   if (
     issue.noul < 0.75 ||
     categoryAnswer.confidence < 0.65 ||
     margin < 0.15 ||
-    !evidenceAnswer ||
-    evidenceAnswer.confidence < 0.55 ||
+    !acceptableEvidence ||
     !event ||
-    !supportsCause(category, event) ||
     category === "insufficient_evidence" ||
     category === "no_issue"
-  ) {
-    return {
-      tokens,
-      result: {
-        ...common,
-        status: "needs_review",
-        category: "insufficient_evidence",
-        reason:
-          category === "insufficient_evidence" ? "insufficient_evidence" : "screening_uncertain",
-      } satisfies RunScreeningDetail,
-    };
-  }
+  )
+    return uncertain();
+  judgments.category = { state: "accepted", evidence: validAnchor };
+  judgments.issue = { state: "accepted", evidence: validAnchor };
   const labelAnswer = choice(answers.label, questions.label.criteria);
   const label = labelAnswer?.key as RunScreeningLabel | "none" | undefined;
-  return {
-    tokens,
-    result: {
-      ...common,
-      confidence: categoryAnswer.confidence,
-      status: "completed",
-      category,
-      evidence: anchor(event),
-      reason: factReason(event),
-      ...(label &&
-      label !== "none" &&
-      labelAnswer &&
-      labelAnswer.confidence >= 0.65 &&
-      screeningLabelMatches(category, label)
-        ? { label }
-        : {}),
-    } satisfies RunScreeningDetail,
-  };
+  const compatibleLabel =
+    label && label !== "none" && screeningLabelMatches(category, label) ? label : undefined;
+  const adoptedLabel =
+    compatibleLabel && labelAnswer && labelAnswer.confidence >= 0.65 ? compatibleLabel : undefined;
+  judgments.label = adoptedLabel
+    ? { state: "accepted", evidence: validAnchor }
+    : {
+        state:
+          label === "none"
+            ? "not_applicable"
+            : compatibleLabel
+              ? "below_threshold"
+              : "insufficient_evidence",
+      };
+  return finish({
+    confidence: categoryAnswer.confidence,
+    status: "completed",
+    category,
+    evidence: anchor(event),
+    reason: factReason(event),
+    ...(adoptedLabel ? { label: adoptedLabel } : {}),
+  });
 }
 
 async function readDecision(response: Response) {
@@ -515,19 +553,36 @@ export async function decideRunScreening(
   apiKey: string,
   request = fetch,
 ): Promise<ScreeningDecisionOutcome> {
+  const fileFacts: RunScreeningFileFact[] = [
+    ...(evidence.fileFacts ??
+      (evidence.files ?? []).map((file) => ({
+        role: file.role,
+        published: file.role === "deliverable",
+        sent: false,
+      }))),
+  ];
+  const isFull = evidence.profile?.mode === "full";
+  const assess = (skipped: boolean) =>
+    screeningAssessment({
+      version: isFull ? fullScreeningVersion : "summary-v1",
+      definitions: isFull ? { ...questions, ...fullQuestions } : questions,
+      skipped,
+      files: fileFacts,
+    });
   const fallback = (failure: RunScreeningDetail["failure"], tokens = 0) => ({
     tokens,
     result: {
       ...ruleScreening(evidence),
       status: "needs_review" as const,
+      assessment: assess(false),
       ...(failure ? { failure } : {}),
     },
   });
   const terminal = terminalScreening(evidence);
-  if (terminal) return { result: terminal, tokens: 0 };
+  if (terminal) return { result: { ...terminal, assessment: assess(true) }, tokens: 0 };
   if (!evidence.input && !evidence.reply && evidence.events.length === 0)
     return fallback("source_unavailable");
-  const files: { name: string; uri: string; role: ScreeningFile["role"] }[] = [];
+  const files: { name: string; uri: string; role: ScreeningFile["role"]; factIndex: number }[] = [];
   try {
     return await evaluate();
   } finally {
@@ -539,7 +594,10 @@ export async function decideRunScreening(
   async function evaluate(): Promise<ScreeningDecisionOutcome> {
     let filesIncomplete = evidence.filesIncomplete ?? false;
     if (evidence.profile?.includeFiles)
-      for (const file of evidence.files ?? []) {
+      for (const [index, file] of (evidence.files ?? []).entries()) {
+        const factIndex = file.factIndex ?? index;
+        const fact = fileFacts[factIndex];
+        if (!fact) continue;
         try {
           const preparedFile = await prepareScreeningFile(
             file,
@@ -548,10 +606,16 @@ export async function decideRunScreening(
             evidence.platformSecrets,
           );
           if (!preparedFile) {
+            fileFacts[factIndex] = { ...fact, readable: false, reason: "unsupported" };
             filesIncomplete = true;
             continue;
           }
           filesIncomplete ||= preparedFile.reduced;
+          fileFacts[factIndex] = {
+            ...fact,
+            readable: true,
+            ...(preparedFile.reduced ? { reason: "partial" } : {}),
+          };
           files.push({
             ...(await uploadScreeningFile(
               preparedFile.document,
@@ -561,8 +625,10 @@ export async function decideRunScreening(
               AbortSignal.timeout(12_000),
             )),
             role: file.role,
+            factIndex,
           });
         } catch (error) {
+          fileFacts[factIndex] = { ...(fileFacts[factIndex] ?? fact), reason: "upload_failed" };
           if (error instanceof ScreeningFileRequestError && error.status === 429) {
             const wait = retryAfterMs(error.retryAfter);
             return {
@@ -577,12 +643,13 @@ export async function decideRunScreening(
       filesIncomplete && evidence.full
         ? {
             ...evidence,
+            fileFacts,
             full: {
               ...evidence.full,
               reduced: [...new Set([...evidence.full.reduced, "files" as const])],
             },
           }
-        : evidence;
+        : { ...evidence, fileFacts };
     const prepared =
       evidence.profile?.mode === "full"
         ? prepareFullScreening(effectiveEvidence, apiKey)
@@ -649,6 +716,10 @@ export async function decideRunScreening(
     } catch {
       return fallback(signal.aborted ? "provider_timeout" : "provider_unavailable");
     }
+    for (const file of files) {
+      const fact = fileFacts[file.factIndex];
+      if (fact) fileFacts[file.factIndex] = { ...fact, sent: true };
+    }
     if (!response.ok) {
       if (response.status === 400) {
         const rejection = record(await readDecision(response).catch(() => undefined));
@@ -678,9 +749,7 @@ export async function decideRunScreening(
       const data = await readDecision(response);
       const tokens = decisionTokens(data);
       if (tokens === undefined) return fallback("invalid_response");
-      return (
-        parseDecision(data, evidence, tokens, prepared) ?? fallback("invalid_response", tokens)
-      );
+      return parseDecision(data, { ...evidence, fileFacts }, tokens, prepared);
     } catch {
       return fallback(signal.aborted ? "provider_timeout" : "invalid_response");
     }

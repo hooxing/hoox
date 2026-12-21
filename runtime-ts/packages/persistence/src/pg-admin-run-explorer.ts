@@ -303,6 +303,62 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     }
   }
 
+  async readQualityCoverage(input: Parameters<RunExplorerRepository["listRuns"]>[0]) {
+    return withTransaction(this.pool, async (client) => {
+      await client.query(`SELECT set_config('app.user_id',$1,true)`, [input.actorUserId]);
+      await client.query(
+        `WITH access AS (
+          INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
+          VALUES($1,$2,$3,'*',$4::jsonb) RETURNING audit_id
+        ) SELECT set_config('app.run_content_audit_id',audit_id,true) FROM access`,
+        [
+          randomUUID(),
+          input.actorUserId,
+          input.tenantId ?? "*",
+          JSON.stringify({
+            ...input.audit?.querySummary,
+            type: "run_list_screening_scope",
+            aggregate: "quality_coverage",
+          }),
+        ],
+      );
+      const { rows } = await client.query<{ judged: number; unjudged: number }>(
+        `SELECT count(*) FILTER (WHERE COALESCE($12=ANY(screening.judged_flags),false))::int AS judged,
+           count(*) FILTER (WHERE NOT COALESCE($12=ANY(screening.judged_flags),false))::int AS unjudged
+        FROM admin_run_directory directory
+        LEFT JOIN admin_run_screening_list screening USING (tenant_id,run_id)
+        WHERE directory.status IN ('succeeded','failed','cancelled') AND directory.origin IN ('normal','api')
+          AND ($1::text IS NULL OR tenant_id=$1)
+          AND ($2::text IS NULL OR directory.status=$2)
+          AND ($3::timestamptz IS NULL OR directory.created_at>=$3)
+          AND ($4::timestamptz IS NULL OR directory.created_at<=$4)
+          AND ($5::text IS NULL OR directory.agent_definition_id=$5)
+          AND ($6::text IS NULL OR directory.agent_revision_id=$6)
+          AND ($7::text IS NULL OR directory.origin=$7)
+          AND ($8::text IS NULL OR directory.thread_title ILIKE '%'||$8||'%' OR directory.user_input ILIKE '%'||$8||'%')
+          AND ($9::text IS NULL OR CASE WHEN $9='has_issue'
+             THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$9 END)
+          AND ($10::text IS NULL OR screening.label=$10)
+          AND ($11::text IS NULL OR COALESCE(screening.status,'not_screened')=$11)`,
+        [
+          input.tenantId ?? null,
+          input.status ?? null,
+          input.createdFrom ?? null,
+          input.createdTo ?? null,
+          input.agentDefinitionId ?? null,
+          input.agentRevisionId ?? null,
+          input.origin ?? null,
+          input.search ?? null,
+          input.screeningCategory ?? null,
+          input.screeningLabel ?? null,
+          input.screeningStatus ?? null,
+          input.screeningMetric ?? null,
+        ],
+      );
+      return rows[0] ?? { judged: 0, unjudged: 0 };
+    });
+  }
+
   async getRun(
     input: Parameters<RunExplorerRepository["getRun"]>[0],
   ): Promise<RunExplorerRunRecord | undefined> {

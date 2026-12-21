@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createAdminControlApiApp } from "../runtime-ts/apps/admin-control-api/dist/app.js";
 import { createApiApp } from "../runtime-ts/apps/api/dist/app.js";
+import { digestCanonical } from "../runtime-ts/packages/domain/dist/index.js";
 import { adminOperations } from "../runtime-ts/packages/protocol/dist/index.js";
 import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "../runtime-ts/packages/process-runtime/dist/http-headers.js";
 
@@ -84,8 +84,7 @@ function jsonSchema(schema) {
   const serialized = JSON.stringify(result);
   const compact = result.type === "object" || result.anyOf?.length > 4;
   if (!$id && (!compact || serialized.length < 320)) return result;
-  const name =
-    $id ?? `Schema_${createHash("sha256").update(serialized).digest("hex").slice(0, 16)}`;
+  const name = $id ?? `Schema_${digestCanonical(result).slice(0, 16)}`;
   if (!componentSchemas[name]) componentSchemas[name] = result;
   if (JSON.stringify(componentSchemas[name]) !== serialized) return result;
   return { $ref: `#/components/schemas/${name}` };

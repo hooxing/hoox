@@ -39,6 +39,7 @@ import {
 } from "@hoox/process-runtime";
 import {
   AdminControlOverviewSuccessEnvelopeSchema,
+  adminOperations,
   RUNTIME_CONFIG_MAX_BYTES,
   RuntimeConfigExportEnvelope,
   RuntimeConfigFileSchema,
@@ -59,6 +60,7 @@ import {
   ControlRevisionPathSchema,
   createErrorEnvelope,
   createSuccessEnvelope,
+  successEnvelopeSchema,
   type DiscoverModelProviderModelsRequest,
   DiscoverModelProviderModelsRequestSchema,
   DiscoverModelProviderModelsSuccessEnvelopeSchema,
@@ -127,7 +129,12 @@ import {
 import { type WebProviderClient, WebToolError } from "@hoox/tool-router";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import Fastify, { type FastifyInstance, type FastifyRequest, LogController } from "fastify";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyRequest,
+  LogController,
+  type onRouteHookHandler,
+} from "fastify";
 import { AdminControlApiFailure, type FailureKind } from "./admin-control-api-failure.js";
 import { registerAgentDefinitionRoutes } from "./agent-definition-routes.js";
 import {
@@ -143,7 +150,6 @@ import { registerRunScreeningRoutes, type RunScreeningRoutesPort } from "./run-s
 import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 
 const strict = { additionalProperties: false } as const;
-const agentDefinitionBase = "/v1/admin/control/agent-definitions";
 const AuditQuerySchema = Type.Object(
   { limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, default: 100 })) },
   strict,
@@ -225,6 +231,7 @@ export interface AdminControlApiDependencies {
 
 export interface AdminControlApiAppOptions {
   readonly logger?: boolean;
+  readonly onRoute?: onRouteHookHandler;
   readonly trustProxy?: false | ((address: string, hop: number) => boolean);
   readonly https?: Readonly<{
     readonly key: Buffer;
@@ -266,6 +273,7 @@ export function createAdminControlApiApp(
     },
     serializerOpts: { ajv: { formats: { "hoox-iso-utc-timestamp-v1": true } } },
   });
+  if (options.onRoute) app.addHook("onRoute", options.onRoute);
   const now = dependencies.now ?? (() => new Date());
   const tokenPrincipals = new WeakMap<
     FastifyRequest,
@@ -931,19 +939,34 @@ export function createAdminControlApiApp(
       });
     });
   }
-  app.get("/v1/admin/control/agent-access", async (request) => {
-    const principal = await resolvePrincipal(request);
-    if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
-    const role = await dependencies.controlAccess?.resolveRole(principal.userId);
-    const roleCanRead = role !== undefined;
-    const roleCanWrite = role === "operator" || role === "admin";
-    const tokenScopes = principal.adminAccessToken?.scopes;
-    const canRead =
-      roleCanRead && (tokenScopes === undefined || tokenScopes.includes("agent-config:read"));
-    const canWrite =
-      roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
-    return success(request, { canRead, canWrite, canPublish: canWrite });
-  });
+  app.get(
+    adminOperations.getAgentAccess.path,
+    {
+      schema: {
+        response: responseSchemas(
+          successEnvelopeSchema(
+            Type.Object(
+              { canRead: Type.Boolean(), canWrite: Type.Boolean(), canPublish: Type.Boolean() },
+              strict,
+            ),
+          ),
+        ),
+      },
+    },
+    async (request) => {
+      const principal = await resolvePrincipal(request);
+      if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
+      const role = await dependencies.controlAccess?.resolveRole(principal.userId);
+      const roleCanRead = role !== undefined;
+      const roleCanWrite = role === "operator" || role === "admin";
+      const tokenScopes = principal.adminAccessToken?.scopes;
+      const canRead =
+        roleCanRead && (tokenScopes === undefined || tokenScopes.includes("agent-config:read"));
+      const canWrite =
+        roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
+      return success(request, { canRead, canWrite, canPublish: canWrite });
+    },
+  );
   if (dependencies.accessTokens !== undefined) {
     app.get<{
       Querystring: {
@@ -1457,20 +1480,12 @@ function requiredAgentConfigurationScope(
   route: string,
   body: unknown,
 ): AdminAccessTokenScope | undefined {
-  const routeKey = `${method} ${route}`;
-  const readRoutes = new Set([
-    `GET ${agentDefinitionBase}`,
-    "GET /v1/admin/control/agent-access",
-    `GET ${agentDefinitionBase}/:definitionId/revisions`,
-    `GET ${agentDefinitionBase}/:definitionId/revisions/:revisionId`,
-    `GET ${agentDefinitionBase}/:definitionId/revisions/:revisionId/export`,
-  ]);
-  if (readRoutes.has(routeKey)) return "agent-config:read";
-  const importRoutes = new Set([
-    `POST ${agentDefinitionBase}/import`,
-    `POST ${agentDefinitionBase}/:definitionId/import`,
-  ]);
-  if (!importRoutes.has(routeKey)) return undefined;
+  const operation = Object.values(adminOperations).find(
+    (candidate) => candidate.method === method && candidate.path === route,
+  );
+  if (operation?.permission === "agent-config:read") return "agent-config:read";
+  // 旧令牌只委托 YAML 导入。新增管理写入须通过独立凭据契约授权。
+  if (operation?.idempotency !== "exceptDryRun") return undefined;
   return typeof body === "object" && body !== null && "dryRun" in body && body.dryRun === true
     ? "agent-config:read"
     : "agent-config:write";

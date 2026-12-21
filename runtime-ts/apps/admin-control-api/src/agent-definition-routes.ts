@@ -14,6 +14,7 @@ import {
   type AdminAgentGeneration,
   AdminAgentGenerationSchema,
   AdminAgentRevisionHistorySchema,
+  adminOperations,
   type AdminCreateAgentDefinition,
   AdminCreateAgentDefinitionSchema,
   type AdminRestoreAgentDefinition,
@@ -37,7 +38,7 @@ import {
 import { type TSchema, Type } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
-const base = "/v1/admin/control/agent-definitions";
+const base = adminOperations.listAgentDefinitions.path;
 const strict = { additionalProperties: false } as const;
 const definitionPath = Type.Object({ definitionId: IdSchema }, strict);
 const revisionPath = Type.Object({ definitionId: IdSchema, revisionId: IdSchema }, strict);
@@ -124,7 +125,29 @@ export function registerAgentDefinitionRoutes(
         .send(yaml);
     },
   );
-  const importSchema = { body: AgentConfigurationImportRequestSchema };
+  const importSchema = {
+    body: AgentConfigurationImportRequestSchema,
+    response: {
+      ...response(AgentDefinitionResponseSchema),
+      200: successEnvelopeSchema(
+        Type.Union([
+          Type.Object({ valid: Type.Literal(true), definitionId: IdSchema }, strict),
+          Type.Object(
+            {
+              valid: Type.Literal(false),
+              errors: Type.Array(
+                Type.Object(
+                  { path: Type.String(), code: Type.String(), message: Type.String() },
+                  strict,
+                ),
+              ),
+            },
+            strict,
+          ),
+        ]),
+      ),
+    },
+  };
   const importConfiguration = async (
     request: FastifyRequest<{ Params: ImportPath; Body: ImportBody }>,
     reply: FastifyReply,
@@ -277,7 +300,11 @@ export function registerAgentDefinitionRoutes(
     {
       bodyLimit: 6_500_000,
       preValidation: json,
-      schema: { ...importSchema, params: definitionPath },
+      schema: {
+        ...importSchema,
+        params: definitionPath,
+        response: { ...importSchema.response, 201: successEnvelopeSchema(AgentRevisionDtoSchema) },
+      },
     },
     async (request, reply) => importConfiguration(request, reply),
   );

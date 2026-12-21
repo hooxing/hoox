@@ -3,6 +3,7 @@ export * from "./admin-control.js";
 export * from "./admin-evaluation.js";
 export * from "./admin-evaluation-redesign.js";
 export * from "./admin-run-screening.js";
+export * from "./admin-operations.js";
 export * from "./admin-external-tool.js";
 export * from "./agent-configuration.js";
 export * from "./agent-definition.js";

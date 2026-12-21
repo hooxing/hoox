@@ -1,3 +1,4 @@
+import { filePreviewKind } from "@hoox/protocol/file-references";
 import { protectScreeningText } from "./run-screening-context.js";
 
 const googleHost = "generativelanguage.googleapis.com";
@@ -8,11 +9,24 @@ export interface ScreeningFile {
   readonly role: "attachment" | "deliverable";
   readonly mediaType: string;
   readonly bytes: Uint8Array;
+  readonly previewName?: string;
+  readonly factIndex?: number;
 }
 
-export function canInspectScreeningFile(mediaType: string) {
-  return /^(?:text\/(?:plain|csv|markdown|tab-separated-values)|application\/(?:pdf|json))(?:;|$)/iu.test(
-    mediaType,
+export function canInspectScreeningFile(mediaType: string, name?: string) {
+  if (
+    /^(?:text\/(?:plain|csv|markdown|tab-separated-values)|application\/(?:pdf|json))(?:;|$)/iu.test(
+      mediaType,
+    )
+  )
+    return true;
+  if (!name || mediaType.split(";")[0]?.toLowerCase() !== "application/octet-stream") return false;
+  const kind = filePreviewKind(name, mediaType);
+  return (
+    kind === "text" ||
+    kind === "markdown" ||
+    kind === "code" ||
+    (kind === "table" && /\.(?:csv|tsv)$/iu.test(name))
   );
 }
 
@@ -26,9 +40,14 @@ export class ScreeningFileRequestError extends Error {
 }
 
 async function extractText(file: ScreeningFile) {
-  if (!canInspectScreeningFile(file.mediaType)) return undefined;
+  if (!canInspectScreeningFile(file.mediaType, file.previewName)) return undefined;
   if (file.mediaType.split(";")[0]?.toLowerCase() !== "application/pdf") {
-    return { text: new TextDecoder("utf-8", { fatal: true }).decode(file.bytes), reduced: false };
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
+    for (const point of text) {
+      const code = point.charCodeAt(0);
+      if ((code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127) return undefined;
+    }
+    return { text, reduced: false };
   }
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const job = getDocument({

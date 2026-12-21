@@ -108,7 +108,7 @@ const screeningCoverageSource = literals(
 );
 const screeningMetrics = Type.Object(
   {
-    questionSetVersion: Type.Literal("full-context-v1"),
+    questionSetVersion: literals("full-context-v1", "full-context-v2"),
     verifiability: Type.Optional(literals("verifiable", "partial", "insufficient")),
     expectedOutcome: Type.Optional(literals("deliver", "clarify", "refuse", "report", "cancelled")),
     completed: Type.Optional(Type.Boolean()),
@@ -121,6 +121,7 @@ const screeningMetrics = Type.Object(
       literals("understanding", "planning", "tool", "runtime", "delivery"),
     ),
     outcomeEvidence: Type.Optional(screeningAnchor),
+    factEvidence: Type.Optional(screeningAnchor),
     betterPath: Type.Optional(Type.Boolean()),
     improvement: Type.Optional(
       Type.Object(
@@ -141,6 +142,88 @@ const screeningMetrics = Type.Object(
   },
   strict,
 );
+export const runScreeningQuestionKeys = [
+  "verifiable",
+  "expected",
+  "completed",
+  "completeness",
+  "quality",
+  "constraints",
+  "facts",
+  "efficiency",
+  "failure_stage",
+  "category",
+  "label",
+  "issue",
+  "outcome_evidence",
+  "evidence",
+  "better_path",
+  "better_path_step",
+  "better_path_kind",
+] as const;
+const questionKey = literals(...runScreeningQuestionKeys);
+const questionResult = Type.Object(
+  {
+    question: questionKey,
+    state: literals("accepted", "not_applicable", "insufficient_evidence", "below_threshold"),
+    confidence: Type.Optional(probability),
+    probability: Type.Optional(probability),
+    score: Type.Optional(Type.Number({ minimum: 0, maximum: 4 })),
+    distribution: Type.Optional(
+      Type.Record(Type.String({ pattern: "^[a-z0-9_]{1,64}$" }), probability, {
+        maxProperties: 25,
+      }),
+    ),
+    evidence: Type.Optional(screeningAnchor),
+  },
+  strict,
+);
+const screeningFileFact = Type.Object(
+  {
+    role: literals("attachment", "deliverable"),
+    published: Type.Boolean(),
+    readable: Type.Optional(Type.Boolean()),
+    sent: Type.Boolean(),
+    reason: Type.Optional(
+      literals("disabled", "unsupported", "too_large", "unavailable", "upload_failed", "partial"),
+    ),
+  },
+  strict,
+);
+const assessment = Type.Object(
+  {
+    version: literals("summary-v1", "full-context-v1", "full-context-v2"),
+    questions: Type.Array(questionResult, { minItems: 17, maxItems: 17 }),
+    files: Type.Array(screeningFileFact, { maxItems: 41 }),
+    coverage: Type.Optional(
+      Type.Object(
+        {
+          missing: Type.Array(screeningCoverageSource, { maxItems: 8 }),
+          reduced: Type.Array(screeningCoverageSource, { maxItems: 8 }),
+          causes: Type.Optional(
+            Type.Array(
+              Type.Object(
+                {
+                  source: screeningCoverageSource,
+                  reason: literals(
+                    "unavailable",
+                    "collection_limit",
+                    "input_limit",
+                    "reply_incomplete",
+                  ),
+                },
+                strict,
+              ),
+              { maxItems: 24 },
+            ),
+          ),
+        },
+        strict,
+      ),
+    ),
+  },
+  strict,
+);
 export const RunScreeningDetailSchema = Type.Object(
   {
     ...RunScreeningSummarySchema.properties,
@@ -148,6 +231,7 @@ export const RunScreeningDetailSchema = Type.Object(
     reasonText: Type.Optional(bilingualText),
     evidence: Type.Optional(screeningAnchor),
     metrics: Type.Optional(screeningMetrics),
+    assessment: Type.Optional(assessment),
     candidates: Type.Optional(
       Type.Array(Type.Object({ category: RunScreeningCategorySchema, probability }, strict), {
         maxItems: 11,
@@ -290,6 +374,7 @@ export const RunScreeningBatchSchema = Type.Object(
     failed: count,
     cancelled: count,
     inputTokens: count,
+    historicalResults: Type.Optional(Type.Boolean()),
     categoryCounts: Type.Optional(RunScreeningCategoryCountsSchema),
   },
   strict,
@@ -301,6 +386,19 @@ export const RunScreeningResultPageSchema = Type.Object(
         {
           runId: id,
           screening: RunScreeningDetailSchema,
+          snapshot: Type.Optional(
+            Type.Object(
+              {
+                profile: screeningProfile,
+                inputTokens: count,
+                finishedAt: IsoTimestampSchema,
+                startedAt: Type.Optional(IsoTimestampSchema),
+                retries: count,
+                reused: Type.Boolean(),
+              },
+              strict,
+            ),
+          ),
           run: Type.Optional(RunScreeningRunContextSchema),
         },
         strict,
@@ -329,6 +427,7 @@ export const RunScreeningTrendQuerySchema = Type.Object(
     days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })),
     agentDefinitionId: Type.Optional(id),
     origin: Type.Optional(literals("normal", "api")),
+    questionSetVersion: Type.Optional(literals("full-context-v1", "full-context-v2")),
   },
   strict,
 );
@@ -350,7 +449,7 @@ export const RunScreeningTrendSchema = Type.Object(
     from: IsoTimestampSchema,
     to: IsoTimestampSchema,
     totalVersions: count,
-    questionSetVersion: Type.Literal("full-context-v1"),
+    questionSetVersion: literals("full-context-v1", "full-context-v2"),
     versions: Type.Array(
       Type.Object(
         {
@@ -388,6 +487,9 @@ export type RunScreeningDetail = Static<typeof RunScreeningDetailSchema>;
 export type RunScreeningMetrics = Static<typeof screeningMetrics>;
 export type RunScreeningCoverageSource = Static<typeof screeningCoverageSource>;
 export type RunScreeningProfile = Static<typeof screeningProfile>;
+export type RunScreeningQuestionResult = Static<typeof questionResult>;
+export type RunScreeningAssessment = Static<typeof assessment>;
+export type RunScreeningFileFact = Static<typeof screeningFileFact>;
 export type RunScreeningScope = Static<typeof RunScreeningScopeSchema>;
 export type RunScreeningSettingsWrite = Static<typeof RunScreeningSettingsWriteSchema>;
 export type RunScreeningReview = Static<typeof RunScreeningReviewSchema>;

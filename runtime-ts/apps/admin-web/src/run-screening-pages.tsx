@@ -873,6 +873,9 @@ export function RunScreeningDetailPage({
             </div>
           </section>
 
+          {batch.historicalResults === false && (
+            <Alert type="info" title={t("screeningHistoricalUnavailable")} />
+          )}
           <section className="eval-redesign-panel">
             <div className="eval-redesign-toolbar">
               <Space wrap>
@@ -954,7 +957,11 @@ export function RunScreeningDetailPage({
                                   {screeningSubLabel(item.screening.label, t)}
                                 </span>
                               )}
-                              {conf && <span className="screening-conf">{conf}</span>}
+                              {conf && (
+                                <span className="screening-conf">
+                                  {t("screeningCategoryConfidence", conf)}
+                                </span>
+                              )}
                               {src && <span className="screening-pill is-muted">{src}</span>}
                             </div>
                             <p className="screening-reason">
@@ -1019,6 +1026,7 @@ export function RunScreeningDetailPage({
         tenantId={tenantId}
         runId={activeItem?.runId}
         initialScreening={activeItem?.screening}
+        snapshot={activeItem?.snapshot}
         runApi={runApi}
         screeningApi={screeningApi}
         agentNameById={agentNameById}

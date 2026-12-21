@@ -81,6 +81,7 @@ export class RunScreeningApi implements RunScreeningApiContract {
     if (query.days !== undefined) params.set("days", String(query.days));
     if (query.agentDefinitionId) params.set("agentDefinitionId", query.agentDefinitionId);
     if (query.origin) params.set("origin", query.origin);
+    if (query.questionSetVersion) params.set("questionSetVersion", query.questionSetVersion);
     return this.request(`/${encodeURIComponent(tenantId)}/trends?${params}`);
   }
 

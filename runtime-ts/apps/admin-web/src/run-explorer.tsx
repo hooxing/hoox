@@ -583,7 +583,9 @@ function RunRow({
                 <span className="screening-sub-tag">{screeningSubLabel(screening.label, t)}</span>
               )}
               {formatScreeningConfidence(screening) && (
-                <span className="screening-conf">{formatScreeningConfidence(screening)}</span>
+                <span className="screening-conf">
+                  {t("screeningCategoryConfidence", formatScreeningConfidence(screening) ?? "")}
+                </span>
               )}
             </div>
           ) : screening ? (
@@ -1410,7 +1412,18 @@ export function RunExplorerList({
         {page === undefined ? (
           <p className="empty-state">{busy ? t("loadingRuns") : t("noDataYet")}</p>
         ) : page.items.length === 0 ? (
-          <p className="empty-state">{t("noMatchingRunRecords")}</p>
+          <div className="empty-state">
+            <p>{t("noMatchingRunRecords")}</p>
+            {page.qualityCoverage && (
+              <p className="screening-form-hint">
+                {t(
+                  "qualityFilterCoverage",
+                  page.qualityCoverage.judged,
+                  page.qualityCoverage.unjudged,
+                )}
+              </p>
+            )}
+          </div>
         ) : (
           <>
             <div className="run-table-wrap">
@@ -1930,7 +1943,12 @@ export function RunExplorerDetail({
                   </span>
                 )}
                 {formatScreeningConfidence(run.screening) && (
-                  <span className="screening-conf">{formatScreeningConfidence(run.screening)}</span>
+                  <span className="screening-conf">
+                    {t(
+                      "screeningCategoryConfidence",
+                      formatScreeningConfidence(run.screening) ?? "",
+                    )}
+                  </span>
                 )}
               </div>
               <Space wrap size={8}>
@@ -1993,6 +2011,7 @@ export function RunExplorerDetail({
             {run.screening.metrics && screeningApi && (
               <RunScreeningMetricsPanel
                 metrics={run.screening.metrics}
+                assessment={run.screening.assessment}
                 onJump={(anchor) => {
                   setMetricEvidence(anchor);
                   setReviewDrawerOpen(true);

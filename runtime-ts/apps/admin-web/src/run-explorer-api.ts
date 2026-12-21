@@ -102,6 +102,7 @@ export interface RunPageDto {
   readonly items: readonly RunSummaryDto[];
   readonly nextCursor?: string;
   readonly contentAccess: boolean;
+  readonly qualityCoverage?: { readonly judged: number; readonly unjudged: number };
   readonly auditId?: string;
 }
 

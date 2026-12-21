@@ -21,6 +21,7 @@ export * from "./run-compaction-settings.js";
 export * from "./run-explorer.js";
 export * from "./run-screening.js";
 export { canInspectScreeningFile, type ScreeningFile } from "./run-screening-files.js";
+export { screeningAssessment } from "./run-screening-assessment.js";
 export {
   defaultScreeningProfile,
   fullScreeningEstimatedTokens,

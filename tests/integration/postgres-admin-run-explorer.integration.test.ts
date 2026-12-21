@@ -258,6 +258,7 @@ beforeAll(async () => {
         "run_screening_quota",
         "run_screening_quota_acl",
         "run_screening_full_context",
+        "run_screening_decision_snapshots",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
@@ -711,9 +712,51 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(await fullRunner.tick()).toBe(true);
       expect(await screening.listResults("user_admin", "tenant_a", fullBatch.id, {})).toMatchObject(
         {
-          items: [{ screening: { source: "manual", metrics: { completed: false } } }],
+          items: [
+            {
+              screening: { source: "manual", metrics: { completed: false } },
+              snapshot: {
+                profile: { mode: "full", redact: false, includeFiles: false },
+                inputTokens: 8100,
+                retries: 0,
+                reused: false,
+              },
+            },
+          ],
         },
       );
+      expect(await screening.getBatch("user_admin", "tenant_a", recovery.id)).toMatchObject({
+        historicalResults: true,
+        inputTokens: 123,
+        failed: 0,
+      });
+      expect(await screening.listResults("user_admin", "tenant_a", recovery.id, {})).toMatchObject({
+        items: [
+          {
+            screening: { category: "model", assessment: { version: "summary-v1" } },
+            snapshot: {
+              profile: { mode: "summary", redact: true, includeFiles: false },
+              inputTokens: 123,
+              retries: 1,
+            },
+          },
+        ],
+      });
+      expect(
+        await screening.listResults("user_admin", "tenant_a", limitedBatch.id, {}),
+      ).toMatchObject({
+        items: [{ screening: { failure: "provider_rate_limited" }, snapshot: { retries: 3 } }],
+      });
+      expect(
+        await explorer.listRuns("user_admin", {
+          tenantId: "tenant_a",
+          screeningMetric: "fact_conflict",
+          screeningCategory: "no_issue",
+        }),
+      ).toMatchObject({ items: [], qualityCoverage: { judged: 0, unjudged: 0 } });
+      await expect(
+        control.query("UPDATE run_screening_decision_snapshots SET retries=0"),
+      ).rejects.toMatchObject({ code: "42501" });
       for (const screeningMetric of [
         "incomplete",
         "constraint_violation",
@@ -884,7 +927,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
                 category: item.category,
                 ...(item.failure ? { failure: item.failure } : {}),
                 ...(item.metrics
-                  ? { metrics: { questionSetVersion: "full-context-v1", ...item.metrics } }
+                  ? { metrics: { questionSetVersion: "full-context-v2", ...item.metrics } }
                   : {}),
               }),
               item.reviewedCategory ? JSON.stringify({ category: item.reviewedCategory }) : null,

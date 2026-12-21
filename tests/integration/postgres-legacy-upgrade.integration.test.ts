@@ -334,6 +334,44 @@ const legacyAgentContent = {
 };
 
 describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
+  it("从 0094 升级保留旧批次成员，且新快照只能由 Admin Control 读取和追加", async () => {
+    const env = await createLegacyDatabase({ maxVersion: 94 });
+    await withTransaction(env.admin, async (client) => {
+      await client.query("SET LOCAL session_replication_role=replica");
+      await client.query(
+        `INSERT INTO "${env.schema}".run_screening_batch_runs(tenant_id,batch_id,run_id)
+          VALUES('tenant_old','batch_old','run_old')`,
+      );
+    });
+    const upgraded = env.runMigrateCli();
+    expect(upgraded.status, upgraded.stderr).toBe(0);
+    expect(upgraded.stdout).toContain(
+      `HOOX_MIGRATIONS_APPLIED=${(await loadMigrations()).filter((migration) => migration.version > 94).length}`,
+    );
+    expect(
+      (
+        await env.admin.query(
+          `SELECT request_profile,evaluation_generation FROM "${env.schema}".run_screening_batch_runs WHERE batch_id='batch_old'`,
+        )
+      ).rows,
+    ).toEqual([{ request_profile: null, evaluation_generation: null }]);
+    const control = env.openPool(env.roles.adminControlRole);
+    const runtime = env.openPool(env.roles.runtimeRole);
+    expect((await control.query("SELECT * FROM run_screening_decision_snapshots")).rows).toEqual(
+      [],
+    );
+    await expect(
+      control.query("UPDATE run_screening_decision_snapshots SET retries=0"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      control.query("DELETE FROM run_screening_decision_snapshots"),
+    ).rejects.toMatchObject({ code: "42501" });
+    await expect(
+      runtime.query("SELECT * FROM run_screening_decision_snapshots"),
+    ).rejects.toMatchObject({ code: "42501" });
+    expect(env.runMigrateCli().stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+  });
+
   it("从 0093 升级后保留筛查配置并仅向 Admin Control 开放受审计证据", async () => {
     const env = await createLegacyDatabase({ maxVersion: 93 });
     await withTransaction(env.admin, async (client) => {

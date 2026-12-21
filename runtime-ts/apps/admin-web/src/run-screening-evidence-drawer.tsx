@@ -1,11 +1,19 @@
-import type { RunScreeningCategory, RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
+import type {
+  RunScreeningCategory,
+  RunScreeningDetail,
+  RunScreeningResultPage,
+  RunScreeningLabel,
+} from "@hoox/protocol";
 import { Alert, Button, Drawer, Select, Space, Spin } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { RunDetailDto, RunExplorerApiContract } from "./run-explorer-api.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
-import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
+import {
+  RunScreeningAssessmentDetails,
+  RunScreeningMetricsPanel,
+} from "./run-screening-metrics.js";
 import {
   formatScreeningConfidence,
   isIssueCategory,
@@ -23,6 +31,7 @@ export interface RunScreeningEvidenceDrawerProps {
   readonly open: boolean;
   readonly tenantId: string | undefined;
   readonly runId: string | undefined;
+  readonly snapshot?: RunScreeningResultPage["items"][number]["snapshot"] | undefined;
   readonly initialScreening?: RunScreeningDetail | undefined;
   readonly initialEvidence?: RunScreeningDetail["evidence"] | undefined;
   readonly runApi: RunExplorerApiContract;
@@ -50,6 +59,7 @@ export function RunScreeningEvidenceDrawer({
   tenantId,
   runId,
   initialScreening,
+  snapshot,
   initialEvidence,
   runApi,
   screeningApi,
@@ -98,7 +108,7 @@ export function RunScreeningEvidenceDrawer({
         const loaded = await runApi.readRunContent(tenantId, runId, initialEvidence?.attemptId);
         if (!active) return;
         setDetail(loaded);
-        const resolved = loaded.run.screening ?? initialScreening;
+        const resolved = snapshot ? initialScreening : (loaded.run.screening ?? initialScreening);
         setScreening(resolved);
         const initialCat = resolved?.category ?? "other";
         setReviewCategory(initialCat);
@@ -118,7 +128,9 @@ export function RunScreeningEvidenceDrawer({
           const fallback = await runApi.getRun(tenantId, runId);
           if (!active) return;
           setDetail(fallback);
-          const resolved = fallback.run.screening ?? initialScreening;
+          const resolved = snapshot
+            ? initialScreening
+            : (fallback.run.screening ?? initialScreening);
           setScreening(resolved);
           const initialCat = resolved?.category ?? "other";
           setReviewCategory(initialCat);
@@ -135,7 +147,7 @@ export function RunScreeningEvidenceDrawer({
       active = false;
       evidenceRequest.current += 1;
     };
-  }, [initialEvidence, initialScreening, open, runApi, runId, t, tenantId]);
+  }, [initialEvidence, initialScreening, open, runApi, runId, snapshot, t, tenantId]);
 
   const availableLabels = useMemo(
     () => screeningLabelsForCategory(reviewCategory),
@@ -333,7 +345,11 @@ export function RunScreeningEvidenceDrawer({
                   )}
                   {sourceLabel && <span className="screening-pill is-muted">{sourceLabel}</span>}
                 </div>
-                {confText && <span className="screening-conf">{confText}</span>}
+                {confText && (
+                  <span className="screening-conf">
+                    {t("screeningCategoryConfidence", confText)}
+                  </span>
+                )}
               </div>
 
               <p className="screening-verdict-reason">
@@ -354,13 +370,49 @@ export function RunScreeningEvidenceDrawer({
             </section>
           )}
 
+          {snapshot && (
+            <section className="screening-review-card">
+              <strong>{t("screeningSnapshot")}</strong>
+              <p className="screening-form-hint">
+                {t(
+                  snapshot.profile.mode === "full"
+                    ? "screeningContextFull"
+                    : "screeningContextSummary",
+                )}
+                {" · "}
+                {t("screeningSnapshotTokens", snapshot.inputTokens, snapshot.retries)}
+                {" · "}
+                {t(
+                  snapshot.profile.redact
+                    ? "screeningSnapshotRedacted"
+                    : "screeningSnapshotUnredacted",
+                )}
+                {" · "}
+                {t(
+                  snapshot.profile.includeFiles
+                    ? "screeningSnapshotFilesOn"
+                    : "screeningSnapshotFilesOff",
+                )}
+                {" · "}
+                {new Date(snapshot.finishedAt).toLocaleString(locale)}
+                {snapshot.reused && <> · {t("screeningSnapshotReused")}</>}
+              </p>
+            </section>
+          )}
           {screening?.metrics && (
             <RunScreeningMetricsPanel
               metrics={screening.metrics}
+              assessment={screening.assessment}
               onJump={(anchor) => void jump(anchor)}
             />
           )}
-          <section className="screening-review-card">
+          {screening?.assessment && (
+            <RunScreeningAssessmentDetails
+              assessment={screening.assessment}
+              onJump={(anchor) => void jump(anchor)}
+            />
+          )}
+          <section className="screening-review-card" hidden={snapshot !== undefined}>
             <div className="screening-auto-row">
               <div>
                 <strong>{t("screeningReviewHeading")}</strong>

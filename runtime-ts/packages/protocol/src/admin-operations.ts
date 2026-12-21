@@ -1,0 +1,104 @@
+import { evaluationRedesignRoutes } from "./admin-evaluation-redesign.js";
+import { adminRunScreeningPath } from "./admin-run-screening.js";
+
+const control = "/v1/admin/control";
+const agents = `${control}/agent-definitions`;
+const agent = `${agents}/:definitionId`;
+const revision = `${agent}/revisions/:revisionId`;
+const run = `${control}/runs/:tenantId/:runId`;
+const screeningTenant = `${adminRunScreeningPath}/:tenantId`;
+const screeningBatch = `${screeningTenant}/batches/:batchId`;
+const tools = `${control}/external-tools`;
+const toolDraft = `${tools}/mcp-drafts/:draftId`;
+const skillSubmissions = "/v1/admin/skill-submissions";
+
+type OperationOptions = {
+  readonly owner?: "runtime";
+  readonly idempotency?: "required" | "exceptDryRun";
+  readonly responseType?: "application/yaml";
+  readonly success?: readonly number[];
+};
+
+function operation(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  permission: string,
+  options: OperationOptions = {},
+) {
+  return { method, path, permission, ...options } as const;
+}
+
+function evaluation(
+  name: keyof typeof evaluationRedesignRoutes,
+  permission: string,
+  options?: OperationOptions,
+) {
+  const { method, path, status } = evaluationRedesignRoutes[name];
+  return operation(method, path, permission, { success: [status], ...options });
+}
+
+const keyed = { idempotency: "required" } as const;
+const importOptions = { idempotency: "exceptDryRun", success: [200, 201] } as const;
+const created = { ...keyed, success: [201] } as const;
+
+// 路由上的 Fastify Schema 提供请求和响应约束，此目录提供稳定的操作名与委托权限。
+export const adminOperations = {
+  getAgentAccess: operation("GET", `${control}/agent-access`, "agent-config:read"),
+  listAgentDefinitions: operation("GET", agents, "agent-config:read"),
+  listAgentRevisions: operation("GET", `${agent}/revisions`, "agent-config:read"),
+  getAgentRevision: operation("GET", revision, "agent-config:read"),
+  exportAgentRevision: operation("GET", `${revision}/export`, "agent-config:read", {
+    responseType: "application/yaml",
+  }),
+  importAgent: operation("POST", `${agents}/import`, "agent-config:write", importOptions),
+  importAgentRevision: operation("POST", `${agent}/import`, "agent-config:write", importOptions),
+  createAgent: operation("POST", agents, "agent-config:write", created),
+  saveAgentRevision: operation("POST", `${agent}/revisions`, "agent-config:write", created),
+  publishAgentRevision: evaluation("publishRevision", "agent:publish", keyed),
+  restoreAgent: operation("POST", `${agent}/restore`, "agent:publish", keyed),
+  listModelProviders: operation("GET", `${control}/model-providers`, "catalog:read"),
+  listExternalTools: operation("GET", tools, "catalog:read"),
+  createMcpToolDraft: operation("POST", `${tools}/mcp-drafts`, "external-tools:write", created),
+  updateMcpToolDraft: operation("PUT", toolDraft, "external-tools:write", keyed),
+  probeMcpToolDraft: operation("POST", `${toolDraft}/probe`, "external-tools:write", keyed),
+  publishMcpToolDraft: operation("POST", `${toolDraft}/publish`, "external-tools:write", created),
+  listSkillSubmissions: operation("GET", skillSubmissions, "skill:read"),
+  createSkillSubmission: operation("POST", skillSubmissions, "skill:publish", keyed),
+  publishSkillSubmission: operation(
+    "POST",
+    `${skillSubmissions}/:submissionId/publish`,
+    "skill:publish",
+    keyed,
+  ),
+  listWorkspaces: operation("GET", `${control}/integrations/tenants`, "workspace:read"),
+  startPlaygroundRun: operation("POST", "/v1/playground/runs", "playground:run", {
+    owner: "runtime",
+    ...keyed,
+  }),
+  listEvaluationSuites: evaluation("listSuites", "evaluations:read"),
+  createEvaluationSuite: evaluation("createSuite", "evaluations:write"),
+  getEvaluationSuite: evaluation("getSuite", "evaluations:read"),
+  listEvaluationCases: evaluation("listCases", "evaluations:read"),
+  updateEvaluationCases: evaluation("updateCases", "evaluations:write"),
+  listEvaluationReviewerModels: evaluation("listReviewerModels", "evaluations:read"),
+  previewEvaluationBatch: evaluation("previewBatch", "evaluations:run"),
+  launchEvaluationBatches: evaluation("launchBatches", "evaluations:run", keyed),
+  getEvaluationBatch: evaluation("getBatch", "evaluations:read"),
+  cancelEvaluationBatch: evaluation("cancelBatch", "evaluations:run"),
+  getEvaluationMatrix: evaluation("getMatrix", "evaluations:read"),
+  getEvaluationBatchCase: evaluation("getBatchCase", "evaluations:read"),
+  getEvaluationCaseTrajectory: evaluation("getCaseTrajectory", "evaluations:read"),
+  listRuns: operation("POST", `${control}/runs`, "run:read"),
+  getRun: operation("GET", run, "run:read"),
+  getRunContent: operation("GET", `${run}/content`, "run:content"),
+  getRunTrajectory: operation("GET", `${run}/trajectory`, "run:content"),
+  previewScreening: operation("POST", `${adminRunScreeningPath}/preview`, "screening:run"),
+  launchScreening: operation("POST", adminRunScreeningPath, "screening:run", {
+    ...keyed,
+    success: [202],
+  }),
+  getScreeningBatch: operation("GET", screeningBatch, "screening:read"),
+  listScreeningResults: operation("GET", `${screeningBatch}/results`, "screening:read"),
+  cancelScreeningBatch: operation("POST", `${screeningBatch}/cancel`, "screening:run"),
+  getScreeningTrends: operation("GET", `${screeningTenant}/trends`, "screening:read"),
+} as const;

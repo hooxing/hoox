@@ -8,7 +8,7 @@ import {
   PublicUserAppFeaturesSuccessEnvelopeSchema,
   PublicUserAppSuccessEnvelopeSchema,
 } from "@hoox/protocol";
-import Fastify, { type FastifyInstance, LogController } from "fastify";
+import Fastify, { type FastifyInstance, LogController, type onRouteHookHandler } from "fastify";
 import { isApiCreateCapability } from "./capabilities.js";
 import type { ApiDependencies } from "./dependencies.js";
 import { success } from "./http.js";
@@ -41,6 +41,7 @@ export type { ApiDependencies } from "./dependencies.js";
 
 export interface ApiAppOptions {
   readonly logger?: boolean;
+  readonly onRoute?: onRouteHookHandler;
   readonly bodyLimitBytes?: number;
   readonly requestTimeoutMs?: number;
   /** production 仅允许由明确 CIDR 匹配器启用反向代理语义。 */
@@ -99,6 +100,7 @@ export function createApiApp(
             },
           },
   });
+  if (options.onRoute) app.addHook("onRoute", options.onRoute);
   const service = new ApiService(normalizedDependencies);
   app.get(
     "/v1/public/user-app",

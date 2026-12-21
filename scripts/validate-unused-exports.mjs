@@ -47,6 +47,22 @@ const skippedDirectories = new Set(["node_modules", "dist", "coverage", ".turbo"
 
 const unusedExportAllowlist = Object.freeze([
   Object.freeze({
+    path: "runtime-ts/packages/sdk/src/admin.ts",
+    name: "HooxAdminClient",
+    reason:
+      "对外管理 SDK 入口（@hoox/sdk/admin）。CLI 管理命令将复用此客户端，服务端继续只依赖协议包。",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/admin-openapi.generated.ts",
+    name: "Operations",
+    reason: "管理 SDK 生成类型，为 HooxAdminClient.request 的请求与回执提供类型。",
+  }),
+  Object.freeze({
+    path: "runtime-ts/packages/sdk/src/admin-openapi.generated.ts",
+    name: "routes",
+    reason: "管理 SDK 生成路由，为 HooxAdminClient.request 提供调用目标。",
+  }),
+  Object.freeze({
     path: "runtime-ts/packages/domain/src/content.ts",
     name: "rehydrateWorkspaceRevision",
     reason:

@@ -1,0 +1,1833 @@
+// 此文件由管理 OpenAPI 生成。请运行 pnpm admin:openapi:generate。
+type Schema_2007b58fad42ccce = {
+  version: "v1";
+  requestId: string;
+  data: { canRead: boolean; canWrite: boolean; canPublish: boolean };
+};
+type Schema_dd06d232d2572c2a = {
+  canManage: boolean;
+  defaultHarnessPrompt: string;
+  builtinToolLimit: Array<string>;
+  sandboxBrowserStatus?: Schema_a09f775477b0d5f6;
+  pinnedModelOptions: Array<Schema_0d4193c087e50a6f>;
+  skillOptions: Array<Schema_e782056a3fedab2b>;
+  externalToolOptions: Array<Schema_ef0ffe0c67aa6ff9>;
+  items: Array<{ definition: AgentDefinitionDto; revision?: Schema_2ad358cac91b4804 }>;
+};
+type AgentDefinitionResponse = { definition: AgentDefinitionDto; revision?: AgentRevisionDto };
+type Schema_2830f5f979744ac8 = {
+  id: string;
+  revisionId: string;
+  content: AgentRevisionContent;
+  versionNotes?: string;
+  expectedGeneration: number;
+};
+type Schema_3d42ab6b0989c4ab = {
+  version: "v1";
+  requestId: string;
+  data: { definition: AgentDefinitionDto; items: Array<Schema_2ad358cac91b4804> };
+};
+type AgentRevisionDto = {
+  id: string;
+  definitionId: string;
+  revision: number;
+  status: "draft" | "published" | "revoked";
+  content: AgentRevisionContent;
+  versionNotes?: string;
+  digest: string;
+  createdAt: string;
+  createdBy: string;
+  createdByDisplayName?: string;
+};
+type Schema_8187812f91352530 = {
+  revisionId: string;
+  content: AgentRevisionContent;
+  versionNotes?: string;
+  expectedGeneration: number;
+};
+type Schema_b6ad1ad613d87328 = {
+  version: "v1";
+  requestId: string;
+  data: { valid: true; definitionId: string } | Schema_1acbbbb4a60f130e;
+};
+type AgentDefinitionDto = {
+  id: string;
+  status: "draft" | "published" | "disabled" | "revoked";
+  generation: number;
+  currentRevisionId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+type Schema_c28623d7ba2f7871 = {
+  id: string;
+  status: "published";
+  generation: number;
+  currentRevisionId: string;
+  createdAt: string;
+  updatedAt: string;
+};
+type Schema_80cb58155caf1872 = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_4f493e00e0fe55b1> };
+};
+type Schema_49986f6567f7b035 = {
+  version: "v1";
+  requestId: string;
+  data: { drafts: Array<Schema_5d5e6bc8d024d7a6>; batches: Array<Schema_3482173e2a5b6f7b> };
+};
+type Schema_5d5e6bc8d024d7a6 = {
+  draftId: string;
+  source: "mcp";
+  displayName: string;
+  serverName: string;
+  endpoint: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  sideEffect: "read_only" | "write" | "destructive";
+  idempotent: boolean;
+  credentialConfigured: boolean;
+  generation: number;
+  publishedBatchCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+type Schema_1e3b885e953303ec = {
+  draftId: string;
+  settings: Schema_1d18ff09d9d0f5be;
+  credential?: string;
+  expectedGeneration: number;
+};
+type Schema_1d18ff09d9d0f5be = {
+  displayName: string;
+  serverName: string;
+  endpoint: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  sideEffect: "read_only" | "write" | "destructive";
+  idempotent: boolean;
+};
+type Schema_0d58e61762a09266 = {
+  draftId: string;
+  generation: number;
+  publishable: boolean;
+  failure?: { code: string; message: string };
+  tools: Array<
+    | Schema_b9d18e775847ebaf
+    | { accepted: false; remoteToolName?: string; reason: string; reasonMessage: string }
+  >;
+};
+type Schema_3482173e2a5b6f7b = {
+  batchId: string;
+  draftId: string;
+  sequence: number;
+  displayName: string;
+  source: "mcp" | "http";
+  serverName: string;
+  endpoint: string;
+  draftGeneration: number;
+  createdAt: string;
+  createdBy: string;
+  revoked: boolean;
+  revokedAt?: string;
+  revocationReason?: string;
+  tools: Array<Schema_64b0ea801601380c>;
+};
+type SkillSubmissionPageDto = { items: Array<SkillSubmissionDto>; nextCursor?: string };
+type SkillSubmissionDto = {
+  submissionId: string;
+  skillId?: string;
+  canonicalKey: string;
+  displayName: string;
+  publisher: string;
+  version: string;
+  description: string;
+  compatibility: string;
+  sourceUrl: string;
+  sourceRevision: string;
+  licenseSpdx?: string;
+  status: "draft" | "submitted" | "approved" | "rejected" | "published" | "revoked";
+  securityStatus: "restricted";
+  packageDigest: string;
+  entrypointDigest: string;
+  fileCount: number;
+  totalBytes: number;
+  versionToken: number;
+  currentPublished?: { submissionId: string; versionToken: number };
+  createdBy: string;
+  reviewedBy?: string;
+  rejectionReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  files: Array<SkillSubmissionFileDto>;
+  entrypointMarkdown: string;
+};
+type Schema_f7039169f6da9c01 = {
+  canonicalKey: string;
+  displayName: string;
+  publisher: string;
+  version?: string;
+  description: string;
+  compatibility?: string;
+  sourceUrl?: string;
+  sourceRevision?: string;
+  licenseSpdx?: string;
+  files: Array<Schema_51b80db1a27a1236>;
+};
+type Schema_36076dbd96a85c18 = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_25304aeca3303c59> };
+};
+type Schema_0f6d6c96ff4dd7f8 = { tenantId: string; threadId: string; runId: string };
+type Schema_f3774cf314244baa = {
+  definitionId: string;
+  revisionId: string;
+  message: string;
+  mocks?: { [key: string]: unknown };
+};
+type Schema_fb868f689809a6a6 = {
+  version: "v1";
+  requestId: string;
+  data: { canCreate: boolean; items: Array<Schema_8f5d2bee29d24f6c>; nextCursor?: string };
+};
+type Schema_09c16c9ccf0aeb3f = {
+  version: "v1";
+  requestId: string;
+  data: Schema_adbb4e70d72a9b82 | Schema_b1a1a8a69624a5ac;
+};
+type Schema_7123b46247ec12c3 = {
+  name: string;
+  description: string;
+  reviewer?: { model: Schema_12adb3e6eeeca451; rubric: string };
+};
+type Schema_235f28baabab2adc = {
+  version: "v1";
+  requestId: string;
+  data: Schema_ce5c8796847983ec | Schema_4979512856b2e14f;
+};
+type Schema_8d5334e077a8c76b = {
+  suiteId: string;
+  contentVersion: number;
+  changedCaseIds: Array<string>;
+};
+type Schema_55d0f1d244ce1967 = {
+  expectedContentVersion: number;
+  operations: Array<
+    | { op: "add"; value: Schema_7314162ce69d5926 }
+    | { op: "update"; caseId: string; changes: Schema_042c90f9869d993e }
+    | { op: "retire"; caseId: string }
+  >;
+};
+type Schema_f07e0676fe137000 = {
+  version: "v1";
+  requestId: string;
+  data:
+    | { contentAccess: true; models: Array<Schema_81300ffa8a2a7755> }
+    | { contentAccess: false; models: Array<never> };
+};
+type Schema_728a4b48072fbeae = {
+  suiteId: string;
+  suiteVersion: number;
+  totalCases: number;
+  totalRuns: number;
+  missingTools: Array<Schema_e81ce3613ab0125e>;
+  estimate: Schema_8a9d941ee25df29f | null;
+};
+type Schema_fc389fb16b3b7235 = {
+  expectedContentVersion: number;
+  targets: Array<{ definitionId: string; revisionId: string }>;
+  maxConcurrency: number;
+};
+type Schema_74856f047355c301 = {
+  version: "v1";
+  requestId: string;
+  data: { batches: Array<Schema_b2ec7f0b3dc2bdbd>; missingTools: Array<Schema_e81ce3613ab0125e> };
+};
+type Schema_b2ec7f0b3dc2bdbd = {
+  batchId: string;
+  target: Schema_ccad6e0f7e4ae9c6;
+  createdAt: string;
+  status: "queued" | "running" | "cancelled" | "completed" | "failed";
+  passRate: number;
+  suiteId: string;
+  suiteVersion: number;
+  maxConcurrency: number;
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  unknownCases: number;
+  cancelledCases: number;
+  finishedAt?: string;
+  canCancel: boolean;
+  metrics: Schema_8a9d941ee25df29f;
+};
+type Schema_c88023fd79d25423 = {
+  batchId: string;
+  cancellation: "requested" | "already_requested" | "already_settled";
+};
+type Schema_4d72531c17632498 = {
+  baselineBatchId: string | null;
+  columns: Array<Schema_df34c781bcaf00c0>;
+  rows: Array<Schema_98a5b10efbbd471b | Schema_368ef1f9b784c0fd>;
+  nextCursor?: string;
+};
+type Schema_c8b07ab927329cb6 = {
+  version: "v1";
+  requestId: string;
+  data: Schema_0ddd0db7b1d3575e | (Schema_01bc887b7a88d1ec | Schema_3fc1eb82b9da094f);
+};
+type Schema_2624f18ccfb3f64a = {
+  version: "v1";
+  requestId: string;
+  data: Schema_56c8b8892f3d2426 | Schema_e08753920d5e9fdf;
+};
+type Schema_7b49bfe154a2212f = {
+  items: Array<Schema_b2c60b10fb9f1bcf>;
+  nextCursor?: string;
+  contentAccess: boolean;
+  qualityCoverage?: { judged: number; unjudged: number };
+};
+type Schema_c015bee356b165d0 = {
+  tenantId?: string;
+  status?: "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
+  createdFrom?: string;
+  createdTo?: string;
+  agentDefinitionId?: string;
+  agentRevisionId?: string;
+  origin?: "normal" | "playground" | "evaluation" | "api";
+  search?: string;
+  cursor?: string;
+  limit?: number;
+  screeningCategory?: Schema_a2a682e1b98e0817 | "has_issue";
+  screeningLabel?: Schema_f7d87fb509cb200d;
+  screeningStatus?:
+    | "not_screened"
+    | "queued"
+    | "processing"
+    | "completed"
+    | "needs_review"
+    | "cancelled"
+    | "failed";
+  screeningMetric?: "incomplete" | "constraint_violation" | "fact_conflict" | "better_path";
+};
+type Schema_8ba5472f16bb6518 = {
+  run: Schema_4db182ad34106161;
+  attemptId?: string;
+  timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
+  contentAccess: boolean;
+  auditId?: string;
+};
+type Schema_058493969079d69d = {
+  run: Schema_4db182ad34106161;
+  attemptId?: string;
+  timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
+  contentAccess: boolean;
+  auditId: string;
+};
+type Schema_7a1afab113f98547 = {
+  version: "v1";
+  requestId: string;
+  data: {
+    events: Array<{ [key: string]: unknown }>;
+    bytes: number;
+    hasMore: boolean;
+    nextCursor?: string;
+  };
+};
+type Schema_fa839b20e4584b9a = {
+  matchedRuns: number;
+  suspiciousRuns: number;
+  plannedRuns: number;
+  credentialConfigured: boolean;
+  estimatedInputTokens: number;
+  estimatedCostUsd: number;
+  inputUsdPerMillion: number;
+  windowDays: number;
+};
+type Schema_0cfee5a9e569fb0c = {
+  tenantId: string;
+  agentDefinitionIds?: Array<string>;
+  agentRevisionId?: string;
+  createdFrom: string;
+  createdTo: string;
+  origin?: "normal" | "api";
+  selection?: "suspect" | "recent" | "random" | "all";
+  limit?: number;
+  runIds?: Array<string>;
+  refresh?: true;
+};
+type Schema_9be768ce158422f9 = {
+  id: string;
+  tenantId: string;
+  createdAt: string;
+  status: "queued" | "running" | "completed" | "cancelled";
+  scope: Schema_0cfee5a9e569fb0c;
+  total: number;
+  processed: number;
+  issues: number;
+  failed: number;
+  cancelled: number;
+  inputTokens: number;
+  historicalResults?: boolean;
+  categoryCounts?: Schema_e3d479ab34706f61;
+};
+type Schema_efca1f0f1d1ee791 = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_b3a7f6a927a0610d>; nextCursor?: string };
+};
+type Schema_756181f17b6ae846 = {
+  from: string;
+  to: string;
+  totalVersions: number;
+  questionSetVersion: "full-context-v1" | "full-context-v2";
+  versions: Array<Schema_a29cc16d1e3206ed>;
+};
+type Schema_a09f775477b0d5f6 = {
+  status: "ready" | "unverified" | "missing_template" | "unmanaged";
+  configuredProviders: Array<"cube" | "e2b" | "tencent-ags">;
+  missingProviders: Array<"cube" | "e2b" | "tencent-ags">;
+  minMemoryMb: number;
+  summary: string;
+  probeFailureCode?: "BROWSER_MEMORY_INSUFFICIENT" | "BROWSER_RUNTIME_UNAVAILABLE";
+};
+type Schema_0d4193c087e50a6f = {
+  mode: "pinned";
+  providerKey: string;
+  providerRevision: number;
+  modelId: string;
+};
+type Schema_e782056a3fedab2b = {
+  skillId: string;
+  displayName: string;
+  description: string;
+  versions: Array<string>;
+  versionLabels?: Array<{ version: string; versionLabel: string }>;
+};
+type Schema_ef0ffe0c67aa6ff9 = {
+  toolVersionId: string;
+  source: "mcp" | "http";
+  modelToolName: string;
+  description: string;
+  batchName: string;
+};
+type Schema_2ad358cac91b4804 = {
+  id: string;
+  definitionId: string;
+  revision: number;
+  status: "draft" | "published" | "revoked";
+  versionNotes?: string;
+  digest: string;
+  createdAt: string;
+  createdBy: string;
+  createdByDisplayName?: string;
+  displayName: string;
+  changedSections?: Array<
+    "instructions" | "model" | "tools" | "skills" | "sandbox" | "memory" | "display"
+  >;
+};
+type AgentRevisionContent = {
+  displayName: string;
+  description: string;
+  avatarRef?: string;
+  welcomeMessage?: string;
+  suggestedQuestions: Array<string>;
+  operatorInstructions: string;
+  harnessPrompt?: string;
+  model: { mode: "platform_default" } | Schema_0d4193c087e50a6f;
+  tools: { mode: "platform_default" } | Schema_512f8806ed1549a9;
+  skillVersions: Array<{ skillId: string; version: string }>;
+  includeTenantSkills: boolean;
+  sandboxTemplateId?: string;
+  sandboxIdleAction: "pause" | "kill";
+  browserEnabled?: boolean;
+  memory: { mode: "platform_default" } | { mode: "configured"; longTermEnabled: boolean };
+};
+type Schema_1acbbbb4a60f130e = {
+  valid: false;
+  errors: Array<{ path: string; code: string; message: string }>;
+};
+type Schema_4f493e00e0fe55b1 = {
+  revision: number;
+  versionToken: number;
+  status: "draft" | "active" | "retired";
+  configuration: Schema_1563406f4420ced2;
+  probeStatus: "untested" | "healthy" | "failed";
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  activatedAt?: string;
+};
+type Schema_b9d18e775847ebaf = {
+  accepted: true;
+  remoteToolName: string;
+  modelToolName: string;
+  description: string;
+  inputSchemaDigest: string;
+};
+type Schema_64b0ea801601380c = {
+  toolVersionId: string;
+  modelToolName: string;
+  remoteToolName: string | null;
+  description: string;
+  inputSchemaDigest: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  sideEffect: "read_only" | "write" | "destructive";
+  idempotent: boolean;
+  credentialConfigured: boolean;
+  revoked: boolean;
+};
+type SkillSubmissionFileDto = {
+  path: string;
+  mediaType: string;
+  sizeBytes: number;
+  contentDigest: string;
+};
+type Schema_51b80db1a27a1236 = { path: string; mediaType: string; contentBase64: string };
+type Schema_25304aeca3303c59 = {
+  tenantId: string;
+  displayName: string;
+  kind: "personal" | "team";
+  isDefault: boolean;
+};
+type Schema_8f5d2bee29d24f6c = {
+  name: string;
+  description: string;
+  suiteId: string;
+  contentVersion: number;
+  status: "active" | "archived";
+  caseCount: number;
+  recentBatch?: Schema_2a8cb5e79c3d3594;
+  usedDefinitionIds: Array<string>;
+  updatedAt: string;
+};
+type Schema_adbb4e70d72a9b82 = {
+  name: string;
+  description: string;
+  suiteId: string;
+  contentVersion: number;
+  status: "active" | "archived";
+  caseCount: number;
+  recentBatch?: Schema_2a8cb5e79c3d3594;
+  usedDefinitionIds: Array<string>;
+  updatedAt: string;
+  permissions: { canWrite: boolean; canExport: boolean; canLaunch: boolean };
+  contentAccess: true;
+  reviewer: { model: Schema_12adb3e6eeeca451; rubric: string } | null;
+};
+type Schema_b1a1a8a69624a5ac = {
+  name: string;
+  description: string;
+  suiteId: string;
+  contentVersion: number;
+  status: "active" | "archived";
+  caseCount: number;
+  recentBatch?: Schema_2a8cb5e79c3d3594;
+  usedDefinitionIds: Array<string>;
+  updatedAt: string;
+  permissions: { canWrite: false; canExport: false; canLaunch: false };
+  contentAccess: false;
+};
+type Schema_12adb3e6eeeca451 = {
+  mode: "pinned";
+  providerKey: string;
+  providerRevision: number;
+  providerDigest?: string;
+  modelId: string;
+};
+type Schema_ce5c8796847983ec = {
+  contentAccess: true;
+  contentVersion: number;
+  items: Array<Schema_c3f1731386e43083>;
+  nextCursor?: string;
+};
+type Schema_4979512856b2e14f = {
+  contentAccess: false;
+  contentVersion: number;
+  items: Array<
+    | { caseId: string; name: string; imported: false }
+    | { caseId: string; imported: true; name: "[已脱敏导入用例]" }
+  >;
+  nextCursor?: string;
+};
+type Schema_7314162ce69d5926 = {
+  name: string;
+  inputText: string;
+  assertions: Array<Schema_50bdb331da869757>;
+  attachments: Array<{ kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed>;
+};
+type Schema_042c90f9869d993e = {
+  name?: string;
+  inputText?: string;
+  assertions?: Array<Schema_50bdb331da869757>;
+  attachments?: Array<
+    | { kind: "artifact"; artifactId: string }
+    | Schema_4f329bd7d2e628ed
+    | { kind: "protected_copy"; copyId: string }
+  >;
+};
+type Schema_81300ffa8a2a7755 = {
+  mode: "pinned";
+  providerKey: string;
+  providerRevision: number;
+  providerDigest: string;
+  modelId: string;
+};
+type Schema_e81ce3613ab0125e = {
+  target: { definitionId: string; revisionId: string };
+  toolName: string;
+  affectedCaseCount: number;
+};
+type Schema_8a9d941ee25df29f = {
+  runUsage: Schema_640122e9947b2ea1;
+  reviewUsage: Schema_640122e9947b2ea1;
+  averageLatencyMs: number | null;
+  latencyCoverage: Schema_65a5c1c81555d9cd;
+};
+type Schema_ccad6e0f7e4ae9c6 = {
+  definitionId: string;
+  revisionId: string;
+  revisionStatus: "draft" | "published" | "revoked";
+};
+type Schema_df34c781bcaf00c0 = {
+  batchId: string;
+  target: Schema_ccad6e0f7e4ae9c6;
+  createdAt: string;
+  status: "queued" | "running" | "cancelled" | "completed" | "failed";
+  passRate: number;
+  suiteId: string;
+  suiteVersion: number;
+  maxConcurrency: number;
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  unknownCases: number;
+  cancelledCases: number;
+  finishedAt?: string;
+  canCancel: boolean;
+  metrics: Schema_8a9d941ee25df29f;
+  passRateDelta: number | null;
+  suiteVersionDiffers: boolean;
+  reviewerConfigDiffers: boolean;
+};
+type Schema_98a5b10efbbd471b = {
+  cells: Array<Schema_37fe4f88b02cb58c>;
+  caseId: string;
+  name: string;
+  imported: false;
+};
+type Schema_368ef1f9b784c0fd = {
+  cells: Array<Schema_37fe4f88b02cb58c>;
+  caseId: string;
+  imported: true;
+  name: "[已脱敏导入用例]";
+};
+type Schema_0ddd0db7b1d3575e = {
+  caseId: string;
+  name: string;
+  imported: boolean;
+  batchId: string;
+  suiteId: string;
+  outcome: "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled";
+  score?: number;
+  assertions: Array<Schema_911c143c70d69c40>;
+  evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
+  run?: Schema_95d2ee59306b6ffe;
+  metrics: Schema_8a9d941ee25df29f;
+  contentAccess: true;
+  content: Schema_f15394f437f6dbe4;
+};
+type Schema_01bc887b7a88d1ec = {
+  batchId: string;
+  suiteId: string;
+  outcome: "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled";
+  score?: number;
+  assertions: Array<Schema_911c143c70d69c40>;
+  evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
+  run?: Schema_95d2ee59306b6ffe;
+  metrics: Schema_8a9d941ee25df29f;
+  contentAccess: false;
+  caseId: string;
+  name: string;
+  imported: false;
+};
+type Schema_3fc1eb82b9da094f = {
+  batchId: string;
+  suiteId: string;
+  outcome: "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled";
+  score?: number;
+  assertions: Array<Schema_911c143c70d69c40>;
+  evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
+  run?: Schema_95d2ee59306b6ffe;
+  metrics: Schema_8a9d941ee25df29f;
+  contentAccess: false;
+  caseId: string;
+  imported: true;
+  name: "[已脱敏导入用例]";
+};
+type Schema_56c8b8892f3d2426 = {
+  evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
+  attemptId?: string;
+  nextCursor?: string;
+  contentAccess: true;
+  events: Array<Schema_0d34cddeb4c9be79>;
+};
+type Schema_e08753920d5e9fdf = {
+  evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
+  attemptId?: string;
+  nextCursor?: string;
+  contentAccess: false;
+  events: Array<Schema_0e66f5c797807cb0>;
+};
+type Schema_b2c60b10fb9f1bcf = {
+  tenantId: string;
+  runId: string;
+  threadId: string;
+  threadTitle: string;
+  userInput?: string;
+  userEmail?: string;
+  userDisplayName?: string;
+  agentDisplayName?: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  agentDefinitionId: string | null;
+  agentRevisionId: string | null;
+  origin: string | null;
+  attemptCount: number;
+  latestAttemptId?: string;
+  latestAttemptStatus?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  modelCalls: number;
+  toolCalls: number;
+  failedToolCalls: number;
+  errorCount: number;
+  usage: Schema_ceab36c9fda89f76;
+  screening?: Schema_e9bc6901c4c9f791;
+};
+type Schema_a2a682e1b98e0817 =
+  | "model"
+  | "instructions"
+  | "skill"
+  | "tool"
+  | "sandbox"
+  | "context_memory"
+  | "user_input"
+  | "external"
+  | "other"
+  | "insufficient_evidence"
+  | "no_issue";
+type Schema_f7d87fb509cb200d =
+  | "invalid_tool_parameters"
+  | "ignored_tool_error"
+  | "wrong_tool"
+  | "goal_drift"
+  | "lost_conversation_state"
+  | "stale_memory"
+  | "constraint_ignored"
+  | "unapproved_write"
+  | "data_misread"
+  | "knowledge_gap"
+  | "incomplete_task"
+  | "external_service_failure"
+  | "persistent_external_failure"
+  | "business_rule_violation";
+type Schema_4db182ad34106161 = {
+  tenantId: string;
+  runId: string;
+  threadId: string;
+  threadTitle: string;
+  userInput?: string;
+  userEmail?: string;
+  userDisplayName?: string;
+  agentDisplayName?: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  agentDefinitionId: string | null;
+  agentRevisionId: string | null;
+  origin: string | null;
+  attemptCount: number;
+  latestAttemptId?: string;
+  latestAttemptStatus?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  modelCalls: number;
+  toolCalls: number;
+  failedToolCalls: number;
+  errorCount: number;
+  usage: Schema_ceab36c9fda89f76;
+  attempts: Array<{
+    attemptId: string;
+    status: string;
+    stage: string;
+    createdAt: string;
+    finishedAt?: string;
+  }>;
+  feedback?: Array<Schema_7e727b614e7bd3f4>;
+  screening?: Schema_fd65bb43abb0fbb5;
+};
+type Schema_b12268890b047066 = {
+  id: string;
+  sequence: number;
+  endSequence: number;
+  step?: number;
+  kind: string;
+  event: string;
+  summary: string;
+  status: string;
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+  detail?: { [key: string]: unknown };
+};
+type Schema_185de4a2ac798a22 = {
+  eventCount: number;
+  recordCount: number;
+  modelSteps: number;
+  toolCalls: number;
+  failedToolCalls: number;
+  errors: number;
+  durationMs?: number;
+};
+type Schema_e3d479ab34706f61 = {
+  model?: number;
+  instructions?: number;
+  skill?: number;
+  tool?: number;
+  sandbox?: number;
+  context_memory?: number;
+  user_input?: number;
+  external?: number;
+  other?: number;
+  insufficient_evidence?: number;
+  no_issue?: number;
+};
+type Schema_b3a7f6a927a0610d = {
+  runId: string;
+  screening: Schema_fd65bb43abb0fbb5;
+  snapshot?: Schema_7f06a424984f4ce4;
+  run?: Schema_4acdd9f214af163f;
+};
+type Schema_a29cc16d1e3206ed = {
+  agentDefinitionId: string | null;
+  agentRevisionId: string | null;
+  agentName: string | null;
+  revision: number | null;
+  counts: Schema_f0c16326e126ccbf;
+  categories: Schema_e3d479ab34706f61;
+  days: Array<Schema_a86e2aa32db5a9e8>;
+};
+type Schema_512f8806ed1549a9 = {
+  mode: "configured";
+  builtinTools: Array<string>;
+  externalTools: Array<{ kind: "mcp" | "http"; versionId: string }>;
+  clientTools: Array<Schema_1fbe28b8e03d7ed8>;
+  toolCallingMode: "native" | "ptc";
+};
+type Schema_1563406f4420ced2 = {
+  providerKey: string;
+  displayName: string;
+  protocol:
+    | "openai-completions"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "google-generative-ai";
+  baseUrl: string;
+  credentialConfigured: boolean;
+  defaultModelId: string;
+  models: Array<Schema_dcdee53835cde8b4>;
+};
+type Schema_2a8cb5e79c3d3594 = {
+  batchId: string;
+  target: Schema_ccad6e0f7e4ae9c6;
+  createdAt: string;
+  status: "queued" | "running" | "cancelled" | "completed" | "failed";
+  passRate: number;
+};
+type Schema_c3f1731386e43083 = {
+  caseId: string;
+  name: string;
+  imported: boolean;
+  content: Schema_2bb290bc03d3be93;
+};
+type Schema_50bdb331da869757 =
+  | { kind: "text_contains"; value: string; negate?: boolean }
+  | { kind: "text_regex"; pattern: string; negate?: boolean }
+  | { kind: "tool_called"; toolName: string; negate?: boolean }
+  | { kind: "artifact_exists"; name?: string; type?: string }
+  | { kind: "model_score"; minimumScore: number }
+  | Schema_d648eb24d2bf59a9;
+type Schema_4f329bd7d2e628ed = { kind: "resource"; resourceId: string; versionId: string };
+type Schema_640122e9947b2ea1 = {
+  tokens: { input: number; output: number; cacheRead: number } | null;
+  tokenCoverage: Schema_65a5c1c81555d9cd;
+  costs: Array<{ currency: string; amount: string }>;
+  costCoverage: Schema_65a5c1c81555d9cd;
+};
+type Schema_65a5c1c81555d9cd = {
+  state: "complete" | "partial" | "missing";
+  samples: number;
+  population: number;
+};
+type Schema_37fe4f88b02cb58c = {
+  batchId: string;
+  outcome: ("queued" | "running" | "passed" | "failed" | "unknown" | "cancelled") | "not_in_batch";
+  score?: number;
+  change: "unchanged" | "changed" | "improved" | "regressed";
+  changeReason?: "status_change" | "score_drop" | "score_gain" | "coverage_change";
+  canOpenDetail: boolean;
+};
+type Schema_911c143c70d69c40 = {
+  assertionIndex: number;
+  outcome: "passed" | "failed" | "unknown";
+  score?: number;
+  reasonCode?: Schema_2f1c037162b339cf;
+};
+type Schema_95d2ee59306b6ffe = {
+  tenantId: string;
+  runId: string;
+  attempts: Array<Schema_8c24888e1f651eaf>;
+  modelGenerationMs: number | null;
+};
+type Schema_f15394f437f6dbe4 = {
+  inputText: string;
+  assertions: Array<Schema_50bdb331da869757>;
+  attachments: Array<
+    { kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed | Schema_a0b23ce733359da1
+  >;
+  source?: Schema_4d4ee407ef4a80cd;
+  finalReply?: string;
+  actualToolCalls?: Array<{ toolName: string; arguments?: { [key: string]: unknown } }>;
+  actualArtifacts?: Array<{ name: string; mediaType: string }>;
+  replyBasis?: "judged" | "historical" | "unjudged";
+  explanations: Array<{ assertionIndex: number; reason: string }>;
+};
+type Schema_0d34cddeb4c9be79 = {
+  sequence: number;
+  occurredAt: string;
+  lane: "run" | "model" | "tool";
+  kind: string;
+  callId?: string;
+  content?: {
+    text?: string;
+    reasoning?: string;
+    modelId?: string;
+    toolName?: string;
+    arguments?: { [key: string]: unknown };
+    result?: unknown;
+    fields?: { [key: string]: unknown };
+  };
+};
+type Schema_0e66f5c797807cb0 = {
+  sequence: number;
+  occurredAt: string;
+  lane: "run" | "model" | "tool";
+  kind: string;
+  callId?: string;
+};
+type Schema_ceab36c9fda89f76 = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens?: number;
+  generationDurationMs: number;
+};
+type Schema_e9bc6901c4c9f791 = {
+  status:
+    | "not_screened"
+    | "queued"
+    | "processing"
+    | "completed"
+    | "needs_review"
+    | "cancelled"
+    | "failed";
+  category?: Schema_a2a682e1b98e0817;
+  label?: Schema_f7d87fb509cb200d;
+  source?: "decision" | "rule" | "manual";
+  confidence?: number;
+};
+type Schema_7e727b614e7bd3f4 = {
+  runId: string;
+  revisionId: string;
+  userId: string;
+  rating: "up" | "down";
+  comment?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+type Schema_fd65bb43abb0fbb5 = {
+  status:
+    | "not_screened"
+    | "queued"
+    | "processing"
+    | "completed"
+    | "needs_review"
+    | "cancelled"
+    | "failed";
+  category?: Schema_a2a682e1b98e0817;
+  label?: Schema_f7d87fb509cb200d;
+  source?: "decision" | "rule" | "manual";
+  confidence?: number;
+  reason?: Schema_dbdf14f1c010f4af;
+  reasonText?: { zh: string; en: string };
+  evidence?: { attemptId: string; sequence: number };
+  metrics?: Schema_ca7979fe24a9122b;
+  assessment?: Schema_d88365634ed18c7c;
+  candidates?: Array<{ category: Schema_a2a682e1b98e0817; probability: number }>;
+  failure?: Schema_f8ca7d8fd6ef17ab;
+};
+type Schema_7f06a424984f4ce4 = {
+  profile: { mode: "summary" | "full"; redact: boolean; includeFiles: boolean };
+  inputTokens: number;
+  finishedAt: string;
+  startedAt?: string;
+  retries: number;
+  reused: boolean;
+};
+type Schema_4acdd9f214af163f = {
+  threadTitle: string;
+  userInput?: string;
+  userEmail?: string;
+  userDisplayName?: string;
+  agentDisplayName?: string;
+  agentDefinitionId: string | null;
+  agentRevisionId: string | null;
+  status: string;
+  origin: string | null;
+  createdAt: string;
+};
+type Schema_f0c16326e126ccbf = {
+  eligible: number;
+  screened: number;
+  full: number;
+  completionApplicable: number;
+  completionJudged: number;
+  completed: number;
+  qualityBands: Array<number>;
+  constraintsJudged: number;
+  violations: number;
+  factsJudged: number;
+  conflicts: number;
+};
+type Schema_a86e2aa32db5a9e8 = {
+  date: string;
+  eligible: number;
+  screened: number;
+  full: number;
+  completionApplicable: number;
+  completionJudged: number;
+  completed: number;
+  qualityBands: Array<number>;
+  constraintsJudged: number;
+  violations: number;
+  factsJudged: number;
+  conflicts: number;
+};
+type Schema_1fbe28b8e03d7ed8 = {
+  name: string;
+  description: string;
+  inputSchema: { [key: string]: unknown };
+  waitTimeoutMs?: number;
+};
+type Schema_dcdee53835cde8b4 = {
+  id: string;
+  name: string;
+  protocol?:
+    | "openai-completions"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "google-generative-ai";
+  enabled: boolean;
+  reasoning: boolean;
+  input: Array<"text" | "image">;
+  contextWindow: number;
+  maxTokens: number;
+  pricing?: Schema_3b407154920b507e;
+};
+type Schema_2bb290bc03d3be93 = {
+  inputText: string;
+  assertions: Array<Schema_50bdb331da869757>;
+  attachments: Array<
+    { kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed | Schema_a0b23ce733359da1
+  >;
+  source?: Schema_4d4ee407ef4a80cd;
+};
+type Schema_d648eb24d2bf59a9 = {
+  kind: "tool_called_args";
+  toolName: string;
+  expectedArgs: Record<string, never>;
+};
+type Schema_2f1c037162b339cf =
+  | "tool_missing"
+  | "args_mismatch"
+  | "evidence_unavailable"
+  | "evidence_limit"
+  | "review_truncated"
+  | "review_http_error"
+  | "review_format_invalid"
+  | "review_deadline"
+  | "review_evidence_too_large"
+  | "review_unavailable"
+  | "run_not_succeeded";
+type Schema_8c24888e1f651eaf = {
+  attemptId: string;
+  evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
+};
+type Schema_a0b23ce733359da1 = {
+  kind: "protected_copy";
+  copyId: string;
+  name: string;
+  mediaType: string;
+  sizeBytes: number;
+};
+type Schema_4d4ee407ef4a80cd = {
+  origin: "normal" | "api";
+  tenantId: string;
+  threadId: string;
+  runId: string;
+  importedAt: string;
+  importedByUserId: string;
+  importAuditId: string;
+};
+type Schema_dbdf14f1c010f4af =
+  | "run_failed"
+  | "negative_feedback"
+  | "tool_failed"
+  | "sandbox_failed"
+  | "provider_failed"
+  | "protocol_failed"
+  | "persistence_failed"
+  | "run_cancelled"
+  | "reply_issue"
+  | "screening_uncertain"
+  | "observed_issue"
+  | "insufficient_evidence"
+  | "no_issue"
+  | "reviewed";
+type Schema_ca7979fe24a9122b = {
+  questionSetVersion: "full-context-v1" | "full-context-v2";
+  verifiability?: "verifiable" | "partial" | "insufficient";
+  expectedOutcome?: "deliver" | "clarify" | "refuse" | "report" | "cancelled";
+  completed?: boolean;
+  completeness?: { value: number; confidence: number; levels: Array<number> };
+  replyQuality?: { value: number; confidence: number; levels: Array<number> };
+  constraints?: "followed" | "history" | "current" | "agent";
+  facts?: "supported" | "unsupported" | "conflict";
+  toolEfficiency?: { value: number; confidence: number; levels: Array<number> };
+  failureStage?: "understanding" | "planning" | "tool" | "runtime" | "delivery";
+  outcomeEvidence?: { attemptId: string; sequence: number };
+  factEvidence?: { attemptId: string; sequence: number };
+  betterPath?: boolean;
+  improvement?: Schema_967635edc2e242ae;
+  coverage: Schema_f5f22bff2b882e85;
+};
+type Schema_d88365634ed18c7c = {
+  version: "summary-v1" | "full-context-v1" | "full-context-v2";
+  questions: Array<Schema_b1b1e58518f5bc7c>;
+  files: Array<Schema_62ce3e9c2abc52c7>;
+  coverage?: Schema_b13829afcf8843b9;
+};
+type Schema_f8ca7d8fd6ef17ab =
+  | "configuration_changed"
+  | "provider_unavailable"
+  | "provider_blocked"
+  | "provider_rate_limited"
+  | "provider_request_rejected"
+  | "provider_timeout"
+  | "invalid_response"
+  | "interrupted"
+  | "source_unavailable";
+type Schema_3b407154920b507e = {
+  currency: string;
+  inputPerMillion?: number;
+  outputPerMillion?: number;
+  cacheReadPerMillion?: number;
+};
+type Schema_967635edc2e242ae = {
+  kind: "replace_tool" | "fewer_steps" | "skill" | "instructions";
+  evidence: { attemptId: string; sequence: number };
+};
+type Schema_f5f22bff2b882e85 = {
+  missing: Array<
+    "turn" | "history" | "instructions" | "skills" | "tools" | "attempts" | "feedback" | "files"
+  >;
+  reduced: Array<
+    "turn" | "history" | "instructions" | "skills" | "tools" | "attempts" | "feedback" | "files"
+  >;
+};
+type Schema_b1b1e58518f5bc7c = {
+  question: Schema_f91657a46a648e9d;
+  state: "accepted" | "not_applicable" | "insufficient_evidence" | "below_threshold";
+  confidence?: number;
+  probability?: number;
+  score?: number;
+  distribution?: { [key: string]: number | unknown };
+  evidence?: { attemptId: string; sequence: number };
+};
+type Schema_62ce3e9c2abc52c7 = {
+  role: "attachment" | "deliverable";
+  published: boolean;
+  readable?: boolean;
+  sent: boolean;
+  reason?: "disabled" | "unsupported" | "too_large" | "unavailable" | "upload_failed" | "partial";
+};
+type Schema_b13829afcf8843b9 = {
+  missing: Array<
+    "turn" | "history" | "instructions" | "skills" | "tools" | "attempts" | "feedback" | "files"
+  >;
+  reduced: Array<
+    "turn" | "history" | "instructions" | "skills" | "tools" | "attempts" | "feedback" | "files"
+  >;
+  causes?: Array<Schema_047bdc4a5cd35415>;
+};
+type Schema_f91657a46a648e9d =
+  | "verifiable"
+  | "expected"
+  | "completed"
+  | "completeness"
+  | "quality"
+  | "constraints"
+  | "facts"
+  | "efficiency"
+  | "failure_stage"
+  | "category"
+  | "label"
+  | "issue"
+  | "outcome_evidence"
+  | "evidence"
+  | "better_path"
+  | "better_path_step"
+  | "better_path_kind";
+type Schema_047bdc4a5cd35415 = {
+  source:
+    | "turn"
+    | "history"
+    | "instructions"
+    | "skills"
+    | "tools"
+    | "attempts"
+    | "feedback"
+    | "files";
+  reason: "unavailable" | "collection_limit" | "input_limit" | "reply_incomplete";
+};
+export interface Operations {
+  getAgentAccess: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_2007b58fad42ccce;
+  };
+  listAgentDefinitions: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_dd06d232d2572c2a };
+  };
+  createAgent: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_2830f5f979744ac8;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: AgentDefinitionResponse };
+  };
+  listAgentRevisions: {
+    path: { definitionId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_3d42ab6b0989c4ab;
+  };
+  saveAgentRevision: {
+    path: { definitionId: string };
+    headers: { "idempotency-key": string };
+    body: Schema_8187812f91352530;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: AgentRevisionDto };
+  };
+  getAgentRevision: {
+    path: { definitionId: string; revisionId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: AgentRevisionDto };
+  };
+  exportAgentRevision: {
+    path: { definitionId: string; revisionId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: string;
+  };
+  importAgent: {
+    path: Record<string, never>;
+    headers: { "idempotency-key"?: string };
+    body: { yaml: string; dryRun: boolean; expectedGeneration?: number };
+    query: Record<string, never>;
+    response:
+      | Schema_b6ad1ad613d87328
+      | { version: "v1"; requestId: string; data: AgentDefinitionResponse };
+  };
+  importAgentRevision: {
+    path: { definitionId: string };
+    headers: { "idempotency-key"?: string };
+    body: { yaml: string; dryRun: boolean; expectedGeneration?: number };
+    query: Record<string, never>;
+    response:
+      | Schema_b6ad1ad613d87328
+      | { version: "v1"; requestId: string; data: AgentRevisionDto };
+  };
+  publishAgentRevision: {
+    path: { definitionId: string; revisionId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: AgentDefinitionDto };
+  };
+  restoreAgent: {
+    path: { definitionId: string };
+    headers: { "idempotency-key": string };
+    body: { revisionId: string; expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_c28623d7ba2f7871 };
+  };
+  listModelProviders: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_80cb58155caf1872;
+  };
+  listExternalTools: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_49986f6567f7b035;
+  };
+  createMcpToolDraft: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_1e3b885e953303ec;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_5d5e6bc8d024d7a6 };
+  };
+  updateMcpToolDraft: {
+    path: { draftId: string };
+    headers: { "idempotency-key": string };
+    body: { settings: Schema_1d18ff09d9d0f5be; expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_5d5e6bc8d024d7a6 };
+  };
+  probeMcpToolDraft: {
+    path: { draftId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_0d58e61762a09266 };
+  };
+  publishMcpToolDraft: {
+    path: { draftId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_3482173e2a5b6f7b };
+  };
+  listSkillSubmissions: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number; latestOnly?: boolean };
+    response: { version: "v1"; requestId: string; data: SkillSubmissionPageDto };
+  };
+  createSkillSubmission: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_f7039169f6da9c01;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: SkillSubmissionDto };
+  };
+  publishSkillSubmission: {
+    path: { submissionId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedVersionToken: number; recommended: boolean };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: SkillSubmissionDto };
+  };
+  listWorkspaces: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_36076dbd96a85c18;
+  };
+  startPlaygroundRun: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_f3774cf314244baa;
+    query: Record<string, never>;
+    response: {
+      version: "v1";
+      requestId: string;
+      data: Schema_0f6d6c96ff4dd7f8;
+      [key: string]: unknown;
+    };
+  };
+  listEvaluationSuites: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: {
+      cursor?: string;
+      limit?: number;
+      search?: string;
+      definitionId?: string;
+      includeArchived?: boolean;
+    };
+    response: Schema_fb868f689809a6a6;
+  };
+  createEvaluationSuite: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_7123b46247ec12c3;
+    query: Record<string, never>;
+    response: Schema_09c16c9ccf0aeb3f;
+  };
+  getEvaluationSuite: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_09c16c9ccf0aeb3f;
+  };
+  listEvaluationCases: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number; contentVersion?: number };
+    response: Schema_235f28baabab2adc;
+  };
+  updateEvaluationCases: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: Schema_55d0f1d244ce1967;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_8d5334e077a8c76b };
+  };
+  listEvaluationReviewerModels: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_f07e0676fe137000;
+  };
+  previewEvaluationBatch: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: Schema_fc389fb16b3b7235;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_728a4b48072fbeae };
+  };
+  launchEvaluationBatches: {
+    path: { suiteId: string };
+    headers: { "idempotency-key": string };
+    body: Schema_fc389fb16b3b7235;
+    query: Record<string, never>;
+    response: Schema_74856f047355c301;
+  };
+  getEvaluationBatch: {
+    path: { suiteId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_b2ec7f0b3dc2bdbd };
+  };
+  cancelEvaluationBatch: {
+    path: { suiteId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_c88023fd79d25423 };
+  };
+  getEvaluationMatrix: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: {
+      cursor?: string;
+      limit?: number;
+      batchIds?: string;
+      baselineBatchId?: string;
+      change?: "all" | "changed" | "regressed";
+    };
+    response: { version: "v1"; requestId: string; data: Schema_4d72531c17632498 };
+  };
+  getEvaluationBatchCase: {
+    path: { suiteId: string; batchId: string; caseId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_c8b07ab927329cb6;
+  };
+  getEvaluationCaseTrajectory: {
+    path: { suiteId: string; batchId: string; caseId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId?: string; cursor?: string; limit?: number };
+    response: Schema_2624f18ccfb3f64a;
+  };
+  listRuns: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_c015bee356b165d0;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_7b49bfe154a2212f };
+  };
+  getRun: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId?: string };
+    response: { version: "v1"; requestId: string; data: Schema_8ba5472f16bb6518 };
+  };
+  getRunContent: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId?: string };
+    response: { version: "v1"; requestId: string; data: Schema_058493969079d69d };
+  };
+  getRunTrajectory: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId: string; cursor?: string };
+    response: Schema_7a1afab113f98547;
+  };
+  previewScreening: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_0cfee5a9e569fb0c;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_fa839b20e4584b9a };
+  };
+  launchScreening: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_0cfee5a9e569fb0c;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+  };
+  getScreeningBatch: {
+    path: { tenantId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+  };
+  listScreeningResults: {
+    path: { tenantId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number };
+    response: Schema_efca1f0f1d1ee791;
+  };
+  cancelScreeningBatch: {
+    path: { tenantId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+  };
+  getScreeningTrends: {
+    path: { tenantId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: {
+      days?: number;
+      agentDefinitionId?: string;
+      origin?: "normal" | "api";
+      questionSetVersion?: "full-context-v1" | "full-context-v2";
+    };
+    response: { version: "v1"; requestId: string; data: Schema_756181f17b6ae846 };
+  };
+}
+export const routes = {
+  getAgentAccess: {
+    method: "GET",
+    path: "/v1/admin/control/agent-access",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listAgentDefinitions: {
+    method: "GET",
+    path: "/v1/admin/control/agent-definitions",
+    accept: "application/json",
+    owner: "admin",
+  },
+  createAgent: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listAgentRevisions: {
+    method: "GET",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/revisions",
+    accept: "application/json",
+    owner: "admin",
+  },
+  saveAgentRevision: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/revisions",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getAgentRevision: {
+    method: "GET",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  exportAgentRevision: {
+    method: "GET",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}/export",
+    accept: "application/yaml",
+    owner: "admin",
+  },
+  importAgent: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/import",
+    accept: "application/json",
+    owner: "admin",
+  },
+  importAgentRevision: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/import",
+    accept: "application/json",
+    owner: "admin",
+  },
+  publishAgentRevision: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}/publish",
+    accept: "application/json",
+    owner: "admin",
+  },
+  restoreAgent: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/restore",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listModelProviders: {
+    method: "GET",
+    path: "/v1/admin/control/model-providers",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listExternalTools: {
+    method: "GET",
+    path: "/v1/admin/control/external-tools",
+    accept: "application/json",
+    owner: "admin",
+  },
+  createMcpToolDraft: {
+    method: "POST",
+    path: "/v1/admin/control/external-tools/mcp-drafts",
+    accept: "application/json",
+    owner: "admin",
+  },
+  updateMcpToolDraft: {
+    method: "PUT",
+    path: "/v1/admin/control/external-tools/mcp-drafts/{draftId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  probeMcpToolDraft: {
+    method: "POST",
+    path: "/v1/admin/control/external-tools/mcp-drafts/{draftId}/probe",
+    accept: "application/json",
+    owner: "admin",
+  },
+  publishMcpToolDraft: {
+    method: "POST",
+    path: "/v1/admin/control/external-tools/mcp-drafts/{draftId}/publish",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listSkillSubmissions: {
+    method: "GET",
+    path: "/v1/admin/skill-submissions",
+    accept: "application/json",
+    owner: "admin",
+  },
+  createSkillSubmission: {
+    method: "POST",
+    path: "/v1/admin/skill-submissions",
+    accept: "application/json",
+    owner: "admin",
+  },
+  publishSkillSubmission: {
+    method: "POST",
+    path: "/v1/admin/skill-submissions/{submissionId}/publish",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listWorkspaces: {
+    method: "GET",
+    path: "/v1/admin/control/integrations/tenants",
+    accept: "application/json",
+    owner: "admin",
+  },
+  startPlaygroundRun: {
+    method: "POST",
+    path: "/v1/playground/runs",
+    accept: "application/json",
+    owner: "runtime",
+  },
+  listEvaluationSuites: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites",
+    accept: "application/json",
+    owner: "admin",
+  },
+  createEvaluationSuite: {
+    method: "POST",
+    path: "/v1/admin/control/evaluation-suites",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getEvaluationSuite: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listEvaluationCases: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/cases",
+    accept: "application/json",
+    owner: "admin",
+  },
+  updateEvaluationCases: {
+    method: "PATCH",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/cases",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listEvaluationReviewerModels: {
+    method: "GET",
+    path: "/v1/admin/control/evaluations/reviewer-models",
+    accept: "application/json",
+    owner: "admin",
+  },
+  previewEvaluationBatch: {
+    method: "POST",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batch-preview",
+    accept: "application/json",
+    owner: "admin",
+  },
+  launchEvaluationBatches: {
+    method: "POST",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getEvaluationBatch: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  cancelEvaluationBatch: {
+    method: "DELETE",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getEvaluationMatrix: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/matrix",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getEvaluationBatchCase: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getEvaluationCaseTrajectory: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/trajectory",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listRuns: {
+    method: "POST",
+    path: "/v1/admin/control/runs",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getRun: {
+    method: "GET",
+    path: "/v1/admin/control/runs/{tenantId}/{runId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getRunContent: {
+    method: "GET",
+    path: "/v1/admin/control/runs/{tenantId}/{runId}/content",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getRunTrajectory: {
+    method: "GET",
+    path: "/v1/admin/control/runs/{tenantId}/{runId}/trajectory",
+    accept: "application/json",
+    owner: "admin",
+  },
+  previewScreening: {
+    method: "POST",
+    path: "/v1/admin/control/run-screenings/preview",
+    accept: "application/json",
+    owner: "admin",
+  },
+  launchScreening: {
+    method: "POST",
+    path: "/v1/admin/control/run-screenings",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getScreeningBatch: {
+    method: "GET",
+    path: "/v1/admin/control/run-screenings/{tenantId}/batches/{batchId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listScreeningResults: {
+    method: "GET",
+    path: "/v1/admin/control/run-screenings/{tenantId}/batches/{batchId}/results",
+    accept: "application/json",
+    owner: "admin",
+  },
+  cancelScreeningBatch: {
+    method: "POST",
+    path: "/v1/admin/control/run-screenings/{tenantId}/batches/{batchId}/cancel",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getScreeningTrends: {
+    method: "GET",
+    path: "/v1/admin/control/run-screenings/{tenantId}/trends",
+    accept: "application/json",
+    owner: "admin",
+  },
+} as const;

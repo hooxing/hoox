@@ -10,6 +10,7 @@
 | [公开 API v1](public-api.md) | 以服务凭据调用 Hoox API 时 | 稳定 `/v1` 路由、API Key 作用域、`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具回传与幂等错误语义 |
 | [OpenAPI 3.1 JSON](openapi/public-v1.json) | 生成客户端代码或核对精确 Schema 时 | 公开 API v1 的机器可读契约（由 `corepack pnpm api:openapi:generate` 自动生成） |
 | [TypeScript SDK](sdk-typescript.md) | 在 Node 20+ 后端或浏览器代理中集成 `@hoox/sdk` 时 | `HooxClient`、可恢复 SSE、`ClientTools` 与 `@hoox/sdk/verify` 接收方验签（Webhook / HTTP 工具） |
+| [管理 API OpenAPI](openapi/admin-v1.json) | 为开发管理员编写 Agent 配置、验证和诊断工具时 | `@hoox/sdk/admin` 的类型化操作及管理凭据要求 |
 | [可嵌入聊天组件](chat-embed.md) | 将 Agent 对话嵌入业务站点时 | `@hoox/chat-ui` 的 React / 原生挂载入口、主题覆盖与同源后端代理安全边界 |
 | [Webhook](webhooks.md) | 注册 Tenant 事件回调或实现接收端时 | 事件列表、白名单载荷、HMAC-SHA256 验签示例与固定向量、至少一次投递与去重语义 |
 

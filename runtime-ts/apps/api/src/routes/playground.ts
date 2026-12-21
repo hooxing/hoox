@@ -1,5 +1,10 @@
 import type { EvaluationCommand } from "@hoox/persistence/postgres";
-import { ErrorEnvelopeSchema, IdSchema, MAX_RUN_INPUT_UTF8_BYTES } from "@hoox/protocol";
+import {
+  adminOperations,
+  ErrorEnvelopeSchema,
+  IdSchema,
+  MAX_RUN_INPUT_UTF8_BYTES,
+} from "@hoox/protocol";
 import type { FastifyInstance } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
 import { requireIdempotencyKey, requireJsonContentType, success } from "../http.js";
@@ -27,7 +32,7 @@ export function registerPlaygroundRoutes(
       mocks?: Record<string, unknown>;
     };
   }>(
-    "/v1/playground/runs",
+    adminOperations.startPlaygroundRun.path,
     {
       preValidation: async (request) => requireJsonContentType(request),
       schema: {

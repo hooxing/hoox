@@ -65,7 +65,7 @@ jobs:
 
   keycloak-login:
     name: Keycloak OIDC 登录与安全边界
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: 检出代码

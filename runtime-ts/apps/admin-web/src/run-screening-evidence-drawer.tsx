@@ -382,6 +382,18 @@ export function RunScreeningEvidenceDrawer({
                 {" · "}
                 {t("screeningSnapshotTokens", snapshot.inputTokens, snapshot.retries)}
                 {" · "}
+                {t(
+                  snapshot.profile.redact
+                    ? "screeningSnapshotRedacted"
+                    : "screeningSnapshotUnredacted",
+                )}
+                {" · "}
+                {t(
+                  snapshot.profile.includeFiles
+                    ? "screeningSnapshotFilesOn"
+                    : "screeningSnapshotFilesOff",
+                )}
+                {" · "}
                 {new Date(snapshot.finishedAt).toLocaleString(locale)}
                 {snapshot.reused && <> · {t("screeningSnapshotReused")}</>}
               </p>

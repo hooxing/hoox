@@ -3564,7 +3564,15 @@ export const en = {
   screeningHistoricalUnavailable:
     "This batch predates historical snapshots. Values reflect the latest screening for each run.",
   screeningSnapshot: "Batch assessment snapshot",
-  screeningSnapshotTokens: "{1} input tokens, {2} retries",
+  screeningSnapshotTokens: {
+    count: 2,
+    one: "{1} input tokens, {2} retry",
+    other: "{1} input tokens, {2} retries",
+  },
+  screeningSnapshotRedacted: "Personal data redaction on",
+  screeningSnapshotUnredacted: "Personal data redaction off",
+  screeningSnapshotFilesOn: "File contents enabled",
+  screeningSnapshotFilesOff: "File contents disabled",
   screeningSnapshotReused: "Existing assessment reused",
   screeningCategoryConfidence: "Category confidence {1}",
   screeningTrendNoJudged:

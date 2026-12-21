@@ -329,7 +329,7 @@ describe("CI 工作流效率契约", () => {
     ]) {
       expect(workflow, requiredPath).toContain(`"${requiredPath}"`);
     }
-    expect(workflow).toContain("runs-on: ubuntu-latest");
+    expect(workflow).toContain("runs-on: ubuntu-24.04");
     expect(workflow).toContain("playwright install --with-deps chromium");
     const revision = ciJob("tested-revision", ".github/workflows/custom-oidc-e2e.yml");
     expect(revision).toContain("if: github.event_name == 'pull_request'");

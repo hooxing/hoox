@@ -215,6 +215,13 @@ const sampleBatchResults: RunScreeningResultPage = {
     {
       runId: "run_xujiahui_peak",
       screening: flaggedScreeningDetail,
+      snapshot: {
+        profile: { mode: "full", redact: true, includeFiles: false },
+        inputTokens: 9100,
+        finishedAt: "2026-12-19T15:00:00Z",
+        retries: 1,
+        reused: false,
+      },
       run: {
         threadTitle: runFlagged.threadTitle,
         ...(runFlagged.userInput ? { userInput: runFlagged.userInput } : {}),
@@ -534,5 +541,19 @@ describe("运行筛查管理后台前端", () => {
     );
     expect(root.textContent).toContain("Invalid tool parameters");
     expect(root.textContent).not.toContain("run_xujiahui_peak");
+    vi.mocked(mocks.runApi.readRunContent).mockResolvedValueOnce({
+      ...runDetailFlagged,
+      run: {
+        ...runDetailFlagged.run,
+        screening: { status: "completed", category: "no_issue", source: "decision" },
+      },
+      auditId: "audit_1",
+    });
+    await act(async () => findButton(root, "Inspect evidence").click());
+    await settle();
+    const drawer = document.body.querySelector('[role="dialog"]');
+    expect(drawer?.textContent).toContain("Batch assessment snapshot");
+    expect(drawer?.textContent).toContain("9,100 input tokens, 1 retry");
+    expect(drawer?.textContent).toContain("A tool call failed at event #3");
   });
 });

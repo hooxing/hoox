@@ -18,6 +18,7 @@ import { resourceFilesystemCommand } from "./sandbox-resource-filesystem-program
 import { shellSingleQuote } from "./shell-quote.js";
 
 const RESOURCE_ROOT = "/resources";
+const SNAPSHOT_NOTICE = `${RESOURCE_ROOT}/RESOURCEFS-NOTICE.txt`;
 const DEFAULT_MAX_FILES = 512;
 const DEFAULT_MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 const DEFAULT_MAX_SINGLE_FILE_BYTES = 32 * 1024 * 1024;
@@ -44,6 +45,7 @@ export interface SandboxResourceFilesystemMaterializerPort {
     readonly sandbox: SandboxHandle;
     readonly signal: AbortSignal;
     readonly reuse?: boolean;
+    readonly snapshotMode?: "bounded";
   }): Promise<void>;
 }
 
@@ -190,7 +192,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
   ) {
     assertNotAborted(input.signal);
     const access = await this.dependencies.readAccess();
-    let snapshot = await this.buildSnapshot(input.scope, access, input.signal);
+    let snapshot = await this.buildSnapshot(input.scope, access, input.signal, input.snapshotMode);
     await this.assertAccessUnchanged(access);
     const budget = { bytes: this.chunkBytes };
     const changes = { remaining: MAX_VIEW_REFRESHES };
@@ -449,7 +451,13 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     access: SnapshotAccess,
   ): Promise<Snapshot> {
     await this.assertAccessUnchanged(access);
-    const latest = await this.buildSnapshot(input.scope, access, input.signal, expected);
+    const latest = await this.buildSnapshot(
+      input.scope,
+      access,
+      input.signal,
+      input.snapshotMode,
+      expected,
+    );
     await this.assertAccessUnchanged(access);
     return latest;
   }
@@ -594,6 +602,7 @@ rm -f ${quoted.join(" ")}`,
     scope: ExecutionScope,
     access: SnapshotAccess,
     signal: AbortSignal,
+    mode: "bounded" | undefined,
     expected?: Snapshot,
   ): Promise<Snapshot> {
     const aliases = new Map<string, SnapshotAlias>();
@@ -603,10 +612,14 @@ rm -f ${quoted.join(" ")}`,
     let deferredBytes = 0;
     let optionalBytes = 0;
     let optionalFiles = 0;
+    let omitted = 0;
     const admitOptional = (file: SnapshotFile) => {
       const exceedsCount = optionalFiles >= this.maxFiles;
       if (exceedsCount || optionalBytes + file.sizeBytes > this.maxTotalBytes) {
-        if (expected !== undefined) return false;
+        if (mode === "bounded" || expected !== undefined) {
+          omitted++;
+          return false;
+        }
         throw new Error(
           exceedsCount ? "ResourceFS 快照文件数量超过上限" : "ResourceFS 快照总字节数超过上限",
         );
@@ -622,6 +635,10 @@ rm -f ${quoted.join(" ")}`,
         file.sizeBytes < 0 ||
         file.sizeBytes > this.maxSingleFileBytes
       ) {
+        if (!required && mode === "bounded") {
+          omitted++;
+          return false;
+        }
         if (expected !== undefined) return false;
         throw new Error("ResourceFS 快照单文件超过上限");
       }
@@ -641,6 +658,8 @@ rm -f ${quoted.join(" ")}`,
           ) {
             deferred.set(file.path, file);
             deferredBytes += file.sizeBytes;
+          } else {
+            omitted++;
           }
           return true;
         }
@@ -683,6 +702,17 @@ rm -f ${quoted.join(" ")}`,
         throw new Error("ResourceFS 当前对话文件路径冲突");
       aliases.set(alias, { path: alias, target: file.path });
     }
+    if (mode !== undefined || !access.skillCenter) {
+      for (const segments of await this.dependencies.listAgentSkillPackages(scope)) {
+        await this.collectSkillDirectory(
+          scope.tenantId,
+          segments,
+          (file) => add(file, true),
+          signal,
+        );
+      }
+    }
+
     if (access.cloudDrive) {
       for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
         assertNotAborted(signal);
@@ -707,26 +737,22 @@ rm -f ${quoted.join(" ")}`,
     }
 
     if (access.skillCenter) {
-      await this.collectSkillDirectory(
-        scope.tenantId,
-        [],
-        files,
-        (file) => add(file, false),
-        signal,
-      );
-    } else {
-      for (const segments of await this.dependencies.listAgentSkillPackages(scope)) {
-        await this.collectSkillDirectory(
-          scope.tenantId,
-          segments,
-          files,
-          (file) => add(file, true),
-          signal,
-        );
-      }
+      await this.collectSkillDirectory(scope.tenantId, [], (file) => add(file, false), signal);
     }
     for (const file of deferred.values()) {
       if (admitOptional(file)) files.set(file.path, file);
+    }
+    if (mode === "bounded" && omitted > 0) {
+      const contents = new TextEncoder().encode(
+        "当前使用有容量上限的 ResourceFS 快照。部分已授权的云盘、历史文件或公开 Skill 文件未放入沙箱。\n",
+      );
+      if (files.has(SNAPSHOT_NOTICE)) throw new Error("ResourceFS 快照路径冲突");
+      files.set(SNAPSHOT_NOTICE, {
+        path: SNAPSHOT_NOTICE,
+        sizeBytes: contents.byteLength,
+        digest: sha256(contents),
+        load: async () => contents,
+      });
     }
     return Object.freeze({
       aliases: Object.freeze([...aliases.values()]),
@@ -739,7 +765,6 @@ rm -f ${quoted.join(" ")}`,
   private async collectSkillDirectory(
     tenantId: TenantId,
     segments: readonly string[],
-    files: ReadonlyMap<string, SnapshotFile>,
     add: (file: SnapshotFile) => void,
     signal: AbortSignal,
   ): Promise<void> {
@@ -751,11 +776,10 @@ rm -f ${quoted.join(" ")}`,
       assertNotAborted(signal);
       const next = [...segments, entry.name];
       if (entry.kind === "directory") {
-        await this.collectSkillDirectory(tenantId, next, files, add, signal);
+        await this.collectSkillDirectory(tenantId, next, add, signal);
         continue;
       }
       const path = `${RESOURCE_ROOT}/skills/${next.join("/")}`;
-      if (files.has(path)) throw new Error("E2B Skill 快照路径冲突");
       const resolved = await this.dependencies.skills.resolveFile({ tenantId, segments: next });
       if (resolved === undefined) continue;
       const { source, contentDigest, sizeBytes } = resolved;

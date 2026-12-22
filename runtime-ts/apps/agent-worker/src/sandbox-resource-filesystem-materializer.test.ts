@@ -357,4 +357,26 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
     expect(h.commands).toHaveLength(0);
     expect(h.writes).toHaveLength(0);
   });
+
+  it.each([{ maxFiles: 1 }, { maxTotalBytes: 13 }])(
+    "E2B 可选文件超量按顺序截取并写入说明，保留当前对话和固定 Skill",
+    async (limits) => {
+      const h = harness(limits);
+      await h.materializer.materialize({
+        scope,
+        sandbox: h.sandbox,
+        signal: new AbortController().signal,
+        snapshotMode: "bounded",
+      });
+      const plan = assembly(h.commands);
+      expect(plan.files.map(([path]: [string]) => path).sort()).toEqual([
+        "RESOURCEFS-NOTICE.txt",
+        "resource-e2b/version-e2b/其他对话.txt",
+        "resource-e2b/version-e2b/资料.txt",
+        "skills/configured/2.0.0/SKILL.md",
+      ]);
+      expect(Buffer.from(h.writes[0]?.body ?? []).toString()).toContain("部分已授权");
+      expect(h.reads).toHaveBeenCalledTimes(2);
+    },
+  );
 });

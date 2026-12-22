@@ -1218,7 +1218,12 @@ describe("生产 Workspace revision 安全下限", () => {
       registry.acquire({ scope: runScope, signal, requiresResourceFilesystem: true }),
     ).resolves.toMatchObject({ outcome: "ready" });
     expect(create).toHaveBeenCalledOnce();
-    expect(materialize).toHaveBeenCalledWith({ scope: runScope, sandbox, signal });
+    expect(materialize).toHaveBeenCalledWith({
+      scope: runScope,
+      sandbox,
+      signal,
+      snapshotMode: "bounded",
+    });
   });
 
   it("Thread 沙箱连接只复用通过刷新校验的视图，失败时退役实例", async () => {
@@ -1255,6 +1260,7 @@ describe("生产 Workspace revision 安全下限", () => {
       sandbox,
       signal: input.signal,
       reuse: true,
+      snapshotMode: "bounded",
     });
     materialize.mockRejectedValue(new Error("视图不能确认"));
     await expect(registry.connect(input)).resolves.toEqual({ outcome: "not_found" });

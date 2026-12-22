@@ -506,7 +506,12 @@ export class ProviderSandboxSessionRegistry
       if (scopedMount) await prepareHistoryEntrypoints(sandbox, scope.threadId, signal);
       if (requiresResourceFilesystem && this.resourceFilesystemMaterializer !== undefined) {
         await measureExecutionPhase(phaseTiming, "sandbox_resource_prepare", async () =>
-          this.resourceFilesystemMaterializer?.materialize({ scope, sandbox, signal }),
+          this.resourceFilesystemMaterializer?.materialize({
+            scope,
+            sandbox,
+            signal,
+            ...(this.gateway.providerKey === "e2b" ? { snapshotMode: "bounded" } : {}),
+          }),
         );
       }
     } catch (error) {
@@ -564,6 +569,7 @@ export class ProviderSandboxSessionRegistry
               sandbox,
               signal: input.signal,
               reuse: true,
+              ...(this.gateway.providerKey === "e2b" ? { snapshotMode: "bounded" } : {}),
             }),
           );
         } catch (error) {

@@ -130,7 +130,10 @@ async function harness() {
           "    reject_mounts(root)",
           "    reject_mounts(root)\n    tree.chmod(0o755)\n    if root.is_dir():\n        root.chmod(0o755)",
         )
-        .replace("        tree.rename(root)", "        tree.rename(root)\n    root.chmod(0o555)")
+        .replace(
+          "@contextmanager\ndef publication_lock",
+          "    root.chmod(0o555)\n\n@contextmanager\ndef publication_lock",
+        )
         .replace(
           "        shutil.rmtree(path)",
           "        for parent, dirs, _ in os.walk(path):\n            os.chmod(parent, 0o700)\n        shutil.rmtree(path)",

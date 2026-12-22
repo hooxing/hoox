@@ -9,12 +9,12 @@ export function resourceFilesystemCommand(
 uid=$(id -u)
 gid=$(id -g)
 if [ "$uid" = 0 ]; then set --; else set -- sudo -n --; fi
-exec "$@" python3 -I -c ${shellSingleQuote(program)} ${shellSingleQuote(action)} ${shellSingleQuote(staging)} "$uid" "$gid" ${args.map(shellSingleQuote).join(" ")}`;
+exec "$@" python3 -IS -c ${shellSingleQuote(program)} ${shellSingleQuote(action)} ${shellSingleQuote(staging)} "$uid" "$gid" ${args.map(shellSingleQuote).join(" ")}`;
 }
 
 // 只接受 Worker 给出的路径、长度与摘要。上传内容是定长正文序列，不能声明输出路径或文件类型。
 const program = String.raw`
-import base64, ctypes, fcntl, gzip, hashlib, json, os, re, shutil, stat, sys
+import base64, errno, fcntl, gzip, hashlib, json, os, re, stat, sys
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -222,6 +222,7 @@ def reject_mounts(path):
 
 def remove_tree(path):
     if path.exists():
+        import shutil
         reject_mounts(path)
         shutil.rmtree(path)
 
@@ -238,14 +239,18 @@ def publish(thread, expected):
             if link.exists():
                 link.rmdir()
             link.symlink_to(target)
-    if os.path.lexists(root):
+    try:
+        # 新模板的空目录可直接原子替换，重用非空目录时才加载交换所需的库。
+        tree.replace(root)
+    except OSError as error:
+        if error.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.EISDIR):
+            raise
+        import ctypes
         # RENAME_EXCHANGE 原子替换非空目录。旧目录移到私有 staging，由 cleanup 回收。
         rename = ctypes.CDLL(None, use_errno=True).renameat2
         rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
         if rename(-100, os.fsencode(tree), -100, os.fsencode(root), 2):
             raise OSError(ctypes.get_errno(), "ResourceFS exchange failed")
-    else:
-        tree.rename(root)
 
 @contextmanager
 def publication_lock(register):
@@ -289,7 +294,14 @@ elif action == "commit":
 elif action == "cold":
     with publication_lock(True):
         initialize()
-        commit(checked_manifest(), root_identity())
+        plan = checked_manifest()
+        assemble(plan)
+        publish(plan["thread"], root_identity())
+        if tree.exists() or any(incoming.iterdir()):
+            remove_tree(stage)
+        else:
+            incoming.rmdir()
+            stage.rmdir()
 elif action == "publish":
     with publication_lock(False):
         publish(*args)

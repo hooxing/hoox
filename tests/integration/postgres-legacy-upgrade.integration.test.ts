@@ -19,6 +19,7 @@ import {
   PgAgentDefinitionRepository,
 } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
 import {
   createPostgresPool,
   type Pool,
@@ -583,9 +584,22 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     expect(await loginRepo.approveCliLogin("user_legacy_viewer", loginRequest.code, true)).toBe(
       false,
     );
-    expect(await loginRepo.approveCliLogin("user_legacy_admin", loginRequest.code, true)).toBe(
-      true,
-    );
+    expect(
+      await loginRepo.approveCliLogin(
+        "user_legacy_admin",
+        loginRequest.code,
+        true,
+        "tenant_legacy_member",
+      ),
+    ).toBe(false);
+    expect(
+      await loginRepo.approveCliLogin(
+        "user_legacy_admin",
+        loginRequest.code,
+        true,
+        "tenant_legacy_admin",
+      ),
+    ).toBe(true);
     expect(await loginRepo.approveCliLogin("user_legacy_admin", loginRequest.code, false)).toBe(
       false,
     );
@@ -602,9 +616,44 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     expect(cliAccess).toMatchObject({
       creatorUserId: "user_legacy_admin",
       scopes: ["agent-config:read", "agent-config:write"],
+      workspaceId: "tenant_legacy_admin",
     });
     if (!cliAccess) throw new Error("命令行授权后未签发凭据");
+    const runtime = env.openPool(env.roles.runtimeRole);
+    const playground = new PgPlaygroundRepository(runtime);
+    await env.admin.query(
+      "UPDATE agent_definitions SET cli_workspace_id=$1 WHERE id='agent_legacy_support'",
+      ["tenant_legacy_admin"],
+    );
+    const trial = {
+      definitionId: "agent_legacy_support",
+      revisionId: "rev_legacy_1",
+      message: "办理事项需要什么材料？",
+      mocks: {},
+      idempotencyKey: "playground-cli-proof",
+    };
+    expect(await playground.acceptCli(localCredential, trial)).toMatchObject({
+      tenantId: "tenant_legacy_admin",
+      runId: expect.any(String),
+    });
+    expect(
+      (
+        await env.admin.query(
+          "SELECT 1 FROM admin_access_token_audits WHERE token_id=$1 AND route='POST /v1/playground/runs'",
+          [cliAccess.id],
+        )
+      ).rowCount,
+    ).toBe(1);
+    expect(
+      await withTransaction(runtime, async (client) => {
+        await client.query("SELECT set_config('app.tenant_id','tenant_legacy_member',true)");
+        return (
+          await client.query("SELECT id FROM agent_definitions WHERE id='agent_legacy_support'")
+        ).rowCount;
+      }),
+    ).toBe(0);
     expect(await loginRepo.revoke(cliAccess.id)).toBe(true);
+    expect(await playground.acceptCli(localCredential, trial)).toBeUndefined();
     expect(
       await loginRepo.authenticate(localCredential, "GET /v1/admin/control/agent-access"),
     ).toBeUndefined();
@@ -613,7 +662,13 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     ).rejects.toMatchObject({ code: "42501" });
 
     // 核对 Admin Control 在 user_accounts 上的精确列级 SELECT 边界：必需列可读、敏感列不可读。
-    const allowedColumns = ["user_id", "display_name", "status", "better_auth_user_id"];
+    const allowedColumns = [
+      "user_id",
+      "display_name",
+      "status",
+      "better_auth_user_id",
+      "personal_tenant_id",
+    ];
     const deniedColumns = [
       "email",
       "normalized_email",
@@ -640,7 +695,6 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     }
 
     // 核对 Runtime 与 Webhook Dispatcher 角色升级后没有扩权。
-    const runtime = env.openPool(env.roles.runtimeRole);
     await expect(runtime.query("SELECT enabled FROM user_app_settings")).rejects.toMatchObject({
       code: "42501",
     });

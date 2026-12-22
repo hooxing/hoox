@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { digestCanonical } from "@hoox/domain";
 
 import {
@@ -8,7 +8,7 @@ import {
 } from "./pg-run-agent-snapshot.js";
 import { inputDigest } from "./pg-run-dispatch.js";
 import { enqueueThreadFollowUp } from "./pg-thread-run-queue.js";
-import { type Pool, type PoolClient, withTenantTransaction } from "./postgres.js";
+import { type Pool, type PoolClient, withTenantTransaction, withTransaction } from "./postgres.js";
 
 interface PlaygroundRequest {
   readonly scope: { readonly tenantId: string; readonly userId: string };
@@ -29,78 +29,109 @@ export class PlaygroundIdempotencyConflictError extends Error {
 export class PgPlaygroundRepository {
   constructor(private readonly pool: Pool) {}
 
-  async accept({
-    scope,
-    definitionId,
-    revisionId,
-    message,
-    mocks,
-    idempotencyKey,
-  }: PlaygroundRequest) {
+  async accept(input: PlaygroundRequest) {
+    return withTenantTransaction(this.pool, input.scope, (client) =>
+      this.acceptInTransaction(client, input),
+    );
+  }
+
+  async acceptCli(token: string, input: Omit<PlaygroundRequest, "scope">) {
+    if (!/^hoox_at_[A-Za-z0-9_-]{43}$/u.test(token)) return undefined;
+    return withTransaction(this.pool, async (client) => {
+      const proof = createHash("sha256").update(token, "utf8").digest("hex");
+      await client.query("SELECT set_config('app.cli_playground_proof',$1,true)", [proof]);
+      const {
+        rows: [principal],
+      } = await client.query<{ token_id: string; user_id: string; tenant_id: string }>(
+        "SELECT token_id,user_id,tenant_id FROM admin_cli_playground_principal",
+      );
+      if (!principal) return undefined;
+      await client.query(
+        "SELECT set_config('app.user_id',$1,true),set_config('app.tenant_id',$2,true),set_config('app.playground_acceptance','true',true)",
+        [principal.user_id, principal.tenant_id],
+      );
+      const target = await client.query(
+        "SELECT 1 FROM agent_definitions WHERE id=$1 AND cli_workspace_id=$2",
+        [input.definitionId, principal.tenant_id],
+      );
+      if (target.rowCount !== 1) return undefined;
+      await client.query(
+        `INSERT INTO admin_cli_playground_audit(audit_id,token_id,creator_user_id,route,result)
+          VALUES($1,$2,$3,'POST /v1/playground/runs','scope_allowed')`,
+        [randomUUID(), principal.token_id, principal.user_id],
+      );
+      return this.acceptInTransaction(client, {
+        ...input,
+        scope: { tenantId: principal.tenant_id, userId: principal.user_id },
+      });
+    });
+  }
+
+  private async acceptInTransaction(
+    client: PoolClient,
+    { scope, definitionId, revisionId, message, mocks, idempotencyKey }: PlaygroundRequest,
+  ) {
     const { tenantId, userId } = scope;
     const bodyDigest = inputDigest(message);
     const requestDigest = digestCanonical([definitionId, revisionId, message, mocks]);
-    return withTenantTransaction(this.pool, scope, async (client) => {
-      await client.query("SELECT set_config('app.playground_acceptance','true',true)");
-      // 鉴权先于幂等读取，撤销资格后不能用旧键取回 Run。
-      const allowed = await client.query("SELECT tenant_id FROM playground_acceptance_scope");
-      if (!allowed.rowCount) return undefined;
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
-        JSON.stringify(["playground", tenantId, idempotencyKey]),
-      ]);
-      const prior = await client.query<{
-        thread_id: string;
-        run_id: string;
-        request_digest: string;
-      }>(
-        `SELECT r.thread_id,m.run_id,m.request_digest FROM run_playground_mocks m
+    await client.query("SELECT set_config('app.playground_acceptance','true',true)");
+    // 鉴权先于幂等读取，撤销资格后不能用旧键取回 Run。
+    const allowed = await client.query("SELECT tenant_id FROM playground_acceptance_scope");
+    if (!allowed.rowCount) return undefined;
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      JSON.stringify(["playground", tenantId, idempotencyKey]),
+    ]);
+    const prior = await client.query<{
+      thread_id: string;
+      run_id: string;
+      request_digest: string;
+    }>(
+      `SELECT r.thread_id,m.run_id,m.request_digest FROM run_playground_mocks m
            JOIN runs r ON r.tenant_id=m.tenant_id AND r.id=m.run_id
           WHERE m.tenant_id=$1 AND m.idempotency_key=$2`,
-        [tenantId, idempotencyKey],
-      );
-      const receipt = prior.rows[0];
-      if (receipt) {
-        if (receipt.request_digest !== requestDigest)
-          throw new PlaygroundIdempotencyConflictError();
-        return { tenantId, threadId: receipt.thread_id, runId: receipt.run_id };
-      }
-      const threadId = randomUUID(),
-        runId = randomUUID();
-      const snapshot = await createRevisionRun(client, {
-        tenantId,
-        userId,
-        threadId,
-        runId,
-        definitionId,
-        revisionId,
-        origin: "playground",
-      });
-      const allowedMockKeys = new Set(
-        snapshot.content.tools.mode === "configured"
-          ? [
-              ...snapshot.content.tools.externalTools.map((tool) => tool.versionId),
-              ...snapshot.content.tools.clientTools.map((tool) => tool.name),
-            ]
-          : [],
-      );
-      if (Object.keys(mocks).some((key) => !allowedMockKeys.has(key))) {
-        throw new RunAgentUnavailableError();
-      }
-      await client.query(
-        `INSERT INTO run_playground_mocks(tenant_id,run_id,mock_results,idempotency_key,request_digest) VALUES($1,$2,$3::jsonb,$4,$5)`,
-        [tenantId, runId, JSON.stringify(mocks), idempotencyKey, requestDigest],
-      );
-      await enqueueThreadFollowUp(client, {
-        tenantId,
-        threadId,
-        runId,
-        clientRequestId: runId,
-        requestDigest,
-        inputText: message,
-        inputDigest: bodyDigest,
-      });
-      return { tenantId, threadId, runId };
+      [tenantId, idempotencyKey],
+    );
+    const receipt = prior.rows[0];
+    if (receipt) {
+      if (receipt.request_digest !== requestDigest) throw new PlaygroundIdempotencyConflictError();
+      return { tenantId, threadId: receipt.thread_id, runId: receipt.run_id };
+    }
+    const threadId = randomUUID(),
+      runId = randomUUID();
+    const snapshot = await createRevisionRun(client, {
+      tenantId,
+      userId,
+      threadId,
+      runId,
+      definitionId,
+      revisionId,
+      origin: "playground",
     });
+    const allowedMockKeys = new Set(
+      snapshot.content.tools.mode === "configured"
+        ? [
+            ...snapshot.content.tools.externalTools.map((tool) => tool.versionId),
+            ...snapshot.content.tools.clientTools.map((tool) => tool.name),
+          ]
+        : [],
+    );
+    if (Object.keys(mocks).some((key) => !allowedMockKeys.has(key))) {
+      throw new RunAgentUnavailableError();
+    }
+    await client.query(
+      `INSERT INTO run_playground_mocks(tenant_id,run_id,mock_results,idempotency_key,request_digest) VALUES($1,$2,$3::jsonb,$4,$5)`,
+      [tenantId, runId, JSON.stringify(mocks), idempotencyKey, requestDigest],
+    );
+    await enqueueThreadFollowUp(client, {
+      tenantId,
+      threadId,
+      runId,
+      clientRequestId: runId,
+      requestDigest,
+      inputText: message,
+      inputDigest: bodyDigest,
+    });
+    return { tenantId, threadId, runId };
   }
 }
 

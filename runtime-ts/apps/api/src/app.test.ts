@@ -1691,6 +1691,27 @@ describe("管理员 Playground 受理", () => {
     ).toBe(400);
     expect(accept).not.toHaveBeenCalled();
   });
+
+  it("只在 Playground 交换 CLI 委托，不接受客户端改写工作区", async () => {
+    const accept = vi.fn(async () => undefined);
+    const acceptCli = vi.fn(async () => ({
+      tenantId: "tenant_owner_a",
+      runId: "run_example",
+      threadId: "thread_example",
+    }));
+    const { app } = fixture({ playground: { accept, acceptCli } });
+    openApps.push(app);
+    const headers = { ...request.headers, authorization: `Bearer hoox_at_${"a".repeat(43)}` };
+    expect(
+      (await app.inject({ ...request, headers: { ...headers, "x-tenant-id": "tenant_owner_b" } }))
+        .statusCode,
+    ).toBe(404);
+    expect(acceptCli).not.toHaveBeenCalled();
+    expect((await app.inject({ ...request, headers })).json().data.runId).toBe("run_example");
+    expect(acceptCli).toHaveBeenCalledOnce();
+    expect(accept).not.toHaveBeenCalled();
+    expect((await app.inject({ method: "GET", url: "/v1/agents", headers })).statusCode).toBe(401);
+  });
 });
 
 describe("API Key 路由授权", () => {

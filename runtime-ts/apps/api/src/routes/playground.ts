@@ -67,16 +67,6 @@ export function registerPlaygroundRoutes(
       },
     },
     async (request, reply) => {
-      // 管理身份不来自浏览器；普通 Tenant 切换和集成 Key 都不是试运行授权。
-      const auth = await authenticate(request);
-      if (
-        request.headers["x-tenant-id"] !== undefined ||
-        auth.tenant.tenant.kind !== "personal" ||
-        auth.tenant.tenant.ownerUserId !== auth.scope.userId ||
-        auth.tenant.user.kind !== "human"
-      ) {
-        throw new ApiFailure("forbidden");
-      }
       const { definitionId, revisionId, message } = request.body;
       if (
         !message.trim() ||
@@ -87,14 +77,31 @@ export function registerPlaygroundRoutes(
       }
       const mocks = request.body.mocks ?? {};
       if (Buffer.byteLength(JSON.stringify(mocks)) > 65_536) throw new ApiFailure("bad_request");
-      const accepted = await playground.accept({
-        scope: auth.scope,
+      const input = {
         definitionId,
         revisionId,
         message,
         mocks,
         idempotencyKey: requireIdempotencyKey(request),
-      });
+      };
+      const cliToken = /^Bearer (hoox_at_[A-Za-z0-9_-]{43})$/u.exec(
+        request.headers.authorization ?? "",
+      )?.[1];
+      let accepted: Awaited<ReturnType<typeof playground.accept>>;
+      if (cliToken !== undefined && playground.acceptCli) {
+        if (request.headers["x-tenant-id"] !== undefined) throw new ApiFailure("not_found");
+        accepted = await playground.acceptCli(cliToken, input);
+      } else {
+        const auth = await authenticate(request);
+        if (
+          request.headers["x-tenant-id"] !== undefined ||
+          auth.tenant.tenant.kind !== "personal" ||
+          auth.tenant.tenant.ownerUserId !== auth.scope.userId ||
+          auth.tenant.user.kind !== "human"
+        )
+          throw new ApiFailure("forbidden");
+        accepted = await playground.accept({ ...input, scope: auth.scope });
+      }
       if (!accepted) throw new ApiFailure("forbidden");
       void reply.header("cache-control", "private, no-store");
       return success(request, accepted);

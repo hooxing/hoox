@@ -30,6 +30,7 @@ export interface CreateAgentDefinitionDraftInput {
   readonly idempotencyKey: string;
   readonly expectedGeneration: number;
   readonly auditAction?: "created" | "imported";
+  readonly cliWorkspaceId?: string;
 }
 export interface CreateAgentRevisionDraftInput {
   readonly versionNotes?: string;
@@ -41,6 +42,7 @@ export interface CreateAgentRevisionDraftInput {
   readonly expectedGeneration: number;
   readonly auditAction?: "created" | "imported";
   readonly importDefinition?: { readonly id: string };
+  readonly cliWorkspaceId?: string;
 }
 export interface AgentDefinitionCommandInput {
   readonly actorUserId: string;
@@ -50,6 +52,7 @@ export interface AgentDefinitionCommandInput {
 }
 export interface PublishAgentRevisionInput extends AgentDefinitionCommandInput {
   readonly revisionId: string;
+  readonly cliWorkspaceId?: string;
 }
 export interface RevokeAgentRevisionInput extends PublishAgentRevisionInput {
   readonly reason: string;
@@ -122,7 +125,10 @@ export interface AgentDefinitionAdminRepositoryPort
       }
     | undefined
   >;
-  listDefinitions(actorUserId: string): Promise<{
+  listDefinitions(
+    actorUserId: string,
+    cliWorkspaceId?: string,
+  ): Promise<{
     readonly canManage: boolean;
     readonly builtinToolLimit: readonly string[];
     readonly sandboxBrowserStatus?: SandboxBrowserReadiness;

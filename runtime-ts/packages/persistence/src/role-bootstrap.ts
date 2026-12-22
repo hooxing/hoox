@@ -1528,6 +1528,7 @@ const runScreeningKeyRateTable = "run_screening_key_rate";
 const runScreeningContextView = "admin_run_screening_context";
 const runScreeningSnapshotsTable = "run_screening_decision_snapshots";
 const adminCliLoginTable = "admin_cli_login_requests";
+const adminCliPlaygroundView = "admin_cli_playground_principal";
 const adminCliLoginUpdateColumns = [
   "last_polled_at",
   "approved_by",
@@ -3419,6 +3420,9 @@ async function assertAdminControlBoundary(
         "current_revision_id",
         "updated_at",
         ...(allowed.has("agent_definition_tenants") ? ["availability_mode"] : []),
+        ...((await tableExists(client, context.schema, adminCliPlaygroundView))
+          ? ["cli_workspace_id"]
+          : []),
       ]),
     );
   if (allowed.has("agent_definition_tenants"))
@@ -3481,7 +3485,13 @@ async function assertAdminControlBoundary(
       new Set(["last_used_at", "last_use_audited_at", "revoked_at"]),
     );
   }
-  if (cliLoginEnabled) updatePolicy.set(adminCliLoginTable, new Set(adminCliLoginUpdateColumns));
+  const cliWorkflowEnabled =
+    cliLoginEnabled && (await tableExists(client, context.schema, adminCliPlaygroundView));
+  if (cliLoginEnabled)
+    updatePolicy.set(
+      adminCliLoginTable,
+      new Set([...adminCliLoginUpdateColumns, ...(cliWorkflowEnabled ? ["workspace_id"] : [])]),
+    );
   if (updatePolicy.size > 0) {
     const updates = await client.query<{
       readonly table_name: string;
@@ -3531,6 +3541,11 @@ async function assertAdminControlBoundary(
       new Set([...(selectPolicy.get("user_accounts") ?? []), "user_id", "display_name"]),
     );
   }
+  if (cliWorkflowEnabled)
+    selectPolicy.set(
+      "user_accounts",
+      new Set([...(selectPolicy.get("user_accounts") ?? []), "personal_tenant_id"]),
+    );
   if (enabled && (await hasAgentEvaluationState(client, context.schema))) {
     selectPolicy.set(
       "agent_evaluation_cases",
@@ -4161,6 +4176,30 @@ async function assertActiveRuntimeWhitelist(
       "CONSTRAINT_VIOLATION",
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
+  }
+  if (await tableExists(client, context.schema, adminCliPlaygroundView)) {
+    await assertFeatureViewPrivileges(client, context, adminCliPlaygroundView, [
+      context.runtimeRole,
+    ]);
+    const schema = quoteIdentifier(context.schema);
+    const privileges = await client.query<{
+      principal: boolean;
+      auditing: boolean;
+      direct: boolean;
+    }>(
+      `SELECT has_table_privilege($1,$2,'SELECT') AS principal,
+        has_table_privilege($1,$3,'INSERT') AS auditing,
+        has_table_privilege($1,$4,'INSERT') AS direct`,
+      [
+        context.runtimeRole,
+        `${schema}.${adminCliPlaygroundView}`,
+        `${schema}.admin_cli_playground_audit`,
+        `${schema}.admin_access_token_audits`,
+      ],
+    );
+    const verified = privileges.rows[0];
+    if (!verified?.principal || !verified.auditing || verified.direct)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "CLI Playground 权限偏离白名单");
   }
   if (tablePolicy.has("user_app_feature_settings"))
     await assertFeatureViewPrivileges(client, context, "feature_team_creator_accounts", [
@@ -5392,6 +5431,13 @@ async function grantAdminControlAccess(
        GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.${adminCliLoginTable} TO ${control};
        GRANT UPDATE(${adminCliLoginUpdateColumns.join(",")}) ON TABLE ${schema}.${adminCliLoginTable} TO ${control}`,
     );
+  }
+  if (await tableExists(client, context.schema, adminCliPlaygroundView)) {
+    await client.query(`GRANT UPDATE(workspace_id) ON ${schema}.${adminCliLoginTable} TO ${control};
+      GRANT UPDATE(cli_workspace_id) ON ${schema}.agent_definitions TO ${control};
+      GRANT SELECT(personal_tenant_id) ON ${schema}.user_accounts TO ${control};
+      GRANT SELECT ON ${schema}.${adminCliPlaygroundView} TO ${quoteIdentifier(context.runtimeRole)};
+      GRANT INSERT ON ${schema}.admin_cli_playground_audit TO ${quoteIdentifier(context.runtimeRole)}`);
   }
 }
 

@@ -15,6 +15,7 @@ export interface AuthPrincipal {
     readonly scopes: readonly ("agent-config:read" | "agent-config:write")[];
     readonly auditId: string;
     readonly route: string;
+    readonly workspaceId?: string;
   }>;
 }
 

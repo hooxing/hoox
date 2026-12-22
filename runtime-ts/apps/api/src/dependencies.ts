@@ -55,7 +55,8 @@ export interface ApiDependencies {
   readonly evaluationCommand?: Pick<PgEvaluationCommand, "execute">;
   readonly evaluationAttachmentCommand?: Pick<PgEvaluationAttachmentCommandHandler, "execute">;
   readonly runFeedback?: Pick<PgRunFeedbackRepository, "execute">;
-  readonly playground?: Pick<PgPlaygroundRepository, "accept">;
+  readonly playground?: Pick<PgPlaygroundRepository, "accept"> &
+    Partial<Pick<PgPlaygroundRepository, "acceptCli">>;
   readonly apiKeys?: PgApiKeyRepository;
   readonly localAccounts?: LocalAccountAuthService;
   readonly localAccountPasswordRoutes?: boolean;

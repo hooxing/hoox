@@ -11,7 +11,7 @@ export function registerCliLoginRoutes(
   app: FastifyInstance,
   repository: Pick<
     PgAdminAccessTokenRepository,
-    "startCliLogin" | "readCliLogin" | "approveCliLogin" | "redeemCliLogin"
+    "startCliLogin" | "readCliLogin" | "approveCliLogin" | "redeemCliLogin" | "personalWorkspace"
   >,
   requireAdministrator: (request: FastifyRequest) => Promise<string>,
   requireJson: (request: FastifyRequest) => void,
@@ -51,10 +51,11 @@ export function registerCliLoginRoutes(
       schema: { body: inspect, response: { 200: inspected } },
     },
     async (request) => {
-      await requireAdministrator(request);
+      const actor = await requireAdministrator(request);
       const data = await repository.readCliLogin(request.body.code);
       if (!data) throw new AdminControlApiFailure("not_found");
-      return wrap(request, data);
+      const workspaceId = await repository.personalWorkspace(actor);
+      return wrap(request, { ...data, ...(workspaceId ? { workspaceId } : {}) });
     },
   );
   app.post<{ Body: Static<typeof approve> }>(
@@ -66,7 +67,14 @@ export function registerCliLoginRoutes(
     },
     async (request) => {
       const actor = await requireAdministrator(request);
-      if (!(await repository.approveCliLogin(actor, request.body.code, request.body.writeAccess)))
+      if (
+        !(await repository.approveCliLogin(
+          actor,
+          request.body.code,
+          request.body.writeAccess,
+          request.body.workspaceId,
+        ))
+      )
         throw new AdminControlApiFailure("not_found");
       return wrap(request, { authorized: true });
     },

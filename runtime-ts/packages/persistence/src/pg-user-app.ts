@@ -50,8 +50,12 @@ export class PgUserAppRepository {
       // 与停用/撤销共用 Agent 行锁；始终先锁 Agent，再锁单例设置。
       const {
         rows: [target],
-      } = await client.query<{ status: string; current_revision_id: string | null }>(
-        "SELECT status,current_revision_id FROM agent_definitions WHERE id=$1 FOR UPDATE",
+      } = await client.query<{
+        status: string;
+        current_revision_id: string | null;
+        workspace_id: string | null;
+      }>(
+        "SELECT status,current_revision_id,to_jsonb(agent_definitions)->>'cli_workspace_id' AS workspace_id FROM agent_definitions WHERE id=$1 FOR UPDATE",
         [input.agentDefinitionId],
       );
       const previous = await readSettings(client, true);
@@ -88,6 +92,11 @@ export class PgUserAppRepository {
           !(await readPublishedAgent(client, input.agentDefinitionId))
         )
           throw new UserAppSettingsError("invalid_agent");
+      }
+      if (target?.workspace_id && input.enabled) {
+        await client.query("UPDATE agent_definitions SET cli_workspace_id=NULL WHERE id=$1", [
+          input.agentDefinitionId,
+        ]);
       }
       await client.query(
         `UPDATE user_app_settings SET enabled=$1,agent_definition_id=$2,

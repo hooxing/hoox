@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from "vitest";
+import { runCli } from "../src/cli.js";
+
+const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const envelope = (data: unknown) =>
+  Response.json({ version: "v1", requestId: "req_example", data });
+
+describe("hoox 管理工作流", () => {
+  it("按批次 ID 等待完成，只把一个 JSON 结果写到标准输出", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(envelope({ status: "queued", batchId: "batch_example" }))
+      .mockResolvedValueOnce(envelope({ status: "completed", batchId: "batch_example" }));
+    const stdout = vi.fn();
+    const sleep = vi.fn(async () => undefined);
+    expect(
+      await runCli(["eval", "status", "suite_example", "batch_example", "--wait", "--json"], {
+        env,
+        fetcher,
+        stdout,
+        sleep,
+      }),
+    ).toBe(0);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(String(fetcher.mock.calls[1]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/evaluation-suites/suite_example/batches/batch_example`,
+    );
+    expect(stdout).toHaveBeenCalledOnce();
+    expect(JSON.parse(stdout.mock.calls[0]?.[0])).toMatchObject({
+      ok: true,
+      data: { status: "completed" },
+    });
+  });
+
+  it("读正文时同时提示真实对话和审计", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ auditId: "audit_example", text: "办理退休需要提前预约吗？" }),
+    );
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    expect(
+      await runCli(["runs", "content", "tenant_example", "run_example", "--json"], {
+        env,
+        fetcher,
+        stdout,
+        stderr,
+      }),
+    ).toBe(0);
+    expect(stderr.mock.calls[0]?.[0]).toContain("终端用户的真实对话内容");
+    expect(JSON.parse(stdout.mock.calls[0]?.[0])).toMatchObject({
+      data: { text: "办理退休需要提前预约吗？", auditId: "audit_example" },
+    });
+  });
+
+  it("保留错误码、字段路径、幂等键和后续动作，省略上游错误文本", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        {
+          requestId: "req_example",
+          error: { code: "CONFLICT", message: "供应商正文", retryable: false },
+          validationErrors: [
+            { path: "/expectedGeneration", code: "INVALID_VALUE", message: "内部详情" },
+          ],
+        },
+        { status: 409 },
+      ),
+    );
+    const stdout = vi.fn();
+    const readFile = vi.fn(async () => '{"expectedGeneration":1}');
+    expect(
+      await runCli(
+        [
+          "agent",
+          "publish",
+          "agent_example",
+          "revision_example",
+          "--input",
+          "publish.json",
+          "--idempotency-key",
+          "publish_example_key",
+          "--json",
+        ],
+        { env, fetcher, stdout, readFile },
+      ),
+    ).toBe(2);
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("idempotency-key")).toBe(
+      "publish_example_key",
+    );
+    const result = stdout.mock.calls[0]?.[0];
+    expect(result).not.toContain("供应商正文");
+    expect(JSON.parse(result)).toMatchObject({
+      ok: false,
+      error: {
+        code: "CONFLICT",
+        retryable: false,
+        requestId: "req_example",
+        nextOperation: expect.any(String),
+        errors: [{ path: "/expectedGeneration" }],
+      },
+    });
+  });
+});

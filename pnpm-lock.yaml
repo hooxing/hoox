@@ -536,9 +536,15 @@ importers:
 
   runtime-ts/packages/cli:
     dependencies:
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@hoox/sdk':
+        specifier: workspace:*
+        version: link:../sdk
       '@hoox/tool-router':
         specifier: workspace:*
         version: file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)

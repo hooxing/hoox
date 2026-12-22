@@ -16,6 +16,7 @@ export interface AdminAccessTokenSummary {
   readonly lastUsedAt: string | null;
   readonly expiresAt: string;
   readonly revokedAt: string | null;
+  readonly workspaceId?: string;
 }
 
 export type AdminAccessTokenStatus = "active" | "expired" | "revoked";
@@ -37,6 +38,7 @@ export interface AdminAccessTokenCredential {
   readonly scopes: readonly AdminAccessTokenScope[];
   readonly auditId: string;
   readonly route: string;
+  readonly workspaceId?: string;
 }
 
 interface TokenRow extends QueryResultRow {
@@ -47,6 +49,7 @@ interface TokenRow extends QueryResultRow {
   readonly created_at: Date | string;
   readonly expires_at: Date | string;
   readonly revoked_at: Date | string | null;
+  readonly workspace_id: string | null;
   readonly last_used_at: Date | string | null;
 }
 
@@ -65,6 +68,7 @@ interface CliLoginRow {
   readonly last_polled_at: Date | string | null;
   readonly approved_by: string | null;
   readonly write_access: boolean | null;
+  readonly workspace_id: string | null;
   readonly redeemed_token_id: string | null;
 }
 
@@ -98,6 +102,7 @@ export class PgAdminAccessTokenRepository {
       readonly name: string;
       readonly scopes: readonly AdminAccessTokenScope[];
       readonly expiresAt?: string;
+      readonly workspaceId?: string;
     },
   ): Promise<{ readonly token: string; readonly accessToken: AdminAccessTokenSummary }> {
     const name = input.name.trim();
@@ -111,7 +116,9 @@ export class PgAdminAccessTokenRepository {
     const now = this.now();
     const expiresAt =
       input.expiresAt === undefined
-        ? new Date(now.valueOf() + 90 * day)
+        ? new Date(
+            now.valueOf() + (input.workspaceId === undefined ? 90 * day : cliCredentialLifetimeMs),
+          )
         : new Date(input.expiresAt);
     if (
       Number.isNaN(expiresAt.valueOf()) ||
@@ -121,9 +128,26 @@ export class PgAdminAccessTokenRepository {
       throw new TypeError("INVALID_TOKEN_EXPIRATION");
     }
     const token = `${prefix}${randomBytes(32).toString("base64url")}`;
-    const accessToken = await withTransaction(this.pool, (client) =>
-      this.issue(client, creatorUserId, token, name, scopes, now, expiresAt),
-    );
+    const accessToken = await withTransaction(this.pool, async (client) => {
+      if (
+        input.workspaceId !== undefined &&
+        (!scopes.includes("agent-config:write") ||
+          expiresAt.valueOf() > now.valueOf() + cliCredentialLifetimeMs ||
+          !(await this.checkWorkspace(client, creatorUserId, input.workspaceId)))
+      ) {
+        throw new TypeError("INVALID_WORKFLOW_WORKSPACE");
+      }
+      return this.issue(
+        client,
+        creatorUserId,
+        token,
+        name,
+        scopes,
+        now,
+        expiresAt,
+        input.workspaceId,
+      );
+    });
     return { token, accessToken };
   }
 
@@ -135,6 +159,7 @@ export class PgAdminAccessTokenRepository {
     scopes: readonly AdminAccessTokenScope[],
     now: Date,
     expiresAt: Date,
+    workspaceId?: string,
   ): Promise<AdminAccessTokenSummary> {
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended('hoox_admin_access_token_quota',0))",
@@ -156,11 +181,13 @@ export class PgAdminAccessTokenRepository {
       throw new AdminAccessTokenQuotaError();
     }
     const salt = randomBytes(16);
+    const workspaceColumns = workspaceId === undefined ? "" : ",workspace_id,workflow_proof_hash";
+    const workspaceValues = workspaceId === undefined ? "" : ",$10,$11";
     const result = await client.query<TokenRow>(
       `INSERT INTO admin_access_tokens
-         (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-       RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at`,
+         (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at${workspaceColumns})
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9${workspaceValues})
+       RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at${workspaceId === undefined ? "" : ",workspace_id"}`,
       [
         randomUUID(),
         name,
@@ -171,6 +198,7 @@ export class PgAdminAccessTokenRepository {
         hashToken(salt, token),
         now,
         expiresAt,
+        ...(workspaceId === undefined ? [] : [workspaceId, cliProofHash(token)]),
       ],
     );
     const row = result.rows[0];
@@ -228,14 +256,66 @@ export class PgAdminAccessTokenRepository {
     return row && { name: row.name, expiresAt: new Date(row.expires_at).toISOString() };
   }
 
-  async approveCliLogin(actor: string, code: string, writeAccess: boolean) {
+  private async checkWorkspace(client: PoolClient, actor: string, workspaceId: string) {
+    if ((await resolveControlOperatorRole(client, actor)) !== "admin") return false;
+    return (
+      (
+        await client.query(
+          "SELECT 1 FROM user_accounts WHERE user_id=$1 AND personal_tenant_id=$2 AND status='active'",
+          [actor, workspaceId],
+        )
+      ).rowCount === 1
+    );
+  }
+
+  personalWorkspace(actor: string) {
+    return withTransaction(this.pool, async (client) => {
+      if ((await resolveControlOperatorRole(client, actor)) !== "admin") return undefined;
+      const result = await client.query<{ tenant_id: string }>(
+        "SELECT personal_tenant_id AS tenant_id FROM user_accounts WHERE user_id=$1 AND status='active'",
+        [actor],
+      );
+      return result.rows[0]?.tenant_id;
+    });
+  }
+
+  async allowsWorkflowObjects(
+    actor: string,
+    workspaceId: string,
+    ids: readonly string[],
+    suiteId?: string,
+  ) {
+    return withTransaction(this.pool, async (client) => {
+      if (!(await this.checkWorkspace(client, actor, workspaceId))) return false;
+      if (ids.length > 0) {
+        const found = await client.query(
+          "SELECT id FROM agent_definitions WHERE id=ANY($1::text[]) AND cli_workspace_id=$2",
+          [[...new Set(ids)], workspaceId],
+        );
+        if (found.rowCount !== new Set(ids).size) return false;
+      }
+      if (suiteId === undefined) return true;
+      const suite = await client.query(
+        "SELECT id FROM agent_evaluation_suites WHERE id=$1 AND cli_workspace_id=$2",
+        [suiteId, workspaceId],
+      );
+      return suite.rowCount === 1;
+    });
+  }
+
+  async approveCliLogin(actor: string, code: string, writeAccess: boolean, workspaceId?: string) {
     const now = this.now();
     return withTransaction(this.pool, async (client) => {
       if ((await resolveControlOperatorRole(client, actor)) !== "admin") return false;
+      if (
+        workspaceId !== undefined &&
+        (!writeAccess || !(await this.checkWorkspace(client, actor, workspaceId)))
+      )
+        return false;
       const result = await client.query(
-        `UPDATE admin_cli_login_requests SET approved_by=$1,approved_at=$3,write_access=$4
+        `UPDATE admin_cli_login_requests SET approved_by=$1,approved_at=$3,write_access=$4,workspace_id=$5
           WHERE verification_code=$2 AND expires_at > $3 AND approved_by IS NULL`,
-        [actor, code, now, writeAccess],
+        [actor, code, now, writeAccess, workspaceId ?? null],
       );
       return result.rowCount === 1;
     });
@@ -246,7 +326,7 @@ export class PgAdminAccessTokenRepository {
       const now = this.now();
       const proof = cliProofHash(token);
       const result = await client.query<CliLoginRow>(
-        `SELECT expires_at,last_polled_at,approved_by,write_access,redeemed_token_id,name
+        `SELECT expires_at,last_polled_at,approved_by,write_access,redeemed_token_id,name,workspace_id
           FROM admin_cli_login_requests WHERE proof_hash=$1 FOR UPDATE`,
         [proof],
       );
@@ -287,6 +367,7 @@ export class PgAdminAccessTokenRepository {
         scopes,
         now,
         expiresAt,
+        row.workspace_id ?? undefined,
       );
       await client.query(
         "UPDATE admin_cli_login_requests SET redeemed_token_id=$2 WHERE proof_hash=$1",
@@ -316,7 +397,8 @@ export class PgAdminAccessTokenRepository {
     const parameters: unknown[] = [status, this.now(), limit + 1];
     if (cursor !== undefined) parameters.push(cursor.createdAt, cursor.id);
     const result = await this.pool.query<TokenRow>(
-      `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at
+      `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,
+              to_jsonb(admin_access_tokens)->>'workspace_id' AS workspace_id
          FROM admin_access_tokens
         WHERE CASE $1::text
           WHEN 'active' THEN revoked_at IS NULL AND expires_at > $2
@@ -355,6 +437,7 @@ export class PgAdminAccessTokenRepository {
         TokenRow & { readonly token_salt: Buffer; readonly token_hash: Buffer }
       >(
         `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,
+                to_jsonb(admin_access_tokens)->>'workspace_id' AS workspace_id,
                 token_salt,token_hash
            FROM admin_access_tokens WHERE token_prefix=$1`,
         [token.slice(0, 16)],
@@ -388,6 +471,7 @@ export class PgAdminAccessTokenRepository {
         creatorUserId: row.created_by,
         scopes: row.scopes,
         auditId,
+        ...(row.workspace_id ? { workspaceId: row.workspace_id } : {}),
         route: route.slice(0, 512),
       };
     });
@@ -421,6 +505,7 @@ function summarize(row: TokenRow): AdminAccessTokenSummary {
     id: row.id,
     name: row.name,
     scopes: row.scopes,
+    ...(row.workspace_id ? { workspaceId: row.workspace_id } : {}),
     createdBy: row.created_by,
     createdAt: new Date(row.created_at).toISOString(),
     lastUsedAt: row.last_used_at === null ? null : new Date(row.last_used_at).toISOString(),

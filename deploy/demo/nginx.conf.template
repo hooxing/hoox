@@ -10,12 +10,32 @@ map $request_method $hoox_demo_cli_method {
     default "";
     GET GET;
     POST POST;
+    PATCH PATCH;
+    DELETE DELETE;
 }
 
 map $request_uri $hoox_demo_cli_uri {
     default "";
     "/v1/admin/control/agent-access" GET;
-    "~^/v1/admin/control/agent-definitions/[A-Za-z0-9][A-Za-z0-9_-]{2,127}/revisions(?:/[A-Za-z0-9][A-Za-z0-9_-]{2,127}/export)?(?:\?.*)?$" GET;
+    "/v1/admin/control/agent-definitions" BOTH;
+    "/v1/admin/control/runs" POST;
+    "/v1/admin/control/model-providers" GET;
+    "/v1/admin/control/external-tools" GET;
+    "/v1/admin/control/integrations/tenants" GET;
+    "/v1/admin/control/evaluations/reviewer-models" GET;
+    "~^/v1/admin/control/agent-definitions/[A-Za-z0-9_-]+/restore(?:\?.*)?$" POST;
+    "~^/v1/admin/control/agent-definitions/[A-Za-z0-9_-]+/revisions/[A-Za-z0-9_-]+/publish(?:\?.*)?$" POST;
+    "~^/v1/admin/control/agent-definitions/[A-Za-z0-9_-]+/revisions(?:\?.*)?$" BOTH;
+    "~^/v1/admin/control/evaluation-suites(?:\?.*)?$" BOTH;
+    "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/cases(?:\?.*)?$" CASE;
+    "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/(?:batches|batch-preview)(?:\?.*)?$" BOTH;
+    "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/batches/[A-Za-z0-9_-]+(?:\?.*)?$" BATCH;
+    "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+(?:/matrix|/batches/[A-Za-z0-9_-]+/cases/[A-Za-z0-9_-]+(?:/trajectory)?)?(?:\?.*)?$" GET;
+    "~^/v1/admin/control/runs/[^/?]+/[^/?]+(?:/content|/trajectory)?(?:\?.*)?$" GET;
+    "~^/v1/admin/control/run-screenings(?:/preview)?(?:\?.*)?$" POST;
+    "~^/v1/admin/control/run-screenings/[^/?]+/(?:trends|batches/[^/?]+(?:/results)?)(?:\?.*)?$" GET;
+    "~^/v1/admin/control/run-screenings/[^/?]+/batches/[^/?]+/cancel(?:\?.*)?$" POST;
+    "~^/v1/admin/control/agent-definitions/[A-Za-z0-9][A-Za-z0-9_-]{2,127}/revisions(?:/[A-Za-z0-9][A-Za-z0-9_-]{2,127}(?:/export)?)?(?:\?.*)?$" GET;
     "~^/v1/admin/control/agent-definitions/(?:[A-Za-z0-9][A-Za-z0-9_-]{2,127}/)?import(?:\?.*)?$" POST;
 }
 
@@ -23,6 +43,12 @@ map "$hoox_demo_cli_token_format:$hoox_demo_cli_method:$hoox_demo_cli_uri" $hoox
     default 0;
     "1:GET:GET" 1;
     "1:POST:POST" 1;
+    "1:GET:BOTH" 1;
+    "1:POST:BOTH" 1;
+    "1:GET:CASE" 1;
+    "1:PATCH:CASE" 1;
+    "1:GET:BATCH" 1;
+    "1:DELETE:BATCH" 1;
 }
 map $host $hoox_demo_host {
     default @@DOMAIN@@;

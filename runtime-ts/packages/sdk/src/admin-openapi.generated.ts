@@ -1,10 +1,6 @@
 // 此文件由管理 OpenAPI 生成。请运行 pnpm admin:openapi:generate。
 type Schema_49df67c695505b4f = { code: string; expiresAt: string; intervalSeconds: number };
-type Schema_72e7c6c26341a2a4 = {
-  version: "v1";
-  requestId: string;
-  data: { name: string; expiresAt: string };
-};
+type Schema_df11bc4226f31ae3 = { name: string; expiresAt: string; workspaceId?: string };
 type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
 type Schema_0894b011dca2336d = {
   version: "v1";
@@ -15,10 +11,10 @@ type Schema_0894b011dca2336d = {
     | { status: "expired" }
     | { status: "authorized"; expiresAt: string };
 };
-type Schema_2007b58fad42ccce = {
+type Schema_1ea2bf1eb9aee252 = {
   version: "v1";
   requestId: string;
-  data: { canRead: boolean; canWrite: boolean; canPublish: boolean };
+  data: { canRead: boolean; canWrite: boolean; canPublish: boolean; workspaceId?: string };
 };
 type Schema_dd06d232d2572c2a = {
   canManage: boolean;
@@ -1283,12 +1279,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: { code: string };
     query: Record<string, never>;
-    response: Schema_72e7c6c26341a2a4;
+    response: { version: "v1"; requestId: string; data: Schema_df11bc4226f31ae3 };
   };
   approveCliLogin: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: { code: string; writeAccess: boolean };
+    body: { code: string; writeAccess: boolean; workspaceId?: string };
     query: Record<string, never>;
     response: Schema_9c5905ec93ff7ca9;
   };
@@ -1304,7 +1300,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_2007b58fad42ccce;
+    response: Schema_1ea2bf1eb9aee252;
   };
   listAgentDefinitions: {
     path: Record<string, never>;

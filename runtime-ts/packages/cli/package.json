@@ -25,6 +25,8 @@
   },
   "dependencies": {
     "@hoox/protocol": "workspace:*",
+    "@hoox/process-runtime": "workspace:*",
+    "@hoox/sdk": "workspace:*",
     "@hoox/tool-router": "workspace:*",
     "esbuild": "0.28.1"
   }

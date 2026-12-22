@@ -202,6 +202,55 @@ function makeIdentity(extra?: Record<string, unknown>): IdentityAdminConfigurati
 }
 
 describe("P3 后台用户端设置与导航收敛", () => {
+  it("CLI 预览须经后台确认并按预览的发布版本启用入口", async () => {
+    const updateUserAppSettings = vi.fn(async () => ({
+      enabled: true,
+      boundAgentDefinitionId: supportDefinition.id,
+      generation: 3,
+    }));
+    const onDismissBindingProposal = vi.fn();
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: false,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 2,
+      })),
+      updateUserAppSettings,
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+    mount(
+      <UserAppSettingsPage
+        controlApi={controlApi}
+        agentApi={agentApi}
+        bindingProposal={{
+          definitionId: supportDefinition.id,
+          revisionId: "arev_support_2",
+          generation: "2",
+        }}
+        onDismissBindingProposal={onDismissBindingProposal}
+      />,
+    );
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error("未显示改绑确认");
+    expect(dialog.textContent).toContain("此操作将开启用户端并绑定所选 Agent");
+    expect(dialog.textContent).not.toContain(supportDefinition.id);
+    expect(updateUserAppSettings).not.toHaveBeenCalled();
+    act(() => findButton(dialog, "确认切换为「客户支持工程师」").click());
+    await settle();
+    expect(updateUserAppSettings).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        enabled: true,
+        boundAgentDefinitionId: supportDefinition.id,
+        expectedGeneration: 2,
+        expectedRevisionId: "arev_support_2",
+      }),
+    );
+    expect(onDismissBindingProposal).toHaveBeenCalledOnce();
+  });
+
   it("支持关闭用户端二次确认与改绑 Agent 确认弹窗", async () => {
     const initialUserApp: UserAppSettingsDto = {
       enabled: true,

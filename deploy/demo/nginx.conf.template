@@ -21,7 +21,12 @@ map $request_uri $hoox_demo_cli_uri {
     "/v1/admin/control/agent-definitions" BOTH;
     "/v1/admin/control/runs" POST;
     "/v1/admin/control/model-providers" GET;
+    "/v1/admin/control/model-providers/cli-drafts" POST;
+    "~^/v1/admin/control/model-providers/[a-z0-9._-]+/revisions/[0-9]+/probe$" POST;
     "/v1/admin/control/external-tools" GET;
+    "/v1/admin/control/user-app" GET;
+    "/v1/admin/control/user-app/features" USER_APP_FEATURE;
+    "~^/v1/admin/control/user-app/cli-binding/[A-Za-z0-9_-]+$" POST;
     "/v1/admin/control/external-tools/mcp-drafts" POST;
     "~^/v1/admin/control/external-tools/mcp-drafts/[A-Za-z0-9_-]+$" PUT;
     "~^/v1/admin/control/external-tools/mcp-drafts/[A-Za-z0-9_-]+/(?:probe|publish)$" POST;
@@ -50,6 +55,8 @@ map "$hoox_demo_cli_token_format:$hoox_demo_cli_method:$hoox_demo_cli_uri" $hoox
     "1:GET:GET" 1;
     "1:POST:POST" 1;
     "1:PUT:PUT" 1;
+    "1:GET:USER_APP_FEATURE" 1;
+    "1:PUT:USER_APP_FEATURE" 1;
     "1:GET:BOTH" 1;
     "1:POST:BOTH" 1;
     "1:GET:CASE" 1;

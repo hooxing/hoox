@@ -322,6 +322,7 @@ export interface AdminControlRepository {
     input: ControlMutationContext & {
       readonly command: Omit<CreateModelProviderDraftCommand, "protocol"> & {
         readonly protocol: ModelProviderProtocol;
+        readonly pendingCredential?: true;
         readonly reason: string;
       };
     },
@@ -1036,6 +1037,23 @@ export class AdminControlService {
     );
   }
 
+  async createModelDraftForCredentialSetup(
+    context: ControlMutationContext,
+    command: Omit<CreateModelProviderDraftCommand, "apiKey" | "reuseCredentialFromRevision">,
+  ) {
+    requireRole(await this.repository.resolveRole(context.actorUserId), ["admin"]);
+    return unwrapMutation(
+      await this.repository.createModelDraft({
+        ...context,
+        command: {
+          ...this.normalizeModelCommand(command, true),
+          pendingCredential: true,
+          reason: "创建待配置凭据的模型供应商草稿",
+        },
+      }),
+    );
+  }
+
   async saveModelConfiguration(
     context: ControlMutationContext,
     command: SaveModelProviderConfigurationCommand,
@@ -1263,16 +1281,20 @@ export class AdminControlService {
     return Object.freeze({ protocol, items: Object.freeze(items) });
   }
 
-  private normalizeModelCommand(command: CreateModelProviderDraftCommand): Omit<
-    CreateModelProviderDraftCommand,
-    "protocol"
-  > & {
+  private normalizeModelCommand(
+    command: CreateModelProviderDraftCommand,
+    pendingCredential = false,
+  ): Omit<CreateModelProviderDraftCommand, "protocol"> & {
     readonly protocol: ModelProviderProtocol;
   } {
     const { apiKey, reuseCredentialFromRevision, ...configuration } = command;
     const hasApiKey = apiKey !== undefined;
     const hasReuse = reuseCredentialFromRevision !== undefined;
-    if (hasApiKey === hasReuse) throw new TypeError("必须输入新模型密钥或明确复用既有密钥");
+    if (pendingCredential && (hasApiKey || hasReuse)) throw new TypeError("请在后台填写模型密钥");
+    if (pendingCredential && /[?#]/u.test(configuration.baseUrl))
+      throw new TypeError("命令行配置的模型地址不能包含查询参数或片段");
+    if (!pendingCredential && hasApiKey === hasReuse)
+      throw new TypeError("必须输入新模型密钥或明确复用既有密钥");
     if (apiKey !== undefined) {
       if (
         apiKey.length < 1 ||
@@ -1413,6 +1435,7 @@ export class AdminControlService {
         | ControlRevision<MemoryProviderConfiguration>;
       readonly expectedVersionToken: number;
       readonly reason?: string;
+      readonly safeDiagnostics?: true;
     },
   ) {
     requireRole(await this.repository.resolveRole(context.actorUserId), ["operator", "admin"]);
@@ -1460,7 +1483,7 @@ export class AdminControlService {
       }
     } catch (error) {
       status = "failed";
-      if (error instanceof ProviderProbeError) {
+      if (!input.safeDiagnostics && error instanceof ProviderProbeError) {
         const sanitized = redactProbeMessage(error.message, resolvedApiKey, 320);
         failureDetail = sanitized === "" ? undefined : sanitized;
       }

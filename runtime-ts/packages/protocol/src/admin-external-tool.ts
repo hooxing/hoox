@@ -16,7 +16,11 @@ export const AdminMcpDraftSettingsSchema = Type.Object(
   {
     displayName: Type.String({ minLength: 1, maxLength: 200 }),
     serverName: Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" }),
-    endpoint: Type.String({ minLength: 9, maxLength: 2048, pattern: "^https://[^?#]+$" }),
+    endpoint: Type.String({
+      minLength: 9,
+      maxLength: 2048,
+      pattern: "^https://[^/?#@]+(?:/[^?#]*)?$",
+    }),
     timeoutMs: Type.Integer({ minimum: 100, maximum: 120000 }),
     maxResponseBytes: Type.Integer({ minimum: 1, maximum: 1048576 }),
     sideEffect,

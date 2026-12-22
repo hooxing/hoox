@@ -556,10 +556,71 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     ).rejects.toBeInstanceOf(AgentDefinitionAccessError);
 
     const userAppRepo = new PgUserAppRepository(control);
-    expect(await userAppRepo.read("user_legacy_admin")).toMatchObject({
+    const currentUserApp = await userAppRepo.read("user_legacy_admin");
+    expect(currentUserApp).toMatchObject({
       enabled: true,
       agentDefinitionId: "agent_default",
     });
+    expect(
+      await userAppRepo.previewBinding(
+        "user_legacy_admin",
+        "agent_legacy_support",
+        currentUserApp.generation,
+      ),
+    ).toMatchObject({ agent: { id: "agent_legacy_support" }, revisionId: "rev_legacy_1" });
+    expect(await userAppRepo.read("user_legacy_admin")).toEqual(currentUserApp);
+    await expect(
+      userAppRepo.save("user_legacy_admin", {
+        agentDefinitionId: "agent_legacy_support",
+        expectedGeneration: currentUserApp.generation,
+        expectedRevisionId: "rev_stale",
+        enabled: true,
+        requestId: "stale-binding",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await userAppRepo.read("user_legacy_admin")).toEqual(currentUserApp);
+
+    const offlineModel = {
+      providerKey: "civic_provider",
+      displayName: "市政咨询模型",
+      protocol: "openai-completions" as const,
+      baseUrl: "https://models.example.invalid/v1",
+      defaultModelId: "civic-model",
+      models: [
+        {
+          id: "civic-model",
+          name: "政务助手",
+          enabled: true,
+          reasoning: false,
+          input: ["text"] as const,
+          contextWindow: 128_000,
+          maxTokens: 2_048,
+        },
+      ],
+    };
+    const modelDraft = await controlRepo.createModelDraft({
+      actorUserId: "user_legacy_admin",
+      idempotencyKey: "civic-draft",
+      requestDigest: digestCanonical(offlineModel),
+      command: { ...offlineModel, pendingCredential: true, reason: "填写模型密钥" },
+    });
+    expect(modelDraft).toMatchObject({
+      outcome: "applied",
+      value: { status: "draft", configuration: { credentialConfigured: false } },
+    });
+    if (modelDraft.outcome !== "applied") throw new Error("待填写密钥的模型草稿未保存");
+    expect(
+      await controlRepo.publish({
+        actorUserId: "user_legacy_admin",
+        idempotencyKey: "civic-publish-without-key",
+        requestDigest: digestCanonical(["publish", offlineModel.providerKey]),
+        kind: "model_provider",
+        objectKey: offlineModel.providerKey,
+        revision: modelDraft.value.revision,
+        expectedVersionToken: modelDraft.value.versionToken,
+        reason: "切换模型",
+      }),
+    ).toMatchObject({ outcome: "conflict" });
     await expect(userAppRepo.read("user_legacy_viewer")).rejects.toMatchObject({
       kind: "forbidden",
     });
@@ -684,6 +745,19 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     expect(
       await loginRepo.authenticate(localCredential, "GET /v1/admin/control/agent-access"),
     ).toBeUndefined();
+    const binding = {
+      agentDefinitionId: "agent_legacy_support",
+      expectedGeneration: currentUserApp.generation,
+      expectedRevisionId: "rev_legacy_1",
+      enabled: true,
+      requestId: "confirm-civic-binding",
+    };
+    const confirmed = await userAppRepo.save("user_legacy_admin", binding);
+    expect(confirmed).toMatchObject({
+      agentDefinitionId: "agent_legacy_support",
+      generation: currentUserApp.generation + 1,
+    });
+    expect(await userAppRepo.save("user_legacy_admin", binding)).toEqual(confirmed);
     await expect(
       control.query("UPDATE admin_cli_login_requests SET proof_hash=proof_hash"),
     ).rejects.toMatchObject({ code: "42501" });

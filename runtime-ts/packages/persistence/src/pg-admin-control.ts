@@ -649,7 +649,8 @@ export class PgAdminControlRepository
   }
 
   async createModelDraft(input: Parameters<AdminControlRepository["createModelDraft"]>[0]) {
-    const { reason, apiKey, reuseCredentialFromRevision, ...configuration } = input.command;
+    const { reason, apiKey, reuseCredentialFromRevision, pendingCredential, ...configuration } =
+      input.command;
     const key = configuration.providerKey;
     try {
       return await withControlTransaction(
@@ -673,7 +674,7 @@ export class PgAdminControlRepository
               if (reused.outcome === "conflict") return reused;
               credential = reused.credential;
             }
-            if (credential === undefined) {
+            if (credential === undefined && !pendingCredential) {
               return {
                 outcome: "conflict",
                 detail: "无法复用所选版本的模型密钥，请重新输入 API Key 后保存",
@@ -681,7 +682,7 @@ export class PgAdminControlRepository
             }
             const storedConfiguration = {
               ...configuration,
-              credential,
+              ...(credential === undefined ? {} : { credential }),
             };
             const configurationDigest = digestCanonical(storedConfiguration);
             const duplicate = await client.query(
@@ -1502,6 +1503,12 @@ async function publishPairIncompatibility(
   kind: ControlObjectKind,
   target: RevisionRow,
 ): Promise<string | undefined> {
+  if (kind === "model_provider") {
+    const configuration = target.configuration as Record<string, unknown>;
+    return configuration.credential === undefined && configuration.secretRef !== "deployment:model"
+      ? "请在后台填写模型密钥后保存"
+      : undefined;
+  }
   if (kind !== "runtime_settings") return undefined;
   const model = (await activeConfiguration(client, "model_provider")) as
     | ModelProviderConfiguration

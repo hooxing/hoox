@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "@hoox/process-runtime";
 import { validateAdminCliInput } from "@hoox/protocol";
 import { HooxAdminClient } from "@hoox/sdk/admin";
-import { record } from "./client.js";
+import { controlOrigin, invalidResponse, record } from "./client.js";
 import { CliError, type FieldError } from "./errors.js";
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
@@ -12,6 +12,7 @@ type Command = {
   readonly operation: Operation;
   readonly paths?: readonly string[];
   readonly body?: true;
+  readonly query?: readonly string[];
   readonly keyed?: true;
   readonly wait?: true;
   readonly privateOutput?: true;
@@ -22,17 +23,53 @@ const commands: Readonly<Record<string, Command>> = {
   "catalog models": { operation: "listModelProviders" },
   "catalog tools": { operation: "listExternalTools" },
   "catalog workspaces": { operation: "listWorkspaces" },
-  "tool create": { operation: "createMcpToolDraft", body: true, keyed: true },
-  "tool update": { operation: "updateMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
-  "tool probe": { operation: "probeMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
-  "tool publish": { operation: "publishMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
-  "skill list": { operation: "listSkillSubmissions" },
-  "skill create": { operation: "createSkillSubmission", body: true, keyed: true },
+  "tool create": { operation: "createMcpToolDraft", body: true, keyed: true, query: [] },
+  "tool update": {
+    operation: "updateMcpToolDraft",
+    paths: ["draftId"],
+    body: true,
+    keyed: true,
+    query: [],
+  },
+  "tool probe": {
+    operation: "probeMcpToolDraft",
+    paths: ["draftId"],
+    body: true,
+    keyed: true,
+    query: [],
+  },
+  "tool publish": {
+    operation: "publishMcpToolDraft",
+    paths: ["draftId"],
+    body: true,
+    keyed: true,
+    query: [],
+  },
+  "model create": { operation: "createCliModelDraft", body: true, keyed: true, query: [] },
+  "model probe": {
+    operation: "probeModelProvider",
+    paths: ["providerKey", "revision"],
+    body: true,
+    keyed: true,
+    query: [],
+  },
+  "user-app status": { operation: "getUserAppSettings", query: [] },
+  "user-app bind": {
+    operation: "previewUserAppBinding",
+    paths: ["definitionId"],
+    body: true,
+    query: [],
+  },
+  "user-app features": { operation: "getUserAppFeatures", query: [] },
+  "user-app save-features": { operation: "saveUserAppFeatures", body: true, query: [] },
+  "skill list": { operation: "listSkillSubmissions", query: ["cursor", "limit", "latestOnly"] },
+  "skill create": { operation: "createSkillSubmission", body: true, keyed: true, query: [] },
   "skill publish": {
     operation: "publishSkillSubmission",
     paths: ["submissionId"],
     body: true,
     keyed: true,
+    query: [],
   },
   "agent list": { operation: "listAgentDefinitions" },
   "agent create": { operation: "createAgent", body: true, keyed: true },
@@ -163,8 +200,14 @@ export function parseAdminCommand(args: readonly string[]) {
   const query = Object.fromEntries(
     (values.query ?? []).map((entry) => {
       const split = entry.indexOf("=");
-      if (split < 1 || !/^[A-Za-z][A-Za-z0-9]*$/u.test(entry.slice(0, split))) usage();
-      return [entry.slice(0, split), entry.slice(split + 1)];
+      const field = entry.slice(0, split);
+      if (
+        split < 1 ||
+        !/^[A-Za-z][A-Za-z0-9]*$/u.test(field) ||
+        (command.query !== undefined && !command.query.includes(field))
+      )
+        usage();
+      return [field, entry.slice(split + 1)];
     }),
   );
   return {
@@ -186,6 +229,7 @@ const active = new Set(["queued", "running", "waiting", "pending", "launching", 
 export async function runAdminCommand(
   options: Invocation,
   client: HooxAdminClient,
+  origin: URL,
   read: (path: string) => Promise<string>,
   sleep: (milliseconds: number) => Promise<void>,
 ) {
@@ -219,6 +263,12 @@ export async function runAdminCommand(
         signal: AbortSignal.timeout(toolOperation ? 190_000 : 30_000),
       } as Parameters<HooxAdminClient["request"]>[1]);
       const data = record(record(envelope).data);
+      resolveAdminLink(data, "credentialSetupUrl", origin);
+      if (options.command.operation === "previewUserAppBinding")
+        resolveAdminLink(data, "confirmationUrl", origin);
+      if (options.command.operation === "listExternalTools" && Array.isArray(data.drafts))
+        for (const draft of data.drafts)
+          resolveAdminLink(record(draft), "credentialSetupUrl", origin);
       // 兼容只返回 batches 的旧后台。
       if (
         options.command.operation === "launchEvaluationBatches" &&
@@ -276,5 +326,19 @@ export async function runAdminCommand(
       ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
       nextOperation,
     });
+  }
+}
+
+function resolveAdminLink(data: Record<string, unknown>, key: string, origin: URL) {
+  const value = data[key];
+  if (value === undefined) return;
+  try {
+    if (typeof value !== "string" || value.length > 2_048) return invalidResponse();
+    const url = new URL(value, origin);
+    controlOrigin(url.origin);
+    if (url.username || url.password || url.hash) return invalidResponse();
+    data[key] = url.href;
+  } catch {
+    return invalidResponse();
   }
 }

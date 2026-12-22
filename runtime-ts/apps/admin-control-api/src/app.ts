@@ -54,6 +54,12 @@ import {
   AgentMetricsQueryDtoSchema,
   AgentMetricsSuccessEnvelopeSchema,
   CliDelegatedScopesSchema,
+  type CliModelDraftRequest,
+  CliModelDraftRequestSchema,
+  CliModelDraftSuccessEnvelopeSchema,
+  type CliUserAppBindingRequest,
+  CliUserAppBindingRequestSchema,
+  CliUserAppBindingSuccessEnvelopeSchema,
   type ModelUsageQueryDto,
   ModelUsageQueryDtoSchema,
   ModelUsageSuccessEnvelopeSchema,
@@ -185,10 +191,11 @@ type ControlServiceContract = Pick<
   | "probe"
   | "publish"
 > &
-  Partial<Pick<AdminControlService, "discoverModels">>;
+  Partial<Pick<AdminControlService, "discoverModels" | "createModelDraftForCredentialSetup">>;
 
 export interface AdminControlApiDependencies {
-  readonly userApp?: Pick<PgUserAppRepository, "read" | "save">;
+  readonly userApp?: Pick<PgUserAppRepository, "read" | "save"> &
+    Partial<Pick<PgUserAppRepository, "previewBinding">>;
   readonly userAppFeatures?: Pick<PgUserAppFeatureSettingsRepository, "read" | "save"> & {
     mailConfigured(userId: string): Promise<boolean>;
   };
@@ -547,6 +554,43 @@ export function createAdminControlApiApp(
   }
   if (dependencies.userApp) {
     const userApp = dependencies.userApp;
+    app.post<{ Params: { definitionId: string }; Body: CliUserAppBindingRequest }>(
+      adminOperations.previewUserAppBinding.path,
+      {
+        preValidation: async (request) => {
+          requireJson(request);
+          if (!Value.Check(CliUserAppBindingRequestSchema, request.body))
+            throw new AdminControlApiFailure("bad_request");
+        },
+        schema: {
+          params: Type.Object({ definitionId: IdSchema }, strict),
+          body: CliUserAppBindingRequestSchema,
+          response: responseSchemas(CliUserAppBindingSuccessEnvelopeSchema),
+        },
+      },
+      async (request) => {
+        const userId = await requireAdministrator(request);
+        if (userApp.previewBinding === undefined) throw new AdminControlApiFailure("not_found");
+        const { definitionId } = request.params;
+        const { expectedGeneration } = request.body;
+        const { agent, revisionId } = await userApp.previewBinding(
+          userId,
+          definitionId,
+          expectedGeneration,
+        );
+        const params = new URLSearchParams({
+          bind: definitionId,
+          revision: revisionId,
+          generation: String(expectedGeneration),
+        });
+        return success(request, {
+          status: "pending_confirmation",
+          expectedGeneration,
+          agent,
+          confirmationUrl: `${dependencies.adminWebUrl ?? "/admin/"}user-app?${params}`,
+        });
+      },
+    );
     app.get(
       "/v1/admin/control/user-app",
       {
@@ -725,10 +769,14 @@ export function createAdminControlApiApp(
   app.get(
     "/v1/admin/control/model-providers",
     { schema: { response: responseSchemas(ModelProviderRevisionListSuccessEnvelopeSchema) } },
-    async (request) =>
-      success(request, {
-        items: await dependencies.control.listModelProviders(await actor(request)),
-      }),
+    async (request) => {
+      const principal = await resolvePrincipal(request);
+      if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
+      const items = await dependencies.control.listModelProviders(principal.userId);
+      return success(request, {
+        items: principal.adminAccessToken === undefined ? items : items.map(cliModelRevision),
+      });
+    },
   );
   app.get(
     "/v1/admin/control/model-catalog/providers",
@@ -830,6 +878,36 @@ export function createAdminControlApiApp(
       return success(request, await dependencies.control.discoverModels(userId, request.body));
     },
   );
+  app.post<{ Body: CliModelDraftRequest }>(
+    adminOperations.createCliModelDraft.path,
+    {
+      preValidation: async (request) => {
+        requireJson(request);
+        if (!Value.Check(CliModelDraftRequestSchema, request.body))
+          throw new AdminControlApiFailure("bad_request");
+      },
+      schema: {
+        body: CliModelDraftRequestSchema,
+        response: responseSchemas(CliModelDraftSuccessEnvelopeSchema),
+      },
+    },
+    async (request, reply) => {
+      const userId = await actor(request);
+      if (dependencies.control.createModelDraftForCredentialSetup === undefined)
+        throw new AdminControlApiFailure("not_found");
+      const result = await dependencies.control.createModelDraftForCredentialSetup(
+        mutationContext(request, userId),
+        request.body,
+      );
+      return reply.code(201).send(
+        success(request, {
+          ...result,
+          credentialStatus: "pending_credential",
+          credentialSetupUrl: `${dependencies.adminWebUrl ?? "/admin/"}models?provider=${encodeURIComponent(result.configuration.providerKey)}&revision=${result.revision}`,
+        }),
+      );
+    },
+  );
   app.put<{ Body: SaveModelProviderConfigurationRequest }>(
     "/v1/admin/control/model-providers/current",
     {
@@ -917,8 +995,14 @@ export function createAdminControlApiApp(
       );
     },
   );
-  registerProviderActions(app, dependencies, "model_provider", "model-providers");
-  registerProviderActions(app, dependencies, "memory_provider", "memory-providers");
+  registerProviderActions(app, dependencies, resolvePrincipal, "model_provider", "model-providers");
+  registerProviderActions(
+    app,
+    dependencies,
+    resolvePrincipal,
+    "memory_provider",
+    "memory-providers",
+  );
   registerSkillAdminApiRoutes(
     app,
     { auth: dependencies.auth, ...dependencies.skills },
@@ -1112,6 +1196,7 @@ export function createAdminControlApiApp(
 function registerProviderActions(
   app: FastifyInstance,
   dependencies: AdminControlApiDependencies,
+  resolvePrincipal: (request: FastifyRequest) => ReturnType<AuthContextResolver["resolve"]>,
   kind: "model_provider" | "memory_provider",
   route: "model-providers" | "memory-providers",
 ): void {
@@ -1136,7 +1221,7 @@ function registerProviderActions(
     },
     async (request) => {
       requireJson(request);
-      const principal = await resolveAdminPrincipal(request, dependencies);
+      const principal = await resolvePrincipal(request);
       if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
       const revisions =
         kind === "model_provider"
@@ -1148,20 +1233,25 @@ function registerProviderActions(
           candidate.revision === request.params.revision,
       );
       if (revision === undefined) throw new AdminControlApiFailure("not_found");
+      const probed = await dependencies.control.probe(mutationContext(request, principal.userId), {
+        kind,
+        revision: revision as typeof revision & {
+          readonly configuration: ModelProviderConfiguration | MemoryProviderConfiguration;
+        },
+        expectedVersionToken: request.body.expectedVersionToken,
+        ...(principal.adminAccessToken === undefined ? {} : { safeDiagnostics: true as const }),
+        ...(kind === "model_provider"
+          ? {}
+          : (request.body as ProbeControlRevisionRequest).reason === undefined
+            ? {}
+            : { reason: (request.body as ProbeControlRevisionRequest).reason as string }),
+      });
+      // 历史网页配置可能在地址查询参数中保存供应商的访问参数。
       return success(
         request,
-        await dependencies.control.probe(mutationContext(request, principal.userId), {
-          kind,
-          revision: revision as typeof revision & {
-            readonly configuration: ModelProviderConfiguration | MemoryProviderConfiguration;
-          },
-          expectedVersionToken: request.body.expectedVersionToken,
-          ...(kind === "model_provider"
-            ? {}
-            : (request.body as ProbeControlRevisionRequest).reason === undefined
-              ? {}
-              : { reason: (request.body as ProbeControlRevisionRequest).reason as string }),
-        }),
+        kind === "model_provider" && principal.adminAccessToken !== undefined
+          ? cliModelRevision(probed)
+          : probed,
       );
     },
   );
@@ -1182,7 +1272,7 @@ function registerProviderActions(
     },
     async (request) => {
       requireJson(request);
-      const principal = await resolveAdminPrincipal(request, dependencies);
+      const principal = await resolvePrincipal(request);
       if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
       return success(
         request,
@@ -1201,6 +1291,16 @@ function registerProviderActions(
       );
     },
   );
+}
+
+function cliModelRevision<T extends { readonly configuration: { readonly baseUrl: string } }>(
+  revision: T,
+) {
+  const url = new URL(revision.configuration.baseUrl);
+  return {
+    ...revision,
+    configuration: { ...revision.configuration, baseUrl: `${url.origin}${url.pathname}` },
+  };
 }
 
 function identityDto(configuration: import("@hoox/identity").IdentityConfiguration) {

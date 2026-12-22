@@ -527,6 +527,21 @@ describe("后台控制面领域规则", () => {
     expect(rawFailure.code).toBe("PROBE_FAILED");
     expect(rawFailure.detail).toBeUndefined();
     expect(recordedReasons[1]).toBe("模型文本请求测试失败");
+    const diagnostic = "远端拒绝原因不应进入 CLI 诊断";
+    await expect(
+      makeService(async () => {
+        throw new ProviderProbeError(diagnostic);
+      }).probe(
+        { actorUserId: "admin", idempotencyKey: "probe-cli", requestDigest: "e".repeat(64) },
+        {
+          kind: "model_provider",
+          revision: baseRevision,
+          expectedVersionToken: 1,
+          safeDiagnostics: true,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "PROBE_FAILED", detail: undefined });
+    expect(recordedReasons[2]).toBe("模型文本请求测试失败");
   });
 
   it("redactProbeMessage 脱敏明文、编码、反转密钥与令牌片段并截断超长文本", () => {

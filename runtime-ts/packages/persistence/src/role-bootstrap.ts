@@ -1528,6 +1528,7 @@ const runScreeningKeyRateTable = "run_screening_key_rate";
 const runScreeningContextView = "admin_run_screening_context";
 const runScreeningSnapshotsTable = "run_screening_decision_snapshots";
 const adminCliLoginTable = "admin_cli_login_requests";
+const adminCliPlaygroundView = "admin_cli_playground_principal";
 const adminCliLoginUpdateColumns = [
   "last_polled_at",
   "approved_by",
@@ -1680,6 +1681,8 @@ export async function activeTablePolicy(
     policy.set(runScreeningSnapshotsTable, new Set());
   if (await tableExists(client, schema, adminCliLoginTable))
     policy.set(adminCliLoginTable, new Set());
+  if (await tableExists(client, schema, adminCliPlaygroundView))
+    policy.set("admin_access_token_audits", new Set(["INSERT"]));
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -3481,7 +3484,11 @@ async function assertAdminControlBoundary(
       new Set(["last_used_at", "last_use_audited_at", "revoked_at"]),
     );
   }
-  if (cliLoginEnabled) updatePolicy.set(adminCliLoginTable, new Set(adminCliLoginUpdateColumns));
+  const cliWorkflowEnabled = cliLoginEnabled && (await tableExists(client, context.schema, adminCliPlaygroundView));
+  if (cliLoginEnabled) updatePolicy.set(adminCliLoginTable, new Set([
+    ...adminCliLoginUpdateColumns,
+    ...(cliWorkflowEnabled ? ["workspace_id"] : []),
+  ]));
   if (updatePolicy.size > 0) {
     const updates = await client.query<{
       readonly table_name: string;
@@ -3531,6 +3538,9 @@ async function assertAdminControlBoundary(
       new Set([...(selectPolicy.get("user_accounts") ?? []), "user_id", "display_name"]),
     );
   }
+  if (cliWorkflowEnabled) selectPolicy.set("user_accounts", new Set([
+    ...(selectPolicy.get("user_accounts") ?? []), "personal_tenant_id",
+  ]));
   if (enabled && (await hasAgentEvaluationState(client, context.schema))) {
     selectPolicy.set(
       "agent_evaluation_cases",
@@ -4162,6 +4172,8 @@ async function assertActiveRuntimeWhitelist(
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
   }
+  if (await tableExists(client, context.schema, adminCliPlaygroundView))
+    await assertFeatureViewPrivileges(client, context, adminCliPlaygroundView, [context.runtimeRole]);
   if (tablePolicy.has("user_app_feature_settings"))
     await assertFeatureViewPrivileges(client, context, "feature_team_creator_accounts", [
       context.adminControlRole,
@@ -5392,6 +5404,12 @@ async function grantAdminControlAccess(
        GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.${adminCliLoginTable} TO ${control};
        GRANT UPDATE(${adminCliLoginUpdateColumns.join(",")}) ON TABLE ${schema}.${adminCliLoginTable} TO ${control}`,
     );
+  }
+  if (await tableExists(client, context.schema, adminCliPlaygroundView)) {
+    await client.query(`GRANT UPDATE(workspace_id) ON ${schema}.${adminCliLoginTable} TO ${control};
+      GRANT SELECT(personal_tenant_id) ON ${schema}.user_accounts TO ${control};
+      GRANT SELECT ON ${schema}.${adminCliPlaygroundView} TO ${quoteIdentifier(context.runtimeRole)};
+      GRANT INSERT ON ${schema}.admin_access_token_audits TO ${quoteIdentifier(context.runtimeRole)}`);
   }
 }
 

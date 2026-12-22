@@ -8,7 +8,7 @@ import {
 } from "./pg-run-agent-snapshot.js";
 import { inputDigest } from "./pg-run-dispatch.js";
 import { enqueueThreadFollowUp } from "./pg-thread-run-queue.js";
-import { type Pool, type PoolClient, withTenantTransaction } from "./postgres.js";
+import { type Pool, type PoolClient, withTenantTransaction, withTransaction } from "./postgres.js";
 
 interface PlaygroundRequest {
   readonly scope: { readonly tenantId: string; readonly userId: string };
@@ -29,18 +29,36 @@ export class PlaygroundIdempotencyConflictError extends Error {
 export class PgPlaygroundRepository {
   constructor(private readonly pool: Pool) {}
 
-  async accept({
-    scope,
-    definitionId,
-    revisionId,
-    message,
-    mocks,
-    idempotencyKey,
+  async accept(input: PlaygroundRequest) {
+    return withTenantTransaction(this.pool, input.scope, (client) => this.acceptInTransaction(client, input));
+  }
+
+  async acceptCli(token: string, input: Omit<PlaygroundRequest, "scope">) {
+    if (!/^hoox_at_[A-Za-z0-9_-]{43}$/u.test(token)) return undefined;
+    return withTransaction(this.pool, async (client) => {
+      await client.query("SELECT set_config('app.cli_playground_token',$1,true)", [token]);
+      const { rows: [principal] } = await client.query<{ token_id: string; user_id: string; tenant_id: string }>(
+        "SELECT token_id,user_id,tenant_id FROM admin_cli_playground_principal",
+      );
+      if (!principal) return undefined;
+      await client.query("SELECT set_config('app.user_id',$1,true),set_config('app.tenant_id',$2,true),set_config('app.playground_acceptance','true',true)", [principal.user_id, principal.tenant_id]);
+      const target = await client.query("SELECT 1 FROM agent_definitions WHERE id=$1 AND cli_workspace_id=$2", [input.definitionId, principal.tenant_id]);
+      if (target.rowCount !== 1) return undefined;
+      await client.query(
+        `INSERT INTO admin_access_token_audits(audit_id,token_id,creator_user_id,route,result)
+          VALUES($1,$2,$3,'POST /v1/playground/runs','scope_allowed')`,
+        [randomUUID(), principal.token_id, principal.user_id],
+      );
+      return this.acceptInTransaction(client, { ...input, scope: { tenantId: principal.tenant_id, userId: principal.user_id } });
+    });
+  }
+
+  private async acceptInTransaction(client: PoolClient, {
+    scope, definitionId, revisionId, message, mocks, idempotencyKey,
   }: PlaygroundRequest) {
     const { tenantId, userId } = scope;
     const bodyDigest = inputDigest(message);
     const requestDigest = digestCanonical([definitionId, revisionId, message, mocks]);
-    return withTenantTransaction(this.pool, scope, async (client) => {
       await client.query("SELECT set_config('app.playground_acceptance','true',true)");
       // 鉴权先于幂等读取，撤销资格后不能用旧键取回 Run。
       const allowed = await client.query("SELECT tenant_id FROM playground_acceptance_scope");
@@ -100,7 +118,6 @@ export class PgPlaygroundRepository {
         inputDigest: bodyDigest,
       });
       return { tenantId, threadId, runId };
-    });
   }
 }
 

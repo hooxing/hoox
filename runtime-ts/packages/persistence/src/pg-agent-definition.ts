@@ -534,6 +534,14 @@ async function lockRevisionCommand(
   }
   return { definition, revision };
 }
+
+async function requireCliAgentWorkspace(client: PoolClient, definitionId: string, workspaceId: string | undefined) {
+  if (workspaceId === undefined) return;
+  if (!(await client.query(
+    "SELECT 1 FROM agent_definitions WHERE id=$1 AND cli_workspace_id=$2",
+    [definitionId, workspaceId],
+  )).rowCount) throw new EvaluationRedesignError("NOT_FOUND");
+}
 async function readRevision(client: PoolClient, id: string): Promise<RevisionRow | undefined> {
   const result = await client.query<RevisionRow>(
     "SELECT id,definition_id,revision::text,status,content,version_notes,content_digest,created_by,created_at,to_jsonb(agent_revisions)->>'created_by_display_name' AS created_by_display_name FROM agent_revisions WHERE id=$1",
@@ -772,6 +780,7 @@ export class PgAgentDefinitionRepository
     idempotencyKey: string;
     expectedGeneration: number;
     auditAction?: "created" | "imported";
+    cliWorkspaceId?: string;
   }): Promise<{ definition: StoredAgentDefinition; revision: StoredAgentRevision }> {
     try {
       return await admin(this.pool, input.actorUserId, async (client) => {
@@ -787,8 +796,10 @@ export class PgAgentDefinitionRepository
         const displayName = hasCreatorName ? await actorDisplayName(client, input.actorUserId) : "";
 
         await client.query(
-          "INSERT INTO agent_definitions(id,status,generation) VALUES($1,'draft',0)",
-          [input.id],
+          input.cliWorkspaceId === undefined
+            ? "INSERT INTO agent_definitions(id,status,generation) VALUES($1,'draft',0)"
+            : "INSERT INTO agent_definitions(id,status,generation,cli_workspace_id) VALUES($1,'draft',0,$2)",
+          [input.id, ...(input.cliWorkspaceId === undefined ? [] : [input.cliWorkspaceId])],
         );
 
         await client.query(
@@ -840,6 +851,7 @@ export class PgAgentDefinitionRepository
     expectedGeneration: number;
     auditAction?: "created" | "imported";
     importDefinition?: { readonly id: string };
+    cliWorkspaceId?: string;
   }): Promise<StoredAgentRevision> {
     try {
       return await admin(this.pool, input.actorUserId, async (client) => {
@@ -847,6 +859,7 @@ export class PgAgentDefinitionRepository
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
         if (replay !== undefined) return replay as StoredAgentRevision;
         const definition = await readDefinition(client, input.definitionId, true);
+        await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
         if (
           !definition ||
           Number(definition.generation) !== input.expectedGeneration ||
@@ -944,6 +957,11 @@ export class PgAgentDefinitionRepository
           };
         }
         const { revision } = await lockRevisionCommand(client, input, action);
+        await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
+        if (input.cliWorkspaceId !== undefined && (await client.query(
+          "SELECT 1 FROM user_app_settings WHERE enabled AND agent_definition_id=$1 FOR UPDATE",
+          [input.definitionId],
+        )).rowCount) throw new PersistenceError("AGENT_BOUND_TO_USER_APP", "请在后台确认用户端入口的版本切换");
         const decodedContent = decodeRevisionContent(revision);
         await validateRevisionReferences(client, decodedContent);
         if (decodedContent.browserEnabled === true) {

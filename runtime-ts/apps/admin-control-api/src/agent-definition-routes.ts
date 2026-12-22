@@ -52,6 +52,7 @@ export function registerAgentDefinitionRoutes(
   agents: AgentDefinitionAdminRepositoryPort,
   helpers: {
     actor: (request: FastifyRequest) => Promise<string>;
+    cliWorkspace?: (request: FastifyRequest) => string | undefined;
     success: (request: FastifyRequest, data: unknown) => unknown;
     requireJson: (request: FastifyRequest) => void;
     idempotencyKey: (request: FastifyRequest) => string;
@@ -67,7 +68,12 @@ export function registerAgentDefinitionRoutes(
   const command = async (request: FastifyRequest) => ({
     actorUserId: await actor(request),
     idempotencyKey: idempotencyKey(request),
+    ...cliWorkspace(request),
   });
+  const cliWorkspace = (request: FastifyRequest) => {
+    const id = helpers.cliWorkspace?.(request);
+    return id === undefined ? {} : { cliWorkspaceId: id };
+  };
   app.get(
     base,
     { schema: { response: response(AdminAgentDefinitionListSchema) } },
@@ -260,6 +266,7 @@ export function registerAgentDefinitionRoutes(
           content,
           expectedGeneration: request.body.expectedGeneration as number,
           auditAction: "imported",
+          ...cliWorkspace(request),
           importDefinition: { id: imported.definition.id },
           ...(notes === undefined ? {} : { versionNotes: notes }),
         });
@@ -273,6 +280,7 @@ export function registerAgentDefinitionRoutes(
         content,
         expectedGeneration: 0,
         auditAction: "imported",
+        ...cliWorkspace(request),
         ...(notes === undefined ? {} : { versionNotes: notes }),
       });
       return reply.code(201).send(success(request, result));

@@ -661,6 +661,7 @@ export function createAdminControlApiApp(
       forbidden: () => {
         throw new AdminControlApiFailure("forbidden");
       },
+      cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId,
     });
   }
   if (dependencies.independentEvaluations || dependencies.agents) {
@@ -672,7 +673,7 @@ export function createAdminControlApiApp(
           : {}),
         ...(dependencies.agents ? { agents: dependencies.agents } : {}),
       },
-      { actor, requireJson },
+      { actor, requireJson, cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId },
     );
   }
   app.get(
@@ -965,7 +966,12 @@ export function createAdminControlApiApp(
         roleCanRead && (tokenScopes === undefined || tokenScopes.includes("agent-config:read"));
       const canWrite =
         roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
-      return success(request, { canRead, canWrite, canPublish: canWrite });
+      const workspaceId = principal.adminAccessToken?.workspaceId;
+      return success(request, {
+        canRead, canWrite,
+        canPublish: workspaceId !== undefined || (tokenScopes === undefined && canWrite),
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+      });
     },
   );
   if (dependencies.accessTokens !== undefined) {
@@ -1001,7 +1007,7 @@ export function createAdminControlApiApp(
         return success(request, await dependencies.accessTokens?.list(request.query));
       },
     );
-    app.post<{ Body: { name: string; scopes: AdminAccessTokenScope[]; expiresAt?: string } }>(
+    app.post<{ Body: { name: string; scopes: AdminAccessTokenScope[]; expiresAt?: string; workspaceId?: string } }>(
       "/v1/admin/control/access-tokens",
       {
         preValidation: async (request) => requireJson(request),
@@ -1014,6 +1020,7 @@ export function createAdminControlApiApp(
                 { minItems: 1, maxItems: 2, uniqueItems: true },
               ),
               expiresAt: Type.Optional(Type.String({ maxLength: 64 })),
+              workspaceId: Type.Optional(IdSchema),
             },
             strict,
           ),
@@ -1455,14 +1462,23 @@ async function resolveAdminPrincipal(
   if (principal?.adminAccessToken === undefined) return principal;
   const token = principal.adminAccessToken;
   const role = await dependencies.controlAccess?.resolveRole(principal.userId);
+  const workspaceId = token.workspaceId;
   const scope = requiredAgentConfigurationScope(request.method, path, body);
   const isAgentAccessProbe = request.method === "GET" && path === "/v1/admin/control/agent-access";
-  const scopeAllowed =
+  const legacyAllowed =
     role !== undefined &&
     scope !== undefined &&
     (token.scopes.includes(scope) ||
       (isAgentAccessProbe && token.scopes.includes("agent-config:write"))) &&
     (scope !== "agent-config:write" || role === "admin" || role === "operator");
+  const operation = Object.values(adminOperations).find((entry) => entry.method === request.method && entry.path === path);
+  const permission = operation?.permission;
+  const workflowPermission = permission !== undefined && [
+    "agent:publish", "agent-config:write", "catalog:read", "workspace:read",
+    "evaluations:read", "evaluations:write", "evaluations:run", "run:content", "screening:read", "screening:run",
+  ].includes(permission);
+  const workflowAllowed = workspaceId !== undefined && role === "admin" && (legacyAllowed || workflowPermission);
+  const scopeAllowed = workspaceId === undefined ? legacyAllowed : workflowAllowed;
   await dependencies.accessTokens?.finishUse(
     {
       id: token.id,
@@ -1474,6 +1490,18 @@ async function resolveAdminPrincipal(
     scopeAllowed,
   );
   if (!scopeAllowed) throw new AdminControlApiFailure("forbidden");
+  if (workspaceId !== undefined) {
+    const params = request.params as { tenantId?: string } | undefined;
+    const scopedBody = body as { tenantId?: string; selection?: string; limit?: number; runIds?: string[] } | undefined;
+    if ((params?.tenantId !== undefined && params.tenantId !== workspaceId) ||
+        (scopedBody?.tenantId !== undefined && scopedBody.tenantId !== workspaceId))
+      throw new AdminControlApiFailure("not_found");
+    if (operation === adminOperations.listRuns && scopedBody?.tenantId !== workspaceId)
+      throw new AdminControlApiFailure("bad_request");
+    if ((operation === adminOperations.launchScreening || operation === adminOperations.previewScreening) &&
+        (scopedBody?.selection === "all" || (scopedBody?.limit ?? 20) > 50 || (scopedBody?.runIds?.length ?? 0) > 50))
+      throw new AdminControlApiFailure("forbidden");
+  }
   return principal;
 }
 

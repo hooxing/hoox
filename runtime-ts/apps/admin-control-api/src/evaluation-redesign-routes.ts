@@ -124,6 +124,7 @@ export function registerEvaluationRedesignRoutes(
   helpers: {
     actor(request: FastifyRequest): Promise<string>;
     requireJson(request: FastifyRequest): void;
+    cliWorkspace?(request: FastifyRequest): string | undefined;
   },
 ) {
   void app.register(async (scoped) => {
@@ -179,7 +180,7 @@ export function registerEvaluationRedesignRoutes(
     });
     function route<R extends ImplementedRoute>(
       key: R,
-      action: (actor: string, args: Request<R>, reply: FastifyReply) => Promise<Data<R>>,
+      action: (actor: string, args: Request<R>, reply: FastifyReply, request: FastifyRequest) => Promise<Data<R>>,
     ) {
       const definition = evaluationRedesignRoutes[key];
       const uploadRepo = key === "importCaseFile" ? ports.evaluations : undefined;
@@ -235,7 +236,7 @@ export function registerEvaluationRedesignRoutes(
             headers: request.headers,
             body: request.body,
           } as Request<R>;
-          const data = await action(actor, args, reply);
+          const data = await action(actor, args, reply, request);
           return reply
             .code(definition.status)
             .send(download ? data : createSuccessEnvelope(String(request.id), data));
@@ -244,14 +245,16 @@ export function registerEvaluationRedesignRoutes(
     }
     const agents = ports.agents;
     if (agents) {
-      route("publishRevision", (actor, { params, headers, body }) =>
-        agents.publish({
+      route("publishRevision", (actor, { params, headers, body }, _reply, request) => {
+        const cliWorkspaceId = helpers.cliWorkspace?.(request);
+        return agents.publish({
           ...params,
           ...body,
           actorUserId: actor,
           idempotencyKey: headers["idempotency-key"],
-        }),
-      );
+          ...(cliWorkspaceId === undefined ? {} : { cliWorkspaceId }),
+        });
+      });
     }
     const repo = ports.evaluations;
     if (!repo) return;

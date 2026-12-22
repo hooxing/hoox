@@ -76,6 +76,9 @@ importers:
       fast-check:
         specifier: 4.9.0
         version: 4.9.0
+      jsdom:
+        specifier: 26.1.0
+        version: 26.1.0
       tsx:
         specifier: 4.20.6
         version: 4.20.6
@@ -84,7 +87,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 4.1.10
-        version: 4.1.10(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(jsdom@27.4.0(@noble/hashes@2.3.0))(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.20.6)(yaml@2.9.0))
+        version: 4.1.10(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(jsdom@26.1.0)(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.20.6)(yaml@2.9.0))
 
   runtime-ts/apps/admin-control-api:
     dependencies:
@@ -123,7 +126,7 @@ importers:
         version: link:../skill-admin-api
       '@hoox/tool-router':
         specifier: workspace:*
-        version: link:../../packages/tool-router
+        version: file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)
       '@sinclair/typebox':
         specifier: 0.34.52
         version: 0.34.52
@@ -244,7 +247,7 @@ importers:
         version: link:../../packages/thread-title
       '@hoox/tool-router':
         specifier: workspace:*
-        version: link:../../packages/tool-router
+        version: file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)
       '@hoox/trajectory':
         specifier: workspace:*
         version: link:../../packages/trajectory
@@ -325,7 +328,7 @@ importers:
         version: link:../../packages/thread-title
       '@hoox/tool-router':
         specifier: workspace:*
-        version: link:../../packages/tool-router
+        version: file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)
       pg:
         specifier: 8.22.0
         version: 8.22.0
@@ -538,7 +541,7 @@ importers:
         version: link:../protocol
       '@hoox/tool-router':
         specifier: workspace:*
-        version: link:../tool-router
+        version: file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)
       esbuild:
         specifier: 0.28.1
         version: 0.28.1
@@ -658,7 +661,7 @@ importers:
         version: link:../run-contracts
       '@hoox/tool-router':
         specifier: workspace:*
-        version: link:../tool-router
+        version: file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)
       '@hoox/vendor-deepseek-v4-tokenizer':
         specifier: workspace:*
         version: link:../../vendor/deepseek-v4-tokenizer
@@ -1366,6 +1369,10 @@ packages:
     resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
     engines: {node: '>=20.19.0'}
 
+  '@cubesandbox/sdk@file:runtime-ts/vendor/cubesandbox-sdk':
+    resolution: {directory: runtime-ts/vendor/cubesandbox-sdk, type: directory}
+    engines: {node: '>=18'}
+
   '@earendil-works/pi-agent-core@0.82.1':
     resolution: {integrity: sha512-Z3kloziJIE2dmrisRckZX8zDca/gIv9/YdFAzeoqpHiLV2wsni6bL4hInNSjVKLbqT+4kqLIkph2JQLKvSepjg==}
     engines: {node: '>=22.19.0'}
@@ -2043,6 +2050,60 @@ packages:
     peerDependenciesMeta:
       '@modelcontextprotocol/sdk':
         optional: true
+
+  '@hoox/admin-control@file:runtime-ts/packages/admin-control':
+    resolution: {directory: runtime-ts/packages/admin-control, type: directory}
+
+  '@hoox/artifact@file:runtime-ts/packages/artifact':
+    resolution: {directory: runtime-ts/packages/artifact, type: directory}
+
+  '@hoox/automation@file:runtime-ts/packages/automation':
+    resolution: {directory: runtime-ts/packages/automation, type: directory}
+
+  '@hoox/context-policy@file:runtime-ts/packages/context-policy':
+    resolution: {directory: runtime-ts/packages/context-policy, type: directory}
+
+  '@hoox/domain@file:runtime-ts/packages/domain':
+    resolution: {directory: runtime-ts/packages/domain, type: directory}
+
+  '@hoox/identity@file:runtime-ts/packages/identity':
+    resolution: {directory: runtime-ts/packages/identity, type: directory}
+
+  '@hoox/memory@file:runtime-ts/packages/memory':
+    resolution: {directory: runtime-ts/packages/memory, type: directory}
+
+  '@hoox/persistence@file:runtime-ts/packages/persistence':
+    resolution: {directory: runtime-ts/packages/persistence, type: directory}
+
+  '@hoox/process-runtime@file:runtime-ts/packages/process-runtime':
+    resolution: {directory: runtime-ts/packages/process-runtime, type: directory}
+
+  '@hoox/protocol@file:runtime-ts/packages/protocol':
+    resolution: {directory: runtime-ts/packages/protocol, type: directory}
+
+  '@hoox/resource@file:runtime-ts/packages/resource':
+    resolution: {directory: runtime-ts/packages/resource, type: directory}
+
+  '@hoox/run-contracts@file:runtime-ts/packages/run-contracts':
+    resolution: {directory: runtime-ts/packages/run-contracts, type: directory}
+
+  '@hoox/sandbox@file:runtime-ts/packages/sandbox':
+    resolution: {directory: runtime-ts/packages/sandbox, type: directory}
+
+  '@hoox/skill@file:runtime-ts/packages/skill':
+    resolution: {directory: runtime-ts/packages/skill, type: directory}
+
+  '@hoox/thread-title@file:runtime-ts/packages/thread-title':
+    resolution: {directory: runtime-ts/packages/thread-title, type: directory}
+
+  '@hoox/tool-router@file:runtime-ts/packages/tool-router':
+    resolution: {directory: runtime-ts/packages/tool-router, type: directory}
+
+  '@hoox/trajectory@file:runtime-ts/packages/trajectory':
+    resolution: {directory: runtime-ts/packages/trajectory, type: directory}
+
+  '@hoox/workspace@file:runtime-ts/packages/workspace':
+    resolution: {directory: runtime-ts/packages/workspace, type: directory}
 
   '@huggingface/tokenizers@0.1.3':
     resolution: {integrity: sha512-8rF/RRT10u+kn7YuUbUg0OF30K8rjTc78aHpxT+qJ1uWSqxT1MHi8+9ltwYfkFYJzT/oS+qw3JVfHtNMGAdqyA==}
@@ -5487,6 +5548,10 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.3': {}
 
+  '@cubesandbox/sdk@file:runtime-ts/vendor/cubesandbox-sdk':
+    dependencies:
+      undici: 6.29.1
+
   '@earendil-works/pi-agent-core@0.82.1(ws@8.23.0)(zod@4.6.6)':
     dependencies:
       '@earendil-works/pi-ai': 0.82.1(ws@8.23.0)(zod@4.6.6)
@@ -5906,6 +5971,150 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
+
+  '@hoox/admin-control@file:runtime-ts/packages/admin-control':
+    dependencies:
+      '@hoox/process-runtime': file:runtime-ts/packages/process-runtime
+      '@hoox/protocol': file:runtime-ts/packages/protocol
+      '@hoox/run-contracts': file:runtime-ts/packages/run-contracts
+      '@hoox/trajectory': file:runtime-ts/packages/trajectory
+      '@sinclair/typebox': 0.34.52
+      pdfjs-dist: 6.3.289
+
+  '@hoox/artifact@file:runtime-ts/packages/artifact':
+    dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/persistence': file:runtime-ts/packages/persistence
+      '@hoox/run-contracts': file:runtime-ts/packages/run-contracts
+      pg: 8.22.0
+    transitivePeerDependencies:
+      - '@prisma/client'
+      - drizzle-orm
+      - mongodb
+      - pg-native
+      - prisma
+
+  '@hoox/automation@file:runtime-ts/packages/automation': {}
+
+  '@hoox/context-policy@file:runtime-ts/packages/context-policy':
+    dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
+
+  '@hoox/domain@file:runtime-ts/packages/domain': {}
+
+  '@hoox/identity@file:runtime-ts/packages/identity':
+    dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
+      better-auth: 1.7.7(pg@8.22.0)
+      nodemailer: 10.1.4
+      pg: 8.22.0
+    transitivePeerDependencies:
+      - '@prisma/client'
+      - drizzle-orm
+      - mongodb
+      - pg-native
+      - prisma
+
+  '@hoox/memory@file:runtime-ts/packages/memory': {}
+
+  '@hoox/persistence@file:runtime-ts/packages/persistence':
+    dependencies:
+      '@aws-sdk/client-s3': 3.1095.0
+      '@aws-sdk/s3-request-presigner': 3.1095.0
+      '@hoox/admin-control': file:runtime-ts/packages/admin-control
+      '@hoox/automation': file:runtime-ts/packages/automation
+      '@hoox/context-policy': file:runtime-ts/packages/context-policy
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/identity': file:runtime-ts/packages/identity
+      '@hoox/memory': file:runtime-ts/packages/memory
+      '@hoox/process-runtime': file:runtime-ts/packages/process-runtime
+      '@hoox/protocol': file:runtime-ts/packages/protocol
+      '@hoox/resource': file:runtime-ts/packages/resource
+      '@hoox/run-contracts': file:runtime-ts/packages/run-contracts
+      '@hoox/skill': file:runtime-ts/packages/skill
+      '@hoox/thread-title': file:runtime-ts/packages/thread-title
+      '@hoox/workspace': file:runtime-ts/packages/workspace
+      pg: 8.22.0
+    transitivePeerDependencies:
+      - '@prisma/client'
+      - drizzle-orm
+      - mongodb
+      - pg-native
+      - prisma
+
+  '@hoox/process-runtime@file:runtime-ts/packages/process-runtime': {}
+
+  '@hoox/protocol@file:runtime-ts/packages/protocol':
+    dependencies:
+      '@sinclair/typebox': 0.34.52
+      yaml: 2.9.0
+
+  '@hoox/resource@file:runtime-ts/packages/resource':
+    dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/process-runtime': file:runtime-ts/packages/process-runtime
+      '@hoox/protocol': file:runtime-ts/packages/protocol
+
+  '@hoox/run-contracts@file:runtime-ts/packages/run-contracts':
+    dependencies:
+      '@hoox/context-policy': file:runtime-ts/packages/context-policy
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/skill': file:runtime-ts/packages/skill
+      '@hoox/workspace': file:runtime-ts/packages/workspace
+
+  '@hoox/sandbox@file:runtime-ts/packages/sandbox':
+    dependencies:
+      '@cubesandbox/sdk': file:runtime-ts/vendor/cubesandbox-sdk
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/run-contracts': file:runtime-ts/packages/run-contracts
+      '@hoox/workspace': file:runtime-ts/packages/workspace
+      e2b: 2.39.0
+
+  '@hoox/skill@file:runtime-ts/packages/skill':
+    dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/process-runtime': file:runtime-ts/packages/process-runtime
+
+  '@hoox/thread-title@file:runtime-ts/packages/thread-title': {}
+
+  '@hoox/tool-router@file:runtime-ts/packages/tool-router(ws@8.23.0)(zod@4.6.6)':
+    dependencies:
+      '@earendil-works/pi-agent-core': 0.82.1(ws@8.23.0)(zod@4.6.6)
+      '@hoox/artifact': file:runtime-ts/packages/artifact
+      '@hoox/automation': file:runtime-ts/packages/automation
+      '@hoox/context-policy': file:runtime-ts/packages/context-policy
+      '@hoox/domain': file:runtime-ts/packages/domain
+      '@hoox/protocol': file:runtime-ts/packages/protocol
+      '@hoox/run-contracts': file:runtime-ts/packages/run-contracts
+      '@hoox/sandbox': file:runtime-ts/packages/sandbox
+      '@hoox/workspace': file:runtime-ts/packages/workspace
+      '@mozilla/readability': 0.6.0
+      ipaddr.js: 2.5.0
+      jsdom: 27.4.0(@noble/hashes@2.3.0)
+      turndown: 7.2.5
+      typebox: 1.1.38
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/sdk'
+      - '@noble/hashes'
+      - '@prisma/client'
+      - bufferutil
+      - canvas
+      - drizzle-orm
+      - mongodb
+      - pg-native
+      - prisma
+      - supports-color
+      - utf-8-validate
+      - ws
+      - zod
+
+  '@hoox/trajectory@file:runtime-ts/packages/trajectory':
+    dependencies:
+      '@hoox/run-contracts': file:runtime-ts/packages/run-contracts
+
+  '@hoox/workspace@file:runtime-ts/packages/workspace':
+    dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
 
   '@huggingface/tokenizers@0.1.3': {}
 
@@ -8974,7 +9183,7 @@ snapshots:
       - supports-color
       - terser
 
-  vitest@4.1.10(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(jsdom@27.4.0(@noble/hashes@2.3.0))(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.20.6)(yaml@2.9.0)):
+  vitest@4.1.10(@opentelemetry/api@1.9.0)(@types/node@24.13.3)(jsdom@26.1.0)(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.20.6)(yaml@2.9.0)):
     dependencies:
       '@vitest/expect': 4.1.10
       '@vitest/mocker': 4.1.10(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.20.6)(yaml@2.9.0))
@@ -8999,7 +9208,7 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.9.0
       '@types/node': 24.13.3
-      jsdom: 27.4.0(@noble/hashes@2.3.0)
+      jsdom: 26.1.0
     transitivePeerDependencies:
       - msw
 

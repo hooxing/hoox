@@ -11,6 +11,8 @@ import {
   storeCliCredential,
   writeCliTextFile,
 } from "@hoox/tool-router/cli-files";
+import { HooxAdminClient } from "@hoox/sdk/admin";
+import { adminCommandHelp, parseAdminCommand, runAdminCommand } from "./admin-commands.js";
 import { help, parseArguments, validId } from "./arguments.js";
 import { ControlClient, controlOrigin, fieldErrors, invalidResponse, record } from "./client.js";
 import { CliError, exitCodes } from "./errors.js";
@@ -55,10 +57,36 @@ export async function runCli(
   };
   let json = args.includes("--json");
   try {
+    const admin = parseAdminCommand(args);
+    if (admin && !admin.help) {
+      json = admin.json;
+      const origin = controlOrigin(env.HOOX_URL);
+      const rawToken = await credential(admin.tokenFile, origin);
+      const token = verifiedToken(rawToken);
+      const result = await runAdminCommand(
+        admin,
+        new HooxAdminClient({
+          baseUrl: origin.origin,
+          token,
+          ...(dependencies.fetcher === undefined ? {} : { fetch: dependencies.fetcher }),
+        }),
+        (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
+        dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
+      );
+      const notice = admin.command.privateOutput
+        ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
+        : undefined;
+      if (notice) stderr(`${notice}\n`);
+      stdout(
+        `${redact(JSON.stringify({ ok: true, ...result, ...(notice ? { notice } : {}) }, null, json ? undefined : 2))}\n`,
+      );
+      return 0;
+    }
     const options = parseArguments(args);
     json = options.json;
     if (options.command === "help") {
-      stdout(json ? `${JSON.stringify({ ok: true, help })}\n` : help);
+      const usage = `${help}\n管理工作流命令\n${adminCommandHelp}\n使用 --query 字段=值 传递查询参数。支持写入的命令可用 --idempotency-key 指定幂等键。\n`;
+      stdout(json ? `${JSON.stringify({ ok: true, help: usage })}\n` : usage);
       return 0;
     }
     const emit = (data: object, text: string) =>
@@ -97,26 +125,7 @@ export async function runCli(
       }
     }
     const origin = controlOrigin(env.HOOX_URL);
-    const rawToken =
-      options.tokenFile === undefined
-        ? (env.HOOX_TOKEN ??
-          (await (dependencies.loadCredential ?? loadCliCredential)(origin.origin).catch(() => {
-            throw new CliError(
-              "file",
-              "CREDENTIAL_READ_FAILED",
-              "无法安全读取本地凭据，请重新登录",
-            );
-          })))
-        : await readFile(options.tokenFile, 8192, read);
-    const token = rawToken?.trim();
-    if (rawToken) secrets.add(rawToken);
-    if (token) secrets.add(token);
-    if (!token || token.length > 8192 || !/^[A-Za-z0-9._~+/-]+=*$/.test(token))
-      throw new CliError(
-        "authentication",
-        "INVALID_TOKEN",
-        "请通过 HOOX_TOKEN 或 --token-file 提供有效的后台 Bearer 凭据",
-      );
+    const token = verifiedToken(await credential(options.tokenFile, origin));
     if (yaml !== undefined) parseAgentConfiguration(yaml);
     const client = new ControlClient(origin, token, dependencies.fetcher ?? fetch, sleep);
     if (options.command !== "pull") {
@@ -213,6 +222,7 @@ export async function runCli(
         kind: failure.kind,
         code: failure.code,
         message: redact(failure.message),
+        ...(failure.details ?? {}),
         errors: failure.errors.map((item) => ({
           path: redact(item.path),
           code: redact(item.code),
@@ -226,6 +236,29 @@ export async function runCli(
         `${failure.code}: ${redact(failure.message)}\n${payload.error.errors.map((item) => `${item.path}: ${item.code}: ${item.message}\n`).join("")}`,
       );
     return exitCodes[failure.kind];
+  }
+
+  function credential(tokenFile: string | undefined, origin: URL) {
+    if (tokenFile !== undefined) return readFile(tokenFile, 8192, read);
+    return (
+      env.HOOX_TOKEN ??
+      (dependencies.loadCredential ?? loadCliCredential)(origin.origin).catch(() => {
+        throw new CliError("file", "CREDENTIAL_READ_FAILED", "无法安全读取本地凭据，请重新登录");
+      })
+    );
+  }
+
+  function verifiedToken(rawToken: string | undefined) {
+    const token = rawToken?.trim();
+    if (rawToken) secrets.add(rawToken);
+    if (token) secrets.add(token);
+    if (!token || token.length > 8192 || !/^[A-Za-z0-9._~+/-]+=*$/.test(token))
+      throw new CliError(
+        "authentication",
+        "INVALID_TOKEN",
+        "请运行 hoox login，或通过 HOOX_TOKEN 或 --token-file 提供有效的后台凭据",
+      );
+    return token;
   }
 }
 

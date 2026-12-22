@@ -42,6 +42,17 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function invalidFields(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 100).flatMap((item) => {
+    const field = record(item);
+    if (!field || typeof field.path !== "string" || typeof field.code !== "string" ||
+        !/^\/(?:[a-zA-Z0-9_-]+\/?){1,32}$/u.test(field.path) ||
+        !/^[A-Z][A-Z_0-9]{1,63}$/u.test(field.code)) return [];
+    return [{ path: field.path, code: field.code, message: "字段值未通过校验" }];
+  });
+}
+
 export class HooxAdminClient {
   constructor(private readonly options: AdminClientOptions) {}
 
@@ -89,7 +100,7 @@ export class HooxAdminClient {
     const envelope = record(await response.json().catch(() => undefined));
     if (!response.ok) {
       const error = record(envelope?.error);
-      throw new HooxError(
+      const failure = new HooxError(
         "管理 API 未能完成请求",
         typeof error?.code === "string" && /^[A-Z][A-Z_0-9]{1,63}$/u.test(error.code)
           ? error.code
@@ -101,6 +112,7 @@ export class HooxAdminClient {
           : undefined,
         error?.retryable === true,
       );
+      throw Object.assign(failure, { fields: invalidFields(envelope?.validationErrors) });
     }
     if (
       envelope?.version !== "v1" ||

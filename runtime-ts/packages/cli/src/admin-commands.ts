@@ -1,0 +1,261 @@
+import { randomUUID } from "node:crypto";
+import { parseArgs } from "node:util";
+import { HooxAdminClient } from "@hoox/sdk/admin";
+import { record } from "./client.js";
+import { CliError, type FieldError } from "./errors.js";
+
+type Operation = Parameters<HooxAdminClient["request"]>[0];
+type Command = {
+  readonly operation: Operation;
+  readonly paths?: readonly string[];
+  readonly body?: true;
+  readonly keyed?: true;
+  readonly wait?: true;
+  readonly privateOutput?: true;
+};
+
+const commands: Readonly<Record<string, Command>> = {
+  "auth status": { operation: "getAgentAccess" },
+  "catalog models": { operation: "listModelProviders" },
+  "catalog tools": { operation: "listExternalTools" },
+  "catalog workspaces": { operation: "listWorkspaces" },
+  "agent list": { operation: "listAgentDefinitions" },
+  "agent create": { operation: "createAgent", body: true, keyed: true },
+  "agent revisions": { operation: "listAgentRevisions", paths: ["definitionId"] },
+  "agent revision": { operation: "getAgentRevision", paths: ["definitionId", "revisionId"] },
+  "agent save": {
+    operation: "saveAgentRevision",
+    paths: ["definitionId"],
+    body: true,
+    keyed: true,
+  },
+  "agent publish": {
+    operation: "publishAgentRevision",
+    paths: ["definitionId", "revisionId"],
+    body: true,
+    keyed: true,
+  },
+  "agent rollback": {
+    operation: "publishAgentRevision",
+    paths: ["definitionId", "revisionId"],
+    body: true,
+    keyed: true,
+  },
+  "agent restore": { operation: "restoreAgent", paths: ["definitionId"], body: true, keyed: true },
+  "tools draft": { operation: "createMcpToolDraft", body: true, keyed: true },
+  "tools probe": { operation: "probeMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
+  "tools publish": {
+    operation: "publishMcpToolDraft",
+    paths: ["draftId"],
+    body: true,
+    keyed: true,
+  },
+  "skill list": { operation: "listSkillSubmissions" },
+  "skill submit": { operation: "createSkillSubmission", body: true, keyed: true },
+  "skill publish": {
+    operation: "publishSkillSubmission",
+    paths: ["submissionId"],
+    body: true,
+    keyed: true,
+  },
+  "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
+  "playground status": { operation: "getRun", paths: ["tenantId", "runId"], wait: true },
+  "eval suites": { operation: "listEvaluationSuites" },
+  "eval create": { operation: "createEvaluationSuite", body: true },
+  "eval cases": { operation: "listEvaluationCases", paths: ["suiteId"], privateOutput: true },
+  "eval save-cases": { operation: "updateEvaluationCases", paths: ["suiteId"], body: true },
+  "eval preview": { operation: "previewEvaluationBatch", paths: ["suiteId"], body: true },
+  "eval start": {
+    operation: "launchEvaluationBatches",
+    paths: ["suiteId"],
+    body: true,
+    keyed: true,
+  },
+  "eval status": { operation: "getEvaluationBatch", paths: ["suiteId", "batchId"], wait: true },
+  "eval results": { operation: "getEvaluationMatrix", paths: ["suiteId"] },
+  "eval case": {
+    operation: "getEvaluationBatchCase",
+    paths: ["suiteId", "batchId", "caseId"],
+    privateOutput: true,
+  },
+  "eval cancel": { operation: "cancelEvaluationBatch", paths: ["suiteId", "batchId"] },
+  "runs list": { operation: "listRuns", body: true, privateOutput: true },
+  "runs get": {
+    operation: "getRun",
+    paths: ["tenantId", "runId"],
+    wait: true,
+    privateOutput: true,
+  },
+  "runs content": { operation: "getRunContent", paths: ["tenantId", "runId"], privateOutput: true },
+  "runs trajectory": {
+    operation: "getRunTrajectory",
+    paths: ["tenantId", "runId"],
+    privateOutput: true,
+  },
+  "screening preview": { operation: "previewScreening", body: true },
+  "screening start": { operation: "launchScreening", body: true, keyed: true },
+  "screening status": {
+    operation: "getScreeningBatch",
+    paths: ["tenantId", "batchId"],
+    wait: true,
+  },
+  "screening results": {
+    operation: "listScreeningResults",
+    paths: ["tenantId", "batchId"],
+    privateOutput: true,
+  },
+  "screening trends": { operation: "getScreeningTrends", paths: ["tenantId"] },
+  "screening cancel": { operation: "cancelScreeningBatch", paths: ["tenantId", "batchId"] },
+};
+
+export const adminCommandHelp = Object.entries(commands)
+  .map(
+    ([name, command]) =>
+      `  hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? " --input <file.json>" : ""}${command.wait ? " [--wait]" : ""}`,
+  )
+  .join("\n");
+
+function usage(): never {
+  throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox --help");
+}
+
+export function parseAdminCommand(args: readonly string[]) {
+  const name = args.slice(0, 2).join(" ");
+  const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
+  if (!command) return undefined;
+  const parsed = (() => {
+    try {
+      return parseArgs({
+        args: args.slice(2),
+        allowPositionals: true,
+        strict: true,
+        tokens: true,
+        options: {
+          json: { type: "boolean" },
+          help: { type: "boolean" },
+          input: { type: "string" },
+          query: { type: "string", multiple: true },
+          wait: { type: "boolean" },
+          "token-file": { type: "string" },
+          "idempotency-key": { type: "string" },
+        },
+      });
+    } catch {
+      return usage();
+    }
+  })();
+  const { values, positionals } = parsed;
+  const json = values.json === true;
+  if (values.help) return { help: true, json } as const;
+  const pathKeys = command.paths ?? [];
+  if (
+    positionals.length !== pathKeys.length ||
+    positionals.some((value) => !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/u.test(value))
+  )
+    usage();
+  if (
+    Boolean(values.input) !== Boolean(command.body) ||
+    (values.wait && !command.wait) ||
+    (values["idempotency-key"] !== undefined &&
+      (!command.keyed ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(values["idempotency-key"]))) ||
+    values["token-file"] === ""
+  )
+    usage();
+  const query = Object.fromEntries(
+    (values.query ?? []).map((entry) => {
+      const split = entry.indexOf("=");
+      if (split < 1 || !/^[A-Za-z][A-Za-z0-9]*$/u.test(entry.slice(0, split))) usage();
+      return [entry.slice(0, split), entry.slice(split + 1)];
+    }),
+  );
+  return {
+    help: false,
+    json,
+    command,
+    tokenFile: values["token-file"],
+    inputFile: values.input,
+    wait: values.wait === true,
+    path: Object.fromEntries(pathKeys.map((key, index) => [key, positionals[index]])),
+    query,
+    key: command.keyed ? (values["idempotency-key"] ?? randomUUID()) : undefined,
+  } as const;
+}
+
+type Invocation = Extract<ReturnType<typeof parseAdminCommand>, { help: false }>;
+const active = new Set(["queued", "running", "waiting", "pending", "launching", "processing"]);
+
+export async function runAdminCommand(
+  options: Invocation,
+  client: HooxAdminClient,
+  read: (path: string) => Promise<string>,
+  sleep: (milliseconds: number) => Promise<void>,
+) {
+  let body: object | undefined;
+  if (options.inputFile) {
+    const text = await read(options.inputFile);
+    try {
+      body = record(JSON.parse(text));
+    } catch {
+      throw new CliError("usage", "INVALID_INPUT_JSON", "输入须为 JSON 对象");
+    }
+  }
+  const headers = options.key === undefined ? {} : { "idempotency-key": options.key };
+  const request = {
+    path: options.path,
+    query: options.query,
+    headers,
+    ...(body === undefined ? {} : { body }),
+  };
+  let envelope: unknown;
+  try {
+    const deadline = Date.now() + 10 * 60_000;
+    for (;;) {
+      // CLI 输入文件的 DTO 由实际路由 Schema 校验。
+      envelope = await client.request(options.command.operation, {
+        ...request,
+        signal: AbortSignal.timeout(30_000),
+      } as Parameters<HooxAdminClient["request"]>[1]);
+      const data = record(record(envelope).data);
+      const status =
+        data.status ??
+        (typeof data.run === "object" && data.run ? record(data.run).status : undefined);
+      if (
+        !options.wait ||
+        typeof status !== "string" ||
+        !active.has(status) ||
+        Date.now() >= deadline
+      )
+        return { data, ...(options.key === undefined ? {} : { idempotencyKey: options.key }) };
+      await sleep(2500);
+    }
+  } catch (error) {
+    if (!(error instanceof Error) || error.name !== "HooxError") throw error;
+    const details = error as Error & {
+      code: string;
+      status?: number;
+      requestId?: string;
+      retryable: boolean;
+      fields?: readonly FieldError[];
+    };
+    const kind =
+      details.status === 401 || details.status === 403
+        ? "authentication"
+        : details.status && details.status >= 400 && details.status < 500
+          ? "validation"
+          : "service";
+    const nextOperation =
+      details.code === "TRANSACTION_OUTCOME_UNKNOWN" || details.code === "NETWORK_ERROR"
+        ? "核对操作结果和原幂等键"
+        : details.status === 409
+          ? "重新读取当前对象及版本"
+          : details.status === 401 || details.status === 403
+            ? "hoox auth status"
+            : options.command.operation;
+    throw new CliError(kind, details.code, error.message, details.fields, {
+      retryable: details.retryable,
+      ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+      nextOperation,
+    });
+  }
+}

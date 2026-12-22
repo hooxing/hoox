@@ -15,6 +15,11 @@ export class CliError extends Error {
     readonly code: string,
     message: string,
     readonly errors: readonly FieldError[] = [],
+    readonly details?: Readonly<{
+      retryable: boolean;
+      requestId?: string;
+      nextOperation?: string;
+    }>,
   ) {
     super(message);
   }

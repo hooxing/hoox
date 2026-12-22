@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { CliError } from "./errors.js";
 
 export const help = `用法：
+  hoox --version
   hoox login [<后台 API 地址>] [--name <设备名>] [--no-browser]
   hoox login [<后台 API 地址>] --token-stdin
   hoox use <后台 API 地址>

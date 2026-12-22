@@ -294,6 +294,14 @@ function scopeParams(scope: RunScreeningScope) {
   ];
 }
 
+function screeningScope(requested: RunScreeningScope, access: CliRunAccess | undefined) {
+  if (access?.kind !== "user-app") return requested;
+  const limit = requested.limit ?? requested.runIds?.length ?? 50;
+  if (limit > 50 || (requested.runIds?.length ?? 0) > 50)
+    throw new AdminControlServiceError("INVALID_INPUT", "用户端批次最多筛查 50 条运行");
+  return { ...requested, limit };
+}
+
 async function findSettings(client: PoolClient, tenantId: string, lock = false) {
   return (
     await client.query<Settings>(
@@ -475,7 +483,8 @@ export class PgRunScreeningRepository {
     });
   }
 
-  preview(actor: string, scope: RunScreeningScope, cliRunAccess?: CliRunAccess) {
+  async preview(actor: string, requested: RunScreeningScope, cliRunAccess?: CliRunAccess) {
+    const scope = screeningScope(requested, cliRunAccess);
     return this.scoped(actor, scope.tenantId, async (client) => {
       await setCliRunAccess(client, cliRunAccess);
       const row = requireRow(
@@ -530,7 +539,13 @@ export class PgRunScreeningRepository {
     });
   }
 
-  launch(actor: string, scope: RunScreeningScope, key: string, cliRunAccess?: CliRunAccess) {
+  async launch(
+    actor: string,
+    requested: RunScreeningScope,
+    key: string,
+    cliRunAccess?: CliRunAccess,
+  ) {
+    const scope = screeningScope(requested, cliRunAccess);
     return this.scoped(actor, scope.tenantId, async (client) => {
       await setCliRunAccess(client, cliRunAccess);
       const parameters = scopeParams(scope);

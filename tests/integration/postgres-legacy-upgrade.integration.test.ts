@@ -862,6 +862,9 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       await screening.preview("user_legacy_admin", screeningScope, cliRunAccess),
     ).toMatchObject({ matchedRuns: 1 });
     await expect(
+      screening.preview("user_legacy_admin", { ...screeningScope, limit: 51 }, cliRunAccess),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(
       screening.launch(
         "user_legacy_admin",
         {

@@ -1,4 +1,4 @@
-import { AdminControlServiceError, type CliRunAccess } from "@hoox/admin-control";
+import type { CliRunAccess } from "@hoox/admin-control";
 import type { PgRunScreeningRepository } from "@hoox/persistence/admin";
 import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
@@ -57,12 +57,6 @@ export function registerRunScreeningRoutes(
   const base = userApp ? "/v1/admin/control/user-app-screenings" : adminRunScreeningPath;
   const tenant = `${base}/:tenantId`;
   const batch = `${tenant}/batches/:batchId`;
-  const scope = (body: RunScreeningScope) => {
-    if (!userApp) return body;
-    if ((body.limit ?? 0) > 50 || (body.runIds?.length ?? 0) > 50)
-      throw new AdminControlServiceError("INVALID_INPUT", "用户端批次最多筛查 50 条运行");
-    return { ...body, limit: body.limit ?? body.runIds?.length ?? 50 };
-  };
   const settingsSchema = {
     params: RunScreeningTenantPathSchema,
     response: { 200: successEnvelopeSchema(RunScreeningSettingsSchema) },
@@ -134,11 +128,7 @@ export function registerRunScreeningRoutes(
     async (request) =>
       success(
         request,
-        await repository.preview(
-          await actor(request),
-          scope(request.body),
-          await cliAccess?.(request),
-        ),
+        await repository.preview(await actor(request), request.body, await cliAccess?.(request)),
       ),
   );
   app.post<{ Body: RunScreeningScope }>(
@@ -152,7 +142,7 @@ export function registerRunScreeningRoutes(
     async (request, reply) => {
       const data = await repository.launch(
         await actor(request),
-        scope(request.body),
+        request.body,
         idempotency(request),
         await cliAccess?.(request),
       );

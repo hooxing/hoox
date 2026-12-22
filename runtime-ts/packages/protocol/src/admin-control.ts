@@ -435,6 +435,37 @@ export const CreateModelProviderDraftRequestSchema = Type.Composite(
   strict,
 );
 
+export const CliModelDraftRequestSchema = Type.Composite(
+  [
+    Type.Omit(CreateModelProviderDraftRequestSchema, [
+      "apiKey",
+      "reuseCredentialFromRevision",
+      "baseUrl",
+    ]),
+    Type.Object({
+      baseUrl: Type.String({
+        minLength: 9,
+        maxLength: 2_048,
+        pattern: "^https://[^/?#@]+(?:/[^?#]*)?$",
+      }),
+    }),
+  ],
+  strict,
+);
+export type CliModelDraftRequest = Static<typeof CliModelDraftRequestSchema>;
+export const CliModelDraftSuccessEnvelopeSchema = successEnvelopeSchema(
+  Type.Composite(
+    [
+      ModelProviderRevisionDtoSchema,
+      Type.Object({
+        credentialStatus: Type.Literal("pending_credential"),
+        credentialSetupUrl: Type.String({ maxLength: 2_048 }),
+      }),
+    ],
+    strict,
+  ),
+);
+
 export const DiscoverModelProviderModelsRequestSchema = Type.Object(
   {
     providerKey: Type.Optional(ProviderKeySchema),

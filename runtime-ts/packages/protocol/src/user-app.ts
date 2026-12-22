@@ -35,11 +35,28 @@ export const SaveUserAppRequestSchema = Type.Object(
     enabled: Type.Boolean(),
     agentDefinitionId: IdSchema,
     expectedGeneration: Type.Integer({ minimum: 0, maximum: 2147483646 }),
+    expectedRevisionId: Type.Optional(IdSchema),
     requestId: Type.String({ pattern: "^[A-Za-z0-9_-]{8,128}$" }),
   },
   strict,
 );
 export type SaveUserAppRequest = Static<typeof SaveUserAppRequestSchema>;
+
+export const CliUserAppBindingRequestSchema = Type.Pick(SaveUserAppRequestSchema, [
+  "expectedGeneration",
+]);
+export type CliUserAppBindingRequest = Static<typeof CliUserAppBindingRequestSchema>;
+export const CliUserAppBindingSuccessEnvelopeSchema = successEnvelopeSchema(
+  Type.Object(
+    {
+      status: Type.Literal("pending_confirmation"),
+      agent: AvailableAgentDtoSchema,
+      expectedGeneration: SaveUserAppRequestSchema.properties.expectedGeneration,
+      confirmationUrl: Type.String({ maxLength: 2_048 }),
+    },
+    strict,
+  ),
+);
 
 export const UserAppFeaturesSchema = Type.Object(
   {

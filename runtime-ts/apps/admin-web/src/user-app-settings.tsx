@@ -448,6 +448,8 @@ export function UserAppSettingsPage({
   agentApi = defaultControlApi,
   initialTab = "binding",
   userAppSettings,
+  bindingProposal,
+  onDismissBindingProposal,
   onTabChange,
   onUserAppChanged,
   onOpenAgent,
@@ -457,6 +459,8 @@ export function UserAppSettingsPage({
   readonly agentApi?: AgentDefinitionApiContract;
   readonly initialTab?: UserAppSettingsTab;
   readonly userAppSettings?: UserAppSettingsDto | undefined;
+  readonly bindingProposal?: { definitionId: string; revisionId: string; generation: string };
+  readonly onDismissBindingProposal?: () => void;
   readonly onTabChange?: (tab: UserAppSettingsTab) => void;
   readonly onUserAppChanged?: (next: UserAppSettingsDto) => void;
   readonly onOpenAgent?: (definitionId: string) => void;
@@ -482,6 +486,7 @@ export function UserAppSettingsPage({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const pendingUserAppRequestRef = useRef<{
     readonly expectedGeneration: number;
+    readonly expectedRevisionId?: string;
     readonly enabled: boolean;
     readonly boundAgentDefinitionId: string;
     readonly requestId: string;
@@ -592,7 +597,11 @@ export function UserAppSettingsPage({
   };
 
   const persistUserApp = async (
-    next: { readonly enabled: boolean; readonly boundAgentDefinitionId: string },
+    next: {
+      readonly enabled: boolean;
+      readonly boundAgentDefinitionId: string;
+      readonly expectedRevisionId?: string;
+    },
     successNotice: string,
   ) => {
     if (typeof controlApi.updateUserAppSettings !== "function") {
@@ -606,12 +615,16 @@ export function UserAppSettingsPage({
     const requestId =
       previous !== undefined &&
       previous.expectedGeneration === effectiveSettings.generation &&
+      previous.expectedRevisionId === next.expectedRevisionId &&
       previous.enabled === next.enabled &&
       previous.boundAgentDefinitionId === next.boundAgentDefinitionId
         ? previous.requestId
         : crypto.randomUUID();
     pendingUserAppRequestRef.current = {
       expectedGeneration: effectiveSettings.generation,
+      ...(next.expectedRevisionId === undefined
+        ? {}
+        : { expectedRevisionId: next.expectedRevisionId }),
       enabled: next.enabled,
       boundAgentDefinitionId: next.boundAgentDefinitionId,
       requestId,
@@ -619,6 +632,9 @@ export function UserAppSettingsPage({
     try {
       const updated = await controlApi.updateUserAppSettings({
         expectedGeneration: effectiveSettings.generation,
+        ...(next.expectedRevisionId === undefined
+          ? {}
+          : { expectedRevisionId: next.expectedRevisionId }),
         requestId,
         enabled: next.enabled,
         boundAgentDefinitionId: next.boundAgentDefinitionId,
@@ -658,7 +674,20 @@ export function UserAppSettingsPage({
     }
   };
 
-  const rebindTargetItem = agentItems.find((item) => item.definition.id === rebindTargetId);
+  const proposedAgent =
+    bindingProposal && String(effectiveSettings.generation) === bindingProposal.generation
+      ? publishedAgents.find(
+          ({ definition, revision }) =>
+            definition.id === bindingProposal.definitionId &&
+            definition.currentRevisionId === bindingProposal.revisionId &&
+            !!revision?.displayName,
+        )
+      : undefined;
+  const rebindTargetItem =
+    rebindTargetId === undefined
+      ? proposedAgent
+      : agentItems.find((item) => item.definition.id === rebindTargetId);
+  const confirmationTarget = rebindTargetId ?? proposedAgent?.definition.id;
   const appUrl = publicUserAppUrl();
   const brandingApi = useMemo(() => {
     if (
@@ -1051,8 +1080,11 @@ export function UserAppSettingsPage({
           }}
         />
 
+        {bindingProposal && !loading && !proposedAgent && (
+          <Alert type="warning" showIcon title={t("cliUserAppBindingExpired")} />
+        )}
         <RebindUserAppModal
-          open={rebindTargetId !== undefined}
+          open={rebindTargetId !== undefined || (proposedAgent !== undefined && !loading)}
           currentAgentName={boundAgentSummary.displayName}
           currentAgentRevision={boundAgentSummary.currentRevision}
           targetAgentName={
@@ -1064,21 +1096,30 @@ export function UserAppSettingsPage({
           targetAgentRevision={rebindTargetItem?.revision?.revision}
           confirmLoading={savingUserApp}
           error={actionError}
-          onCancel={() => setRebindTargetId(undefined)}
+          onCancel={() => {
+            setRebindTargetId(undefined);
+            if (proposedAgent) onDismissBindingProposal?.();
+          }}
           onConfirm={() => {
-            if (!rebindTargetId) return;
+            if (!confirmationTarget) return;
             const targetName =
               rebindTargetItem?.revision?.displayName ??
               rebindTargetItem?.definition.id ??
-              rebindTargetId;
+              confirmationTarget;
             void persistUserApp(
               {
                 enabled: effectiveSettings.enabled,
-                boundAgentDefinitionId: rebindTargetId,
+                boundAgentDefinitionId: confirmationTarget,
+                ...(rebindTargetId === undefined && bindingProposal
+                  ? { expectedRevisionId: bindingProposal.revisionId }
+                  : {}),
               },
               t("userAppSwitched", targetName),
             ).then((ok) => {
-              if (ok) setRebindTargetId(undefined);
+              if (ok) {
+                setRebindTargetId(undefined);
+                if (proposedAgent) onDismissBindingProposal?.();
+              }
             });
           }}
         />

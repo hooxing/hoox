@@ -917,6 +917,7 @@ export interface SaveModelProviderResult {
 }
 
 export interface ModelConfigWorkspaceProps {
+  readonly credentialTarget?: string;
   readonly translate?: AdminTranslate;
   readonly api: Pick<
     AdminControlApiContract,
@@ -946,6 +947,7 @@ export interface ModelConfigWorkspaceProps {
 }
 
 export function ModelConfigWorkspace({
+  credentialTarget,
   translate,
   api,
   revisions,
@@ -1234,14 +1236,16 @@ export function ModelConfigWorkspace({
 
   const enabledGroups = useMemo(
     () =>
-      providers
+      latestModelRevisions(
+        revisions.filter((revision) => revision.configuration.credentialConfigured),
+      )
         .filter((revision) => !isSecretLikeProviderKey(revision.configuration.providerKey))
         .map((revision) => ({
           revision,
           models: revision.configuration.models.filter((model) => model.enabled),
         }))
         .filter((group) => group.models.length > 0),
-    [providers],
+    [revisions],
   );
   const totalEnabledModels = useMemo(
     () => enabledGroups.reduce((sum, group) => sum + group.models.length, 0),
@@ -1370,19 +1374,39 @@ export function ModelConfigWorkspace({
     }
   };
 
-  const handleOpenEdit = (revision: ModelProviderRevisionDto) => {
-    if (isSecretLikeProviderKey(revision.configuration.providerKey)) return;
-    clearToast();
-    setAdding(false);
-    setTopBanner(undefined);
-    const providerKey = revision.configuration.providerKey;
-    const cat = catalogById.get(providerKey);
-    setEditingKey(providerKey);
-    setEditDraft(createSavedDraft(revision, cat, overview?.generation ?? 0, t));
-    if (cat !== undefined && cat.modelCount <= LARGE_CATALOG_THRESHOLD) {
-      void loadCatalogModels(cat.providerId).catch(() => undefined);
-    }
-  };
+  const handleOpenEdit = useCallback(
+    (revision: ModelProviderRevisionDto) => {
+      if (isSecretLikeProviderKey(revision.configuration.providerKey)) return;
+      clearToast();
+      setAdding(false);
+      setTopBanner(undefined);
+      const providerKey = revision.configuration.providerKey;
+      const cat = catalogById.get(providerKey);
+      setEditingKey(providerKey);
+      setEditDraft(createSavedDraft(revision, cat, overview?.generation ?? 0, t));
+      if (cat !== undefined && cat.modelCount <= LARGE_CATALOG_THRESHOLD) {
+        void loadCatalogModels(cat.providerId).catch(() => undefined);
+      }
+    },
+    [catalogById, clearToast, loadCatalogModels, overview?.generation, t],
+  );
+
+  const openedCredentialTarget = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!credentialTarget || openedCredentialTarget.current === credentialTarget || !overview)
+      return;
+    const params = new URLSearchParams(credentialTarget);
+    const draft = revisions.find(
+      (item) =>
+        item.configuration.providerKey === params.get("provider") &&
+        String(item.revision) === params.get("revision") &&
+        !item.configuration.credentialConfigured &&
+        item.status === "draft",
+    );
+    if (draft === undefined) return;
+    openedCredentialTarget.current = credentialTarget;
+    handleOpenEdit(draft);
+  }, [credentialTarget, handleOpenEdit, overview, revisions]);
 
   const handleStartAdd = () => {
     clearToast();
@@ -1899,7 +1923,9 @@ export function ModelConfigWorkspace({
     ) {
       return;
     }
-    const targetRevision = providers.find((item) => item.configuration.providerKey === providerKey);
+    const targetRevision = enabledGroups.find(
+      ({ revision }) => revision.configuration.providerKey === providerKey,
+    )?.revision;
     if (targetRevision === undefined) return;
     const targetModel = targetRevision.configuration.models.find(
       (item) => item.id === modelId && item.enabled,

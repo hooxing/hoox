@@ -1,4 +1,8 @@
 import { adminCliLogin } from "./admin-cli-login.js";
+import {
+  CliModelDraftRequestSchema,
+  ModelProviderControlRevisionRequestSchema,
+} from "./admin-control.js";
 import { Value } from "@sinclair/typebox/value";
 import { evaluationRedesignRoutes } from "./admin-evaluation-redesign.js";
 import { adminRunScreeningPath } from "./admin-run-screening.js";
@@ -11,6 +15,10 @@ import {
   CreateSkillSubmissionRequestSchema,
   PublishSkillSubmissionRequestSchema,
 } from "./skill-admin.js";
+import {
+  CliUserAppBindingRequestSchema,
+  SaveUserAppFeatureSettingsRequestSchema,
+} from "./user-app.js";
 
 const control = "/v1/admin/control";
 const agents = `${control}/agent-definitions`;
@@ -73,6 +81,18 @@ export const adminOperations = {
   publishAgentRevision: evaluation("publishRevision", "agent:publish", keyed),
   restoreAgent: operation("POST", `${agent}/restore`, "agent:publish", keyed),
   listModelProviders: operation("GET", `${control}/model-providers`, "catalog:read"),
+  createCliModelDraft: operation(
+    "POST",
+    `${control}/model-providers/cli-drafts`,
+    "model-providers:write",
+    created,
+  ),
+  probeModelProvider: operation(
+    "POST",
+    `${control}/model-providers/:providerKey/revisions/:revision/probe`,
+    "model-providers:write",
+    keyed,
+  ),
   listExternalTools: operation("GET", tools, "catalog:read"),
   createMcpToolDraft: operation("POST", `${tools}/mcp-drafts`, "external-tools:write", created),
   updateMcpToolDraft: operation("PUT", toolDraft, "external-tools:write", keyed),
@@ -87,6 +107,14 @@ export const adminOperations = {
     keyed,
   ),
   listWorkspaces: operation("GET", `${control}/integrations/tenants`, "workspace:read"),
+  getUserAppSettings: operation("GET", `${control}/user-app`, "user-app:write"),
+  previewUserAppBinding: operation(
+    "POST",
+    `${control}/user-app/cli-binding/:definitionId`,
+    "user-app:write",
+  ),
+  getUserAppFeatures: operation("GET", `${control}/user-app/features`, "user-app:write"),
+  saveUserAppFeatures: operation("PUT", `${control}/user-app/features`, "user-app:write"),
   startPlaygroundRun: operation("POST", "/v1/playground/runs", "playground:run", {
     owner: "runtime",
     ...keyed,
@@ -120,6 +148,10 @@ export const adminOperations = {
 } as const;
 
 const cliInputSchemas = {
+  createCliModelDraft: CliModelDraftRequestSchema,
+  probeModelProvider: ModelProviderControlRevisionRequestSchema,
+  previewUserAppBinding: CliUserAppBindingRequestSchema,
+  saveUserAppFeatures: SaveUserAppFeatureSettingsRequestSchema,
   createMcpToolDraft: CliCreateMcpDraftSchema,
   updateMcpToolDraft: AdminUpdateMcpDraftSchema,
   probeMcpToolDraft: AdminExternalToolGenerationSchema,

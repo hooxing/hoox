@@ -5,7 +5,12 @@ import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 const strict = { additionalProperties: false } as const;
 const code = Type.String({ pattern: "^[A-HJ-NP-Z2-9]{8}$" });
 const name = Type.String({ minLength: 1, maxLength: 120 });
-export const CLI_DELEGATED_SCOPES = ["external-tools:write", "skill:publish"] as const;
+export const CLI_DELEGATED_SCOPES = [
+  "external-tools:write",
+  "skill:publish",
+  "model-providers:write",
+  "user-app:write",
+] as const;
 export type CliDelegatedScope = (typeof CLI_DELEGATED_SCOPES)[number];
 
 export const CliDelegatedScopesSchema = Type.Array(

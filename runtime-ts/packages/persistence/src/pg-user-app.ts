@@ -65,11 +65,13 @@ export class PgUserAppRepository {
         actor_user_id: string;
         agent_definition_id: string;
         expected_generation: number;
+        expected_revision_id: string | null;
         enabled: boolean;
         response: AdminUserApp;
       }>(
-        `SELECT actor_user_id,agent_definition_id,expected_generation,enabled,response
-            FROM user_app_settings_audits WHERE request_id=$1`,
+        `SELECT actor_user_id,agent_definition_id,expected_generation,enabled,response,
+                to_jsonb(audit)->>'expected_revision_id' AS expected_revision_id
+            FROM user_app_settings_audits audit WHERE request_id=$1`,
         [input.requestId],
       );
       if (audit) {
@@ -77,6 +79,7 @@ export class PgUserAppRepository {
           audit.actor_user_id !== userId ||
           audit.agent_definition_id !== input.agentDefinitionId ||
           audit.expected_generation !== input.expectedGeneration ||
+          (audit.expected_revision_id ?? undefined) !== input.expectedRevisionId ||
           audit.enabled !== input.enabled
         )
           throw new PersistenceError("CONFLICT", "请求 ID 已被使用");
@@ -84,6 +87,11 @@ export class PgUserAppRepository {
       }
       if (previous.generation !== input.expectedGeneration)
         throw new PersistenceError("CONFLICT", "用户端设置代数已变化");
+      if (
+        input.expectedRevisionId !== undefined &&
+        target?.current_revision_id !== input.expectedRevisionId
+      )
+        throw new PersistenceError("CONFLICT", "目标 Agent 的已发布版本已变化");
       if (input.enabled || previous.agentDefinitionId !== input.agentDefinitionId) {
         if (
           !target ||
@@ -104,10 +112,12 @@ export class PgUserAppRepository {
         [input.enabled, input.agentDefinitionId, userId],
       );
       const result = await readSettings(client);
+      const pinned = input.expectedRevisionId !== undefined;
       await client.query(
         `INSERT INTO user_app_settings_audits
         (request_id,actor_user_id,expected_generation,generation,previous_agent_definition_id,
-         agent_definition_id,enabled,response) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+         agent_definition_id,enabled,response${pinned ? ",expected_revision_id" : ""})
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8${pinned ? ",$9" : ""})`,
         [
           input.requestId,
           userId,
@@ -117,11 +127,36 @@ export class PgUserAppRepository {
           input.agentDefinitionId,
           input.enabled,
           result,
+          ...(pinned ? [input.expectedRevisionId] : []),
         ],
       );
       return result;
     }).catch((error: unknown) => {
       throw mapUserAppError(error, "保存用户端配置");
+    });
+  }
+
+  async previewBinding(userId: string, definitionId: string, expectedGeneration: number) {
+    return withTransaction(
+      this.pool,
+      async (client) => {
+        await authorize(client, userId);
+        const settings = await readSettings(client);
+        if (settings.generation !== expectedGeneration)
+          throw new PersistenceError("CONFLICT", "用户端设置代数已变化");
+        const {
+          rows: [target],
+        } = await client.query<{ current_revision_id: string }>(
+          "SELECT current_revision_id FROM agent_definitions WHERE id=$1 AND status='published'",
+          [definitionId],
+        );
+        const agent = target && (await readPublishedAgent(client, definitionId));
+        if (!target?.current_revision_id || !agent) throw new UserAppSettingsError("invalid_agent");
+        return { agent, revisionId: target.current_revision_id };
+      },
+      { readOnly: true, isolationLevel: "REPEATABLE READ" },
+    ).catch((error: unknown) => {
+      throw mapUserAppError(error, "预览用户端绑定");
     });
   }
 }

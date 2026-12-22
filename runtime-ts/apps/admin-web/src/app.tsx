@@ -1593,6 +1593,9 @@ function UserAppSettingsRoute({
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab");
+  const bindingTarget = searchParams.get("bind");
+  const bindingRevision = searchParams.get("revision");
+  const bindingGeneration = searchParams.get("generation");
   const initialTab: UserAppSettingsTab =
     rawTab === "auth" || rawTab === "features" || rawTab === "branding" ? rawTab : "binding";
   return (
@@ -1601,6 +1604,22 @@ function UserAppSettingsRoute({
       agentApi={agentApi}
       initialTab={initialTab}
       userAppSettings={userAppSettings}
+      {...(bindingTarget && bindingRevision && bindingGeneration
+        ? {
+            bindingProposal: {
+              definitionId: bindingTarget,
+              revisionId: bindingRevision,
+              generation: bindingGeneration,
+            },
+          }
+        : {})}
+      onDismissBindingProposal={() => {
+        const next = new URLSearchParams(searchParams);
+        next.delete("bind");
+        next.delete("revision");
+        next.delete("generation");
+        setSearchParams(next, { replace: true });
+      }}
       onUserAppChanged={onUserAppChanged}
       onTabChange={(tab) => {
         const next = new URLSearchParams(searchParams);
@@ -2168,6 +2187,7 @@ function AdminPlatform({
                     element={
                       <AdminControlConsole
                         view="models"
+                        credentialTarget={location.search}
                         {...(controlApi === undefined ? {} : { api: controlApi })}
                       />
                     }

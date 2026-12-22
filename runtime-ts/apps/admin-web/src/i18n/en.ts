@@ -148,6 +148,10 @@ export const en = {
   cliLoginAuthorize: "Authorize the hoox CLI",
   cliLoginPublishSkills: "Publish platform skills",
   cliLoginPublishMcpTools: "Register, probe, and publish platform MCP tools",
+  cliLoginConfigureModels: "Draft model provider configurations and probe connections",
+  cliLoginConfigureUserApp: "Update user app settings and request entry point changes",
+  cliUserAppBindingExpired:
+    "The user app settings or target revision changed. Generate a new confirmation link.",
   cliLoginWorkflowScope:
     "Manage agent versions, trial runs, evaluations, screening, and real run content in your personal workspace",
   cliLoginMatchCode: "Confirm that your terminal is waiting for code {1}.",

@@ -74,6 +74,7 @@ export async function runCli(
           token,
           ...(dependencies.fetcher === undefined ? {} : { fetch: dependencies.fetcher }),
         }),
+        origin,
         (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
         dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
       );

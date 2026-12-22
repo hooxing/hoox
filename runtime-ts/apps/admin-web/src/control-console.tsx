@@ -690,6 +690,7 @@ export function AdminControlConsole(props: {
   readonly onNavigate?: ((path: string) => void) | undefined;
   readonly navigation?: ReactNode;
   readonly actor?: AdminControlActor | undefined;
+  readonly credentialTarget?: string;
 }) {
   // 按 view 隔离挂载边界：同级路由切换时重建 useQuery observer，使过期或曾失败的共享查询按
   // refetchOnMount 语义自动重拉（fresh 缓存仍零请求复用），并自然清空视图级临时错误态。
@@ -702,12 +703,14 @@ function AdminControlConsoleView({
   onNavigate,
   navigation,
   actor,
+  credentialTarget,
 }: {
   readonly view: ControlView;
   readonly api?: AdminControlApiContract;
   readonly onNavigate?: ((path: string) => void) | undefined;
   readonly navigation?: ReactNode;
   readonly actor?: AdminControlActor | undefined;
+  readonly credentialTarget?: string;
 }) {
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
@@ -1030,6 +1033,7 @@ function AdminControlConsoleView({
         ) : view === "models" ? (
           <ModelConfigWorkspace
             api={api}
+            {...(credentialTarget === undefined ? {} : { credentialTarget })}
             catalogProviders={catalogProviders}
             {...(overview === undefined ? {} : { overview })}
             controlUnavailable={overview === undefined && overviewQuery.isError}

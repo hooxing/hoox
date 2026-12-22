@@ -124,7 +124,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_46f68b27aa26e445"
+                      "$ref": "#/components/schemas/Schema_cef1c32aead4acb2"
                     }
                   }
                 }
@@ -144,7 +144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_6aaae58225511bd0"
+                "$ref": "#/components/schemas/Schema_9cc21fcee14cc25b"
               }
             }
           }
@@ -236,7 +236,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_8ea840411a2af790"
+                      "$ref": "#/components/schemas/Schema_0ac2c26e53378db7"
                     }
                   }
                 }
@@ -1782,6 +1782,311 @@
         }
       }
     },
+    "/v1/admin/control/model-providers/cli-drafts": {
+      "post": {
+        "operationId": "createCliModelDraft",
+        "x-hoox-permission": "model-providers:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "幂等请求键。",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_4ba54f560d85f2ec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_71b16b897ee5b453"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/model-providers/{providerKey}/revisions/{revision}/probe": {
+      "post": {
+        "operationId": "probeModelProvider",
+        "x-hoox-permission": "model-providers:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "providerKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "幂等请求键。",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["expectedVersionToken"],
+                "properties": {
+                  "expectedVersionToken": {
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_4f493e00e0fe55b1"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/control/external-tools": {
       "get": {
         "operationId": "listExternalTools",
@@ -1793,7 +2098,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_496b047ac91898c9"
+                  "$ref": "#/components/schemas/Schema_6113e525435e5de1"
                 }
               }
             }
@@ -1903,7 +2208,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_1e3b885e953303ec"
+                "$ref": "#/components/schemas/Schema_49d3d1a6f8b25baa"
               }
             }
           }
@@ -1929,7 +2234,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_1ed8f977fec5622b"
+                      "$ref": "#/components/schemas/Schema_261b4908a91317f2"
                     }
                   }
                 }
@@ -2057,7 +2362,7 @@
                 "required": ["settings", "expectedGeneration"],
                 "properties": {
                   "settings": {
-                    "$ref": "#/components/schemas/Schema_1d18ff09d9d0f5be"
+                    "$ref": "#/components/schemas/Schema_c7fd46be7664ecac"
                   },
                   "expectedGeneration": {
                     "minimum": 0,
@@ -2090,7 +2395,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_1ed8f977fec5622b"
+                      "$ref": "#/components/schemas/Schema_261b4908a91317f2"
                     }
                   }
                 }
@@ -2923,6 +3228,510 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Schema_36076dbd96a85c18"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app": {
+      "get": {
+        "operationId": "getUserAppSettings",
+        "x-hoox-permission": "user-app:write",
+        "x-hoox-route-owner": "admin",
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_52ab6ca3da958805"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app/cli-binding/{definitionId}": {
+      "post": {
+        "operationId": "previewUserAppBinding",
+        "x-hoox-permission": "user-app:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "definitionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["expectedGeneration"],
+                "properties": {
+                  "expectedGeneration": {
+                    "minimum": 0,
+                    "maximum": 2147483646,
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_228f5e4599acb16d"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app/features": {
+      "get": {
+        "operationId": "getUserAppFeatures",
+        "x-hoox-permission": "user-app:write",
+        "x-hoox-route-owner": "admin",
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_d0b62ba5d46c2fb0"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveUserAppFeatures",
+        "x-hoox-permission": "user-app:write",
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_07fd129a3f8a7703"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_d0b62ba5d46c2fb0"
+                    }
+                  }
                 }
               }
             }
@@ -5482,7 +6291,7 @@
           }
         }
       },
-      "Schema_46f68b27aa26e445": {
+      "Schema_cef1c32aead4acb2": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "expiresAt"],
@@ -5504,7 +6313,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 2,
+            "maxItems": 4,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -5515,6 +6324,14 @@
                 },
                 {
                   "const": "skill:publish",
+                  "type": "string"
+                },
+                {
+                  "const": "model-providers:write",
+                  "type": "string"
+                },
+                {
+                  "const": "user-app:write",
                   "type": "string"
                 }
               ]
@@ -5550,7 +6367,7 @@
           }
         }
       },
-      "Schema_6aaae58225511bd0": {
+      "Schema_9cc21fcee14cc25b": {
         "additionalProperties": false,
         "type": "object",
         "required": ["code", "writeAccess"],
@@ -5569,7 +6386,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 2,
+            "maxItems": 4,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -5580,6 +6397,14 @@
                 },
                 {
                   "const": "skill:publish",
+                  "type": "string"
+                },
+                {
+                  "const": "model-providers:write",
+                  "type": "string"
+                },
+                {
+                  "const": "user-app:write",
                   "type": "string"
                 }
               ]
@@ -5657,7 +6482,7 @@
           }
         }
       },
-      "Schema_8ea840411a2af790": {
+      "Schema_0ac2c26e53378db7": {
         "additionalProperties": false,
         "type": "object",
         "required": ["canRead", "canWrite", "canPublish"],
@@ -5678,7 +6503,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 2,
+            "maxItems": 4,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -5689,6 +6514,14 @@
                 },
                 {
                   "const": "skill:publish",
+                  "type": "string"
+                },
+                {
+                  "const": "model-providers:write",
+                  "type": "string"
+                },
+                {
+                  "const": "user-app:write",
                   "type": "string"
                 }
               ]
@@ -7394,7 +8227,155 @@
           }
         }
       },
-      "Schema_1ed8f977fec5622b": {
+      "Schema_71b16b897ee5b453": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "versionToken",
+          "status",
+          "configuration",
+          "probeStatus",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "credentialStatus",
+          "credentialSetupUrl"
+        ],
+        "properties": {
+          "revision": {
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "versionToken": {
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "draft",
+                "type": "string"
+              },
+              {
+                "const": "active",
+                "type": "string"
+              },
+              {
+                "const": "retired",
+                "type": "string"
+              }
+            ]
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/Schema_1563406f4420ced2"
+          },
+          "probeStatus": {
+            "anyOf": [
+              {
+                "const": "untested",
+                "type": "string"
+              },
+              {
+                "const": "healthy",
+                "type": "string"
+              },
+              {
+                "const": "failed",
+                "type": "string"
+              }
+            ]
+          },
+          "createdBy": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "createdAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
+          },
+          "updatedAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
+          },
+          "activatedAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
+          },
+          "credentialStatus": {
+            "const": "pending_credential",
+            "type": "string"
+          },
+          "credentialSetupUrl": {
+            "maxLength": 2048,
+            "type": "string"
+          }
+        }
+      },
+      "Schema_4ba54f560d85f2ec": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["providerKey", "displayName", "defaultModelId", "models", "baseUrl"],
+        "properties": {
+          "providerKey": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "displayName": {
+            "minLength": 1,
+            "maxLength": 120,
+            "type": "string"
+          },
+          "defaultModelId": {
+            "minLength": 1,
+            "maxLength": 255,
+            "type": "string"
+          },
+          "models": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_dcdee53835cde8b4"
+            }
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "const": "openai-completions",
+                "type": "string"
+              },
+              {
+                "const": "openai-responses",
+                "type": "string"
+              },
+              {
+                "const": "anthropic-messages",
+                "type": "string"
+              },
+              {
+                "const": "google-generative-ai",
+                "type": "string"
+              }
+            ]
+          },
+          "baseUrl": {
+            "minLength": 9,
+            "maxLength": 2048,
+            "pattern": "^https://[^/?#@]+(?:/[^?#]*)?$",
+            "type": "string"
+          }
+        }
+      },
+      "Schema_261b4908a91317f2": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -7436,7 +8417,7 @@
           "endpoint": {
             "minLength": 9,
             "maxLength": 2048,
-            "pattern": "^https://[^?#]+$",
+            "pattern": "^https://[^/?#@]+(?:/[^?#]*)?$",
             "type": "string"
           },
           "timeoutMs": {
@@ -7671,7 +8652,7 @@
           }
         }
       },
-      "Schema_496b047ac91898c9": {
+      "Schema_6113e525435e5de1": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -7694,7 +8675,7 @@
               "drafts": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_1ed8f977fec5622b"
+                  "$ref": "#/components/schemas/Schema_261b4908a91317f2"
                 }
               },
               "batches": {
@@ -7707,7 +8688,7 @@
           }
         }
       },
-      "Schema_1d18ff09d9d0f5be": {
+      "Schema_c7fd46be7664ecac": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -7732,7 +8713,7 @@
           "endpoint": {
             "minLength": 9,
             "maxLength": 2048,
-            "pattern": "^https://[^?#]+$",
+            "pattern": "^https://[^/?#@]+(?:/[^?#]*)?$",
             "type": "string"
           },
           "timeoutMs": {
@@ -7766,7 +8747,7 @@
           }
         }
       },
-      "Schema_1e3b885e953303ec": {
+      "Schema_49d3d1a6f8b25baa": {
         "additionalProperties": false,
         "type": "object",
         "required": ["draftId", "settings", "expectedGeneration"],
@@ -7778,7 +8759,7 @@
             "type": "string"
           },
           "settings": {
-            "$ref": "#/components/schemas/Schema_1d18ff09d9d0f5be"
+            "$ref": "#/components/schemas/Schema_c7fd46be7664ecac"
           },
           "credential": {
             "minLength": 1,
@@ -8275,6 +9256,232 @@
                 }
               }
             }
+          }
+        }
+      },
+      "v1.AvailableAgentDto": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["id", "displayName", "description", "suggestedQuestions"],
+        "properties": {
+          "id": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "displayName": {
+            "minLength": 1,
+            "maxLength": 200,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "avatarRef": {
+            "minLength": 1,
+            "maxLength": 512,
+            "type": "string"
+          },
+          "welcomeMessage": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "suggestedQuestions": {
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "maxLength": 500,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Schema_52ab6ca3da958805": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["enabled", "agentDefinitionId", "generation"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "agentDefinitionId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "generation": {
+            "minimum": 0,
+            "maximum": 2147483647,
+            "type": "integer"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/v1.AvailableAgentDto"
+          }
+        }
+      },
+      "Schema_228f5e4599acb16d": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["status", "agent", "expectedGeneration", "confirmationUrl"],
+        "properties": {
+          "status": {
+            "const": "pending_confirmation",
+            "type": "string"
+          },
+          "agent": {
+            "$ref": "#/components/schemas/v1.AvailableAgentDto"
+          },
+          "expectedGeneration": {
+            "minimum": 0,
+            "maximum": 2147483646,
+            "type": "integer"
+          },
+          "confirmationUrl": {
+            "maxLength": 2048,
+            "type": "string"
+          }
+        }
+      },
+      "Schema_815bd3b0997ff871": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["maxTeamsPerCreator", "maxMembersPerTeam", "creationMode", "creatorUserIds"],
+        "properties": {
+          "maxTeamsPerCreator": {
+            "minimum": 0,
+            "maximum": 100,
+            "type": "integer"
+          },
+          "maxMembersPerTeam": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "maximum": 10000,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "creationMode": {
+            "anyOf": [
+              {
+                "const": "all",
+                "type": "string"
+              },
+              {
+                "const": "allowlist",
+                "type": "string"
+              }
+            ]
+          },
+          "creatorUserIds": {
+            "uniqueItems": true,
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Schema_d0b62ba5d46c2fb0": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["generation", "features", "team", "mail"],
+        "properties": {
+          "generation": {
+            "minimum": 0,
+            "maximum": 2147483647,
+            "type": "integer"
+          },
+          "features": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["teams", "personalization", "cloudDrive", "scheduledTasks", "skillCenter"],
+            "properties": {
+              "teams": {
+                "type": "boolean"
+              },
+              "personalization": {
+                "type": "boolean"
+              },
+              "cloudDrive": {
+                "type": "boolean"
+              },
+              "scheduledTasks": {
+                "type": "boolean"
+              },
+              "skillCenter": {
+                "type": "boolean"
+              }
+            }
+          },
+          "team": {
+            "$ref": "#/components/schemas/Schema_815bd3b0997ff871"
+          },
+          "mail": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["configured", "configurationPath"],
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "configurationPath": {
+                "const": "/user-app?tab=auth",
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Schema_07fd129a3f8a7703": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["features", "team", "expectedGeneration", "requestId"],
+        "properties": {
+          "features": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["teams", "personalization", "cloudDrive", "scheduledTasks", "skillCenter"],
+            "properties": {
+              "teams": {
+                "type": "boolean"
+              },
+              "personalization": {
+                "type": "boolean"
+              },
+              "cloudDrive": {
+                "type": "boolean"
+              },
+              "scheduledTasks": {
+                "type": "boolean"
+              },
+              "skillCenter": {
+                "type": "boolean"
+              }
+            }
+          },
+          "team": {
+            "$ref": "#/components/schemas/Schema_815bd3b0997ff871"
+          },
+          "expectedGeneration": {
+            "minimum": 0,
+            "maximum": 2147483646,
+            "type": "integer"
+          },
+          "requestId": {
+            "pattern": "^[A-Za-z0-9_-]{8,128}$",
+            "type": "string"
           }
         }
       },

@@ -26,6 +26,8 @@ import type {
 const delegatedScopeLabels = {
   "external-tools:write": "cliLoginPublishMcpTools",
   "skill:publish": "cliLoginPublishSkills",
+  "model-providers:write": "cliLoginConfigureModels",
+  "user-app:write": "cliLoginConfigureUserApp",
 } as const satisfies Record<CliDelegatedScope, string>;
 
 export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenApiContract }) {

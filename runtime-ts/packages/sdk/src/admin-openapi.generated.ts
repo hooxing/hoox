@@ -5,18 +5,22 @@ type Schema_b2064d6537846174 = {
   intervalSeconds: number;
   authorizationUrl: string;
 };
-type Schema_46f68b27aa26e445 = {
+type Schema_cef1c32aead4acb2 = {
   name: string;
   expiresAt: string;
   workspaceId?: string;
-  delegatedScopes?: Array<"external-tools:write" | "skill:publish">;
+  delegatedScopes?: Array<
+    "external-tools:write" | "skill:publish" | "model-providers:write" | "user-app:write"
+  >;
 };
 type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
-type Schema_6aaae58225511bd0 = {
+type Schema_9cc21fcee14cc25b = {
   code: string;
   writeAccess: boolean;
   workspaceId?: string;
-  delegatedScopes?: Array<"external-tools:write" | "skill:publish">;
+  delegatedScopes?: Array<
+    "external-tools:write" | "skill:publish" | "model-providers:write" | "user-app:write"
+  >;
 };
 type Schema_0894b011dca2336d = {
   version: "v1";
@@ -27,12 +31,14 @@ type Schema_0894b011dca2336d = {
     | { status: "expired" }
     | { status: "authorized"; expiresAt: string };
 };
-type Schema_8ea840411a2af790 = {
+type Schema_0ac2c26e53378db7 = {
   canRead: boolean;
   canWrite: boolean;
   canPublish: boolean;
   workspaceId?: string;
-  delegatedScopes?: Array<"external-tools:write" | "skill:publish">;
+  delegatedScopes?: Array<
+    "external-tools:write" | "skill:publish" | "model-providers:write" | "user-app:write"
+  >;
 };
 type Schema_dd06d232d2572c2a = {
   canManage: boolean;
@@ -101,12 +107,48 @@ type Schema_80cb58155caf1872 = {
   requestId: string;
   data: { items: Array<Schema_4f493e00e0fe55b1> };
 };
-type Schema_496b047ac91898c9 = {
+type Schema_71b16b897ee5b453 = {
+  revision: number;
+  versionToken: number;
+  status: "draft" | "active" | "retired";
+  configuration: Schema_1563406f4420ced2;
+  probeStatus: "untested" | "healthy" | "failed";
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  activatedAt?: string;
+  credentialStatus: "pending_credential";
+  credentialSetupUrl: string;
+};
+type Schema_4ba54f560d85f2ec = {
+  providerKey: string;
+  displayName: string;
+  defaultModelId: string;
+  models: Array<Schema_dcdee53835cde8b4>;
+  protocol?:
+    | "openai-completions"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "google-generative-ai";
+  baseUrl: string;
+};
+type Schema_4f493e00e0fe55b1 = {
+  revision: number;
+  versionToken: number;
+  status: "draft" | "active" | "retired";
+  configuration: Schema_1563406f4420ced2;
+  probeStatus: "untested" | "healthy" | "failed";
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  activatedAt?: string;
+};
+type Schema_6113e525435e5de1 = {
   version: "v1";
   requestId: string;
-  data: { drafts: Array<Schema_1ed8f977fec5622b>; batches: Array<Schema_3482173e2a5b6f7b> };
+  data: { drafts: Array<Schema_261b4908a91317f2>; batches: Array<Schema_3482173e2a5b6f7b> };
 };
-type Schema_1ed8f977fec5622b = {
+type Schema_261b4908a91317f2 = {
   draftId: string;
   source: "mcp";
   displayName: string;
@@ -124,13 +166,13 @@ type Schema_1ed8f977fec5622b = {
   createdAt: string;
   updatedAt: string;
 };
-type Schema_1e3b885e953303ec = {
+type Schema_49d3d1a6f8b25baa = {
   draftId: string;
-  settings: Schema_1d18ff09d9d0f5be;
+  settings: Schema_c7fd46be7664ecac;
   credential?: string;
   expectedGeneration: number;
 };
-type Schema_1d18ff09d9d0f5be = {
+type Schema_c7fd46be7664ecac = {
   displayName: string;
   serverName: string;
   endpoint: string;
@@ -210,6 +252,42 @@ type Schema_36076dbd96a85c18 = {
   version: "v1";
   requestId: string;
   data: { items: Array<Schema_25304aeca3303c59> };
+};
+type Schema_52ab6ca3da958805 = {
+  enabled: boolean;
+  agentDefinitionId: string;
+  generation: number;
+  agent?: AvailableAgentDto;
+};
+type Schema_228f5e4599acb16d = {
+  status: "pending_confirmation";
+  agent: AvailableAgentDto;
+  expectedGeneration: number;
+  confirmationUrl: string;
+};
+type Schema_d0b62ba5d46c2fb0 = {
+  generation: number;
+  features: {
+    teams: boolean;
+    personalization: boolean;
+    cloudDrive: boolean;
+    scheduledTasks: boolean;
+    skillCenter: boolean;
+  };
+  team: Schema_815bd3b0997ff871;
+  mail: { configured: boolean; configurationPath: "/user-app?tab=auth" };
+};
+type Schema_07fd129a3f8a7703 = {
+  features: {
+    teams: boolean;
+    personalization: boolean;
+    cloudDrive: boolean;
+    scheduledTasks: boolean;
+    skillCenter: boolean;
+  };
+  team: Schema_815bd3b0997ff871;
+  expectedGeneration: number;
+  requestId: string;
 };
 type Schema_0f6d6c96ff4dd7f8 = { tenantId: string; threadId: string; runId: string };
 type Schema_f3774cf314244baa = {
@@ -481,16 +559,33 @@ type Schema_1acbbbb4a60f130e = {
   valid: false;
   errors: Array<{ path: string; code: string; message: string }>;
 };
-type Schema_4f493e00e0fe55b1 = {
-  revision: number;
-  versionToken: number;
-  status: "draft" | "active" | "retired";
-  configuration: Schema_1563406f4420ced2;
-  probeStatus: "untested" | "healthy" | "failed";
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-  activatedAt?: string;
+type Schema_1563406f4420ced2 = {
+  providerKey: string;
+  displayName: string;
+  protocol:
+    | "openai-completions"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "google-generative-ai";
+  baseUrl: string;
+  credentialConfigured: boolean;
+  defaultModelId: string;
+  models: Array<Schema_dcdee53835cde8b4>;
+};
+type Schema_dcdee53835cde8b4 = {
+  id: string;
+  name: string;
+  protocol?:
+    | "openai-completions"
+    | "openai-responses"
+    | "anthropic-messages"
+    | "google-generative-ai";
+  enabled: boolean;
+  reasoning: boolean;
+  input: Array<"text" | "image">;
+  contextWindow: number;
+  maxTokens: number;
+  pricing?: Schema_3b407154920b507e;
 };
 type Schema_b9d18e775847ebaf = {
   accepted: true;
@@ -524,6 +619,20 @@ type Schema_25304aeca3303c59 = {
   displayName: string;
   kind: "personal" | "team";
   isDefault: boolean;
+};
+type AvailableAgentDto = {
+  id: string;
+  displayName: string;
+  description: string;
+  avatarRef?: string;
+  welcomeMessage?: string;
+  suggestedQuestions: Array<string>;
+};
+type Schema_815bd3b0997ff871 = {
+  maxTeamsPerCreator: number;
+  maxMembersPerTeam: number | null;
+  creationMode: "all" | "allowlist";
+  creatorUserIds: Array<string>;
 };
 type Schema_8f5d2bee29d24f6c = {
   name: string;
@@ -863,18 +972,11 @@ type Schema_512f8806ed1549a9 = {
   clientTools: Array<Schema_1fbe28b8e03d7ed8>;
   toolCallingMode: "native" | "ptc";
 };
-type Schema_1563406f4420ced2 = {
-  providerKey: string;
-  displayName: string;
-  protocol:
-    | "openai-completions"
-    | "openai-responses"
-    | "anthropic-messages"
-    | "google-generative-ai";
-  baseUrl: string;
-  credentialConfigured: boolean;
-  defaultModelId: string;
-  models: Array<Schema_dcdee53835cde8b4>;
+type Schema_3b407154920b507e = {
+  currency: string;
+  inputPerMillion?: number;
+  outputPerMillion?: number;
+  cacheReadPerMillion?: number;
 };
 type Schema_2a8cb5e79c3d3594 = {
   batchId: string;
@@ -1069,21 +1171,6 @@ type Schema_1fbe28b8e03d7ed8 = {
   inputSchema: { [key: string]: unknown };
   waitTimeoutMs?: number;
 };
-type Schema_dcdee53835cde8b4 = {
-  id: string;
-  name: string;
-  protocol?:
-    | "openai-completions"
-    | "openai-responses"
-    | "anthropic-messages"
-    | "google-generative-ai";
-  enabled: boolean;
-  reasoning: boolean;
-  input: Array<"text" | "image">;
-  contextWindow: number;
-  maxTokens: number;
-  pricing?: Schema_3b407154920b507e;
-};
 type Schema_2bb290bc03d3be93 = {
   inputText: string;
   assertions: Array<Schema_50bdb331da869757>;
@@ -1182,12 +1269,6 @@ type Schema_9490745ca4e17e3d = {
   code?: number | Schema_bf54b5a35481cc18;
   status?: Schema_bf54b5a35481cc18;
   type?: Schema_bf54b5a35481cc18;
-};
-type Schema_3b407154920b507e = {
-  currency: string;
-  inputPerMillion?: number;
-  outputPerMillion?: number;
-  cacheReadPerMillion?: number;
 };
 type Schema_967635edc2e242ae = {
   kind: "replace_tool" | "fewer_steps" | "skill" | "instructions";
@@ -1300,12 +1381,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: { code: string };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_46f68b27aa26e445 };
+    response: { version: "v1"; requestId: string; data: Schema_cef1c32aead4acb2 };
   };
   approveCliLogin: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_6aaae58225511bd0;
+    body: Schema_9cc21fcee14cc25b;
     query: Record<string, never>;
     response: Schema_9c5905ec93ff7ca9;
   };
@@ -1321,7 +1402,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_8ea840411a2af790 };
+    response: { version: "v1"; requestId: string; data: Schema_0ac2c26e53378db7 };
   };
   listAgentDefinitions: {
     path: Record<string, never>;
@@ -1404,26 +1485,40 @@ export interface Operations {
     query: Record<string, never>;
     response: Schema_80cb58155caf1872;
   };
+  createCliModelDraft: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_4ba54f560d85f2ec;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_71b16b897ee5b453 };
+  };
+  probeModelProvider: {
+    path: { providerKey: string; revision: number };
+    headers: { "idempotency-key": string };
+    body: { expectedVersionToken: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_4f493e00e0fe55b1 };
+  };
   listExternalTools: {
     path: Record<string, never>;
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_496b047ac91898c9;
+    response: Schema_6113e525435e5de1;
   };
   createMcpToolDraft: {
     path: Record<string, never>;
     headers: { "idempotency-key": string };
-    body: Schema_1e3b885e953303ec;
+    body: Schema_49d3d1a6f8b25baa;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_1ed8f977fec5622b };
+    response: { version: "v1"; requestId: string; data: Schema_261b4908a91317f2 };
   };
   updateMcpToolDraft: {
     path: { draftId: string };
     headers: { "idempotency-key": string };
-    body: { settings: Schema_1d18ff09d9d0f5be; expectedGeneration: number };
+    body: { settings: Schema_c7fd46be7664ecac; expectedGeneration: number };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_1ed8f977fec5622b };
+    response: { version: "v1"; requestId: string; data: Schema_261b4908a91317f2 };
   };
   probeMcpToolDraft: {
     path: { draftId: string };
@@ -1466,6 +1561,34 @@ export interface Operations {
     body: never;
     query: Record<string, never>;
     response: Schema_36076dbd96a85c18;
+  };
+  getUserAppSettings: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_52ab6ca3da958805 };
+  };
+  previewUserAppBinding: {
+    path: { definitionId: string };
+    headers: Record<string, never>;
+    body: { expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_228f5e4599acb16d };
+  };
+  getUserAppFeatures: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_d0b62ba5d46c2fb0 };
+  };
+  saveUserAppFeatures: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_07fd129a3f8a7703;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_d0b62ba5d46c2fb0 };
   };
   startPlaygroundRun: {
     path: Record<string, never>;
@@ -1757,6 +1880,18 @@ export const routes = {
     accept: "application/json",
     owner: "admin",
   },
+  createCliModelDraft: {
+    method: "POST",
+    path: "/v1/admin/control/model-providers/cli-drafts",
+    accept: "application/json",
+    owner: "admin",
+  },
+  probeModelProvider: {
+    method: "POST",
+    path: "/v1/admin/control/model-providers/{providerKey}/revisions/{revision}/probe",
+    accept: "application/json",
+    owner: "admin",
+  },
   listExternalTools: {
     method: "GET",
     path: "/v1/admin/control/external-tools",
@@ -1808,6 +1943,30 @@ export const routes = {
   listWorkspaces: {
     method: "GET",
     path: "/v1/admin/control/integrations/tenants",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getUserAppSettings: {
+    method: "GET",
+    path: "/v1/admin/control/user-app",
+    accept: "application/json",
+    owner: "admin",
+  },
+  previewUserAppBinding: {
+    method: "POST",
+    path: "/v1/admin/control/user-app/cli-binding/{definitionId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getUserAppFeatures: {
+    method: "GET",
+    path: "/v1/admin/control/user-app/features",
+    accept: "application/json",
+    owner: "admin",
+  },
+  saveUserAppFeatures: {
+    method: "PUT",
+    path: "/v1/admin/control/user-app/features",
     accept: "application/json",
     owner: "admin",
   },

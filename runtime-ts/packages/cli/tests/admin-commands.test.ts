@@ -34,6 +34,10 @@ describe("hoox 管理工作流", () => {
     ["tool", "create", "headers"],
     ["tool", "create", "proxyUrl"],
     ["skill", "create", "apiKey"],
+    ["model", "create", "apiKey"],
+    ["model", "create", "reuseCredentialFromRevision"],
+    ["model", "create", "headers"],
+    ["model", "create", "proxyUrl"],
   ])("拒绝 %s %s 的 %s，且不发送请求或输出字段值", async (group, command, field) => {
     const placeholder = "external-placeholder-never-print";
     const stdout = vi.fn();
@@ -52,6 +56,58 @@ describe("hoox 管理工作流", () => {
     expect(fetcher).not.toHaveBeenCalled();
     expect(stdout.mock.calls.flat().join()).not.toContain(placeholder);
     expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it("模型草稿使用独立无密钥路由，并解析同源后台链接", async () => {
+    const model = {
+      providerKey: "civic_model",
+      displayName: "市民服务模型",
+      protocol: "openai-completions",
+      baseUrl: "https://model.example.invalid/v1",
+      defaultModelId: "offline-model",
+      models: [
+        {
+          id: "offline-model",
+          name: "地方服务",
+          enabled: true,
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 128_000,
+          maxTokens: 2_048,
+        },
+      ],
+    };
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({
+        credentialStatus: "pending_credential",
+        credentialSetupUrl: "/admin/models?provider=civic_model&revision=1",
+      }),
+    );
+    const stdout = vi.fn();
+    const args = ["model", "create", "--input", "provider.json", "--json"];
+    const dependencies = { env, fetcher, stdout, readFile: async () => JSON.stringify(model) };
+    expect(await runCli(args, dependencies)).toBe(0);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/model-providers/cli-drafts`,
+    );
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toMatchObject({
+      credentialStatus: "pending_credential",
+      credentialSetupUrl: `${env.HOOX_URL}/admin/models?provider=civic_model&revision=1`,
+    });
+    const secret = "provider-placeholder-never-print";
+    for (const baseUrl of [
+      `https://user:${secret}@model.example.invalid/v1`,
+      `https://model.example.invalid/v1?key=${secret}`,
+    ]) {
+      expect(
+        await runCli(args, {
+          ...dependencies,
+          readFile: async () => JSON.stringify({ ...model, baseUrl }),
+        }),
+      ).toBe(2);
+    }
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(stdout.mock.calls.flat().join()).not.toContain(secret);
   });
 
   it("按批次 ID 等待完成，只把一个 JSON 结果写到标准输出", async () => {

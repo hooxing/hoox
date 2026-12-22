@@ -57,6 +57,7 @@ export interface UserAppSettingsDto {
 
 export interface UpdateUserAppSettingsInput {
   readonly expectedGeneration: number;
+  readonly expectedRevisionId?: string;
   readonly requestId?: string;
   readonly enabled: boolean;
   readonly boundAgentDefinitionId: string;
@@ -131,6 +132,9 @@ export function serializeUserAppUpdatePayload(
 ): Record<string, unknown> {
   return {
     expectedGeneration: input.expectedGeneration,
+    ...(input.expectedRevisionId === undefined
+      ? {}
+      : { expectedRevisionId: input.expectedRevisionId }),
     requestId: input.requestId ?? crypto.randomUUID(),
     enabled: input.enabled,
     agentDefinitionId: input.boundAgentDefinitionId,

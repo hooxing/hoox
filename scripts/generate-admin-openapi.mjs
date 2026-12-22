@@ -45,6 +45,8 @@ const admin = createAdminControlApiApp(
     readiness: unusedPort,
     runs: unusedPort,
     runScreening: unusedPort,
+    userApp: unusedPort,
+    userAppFeatures: unusedPort,
     skills: { publications: unusedPort },
   },
   { onRoute: observe("admin") },

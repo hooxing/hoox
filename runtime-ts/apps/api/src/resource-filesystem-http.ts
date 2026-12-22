@@ -2,19 +2,19 @@ import { createHash } from "node:crypto";
 import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
-  HISTORY_FILESYSTEM_ROOT_SEGMENT,
-  SCOPED_RESOURCE_VOLUME_NAME_PATTERN,
-  historyFilesystemEntryCollisionName,
-  historyFilesystemEntryName,
   type CurrentThreadResourceFilesystemCatalog,
-  type ScopedResourceVolumeAccess,
-  RESOURCE_FILESYSTEM_ROOT,
-  THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT,
+  HISTORY_FILESYSTEM_ROOT_SEGMENT,
   type HistoryFilesystemCatalog,
   type HistoryFilesystemFile,
+  historyFilesystemEntryCollisionName,
+  historyFilesystemEntryName,
+  RESOURCE_FILESYSTEM_ROOT,
   type ResourceFilesystemCapabilityCodec,
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
+  SCOPED_RESOURCE_VOLUME_NAME_PATTERN,
+  type ScopedResourceVolumeAccess,
+  THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT,
 } from "@hoox/resource";
 import {
   assertSkillFilesystemEntry,
@@ -39,8 +39,12 @@ interface ResourceFilesystemHttpDependencies {
   readonly currentFiles?: CurrentThreadResourceFilesystemCatalog;
   readonly scopedVolume?: {
     resolve(name: string): Promise<ScopedResourceVolumeAccess | undefined>;
+    resolveE2BEgress?(
+      name: string,
+    ): Promise<(ScopedResourceVolumeAccess & { readonly skillCenter: boolean }) | undefined>;
   };
   readonly scopedThreadId?: string;
+  readonly egressOnly?: boolean;
   readonly threadAliases?: ThreadAliases;
   readonly recheckScopedVolume?: () => Promise<void>;
   readonly blobs: BlobStore;
@@ -141,7 +145,9 @@ async function handlePropfind(
           ? []
           : [
               directoryNode([HISTORY_FILESYSTEM_ROOT_SEGMENT]),
-              directoryNode([THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT]),
+              ...(dependencies.egressOnly
+                ? []
+                : [directoryNode([THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT])]),
             ]),
       ].sort(compareNodes);
     }
@@ -165,7 +171,7 @@ async function handlePropfind(
     children = resolved?.children ?? [];
   } else if (segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT) {
     const resolved = await resolveInternalThreadNode(
-      dependencies.threadAliases ?? dependencies.history,
+      dependencies.egressOnly ? undefined : (dependencies.threadAliases ?? dependencies.history),
       tenantId,
       segments,
       depth === "1",
@@ -210,6 +216,10 @@ async function handleRead(
     dependencies.scopedThreadId !== undefined &&
     segments[1] !== dependencies.scopedThreadId
   ) {
+    void reply.code(404).send();
+    return;
+  }
+  if (dependencies.egressOnly && segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT) {
     void reply.code(404).send();
     return;
   }
@@ -276,7 +286,11 @@ async function resolveAccess(
     return { tenantId: capability.tenantId, dependencies: configured };
   }
   const active = async () => {
-    const value = await configured.scopedVolume?.resolve(capability.name);
+    const value =
+      capability.kind === "e2b_egress"
+        ? await configured.scopedVolume?.resolveE2BEgress?.(capability.name)
+        : await configured.scopedVolume?.resolve(capability.name);
+    if (capability.kind === "e2b_egress") authorize(request, configured.capabilities);
     if (!value) throw new ResourceFilesystemHttpError(403);
     return value;
   };
@@ -285,6 +299,7 @@ async function resolveAccess(
   const current = configured.currentFiles;
   const { tenantId, threadId } = scope;
   const scoped = { tenantId, threadId };
+  const egressOnly = capability.kind === "e2b_egress";
   const history = scope.cloudDrive && scope.historyEnabled ? configured.history : undefined;
   const readCurrentAliases = async (): Promise<readonly HistoryFilesystemFile[]> => {
     const files = await current.listCurrentThreadFiles(scoped);
@@ -312,37 +327,50 @@ async function resolveAccess(
   const skills = configured.skills;
   const required = scope.agentSkillPackages;
   const skillProjection: ResourceFilesystemHttpDependencies["skills"] =
-    skills === undefined || required === undefined
-      ? skills
-      : {
-          contents: skills.contents,
-          catalog: {
-            listDirectory: async ({ segments }) => {
-              const [key, version] = segments;
-              if (key === undefined)
-                return [...new Set(required.map(([name]) => name))].map((name) => ({
-                  kind: "directory" as const,
-                  name,
-                }));
-              const versions = required.filter(([name]) => name === key).map(([, value]) => value);
-              if (version === undefined)
-                return versions.length
-                  ? versions.map((name) => ({ kind: "directory" as const, name }))
-                  : undefined;
-              if (!versions.includes(version)) return undefined;
-              return skills.catalog.listDirectory({ tenantId, segments });
+    egressOnly && !("skillCenter" in scope && scope.skillCenter)
+      ? undefined
+      : skills === undefined || required === undefined
+        ? skills
+        : {
+            contents: skills.contents,
+            catalog: {
+              listDirectory: async ({ segments }) => {
+                const [key, version] = segments;
+                if (key === undefined)
+                  return [...new Set(required.map(([name]) => name))].map((name) => ({
+                    kind: "directory" as const,
+                    name,
+                  }));
+                const versions = required
+                  .filter(([name]) => name === key)
+                  .map(([, value]) => value);
+                if (version === undefined)
+                  return versions.length
+                    ? versions.map((name) => ({ kind: "directory" as const, name }))
+                    : undefined;
+                if (!versions.includes(version)) return undefined;
+                return skills.catalog.listDirectory({ tenantId, segments });
+              },
+              resolveFile: ({ segments }) =>
+                required.some(([key, version]) => segments[0] === key && segments[1] === version)
+                  ? skills.catalog.resolveFile({ tenantId, segments })
+                  : Promise.resolve(undefined),
             },
-            resolveFile: ({ segments }) =>
-              required.some(([key, version]) => segments[0] === key && segments[1] === version)
-                ? skills.catalog.resolveFile({ tenantId, segments })
-                : Promise.resolve(undefined),
-          },
-        };
+          };
   const dependencies: ResourceFilesystemHttpDependencies = {
     ...configured,
     catalog,
     scopedThreadId: threadId,
-    readFeaturePolicy: () => Promise.resolve({ cloudDrive: true, skillCenter: true }),
+    egressOnly,
+    readFeaturePolicy: () =>
+      Promise.resolve(
+        egressOnly
+          ? {
+              cloudDrive: scope.cloudDrive,
+              skillCenter: "skillCenter" in scope && scope.skillCenter === true,
+            }
+          : { cloudDrive: true, skillCenter: true },
+      ),
     recheckScopedVolume: async () => {
       await active();
     },

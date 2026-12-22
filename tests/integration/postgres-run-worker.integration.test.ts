@@ -397,10 +397,11 @@ let fakeThreadSandboxProviderSequence = 0;
 function fakeThreadSandboxProvider(
   gateway: FakeSandboxGateway,
   resourceFilesystemRequirements?: boolean[],
+  providerKey: "cube" | "e2b" = "cube",
 ): ThreadSandboxProviderPort {
   const providerPrefix = `thread-provider-${process.pid}-${++fakeThreadSandboxProviderSequence}`;
   return {
-    defaultProviderKey: "cube",
+    defaultProviderKey: providerKey,
     create: async (input) => {
       resourceFilesystemRequirements?.push(input.requiresResourceFilesystem);
       const sandbox = await gateway.create(
@@ -420,7 +421,7 @@ function fakeThreadSandboxProvider(
         outcome: "ready",
         session: {
           registryId: input.registryId,
-          providerKey: "cube",
+          providerKey,
           providerSandboxId,
           mode: "created",
           sandbox,
@@ -436,7 +437,7 @@ function fakeThreadSandboxProvider(
           outcome: "ready",
           session: {
             registryId: input.registryId,
-            providerKey: "cube",
+            providerKey,
             providerSandboxId: input.providerSandboxId,
             mode: "connected",
             sandbox,
@@ -3105,7 +3106,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
     if (claimed.outcome !== "claimed") throw new Error("Sandbox policy claim 失败");
     const gateway = new FakeSandboxGateway();
-    const fakeProvider = fakeThreadSandboxProvider(gateway);
+    const fakeProvider = fakeThreadSandboxProvider(gateway, undefined, "e2b");
     const connect = vi.fn(fakeProvider.connect);
     const lifecycle = new PgThreadSandboxSessionLifecycle(
       runtime,
@@ -3149,6 +3150,28 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       expect(denied.rowCount).toBe(0);
     });
     const first = await acquire();
+    const grant = await volumes.registerE2BEgress({
+      scope: input.scope,
+      sessionId: first.lease.sessionId,
+      sandboxId: first.session.providerSandboxId,
+      historyEnabled: true,
+    });
+    if (grant === undefined) throw new Error("E2B ResourceFS 授权未注册");
+    await expect(volumes.resolveE2BEgress(grant)).resolves.toMatchObject({
+      tenantId: input.scope.tenantId,
+      threadId: input.scope.threadId,
+      cloudDrive: true,
+    });
+    await expect(volumes.resolve(grant)).resolves.toBeUndefined();
+    await withTenantTransaction(runtime, otherTenant.tenantScope, async (client) => {
+      await client.query("SELECT set_config('app.e2b_resourcefs_grant_name',$1,true)", [grant]);
+      const denied = await client.query("SELECT 1 FROM e2b_resourcefs_grants WHERE name=$1", [
+        grant,
+      ]);
+      expect(denied.rowCount).toBe(0);
+    });
+    await volumes.revokeE2BEgress(input.scope.tenantId, first.lease.sessionId);
+    await expect(volumes.resolveE2BEgress(grant)).resolves.toBeUndefined();
     await admin.query(
       `UPDATE "${schema}".thread_sandbox_sessions SET resource_policy_key=NULL
         WHERE tenant_id=$1 AND session_id=$2`,
@@ -3160,6 +3183,13 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     await expect(lifecycle.attestMaterialized({ ...input, lease: second.lease })).resolves.toBe(
       "attested",
     );
+    const secondGrant = await volumes.registerE2BEgress({
+      scope: input.scope,
+      sessionId: second.lease.sessionId,
+      sandboxId: second.session.providerSandboxId,
+      historyEnabled: true,
+    });
+    if (secondGrant === undefined) throw new Error("第二代 E2B ResourceFS 授权未注册");
     try {
       connect.mockImplementationOnce(async (request) => {
         // 即使开关在远端操作返回前恢复为原值，旧策略 generation 也不能恢复可用。
@@ -3173,6 +3203,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       const third = await acquire();
       await expect(volumes.resolve(firstVolume)).resolves.toBeUndefined();
+      await expect(volumes.resolveE2BEgress(secondGrant)).resolves.toBeUndefined();
       const replacement = await volumes.register(input.scope, true);
       expect(replacement).not.toBe(firstVolume);
       await expect(volumes.resolve(replacement)).resolves.toMatchObject({

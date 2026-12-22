@@ -1693,6 +1693,8 @@ export async function activeTablePolicy(
     policy.set(adminCliLoginTable, new Set());
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
+  if (await tableExists(client, schema, "e2b_resourcefs_grants"))
+    policy.set("e2b_resourcefs_grants", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
     "SELECT to_regclass(format('%I.admin_access_tokens',$1::text)) IS NOT NULL AND to_regclass(format('%I.admin_access_token_audits',$1::text)) IS NOT NULL AS present",
     [schema],
@@ -1996,6 +1998,8 @@ export async function activeColumnUpdatePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeColumnUpdatePolicy);
+  if (await tableExists(client, schema, "e2b_resourcefs_grants"))
+    policy.set("e2b_resourcefs_grants", new Set(["revoked_at"]));
   if (!(await hasResourcePromotionState(client, schema)))
     policy.delete("resource_promotion_authorizations");
   if (await tableExists(client, schema, "user_app_scheduled_tasks_gate"))
@@ -2891,6 +2895,7 @@ async function activeTeamCoordinatorTablePolicy(
   policy.delete("tenant_webhooks");
   policy.delete("thread_attachment_uploads");
   policy.delete("sandbox_resource_volumes");
+  policy.delete("e2b_resourcefs_grants");
   policy.delete("evaluation_tool_argument_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
   if (policy.has("scheduler_retention_heartbeats"))
@@ -2917,6 +2922,7 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   if (!(await hasTeamCollaborationState(client, schema))) return new Map();
   const policy = new Map(await activeColumnUpdatePolicy(client, schema));
+  policy.delete("e2b_resourcefs_grants");
   if (policy.has("scheduled_task_occurrences")) {
     const occurrenceColumns = new Set(policy.get("scheduled_task_occurrences"));
     occurrenceColumns.delete("dispatch_claim_id");
@@ -6666,6 +6672,10 @@ export async function bootstrapRuntimeAccessOnClient(
       GRANT SELECT ON ${schema}.user_app_sandbox_resource_gate TO ${role};
       GRANT SELECT, INSERT ON ${schema}.sandbox_resource_volumes TO ${role};
       GRANT UPDATE(sandbox_resource_generation) ON ${schema}.user_app_feature_settings TO ${quoteIdentifier(context.adminControlRole)}`);
+  }
+  if (await tableExists(client, context.schema, "e2b_resourcefs_grants")) {
+    await client.query(`GRANT SELECT, INSERT ON ${schema}.e2b_resourcefs_grants TO ${role};
+      GRANT UPDATE (revoked_at) ON ${schema}.e2b_resourcefs_grants TO ${role}`);
   }
   if (await tableExists(client, context.schema, "user_app_cloud_drive_gate")) {
     await client.query(`ALTER VIEW ${schema}.user_app_cloud_drive_gate OWNER TO ${quoteIdentifier(context.migratorRole)};

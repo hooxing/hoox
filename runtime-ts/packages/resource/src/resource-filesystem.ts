@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import {
   bytesEqualConstantTime,
+  canonicalJson,
   type ResourceId,
   type ResourceVersionId,
   type TenantId,
@@ -323,11 +324,14 @@ export interface ScopedResourceVolumeAccess {
 }
 
 export const SCOPED_RESOURCE_VOLUME_NAME_PATTERN = /^rfs3-[0-9a-f]{64}$/u;
+export const E2B_RESOURCE_GRANT_NAME_PATTERN = /^rfs4-[0-9a-f]{64}$/u;
+const E2B_RESOURCE_GRANT_TTL_MS = 120_000;
 
 export type ResourceFilesystemCapability =
   | SandboxResourceFilesystemCapability
   | HostVolumeResourceFilesystemCapability
-  | { readonly kind: "scoped_host_volume"; readonly name: string };
+  | { readonly kind: "scoped_host_volume"; readonly name: string }
+  | { readonly kind: "e2b_egress"; readonly name: string; readonly expiresAt: number };
 
 export interface ResourceFilesystemCapabilityCodec {
   issue(input: {
@@ -337,6 +341,7 @@ export interface ResourceFilesystemCapabilityCodec {
   }): string;
   issueHostVolume(input: { readonly tenantId: TenantId }): string;
   issueScopedHostVolume(input: { readonly name: string }): string;
+  issueE2BEgress(input: { readonly name: string }): string;
   verify(token: string): ResourceFilesystemCapability | undefined;
 }
 
@@ -415,6 +420,18 @@ export function createResourceFilesystemCapabilityCodec(input: {
       const body = Buffer.from(JSON.stringify({ v: 3, name }), "utf8").toString("base64url");
       return `${body}.${sign(body).toString("base64url")}`;
     },
+    issueE2BEgress({ name }) {
+      resourceInvariant(
+        E2B_RESOURCE_GRANT_NAME_PATTERN.test(name),
+        "INVALID_REQUEST",
+        "E2B ResourceFS 授权名无效",
+      );
+      const body = Buffer.from(
+        canonicalJson({ v: 4, name, expiresAt: now() + E2B_RESOURCE_GRANT_TTL_MS }),
+        "utf8",
+      ).toString("base64url");
+      return `${body}.${sign(body).toString("base64url")}`;
+    },
     verify(token: string) {
       if (token.length > 2_048 || !CAPABILITY_PATTERN.test(token)) return undefined;
       const [body, rawSignature] = token.split(".");
@@ -448,6 +465,21 @@ export function createResourceFilesystemCapabilityCodec(input: {
           SCOPED_RESOURCE_VOLUME_NAME_PATTERN.test(record.name)
         ) {
           return Object.freeze({ kind: "scoped_host_volume" as const, name: record.name });
+        }
+        if (
+          Object.keys(record).length === 3 &&
+          record.v === 4 &&
+          typeof record.name === "string" &&
+          E2B_RESOURCE_GRANT_NAME_PATTERN.test(record.name) &&
+          typeof record.expiresAt === "number" &&
+          Number.isSafeInteger(record.expiresAt) &&
+          record.expiresAt > now()
+        ) {
+          return Object.freeze({
+            kind: "e2b_egress" as const,
+            name: record.name,
+            expiresAt: record.expiresAt,
+          });
         }
       }
       if (!isHostVolumeCapabilityPayload(payload)) return undefined;

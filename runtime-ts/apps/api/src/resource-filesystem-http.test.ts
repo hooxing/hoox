@@ -90,6 +90,47 @@ describe("Resource WebDAV HTTP 边界", () => {
     await fixture.app.close();
   });
 
+  it("E2B 出站能力只启用授权目录，拒绝本地附件别名、撤销后的请求和过期令牌", async () => {
+    let projected: (ScopedResourceVolumeAccess & { skillCenter: boolean }) | undefined = {
+      tenantId: tenant,
+      threadId: "thread-history-test",
+      cloudDrive: true,
+      historyEnabled: true,
+      skillCenter: false,
+    };
+    const fixture = await appFixture(undefined, undefined, undefined, 0, async () => projected);
+    const prefix = "/v1/resource-filesystem";
+    const url = `${prefix}/${file.resourceId}/${file.versionId}/${encodeURIComponent(file.name)}`;
+    const request = (path: string, method: "GET" | "HEAD" = "GET") =>
+      fixture.app.inject({
+        method,
+        url: path,
+        headers: { authorization: `Bearer ${fixture.egressToken}` },
+      });
+    try {
+      expect((await request(url)).statusCode).toBe(200);
+      expect(
+        (await request(`${prefix}/.thread-files/thread-history-test/files/a.txt`)).statusCode,
+      ).toBe(404);
+      expect((await request(`${prefix}/skills/code-review/1.2.3/SKILL.md`)).statusCode).toBe(403);
+      if (projected !== undefined)
+        projected = { ...projected, cloudDrive: false, skillCenter: true };
+      expect((await request(url)).statusCode).toBe(403);
+      expect(
+        (await request(`${prefix}/skills/code-review/1.2.3/SKILL.md`, "HEAD")).statusCode,
+      ).toBe(200);
+      const active = projected;
+      projected = undefined;
+      expect((await request(url)).statusCode).toBe(403);
+      projected = active;
+      fixture.expire();
+      expect((await request(url)).statusCode).toBe(401);
+      expect(fixture.getBytes).toHaveBeenCalledOnce();
+    } finally {
+      await fixture.app.close();
+    }
+  });
+
   it("Cubelet host-volume capability 使用相同 Tenant 目录但不要求 Sandbox TTL", async () => {
     const fixture = await appFixture();
     const response = await fixture.app.inject({
@@ -387,10 +428,14 @@ async function appFixture(
   readFeaturePolicy?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>,
   resolveVolume?: (name: string) => Promise<ScopedResourceVolumeAccess | undefined>,
   extraAttachments = 0,
+  resolveE2BEgress?: (
+    name: string,
+  ) => Promise<(ScopedResourceVolumeAccess & { skillCenter: boolean }) | undefined>,
 ) {
+  let time = 1_000;
   const capabilities = createResourceFilesystemCapabilityCodec({
     secret: "resource-filesystem-http-test-key-32-bytes",
-    now: () => 1_000,
+    now: () => time,
   });
   const catalog: ResourceFilesystemCatalog = {
     list: vi.fn(async () => [file]),
@@ -474,10 +519,13 @@ async function appFixture(
     catalog,
     blobs,
     capabilities,
-    ...(resolveVolume === undefined
+    ...(resolveVolume === undefined && resolveE2BEgress === undefined
       ? {}
       : {
-          scopedVolume: { resolve: resolveVolume },
+          scopedVolume: {
+            resolve: resolveVolume ?? (async () => undefined),
+            ...(resolveE2BEgress === undefined ? {} : { resolveE2BEgress }),
+          },
           currentFiles: {
             resolveCurrentThreadFile: async (input) => catalog.resolve(input),
             listCurrentThreadFiles: async () => [
@@ -505,6 +553,10 @@ async function appFixture(
     app,
     getBytes,
     readSkill,
+    egressToken: capabilities.issueE2BEgress({ name: `rfs4-${"b".repeat(64)}` }),
+    expire: () => {
+      time += 120_000;
+    },
     token: capabilities.issue({
       tenantId: tenant,
       sandboxId: "sandbox-resource-http",

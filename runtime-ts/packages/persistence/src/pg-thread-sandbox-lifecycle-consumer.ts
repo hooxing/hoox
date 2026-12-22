@@ -77,6 +77,55 @@ export class PgThreadSandboxLifecycleConsumerStore {
           );
         }
 
+        // 授权行失效立即阻断 DAV。轮询负责收尾，有活跃 lease 的旧 guest 也须终止。
+        const revokedGrant = await client.query<{
+          session_id: string;
+          generation: string;
+          provider_sandbox_id: string;
+          state: "running" | "paused";
+        }>(
+          `SELECT session.session_id,session.generation::text,session.provider_sandbox_id,session.state
+             FROM thread_sandbox_sessions session
+             JOIN e2b_resourcefs_grants grant_row USING (tenant_id,session_id)
+             JOIN tenants tenant ON tenant.id=session.tenant_id
+             CROSS JOIN user_app_sandbox_resource_gate gate
+             CROSS JOIN public_user_app_features features
+            WHERE session.tenant_id=$1 AND session.provider_key='e2b' AND session.state IN ('running','paused')
+              AND (grant_row.revoked_at IS NOT NULL OR grant_row.generation<>gate.generation
+                   OR (tenant.kind='team' AND NOT features.teams))
+            ORDER BY session.created_at,session.session_id
+            FOR UPDATE OF session SKIP LOCKED LIMIT 1`,
+          [input.tenantId],
+        );
+        const revoked = revokedGrant.rows[0];
+        if (revoked !== undefined) {
+          const effectId = `sandbox-effect-${randomUUID()}`;
+          const operationId = `resource-policy/${revoked.session_id}/${revoked.generation}`;
+          await client.query(
+            `INSERT INTO sandbox_lifecycle_effects(
+               tenant_id,effect_id,operation_id,request_digest,session_id,generation,
+               effect_kind,state,provider_key,provider_sandbox_id,expected_session_state
+             ) VALUES ($1,$2,$3,$4,$5,$6,'terminate','pending','e2b',$7,$8)`,
+            [
+              input.tenantId,
+              effectId,
+              operationId,
+              digestCanonical({ operationId }),
+              revoked.session_id,
+              Number(revoked.generation),
+              revoked.provider_sandbox_id,
+              revoked.state,
+            ],
+          );
+          await client.query(
+            `UPDATE thread_sandbox_sessions
+                SET state='unknown',current_effect_id=$4,paused_at=NULL,retention_expires_at=NULL,
+                    updated_at=clock_timestamp()
+              WHERE tenant_id=$1 AND session_id=$2 AND generation=$3`,
+            [input.tenantId, revoked.session_id, Number(revoked.generation), effectId],
+          );
+        }
+
         if (this.retentionSchedulerEnabled) {
           const expired = await client.query<{
             session_id: string;

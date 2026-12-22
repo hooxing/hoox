@@ -125,6 +125,7 @@ const routes = Object.fromEntries(
                 .content,
             )[0],
             owner: operation["x-hoox-route-owner"],
+            ...(!operation.security?.length && operation.security ? { anonymous: true } : {}),
           }
         : {}),
     },

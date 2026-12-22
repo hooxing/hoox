@@ -1,3 +1,4 @@
+import { adminCliLogin } from "./admin-cli-login.js";
 import { evaluationRedesignRoutes } from "./admin-evaluation-redesign.js";
 import { adminRunScreeningPath } from "./admin-run-screening.js";
 
@@ -13,6 +14,7 @@ const toolDraft = `${tools}/mcp-drafts/:draftId`;
 const skillSubmissions = "/v1/admin/skill-submissions";
 
 type OperationOptions = {
+  readonly anonymous?: true;
   readonly owner?: "runtime";
   readonly idempotency?: "required" | "exceptDryRun";
   readonly responseType?: "application/yaml";
@@ -43,6 +45,10 @@ const created = { ...keyed, success: [201] } as const;
 
 // 路由上的 Fastify Schema 提供请求和响应约束，此目录提供稳定的操作名与委托权限。
 export const adminOperations = {
+  startCliLogin: operation("POST", `${adminCliLogin.base}/start`, "", { anonymous: true }),
+  inspectCliLogin: operation("POST", `${adminCliLogin.base}/inspect`, "administrator:session"),
+  approveCliLogin: operation("POST", `${adminCliLogin.base}/approve`, "administrator:session"),
+  redeemCliLogin: operation("POST", `${adminCliLogin.base}/redeem`, "", { anonymous: true }),
   getAgentAccess: operation("GET", `${control}/agent-access`, "agent-config:read"),
   listAgentDefinitions: operation("GET", agents, "agent-config:read"),
   listAgentRevisions: operation("GET", `${agent}/revisions`, "agent-config:read"),

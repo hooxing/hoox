@@ -11,6 +11,199 @@
     }
   ],
   "paths": {
+    "/v1/admin/control/cli-login/start": {
+      "post": {
+        "operationId": "startCliLogin",
+        "security": [],
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["name", "proofHash"],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "type": "string"
+                  },
+                  "proofHash": {
+                    "pattern": "^[a-f0-9]{64}$",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_49df67c695505b4f"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/cli-login/inspect": {
+      "post": {
+        "operationId": "inspectCliLogin",
+        "x-hoox-permission": "administrator:session",
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["code"],
+                "properties": {
+                  "code": {
+                    "pattern": "^[A-HJ-NP-Z2-9]{8}$",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_72e7c6c26341a2a4"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/cli-login/approve": {
+      "post": {
+        "operationId": "approveCliLogin",
+        "x-hoox-permission": "administrator:session",
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["code", "writeAccess"],
+                "properties": {
+                  "code": {
+                    "pattern": "^[A-HJ-NP-Z2-9]{8}$",
+                    "type": "string"
+                  },
+                  "writeAccess": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_9c5905ec93ff7ca9"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/cli-login/redeem": {
+      "post": {
+        "operationId": "redeemCliLogin",
+        "security": [],
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["token"],
+                "properties": {
+                  "token": {
+                    "pattern": "^hoox_at_[A-Za-z0-9_-]{43}$",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_0894b011dca2336d"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/control/agent-access": {
       "get": {
         "operationId": "getAgentAccess",
@@ -5063,36 +5256,24 @@
       }
     },
     "schemas": {
-      "Schema_2007b58fad42ccce": {
+      "Schema_49df67c695505b4f": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["version", "requestId", "data"],
+        "required": ["code", "expiresAt", "intervalSeconds"],
         "properties": {
-          "version": {
-            "const": "v1",
+          "code": {
+            "pattern": "^[A-HJ-NP-Z2-9]{8}$",
             "type": "string"
           },
-          "requestId": {
-            "minLength": 3,
-            "maxLength": 128,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+          "expiresAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
             "type": "string"
           },
-          "data": {
-            "additionalProperties": false,
-            "type": "object",
-            "required": ["canRead", "canWrite", "canPublish"],
-            "properties": {
-              "canRead": {
-                "type": "boolean"
-              },
-              "canWrite": {
-                "type": "boolean"
-              },
-              "canPublish": {
-                "type": "boolean"
-              }
-            }
+          "intervalSeconds": {
+            "minimum": 1,
+            "maximum": 10,
+            "type": "integer"
           }
         }
       },
@@ -5247,6 +5428,171 @@
                   "maxLength": 500,
                   "type": "string"
                 }
+              }
+            }
+          }
+        }
+      },
+      "Schema_72e7c6c26341a2a4": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["name", "expiresAt"],
+            "properties": {
+              "name": {
+                "minLength": 1,
+                "maxLength": 120,
+                "type": "string"
+              },
+              "expiresAt": {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+                "format": "hoox-iso-utc-timestamp-v1",
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Schema_9c5905ec93ff7ca9": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["authorized"],
+            "properties": {
+              "authorized": {
+                "const": true,
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "Schema_0894b011dca2336d": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": {
+                    "const": "pending",
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": {
+                    "const": "slow_down",
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["status"],
+                "properties": {
+                  "status": {
+                    "const": "expired",
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["status", "expiresAt"],
+                "properties": {
+                  "status": {
+                    "const": "authorized",
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+                    "format": "hoox-iso-utc-timestamp-v1",
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "Schema_2007b58fad42ccce": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["canRead", "canWrite", "canPublish"],
+            "properties": {
+              "canRead": {
+                "type": "boolean"
+              },
+              "canWrite": {
+                "type": "boolean"
+              },
+              "canPublish": {
+                "type": "boolean"
               }
             }
           }

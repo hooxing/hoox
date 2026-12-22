@@ -142,6 +142,7 @@ import {
   registerEvaluationRedesignRoutes,
 } from "./evaluation-redesign-routes.js";
 import { EXTERNAL_TOOL_ROUTE_PREFIX, registerExternalToolRoutes } from "./external-tool-routes.js";
+import { registerCliLoginRoutes } from "./cli-login-routes.js";
 import type { IdentityAdminService } from "./identity-configuration.js";
 import { type IntegrationAdminPort, registerIntegrationRoutes } from "./integration-routes.js";
 import type { PiModelCatalogPort } from "./pi-model-catalog.js";
@@ -968,6 +969,7 @@ export function createAdminControlApiApp(
     },
   );
   if (dependencies.accessTokens !== undefined) {
+    registerCliLoginRoutes(app, dependencies.accessTokens, requireAdministrator, requireJson);
     app.get<{
       Querystring: {
         status?: "active" | "expired" | "revoked";

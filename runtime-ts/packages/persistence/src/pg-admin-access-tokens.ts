@@ -1,6 +1,8 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { bytesEqualConstantTime } from "@hoox/domain";
-import type { Pool, QueryResultRow } from "pg";
+import type { AdminCliLoginStatus } from "@hoox/protocol";
+import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { resolveControlOperatorRole } from "./control-transaction.js";
 import { withTransaction } from "./postgres.js";
 
 export type AdminAccessTokenScope = "agent-config:read" | "agent-config:write";
@@ -51,6 +53,24 @@ interface TokenRow extends QueryResultRow {
 const prefix = "hoox_at_";
 const tokenPattern = /^hoox_at_[A-Za-z0-9_-]{43}$/u;
 const day = 86_400_000;
+const cliRequestLifetimeMs = 10 * 60_000;
+const cliCredentialLifetimeMs = 8 * 60 * 60_000;
+const cliPollIntervalSeconds = 2;
+const cliCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+interface CliLoginRow {
+  readonly verification_code: string;
+  readonly name: string;
+  readonly expires_at: Date | string;
+  readonly last_polled_at: Date | string | null;
+  readonly approved_by: string | null;
+  readonly write_access: boolean | null;
+  readonly redeemed_token_id: string | null;
+}
+
+function cliProofHash(token: string): Buffer {
+  return createHash("sha256").update(token, "utf8").digest();
+}
 export class AdminAccessTokenQuotaError extends Error {
   constructor() {
     super("ADMIN_ACCESS_TOKEN_QUOTA_EXCEEDED");
@@ -101,48 +121,184 @@ export class PgAdminAccessTokenRepository {
       throw new TypeError("INVALID_TOKEN_EXPIRATION");
     }
     const token = `${prefix}${randomBytes(32).toString("base64url")}`;
+    const accessToken = await withTransaction(this.pool, (client) =>
+      this.issue(client, creatorUserId, token, name, scopes, now, expiresAt),
+    );
+    return { token, accessToken };
+  }
+
+  private async issue(
+    client: PoolClient,
+    creatorUserId: string,
+    token: string,
+    name: string,
+    scopes: readonly AdminAccessTokenScope[],
+    now: Date,
+    expiresAt: Date,
+  ): Promise<AdminAccessTokenSummary> {
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('hoox_admin_access_token_quota',0))",
+    );
+    const counts = await client.query<{
+      readonly creator_count: string;
+      readonly global_count: string;
+    }>(
+      `SELECT count(*) FILTER (WHERE created_by=$1)::text AS creator_count,
+              count(*)::text AS global_count
+         FROM admin_access_tokens
+        WHERE revoked_at IS NULL AND expires_at > $2`,
+      [creatorUserId, now],
+    );
+    if (
+      Number(counts.rows[0]?.creator_count ?? 0) >= this.quotas.perCreator ||
+      Number(counts.rows[0]?.global_count ?? 0) >= this.quotas.global
+    ) {
+      throw new AdminAccessTokenQuotaError();
+    }
     const salt = randomBytes(16);
-    const id = randomUUID();
-    const result = await withTransaction(this.pool, async (client) => {
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('hoox_admin_access_token_quota',0))",
-      );
-      const counts = await client.query<{
-        readonly creator_count: string;
-        readonly global_count: string;
-      }>(
-        `SELECT count(*) FILTER (WHERE created_by=$1)::text AS creator_count,
-                count(*)::text AS global_count
-           FROM admin_access_tokens
-          WHERE revoked_at IS NULL AND expires_at > $2`,
-        [creatorUserId, now],
-      );
-      const creatorCount = Number(counts.rows[0]?.creator_count ?? 0);
-      const globalCount = Number(counts.rows[0]?.global_count ?? 0);
-      if (creatorCount >= this.quotas.perCreator || globalCount >= this.quotas.global) {
-        throw new AdminAccessTokenQuotaError();
-      }
-      return await client.query<TokenRow>(
-        `INSERT INTO admin_access_tokens
-           (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at`,
-        [
-          id,
-          name,
-          scopes,
-          creatorUserId,
-          token.slice(0, 16),
-          salt,
-          hashToken(salt, token),
-          now,
-          expiresAt,
-        ],
-      );
-    });
+    const result = await client.query<TokenRow>(
+      `INSERT INTO admin_access_tokens
+         (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at`,
+      [
+        randomUUID(),
+        name,
+        scopes,
+        creatorUserId,
+        token.slice(0, 16),
+        salt,
+        hashToken(salt, token),
+        now,
+        expiresAt,
+      ],
+    );
     const row = result.rows[0];
     if (!row) throw new Error("ADMIN_ACCESS_TOKEN_CREATE_FAILED");
-    return { token, accessToken: summarize(row) };
+    return summarize(row);
+  }
+
+  async startCliLogin(proofHash: string, name: string) {
+    const now = this.now();
+    const proof = Buffer.from(proofHash, "hex");
+    const expiresAt = new Date(now.valueOf() + cliRequestLifetimeMs);
+    return withTransaction(this.pool, async (client) => {
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('hoox_admin_cli_login_quota',0))",
+      );
+      await client.query("DELETE FROM admin_cli_login_requests WHERE expires_at <= $1", [now]);
+      const existing = await client.query<CliLoginRow>(
+        "SELECT verification_code,expires_at FROM admin_cli_login_requests WHERE proof_hash=$1",
+        [proof],
+      );
+      let row = existing.rows[0];
+      if (!row) {
+        const count = await client.query<{ total: string }>(
+          "SELECT count(*)::text AS total FROM admin_cli_login_requests",
+        );
+        if (Number(count.rows[0]?.total) >= 1000) throw new AdminAccessTokenQuotaError();
+        const code = Array.from(
+          { length: 8 },
+          () => cliCodeAlphabet[randomInt(cliCodeAlphabet.length)],
+        ).join("");
+        const inserted = await client.query<CliLoginRow>(
+          `INSERT INTO admin_cli_login_requests(proof_hash,verification_code,name,created_at,expires_at)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT(verification_code) DO NOTHING
+            RETURNING verification_code,expires_at`,
+          [proof, code, name.trim(), now, expiresAt],
+        );
+        row = inserted.rows[0];
+      }
+      if (!row) throw new AdminAccessTokenQuotaError();
+      return {
+        code: row.verification_code,
+        expiresAt: new Date(row.expires_at).toISOString(),
+        intervalSeconds: cliPollIntervalSeconds,
+      };
+    });
+  }
+
+  async readCliLogin(code: string) {
+    const result = await this.pool.query<CliLoginRow>(
+      `SELECT name,expires_at FROM admin_cli_login_requests
+        WHERE verification_code=$1 AND expires_at > $2 AND approved_by IS NULL`,
+      [code, this.now()],
+    );
+    const row = result.rows[0];
+    return row && { name: row.name, expiresAt: new Date(row.expires_at).toISOString() };
+  }
+
+  async approveCliLogin(actor: string, code: string, writeAccess: boolean) {
+    const now = this.now();
+    return withTransaction(this.pool, async (client) => {
+      if ((await resolveControlOperatorRole(client, actor)) !== "admin") return false;
+      const result = await client.query(
+        `UPDATE admin_cli_login_requests SET approved_by=$1,approved_at=$3,write_access=$4
+          WHERE verification_code=$2 AND expires_at > $3 AND approved_by IS NULL`,
+        [actor, code, now, writeAccess],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async redeemCliLogin(token: string): Promise<AdminCliLoginStatus> {
+    return withTransaction(this.pool, async (client) => {
+      const now = this.now();
+      const proof = cliProofHash(token);
+      const result = await client.query<CliLoginRow>(
+        `SELECT expires_at,last_polled_at,approved_by,write_access,redeemed_token_id,name
+          FROM admin_cli_login_requests WHERE proof_hash=$1 FOR UPDATE`,
+        [proof],
+      );
+      const row = result.rows[0];
+      if (!row || new Date(row.expires_at) <= now) return { status: "expired" };
+      if (
+        row.last_polled_at !== null &&
+        now.valueOf() - new Date(row.last_polled_at).valueOf() < cliPollIntervalSeconds * 1_000
+      ) {
+        return { status: "slow_down" };
+      }
+      await client.query(
+        "UPDATE admin_cli_login_requests SET last_polled_at=$2 WHERE proof_hash=$1",
+        [proof, now],
+      );
+      if (!row.approved_by) return { status: "pending" };
+      if ((await resolveControlOperatorRole(client, row.approved_by)) !== "admin")
+        return { status: "expired" };
+      if (row.redeemed_token_id) {
+        const issued = await client.query<{ expires_at: Date | string }>(
+          "SELECT expires_at FROM admin_access_tokens WHERE id=$1 AND revoked_at IS NULL AND expires_at > $2",
+          [row.redeemed_token_id, now],
+        );
+        const previous = issued.rows[0];
+        return previous
+          ? { status: "authorized", expiresAt: new Date(previous.expires_at).toISOString() }
+          : { status: "expired" };
+      }
+      const expiresAt = new Date(now.valueOf() + cliCredentialLifetimeMs);
+      const scopes: AdminAccessTokenScope[] = row.write_access
+        ? ["agent-config:read", "agent-config:write"]
+        : ["agent-config:read"];
+      const credential = await this.issue(
+        client,
+        row.approved_by,
+        token,
+        row.name,
+        scopes,
+        now,
+        expiresAt,
+      );
+      await client.query(
+        "UPDATE admin_cli_login_requests SET redeemed_token_id=$2 WHERE proof_hash=$1",
+        [proof, credential.id],
+      );
+      await client.query(
+        `INSERT INTO admin_access_token_audits(audit_id,token_id,creator_user_id,route,result)
+          VALUES($1,$2,$3,'POST /v1/admin/control/cli-login/redeem','scope_allowed')`,
+        [randomUUID(), credential.id, row.approved_by],
+      );
+      return { status: "authorized", expiresAt: credential.expiresAt };
+    });
   }
 
   async list(options: AdminAccessTokenListOptions = {}): Promise<AdminAccessTokenPage> {

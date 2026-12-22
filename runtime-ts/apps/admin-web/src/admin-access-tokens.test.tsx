@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
 import { App } from "./app.js";
@@ -51,6 +52,8 @@ describe("后台访问令牌", () => {
         items: revoked ? [{ ...accessToken, revokedAt: "2026-11-22T00:00:00Z" }] : [accessToken],
         nextCursor: null,
       })),
+      inspectCliLogin: vi.fn(),
+      approveCliLogin: vi.fn(),
       createAccessToken: vi.fn(async () => ({ token, accessToken })),
       revokeAccessToken: vi.fn(async () => {
         revoked = true;
@@ -58,7 +61,11 @@ describe("后台访问令牌", () => {
       }),
     };
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const root = render(<AdminAccessTokensPage api={api} />);
+    const root = render(
+      <MemoryRouter>
+        <AdminAccessTokensPage api={api} />
+      </MemoryRouter>,
+    );
     await settle();
     enter(field<HTMLInputElement>(root, "名称"), "CI 配置同步");
     await act(async () => {
@@ -83,13 +90,50 @@ describe("后台访问令牌", () => {
     expect(root.textContent).toContain("已撤销");
   });
 
-  it("显示 CLI 参考，并在同一标签中显示作用域勾选框及其文字", async () => {
+  it("明确确认后才授权 CLI，并提示真实对话内容及到期时间", async () => {
     const api: AdminAccessTokenApiContract = {
       listAccessTokens: vi.fn(async () => ({ items: [], nextCursor: null })),
       createAccessToken: vi.fn(),
       revokeAccessToken: vi.fn(),
+      inspectCliLogin: vi.fn(async () => ({
+        name: "开发者电脑",
+        expiresAt: "2027-01-01T00:00:00Z",
+      })),
+      approveCliLogin: vi.fn(async () => ({ authorized: true as const })),
     };
-    const root = render(<AdminAccessTokensPage api={api} />);
+    render(
+      <MemoryRouter initialEntries={["/access-tokens?cli-code=ABCDEFGH"]}>
+        <AdminAccessTokensPage api={api} />
+      </MemoryRouter>,
+    );
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error("缺少命令行授权对话框");
+    expect(dialog.textContent).toContain("ABCDEFGH");
+    expect(dialog.textContent).toContain("终端用户的真实对话");
+    expect(dialog.textContent).toContain("8 小时");
+    expect(api.approveCliLogin).not.toHaveBeenCalled();
+    await act(async () => {
+      button(dialog, "授权 hoox 命令行").click();
+      await settle();
+    });
+    expect(api.approveCliLogin).toHaveBeenCalledWith("ABCDEFGH", true);
+    expect(dialog.textContent).toContain("授权完成");
+  });
+
+  it("显示 CLI 参考，并在同一标签中显示作用域勾选框及其文字", async () => {
+    const api: AdminAccessTokenApiContract = {
+      listAccessTokens: vi.fn(async () => ({ items: [], nextCursor: null })),
+      inspectCliLogin: vi.fn(),
+      approveCliLogin: vi.fn(),
+      createAccessToken: vi.fn(),
+      revokeAccessToken: vi.fn(),
+    };
+    const root = render(
+      <MemoryRouter>
+        <AdminAccessTokensPage api={api} />
+      </MemoryRouter>,
+    );
     await settle();
     expect(root.querySelector('a[href$="/docs/reference/cli.md"]')?.textContent).toBe("CLI 参考");
     const read = field<HTMLInputElement>(root, "Agent 配置读取");
@@ -110,11 +154,17 @@ describe("后台访问令牌", () => {
         items: [{ ...accessToken, expiresAt: new Date(Date.now() + 1_000).toISOString() }],
         nextCursor: null,
       })),
+      inspectCliLogin: vi.fn(),
+      approveCliLogin: vi.fn(),
       createAccessToken: vi.fn(),
       revokeAccessToken: vi.fn(),
     };
     try {
-      const root = render(<AdminAccessTokensPage api={api} />);
+      const root = render(
+        <MemoryRouter>
+          <AdminAccessTokensPage api={api} />
+        </MemoryRouter>,
+      );
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
@@ -137,10 +187,16 @@ describe("后台访问令牌", () => {
             ? { items: [accessToken], nextCursor: "opaque-next-cursor" }
             : { items: [nextToken], nextCursor: null },
       ),
+      inspectCliLogin: vi.fn(),
+      approveCliLogin: vi.fn(),
       createAccessToken: vi.fn(),
       revokeAccessToken: vi.fn(),
     };
-    const root = render(<AdminAccessTokensPage api={api} />);
+    const root = render(
+      <MemoryRouter>
+        <AdminAccessTokensPage api={api} />
+      </MemoryRouter>,
+    );
     await settle();
     await act(async () => {
       button(root, "下一页").click();

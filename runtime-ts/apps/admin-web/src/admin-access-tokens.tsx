@@ -15,6 +15,7 @@ import {
   Typography,
 } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
@@ -23,6 +24,8 @@ import type {
 
 export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenApiContract }) {
   const { t } = useAdminCopy();
+  const [params, setParams] = useSearchParams();
+  const cliCode = params.get("cli-code");
   const formId = useId();
   const [creating, setCreating] = useState(false);
   const [tokens, setTokens] = useState<readonly AdminAccessTokenDto[]>([]);
@@ -34,7 +37,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   const [name, setName] = useState("");
   const [read, setRead] = useState(true);
   const [write, setWrite] = useState(false);
-  const [expiryDays, setExpiryDays] = useState("90");
+  const [expiryHours, setExpiryHours] = useState("8");
   const [oneTimeToken, setOneTimeToken] = useState("");
   const requestSequence = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -93,7 +96,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       const result = await api.createAccessToken({
         name: name.trim(),
         scopes,
-        expiresAt: new Date(Date.now() + Number(expiryDays) * 86_400_000).toISOString(),
+        expiresAt: new Date(Date.now() + Number(expiryHours) * 3_600_000).toISOString(),
       });
       setOneTimeToken(result.token);
       setName("");
@@ -178,13 +181,14 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               {t("tokenValidity")}
               <Select
                 id={`${formId}-expiry`}
-                value={expiryDays}
-                onChange={setExpiryDays}
+                value={expiryHours}
+                onChange={setExpiryHours}
                 options={[
-                  { value: "7", label: t("validDays7") },
-                  { value: "30", label: t("validDays30") },
-                  { value: "60", label: t("validDays60") },
-                  { value: "90", label: t("validDays90Default") },
+                  { value: "8", label: t("cliLoginEightHours") },
+                  { value: "168", label: t("validDays7") },
+                  { value: "720", label: t("validDays30") },
+                  { value: "1440", label: t("validDays60") },
+                  { value: "2160", label: t("validDays90") },
                 ]}
               />
             </label>
@@ -216,6 +220,19 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
         </form>
       </section>
       {error && <Alert type="error" showIcon title={error} />}
+      {cliCode && (
+        <CliLoginAuthorization
+          key={cliCode}
+          code={cliCode}
+          api={api}
+          close={() => {
+            const next = new URLSearchParams(params);
+            next.delete("cli-code");
+            setParams(next, { replace: true });
+            void reload(status, cursors[pageIndex] ?? null);
+          }}
+        />
+      )}
       {oneTimeToken && (
         <Modal
           open
@@ -254,8 +271,13 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             locale={{ emptyText: t("noMatchingTokens") }}
             columns={[
               { title: t("name"), dataIndex: "name" },
-              { title: t("scope"), render: (_, token) => token.scopes.join("、") },
-              { title: t("createdBy"), dataIndex: "createdBy" },
+              {
+                title: t("scope"),
+                render: (_, token) =>
+                  token.scopes.includes("agent-config:write")
+                    ? t("agentConfigurationWriteIncludesReading")
+                    : t("agentConfigurationRead"),
+              },
               {
                 title: t("createdAt"),
                 render: (_, token) => <PlatformDate value={token.createdAt} />,
@@ -314,5 +336,101 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
         </Space>
       </Card>
     </section>
+  );
+}
+
+function CliLoginAuthorization({
+  code,
+  api,
+  close,
+}: {
+  readonly code: string;
+  readonly api: AdminAccessTokenApiContract;
+  readonly close: () => void;
+}) {
+  const { t } = useAdminCopy();
+  const [request, setRequest] =
+    useState<Awaited<ReturnType<AdminAccessTokenApiContract["inspectCliLogin"]>>>();
+  const [writeAccess, setWriteAccess] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
+  useEffect(() => {
+    if (!/^[A-HJ-NP-Z2-9]{8}$/u.test(code)) {
+      setFailed(true);
+      return;
+    }
+    let active = true;
+    void api.inspectCliLogin(code).then(
+      (result) => {
+        if (active) setRequest(result);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, code]);
+  async function authorize() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await api.approveCliLogin(code, writeAccess);
+      setAuthorized(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      open
+      title={t("cliLoginAuthorize")}
+      onCancel={close}
+      footer={[
+        <Button key="close" onClick={close}>
+          {authorized ? t("close") : t("cancel")}
+        </Button>,
+        !authorized && (
+          <Button
+            key="authorize"
+            type="primary"
+            disabled={!request || failed}
+            loading={busy}
+            onClick={() => void authorize()}
+          >
+            {t("cliLoginAuthorize")}
+          </Button>
+        ),
+      ]}
+    >
+      {authorized ? (
+        <Alert type="success" showIcon title={t("cliLoginAuthorized")} />
+      ) : (
+        <Space orientation="vertical">
+          <p>{t("cliLoginMatchCode", code)}</p>
+          {request && (
+            <>
+              <h3>{request.name}</h3>
+              <p>
+                {t("cliLoginRequestExpires")} <PlatformDate value={request.expiresAt} />
+              </p>
+              <p>{t("cliLoginCredentialInfo")}</p>
+              <Checkbox
+                checked={writeAccess}
+                onChange={(event) => setWriteAccess(event.target.checked)}
+              >
+                {t("agentConfigurationWriteIncludesReading")}
+              </Checkbox>
+              <Alert type="info" showIcon title={t("cliLoginConversationNotice")} />
+            </>
+          )}
+          {failed && <Alert type="error" showIcon title={t("cliLoginUnavailable")} />}
+        </Space>
+      )}
+    </Modal>
   );
 }

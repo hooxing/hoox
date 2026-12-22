@@ -29,6 +29,10 @@
       "types": "./src/cli-files.ts",
       "default": "./dist/cli-files.js"
     },
+    "./cli-browser": {
+      "types": "./src/cli-browser.ts",
+      "default": "./dist/cli-browser.js"
+    },
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"

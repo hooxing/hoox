@@ -143,7 +143,17 @@ export const en = {
   validDays7: "7 days",
   validDays30: "30 days",
   validDays60: "60 days",
-  validDays90Default: "90 days (default)",
+  validDays90: "90 days",
+  cliLoginEightHours: "8 hours (default)",
+  cliLoginAuthorize: "Authorize the hoox CLI",
+  cliLoginMatchCode: "Confirm that your terminal is waiting for code {1}.",
+  cliLoginRequestExpires: "This authorization request expires at",
+  cliLoginCredentialInfo:
+    "The credential expires 8 hours after CLI sign-in. You can revoke it on this page.",
+  cliLoginConversationNotice:
+    "If you grant access to run content, the CLI receives real end-user conversations. Reads are audited.",
+  cliLoginUnavailable: "This request cannot be authorized. Run hoox login again in your terminal.",
+  cliLoginAuthorized: "Authorized. Return to your terminal to continue.",
   scope: "Scope",
   agentConfigurationRead: "Read agent configuration",
   agentConfigurationWriteIncludesReading: "Write agent configuration (includes read access)",

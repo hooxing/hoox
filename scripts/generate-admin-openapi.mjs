@@ -33,6 +33,7 @@ const unusedPort = new Proxy(
 );
 const admin = createAdminControlApiApp(
   {
+    accessTokens: unusedPort,
     agents: unusedPort,
     auth: unusedPort,
     control: {},
@@ -158,7 +159,7 @@ for (const [operationId, operation] of Object.entries(adminOperations)) {
   paths[path] ??= {};
   paths[path][operation.method.toLowerCase()] = {
     operationId,
-    "x-hoox-permission": operation.permission,
+    ...(operation.anonymous ? { security: [] } : { "x-hoox-permission": operation.permission }),
     "x-hoox-route-owner": operation.owner ?? "admin",
     ...(operation.owner === "runtime" ? { servers: [{ url: "/api" }] } : {}),
     ...(baseParameters.length > 0 ? { parameters: baseParameters } : {}),

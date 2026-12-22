@@ -1,5 +1,6 @@
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { CopyIdButton } from "./identifier.js";
+import { AgentCliControls } from "./agent-cli-controls.js";
 import { displayError, operationDetail } from "./admin-error-message.js";
 import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { createPortal } from "react-dom";
@@ -207,6 +208,7 @@ type AgentDefinitionsPageProps = {
         readonly initialTab?: AgentDetailLinkTab | undefined;
         readonly initialRevisionId?: string | undefined;
         readonly initialOpenRestore?: boolean | undefined;
+        readonly cliPublication?: { id: string; close(): void } | undefined;
       };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
@@ -567,6 +569,7 @@ function SessionAgentDefinitionsPage({
           initialTab={destination.initialTab}
           initialRevisionId={destination.initialRevisionId}
           initialOpenRestore={destination.initialOpenRestore}
+          cliPublication={destination.cliPublication}
           canManage={canManage}
           defaultHarnessPrompt={defaultHarnessPrompt}
           defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
@@ -1355,6 +1358,7 @@ function AgentHistory({
   initialTab,
   initialRevisionId,
   initialOpenRestore,
+  cliPublication,
   canManage,
   defaultHarnessPrompt,
   defaultModelSummary,
@@ -1394,6 +1398,7 @@ function AgentHistory({
   readonly initialTab?: AgentDetailLinkTab | undefined;
   readonly initialRevisionId?: string | undefined;
   readonly initialOpenRestore?: boolean | undefined;
+  readonly cliPublication?: { id: string; close(): void } | undefined;
   readonly canManage: boolean;
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
@@ -2055,6 +2060,17 @@ function AgentHistory({
         </div>
         {canManage && !isEditing && (
           <Space wrap className="agent-head-actions">
+            {(api.readAgentCliOwnership || cliPublication) && (
+              <AgentCliControls
+                api={api}
+                id={id}
+                generation={definition.generation}
+                sessionScope={permissionScope}
+                publication={cliPublication}
+                writeLocked={baselineLocked}
+                onChanged={refreshDetail}
+              />
+            )}
             {isRevoked ? (
               <Button
                 type="primary"

@@ -119,12 +119,14 @@ export function registerEvaluationRedesignRoutes(
   app: FastifyInstance,
   ports: {
     evaluations?: IndependentEvaluationAdminPort;
-    agents?: Pick<AgentDefinitionAdminRepositoryPort, "publish">;
+    agents?: Pick<AgentDefinitionAdminRepositoryPort, "publish" | "publishCli">;
   },
   helpers: {
     actor(request: FastifyRequest): Promise<string>;
     requireJson(request: FastifyRequest): void;
     cliWorkspace?(request: FastifyRequest): string | undefined;
+    cliTokenId?(request: FastifyRequest): string | undefined;
+    adminWebUrl?: string;
   },
 ) {
   void app.register(async (scoped) => {
@@ -250,15 +252,29 @@ export function registerEvaluationRedesignRoutes(
     }
     const agents = ports.agents;
     if (agents) {
-      route("publishRevision", (actor, { params, headers, body }, _reply, request) => {
+      route("publishRevision", async (actor, { params, headers, body }, _reply, request) => {
         const cliWorkspaceId = helpers.cliWorkspace?.(request);
-        return agents.publish({
+        const tokenId = helpers.cliTokenId?.(request);
+        const command = {
           ...params,
           ...body,
           actorUserId: actor,
           idempotencyKey: headers["idempotency-key"],
           ...(cliWorkspaceId === undefined ? {} : { cliWorkspaceId }),
-        });
+        };
+        if (
+          cliWorkspaceId === undefined ||
+          tokenId === undefined ||
+          agents.publishCli === undefined
+        )
+          return agents.publish(command);
+        const result = await agents.publishCli({ ...command, cliWorkspaceId, tokenId });
+        if (result.status !== "pending_confirmation") return result;
+        const path = `agent-definitions/${encodeURIComponent(params.definitionId)}`;
+        return {
+          status: "pending_confirmation",
+          confirmationUrl: `${helpers.adminWebUrl ?? "/admin/"}${path}?confirmPublication=${encodeURIComponent(result.requestId)}`,
+        } as const;
       });
     }
     const repo = ports.evaluations;

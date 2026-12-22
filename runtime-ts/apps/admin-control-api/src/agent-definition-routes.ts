@@ -15,6 +15,7 @@ import {
   AdminAgentGenerationSchema,
   AdminAgentRevisionHistorySchema,
   adminOperations,
+  AgentCliOwnershipSchema,
   type AdminCreateAgentDefinition,
   AdminCreateAgentDefinitionSchema,
   type AdminRestoreAgentDefinition,
@@ -29,6 +30,7 @@ import {
   AgentDefinitionDtoSchema,
   AgentDefinitionResponseSchema,
   AgentRevisionDtoSchema,
+  CliAgentPublishRequestSchema,
   createAdminAgentDefinitionStateError,
   IdSchema,
   parseAgentConfiguration,
@@ -44,6 +46,7 @@ const definitionPath = Type.Object({ definitionId: IdSchema }, strict);
 const revisionPath = Type.Object({ definitionId: IdSchema, revisionId: IdSchema }, strict);
 type DefinitionPath = { definitionId: string };
 type RevisionPath = DefinitionPath & { revisionId: string };
+type CliPublicationPath = DefinitionPath & { requestId: string };
 type ImportPath = { definitionId?: string };
 type ImportBody = { yaml: string; dryRun: boolean; expectedGeneration?: number };
 
@@ -52,6 +55,7 @@ export function registerAgentDefinitionRoutes(
   agents: AgentDefinitionAdminRepositoryPort,
   helpers: {
     actor: (request: FastifyRequest) => Promise<string>;
+    administrator: (request: FastifyRequest) => Promise<string>;
     cliWorkspace?: (request: FastifyRequest) => string | undefined;
     success: (request: FastifyRequest, data: unknown) => unknown;
     requireJson: (request: FastifyRequest) => void;
@@ -61,8 +65,16 @@ export function registerAgentDefinitionRoutes(
     responseSchemas: (schema: object) => object;
   },
 ): void {
-  const { actor, success, requireJson, idempotencyKey, notFound, forbidden, responseSchemas } =
-    helpers;
+  const {
+    actor,
+    administrator,
+    success,
+    requireJson,
+    idempotencyKey,
+    notFound,
+    forbidden,
+    responseSchemas,
+  } = helpers;
   const response = (schema: TSchema) => responseSchemas(successEnvelopeSchema(schema));
   const json = async (request: FastifyRequest) => requireJson(request);
   const command = async (request: FastifyRequest) => ({
@@ -74,6 +86,73 @@ export function registerAgentDefinitionRoutes(
     const id = helpers.cliWorkspace?.(request);
     return id === undefined ? {} : { cliWorkspaceId: id };
   };
+  const publicationPath = `${base}/:definitionId/cli-publications/:requestId`;
+  const publicationParams = Type.Object({ definitionId: IdSchema, requestId: IdSchema }, strict);
+  app.get<{ Params: CliPublicationPath }>(
+    publicationPath,
+    { schema: { params: publicationParams, response: response(CliAgentPublishRequestSchema) } },
+    async (request, reply) => {
+      const user = await administrator(request);
+      if (!agents.inspectCliPublication) return notFound();
+      reply.header("Cache-Control", "no-store");
+      const { definitionId, requestId } = request.params;
+      return success(request, await agents.inspectCliPublication(user, definitionId, requestId));
+    },
+  );
+  app.post<{ Params: CliPublicationPath }>(
+    publicationPath,
+    {
+      preValidation: json,
+      schema: {
+        params: publicationParams,
+        body: Type.Object({}, strict),
+        response: response(AgentDefinitionDtoSchema),
+      },
+    },
+    async (request) => {
+      const user = await administrator(request);
+      if (!agents.confirmCliPublication) return notFound();
+      const { definitionId, requestId } = request.params;
+      return success(request, await agents.confirmCliPublication(user, definitionId, requestId));
+    },
+  );
+  app.get<{ Params: DefinitionPath }>(
+    `${base}/:definitionId/cli-ownership`,
+    { schema: { params: definitionPath, response: response(AgentCliOwnershipSchema) } },
+    async (request, reply) => {
+      const user = await administrator(request);
+      if (!agents.readCliOwnership) return notFound();
+      reply.header("Cache-Control", "no-store");
+      return success(request, await agents.readCliOwnership(user, request.params.definitionId));
+    },
+  );
+  app.put<{ Params: DefinitionPath; Body: AdminAgentGeneration & { assigned: boolean } }>(
+    `${base}/:definitionId/cli-ownership`,
+    {
+      preValidation: json,
+      schema: {
+        params: definitionPath,
+        body: Type.Composite(
+          [AdminAgentGenerationSchema, Type.Object({ assigned: Type.Boolean() })],
+          strict,
+        ),
+        response: response(AgentDefinitionDtoSchema),
+      },
+    },
+    async (request) => {
+      const actorUserId = await administrator(request);
+      if (!agents.saveCliOwnership) return notFound();
+      return success(
+        request,
+        await agents.saveCliOwnership({
+          actorUserId,
+          idempotencyKey: idempotencyKey(request),
+          ...request.params,
+          ...request.body,
+        }),
+      );
+    },
+  );
   app.get(
     base,
     { schema: { response: response(AdminAgentDefinitionListSchema) } },

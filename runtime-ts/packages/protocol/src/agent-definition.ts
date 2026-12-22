@@ -136,6 +136,35 @@ export const AgentDefinitionDtoSchema = Type.Object(
   { ...strict, $id: "v1.AgentDefinitionDto" },
 );
 export type AgentDefinitionDto = Static<typeof AgentDefinitionDtoSchema>;
+
+export const CliAgentPublishPendingSchema = Type.Object(
+  {
+    status: Type.Literal("pending_confirmation"),
+    confirmationUrl: Type.String(),
+  },
+  { additionalProperties: false },
+);
+
+export const CliAgentPublishRequestSchema = Type.Object(
+  {
+    id: IdSchema,
+    definitionId: IdSchema,
+    currentVersion: Type.Integer({ minimum: 1 }),
+    targetVersion: Type.Integer({ minimum: 1 }),
+    displayName: Type.String(),
+    expiresAt: IsoTimestampSchema,
+  },
+  { additionalProperties: false },
+);
+export type CliAgentPublishRequest = Static<typeof CliAgentPublishRequestSchema>;
+
+export const AgentCliOwnershipSchema = Type.Object(
+  {
+    access: Type.Union([Type.Literal("unassigned"), Type.Literal("mine"), Type.Literal("another")]),
+  },
+  { additionalProperties: false },
+);
+export type AgentCliOwnership = Static<typeof AgentCliOwnershipSchema>;
 export const AgentRevisionDtoSchema = Type.Object(
   {
     id: IdSchema,

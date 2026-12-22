@@ -1662,7 +1662,7 @@ function AgentDefinitionsRoute({
 }) {
   const navigate = useNavigate();
   const { definitionId } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const base = "/agent-definitions";
   if (kind === "detail" && definitionId === undefined) return <Navigate to={base} replace />;
   const rawTab = searchParams.get("tab");
@@ -1678,6 +1678,7 @@ function AgentDefinitionsRoute({
       : undefined;
   const initialRevisionId = searchParams.get("revisionId") ?? undefined;
   const initialOpenRestore = searchParams.get("action") === "restore";
+  const cliPublicationId = searchParams.get("confirmPublication");
   const loadPlatformDefaults =
     typeof controlApi.overview === "function"
       ? async () => {
@@ -1722,6 +1723,18 @@ function AgentDefinitionsRoute({
               ...(initialTab ? { initialTab } : {}),
               ...(initialRevisionId ? { initialRevisionId } : {}),
               ...(initialOpenRestore ? { initialOpenRestore: true } : {}),
+              ...(cliPublicationId
+                ? {
+                    cliPublication: {
+                      id: cliPublicationId,
+                      close: () => {
+                        const next = new URLSearchParams(searchParams);
+                        next.delete("confirmPublication");
+                        setSearchParams(next, { replace: true });
+                      },
+                    },
+                  }
+                : {}),
             }
           : { kind }
       }

@@ -162,7 +162,7 @@ export interface EvaluationRedesignApiContract {
     definitionId: string,
     revisionId: string,
     body: EvaluationRedesignRequest<"publishRevision">["body"],
-  ): Promise<EvaluationRedesignResponse<"publishRevision">["data"]>;
+  ): Promise<Extract<EvaluationRedesignResponse<"publishRevision">["data"], { id: string }>>;
 }
 
 interface SuccessEnvelope<T> {
@@ -601,15 +601,18 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
     );
   }
 
-  publishRevision(
+  async publishRevision(
     definitionId: string,
     revisionId: string,
     body: EvaluationRedesignRequest<"publishRevision">["body"],
   ) {
-    return this.requestJson<EvaluationRedesignResponse<"publishRevision">["data"]>(
+    const result = await this.requestJson<EvaluationRedesignResponse<"publishRevision">["data"]>(
       `/agent-definitions/${encodeURIComponent(definitionId)}/revisions/${encodeURIComponent(revisionId)}/publish`,
       { method: "POST", body: JSON.stringify(body), idempotent: true },
     );
+    if (result.status === "pending_confirmation")
+      throw new Error("Unexpected CLI publication response");
+    return result;
   }
 }
 

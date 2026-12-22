@@ -118,6 +118,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [98, "admin_cli_permissions"],
   [99, "admin_cli_pending_model"],
   [100, "admin_cli_user_app_confirmation"],
+  [101, "cli_live_agent_maintenance"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

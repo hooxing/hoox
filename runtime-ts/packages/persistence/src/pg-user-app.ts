@@ -53,11 +53,9 @@ export class PgUserAppRepository {
       } = await client.query<{
         status: string;
         current_revision_id: string | null;
-        workspace_id: string | null;
-      }>(
-        "SELECT status,current_revision_id,to_jsonb(agent_definitions)->>'cli_workspace_id' AS workspace_id FROM agent_definitions WHERE id=$1 FOR UPDATE",
-        [input.agentDefinitionId],
-      );
+      }>("SELECT status,current_revision_id FROM agent_definitions WHERE id=$1 FOR UPDATE", [
+        input.agentDefinitionId,
+      ]);
       const previous = await readSettings(client, true);
       const {
         rows: [audit],
@@ -101,8 +99,8 @@ export class PgUserAppRepository {
         )
           throw new UserAppSettingsError("invalid_agent");
       }
-      if (target?.workspace_id && input.enabled) {
-        await client.query("UPDATE agent_definitions SET cli_workspace_id=NULL WHERE id=$1", [
+      if (input.enabled) {
+        await client.query("UPDATE agent_definitions SET runtime_public=true WHERE id=$1", [
           input.agentDefinitionId,
         ]);
       }
@@ -168,11 +166,17 @@ function mapUserAppError(error: unknown, operation: string): Error {
 
 /** 调用方已持有定义行锁，避免与并发启用或改绑交叉。 */
 export async function requireAgentNotBoundToUserApp(client: PoolClient, definitionId: string) {
-  const result = await client.query(
-    "SELECT 1 FROM user_app_settings WHERE enabled AND agent_definition_id=$1",
+  if ((await readEnabledUserAppGeneration(client, definitionId)) !== undefined)
+    throw new UserAppSettingsError("bound");
+}
+
+/** 调用方先锁 Agent，再锁用户端设置，防止确认后提交前发生改绑。 */
+export async function readEnabledUserAppGeneration(client: PoolClient, definitionId: string) {
+  const { rows } = await client.query<{ generation: string }>(
+    "SELECT generation::text FROM user_app_settings WHERE enabled AND agent_definition_id=$1 FOR SHARE",
     [definitionId],
   );
-  if (result.rowCount !== 0) throw new UserAppSettingsError("bound");
+  return rows[0]?.generation;
 }
 
 async function authorize(client: PoolClient, userId: string) {

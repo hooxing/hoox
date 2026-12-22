@@ -78,6 +78,8 @@ hoox user-app bind <definitionId> --input binding.json --json
 
 `model create` 只接受不含密钥的供应商配置，返回 `pending_credential` 和后台填写链接。模型探测仅返回受控诊断，目录显示的地址省略查询参数。用户端绑定预览返回 `pending_confirmation`、目标 Agent 和后台确认链接，链接固定当前 `generation` 与发布版本。确认后启用用户端并切换入口。
 
+绑定用户端后，原 CLI 空间仍可追加草稿、试跑和评测。对已启用用户端的 Agent 执行 `agent publish` 或 `agent rollback` 时，返回 `pending_confirmation` 和 `confirmationUrl`。在 15 分钟内，由发起该 CLI 登录的管理员打开链接并确认。预览后若发布版本、用户端绑定或 CLI 管理归属发生变化，重新发起请求。管理员可在 Agent 页面把后台创建的 Agent 交给自己的 CLI 空间管理，也可收回管理权限。
+
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。

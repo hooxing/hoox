@@ -14,7 +14,7 @@ import {
   EvaluationReviewerModelSchema,
   EvaluationRunStatusSchema,
 } from "./admin-evaluation.js";
-import { AgentDefinitionDtoSchema } from "./agent-definition.js";
+import { AgentDefinitionDtoSchema, CliAgentPublishPendingSchema } from "./agent-definition.js";
 import { ErrorEnvelopeSchema, successEnvelopeSchema } from "./envelopes.js";
 import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 
@@ -974,7 +974,7 @@ export const evaluationRedesignRoutes = {
     headers: IdempotencyHeader,
     body: AdminAgentGenerationSchema,
     status: 200,
-    response: response(AgentDefinitionDtoSchema),
+    response: response(Type.Union([AgentDefinitionDtoSchema, CliAgentPublishPendingSchema])),
   },
 } as const;
 

@@ -2775,6 +2775,46 @@ describe("后台 Agent 管理", () => {
     );
   });
 
+  it("CLI 发布链接只在明确确认后提交已上线版本", async () => {
+    const confirm = vi.fn(async () => definition);
+    const close = vi.fn();
+    const api = {
+      ...fixture(true),
+      readCliAgentPublication: vi.fn(async () => ({
+        id: "req_example",
+        definitionId: definition.id,
+        currentVersion: 2,
+        targetVersion: 3,
+        displayName: "市政服务指南",
+        expiresAt: timestamp,
+      })),
+      confirmCliAgentPublication: confirm,
+    };
+    render(
+      <AgentDefinitionsPage
+        api={api}
+        destination={{
+          kind: "detail",
+          id: definition.id,
+          cliPublication: { id: "req_example", close },
+        }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await waitForAssertion(() => {
+      expect(document.body.textContent).toContain(
+        "把用户端的「市政服务指南」从第 2 版切换到第 3 版",
+      );
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    act(() => button(document.body, "确认").click());
+    await waitForAssertion(() => {
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(definition.id, "req_example");
+      expect(close).toHaveBeenCalledOnce();
+    });
+  });
+
   it.each([
     { open: "停用 Agent", confirm: "确认停用", action: "deactivateAgentDefinition" },
     { open: "撤销", confirm: "确认撤销", action: "revokeAgentRevision" },

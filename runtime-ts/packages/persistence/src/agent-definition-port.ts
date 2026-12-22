@@ -54,6 +54,17 @@ export interface PublishAgentRevisionInput extends AgentDefinitionCommandInput {
   readonly revisionId: string;
   readonly cliWorkspaceId?: string;
 }
+export interface CliAgentPublishRequest {
+  readonly id: string;
+  readonly definitionId: string;
+  readonly currentVersion: number;
+  readonly targetVersion: number;
+  readonly displayName: string;
+  readonly expiresAt: string;
+}
+export type CliPublishAgentResult =
+  | StoredAgentDefinition
+  | { readonly status: "pending_confirmation"; readonly requestId: string };
 export interface RevokeAgentRevisionInput extends PublishAgentRevisionInput {
   readonly reason: string;
 }
@@ -105,6 +116,31 @@ export interface AgentDefinitionAdminRepositoryPort
     "createDraft" | "createDraftRevision" | "publish" | "deactivate" | "revoke"
   > {
   restore(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition>;
+  publishCli?(
+    input: PublishAgentRevisionInput & {
+      readonly cliWorkspaceId: string;
+      readonly tokenId: string;
+    },
+  ): Promise<CliPublishAgentResult>;
+  inspectCliPublication?(
+    actor: string,
+    definitionId: string,
+    requestId: string,
+  ): Promise<CliAgentPublishRequest>;
+  confirmCliPublication?(
+    actor: string,
+    definitionId: string,
+    requestId: string,
+  ): Promise<StoredAgentDefinition>;
+  readCliOwnership?(
+    actor: string,
+    definitionId: string,
+  ): Promise<{ readonly access: "unassigned" | "mine" | "another" }>;
+  saveCliOwnership?(
+    input: AgentDefinitionCommandInput & {
+      readonly assigned: boolean;
+    },
+  ): Promise<StoredAgentDefinition>;
   validateImport(
     actorUserId: string,
     configuration: {

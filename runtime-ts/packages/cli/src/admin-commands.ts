@@ -264,7 +264,10 @@ export async function runAdminCommand(
       } as Parameters<HooxAdminClient["request"]>[1]);
       const data = record(record(envelope).data);
       resolveAdminLink(data, "credentialSetupUrl", origin);
-      if (options.command.operation === "previewUserAppBinding")
+      if (
+        options.command.operation === "previewUserAppBinding" ||
+        options.command.operation === "publishAgentRevision"
+      )
         resolveAdminLink(data, "confirmationUrl", origin);
       if (options.command.operation === "listExternalTools" && Array.isArray(data.drafts))
         for (const draft of data.drafts)

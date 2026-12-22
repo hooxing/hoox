@@ -225,6 +225,9 @@ function createIsolationHarness() {
       revision: storedRevision,
     })),
     publish: vi.fn(async () => storedDefinition),
+    publishCli: vi.fn(async () => ({ status: "pending_confirmation", requestId: "req_example" })),
+    confirmCliPublication: vi.fn(async () => storedDefinition),
+    saveCliOwnership: vi.fn(async () => storedDefinition),
     deactivate: vi.fn(async () => storedDefinition),
     restore: vi.fn(async () => storedDefinition),
     revoke: vi.fn(async () => storedDefinition),
@@ -526,6 +529,65 @@ it("模型委托凭据只能创建无密钥草稿，旧凭据无新增权限", a
     expect(h.control.createModelDraftForCredentialSetup).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ actorUserId: "user_admin" }),
       modelConfiguration,
+    );
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("CLI 可请求上线发布，后台会话才能确认或变更归属", async () => {
+  const h = createIsolationHarness();
+  const headers = {
+    authorization: `Bearer ${PUBLISH_TOKEN}`,
+    "idempotency-key": "publish-bound-agent",
+  };
+  const agent = "/v1/admin/control/agent-definitions/agent_isolation";
+  try {
+    const publish = await h.app.inject({
+      method: "POST",
+      url: `${agent}/revisions/rev_1/publish`,
+      headers,
+      payload: { expectedGeneration: 1 },
+    });
+    expect(publish.statusCode).toBe(200);
+    expect(publish.json().data).toEqual({
+      status: "pending_confirmation",
+      confirmationUrl: "/admin/agent-definitions/agent_isolation?confirmPublication=req_example",
+    });
+    expect(h.agents.publish).not.toHaveBeenCalled();
+    expect(h.agents.publishCli).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokenId: "tok_publish",
+        cliWorkspaceId: "tenant_personal",
+      }),
+    );
+    const confirm = await h.app.inject({
+      method: "POST",
+      url: `${agent}/cli-publications/req_example`,
+      headers,
+      payload: {},
+    });
+    expect(confirm.statusCode).toBe(403);
+    expect(h.agents.confirmCliPublication).not.toHaveBeenCalled();
+    const transfer = await h.app.inject({
+      method: "PUT",
+      url: `${agent}/cli-ownership`,
+      headers,
+      payload: { assigned: true, expectedGeneration: 1 },
+    });
+    expect(transfer.statusCode).toBe(403);
+    expect(h.agents.saveCliOwnership).not.toHaveBeenCalled();
+    const browser = await h.app.inject({
+      method: "POST",
+      url: `${agent}/cli-publications/req_example`,
+      headers: { authorization: "Bearer hoox_session_valid" },
+      payload: {},
+    });
+    expect(browser.statusCode).toBe(200);
+    expect(h.agents.confirmCliPublication).toHaveBeenCalledExactlyOnceWith(
+      "user_session_admin",
+      "agent_isolation",
+      "req_example",
     );
   } finally {
     await h.app.close();

@@ -4178,6 +4178,9 @@ async function assertActiveRuntimeWhitelist(
     );
   }
   if (await tableExists(client, context.schema, adminCliPlaygroundView)) {
+    await assertFeatureViewPrivileges(client, context, adminCliPlaygroundView, [
+      context.runtimeRole,
+    ]);
     const schema = quoteIdentifier(context.schema);
     const privileges = await client.query<{
       principal: boolean;

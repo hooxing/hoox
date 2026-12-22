@@ -97,8 +97,9 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       const result = await api.createAccessToken({
         name: name.trim(),
         scopes,
-        expiresAt: new Date(Date.now() + Number(expiryHours) * 3_600_000).toISOString(),
-        ...(write && manualWorkflow && expiryHours === "8" ? { workflow: true } : {}),
+        ...(write && manualWorkflow && expiryHours === "8"
+          ? { workflow: true }
+          : { expiresAt: new Date(Date.now() + Number(expiryHours) * 3_600_000).toISOString() }),
       });
       setOneTimeToken(result.token);
       setName("");

@@ -204,7 +204,7 @@ export class AdminControlApi {
   createAccessToken(input: {
     readonly name: string;
     readonly scopes: readonly ("agent-config:read" | "agent-config:write")[];
-    readonly expiresAt: string;
+    readonly expiresAt?: string;
     readonly workflow?: true;
   }): Promise<{ readonly token: string; readonly accessToken: AdminAccessTokenDto }> {
     return this.request("/access-tokens", { method: "POST", body: JSON.stringify(input) });

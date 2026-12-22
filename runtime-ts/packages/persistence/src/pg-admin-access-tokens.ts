@@ -116,7 +116,9 @@ export class PgAdminAccessTokenRepository {
     const now = this.now();
     const expiresAt =
       input.expiresAt === undefined
-        ? new Date(now.valueOf() + 90 * day)
+        ? new Date(
+            now.valueOf() + (input.workspaceId === undefined ? 90 * day : cliCredentialLifetimeMs),
+          )
         : new Date(input.expiresAt);
     if (
       Number.isNaN(expiresAt.valueOf()) ||
@@ -395,7 +397,8 @@ export class PgAdminAccessTokenRepository {
     const parameters: unknown[] = [status, this.now(), limit + 1];
     if (cursor !== undefined) parameters.push(cursor.createdAt, cursor.id);
     const result = await this.pool.query<TokenRow>(
-      `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,workspace_id
+      `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,
+              to_jsonb(admin_access_tokens)->>'workspace_id' AS workspace_id
          FROM admin_access_tokens
         WHERE CASE $1::text
           WHEN 'active' THEN revoked_at IS NULL AND expires_at > $2
@@ -433,7 +436,8 @@ export class PgAdminAccessTokenRepository {
       const result = await client.query<
         TokenRow & { readonly token_salt: Buffer; readonly token_hash: Buffer }
       >(
-        `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,workspace_id,
+        `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,
+                to_jsonb(admin_access_tokens)->>'workspace_id' AS workspace_id,
                 token_salt,token_hash
            FROM admin_access_tokens WHERE token_prefix=$1`,
         [token.slice(0, 16)],

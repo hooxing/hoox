@@ -67,7 +67,7 @@ export class HooxAdminClient {
     }
     const headers = new Headers(input.headers as Record<string, string> | undefined);
     headers.set("accept", route.accept);
-    headers.set("authorization", `Bearer ${this.options.token}`);
+    if (!("anonymous" in route)) headers.set("authorization", `Bearer ${this.options.token}`);
     if (input.body !== undefined) headers.set("content-type", "application/json");
     let response: Response;
     try {

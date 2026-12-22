@@ -1,4 +1,6 @@
 # 令牌只做严格格式筛选；令牌及权限由后台控制面验证。
+limit_req_zone $binary_remote_addr zone=hoox_cli_login:1m rate=5r/s;
+
 map $http_authorization $hoox_demo_cli_token_format {
     default 0;
     "~^Bearer hoox_at_[A-Za-z0-9_-]{43}$" 1;
@@ -12,6 +14,7 @@ map $request_method $hoox_demo_cli_method {
 
 map $request_uri $hoox_demo_cli_uri {
     default "";
+    "/v1/admin/control/agent-access" GET;
     "~^/v1/admin/control/agent-definitions/[A-Za-z0-9][A-Za-z0-9_-]{2,127}/revisions(?:/[A-Za-z0-9][A-Za-z0-9_-]{2,127}/export)?(?:\?.*)?$" GET;
     "~^/v1/admin/control/agent-definitions/(?:[A-Za-z0-9][A-Za-z0-9_-]{2,127}/)?import(?:\?.*)?$" POST;
 }

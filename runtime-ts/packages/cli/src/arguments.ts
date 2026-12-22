@@ -2,6 +2,8 @@ import { parseArgs } from "node:util";
 import { CliError } from "./errors.js";
 
 export const help = `用法：
+  hoox login [--name <设备名>] [--no-browser]
+  hoox login --token-stdin
   hoox validate <file.yaml> [--remote] [--definition <id> --expected-generation <n>]
   hoox push <file.yaml> [--definition <id>] [--expected-generation <n>] [--dry-run]
   hoox pull <definitionId> [--revision <id>] [-o <file>]
@@ -14,6 +16,7 @@ push 只创建草稿，不自动发布。pull 默认导出当前已发布版本�
 
 const common = ["json", "token-file", "help"];
 const allowed: Record<string, readonly string[]> = {
+  login: ["json", "help", "name", "no-browser", "token-stdin"],
   validate: [...common, "remote", "definition", "expected-generation"],
   push: [...common, "definition", "expected-generation", "dry-run"],
   pull: [...common, "revision", "output"],
@@ -46,6 +49,9 @@ export function parseArguments(args: readonly string[]) {
           revision: { type: "string" },
           output: { type: "string", short: "o" },
           "token-file": { type: "string" },
+          name: { type: "string" },
+          "no-browser": { type: "boolean" },
+          "token-stdin": { type: "boolean" },
         },
       });
     } catch {
@@ -61,6 +67,24 @@ export function parseArguments(args: readonly string[]) {
   }
   if (values.help) return { command: "help" as const, json: values.json === true };
   const [command, target] = positionals;
+  if (command === "login") {
+    const name = values.name?.trim() ?? "hoox CLI";
+    if (
+      positionals.length !== 1 ||
+      [...seen].some((option) => !allowed.login?.includes(option)) ||
+      !name ||
+      name.length > 120 ||
+      (values["token-stdin"] && (values.name || values["no-browser"]))
+    )
+      usage();
+    return {
+      command,
+      name,
+      browser: values["no-browser"] !== true,
+      fromStdin: values["token-stdin"] === true,
+      json: values.json === true,
+    } as const;
+  }
   if (!command || !allowed[command] || positionals.length !== 2 || !target) usage();
   if ([...seen].some((name) => !allowed[command]?.includes(name))) usage();
   if (values.definition !== undefined && !validId(values.definition)) usage();

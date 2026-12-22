@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -574,6 +574,44 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       scopes: ["agent-config:read"],
     });
 
+    const localCredential = `hoox_at_${randomBytes(32).toString("base64url")}`;
+    const proofHash = createHash("sha256").update(localCredential, "utf8").digest("hex");
+    let cliTime = Date.now();
+    const loginRepo = new PgAdminAccessTokenRepository(control, () => new Date(cliTime));
+    const loginRequest = await loginRepo.startCliLogin(proofHash, "管理员命令行");
+    expect(await loginRepo.redeemCliLogin(localCredential)).toEqual({ status: "pending" });
+    expect(await loginRepo.approveCliLogin("user_legacy_viewer", loginRequest.code, true)).toBe(
+      false,
+    );
+    expect(await loginRepo.approveCliLogin("user_legacy_admin", loginRequest.code, true)).toBe(
+      true,
+    );
+    expect(await loginRepo.approveCliLogin("user_legacy_admin", loginRequest.code, false)).toBe(
+      false,
+    );
+    expect(await loginRepo.redeemCliLogin(localCredential)).toEqual({ status: "slow_down" });
+    cliTime += 2_000;
+    const granted = await loginRepo.redeemCliLogin(localCredential);
+    expect(granted).toMatchObject({ status: "authorized" });
+    cliTime += 2_000;
+    expect(await loginRepo.redeemCliLogin(localCredential)).toEqual(granted);
+    const cliAccess = await loginRepo.authenticate(
+      localCredential,
+      "GET /v1/admin/control/agent-access",
+    );
+    expect(cliAccess).toMatchObject({
+      creatorUserId: "user_legacy_admin",
+      scopes: ["agent-config:read", "agent-config:write"],
+    });
+    if (!cliAccess) throw new Error("命令行授权后未签发凭据");
+    expect(await loginRepo.revoke(cliAccess.id)).toBe(true);
+    expect(
+      await loginRepo.authenticate(localCredential, "GET /v1/admin/control/agent-access"),
+    ).toBeUndefined();
+    await expect(
+      control.query("UPDATE admin_cli_login_requests SET proof_hash=proof_hash"),
+    ).rejects.toMatchObject({ code: "42501" });
+
     // 核对 Admin Control 在 user_accounts 上的精确列级 SELECT 边界：必需列可读、敏感列不可读。
     const allowedColumns = ["user_id", "display_name", "status", "better_auth_user_id"];
     const deniedColumns = [
@@ -609,6 +647,9 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     await expect(runtime.query("SELECT id FROM admin_access_tokens")).rejects.toMatchObject({
       code: "42501",
     });
+    await expect(
+      runtime.query("SELECT verification_code FROM admin_cli_login_requests"),
+    ).rejects.toMatchObject({ code: "42501" });
     await expect(runtime.query("CREATE TABLE should_fail_ddl(id text)")).rejects.toMatchObject({
       code: "42501",
     });

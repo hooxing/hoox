@@ -1,4 +1,20 @@
 // 此文件由管理 OpenAPI 生成。请运行 pnpm admin:openapi:generate。
+type Schema_49df67c695505b4f = { code: string; expiresAt: string; intervalSeconds: number };
+type Schema_72e7c6c26341a2a4 = {
+  version: "v1";
+  requestId: string;
+  data: { name: string; expiresAt: string };
+};
+type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
+type Schema_0894b011dca2336d = {
+  version: "v1";
+  requestId: string;
+  data:
+    | { status: "pending" }
+    | { status: "slow_down" }
+    | { status: "expired" }
+    | { status: "authorized"; expiresAt: string };
+};
 type Schema_2007b58fad42ccce = {
   version: "v1";
   requestId: string;
@@ -1217,6 +1233,34 @@ type Schema_047bdc4a5cd35415 = {
   reason: "unavailable" | "collection_limit" | "input_limit" | "reply_incomplete";
 };
 export interface Operations {
+  startCliLogin: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: { name: string; proofHash: string };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_49df67c695505b4f };
+  };
+  inspectCliLogin: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: { code: string };
+    query: Record<string, never>;
+    response: Schema_72e7c6c26341a2a4;
+  };
+  approveCliLogin: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: { code: string; writeAccess: boolean };
+    query: Record<string, never>;
+    response: Schema_9c5905ec93ff7ca9;
+  };
+  redeemCliLogin: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: { token: string };
+    query: Record<string, never>;
+    response: Schema_0894b011dca2336d;
+  };
   getAgentAccess: {
     path: Record<string, never>;
     headers: Record<string, never>;
@@ -1560,6 +1604,32 @@ export interface Operations {
   };
 }
 export const routes = {
+  startCliLogin: {
+    method: "POST",
+    path: "/v1/admin/control/cli-login/start",
+    accept: "application/json",
+    owner: "admin",
+    anonymous: true,
+  },
+  inspectCliLogin: {
+    method: "POST",
+    path: "/v1/admin/control/cli-login/inspect",
+    accept: "application/json",
+    owner: "admin",
+  },
+  approveCliLogin: {
+    method: "POST",
+    path: "/v1/admin/control/cli-login/approve",
+    accept: "application/json",
+    owner: "admin",
+  },
+  redeemCliLogin: {
+    method: "POST",
+    path: "/v1/admin/control/cli-login/redeem",
+    accept: "application/json",
+    owner: "admin",
+    anonymous: true,
+  },
   getAgentAccess: {
     method: "GET",
     path: "/v1/admin/control/agent-access",

@@ -1,7 +1,7 @@
 import { shellSingleQuote } from "./shell-quote.js";
 
 export function resourceFilesystemCommand(
-  action: "init" | "probe" | "assemble" | "commit" | "publish" | "cleanup",
+  action: "init" | "probe" | "assemble" | "cold" | "commit" | "publish" | "cleanup",
   staging: string,
   args: readonly string[] = [],
 ): string {
@@ -23,6 +23,7 @@ root = Path("/resources")
 stage = Path(stage_arg)
 incoming = stage / "incoming"
 tree = stage / "tree"
+direct_input = Path("/tmp") / stage.name
 if not re.fullmatch(r"/\.hoox-resourcefs-[0-9a-f-]{36}", stage_arg):
     raise ValueError("invalid staging path")
 
@@ -181,13 +182,15 @@ def assemble(plan):
             # 复用来源在探测之后发生漂移。Worker 将丢弃整棵 staging 并重建一次。
             sys.exit(75)
     for sequence, group in enumerate(batches, plan["batchBase"]):
-        with open_regular(incoming, "body-" + str(sequence)) as file:
+        payload = direct_input if plan["direct"] else incoming / ("body-" + str(sequence))
+        with open_regular(payload.parent, payload.name) as file:
             if os.fstat(file.fileno()).st_size != sum(files[index][1] for index in group):
                 raise ValueError("unexpected payload size")
             for index in group:
                 transfer(file, files[index])
             if file.read(1):
                 raise ValueError("trailing payload")
+        payload.unlink()
     for path, index in plan["aliases"]:
         os.link(tree / files[index][0], tree / path, follow_symlinks=False)
     for path in reversed(plan["dirs"]):
@@ -195,8 +198,6 @@ def assemble(plan):
     tree.chmod(0o555)
     if plan["fromStaging"]:
         remove_tree(previous)
-    for sequence in range(plan["batchBase"], plan["batchBase"] + len(batches)):
-        (incoming / ("body-" + str(sequence))).unlink()
 
 def entrypoints(thread):
     if not thread or "/" in thread or thread in (".", ".."):
@@ -262,10 +263,19 @@ def publication_lock(register):
             raise ValueError("snapshot preparation superseded")
         yield
 
-if action == "init":
+def initialize():
     directory(stage, 0o711)
     directory(incoming)
     os.chown(incoming, int(uid), int(gid))
+
+def commit(plan, expected):
+    assemble(plan)
+    publish(plan["thread"], expected)
+    remove_tree(stage)
+    direct_input.unlink(missing_ok=True)
+
+if action == "init":
+    initialize()
     with publication_lock(True):
         print(root_identity())
 elif action == "probe":
@@ -275,16 +285,19 @@ elif action == "assemble":
     assemble(checked_manifest())
 elif action == "commit":
     with publication_lock(False):
-        plan = checked_manifest()
-        assemble(plan)
-        publish(plan["thread"], args[3])
-        remove_tree(stage)
+        commit(checked_manifest(), args[3])
+elif action == "cold":
+    with publication_lock(True):
+        initialize()
+        commit(checked_manifest(), root_identity())
 elif action == "publish":
     with publication_lock(False):
         publish(*args)
         remove_tree(stage)
+        direct_input.unlink(missing_ok=True)
 elif action == "cleanup":
     remove_tree(stage)
+    direct_input.unlink(missing_ok=True)
 else:
     raise ValueError("invalid action")
 `;

@@ -164,7 +164,9 @@ function action(command: string): string {
 }
 
 function assembly(commands: readonly string[]) {
-  const matched = commands.find((command) => ["commit", "assemble"].includes(action(command)));
+  const matched = commands.find((command) =>
+    ["cold", "commit", "assemble"].includes(action(command)),
+  );
   const encoded = /'([a-zA-Z0-9+/=]+)' '-' '\d+' '[0-9:-]+'$/u.exec(matched ?? "")?.[1];
   if (!encoded) throw new Error("缺少测试清单");
   return JSON.parse(gunzipSync(Buffer.from(encoded, "base64")).toString("utf8"));
@@ -287,12 +289,12 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
         .mockResolvedValue({ ...old, generation: "1" }),
     });
     await expect(materialize(changed)).rejects.toThrow("功能策略已变化");
-    expect(changed.commands.map(action)).toEqual(["init", "cleanup"]);
+    expect(changed.commands.map(action)).toEqual(["cleanup"]);
     const failure = harness();
     failure.commandsResult.mockImplementation((kind) => ({
       stdout: kind === "init" ? "-\n" : "",
       stderr: "",
-      exitCode: kind === "commit" ? 1 : 0,
+      exitCode: kind === "cold" ? 1 : 0,
     }));
     await expect(materialize(failure)).rejects.toThrow("快照展开、校验或发布失败");
     expect(failure.commands.map(action).at(-1)).toBe("cleanup");
@@ -314,6 +316,19 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
     expect(Buffer.concat(parts.map(({ body }) => Buffer.from(body))).toString()).toBe(
       "resource-body",
     );
+  });
+
+  it("冷建单包直传失败时清理临时路径并退回原暂存目录", async () => {
+    const h = harness({ writeAttempts: 1 });
+    const write = h.sandbox.writeFile.getMockImplementation();
+    if (!write) throw new Error("测试夹具没有写入接口");
+    h.sandbox.writeFile.mockImplementation(async (path, body) => {
+      if (path.startsWith("/tmp/")) throw new Error("单包直传失败");
+      await write(path, body);
+    });
+    await materialize(h);
+    expect(h.commands.map(action)).toEqual(["cleanup", "init", "commit"]);
+    expect(h.writes[0]?.path).toMatch(/^\/\.hoox-resourcefs-.*\/incoming\/body-0$/u);
   });
 
   it("等待并发写入收口再清理，中断后不发布", async () => {

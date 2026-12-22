@@ -72,11 +72,12 @@ afterEach(async () => {
 async function harness() {
   const root = await mkdtemp(join(tmpdir(), "hoox-resourcefs-test-"));
   fixtures.push(root);
+  await mkdir(join(root, "tmp"));
   const first = file("first", name, data);
   const second = file("second", "副本.txt", data);
   const empty = file("empty", "空.txt", Buffer.alloc(0));
   let current = [first, second, empty];
-  const contents = new Map([
+  const contents = new Map<string, Buffer>([
     ["first", data],
     ["second", data],
     ["empty", Buffer.alloc(0)],
@@ -115,6 +116,7 @@ async function harness() {
         .replace('Path("/thread-files")', `Path("${root}/thread-files")`)
         .replace('"/.hoox-resourcefs.lock"', `"${root}/publication.lock"`)
         .replace("stage = Path(stage_arg)", `stage = Path("${root}" + stage_arg)`)
+        .replace('direct_input = Path("/tmp")', `direct_input = Path("${root}/tmp")`)
         .replaceAll(
           /'\/\.hoox-resourcefs-[a-f0-9-]+\/incoming\//gu,
           (path) => `'${root}${path.slice(1)}`,
@@ -139,7 +141,7 @@ async function harness() {
       } catch (error) {
         const result = error as { code: number; stdout: string; stderr: string };
         if (
-          ["publish", "commit"].includes(commandAction(command) ?? "") &&
+          ["publish", "cold", "commit"].includes(commandAction(command) ?? "") &&
           result.code !== 75 &&
           !result.stderr.includes("snapshot preparation superseded")
         ) {
@@ -348,7 +350,7 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
       const command = h.sandbox.command.getMockImplementation();
       if (!command) throw new Error("测试传输缺少命令接口");
       h.sandbox.command.mockImplementation(async (cmd, control) => {
-        if (["init", "probe"].includes(commandAction(cmd) ?? "")) {
+        if (["cold", "probe"].includes(commandAction(cmd) ?? "")) {
           h.select([fresh, h.first, h.second, h.empty]);
         }
         return await command(cmd, control);
@@ -367,12 +369,24 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
       if (reuse) await h.run();
       h.clear();
       const changed = h.fixture("changed", name, other);
-      const command = h.sandbox.command.getMockImplementation();
-      if (!command) throw new Error("测试传输缺少命令接口");
-      h.sandbox.command.mockImplementationOnce(async (cmd, control) => {
+      const change = () => {
         h.select(replace ? [changed, h.second, h.empty] : [h.second, h.empty]);
-        return await command(cmd, control);
-      });
+      };
+      if (reuse) {
+        const command = h.sandbox.command.getMockImplementation();
+        if (!command) throw new Error("测试传输缺少命令接口");
+        h.sandbox.command.mockImplementationOnce(async (cmd, control) => {
+          change();
+          return await command(cmd, control);
+        });
+      } else {
+        const write = h.sandbox.writeFile.getMockImplementation();
+        if (!write) throw new Error("测试传输缺少写入接口");
+        h.sandbox.writeFile.mockImplementationOnce(async (path, bytes, control) => {
+          await write(path, bytes, control);
+          change();
+        });
+      }
       await h.run(reuse);
       await expect(lstat(h.root + h.first.path)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await readFile(h.root + h.second.path)).toEqual(data);
@@ -425,7 +439,7 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
     if (!command) throw new Error("测试传输缺少命令接口");
     h.sandbox.command.mockImplementation(async (cmd, control) => {
       const result = await command(cmd, control);
-      if (commandAction(cmd) === "commit") h.select([h.second]);
+      if (commandAction(cmd) === "cold") h.select([h.second]);
       return result;
     });
     await h.run();

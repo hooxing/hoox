@@ -76,6 +76,7 @@ interface AssemblyPlan extends SnapshotView {
   readonly batches: readonly (readonly number[])[];
   readonly fromStaging: boolean;
   readonly batchBase: number;
+  readonly direct: boolean;
 }
 
 type Publication =
@@ -240,6 +241,8 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     const staging = `/.hoox-resourcefs-${randomUUID()}`;
     const control = { signal, timeoutMs: this.commandTimeoutMs };
     let initialized = false;
+    let directUpload = false;
+    let canUploadDirectly = input.cold;
     let previousRoot = "-";
     const init = async () => {
       if (initialized) return;
@@ -251,12 +254,13 @@ export class ManagedResourceFilesystemSnapshotMaterializer
       }
     };
     const cleanup = async () => {
-      if (!initialized) return;
+      if (!initialized && !directUpload) return;
       const result = await sandbox.command(resourceFilesystemCommand("cleanup", staging), {
         timeoutMs: Math.min(this.commandTimeoutMs, 10_000),
       });
       if (result.exitCode !== 0) throw new Error("ResourceFS 快照清理结果未知");
       initialized = false;
+      directUpload = false;
     };
     const manifestArgs = async (manifest: SnapshotView | AssemblyPlan, filename: string) => {
       const body = gzipSync(canonicalJson(manifest));
@@ -299,7 +303,6 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         if (changes.remaining > 0) changes.remaining--;
       }
 
-      await init();
       let batchBase = 0;
       let step = 0;
       let fromStaging = false;
@@ -309,6 +312,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         if (prune) {
           snapshot = retainSnapshot(snapshot, await this.recheckSnapshot(input, snapshot, access));
         }
+        const view = snapshotView(snapshot, thread);
         const existing = new Map(cached.map((file) => [file.path, file]));
         const keep = snapshot.files.flatMap((file, index) =>
           sameFile(file, existing.get(file.path)) ? [index] : [],
@@ -319,6 +323,16 @@ export class ManagedResourceFilesystemSnapshotMaterializer
           Math.min(SMALL_FILE_BYTES, budget.bytes),
           Math.min(PACK_BYTES, budget.bytes),
         );
+        // 冷建单包可直写到模板现成的 /tmp 目录，根拥有的暂存树由合并命令创建。
+        const direct =
+          canUploadDirectly &&
+          cold &&
+          !initialized &&
+          batches.length === 1 &&
+          budget.bytes >= PACK_BYTES &&
+          snapshot.files.every((file) => file.sizeBytes <= SMALL_FILE_BYTES);
+        if (direct) directUpload = true;
+        else await init();
         try {
           await this.writeSnapshotBatches(
             sandbox,
@@ -328,12 +342,20 @@ export class ManagedResourceFilesystemSnapshotMaterializer
             batchBase,
             signal,
             budget,
+            direct ? `/tmp${staging}` : undefined,
           );
         } catch (error) {
           assertNotAborted(signal);
+          if (direct) {
+            await cleanup();
+            canUploadDirectly = false;
+          }
           const latest = await this.recheckSnapshot(input, snapshot, access);
           const retained = retainSnapshot(snapshot, latest);
-          if (sameView(snapshot, retained)) throw error;
+          if (sameView(snapshot, retained)) {
+            if (!direct) throw error;
+            continue;
+          }
           batchBase += batches.length;
           if (changes.remaining > 0) {
             changes.remaining--;
@@ -351,11 +373,12 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         }
         const plan = await manifestArgs(
           {
-            ...snapshotView(snapshot, thread),
+            ...view,
             keep,
             batches,
             fromStaging,
             batchBase,
+            direct,
           },
           `assemble-plan-${step++}`,
         );
@@ -368,12 +391,11 @@ export class ManagedResourceFilesystemSnapshotMaterializer
               snapshot,
               retainSnapshot(snapshot, await this.recheckSnapshot(input, snapshot, access)),
             ));
+        const action = commit ? (initialized ? "commit" : "cold") : "assemble";
+        if (!commit) await init();
         assertNotAborted(signal);
         const result = await sandbox.command(
-          resourceFilesystemCommand(commit ? "commit" : "assemble", staging, [
-            ...plan,
-            previousRoot,
-          ]),
+          resourceFilesystemCommand(action, staging, [...plan, previousRoot]),
           control,
         );
         if (result.exitCode === 75 && keep.length > 0) {
@@ -381,6 +403,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
           return { outcome: "drift", snapshot };
         }
         if (result.exitCode !== 0) throw new Error("ResourceFS 快照展开、校验或发布失败");
+        if (direct) directUpload = false;
         if (commit) {
           initialized = false;
           // 冷建的实例还未交付给 Run。覆盖合并命令在沙箱内展开正文的窗口。
@@ -453,6 +476,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     batchBase: number,
     signal: AbortSignal,
     budget: { bytes: number },
+    directPath?: string,
   ): Promise<void> {
     let next = 0;
     let failure: { readonly error: unknown } | undefined;
@@ -465,13 +489,17 @@ export class ManagedResourceFilesystemSnapshotMaterializer
             if (failure !== undefined) return;
             const selected = batch.map((index) => files[index] as SnapshotFile);
             const body = await loadBatch(selected, signal);
-            await this.writeSnapshotFile(
-              sandbox,
-              `${staging}/incoming/body-${batchBase + sequence}`,
-              body,
-              signal,
-              budget,
-            );
+            if (directPath === undefined) {
+              await this.writeSnapshotFile(
+                sandbox,
+                `${staging}/incoming/body-${batchBase + sequence}`,
+                body,
+                signal,
+                budget,
+              );
+            } else {
+              await this.writeChunkWithRetry(sandbox, directPath, body, signal);
+            }
           });
         } catch (error) {
           failure ??= { error };

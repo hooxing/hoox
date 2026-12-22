@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import {
@@ -12,8 +13,8 @@ import {
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { registerResourceFilesystemHttp } from "../../runtime-ts/apps/api/src/resource-filesystem-http.js";
 import { ManagedResourceFilesystemSnapshotMaterializer } from "../../runtime-ts/apps/agent-worker/src/sandbox-resource-filesystem-materializer.js";
+import { registerResourceFilesystemHttp } from "../../runtime-ts/apps/api/src/resource-filesystem-http.js";
 import { safeDownloadName } from "../../runtime-ts/packages/artifact/src/index.js";
 import {
   BlobStoreError,
@@ -28,7 +29,6 @@ import {
   type S3BlobStore,
   type S3ObjectClient,
 } from "../../runtime-ts/packages/persistence/src/s3-blob-store.js";
-import { S3StableSkillPublisher } from "../../runtime-ts/packages/persistence/src/skill-publication-object-store.js";
 import {
   applyS3ConditionalWrite,
   isOssEndpoint,
@@ -36,6 +36,7 @@ import {
   parseS3ConditionalWrite,
   resolveS3ConditionalWrite,
 } from "../../runtime-ts/packages/persistence/src/s3-compatibility.js";
+import { S3StableSkillPublisher } from "../../runtime-ts/packages/persistence/src/skill-publication-object-store.js";
 import { validateSkillPublicationPackage } from "../../runtime-ts/packages/skill/src/index.js";
 
 const requiredVariables = [
@@ -423,7 +424,7 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
   });
 
   conformance(
-    "Worker 从真实 Blob 物化多个资源（含零字节文件），大文件按默认 4 MiB 分块并合并",
+    "Worker 从真实 Blob 合包传输小文件（含零字节文件），大文件按默认 4 MiB 分块并合并",
     async () => {
       const bodies = [
         Buffer.from("中文资源内容\n"),
@@ -434,9 +435,14 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
       const files = await resourceFiles(bodies);
       const writes = new Map<string, Uint8Array>();
       let partCount = 0;
+      let assembly = "";
       const sandbox: SandboxHandle = {
         id: "storage-conformance-sandbox",
         command: async (command) => {
+          const prepare =
+            /'(?<action>init|assemble)' '(?<stage>\/\.hoox-resourcefs-[a-f0-9-]+)'/u.exec(command);
+          if (prepare?.groups?.action === "init") return { stdout: "-\n", stderr: "", exitCode: 0 };
+          if (prepare?.groups?.action === "assemble") assembly = command;
           const merge = command.split("\n").find((line) => line.startsWith("cat "));
           if (merge !== undefined) {
             const paths = [...merge.matchAll(/'([^']*)'/gu)].map((match) => defined(match[1]));
@@ -489,11 +495,32 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
         signal: AbortSignal.timeout(90_000),
       });
       expect(partCount).toBe(3);
+      const planArgs =
+        /'(?<stage>\/\.hoox-resourcefs-[a-f0-9-]+)' "\$uid" "\$gid" '(?<data>[a-zA-Z0-9+/=]+)' '-' '\d+'$/u.exec(
+          assembly,
+        );
+      const stage = defined(planArgs?.groups?.stage);
+      const plan = JSON.parse(
+        gunzipSync(Buffer.from(defined(planArgs?.groups?.data), "base64")).toString("utf8"),
+      ) as {
+        readonly files: readonly (readonly [string, number, string])[];
+        readonly batches: readonly (readonly number[])[];
+      };
+      expect(plan.batches.map((batch) => batch.length).sort()).toEqual([1, 3]);
+      const submitted = new Map<string, Uint8Array>();
+      for (const [sequence, batch] of plan.batches.entries()) {
+        const payload = defined(writes.get(`${stage}/incoming/body-${sequence}`));
+        let offset = 0;
+        for (const index of batch) {
+          const [path, length] = defined(plan.files[index]);
+          submitted.set(`/resources/${path}`, payload.subarray(offset, offset + length));
+          offset += length;
+        }
+        expect(offset).toBe(payload.byteLength);
+      }
+      expect(submitted.size).toBe(files.length);
       files.forEach((file, index) => {
-        const suffix = file.path.slice("/resources".length);
-        const entry = [...writes].find(([path]) => path.endsWith(suffix));
-        expect(entry).toBeDefined();
-        equalBytes(defined(entry)[1], defined(bodies[index]));
+        equalBytes(defined(submitted.get(file.path)), defined(bodies[index]));
       });
     },
   );

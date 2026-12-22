@@ -61,6 +61,18 @@
         return 308 $hoox_demo_trajectory_target$is_args$args;
     }
 
+    location = /v1/admin/control/cli-login/start {
+        limit_req zone=hoox_cli_login burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:3003;
+    }
+
+    location = /v1/admin/control/cli-login/redeem {
+        limit_req zone=hoox_cli_login burst=10 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:3003;
+    }
+
     location ^~ /v1/admin/ {
         error_page 418 = @hoox_demo_cli;
         if ($hoox_demo_cli_access) { return 418; }

@@ -1,4 +1,5 @@
 export * from "./admin-agent-definition.js";
+export * from "./admin-cli-login.js";
 export * from "./admin-control.js";
 export * from "./admin-evaluation.js";
 export * from "./admin-evaluation-redesign.js";

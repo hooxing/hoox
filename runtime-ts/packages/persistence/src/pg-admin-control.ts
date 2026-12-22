@@ -42,7 +42,7 @@ import {
 } from "./model-provider-credential.js";
 import { withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
-import { withControlTransaction } from "./control-transaction.js";
+import { resolveControlOperatorRole, withControlTransaction } from "./control-transaction.js";
 import { pgTimestamp } from "./row-mappers.js";
 
 type Configuration =
@@ -481,21 +481,7 @@ export class PgAdminControlRepository
 
   async resolveRole(userId: string): Promise<ControlOperatorRole | undefined> {
     try {
-      return await withControlTransaction(
-        this.db,
-        userId,
-        async (client) => {
-          const result = await client.query<{ readonly role: ControlOperatorRole }>(
-            `SELECT operator.role FROM platform_control_operators operator
-               LEFT JOIN user_accounts account ON account.user_id=operator.user_id
-              WHERE operator.user_id=$1 AND operator.status='active'
-                AND (account.user_id IS NULL OR account.status='active')`,
-            [userId],
-          );
-          return result.rows[0]?.role;
-        },
-        { readOnly: true },
-      );
+      return await resolveControlOperatorRole(this.db, userId);
     } catch (error) {
       throw mapPersistenceError(error, "解析后台控制面角色");
     }

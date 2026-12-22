@@ -211,6 +211,15 @@ export class AdminControlApi {
   revokeAccessToken(id: string): Promise<{ readonly revoked: boolean }> {
     return this.request(`/access-tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
+  inspectCliLogin(code: string): Promise<{ readonly name: string; readonly expiresAt: string }> {
+    return this.request("/cli-login/inspect", { method: "POST", body: JSON.stringify({ code }) });
+  }
+  approveCliLogin(code: string, writeAccess: boolean): Promise<{ readonly authorized: true }> {
+    return this.request("/cli-login/approve", {
+      method: "POST",
+      body: JSON.stringify({ code, writeAccess }),
+    });
+  }
   getBranding(): Promise<AdminBranding> {
     return this.request("/branding");
   }
@@ -765,7 +774,11 @@ export interface AdminAccessTokenPageDto {
 
 export type AdminAccessTokenApiContract = Pick<
   AdminControlApi,
-  "listAccessTokens" | "createAccessToken" | "revokeAccessToken"
+  | "listAccessTokens"
+  | "createAccessToken"
+  | "revokeAccessToken"
+  | "inspectCliLogin"
+  | "approveCliLogin"
 >;
 
 async function fingerprintWriteRequest(

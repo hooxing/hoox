@@ -1,0 +1,91 @@
+import {
+  AdminAccessTokenQuotaError,
+  type PgAdminAccessTokenRepository,
+} from "@hoox/persistence/admin";
+import { adminCliLogin, createSuccessEnvelope, ErrorEnvelopeSchema } from "@hoox/protocol";
+import type { Static } from "@sinclair/typebox";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { AdminControlApiFailure } from "./admin-control-api-failure.js";
+
+export function registerCliLoginRoutes(
+  app: FastifyInstance,
+  repository: Pick<
+    PgAdminAccessTokenRepository,
+    "startCliLogin" | "readCliLogin" | "approveCliLogin" | "redeemCliLogin"
+  >,
+  requireAdministrator: (request: FastifyRequest) => Promise<string>,
+  requireJson: (request: FastifyRequest) => void,
+) {
+  const { base, start, started, inspect, inspected, approve, approved, redeem, redeemed } =
+    adminCliLogin;
+  const wrap = (request: FastifyRequest, data: unknown) =>
+    createSuccessEnvelope(String(request.id), data);
+  const json = async (request: FastifyRequest) => requireJson(request);
+
+  app.post<{ Body: Static<typeof start> }>(
+    `${base}/start`,
+    {
+      preValidation: json,
+      bodyLimit: 1024,
+      schema: { body: start, response: { 200: started, 409: ErrorEnvelopeSchema } },
+    },
+    async (request) => {
+      if (!request.body.name.trim()) throw new AdminControlApiFailure("bad_request");
+      try {
+        return wrap(
+          request,
+          await repository.startCliLogin(request.body.proofHash, request.body.name),
+        );
+      } catch (error) {
+        if (error instanceof AdminAccessTokenQuotaError)
+          throw new AdminControlApiFailure("conflict");
+        throw error;
+      }
+    },
+  );
+  app.post<{ Body: Static<typeof inspect> }>(
+    `${base}/inspect`,
+    {
+      preValidation: json,
+      bodyLimit: 1024,
+      schema: { body: inspect, response: { 200: inspected } },
+    },
+    async (request) => {
+      await requireAdministrator(request);
+      const data = await repository.readCliLogin(request.body.code);
+      if (!data) throw new AdminControlApiFailure("not_found");
+      return wrap(request, data);
+    },
+  );
+  app.post<{ Body: Static<typeof approve> }>(
+    `${base}/approve`,
+    {
+      preValidation: json,
+      bodyLimit: 1024,
+      schema: { body: approve, response: { 200: approved } },
+    },
+    async (request) => {
+      const actor = await requireAdministrator(request);
+      if (!(await repository.approveCliLogin(actor, request.body.code, request.body.writeAccess)))
+        throw new AdminControlApiFailure("not_found");
+      return wrap(request, { authorized: true });
+    },
+  );
+  app.post<{ Body: Static<typeof redeem> }>(
+    `${base}/redeem`,
+    {
+      preValidation: json,
+      bodyLimit: 1024,
+      schema: { body: redeem, response: { 200: redeemed, 409: ErrorEnvelopeSchema } },
+    },
+    async (request) => {
+      try {
+        return wrap(request, await repository.redeemCliLogin(request.body.token));
+      } catch (error) {
+        if (error instanceof AdminAccessTokenQuotaError)
+          throw new AdminControlApiFailure("conflict");
+        throw error;
+      }
+    },
+  );
+}

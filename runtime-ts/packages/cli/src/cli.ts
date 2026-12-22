@@ -4,10 +4,17 @@ import {
   AgentConfigurationError,
   parseAgentConfiguration,
 } from "@hoox/protocol";
-import { readCliTextFile, writeCliTextFile } from "@hoox/tool-router/cli-files";
+import { openCliLoginPage } from "@hoox/tool-router/cli-browser";
+import {
+  loadCliCredential,
+  readCliTextFile,
+  storeCliCredential,
+  writeCliTextFile,
+} from "@hoox/tool-router/cli-files";
 import { help, parseArguments, validId } from "./arguments.js";
 import { ControlClient, controlOrigin, fieldErrors, invalidResponse, record } from "./client.js";
 import { CliError, exitCodes } from "./errors.js";
+import { login } from "./login.js";
 
 export interface CliDependencies {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -17,6 +24,10 @@ export interface CliDependencies {
   readonly stdout?: (text: string) => void;
   readonly stderr?: (text: string) => void;
   readonly sleep?: (milliseconds: number) => Promise<void>;
+  readonly openLoginPage?: typeof openCliLoginPage;
+  readonly loadCredential?: typeof loadCliCredential;
+  readonly storeCredential?: typeof storeCliCredential;
+  readonly stdin?: AsyncIterable<Uint8Array>;
 }
 
 export async function runCli(
@@ -52,6 +63,30 @@ export async function runCli(
     }
     const emit = (data: object, text: string) =>
       stdout(`${redact(json ? JSON.stringify({ ok: true, ...data }) : text)}\n`);
+    const sleep =
+      dependencies.sleep ??
+      ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
+    if (options.command === "login") {
+      const origin = controlOrigin(env.HOOX_URL);
+      const result = await login({
+        origin,
+        name: options.name,
+        browser: options.browser,
+        ...(options.fromStdin
+          ? { manualToken: await readStdin(dependencies.stdin ?? process.stdin) }
+          : {}),
+        fetcher: dependencies.fetcher ?? fetch,
+        sleep,
+        openPage: dependencies.openLoginPage ?? openCliLoginPage,
+        save: dependencies.storeCredential ?? storeCliCredential,
+        inform: (message) => (json ? stderr : stdout)(`${message}\n`),
+      });
+      emit(
+        result,
+        result.expiresAt === undefined ? "登录完成" : `登录完成，凭据到期时间 ${result.expiresAt}`,
+      );
+      return 0;
+    }
     let yaml: string | undefined;
     if (options.command !== "pull") {
       yaml = await readFile(options.target, AGENT_CONFIGURATION_MAX_BYTES, read);
@@ -64,7 +99,14 @@ export async function runCli(
     const origin = controlOrigin(env.HOOX_URL);
     const rawToken =
       options.tokenFile === undefined
-        ? env.HOOX_TOKEN
+        ? (env.HOOX_TOKEN ??
+          (await (dependencies.loadCredential ?? loadCliCredential)(origin.origin).catch(() => {
+            throw new CliError(
+              "file",
+              "CREDENTIAL_READ_FAILED",
+              "无法安全读取本地凭据，请重新登录",
+            );
+          })))
         : await readFile(options.tokenFile, 8192, read);
     const token = rawToken?.trim();
     if (rawToken) secrets.add(rawToken);
@@ -76,13 +118,7 @@ export async function runCli(
         "请通过 HOOX_TOKEN 或 --token-file 提供有效的后台 Bearer 凭据",
       );
     if (yaml !== undefined) parseAgentConfiguration(yaml);
-    const client = new ControlClient(
-      origin,
-      token,
-      dependencies.fetcher ?? fetch,
-      dependencies.sleep ??
-        ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))),
-    );
+    const client = new ControlClient(origin, token, dependencies.fetcher ?? fetch, sleep);
     if (options.command !== "pull") {
       const dryRun = options.command === "validate" || options.dryRun;
       const key = randomUUID();
@@ -191,6 +227,18 @@ export async function runCli(
       );
     return exitCodes[failure.kind];
   }
+}
+
+async function readStdin(input: AsyncIterable<Uint8Array>): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const chunk of input) {
+    bytes += chunk.byteLength;
+    if (bytes > 8192)
+      throw new CliError("authentication", "INVALID_TOKEN", "请输入有效的短期后台访问令牌");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8").trim();
 }
 
 async function readFile(

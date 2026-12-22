@@ -1527,6 +1527,14 @@ const runScreeningQuotaTable = "run_screening_decision_quota";
 const runScreeningKeyRateTable = "run_screening_key_rate";
 const runScreeningContextView = "admin_run_screening_context";
 const runScreeningSnapshotsTable = "run_screening_decision_snapshots";
+const adminCliLoginTable = "admin_cli_login_requests";
+const adminCliLoginUpdateColumns = [
+  "last_polled_at",
+  "approved_by",
+  "approved_at",
+  "write_access",
+  "redeemed_token_id",
+] as const;
 
 async function hasRunCompactionSettingsState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
@@ -1670,6 +1678,8 @@ export async function activeTablePolicy(
     policy.set(runScreeningKeyRateTable, new Set());
   if (await tableExists(client, schema, runScreeningSnapshotsTable))
     policy.set(runScreeningSnapshotsTable, new Set());
+  if (await tableExists(client, schema, adminCliLoginTable))
+    policy.set(adminCliLoginTable, new Set());
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
     policy.set("sandbox_resource_volumes", new Set(["SELECT", "INSERT"]));
   const accessTokenState = await client.query<{ present: boolean }>(
@@ -3231,6 +3241,9 @@ async function assertAdminControlBoundary(
     allowed.set("admin_access_tokens", new Set(["SELECT", "INSERT"]));
     allowed.set("admin_access_token_audits", new Set(["SELECT", "INSERT"]));
   }
+  const cliLoginEnabled =
+    accessTokensEnabled && (await tableExists(client, context.schema, adminCliLoginTable));
+  if (cliLoginEnabled) allowed.set(adminCliLoginTable, new Set(["SELECT", "INSERT", "DELETE"]));
   const externalToolAdminEnabled =
     enabled && (await hasExternalToolAdminState(client, context.schema));
   if (externalToolAdminEnabled) {
@@ -3468,6 +3481,7 @@ async function assertAdminControlBoundary(
       new Set(["last_used_at", "last_use_audited_at", "revoked_at"]),
     );
   }
+  if (cliLoginEnabled) updatePolicy.set(adminCliLoginTable, new Set(adminCliLoginUpdateColumns));
   if (updatePolicy.size > 0) {
     const updates = await client.query<{
       readonly table_name: string;
@@ -5370,6 +5384,13 @@ async function grantAdminControlAccess(
        GRANT UPDATE(last_used_at,last_use_audited_at,revoked_at)
          ON TABLE ${schema}.admin_access_tokens TO ${control};
        GRANT SELECT,INSERT ON TABLE ${schema}.admin_access_token_audits TO ${control}`,
+    );
+  }
+  if (await tableExists(client, context.schema, adminCliLoginTable)) {
+    await client.query(
+      `ALTER POLICY admin_cli_login_requests_control ON ${schema}.${adminCliLoginTable} TO ${control};
+       GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.${adminCliLoginTable} TO ${control};
+       GRANT UPDATE(${adminCliLoginUpdateColumns.join(",")}) ON TABLE ${schema}.${adminCliLoginTable} TO ${control}`,
     );
   }
 }

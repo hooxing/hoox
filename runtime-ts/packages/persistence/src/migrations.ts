@@ -113,6 +113,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 完整上下文的视图和按 Key 限流表由迁移直接授权。
   [94, "run_screening_full_context"],
   [95, "run_screening_decision_snapshots"],
+  [96, "admin_cli_login"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

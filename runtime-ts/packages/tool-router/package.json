@@ -21,13 +21,17 @@
   },
   "devDependencies": {
     "@hoox/sdk": "workspace:*",
-    "@types/jsdom": "27.0.0",
+    "@types/jsdom": "21.1.7",
     "@types/turndown": "5.0.6"
   },
   "exports": {
     "./cli-files": {
       "types": "./src/cli-files.ts",
       "default": "./dist/cli-files.js"
+    },
+    "./cli-browser": {
+      "types": "./src/cli-browser.ts",
+      "default": "./dist/cli-browser.js"
     },
     ".": {
       "types": "./src/index.ts",

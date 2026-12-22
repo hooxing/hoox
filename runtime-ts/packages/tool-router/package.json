@@ -15,7 +15,7 @@
     "@hoox/workspace": "workspace:*",
     "@mozilla/readability": "0.6.0",
     "ipaddr.js": "2.5.0",
-    "jsdom": "26.1.0",
+    "jsdom": "27.4.0",
     "turndown": "7.2.5",
     "typebox": "1.1.38"
   },

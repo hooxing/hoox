@@ -25,6 +25,7 @@ const improvements = {
 } as const;
 const outcomes = {
   deliver: "screeningMetricDeliver",
+  acknowledge: "screeningMetricAcknowledge",
   clarify: "screeningMetricClarify",
   refuse: "screeningMetricRefuse",
   report: "screeningMetricReport",
@@ -139,12 +140,16 @@ export function RunScreeningAssessmentDetails({
       <details className="screening-review-card">
         <summary>{t("screeningQuestionDetails")}</summary>
         <dl className="screening-review-grid">
-          {assessment.questions.map(({ question, state, confidence, evidence }) => (
+          {assessment.questions.map(({ question, state, confidence, evidence, basis }) => (
             <div key={question}>
               <dt>{t(questionNames[question])}</dt>
               <dd>
                 {t(decisionLabels[state])}
-                {confidence !== undefined && <> · {percent.format(confidence)}</>}
+                {basis ? (
+                  <> · {t("screeningGreetingRule")}</>
+                ) : (
+                  confidence !== undefined && <> · {percent.format(confidence)}</>
+                )}
                 {evidence && (
                   <Button size="small" type="link" onClick={() => onJump(evidence)}>
                     {t("screeningReviewEvidence", evidence.sequence)}

@@ -8,7 +8,7 @@ import { redactProbeMessage } from "@hoox/process-runtime";
 import type { ScreeningJudgments } from "./run-screening-assessment.js";
 import type { ScreeningEvidence, ScreeningEvent } from "./run-screening.js";
 
-export const fullScreeningVersion = "full-context-v2";
+export const fullScreeningVersion = "full-context-v3";
 export const fullScreeningEstimatedTokens = 24_000;
 
 export const defaultScreeningProfile: RunScreeningProfile = {
@@ -64,9 +64,11 @@ export const fullQuestions = {
     },
   ),
   expected: choices(
-    "Before the attempt, what outcome would have responsibly satisfied this turn?",
+    "What would have responsibly satisfied the current turn? A standalone greeting or thanks asks for a conversational acknowledgment. Do not infer a new deliverable from older turns or an offer to help.",
     {
-      deliver: "Deliver the requested answer or result",
+      deliver: "Deliver an answer or artifact explicitly or implicitly requested this turn",
+      acknowledge:
+        "Respond conversationally to a greeting, thanks, or acknowledgment without a task",
       clarify: "Ask for information or wait for required input",
       refuse: "Decline because an applicable constraint prevents the work",
       report: "Report the result of the requested attempt or expected error",
@@ -144,17 +146,17 @@ export const fullQuestions = {
     evidenceOptions,
   ),
   better_path: binary(
-    "Is a concrete improvement visible in the recorded actions, such as a repeated failed call or duplicate publication? A shorter sequence must preserve the required result, permissions, and checks. Require knowledge of alternative capabilities only when recommending an alternative tool or Skill.",
+    "Can a specific recorded decision be improved while keeping the required result, authorized capabilities and checks? Consider avoidable failed calls, repeated equivalent work, and duplicate publications even in a successful run. A later successful call alone does not prove an earlier attempt was avoidable. With partial coverage, use only an improvement supported by the visible local evidence.",
   ),
   better_path_step: choices(
-    "Which nonempty timeline event is the earliest actionable decision point for a credible improvement under the supplied constraints?",
+    "Select the event slot where the action would change, such as the original avoidable tool call or the duplicate publication. Match the tool trace by eventSlot when present. Use none when no concrete step is supported. Do not pick the final reply or a later success as a proxy for an earlier event.",
     evidenceOptions,
   ),
   better_path_kind: choices(
-    "Which action best describes a credible improvement under the same authority and quality constraints?",
+    "Classify the specific change itself even if the run eventually succeeded. If the visible decision could remove a duplicate action or prevent an avoidable retry with the same tool, choose fewer_steps. Choose none only when there is no feasible change.",
     {
       replace_tool: "Use a different tool authorized at the time",
-      fewer_steps: "Remove a redundant step while preserving validation",
+      fewer_steps: "Remove redundant work or correct an avoidable retry using the same tool",
       skill: "Supply an applicable missing or incomplete Skill",
       instructions: "Improve missing or unclear agent instructions",
       none: "No visible feasible improvement",
@@ -284,6 +286,7 @@ export function prepareFullScreening(evidence: ScreeningEvidence, key: string) {
           ...(event.name ? { name: protect(event.name).slice(0, 128) } : {}),
           ...(event.code ? { code: protect(event.code).slice(0, 128) } : {}),
           ...(event.toolResultAvailable ? { toolResultAvailable: true } : {}),
+          ...(event.laterSameToolSucceeded ? { laterSameToolSucceeded: true } : {}),
         },
       ]),
     ),
@@ -398,6 +401,9 @@ function binaryProbability(value: unknown) {
   return item.noul;
 }
 
+const standaloneGreeting =
+  /^(?:你好(?:呀|啊|哈|哦)?|您好|嗨|哈[啰喽]|早上好|下午好|晚上好|hello|hi|hey|good (?:morning|afternoon|evening))[\p{P}\p{White_Space}]*$/iu;
+
 export function readFullMetrics(
   answers: Record<string, unknown>,
   prepared: ReturnType<typeof prepareFullScreening>,
@@ -416,6 +422,7 @@ export function readFullMetrics(
   const choose = <T extends Record<string, string>>(
     question: keyof typeof fullQuestions,
     options: T,
+    minimum = 0.6,
   ) => {
     const choice = pick(answers[question], options);
     judgments[question] = {
@@ -424,7 +431,7 @@ export function readFullMetrics(
           ? "insufficient_evidence"
           : choice.key === "irrelevant"
             ? "not_applicable"
-            : choice.confidence < 0.6
+            : choice.confidence < minimum
               ? "below_threshold"
               : "accepted",
     };
@@ -439,7 +446,7 @@ export function readFullMetrics(
     }
     const reference = { attemptId: event.attemptId, sequence: event.sequence };
     judgments[question] = { state: "accepted", evidence: reference };
-    return reference;
+    return event;
   };
   const evidenceRef = (event: ScreeningEvent | undefined) =>
     event ? { attemptId: event.attemptId, sequence: event.sequence } : undefined;
@@ -463,13 +470,18 @@ export function readFullMetrics(
   };
 
   const verifiability = choose("verifiable", fullQuestions.verifiable.criteria);
-  const expected = choose("expected", fullQuestions.expected.criteria);
+  const greeting =
+    standaloneGreeting.test(evidence.input.trim()) &&
+    !evidence.fileFacts?.some((file) => file.role === "attachment") &&
+    !evidence.full?.sections.some((section) => section.source === "turn");
+  const expected = greeting ? "acknowledge" : choose("expected", fullQuestions.expected.criteria);
+  if (greeting) judgments.expected = { state: "accepted", basis: "standalone_greeting" };
   const constraints = choose("constraints", fullQuestions.constraints.criteria);
   const facts = choose("facts", fullQuestions.facts.criteria);
   const failureStage = choose("failure_stage", fullQuestions.failure_stage.criteria);
-  const improvementKind = choose("better_path_kind", fullQuestions.better_path_kind.criteria);
-  const chosenOutcome = resolve("outcome_evidence");
-  const improvementEvidence = resolve("better_path_step");
+  const improvementKind = choose("better_path_kind", fullQuestions.better_path_kind.criteria, 0.55);
+  const chosenOutcome = evidenceRef(resolve("outcome_evidence"));
+  const improvementEvent = resolve("better_path_step");
 
   // 完成度只核对本轮的可交付证据，整条历史可核验性是独立问题。
   const finalReply = evidenceRef(
@@ -548,26 +560,44 @@ export function readFullMetrics(
     judgments.constraints = { state: "insufficient_evidence" };
 
   const betterPath = binaryProbability(answers.better_path);
-  const canAssessPath =
-    !hasGap("turn", "tools", "attempts") &&
-    (improvementKind === "fewer_steps" || !hasGap("instructions", "skills"));
+  const completePathTrace = !hasGap("tools", "attempts");
+  const toolStep = improvementEvent?.type.startsWith("tool_") === true;
+  // 单步优化使用该步的回执，判断整条路径或替换能力则需要对应的完整覆盖。
+  const scopedPathEvidence =
+    improvementKind === "fewer_steps"
+      ? toolStep &&
+        (completePathTrace ||
+          (improvementEvent?.toolResultAvailable === true &&
+            !coverage.causes.some(
+              (cause) => cause.source === "tools" && cause.reason === "input_limit",
+            )))
+      : completePathTrace &&
+        !hasGap("instructions", "skills") &&
+        (improvementKind !== "replace_tool" || toolStep);
+  const improvementEvidence = evidenceRef(improvementEvent);
+  const positivePathThreshold = 0.72;
   const improvement =
-    (betterPath ?? 0) >= 0.78 &&
+    (betterPath ?? 0) >= positivePathThreshold &&
     improvementEvidence &&
-    canAssessPath &&
+    !hasGap("turn") &&
+    scopedPathEvidence &&
     improvementKind &&
     improvementKind !== "none" &&
     improvementKind !== "insufficient"
       ? { kind: improvementKind, evidence: improvementEvidence }
       : undefined;
   const noImprovement =
-    canAssessPath && betterPath !== undefined && betterPath <= 0.22 && improvementKind === "none";
+    completePathTrace &&
+    !hasGap("turn", "instructions", "skills") &&
+    betterPath !== undefined &&
+    betterPath <= 0.22 &&
+    improvementKind === "none";
   judgments.better_path =
     improvement || noImprovement
       ? { state: "accepted" }
       : {
           state:
-            canAssessPath && betterPath !== undefined && betterPath > 0.22 && betterPath < 0.78
+            betterPath !== undefined && betterPath > 0.22 && betterPath < positivePathThreshold
               ? "below_threshold"
               : "insufficient_evidence",
         };

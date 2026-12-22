@@ -308,6 +308,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
           source: "rule",
           confidence: 0.89,
           failure: "provider_rate_limited",
+          providerError: { httpStatus: 429, code: "resource_exhausted" },
           reason: "insufficient_evidence",
           reasonText: {
             zh: "现有证据不足以确认归因。",
@@ -486,6 +487,16 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
         body: JSON.stringify(envelope({ items, contentAccess: true })),
       });
     }
+    if (path.startsWith("/v1/admin/control/runs/tenant_east_ops/run_binjiang_route")) {
+      return route.fulfill({
+        json: envelope({
+          run: { ...runsData[2], screening: batchResults.items[2].screening, attempts: [] },
+          contentAccess: true,
+          auditId: "audit_demo_provider",
+          timeline: { records: [] },
+        }),
+      });
+    }
     if (path.startsWith("/v1/admin/control/runs/tenant_east_ops/run_xujiahui_peak")) {
       return route.fulfill({
         status: 200,
@@ -633,7 +644,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
             from: "2026-12-12T00:00:00Z",
             to: "2026-12-19T14:00:00Z",
             totalVersions: 2,
-            questionSetVersion: "full-context-v1",
+            questionSetVersion: "full-context-v3",
             versions: [7, 6].map((revision) => ({
               agentDefinitionId: "agent_dispatch",
               agentRevisionId: `raw_revision_${revision}`,
@@ -773,6 +784,15 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await expect(page.getByText("89%", { exact: true })).toHaveCount(0);
   await expect(page.getByText("现有证据不足以确认归因。")).toHaveCount(0);
   await saveScreenshot(page, info, "admin-zh-CN-run-screening-batch.png", true);
+  await page
+    .getByRole("row")
+    .filter({ hasText: "已达到 Decision API 配额" })
+    .getByRole("button", { name: "定位证据" })
+    .click();
+  await expect(
+    page.getByRole("dialog").getByText("供应商 HTTP 429", { exact: false }),
+  ).toBeVisible();
+  await saveScreenshot(page, info, "admin-zh-CN-run-screening-provider-error.png", false);
 
   // 4. 切换为英文·日间：筛查配置抽屉（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
   await page.goto("/admin/evaluations/screening");
@@ -794,6 +814,8 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
     page.getByRole("columnheader", { name: "Completion rate", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /Version 7/ })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Question set" })).toBeVisible();
+  await expect(page.getByText("Full context · version 3", { exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Completion abstention" })).toBeVisible();
   await expect(page.getByText("raw_revision_7")).toHaveCount(0);
   await page.getByRole("button", { name: /Version 6/ }).click();
@@ -816,4 +838,13 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await expect(page.getByText("Category breakdown")).toBeVisible();
   await expect(page.getByText("Decision API quota reached", { exact: false })).toBeVisible();
   await saveScreenshot(page, info, "admin-en-run-screening-batch.png", true);
+  await page
+    .getByRole("row")
+    .filter({ hasText: "Decision API quota reached" })
+    .getByRole("button", { name: "Inspect evidence" })
+    .click();
+  await expect(
+    page.getByRole("dialog").getByText("Provider HTTP 429", { exact: false }),
+  ).toBeVisible();
+  await saveScreenshot(page, info, "admin-en-run-screening-provider-error.png", false);
 });

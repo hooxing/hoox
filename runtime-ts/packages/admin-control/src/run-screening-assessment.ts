@@ -7,7 +7,7 @@ import {
 
 export type ScreeningQuestion = RunScreeningQuestionResult["question"];
 export type ScreeningJudgments = Partial<
-  Record<ScreeningQuestion, Pick<RunScreeningQuestionResult, "state" | "evidence">>
+  Record<ScreeningQuestion, Pick<RunScreeningQuestionResult, "state" | "evidence" | "basis">>
 >;
 
 type Criteria = Readonly<Record<string, string>> | readonly string[];
@@ -72,6 +72,7 @@ export function screeningAssessment(input: {
           verdict?.state ??
           (!definition || input.skipped ? "not_applicable" : "insufficient_evidence"),
         ...(verdict?.evidence ? { evidence: verdict.evidence } : {}),
+        ...(verdict?.basis ? { basis: verdict.basis } : {}),
         ...(definition ? rawAnswer(definition, input.answers?.[question]) : {}),
       };
     }),

@@ -355,6 +355,23 @@ export function RunScreeningEvidenceDrawer({
               <p className="screening-verdict-reason">
                 {screeningReasonTextLocalized(screening, t)}
               </p>
+              {screening.providerError && (
+                <p className="screening-form-hint">
+                  {t("screeningProviderHttpStatus", screening.providerError.httpStatus)}
+                  {[
+                    screening.providerError.code,
+                    screening.providerError.status,
+                    screening.providerError.type,
+                  ]
+                    .filter(
+                      (field, index, fields) =>
+                        field !== undefined && fields.indexOf(field) === index,
+                    )
+                    .map((field) => (
+                      <span key={field}> · {field}</span>
+                    ))}
+                </p>
+              )}
 
               {screening.candidates && screening.candidates.length > 0 && (
                 <div className="screening-candidates">

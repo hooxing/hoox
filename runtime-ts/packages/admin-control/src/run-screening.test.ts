@@ -97,7 +97,7 @@ describe("运行筛查判别", () => {
       request,
     );
     expect(result.result.metrics).toMatchObject({
-      questionSetVersion: "full-context-v2",
+      questionSetVersion: "full-context-v3",
       completed: false,
       completeness: { value: 2 },
       constraints: "current",
@@ -227,6 +227,7 @@ describe("运行筛查判别", () => {
           confidence: 1,
           probabilities: {
             deliver: 0,
+            acknowledge: 0,
             clarify: 0,
             refuse: 0,
             report: 1,
@@ -276,6 +277,95 @@ describe("运行筛查判别", () => {
     expect(partial.result.metrics?.completed).toBeUndefined();
   });
 
+  it("单独问候不计为交付，带问候的任务仍按任务判别", async () => {
+    const request = vi.fn<typeof fetch>(async (_, init) => {
+      const body = String(init?.body);
+      expect(Object.keys(JSON.parse(body).questions.expected.criteria)).toContain("acknowledge");
+      return decisionResponse(body, "event_1", { full: true });
+    });
+    const sample = {
+      ...evidence,
+      status: "succeeded",
+      input: "你好！",
+      reply: "你好，接下来需要我做什么？",
+      events: [{ attemptId: "attempt_1", sequence: 31, type: "message.completed" }],
+      profile: { mode: "full", redact: true, includeFiles: false },
+      full: { sections: [], missing: [], reduced: [] },
+    } as const;
+    const greeting = (await decideRunScreening(sample, "example-key", request)).result;
+    expect(greeting.metrics?.expectedOutcome).toBe("acknowledge");
+    expect(greeting.metrics?.completed).toBeUndefined();
+    expect(greeting.assessment?.questions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ question: "expected", basis: "standalone_greeting" }),
+        expect.objectContaining({ question: "completed", state: "not_applicable" }),
+      ]),
+    );
+    const task = await decideRunScreening(
+      { ...sample, input: "你好！请导出表格" },
+      "example-key",
+      request,
+    );
+    expect(task.result.metrics?.expectedOutcome).toBe("deliver");
+  });
+
+  it("允许有局部回执的减少步骤建议，拒绝空槽、最终回复和缺失的回执", async () => {
+    const sample = {
+      ...evidence,
+      status: "succeeded",
+      input: "生成笔记",
+      reply: "笔记已生成",
+      events: [
+        ...evidence.events,
+        { attemptId: "attempt_1", sequence: 30, type: "message.completed" },
+        { attemptId: "attempt_1", sequence: 31, type: "tool_error", name: "write" },
+      ],
+      profile: { mode: "full", redact: true, includeFiles: false },
+      full: { sections: [], missing: [], reduced: ["tools"] },
+    } as const;
+    const request = (slot: string, confidence = 0.58, p = 0.74, kind = "fewer_steps") =>
+      vi.fn<typeof fetch>(async (_, init) => {
+        const body = String(init?.body);
+        const response = (await decisionResponse(body, slot, { full: true }).json()) as {
+          answers: Record<string, unknown>;
+        };
+        const criteria = Object.keys(JSON.parse(body).questions.better_path_kind.criteria);
+        response.answers.better_path = { type: "noul", noul: p, confidence: p };
+        response.answers.better_path_kind = {
+          type: "choice",
+          choice: kind,
+          confidence,
+          probabilities: Object.fromEntries(
+            criteria.map((key) => [
+              key,
+              key === kind ? confidence : (1 - confidence) / (criteria.length - 1),
+            ]),
+          ),
+        };
+        return Response.json(response);
+      });
+    const grounded = (await decideRunScreening(sample, "example-key", request("event_1"))).result;
+    expect(grounded.metrics?.improvement).toEqual({
+      kind: "fewer_steps",
+      evidence: { attemptId: "attempt_1", sequence: 14 },
+    });
+    expect(
+      grounded.assessment?.questions
+        .filter((q) => q.question.startsWith("better_path"))
+        .map((q) => q.state),
+    ).toEqual(["accepted", "accepted", "accepted"]);
+    for (const unsupported of [
+      request("event_2"),
+      request("event_3"),
+      request("event_4"),
+      request("event_1", 0.39, 0.81),
+      request("event_1", 0.9, 0.81, "replace_tool"),
+    ]) {
+      const outcome = await decideRunScreening(sample, "example-key", unsupported);
+      expect(outcome.result.metrics?.improvement).toBeUndefined();
+    }
+  });
+
   it("可检查文件重新生成 PDF，通过目标端点上传并在判别后删除", async () => {
     const file = {
       role: "attachment",
@@ -319,13 +409,12 @@ describe("运行筛查判别", () => {
         });
       if (init?.method === "DELETE") return new Response(null, { status: 204 });
       const raw = String(init?.body);
-      expect(JSON.parse(raw).input).toContainEqual(
-        expect.objectContaining({
-          type: "document",
-          mime_type: "application/pdf",
-          uri: "https://generativelanguage.googleapis.com/v1beta/files/file-fixture",
-        }),
-      );
+      expect(JSON.parse(raw).input).toContainEqual({
+        type: "document",
+        mime_type: "application/pdf",
+        uri: "https://generativelanguage.googleapis.com/v1beta/files/file-fixture",
+        resolution: "low",
+      });
       return decisionResponse(raw, "event_1");
     });
     const result = await decideRunScreening(
@@ -338,11 +427,47 @@ describe("运行筛查判别", () => {
       request,
     );
     expect(result.tokens).toBe(32);
+    expect(result.result.assessment?.files).toEqual([
+      { role: "attachment", published: false, readable: true, sent: true },
+    ]);
     expect(request).toHaveBeenCalledTimes(4);
     expect(request).toHaveBeenLastCalledWith(
       expect.stringContaining("/v1beta/files/file-fixture"),
       expect.objectContaining({ method: "DELETE" }),
     );
+    const rejectDocument = vi.fn<typeof fetch>(async (url, init) => {
+      if (!String(url).endsWith("/decisions")) return request(url, init);
+      return Response.json(
+        {
+          error: {
+            code: "invalid_request",
+            status: "INVALID_ARGUMENT",
+            type: "private-echo-value",
+            message: "private-message",
+            details: ["private-details"],
+          },
+        },
+        { status: 400 },
+      );
+    });
+    const rejected = await decideRunScreening(
+      {
+        ...evidence,
+        files: [file],
+        profile: { mode: "summary", redact: true, includeFiles: true },
+      },
+      "example-key",
+      rejectDocument,
+    );
+    expect(rejected.result.providerError).toEqual({
+      httpStatus: 400,
+      code: "invalid_request",
+      status: "invalid_argument",
+    });
+    expect(rejected.result.assessment?.files).toEqual([
+      { role: "attachment", published: false, readable: true, sent: false },
+    ]);
+    expect(JSON.stringify(rejected)).not.toMatch(/private-/);
   });
 
   it("使用脱敏的共享正文和固定题组，将概率结果关联到真实事件", async () => {

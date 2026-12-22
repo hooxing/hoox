@@ -1,3 +1,4 @@
+import { fullScreeningVersion } from "@hoox/admin-control";
 import type { RunScreeningTrend, RunScreeningTrendQuery } from "@hoox/protocol";
 import type { PoolClient } from "pg";
 
@@ -36,7 +37,7 @@ export async function readScreeningTrends(
   const from = new Date(to);
   from.setUTCHours(0, 0, 0, 0);
   from.setUTCDate(from.getUTCDate() - ((query.days ?? 30) - 1));
-  const version = query.questionSetVersion ?? "full-context-v2";
+  const version = query.questionSetVersion ?? fullScreeningVersion;
   const result = await client.query<{
     definition_id: string | null;
     revision_id: string | null;

@@ -106,11 +106,46 @@ const screeningCoverageSource = literals(
   "feedback",
   "files",
 );
+const fullScreeningQuestionSet = literals("full-context-v1", "full-context-v2", "full-context-v3");
+export const screeningProviderErrorFields = [
+  "cancelled",
+  "unknown",
+  "invalid_argument",
+  "deadline_exceeded",
+  "not_found",
+  "already_exists",
+  "permission_denied",
+  "resource_exhausted",
+  "failed_precondition",
+  "aborted",
+  "out_of_range",
+  "unimplemented",
+  "internal",
+  "unavailable",
+  "data_loss",
+  "unauthenticated",
+  "invalid_request_error",
+  "invalid_request",
+  "bad_request",
+  "invalid_json",
+  "rate_limit_exceeded",
+  "server_error",
+  "authentication_error",
+  "permission_error",
+  "safety",
+  "prohibited_content",
+  "blocklist",
+  "image_safety",
+  "content_blocked",
+] as const;
+const providerErrorField = literals(...screeningProviderErrorFields);
 const screeningMetrics = Type.Object(
   {
-    questionSetVersion: literals("full-context-v1", "full-context-v2"),
+    questionSetVersion: fullScreeningQuestionSet,
     verifiability: Type.Optional(literals("verifiable", "partial", "insufficient")),
-    expectedOutcome: Type.Optional(literals("deliver", "clarify", "refuse", "report", "cancelled")),
+    expectedOutcome: Type.Optional(
+      literals("deliver", "acknowledge", "clarify", "refuse", "report", "cancelled"),
+    ),
     completed: Type.Optional(Type.Boolean()),
     completeness: Type.Optional(screeningScore),
     replyQuality: Type.Optional(screeningScore),
@@ -169,6 +204,7 @@ const questionResult = Type.Object(
     confidence: Type.Optional(probability),
     probability: Type.Optional(probability),
     score: Type.Optional(Type.Number({ minimum: 0, maximum: 4 })),
+    basis: Type.Optional(Type.Literal("standalone_greeting")),
     distribution: Type.Optional(
       Type.Record(Type.String({ pattern: "^[a-z0-9_]{1,64}$" }), probability, {
         maxProperties: 25,
@@ -192,7 +228,7 @@ const screeningFileFact = Type.Object(
 );
 const assessment = Type.Object(
   {
-    version: literals("summary-v1", "full-context-v1", "full-context-v2"),
+    version: Type.Union([Type.Literal("summary-v1"), fullScreeningQuestionSet]),
     questions: Type.Array(questionResult, { minItems: 17, maxItems: 17 }),
     files: Type.Array(screeningFileFact, { maxItems: 41 }),
     coverage: Type.Optional(
@@ -248,6 +284,19 @@ export const RunScreeningDetailSchema = Type.Object(
         "invalid_response",
         "interrupted",
         "source_unavailable",
+      ),
+    ),
+    providerError: Type.Optional(
+      Type.Object(
+        {
+          httpStatus: Type.Integer({ minimum: 100, maximum: 599 }),
+          code: Type.Optional(
+            Type.Union([Type.Integer({ minimum: 0, maximum: 599 }), providerErrorField]),
+          ),
+          status: Type.Optional(providerErrorField),
+          type: Type.Optional(providerErrorField),
+        },
+        strict,
       ),
     ),
   },
@@ -427,7 +476,7 @@ export const RunScreeningTrendQuerySchema = Type.Object(
     days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })),
     agentDefinitionId: Type.Optional(id),
     origin: Type.Optional(literals("normal", "api")),
-    questionSetVersion: Type.Optional(literals("full-context-v1", "full-context-v2")),
+    questionSetVersion: Type.Optional(fullScreeningQuestionSet),
   },
   strict,
 );
@@ -449,7 +498,7 @@ export const RunScreeningTrendSchema = Type.Object(
     from: IsoTimestampSchema,
     to: IsoTimestampSchema,
     totalVersions: count,
-    questionSetVersion: literals("full-context-v1", "full-context-v2"),
+    questionSetVersion: fullScreeningQuestionSet,
     versions: Type.Array(
       Type.Object(
         {

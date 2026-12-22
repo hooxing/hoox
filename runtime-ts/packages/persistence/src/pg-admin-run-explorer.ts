@@ -15,6 +15,7 @@ import {
 import type { RunScreeningSummary } from "@hoox/protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { readAttemptEventPayload, readAttemptStatus } from "./attempt-read-status.js";
+import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { mapPersistenceError } from "./errors.js";
 import { evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
@@ -257,6 +258,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
             AND ($14::text IS NULL OR screening.label=$14)
             AND ($15::text IS NULL OR COALESCE(screening.screening_status,'not_screened')=$15)
             AND ($16::text IS NULL OR $16=ANY(screening.metric_flags))
+            ${cliRunAccessPredicate(input.cliRunAccess, "admin_run_directory.tenant_id", "admin_run_directory.run_id")}
           ORDER BY created_at DESC,tenant_id DESC,run_id DESC
           LIMIT $12`,
         [
@@ -296,6 +298,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     try {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+        await setCliRunAccess(client, input.cliRunAccess);
         return operation(client);
       });
     } catch (error) {
@@ -306,6 +309,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
   async readQualityCoverage(input: Parameters<RunExplorerRepository["listRuns"]>[0]) {
     return withTransaction(this.pool, async (client) => {
       await client.query(`SELECT set_config('app.user_id',$1,true)`, [input.actorUserId]);
+      await setCliRunAccess(client, input.cliRunAccess);
       await client.query(
         `WITH access AS (
           INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
@@ -339,7 +343,8 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           AND ($9::text IS NULL OR CASE WHEN $9='has_issue'
              THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$9 END)
           AND ($10::text IS NULL OR screening.label=$10)
-          AND ($11::text IS NULL OR COALESCE(screening.status,'not_screened')=$11)`,
+          AND ($11::text IS NULL OR COALESCE(screening.status,'not_screened')=$11)
+          ${cliRunAccessPredicate(input.cliRunAccess, "directory.tenant_id", "directory.run_id")}`,
         [
           input.tenantId ?? null,
           input.status ?? null,
@@ -365,13 +370,15 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     try {
       return await withTransaction(this.pool, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+        await setCliRunAccess(client, input.cliRunAccess);
         if (input.inputAuditId)
           await client.query("SELECT set_config('app.run_screening_tenant_id',$1,true)", [
             input.tenantId,
           ]);
         const result = await client.query<DirectoryRow>(
           `SELECT ${directoryColumns},to_jsonb(screening) AS screening FROM ${directorySource} ${screeningDetailJoin}
-            WHERE tenant_id=$1 AND run_id=$2`,
+            WHERE tenant_id=$1 AND run_id=$2
+            ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}`,
           [input.tenantId, input.runId],
         );
         const row = result.rows[0];
@@ -402,10 +409,12 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     input: Parameters<RunExplorerRepository["readOutline"]>[0],
   ): Promise<readonly RunExplorerEventRow[]> {
     return await this.read(input.actorUserId, "读取 Run 结构事件", async (client) => {
+      await setCliRunAccess(client, input.cliRunAccess);
       const result = await client.query<EventRow>(
         `SELECT attempt_id,sequence::text,kind,occurred_at,payload
            FROM admin_run_event_outline
           WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+          ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}
           ORDER BY sequence`,
         [input.tenantId, input.runId, input.attemptId],
       );
@@ -510,6 +519,7 @@ async function auditedEvents(
   reason?: "评测结算",
 ) {
   await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+  await setCliRunAccess(client, input.cliRunAccess);
   // 审计与正文读取在同一事务：审计写入被 RLS 拒绝（非有效 admin）时整个读取失败；
   // 正文视图只认本事务写入、且号码与 app.run_content_audit_id 一致的审计。
   await client.query(
@@ -541,6 +551,7 @@ async function auditedEvents(
     `SELECT attempt_id,sequence::text,kind,occurred_at,payload
              FROM admin_run_event_content
             WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+            ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}
             ORDER BY sequence`,
     [input.tenantId, input.runId, input.attemptId],
   );

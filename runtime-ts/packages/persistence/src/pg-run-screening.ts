@@ -1,3 +1,4 @@
+import type { CliRunAccess } from "@hoox/admin-control";
 import { randomUUID } from "node:crypto";
 import {
   AdminControlServiceError,
@@ -40,6 +41,7 @@ import { stripAttachmentsFromUserFacingPrompt } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import type { SkillContentStore } from "@hoox/skill";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
+import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
 import {
   type EncryptedModelProviderCredential,
@@ -254,10 +256,13 @@ const matchRuns = `FROM admin_run_screening_terminal_runs run
 const decisionMaxRetries = 3;
 const decisionInitialBackoffMs = 15_000;
 const suspicious = `(run.status='failed' OR feedback.run_id IS NOT NULL OR COALESCE(directory.failed_tool_calls,0)>0 OR COALESCE(directory.error_count,0)>0)`;
-const candidates = `WITH matches AS MATERIALIZED (SELECT run.* ${matchRuns})
+function candidates(cliRunAccess?: CliRunAccess) {
+  return `WITH matches AS MATERIALIZED (SELECT run.* ${matchRuns}
+    ${cliRunAccessPredicate(cliRunAccess, "run.tenant_id", "run.run_id")})
   SELECT run.run_id, run.created_at, run.agent_definition_id, ${suspicious} AS suspicious FROM matches run
     LEFT JOIN admin_run_screening_negative_feedback feedback USING (tenant_id,run_id)
     LEFT JOIN admin_run_directory directory USING (tenant_id,run_id)`;
+}
 
 const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancelled',
     decision_retries=0,updated_at=clock_timestamp()
@@ -387,9 +392,14 @@ export class PgRunScreeningRepository {
     );
   }
 
-  trends(actor: string, tenantId: string, query: RunScreeningTrendQuery) {
+  trends(
+    actor: string,
+    tenantId: string,
+    query: RunScreeningTrendQuery,
+    cliRunAccess?: CliRunAccess,
+  ) {
     return this.scoped(actor, tenantId, async (client) => {
-      const trend = await readScreeningTrends(client, tenantId, query);
+      const trend = await readScreeningTrends(client, tenantId, query, cliRunAccess);
       await client.query(
         `INSERT INTO admin_run_content_access_audits(
           audit_id,actor_user_id,tenant_id,run_id,query_summary
@@ -465,12 +475,13 @@ export class PgRunScreeningRepository {
     });
   }
 
-  preview(actor: string, scope: RunScreeningScope) {
+  preview(actor: string, scope: RunScreeningScope, cliRunAccess?: CliRunAccess) {
     return this.scoped(actor, scope.tenantId, async (client) => {
+      await setCliRunAccess(client, cliRunAccess);
       const row = requireRow(
         (
           await client.query<{ matched: number; suspicious: number }>(
-            `SELECT count(*)::int AS matched, count(*) FILTER(WHERE suspicious)::int AS suspicious FROM (${candidates}) candidate`,
+            `SELECT count(*)::int AS matched, count(*) FILTER(WHERE suspicious)::int AS suspicious FROM (${candidates(cliRunAccess)}) candidate`,
             scopeParams(scope),
           )
         ).rows[0],
@@ -486,7 +497,7 @@ export class PgRunScreeningRepository {
       const groups =
         plannedRuns && settings?.profiles
           ? await client.query<{ agent_definition_id: string | null; n: number }>(
-              `SELECT agent_definition_id,count(*)::int AS n FROM (${candidates}) candidate GROUP BY agent_definition_id`,
+              `SELECT agent_definition_id,count(*)::int AS n FROM (${candidates(cliRunAccess)}) candidate GROUP BY agent_definition_id`,
               scopeParams(scope),
             )
           : undefined;
@@ -519,27 +530,30 @@ export class PgRunScreeningRepository {
     });
   }
 
-  launch(actor: string, scope: RunScreeningScope, key: string) {
+  launch(actor: string, scope: RunScreeningScope, key: string, cliRunAccess?: CliRunAccess) {
     return this.scoped(actor, scope.tenantId, async (client) => {
+      await setCliRunAccess(client, cliRunAccess);
       const parameters = scopeParams(scope);
       const selection = scope.selection ?? "suspect";
+      const userAppOnly = cliRunAccess?.kind === "user-app";
       const inserted = (
         await client.query<{ id: string }>(
-          `INSERT INTO run_screening_batches(tenant_id,id,actor_user_id,idempotency_key,scope)
-        VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant_id,idempotency_key) DO NOTHING RETURNING id`,
+          `INSERT INTO run_screening_batches(tenant_id,id,actor_user_id,idempotency_key,scope${userAppOnly ? ",cli_user_app_only" : ""})
+        VALUES($1,$2,$3,$4,$5${userAppOnly ? ",true" : ""}) ON CONFLICT(tenant_id,idempotency_key) DO NOTHING RETURNING id`,
           [scope.tenantId, randomUUID(), actor, key, JSON.stringify(scope)],
         )
       ).rows[0];
       if (!inserted) {
         const previous = (
           await client.query<{ id: string; same: boolean }>(
-            `SELECT id,scope=$3::jsonb AND actor_user_id=$4 AS same
-          FROM run_screening_batches WHERE tenant_id=$1 AND idempotency_key=$2`,
-            [scope.tenantId, key, JSON.stringify(scope), actor],
+            `SELECT id,scope=$3::jsonb AND actor_user_id=$4
+              AND COALESCE((to_jsonb(batch)->>'cli_user_app_only')::boolean,false)=$5 AS same
+          FROM run_screening_batches batch WHERE tenant_id=$1 AND idempotency_key=$2`,
+            [scope.tenantId, key, JSON.stringify(scope), actor, cliRunAccess?.kind === "user-app"],
           )
         ).rows[0];
         if (!previous?.same) throw new AdminControlServiceError("CONFLICT");
-        return this.getBatchInside(client, scope.tenantId, previous.id);
+        return this.getBatchInside(client, scope.tenantId, previous.id, cliRunAccess);
       }
       const unboundedBackfill = selection === "all" && scope.limit === undefined && !scope.runIds;
       const limit =
@@ -551,7 +565,7 @@ export class PgRunScreeningRepository {
       if (scope.refresh && !configured)
         throw new AdminControlServiceError("INVALID_INPUT", "重新判别需要配置 Decision API 密钥");
       const selected = await client.query<{ run_id: string; agent_definition_id: string | null }>(
-        `WITH eligible AS (${candidates}), ranked AS (
+        `WITH eligible AS (${candidates(cliRunAccess)}), ranked AS (
         SELECT *,row_number() OVER(ORDER BY md5(run_id||$8)) AS sample_rank FROM eligible
       ) SELECT run_id,agent_definition_id FROM ranked ORDER BY
         CASE WHEN $9='random' OR ($9='suspect' AND sample_rank<=GREATEST(1,$10::int/10)) THEN sample_rank END ASC NULLS LAST,
@@ -611,16 +625,31 @@ export class PgRunScreeningRepository {
         ON CONFLICT DO NOTHING`,
         [scope.tenantId, inserted.id],
       );
-      return this.getBatchInside(client, scope.tenantId, inserted.id);
+      return this.getBatchInside(client, scope.tenantId, inserted.id, cliRunAccess);
     });
   }
 
-  private async getBatchInside(client: PoolClient, tenantId: string, batchId: string) {
+  private async getBatchInside(
+    client: PoolClient,
+    tenantId: string,
+    batchId: string,
+    cliRunAccess?: CliRunAccess,
+  ) {
+    const batchFilter =
+      cliRunAccess === undefined
+        ? ""
+        : `
+      AND batch.cli_user_app_only IS ${cliRunAccess.kind === "user-app" ? "TRUE" : "FALSE"}
+      ${cliRunAccess.kind === "user-app" ? "AND batch.actor_user_id=NULLIF(current_setting('app.user_id',true),'')" : ""}
+      AND NOT EXISTS (
+        SELECT 1 FROM run_screening_batch_runs item WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
+        AND NOT (true ${cliRunAccessPredicate(cliRunAccess, "item.tenant_id", "item.run_id")})
+      )`;
     return batchView(
       requireRow(
         (
           await client.query<BatchRow>(
-            `${batchProjection} WHERE batch.tenant_id=$1 AND batch.id=$2`,
+            `${batchProjection} WHERE batch.tenant_id=$1 AND batch.id=$2 ${batchFilter}`,
             [tenantId, batchId],
           )
         ).rows[0],
@@ -628,8 +657,11 @@ export class PgRunScreeningRepository {
     );
   }
 
-  getBatch(actor: string, tenantId: string, batchId: string) {
-    return this.scoped(actor, tenantId, (client) => this.getBatchInside(client, tenantId, batchId));
+  getBatch(actor: string, tenantId: string, batchId: string, cliRunAccess?: CliRunAccess) {
+    return this.scoped(actor, tenantId, async (client) => {
+      await setCliRunAccess(client, cliRunAccess);
+      return this.getBatchInside(client, tenantId, batchId, cliRunAccess);
+    });
   }
 
   listBatches(actor: string, tenantId: string, query: RunScreeningPageQuery) {
@@ -648,9 +680,16 @@ export class PgRunScreeningRepository {
     });
   }
 
-  listResults(actor: string, tenantId: string, batchId: string, query: RunScreeningPageQuery) {
+  listResults(
+    actor: string,
+    tenantId: string,
+    batchId: string,
+    query: RunScreeningPageQuery,
+    cliRunAccess?: CliRunAccess,
+  ) {
     return this.scoped(actor, tenantId, async (client) => {
-      const batch = await this.getBatchInside(client, tenantId, batchId);
+      await setCliRunAccess(client, cliRunAccess);
+      const batch = await this.getBatchInside(client, tenantId, batchId, cliRunAccess);
       const limit = query.limit ?? 50;
       const rows = (
         await client.query<
@@ -687,6 +726,7 @@ export class PgRunScreeningRepository {
         LEFT JOIN admin_run_directory directory
           ON directory.tenant_id=item.tenant_id AND directory.run_id=item.run_id
         WHERE item.tenant_id=$1 AND item.batch_id=$2 AND ($3::text IS NULL OR item.run_id>$3)
+        ${cliRunAccessPredicate(cliRunAccess, "item.tenant_id", "item.run_id")}
         ORDER BY item.run_id LIMIT $4`,
           [tenantId, batch.id, query.cursor ?? null, limit + 1],
         )
@@ -751,8 +791,10 @@ export class PgRunScreeningRepository {
     });
   }
 
-  cancel(actor: string, tenantId: string, batchId: string) {
+  cancel(actor: string, tenantId: string, batchId: string, cliRunAccess?: CliRunAccess) {
     return this.scoped(actor, tenantId, async (client) => {
+      if (cliRunAccess !== undefined)
+        await this.getBatchInside(client, tenantId, batchId, cliRunAccess);
       await client.query(
         `UPDATE run_screening_batches SET cancelled_at=COALESCE(cancelled_at,clock_timestamp()) WHERE tenant_id=$1 AND id=$2`,
         [tenantId, batchId],
@@ -768,7 +810,10 @@ export class PgRunScreeningRepository {
           ON CONFLICT DO NOTHING`,
         [tenantId, batchId],
       );
-      await client.query(cancelUnscheduled, [tenantId]);
+      await client.query(
+        `${cancelUnscheduled} ${cliRunAccessPredicate(cliRunAccess, "result.tenant_id", "result.run_id")}`,
+        [tenantId],
+      );
       return this.getBatchInside(client, tenantId, batchId);
     });
   }

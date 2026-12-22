@@ -2815,6 +2815,29 @@ describe("后台 Agent 管理", () => {
     });
   });
 
+  it("交给 CLI 管理前告知公开 API 版本可能即时切换", async () => {
+    const update = vi.fn(async () => definition);
+    const api = {
+      ...fixture(true),
+      readAgentCliOwnership: vi.fn(async () => ({ access: "unassigned" as const })),
+      setAgentCliOwnership: update,
+    };
+    const view = render(
+      <AgentDefinitionsPage
+        api={api}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await waitForAssertion(() => expect(button(view, "交给我的 CLI 管理")).toBeTruthy());
+    act(() => button(view, "交给我的 CLI 管理").click());
+    await waitForAssertion(() => {
+      expect(document.body.textContent).toContain("之后通过公开 API 新发起的运行也会使用新版本");
+      expect(update).not.toHaveBeenCalled();
+    });
+  });
+
   it.each([
     { open: "停用 Agent", confirm: "确认停用", action: "deactivateAgentDefinition" },
     { open: "撤销", confirm: "确认撤销", action: "revokeAgentRevision" },

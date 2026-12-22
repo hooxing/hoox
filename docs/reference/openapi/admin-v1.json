@@ -124,7 +124,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_cef1c32aead4acb2"
+                      "$ref": "#/components/schemas/Schema_f1ef3a659b257fae"
                     }
                   }
                 }
@@ -144,7 +144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_9cc21fcee14cc25b"
+                "$ref": "#/components/schemas/Schema_e4ba07959088f72d"
               }
             }
           }
@@ -236,7 +236,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_0ac2c26e53378db7"
+                      "$ref": "#/components/schemas/Schema_15a65b10be9ba2de"
                     }
                   }
                 }
@@ -5705,6 +5705,649 @@
         }
       }
     },
+    "/v1/admin/control/user-app-runs": {
+      "post": {
+        "operationId": "listUserAppRuns",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_c015bee356b165d0"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_7b49bfe154a2212f"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-runs/{tenantId}/{runId}": {
+      "get": {
+        "operationId": "getUserAppRun",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "attemptId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_3bf490c1e8d9a6ad"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-runs/{tenantId}/{runId}/content": {
+      "get": {
+        "operationId": "getUserAppRunContent",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "attemptId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_6266fc1c510292ff"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-runs/{tenantId}/{runId}/trajectory": {
+      "get": {
+        "operationId": "getUserAppRunTrajectory",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "attemptId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "maxLength": 1024,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_7a1afab113f98547"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-screenings/preview": {
+      "post": {
+        "operationId": "previewUserAppScreening",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_fa839b20e4584b9a"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-screenings": {
+      "post": {
+        "operationId": "launchUserAppScreening",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "幂等请求键。",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-screenings/{tenantId}/batches/{batchId}": {
+      "get": {
+        "operationId": "getUserAppScreening",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/user-app-screenings/{tenantId}/batches/{batchId}/results": {
+      "get": {
+        "operationId": "listUserAppScreeningResults",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_4b820dbf1ae8abdc"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/control/run-screenings/preview": {
       "post": {
         "operationId": "previewScreening",
@@ -6274,7 +6917,7 @@
           }
         }
       },
-      "Schema_cef1c32aead4acb2": {
+      "Schema_f1ef3a659b257fae": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "expiresAt"],
@@ -6296,7 +6939,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 4,
+            "maxItems": 5,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -6315,6 +6958,10 @@
                 },
                 {
                   "const": "user-app:write",
+                  "type": "string"
+                },
+                {
+                  "const": "user-app-runs:read",
                   "type": "string"
                 }
               ]
@@ -6350,7 +6997,7 @@
           }
         }
       },
-      "Schema_9cc21fcee14cc25b": {
+      "Schema_e4ba07959088f72d": {
         "additionalProperties": false,
         "type": "object",
         "required": ["code", "writeAccess"],
@@ -6369,7 +7016,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 4,
+            "maxItems": 5,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -6388,6 +7035,10 @@
                 },
                 {
                   "const": "user-app:write",
+                  "type": "string"
+                },
+                {
+                  "const": "user-app-runs:read",
                   "type": "string"
                 }
               ]
@@ -6465,7 +7116,7 @@
           }
         }
       },
-      "Schema_0ac2c26e53378db7": {
+      "Schema_15a65b10be9ba2de": {
         "additionalProperties": false,
         "type": "object",
         "required": ["canRead", "canWrite", "canPublish"],
@@ -6486,7 +7137,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 4,
+            "maxItems": 5,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -6505,6 +7156,10 @@
                 },
                 {
                   "const": "user-app:write",
+                  "type": "string"
+                },
+                {
+                  "const": "user-app-runs:read",
                   "type": "string"
                 }
               ]

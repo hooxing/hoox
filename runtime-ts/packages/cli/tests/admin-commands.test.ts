@@ -6,6 +6,26 @@ const envelope = (data: unknown) =>
   Response.json({ version: "v1", requestId: "req_example", data });
 
 describe("hoox 管理工作流", () => {
+  it("读取用户端运行时明确提示输出是真实用户对话并受审计", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => envelope({ items: [] }));
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    expect(
+      await runCli(["user-runs", "list", "--input", "runs.json", "--json"], {
+        env,
+        fetcher,
+        stdout,
+        stderr,
+        readFile: async () => "{}",
+      }),
+    ).toBe(0);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/user-app-runs`,
+    );
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).notice).toContain("终端用户的真实对话");
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("已按后台权限审计"));
+  });
+
   it.each(["publish", "rollback"])("上线后 %s 返回绝对后台确认链接", async (operation) => {
     const fetcher = vi.fn<typeof fetch>(async () =>
       envelope({

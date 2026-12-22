@@ -5,21 +5,29 @@ type Schema_b2064d6537846174 = {
   intervalSeconds: number;
   authorizationUrl: string;
 };
-type Schema_cef1c32aead4acb2 = {
+type Schema_f1ef3a659b257fae = {
   name: string;
   expiresAt: string;
   workspaceId?: string;
   delegatedScopes?: Array<
-    "external-tools:write" | "skill:publish" | "model-providers:write" | "user-app:write"
+    | "external-tools:write"
+    | "skill:publish"
+    | "model-providers:write"
+    | "user-app:write"
+    | "user-app-runs:read"
   >;
 };
 type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
-type Schema_9cc21fcee14cc25b = {
+type Schema_e4ba07959088f72d = {
   code: string;
   writeAccess: boolean;
   workspaceId?: string;
   delegatedScopes?: Array<
-    "external-tools:write" | "skill:publish" | "model-providers:write" | "user-app:write"
+    | "external-tools:write"
+    | "skill:publish"
+    | "model-providers:write"
+    | "user-app:write"
+    | "user-app-runs:read"
   >;
 };
 type Schema_0894b011dca2336d = {
@@ -31,13 +39,17 @@ type Schema_0894b011dca2336d = {
     | { status: "expired" }
     | { status: "authorized"; expiresAt: string };
 };
-type Schema_0ac2c26e53378db7 = {
+type Schema_15a65b10be9ba2de = {
   canRead: boolean;
   canWrite: boolean;
   canPublish: boolean;
   workspaceId?: string;
   delegatedScopes?: Array<
-    "external-tools:write" | "skill:publish" | "model-providers:write" | "user-app:write"
+    | "external-tools:write"
+    | "skill:publish"
+    | "model-providers:write"
+    | "user-app:write"
+    | "user-app-runs:read"
   >;
 };
 type Schema_dd06d232d2572c2a = {
@@ -1386,12 +1398,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: { code: string };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_cef1c32aead4acb2 };
+    response: { version: "v1"; requestId: string; data: Schema_f1ef3a659b257fae };
   };
   approveCliLogin: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_9cc21fcee14cc25b;
+    body: Schema_e4ba07959088f72d;
     query: Record<string, never>;
     response: Schema_9c5905ec93ff7ca9;
   };
@@ -1407,7 +1419,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_0ac2c26e53378db7 };
+    response: { version: "v1"; requestId: string; data: Schema_15a65b10be9ba2de };
   };
   listAgentDefinitions: {
     path: Record<string, never>;
@@ -1737,6 +1749,62 @@ export interface Operations {
     body: never;
     query: { attemptId: string; cursor?: string };
     response: Schema_7a1afab113f98547;
+  };
+  listUserAppRuns: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_c015bee356b165d0;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_7b49bfe154a2212f };
+  };
+  getUserAppRun: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId?: string };
+    response: { version: "v1"; requestId: string; data: Schema_3bf490c1e8d9a6ad };
+  };
+  getUserAppRunContent: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId?: string };
+    response: { version: "v1"; requestId: string; data: Schema_6266fc1c510292ff };
+  };
+  getUserAppRunTrajectory: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { attemptId: string; cursor?: string };
+    response: Schema_7a1afab113f98547;
+  };
+  previewUserAppScreening: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_0cfee5a9e569fb0c;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_fa839b20e4584b9a };
+  };
+  launchUserAppScreening: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_0cfee5a9e569fb0c;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+  };
+  getUserAppScreening: {
+    path: { tenantId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+  };
+  listUserAppScreeningResults: {
+    path: { tenantId: string; batchId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number };
+    response: Schema_4b820dbf1ae8abdc;
   };
   previewScreening: {
     path: Record<string, never>;
@@ -2080,6 +2148,54 @@ export const routes = {
   getRunTrajectory: {
     method: "GET",
     path: "/v1/admin/control/runs/{tenantId}/{runId}/trajectory",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listUserAppRuns: {
+    method: "POST",
+    path: "/v1/admin/control/user-app-runs",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getUserAppRun: {
+    method: "GET",
+    path: "/v1/admin/control/user-app-runs/{tenantId}/{runId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getUserAppRunContent: {
+    method: "GET",
+    path: "/v1/admin/control/user-app-runs/{tenantId}/{runId}/content",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getUserAppRunTrajectory: {
+    method: "GET",
+    path: "/v1/admin/control/user-app-runs/{tenantId}/{runId}/trajectory",
+    accept: "application/json",
+    owner: "admin",
+  },
+  previewUserAppScreening: {
+    method: "POST",
+    path: "/v1/admin/control/user-app-screenings/preview",
+    accept: "application/json",
+    owner: "admin",
+  },
+  launchUserAppScreening: {
+    method: "POST",
+    path: "/v1/admin/control/user-app-screenings",
+    accept: "application/json",
+    owner: "admin",
+  },
+  getUserAppScreening: {
+    method: "GET",
+    path: "/v1/admin/control/user-app-screenings/{tenantId}/batches/{batchId}",
+    accept: "application/json",
+    owner: "admin",
+  },
+  listUserAppScreeningResults: {
+    method: "GET",
+    path: "/v1/admin/control/user-app-screenings/{tenantId}/batches/{batchId}/results",
     accept: "application/json",
     owner: "admin",
   },

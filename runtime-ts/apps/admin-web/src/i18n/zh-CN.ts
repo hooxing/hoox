@@ -648,9 +648,11 @@ export const zhCN = {
   turnOnUserAppLink: "去开启用户端",
   tryInPlayground: "Playground 试跑",
   restoreAgent: "恢复 Agent",
+  cliLoginReadUserAppRuns: "查看和筛查所管理 Agent 的终端用户真实对话（含原文和轨迹）",
   assignAgentCli: "交给我的 CLI 管理",
   revokeAgentCli: "收回 CLI 管理权限",
-  assignAgentCliDescription: "允许你个人空间里已授权的 CLI 凭据维护此 Agent。",
+  assignAgentCliDescription:
+    "允许你个人空间里已授权的 CLI 凭据维护此 Agent。Agent 如果未绑定到已启用的用户端，CLI 发布会直接生效，无需再次确认。之后通过公开 API 新发起的运行也会使用新版本。",
   revokeAgentCliDescription: "此 Agent 的现有 CLI 凭据将失去维护权限。",
   changeAgentCliFailed: "CLI 管理权限更新失败，请刷新后重试。",
   confirmCliPublication: "确认切换用户端版本",

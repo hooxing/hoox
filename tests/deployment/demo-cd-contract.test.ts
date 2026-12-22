@@ -176,7 +176,12 @@ describe("Demo 持续部署契约", () => {
     const routes = source("runtime-ts/apps/admin-control-api/src/run-explorer-routes.ts");
     const nginx = source("deploy/demo/nginx-https.conf.template");
     expect(api).toContain('"req.body"');
-    expect(routes).toContain('app.post<{ Body: RunListQuery }>(\n    "/v1/admin/control/runs"');
+    expect(routes).toMatch(
+      /helpers\.userApp\s*\? "\/v1\/admin\/control\/user-app-runs"\s*:\s*"\/v1\/admin\/control\/runs"/u,
+    );
+    expect(routes).toMatch(
+      /app\.post<\{ Body: RunListQuery \}>\(\s*base,\s*\{ schema: \{ body: RunListQuerySchema/u,
+    );
     expect(nginx).not.toContain("$request_body");
   });
 

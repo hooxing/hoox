@@ -1,6 +1,7 @@
-import { fullScreeningVersion } from "@hoox/admin-control";
+import { type CliRunAccess, fullScreeningVersion } from "@hoox/admin-control";
 import type { RunScreeningTrend, RunScreeningTrendQuery } from "@hoox/protocol";
 import type { PoolClient } from "pg";
+import { cliRunAccessPredicate } from "./cli-user-app-run-scope.js";
 
 type Series = RunScreeningTrend["versions"][number];
 type Day = Series["days"][number];
@@ -32,6 +33,7 @@ export async function readScreeningTrends(
   client: PoolClient,
   tenantId: string,
   query: RunScreeningTrendQuery,
+  cliRunAccess?: CliRunAccess,
 ): Promise<RunScreeningTrend> {
   const to = new Date();
   const from = new Date(to);
@@ -61,6 +63,7 @@ export async function readScreeningTrends(
       WHERE run.tenant_id=$1 AND run.created_at >= $2 AND run.created_at <= $3
         AND ($4::text IS NULL OR run.agent_definition_id=$4)
         AND ($5::text IS NULL OR run.origin=$5)
+        ${cliRunAccessPredicate(cliRunAccess, "run.tenant_id", "run.run_id")}
     ), versions AS (
       SELECT definition_id,revision_id,count(*) OVER ()::int AS total_versions,
         count(metrics)::int AS full_count, count(*)::int AS eligible

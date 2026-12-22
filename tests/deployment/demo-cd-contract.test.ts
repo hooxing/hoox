@@ -149,7 +149,11 @@ describe("Demo 持续部署契约", () => {
     expect(dockerfile).toContain("RUN mkdir -p model-wire-traces");
     expect(dockerfile).toContain("pnpm --filter @hoox/admin-web build:demo");
     expect(dockerfile).not.toContain("&& pnpm build");
-    expect(dockerfile).toContain("pnpm install --offline --prod --frozen-lockfile --force");
+    const runtime = dockerfile.split("FROM build AS runtime-build\n")[1]?.split("\nFROM ")[0];
+    expect(runtime).toContain(
+      "pnpm install --offline --prod --frozen-lockfile --force --ignore-scripts",
+    );
+    expect(runtime).toContain('await import("./runtime-ts/packages/sandbox/dist/index.js")');
     expect(dockerfile).toContain("org.opencontainers.image.source");
     expect(dockerfile).toContain("CI=true");
     expect(dockerfile).toContain("COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./");

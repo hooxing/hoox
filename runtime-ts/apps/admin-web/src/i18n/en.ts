@@ -152,6 +152,7 @@ export const en = {
   cliLoginConfigureUserApp: "Update user app settings and request entry point changes",
   cliUserAppBindingExpired:
     "The user app settings or target revision changed. Generate a new confirmation link.",
+  cliUserAppEnableAndBind: "This will enable the user app and bind the selected Agent.",
   cliLoginWorkflowScope:
     "Manage agent versions, trial runs, evaluations, screening, and real run content in your personal workspace",
   cliLoginMatchCode: "Confirm that your terminal is waiting for code {1}.",

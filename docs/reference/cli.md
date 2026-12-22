@@ -67,6 +67,17 @@ Skill 提交请求包含 `files` 数组，按管理 API 契约提供相对路径
 
 外部服务密钥由开发者在后台填写。公开 API Key 和 Webhook 密钥仅在后台创建。CLI 输出管理回执、配置状态和受控探测诊断。
 
+模型配置和用户端绑定遵循相同的确认边界。
+
+```sh
+hoox model create --input model-provider.json --json
+hoox model probe <providerKey> <revision> --input probe.json --json
+hoox user-app status --json
+hoox user-app bind <definitionId> --input binding.json --json
+```
+
+`model create` 只接受不含密钥的供应商配置，返回 `pending_credential` 和后台填写链接。模型探测仅返回受控诊断，不带出供应商错误正文或密钥。用户端绑定先返回 `pending_confirmation`、目标发布版本和后台确认链接。CLI 不直接切换已有终端用户正在使用的入口。
+
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。

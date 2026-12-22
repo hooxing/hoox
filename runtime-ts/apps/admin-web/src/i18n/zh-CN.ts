@@ -143,6 +143,7 @@ export const zhCN = {
   cliLoginConfigureModels: "创建模型供应商草稿并探测连接",
   cliLoginConfigureUserApp: "修改用户端设置并申请入口切换",
   cliUserAppBindingExpired: "用户端设置或目标版本有变化。请重新生成确认链接。",
+  cliUserAppEnableAndBind: "此操作将开启用户端并绑定所选 Agent。",
   cliLoginMatchCode: "请确认终端正在等待的授权码是 {1}。",
   cliLoginRequestExpires: "此授权请求截止于",
   cliLoginCredentialInfo: "凭据在领取后 8 小时到期，可在此页撤销。",

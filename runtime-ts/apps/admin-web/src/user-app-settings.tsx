@@ -1094,6 +1094,11 @@ export function UserAppSettingsPage({
             ""
           }
           targetAgentRevision={rebindTargetItem?.revision?.revision}
+          enabling={
+            rebindTargetId === undefined &&
+            proposedAgent !== undefined &&
+            !effectiveSettings.enabled
+          }
           confirmLoading={savingUserApp}
           error={actionError}
           onCancel={() => {
@@ -1108,7 +1113,10 @@ export function UserAppSettingsPage({
               confirmationTarget;
             void persistUserApp(
               {
-                enabled: effectiveSettings.enabled,
+                enabled:
+                  proposedAgent !== undefined && rebindTargetId === undefined
+                    ? true
+                    : effectiveSettings.enabled,
                 boundAgentDefinitionId: confirmationTarget,
                 ...(rebindTargetId === undefined && bindingProposal
                   ? { expectedRevisionId: bindingProposal.revisionId }

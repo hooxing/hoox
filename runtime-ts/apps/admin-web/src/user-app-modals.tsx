@@ -7,6 +7,7 @@ export function RebindUserAppModal({
   currentAgentRevision,
   targetAgentName,
   targetAgentRevision,
+  enabling = false,
   confirmLoading,
   error,
   onConfirm,
@@ -17,6 +18,7 @@ export function RebindUserAppModal({
   readonly currentAgentRevision?: number | undefined;
   readonly targetAgentName: string;
   readonly targetAgentRevision?: number | undefined;
+  readonly enabling?: boolean;
   readonly confirmLoading: boolean;
   readonly error?: string | undefined;
   readonly onConfirm: () => void;
@@ -40,7 +42,7 @@ export function RebindUserAppModal({
         <Alert
           type="info"
           showIcon
-          title={t("aboutToSwitchAgent")}
+          title={t(enabling ? "cliUserAppEnableAndBind" : "aboutToSwitchAgent")}
           description={
             <span>
               <strong>{currentAgentName}</strong>

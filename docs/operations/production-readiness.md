@@ -42,7 +42,7 @@
 
 - CLI 使用的控制 API 入口将 `POST /v1/admin/control/cli-login/start` 和 `POST /v1/admin/control/cli-login/redeem` 转发给 Admin Control API。两条路由无需浏览器会话，可在代理限制请求速率。后台命令路由按实际使用范围转发，保留 `Authorization` 和 `Idempotency-Key`，由 Admin Control API 复核 `hoox_at_` 令牌的权限。
 - 后台 Web 入口提供 `/access-tokens` 或 `/admin/access-tokens` 页面并保留 `cli-code` 查询参数。浏览器同源代理将 `POST /v1/admin/control/cli-login/inspect` 和 `POST /v1/admin/control/cli-login/approve` 转发给同一 Admin Control API，保留现有后台会话鉴权。`/api/` 继续代理登录所需的 Hoox API 路由。
-- CLI 模型草稿、用户端绑定预览和 Skill/MCP 管理路由也必须转发到 Admin Control API。模型草稿填写地址为 `POST /v1/admin/control/model-providers/cli-drafts`，用户端绑定预览为 `POST /v1/admin/control/user-app/cli-binding/<definitionId>`。这些路由只接受 `hoox_at_` 凭据并由后台复核授权范围。
+- CLI 模型草稿、用户端绑定预览和 Skill/MCP 管理路由也必须转发到 Admin Control API。模型草稿创建路由为 `POST /v1/admin/control/model-providers/cli-drafts`，用户端绑定预览为 `POST /v1/admin/control/user-app/cli-binding/<definitionId>`。后台为 `hoox_at_` 凭据复核各自的委托权限。开发者使用后台会话填写密钥和确认用户端绑定。
 
 ### 沙箱镜像与 E2B 模板
 

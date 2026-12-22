@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   agentBuiltinToolLimit,
   agentDefinitionAccess,
@@ -22,6 +23,7 @@ import type {
   AgentDefinitionAdminRepositoryPort,
   AgentDefinitionCommandInput,
   AgentDefinitionRepositoryPort,
+  CliPublishAgentResult,
   PublishAgentRevisionInput,
   StoredAgentDefinition,
   StoredAgentRevision,
@@ -30,7 +32,11 @@ import type {
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { EXTERNAL_TOOL_REVOCATION_LOCK } from "./external-tool-version-write.js";
 import { mapSavedModelProviderConfiguration } from "./pg-admin-control.js";
-import { requireAgentNotBoundToUserApp, UserAppSettingsError } from "./pg-user-app.js";
+import {
+  readEnabledUserAppGeneration,
+  requireAgentNotBoundToUserApp,
+  UserAppSettingsError,
+} from "./pg-user-app.js";
 import type { Pool, PoolClient } from "./postgres.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
@@ -54,6 +60,17 @@ interface RevisionRow extends QueryResultRow {
   created_by: string;
   created_by_display_name?: string;
   created_at: Date | string;
+}
+
+interface CliPublishRow extends QueryResultRow {
+  id: string;
+  workspace_id: string;
+  definition_id: string;
+  current_revision_id: string;
+  target_revision_id: string;
+  expected_generation: string;
+  user_app_generation: string;
+  expires_at: Date | string;
 }
 function mapDefinition(row: DefinitionRow): StoredAgentDefinition {
   return Object.freeze({
@@ -132,6 +149,40 @@ async function resolveAgentAccess(client: PoolClient, actorUserId: string) {
 async function requireAgentManager(client: PoolClient, actorUserId: string) {
   if (!(await resolveAgentAccess(client, actorUserId)).canManage)
     throw new AgentDefinitionAccessError();
+}
+
+async function requireCliAdministratorWorkspace(client: PoolClient, actor: string) {
+  await client.query("SELECT set_config('app.user_id',$1,true)", [actor]);
+  const { rows } = await client.query<{ personal_tenant_id: string }>(
+    `SELECT a.personal_tenant_id FROM user_accounts a
+     JOIN platform_control_operators o ON o.user_id=a.user_id AND o.status='active' AND o.role='admin'
+     WHERE a.user_id=$1 AND a.status='active' AND a.personal_tenant_id IS NOT NULL`,
+    [actor],
+  );
+  const workspace = rows[0]?.personal_tenant_id;
+  if (workspace === undefined) throw new AgentDefinitionAccessError();
+  return workspace;
+}
+
+async function readCliPublishRequest(
+  client: PoolClient,
+  actor: string,
+  definitionId: string,
+  id: string,
+) {
+  const workspace = await requireCliAdministratorWorkspace(client, actor);
+  const { rows } = await client.query<CliPublishRow>(
+    `SELECT p.* FROM agent_cli_publish_requests p
+     JOIN admin_access_tokens token ON token.id=p.token_id AND token.created_by=p.actor_user_id
+       AND token.workspace_id=p.workspace_id AND token.revoked_at IS NULL
+       AND token.expires_at > clock_timestamp() AND 'agent-config:write'=ANY(token.scopes)
+     WHERE p.id=$1 AND p.definition_id=$2 AND p.actor_user_id=$3
+       AND p.workspace_id=$4 AND p.expires_at > clock_timestamp()
+     FOR SHARE OF token`,
+    [id, definitionId, actor, workspace],
+  );
+  if (rows[0] === undefined) throw new EvaluationRedesignError("NOT_FOUND");
+  return rows[0];
 }
 
 async function admin<T>(
@@ -536,6 +587,60 @@ async function lockRevisionCommand(
   return { definition, revision };
 }
 
+async function applyAgentPublication(
+  client: PoolClient,
+  input: PublishAgentRevisionInput,
+  revision: RevisionRow,
+  restoring: boolean,
+  confirmed = false,
+): Promise<StoredAgentDefinition> {
+  const decodedContent = decodeRevisionContent(revision);
+  await validateRevisionReferences(client, decodedContent);
+  if (decodedContent.browserEnabled === true) {
+    const browserReadiness = await readSandboxBrowserReadiness(client);
+    if (
+      browserReadiness.status === "missing_template" ||
+      browserReadiness.status === "unverified"
+    ) {
+      throw new AgentDefinitionValidationError(browserReadiness.summary);
+    }
+  }
+  await requireAgentManager(client, input.actorUserId);
+  const updatedDefinition = await client.query(
+    "UPDATE agent_definitions SET status='published',generation=generation+1,current_revision_id=$2,updated_at=clock_timestamp() WHERE id=$1",
+    [input.definitionId, input.revisionId],
+  );
+  const updatedRevision = await client.query(
+    "UPDATE agent_revisions SET status='published' WHERE id=$1 AND definition_id=$2",
+    [input.revisionId, input.definitionId],
+  );
+  if (updatedDefinition.rowCount !== 1 || updatedRevision.rowCount !== 1)
+    throw new AgentDefinitionAccessError();
+  const row = await readDefinition(client, input.definitionId);
+  if (!row) throw new TypeError("Agent 当前版本更新后记录缺失");
+  const result = mapDefinition(row);
+  await client.query(
+    `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason)
+     VALUES($1,$2,$3,$4,$5,$6)`,
+    [
+      input.actorUserId,
+      input.definitionId,
+      input.revisionId,
+      restoring ? "restored" : "published",
+      row.generation,
+      confirmed
+        ? `在后台确认将用户端切换到第 ${revision.revision} 版`
+        : restoring
+          ? "恢复已撤销 Agent"
+          : revision.status === "published"
+            ? `重新发布历史版本：第 ${revision.revision} 版`
+            : "发布 Agent Revision",
+    ],
+  );
+  await requireAgentManager(client, input.actorUserId);
+  return result;
+}
+
 async function requireCliAgentWorkspace(
   client: PoolClient,
   definitionId: string,
@@ -938,6 +1043,171 @@ export class PgAgentDefinitionRepository
     return this.setCurrentRevision(input, "publish");
   }
 
+  async publishCli({
+    tokenId,
+    ...input
+  }: PublishAgentRevisionInput & {
+    cliWorkspaceId: string;
+    tokenId: string;
+  }): Promise<CliPublishAgentResult> {
+    return admin(this.pool, input.actorUserId, async (client) => {
+      if (
+        (await requireCliAdministratorWorkspace(client, input.actorUserId)) !== input.cliWorkspaceId
+      )
+        throw new AgentDefinitionAccessError();
+      const token = await client.query(
+        `SELECT 1 FROM admin_access_tokens WHERE id=$1 AND created_by=$2 AND workspace_id=$3
+         AND revoked_at IS NULL AND expires_at > clock_timestamp() AND 'agent-config:write'=ANY(scopes)
+         FOR SHARE`,
+        [tokenId, input.actorUserId, input.cliWorkspaceId],
+      );
+      if (token.rowCount !== 1) throw new AgentDefinitionAccessError();
+      const replay = await lockIdempotency(client, input.idempotencyKey, input);
+      const row = await readDefinition(client, input.definitionId, true);
+      await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
+      if (replay !== undefined) return replay as CliPublishAgentResult;
+      const { revision } = await lockRevisionCommand(client, input, "publish");
+      const userAppGeneration = await readEnabledUserAppGeneration(client, input.definitionId);
+      let result: CliPublishAgentResult;
+      if (userAppGeneration === undefined) {
+        result = await applyAgentPublication(client, input, revision, false);
+      } else {
+        if (row?.current_revision_id == null)
+          throw new PersistenceError("CONFLICT", "用户端当前 Agent 版本不可用");
+        const id = randomUUID();
+        await client.query(
+          `INSERT INTO agent_cli_publish_requests
+           (id,token_id,actor_user_id,workspace_id,definition_id,current_revision_id,target_revision_id,
+            expected_generation,user_app_generation,expires_at)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()+interval '15 minutes')`,
+          [
+            id,
+            tokenId,
+            input.actorUserId,
+            input.cliWorkspaceId,
+            input.definitionId,
+            row.current_revision_id,
+            input.revisionId,
+            input.expectedGeneration,
+            userAppGeneration,
+          ],
+        );
+        result = { status: "pending_confirmation", requestId: id };
+      }
+      await recordCommand(client, input.idempotencyKey, input, result);
+      return result;
+    }).catch((error: unknown) => {
+      if (error instanceof EvaluationRedesignError) throw error;
+      throw mapPersistenceError(error, "从 CLI 发布 Agent Revision");
+    });
+  }
+
+  async inspectCliPublication(actor: string, definitionId: string, requestId: string) {
+    return admin(this.pool, actor, async (client) => {
+      const proposal = await readCliPublishRequest(client, actor, definitionId, requestId);
+      await requireCliAgentWorkspace(client, definitionId, proposal.workspace_id);
+      const current = await readRevision(client, proposal.current_revision_id);
+      const target = await readRevision(client, proposal.target_revision_id);
+      if (!current || !target) throw new EvaluationRedesignError("NOT_FOUND");
+      return {
+        id: proposal.id,
+        definitionId,
+        currentVersion: Number(current.revision),
+        targetVersion: Number(target.revision),
+        displayName: decodeRevisionContent(target).displayName,
+        expiresAt: pgTimestamp(proposal.expires_at),
+      };
+    });
+  }
+
+  async confirmCliPublication(actor: string, definitionId: string, requestId: string) {
+    return admin(this.pool, actor, async (client) => {
+      const proposal = await readCliPublishRequest(client, actor, definitionId, requestId);
+      const input = {
+        actorUserId: actor,
+        definitionId,
+        revisionId: proposal.target_revision_id,
+        expectedGeneration: Number(proposal.expected_generation),
+        idempotencyKey: `cli-publication:${requestId}`,
+      };
+      const command = { ...input, confirmationRequestId: requestId };
+      const replay = await lockIdempotency(client, input.idempotencyKey, command);
+      await readDefinition(client, definitionId, true);
+      await requireCliAgentWorkspace(client, definitionId, proposal.workspace_id);
+      if (replay !== undefined) return replay as StoredAgentDefinition;
+      const { definition, revision } = await lockRevisionCommand(client, input, "publish");
+      if (
+        definition.current_revision_id !== proposal.current_revision_id ||
+        (await readEnabledUserAppGeneration(client, definitionId)) !== proposal.user_app_generation
+      )
+        throw new PersistenceError("CONFLICT", "用户端绑定或当前发布版本已变化");
+      const result = await applyAgentPublication(client, input, revision, false, true);
+      await recordCommand(client, input.idempotencyKey, command, result);
+      return result;
+    }).catch((error: unknown) => {
+      if (error instanceof EvaluationRedesignError) throw error;
+      throw mapPersistenceError(error, "确认用户端 Agent 发布");
+    });
+  }
+
+  async readCliOwnership(actor: string, definitionId: string) {
+    return admin(this.pool, actor, async (client) => {
+      const workspace = await requireCliAdministratorWorkspace(client, actor);
+      const { rows } = await client.query<{ cli_workspace_id: string | null }>(
+        "SELECT cli_workspace_id FROM agent_definitions WHERE id=$1",
+        [definitionId],
+      );
+      const row = rows[0];
+      if (!row) throw new EvaluationRedesignError("NOT_FOUND");
+      const access =
+        row.cli_workspace_id === null
+          ? "unassigned"
+          : row.cli_workspace_id === workspace
+            ? "mine"
+            : "another";
+      return { access } as const;
+    });
+  }
+
+  async saveCliOwnership(input: AgentDefinitionCommandInput & { assigned: boolean }) {
+    return admin(this.pool, input.actorUserId, async (client) => {
+      const workspace = await requireCliAdministratorWorkspace(client, input.actorUserId);
+      const request = { ...input, action: "change_cli_ownership" };
+      const replay = await lockIdempotency(client, input.idempotencyKey, request);
+      if (replay !== undefined) return replay as StoredAgentDefinition;
+      const current = await readDefinition(client, input.definitionId, true);
+      if (current === undefined) throw new EvaluationRedesignError("NOT_FOUND");
+      if (Number(current.generation) !== input.expectedGeneration)
+        throw new PersistenceError("CONFLICT", "Agent generation 已变化");
+      // 先固定原有公开范围，再更新管理归属，避免收回或交接时改变可见性。
+      const {
+        rows: [row],
+      } = await client.query<DefinitionRow>(
+        `UPDATE agent_definitions SET runtime_public=COALESCE(runtime_public, cli_workspace_id IS NULL),
+           cli_workspace_id=$2,generation=generation+1,updated_at=clock_timestamp()
+         WHERE id=$1 RETURNING id,status,generation::text,current_revision_id,created_at,updated_at`,
+        [input.definitionId, input.assigned ? workspace : null],
+      );
+      if (row === undefined) throw new AgentDefinitionAccessError();
+      await client.query(
+        `INSERT INTO agent_definition_audits(actor_user_id,definition_id,action,generation,reason)
+         VALUES($1,$2,'availability_changed',$3,$4)`,
+        [
+          input.actorUserId,
+          input.definitionId,
+          row.generation,
+          input.assigned ? "将 Agent 交给当前管理员的 CLI 空间管理" : "收回 Agent 的 CLI 管理归属",
+        ],
+      );
+      const result = mapDefinition(row);
+      await recordCommand(client, input.idempotencyKey, request, result);
+      return result;
+    }).catch((error: unknown) => {
+      if (error instanceof EvaluationRedesignError) throw error;
+      throw mapPersistenceError(error, "修改 Agent 的 CLI 管理归属");
+    });
+  }
+
   async restore(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition> {
     return this.setCurrentRevision(input, "restore");
   }
@@ -970,49 +1240,8 @@ export class PgAgentDefinitionRepository
         await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
         if (input.cliWorkspaceId !== undefined)
           await requireAgentNotBoundToUserApp(client, input.definitionId);
-        const decodedContent = decodeRevisionContent(revision);
-        await validateRevisionReferences(client, decodedContent);
-        if (decodedContent.browserEnabled === true) {
-          const browserReadiness = await readSandboxBrowserReadiness(client);
-          if (
-            browserReadiness.status === "missing_template" ||
-            browserReadiness.status === "unverified"
-          ) {
-            throw new AgentDefinitionValidationError(browserReadiness.summary);
-          }
-        }
-        await requireAgentManager(client, input.actorUserId);
-        const updatedDefinition = await client.query(
-          "UPDATE agent_definitions SET status='published',generation=generation+1,current_revision_id=$2,updated_at=clock_timestamp() WHERE id=$1",
-          [input.definitionId, input.revisionId],
-        );
-        const updatedRevision = await client.query(
-          "UPDATE agent_revisions SET status='published' WHERE id=$1 AND definition_id=$2",
-          [input.revisionId, input.definitionId],
-        );
-        if (updatedDefinition.rowCount !== 1 || updatedRevision.rowCount !== 1)
-          throw new AgentDefinitionAccessError();
-        const row = await readDefinition(client, input.definitionId);
-        if (!row) throw new TypeError("Agent 当前版本更新后记录缺失");
-        const result = mapDefinition(row);
-        await client.query(
-          `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason)
-           VALUES($1,$2,$3,$4,$5,$6)`,
-          [
-            input.actorUserId,
-            input.definitionId,
-            input.revisionId,
-            restoring ? "restored" : "published",
-            row.generation,
-            restoring
-              ? "恢复已撤销 Agent"
-              : revision.status === "published"
-                ? `重新发布历史版本：第 ${revision.revision} 版`
-                : "发布 Agent Revision",
-          ],
-        );
+        const result = await applyAgentPublication(client, input, revision, restoring);
         await recordCommand(client, input.idempotencyKey, request, result);
-        await requireAgentManager(client, input.actorUserId);
         return result;
       });
     } catch (error) {

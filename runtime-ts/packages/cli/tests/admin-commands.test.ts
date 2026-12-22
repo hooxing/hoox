@@ -6,6 +6,26 @@ const envelope = (data: unknown) =>
   Response.json({ version: "v1", requestId: "req_example", data });
 
 describe("hoox 管理工作流", () => {
+  it.each(["publish", "rollback"])("上线后 %s 返回绝对后台确认链接", async (operation) => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({
+        status: "pending_confirmation",
+        confirmationUrl: "/admin/agent-definitions/agent_civic?confirmPublication=req_example",
+      }),
+    );
+    const stdout = vi.fn();
+    expect(
+      await runCli(
+        ["agent", operation, "agent_civic", "rev_next", "--input", "publish.json", "--json"],
+        { env, fetcher, stdout, readFile: async () => '{"expectedGeneration":3}' },
+      ),
+    ).toBe(0);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
+      status: "pending_confirmation",
+      confirmationUrl: `${env.HOOX_URL}/admin/agent-definitions/agent_civic?confirmPublication=req_example`,
+    });
+  });
+
   it.each([
     { batchIds: ["batch_one"], batchId: "batch_one" },
     { batchIds: ["batch_one", "batch_two"], batchId: undefined },

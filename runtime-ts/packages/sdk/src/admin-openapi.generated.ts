@@ -86,13 +86,10 @@ type Schema_b6ad1ad613d87328 = {
   requestId: string;
   data: { valid: true; definitionId: string } | Schema_1acbbbb4a60f130e;
 };
-type AgentDefinitionDto = {
-  id: string;
-  status: "draft" | "published" | "disabled" | "revoked";
-  generation: number;
-  currentRevisionId?: string;
-  createdAt: string;
-  updatedAt: string;
+type Schema_d7eb107f1806288f = {
+  version: "v1";
+  requestId: string;
+  data: AgentDefinitionDto | { status: "pending_confirmation"; confirmationUrl: string };
 };
 type Schema_c28623d7ba2f7871 = {
   id: string;
@@ -522,6 +519,14 @@ type Schema_ef0ffe0c67aa6ff9 = {
   modelToolName: string;
   description: string;
   batchName: string;
+};
+type AgentDefinitionDto = {
+  id: string;
+  status: "draft" | "published" | "disabled" | "revoked";
+  generation: number;
+  currentRevisionId?: string;
+  createdAt: string;
+  updatedAt: string;
 };
 type Schema_2ad358cac91b4804 = {
   id: string;
@@ -1469,7 +1474,7 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: { expectedGeneration: number };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: AgentDefinitionDto };
+    response: Schema_d7eb107f1806288f;
   };
   restoreAgent: {
     path: { definitionId: string };

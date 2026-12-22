@@ -25,6 +25,8 @@
 | Run 诊断 | `hoox runs list --input filter.json` 明确指定空间、Agent 和时间窗。`hoox runs get <tenantId> <runId>` 看 Attempt 和失败阶段。`hoox runs content <tenantId> <runId>` 读取原文。轨迹用 `hoox runs trajectory <tenantId> <runId> --query attemptId=<attemptId>`，通过 `cursor` 续页。 |
 | 筛查 | `hoox screening preview --input screening.json` 看样本和估算，`hoox screening start --input screening.json` 启动。用 `hoox screening status <tenantId> <batchId> --wait` 和 `hoox screening results <tenantId> <batchId>` 读结果，`hoox screening trends <tenantId>` 按 Revision 看覆盖率和趋势。 |
 
+Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `pending_confirmation` 时，把 `confirmationUrl` 交给发起 CLI 登录的管理员。等后台确认后，再读取当前 Revision 核对切换结果。
+
 ## 失败时的处理
 
 - `401` 或 `403` 先确认凭据和实际 scope。正文权限须覆盖对应空间。模型与全局密钥由后台单独管理。

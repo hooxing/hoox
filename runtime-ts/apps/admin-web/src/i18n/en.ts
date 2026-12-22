@@ -746,6 +746,17 @@ export const en = {
   turnOnUserAppLink: "Turn on user app",
   tryInPlayground: "Try in Playground",
   restoreAgent: "Restore agent",
+  assignAgentCli: "Assign to my CLI",
+  revokeAgentCli: "Revoke CLI management",
+  assignAgentCliDescription:
+    "Allow authorized CLI credentials in your personal workspace to manage this agent.",
+  revokeAgentCliDescription: "Existing CLI credentials will lose management access to this agent.",
+  changeAgentCliFailed: "Could not update CLI access. Refresh and try again.",
+  confirmCliPublication: "Confirm user app version",
+  confirmCliPublicationDescription:
+    "Switch {1} in the user app from version {2} to version {3}. New conversation runs will use this version after confirmation.",
+  cliPublicationUnavailable:
+    "This request expired, changed, or requires another account. Check the agent in admin and submit a new request from the CLI.",
   publishVersionN: "Publish version {1}",
   moreAgentActions: "More agent actions",
   goToEvaluations: "Go to evaluations ↗",

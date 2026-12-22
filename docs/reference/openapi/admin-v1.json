@@ -1424,24 +1424,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "type": "object",
-                  "required": ["version", "requestId", "data"],
-                  "properties": {
-                    "version": {
-                      "const": "v1",
-                      "type": "string"
-                    },
-                    "requestId": {
-                      "minLength": 3,
-                      "maxLength": 128,
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
-                      "type": "string"
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/v1.AgentDefinitionDto"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Schema_d7eb107f1806288f"
                 }
               }
             }
@@ -7459,6 +7442,44 @@
             "minimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          }
+        }
+      },
+      "Schema_d7eb107f1806288f": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/v1.AgentDefinitionDto"
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["status", "confirmationUrl"],
+                "properties": {
+                  "status": {
+                    "const": "pending_confirmation",
+                    "type": "string"
+                  },
+                  "confirmationUrl": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
           }
         }
       },

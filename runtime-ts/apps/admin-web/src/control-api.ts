@@ -21,7 +21,9 @@ import type {
   AdminRevokeAgentRevision,
   AdminSaveAgentRevision,
   AgentDefinitionDto,
+  AgentCliOwnership,
   AgentRevisionDto,
+  CliAgentPublishRequest,
   AdminControlOverviewDto,
   AgentMetricsQueryDto,
   AgentMetricsRowDto,
@@ -490,6 +492,34 @@ export class AdminControlApi {
     return this.request(agentRevisionPath(id, revisionId), { cache: "no-store" });
   }
 
+  readAgentCliOwnership(id: string): Promise<AgentCliOwnership> {
+    return this.request(`${agentPath(id)}/cli-ownership`, { cache: "no-store" });
+  }
+
+  setAgentCliOwnership(
+    id: string,
+    assigned: boolean,
+    expectedGeneration: number,
+  ): Promise<AgentDefinitionDto> {
+    return this.request(`${agentPath(id)}/cli-ownership`, {
+      method: "PUT",
+      body: JSON.stringify({ assigned, expectedGeneration }),
+    });
+  }
+
+  readCliAgentPublication(id: string, requestId: string): Promise<CliAgentPublishRequest> {
+    return this.request(`${agentPath(id)}/cli-publications/${encodeURIComponent(requestId)}`, {
+      cache: "no-store",
+    });
+  }
+
+  confirmCliAgentPublication(id: string, requestId: string): Promise<AgentDefinitionDto> {
+    return this.request(`${agentPath(id)}/cli-publications/${encodeURIComponent(requestId)}`, {
+      method: "POST",
+      body: "{}",
+    });
+  }
+
   createAgentDefinition(
     input: AdminCreateAgentDefinitionInput,
   ): Promise<{ definition: AgentDefinitionDto; revision: AgentRevisionDto }> {
@@ -889,7 +919,16 @@ export type AgentDefinitionApiContract = Pick<
   | "exportAgentConfiguration"
   | "validateAgentConfiguration"
   | "importAgentConfiguration"
->;
+> &
+  Partial<
+    Pick<
+      AdminControlApi,
+      | "readAgentCliOwnership"
+      | "setAgentCliOwnership"
+      | "readCliAgentPublication"
+      | "confirmCliAgentPublication"
+    >
+  >;
 
 function mcpDraftPath(id: string): string {
   return `/external-tools/mcp-drafts/${encodeURIComponent(id)}`;

@@ -233,6 +233,7 @@ const adminControlTables = new Set([
   "agent_revision_revocations",
   "agent_definition_commands",
   "agent_definition_audits",
+  "agent_cli_publish_requests",
   "agent_evaluation_suites",
   "agent_evaluation_cases",
   "agent_evaluation_case_attachments",
@@ -1874,6 +1875,8 @@ export async function activeTablePolicy(
   if (!(await hasAdminControlState(client, schema))) {
     for (const table of adminControlTables) policy.delete(table);
   }
+  if (await tableExists(client, schema, "agent_cli_publish_requests"))
+    policy.set("agent_cli_publish_requests", new Set());
   if (await hasAgentEvaluationState(client, schema)) {
     for (const table of [
       "agent_evaluation_suites",
@@ -3282,6 +3285,8 @@ async function assertAdminControlBoundary(
     allowed.set("agent_revision_revocations", new Set(["SELECT", "INSERT"]));
     allowed.set("agent_definition_commands", new Set(["SELECT", "INSERT"]));
     allowed.set("agent_definition_audits", new Set(["SELECT", "INSERT"]));
+    if (await tableExists(client, context.schema, "agent_cli_publish_requests"))
+      allowed.set("agent_cli_publish_requests", new Set(["SELECT", "INSERT"]));
   }
   const boundEvaluationEvidence =
     enabled && (await hasBoundEvaluationGateEvidence(client, context.schema));
@@ -3432,6 +3437,7 @@ async function assertAdminControlBoundary(
         ...((await tableExists(client, context.schema, adminCliPlaygroundView))
           ? ["cli_workspace_id"]
           : []),
+        ...(allowed.has("agent_cli_publish_requests") ? ["runtime_public"] : []),
       ]),
     );
   if (allowed.has("agent_definition_tenants"))
@@ -5455,6 +5461,10 @@ async function grantAdminControlAccess(
       GRANT SELECT(personal_tenant_id) ON ${schema}.user_accounts TO ${control};
       GRANT SELECT ON ${schema}.${adminCliPlaygroundView} TO ${quoteIdentifier(context.runtimeRole)};
       GRANT INSERT ON ${schema}.admin_cli_playground_audit TO ${quoteIdentifier(context.runtimeRole)}`);
+  }
+  if (await tableExists(client, context.schema, "agent_cli_publish_requests")) {
+    await client.query(`GRANT SELECT,INSERT ON ${schema}.agent_cli_publish_requests TO ${control};
+      GRANT UPDATE(runtime_public) ON ${schema}.agent_definitions TO ${control}`);
   }
 }
 

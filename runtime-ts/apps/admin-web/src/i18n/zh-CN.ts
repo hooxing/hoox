@@ -648,6 +648,16 @@ export const zhCN = {
   turnOnUserAppLink: "去开启用户端",
   tryInPlayground: "Playground 试跑",
   restoreAgent: "恢复 Agent",
+  assignAgentCli: "交给我的 CLI 管理",
+  revokeAgentCli: "收回 CLI 管理权限",
+  assignAgentCliDescription: "允许你个人空间里已授权的 CLI 凭据维护此 Agent。",
+  revokeAgentCliDescription: "此 Agent 的现有 CLI 凭据将失去维护权限。",
+  changeAgentCliFailed: "CLI 管理权限更新失败，请刷新后重试。",
+  confirmCliPublication: "确认切换用户端版本",
+  confirmCliPublicationDescription:
+    "把用户端的「{1}」从第 {2} 版切换到第 {3} 版。确认后，新发起的对话运行会使用此版本。",
+  cliPublicationUnavailable:
+    "发布请求已失效、状态已变化或当前帐号无权确认。请检查后台状态后从 CLI 重新发起。",
   publishVersionN: "发布第 {1} 版",
   moreAgentActions: "更多 Agent 操作",
   goToEvaluations: "前往评测中心 ↗",

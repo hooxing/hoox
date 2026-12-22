@@ -704,9 +704,15 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     expect(await loginRepo.redeemCliLogin(delegatedCredential)).toMatchObject({
       status: "authorized",
     });
-    expect(
-      await loginRepo.authenticate(delegatedCredential, "POST /v1/admin/skill-submissions"),
-    ).toMatchObject({ delegatedScopes: ["skill:publish"], workspaceId: "tenant_legacy_admin" });
+    const delegatedAccess = await loginRepo.authenticate(
+      delegatedCredential,
+      "POST /v1/admin/skill-submissions",
+    );
+    expect(delegatedAccess).toMatchObject({
+      delegatedScopes: ["skill:publish"],
+      workspaceId: "tenant_legacy_admin",
+    });
+    if (!delegatedAccess) throw new Error("委托凭据未签发");
     const runtime = env.openPool(env.roles.runtimeRole);
     const playground = new PgPlaygroundRepository(runtime);
     await env.admin.query(
@@ -758,6 +764,165 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       generation: currentUserApp.generation + 1,
     });
     expect(await userAppRepo.save("user_legacy_admin", binding)).toEqual(confirmed);
+    expect(
+      await loginRepo.allowsWorkflowObjects("user_legacy_admin", "tenant_legacy_admin", [
+        binding.agentDefinitionId,
+      ]),
+    ).toBe(true);
+    expect(
+      await loginRepo.allowsWorkflowObjects("user_legacy_admin", "tenant_legacy_admin", [
+        "agent_default",
+      ]),
+    ).toBe(false);
+    expect(
+      await playground.acceptCli(delegatedCredential, {
+        ...trial,
+        idempotencyKey: "playground-cli-bound",
+      }),
+    ).toMatchObject({
+      tenantId: "tenant_legacy_admin",
+      runId: expect.any(String),
+    });
+    expect(
+      await withTransaction(runtime, async (client) => {
+        await client.query("SELECT set_config('app.tenant_id','tenant_legacy_member',true)");
+        return (
+          await client.query("SELECT id FROM agent_definitions WHERE id='agent_legacy_support'")
+        ).rowCount;
+      }),
+    ).toBe(1);
+    await expect(runtime.query("SELECT id FROM agent_cli_publish_requests")).rejects.toMatchObject({
+      code: "42501",
+    });
+    const history = await agentRepo.listRevisions("user_legacy_admin", binding.agentDefinitionId);
+    if (!history) throw new Error("上线后无 Agent 版本历史");
+    const draft = await agentRepo.createDraftRevision({
+      actorUserId: "user_legacy_admin",
+      cliWorkspaceId: "tenant_legacy_admin",
+      definitionId: binding.agentDefinitionId,
+      revisionId: "rev_live_cli_draft",
+      expectedGeneration: history.definition.generation,
+      idempotencyKey: "live-cli-draft",
+      content: legacyAgentContent,
+    });
+    const publish = {
+      actorUserId: "user_legacy_admin",
+      cliWorkspaceId: "tenant_legacy_admin",
+      tokenId: delegatedAccess.id,
+      definitionId: binding.agentDefinitionId,
+      revisionId: draft.id,
+      expectedGeneration: history.definition.generation + 1,
+      idempotencyKey: "live-cli-publish",
+    };
+    const pending = await agentRepo.publishCli(publish);
+    if (pending.status !== "pending_confirmation") throw new Error("上线发布未要求确认");
+    expect(await agentRepo.publishCli(publish)).toEqual(pending);
+    expect(
+      (await agentRepo.listRevisions("user_legacy_admin", binding.agentDefinitionId))?.definition
+        .currentRevisionId,
+    ).toBe("rev_legacy_1");
+    expect(
+      await agentRepo.inspectCliPublication(
+        "user_legacy_admin",
+        binding.agentDefinitionId,
+        pending.requestId,
+      ),
+    ).toMatchObject({ currentVersion: 1, targetVersion: draft.revision });
+    await expect(
+      agentRepo.confirmCliPublication("user_legacy_admin", "agent_default", pending.requestId),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      agentRepo.confirmCliPublication(
+        "user_legacy_operator",
+        binding.agentDefinitionId,
+        pending.requestId,
+      ),
+    ).rejects.toBeInstanceOf(AgentDefinitionAccessError);
+    const live = await agentRepo.confirmCliPublication(
+      "user_legacy_admin",
+      binding.agentDefinitionId,
+      pending.requestId,
+    );
+    expect(live.currentRevisionId).toBe(draft.id);
+    expect(
+      await agentRepo.confirmCliPublication(
+        "user_legacy_admin",
+        binding.agentDefinitionId,
+        pending.requestId,
+      ),
+    ).toEqual(live);
+    const rollbackInput = {
+      ...publish,
+      revisionId: "rev_legacy_1",
+      expectedGeneration: live.generation,
+      idempotencyKey: "live-cli-rollback",
+    };
+    const staleRollback = await agentRepo.publishCli(rollbackInput);
+    if (staleRollback.status !== "pending_confirmation") throw new Error("上线回滚未要求确认");
+    await userAppRepo.save("user_legacy_admin", {
+      ...binding,
+      expectedGeneration: confirmed.generation,
+      expectedRevisionId: draft.id,
+      requestId: "confirm-civic-binding-again",
+    });
+    await expect(
+      agentRepo.confirmCliPublication(
+        "user_legacy_admin",
+        binding.agentDefinitionId,
+        staleRollback.requestId,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const rollback = await agentRepo.publishCli({
+      ...rollbackInput,
+      idempotencyKey: "live-cli-rollback-again",
+    });
+    if (rollback.status !== "pending_confirmation") throw new Error("上线回滚未要求确认");
+    await env.admin.query(
+      "UPDATE platform_control_operators SET role='operator' WHERE user_id='user_legacy_admin'",
+    );
+    await expect(
+      agentRepo.confirmCliPublication(
+        "user_legacy_admin",
+        binding.agentDefinitionId,
+        rollback.requestId,
+      ),
+    ).rejects.toBeInstanceOf(AgentDefinitionAccessError);
+    await env.admin.query(
+      "UPDATE platform_control_operators SET role='admin' WHERE user_id='user_legacy_admin'",
+    );
+    expect(await loginRepo.revoke(delegatedAccess.id)).toBe(true);
+    await expect(
+      agentRepo.confirmCliPublication(
+        "user_legacy_admin",
+        binding.agentDefinitionId,
+        rollback.requestId,
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const unassigned = await agentRepo.saveCliOwnership({
+      actorUserId: "user_legacy_admin",
+      definitionId: binding.agentDefinitionId,
+      assigned: false,
+      expectedGeneration: live.generation,
+      idempotencyKey: "live-cli-unassign",
+    });
+    expect(
+      (await agentRepo.readCliOwnership("user_legacy_admin", binding.agentDefinitionId)).access,
+    ).toBe("unassigned");
+    expect(
+      await loginRepo.allowsWorkflowObjects("user_legacy_admin", "tenant_legacy_admin", [
+        binding.agentDefinitionId,
+      ]),
+    ).toBe(false);
+    await agentRepo.saveCliOwnership({
+      actorUserId: "user_legacy_admin",
+      definitionId: binding.agentDefinitionId,
+      assigned: true,
+      expectedGeneration: unassigned.generation,
+      idempotencyKey: "live-cli-assign",
+    });
+    expect(
+      (await agentRepo.readCliOwnership("user_legacy_admin", binding.agentDefinitionId)).access,
+    ).toBe("mine");
     await expect(
       control.query("UPDATE admin_cli_login_requests SET proof_hash=proof_hash"),
     ).rejects.toMatchObject({ code: "42501" });
@@ -902,12 +1067,9 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       expectedGeneration: 0,
       idempotencyKey: "v011-publish-agent",
     });
-    const boundBefore = await new PgUserAppRepository(controlBefore).save("user_legacy_admin", {
-      enabled: true,
-      agentDefinitionId: "agent_v011_bound",
-      expectedGeneration: 0,
-      requestId: "v011-bind-user-app",
-    });
+    await env.admin.query(`UPDATE user_app_settings SET enabled=true,agent_definition_id='agent_v011_bound',
+      generation=1,updated_by='user_legacy_admin'`);
+    const boundBefore = await new PgUserAppRepository(controlBefore).read("user_legacy_admin");
     expect(boundBefore.generation).toBe(1);
 
     env.runPostgresInit();

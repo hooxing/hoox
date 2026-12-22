@@ -700,6 +700,7 @@ export function createAdminControlApiApp(
   if (dependencies.agents) {
     registerAgentDefinitionRoutes(app, dependencies.agents, {
       actor,
+      administrator: requireAdministrator,
       success,
       requireJson,
       idempotencyKey: requireIdempotencyKey,
@@ -726,6 +727,10 @@ export function createAdminControlApiApp(
         actor,
         requireJson,
         cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId,
+        cliTokenId: (request) => tokenPrincipals.get(request)?.adminAccessToken?.id,
+        ...(dependencies.adminWebUrl === undefined
+          ? {}
+          : { adminWebUrl: dependencies.adminWebUrl }),
       },
     );
   }

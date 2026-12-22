@@ -1,0 +1,142 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Alert, Button, Modal, Space } from "antd";
+import { useState } from "react";
+import type { AgentDefinitionApiContract } from "./control-api.js";
+import { useAdminCopy } from "./i18n/copy.js";
+
+export function AgentCliControls({
+  api,
+  id,
+  generation,
+  sessionScope,
+  publication,
+  writeLocked,
+  onChanged,
+}: {
+  readonly api: AgentDefinitionApiContract;
+  readonly id: string;
+  readonly generation: number;
+  readonly sessionScope: string;
+  readonly publication?: { id: string; close(): void } | undefined;
+  readonly writeLocked: boolean;
+  readonly onChanged: () => Promise<unknown>;
+}) {
+  const { t } = useAdminCopy();
+  const [ownershipAction, setOwnershipAction] = useState<"assign" | "revoke">();
+  const ownership = useQuery({
+    queryKey: ["agent-cli-ownership", sessionScope, id, generation],
+    queryFn: () => api.readAgentCliOwnership?.(id),
+    enabled: api.readAgentCliOwnership !== undefined,
+    retry: false,
+    gcTime: 0,
+  });
+  const pending = useQuery({
+    queryKey: ["agent-cli-publication", sessionScope, id, publication?.id],
+    queryFn: () => api.readCliAgentPublication?.(id, publication?.id ?? ""),
+    enabled: publication !== undefined && api.readCliAgentPublication !== undefined,
+    retry: false,
+    gcTime: 0,
+  });
+  const changeOwnership = useMutation({
+    mutationFn: async (action: "assign" | "revoke") => {
+      await api.setAgentCliOwnership?.(id, action === "assign", generation);
+    },
+    onSuccess: async () => {
+      setOwnershipAction(undefined);
+      await onChanged();
+    },
+  });
+  const confirm = useMutation({
+    mutationFn: async (requestId: string) => {
+      await api.confirmCliAgentPublication?.(id, requestId);
+    },
+    onSuccess: async () => {
+      publication?.close();
+      await onChanged();
+    },
+  });
+  const grant = ownership.data?.access;
+  return (
+    <>
+      {grant !== undefined && api.setAgentCliOwnership && (
+        <Space wrap>
+          {grant !== "mine" && (
+            <Button
+              disabled={writeLocked}
+              onClick={() => {
+                changeOwnership.reset();
+                setOwnershipAction("assign");
+              }}
+            >
+              {t("assignAgentCli")}
+            </Button>
+          )}
+          {grant !== "unassigned" && (
+            <Button
+              disabled={writeLocked}
+              onClick={() => {
+                changeOwnership.reset();
+                setOwnershipAction("revoke");
+              }}
+            >
+              {t("revokeAgentCli")}
+            </Button>
+          )}
+        </Space>
+      )}
+      <Modal
+        open={ownershipAction !== undefined}
+        title={t(ownershipAction === "assign" ? "assignAgentCli" : "revokeAgentCli")}
+        okText={t("confirm")}
+        cancelText={t("cancel")}
+        confirmLoading={changeOwnership.isPending}
+        okButtonProps={{ disabled: writeLocked }}
+        onCancel={() => setOwnershipAction(undefined)}
+        onOk={() => {
+          if (ownershipAction && !writeLocked) changeOwnership.mutate(ownershipAction);
+        }}
+      >
+        <p>
+          {t(
+            ownershipAction === "assign"
+              ? "assignAgentCliDescription"
+              : "revokeAgentCliDescription",
+          )}
+        </p>
+        {changeOwnership.isError && <Alert type="error" title={t("changeAgentCliFailed")} />}
+      </Modal>
+      <Modal
+        open={publication !== undefined}
+        title={t("confirmCliPublication")}
+        okText={t("confirm")}
+        cancelText={t("cancel")}
+        okButtonProps={{
+          disabled:
+            writeLocked ||
+            pending.data === undefined ||
+            api.confirmCliAgentPublication === undefined,
+        }}
+        confirmLoading={confirm.isPending}
+        onCancel={() => publication?.close()}
+        onOk={() => {
+          if (!writeLocked && publication && pending.data) confirm.mutate(publication.id);
+        }}
+      >
+        {pending.data && (
+          <p>
+            {t(
+              "confirmCliPublicationDescription",
+              pending.data.displayName,
+              pending.data.currentVersion,
+              pending.data.targetVersion,
+            )}
+          </p>
+        )}
+        {pending.isLoading && <p>{t("loadingAgents")}</p>}
+        {(pending.isError || confirm.isError) && (
+          <Alert type="error" title={t("cliPublicationUnavailable")} />
+        )}
+      </Modal>
+    </>
+  );
+}

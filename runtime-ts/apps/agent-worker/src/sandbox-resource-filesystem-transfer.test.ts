@@ -106,7 +106,7 @@ async function harness() {
   });
   const sandbox = {
     id: "transfer-fixture",
-    // Linux 执行实际 guest 程序，仅把固定系统路径、属主检查和回收权限映射到临时目录。
+    // Linux 执行实际 guest 程序，把系统路径和 root 权限映射到测试用户的临时目录。
     command: vi.fn<SandboxHandle["command"]>(async (command) => {
       const mapped = command
         .replace(/^if \[ "\$uid".*$/mu, "set --")
@@ -123,6 +123,20 @@ async function harness() {
           "info.st_uid == 0 and info.st_gid == 0",
           "info.st_uid == os.getuid() and info.st_gid == os.getgid()",
         )
+        // Linux 要求非 root 对跨父目录移动的目录有写权限。交换结束即恢复只读模式。
+        .replace(
+          "        publish(*args)",
+          `        tree.chmod(0o755)
+        if root.is_dir():
+            root.chmod(0o755)
+        try:
+            publish(*args)
+        finally:
+            if root.is_dir():
+                root.chmod(0o555)
+            if tree.is_dir():
+                tree.chmod(0o555)`,
+        )
         .replace(
           "        shutil.rmtree(stage)",
           "        for parent, dirs, _ in os.walk(stage):\n            os.chmod(parent, 0o700)\n        shutil.rmtree(stage)",
@@ -132,6 +146,12 @@ async function harness() {
         return { ...result, exitCode: 0 };
       } catch (error) {
         const result = error as { code: number; stdout: string; stderr: string };
+        if (
+          commandAction(command) === "publish" &&
+          !result.stderr.includes("snapshot preparation superseded")
+        ) {
+          throw new Error(`测试快照发布失败\n${result.stderr}`);
+        }
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.code };
       }
     }),

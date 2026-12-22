@@ -92,7 +92,10 @@ export class PgThreadSandboxLifecycleConsumerStore {
              CROSS JOIN public_user_app_features features
             WHERE session.tenant_id=$1 AND session.provider_key='e2b' AND session.state IN ('running','paused')
               AND (grant_row.revoked_at IS NOT NULL OR grant_row.generation<>gate.generation
-                   OR (tenant.kind='team' AND NOT features.teams))
+                   OR (tenant.kind='team' AND (NOT features.teams OR NOT EXISTS (
+                     SELECT 1 FROM memberships member WHERE member.tenant_id=session.tenant_id
+                       AND member.user_id=grant_row.authorized_user_id AND member.status='active'
+                   ))))
             ORDER BY session.created_at,session.session_id
             FOR UPDATE OF session SKIP LOCKED LIMIT 1`,
           [input.tenantId],

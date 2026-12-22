@@ -5,6 +5,7 @@ CREATE TABLE e2b_resourcefs_grants (
   tenant_id text NOT NULL,
   session_id text NOT NULL,
   provider_sandbox_id text NOT NULL,
+  authorized_user_id text,
   generation bigint NOT NULL CHECK (generation >= 0),
   history_enabled boolean NOT NULL,
   revoked_at timestamptz,

@@ -166,6 +166,7 @@ async function handlePropfind(
       tenantId,
       segments,
       depth === "1",
+      dependencies.egressOnly === true,
     );
     target = resolved?.target;
     children = resolved?.children ?? [];
@@ -178,6 +179,9 @@ async function handlePropfind(
     );
     target = resolved?.target;
     children = resolved?.children ?? [];
+  } else if (dependencies.egressOnly && segments.length === 3) {
+    const file = await resolveResourceFile(dependencies.catalog, tenantId, segments);
+    target = file === undefined ? undefined : fileNode(segments, fileMetadata(file));
   } else {
     const files = await dependencies.catalog.list({ tenantId });
     target = resolveResourceNode(files, segments);
@@ -246,21 +250,8 @@ async function handleRead(
     void reply.code(segments.length < 3 ? 405 : 404).send();
     return;
   }
-  let resource: ReturnType<typeof resourceId>;
-  let version: ReturnType<typeof resourceVersionId>;
-  try {
-    resource = resourceId(segments[0] ?? "");
-    version = resourceVersionId(segments[1] ?? "");
-  } catch {
-    void reply.code(404).send();
-    return;
-  }
-  const file = await dependencies.catalog.resolve({
-    tenantId,
-    resourceId: resource,
-    versionId: version,
-  });
-  if (file === undefined || segments[2] !== file.path.split("/").at(-1)) {
+  const file = await resolveResourceFile(dependencies.catalog, tenantId, segments);
+  if (file === undefined) {
     void reply.code(404).send();
     return;
   }
@@ -272,6 +263,23 @@ async function handleRead(
     file,
     dependencies.recheckScopedVolume,
   );
+}
+
+async function resolveResourceFile(
+  catalog: ResourceFilesystemCatalog,
+  tenantId: TenantId,
+  segments: readonly string[],
+): Promise<ResourceFilesystemFile | undefined> {
+  let resource: ReturnType<typeof resourceId>;
+  let version: ReturnType<typeof resourceVersionId>;
+  try {
+    resource = resourceId(segments[0] ?? "");
+    version = resourceVersionId(segments[1] ?? "");
+  } catch {
+    return undefined;
+  }
+  const file = await catalog.resolve({ tenantId, resourceId: resource, versionId: version });
+  return file !== undefined && segments[2] === file.path.split("/").at(-1) ? file : undefined;
 }
 
 async function resolveAccess(
@@ -434,13 +442,14 @@ async function handleHistoryRead(
   let file: HistoryFilesystemFile | undefined;
   if (
     segments[0] === HISTORY_FILESYSTEM_ROOT_SEGMENT &&
-    segments.length === 4 &&
-    segments[2] === "files"
+    (dependencies.egressOnly
+      ? segments.length === 3
+      : segments.length === 4 && segments[2] === "files")
   ) {
     file = await history.resolveHistoryFile({
       tenantId,
       directoryName: segments[1] ?? "",
-      entryName: segments[3] ?? "",
+      entryName: segments.at(-1) ?? "",
     });
   } else if (
     segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT &&
@@ -455,7 +464,13 @@ async function handleHistoryRead(
   } else {
     const resolved =
       segments[0] === HISTORY_FILESYSTEM_ROOT_SEGMENT
-        ? await resolveHistoryNode(history, tenantId, segments, false)
+        ? await resolveHistoryNode(
+            history,
+            tenantId,
+            segments,
+            false,
+            dependencies.egressOnly === true,
+          )
         : await resolveInternalThreadNode(
             dependencies.threadAliases ?? history,
             tenantId,
@@ -686,6 +701,7 @@ async function resolveHistoryNode(
   tenantId: TenantId,
   segments: readonly string[],
   includeChildren: boolean,
+  flat: boolean,
 ): Promise<
   { readonly target: FilesystemNode; readonly children: readonly FilesystemNode[] } | undefined
 > {
@@ -703,13 +719,13 @@ async function resolveHistoryNode(
   const directoryName = segments[1] ?? "";
   const directory = await catalog.resolveDirectory({ tenantId, directoryName });
   if (directory === undefined) return undefined;
-  if (segments.length === 2) {
+  if (segments.length === 2 && !flat) {
     return {
       target: directoryNode(segments),
       children: includeChildren ? [directoryNode([...segments, "files"])] : [],
     };
   }
-  if (segments.length === 3 && segments[2] === "files") {
+  if (flat ? segments.length === 2 : segments.length === 3 && segments[2] === "files") {
     const files = await catalog.listThreadFiles({ tenantId, threadId: directory.threadId });
     if (files === undefined) return undefined;
     return {
@@ -719,11 +735,11 @@ async function resolveHistoryNode(
         : [],
     };
   }
-  if (segments.length === 4 && segments[2] === "files") {
+  if (flat ? segments.length === 3 : segments.length === 4 && segments[2] === "files") {
     const file = await catalog.resolveHistoryFile({
       tenantId,
       directoryName,
-      entryName: segments[3] ?? "",
+      entryName: segments.at(-1) ?? "",
     });
     return file === undefined
       ? undefined

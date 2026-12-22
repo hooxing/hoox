@@ -202,6 +202,20 @@ export async function runAdminCommand(
         signal: AbortSignal.timeout(30_000),
       } as Parameters<HooxAdminClient["request"]>[1]);
       const data = record(record(envelope).data);
+      // 兼容只返回 batches 的旧后台。
+      if (
+        options.command.operation === "launchEvaluationBatches" &&
+        data.batchIds === undefined &&
+        Array.isArray(data.batches)
+      ) {
+        const batchIds = data.batches.map((batch) =>
+          typeof batch === "object" && batch !== null ? batch.batchId : undefined,
+        );
+        if (batchIds.length > 0 && batchIds.every((id) => typeof id === "string")) {
+          data.batchIds = batchIds;
+          if (batchIds.length === 1) data.batchId = batchIds[0];
+        }
+      }
       const status =
         data.status ??
         (typeof data.run === "object" && data.run ? record(data.run).status : undefined);

@@ -90,7 +90,10 @@ function nonempty(value: string, field: string, maxBytes: number): void {
     `${field} 长度无效`,
   );
 }
-export function validateAgentRevisionContent(value: AgentRevisionContent): AgentRevisionContent {
+export function validateAgentRevisionContent(
+  value: AgentRevisionContent,
+  options?: { readonly trimPrompts: boolean },
+): AgentRevisionContent {
   exactKeys(
     value,
     [
@@ -112,6 +115,18 @@ export function validateAgentRevisionContent(value: AgentRevisionContent): Agent
     ],
     "AgentRevision",
   );
+  if (options?.trimPrompts) {
+    value = {
+      ...value,
+      operatorInstructions:
+        typeof value.operatorInstructions === "string"
+          ? value.operatorInstructions.trim()
+          : value.operatorInstructions,
+      ...(typeof value.harnessPrompt === "string"
+        ? { harnessPrompt: value.harnessPrompt.trim() }
+        : {}),
+    };
+  }
   domainInvariant(
     value.model.mode === "platform_default" || value.model.mode === "pinned",
     "INVALID_ARGUMENT",

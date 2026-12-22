@@ -238,6 +238,8 @@ function createRedesignApiFixture(
       estimate: null,
     })),
     launchBatches: vi.fn(async () => ({
+      batchId: currentBatchColumn.batchId,
+      batchIds: [currentBatchColumn.batchId],
       batches: [currentBatchColumn],
       missingTools: [],
     })),
@@ -832,7 +834,14 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
           [],
         );
         if (source === "评测集脱敏") {
-          await act(async () => pending.resolve({ batches: [running], missingTools: [] }));
+          await act(async () =>
+            pending.resolve({
+              batchId: running.batchId,
+              batchIds: [running.batchId],
+              batches: [running],
+              missingTools: [],
+            }),
+          );
           await settle();
           expect(root.textContent).not.toContain("已发起评测");
           expect(client.getQueryCache().findAll({ queryKey: suiteKey.slice(0, 2) })).toEqual([]);

@@ -6229,6 +6229,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       description: "测试用途",
       suggestedQuestions: [],
       operatorInstructions: "仅用于隔离 PostgreSQL 测试。",
+      harnessPrompt: "先核对事实。\n再回答。",
       model: { mode: "platform_default" as const },
       tools: {
         mode: "configured" as const,
@@ -6255,12 +6256,14 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const draft = await repository.createDraft({
       actorUserId: manager.user.id,
       id: "agent_scope_test",
-      content,
+      content: { ...content, operatorInstructions: ` \n${content.operatorInstructions}\n` },
       revisionId: "agent_scope_revision_1",
       idempotencyKey: "agent-create-scope-1",
       expectedGeneration: 0,
     });
     expect(draft.definition.status).toBe("draft");
+    expect(draft.revision.content).toEqual(content);
+    expect(draft.revision.digest).toBe(digestCanonical(content));
     expect(draft.revision.createdByDisplayName).toBe("Agent 管理者");
     await expect(
       repository.listRevisions(manager.user.id, draft.definition.id),
@@ -6306,7 +6309,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       actorUserId: manager.user.id,
       definitionId: draft.definition.id,
       revisionId: "agent_scope_imported_revision",
-      content: importedConfiguration.revision.content,
+      content: {
+        ...importedConfiguration.revision.content,
+        harnessPrompt: `\t${content.harnessPrompt}\n `,
+      },
       idempotencyKey: "agent-import-scope-revision",
       expectedGeneration: published.generation,
       auditAction: "imported",
@@ -6319,9 +6325,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       importedRevision,
     );
     expect(importedRevision.status).toBe("draft");
+    expect(importedRevision.content).toEqual(content);
+    expect(importedRevision.digest).toBe(draft.revision.digest);
     expect(
       await repository.readCurrentPublished(manager.tenant.id, draft.definition.id),
-    ).toMatchObject({ id: draft.revision.id, status: "published" });
+    ).toMatchObject({
+      id: draft.revision.id,
+      status: "published",
+      content,
+      digest: draft.revision.digest,
+    });
     const importedExport = await repository.readRevisionForExport(
       manager.user.id,
       draft.definition.id,

@@ -342,9 +342,17 @@ export function registerEvaluationRedesignRoutes(
     route("previewBatch", (actor, { params, body }) =>
       repo.previewBatch(actor, params.suiteId, body),
     );
-    route("launchBatches", (actor, { params, headers, body }) =>
-      repo.launchBatches(actor, params.suiteId, body, headers["idempotency-key"]),
-    );
+    route("launchBatches", async (actor, { params, headers, body }) => {
+      const result = await repo.launchBatches(
+        actor,
+        params.suiteId,
+        body,
+        headers["idempotency-key"],
+      );
+      const batchIds = result.batches.map(({ batchId }) => batchId);
+      const batchId = batchIds.length === 1 ? batchIds[0] : undefined;
+      return { ...result, batchIds, ...(batchId === undefined ? {} : { batchId }) };
+    });
     route("listBatches", (actor, { params, query }) =>
       repo.listBatches(actor, params.suiteId, query),
     );

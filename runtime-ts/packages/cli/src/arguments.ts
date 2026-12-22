@@ -11,6 +11,7 @@ export const help = `用法：
 公共参数：--json、--token-file <file>、--help
 环境变量：HOOX_URL（后台地址）、HOOX_TOKEN（后台 Bearer 凭据）
 push 只创建草稿，不自动发布。pull 默认导出当前已发布版本；-o 不覆盖已有文件。
+push 自动生成幂等键。需要指定幂等键时，用 hoox agent create 或 hoox agent save 提交 JSON 请求。
 退出码：0 成功，1 参数错误，2 校验失败，3 认证/授权失败，4 网络/服务错误，5 文件错误。
 `;
 
@@ -29,6 +30,14 @@ export function validId(value: unknown): value is string {
 
 function usage(): never {
   throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox --help");
+}
+
+function unsupportedPushOption(): never {
+  throw new CliError(
+    "usage",
+    "UNSUPPORTED_OPTION",
+    "hoox push 不支持此参数。请运行 hoox push --help 查看可用参数。",
+  );
 }
 
 export function parseArguments(args: readonly string[]) {
@@ -52,9 +61,18 @@ export function parseArguments(args: readonly string[]) {
           name: { type: "string" },
           "no-browser": { type: "boolean" },
           "token-stdin": { type: "boolean" },
+          "idempotency-key": { type: "string" },
         },
       });
-    } catch {
+    } catch (error) {
+      if (
+        args[0] === "push" &&
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION"
+      )
+        unsupportedPushOption();
       return usage();
     }
   })();
@@ -86,7 +104,23 @@ export function parseArguments(args: readonly string[]) {
     } as const;
   }
   if (!command || !allowed[command] || positionals.length !== 2 || !target) usage();
-  if ([...seen].some((name) => !allowed[command]?.includes(name))) usage();
+  if (command === "push" && seen.has("idempotency-key")) {
+    const nextOperation =
+      values.definition === undefined
+        ? "hoox agent create --input agent.json --idempotency-key <key>"
+        : "hoox agent save <definitionId> --input revision.json --idempotency-key <key>";
+    throw new CliError(
+      "usage",
+      "UNSUPPORTED_OPTION",
+      `hoox push 不支持 --idempotency-key。请将请求写成 JSON 后改用 ${nextOperation}。`,
+      [],
+      { retryable: false, nextOperation },
+    );
+  }
+  if ([...seen].some((name) => !allowed[command]?.includes(name))) {
+    if (command === "push") unsupportedPushOption();
+    usage();
+  }
   if (values.definition !== undefined && !validId(values.definition)) usage();
   if (values.revision !== undefined && !validId(values.revision)) usage();
   if (command === "pull" && !validId(target)) usage();

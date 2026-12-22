@@ -309,7 +309,16 @@ describe("Runtime Prompt 分层与能力清单", () => {
     );
   });
 
-  it("拒绝超长、空、首尾空白、非 NFC 或含控制与零宽字符的 Operator 指令", () => {
+  it("按原字节渲染历史 Revision 提示词中的首尾空白", () => {
+    const operatorInstructions = " 你是助手\n";
+    const harnessPrompt = "\n先核对事实。 ";
+    const prompt = buildRuntimeSystemPrompt({ ...fixture(), operatorInstructions, harnessPrompt });
+    expect(prompt.systemPrompt).toContain(
+      `<PLATFORM_HARNESS>\n${harnessPrompt}\n</PLATFORM_HARNESS>\n<OPERATOR_INSTRUCTIONS>\n${operatorInstructions}\n</OPERATOR_INSTRUCTIONS>`,
+    );
+  });
+
+  it("拒绝超长、空、全为空白、非 NFC 或含控制与零宽字符的 Operator 指令", () => {
     const build = (operatorInstructions: unknown) =>
       buildRuntimeSystemPrompt({
         ...fixture(),
@@ -323,8 +332,7 @@ describe("Runtime Prompt 分层与能力清单", () => {
     );
     expect(() => build("")).toThrow(/非空 NFC/u);
     expect(() => build(undefined)).toThrow(/非空 NFC/u);
-    expect(() => build(" 你是助手")).toThrow(/空白/u);
-    expect(() => build("你是助手\n")).toThrow(/空白/u);
+    expect(() => build(" \n")).toThrow(/空白/u);
     expect(() => build("e\u0301")).toThrow(/NFC/u);
     for (const character of ["\u0000", "\r", "\t", "\u200b", "\u202e", "\ufe00"]) {
       expect(() => build(`你是${character}助手`)).toThrow(/控制、Bidi、零宽/u);

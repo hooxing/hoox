@@ -196,9 +196,16 @@ export function registerAgentDefinitionRoutes(
         },
       ]);
     }
+    const source = imported.revision.content;
     let content: ReturnType<typeof validateAgentRevisionContent>;
     try {
-      content = validateAgentRevisionContent(imported.revision.content);
+      const validated = validateAgentRevisionContent(source, { trimPrompts: true });
+      // 导入命令的幂等摘要仍包含文件中的提示词原文，草稿写入时再裁剪。
+      content = {
+        ...validated,
+        operatorInstructions: source.operatorInstructions,
+        ...(source.harnessPrompt === undefined ? {} : { harnessPrompt: source.harnessPrompt }),
+      };
     } catch {
       const validationErrors = [
         {

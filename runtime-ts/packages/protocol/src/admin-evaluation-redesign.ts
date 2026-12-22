@@ -467,6 +467,12 @@ const BatchPreview = Type.Object(
 );
 const BatchLaunchResult = Type.Object(
   {
+    batchId: Type.Optional(IdSchema),
+    batchIds: Type.Array(IdSchema, {
+      minItems: 1,
+      maxItems: 6,
+      description: "按响应 batches 数组顺序返回全部批次 ID。",
+    }),
     batches: Type.Array(EvaluationBatchSummarySchema, { minItems: 1, maxItems: 6 }),
     missingTools: Type.Array(MissingTool),
   },

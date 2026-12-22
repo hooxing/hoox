@@ -267,11 +267,11 @@ function decodeRuntimePromptInput(raw: RuntimePromptInput): RuntimePromptInput {
 
 function decodeOperatorInstructions(raw: unknown): string {
   const text = decodeText(raw, "operatorInstructions", MAX_OPERATOR_INSTRUCTIONS_BYTES);
-  // 首尾空白会让肉眼相同的 Revision 产生不同缓存前缀，要求调用方保存规范化正文。
-  if (text.trim() !== text) throw new Error("operatorInstructions 不能以空白开头或结尾");
+  if (text.trim().length === 0) throw new Error("operatorInstructions 不能全为空白");
   if (RESERVED_PROMPT_MARKERS.test(text)) {
     throw new Error("operatorInstructions 不能包含 Runtime Prompt 结构标记");
   }
+  // 历史 Revision 的首尾空白属于固定的缓存前缀。
   return text;
 }
 

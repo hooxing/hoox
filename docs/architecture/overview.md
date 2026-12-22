@@ -77,7 +77,7 @@ sequenceDiagram
 - **失败收尾**：非模型故障终止业务执行后，由后台持久化收尾意图，限时请求模型说明已确认的成果和遗留问题。执行端保留工具定义并拒绝调用；模型回复与 failed 终态同事务提交。模型不可用时会话保留固定提示。
 - **中断与交付**：失去租约或主动交接时，将旧 Attempt 标记为 `abandoned` 并释放写入权限；活跃 Run 仍由后台续跑或收尾。巡检同样处理旧版 `recovery_required` Attempt，只接手已释放租约且仍在运行的队首，跳过功能策略暂停。公开 Run 保持原有六态，用户端用当前 Attempt 的事件展示恢复进度。同一 Run 的新 Attempt 重新交付名称、内容摘要都相同的文件时复用原发布记录；内容变化仍可产生新交付。
 - **显式幂等与未知结果**：相同 `Idempotency-Key` 仅接受相同请求摘要，不同载荷返回 `409 CONFLICT`。数据库或外部工具提交结果未知时，API 返回不可重试的 `TRANSACTION_OUTCOME_UNKNOWN`（`retryable: false`），调用方须先查询结果而非盲目重放；Session 重建时仅恢复受控工具回执，外部副作用按 `callId` 与一次性 permit 防止重复执行。
-- **Prompt 字节稳定**：相同能力配置下，system prompt、developer/harness prompt 与工具 Schema 必须字节稳定，不得注入用户、Thread、Run、附件等请求级动态数据；请求级事实放入最新 user turn 的结构化内容或可按需读取的持久资源。
+- **Prompt 字节稳定**：相同能力配置下，system prompt、developer/harness prompt 与工具 Schema 必须字节稳定，不得注入用户、Thread、Run、附件等请求级动态数据；请求级事实放入最新 user turn 的结构化内容或可按需读取的持久资源。新草稿保存时裁剪 Agent 指令与自定义 Harness 的首尾空白；执行和导出使用 Revision 保存的提示词字节。
 - **模型缓存路由**：同一 Tenant 和 Thread 的 Run 复用不可逆路由摘要。适配器仅向支持的官方端点发送 `prompt_cache_key`，摘要只用于传输层路由。模型消息、提示词和工具定义不包含该值。
 
 ## 调度并发与持久化边界

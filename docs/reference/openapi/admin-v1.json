@@ -3820,7 +3820,24 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_74856f047355c301"
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_df5fa8ecbbb29221"
+                    }
+                  }
                 }
               }
             }
@@ -9862,40 +9879,41 @@
           }
         }
       },
-      "Schema_74856f047355c301": {
+      "Schema_df5fa8ecbbb29221": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["version", "requestId", "data"],
+        "required": ["batchIds", "batches", "missingTools"],
         "properties": {
-          "version": {
-            "const": "v1",
-            "type": "string"
-          },
-          "requestId": {
+          "batchId": {
             "minLength": 3,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
             "type": "string"
           },
-          "data": {
-            "additionalProperties": false,
-            "type": "object",
-            "required": ["batches", "missingTools"],
-            "properties": {
-              "batches": {
-                "minItems": 1,
-                "maxItems": 6,
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Schema_b2ec7f0b3dc2bdbd"
-                }
-              },
-              "missingTools": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Schema_e81ce3613ab0125e"
-                }
-              }
+          "batchIds": {
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "按响应 batches 数组顺序返回全部批次 ID。",
+            "type": "array",
+            "items": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          "batches": {
+            "minItems": 1,
+            "maxItems": 6,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_b2ec7f0b3dc2bdbd"
+            }
+          },
+          "missingTools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_e81ce3613ab0125e"
             }
           }
         }

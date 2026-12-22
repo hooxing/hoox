@@ -918,7 +918,7 @@ export class PgEvaluationRepository {
     suiteId: string,
     input: LaunchInput,
     key: string,
-  ): Promise<EvaluationData<"launchBatches">> {
+  ): Promise<Pick<EvaluationData<"launchBatches">, "batches" | "missingTools">> {
     return withTransaction(this.pool, async (client) =>
       evaluationCommand(
         client,

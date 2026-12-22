@@ -29,6 +29,22 @@ const configuredTools = content.tools as Extract<
   { mode: "configured" }
 >;
 describe("AgentDefinition 领域约束", () => {
+  it("草稿验证裁剪提示词，历史 Revision 读取保留原文", () => {
+    const padded = {
+      ...content,
+      operatorInstructions: " \n按事实回答\n使用中文 ",
+      harnessPrompt: "\n先核对事实\n再回答\n",
+    };
+    expect(validateAgentRevisionContent(padded, { trimPrompts: true })).toMatchObject({
+      operatorInstructions: "按事实回答\n使用中文",
+      harnessPrompt: "先核对事实\n再回答",
+    });
+    expect(decodeStoredAgentRevisionContent(padded)).toEqual(padded);
+    expect(validateAgentRevisionContent(content, { trimPrompts: true })).not.toHaveProperty(
+      "harnessPrompt",
+    );
+  });
+
   it("Harness 可省略或保存原文，按 UTF-8 字节而不是字符数校验", () => {
     expect(validateAgentRevisionContent(content)).not.toHaveProperty("harnessPrompt");
     const harnessPrompt = `${"字".repeat(5461)}\n`;

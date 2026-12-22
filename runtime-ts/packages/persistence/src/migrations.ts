@@ -114,6 +114,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [94, "run_screening_full_context"],
   [95, "run_screening_decision_snapshots"],
   [96, "admin_cli_login"],
+  [97, "admin_cli_workflow"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

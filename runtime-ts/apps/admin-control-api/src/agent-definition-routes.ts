@@ -79,7 +79,7 @@ export function registerAgentDefinitionRoutes(
     { schema: { response: response(AdminAgentDefinitionListSchema) } },
     async (request) =>
       success(request, {
-        ...(await agents.listDefinitions(await actor(request))),
+        ...(await agents.listDefinitions(await actor(request), helpers.cliWorkspace?.(request))),
         defaultHarnessPrompt: DEFAULT_AGENT_HARNESS_PROMPT,
       }),
   );

@@ -371,6 +371,7 @@ export class PgIndependentEvaluationSuites {
   async listSuites(
     actor: string,
     query: Request<"listSuites">["query"],
+    cliWorkspaceId?: string,
   ): Promise<EvaluationData<"listSuites">> {
     return withTransaction(this.pool, async (client) => {
       await requireEvaluationRole(client, actor);
@@ -379,6 +380,7 @@ export class PgIndependentEvaluationSuites {
         search ?? null,
         definitionId ?? null,
         includeArchived ?? false,
+        ...(cliWorkspaceId ? [cliWorkspaceId] : []),
       ]);
       const rows = (
         await client.query<SuiteRow>(
@@ -387,8 +389,16 @@ export class PgIndependentEvaluationSuites {
           AND ($2 OR suite.archived_at IS NULL)
           AND ($3::text IS NULL OR strpos(lower(suite.name),lower($3))>0 OR strpos(lower(suite.description),lower($3))>0)
           AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$4))
+          ${cliWorkspaceId === undefined ? "" : "AND suite.cli_workspace_id=$6"}
         ORDER BY suite.created_at DESC,suite.id DESC LIMIT $5`,
-          [page.after, includeArchived ?? false, search ?? null, definitionId ?? null, limit + 1],
+          [
+            page.after,
+            includeArchived ?? false,
+            search ?? null,
+            definitionId ?? null,
+            limit + 1,
+            ...(cliWorkspaceId === undefined ? [] : [cliWorkspaceId]),
+          ],
         )
       ).rows;
       const nextCursor = page.next(rows, limit);
@@ -407,13 +417,21 @@ export class PgIndependentEvaluationSuites {
     });
   }
 
-  async createSuite(actor: string, input: Request<"createSuite">["body"]) {
+  async createSuite(actor: string, input: Request<"createSuite">["body"], cliWorkspaceId?: string) {
     return withTransaction(this.pool, async (client) => {
       await requireEvaluationRole(client, actor, true);
       const suiteId = `eval_suite_${randomUUID()}`;
       await client.query(
-        "INSERT INTO agent_evaluation_suites(id,name,description,created_by) VALUES($1,$2,$3,$4)",
-        [suiteId, input.name, input.description, actor],
+        cliWorkspaceId === undefined
+          ? "INSERT INTO agent_evaluation_suites(id,name,description,created_by) VALUES($1,$2,$3,$4)"
+          : "INSERT INTO agent_evaluation_suites(id,name,description,created_by,cli_workspace_id) VALUES($1,$2,$3,$4,$5)",
+        [
+          suiteId,
+          input.name,
+          input.description,
+          actor,
+          ...(cliWorkspaceId === undefined ? [] : [cliWorkspaceId]),
+        ],
       );
       if (input.reviewer) await saveReviewer(client, suiteId, input.reviewer);
       await requireEvaluationRole(client, actor, true);

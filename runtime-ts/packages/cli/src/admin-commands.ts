@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
+import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "@hoox/process-runtime";
 import { HooxAdminClient } from "@hoox/sdk/admin";
 import { record } from "./client.js";
 import { CliError, type FieldError } from "./errors.js";
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
+const idempotencyKeyPattern = new RegExp(IDEMPOTENCY_KEY_PATTERN_SOURCE, "u");
 type Command = {
   readonly operation: Operation;
   readonly paths?: readonly string[];
@@ -42,22 +44,6 @@ const commands: Readonly<Record<string, Command>> = {
     keyed: true,
   },
   "agent restore": { operation: "restoreAgent", paths: ["definitionId"], body: true, keyed: true },
-  "tools draft": { operation: "createMcpToolDraft", body: true, keyed: true },
-  "tools probe": { operation: "probeMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
-  "tools publish": {
-    operation: "publishMcpToolDraft",
-    paths: ["draftId"],
-    body: true,
-    keyed: true,
-  },
-  "skill list": { operation: "listSkillSubmissions" },
-  "skill submit": { operation: "createSkillSubmission", body: true, keyed: true },
-  "skill publish": {
-    operation: "publishSkillSubmission",
-    paths: ["submissionId"],
-    body: true,
-    keyed: true,
-  },
   "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
   "playground status": { operation: "getRun", paths: ["tenantId", "runId"], wait: true },
   "eval suites": { operation: "listEvaluationSuites" },
@@ -157,8 +143,7 @@ export function parseAdminCommand(args: readonly string[]) {
     Boolean(values.input) !== Boolean(command.body) ||
     (values.wait && !command.wait) ||
     (values["idempotency-key"] !== undefined &&
-      (!command.keyed ||
-        !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u.test(values["idempotency-key"]))) ||
+      (!command.keyed || !idempotencyKeyPattern.test(values["idempotency-key"]))) ||
     values["token-file"] === ""
   )
     usage();
@@ -220,13 +205,13 @@ export async function runAdminCommand(
       const status =
         data.status ??
         (typeof data.run === "object" && data.run ? record(data.run).status : undefined);
-      if (
-        !options.wait ||
-        typeof status !== "string" ||
-        !active.has(status) ||
-        Date.now() >= deadline
-      )
-        return { data, ...(options.key === undefined ? {} : { idempotencyKey: options.key }) };
+      const waiting = options.wait && typeof status === "string" && active.has(status);
+      if (!waiting || Date.now() >= deadline)
+        return {
+          data,
+          ...(waiting ? { waitTimedOut: true } : {}),
+          ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
+        };
       await sleep(2500);
     }
   } catch (error) {
@@ -245,16 +230,19 @@ export async function runAdminCommand(
           ? "validation"
           : "service";
     const nextOperation =
-      details.code === "TRANSACTION_OUTCOME_UNKNOWN" || details.code === "NETWORK_ERROR"
-        ? "核对操作结果和原幂等键"
-        : details.status === 409
-          ? "重新读取当前对象及版本"
-          : details.status === 401 || details.status === 403
-            ? "hoox auth status"
-            : options.command.operation;
+      details.code === "AGENT_BOUND_TO_USER_APP"
+        ? "在后台确认用户端入口的版本切换"
+        : details.code === "TRANSACTION_OUTCOME_UNKNOWN" || details.code === "NETWORK_ERROR"
+          ? "核对操作结果和原幂等键"
+          : details.status === 409
+            ? "重新读取当前对象及版本"
+            : details.status === 401 || details.status === 403
+              ? "hoox auth status"
+              : options.command.operation;
     throw new CliError(kind, details.code, error.message, details.fields, {
       retryable: details.retryable,
       ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+      ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
       nextOperation,
     });
   }

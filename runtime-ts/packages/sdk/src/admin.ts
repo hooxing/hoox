@@ -46,9 +46,15 @@ function invalidFields(value: unknown) {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 100).flatMap((item) => {
     const field = record(item);
-    if (!field || typeof field.path !== "string" || typeof field.code !== "string" ||
-        !/^\/(?:[a-zA-Z0-9_-]+\/?){1,32}$/u.test(field.path) ||
-        !/^[A-Z][A-Z_0-9]{1,63}$/u.test(field.code)) return [];
+    if (
+      !field ||
+      typeof field.path !== "string" ||
+      typeof field.code !== "string" ||
+      field.path.length > 512 ||
+      !/^\/(?:[A-Za-z0-9_-]+\/){0,31}[A-Za-z0-9_-]+$/u.test(field.path) ||
+      !/^[A-Z][A-Z_0-9]{1,63}$/u.test(field.code)
+    )
+      return [];
     return [{ path: field.path, code: field.code, message: "字段值未通过校验" }];
   });
 }

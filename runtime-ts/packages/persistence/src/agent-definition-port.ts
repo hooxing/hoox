@@ -125,7 +125,10 @@ export interface AgentDefinitionAdminRepositoryPort
       }
     | undefined
   >;
-  listDefinitions(actorUserId: string): Promise<{
+  listDefinitions(
+    actorUserId: string,
+    cliWorkspaceId?: string,
+  ): Promise<{
     readonly canManage: boolean;
     readonly builtinToolLimit: readonly string[];
     readonly sandboxBrowserStatus?: SandboxBrowserReadiness;

@@ -180,7 +180,12 @@ export function registerEvaluationRedesignRoutes(
     });
     function route<R extends ImplementedRoute>(
       key: R,
-      action: (actor: string, args: Request<R>, reply: FastifyReply, request: FastifyRequest) => Promise<Data<R>>,
+      action: (
+        actor: string,
+        args: Request<R>,
+        reply: FastifyReply,
+        request: FastifyRequest,
+      ) => Promise<Data<R>>,
     ) {
       const definition = evaluationRedesignRoutes[key];
       const uploadRepo = key === "importCaseFile" ? ports.evaluations : undefined;
@@ -258,8 +263,12 @@ export function registerEvaluationRedesignRoutes(
     }
     const repo = ports.evaluations;
     if (!repo) return;
-    route("listSuites", (actor, { query }) => repo.independent.listSuites(actor, query));
-    route("createSuite", (actor, { body }) => repo.independent.createSuite(actor, body));
+    route("listSuites", (actor, { query }, _reply, request) =>
+      repo.independent.listSuites(actor, query, helpers.cliWorkspace?.(request)),
+    );
+    route("createSuite", (actor, { body }, _reply, request) =>
+      repo.independent.createSuite(actor, body, helpers.cliWorkspace?.(request)),
+    );
     route("getSuite", (actor, { params }) => repo.independent.getSuite(actor, params.suiteId));
     route("updateSuite", (actor, { params, body }) =>
       repo.independent.updateSuite(actor, params.suiteId, body),

@@ -109,7 +109,24 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_72e7c6c26341a2a4"
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_df11bc4226f31ae3"
+                    }
+                  }
                 }
               }
             }
@@ -137,6 +154,12 @@
                   },
                   "writeAccess": {
                     "type": "boolean"
+                  },
+                  "workspaceId": {
+                    "minLength": 3,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                    "type": "string"
                   }
                 }
               }
@@ -215,7 +238,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_2007b58fad42ccce"
+                  "$ref": "#/components/schemas/Schema_1ea2bf1eb9aee252"
                 }
               }
             }
@@ -4451,7 +4474,7 @@
     "/v1/admin/control/runs": {
       "post": {
         "operationId": "listRuns",
-        "x-hoox-permission": "run:read",
+        "x-hoox-permission": "run:content",
         "x-hoox-route-owner": "admin",
         "requestBody": {
           "required": true,
@@ -4544,7 +4567,7 @@
     "/v1/admin/control/runs/{tenantId}/{runId}": {
       "get": {
         "operationId": "getRun",
-        "x-hoox-permission": "run:read",
+        "x-hoox-permission": "run:content",
         "x-hoox-route-owner": "admin",
         "parameters": [
           {
@@ -5437,37 +5460,26 @@
           }
         }
       },
-      "Schema_72e7c6c26341a2a4": {
+      "Schema_df11bc4226f31ae3": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["version", "requestId", "data"],
+        "required": ["name", "expiresAt"],
         "properties": {
-          "version": {
-            "const": "v1",
+          "name": {
+            "minLength": 1,
+            "maxLength": 120,
             "type": "string"
           },
-          "requestId": {
+          "expiresAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
+          },
+          "workspaceId": {
             "minLength": 3,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
             "type": "string"
-          },
-          "data": {
-            "additionalProperties": false,
-            "type": "object",
-            "required": ["name", "expiresAt"],
-            "properties": {
-              "name": {
-                "minLength": 1,
-                "maxLength": 120,
-                "type": "string"
-              },
-              "expiresAt": {
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
-                "format": "hoox-iso-utc-timestamp-v1",
-                "type": "string"
-              }
-            }
           }
         }
       },
@@ -5569,7 +5581,7 @@
           }
         }
       },
-      "Schema_2007b58fad42ccce": {
+      "Schema_1ea2bf1eb9aee252": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -5597,6 +5609,12 @@
               },
               "canPublish": {
                 "type": "boolean"
+              },
+              "workspaceId": {
+                "minLength": 3,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                "type": "string"
               }
             }
           }

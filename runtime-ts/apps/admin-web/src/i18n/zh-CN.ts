@@ -137,6 +137,7 @@ export const zhCN = {
   validDays90: "90 天",
   cliLoginEightHours: "8 小时（默认）",
   cliLoginAuthorize: "授权 hoox 命令行",
+  cliLoginWorkflowScope: "管理个人空间中的 Agent 版本、试运行、评测、筛查和真实运行原文",
   cliLoginMatchCode: "请确认终端正在等待的授权码是 {1}。",
   cliLoginRequestExpires: "此授权请求截止于",
   cliLoginCredentialInfo: "凭据在领取后 8 小时到期，可在此页撤销。",

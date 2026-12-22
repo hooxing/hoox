@@ -127,12 +127,24 @@ export class PgAdminAccessTokenRepository {
     }
     const token = `${prefix}${randomBytes(32).toString("base64url")}`;
     const accessToken = await withTransaction(this.pool, async (client) => {
-      if (input.workspaceId !== undefined && (!scopes.includes("agent-config:write")
-        || expiresAt.valueOf() > now.valueOf() + cliCredentialLifetimeMs
-        || !(await this.checkWorkspace(client, creatorUserId, input.workspaceId)))) {
+      if (
+        input.workspaceId !== undefined &&
+        (!scopes.includes("agent-config:write") ||
+          expiresAt.valueOf() > now.valueOf() + cliCredentialLifetimeMs ||
+          !(await this.checkWorkspace(client, creatorUserId, input.workspaceId)))
+      ) {
         throw new TypeError("INVALID_WORKFLOW_WORKSPACE");
       }
-      return this.issue(client, creatorUserId, token, name, scopes, now, expiresAt, input.workspaceId);
+      return this.issue(
+        client,
+        creatorUserId,
+        token,
+        name,
+        scopes,
+        now,
+        expiresAt,
+        input.workspaceId,
+      );
     });
     return { token, accessToken };
   }
@@ -167,13 +179,13 @@ export class PgAdminAccessTokenRepository {
       throw new AdminAccessTokenQuotaError();
     }
     const salt = randomBytes(16);
-    const workspaceColumns = workspaceId === undefined ? "" : ",workspace_id";
-    const workspaceValues = workspaceId === undefined ? "" : ",$10";
+    const workspaceColumns = workspaceId === undefined ? "" : ",workspace_id,workflow_proof_hash";
+    const workspaceValues = workspaceId === undefined ? "" : ",$10,$11";
     const result = await client.query<TokenRow>(
       `INSERT INTO admin_access_tokens
          (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at${workspaceColumns})
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9${workspaceValues})
-       RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at${workspaceColumns}`,
+       RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at${workspaceId === undefined ? "" : ",workspace_id"}`,
       [
         randomUUID(),
         name,
@@ -184,7 +196,7 @@ export class PgAdminAccessTokenRepository {
         hashToken(salt, token),
         now,
         expiresAt,
-        ...(workspaceId === undefined ? [] : [workspaceId]),
+        ...(workspaceId === undefined ? [] : [workspaceId, cliProofHash(token)]),
       ],
     );
     const row = result.rows[0];
@@ -244,7 +256,14 @@ export class PgAdminAccessTokenRepository {
 
   private async checkWorkspace(client: PoolClient, actor: string, workspaceId: string) {
     if ((await resolveControlOperatorRole(client, actor)) !== "admin") return false;
-    return (await client.query("SELECT 1 FROM user_accounts WHERE user_id=$1 AND personal_tenant_id=$2 AND status='active'", [actor, workspaceId])).rowCount === 1;
+    return (
+      (
+        await client.query(
+          "SELECT 1 FROM user_accounts WHERE user_id=$1 AND personal_tenant_id=$2 AND status='active'",
+          [actor, workspaceId],
+        )
+      ).rowCount === 1
+    );
   }
 
   personalWorkspace(actor: string) {
@@ -258,7 +277,12 @@ export class PgAdminAccessTokenRepository {
     });
   }
 
-  async allowsWorkflowObjects(actor: string, workspaceId: string, ids: readonly string[], suiteId?: string) {
+  async allowsWorkflowObjects(
+    actor: string,
+    workspaceId: string,
+    ids: readonly string[],
+    suiteId?: string,
+  ) {
     return withTransaction(this.pool, async (client) => {
       if (!(await this.checkWorkspace(client, actor, workspaceId))) return false;
       if (ids.length > 0) {
@@ -281,7 +305,11 @@ export class PgAdminAccessTokenRepository {
     const now = this.now();
     return withTransaction(this.pool, async (client) => {
       if ((await resolveControlOperatorRole(client, actor)) !== "admin") return false;
-      if (workspaceId !== undefined && (!writeAccess || !(await this.checkWorkspace(client, actor, workspaceId)))) return false;
+      if (
+        workspaceId !== undefined &&
+        (!writeAccess || !(await this.checkWorkspace(client, actor, workspaceId)))
+      )
+        return false;
       const result = await client.query(
         `UPDATE admin_cli_login_requests SET approved_by=$1,approved_at=$3,write_access=$4,workspace_id=$5
           WHERE verification_code=$2 AND expires_at > $3 AND approved_by IS NULL`,

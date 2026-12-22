@@ -535,12 +535,21 @@ async function lockRevisionCommand(
   return { definition, revision };
 }
 
-async function requireCliAgentWorkspace(client: PoolClient, definitionId: string, workspaceId: string | undefined) {
+async function requireCliAgentWorkspace(
+  client: PoolClient,
+  definitionId: string,
+  workspaceId: string | undefined,
+) {
   if (workspaceId === undefined) return;
-  if (!(await client.query(
-    "SELECT 1 FROM agent_definitions WHERE id=$1 AND cli_workspace_id=$2",
-    [definitionId, workspaceId],
-  )).rowCount) throw new EvaluationRedesignError("NOT_FOUND");
+  if (
+    !(
+      await client.query("SELECT 1 FROM agent_definitions WHERE id=$1 AND cli_workspace_id=$2", [
+        definitionId,
+        workspaceId,
+      ])
+    ).rowCount
+  )
+    throw new EvaluationRedesignError("NOT_FOUND");
 }
 async function readRevision(client: PoolClient, id: string): Promise<RevisionRow | undefined> {
   const result = await client.query<RevisionRow>(
@@ -651,7 +660,7 @@ export class PgAgentDefinitionRepository
     }
   }
 
-  async listDefinitions(actorUserId: string) {
+  async listDefinitions(actorUserId: string, cliWorkspaceId?: string) {
     return adminRead(this.pool, actorUserId, async (client, canManage) => {
       const result = await client.query<DefinitionRow & { summary: RevisionSummaryRow | null }>(
         `SELECT d.id,d.status,d.generation::text,d.current_revision_id,
@@ -666,9 +675,9 @@ export class PgAgentDefinitionRepository
              AND (r.id=d.current_revision_id OR d.current_revision_id IS NULL)
            ORDER BY r.revision DESC LIMIT 1
          ) summary ON true
-         WHERE $1 OR d.status<>'draft'
+         WHERE ($1 OR d.status<>'draft')${cliWorkspaceId === undefined ? "" : " AND d.cli_workspace_id=$2"}
          ORDER BY d.is_builtin DESC,d.id`,
-        [canManage],
+        [canManage, ...(cliWorkspaceId === undefined ? [] : [cliWorkspaceId])],
       );
       return {
         canManage,
@@ -958,10 +967,8 @@ export class PgAgentDefinitionRepository
         }
         const { revision } = await lockRevisionCommand(client, input, action);
         await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
-        if (input.cliWorkspaceId !== undefined && (await client.query(
-          "SELECT 1 FROM user_app_settings WHERE enabled AND agent_definition_id=$1 FOR UPDATE",
-          [input.definitionId],
-        )).rowCount) throw new PersistenceError("AGENT_BOUND_TO_USER_APP", "请在后台确认用户端入口的版本切换");
+        if (input.cliWorkspaceId !== undefined)
+          await requireAgentNotBoundToUserApp(client, input.definitionId);
         const decodedContent = decodeRevisionContent(revision);
         await validateRevisionReferences(client, decodedContent);
         if (decodedContent.browserEnabled === true) {
@@ -1008,7 +1015,8 @@ export class PgAgentDefinitionRepository
         return result;
       });
     } catch (error) {
-      if (error instanceof EvaluationRedesignError) throw error;
+      if (error instanceof EvaluationRedesignError || error instanceof UserAppSettingsError)
+        throw error;
       throw mapPersistenceError(error, restoring ? "恢复 Agent" : "发布 Agent Revision");
     }
   }

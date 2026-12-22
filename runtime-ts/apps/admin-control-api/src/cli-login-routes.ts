@@ -67,7 +67,14 @@ export function registerCliLoginRoutes(
     },
     async (request) => {
       const actor = await requireAdministrator(request);
-      if (!(await repository.approveCliLogin(actor, request.body.code, request.body.writeAccess, request.body.workspaceId)))
+      if (
+        !(await repository.approveCliLogin(
+          actor,
+          request.body.code,
+          request.body.writeAccess,
+          request.body.workspaceId,
+        ))
+      )
         throw new AdminControlApiFailure("not_found");
       return wrap(request, { authorized: true });
     },

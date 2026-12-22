@@ -205,19 +205,30 @@ export class AdminControlApi {
     readonly name: string;
     readonly scopes: readonly ("agent-config:read" | "agent-config:write")[];
     readonly expiresAt: string;
+    readonly workflow?: true;
   }): Promise<{ readonly token: string; readonly accessToken: AdminAccessTokenDto }> {
     return this.request("/access-tokens", { method: "POST", body: JSON.stringify(input) });
   }
   revokeAccessToken(id: string): Promise<{ readonly revoked: boolean }> {
     return this.request(`/access-tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
-  inspectCliLogin(code: string): Promise<{ readonly name: string; readonly expiresAt: string }> {
+  inspectCliLogin(
+    code: string,
+  ): Promise<{ readonly name: string; readonly expiresAt: string; readonly workspaceId?: string }> {
     return this.request("/cli-login/inspect", { method: "POST", body: JSON.stringify({ code }) });
   }
-  approveCliLogin(code: string, writeAccess: boolean): Promise<{ readonly authorized: true }> {
+  approveCliLogin(
+    code: string,
+    writeAccess: boolean,
+    workspaceId?: string,
+  ): Promise<{ readonly authorized: true }> {
     return this.request("/cli-login/approve", {
       method: "POST",
-      body: JSON.stringify({ code, writeAccess }),
+      body: JSON.stringify({
+        code,
+        writeAccess,
+        ...(workspaceId === undefined ? {} : { workspaceId }),
+      }),
     });
   }
   getBranding(): Promise<AdminBranding> {

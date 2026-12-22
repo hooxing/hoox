@@ -19,6 +19,7 @@ export class CliError extends Error {
       retryable: boolean;
       requestId?: string;
       nextOperation?: string;
+      idempotencyKey?: string;
     }>,
   ) {
     super(message);

@@ -67,6 +67,7 @@ export function registerIntegrationRoutes(
     requireJson(request: FastifyRequest): void;
     responseSchemas(schema: object): object;
     badRequest(): never;
+    cliWorkspace?(request: FastifyRequest): string | undefined;
   },
   resolveTarget: typeof validateExternalHttpsTarget = validateExternalHttpsTarget,
 ): void {
@@ -102,8 +103,14 @@ export function registerIntegrationRoutes(
         ),
       },
     },
-    async (request) =>
-      success(request, { items: await repository.listTenants(await actor(request)) }),
+    async (request) => {
+      const items = await repository.listTenants(await actor(request));
+      const workspace = helpers.cliWorkspace?.(request);
+      return success(request, {
+        items:
+          workspace === undefined ? items : items.filter((item) => item.tenantId === workspace),
+      });
+    },
   );
   app.get<{ Params: TenantPath }>(
     `${base}/api-keys`,

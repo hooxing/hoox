@@ -137,6 +137,9 @@ describe("Demo 持续部署契约", () => {
 
   it("Demo 镜像构建用户端、后台端及其统一 API", () => {
     const dockerfile = source("Dockerfile.demo");
+    expect(dockerfile.indexOf("COPY runtime-ts ./runtime-ts")).toBeLessThan(
+      dockerfile.indexOf("RUN pnpm fetch --frozen-lockfile"),
+    );
     expect(dockerfile).toContain('--filter "@hoox/api..."');
     expect(dockerfile).toContain('--filter "@hoox/agent-worker..."');
     expect(dockerfile).toContain('--filter "@hoox/scheduler..."');
@@ -320,18 +323,18 @@ describe("Demo 持续部署契约", () => {
       'map "$hoox_demo_cli_token_format:$hoox_demo_cli_method:$hoox_demo_cli_uri" $hoox_demo_cli_access',
     );
     expect(site).not.toContain('map "$http_authorization:$request_method:$request_uri"');
-    const tokenPattern = /^Bearer hoox_at_[A-Za-z0-9_-]+$/u;
+    const tokenPattern = /^Bearer hoox_at_[A-Za-z0-9_-]{43}$/u;
     const token = `Bearer hoox_at_${"x".repeat(43)}`;
     const uriKind = (method: string, uri: string) => {
-      const getUri =
-        /^\/v1\/admin\/control\/agent-definitions\/[A-Za-z0-9][A-Za-z0-9_-]{2,127}\/revisions(?:\/[A-Za-z0-9][A-Za-z0-9_-]{2,127}\/export)?(?:\?.*)?$/u;
-      const postUri =
-        /^\/v1\/admin\/control\/agent-definitions\/(?:[A-Za-z0-9][A-Za-z0-9_-]{2,127}\/)?import(?:\?.*)?$/u;
-      return method === "GET" && getUri.test(uri)
-        ? "GET"
-        : method === "POST" && postUri.test(uri)
-          ? "POST"
-          : "";
+      const map = site.split("map $request_uri $hoox_demo_cli_uri {")[1]?.split("\n}")[0] ?? "";
+      for (const [, route, kind] of map.matchAll(/^\s*"([^"]+)" ([A-Z]+);$/gmu)) {
+        if (route === undefined || kind === undefined) continue;
+        const matches = route.startsWith("~")
+          ? new RegExp(route.slice(1), "u").test(uri)
+          : route === uri;
+        if (matches) return site.includes(`"1:${method}:${kind}" 1;`) ? method : "";
+      }
+      return "";
     };
     const matches = (auth: string, method: string, uri: string) =>
       tokenPattern.test(auth) && uriKind(method, uri) === method;
@@ -341,6 +344,10 @@ describe("Demo 持续部署契约", () => {
       ["GET", `${base}/agent_example/revisions/revision_123/export?format=yaml`],
       ["POST", `${base}/import`],
       ["POST", `${base}/agent_example/import`],
+      ["POST", `${base}/agent_example/revisions`],
+      ["POST", `${base}/agent_example/revisions/revision_123/publish`],
+      ["PATCH", "/v1/admin/control/evaluation-suites/eval_suite_example/cases"],
+      ["GET", "/v1/admin/control/run-screenings/tenant_example/trends?days=7"],
     ] as const)
       expect(matches(token, method, uri)).toBe(true);
     for (const auth of [
@@ -353,7 +360,7 @@ describe("Demo 持续部署契约", () => {
       expect(matches(auth, "GET", `${base}/agent_example/revisions`)).toBe(false);
     for (const [method, uri] of [
       ["GET", "/v1/admin/control/overview"],
-      ["POST", `${base}/agent_example/revisions`],
+      ["POST", "/v1/admin/control/cli-login/approve"],
       ["PUT", `${base}/agent_example/revisions?x=1`],
       [
         "GET",

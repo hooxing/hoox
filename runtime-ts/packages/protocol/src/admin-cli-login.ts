@@ -20,8 +20,16 @@ export const adminCliLogin = {
     ),
   ),
   inspect: Type.Object({ code }, strict),
-  inspected: successEnvelopeSchema(Type.Object({ name, expiresAt: IsoTimestampSchema, workspaceId: Type.Optional(IdSchema) }, strict)),
-  approve: Type.Object({ code, writeAccess: Type.Boolean(), workspaceId: Type.Optional(IdSchema) }, strict),
+  inspected: successEnvelopeSchema(
+    Type.Object(
+      { name, expiresAt: IsoTimestampSchema, workspaceId: Type.Optional(IdSchema) },
+      strict,
+    ),
+  ),
+  approve: Type.Object(
+    { code, writeAccess: Type.Boolean(), workspaceId: Type.Optional(IdSchema) },
+    strict,
+  ),
   approved: successEnvelopeSchema(Type.Object({ authorized: Type.Literal(true) }, strict)),
   redeem: Type.Object({ token: Type.String({ pattern: "^hoox_at_[A-Za-z0-9_-]{43}$" }) }, strict),
   redeemed: successEnvelopeSchema(

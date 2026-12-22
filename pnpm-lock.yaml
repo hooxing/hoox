@@ -536,6 +536,9 @@ importers:
 
   runtime-ts/packages/cli:
     dependencies:
+      '@hoox/process-runtime':
+        specifier: workspace:*
+        version: link:../process-runtime
       '@hoox/protocol':
         specifier: workspace:*
         version: link:../protocol

@@ -37,6 +37,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   const [name, setName] = useState("");
   const [read, setRead] = useState(true);
   const [write, setWrite] = useState(false);
+  const [manualWorkflow, setManualWorkflow] = useState(false);
   const [expiryHours, setExpiryHours] = useState("8");
   const [oneTimeToken, setOneTimeToken] = useState("");
   const requestSequence = useRef(0);
@@ -97,6 +98,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
         name: name.trim(),
         scopes,
         expiresAt: new Date(Date.now() + Number(expiryHours) * 3_600_000).toISOString(),
+        ...(write && manualWorkflow && expiryHours === "8" ? { workflow: true } : {}),
       });
       setOneTimeToken(result.token);
       setName("");
@@ -205,6 +207,13 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               </Checkbox>
               <Checkbox checked={write} onChange={(event) => setWrite(event.target.checked)}>
                 {t("agentConfigurationWriteIncludesReading")}
+              </Checkbox>
+              <Checkbox
+                checked={manualWorkflow && write && expiryHours === "8"}
+                disabled={!write || expiryHours !== "8"}
+                onChange={(event) => setManualWorkflow(event.target.checked)}
+              >
+                {t("cliLoginWorkflowScope")}
               </Checkbox>
             </div>
           </fieldset>
@@ -352,6 +361,7 @@ function CliLoginAuthorization({
   const [request, setRequest] =
     useState<Awaited<ReturnType<AdminAccessTokenApiContract["inspectCliLogin"]>>>();
   const [writeAccess, setWriteAccess] = useState(true);
+  const [workflow, setWorkflow] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [authorized, setAuthorized] = useState(false);
@@ -377,7 +387,9 @@ function CliLoginAuthorization({
     setBusy(true);
     setFailed(false);
     try {
-      await api.approveCliLogin(code, writeAccess);
+      const workspaceId = writeAccess && workflow ? request?.workspaceId : undefined;
+      if (workspaceId === undefined) await api.approveCliLogin(code, writeAccess);
+      else await api.approveCliLogin(code, writeAccess, workspaceId);
       setAuthorized(true);
     } catch {
       setFailed(true);
@@ -425,6 +437,15 @@ function CliLoginAuthorization({
               >
                 {t("agentConfigurationWriteIncludesReading")}
               </Checkbox>
+              {request.workspaceId && (
+                <Checkbox
+                  checked={workflow && writeAccess}
+                  disabled={!writeAccess}
+                  onChange={(event) => setWorkflow(event.target.checked)}
+                >
+                  {t("cliLoginWorkflowScope")}
+                </Checkbox>
+              )}
               <Alert type="info" showIcon title={t("cliLoginConversationNotice")} />
             </>
           )}

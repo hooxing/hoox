@@ -709,7 +709,7 @@ describe("后台控制 API", () => {
       headers: { authorization: "Bearer admin_config_token" },
     });
     expect(tokenResponse.statusCode).toBe(200);
-    expect(tokenResponse.json().data).toEqual({ canRead: true, canWrite: true, canPublish: true });
+    expect(tokenResponse.json().data).toEqual({ canRead: true, canWrite: true, canPublish: false });
 
     resolveRole.mockImplementation(async (id: string) =>
       id === "user_admin" ? "viewer" : undefined,

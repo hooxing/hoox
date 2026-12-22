@@ -67,9 +67,6 @@ export function registerPlaygroundRoutes(
       },
     },
     async (request, reply) => {
-      if (request.headers["x-tenant-id"] !== undefined) {
-        throw new ApiFailure("forbidden");
-      }
       const { definitionId, revisionId, message } = request.body;
       if (
         !message.trim() ||
@@ -87,14 +84,22 @@ export function registerPlaygroundRoutes(
         mocks,
         idempotencyKey: requireIdempotencyKey(request),
       };
-      const cliToken = /^Bearer (hoox_at_[A-Za-z0-9_-]{43})$/u.exec(request.headers.authorization ?? "")?.[1];
+      const cliToken = /^Bearer (hoox_at_[A-Za-z0-9_-]{43})$/u.exec(
+        request.headers.authorization ?? "",
+      )?.[1];
       let accepted: Awaited<ReturnType<typeof playground.accept>>;
       if (cliToken !== undefined && playground.acceptCli) {
+        if (request.headers["x-tenant-id"] !== undefined) throw new ApiFailure("not_found");
         accepted = await playground.acceptCli(cliToken, input);
       } else {
         const auth = await authenticate(request);
-        if (auth.tenant.tenant.kind !== "personal" || auth.tenant.tenant.ownerUserId !== auth.scope.userId ||
-          auth.tenant.user.kind !== "human") throw new ApiFailure("forbidden");
+        if (
+          request.headers["x-tenant-id"] !== undefined ||
+          auth.tenant.tenant.kind !== "personal" ||
+          auth.tenant.tenant.ownerUserId !== auth.scope.userId ||
+          auth.tenant.user.kind !== "human"
+        )
+          throw new ApiFailure("forbidden");
         accepted = await playground.accept({ ...input, scope: auth.scope });
       }
       if (!accepted) throw new ApiFailure("forbidden");

@@ -30,7 +30,9 @@ export function createAdminAccessTokenAuthResolver(
               scopes: credential.scopes,
               auditId: credential.auditId,
               route: credential.route,
-              ...(credential.workspaceId === undefined ? {} : { workspaceId: credential.workspaceId }),
+              ...(credential.workspaceId === undefined
+                ? {}
+                : { workspaceId: credential.workspaceId }),
             },
           };
     },

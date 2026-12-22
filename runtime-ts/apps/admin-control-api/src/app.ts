@@ -40,6 +40,7 @@ import {
 import {
   AdminControlOverviewSuccessEnvelopeSchema,
   adminOperations,
+  IdSchema,
   RUNTIME_CONFIG_MAX_BYTES,
   RuntimeConfigExportEnvelope,
   RuntimeConfigFileSchema,
@@ -312,13 +313,11 @@ export function createAdminControlApiApp(
       failure,
       validationMessage(error, request, failure),
     );
+    const fields =
+      error instanceof AgentConfigurationError ? error.errors : invalidRequestFields(error);
     await reply
       .status(response.status)
-      .send(
-        error instanceof AgentConfigurationError
-          ? { ...response.body, validationErrors: error.errors }
-          : response.body,
-      );
+      .send(fields.length > 0 ? { ...response.body, validationErrors: fields } : response.body);
   });
 
   app.get("/live", async (request) =>
@@ -646,6 +645,7 @@ export function createAdminControlApiApp(
       badRequest: () => {
         throw new AdminControlApiFailure("bad_request");
       },
+      cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId,
     });
   }
   if (dependencies.agents) {
@@ -673,7 +673,11 @@ export function createAdminControlApiApp(
           : {}),
         ...(dependencies.agents ? { agents: dependencies.agents } : {}),
       },
-      { actor, requireJson, cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId },
+      {
+        actor,
+        requireJson,
+        cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId,
+      },
     );
   }
   app.get(
@@ -948,7 +952,12 @@ export function createAdminControlApiApp(
         response: responseSchemas(
           successEnvelopeSchema(
             Type.Object(
-              { canRead: Type.Boolean(), canWrite: Type.Boolean(), canPublish: Type.Boolean() },
+              {
+                canRead: Type.Boolean(),
+                canWrite: Type.Boolean(),
+                canPublish: Type.Boolean(),
+                workspaceId: Type.Optional(IdSchema),
+              },
               strict,
             ),
           ),
@@ -968,7 +977,8 @@ export function createAdminControlApiApp(
         roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
       const workspaceId = principal.adminAccessToken?.workspaceId;
       return success(request, {
-        canRead, canWrite,
+        canRead,
+        canWrite,
         canPublish: workspaceId !== undefined || (tokenScopes === undefined && canWrite),
         ...(workspaceId === undefined ? {} : { workspaceId }),
       });
@@ -1007,7 +1017,9 @@ export function createAdminControlApiApp(
         return success(request, await dependencies.accessTokens?.list(request.query));
       },
     );
-    app.post<{ Body: { name: string; scopes: AdminAccessTokenScope[]; expiresAt?: string; workspaceId?: string } }>(
+    app.post<{
+      Body: { name: string; scopes: AdminAccessTokenScope[]; expiresAt?: string; workflow?: true };
+    }>(
       "/v1/admin/control/access-tokens",
       {
         preValidation: async (request) => requireJson(request),
@@ -1020,7 +1032,7 @@ export function createAdminControlApiApp(
                 { minItems: 1, maxItems: 2, uniqueItems: true },
               ),
               expiresAt: Type.Optional(Type.String({ maxLength: 64 })),
-              workspaceId: Type.Optional(IdSchema),
+              workflow: Type.Optional(Type.Literal(true)),
             },
             strict,
           ),
@@ -1029,7 +1041,15 @@ export function createAdminControlApiApp(
       async (request, reply) => {
         const creator = await requireAdministrator(request);
         try {
-          const created = await dependencies.accessTokens?.create(creator, request.body);
+          const { workflow, ...input } = request.body;
+          const workspaceId = workflow
+            ? await dependencies.accessTokens?.personalWorkspace(creator)
+            : undefined;
+          if (workflow && !workspaceId) throw new AdminControlApiFailure("forbidden");
+          const created = await dependencies.accessTokens?.create(creator, {
+            ...input,
+            ...(workspaceId === undefined ? {} : { workspaceId }),
+          });
           return reply.code(201).send(success(request, created));
         } catch (error) {
           if (error instanceof AdminAccessTokenQuotaError)
@@ -1229,6 +1249,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
   }
   if (error instanceof AdminControlApiFailure) return error.kind;
   if (error instanceof EvaluationRedesignError && error.code === "FORBIDDEN") return "forbidden";
+  if (error instanceof EvaluationRedesignError && error.code === "NOT_FOUND") return "not_found";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_NOT_AUTHORIZED")
     return "unauthorized";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_CONFLICT") return "conflict";
@@ -1371,6 +1392,32 @@ function fastifyValidationDetail(error: unknown): string | undefined {
   return undefined;
 }
 
+function invalidRequestFields(error: unknown) {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("validation" in error) ||
+    !Array.isArray(error.validation)
+  )
+    return [];
+  return error.validation.slice(0, 30).flatMap((item) => {
+    if (typeof item?.instancePath !== "string") return [];
+    const missing =
+      item.keyword === "required" && typeof item.params?.missingProperty === "string"
+        ? `/${item.params.missingProperty}`
+        : "";
+    const path = `${item.instancePath}${missing}`;
+    if (path.length > 512 || !/^\/(?:[A-Za-z0-9_-]+\/){0,31}[A-Za-z0-9_-]+$/u.test(path)) return [];
+    return [
+      {
+        path,
+        code: missing ? "REQUIRED" : "INVALID_VALUE",
+        message: missing ? "缺少必填项" : "字段值未通过校验",
+      },
+    ];
+  });
+}
+
 function validationMessage(
   error: unknown,
   request: FastifyRequest,
@@ -1471,38 +1518,86 @@ async function resolveAdminPrincipal(
     (token.scopes.includes(scope) ||
       (isAgentAccessProbe && token.scopes.includes("agent-config:write"))) &&
     (scope !== "agent-config:write" || role === "admin" || role === "operator");
-  const operation = Object.values(adminOperations).find((entry) => entry.method === request.method && entry.path === path);
-  const permission = operation?.permission;
-  const workflowPermission = permission !== undefined && [
-    "agent:publish", "agent-config:write", "catalog:read", "workspace:read",
-    "evaluations:read", "evaluations:write", "evaluations:run", "run:content", "screening:read", "screening:run",
-  ].includes(permission);
-  const workflowAllowed = workspaceId !== undefined && role === "admin" && (legacyAllowed || workflowPermission);
-  const scopeAllowed = workspaceId === undefined ? legacyAllowed : workflowAllowed;
-  await dependencies.accessTokens?.finishUse(
-    {
-      id: token.id,
-      creatorUserId: principal.userId,
-      scopes: token.scopes,
-      auditId: token.auditId,
-      route: token.route,
-    },
-    scopeAllowed,
+  const operation = Object.values(adminOperations).find(
+    (entry) => entry.method === request.method && entry.path === path,
   );
-  if (!scopeAllowed) throw new AdminControlApiFailure("forbidden");
-  if (workspaceId !== undefined) {
-    const params = request.params as { tenantId?: string } | undefined;
-    const scopedBody = body as { tenantId?: string; selection?: string; limit?: number; runIds?: string[] } | undefined;
-    if ((params?.tenantId !== undefined && params.tenantId !== workspaceId) ||
-        (scopedBody?.tenantId !== undefined && scopedBody.tenantId !== workspaceId))
-      throw new AdminControlApiFailure("not_found");
-    if (operation === adminOperations.listRuns && scopedBody?.tenantId !== workspaceId)
-      throw new AdminControlApiFailure("bad_request");
-    if ((operation === adminOperations.launchScreening || operation === adminOperations.previewScreening) &&
-        (scopedBody?.selection === "all" || (scopedBody?.limit ?? 20) > 50 || (scopedBody?.runIds?.length ?? 0) > 50))
-      throw new AdminControlApiFailure("forbidden");
+  const permission = operation?.permission;
+  const workflowPermission =
+    permission !== undefined &&
+    [
+      "agent:publish",
+      "agent-config:write",
+      "catalog:read",
+      "workspace:read",
+      "evaluations:read",
+      "evaluations:write",
+      "evaluations:run",
+      "run:content",
+      "screening:read",
+      "screening:run",
+    ].includes(permission);
+  const workflowAllowed =
+    workspaceId !== undefined && role === "admin" && (legacyAllowed || workflowPermission);
+  const scopeAllowed = workspaceId === undefined ? legacyAllowed : workflowAllowed;
+  let authorized = false;
+  try {
+    if (!scopeAllowed) throw new AdminControlApiFailure("forbidden");
+    if (workspaceId !== undefined) {
+      const params = request.params as
+        | { tenantId?: string; definitionId?: string; suiteId?: string }
+        | undefined;
+      const scopedBody = body as
+        | {
+            tenantId?: string;
+            selection?: string;
+            limit?: number;
+            runIds?: string[];
+            targets?: Array<{ definitionId: string }>;
+          }
+        | undefined;
+      if (
+        (params?.tenantId !== undefined && params.tenantId !== workspaceId) ||
+        (scopedBody?.tenantId !== undefined && scopedBody.tenantId !== workspaceId)
+      )
+        throw new AdminControlApiFailure("not_found");
+      if (operation === adminOperations.listRuns && scopedBody?.tenantId !== workspaceId)
+        throw new AdminControlApiFailure("bad_request");
+      if (
+        (operation === adminOperations.launchScreening ||
+          operation === adminOperations.previewScreening) &&
+        (scopedBody?.selection === "all" ||
+          (scopedBody?.limit ?? scopedBody?.runIds?.length ?? 100) > 50 ||
+          (scopedBody?.runIds?.length ?? 0) > 50)
+      )
+        throw new AdminControlApiFailure("forbidden");
+      const agentIds = [
+        ...(params?.definitionId ? [params.definitionId] : []),
+        ...(scopedBody?.targets?.map((target) => target.definitionId) ?? []),
+      ];
+      if (
+        !(await dependencies.accessTokens?.allowsWorkflowObjects(
+          principal.userId,
+          workspaceId,
+          agentIds,
+          params?.suiteId,
+        ))
+      )
+        throw new AdminControlApiFailure("not_found");
+    }
+    authorized = true;
+    return principal;
+  } finally {
+    await dependencies.accessTokens?.finishUse(
+      {
+        id: token.id,
+        creatorUserId: principal.userId,
+        scopes: token.scopes,
+        auditId: token.auditId,
+        route: token.route,
+      },
+      authorized,
+    );
   }
-  return principal;
 }
 
 function requiredAgentConfigurationScope(

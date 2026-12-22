@@ -608,7 +608,11 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         .fn(
           async (): Promise<ScreeningDecisionOutcome> => ({
             tokens: 0,
-            result: { status: "needs_review" as const, failure: "provider_rate_limited" as const },
+            result: {
+              status: "needs_review" as const,
+              failure: "provider_rate_limited" as const,
+              providerError: { httpStatus: 429, code: "resource_exhausted" as const },
+            },
           }),
         )
         .mockResolvedValueOnce({
@@ -660,6 +664,18 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(persisted.rows).toEqual([
         { failure: "provider_unavailable", decision_failure: "provider_rate_limited" },
       ]);
+      expect(
+        await screening.listResults("user_admin", "tenant_a", limitedBatch.id, {}),
+      ).toMatchObject({
+        items: [
+          {
+            screening: {
+              source: "manual",
+              providerError: { httpStatus: 429, code: "resource_exhausted" },
+            },
+          },
+        ],
+      });
       const recovery = await screening.launch("user_admin", refresh, "refresh-after-rate-limit");
       await releaseBudget();
       expect(await limitedRunner.tick()).toBe(true);
@@ -927,7 +943,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
                 category: item.category,
                 ...(item.failure ? { failure: item.failure } : {}),
                 ...(item.metrics
-                  ? { metrics: { questionSetVersion: "full-context-v2", ...item.metrics } }
+                  ? { metrics: { questionSetVersion: "full-context-v3", ...item.metrics } }
                   : {}),
               }),
               item.reviewedCategory ? JSON.stringify({ category: item.reviewedCategory }) : null,

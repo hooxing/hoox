@@ -217,7 +217,7 @@ export function RunScreeningTrendsPanel({
     days: 30,
     agentDefinitionId: null as string | null,
     origin: null as NonNullable<RunScreeningTrendQuery["origin"]> | null,
-    questionSetVersion: "full-context-v2" as NonNullable<
+    questionSetVersion: "full-context-v3" as NonNullable<
       RunScreeningTrendQuery["questionSetVersion"]
     >,
   });
@@ -297,6 +297,7 @@ export function RunScreeningTrendsPanel({
               setFilters((current) => ({ ...current, questionSetVersion }))
             }
             options={[
+              { value: "full-context-v3", label: t("screeningTrendQuestionSetV3") },
               { value: "full-context-v2", label: t("screeningTrendQuestionSetV2") },
               { value: "full-context-v1", label: t("screeningTrendQuestionSetV1") },
             ]}

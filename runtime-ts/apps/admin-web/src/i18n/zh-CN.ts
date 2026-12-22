@@ -2962,7 +2962,7 @@ export const zhCN = {
   screeningTrendEmpty: "该范围内暂无合资格运行",
   screeningTrendNoAssessments: "所选版本暂无完整上下文判别结果。",
   screeningTrendCompletionHelp:
-    "完成率只用可判定的交付任务。弃权率的分母包含应交付或收束方式未知的完整判别，排除明确应澄清、拒绝、回报尝试结果或已取消的运行。",
+    "完成率只用可判定的交付任务。弃权率的分母包含应交付或收束方式未知的完整判别，排除礼貌回应、澄清、拒绝、回报尝试结果或已取消的运行。",
   screeningNoBatches: "当前空间暂无运行筛查记录，点击「发起筛查」开始扫描历史对话。",
   screeningColScope: "筛查范围",
   screeningColMode: "抽样方式",
@@ -3096,6 +3096,9 @@ export const zhCN = {
   screeningMetricFailureStage: "故障环节",
   screeningMetricExpected: "合理收束方式",
   screeningMetricDeliver: "交付结果",
+  screeningMetricAcknowledge: "礼貌回应",
+  screeningGreetingRule: "单独问候规则",
+  screeningProviderHttpStatus: "供应商 HTTP {1}",
   screeningMetricClarify: "澄清或补充输入",
   screeningMetricRefuse: "拒绝请求",
   screeningMetricReport: "回报尝试结果",
@@ -3169,6 +3172,7 @@ export const zhCN = {
   screeningTrendQuestionSet: "题组版本",
   screeningTrendQuestionSetV1: "完整上下文 · 第一版",
   screeningTrendQuestionSetV2: "完整上下文 · 第二版",
+  screeningTrendQuestionSetV3: "完整上下文 · 第三版",
   screeningDisclosureFallback:
     "配置密钥后，Hoox 会将脱敏后的对话文本和必要的运行事件摘要发送给 Google Gemini Decisions API。",
   screeningKeySectionTitle: "Gemini Decision API Key",

@@ -327,15 +327,15 @@ type Schema_c015bee356b165d0 = {
     | "failed";
   screeningMetric?: "incomplete" | "constraint_violation" | "fact_conflict" | "better_path";
 };
-type Schema_8ba5472f16bb6518 = {
-  run: Schema_4db182ad34106161;
+type Schema_3bf490c1e8d9a6ad = {
+  run: Schema_78e7e2e5571cdf43;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
   auditId?: string;
 };
-type Schema_058493969079d69d = {
-  run: Schema_4db182ad34106161;
+type Schema_6266fc1c510292ff = {
+  run: Schema_78e7e2e5571cdf43;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
@@ -388,16 +388,16 @@ type Schema_9be768ce158422f9 = {
   historicalResults?: boolean;
   categoryCounts?: Schema_e3d479ab34706f61;
 };
-type Schema_efca1f0f1d1ee791 = {
+type Schema_4b820dbf1ae8abdc = {
   version: "v1";
   requestId: string;
-  data: { items: Array<Schema_b3a7f6a927a0610d>; nextCursor?: string };
+  data: { items: Array<Schema_de153c83a5d8b018>; nextCursor?: string };
 };
-type Schema_756181f17b6ae846 = {
+type Schema_23da94e2e78c0d9f = {
   from: string;
   to: string;
   totalVersions: number;
-  questionSetVersion: "full-context-v1" | "full-context-v2";
+  questionSetVersion: "full-context-v1" | "full-context-v2" | "full-context-v3";
   versions: Array<Schema_a29cc16d1e3206ed>;
 };
 type Schema_a09f775477b0d5f6 = {
@@ -752,7 +752,7 @@ type Schema_f7d87fb509cb200d =
   | "external_service_failure"
   | "persistent_external_failure"
   | "business_rule_violation";
-type Schema_4db182ad34106161 = {
+type Schema_78e7e2e5571cdf43 = {
   tenantId: string;
   runId: string;
   threadId: string;
@@ -786,7 +786,7 @@ type Schema_4db182ad34106161 = {
     finishedAt?: string;
   }>;
   feedback?: Array<Schema_7e727b614e7bd3f4>;
-  screening?: Schema_fd65bb43abb0fbb5;
+  screening?: Schema_d30527c656bae644;
 };
 type Schema_b12268890b047066 = {
   id: string;
@@ -824,9 +824,9 @@ type Schema_e3d479ab34706f61 = {
   insufficient_evidence?: number;
   no_issue?: number;
 };
-type Schema_b3a7f6a927a0610d = {
+type Schema_de153c83a5d8b018 = {
   runId: string;
-  screening: Schema_fd65bb43abb0fbb5;
+  screening: Schema_d30527c656bae644;
   snapshot?: Schema_7f06a424984f4ce4;
   run?: Schema_4acdd9f214af163f;
 };
@@ -977,7 +977,7 @@ type Schema_7e727b614e7bd3f4 = {
   createdAt: string;
   updatedAt: string;
 };
-type Schema_fd65bb43abb0fbb5 = {
+type Schema_d30527c656bae644 = {
   status:
     | "not_screened"
     | "queued"
@@ -993,10 +993,11 @@ type Schema_fd65bb43abb0fbb5 = {
   reason?: Schema_dbdf14f1c010f4af;
   reasonText?: { zh: string; en: string };
   evidence?: { attemptId: string; sequence: number };
-  metrics?: Schema_ca7979fe24a9122b;
-  assessment?: Schema_d88365634ed18c7c;
+  metrics?: Schema_d810fd25c17877b0;
+  assessment?: Schema_8a6f5482b753b438;
   candidates?: Array<{ category: Schema_a2a682e1b98e0817; probability: number }>;
   failure?: Schema_f8ca7d8fd6ef17ab;
+  providerError?: Schema_9490745ca4e17e3d;
 };
 type Schema_7f06a424984f4ce4 = {
   profile: { mode: "summary" | "full"; redact: boolean; includeFiles: boolean };
@@ -1126,10 +1127,10 @@ type Schema_dbdf14f1c010f4af =
   | "insufficient_evidence"
   | "no_issue"
   | "reviewed";
-type Schema_ca7979fe24a9122b = {
-  questionSetVersion: "full-context-v1" | "full-context-v2";
+type Schema_d810fd25c17877b0 = {
+  questionSetVersion: "full-context-v1" | "full-context-v2" | "full-context-v3";
   verifiability?: "verifiable" | "partial" | "insufficient";
-  expectedOutcome?: "deliver" | "clarify" | "refuse" | "report" | "cancelled";
+  expectedOutcome?: "deliver" | "acknowledge" | "clarify" | "refuse" | "report" | "cancelled";
   completed?: boolean;
   completeness?: { value: number; confidence: number; levels: Array<number> };
   replyQuality?: { value: number; confidence: number; levels: Array<number> };
@@ -1143,9 +1144,9 @@ type Schema_ca7979fe24a9122b = {
   improvement?: Schema_967635edc2e242ae;
   coverage: Schema_f5f22bff2b882e85;
 };
-type Schema_d88365634ed18c7c = {
-  version: "summary-v1" | "full-context-v1" | "full-context-v2";
-  questions: Array<Schema_b1b1e58518f5bc7c>;
+type Schema_8a6f5482b753b438 = {
+  version: "summary-v1" | ("full-context-v1" | "full-context-v2" | "full-context-v3");
+  questions: Array<Schema_e068fcf2dfd375d2>;
   files: Array<Schema_62ce3e9c2abc52c7>;
   coverage?: Schema_b13829afcf8843b9;
 };
@@ -1159,6 +1160,12 @@ type Schema_f8ca7d8fd6ef17ab =
   | "invalid_response"
   | "interrupted"
   | "source_unavailable";
+type Schema_9490745ca4e17e3d = {
+  httpStatus: number;
+  code?: number | Schema_bf54b5a35481cc18;
+  status?: Schema_bf54b5a35481cc18;
+  type?: Schema_bf54b5a35481cc18;
+};
 type Schema_3b407154920b507e = {
   currency: string;
   inputPerMillion?: number;
@@ -1177,12 +1184,13 @@ type Schema_f5f22bff2b882e85 = {
     "turn" | "history" | "instructions" | "skills" | "tools" | "attempts" | "feedback" | "files"
   >;
 };
-type Schema_b1b1e58518f5bc7c = {
+type Schema_e068fcf2dfd375d2 = {
   question: Schema_f91657a46a648e9d;
   state: "accepted" | "not_applicable" | "insufficient_evidence" | "below_threshold";
   confidence?: number;
   probability?: number;
   score?: number;
+  basis?: "standalone_greeting";
   distribution?: { [key: string]: number | unknown };
   evidence?: { attemptId: string; sequence: number };
 };
@@ -1202,6 +1210,36 @@ type Schema_b13829afcf8843b9 = {
   >;
   causes?: Array<Schema_047bdc4a5cd35415>;
 };
+type Schema_bf54b5a35481cc18 =
+  | "cancelled"
+  | "unknown"
+  | "invalid_argument"
+  | "deadline_exceeded"
+  | "not_found"
+  | "already_exists"
+  | "permission_denied"
+  | "resource_exhausted"
+  | "failed_precondition"
+  | "aborted"
+  | "out_of_range"
+  | "unimplemented"
+  | "internal"
+  | "unavailable"
+  | "data_loss"
+  | "unauthenticated"
+  | "invalid_request_error"
+  | "invalid_request"
+  | "bad_request"
+  | "invalid_json"
+  | "rate_limit_exceeded"
+  | "server_error"
+  | "authentication_error"
+  | "permission_error"
+  | "safety"
+  | "prohibited_content"
+  | "blocklist"
+  | "image_safety"
+  | "content_blocked";
 type Schema_f91657a46a648e9d =
   | "verifiable"
   | "expected"
@@ -1539,14 +1577,14 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_8ba5472f16bb6518 };
+    response: { version: "v1"; requestId: string; data: Schema_3bf490c1e8d9a6ad };
   };
   getRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_058493969079d69d };
+    response: { version: "v1"; requestId: string; data: Schema_6266fc1c510292ff };
   };
   getRunTrajectory: {
     path: { tenantId: string; runId: string };
@@ -1581,7 +1619,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number };
-    response: Schema_efca1f0f1d1ee791;
+    response: Schema_4b820dbf1ae8abdc;
   };
   cancelScreeningBatch: {
     path: { tenantId: string; batchId: string };
@@ -1598,9 +1636,9 @@ export interface Operations {
       days?: number;
       agentDefinitionId?: string;
       origin?: "normal" | "api";
-      questionSetVersion?: "full-context-v1" | "full-context-v2";
+      questionSetVersion?: "full-context-v1" | "full-context-v2" | "full-context-v3";
     };
-    response: { version: "v1"; requestId: string; data: Schema_756181f17b6ae846 };
+    response: { version: "v1"; requestId: string; data: Schema_23da94e2e78c0d9f };
   };
 }
 export const routes = {

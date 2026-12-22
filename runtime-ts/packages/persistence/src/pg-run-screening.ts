@@ -7,6 +7,7 @@ import {
   decisionInputUsdPerMillion,
   type FullScreeningEvidence,
   fullScreeningEstimatedTokens,
+  fullScreeningVersion,
   ruleScreening,
   screeningAssessment,
   screeningStructuredText,
@@ -121,7 +122,7 @@ function storeRunScreening(
     assessment:
       result.assessment ??
       screeningAssessment({
-        version: requestProfile?.mode === "full" ? "full-context-v2" : "summary-v1",
+        version: requestProfile?.mode === "full" ? fullScreeningVersion : "summary-v1",
         definitions: {},
         skipped: result.source !== "decision",
       }),
@@ -165,6 +166,7 @@ export function projectRunScreening(row: ResultRow | undefined): RunScreeningDet
     ...(row.machine?.candidates ? { candidates: row.machine.candidates } : {}),
     ...(row.machine?.metrics ? { metrics: row.machine.metrics } : {}),
     ...(row.machine?.assessment ? { assessment: row.machine.assessment } : {}),
+    ...(row.machine?.providerError ? { providerError: row.machine.providerError } : {}),
     ...(failure ? { failure } : {}),
   };
 }
@@ -577,7 +579,7 @@ export class PgRunScreeningRepository {
                ($4 AND ($5 OR run_screening_results.machine->>'source' IS DISTINCT FROM 'decision'
                  OR run_screening_results.machine ? 'failure'
                  OR run_screening_results.machine #>> '{assessment,version}' IS DISTINCT FROM
-                    (CASE WHEN $6::jsonb->run_screening_results.run_id->>'mode'='full' THEN 'full-context-v2' ELSE 'summary-v1' END)
+                    (CASE WHEN $6::jsonb->run_screening_results.run_id->>'mode'='full' THEN $8 ELSE 'summary-v1' END)
                  OR COALESCE(run_screening_results.machine->'requestProfile',$7::jsonb)
                     IS DISTINCT FROM ($6::jsonb->run_screening_results.run_id)))))`,
         [
@@ -588,6 +590,7 @@ export class PgRunScreeningRepository {
           scope.refresh === true,
           profiles,
           JSON.stringify(defaultScreeningProfile),
+          fullScreeningVersion,
         ],
       );
       await client.query(
@@ -1441,6 +1444,13 @@ export class PgRunScreeningRepository {
     const entries: unknown[] = [];
     const supplements: unknown[] = [];
     const resultCalls = new Map<string, Set<string>>();
+    const eventSlots = new Map<string, Map<string, string>>();
+    for (const [index, event] of evidence.events.slice(0, 24).entries()) {
+      if (!event.callId) continue;
+      const slots = eventSlots.get(event.attemptId) ?? new Map<string, string>();
+      slots.set(event.callId, `event_${index + 1}`);
+      eventSlots.set(event.attemptId, slots);
+    }
     if (!trace) missing.add("tools");
     else {
       for (const [index, attempt] of attempts.slice(-6).entries()) {
@@ -1473,6 +1483,11 @@ export class PgRunScreeningRepository {
             const result = asRecord(data.result);
             const content = Array.isArray(result.content) ? result.content.map(asRecord) : [];
             const receipt = asRecord(data.event);
+            const callId = data.toolCallId ?? receipt.callId;
+            const eventSlot =
+              typeof callId === "string"
+                ? eventSlots.get(attempt.attemptId)?.get(callId)
+                : undefined;
             const text = content.flatMap((part) =>
               part.type === "text" && typeof part.text === "string" ? [part.text] : [],
             );
@@ -1488,6 +1503,7 @@ export class PgRunScreeningRepository {
             entries.push({
               attempt: index + 1,
               type: item.type,
+              ...(eventSlot ? { eventSlot } : {}),
               tool: data.toolName ?? receipt.name,
               arguments: data.args,
               result: text,

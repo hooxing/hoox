@@ -3372,7 +3372,7 @@ export const en = {
   screeningTrendEmpty: "No eligible runs in this period",
   screeningTrendNoAssessments: "The selected version has no full-context assessments yet.",
   screeningTrendCompletionHelp:
-    "Completion uses delivery tasks with a verdict. Abstention covers full assessments where delivery was expected or the expected outcome was unclear. It excludes explicit clarification, refusal, reporting, and cancellation.",
+    "Completion uses delivery tasks with a verdict. Abstention covers full assessments where delivery was expected or the expected outcome was unclear. It excludes conversational acknowledgments, clarification, refusal, reporting, and cancellation.",
   screeningNoBatches:
     "No screening batches yet for this workspace. Start a screening to scan historical runs.",
   screeningColScope: "Scope",
@@ -3508,6 +3508,9 @@ export const en = {
   screeningMetricFailureStage: "Failure stage",
   screeningMetricExpected: "Expected outcome",
   screeningMetricDeliver: "Deliver the result",
+  screeningMetricAcknowledge: "Acknowledge conversationally",
+  screeningGreetingRule: "Standalone greeting rule",
+  screeningProviderHttpStatus: "Provider HTTP {1}",
   screeningMetricClarify: "Clarify or request input",
   screeningMetricRefuse: "Decline the request",
   screeningMetricReport: "Report the result of the attempt",
@@ -3590,6 +3593,7 @@ export const en = {
   screeningTrendQuestionSet: "Question set",
   screeningTrendQuestionSetV1: "Full context · version 1",
   screeningTrendQuestionSetV2: "Full context · version 2",
+  screeningTrendQuestionSetV3: "Full context · version 3",
   screeningDisclosureFallback:
     "After you configure a key, Hoox sends redacted conversation text and relevant run event summaries to the Google Gemini Decisions API.",
   screeningKeySectionTitle: "Gemini Decision API Key",

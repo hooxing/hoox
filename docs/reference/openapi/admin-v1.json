@@ -4593,7 +4593,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_8ba5472f16bb6518"
+                      "$ref": "#/components/schemas/Schema_3bf490c1e8d9a6ad"
                     }
                   }
                 }
@@ -4705,7 +4705,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_058493969079d69d"
+                      "$ref": "#/components/schemas/Schema_6266fc1c510292ff"
                     }
                   }
                 }
@@ -5083,7 +5083,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_efca1f0f1d1ee791"
+                  "$ref": "#/components/schemas/Schema_4b820dbf1ae8abdc"
                 }
               }
             }
@@ -5211,6 +5211,10 @@
                 {
                   "const": "full-context-v2",
                   "type": "string"
+                },
+                {
+                  "const": "full-context-v3",
+                  "type": "string"
                 }
               ]
             }
@@ -5237,7 +5241,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_756181f17b6ae846"
+                      "$ref": "#/components/schemas/Schema_23da94e2e78c0d9f"
                     }
                   }
                 }
@@ -11970,7 +11974,7 @@
           }
         }
       },
-      "Schema_ca7979fe24a9122b": {
+      "Schema_d810fd25c17877b0": {
         "additionalProperties": false,
         "type": "object",
         "required": ["questionSetVersion", "coverage"],
@@ -11983,6 +11987,10 @@
               },
               {
                 "const": "full-context-v2",
+                "type": "string"
+              },
+              {
+                "const": "full-context-v3",
                 "type": "string"
               }
             ]
@@ -12007,6 +12015,10 @@
             "anyOf": [
               {
                 "const": "deliver",
+                "type": "string"
+              },
+              {
+                "const": "acknowledge",
                 "type": "string"
               },
               {
@@ -12284,7 +12296,7 @@
           }
         ]
       },
-      "Schema_b1b1e58518f5bc7c": {
+      "Schema_e068fcf2dfd375d2": {
         "additionalProperties": false,
         "type": "object",
         "required": ["question", "state"],
@@ -12326,6 +12338,10 @@
             "minimum": 0,
             "maximum": 4,
             "type": "number"
+          },
+          "basis": {
+            "const": "standalone_greeting",
+            "type": "string"
           },
           "distribution": {
             "maxProperties": 25,
@@ -12568,7 +12584,7 @@
           }
         }
       },
-      "Schema_d88365634ed18c7c": {
+      "Schema_8a6f5482b753b438": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "questions", "files"],
@@ -12580,12 +12596,20 @@
                 "type": "string"
               },
               {
-                "const": "full-context-v1",
-                "type": "string"
-              },
-              {
-                "const": "full-context-v2",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "const": "full-context-v1",
+                    "type": "string"
+                  },
+                  {
+                    "const": "full-context-v2",
+                    "type": "string"
+                  },
+                  {
+                    "const": "full-context-v3",
+                    "type": "string"
+                  }
+                ]
               }
             ]
           },
@@ -12594,7 +12618,7 @@
             "maxItems": 17,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_b1b1e58518f5bc7c"
+              "$ref": "#/components/schemas/Schema_e068fcf2dfd375d2"
             }
           },
           "files": {
@@ -12649,7 +12673,157 @@
           }
         ]
       },
-      "Schema_fd65bb43abb0fbb5": {
+      "Schema_bf54b5a35481cc18": {
+        "anyOf": [
+          {
+            "const": "cancelled",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "type": "string"
+          },
+          {
+            "const": "invalid_argument",
+            "type": "string"
+          },
+          {
+            "const": "deadline_exceeded",
+            "type": "string"
+          },
+          {
+            "const": "not_found",
+            "type": "string"
+          },
+          {
+            "const": "already_exists",
+            "type": "string"
+          },
+          {
+            "const": "permission_denied",
+            "type": "string"
+          },
+          {
+            "const": "resource_exhausted",
+            "type": "string"
+          },
+          {
+            "const": "failed_precondition",
+            "type": "string"
+          },
+          {
+            "const": "aborted",
+            "type": "string"
+          },
+          {
+            "const": "out_of_range",
+            "type": "string"
+          },
+          {
+            "const": "unimplemented",
+            "type": "string"
+          },
+          {
+            "const": "internal",
+            "type": "string"
+          },
+          {
+            "const": "unavailable",
+            "type": "string"
+          },
+          {
+            "const": "data_loss",
+            "type": "string"
+          },
+          {
+            "const": "unauthenticated",
+            "type": "string"
+          },
+          {
+            "const": "invalid_request_error",
+            "type": "string"
+          },
+          {
+            "const": "invalid_request",
+            "type": "string"
+          },
+          {
+            "const": "bad_request",
+            "type": "string"
+          },
+          {
+            "const": "invalid_json",
+            "type": "string"
+          },
+          {
+            "const": "rate_limit_exceeded",
+            "type": "string"
+          },
+          {
+            "const": "server_error",
+            "type": "string"
+          },
+          {
+            "const": "authentication_error",
+            "type": "string"
+          },
+          {
+            "const": "permission_error",
+            "type": "string"
+          },
+          {
+            "const": "safety",
+            "type": "string"
+          },
+          {
+            "const": "prohibited_content",
+            "type": "string"
+          },
+          {
+            "const": "blocklist",
+            "type": "string"
+          },
+          {
+            "const": "image_safety",
+            "type": "string"
+          },
+          {
+            "const": "content_blocked",
+            "type": "string"
+          }
+        ]
+      },
+      "Schema_9490745ca4e17e3d": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["httpStatus"],
+        "properties": {
+          "httpStatus": {
+            "minimum": 100,
+            "maximum": 599,
+            "type": "integer"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 599,
+                "type": "integer"
+              },
+              {
+                "$ref": "#/components/schemas/Schema_bf54b5a35481cc18"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/Schema_bf54b5a35481cc18"
+          },
+          "type": {
+            "$ref": "#/components/schemas/Schema_bf54b5a35481cc18"
+          }
+        }
+      },
+      "Schema_d30527c656bae644": {
         "additionalProperties": false,
         "type": "object",
         "required": ["status"],
@@ -12745,10 +12919,10 @@
             }
           },
           "metrics": {
-            "$ref": "#/components/schemas/Schema_ca7979fe24a9122b"
+            "$ref": "#/components/schemas/Schema_d810fd25c17877b0"
           },
           "assessment": {
-            "$ref": "#/components/schemas/Schema_d88365634ed18c7c"
+            "$ref": "#/components/schemas/Schema_8a6f5482b753b438"
           },
           "candidates": {
             "maxItems": 11,
@@ -12771,10 +12945,13 @@
           },
           "failure": {
             "$ref": "#/components/schemas/Schema_f8ca7d8fd6ef17ab"
+          },
+          "providerError": {
+            "$ref": "#/components/schemas/Schema_9490745ca4e17e3d"
           }
         }
       },
-      "Schema_4db182ad34106161": {
+      "Schema_78e7e2e5571cdf43": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -12931,7 +13108,7 @@
             }
           },
           "screening": {
-            "$ref": "#/components/schemas/Schema_fd65bb43abb0fbb5"
+            "$ref": "#/components/schemas/Schema_d30527c656bae644"
           }
         }
       },
@@ -13032,13 +13209,13 @@
           }
         }
       },
-      "Schema_8ba5472f16bb6518": {
+      "Schema_3bf490c1e8d9a6ad": {
         "additionalProperties": false,
         "type": "object",
         "required": ["run", "timeline", "contentAccess"],
         "properties": {
           "run": {
-            "$ref": "#/components/schemas/Schema_4db182ad34106161"
+            "$ref": "#/components/schemas/Schema_78e7e2e5571cdf43"
           },
           "attemptId": {
             "type": "string"
@@ -13067,13 +13244,13 @@
           }
         }
       },
-      "Schema_058493969079d69d": {
+      "Schema_6266fc1c510292ff": {
         "additionalProperties": false,
         "type": "object",
         "required": ["run", "timeline", "contentAccess", "auditId"],
         "properties": {
           "run": {
-            "$ref": "#/components/schemas/Schema_4db182ad34106161"
+            "$ref": "#/components/schemas/Schema_78e7e2e5571cdf43"
           },
           "attemptId": {
             "type": "string"
@@ -13528,7 +13705,7 @@
           }
         }
       },
-      "Schema_b3a7f6a927a0610d": {
+      "Schema_de153c83a5d8b018": {
         "additionalProperties": false,
         "type": "object",
         "required": ["runId", "screening"],
@@ -13538,7 +13715,7 @@
             "type": "string"
           },
           "screening": {
-            "$ref": "#/components/schemas/Schema_fd65bb43abb0fbb5"
+            "$ref": "#/components/schemas/Schema_d30527c656bae644"
           },
           "snapshot": {
             "$ref": "#/components/schemas/Schema_7f06a424984f4ce4"
@@ -13548,7 +13725,7 @@
           }
         }
       },
-      "Schema_efca1f0f1d1ee791": {
+      "Schema_4b820dbf1ae8abdc": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -13571,7 +13748,7 @@
               "items": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_b3a7f6a927a0610d"
+                  "$ref": "#/components/schemas/Schema_de153c83a5d8b018"
                 }
               },
               "nextCursor": {
@@ -13796,7 +13973,7 @@
           }
         }
       },
-      "Schema_756181f17b6ae846": {
+      "Schema_23da94e2e78c0d9f": {
         "additionalProperties": false,
         "type": "object",
         "required": ["from", "to", "totalVersions", "questionSetVersion", "versions"],
@@ -13823,6 +14000,10 @@
               },
               {
                 "const": "full-context-v2",
+                "type": "string"
+              },
+              {
+                "const": "full-context-v3",
                 "type": "string"
               }
             ]

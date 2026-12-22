@@ -1,9 +1,10 @@
-import type {
-  RunScreeningCategory,
-  RunScreeningDetail,
-  RunScreeningFileFact,
-  RunScreeningLabel,
-  RunScreeningProfile,
+import {
+  type RunScreeningCategory,
+  type RunScreeningDetail,
+  type RunScreeningFileFact,
+  type RunScreeningLabel,
+  type RunScreeningProfile,
+  screeningProviderErrorFields,
 } from "@hoox/protocol";
 
 import {
@@ -531,6 +532,33 @@ async function readDecision(response: Response) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
 }
 
+type ProviderError = NonNullable<RunScreeningDetail["providerError"]>;
+
+function providerErrorField(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  return screeningProviderErrorFields.find((field) => field === value.toLowerCase());
+}
+
+async function readProviderError(response: Response): Promise<ProviderError> {
+  const error = record(record(await readDecision(response).catch(() => undefined)).error);
+  // 错误消息及 details 可能回显正文或文件地址。只保存状态与白名单代码。
+  const code =
+    typeof error.code === "number" &&
+    Number.isInteger(error.code) &&
+    error.code >= 0 &&
+    error.code <= 599
+      ? error.code
+      : providerErrorField(error.code);
+  const status = providerErrorField(error.status);
+  const type = providerErrorField(error.type);
+  return {
+    httpStatus: response.status,
+    ...(code === undefined ? {} : { code }),
+    ...(status ? { status } : {}),
+    ...(type ? { type } : {}),
+  };
+}
+
 export interface ScreeningDecisionOutcome {
   result: RunScreeningDetail;
   tokens: number;
@@ -569,13 +597,14 @@ export async function decideRunScreening(
       skipped,
       files: fileFacts,
     });
-  const fallback = (failure: RunScreeningDetail["failure"], tokens = 0) => ({
-    tokens,
+  const fallback = (failure: RunScreeningDetail["failure"], providerError?: ProviderError) => ({
+    tokens: 0,
     result: {
       ...ruleScreening(evidence),
       status: "needs_review" as const,
       assessment: assess(false),
       ...(failure ? { failure } : {}),
+      ...(providerError ? { providerError } : {}),
     },
   });
   const terminal = terminalScreening(evidence);
@@ -632,7 +661,7 @@ export async function decideRunScreening(
           if (error instanceof ScreeningFileRequestError && error.status === 429) {
             const wait = retryAfterMs(error.retryAfter);
             return {
-              ...fallback("provider_rate_limited"),
+              ...fallback("provider_rate_limited", { httpStatus: error.status }),
               ...(wait === undefined ? {} : { retryAfterMs: wait }),
             };
           }
@@ -705,7 +734,6 @@ export async function decideRunScreening(
                     mime_type: "application/pdf",
                     uri: file.uri,
                     resolution: "low",
-                    processing: { page_options: { content_layers: ["page_text"] } },
                   },
                 ]),
               ]
@@ -716,34 +744,33 @@ export async function decideRunScreening(
     } catch {
       return fallback(signal.aborted ? "provider_timeout" : "provider_unavailable");
     }
-    for (const file of files) {
-      const fact = fileFacts[file.factIndex];
-      if (fact) fileFacts[file.factIndex] = { ...fact, sent: true };
-    }
     if (!response.ok) {
+      const providerError = await readProviderError(response);
       if (response.status === 400) {
-        const rejection = record(await readDecision(response).catch(() => undefined));
-        const code = record(rejection.error).code;
         return fallback(
           ["safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"].includes(
-            String(code),
+            String(providerError.code),
           )
             ? "provider_blocked"
             : "provider_request_rejected",
+          providerError,
         );
       }
-      await response.body?.cancel().catch(() => undefined);
       if (response.status === 429) {
         const delay = retryAfterMs(response.headers.get("retry-after"));
         return {
-          ...fallback("provider_rate_limited"),
+          ...fallback("provider_rate_limited", providerError),
           ...(delay === undefined ? {} : { retryAfterMs: delay }),
         };
       }
-      if (response.status === 408) return fallback("provider_timeout");
+      if (response.status === 408) return fallback("provider_timeout", providerError);
       if (response.status >= 400 && response.status < 500)
-        return fallback("provider_request_rejected");
-      return fallback("provider_unavailable");
+        return fallback("provider_request_rejected", providerError);
+      return fallback("provider_unavailable", providerError);
+    }
+    for (const file of files) {
+      const fact = fileFacts[file.factIndex];
+      if (fact) fileFacts[file.factIndex] = { ...fact, sent: true };
     }
     try {
       const data = await readDecision(response);

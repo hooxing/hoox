@@ -43,7 +43,8 @@ it("E2B 出站授权限当前投影，历史保留快照路径，撤销与到期
     historyEnabled: true,
   };
   const authority = createResourceFilesystemCapabilityCodec({
-    secret: "egress-fixture-signing-key-32-bytes",
+    secret: "cube-fixture-signing-key-minimum-32-bytes",
+    egressSecret: "egress-fixture-signing-key-32-bytes",
     now: () => time,
   });
   const name = `rfs4-${"b".repeat(64)}`;

@@ -366,19 +366,20 @@ const SANDBOX_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u;
 
 export function createResourceFilesystemCapabilityCodec(input: {
   readonly secret: string | Uint8Array;
+  readonly egressSecret?: string | Uint8Array;
   readonly now?: () => number;
 }): ResourceFilesystemCapabilityCodec {
-  const secret =
-    typeof input.secret === "string"
-      ? new TextEncoder().encode(input.secret)
-      : new Uint8Array(input.secret);
+  const secret = capabilityKey(input.secret);
+  const egressSecret =
+    input.egressSecret === undefined ? undefined : capabilityKey(input.egressSecret);
+  // Cube 已将卷签名密钥交给宿主插件，E2B 的签名域必须独立。
   resourceInvariant(
-    secret.byteLength >= 32 && secret.byteLength <= 256,
+    egressSecret === undefined || !bytesEqualConstantTime(secret, egressSecret),
     "INVALID_REQUEST",
-    "Resource 文件系统签名密钥长度无效",
+    "E2B ResourceFS 签名密钥必须独立",
   );
   const now = input.now ?? Date.now;
-  const sign = (body: string) => createHmac("sha256", secret).update(body).digest();
+  const sign = (body: string, key = secret) => createHmac("sha256", key).update(body).digest();
   const codec: ResourceFilesystemCapabilityCodec = {
     issue(request: {
       readonly tenantId: TenantId;
@@ -424,6 +425,7 @@ export function createResourceFilesystemCapabilityCodec(input: {
       return `${body}.${sign(body).toString("base64url")}`;
     },
     issueE2BEgress({ name }) {
+      resourceInvariant(egressSecret !== undefined, "INVALID_REQUEST", "E2B ResourceFS 签名未配置");
       resourceInvariant(
         E2B_RESOURCE_GRANT_NAME_PATTERN.test(name),
         "INVALID_REQUEST",
@@ -433,7 +435,7 @@ export function createResourceFilesystemCapabilityCodec(input: {
         canonicalJson({ v: 4, name, expiresAt: now() + E2B_RESOURCE_GRANT_TTL_MS }),
         "utf8",
       ).toString("base64url");
-      return `${body}.${sign(body).toString("base64url")}`;
+      return `${body}.${sign(body, egressSecret).toString("base64url")}`;
     },
     verify(token: string) {
       if (token.length > 2_048 || !CAPABILITY_PATTERN.test(token)) return undefined;
@@ -447,8 +449,12 @@ export function createResourceFilesystemCapabilityCodec(input: {
       } catch {
         return undefined;
       }
-      const expected = sign(body);
-      if (!bytesEqualConstantTime(signature, expected)) {
+      const record =
+        typeof payload === "object" && payload !== null && !Array.isArray(payload)
+          ? (payload as Record<string, unknown>)
+          : undefined;
+      const key = record?.v === 4 ? egressSecret : secret;
+      if (key === undefined || !bytesEqualConstantTime(signature, sign(body, key))) {
         return undefined;
       }
       if (isCapabilityPayload(payload)) {
@@ -459,8 +465,7 @@ export function createResourceFilesystemCapabilityCodec(input: {
           expiresAt: payload.expiresAt,
         });
       }
-      if (typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
-        const record = payload as Record<string, unknown>;
+      if (record !== undefined) {
         if (
           Object.keys(record).length === 2 &&
           record.v === 3 &&
@@ -493,6 +498,16 @@ export function createResourceFilesystemCapabilityCodec(input: {
     },
   };
   return Object.freeze(codec);
+}
+
+function capabilityKey(value: string | Uint8Array): Uint8Array {
+  const key = typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value);
+  resourceInvariant(
+    key.byteLength >= 32 && key.byteLength <= 256,
+    "INVALID_REQUEST",
+    "Resource 文件系统签名密钥长度无效",
+  );
+  return key;
 }
 
 function isHostVolumeCapabilityPayload(value: unknown): value is HostVolumeCapabilityPayload {

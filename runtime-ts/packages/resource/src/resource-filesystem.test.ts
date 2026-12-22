@@ -128,6 +128,32 @@ describe("Resource 只读文件系统", () => {
     );
   });
 
+  it("E2B 出站凭据与宿主机卷使用独立签名域", () => {
+    const secret = "fixture-legacy-resourcefs-key-32-bytes";
+    const egressSecret = "fixture-egress-resourcefs-key-32-bytes";
+    const now = () => 1_000;
+    const name = `rfs4-${"c".repeat(64)}`;
+    const legacy = createResourceFilesystemCapabilityCodec({ secret, now });
+    const independent = createResourceFilesystemCapabilityCodec({ secret, egressSecret, now });
+    const egress = independent.issueE2BEgress({ name });
+    expect(independent.verify(egress)).toEqual({ kind: "e2b_egress", name, expiresAt: 121_000 });
+    expect(legacy.verify(egress)).toBeUndefined();
+    expect(() => legacy.issueE2BEgress({ name })).toThrow("E2B ResourceFS 签名未配置");
+    expect(() => createResourceFilesystemCapabilityCodec({ secret, egressSecret: secret })).toThrow(
+      "E2B ResourceFS 签名密钥必须独立",
+    );
+    const signedWithHostKey = createResourceFilesystemCapabilityCodec({
+      secret: egressSecret,
+      egressSecret: secret,
+      now,
+    }).issueE2BEgress({ name });
+    expect(independent.verify(signedWithHostKey)).toBeUndefined();
+    expect(independent.verify(legacy.issueHostVolume({ tenantId: context.tenantId }))).toEqual({
+      kind: "host_volume",
+      tenantId: context.tenantId,
+    });
+  });
+
   it("附件解析只接受目录授权成功的不可变版本", async () => {
     const aggregate = uploadedAggregate("授权说明.md", 7);
     const catalog: ResourceCatalog = {

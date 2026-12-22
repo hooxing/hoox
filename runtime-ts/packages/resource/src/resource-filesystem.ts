@@ -93,7 +93,10 @@ export interface HistoryFilesystemCatalog {
 }
 
 export interface ResourceFilesystemCatalog {
-  list(input: { readonly tenantId: TenantId }): Promise<readonly ResourceFilesystemFile[]>;
+  list(input: {
+    readonly tenantId: TenantId;
+    readonly resourceId?: ResourceId;
+  }): Promise<readonly ResourceFilesystemFile[]>;
   resolve(input: {
     readonly tenantId: TenantId;
     readonly resourceId: ResourceId;

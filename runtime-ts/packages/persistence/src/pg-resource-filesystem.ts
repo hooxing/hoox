@@ -74,6 +74,7 @@ export class PgResourceFilesystemCatalog
           const result = await client.query<ResourceFileRow>(
             `${baseQuery}
               WHERE resource.tenant_id=$1 AND resource.visibility='searchable'
+                ${input.resourceId === undefined ? "" : "AND resource.id=$2"}
                 AND (resource.origin <> 'artifact' OR EXISTS (
                   SELECT 1 FROM artifact_publications publication
                   JOIN runs source_run ON source_run.tenant_id=publication.tenant_id
@@ -83,7 +84,7 @@ export class PgResourceFilesystemCatalog
                     AND publication.resource_id=resource.id
                 ))
               ORDER BY resource.id,version.version_number,version.id`,
-            [input.tenantId],
+            input.resourceId === undefined ? [input.tenantId] : [input.tenantId, input.resourceId],
           );
           return Object.freeze(result.rows.map((row) => mapFile(input.tenantId, row)));
         },

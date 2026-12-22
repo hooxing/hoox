@@ -234,6 +234,10 @@ describe("PostgreSQL ResourceFS 稳定 Thread 入口", () => {
       versionId: resourceVersionId("version-contract"),
     });
     await catalog.list({ tenantId: tenantId("tenant-a") });
+    await catalog.list({
+      tenantId: tenantId("tenant-a"),
+      resourceId: resourceId("resource-contract"),
+    });
     await catalog.resolve({
       tenantId: tenantId("tenant-a"),
       resourceId: resourceId("resource-contract"),
@@ -252,6 +256,12 @@ describe("PostgreSQL ResourceFS 稳定 Thread 入口", () => {
         /(?:source_run|publication_run)\.origin IN \('normal','api'\)/u.test(statement.sql),
       ),
     ).toBe(true);
+    expect(sourceQueries).toContainEqual(
+      expect.objectContaining({
+        sql: expect.stringMatching(/resource\.tenant_id=\$1 .*\n\s+AND resource\.id=\$2/u),
+        values: ["tenant-a", "resource-contract"],
+      }),
+    );
   });
 
   it("Agent deliverable 直接复用 workspace Stable Blob", async () => {

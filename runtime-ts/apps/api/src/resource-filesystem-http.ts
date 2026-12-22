@@ -179,11 +179,10 @@ async function handlePropfind(
     );
     target = resolved?.target;
     children = resolved?.children ?? [];
-  } else if (dependencies.egressOnly && segments.length === 3) {
-    const file = await resolveResourceFile(dependencies.catalog, tenantId, segments);
-    target = file === undefined ? undefined : fileNode(segments, fileMetadata(file));
   } else {
-    const files = await dependencies.catalog.list({ tenantId });
+    const files = dependencies.egressOnly
+      ? await listEgressResourcePath(dependencies.catalog, tenantId, segments)
+      : await dependencies.catalog.list({ tenantId });
     target = resolveResourceNode(files, segments);
     if (target !== undefined && depth === "1") children = resourceChildren(files, target);
   }
@@ -270,16 +269,44 @@ async function resolveResourceFile(
   tenantId: TenantId,
   segments: readonly string[],
 ): Promise<ResourceFilesystemFile | undefined> {
-  let resource: ReturnType<typeof resourceId>;
-  let version: ReturnType<typeof resourceVersionId>;
+  const ids = resourcePathIds(segments);
+  if (ids?.versionId === undefined) return undefined;
+  const file = await catalog.resolve({
+    tenantId,
+    resourceId: ids.resourceId,
+    versionId: ids.versionId,
+  });
+  return file !== undefined && segments[2] === file.path.split("/").at(-1) ? file : undefined;
+}
+
+async function listEgressResourcePath(
+  catalog: ResourceFilesystemCatalog,
+  tenantId: TenantId,
+  segments: readonly string[],
+): Promise<readonly ResourceFilesystemFile[]> {
+  if (segments.length > 3) return [];
+  const ids = resourcePathIds(segments);
+  if (ids === undefined) return [];
+  if (ids.versionId === undefined) return catalog.list({ tenantId, resourceId: ids.resourceId });
+  const file = await catalog.resolve({
+    tenantId,
+    resourceId: ids.resourceId,
+    versionId: ids.versionId,
+  });
+  return file === undefined ? [] : [file];
+}
+
+function resourcePathIds(segments: readonly string[]) {
+  const [id, version] = segments;
+  if (id === undefined) return undefined;
   try {
-    resource = resourceId(segments[0] ?? "");
-    version = resourceVersionId(segments[1] ?? "");
+    return {
+      resourceId: resourceId(id),
+      versionId: version === undefined ? undefined : resourceVersionId(version),
+    };
   } catch {
     return undefined;
   }
-  const file = await catalog.resolve({ tenantId, resourceId: resource, versionId: version });
-  return file !== undefined && segments[2] === file.path.split("/").at(-1) ? file : undefined;
 }
 
 async function resolveAccess(

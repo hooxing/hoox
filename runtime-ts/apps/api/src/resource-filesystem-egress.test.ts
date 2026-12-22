@@ -49,7 +49,10 @@ it("E2B 出站授权限当前投影，历史保留快照路径，撤销与到期
   const name = `rfs4-${"b".repeat(64)}`;
   const token = authority.issueE2BEgress({ name });
   const getBytes = vi.fn(async () => new TextEncoder().encode("abcdef"));
-  const list = vi.fn(async () => [source]);
+  const list = vi.fn(async (_input: { readonly tenantId: typeof tenant }) => [source]);
+  const resolve = vi.fn(async ({ tenantId }: { readonly tenantId: typeof tenant }) =>
+    tenantId === tenant ? source : undefined,
+  );
   const directory = {
     threadId: thread,
     name: archived.directoryName,
@@ -64,7 +67,7 @@ it("E2B 出站授权限当前投影，历史保留快照路径，撤销与到期
       resolve: async () => undefined,
       resolveE2BEgress: async (candidate) => (candidate === name ? access : undefined),
     },
-    catalog: { list, resolve: async ({ tenantId }) => (tenantId === tenant ? source : undefined) },
+    catalog: { list, resolve },
     currentFiles: {
       listCurrentThreadFiles: async () => [],
       resolveCurrentThreadFile: async () => undefined,
@@ -80,9 +83,9 @@ it("E2B 出站授权限当前投影，历史保留快照路径，撤销与到期
       resolveThreadFile: async () => undefined,
     },
   });
-  const request = (path: string, method: "GET" | "HEAD" = "GET") =>
+  const request = (path: string, method: "GET" | "HEAD" | "PROPFIND" = "GET") =>
     app.inject({
-      method,
+      method: method as "GET" | "HEAD",
       url: `/v1/resource-filesystem${path}`,
       headers: { authorization: `Bearer ${token}`, depth: "1" },
     });
@@ -90,9 +93,22 @@ it("E2B 出站授权限当前投影，历史保留快照路径，撤销与到期
   const historyPath = `/history/${encodeURIComponent(archived.directoryName)}`;
   const entry = encodeURIComponent(archived.entryName);
   try {
-    expect((await request(resourcePath, "PROPFIND" as "GET")).statusCode).toBe(207);
+    expect((await request(resourcePath, "PROPFIND")).statusCode).toBe(207);
+    expect(
+      (await request(`/${source.resourceId}/${source.versionId}`, "PROPFIND")).statusCode,
+    ).toBe(207);
     expect(list).not.toHaveBeenCalled();
-    const listing = await request(historyPath, "PROPFIND" as "GET");
+    expect(resolve).toHaveBeenNthCalledWith(2, {
+      tenantId: tenant,
+      resourceId: source.resourceId,
+      versionId: source.versionId,
+    });
+    expect((await request(`/${source.resourceId}`, "PROPFIND")).statusCode).toBe(207);
+    expect(list).toHaveBeenCalledExactlyOnceWith({
+      tenantId: tenant,
+      resourceId: source.resourceId,
+    });
+    const listing = await request(historyPath, "PROPFIND");
     expect(listing.statusCode).toBe(207);
     expect(listing.body).toContain(`${historyPath}/${entry}`);
     expect((await request(`${historyPath}/${entry}`)).body).toBe("abcdef");

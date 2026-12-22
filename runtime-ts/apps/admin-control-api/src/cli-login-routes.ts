@@ -15,6 +15,7 @@ export function registerCliLoginRoutes(
   >,
   requireAdministrator: (request: FastifyRequest) => Promise<string>,
   requireJson: (request: FastifyRequest) => void,
+  adminWebUrl = "/admin/",
 ) {
   const { base, start, started, inspect, inspected, approve, approved, redeem, redeemed } =
     adminCliLogin;
@@ -32,10 +33,11 @@ export function registerCliLoginRoutes(
     async (request) => {
       if (!request.body.name.trim()) throw new AdminControlApiFailure("bad_request");
       try {
-        return wrap(
-          request,
-          await repository.startCliLogin(request.body.proofHash, request.body.name),
-        );
+        const data = await repository.startCliLogin(request.body.proofHash, request.body.name);
+        return wrap(request, {
+          ...data,
+          authorizationUrl: `${adminWebUrl}access-tokens?cli-code=${data.code}`,
+        });
       } catch (error) {
         if (error instanceof AdminAccessTokenQuotaError)
           throw new AdminControlApiFailure("conflict");

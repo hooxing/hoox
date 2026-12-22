@@ -36,6 +36,13 @@
 - 首次初始化管理员（非直接回环或生产环境）必须配置至少 32 字节的 `INSTALLATION_SETUP_TOKEN`；初始化完成后令牌不能再次提权。模型、沙箱、品牌与用户端功能开关可在 `/admin/` 在线配置。
 - 参考文件包括 `Dockerfile.demo`、`deploy/demo/docker-compose.yml`、`deploy/demo/nginx*.conf.template`、`deploy/demo/*.env.example` 与 `deploy/production.env.example`。凭据由部署环境提供。
 
+### CLI 登录与代理
+
+在 Admin Control API 配置 `ADMIN_WEB_URL`，如 `https://admin.example.invalid/` 或 `https://hoox.example.invalid/admin/`。控制 API 根据该配置返回浏览器授权链接。留空时使用控制 API 同源的 `/admin/access-tokens`。
+
+- CLI 使用的控制 API 入口将 `POST /v1/admin/control/cli-login/start` 和 `POST /v1/admin/control/cli-login/redeem` 转发给 Admin Control API。两条路由无需浏览器会话，可在代理限制请求速率。后台命令路由按实际使用范围转发，保留 `Authorization` 和 `Idempotency-Key`，由 Admin Control API 复核 `hoox_at_` 令牌的权限。
+- 后台 Web 入口提供 `/access-tokens` 或 `/admin/access-tokens` 页面并保留 `cli-code` 查询参数。浏览器同源代理将 `POST /v1/admin/control/cli-login/inspect` 和 `POST /v1/admin/control/cli-login/approve` 转发给同一 Admin Control API，保留现有后台会话鉴权。`/api/` 继续代理登录所需的 Hoox API 路由。
+
 ### 沙箱镜像与 E2B 模板
 
 在官方仓库 `main` 上手动运行 GitHub Actions [沙箱镜像构建与冒烟](../../.github/workflows/sandbox-images.yml)，验收后将办公版和浏览器版镜像推送到 GHCR，按镜像摘要注册 E2B 模板。相关 PR 和 `main` 推送只做构建与验收。

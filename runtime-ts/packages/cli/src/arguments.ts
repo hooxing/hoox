@@ -2,8 +2,9 @@ import { parseArgs } from "node:util";
 import { CliError } from "./errors.js";
 
 export const help = `用法：
-  hoox login [--name <设备名>] [--no-browser]
-  hoox login --token-stdin
+  hoox login [<后台 API 地址>] [--name <设备名>] [--no-browser]
+  hoox login [<后台 API 地址>] --token-stdin
+  hoox use <后台 API 地址>
   hoox validate <file.yaml> [--remote] [--definition <id> --expected-generation <n>]
   hoox push <file.yaml> [--definition <id>] [--expected-generation <n>] [--dry-run]
   hoox pull <definitionId> [--revision <id>] [-o <file>]
@@ -18,6 +19,7 @@ push 自动生成幂等键。需要指定幂等键时，用 hoox agent create �
 const common = ["json", "token-file", "help"];
 const allowed: Record<string, readonly string[]> = {
   login: ["json", "help", "name", "no-browser", "token-stdin"],
+  use: ["json", "help"],
   validate: [...common, "remote", "definition", "expected-generation"],
   push: [...common, "definition", "expected-generation", "dry-run"],
   pull: [...common, "revision", "output"],
@@ -85,10 +87,20 @@ export function parseArguments(args: readonly string[]) {
   }
   if (values.help) return { command: "help" as const, json: values.json === true };
   const [command, target] = positionals;
+  if (command === "use") {
+    if (
+      positionals.length !== 2 ||
+      !target ||
+      [...seen].some((option) => !allowed.use?.includes(option))
+    )
+      usage();
+    return { command, target, json: values.json === true } as const;
+  }
   if (command === "login") {
     const name = values.name?.trim() ?? "hoox CLI";
     if (
-      positionals.length !== 1 ||
+      positionals.length > 2 ||
+      target === "" ||
       [...seen].some((option) => !allowed.login?.includes(option)) ||
       !name ||
       name.length > 120 ||
@@ -97,6 +109,7 @@ export function parseArguments(args: readonly string[]) {
       usage();
     return {
       command,
+      target,
       name,
       browser: values["no-browser"] !== true,
       fromStdin: values["token-stdin"] === true,

@@ -22,7 +22,7 @@ export function controlOrigin(value: string | undefined): URL {
     throw new CliError(
       "usage",
       "INVALID_URL",
-      "HOOX_URL 必须是后台 HTTPS origin（本机可用 HTTP），不能带凭据、路径或查询参数",
+      "请用 hoox login <后台地址> 选择后台 HTTPS origin（本机可用 HTTP），或设置 HOOX_URL",
     );
   }
 }

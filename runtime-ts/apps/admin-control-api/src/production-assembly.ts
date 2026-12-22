@@ -319,6 +319,9 @@ async function assembleRealService(
       controlAccess: repository,
       runtimeConfig: new PgRuntimeConfigTransfer(controlPool, cipher, probes, probeSandbox),
       accessTokens,
+      ...(configuration.adminWebUrl === undefined
+        ? {}
+        : { adminWebUrl: configuration.adminWebUrl }),
       identity: createIdentityAdminService({
         repository: new PgIdentityConfigurationRepository(controlPool),
         roles: repository,

@@ -7,8 +7,10 @@ import {
 import { openCliLoginPage } from "@hoox/tool-router/cli-browser";
 import {
   loadCliCredential,
+  loadCliOrigin,
   readCliTextFile,
   storeCliCredential,
+  storeCliOrigin,
   writeCliTextFile,
 } from "@hoox/tool-router/cli-files";
 import { HooxAdminClient } from "@hoox/sdk/admin";
@@ -29,6 +31,8 @@ export interface CliDependencies {
   readonly openLoginPage?: typeof openCliLoginPage;
   readonly loadCredential?: typeof loadCliCredential;
   readonly storeCredential?: typeof storeCliCredential;
+  readonly loadOrigin?: typeof loadCliOrigin;
+  readonly storeOrigin?: typeof storeCliOrigin;
   readonly stdin?: AsyncIterable<Uint8Array>;
 }
 
@@ -60,7 +64,7 @@ export async function runCli(
     const admin = parseAdminCommand(args);
     if (admin && !admin.help) {
       json = admin.json;
-      const origin = controlOrigin(env.HOOX_URL);
+      const origin = await selectedOrigin();
       const rawToken = await credential(admin.tokenFile, origin);
       const token = verifiedToken(rawToken);
       const result = await runAdminCommand(
@@ -94,8 +98,16 @@ export async function runCli(
     const sleep =
       dependencies.sleep ??
       ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
+    if (options.command === "use") {
+      const origin = controlOrigin(options.target);
+      if (!(await savedCredential(origin)))
+        throw new CliError("authentication", "INVALID_TOKEN", "请先登录该后台");
+      await selectOrigin(origin);
+      emit({ origin: origin.origin }, `已选择后台 ${origin.origin}`);
+      return 0;
+    }
     if (options.command === "login") {
-      const origin = controlOrigin(env.HOOX_URL);
+      const origin = await selectedOrigin(options.target);
       const result = await login({
         origin,
         name: options.name,
@@ -109,9 +121,12 @@ export async function runCli(
         save: dependencies.storeCredential ?? storeCliCredential,
         inform: (message) => (json ? stderr : stdout)(`${message}\n`),
       });
+      await selectOrigin(origin);
       emit(
-        result,
-        result.expiresAt === undefined ? "登录完成" : `登录完成，凭据到期时间 ${result.expiresAt}`,
+        { origin: origin.origin, ...result },
+        result.expiresAt === undefined
+          ? `已登录 ${origin.origin}`
+          : `已登录 ${origin.origin}，凭据到期时间 ${result.expiresAt}`,
       );
       return 0;
     }
@@ -124,7 +139,7 @@ export async function runCli(
         return 0;
       }
     }
-    const origin = controlOrigin(env.HOOX_URL);
+    const origin = await selectedOrigin();
     const token = verifiedToken(await credential(options.tokenFile, origin));
     if (yaml !== undefined) parseAgentConfiguration(yaml);
     const client = new ControlClient(origin, token, dependencies.fetcher ?? fetch, sleep);
@@ -240,12 +255,35 @@ export async function runCli(
 
   function credential(tokenFile: string | undefined, origin: URL) {
     if (tokenFile !== undefined) return readFile(tokenFile, 8192, read);
-    return (
-      env.HOOX_TOKEN ??
-      (dependencies.loadCredential ?? loadCliCredential)(origin.origin).catch(() => {
-        throw new CliError("file", "CREDENTIAL_READ_FAILED", "无法安全读取本地凭据，请重新登录");
-      })
-    );
+    return env.HOOX_TOKEN ?? savedCredential(origin);
+  }
+
+  function savedCredential(origin: URL) {
+    return (dependencies.loadCredential ?? loadCliCredential)(origin.origin).catch(() => {
+      throw new CliError("file", "CREDENTIAL_READ_FAILED", "无法安全读取本地凭据，请重新登录");
+    });
+  }
+
+  async function selectedOrigin(target?: string) {
+    const value =
+      target ??
+      env.HOOX_URL ??
+      (await (dependencies.loadOrigin ?? loadCliOrigin)().catch(() => {
+        throw new CliError("file", "ORIGIN_READ_FAILED", "无法安全读取已选择的后台地址");
+      }));
+    return controlOrigin(value);
+  }
+
+  async function selectOrigin(origin: URL) {
+    try {
+      await (dependencies.storeOrigin ?? storeCliOrigin)(origin.origin);
+    } catch {
+      throw new CliError(
+        "file",
+        "ORIGIN_WRITE_FAILED",
+        "无法保存后台地址，请检查帐号的凭据目录权限",
+      );
+    }
   }
 
   function verifiedToken(rawToken: string | undefined) {

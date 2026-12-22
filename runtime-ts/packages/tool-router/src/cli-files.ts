@@ -29,23 +29,21 @@ export async function writeCliTextFile(path: string, content: string): Promise<v
   await writeFile(path, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
 }
 
-function cliCredentialPaths(origin: string) {
-  const directory = join(homedir(), ".hoox-cli");
-  return { directory, path: join(directory, Buffer.from(origin).toString("base64url")) };
+function cliDirectory() {
+  return join(homedir(), ".hoox-cli");
 }
 
-function privateCliFile(path: string) {
-  return lstat(path).then((status) => {
+function credentialName(origin: string) {
+  return Buffer.from(origin).toString("base64url");
+}
+
+async function readPrivateCliFile(name: string, maximumBytes: number): Promise<string | undefined> {
+  const path = join(cliDirectory(), name);
+  try {
+    const status = await lstat(path);
     if (!status.isFile() || (process.platform !== "win32" && (status.mode & 0o077) !== 0))
       throw new Error("CLI_CREDENTIAL_NOT_PRIVATE");
-  });
-}
-
-export async function loadCliCredential(origin: string): Promise<string | undefined> {
-  const { path } = cliCredentialPaths(origin);
-  try {
-    await privateCliFile(path);
-    return await readCliTextFile(path, 8192);
+    return await readCliTextFile(path, maximumBytes);
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
       return undefined;
@@ -53,17 +51,33 @@ export async function loadCliCredential(origin: string): Promise<string | undefi
   }
 }
 
-export async function storeCliCredential(origin: string, credential: string): Promise<void> {
-  const { directory, path } = cliCredentialPaths(origin);
+async function writePrivateCliFile(name: string, value: string): Promise<void> {
+  const directory = cliDirectory();
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const status = await lstat(directory);
   if (!status.isDirectory() || (process.platform !== "win32" && (status.mode & 0o077) !== 0))
     throw new Error("CLI_CREDENTIAL_DIRECTORY_NOT_PRIVATE");
   const temporary = join(directory, `.credential-${randomUUID()}`);
-  await writeCliTextFile(temporary, credential);
   try {
-    await rename(temporary, path);
+    await writeCliTextFile(temporary, value);
+    await rename(temporary, join(directory, name));
   } finally {
     await unlink(temporary).catch(() => undefined);
   }
+}
+
+export function loadCliCredential(origin: string) {
+  return readPrivateCliFile(credentialName(origin), 8192);
+}
+
+export function storeCliCredential(origin: string, credential: string) {
+  return writePrivateCliFile(credentialName(origin), credential);
+}
+
+export function loadCliOrigin() {
+  return readPrivateCliFile("active-origin", 512);
+}
+
+export function storeCliOrigin(origin: string) {
+  return writePrivateCliFile("active-origin", origin);
 }

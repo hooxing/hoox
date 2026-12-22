@@ -27,7 +27,11 @@ await writeFile(
   "dist/LICENSE",
   await readFile(new URL("../../../../LICENSE", import.meta.url), "utf8"),
 );
+await writeFile("dist/README.md", await readFile("README.md", "utf8"));
 const manifest = JSON.parse(await readFile("package.json", "utf8"));
+const { repository, bugs } = JSON.parse(
+  await readFile(new URL("../../../../package.json", import.meta.url), "utf8"),
+);
 await writeFile(
   "dist/package.json",
   `${JSON.stringify(
@@ -38,8 +42,12 @@ await writeFile(
       license: manifest.license,
       type: "module",
       engines: manifest.engines,
+      repository: { ...repository, directory: "runtime-ts/packages/cli" },
+      homepage: "https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md",
+      bugs,
       bin: { hoox: "hoox.js" },
       files: ["hoox.js", "hoox.js.map", "LICENSE", "THIRD_PARTY_LICENSES"],
+      publishConfig: { access: "public" },
     },
     null,
     2,

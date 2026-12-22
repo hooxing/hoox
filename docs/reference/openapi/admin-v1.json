@@ -60,7 +60,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_49df67c695505b4f"
+                      "$ref": "#/components/schemas/Schema_b2064d6537846174"
                     }
                   }
                 }
@@ -5300,10 +5300,10 @@
       }
     },
     "schemas": {
-      "Schema_49df67c695505b4f": {
+      "Schema_b2064d6537846174": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["code", "expiresAt", "intervalSeconds"],
+        "required": ["code", "expiresAt", "intervalSeconds", "authorizationUrl"],
         "properties": {
           "code": {
             "pattern": "^[A-HJ-NP-Z2-9]{8}$",
@@ -5318,6 +5318,11 @@
             "minimum": 1,
             "maximum": 10,
             "type": "integer"
+          },
+          "authorizationUrl": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "type": "string"
           }
         }
       },

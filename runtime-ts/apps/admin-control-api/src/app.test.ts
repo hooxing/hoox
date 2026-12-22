@@ -13,7 +13,8 @@ import {
   TransactionCommitUnknownError,
   withTenantTransaction,
 } from "@hoox/persistence/postgres";
-import { DEFAULT_BRANDING } from "@hoox/protocol";
+import { DEFAULT_BRANDING, serializeAgentConfiguration } from "@hoox/protocol";
+import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { WebProviderClient } from "@hoox/tool-router";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -971,6 +972,16 @@ describe("后台控制 API", () => {
     expect(legacyImport.json()).toMatchObject({ validationErrors: [legacyError] });
     expect(agents.validateImport).not.toHaveBeenCalled();
     expect(agents.createDraft).not.toHaveBeenCalled();
+    const paddedContent = {
+      ...content,
+      operatorInstructions: ` \n${content.operatorInstructions}\n`,
+      harnessPrompt: `\t${content.harnessPrompt}\n`,
+    };
+    const paddedYaml = serializeAgentConfiguration({
+      schemaVersion: 1,
+      definition: { id: definition.id },
+      revision: { content: paddedContent },
+    });
     const imported = await app.inject({
       method: "POST",
       url: `${url}/import`,
@@ -979,7 +990,7 @@ describe("后台控制 API", () => {
         "content-type": "application/json",
         "idempotency-key": "agent-config-import-1",
       },
-      payload: { yaml, dryRun: false },
+      payload: { yaml: paddedYaml, dryRun: false },
     });
     expect(imported.statusCode).toBe(201);
     expect(agents.validateImport).not.toHaveBeenCalled();
@@ -987,7 +998,7 @@ describe("后台控制 API", () => {
       expect.objectContaining({
         id: "agent_transfer",
         auditAction: "imported",
-        content: expect.objectContaining({ harnessPrompt: content.harnessPrompt }),
+        content: paddedContent,
       }),
     );
     vi.mocked(agents.validateImport).mockRejectedValueOnce(
@@ -2089,6 +2100,47 @@ describe("仅提供独立评测路由", () => {
     } satisfies NonNullable<AdminControlApiDependencies["independentEvaluations"]>;
     return independentEvaluations;
   }
+
+  it.each([false, true])("评测启动回执返回同序批次 ID，多个目标 %s", async (multiple) => {
+    const evaluations = evaluationFixture();
+    const first = evaluationRedesignFixtures.batch.data;
+    const batches = multiple
+      ? [
+          first,
+          {
+            ...first,
+            batchId: "batch_second",
+            target: { ...first.target, revisionId: "rev_second" },
+          },
+        ]
+      : [first];
+    const receipt = { batches, missingTools: [] };
+    evaluations.launchBatches.mockResolvedValue(receipt);
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: `/v1/admin/control/evaluation-suites/${first.suiteId}/batches`,
+        headers: { authorization: "Bearer admin", "idempotency-key": "launch-batch-key" },
+        payload: {
+          expectedContentVersion: first.suiteVersion,
+          maxConcurrency: 1,
+          targets: batches.map(({ target: { definitionId, revisionId } }) => ({
+            definitionId,
+            revisionId,
+          })),
+        },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      expect(response.json().data).toEqual({
+        ...receipt,
+        batchIds: batches.map(({ batchId }) => batchId),
+        ...(multiple ? {} : { batchId: first.batchId }),
+      });
+    } finally {
+      await app.close();
+    }
+  });
 
   it("旧 Agent 归属路由移除后不调用独立查询、附件或取消", async () => {
     const evaluations = evaluationFixture();

@@ -323,7 +323,8 @@ async function listPinnedModelOptions(client: PoolClient): Promise<PinnedModel[]
 async function validateDraft(client: PoolClient, value: AgentRevisionContent) {
   let content: AgentRevisionContent;
   try {
-    content = validateAgentRevisionContent(value);
+    // 仅在写入新草稿时规范化。历史 Revision 仍按原字节解码与导出。
+    content = validateAgentRevisionContent(value, { trimPrompts: true });
   } catch (error) {
     if (error instanceof DomainError) throw new AgentDefinitionValidationError(error.message);
     throw error;

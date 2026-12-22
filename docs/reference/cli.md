@@ -36,6 +36,8 @@ unset HOOX_PASTED_TOKEN
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
+`hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。
+
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表最多返回最近 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 
 `HOOX_TOKEN` 和 `--token-file` 也接受现有后台 JWT，作为兼容备选。JWT 由部署方现有受信签发流程提供：`aud` 必须匹配 `ADMIN_CONTROL_JWT_AUDIENCE`，不能使用公开 API audience；`sub` 必须是当前有效的后台身份。不要把 `ADMIN_CONTROL_JWT_SIGNING_KEYS` 交给 CLI。JWT 没有逐令牌撤销和路由作用域；创建者失权后仍会按当前后台角色复核。管理会话也可通过既有会话验证入口使用，开发固定凭据只有在显式启用时才可用。公开 API Key 不能访问后台；见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
@@ -68,6 +70,13 @@ hoox push agent.yaml --definition agent_example --expected-generation 3 --dry-ru
 不指定 `--definition` 时按 YAML 中的 ID 创建 Definition 及首个草稿；可省略 generation，或显式传 `0`。向已有 Definition 追加草稿时必须同时传目标 ID 和当前 generation；文件 ID 必须匹配目标。成功输出 `definitionId`、`revisionId`、`status: draft` 和本次 `idempotencyKey`。**push 不自动发布，也不改变当前已发布 Revision。** `--dry-run` 只校验，不创建草稿。
 
 每次 push 自动生成一个 `Idempotency-Key`。单次命令对网络异常、超时、408、429、500、502、503、504 最多尝试三次，重试复用同一键和同一请求正文；后台 JSON 错误信封显式声明 `retryable: false` 或返回其他 4xx 时不重试。HTTP 500 `TRANSACTION_OUTCOME_UNKNOWN` 与重试耗尽的网络错误都不意味着服务端一定未提交。不同命令调用会生成新键；不确定结果时先在后台核对草稿，再决定是否重新 push，不能把重跑整个命令当成同一幂等请求。
+
+`push --idempotency-key` 返回 `UNSUPPORTED_OPTION`，并在 JSON 错误的 `nextOperation` 提供替代命令。需要显式指定键时，将创建或追加草稿的请求按管理 API 契约写成 JSON。
+
+```sh
+hoox agent create --input agent.json --idempotency-key <key>
+hoox agent save <definitionId> --input revision.json --idempotency-key <key>
+```
 
 ### pull
 

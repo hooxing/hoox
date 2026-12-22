@@ -33,6 +33,8 @@
 
 自定义 Harness 须保持字节稳定且不得注入请求级动态数据（见[架构概览](../architecture/overview.md#run-执行与恢复)）。离线校验检查 YAML 和协议形状；服务端另校验 UTF-8 字节上限及正文语义。导入旧 YAML 前须删除 `replyLanguage`；如需指定语言，在指令正文中描述。`GET /v1/admin/control/agent-definitions` 返回 `data.defaultHarnessPrompt`（不含外层标记）；恢复默认时省略 `harnessPrompt`，不传空字符串或 `null`。
 
+保存新草稿时，后台去除 `operatorInstructions` 和显式设置的 `harnessPrompt` 首尾空白，保留字段内部的换行与缩进。校验和导入使用相同规则。读回和导出已保存的 Revision 时，保留原有提示词字节。
+
 示例只使用公开引用和占位信息，不包含任何秘密：
 
 ```yaml

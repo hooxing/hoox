@@ -251,10 +251,11 @@ type Schema_fc389fb16b3b7235 = {
   targets: Array<{ definitionId: string; revisionId: string }>;
   maxConcurrency: number;
 };
-type Schema_74856f047355c301 = {
-  version: "v1";
-  requestId: string;
-  data: { batches: Array<Schema_b2ec7f0b3dc2bdbd>; missingTools: Array<Schema_e81ce3613ab0125e> };
+type Schema_df5fa8ecbbb29221 = {
+  batchId?: string;
+  batchIds: Array<string>;
+  batches: Array<Schema_b2ec7f0b3dc2bdbd>;
+  missingTools: Array<Schema_e81ce3613ab0125e>;
 };
 type Schema_b2ec7f0b3dc2bdbd = {
   batchId: string;
@@ -1518,7 +1519,7 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: Schema_fc389fb16b3b7235;
     query: Record<string, never>;
-    response: Schema_74856f047355c301;
+    response: { version: "v1"; requestId: string; data: Schema_df5fa8ecbbb29221 };
   };
   getEvaluationBatch: {
     path: { suiteId: string; batchId: string };

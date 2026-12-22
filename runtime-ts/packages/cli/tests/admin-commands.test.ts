@@ -6,6 +6,29 @@ const envelope = (data: unknown) =>
   Response.json({ version: "v1", requestId: "req_example", data });
 
 describe("hoox 管理工作流", () => {
+  it.each([
+    { batchIds: ["batch_one"], batchId: "batch_one" },
+    { batchIds: ["batch_one", "batch_two"], batchId: undefined },
+  ])("从旧后台回执提取评测批次 ID", async ({ batchIds, batchId }) => {
+    const batches = batchIds.map((id) => ({ batchId: id, status: "queued" }));
+    const fetcher = vi.fn<typeof fetch>(async () => envelope({ batches, missingTools: [] }));
+    const stdout = vi.fn();
+    expect(
+      await runCli(["eval", "start", "suite_example", "--input", "launch.json", "--json"], {
+        env,
+        fetcher,
+        stdout,
+        readFile: async () => "{}",
+      }),
+    ).toBe(0);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
+      batches,
+      missingTools: [],
+      batchIds,
+      ...(batchId === undefined ? {} : { batchId }),
+    });
+  });
+
   it("按批次 ID 等待完成，只把一个 JSON 结果写到标准输出", async () => {
     const fetcher = vi
       .fn<typeof fetch>()

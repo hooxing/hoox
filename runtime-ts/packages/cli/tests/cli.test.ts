@@ -138,6 +138,36 @@ describe("hoox 命令行", () => {
     expect(context.fetcher).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { options: [], alternative: "hoox agent create --input agent.json --idempotency-key <key>" },
+    {
+      options: ["--definition", "agent_example", "--expected-generation", "3"],
+      alternative: "hoox agent save <definitionId> --input revision.json --idempotency-key <key>",
+    },
+  ])("push 显式指定幂等键时返回对应的替代命令", async ({ options, alternative }) => {
+    const context = fixture();
+    expect(
+      await context.run([
+        "push",
+        "agent.yaml",
+        ...options,
+        "--idempotency-key",
+        "agent_example_key",
+        "--json",
+      ]),
+    ).toBe(1);
+    expect(context.result()).toMatchObject({
+      ok: false,
+      error: {
+        code: "UNSUPPORTED_OPTION",
+        message: expect.stringContaining(alternative),
+        nextOperation: alternative,
+      },
+    });
+    expect(context.fetcher).not.toHaveBeenCalled();
+    expect(context.readFile).not.toHaveBeenCalled();
+  });
+
   it.each(["validate", "push"])("%s 的远程 dry-run 不创建草稿", async (command) => {
     const context = fixture();
     context.fetcher.mockResolvedValue(envelope({ valid: true }));

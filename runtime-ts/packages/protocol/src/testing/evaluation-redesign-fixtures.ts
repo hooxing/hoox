@@ -100,6 +100,7 @@ const detail = {
   metrics,
 } as const;
 export const evaluationRedesignFixtures = {
+  batch: { ...envelope, data: batch } satisfies EvaluationRedesignResponse<"getBatch">,
   suiteVisible: {
     ...envelope,
     data: {

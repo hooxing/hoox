@@ -1,8 +1,10 @@
+import type { CliRunAccess } from "@hoox/admin-control";
 import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
 import { digestCanonical } from "@hoox/domain";
 import type { Pool } from "pg";
 import type { BlobStore, StableBlobGcPort, StableBlobRef } from "./blob-store.js";
+import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { PersistenceError } from "./errors.js";
 import { withTenantTransaction } from "./postgres.js";
 
@@ -31,6 +33,7 @@ export interface RunTrajectoryEventInput {
 
 export interface RunTrajectoryPageInput {
   readonly actorUserId: string;
+  readonly cliRunAccess?: CliRunAccess;
   readonly auditId: string;
   readonly tenantId: string;
   readonly runId: string;
@@ -262,6 +265,7 @@ export class PgRunTrajectoryStore {
       this.pool,
       { tenantId: input.tenantId, userId: input.actorUserId },
       async (client) => {
+        await setCliRunAccess(client, input.cliRunAccess);
         await client.query(
           `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary)
            VALUES($1,$2,$3,$4,$5,'{"type":"run_trajectory_page"}'::jsonb)`,
@@ -275,6 +279,7 @@ export class PgRunTrajectoryStore {
                   blob_reference_id,blob_purpose,blob_state,lifecycle_id,incarnation_id,physical_object_key
              FROM admin_run_trajectory_directory
             WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+              ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}
               AND ($9::text[] IS NULL OR event_type=ANY($9))
               AND ($4::timestamptz IS NULL OR
                 (occurred_at,agent_thread_id,agent_turn_id,sequence)>($4::timestamptz,$5::text,$6::text,$7::bigint))

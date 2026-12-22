@@ -128,6 +128,45 @@ const commands: Readonly<Record<string, Command>> = {
     paths: ["tenantId", "runId"],
     privateOutput: true,
   },
+  "user-runs list": { operation: "listUserAppRuns", body: true, privateOutput: true },
+  "user-runs get": {
+    operation: "getUserAppRun",
+    paths: ["tenantId", "runId"],
+    wait: true,
+    privateOutput: true,
+  },
+  "user-runs content": {
+    operation: "getUserAppRunContent",
+    paths: ["tenantId", "runId"],
+    privateOutput: true,
+  },
+  "user-runs trajectory": {
+    operation: "getUserAppRunTrajectory",
+    paths: ["tenantId", "runId"],
+    privateOutput: true,
+  },
+  "user-screening preview": {
+    operation: "previewUserAppScreening",
+    body: true,
+    privateOutput: true,
+  },
+  "user-screening start": {
+    operation: "launchUserAppScreening",
+    body: true,
+    keyed: true,
+    privateOutput: true,
+  },
+  "user-screening status": {
+    operation: "getUserAppScreening",
+    paths: ["tenantId", "batchId"],
+    wait: true,
+    privateOutput: true,
+  },
+  "user-screening results": {
+    operation: "listUserAppScreeningResults",
+    paths: ["tenantId", "batchId"],
+    privateOutput: true,
+  },
   "screening preview": { operation: "previewScreening", body: true },
   "screening start": { operation: "launchScreening", body: true, keyed: true },
   "screening status": {

@@ -746,10 +746,12 @@ export const en = {
   turnOnUserAppLink: "Turn on user app",
   tryInPlayground: "Try in Playground",
   restoreAgent: "Restore agent",
+  cliLoginReadUserAppRuns:
+    "Read and screen real user conversations for managed agents, including messages and traces",
   assignAgentCli: "Assign to my CLI",
   revokeAgentCli: "Revoke CLI management",
   assignAgentCliDescription:
-    "Allow authorized CLI credentials in your personal workspace to manage this agent.",
+    "Allow authorized CLI credentials in your personal workspace to manage this agent. For an agent outside the enabled user app, CLI publishing takes effect immediately without another confirmation. New runs started through the public API also use the new version.",
   revokeAgentCliDescription: "Existing CLI credentials will lose management access to this agent.",
   changeAgentCliFailed: "Could not update CLI access. Refresh and try again.",
   confirmCliPublication: "Confirm user app version",

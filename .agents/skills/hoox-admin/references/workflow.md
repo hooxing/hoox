@@ -27,6 +27,8 @@
 
 Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `pending_confirmation` 时，把 `confirmationUrl` 交给发起 CLI 登录的管理员。等后台确认后，再读取当前 Revision 核对切换结果。
 
+要使用终端用户的真实对话，先确认 CLI 另有这项委托权限。使用 `hoox user-runs list` 缩小 Agent、版本和时间范围，从回执取得租户与 Run，再用 `get`、`content` 或 `trajectory` 读必要证据。按单一租户使用 `hoox user-screening preview`、`start`、`status` 和 `results`，每批最多 50 条。
+
 ## 失败时的处理
 
 - `401` 或 `403` 先确认凭据和实际 scope。正文权限须覆盖对应空间。模型与全局密钥由后台单独管理。

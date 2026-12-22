@@ -80,6 +80,23 @@ hoox user-app bind <definitionId> --input binding.json --json
 
 绑定用户端后，原 CLI 空间仍可追加草稿、试跑和评测。对已启用用户端的 Agent 执行 `agent publish` 或 `agent rollback` 时，返回 `pending_confirmation` 和 `confirmationUrl`。在 15 分钟内，由发起该 CLI 登录的管理员打开链接并确认。预览后若发布版本、用户端绑定或 CLI 管理归属发生变化，重新发起请求。管理员可在 Agent 页面把后台创建的 Agent 交给自己的 CLI 空间管理，也可收回管理权限。
 
+### 用户端真实对话与筛查
+
+重新运行 `hoox login`，在后台单独勾选查看和筛查终端用户真实对话。CLI 只返回该凭据可管理的 Agent 通过用户端产生的 Run。每次读取记录审计。
+
+```sh
+hoox user-runs list --input filter.json --json
+hoox user-runs get <tenantId> <runId> --json
+hoox user-runs content <tenantId> <runId> --json
+hoox user-runs trajectory <tenantId> <runId> --query attemptId=<attemptId> --json
+hoox user-screening preview --input scope.json --json
+hoox user-screening start --input scope.json --json
+hoox user-screening status <tenantId> <batchId> --wait --json
+hoox user-screening results <tenantId> <batchId> --json
+```
+
+列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用该租户选定的外发与脱敏设置。授权页和命令回执均会提示所读内容来自终端用户。
+
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。

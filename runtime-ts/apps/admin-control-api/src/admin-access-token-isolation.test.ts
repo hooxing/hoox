@@ -18,6 +18,7 @@ const WRITE_TOKEN = `hoox_at_${"b".repeat(43)}`;
 const FULL_TOKEN = `hoox_at_${"c".repeat(43)}`;
 const PUBLISH_TOKEN = `hoox_at_${"d".repeat(43)}`;
 const MODEL_TOKEN = `hoox_at_${"e".repeat(43)}`;
+const USER_RUNS_TOKEN = `hoox_at_${"f".repeat(43)}`;
 const UNKNOWN_TOKEN = `hoox_at_${"z".repeat(43)}`;
 const MALFORMED_TOKENS = [
   "hoox_at_short",
@@ -145,6 +146,13 @@ function createIsolationHarness() {
       },
     ],
   ]);
+  tokenCatalog.set(USER_RUNS_TOKEN, {
+    id: "tok_user_runs",
+    creatorUserId: "user_admin",
+    scopes: ["agent-config:read", "agent-config:write"],
+    workspaceId: "tenant_personal",
+    delegatedScopes: ["user-app-runs:read"],
+  });
 
   const authenticate = vi.fn(
     async (token: string, route: string): Promise<AdminAccessTokenCredential | undefined> => {
@@ -305,10 +313,17 @@ function createIsolationHarness() {
       displayName: "管理员",
     })),
   };
+  const runs = {
+    listRuns: vi.fn(async () => ({ items: [], contentAccess: true })),
+    getRunDetail: vi.fn(),
+    readRunContent: vi.fn(),
+    readTrajectory: vi.fn(),
+  };
 
   const app = createAdminControlApiApp(
     {
       auth,
+      runs,
       accessTokens,
       controlAccess,
       agents: agents as unknown as NonNullable<AdminControlApiDependencies["agents"]>,
@@ -358,6 +373,7 @@ function createIsolationHarness() {
     branding,
     identity,
     controlAccess,
+    runs,
     reset,
     setCreatorRole: (role: "admin" | "operator" | "viewer" | undefined) => {
       creatorRole = role;
@@ -428,6 +444,37 @@ it("单独授权后允许发布 Skill，每次请求复核角色并记录令牌�
       expect.objectContaining({ id: "tok_publish" }),
       false,
     );
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("真实用户端 Run 需要单独勾选，原 Run 入口仍限制个人空间", async () => {
+  const h = createIsolationHarness();
+  const list = (token: string, path: string) =>
+    h.app.inject({
+      method: "POST",
+      url: `/v1/admin/control/${path}`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { tenantId: "tenant_real_user" },
+    });
+  try {
+    expect((await list(PUBLISH_TOKEN, "user-app-runs")).statusCode).toBe(403);
+    expect((await list(USER_RUNS_TOKEN, "runs")).statusCode).toBe(404);
+    expect(h.runs.listRuns).not.toHaveBeenCalled();
+    expect((await list(USER_RUNS_TOKEN, "user-app-runs")).statusCode).toBe(200);
+    expect(h.runs.listRuns).toHaveBeenCalledExactlyOnceWith(
+      "user_admin",
+      { tenantId: "tenant_real_user", limit: 50 },
+      { kind: "user-app", tokenId: "tok_user_runs" },
+    );
+    expect(h.finishUse).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "tok_user_runs" }),
+      true,
+    );
+    h.setCreatorRole("operator");
+    expect((await list(USER_RUNS_TOKEN, "user-app-runs")).statusCode).toBe(403);
+    expect(h.runs.listRuns).toHaveBeenCalledTimes(1);
   } finally {
     await h.app.close();
   }

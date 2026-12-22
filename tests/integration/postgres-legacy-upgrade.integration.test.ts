@@ -14,6 +14,8 @@ import { loadMigrations, migrateUp } from "../../runtime-ts/packages/persistence
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgAdminAccessTokenRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-access-tokens.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
+import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
 import {
   AgentDefinitionAccessError,
   PgAgentDefinitionRepository,
@@ -698,7 +700,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
         delegatedRequest.code,
         true,
         "tenant_legacy_admin",
-        ["skill:publish"],
+        ["skill:publish", "user-app-runs:read"],
       ),
     ).toBe(true);
     expect(await loginRepo.redeemCliLogin(delegatedCredential)).toMatchObject({
@@ -709,7 +711,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       "POST /v1/admin/skill-submissions",
     );
     expect(delegatedAccess).toMatchObject({
-      delegatedScopes: ["skill:publish"],
+      delegatedScopes: ["skill:publish", "user-app-runs:read"],
       workspaceId: "tenant_legacy_admin",
     });
     if (!delegatedAccess) throw new Error("委托凭据未签发");
@@ -764,6 +766,139 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       generation: currentUserApp.generation + 1,
     });
     expect(await userAppRepo.save("user_legacy_admin", binding)).toEqual(confirmed);
+    const otherDefinition = "agent_default";
+    await env.admin.query(
+      `INSERT INTO runs(tenant_id,id,thread_id,status,version,created_at,updated_at)
+       SELECT 'tenant_legacy_member', run_id, 'thread_legacy_1','succeeded',1,now(),now()
+       FROM unnest(ARRAY['run_civic_user_app','run_other_user_app','run_civic_private']) AS run_id;
+       INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content,user_app)
+       SELECT 'tenant_legacy_member', item.run_id, 'thread_legacy_1',d.id,r.id,r.content_digest,r.content,item.user_app
+       FROM (VALUES
+        ('run_civic_user_app','agent_legacy_support',true),
+        ('run_other_user_app','agent_default',true),
+        ('run_civic_private','agent_legacy_support',false)
+       ) item(run_id,definition_id,user_app)
+       JOIN agent_definitions d ON d.id=item.definition_id
+       JOIN agent_revisions r ON r.id=d.current_revision_id`,
+    );
+    const explorer = new PgAdminRunExplorerRepository(control);
+    const screening = new PgRunScreeningRepository(
+      control,
+      new ModelProviderCredentialCipher("screening-placeholder-encryption-root"),
+    );
+    const cliRunAccess = { kind: "user-app", tokenId: delegatedAccess.id } as const;
+    // 本用例直接验证审计读取 SQL，执行工作区的外键链由 Worker 集成套件覆盖。
+    await withTransaction(env.admin, async (client) => {
+      await client.query("SET LOCAL session_replication_role='replica'");
+      await client.query(
+        `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,finished_at)
+         VALUES('tenant_legacy_member','attempt_civic_user_app','run_civic_user_app','thread_legacy_1',
+           'workspace_civic','run_civic_user_app','succeeded','finished',now());
+         INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload,occurred_at)
+         VALUES('tenant_legacy_member','attempt_civic_user_app',0,1,'agent_event',
+           '{"type":"message.delta","delta":"市民服务窗口答复"}'::jsonb,now())`,
+      );
+    });
+    const liveRun = {
+      actorUserId: "user_legacy_admin",
+      tenantId: "tenant_legacy_member",
+      runId: "run_civic_user_app",
+      cliRunAccess,
+    };
+    const content = await explorer.readContent({
+      ...liveRun,
+      attemptId: "attempt_civic_user_app",
+      auditId: "civic-content-audit",
+    });
+    expect(content[0]?.payload).toMatchObject({ delta: "市民服务窗口答复" });
+    expect(
+      (
+        await env.admin.query(
+          "SELECT run_id FROM admin_run_content_access_audits WHERE audit_id='civic-content-audit'",
+        )
+      ).rows,
+    ).toEqual([{ run_id: "run_civic_user_app" }]);
+    const listLive = (access = cliRunAccess) =>
+      explorer.listRuns({
+        actorUserId: "user_legacy_admin",
+        tenantId: "tenant_legacy_member",
+        limit: 10,
+        cliRunAccess: access,
+        audit: { auditId: randomBytes(16).toString("hex"), querySummary: { type: "isolation" } },
+      });
+    expect((await listLive()).map((run) => run.runId)).toEqual(["run_civic_user_app"]);
+    const withoutRunScope = await loginRepo.create("user_legacy_admin", {
+      name: "草稿维护终端",
+      scopes: ["agent-config:write"],
+      workspaceId: "tenant_legacy_admin",
+    });
+    expect(await listLive({ kind: "user-app", tokenId: withoutRunScope.accessToken.id })).toEqual(
+      [],
+    );
+    expect(
+      await explorer.getRun({
+        actorUserId: "user_legacy_admin",
+        tenantId: "tenant_legacy_member",
+        runId: "run_other_user_app",
+        cliRunAccess,
+      }),
+    ).toBeUndefined();
+    expect(
+      await explorer.getRun({
+        actorUserId: "user_legacy_admin",
+        tenantId: "tenant_legacy_member",
+        runId: "run_civic_user_app",
+        cliRunAccess: { kind: "workspace" },
+      }),
+    ).toBeUndefined();
+    const screeningScope = {
+      tenantId: "tenant_legacy_member",
+      createdFrom: "2026-01-01T00:00:00.000Z",
+      createdTo: "2030-01-01T00:00:00.000Z",
+      runIds: ["run_civic_user_app"],
+      limit: 1,
+    };
+    expect(
+      await screening.preview("user_legacy_admin", screeningScope, cliRunAccess),
+    ).toMatchObject({ matchedRuns: 1 });
+    await expect(
+      screening.preview("user_legacy_admin", { ...screeningScope, limit: 51 }, cliRunAccess),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(
+      screening.launch(
+        "user_legacy_admin",
+        {
+          ...screeningScope,
+          runIds: ["run_other_user_app"],
+          agentDefinitionIds: [otherDefinition],
+        },
+        "foreign-screening",
+        cliRunAccess,
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const liveBatch = await screening.launch(
+      "user_legacy_admin",
+      screeningScope,
+      "civic-screening",
+      cliRunAccess,
+    );
+    expect(
+      await screening.listResults(
+        "user_legacy_admin",
+        screeningScope.tenantId,
+        liveBatch.id,
+        {},
+        cliRunAccess,
+      ),
+    ).toMatchObject({ items: [{ runId: "run_civic_user_app" }] });
+    await expect(
+      screening.getBatch("user_legacy_admin", screeningScope.tenantId, liveBatch.id, {
+        kind: "workspace",
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(runtime.query("SELECT * FROM admin_cli_user_app_runs")).rejects.toMatchObject({
+      code: "42501",
+    });
     expect(
       await loginRepo.allowsWorkflowObjects("user_legacy_admin", "tenant_legacy_admin", [
         binding.agentDefinitionId,
@@ -880,6 +1015,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     await env.admin.query(
       "UPDATE platform_control_operators SET role='operator' WHERE user_id='user_legacy_admin'",
     );
+    await expect(listLive()).rejects.toThrow();
     await expect(
       agentRepo.confirmCliPublication(
         "user_legacy_admin",
@@ -891,6 +1027,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       "UPDATE platform_control_operators SET role='admin' WHERE user_id='user_legacy_admin'",
     );
     expect(await loginRepo.revoke(delegatedAccess.id)).toBe(true);
+    expect(await listLive()).toEqual([]);
     await expect(
       agentRepo.confirmCliPublication(
         "user_legacy_admin",
@@ -905,6 +1042,29 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       expectedGeneration: live.generation,
       idempotencyKey: "live-cli-unassign",
     });
+    const replacementCredential = `hoox_at_${randomBytes(32).toString("base64url")}`;
+    const restoredScopeToken = await loginRepo.startCliLogin(
+      createHash("sha256").update(replacementCredential).digest("hex"),
+      "会话诊断终端",
+    );
+    expect(
+      await loginRepo.approveCliLogin(
+        "user_legacy_admin",
+        restoredScopeToken.code,
+        true,
+        "tenant_legacy_admin",
+        ["user-app-runs:read"],
+      ),
+    ).toBe(true);
+    expect(await loginRepo.redeemCliLogin(replacementCredential)).toMatchObject({
+      status: "authorized",
+    });
+    const replacement = await loginRepo.authenticate(
+      replacementCredential,
+      "POST /v1/admin/control/user-app-runs",
+    );
+    if (!replacement) throw new Error("会话诊断凭据未签发");
+    expect(await listLive({ kind: "user-app", tokenId: replacement.id })).toEqual([]);
     expect(
       (await agentRepo.readCliOwnership("user_legacy_admin", binding.agentDefinitionId)).access,
     ).toBe("unassigned");

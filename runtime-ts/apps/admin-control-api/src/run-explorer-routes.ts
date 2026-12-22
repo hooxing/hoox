@@ -1,4 +1,5 @@
 import {
+  type CliRunAccess,
   RUN_EXPLORER_ORIGINS,
   RUN_EXPLORER_STATUSES,
   type RunExplorerOrigin,
@@ -231,19 +232,29 @@ export function registerRunExplorerRoutes(
   helpers: {
     readonly actor: (request: FastifyRequest) => Promise<string>;
     readonly success: (request: FastifyRequest, data: unknown) => unknown;
+    readonly cliAccess?: (request: FastifyRequest) => Promise<CliRunAccess | undefined>;
+    readonly userApp?: true;
   },
 ): void {
+  const base = helpers.userApp ? "/v1/admin/control/user-app-runs" : "/v1/admin/control/runs";
   app.post<{ Body: RunListQuery }>(
-    "/v1/admin/control/runs",
+    base,
     { schema: { body: RunListQuerySchema, response: responses(RunPageEnvelope) } },
     async (request) =>
-      helpers.success(request, await runs.listRuns(await helpers.actor(request), request.body)),
+      helpers.success(
+        request,
+        await runs.listRuns(
+          await helpers.actor(request),
+          request.body,
+          await helpers.cliAccess?.(request),
+        ),
+      ),
   );
   app.get<{
     Params: { readonly tenantId: string; readonly runId: string };
     Querystring: { readonly attemptId?: string };
   }>(
-    "/v1/admin/control/runs/:tenantId/:runId",
+    `${base}/:tenantId/:runId`,
     {
       schema: {
         params: RunPathSchema,
@@ -259,6 +270,7 @@ export function registerRunExplorerRoutes(
           request.params.tenantId,
           request.params.runId,
           request.query.attemptId,
+          await helpers.cliAccess?.(request),
         ),
       ),
   );
@@ -266,7 +278,7 @@ export function registerRunExplorerRoutes(
     Params: { readonly tenantId: string; readonly runId: string };
     Querystring: { readonly attemptId?: string };
   }>(
-    "/v1/admin/control/runs/:tenantId/:runId/content",
+    `${base}/:tenantId/:runId/content`,
     {
       schema: {
         params: RunPathSchema,
@@ -282,6 +294,7 @@ export function registerRunExplorerRoutes(
           request.params.tenantId,
           request.params.runId,
           request.query.attemptId,
+          await helpers.cliAccess?.(request),
         ),
       ),
   );
@@ -289,7 +302,7 @@ export function registerRunExplorerRoutes(
     Params: { readonly tenantId: string; readonly runId: string };
     Querystring: { readonly attemptId: string; readonly cursor?: string };
   }>(
-    "/v1/admin/control/runs/:tenantId/:runId/trajectory",
+    `${base}/:tenantId/:runId/trajectory`,
     {
       schema: {
         params: RunPathSchema,
@@ -306,6 +319,7 @@ export function registerRunExplorerRoutes(
           request.params.runId,
           request.query.attemptId,
           request.query.cursor,
+          await helpers.cliAccess?.(request),
         ),
       ),
   );

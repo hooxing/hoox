@@ -76,7 +76,7 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
       headers: { ...headers, "idempotency-key": "screening-request-001" },
     });
     expect(approved.statusCode).toBe(202);
-    expect(launch).toHaveBeenCalledWith("user_member", scope, "screening-request-001");
+    expect(launch).toHaveBeenCalledWith("user_member", scope, "screening-request-001", undefined);
     const trendUrl = `${adminRunScreeningPath}/tenant_a/trends`;
     expect((await app.inject({ url: trendUrl })).statusCode).toBe(401);
     expect((await app.inject({ url: `${trendUrl}?days=91`, headers })).statusCode).toBe(400);
@@ -88,11 +88,16 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
     expect(aggregated.statusCode).toBe(200);
     expect(aggregated.headers["cache-control"]).toContain("no-store");
     expect(aggregated.json().data).toMatchObject({ totalVersions: 0, versions: [] });
-    expect(trends).toHaveBeenCalledWith("user_member", "tenant_a", {
-      days: 7,
-      agentDefinitionId: "agent_a",
-      origin: "api",
-    });
+    expect(trends).toHaveBeenCalledWith(
+      "user_member",
+      "tenant_a",
+      {
+        days: 7,
+        agentDefinitionId: "agent_a",
+        origin: "api",
+      },
+      undefined,
+    );
   } finally {
     await app.close();
   }

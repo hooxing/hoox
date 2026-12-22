@@ -142,11 +142,16 @@ export interface RunExplorerContent extends RunExplorerDetail {
   readonly auditId: string;
 }
 
+export type CliRunAccess =
+  | { readonly kind: "workspace" }
+  | { readonly kind: "user-app"; readonly tokenId: string };
+
 export interface RunExplorerRepository {
   resolveRole(userId: string): Promise<OperatorRole | undefined>;
   listRuns(
     input: RunScreeningFilters & {
       readonly actorUserId: string;
+      readonly cliRunAccess?: CliRunAccess;
       readonly tenantId?: string;
       readonly status?: RunExplorerStatus;
       readonly createdFrom?: string;
@@ -171,6 +176,7 @@ export interface RunExplorerRepository {
     readonly tenantId: string;
     readonly runId: string;
     readonly inputAuditId?: string;
+    readonly cliRunAccess?: CliRunAccess;
   }): Promise<RunExplorerRunRecord | undefined>;
   /** 读取正文已在数据库内剥离的事件结构。 */
   readOutline(input: {
@@ -178,6 +184,7 @@ export interface RunExplorerRepository {
     readonly tenantId: string;
     readonly runId: string;
     readonly attemptId: string;
+    readonly cliRunAccess?: CliRunAccess;
   }): Promise<readonly RunExplorerEventRow[]>;
   /**
    * 在同一事务中先写入正文访问审计再读取正文。审计写入失败或操作者不再是有效 admin 时
@@ -189,12 +196,14 @@ export interface RunExplorerRepository {
     readonly runId: string;
     readonly attemptId: string;
     readonly auditId: string;
+    readonly cliRunAccess?: CliRunAccess;
   }): Promise<readonly RunExplorerEventRow[]>;
 }
 
 export interface RunTrajectoryReaderPort {
   readPage(input: {
     readonly actorUserId: string;
+    readonly cliRunAccess?: CliRunAccess;
     readonly auditId: string;
     readonly tenantId: string;
     readonly runId: string;
@@ -341,7 +350,11 @@ export class RunExplorerService {
     return capabilities;
   }
 
-  async listRuns(actorUserId: string, query: RunExplorerQuery = {}): Promise<RunExplorerPage> {
+  async listRuns(
+    actorUserId: string,
+    query: RunExplorerQuery = {},
+    cliRunAccess?: CliRunAccess,
+  ): Promise<RunExplorerPage> {
     const capabilities = await this.capabilities(actorUserId);
     const limit = query.limit ?? 50;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)
@@ -371,6 +384,7 @@ export class RunExplorerService {
       throw new RunExplorerError("NOT_AUTHORIZED");
     const input: Parameters<RunExplorerRepository["listRuns"]>[0] = {
       actorUserId,
+      ...(cliRunAccess === undefined ? {} : { cliRunAccess }),
       ...(tenantId === undefined ? {} : { tenantId }),
       ...(query.status === undefined ? {} : { status: query.status }),
       ...(createdFrom === undefined ? {} : { createdFrom }),
@@ -439,12 +453,14 @@ export class RunExplorerService {
     tenantId: string,
     runId: string,
     inputAuditId?: string,
+    cliRunAccess?: CliRunAccess,
   ) {
     const run = await this.repository.getRun({
       actorUserId,
       tenantId: identifier(tenantId, "Tenant") ?? tenantId,
       runId: identifier(runId, "Run") ?? runId,
       ...(inputAuditId === undefined ? {} : { inputAuditId }),
+      ...(cliRunAccess === undefined ? {} : { cliRunAccess }),
     });
     if (run === undefined) throw new RunExplorerError("NOT_FOUND");
     return run;
@@ -456,10 +472,11 @@ export class RunExplorerService {
     tenantId: string,
     runId: string,
     attemptId?: string,
+    cliRunAccess?: CliRunAccess,
   ): Promise<RunExplorerDetail> {
     const capabilities = await this.capabilities(actorUserId);
     const inputAuditId = capabilities.includes("run_content.read") ? this.auditId() : undefined;
-    const run = await this.requireRun(actorUserId, tenantId, runId, inputAuditId);
+    const run = await this.requireRun(actorUserId, tenantId, runId, inputAuditId, cliRunAccess);
     const selected = selectAttempt(run, identifier(attemptId, "Attempt"));
     const timeline =
       selected === undefined
@@ -472,12 +489,19 @@ export class RunExplorerService {
                   tenantId: run.tenantId,
                   runId: run.runId,
                   attemptId: selected,
+                  ...(cliRunAccess === undefined ? {} : { cliRunAccess }),
                 }),
               ),
             ),
           );
     if (capabilities.includes("run_content.read") && selected !== undefined) {
-      const content = await this.readRunContent(actorUserId, run.tenantId, run.runId, selected);
+      const content = await this.readRunContent(
+        actorUserId,
+        run.tenantId,
+        run.runId,
+        selected,
+        cliRunAccess,
+      );
       return Object.freeze({ ...content });
     }
     return Object.freeze({
@@ -494,10 +518,11 @@ export class RunExplorerService {
     tenantId: string,
     runId: string,
     attemptId?: string,
+    cliRunAccess?: CliRunAccess,
   ): Promise<RunExplorerContent> {
     const capabilities = await this.capabilities(actorUserId);
     if (!capabilities.includes("run_content.read")) throw new RunExplorerError("NOT_AUTHORIZED");
-    const run = await this.requireRun(actorUserId, tenantId, runId, this.auditId());
+    const run = await this.requireRun(actorUserId, tenantId, runId, this.auditId(), cliRunAccess);
     const selected = selectAttempt(run, identifier(attemptId, "Attempt"));
     if (selected === undefined) throw new RunExplorerError("NOT_FOUND");
     const auditId = this.auditId();
@@ -507,6 +532,7 @@ export class RunExplorerService {
       runId: run.runId,
       attemptId: selected,
       auditId,
+      ...(cliRunAccess === undefined ? {} : { cliRunAccess }),
     });
     return Object.freeze({
       run,
@@ -523,17 +549,19 @@ export class RunExplorerService {
     runId: string,
     attemptId: string,
     cursor?: string,
+    cliRunAccess?: CliRunAccess,
   ): Promise<RunTrajectoryPage> {
     const capabilities = await this.capabilities(actorUserId);
     if (!capabilities.includes("run_content.read")) throw new RunExplorerError("NOT_AUTHORIZED");
     if (this.trajectories === undefined) throw new RunExplorerError("UNAVAILABLE");
-    const run = await this.requireRun(actorUserId, tenantId, runId, this.auditId());
+    const run = await this.requireRun(actorUserId, tenantId, runId, this.auditId(), cliRunAccess);
     const selected = selectAttempt(run, identifier(attemptId, "Attempt"));
     if (selected === undefined) throw new RunExplorerError("NOT_FOUND");
     const afterCursor = decodeTrajectoryCursor(cursor);
     const page = await this.trajectories.readPage({
       actorUserId,
       auditId: this.auditId(),
+      ...(cliRunAccess === undefined ? {} : { cliRunAccess }),
       tenantId: run.tenantId,
       runId: run.runId,
       attemptId: selected,

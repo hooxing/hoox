@@ -541,7 +541,17 @@ export function createAdminControlApiApp(
     );
   }
   if (dependencies.runs !== undefined) {
-    registerRunExplorerRoutes(app, dependencies.runs, { actor, success });
+    registerRunExplorerRoutes(app, dependencies.runs, {
+      actor,
+      success,
+      cliAccess: workspaceRunAccess,
+    });
+    registerRunExplorerRoutes(app, dependencies.runs, {
+      actor,
+      success,
+      cliAccess: userAppRunAccess,
+      userApp: true,
+    });
   }
   if (dependencies.runScreening !== undefined) {
     registerRunScreeningRoutes(
@@ -550,6 +560,16 @@ export function createAdminControlApiApp(
       actor,
       success,
       requireIdempotencyKey,
+      workspaceRunAccess,
+    );
+    registerRunScreeningRoutes(
+      app,
+      dependencies.runScreening,
+      actor,
+      success,
+      requireIdempotencyKey,
+      userAppRunAccess,
+      true,
     );
   }
   if (dependencies.userApp) {
@@ -1182,6 +1202,20 @@ export function createAdminControlApiApp(
     return principal.userId;
   }
 
+  async function workspaceRunAccess(request: FastifyRequest) {
+    const principal = tokenPrincipals.get(request);
+    return principal?.adminAccessToken === undefined ? undefined : { kind: "workspace" as const };
+  }
+
+  async function userAppRunAccess(request: FastifyRequest) {
+    const principal = await resolvePrincipal(request);
+    if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
+    const token = principal.adminAccessToken;
+    if (!token?.delegatedScopes?.includes("user-app-runs:read") || token.workspaceId === undefined)
+      throw new AdminControlApiFailure("forbidden");
+    return { kind: "user-app" as const, tokenId: token.id };
+  }
+
   async function requireAdministrator(request: FastifyRequest): Promise<string> {
     const principal = await resolvePrincipal(request);
     if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
@@ -1684,8 +1718,9 @@ async function resolveAdminPrincipal(
           }
         | undefined;
       if (
-        (params?.tenantId !== undefined && params.tenantId !== workspaceId) ||
-        (scopedBody?.tenantId !== undefined && scopedBody.tenantId !== workspaceId)
+        permission !== "user-app-runs:read" &&
+        ((params?.tenantId !== undefined && params.tenantId !== workspaceId) ||
+          (scopedBody?.tenantId !== undefined && scopedBody.tenantId !== workspaceId))
       )
         throw new AdminControlApiFailure("not_found");
       if (operation === adminOperations.listRuns && scopedBody?.tenantId !== workspaceId)

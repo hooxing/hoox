@@ -136,6 +136,43 @@ export const adminOperations = {
   getRun: operation("GET", run, "run:content"),
   getRunContent: operation("GET", `${run}/content`, "run:content"),
   getRunTrajectory: operation("GET", `${run}/trajectory`, "run:content"),
+  listUserAppRuns: operation("POST", `${control}/user-app-runs`, "user-app-runs:read"),
+  getUserAppRun: operation(
+    "GET",
+    `${control}/user-app-runs/:tenantId/:runId`,
+    "user-app-runs:read",
+  ),
+  getUserAppRunContent: operation(
+    "GET",
+    `${control}/user-app-runs/:tenantId/:runId/content`,
+    "user-app-runs:read",
+  ),
+  getUserAppRunTrajectory: operation(
+    "GET",
+    `${control}/user-app-runs/:tenantId/:runId/trajectory`,
+    "user-app-runs:read",
+  ),
+  previewUserAppScreening: operation(
+    "POST",
+    `${control}/user-app-screenings/preview`,
+    "user-app-runs:read",
+  ),
+  launchUserAppScreening: operation(
+    "POST",
+    `${control}/user-app-screenings`,
+    "user-app-runs:read",
+    { ...keyed, success: [202] },
+  ),
+  getUserAppScreening: operation(
+    "GET",
+    `${control}/user-app-screenings/:tenantId/batches/:batchId`,
+    "user-app-runs:read",
+  ),
+  listUserAppScreeningResults: operation(
+    "GET",
+    `${control}/user-app-screenings/:tenantId/batches/:batchId/results`,
+    "user-app-runs:read",
+  ),
   previewScreening: operation("POST", `${adminRunScreeningPath}/preview`, "screening:run"),
   launchScreening: operation("POST", adminRunScreeningPath, "screening:run", {
     ...keyed,

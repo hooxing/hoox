@@ -1,3 +1,4 @@
+import type { CliRunAccess } from "@hoox/admin-control";
 import type { PgRunScreeningRepository } from "@hoox/persistence/admin";
 import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
@@ -50,8 +51,10 @@ export function registerRunScreeningRoutes(
   actor: (request: FastifyRequest) => Promise<string>,
   success: (request: FastifyRequest, data: unknown) => unknown,
   idempotency: ReturnType<typeof createRequestHeaderGuards>["requireIdempotencyKey"],
+  cliAccess?: (request: FastifyRequest) => Promise<CliRunAccess | undefined>,
+  userApp = false,
 ) {
-  const base = adminRunScreeningPath;
+  const base = userApp ? "/v1/admin/control/user-app-screenings" : adminRunScreeningPath;
   const tenant = `${base}/:tenantId`;
   const batch = `${tenant}/batches/:batchId`;
   const settingsSchema = {
@@ -62,47 +65,58 @@ export function registerRunScreeningRoutes(
     params: RunScreeningBatchPathSchema,
     response: { 200: successEnvelopeSchema(RunScreeningBatchSchema) },
   };
-  app.get<{ Params: Tenant }>(
-    `${tenant}/settings`,
-    { schema: settingsSchema },
-    async (request, reply) => {
-      void reply.header("cache-control", "no-store");
-      return success(
-        request,
-        await repository.settings(await actor(request), request.params.tenantId),
-      );
-    },
-  );
-  app.get<{ Params: Tenant; Querystring: RunScreeningTrendQuery }>(
-    `${tenant}/trends`,
-    {
-      schema: {
-        params: RunScreeningTenantPathSchema,
-        querystring: RunScreeningTrendQuerySchema,
-        response: { 200: successEnvelopeSchema(RunScreeningTrendSchema) },
+  if (!userApp) {
+    app.get<{ Params: Tenant }>(
+      `${tenant}/settings`,
+      { schema: settingsSchema },
+      async (request, reply) => {
+        void reply.header("cache-control", "no-store");
+        return success(
+          request,
+          await repository.settings(await actor(request), request.params.tenantId),
+        );
       },
-    },
-    async (request, reply) => {
-      void reply.header("cache-control", "no-store");
-      return success(
-        request,
-        await repository.trends(await actor(request), request.params.tenantId, request.query),
-      );
-    },
-  );
-  app.put<{ Params: Tenant; Body: RunScreeningSettingsWrite }>(
-    `${tenant}/settings`,
-    {
-      schema: { ...settingsSchema, body: RunScreeningSettingsWriteSchema },
-    },
-    async (request, reply) => {
-      void reply.header("cache-control", "no-store");
-      return success(
-        request,
-        await repository.saveSettings(await actor(request), request.params.tenantId, request.body),
-      );
-    },
-  );
+    );
+    app.get<{ Params: Tenant; Querystring: RunScreeningTrendQuery }>(
+      `${tenant}/trends`,
+      {
+        schema: {
+          params: RunScreeningTenantPathSchema,
+          querystring: RunScreeningTrendQuerySchema,
+          response: { 200: successEnvelopeSchema(RunScreeningTrendSchema) },
+        },
+      },
+      async (request, reply) => {
+        void reply.header("cache-control", "no-store");
+        return success(
+          request,
+          await repository.trends(
+            await actor(request),
+            request.params.tenantId,
+            request.query,
+            await cliAccess?.(request),
+          ),
+        );
+      },
+    );
+    app.put<{ Params: Tenant; Body: RunScreeningSettingsWrite }>(
+      `${tenant}/settings`,
+      {
+        schema: { ...settingsSchema, body: RunScreeningSettingsWriteSchema },
+      },
+      async (request, reply) => {
+        void reply.header("cache-control", "no-store");
+        return success(
+          request,
+          await repository.saveSettings(
+            await actor(request),
+            request.params.tenantId,
+            request.body,
+          ),
+        );
+      },
+    );
+  }
   app.post<{ Body: RunScreeningScope }>(
     `${base}/preview`,
     {
@@ -112,7 +126,10 @@ export function registerRunScreeningRoutes(
       },
     },
     async (request) =>
-      success(request, await repository.preview(await actor(request), request.body)),
+      success(
+        request,
+        await repository.preview(await actor(request), request.body, await cliAccess?.(request)),
+      ),
   );
   app.post<{ Body: RunScreeningScope }>(
     base,
@@ -127,25 +144,31 @@ export function registerRunScreeningRoutes(
         await actor(request),
         request.body,
         idempotency(request),
+        await cliAccess?.(request),
       );
       return reply.status(202).send(success(request, data));
     },
   );
-  app.get<{ Params: Tenant; Querystring: RunScreeningPageQuery }>(
-    `${tenant}/batches`,
-    {
-      schema: {
-        params: RunScreeningTenantPathSchema,
-        querystring: RunScreeningPageQuerySchema,
-        response: { 200: successEnvelopeSchema(RunScreeningBatchPageSchema) },
+  if (!userApp)
+    app.get<{ Params: Tenant; Querystring: RunScreeningPageQuery }>(
+      `${tenant}/batches`,
+      {
+        schema: {
+          params: RunScreeningTenantPathSchema,
+          querystring: RunScreeningPageQuerySchema,
+          response: { 200: successEnvelopeSchema(RunScreeningBatchPageSchema) },
+        },
       },
-    },
-    async (request) =>
-      success(
-        request,
-        await repository.listBatches(await actor(request), request.params.tenantId, request.query),
-      ),
-  );
+      async (request) =>
+        success(
+          request,
+          await repository.listBatches(
+            await actor(request),
+            request.params.tenantId,
+            request.query,
+          ),
+        ),
+    );
   app.get<{ Params: Batch }>(batch, { schema: batchSchema }, async (request) =>
     success(
       request,
@@ -153,6 +176,7 @@ export function registerRunScreeningRoutes(
         await actor(request),
         request.params.tenantId,
         request.params.batchId,
+        await cliAccess?.(request),
       ),
     ),
   );
@@ -173,9 +197,11 @@ export function registerRunScreeningRoutes(
           request.params.tenantId,
           request.params.batchId,
           request.query,
+          await cliAccess?.(request),
         ),
       ),
   );
+  if (userApp) return;
   app.post<{ Params: Batch }>(`${batch}/cancel`, { schema: batchSchema }, async (request) =>
     success(
       request,
@@ -183,6 +209,7 @@ export function registerRunScreeningRoutes(
         await actor(request),
         request.params.tenantId,
         request.params.batchId,
+        await cliAccess?.(request),
       ),
     ),
   );

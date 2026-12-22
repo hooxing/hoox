@@ -3670,6 +3670,14 @@ async function assertAdminControlBoundary(
     enabled && (await hasEvaluationCellArtifacts(client, context.schema));
   const screeningContextEnabled =
     runScreeningEnabled && (await tableExists(client, context.schema, runScreeningContextView));
+  for (const view of ["admin_cli_user_app_runs", "admin_user_app_run_origins"])
+    if (await tableExists(client, context.schema, view))
+      await assertFeatureViewPrivileges(
+        client,
+        context,
+        view,
+        enabled ? [context.adminControlRole] : [],
+      );
   if (await tableExists(client, context.schema, adminRunScreeningListView)) {
     await assertFeatureViewPrivileges(
       client,
@@ -5068,6 +5076,9 @@ async function grantAdminControlAccess(
       `GRANT SELECT ON TABLE ${schema}.${adminRunScreeningListView} TO ${control}`,
     );
   }
+  for (const view of ["admin_cli_user_app_runs", "admin_user_app_run_origins"])
+    if (await tableExists(client, context.schema, view))
+      await client.query(`GRANT SELECT ON ${schema}.${view} TO ${control}`);
   if (await tableExists(client, context.schema, "run_screening_settings")) {
     await client.query(`GRANT SELECT,INSERT,UPDATE ON TABLE ${runScreeningTables.map((table) => `${schema}.${table}`).join(",")} TO ${control};
       GRANT SELECT ON TABLE ${runScreeningViews.map((view) => `${schema}.${view}`).join(",")} TO ${control}`);

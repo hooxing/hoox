@@ -10,6 +10,7 @@ export const CLI_DELEGATED_SCOPES = [
   "skill:publish",
   "model-providers:write",
   "user-app:write",
+  "user-app-runs:read",
 ] as const;
 export type CliDelegatedScope = (typeof CLI_DELEGATED_SCOPES)[number];
 

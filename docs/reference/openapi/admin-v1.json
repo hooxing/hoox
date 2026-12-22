@@ -124,7 +124,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_df11bc4226f31ae3"
+                      "$ref": "#/components/schemas/Schema_46f68b27aa26e445"
                     }
                   }
                 }
@@ -144,24 +144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "type": "object",
-                "required": ["code", "writeAccess"],
-                "properties": {
-                  "code": {
-                    "pattern": "^[A-HJ-NP-Z2-9]{8}$",
-                    "type": "string"
-                  },
-                  "writeAccess": {
-                    "type": "boolean"
-                  },
-                  "workspaceId": {
-                    "minLength": 3,
-                    "maxLength": 128,
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
-                    "type": "string"
-                  }
-                }
+                "$ref": "#/components/schemas/Schema_6aaae58225511bd0"
               }
             }
           }
@@ -238,7 +221,24 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_1ea2bf1eb9aee252"
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_8ea840411a2af790"
+                    }
+                  }
                 }
               }
             }
@@ -1793,7 +1793,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_49986f6567f7b035"
+                  "$ref": "#/components/schemas/Schema_496b047ac91898c9"
                 }
               }
             }
@@ -1929,7 +1929,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_5d5e6bc8d024d7a6"
+                      "$ref": "#/components/schemas/Schema_1ed8f977fec5622b"
                     }
                   }
                 }
@@ -2090,7 +2090,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_5d5e6bc8d024d7a6"
+                      "$ref": "#/components/schemas/Schema_1ed8f977fec5622b"
                     }
                   }
                 }
@@ -2499,7 +2499,7 @@
     "/v1/admin/skill-submissions": {
       "get": {
         "operationId": "listSkillSubmissions",
-        "x-hoox-permission": "skill:read",
+        "x-hoox-permission": "skill:publish",
         "x-hoox-route-owner": "admin",
         "parameters": [
           {
@@ -5482,7 +5482,7 @@
           }
         }
       },
-      "Schema_df11bc4226f31ae3": {
+      "Schema_46f68b27aa26e445": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "expiresAt"],
@@ -5502,6 +5502,23 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
             "type": "string"
+          },
+          "delegatedScopes": {
+            "maxItems": 2,
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "external-tools:write",
+                  "type": "string"
+                },
+                {
+                  "const": "skill:publish",
+                  "type": "string"
+                }
+              ]
+            }
           }
         }
       },
@@ -5529,6 +5546,43 @@
                 "const": true,
                 "type": "boolean"
               }
+            }
+          }
+        }
+      },
+      "Schema_6aaae58225511bd0": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["code", "writeAccess"],
+        "properties": {
+          "code": {
+            "pattern": "^[A-HJ-NP-Z2-9]{8}$",
+            "type": "string"
+          },
+          "writeAccess": {
+            "type": "boolean"
+          },
+          "workspaceId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "delegatedScopes": {
+            "maxItems": 2,
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "external-tools:write",
+                  "type": "string"
+                },
+                {
+                  "const": "skill:publish",
+                  "type": "string"
+                }
+              ]
             }
           }
         }
@@ -5603,41 +5657,41 @@
           }
         }
       },
-      "Schema_1ea2bf1eb9aee252": {
+      "Schema_8ea840411a2af790": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["version", "requestId", "data"],
+        "required": ["canRead", "canWrite", "canPublish"],
         "properties": {
-          "version": {
-            "const": "v1",
-            "type": "string"
+          "canRead": {
+            "type": "boolean"
           },
-          "requestId": {
+          "canWrite": {
+            "type": "boolean"
+          },
+          "canPublish": {
+            "type": "boolean"
+          },
+          "workspaceId": {
             "minLength": 3,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
             "type": "string"
           },
-          "data": {
-            "additionalProperties": false,
-            "type": "object",
-            "required": ["canRead", "canWrite", "canPublish"],
-            "properties": {
-              "canRead": {
-                "type": "boolean"
-              },
-              "canWrite": {
-                "type": "boolean"
-              },
-              "canPublish": {
-                "type": "boolean"
-              },
-              "workspaceId": {
-                "minLength": 3,
-                "maxLength": 128,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
-                "type": "string"
-              }
+          "delegatedScopes": {
+            "maxItems": 2,
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "const": "external-tools:write",
+                  "type": "string"
+                },
+                {
+                  "const": "skill:publish",
+                  "type": "string"
+                }
+              ]
             }
           }
         }
@@ -7340,7 +7394,7 @@
           }
         }
       },
-      "Schema_5d5e6bc8d024d7a6": {
+      "Schema_1ed8f977fec5622b": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -7416,6 +7470,14 @@
           },
           "credentialConfigured": {
             "type": "boolean"
+          },
+          "credentialStatus": {
+            "const": "pending_credential",
+            "type": "string"
+          },
+          "credentialSetupUrl": {
+            "maxLength": 2048,
+            "type": "string"
           },
           "generation": {
             "minimum": 0,
@@ -7609,7 +7671,7 @@
           }
         }
       },
-      "Schema_49986f6567f7b035": {
+      "Schema_496b047ac91898c9": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -7632,7 +7694,7 @@
               "drafts": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_5d5e6bc8d024d7a6"
+                  "$ref": "#/components/schemas/Schema_1ed8f977fec5622b"
                 }
               },
               "batches": {

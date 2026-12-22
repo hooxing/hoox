@@ -29,6 +29,31 @@ describe("hoox 管理工作流", () => {
     });
   });
 
+  it.each([
+    ["tool", "create", "credential"],
+    ["tool", "create", "headers"],
+    ["tool", "create", "proxyUrl"],
+    ["skill", "create", "apiKey"],
+  ])("拒绝 %s %s 的 %s，且不发送请求或输出字段值", async (group, command, field) => {
+    const placeholder = "external-placeholder-never-print";
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    const fetcher = vi.fn<typeof fetch>();
+    const readFile = async () => JSON.stringify({ [field]: placeholder });
+    expect(
+      await runCli([group, command, "--input", "config.json", "--json"], {
+        env,
+        stdout,
+        stderr,
+        fetcher,
+        readFile,
+      }),
+    ).toBe(2);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(stdout.mock.calls.flat().join()).not.toContain(placeholder);
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
   it("按批次 ID 等待完成，只把一个 JSON 结果写到标准输出", async () => {
     const fetcher = vi
       .fn<typeof fetch>()

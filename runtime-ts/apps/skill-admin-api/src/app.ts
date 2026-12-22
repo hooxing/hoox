@@ -61,6 +61,7 @@ export interface SkillAdminApiRouteDependencies {
 interface SkillAdminApiRouteOptions {
   readonly bodyLimitBytes?: number;
   readonly shouldDelegateError?: (error: unknown) => boolean;
+  readonly resolveActor?: (request: FastifyRequest) => Promise<UserId | undefined>;
 }
 
 /**
@@ -76,6 +77,18 @@ export function registerSkillAdminApiRoutes(
   const bodyLimitBytes = options.bodyLimitBytes ?? 48 * 1024 * 1024;
   const nextSubmissionId =
     dependencies.submissionId ?? (() => `submission_${randomUUID().replaceAll("-", "")}`);
+  async function authenticate(request: FastifyRequest): Promise<UserId> {
+    const userId = options.resolveActor
+      ? await options.resolveActor(request)
+      : (
+          await dependencies.auth.resolve({
+            authorization: singleHeader(request, "authorization"),
+            requestId: String(request.id),
+          })
+        )?.userId;
+    if (userId === undefined) throw new AdminApiFailure("not_found");
+    return userId;
+  }
 
   void app.register(async (routes) => {
     routes.addHook("onSend", async (request, reply) => {
@@ -95,7 +108,7 @@ export function registerSkillAdminApiRoutes(
         },
       },
       async (request) => {
-        const userId = await authenticate(request, dependencies.auth);
+        const userId = await authenticate(request);
         const page = await dependencies.publications.list({
           userId,
           ...(request.query.limit === undefined ? {} : { limit: request.query.limit }),
@@ -120,7 +133,7 @@ export function registerSkillAdminApiRoutes(
         },
       },
       async (request) => {
-        const userId = await authenticate(request, dependencies.auth);
+        const userId = await authenticate(request);
         return success(
           request,
           await dependencies.publications.get(userId, request.params.submissionId),
@@ -139,7 +152,7 @@ export function registerSkillAdminApiRoutes(
       },
       async (request) => {
         requireJson(request);
-        const userId = await authenticate(request, dependencies.auth);
+        const userId = await authenticate(request);
         const { files, compatibility, sourceUrl, sourceRevision, ...metadata } = request.body;
         return success(
           request,
@@ -161,7 +174,7 @@ export function registerSkillAdminApiRoutes(
 
     registerAction<SubmitSkillSubmissionRequest>(
       routes,
-      dependencies,
+      authenticate,
       "submit",
       SubmitSkillSubmissionRequestSchema,
       SubmitSkillSubmissionSuccessEnvelopeSchema,
@@ -175,7 +188,7 @@ export function registerSkillAdminApiRoutes(
     );
     registerAction<ReviewSkillSubmissionRequest>(
       routes,
-      dependencies,
+      authenticate,
       "review",
       ReviewSkillSubmissionRequestSchema,
       ReviewSkillSubmissionSuccessEnvelopeSchema,
@@ -191,7 +204,7 @@ export function registerSkillAdminApiRoutes(
     );
     registerAction<PublishSkillSubmissionRequest>(
       routes,
-      dependencies,
+      authenticate,
       "publish",
       PublishSkillSubmissionRequestSchema,
       PublishSkillSubmissionSuccessEnvelopeSchema,
@@ -206,7 +219,7 @@ export function registerSkillAdminApiRoutes(
     );
     registerAction<RevokeSkillSubmissionRequest>(
       routes,
-      dependencies,
+      authenticate,
       "revoke",
       RevokeSkillSubmissionRequestSchema,
       RevokeSkillSubmissionSuccessEnvelopeSchema,
@@ -224,7 +237,7 @@ export function registerSkillAdminApiRoutes(
 
 function registerAction<TBody>(
   app: FastifyInstance,
-  dependencies: SkillAdminApiRouteDependencies,
+  authenticate: (request: FastifyRequest) => Promise<UserId>,
   action: string,
   bodySchema: object,
   successSchema: object,
@@ -244,17 +257,10 @@ function registerAction<TBody>(
     },
     async (request) => {
       requireJson(request);
-      const userId = await authenticate(request, dependencies.auth);
+      const userId = await authenticate(request);
       return success(request, await execute(request, userId));
     },
   );
-}
-
-async function authenticate(request: FastifyRequest, resolver: AuthContextResolver) {
-  const authorization = singleHeader(request, "authorization");
-  const principal = await resolver.resolve({ authorization, requestId: String(request.id) });
-  if (principal === undefined) throw new AdminApiFailure("not_found");
-  return principal.userId;
 }
 
 function success<T>(request: FastifyRequest, data: T) {

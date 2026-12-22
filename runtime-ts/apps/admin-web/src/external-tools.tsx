@@ -6,6 +6,7 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Input, Space, Spin, Tag, Typography } from "antd";
 import { useId, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { displayError, operationDetail } from "./admin-error-message.js";
 import type { ExternalToolApiContract } from "./control-api.js";
 import { HttpPreviewMovedPage, McpSettingsForm, useToolAction } from "./external-tool-forms.js";
@@ -27,7 +28,15 @@ export function ExternalToolsPage({
     staleTime: 0,
     retry: false,
   });
-  const [selected, setSelected] = useState<string>();
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("draft");
+  const setSelected = (draftId: string | undefined) =>
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (draftId === undefined) next.delete("draft");
+      else next.set("draft", draftId);
+      return next;
+    });
   const [creating, setCreating] = useState<string>();
   if (query.isError)
     return (

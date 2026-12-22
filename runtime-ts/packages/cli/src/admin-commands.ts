@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "@hoox/process-runtime";
+import { validateAdminCliInput } from "@hoox/protocol";
 import { HooxAdminClient } from "@hoox/sdk/admin";
 import { record } from "./client.js";
 import { CliError, type FieldError } from "./errors.js";
@@ -21,6 +22,18 @@ const commands: Readonly<Record<string, Command>> = {
   "catalog models": { operation: "listModelProviders" },
   "catalog tools": { operation: "listExternalTools" },
   "catalog workspaces": { operation: "listWorkspaces" },
+  "tool create": { operation: "createMcpToolDraft", body: true, keyed: true },
+  "tool update": { operation: "updateMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
+  "tool probe": { operation: "probeMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
+  "tool publish": { operation: "publishMcpToolDraft", paths: ["draftId"], body: true, keyed: true },
+  "skill list": { operation: "listSkillSubmissions" },
+  "skill create": { operation: "createSkillSubmission", body: true, keyed: true },
+  "skill publish": {
+    operation: "publishSkillSubmission",
+    paths: ["submissionId"],
+    body: true,
+    keyed: true,
+  },
   "agent list": { operation: "listAgentDefinitions" },
   "agent create": { operation: "createAgent", body: true, keyed: true },
   "agent revisions": { operation: "listAgentRevisions", paths: ["definitionId"] },
@@ -184,6 +197,8 @@ export async function runAdminCommand(
     } catch {
       throw new CliError("usage", "INVALID_INPUT_JSON", "输入须为 JSON 对象");
     }
+    if (!validateAdminCliInput(options.command.operation, body))
+      throw new CliError("validation", "INVALID_CONFIGURATION", "输入包含不允许或无效的字段");
   }
   const headers = options.key === undefined ? {} : { "idempotency-key": options.key };
   const request = {
@@ -196,10 +211,12 @@ export async function runAdminCommand(
   try {
     const deadline = Date.now() + 10 * 60_000;
     for (;;) {
-      // CLI 输入文件的 DTO 由实际路由 Schema 校验。
+      const toolOperation =
+        options.command.operation === "probeMcpToolDraft" ||
+        options.command.operation === "publishMcpToolDraft";
       envelope = await client.request(options.command.operation, {
         ...request,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(toolOperation ? 190_000 : 30_000),
       } as Parameters<HooxAdminClient["request"]>[1]);
       const data = record(record(envelope).data);
       // 兼容只返回 batches 的旧后台。

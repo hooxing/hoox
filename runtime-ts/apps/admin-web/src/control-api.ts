@@ -9,6 +9,7 @@ import type {
   AdminRevokeExternalToolBatch,
   AdminMcpDraftDto,
   AdminMcpProbeReport,
+  CliDelegatedScope,
   AdminHttpToolPreviewRequest,
   AdminHttpToolPreview,
   AdminAgentDefinitionList,
@@ -212,15 +213,19 @@ export class AdminControlApi {
   revokeAccessToken(id: string): Promise<{ readonly revoked: boolean }> {
     return this.request(`/access-tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
-  inspectCliLogin(
-    code: string,
-  ): Promise<{ readonly name: string; readonly expiresAt: string; readonly workspaceId?: string }> {
+  inspectCliLogin(code: string): Promise<{
+    readonly name: string;
+    readonly expiresAt: string;
+    readonly workspaceId?: string;
+    readonly delegatedScopes?: readonly CliDelegatedScope[];
+  }> {
     return this.request("/cli-login/inspect", { method: "POST", body: JSON.stringify({ code }) });
   }
   approveCliLogin(
     code: string,
     writeAccess: boolean,
     workspaceId?: string,
+    delegatedScopes?: readonly CliDelegatedScope[],
   ): Promise<{ readonly authorized: true }> {
     return this.request("/cli-login/approve", {
       method: "POST",
@@ -228,6 +233,7 @@ export class AdminControlApi {
         code,
         writeAccess,
         ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(delegatedScopes?.length ? { delegatedScopes } : {}),
       }),
     });
   }
@@ -769,6 +775,7 @@ export interface AdminAccessTokenDto {
   readonly id: string;
   readonly name: string;
   readonly scopes: readonly ("agent-config:read" | "agent-config:write")[];
+  readonly delegatedScopes?: readonly CliDelegatedScope[];
   readonly createdBy: string;
   readonly createdAt: string;
   readonly lastUsedAt: string | null;

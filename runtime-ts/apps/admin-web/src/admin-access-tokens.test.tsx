@@ -98,6 +98,8 @@ describe("后台访问令牌", () => {
       inspectCliLogin: vi.fn(async () => ({
         name: "开发者电脑",
         expiresAt: "2027-01-01T00:00:00Z",
+        workspaceId: "tenant_personal",
+        delegatedScopes: ["external-tools:write", "skill:publish"] as const,
       })),
       approveCliLogin: vi.fn(async () => ({ authorized: true as const })),
     };
@@ -113,11 +115,18 @@ describe("后台访问令牌", () => {
     expect(dialog.textContent).toContain("终端用户的真实对话");
     expect(dialog.textContent).toContain("8 小时");
     expect(api.approveCliLogin).not.toHaveBeenCalled();
+    const skill = field<HTMLInputElement>(dialog, "发布平台 Skill");
+    const tool = field<HTMLInputElement>(dialog, "注册、探测并发布平台 MCP 工具");
+    expect(skill.checked).toBe(false);
+    expect(tool.checked).toBe(false);
+    await act(async () => skill.click());
     await act(async () => {
       button(dialog, "授权 hoox 命令行").click();
       await settle();
     });
-    expect(api.approveCliLogin).toHaveBeenCalledWith("ABCDEFGH", true);
+    expect(api.approveCliLogin).toHaveBeenCalledWith("ABCDEFGH", true, "tenant_personal", [
+      "skill:publish",
+    ]);
     expect(dialog.textContent).toContain("授权完成");
   });
 

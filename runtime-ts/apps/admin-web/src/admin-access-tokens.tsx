@@ -16,11 +16,17 @@ import {
 } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import type { CliDelegatedScope } from "@hoox/protocol";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
   AdminAccessTokenStatus,
 } from "./control-api.js";
+
+const delegatedScopeLabels = {
+  "external-tools:write": "cliLoginPublishMcpTools",
+  "skill:publish": "cliLoginPublishSkills",
+} as const satisfies Record<CliDelegatedScope, string>;
 
 export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenApiContract }) {
   const { t } = useAdminCopy();
@@ -283,10 +289,16 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               { title: t("name"), dataIndex: "name" },
               {
                 title: t("scope"),
-                render: (_, token) =>
-                  token.scopes.includes("agent-config:write")
-                    ? t("agentConfigurationWriteIncludesReading")
-                    : t("agentConfigurationRead"),
+                render: (_, token) => (
+                  <Space orientation="vertical">
+                    {token.scopes.includes("agent-config:write")
+                      ? t("agentConfigurationWriteIncludesReading")
+                      : t("agentConfigurationRead")}
+                    {token.delegatedScopes?.map((scope) => (
+                      <span key={scope}>{t(delegatedScopeLabels[scope])}</span>
+                    ))}
+                  </Space>
+                ),
               },
               {
                 title: t("createdAt"),
@@ -363,6 +375,7 @@ function CliLoginAuthorization({
     useState<Awaited<ReturnType<AdminAccessTokenApiContract["inspectCliLogin"]>>>();
   const [writeAccess, setWriteAccess] = useState(true);
   const [workflow, setWorkflow] = useState(true);
+  const [delegatedScopes, setDelegatedScopes] = useState<readonly CliDelegatedScope[]>([]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [authorized, setAuthorized] = useState(false);
@@ -390,7 +403,7 @@ function CliLoginAuthorization({
     try {
       const workspaceId = writeAccess && workflow ? request?.workspaceId : undefined;
       if (workspaceId === undefined) await api.approveCliLogin(code, writeAccess);
-      else await api.approveCliLogin(code, writeAccess, workspaceId);
+      else await api.approveCliLogin(code, writeAccess, workspaceId, delegatedScopes);
       setAuthorized(true);
     } catch {
       setFailed(true);
@@ -447,6 +460,22 @@ function CliLoginAuthorization({
                   {t("cliLoginWorkflowScope")}
                 </Checkbox>
               )}
+              {request.delegatedScopes?.map((scope) => (
+                <Checkbox
+                  key={scope}
+                  disabled={!writeAccess || !workflow}
+                  checked={writeAccess && workflow && delegatedScopes.includes(scope)}
+                  onChange={({ target }) =>
+                    setDelegatedScopes((selected) =>
+                      target.checked
+                        ? [...selected, scope]
+                        : selected.filter((item) => item !== scope),
+                    )
+                  }
+                >
+                  {t(delegatedScopeLabels[scope])}
+                </Checkbox>
+              ))}
               <Alert type="info" showIcon title={t("cliLoginConversationNotice")} />
             </>
           )}

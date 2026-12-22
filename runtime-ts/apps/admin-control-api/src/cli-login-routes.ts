@@ -2,7 +2,12 @@ import {
   AdminAccessTokenQuotaError,
   type PgAdminAccessTokenRepository,
 } from "@hoox/persistence/admin";
-import { adminCliLogin, createSuccessEnvelope, ErrorEnvelopeSchema } from "@hoox/protocol";
+import {
+  adminCliLogin,
+  CLI_DELEGATED_SCOPES,
+  createSuccessEnvelope,
+  ErrorEnvelopeSchema,
+} from "@hoox/protocol";
 import type { Static } from "@sinclair/typebox";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { AdminControlApiFailure } from "./admin-control-api-failure.js";
@@ -57,7 +62,12 @@ export function registerCliLoginRoutes(
       const data = await repository.readCliLogin(request.body.code);
       if (!data) throw new AdminControlApiFailure("not_found");
       const workspaceId = await repository.personalWorkspace(actor);
-      return wrap(request, { ...data, ...(workspaceId ? { workspaceId } : {}) });
+      return wrap(request, {
+        ...data,
+        ...(workspaceId === undefined
+          ? {}
+          : { workspaceId, delegatedScopes: CLI_DELEGATED_SCOPES }),
+      });
     },
   );
   app.post<{ Body: Static<typeof approve> }>(
@@ -75,6 +85,7 @@ export function registerCliLoginRoutes(
           request.body.code,
           request.body.writeAccess,
           request.body.workspaceId,
+          request.body.delegatedScopes,
         ))
       )
         throw new AdminControlApiFailure("not_found");

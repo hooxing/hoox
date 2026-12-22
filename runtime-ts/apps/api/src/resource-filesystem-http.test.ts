@@ -90,6 +90,57 @@ describe("Resource WebDAV HTTP 边界", () => {
     await fixture.app.close();
   });
 
+  it("大文件的并发与连续 Range 共用一次完整读取，撤权后不返回热正文", async () => {
+    const body = Buffer.alloc(16 * 1024 * 1024, 97);
+    const large: ResourceFilesystemFile = {
+      ...file,
+      sizeBytes: body.byteLength,
+      object: {
+        ...file.object,
+        size: body.byteLength,
+        sha256: createHash("sha256").update(body).digest("hex"),
+      },
+    };
+    let access: ScopedResourceVolumeAccess | undefined = {
+      tenantId: tenant,
+      threadId: "thread-history-test",
+      cloudDrive: true,
+      historyEnabled: true,
+    };
+    const fixture = await appFixture(undefined, undefined, async () => access, 0, large);
+    const reading = Promise.withResolvers<Uint8Array>();
+    const started = Promise.withResolvers<void>();
+    fixture.getBytes.mockImplementationOnce(async () => {
+      started.resolve();
+      return reading.promise;
+    });
+    const path = `/v1/resource-filesystem/${large.resourceId}/${large.versionId}/${encodeURIComponent(large.name)}`;
+    const request = (range: string) =>
+      fixture.app.inject({
+        method: "GET",
+        url: path,
+        headers: { authorization: `Bearer ${fixture.scopedToken}`, range },
+      });
+    try {
+      const first = request("bytes=0-4095");
+      await started.promise;
+      const second = request("bytes=4096-8191");
+      reading.resolve(body);
+      for (const response of await Promise.all([first, second])) {
+        expect(response.statusCode).toBe(206);
+        expect(response.rawPayload).toEqual(body.subarray(0, 4096));
+      }
+      expect((await request("bytes=8192-12287")).statusCode).toBe(206);
+      expect(fixture.getBytes).toHaveBeenCalledOnce();
+      access = undefined;
+      expect((await request("bytes=0-4095")).statusCode).toBe(403);
+      expect(fixture.getBytes).toHaveBeenCalledOnce();
+    } finally {
+      reading.resolve(body);
+      await fixture.app.close();
+    }
+  });
+
   it("Cubelet host-volume capability 使用相同 Tenant 目录但不要求 Sandbox TTL", async () => {
     const fixture = await appFixture();
     const response = await fixture.app.inject({
@@ -387,18 +438,21 @@ async function appFixture(
   readFeaturePolicy?: () => Promise<{ cloudDrive: boolean; skillCenter: boolean }>,
   resolveVolume?: (name: string) => Promise<ScopedResourceVolumeAccess | undefined>,
   extraAttachments = 0,
+  resource = file,
 ) {
   const capabilities = createResourceFilesystemCapabilityCodec({
     secret: "resource-filesystem-http-test-key-32-bytes",
     now: () => 1_000,
   });
   const catalog: ResourceFilesystemCatalog = {
-    list: vi.fn(async () => [file]),
+    list: vi.fn(async () => [resource]),
     resolve: vi.fn(async (input) =>
-      input.resourceId === file.resourceId && input.versionId === file.versionId ? file : undefined,
+      input.resourceId === resource.resourceId && input.versionId === resource.versionId
+        ? resource
+        : undefined,
     ),
   };
-  const getBytes = vi.fn(async () => new TextEncoder().encode("abcdef"));
+  const getBytes = vi.fn<BlobStore["getBytes"]>(async () => new TextEncoder().encode("abcdef"));
   const blobs: BlobStore = {
     putStaging: async () => {
       throw new Error("unused");

@@ -1,20 +1,20 @@
 import { createHash } from "node:crypto";
-import { resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
+import { canonicalJson, resourceId, resourceVersionId, type TenantId } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
-  HISTORY_FILESYSTEM_ROOT_SEGMENT,
-  SCOPED_RESOURCE_VOLUME_NAME_PATTERN,
-  historyFilesystemEntryCollisionName,
-  historyFilesystemEntryName,
   type CurrentThreadResourceFilesystemCatalog,
-  type ScopedResourceVolumeAccess,
-  RESOURCE_FILESYSTEM_ROOT,
-  THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT,
+  HISTORY_FILESYSTEM_ROOT_SEGMENT,
   type HistoryFilesystemCatalog,
   type HistoryFilesystemFile,
+  historyFilesystemEntryCollisionName,
+  historyFilesystemEntryName,
+  RESOURCE_FILESYSTEM_ROOT,
   type ResourceFilesystemCapabilityCodec,
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
+  SCOPED_RESOURCE_VOLUME_NAME_PATTERN,
+  type ScopedResourceVolumeAccess,
+  THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT,
 } from "@hoox/resource";
 import {
   assertSkillFilesystemEntry,
@@ -25,6 +25,7 @@ import {
   type SkillFilesystemEntry,
 } from "@hoox/skill";
 import type { FastifyInstance, FastifyReply, FastifyRequest, HTTPMethods } from "fastify";
+import { ResourceFilesystemRangeBodies } from "./resource-filesystem-range-bodies.js";
 
 const HTTP_ROOT = "/v1/resource-filesystem";
 
@@ -61,6 +62,7 @@ export function registerResourceFilesystemHttp(
   app: FastifyInstance,
   dependencies: ResourceFilesystemHttpDependencies,
 ): void {
+  const rangeBodies = new ResourceFilesystemRangeBodies();
   app.register((resourceApp, _options, done) => {
     resourceApp.addContentTypeParser(
       ["application/xml", "text/xml"],
@@ -84,7 +86,7 @@ export function registerResourceFilesystemHttp(
       resourceApp.route({
         method: ["GET", "HEAD", "OPTIONS"],
         url,
-        handler: async (request, reply) => handleRead(request, reply, dependencies),
+        handler: async (request, reply) => handleRead(request, reply, dependencies, rangeBodies),
       });
     }
     done();
@@ -197,6 +199,7 @@ async function handleRead(
   request: FastifyRequest,
   reply: FastifyReply,
   configured: ResourceFilesystemHttpDependencies,
+  rangeBodies: ResourceFilesystemRangeBodies,
 ): Promise<void> {
   const { tenantId, dependencies } = await resolveAccess(request, configured);
   if (request.method === "OPTIONS") {
@@ -221,6 +224,7 @@ async function handleRead(
       dependencies.skills,
       tenantId,
       segments,
+      rangeBodies,
       dependencies.recheckScopedVolume,
     );
     return;
@@ -229,7 +233,7 @@ async function handleRead(
     segments[0] === HISTORY_FILESYSTEM_ROOT_SEGMENT ||
     segments[0] === THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT
   ) {
-    await handleHistoryRead(request, reply, dependencies, tenantId, segments);
+    await handleHistoryRead(request, reply, dependencies, tenantId, segments, rangeBodies);
     return;
   }
   if (segments.length !== 3) {
@@ -260,6 +264,7 @@ async function handleRead(
     dependencies.blobs,
     tenantId,
     file,
+    rangeBodies,
     dependencies.recheckScopedVolume,
   );
 }
@@ -397,6 +402,7 @@ async function handleHistoryRead(
   dependencies: ResourceFilesystemHttpDependencies,
   tenantId: TenantId,
   segments: readonly string[],
+  rangeBodies: ResourceFilesystemRangeBodies,
 ): Promise<void> {
   const history = dependencies.history;
   if (history === undefined) {
@@ -447,6 +453,7 @@ async function handleHistoryRead(
     dependencies.blobs,
     tenantId,
     file,
+    rangeBodies,
     dependencies.recheckScopedVolume,
   );
 }
@@ -457,17 +464,20 @@ async function sendResourceFile(
   blobs: BlobStore,
   tenantId: TenantId,
   file: ResourceFilesystemFile,
+  rangeBodies: ResourceFilesystemRangeBodies,
   recheck?: () => Promise<void>,
 ): Promise<void> {
+  const blob = stableBlob(file);
   await sendFile(
     request,
     reply,
     fileMetadata(file),
     async () => {
-      const bytes = await blobs.getBytes({ tenantId }, stableBlob(file));
+      const bytes = await blobs.getBytes({ tenantId }, blob);
       if (bytes.byteLength !== file.sizeBytes) throw new Error("Resource 文件内容大小不一致");
       return bytes;
     },
+    { cache: rangeBodies, key: canonicalJson(["resource", tenantId, blob]) },
     recheck,
   );
 }
@@ -477,6 +487,7 @@ async function handleSkillRead(
   dependencies: ResourceFilesystemHttpDependencies["skills"],
   tenantId: TenantId,
   segments: readonly string[],
+  rangeBodies: ResourceFilesystemRangeBodies,
   recheck?: () => Promise<void>,
 ): Promise<void> {
   if (dependencies === undefined) {
@@ -512,6 +523,18 @@ async function handleSkillRead(
       }
       return bytes;
     },
+    file.source.kind === "inline"
+      ? undefined
+      : {
+          cache: rangeBodies,
+          key: canonicalJson([
+            "skill",
+            tenantId,
+            file.source.blobRef,
+            file.contentDigest,
+            file.sizeBytes,
+          ]),
+        },
     recheck,
   );
 }
@@ -521,6 +544,7 @@ async function sendFile(
   reply: FastifyReply,
   file: FilesystemFileMetadata,
   read: () => Promise<Uint8Array>,
+  reuse: { readonly cache: ResourceFilesystemRangeBodies; readonly key: string } | undefined,
   recheck?: () => Promise<void>,
 ): Promise<void> {
   const range = parseRange(request.headers.range, file.sizeBytes);
@@ -529,7 +553,12 @@ async function sendFile(
     return;
   }
   await recheck?.();
-  const bytes = request.method === "HEAD" ? undefined : await read();
+  const bytes =
+    request.method === "HEAD"
+      ? undefined
+      : range === undefined || reuse === undefined
+        ? await read()
+        : await reuse.cache.read(reuse.key, file.sizeBytes, read);
   if (bytes !== undefined) await recheck?.();
   const start = range?.start ?? 0;
   const end = range?.end ?? Math.max(0, file.sizeBytes - 1);

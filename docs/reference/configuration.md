@@ -231,6 +231,8 @@ corepack pnpm config:check:production
 
 E2B 和腾讯云 AGS 的 ResourceFS 快照依赖模板提供 Python 3，以及 Linux 对同一文件系统目录的原子交换。使用仓库提供的沙箱镜像可满足模板依赖。刷新失败时 Worker 退役该实例并按工作区恢复规则重新准备。沙箱准备耗时包含现有正文核对、新增内容传输和只读视图切换。
 
+ResourceFS 的分段 GET 在同一 API 进程中短时复用已校验的大文件正文。每个进程最多保留 64 MiB、24 项，下载中的对象也占额度，正文就绪后最多保留 10 秒。授权仍按每次请求检查，客户端响应保持 `private, no-store`。
+
 Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
 
 ## 腾讯云 AGS

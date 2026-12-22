@@ -440,9 +440,9 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
         id: "storage-conformance-sandbox",
         command: async (command) => {
           const prepare =
-            /'(?<action>init|assemble)' '(?<stage>\/\.hoox-resourcefs-[a-f0-9-]+)'/u.exec(command);
+            /'(?<action>init|commit)' '(?<stage>\/\.hoox-resourcefs-[a-f0-9-]+)'/u.exec(command);
           if (prepare?.groups?.action === "init") return { stdout: "-\n", stderr: "", exitCode: 0 };
-          if (prepare?.groups?.action === "assemble") assembly = command;
+          if (prepare?.groups?.action === "commit") assembly = command;
           const merge = command.split("\n").find((line) => line.startsWith("cat "));
           if (merge !== undefined) {
             const paths = [...merge.matchAll(/'([^']*)'/gu)].map((match) => defined(match[1]));
@@ -496,7 +496,7 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
       });
       expect(partCount).toBe(3);
       const planArgs =
-        /'(?<stage>\/\.hoox-resourcefs-[a-f0-9-]+)' "\$uid" "\$gid" '(?<data>[a-zA-Z0-9+/=]+)' '-' '\d+'$/u.exec(
+        /'(?<stage>\/\.hoox-resourcefs-[a-f0-9-]+)' "\$uid" "\$gid" '(?<data>[a-zA-Z0-9+/=]+)' '-' '\d+' '-'$/u.exec(
           assembly,
         );
       const stage = defined(planArgs?.groups?.stage);

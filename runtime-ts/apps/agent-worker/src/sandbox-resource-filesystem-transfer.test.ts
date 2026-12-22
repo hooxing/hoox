@@ -125,21 +125,13 @@ async function harness() {
         )
         // Linux 要求非 root 对跨父目录移动的目录有写权限。交换结束即恢复只读模式。
         .replace(
-          "        publish(*args)",
-          `        tree.chmod(0o755)
-        if root.is_dir():
-            root.chmod(0o755)
-        try:
-            publish(*args)
-        finally:
-            if root.is_dir():
-                root.chmod(0o555)
-            if tree.is_dir():
-                tree.chmod(0o555)`,
+          "    reject_mounts(root)",
+          "    reject_mounts(root)\n    tree.chmod(0o755)\n    if root.is_dir():\n        root.chmod(0o755)",
         )
+        .replace("        tree.rename(root)", "        tree.rename(root)\n    root.chmod(0o555)")
         .replace(
-          "        shutil.rmtree(stage)",
-          "        for parent, dirs, _ in os.walk(stage):\n            os.chmod(parent, 0o700)\n        shutil.rmtree(stage)",
+          "        shutil.rmtree(path)",
+          "        for parent, dirs, _ in os.walk(path):\n            os.chmod(parent, 0o700)\n        shutil.rmtree(path)",
         );
       try {
         const result = await execute("/bin/sh", ["-c", mapped]);
@@ -147,7 +139,8 @@ async function harness() {
       } catch (error) {
         const result = error as { code: number; stdout: string; stderr: string };
         if (
-          commandAction(command) === "publish" &&
+          ["publish", "commit"].includes(commandAction(command) ?? "") &&
+          result.code !== 75 &&
           !result.stderr.includes("snapshot preparation superseded")
         ) {
           throw new Error(`测试快照发布失败\n${result.stderr}`);
@@ -189,6 +182,10 @@ async function harness() {
     run,
     select: (files: CurrentThreadResourceFile[]) => {
       current = files;
+    },
+    fixture: (id: string, filename: string, bytes: Buffer) => {
+      contents.set(id, bytes);
+      return file(id, filename, bytes);
     },
     changeFirst: () => {
       const changed = file("changed", name, other);
@@ -287,7 +284,7 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
           mode === "long" ? Buffer.concat([bytes, Buffer.from("x")]) : bytes.subarray(1),
         );
       });
-      await expect(h.run(true)).rejects.toThrow("快照展开或校验失败");
+      await expect(h.run(true)).rejects.toThrow("快照展开、校验或发布失败");
       expect(await readFile(h.root + h.first.path)).toEqual(data);
       expect(await readFile(raw)).toEqual(other);
       expect((await readdir(h.root)).some((path) => path.startsWith(".hoox-resourcefs-"))).toBe(
@@ -342,26 +339,99 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
     expect(await readFile(h.root + changed.path)).toEqual(other);
   });
 
-  it("展开后授权文件发生变化时拒绝发布并清理暂存", async () => {
-    const h = await harness();
-    await h.run();
-    const changed = h.changeFirst();
-    h.clear();
-    const originalWrite = h.sandbox.writeFile.getMockImplementation();
-    if (!originalWrite) throw new Error("测试传输缺少写入接口");
-    h.sandbox.writeFile.mockImplementation(async (path, bytes, control) => {
-      await originalWrite(path, bytes, control);
-      h.select([h.empty]);
+  describe.each([false, true])("准备期间文件目录变化，复用=%s", (reuse) => {
+    it("新增文件留给下一轮", async () => {
+      const h = await harness();
+      if (reuse) await h.run();
+      h.clear();
+      const fresh = h.fixture("fresh", "新增.txt", other);
+      const command = h.sandbox.command.getMockImplementation();
+      if (!command) throw new Error("测试传输缺少命令接口");
+      h.sandbox.command.mockImplementation(async (cmd, control) => {
+        if (["init", "probe"].includes(commandAction(cmd) ?? "")) {
+          h.select([fresh, h.first, h.second, h.empty]);
+        }
+        return await command(cmd, control);
+      });
+      await h.run(reuse);
+      await expect(lstat(h.root + fresh.path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(h.root + h.first.path)).toEqual(data);
+      expect(h.sandbox.writeFile).toHaveBeenCalledTimes(reuse ? 0 : 1);
+      h.sandbox.command.mockImplementation(command);
+      await h.run(true);
+      expect(await readFile(h.root + fresh.path)).toEqual(other);
     });
-    await expect(h.run(true)).rejects.toThrow("授权文件视图已变化");
-    expect(h.sandbox.command.mock.calls.map(([cmd]) => commandAction(cmd))).not.toContain(
-      "publish",
-    );
-    await expect(lstat(h.root + changed.path)).rejects.toMatchObject({ code: "ENOENT" });
-    h.sandbox.writeFile.mockImplementation(originalWrite);
-    await h.run(true);
+
+    it.each([false, true])("移除或替换原正文时通过，替换=%s", async (replace) => {
+      const h = await harness();
+      if (reuse) await h.run();
+      h.clear();
+      const changed = h.fixture("changed", name, other);
+      const command = h.sandbox.command.getMockImplementation();
+      if (!command) throw new Error("测试传输缺少命令接口");
+      h.sandbox.command.mockImplementationOnce(async (cmd, control) => {
+        h.select(replace ? [changed, h.second, h.empty] : [h.second, h.empty]);
+        return await command(cmd, control);
+      });
+      await h.run(reuse);
+      await expect(lstat(h.root + h.first.path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(h.root + h.second.path)).toEqual(data);
+      if (replace) expect(await readFile(join(h.root, "thread-files", name))).toEqual(other);
+      else
+        await expect(lstat(join(h.root, "thread-files", name))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      const reads = h.getBytes.mock.calls.flatMap(([, ref]) =>
+        ref.kind === "stable" ? [ref.physicalObjectKey] : [],
+      );
+      expect(reads.filter((key) => key === "second")).toHaveLength(reuse ? 0 : 1);
+      expect(reads.filter((key) => key === "changed")).toHaveLength(replace ? 1 : 0);
+    });
+
+    it("多次替换后发布最近复核仍授权且已准备好的子集", async () => {
+      const h = await harness();
+      if (reuse) await h.run();
+      h.clear();
+      const volatile = Array.from({ length: 4 }, (_, index) =>
+        h.fixture(`volatile-${index}`, name, Buffer.from(`body-${index}`)),
+      );
+      const pending = [...volatile];
+      const selectNext = () => {
+        const next = pending.shift();
+        if (!next) throw new Error("文件变化后的重做次数超过上限");
+        h.select([next, h.second]);
+      };
+      selectNext();
+      let uploads = 0;
+      const write = h.sandbox.writeFile.getMockImplementation();
+      if (!write) throw new Error("测试传输缺少写入接口");
+      h.sandbox.writeFile.mockImplementation(async (path, bytes, control) => {
+        await write(path, bytes, control);
+        uploads++;
+        selectNext();
+      });
+      await h.run(reuse);
+      expect(uploads).toBe(3);
+      expect(await readdir(join(h.root, "thread-files"))).toEqual(["副本.txt"]);
+      for (const file of [...volatile, h.first]) {
+        await expect(lstat(h.root + file.path)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    });
+  });
+
+  it("冷建合并命令展开期间撤权，交付前修复已准备的视图", async () => {
+    const h = await harness();
+    const command = h.sandbox.command.getMockImplementation();
+    if (!command) throw new Error("测试传输缺少命令接口");
+    h.sandbox.command.mockImplementation(async (cmd, control) => {
+      const result = await command(cmd, control);
+      if (commandAction(cmd) === "commit") h.select([h.second]);
+      return result;
+    });
+    await h.run();
+    expect(h.sandbox.writeFile).toHaveBeenCalledTimes(1);
+    expect(await readdir(join(h.root, "thread-files"))).toEqual(["副本.txt"]);
     await expect(lstat(h.root + h.first.path)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readdir(join(h.root, "thread-files"))).toEqual(["空.txt"]);
   });
 
   it("上传前拒绝路径穿越和文件占据父目录", async () => {

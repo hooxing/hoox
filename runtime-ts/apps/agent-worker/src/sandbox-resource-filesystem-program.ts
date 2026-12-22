@@ -1,7 +1,7 @@
 import { shellSingleQuote } from "./shell-quote.js";
 
 export function resourceFilesystemCommand(
-  action: "init" | "probe" | "assemble" | "publish" | "cleanup",
+  action: "init" | "probe" | "assemble" | "commit" | "publish" | "cleanup",
   staging: string,
   args: readonly string[] = [],
 ): string {
@@ -50,7 +50,7 @@ def open_regular(root_dir, relative):
         os.close(fd)
 
 def checked_manifest():
-    source, sha, length = args
+    source, sha, length = args[:3]
     size = int(length)
     if sha == "-":
         compressed = base64.b64decode(source, validate=True)
@@ -160,13 +160,18 @@ def assemble(plan):
     batches = plan["batches"]
     if sorted(keep + [index for group in batches for index in group]) != list(range(len(files))):
         raise ValueError("invalid input plan")
+    previous = stage / "previous"
+    source = root
+    if plan["fromStaging"]:
+        tree.rename(previous)
+        source = previous
     directory(tree)
     for path in plan["dirs"]:
         directory(tree / path)
     for index in keep:
         item = files[index]
         try:
-            with open_regular(root, item[0]) as file:
+            with open_regular(source, item[0]) as file:
                 if os.fstat(file.fileno()).st_size != item[1]:
                     raise ValueError("local source changed")
                 transfer(file, item)
@@ -175,7 +180,7 @@ def assemble(plan):
         except (OSError, ValueError):
             # 复用来源在探测之后发生漂移。Worker 将丢弃整棵 staging 并重建一次。
             sys.exit(75)
-    for sequence, group in enumerate(batches):
+    for sequence, group in enumerate(batches, plan["batchBase"]):
         with open_regular(incoming, "body-" + str(sequence)) as file:
             if os.fstat(file.fileno()).st_size != sum(files[index][1] for index in group):
                 raise ValueError("unexpected payload size")
@@ -188,6 +193,10 @@ def assemble(plan):
     for path in reversed(plan["dirs"]):
         (tree / path).chmod(0o555)
     tree.chmod(0o555)
+    if plan["fromStaging"]:
+        remove_tree(previous)
+    for sequence in range(plan["batchBase"], plan["batchBase"] + len(batches)):
+        (incoming / ("body-" + str(sequence))).unlink()
 
 def entrypoints(thread):
     if not thread or "/" in thread or thread in (".", ".."):
@@ -209,6 +218,11 @@ def reject_mounts(path):
             target = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), row.split()[4])
             if target == path or target.startswith(path + "/"):
                 raise ValueError("snapshot contains a mount")
+
+def remove_tree(path):
+    if path.exists():
+        reject_mounts(path)
+        shutil.rmtree(path)
 
 def publish(thread, expected):
     if root_identity() != expected:
@@ -259,13 +273,18 @@ elif action == "probe":
         probe(checked_manifest())
 elif action == "assemble":
     assemble(checked_manifest())
+elif action == "commit":
+    with publication_lock(False):
+        plan = checked_manifest()
+        assemble(plan)
+        publish(plan["thread"], args[3])
+        remove_tree(stage)
 elif action == "publish":
     with publication_lock(False):
         publish(*args)
+        remove_tree(stage)
 elif action == "cleanup":
-    if stage.exists():
-        reject_mounts(stage)
-        shutil.rmtree(stage)
+    remove_tree(stage)
 else:
     raise ValueError("invalid action")
 `;

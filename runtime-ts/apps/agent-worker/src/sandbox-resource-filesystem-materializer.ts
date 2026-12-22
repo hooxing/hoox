@@ -34,6 +34,7 @@ const DEFAULT_WRITE_ATTEMPT_TIMEOUT_MS = 30_000;
 const SMALL_FILE_BYTES = 64 * 1024;
 const PACK_BYTES = 2 * 1024 * 1024;
 const INLINE_MANIFEST_BYTES = 48 * 1024;
+const MAX_VIEW_REFRESHES = 2;
 const MAX_SKILL_DEPTH = 258;
 const CONTROL_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 
@@ -69,6 +70,18 @@ interface SnapshotView {
   readonly dirs: readonly string[];
   readonly thread: string;
 }
+
+interface AssemblyPlan extends SnapshotView {
+  readonly keep: readonly number[];
+  readonly batches: readonly (readonly number[])[];
+  readonly fromStaging: boolean;
+  readonly batchBase: number;
+}
+
+type Publication =
+  | { readonly outcome: "ready" }
+  | { readonly outcome: "drift"; readonly snapshot: Snapshot }
+  | { readonly outcome: "repair"; readonly snapshot: Snapshot; readonly published: Snapshot };
 
 interface SnapshotLimits {
   readonly maxFiles?: number;
@@ -176,39 +189,54 @@ export class ManagedResourceFilesystemSnapshotMaterializer
   ) {
     assertNotAborted(input.signal);
     const access = await this.dependencies.readAccess();
-    const snapshot = await this.buildSnapshot(input.scope, access, input.signal);
+    let snapshot = await this.buildSnapshot(input.scope, access, input.signal);
     await this.assertAccessUnchanged(access);
-    const view = snapshotView(snapshot, input.scope.threadId);
     const budget = { bytes: this.chunkBytes };
-    if (
-      !(await this.stageAndPublish({
+    const changes = { remaining: MAX_VIEW_REFRESHES };
+    let reuse = input.reuse === true;
+    let cold = !reuse;
+    // 探测后本地正文漂移时，完整重建最多一次。它与服务端视图变化的预算独立。
+    let canRebuild = true;
+    for (;;) {
+      const result = await this.stageAndPublish({
         ...input,
+        reuse,
+        cold,
         snapshot,
-        view,
         access,
         budget,
-      }))
-    ) {
-      await this.stageAndPublish({
-        ...input,
-        reuse: false,
-        snapshot,
-        view,
-        access,
-        budget,
+        changes,
       });
+      if (result.outcome === "ready") return;
+      if (result.outcome === "drift") {
+        if (!canRebuild) throw new Error("ResourceFS 快照复用内容校验失败");
+        canRebuild = false;
+        reuse = false;
+        snapshot = result.snapshot;
+      } else {
+        reuse = true;
+        cold = false;
+        snapshot =
+          changes.remaining > 0
+            ? result.snapshot
+            : retainSnapshot(result.published, result.snapshot);
+        if (changes.remaining > 0) changes.remaining--;
+      }
     }
   }
 
   private async stageAndPublish(
     input: Parameters<SandboxResourceFilesystemMaterializerPort["materialize"]>[0] & {
       readonly snapshot: Snapshot;
-      readonly view: SnapshotView;
+      readonly cold: boolean;
       readonly access: SnapshotAccess;
       readonly budget: { bytes: number };
+      readonly changes: { remaining: number };
     },
-  ): Promise<boolean> {
-    const { sandbox, view, signal, access, snapshot, budget } = input;
+  ): Promise<Publication> {
+    const { sandbox, signal, access, budget, changes } = input;
+    const thread = input.scope.threadId;
+    let snapshot = input.snapshot;
     const staging = `/.hoox-resourcefs-${randomUUID()}`;
     const control = { signal, timeoutMs: this.commandTimeoutMs };
     let initialized = false;
@@ -230,13 +258,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
       if (result.exitCode !== 0) throw new Error("ResourceFS 快照清理结果未知");
       initialized = false;
     };
-    const manifestArgs = async (
-      manifest: SnapshotView & {
-        readonly keep?: readonly number[];
-        readonly batches?: readonly (readonly number[])[];
-      },
-      filename: string,
-    ) => {
+    const manifestArgs = async (manifest: SnapshotView | AssemblyPlan, filename: string) => {
       const body = gzipSync(canonicalJson(manifest));
       if (body.byteLength <= INLINE_MANIFEST_BYTES) {
         return [body.toString("base64"), "-", String(body.byteLength)];
@@ -249,7 +271,9 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     };
 
     try {
-      const probeArgs = input.reuse ? await manifestArgs(view, "probe-plan") : undefined;
+      const probeArgs = input.reuse
+        ? await manifestArgs(snapshotView(snapshot, thread), "probe-plan")
+        : undefined;
       const result = probeArgs
         ? await sandbox
             .command(resourceFilesystemCommand("probe", staging, probeArgs), control)
@@ -260,60 +284,151 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         result?.exitCode === 0 && result.stderr === ""
           ? parseProbe(result.stdout, snapshot.files.length)
           : undefined;
+      const reusable = new Set(probe?.keep);
+      let cached: readonly SnapshotFile[] = snapshot.files.filter((_, index) =>
+        reusable.has(index),
+      );
       if (probe?.current) {
-        await this.assertViewUnchanged(input, view, access);
-        await cleanup();
-        return true;
+        const latest = await this.recheckSnapshot(input, snapshot, access);
+        const retained = retainSnapshot(snapshot, latest);
+        if (sameView(snapshot, retained)) {
+          await cleanup();
+          return { outcome: "ready" };
+        }
+        snapshot = changes.remaining > 0 ? latest : retained;
+        if (changes.remaining > 0) changes.remaining--;
       }
 
-      const batches = planBatches(
-        snapshot.files,
-        new Set(probe?.keep),
-        Math.min(SMALL_FILE_BYTES, budget.bytes),
-        Math.min(PACK_BYTES, budget.bytes),
-      );
       await init();
-      const plan = await manifestArgs(
-        { ...view, keep: probe?.keep ?? [], batches },
-        "assemble-plan",
-      );
-      await this.writeSnapshotBatches(sandbox, staging, snapshot.files, batches, signal, budget);
-      const assembled = await sandbox.command(
-        resourceFilesystemCommand("assemble", staging, plan),
-        control,
-      );
-      if (assembled.exitCode === 75 && probe?.keep.length) {
-        await cleanup();
-        return false;
+      let batchBase = 0;
+      let step = 0;
+      let fromStaging = false;
+      let prune = false;
+      let cold = input.cold;
+      for (;;) {
+        if (prune) {
+          snapshot = retainSnapshot(snapshot, await this.recheckSnapshot(input, snapshot, access));
+        }
+        const existing = new Map(cached.map((file) => [file.path, file]));
+        const keep = snapshot.files.flatMap((file, index) =>
+          sameFile(file, existing.get(file.path)) ? [index] : [],
+        );
+        const batches = planBatches(
+          snapshot.files,
+          new Set(keep),
+          Math.min(SMALL_FILE_BYTES, budget.bytes),
+          Math.min(PACK_BYTES, budget.bytes),
+        );
+        try {
+          await this.writeSnapshotBatches(
+            sandbox,
+            staging,
+            snapshot.files,
+            batches,
+            batchBase,
+            signal,
+            budget,
+          );
+        } catch (error) {
+          assertNotAborted(signal);
+          const latest = await this.recheckSnapshot(input, snapshot, access);
+          const retained = retainSnapshot(snapshot, latest);
+          if (sameView(snapshot, retained)) throw error;
+          batchBase += batches.length;
+          if (changes.remaining > 0) {
+            changes.remaining--;
+            snapshot = latest;
+          } else {
+            const files = retained.files.filter((file) => sameFile(file, existing.get(file.path)));
+            const targets = new Set(files.map(({ path }) => path));
+            snapshot = {
+              files,
+              aliases: retained.aliases.filter(({ target }) => targets.has(target)),
+            };
+            prune = true;
+          }
+          continue;
+        }
+        const plan = await manifestArgs(
+          {
+            ...snapshotView(snapshot, thread),
+            keep,
+            batches,
+            fromStaging,
+            batchBase,
+          },
+          `assemble-plan-${step++}`,
+        );
+        // 最后一次只从上一次已校验的暂存树裁剪，正文包仍须按精确大小完整展开。
+        if (prune && batches.length !== 0) throw new Error("ResourceFS 快照裁剪缺少暂存正文");
+        const commit =
+          prune ||
+          (cold &&
+            sameView(
+              snapshot,
+              retainSnapshot(snapshot, await this.recheckSnapshot(input, snapshot, access)),
+            ));
+        assertNotAborted(signal);
+        const result = await sandbox.command(
+          resourceFilesystemCommand(commit ? "commit" : "assemble", staging, [
+            ...plan,
+            previousRoot,
+          ]),
+          control,
+        );
+        if (result.exitCode === 75 && keep.length > 0) {
+          await cleanup();
+          return { outcome: "drift", snapshot };
+        }
+        if (result.exitCode !== 0) throw new Error("ResourceFS 快照展开、校验或发布失败");
+        if (commit) {
+          initialized = false;
+          // 冷建的实例还未交付给 Run。覆盖合并命令在沙箱内展开正文的窗口。
+          if (cold) {
+            const current = await this.recheckSnapshot(input, snapshot, access);
+            if (!sameView(snapshot, retainSnapshot(snapshot, current))) {
+              return { outcome: "repair", snapshot: current, published: snapshot };
+            }
+          } else {
+            await this.assertAccessUnchanged(access);
+          }
+          return { outcome: "ready" };
+        }
+        const latest = await this.recheckSnapshot(input, snapshot, access);
+        const retained = retainSnapshot(snapshot, latest);
+        if (sameView(snapshot, retained)) {
+          const published = await sandbox.command(
+            resourceFilesystemCommand("publish", staging, [thread, previousRoot]),
+            control,
+          );
+          if (published.exitCode !== 0) throw new Error("ResourceFS 快照发布失败");
+          initialized = false;
+          await this.assertAccessUnchanged(access);
+          return { outcome: "ready" };
+        }
+        cached = snapshot.files;
+        fromStaging = true;
+        cold = false;
+        batchBase += batches.length;
+        prune = changes.remaining === 0;
+        snapshot = prune ? retained : latest;
+        if (!prune) changes.remaining--;
       }
-      if (assembled.exitCode !== 0) throw new Error("ResourceFS 快照展开或校验失败");
-      await this.assertViewUnchanged(input, view, access);
-      assertNotAborted(signal);
-      const published = await sandbox.command(
-        resourceFilesystemCommand("publish", staging, [view.thread, previousRoot]),
-        control,
-      );
-      if (published.exitCode !== 0) throw new Error("ResourceFS 快照发布失败");
-      await this.assertAccessUnchanged(access);
-      await cleanup();
-      return true;
     } catch (error) {
       await cleanup().catch(() => undefined);
       throw error;
     }
   }
 
-  private async assertViewUnchanged(
+  private async recheckSnapshot(
     input: Parameters<SandboxResourceFilesystemMaterializerPort["materialize"]>[0],
-    expected: SnapshotView,
+    expected: Snapshot,
     access: SnapshotAccess,
-  ): Promise<void> {
+  ): Promise<Snapshot> {
     await this.assertAccessUnchanged(access);
-    const latest = await this.buildSnapshot(input.scope, access, input.signal);
-    if (canonicalJson(snapshotView(latest, input.scope.threadId)) !== canonicalJson(expected)) {
-      throw new Error("ResourceFS 物化期间授权文件视图已变化");
-    }
+    const latest = await this.buildSnapshot(input.scope, access, input.signal, expected);
     await this.assertAccessUnchanged(access);
+    return latest;
   }
 
   private async assertAccessUnchanged(expected: SnapshotAccess): Promise<void> {
@@ -335,6 +450,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     staging: string,
     files: readonly SnapshotFile[],
     batches: readonly (readonly number[])[],
+    batchBase: number,
     signal: AbortSignal,
     budget: { bytes: number },
   ): Promise<void> {
@@ -351,7 +467,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
             const body = await loadBatch(selected, signal);
             await this.writeSnapshotFile(
               sandbox,
-              `${staging}/incoming/body-${sequence}`,
+              `${staging}/incoming/body-${batchBase + sequence}`,
               body,
               signal,
               budget,
@@ -450,11 +566,27 @@ rm -f ${quoted.join(" ")}`,
     scope: ExecutionScope,
     access: SnapshotAccess,
     signal: AbortSignal,
+    expected?: Snapshot,
   ): Promise<Snapshot> {
     const aliases = new Map<string, SnapshotAlias>();
     const files = new Map<string, SnapshotFile>();
+    const expectedFiles = new Map(expected?.files.map((file) => [file.path, file]));
+    const deferred = new Map<string, SnapshotFile>();
+    let deferredBytes = 0;
     let optionalBytes = 0;
     let optionalFiles = 0;
+    const admitOptional = (file: SnapshotFile) => {
+      const exceedsCount = optionalFiles >= this.maxFiles;
+      if (exceedsCount || optionalBytes + file.sizeBytes > this.maxTotalBytes) {
+        if (expected !== undefined) return false;
+        throw new Error(
+          exceedsCount ? "ResourceFS 快照文件数量超过上限" : "ResourceFS 快照总字节数超过上限",
+        );
+      }
+      optionalFiles++;
+      optionalBytes += file.sizeBytes;
+      return true;
+    };
     const add = (file: SnapshotFile, required: boolean) => {
       assertSnapshotPath(file.path);
       if (
@@ -462,24 +594,32 @@ rm -f ${quoted.join(" ")}`,
         file.sizeBytes < 0 ||
         file.sizeBytes > this.maxSingleFileBytes
       ) {
+        if (expected !== undefined) return false;
         throw new Error("ResourceFS 快照单文件超过上限");
       }
-      const existing = files.get(file.path);
+      const existing = files.get(file.path) ?? deferred.get(file.path);
       if (existing !== undefined) {
         if (existing.digest !== file.digest || existing.sizeBytes !== file.sizeBytes) {
           throw new Error("ResourceFS 快照路径冲突");
         }
-        return;
+        return true;
       }
       if (!required) {
-        if (optionalFiles >= this.maxFiles) throw new Error("ResourceFS 快照文件数量超过上限");
-        if (optionalBytes + file.sizeBytes > this.maxTotalBytes) {
-          throw new Error("ResourceFS 快照总字节数超过上限");
+        // 复核时给仍有效的旧内容优先保留额度，新内容也只暂存一个快照预算的元数据。
+        if (expected !== undefined && !sameFile(file, expectedFiles.get(file.path))) {
+          if (
+            deferred.size < this.maxFiles &&
+            deferredBytes + file.sizeBytes <= this.maxTotalBytes
+          ) {
+            deferred.set(file.path, file);
+            deferredBytes += file.sizeBytes;
+          }
+          return true;
         }
-        optionalFiles += 1;
-        optionalBytes += file.sizeBytes;
+        if (!admitOptional(file)) return false;
       }
       files.set(file.path, Object.freeze(file));
+      return true;
     };
     const resourceFile = (file: ResourceFilesystemFile, path = file.path): SnapshotFile => ({
       path,
@@ -508,7 +648,7 @@ rm -f ${quoted.join(" ")}`,
           name = historyFilesystemEntryCollisionName(base, ++collision);
         currentNames.add(name);
       }
-      add(resourceFile(file), true);
+      if (!add(resourceFile(file), true)) continue;
       const alias = `${RESOURCE_ROOT}/.thread-files/${scope.threadId}/files/${name}`;
       assertSnapshotPath(alias);
       if (aliases.has(alias) || files.has(alias))
@@ -557,6 +697,9 @@ rm -f ${quoted.join(" ")}`,
         );
       }
     }
+    for (const file of deferred.values()) {
+      if (admitOptional(file)) files.set(file.path, file);
+    }
     return Object.freeze({
       aliases: Object.freeze([...aliases.values()]),
       files: Object.freeze(
@@ -586,7 +729,7 @@ rm -f ${quoted.join(" ")}`,
       const path = `${RESOURCE_ROOT}/skills/${next.join("/")}`;
       if (files.has(path)) throw new Error("E2B Skill 快照路径冲突");
       const resolved = await this.dependencies.skills.resolveFile({ tenantId, segments: next });
-      if (resolved === undefined) throw new Error("E2B Skill 快照文件在枚举后消失");
+      if (resolved === undefined) continue;
       const { source, contentDigest, sizeBytes } = resolved;
       add({
         path,
@@ -603,6 +746,30 @@ rm -f ${quoted.join(" ")}`,
       });
     }
   }
+}
+
+function sameFile(file: SnapshotFile, other: SnapshotFile | undefined): boolean {
+  return file.digest === other?.digest && file.sizeBytes === other.sizeBytes;
+}
+
+function retainSnapshot(previous: Snapshot, latest: Snapshot): Snapshot {
+  const authorized = new Map(latest.files.map((file) => [file.path, file]));
+  const aliases = new Map(latest.aliases.map(({ path, target }) => [path, target]));
+  const files = previous.files.filter((file) => sameFile(file, authorized.get(file.path)));
+  const targets = new Set(files.map(({ path }) => path));
+  return {
+    files,
+    aliases: previous.aliases.filter(
+      ({ path, target }) => aliases.get(path) === target && targets.has(target),
+    ),
+  };
+}
+
+function sameView(snapshot: Snapshot, retained: Snapshot) {
+  return (
+    snapshot.files.length === retained.files.length &&
+    snapshot.aliases.length === retained.aliases.length
+  );
 }
 
 function stableBlob(file: ResourceFilesystemFile): StableBlobRef {

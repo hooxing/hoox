@@ -164,8 +164,8 @@ function action(command: string): string {
 }
 
 function assembly(commands: readonly string[]) {
-  const matched = commands.find((command) => action(command) === "assemble");
-  const encoded = /'([a-zA-Z0-9+/=]+)' '-' '\d+'$/u.exec(matched ?? "")?.[1];
+  const matched = commands.find((command) => ["commit", "assemble"].includes(action(command)));
+  const encoded = /'([a-zA-Z0-9+/=]+)' '-' '\d+' '[0-9:-]+'$/u.exec(matched ?? "")?.[1];
   if (!encoded) throw new Error("缺少测试清单");
   return JSON.parse(gunzipSync(Buffer.from(encoded, "base64")).toString("utf8"));
 }
@@ -273,7 +273,6 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
       "init",
       "assemble",
       "publish",
-      "cleanup",
     ]);
     expect(drift.writes).toHaveLength(1);
   });
@@ -288,14 +287,14 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
         .mockResolvedValue({ ...old, generation: "1" }),
     });
     await expect(materialize(changed)).rejects.toThrow("功能策略已变化");
-    expect(changed.commands.map(action)).toEqual(["init", "assemble", "cleanup"]);
+    expect(changed.commands.map(action)).toEqual(["init", "cleanup"]);
     const failure = harness();
     failure.commandsResult.mockImplementation((kind) => ({
       stdout: kind === "init" ? "-\n" : "",
       stderr: "",
-      exitCode: kind === "publish" ? 1 : 0,
+      exitCode: kind === "commit" ? 1 : 0,
     }));
-    await expect(materialize(failure)).rejects.toThrow("快照发布失败");
+    await expect(materialize(failure)).rejects.toThrow("快照展开、校验或发布失败");
     expect(failure.commands.map(action).at(-1)).toBe("cleanup");
   });
 

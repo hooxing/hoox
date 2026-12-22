@@ -17,6 +17,7 @@ const READ_TOKEN = `hoox_at_${"a".repeat(43)}`;
 const WRITE_TOKEN = `hoox_at_${"b".repeat(43)}`;
 const FULL_TOKEN = `hoox_at_${"c".repeat(43)}`;
 const PUBLISH_TOKEN = `hoox_at_${"d".repeat(43)}`;
+const MODEL_TOKEN = `hoox_at_${"e".repeat(43)}`;
 const UNKNOWN_TOKEN = `hoox_at_${"z".repeat(43)}`;
 const MALFORMED_TOKENS = [
   "hoox_at_short",
@@ -81,6 +82,25 @@ const sampleSubmissionBody = {
   ],
 };
 
+const modelConfiguration = {
+  providerKey: "civic",
+  displayName: "市政咨询模型",
+  baseUrl: "https://model.example.invalid/v1",
+  protocol: "openai-completions" as const,
+  defaultModelId: "model",
+  models: [
+    {
+      id: "model",
+      name: "模型",
+      enabled: true,
+      reasoning: false,
+      input: ["text" as const],
+      contextWindow: 128_000,
+      maxTokens: 2_048,
+    },
+  ],
+};
+
 function createIsolationHarness() {
   let auditSeq = 0;
   let creatorRole: "admin" | "operator" | "viewer" | undefined = "admin";
@@ -102,6 +122,16 @@ function createIsolationHarness() {
         id: "tok_full",
         creatorUserId: "user_admin",
         scopes: ["agent-config:read", "agent-config:write"],
+      },
+    ],
+    [
+      MODEL_TOKEN,
+      {
+        id: "tok_model",
+        creatorUserId: "user_admin",
+        scopes: ["agent-config:read", "agent-config:write"],
+        workspaceId: "tenant_personal",
+        delegatedScopes: ["model-providers:write"],
       },
     ],
     [
@@ -229,6 +259,7 @@ function createIsolationHarness() {
     listAudits: vi.fn(async () => []),
     listUsers: vi.fn(async () => ({ total: 0, items: [] })),
     updateUserStatus: vi.fn(async () => ({})),
+    createModelDraftForCredentialSetup: vi.fn(),
     saveModelConfiguration: vi.fn(async () => ({})),
     saveMemoryConfiguration: vi.fn(async () => ({})),
     saveRuntimeSettingsConfiguration: vi.fn(async () => ({})),
@@ -410,23 +441,9 @@ it("命令行供应商目录不回显既有地址中的访问参数", async () =
         status: "active",
         probeStatus: "healthy",
         configuration: {
-          providerKey: "civic",
-          displayName: "市政咨询模型",
+          ...modelConfiguration,
           baseUrl: `https://model.example.invalid/v1?key=${placeholder}`,
-          protocol: "openai-completions",
           credentialConfigured: true,
-          defaultModelId: "model",
-          models: [
-            {
-              id: "model",
-              name: "模型",
-              enabled: true,
-              reasoning: false,
-              input: ["text"],
-              contextWindow: 128_000,
-              maxTokens: 2_048,
-            },
-          ],
         },
         createdAt: "2026-12-22T00:00:00.000Z",
         updatedAt: "2026-12-22T00:00:00.000Z",
@@ -442,6 +459,73 @@ it("命令行供应商目录不回显既有地址中的访问参数", async () =
     expect(response.body.includes(placeholder)).toBe(false);
     expect(response.json().data.items[0].configuration.baseUrl).toBe(
       "https://model.example.invalid/v1",
+    );
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("模型委托凭据只能创建无密钥草稿，旧凭据无新增权限", async () => {
+  const h = createIsolationHarness();
+  const request = {
+    method: "POST" as const,
+    url: "/v1/admin/control/model-providers/cli-drafts",
+    headers: {
+      authorization: `Bearer ${MODEL_TOKEN}`,
+      "idempotency-key": "draft-civic-model",
+    },
+  };
+  const secret = "provider-placeholder-never-print";
+  try {
+    for (const override of [
+      { apiKey: secret },
+      { reuseCredentialFromRevision: 1 },
+      { baseUrl: `https://model.example.invalid/v1?key=${secret}` },
+      { headers: { Authorization: secret } },
+      { proxyUrl: "https://proxy.example.invalid" },
+    ]) {
+      const response = await h.app.inject({
+        ...request,
+        payload: { ...modelConfiguration, ...override },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.body.includes(secret)).toBe(false);
+    }
+    const oldCredential = await h.app.inject({
+      ...request,
+      headers: { ...request.headers, authorization: `Bearer ${FULL_TOKEN}` },
+      payload: modelConfiguration,
+    });
+    expect(oldCredential.statusCode).toBe(403);
+    const browserOnly = await h.app.inject({
+      ...request,
+      method: "PUT",
+      url: "/v1/admin/control/model-providers/current",
+      payload: { ...modelConfiguration, reuseCredentialFromRevision: 1, expectedGeneration: 1 },
+    });
+    expect(browserOnly.statusCode).toBe(403);
+    expect(h.control.createModelDraftForCredentialSetup).not.toHaveBeenCalled();
+    expect(h.control.saveModelConfiguration).not.toHaveBeenCalled();
+
+    h.control.createModelDraftForCredentialSetup.mockResolvedValueOnce({
+      revision: 1,
+      versionToken: 1,
+      status: "draft",
+      probeStatus: "untested",
+      configuration: { ...modelConfiguration, credentialConfigured: false },
+      createdBy: "user_admin",
+      createdAt: "2026-12-22T00:00:00.000Z",
+      updatedAt: "2026-12-22T00:00:00.000Z",
+    });
+    const created = await h.app.inject({ ...request, payload: modelConfiguration });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().data).toMatchObject({
+      credentialStatus: "pending_credential",
+      configuration: { credentialConfigured: false },
+    });
+    expect(h.control.createModelDraftForCredentialSetup).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ actorUserId: "user_admin" }),
+      modelConfiguration,
     );
   } finally {
     await h.app.close();

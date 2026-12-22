@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import type { TenantId } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
@@ -12,6 +13,8 @@ import {
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
 import type { SkillContentStore, SkillFilesystemCatalog } from "@hoox/skill";
+import { ConcurrencyBudget } from "./concurrency-budget.js";
+import { resourceFilesystemCommand } from "./sandbox-resource-filesystem-program.js";
 import { shellSingleQuote } from "./shell-quote.js";
 
 const RESOURCE_ROOT = "/resources";
@@ -28,6 +31,9 @@ const CHUNK_LEVEL_DIVISOR = 4;
 const DEFAULT_WRITE_ATTEMPTS = 3;
 const DEFAULT_WRITE_CONCURRENCY = 4;
 const DEFAULT_WRITE_ATTEMPT_TIMEOUT_MS = 30_000;
+const SMALL_FILE_BYTES = 64 * 1024;
+const PACK_BYTES = 2 * 1024 * 1024;
+const INLINE_MANIFEST_BYTES = 48 * 1024;
 const MAX_SKILL_DEPTH = 258;
 const CONTROL_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 
@@ -36,6 +42,7 @@ export interface SandboxResourceFilesystemMaterializerPort {
     readonly scope: ExecutionScope;
     readonly sandbox: SandboxHandle;
     readonly signal: AbortSignal;
+    readonly reuse?: boolean;
   }): Promise<void>;
 }
 
@@ -49,6 +56,18 @@ interface SnapshotFile {
 interface SnapshotAlias {
   readonly path: string;
   readonly target: string;
+}
+
+interface Snapshot {
+  readonly files: readonly SnapshotFile[];
+  readonly aliases: readonly SnapshotAlias[];
+}
+
+interface SnapshotView {
+  readonly files: readonly (readonly [string, number, string])[];
+  readonly aliases: readonly (readonly [string, number])[];
+  readonly dirs: readonly string[];
+  readonly thread: string;
 }
 
 interface SnapshotLimits {
@@ -97,6 +116,8 @@ export class ManagedResourceFilesystemSnapshotMaterializer
   private readonly writeAttempts: number;
   private readonly writeConcurrency: number;
   private readonly writeAttemptTimeoutMs: number;
+  private readonly payloadBudget: ConcurrencyBudget;
+  private readonly refreshing = new Map<string, Promise<void>>();
 
   constructor(
     private readonly dependencies: ManagedResourceFilesystemDependencies,
@@ -125,6 +146,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
       DEFAULT_WRITE_CONCURRENCY,
       "写入并发度",
     );
+    this.payloadBudget = new ConcurrencyBudget(this.writeConcurrency, "ResourceFS 写入");
     this.writeAttemptTimeoutMs = positiveLimit(
       limits.writeAttemptTimeoutMs,
       DEFAULT_WRITE_ATTEMPT_TIMEOUT_MS,
@@ -132,65 +154,166 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     );
   }
 
-  async materialize(input: {
-    readonly scope: ExecutionScope;
-    readonly sandbox: SandboxHandle;
-    readonly signal: AbortSignal;
-  }): Promise<void> {
+  async materialize(
+    input: Parameters<SandboxResourceFilesystemMaterializerPort["materialize"]>[0],
+  ) {
+    // Thread Sandbox 租约协调跨 Worker 所有权。同一 Worker 内，清理和 SDK 重试也须先于下一次刷新。
+    const id = input.sandbox.id;
+    const previous = this.refreshing.get(id);
+    const current = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() =>
+      this.refresh(input),
+    );
+    this.refreshing.set(id, current);
+    try {
+      await current;
+    } finally {
+      if (this.refreshing.get(id) === current) this.refreshing.delete(id);
+    }
+  }
+
+  private async refresh(
+    input: Parameters<SandboxResourceFilesystemMaterializerPort["materialize"]>[0],
+  ) {
     assertNotAborted(input.signal);
     const access = await this.dependencies.readAccess();
     const snapshot = await this.buildSnapshot(input.scope, access, input.signal);
     await this.assertAccessUnchanged(access);
-    const staging = `/tmp/hoox-resourcefs-${randomUUID()}`;
-    const directories = snapshotDirectories(
-      [...snapshot.files, ...snapshot.aliases].map((file) => file.path),
-      input.scope.threadId,
-    );
+    const view = snapshotView(snapshot, input.scope.threadId);
+    const budget = { bytes: this.chunkBytes };
+    if (
+      !(await this.stageAndPublish({
+        ...input,
+        snapshot,
+        view,
+        access,
+        budget,
+      }))
+    ) {
+      await this.stageAndPublish({
+        ...input,
+        reuse: false,
+        snapshot,
+        view,
+        access,
+        budget,
+      });
+    }
+  }
+
+  private async stageAndPublish(
+    input: Parameters<SandboxResourceFilesystemMaterializerPort["materialize"]>[0] & {
+      readonly snapshot: Snapshot;
+      readonly view: SnapshotView;
+      readonly access: SnapshotAccess;
+      readonly budget: { bytes: number };
+    },
+  ): Promise<boolean> {
+    const { sandbox, view, signal, access, snapshot, budget } = input;
+    const staging = `/.hoox-resourcefs-${randomUUID()}`;
+    const control = { signal, timeoutMs: this.commandTimeoutMs };
+    let initialized = false;
+    let previousRoot = "-";
+    const init = async () => {
+      if (initialized) return;
+      initialized = true;
+      const result = await sandbox.command(resourceFilesystemCommand("init", staging), control);
+      previousRoot = result.stdout.trim();
+      if (result.exitCode !== 0 || !/^(?:-|[0-9]+:[0-9]+)$/u.test(previousRoot)) {
+        throw new Error("ResourceFS 快照暂存目录创建失败");
+      }
+    };
+    const cleanup = async () => {
+      if (!initialized) return;
+      const result = await sandbox.command(resourceFilesystemCommand("cleanup", staging), {
+        timeoutMs: Math.min(this.commandTimeoutMs, 10_000),
+      });
+      if (result.exitCode !== 0) throw new Error("ResourceFS 快照清理结果未知");
+      initialized = false;
+    };
+    const manifestArgs = async (
+      manifest: SnapshotView & {
+        readonly keep?: readonly number[];
+        readonly batches?: readonly (readonly number[])[];
+      },
+      filename: string,
+    ) => {
+      const body = gzipSync(JSON.stringify(manifest));
+      if (body.byteLength <= INLINE_MANIFEST_BYTES) {
+        return [body.toString("base64"), "-", String(body.byteLength)];
+      }
+      await init();
+      await this.payloadBudget.run(signal, () =>
+        this.writeSnapshotFile(sandbox, `${staging}/incoming/${filename}`, body, signal, budget),
+      );
+      return [filename, sha256(body), String(body.byteLength)];
+    };
+
     try {
-      await input.sandbox.command(
-        `set -eu\nrm -rf -- ${shellSingleQuote(staging)}\nmkdir -p -- ${shellSingleQuote(staging)}`,
-        { signal: input.signal, timeoutMs: this.commandTimeoutMs },
-      );
-      await createDirectories(
-        input.sandbox,
-        staging,
-        directories,
-        input.signal,
-        this.commandTimeoutMs,
-      );
-      await this.writeSnapshotFiles(input.sandbox, staging, snapshot.files, input.signal);
-      await verifyFiles(
-        input.sandbox,
-        staging,
+      const probeArgs = input.reuse ? await manifestArgs(view, "probe-plan") : undefined;
+      const result = probeArgs
+        ? await sandbox
+            .command(resourceFilesystemCommand("probe", staging, probeArgs), control)
+            .catch(() => undefined)
+        : undefined;
+      assertNotAborted(signal);
+      const probe =
+        result?.exitCode === 0 && result.stderr === ""
+          ? parseProbe(result.stdout, snapshot.files.length)
+          : undefined;
+      if (probe?.current) {
+        await this.assertViewUnchanged(input, view, access);
+        await cleanup();
+        return true;
+      }
+
+      const batches = planBatches(
         snapshot.files,
-        input.signal,
-        this.commandTimeoutMs,
+        new Set(probe?.keep),
+        Math.min(SMALL_FILE_BYTES, budget.bytes),
+        Math.min(PACK_BYTES, budget.bytes),
       );
-      await linkSnapshotAliases(
-        input.sandbox,
-        staging,
-        snapshot.aliases,
-        input.signal,
-        this.commandTimeoutMs,
+      await init();
+      const plan = await manifestArgs(
+        { ...view, keep: probe?.keep ?? [], batches },
+        "assemble-plan",
       );
-      await this.assertAccessUnchanged(access);
-      const published = await input.sandbox.command(
-        hardenAndSwapCommand(staging, input.scope.threadId),
-        {
-          signal: input.signal,
-          timeoutMs: this.commandTimeoutMs,
-        },
+      await this.writeSnapshotBatches(sandbox, staging, snapshot.files, batches, signal, budget);
+      const assembled = await sandbox.command(
+        resourceFilesystemCommand("assemble", staging, plan),
+        control,
+      );
+      if (assembled.exitCode === 75 && probe?.keep.length) {
+        await cleanup();
+        return false;
+      }
+      if (assembled.exitCode !== 0) throw new Error("ResourceFS 快照展开或校验失败");
+      await this.assertViewUnchanged(input, view, access);
+      assertNotAborted(signal);
+      const published = await sandbox.command(
+        resourceFilesystemCommand("publish", staging, [view.thread, previousRoot]),
+        control,
       );
       if (published.exitCode !== 0) throw new Error("ResourceFS 快照发布失败");
       await this.assertAccessUnchanged(access);
+      await cleanup();
+      return true;
     } catch (error) {
-      await input.sandbox
-        .command(`rm -rf -- ${shellSingleQuote(staging)}`, {
-          timeoutMs: Math.min(this.commandTimeoutMs, 10_000),
-        })
-        .catch(() => undefined);
+      await cleanup().catch(() => undefined);
       throw error;
     }
+  }
+
+  private async assertViewUnchanged(
+    input: Parameters<SandboxResourceFilesystemMaterializerPort["materialize"]>[0],
+    expected: SnapshotView,
+    access: SnapshotAccess,
+  ): Promise<void> {
+    await this.assertAccessUnchanged(access);
+    const latest = await this.buildSnapshot(input.scope, access, input.signal);
+    if (JSON.stringify(snapshotView(latest, input.scope.threadId)) !== JSON.stringify(expected)) {
+      throw new Error("ResourceFS 物化期间授权文件视图已变化");
+    }
+    await this.assertAccessUnchanged(access);
   }
 
   private async assertAccessUnchanged(expected: SnapshotAccess): Promise<void> {
@@ -207,43 +330,42 @@ export class ManagedResourceFilesystemSnapshotMaterializer
    * 有界并发写出全部快照文件。任一次写入在重试后仍失败就让其余写入自然收尾，再抛出首个失败，
    * 避免清理 staging 之后仍有写入落回远端目录。
    */
-  private async writeSnapshotFiles(
+  private async writeSnapshotBatches(
     sandbox: SandboxHandle,
     staging: string,
     files: readonly SnapshotFile[],
+    batches: readonly (readonly number[])[],
     signal: AbortSignal,
+    budget: { bytes: number },
   ): Promise<void> {
-    const pending = [...files];
-    // 所有写入共享一个可下调的分块预算：任一文件在较小分块上成功后，其余文件直接复用。
-    const budget = { bytes: this.chunkBytes };
-    let failure: unknown;
-    const worker = async () => {
-      for (;;) {
-        if (failure !== undefined) return;
-        assertNotAborted(signal);
-        const file = pending.shift();
-        if (file === undefined) return;
+    let next = 0;
+    let failure: { readonly error: unknown } | undefined;
+    const write = async () => {
+      while (failure === undefined && next < batches.length) {
+        const sequence = next++;
+        const batch = batches[sequence] as readonly number[];
         try {
-          const body = await file.load();
-          if (file.sizeBytes !== body.byteLength || sha256(body) !== file.digest)
-            throw new Error("ResourceFS 快照摘要或大小不匹配");
-          await this.writeSnapshotFile(
-            sandbox,
-            stagingPath(staging, file.path),
-            body,
-            signal,
-            budget,
-          );
+          await this.payloadBudget.run(signal, async () => {
+            if (failure !== undefined) return;
+            const selected = batch.map((index) => files[index] as SnapshotFile);
+            const body = await loadBatch(selected, signal);
+            await this.writeSnapshotFile(
+              sandbox,
+              `${staging}/incoming/body-${sequence}`,
+              body,
+              signal,
+              budget,
+            );
+          });
         } catch (error) {
-          failure ??= error;
-          return;
+          failure ??= { error };
         }
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(this.writeConcurrency, pending.length) }, () => worker()),
+      Array.from({ length: Math.min(this.writeConcurrency, batches.length) }, () => write()),
     );
-    if (failure !== undefined) throw failure;
+    if (failure !== undefined) throw failure.error;
   }
 
   /**
@@ -328,17 +450,18 @@ rm -f ${quoted.join(" ")}`,
     scope: ExecutionScope,
     access: SnapshotAccess,
     signal: AbortSignal,
-  ): Promise<{
-    readonly files: readonly SnapshotFile[];
-    readonly aliases: readonly SnapshotAlias[];
-  }> {
+  ): Promise<Snapshot> {
     const aliases = new Map<string, SnapshotAlias>();
     const files = new Map<string, SnapshotFile>();
     let optionalBytes = 0;
     let optionalFiles = 0;
     const add = (file: SnapshotFile, required: boolean) => {
       assertSnapshotPath(file.path);
-      if (file.sizeBytes > this.maxSingleFileBytes) {
+      if (
+        !Number.isSafeInteger(file.sizeBytes) ||
+        file.sizeBytes < 0 ||
+        file.sizeBytes > this.maxSingleFileBytes
+      ) {
         throw new Error("ResourceFS 快照单文件超过上限");
       }
       const existing = files.get(file.path);
@@ -486,6 +609,105 @@ function stableBlob(file: ResourceFilesystemFile): StableBlobRef {
   return Object.freeze({ kind: "stable" as const, ...file.object });
 }
 
+function snapshotView(snapshot: Snapshot, thread: string): SnapshotView {
+  const paths = [...snapshot.files, ...snapshot.aliases].map(({ path }) => path);
+  const fileSet = new Set(paths);
+  const directories = snapshotDirectories(paths, thread).filter((path) => path !== RESOURCE_ROOT);
+  if (fileSet.size !== paths.length || directories.some((path) => fileSet.has(path))) {
+    throw new Error("ResourceFS 快照路径冲突");
+  }
+  for (const path of directories) assertSnapshotPath(path);
+  const indices = new Map(snapshot.files.map((file, index) => [file.path, index]));
+  const relative = (path: string) => path.slice(RESOURCE_ROOT.length + 1);
+  return {
+    files: snapshot.files.map(({ path, sizeBytes, digest }) => [relative(path), sizeBytes, digest]),
+    aliases: snapshot.aliases.map(({ path, target }) => {
+      const index = indices.get(target);
+      if (index === undefined) throw new Error("ResourceFS 快照别名缺少目标");
+      return [relative(path), index];
+    }),
+    dirs: directories.map(relative),
+    thread,
+  };
+}
+
+function parseProbe(stdout: string, count: number) {
+  const result = /^view:([01]):([01]*)\n?$/u.exec(stdout);
+  if (result === null) return undefined;
+  const [, state, bits] = result;
+  if (bits === undefined || bits.length !== count || (state === "1" && bits.includes("0"))) {
+    return undefined;
+  }
+  const keep: number[] = [];
+  for (let index = 0; index < count; index++) if (bits[index] === "1") keep.push(index);
+  return { current: state === "1", keep };
+}
+
+function planBatches(
+  files: readonly SnapshotFile[],
+  keep: ReadonlySet<number>,
+  smallFileBytes: number,
+  packBytes: number,
+): readonly (readonly number[])[] {
+  const batches: number[][] = [];
+  let small: number[] = [];
+  let bytes = 0;
+  for (const [index, file] of files.entries()) {
+    if (keep.has(index)) continue;
+    if (file.sizeBytes > smallFileBytes || file.sizeBytes > packBytes) {
+      batches.push([index]);
+      continue;
+    }
+    if (bytes + file.sizeBytes > packBytes || small.length === DEFAULT_MAX_FILES) {
+      batches.push(small);
+      small = [];
+      bytes = 0;
+    }
+    small.push(index);
+    bytes += file.sizeBytes;
+  }
+  if (small.length > 0) batches.push(small);
+  return batches;
+}
+
+async function loadCheckedFile(file: SnapshotFile, signal: AbortSignal): Promise<Uint8Array> {
+  assertNotAborted(signal);
+  const bytes = await file.load();
+  if (bytes.byteLength !== file.sizeBytes || sha256(bytes) !== file.digest) {
+    throw new Error("ResourceFS 快照摘要或大小不匹配");
+  }
+  return bytes;
+}
+
+async function loadBatch(files: readonly SnapshotFile[], signal: AbortSignal): Promise<Uint8Array> {
+  const first = files[0];
+  if (first === undefined) throw new Error("ResourceFS 快照分组为空");
+  if (files.length === 1) return await loadCheckedFile(first, signal);
+  const output = Buffer.allocUnsafe(files.reduce((total, file) => total + file.sizeBytes, 0));
+  let index = 0;
+  let offset = 0;
+  let failure: { readonly error: unknown } | undefined;
+  const load = async () => {
+    for (
+      let file = files[index++];
+      file !== undefined && failure === undefined;
+      file = files[index++]
+    ) {
+      const start = offset;
+      offset += file.sizeBytes;
+      try {
+        output.set(await loadCheckedFile(file, signal), start);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  // 每个 2 MiB 包最多并行读取 8 个小对象。所有活跃包和大文件共享 Worker 写入额度。
+  await Promise.all(Array.from({ length: Math.min(files.length, 8) }, () => load()));
+  if (failure !== undefined) throw failure.error;
+  return output;
+}
+
 function snapshotDirectories(paths: readonly string[], threadId: string): readonly string[] {
   if (threadId.length === 0 || threadId.includes("/") || CONTROL_CHARACTER.test(threadId)) {
     throw new Error("ResourceFS Thread ID 无效");
@@ -509,94 +731,6 @@ function snapshotDirectories(paths: readonly string[], threadId: string): readon
   return Object.freeze(
     [...directories].sort((left, right) => left.length - right.length || left.localeCompare(right)),
   );
-}
-
-async function createDirectories(
-  sandbox: SandboxHandle,
-  staging: string,
-  directories: readonly string[],
-  signal: AbortSignal,
-  timeoutMs: number,
-): Promise<void> {
-  for (const chunk of chunks(directories, 48)) {
-    assertNotAborted(signal);
-    const targets = chunk.map((path) => shellSingleQuote(stagingPath(staging, path))).join(" ");
-    await sandbox.command(`mkdir -p -- ${targets}`, { signal, timeoutMs });
-  }
-}
-
-async function linkSnapshotAliases(
-  sandbox: SandboxHandle,
-  staging: string,
-  aliases: readonly SnapshotAlias[],
-  signal: AbortSignal,
-  timeoutMs: number,
-): Promise<void> {
-  for (const chunk of chunks(aliases, 24)) {
-    assertNotAborted(signal);
-    const links = chunk.map(
-      ({ path, target }) =>
-        `ln -- ${shellSingleQuote(stagingPath(staging, target))} ${shellSingleQuote(stagingPath(staging, path))}`,
-    );
-    const result = await sandbox.command(["set -eu", ...links].join("\n"), { signal, timeoutMs });
-    if (result.exitCode !== 0) throw new Error("ResourceFS 快照别名建立失败");
-  }
-}
-
-async function verifyFiles(
-  sandbox: SandboxHandle,
-  staging: string,
-  files: readonly SnapshotFile[],
-  signal: AbortSignal,
-  timeoutMs: number,
-): Promise<void> {
-  for (const chunk of chunks(files, 24)) {
-    assertNotAborted(signal);
-    const checks = chunk.map((file) => {
-      const path = shellSingleQuote(stagingPath(staging, file.path));
-      return `actual=$(sha256sum -- ${path} | cut -d ' ' -f 1); [ "$actual" = ${shellSingleQuote(file.digest)} ] || exit 78`;
-    });
-    const result = await sandbox.command(["set -eu", ...checks].join("\n"), { signal, timeoutMs });
-    if (result.exitCode !== 0) throw new Error("ResourceFS 快照远端摘要校验失败");
-  }
-}
-
-function hardenAndSwapCommand(staging: string, threadId: string): string {
-  const quotedStaging = shellSingleQuote(staging);
-  const previous = `${staging}-previous`;
-  const quotedPrevious = shellSingleQuote(previous);
-  const historyTarget = `${RESOURCE_ROOT}/history`;
-  const threadTarget = `${RESOURCE_ROOT}/.thread-files/${threadId}/files`;
-  return `set -eu
-as_root() {
-  if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n -- "$@"; fi
-}
-as_root rm -rf -- ${quotedPrevious}
-if [ -e ${shellSingleQuote(RESOURCE_ROOT)} ] || [ -L ${shellSingleQuote(RESOURCE_ROOT)} ]; then
-  as_root mv -- ${shellSingleQuote(RESOURCE_ROOT)} ${quotedPrevious}
-fi
-as_root chown -R root:root -- ${quotedStaging}
-as_root find ${quotedStaging} -type d -exec chmod 0555 {} +
-as_root find ${quotedStaging} -type f -exec chmod 0444 {} +
-as_root mv -- ${quotedStaging} ${shellSingleQuote(RESOURCE_ROOT)}
-as_root rm -rf -- ${quotedPrevious}
-ensure_root_link() {
-  link="$1"
-  target="$2"
-  if [ -L "$link" ]; then
-    [ "$(readlink "$link")" = "$target" ] || exit 79
-  elif [ -d "$link" ]; then
-    [ -z "$(find "$link" -mindepth 1 -maxdepth 1 -print -quit)" ] || exit 79
-    as_root rmdir -- "$link"
-    as_root ln -s -- "$target" "$link"
-  elif [ -e "$link" ]; then
-    exit 79
-  else
-    as_root ln -s -- "$target" "$link"
-  fi
-}
-ensure_root_link /history ${shellSingleQuote(historyTarget)}
-ensure_root_link /thread-files ${shellSingleQuote(threadTarget)}`;
 }
 
 interface ChunkWrite {
@@ -632,12 +766,6 @@ function planChunkWrites(
   return writes;
 }
 
-function stagingPath(staging: string, finalPath: string): string {
-  if (finalPath === RESOURCE_ROOT) return staging;
-  assertSnapshotPath(finalPath);
-  return `${staging}${finalPath.slice(RESOURCE_ROOT.length)}`;
-}
-
 function assertSnapshotPath(path: string): void {
   if (
     !path.startsWith(`${RESOURCE_ROOT}/`) ||
@@ -661,13 +789,6 @@ function positiveLimit(value: number | undefined, fallback: number, name: string
 
 function sha256(value: Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function chunks<T>(values: readonly T[], size: number): readonly (readonly T[])[] {
-  const result: T[][] = [];
-  for (let index = 0; index < values.length; index += size)
-    result.push(values.slice(index, index + size));
-  return result;
 }
 
 function assertNotAborted(signal: AbortSignal): void {

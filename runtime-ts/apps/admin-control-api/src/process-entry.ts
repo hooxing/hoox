@@ -62,6 +62,7 @@ const environmentSchema = Object.freeze({
   }),
   DATABASE_SCHEMA: stringEnvironmentField({ maxLength: 63 }),
   ADMIN_CONTROL_IDENTITY_API_URL: urlEnvironmentField({ requiredIn: optional }),
+  ADMIN_WEB_URL: urlEnvironmentField({ requiredIn: optional }),
   API_PUBLIC_ORIGIN: urlEnvironmentField({ requiredIn: optional, protocols: ["https:"] }),
   DEMO_PUBLIC_ORIGIN: urlEnvironmentField({ requiredIn: optional, protocols: ["https:"] }),
   HOOX_DEMO_RELEASE_ID: {
@@ -162,6 +163,7 @@ export interface AdminControlApiProcessConfiguration {
   readonly evaluationPollMs?: number;
   readonly evaluationGlobalConcurrency?: number;
   readonly identityApiUrl?: string;
+  readonly adminWebUrl?: string;
   readonly invitationPublicOrigin?: string;
   readonly demoReleaseId?: string;
   readonly databaseAdminControlRole?: string;
@@ -306,6 +308,18 @@ export function parseAdminControlApiProcessEnvironment(
     )
   )
     throw new TypeError("INVALID:ADMIN_CONTROL_IDENTITY_API_URL");
+  const adminWebUrl =
+    parsed.values.ADMIN_WEB_URL === undefined ? undefined : new URL(parsed.values.ADMIN_WEB_URL);
+  if (
+    adminWebUrl &&
+    (adminWebUrl.search ||
+      adminWebUrl.hash ||
+      !["/", "/admin", "/admin/"].includes(adminWebUrl.pathname) ||
+      (adminWebUrl.protocol === "http:" &&
+        !["127.0.0.1", "[::1]", "localhost"].includes(adminWebUrl.hostname)))
+  )
+    throw new TypeError("INVALID:ADMIN_WEB_URL");
+  if (adminWebUrl?.pathname === "/admin") adminWebUrl.pathname = "/admin/";
   const productionConfiguration =
     parsed.runtimeEnvironment === "production"
       ? createProductionConfiguration({
@@ -353,6 +367,9 @@ export function parseAdminControlApiProcessEnvironment(
     evaluationPollMs: parsed.values.EVALUATION_POLL_MS ?? 1000,
     evaluationGlobalConcurrency: parsed.values.EVALUATION_GLOBAL_CONCURRENCY ?? 8,
     identityApiUrl: parsed.values.ADMIN_CONTROL_IDENTITY_API_URL ?? "http://127.0.0.1:3001",
+    ...(adminWebUrl === undefined
+      ? {}
+      : { adminWebUrl: `${adminWebUrl.origin}${adminWebUrl.pathname}` }),
     ...(invitationPublicOrigin === undefined ? {} : { invitationPublicOrigin }),
     ...(parsed.values.HOOX_DEMO_RELEASE_ID === undefined
       ? {}

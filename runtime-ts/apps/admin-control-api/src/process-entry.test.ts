@@ -89,6 +89,29 @@ function developmentEnvironment(overrides: Record<string, string> = {}): Record<
 }
 
 describe("后台控制 API 进程入口", () => {
+  it.each([
+    ["https://admin.example.invalid", "https://admin.example.invalid/"],
+    ["https://admin.example.invalid:9443/admin", "https://admin.example.invalid:9443/admin/"],
+    ["http://127.0.0.1:4174/admin/", "http://127.0.0.1:4174/admin/"],
+  ])("解析后台网页挂载地址 %s", (configured, expected) => {
+    expect(
+      parseAdminControlApiProcessEnvironment(developmentEnvironment({ ADMIN_WEB_URL: configured }))
+        .adminWebUrl,
+    ).toBe(expected);
+  });
+
+  it.each([
+    "http://admin.example.invalid/",
+    "https://user:placeholder@admin.example.invalid/",
+    "https://admin.example.invalid/admin?query=value",
+    "https://admin.example.invalid/admin#anchor",
+    "https://admin.example.invalid/unrelated",
+  ])("拒绝无效后台网页地址 %s", (configured) => {
+    expect(() =>
+      parseAdminControlApiProcessEnvironment(developmentEnvironment({ ADMIN_WEB_URL: configured })),
+    ).toThrow("INVALID:ADMIN_WEB_URL");
+  });
+
   it.each(["if-none-match", "oss-forbid-overwrite"])(
     "向发布与轨迹存储传递可选 S3 条件写入方式：%s",
     (mode) => {

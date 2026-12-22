@@ -12,23 +12,37 @@ corepack pnpm --filter @hoox/cli... build
 node runtime-ts/packages/cli/dist/hoox.js --help
 ```
 
-CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。构建将同一份 protocol 校验器和 CLI 专用 Tool Router 文件边界打包为独立 ESM 可执行文件；发布目录为 `runtime-ts/packages/cli/dist`，发布包不依赖未发布的私有 workspace 包。可在 CLI 包目录执行 `corepack pnpm pack` 生成安装包，再通过 `npm install -g /path/to/hoox-cli-0.1.5.tgz` 安装；以下示例使用安装后的 `hoox`。
+CLI 的 `bin` 名称是 `hoox`，运行需要 Node.js 20 或更高版本。独立发布包包含可执行文件、源映射、使用说明和许可证。当前从本地 tarball 安装。在仓库根目录构建后执行：
+
+```sh
+npm pack ./runtime-ts/packages/cli/dist
+npm install -g ./hoox-cli-0.1.5.tgz
+hoox --help
+```
+
+从使用 CLI 的项目目录运行下面的命令，为 Claude Code 与 Codex 安装 `hoox-admin` Skill。
+
+```sh
+npx skills@1.12.2 add hooxing/hoox --skill hoox-admin --agent claude-code --agent codex
+```
 
 ## 后台凭据与连接
 
-CLI 访问后台控制面，不访问公开 API。`HOOX_URL` 必须指向后台 API 的 origin，例如 `https://control.example.invalid`；不能包含用户信息、路径、查询或片段。远程地址必须 HTTPS；本机 `localhost`、`127.0.0.1` 和 `[::1]` 可以使用 HTTP，开发默认管理 API 端口为 `3003`。CLI 不自动加载 `.env`。
+CLI 访问后台控制面。地址使用后台 API 的 origin，例如 `https://control.example.invalid`，省略路径、查询、片段与用户信息。远程地址必须使用 HTTPS，本机 `localhost`、`127.0.0.1` 和 `[::1]` 可用 HTTP，开发默认管理 API 端口为 `3003`。CLI 不自动加载 `.env`。
 
-Demo 使用 `HOOX_URL=https://admin.hooxing.cv`（不要添加 `/api` 或 `/v1/admin`），并要求后台「后台访问令牌」（`hoox_at_` 前缀）。Demo 代理只把 CLI 所需的 Agent 配置读取和导入路由交给后台访问令牌校验；不接受公开 API Key、开发固定凭据或后台 JWT 作为该入口的凭据。
+用 `hoox login <后台地址>` 登录并保存当前部署。用 `hoox use <后台地址>` 在已登录的部署间切换。普通命令优先使用 `HOOX_URL`，否则使用已保存的地址。`hoox login` 省略地址时沿用同一顺序，显式指定地址时以参数为准。
+
+Demo 可用 `hoox login https://admin.hooxing.cv`。Demo 代理仅将 CLI 操作目录中配置的路由及 `hoox_at_` 凭据交给后台访问令牌校验。
 
 凭据依次从 `--token-file <file>`、`HOOX_TOKEN` 和当前后台地址的登录凭据读取。文件可以带结尾换行，最大 8192 字节。CLI 避免在命令参数、输出与错误中显示明文凭据。
 
-平台管理员可以运行 `hoox login`，打开终端给出的链接并核对授权码。选择 Agent 配置读取或写入权限后，CLI 取得 8 小时有效的令牌，按后台地址保存在 `~/.hoox-cli`。关闭窗口后可以从终端继续等待。浏览器授权请求在 10 分钟后到期。使用 `--no-browser` 时，CLI 只显示链接。后台的访问令牌列表支持撤销。
+平台管理员在浏览器打开终端给出的链接并核对授权码。选择权限后，CLI 取得 8 小时有效的令牌，按后台 API 地址保存在 `~/.hoox-cli`。关闭窗口后可以从终端继续等待。浏览器授权请求在 10 分钟后到期。使用 `--no-browser` 时，CLI 只显示链接。后台的访问令牌列表支持撤销。后台网页与控制 API 的地址不同时，部署方须按[自托管说明](../operations/production-readiness.md#cli-登录与代理)配置授权页。
 
 无浏览器时，可在后台创建 8 小时令牌，通过标准输入运行 `hoox login --token-stdin`。后台只显示一次手动创建的令牌。可用受保护文件或 CI Secret 传递。在交互式 Bash 中，可以隐藏粘贴内容。
 
 ```bash
 read -rs HOOX_PASTED_TOKEN
-printf '%s' "$HOOX_PASTED_TOKEN" | hoox login --token-stdin
+printf '%s' "$HOOX_PASTED_TOKEN" | hoox login https://control.example.invalid --token-stdin
 unset HOOX_PASTED_TOKEN
 ```
 

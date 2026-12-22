@@ -15,6 +15,7 @@ export const adminCliLogin = {
         code,
         expiresAt: IsoTimestampSchema,
         intervalSeconds: Type.Integer({ minimum: 1, maximum: 10 }),
+        authorizationUrl: Type.String({ minLength: 1, maxLength: 2_048 }),
       },
       strict,
     ),

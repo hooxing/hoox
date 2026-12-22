@@ -1,5 +1,10 @@
 // 此文件由管理 OpenAPI 生成。请运行 pnpm admin:openapi:generate。
-type Schema_49df67c695505b4f = { code: string; expiresAt: string; intervalSeconds: number };
+type Schema_b2064d6537846174 = {
+  code: string;
+  expiresAt: string;
+  intervalSeconds: number;
+  authorizationUrl: string;
+};
 type Schema_df11bc4226f31ae3 = { name: string; expiresAt: string; workspaceId?: string };
 type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
 type Schema_0894b011dca2336d = {
@@ -1273,7 +1278,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: { name: string; proofHash: string };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_49df67c695505b4f };
+    response: { version: "v1"; requestId: string; data: Schema_b2064d6537846174 };
   };
   inspectCliLogin: {
     path: Record<string, never>;

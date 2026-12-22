@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { adminCliLogin } from "@hoox/protocol";
-import { invalidResponse, record } from "./client.js";
+import { controlOrigin, invalidResponse, record } from "./client.js";
 import { CliError } from "./errors.js";
 
 type LoginOptions = {
@@ -52,8 +52,7 @@ export async function login(options: LoginOptions): Promise<{ expiresAt?: string
       started.intervalSeconds > 10
     )
       return invalidResponse();
-    const url = new URL("/admin/access-tokens", options.origin);
-    url.searchParams.set("cli-code", started.code);
+    const url = authorizationPage(started.authorizationUrl, started.code, options.origin);
     options.inform(`浏览器授权链接 ${url.href}\n请确认授权码 ${started.code}`);
     if (options.browser) options.openPage(url);
     let interval = started.intervalSeconds * 1_000;
@@ -118,4 +117,26 @@ export async function login(options: LoginOptions): Promise<{ expiresAt?: string
     );
   }
   return expiresAt === undefined ? {} : { expiresAt };
+}
+
+function authorizationPage(value: unknown, code: string, origin: URL): URL {
+  // 旧服务端未提供授权地址，沿用原先的同源后台路径。
+  const sameOriginPath = `/admin/access-tokens?cli-code=${code}`;
+  if (value === undefined || value === sameOriginPath) return new URL(sameOriginPath, origin);
+  try {
+    if (typeof value !== "string" || value.length > 2_048) return invalidResponse();
+    const url = new URL(value);
+    controlOrigin(url.origin);
+    if (
+      url.username ||
+      url.password ||
+      url.hash ||
+      !["/admin/access-tokens", "/access-tokens"].includes(url.pathname) ||
+      url.search !== `?cli-code=${code}`
+    )
+      return invalidResponse();
+    return url;
+  } catch {
+    return invalidResponse();
+  }
 }

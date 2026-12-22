@@ -5,7 +5,7 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 
 # hoox 后台工作流
 
-1. 确认 `HOOX_URL` 指向目标部署。运行 `hoox login`，由开发者在浏览器核对授权码和授权范围。运行 `hoox auth status --json` 查看当前权限。
+1. 运行 `hoox login <后台 API 地址>`，由开发者在浏览器核对授权码和授权范围。再次使用已登录的其他部署时，运行 `hoox use <后台 API 地址>`。确认当前终端的 `HOOX_URL` 覆盖值与目标一致。运行 `hoox auth status --json` 查看当前权限。
 2. 先读取 `hoox agent list --json` 和目录信息。决定要新建 Definition 还是在现有 Definition 上追加 Revision。按目标编写 `agent.yaml`，选择已批准的模型、工具和 Skill 版本。用 `hoox validate agent.yaml --remote` 校验，再用 `hoox push agent.yaml --json` 创建草稿。
 3. 在 Playground 固定草稿 Revision，用合成输入和获准的 mock 验证。记录 `tenantId`、`runId`、`attemptId` 与 Revision。用评测集固定用例，再运行 `hoox eval start <suiteId> --input launch.json --json`。单批次从 `data.batchId` 取 ID，多批次读取 `data.batchIds`。保存 ID 后可退出，稍后查询或等待。
 4. 在已授权的验证环境发布明确的 Revision。先读取当前 `generation` 和旧版 ID，保存回滚回执。切换已有终端用户在用的入口时，由开发者在后台确认一次。

@@ -215,6 +215,7 @@ export interface AdminControlApiDependencies {
     readonly client: Pick<WebProviderClient, "search" | "extract">;
   };
   readonly demoReleaseId?: string;
+  readonly adminWebUrl?: string;
   readonly accessTokens?: PgAdminAccessTokenRepository;
   readonly identity: IdentityAdminService;
   readonly modelCatalog: PiModelCatalogPort;
@@ -985,7 +986,13 @@ export function createAdminControlApiApp(
     },
   );
   if (dependencies.accessTokens !== undefined) {
-    registerCliLoginRoutes(app, dependencies.accessTokens, requireAdministrator, requireJson);
+    registerCliLoginRoutes(
+      app,
+      dependencies.accessTokens,
+      requireAdministrator,
+      requireJson,
+      dependencies.adminWebUrl,
+    );
     app.get<{
       Querystring: {
         status?: "active" | "expired" | "revoked";

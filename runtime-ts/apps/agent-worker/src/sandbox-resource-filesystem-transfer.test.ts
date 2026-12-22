@@ -5,8 +5,8 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  readFile,
   readdir,
+  readFile,
   rm,
   stat,
   symlink,
@@ -277,6 +277,71 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
     h.sandbox.writeFile.mockImplementation(originalWrite);
     await h.run(true);
     expect(await readFile(h.root + changed.path)).toEqual(other);
+  });
+
+  it("并发刷新等待前一轮完整发布，延迟重放的发布命令失效", async () => {
+    const h = await harness();
+    await h.run();
+    const changed = h.changeFirst();
+    h.clear();
+    const originalCommand = h.sandbox.command.getMockImplementation();
+    if (!originalCommand) throw new Error("测试传输缺少命令接口");
+    const waiting = Promise.withResolvers<string>();
+    const resume = Promise.withResolvers<void>();
+    h.sandbox.command.mockImplementation(async (command, control) => {
+      if (commandAction(command) === "publish") {
+        waiting.resolve(command);
+        await resume.promise;
+      }
+      return await originalCommand(command, control);
+    });
+    const first = h.run(true);
+    const latePublish = await Promise.race([
+      waiting.promise,
+      first.then(() => {
+        throw new Error("测试刷新未发布");
+      }),
+    ]);
+    const second = h.run(true);
+    try {
+      expect(await readFile(h.root + h.first.path)).toEqual(data);
+      await expect(lstat(h.root + changed.path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        h.sandbox.command.mock.calls.filter(([cmd]) => commandAction(cmd) === "probe"),
+      ).toHaveLength(1);
+    } finally {
+      resume.resolve();
+      await Promise.all([first, second]);
+    }
+    expect(
+      h.sandbox.command.mock.calls.filter(([cmd]) => commandAction(cmd) === "probe"),
+    ).toHaveLength(2);
+    expect(h.getBytes).toHaveBeenCalledTimes(1);
+    const stale = await originalCommand(latePublish);
+    expect(stale.stderr).toContain("snapshot preparation superseded");
+    expect(await readFile(h.root + changed.path)).toEqual(other);
+  });
+
+  it("展开后授权文件发生变化时拒绝发布并清理暂存", async () => {
+    const h = await harness();
+    await h.run();
+    const changed = h.changeFirst();
+    h.clear();
+    const originalWrite = h.sandbox.writeFile.getMockImplementation();
+    if (!originalWrite) throw new Error("测试传输缺少写入接口");
+    h.sandbox.writeFile.mockImplementation(async (path, bytes, control) => {
+      await originalWrite(path, bytes, control);
+      h.select([h.empty]);
+    });
+    await expect(h.run(true)).rejects.toThrow("授权文件视图已变化");
+    expect(h.sandbox.command.mock.calls.map(([cmd]) => commandAction(cmd))).not.toContain(
+      "publish",
+    );
+    await expect(lstat(h.root + changed.path)).rejects.toMatchObject({ code: "ENOENT" });
+    h.sandbox.writeFile.mockImplementation(originalWrite);
+    await h.run(true);
+    await expect(lstat(h.root + h.first.path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(join(h.root, "thread-files"))).toEqual(["空.txt"]);
   });
 
   it("上传前拒绝路径穿越和文件占据父目录", async () => {

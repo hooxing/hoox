@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import type { TenantId } from "@hoox/domain";
+import { canonicalJson, type TenantId } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
   type CurrentThreadResourceFilesystemCatalog,
@@ -237,7 +237,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
       },
       filename: string,
     ) => {
-      const body = gzipSync(JSON.stringify(manifest));
+      const body = gzipSync(canonicalJson(manifest));
       if (body.byteLength <= INLINE_MANIFEST_BYTES) {
         return [body.toString("base64"), "-", String(body.byteLength)];
       }
@@ -310,7 +310,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
   ): Promise<void> {
     await this.assertAccessUnchanged(access);
     const latest = await this.buildSnapshot(input.scope, access, input.signal);
-    if (JSON.stringify(snapshotView(latest, input.scope.threadId)) !== JSON.stringify(expected)) {
+    if (canonicalJson(snapshotView(latest, input.scope.threadId)) !== canonicalJson(expected)) {
       throw new Error("ResourceFS 物化期间授权文件视图已变化");
     }
     await this.assertAccessUnchanged(access);

@@ -170,9 +170,10 @@ export async function requireAgentNotBoundToUserApp(client: PoolClient, definiti
     throw new UserAppSettingsError("bound");
 }
 
+/** 调用方先锁 Agent，再锁用户端设置，防止确认后提交前发生改绑。 */
 export async function readEnabledUserAppGeneration(client: PoolClient, definitionId: string) {
   const { rows } = await client.query<{ generation: string }>(
-    "SELECT generation::text FROM user_app_settings WHERE enabled AND agent_definition_id=$1",
+    "SELECT generation::text FROM user_app_settings WHERE enabled AND agent_definition_id=$1 FOR SHARE",
     [definitionId],
   );
   return rows[0]?.generation;

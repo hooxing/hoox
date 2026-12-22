@@ -24,7 +24,9 @@ RUN --network=none HOOX_BUILD_SHA="$HOOX_BUILD_SHA" HOOX_BUILD_TIME="$HOOX_BUILD
   pnpm --filter @hoox/admin-web build:demo
 
 FROM build AS runtime-build
-RUN --network=none pnpm install --offline --prod --frozen-lockfile --force
+# 发布脚本依赖 tsup 等开发工具。运行层保留 build 阶段已经生成的产物。
+RUN --network=none pnpm install --offline --prod --frozen-lockfile --force --ignore-scripts \
+ && node --input-type=module -e 'await import("./runtime-ts/packages/sandbox/dist/index.js")'
 
 FROM node:24.18.0-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
 

@@ -1220,4 +1220,54 @@ describe("生产 Workspace revision 安全下限", () => {
     expect(create).toHaveBeenCalledOnce();
     expect(materialize).toHaveBeenCalledWith({ scope: runScope, sandbox, signal });
   });
+
+  it("Thread 沙箱连接只复用通过刷新校验的视图，失败时退役实例", async () => {
+    const kill = vi.fn(async () => undefined);
+    const sandbox = {
+      id: "sandbox-prior-view",
+      command: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+      runCode: async () => ({ stdout: [], stderr: [] }),
+      readFile: async () => "",
+      writeFile: async () => undefined,
+      pause: async () => undefined,
+      kill,
+    };
+    const connect = vi.fn(async () => sandbox);
+    const materialize = vi.fn(async () => undefined);
+    const registry = new ProviderSandboxSessionRegistry(
+      { providerKey: "e2b", connect } as never,
+      "base",
+      120,
+      90_000,
+      { materialize },
+    );
+    const input = {
+      scope: claim().scope as ExecutionScope,
+      registryId: "registry-prior-view",
+      providerKey: "e2b" as const,
+      providerSandboxId: sandbox.id,
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: true,
+    };
+    await expect(registry.connect(input)).resolves.toMatchObject({ outcome: "ready" });
+    expect(materialize).toHaveBeenCalledWith({
+      scope: input.scope,
+      sandbox,
+      signal: input.signal,
+      reuse: true,
+    });
+    materialize.mockRejectedValue(new Error("视图不能确认"));
+    await expect(registry.connect(input)).resolves.toEqual({ outcome: "not_found" });
+    expect(kill).toHaveBeenCalledWith({ timeoutMs: 90_000, ignoreNotFound: true });
+
+    kill.mockRejectedValue(new Error("释放结果未知"));
+    await expect(registry.connect(input)).resolves.toMatchObject({
+      outcome: "unknown",
+      event: { providerKey: "e2b", sandboxId: sandbox.id },
+    });
+    await expect(registry.connect({ ...input, forCleanup: true })).resolves.toMatchObject({
+      outcome: "ready",
+    });
+    expect(materialize).toHaveBeenCalledTimes(3);
+  });
 });

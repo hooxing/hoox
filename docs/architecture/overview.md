@@ -110,7 +110,7 @@ sequenceDiagram
 - **内置网页工具**：`web_search`、`web_fetch` 在 Worker 通过 `tool-router` 受控执行，不启动沙箱。平台设置实时生效；供应商 Key 使用与模型相同的加密机制和独立绑定；正文不可信，仅持久化受控回执。内置抓取逐跳校验并固定套接字目标 IP，详见[网页工具](../reference/web-tools.md)。
 - **可插拔 Sandbox Provider**：`@hoox/sandbox` 统一适配 `e2b`、`cube`（CubeSandbox）与 `tencent-ags`（腾讯云 AGS），支持后台版本化配置、单供应商切换或按权重分配新实例。已有会话始终绑定创建时的供应商版本，不做跨供应商自动故障转移。
 - **公开 Run 附件**：通过公开接口上传的字节不自动入轮；创建 Run 时按顺序引用 `{resourceId, versionId}`，按同租户、同用户及 Thread 文件可见范围校验。云盘关闭时，首次使用未绑定的上传文件须与 Run 写入原子地提交 Thread 绑定；引用进入最新 user turn，不改变 system/developer prompt。
-- **ResourceFS 路径约定**：沙箱内统一保持 `/history`、`/thread-files` 与 `/resources` 路径（CubeSandbox 通过只读卷按需读取，E2B / 腾讯云 AGS 通过供应商文件 API 物化受控快照）。Sandbox 不持有数据库、对象存储、模型或宿主机通用凭据。
+- **ResourceFS 路径约定**：沙箱内统一保持 `/history`、`/thread-files` 与 `/resources` 路径。CubeSandbox 通过只读卷按需读取。E2B 和腾讯云 AGS 由 Worker 按当前授权构造只读快照，小文件批量传入，大文件分块传入。复用前用 Worker 清单核对沙箱内实际摘要和目录，内容一致时留在原处，视图变化时只传新增或变化的内容，在完整校验后原子替换目录。准备期间的新增文件留到下一轮。文件失权、删除或版本变化时，Worker 有界重做并复用仍有效的暂存内容。目录持续变化时，仅发布已经准备且复核时仍获授权的子集。功能策略变化仍须重新准备。沙箱内校验只决定本地副本能否复用，ResourceFS 字节不会回流为持久来源。Sandbox 不持有数据库、对象存储、模型或宿主机通用凭据。
 
 ## 协作与 Skill 边界
 

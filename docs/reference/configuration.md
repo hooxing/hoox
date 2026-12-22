@@ -229,6 +229,8 @@ corepack pnpm config:check:production
 
 保存配置后点击「验证连接」，通过后选择单供应商或按权重分配，点击「应用分配」。新配置只影响新实例。验证会创建并释放真实沙箱。若配置了 `browserTemplateId`，还会检查 2 GiB 内存规格（虚拟机 `MemTotal` 允许低至 1900 MiB）及 `agent-browser` 与无界面 Chromium 启动情况。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
 
+E2B 和腾讯云 AGS 的 ResourceFS 快照依赖模板提供 Python 3，以及 Linux 对同一文件系统目录的原子交换。使用仓库提供的沙箱镜像可满足模板依赖。刷新失败时 Worker 退役该实例并按工作区恢复规则重新准备。沙箱准备耗时包含现有正文核对、新增内容传输和只读视图切换。
+
 Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
 
 ## 腾讯云 AGS

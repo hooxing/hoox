@@ -574,6 +574,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       creatorUserId: "user_legacy_admin",
       scopes: ["agent-config:read"],
     });
+    expect(authenticated?.delegatedScopes).toBeUndefined();
 
     const localCredential = `hoox_at_${randomBytes(32).toString("base64url")}`;
     const proofHash = createHash("sha256").update(localCredential, "utf8").digest("hex");
@@ -619,6 +620,32 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       workspaceId: "tenant_legacy_admin",
     });
     if (!cliAccess) throw new Error("命令行授权后未签发凭据");
+    expect(cliAccess.delegatedScopes).toBeUndefined();
+    const delegatedCredential = `hoox_at_${randomBytes(32).toString("base64url")}`;
+    const delegatedRequest = await loginRepo.startCliLogin(
+      createHash("sha256").update(delegatedCredential).digest("hex"),
+      "领域发布终端",
+    );
+    expect(
+      await loginRepo.approveCliLogin("user_legacy_admin", delegatedRequest.code, true, undefined, [
+        "skill:publish",
+      ]),
+    ).toBe(false);
+    expect(
+      await loginRepo.approveCliLogin(
+        "user_legacy_admin",
+        delegatedRequest.code,
+        true,
+        "tenant_legacy_admin",
+        ["skill:publish"],
+      ),
+    ).toBe(true);
+    expect(await loginRepo.redeemCliLogin(delegatedCredential)).toMatchObject({
+      status: "authorized",
+    });
+    expect(
+      await loginRepo.authenticate(delegatedCredential, "POST /v1/admin/skill-submissions"),
+    ).toMatchObject({ delegatedScopes: ["skill:publish"], workspaceId: "tenant_legacy_admin" });
     const runtime = env.openPool(env.roles.runtimeRole);
     const playground = new PgPlaygroundRepository(runtime);
     await env.admin.query(

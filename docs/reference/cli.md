@@ -48,6 +48,25 @@ unset HOOX_PASTED_TOKEN
 
 写入权限包含读取。授权时选择个人空间工作流，可在该空间创建 Agent、发布和回滚、试运行、评测，以及读取受审计的运行原文、轨迹与筛查结果。通过工作流创建的 Agent 在发布后仅可从该空间的 API 使用。将它绑定到用户端入口需要在后台确认。8 小时手动凭据也可选择该权限。CLI 读取原文时会提示这可能是终端用户的真实对话。
 
+浏览器授权页单独列出平台 MCP 工具和 Skill 的发布权限。已有凭据沿用签发时的权限，增选权限需要重新登录。运行 `hoox auth status --json` 可查看当前凭据的 `delegatedScopes`。
+
+### 发布 MCP 工具与 Skill
+
+```sh
+hoox tool create --input mcp-draft.json --json
+hoox catalog tools --json
+hoox tool probe draft_example --input generation.json --json
+hoox tool publish draft_example --input generation.json --json
+hoox skill create --input skill-submission.json --json
+hoox skill publish submission_example --input publish-skill.json --json
+```
+
+MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。响应会显示凭据状态。需要认证的 MCP Server 返回 `pending_credential` 时，把 `credentialSetupUrl` 交给开发者，由开发者在后台填写。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。发布回执包含 Agent YAML 可引用的工具版本。
+
+Skill 提交请求包含 `files` 数组，按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。`hoox skill list --json` 可查询发布状态。仅将需要发布的技能文件打进请求。
+
+外部服务密钥由开发者在后台填写。公开 API Key 和 Webhook 密钥仅在后台创建。CLI 输出管理回执、配置状态和受控探测诊断。
+
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。

@@ -10,6 +10,7 @@ import { type AdminControlApiDependencies, createAdminControlApiApp } from "./ap
 
 const base = "/v1/admin/control/external-tools";
 const headers = { authorization: "Bearer test-token", "idempotency-key": "command-1" };
+const cliAuthorization = `Bearer hoox_at_${"a".repeat(43)}`;
 const actorUserId = "user_admin";
 const settings = {
   serverName: "srv",
@@ -121,8 +122,11 @@ function fixture() {
       externalTools: service,
       auth: {
         resolve: async ({ authorization }) =>
-          authorization === headers.authorization ? { userId: userId(actorUserId) } : undefined,
+          authorization === headers.authorization || authorization === cliAuthorization
+            ? { userId: userId(actorUserId) }
+            : undefined,
       },
+      adminWebUrl: "https://web.example.invalid/",
       control: {} as AdminControlApiDependencies["control"],
       identity: {} as AdminControlApiDependencies["identity"],
       modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
@@ -152,6 +156,34 @@ function fixture() {
 }
 
 describe("统一后台外部工具 API", () => {
+  it("命令行只创建无凭据草稿并返回后台填写地址", async () => {
+    const { app, repository } = fixture();
+    const payload = { settings, draftId: draft.draftId, expectedGeneration: 0 };
+    const input = {
+      method: "POST" as const,
+      url: `${base}/mcp-drafts`,
+      headers: { ...headers, authorization: cliAuthorization },
+    };
+    const secret = "external-placeholder-never-print";
+    const rejected = await app.inject({ ...input, payload: { ...payload, credential: secret } });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.body.includes(secret)).toBe(false);
+    expect(repository.createMcpDraft).not.toHaveBeenCalled();
+    repository.createMcpDraft.mockResolvedValueOnce({
+      ...draft,
+      credentialConfigured: false,
+      credential: "write-only-test",
+    });
+    const created = await app.inject({ ...input, payload });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().data).toMatchObject({
+      credentialConfigured: false,
+      credentialStatus: "pending_credential",
+      credentialSetupUrl: "https://web.example.invalid/external-tools?draft=draft_one",
+    });
+    expect(created.body.includes("write-only-test")).toBe(false);
+  });
+
   it("页面的八个端点使用原有方法、路径与响应信封，凭据只写", async () => {
     const { app, repository, preview, lastHandlerTimeout: readTimeout } = fixture();
     const path = `${base}/mcp-drafts/${draft.draftId}`;

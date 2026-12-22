@@ -38,6 +38,7 @@ export const AdminCreateMcpDraftSchema = Type.Object(
   strict,
 );
 export type AdminCreateMcpDraft = Static<typeof AdminCreateMcpDraftSchema>;
+export const CliCreateMcpDraftSchema = Type.Omit(AdminCreateMcpDraftSchema, ["credential"]);
 export const AdminUpdateMcpDraftSchema = Type.Object(
   { settings: AdminMcpDraftSettingsSchema, expectedGeneration },
   strict,
@@ -63,6 +64,8 @@ export const AdminMcpDraftDtoSchema = Type.Object(
     source: Type.Literal("mcp"),
     ...AdminMcpDraftSettingsSchema.properties,
     credentialConfigured: Type.Boolean(),
+    credentialStatus: Type.Optional(Type.Literal("pending_credential")),
+    credentialSetupUrl: Type.Optional(Type.String({ maxLength: 2_048 })),
     generation: expectedGeneration,
     publishedBatchCount: Type.Integer({ minimum: 0 }),
     createdAt: timestamp,

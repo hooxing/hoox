@@ -1327,6 +1327,15 @@ async function tableExists(client: PoolClient, schema: string, table: string): P
   return result.rows[0]?.present === true;
 }
 
+async function hasCliDelegatedScopes(client: PoolClient, schema: string): Promise<boolean> {
+  const result = await client.query<{ present: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_schema=$1 AND table_name=$2 AND column_name='delegated_scopes') AS present`,
+    [schema, adminCliLoginTable],
+  );
+  return result.rows[0]?.present === true;
+}
+
 async function hasAgentEvaluationState(client: PoolClient, schema: string): Promise<boolean> {
   const result = await client.query<{ present: boolean }>(
     `SELECT to_regclass(format('%I.agent_evaluation_suites',$1::text)) IS NOT NULL AS present`,
@@ -3490,7 +3499,11 @@ async function assertAdminControlBoundary(
   if (cliLoginEnabled)
     updatePolicy.set(
       adminCliLoginTable,
-      new Set([...adminCliLoginUpdateColumns, ...(cliWorkflowEnabled ? ["workspace_id"] : [])]),
+      new Set([
+        ...adminCliLoginUpdateColumns,
+        ...(cliWorkflowEnabled ? ["workspace_id"] : []),
+        ...((await hasCliDelegatedScopes(client, context.schema)) ? ["delegated_scopes"] : []),
+      ]),
     );
   if (updatePolicy.size > 0) {
     const updates = await client.query<{
@@ -5431,6 +5444,10 @@ async function grantAdminControlAccess(
        GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.${adminCliLoginTable} TO ${control};
        GRANT UPDATE(${adminCliLoginUpdateColumns.join(",")}) ON TABLE ${schema}.${adminCliLoginTable} TO ${control}`,
     );
+    if (await hasCliDelegatedScopes(client, context.schema))
+      await client.query(
+        `GRANT UPDATE(delegated_scopes) ON ${schema}.${adminCliLoginTable} TO ${control}`,
+      );
   }
   if (await tableExists(client, context.schema, adminCliPlaygroundView)) {
     await client.query(`GRANT UPDATE(workspace_id) ON ${schema}.${adminCliLoginTable} TO ${control};

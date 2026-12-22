@@ -28,6 +28,9 @@ export function createAdminAccessTokenAuthResolver(
             adminAccessToken: {
               id: credential.id,
               scopes: credential.scopes,
+              ...(credential.delegatedScopes === undefined
+                ? {}
+                : { delegatedScopes: credential.delegatedScopes }),
               auditId: credential.auditId,
               route: credential.route,
               ...(credential.workspaceId === undefined

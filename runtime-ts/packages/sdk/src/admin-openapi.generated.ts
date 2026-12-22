@@ -5,8 +5,19 @@ type Schema_b2064d6537846174 = {
   intervalSeconds: number;
   authorizationUrl: string;
 };
-type Schema_df11bc4226f31ae3 = { name: string; expiresAt: string; workspaceId?: string };
+type Schema_46f68b27aa26e445 = {
+  name: string;
+  expiresAt: string;
+  workspaceId?: string;
+  delegatedScopes?: Array<"external-tools:write" | "skill:publish">;
+};
 type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
+type Schema_6aaae58225511bd0 = {
+  code: string;
+  writeAccess: boolean;
+  workspaceId?: string;
+  delegatedScopes?: Array<"external-tools:write" | "skill:publish">;
+};
 type Schema_0894b011dca2336d = {
   version: "v1";
   requestId: string;
@@ -16,10 +27,12 @@ type Schema_0894b011dca2336d = {
     | { status: "expired" }
     | { status: "authorized"; expiresAt: string };
 };
-type Schema_1ea2bf1eb9aee252 = {
-  version: "v1";
-  requestId: string;
-  data: { canRead: boolean; canWrite: boolean; canPublish: boolean; workspaceId?: string };
+type Schema_8ea840411a2af790 = {
+  canRead: boolean;
+  canWrite: boolean;
+  canPublish: boolean;
+  workspaceId?: string;
+  delegatedScopes?: Array<"external-tools:write" | "skill:publish">;
 };
 type Schema_dd06d232d2572c2a = {
   canManage: boolean;
@@ -88,12 +101,12 @@ type Schema_80cb58155caf1872 = {
   requestId: string;
   data: { items: Array<Schema_4f493e00e0fe55b1> };
 };
-type Schema_49986f6567f7b035 = {
+type Schema_496b047ac91898c9 = {
   version: "v1";
   requestId: string;
-  data: { drafts: Array<Schema_5d5e6bc8d024d7a6>; batches: Array<Schema_3482173e2a5b6f7b> };
+  data: { drafts: Array<Schema_1ed8f977fec5622b>; batches: Array<Schema_3482173e2a5b6f7b> };
 };
-type Schema_5d5e6bc8d024d7a6 = {
+type Schema_1ed8f977fec5622b = {
   draftId: string;
   source: "mcp";
   displayName: string;
@@ -104,6 +117,8 @@ type Schema_5d5e6bc8d024d7a6 = {
   sideEffect: "read_only" | "write" | "destructive";
   idempotent: boolean;
   credentialConfigured: boolean;
+  credentialStatus?: "pending_credential";
+  credentialSetupUrl?: string;
   generation: number;
   publishedBatchCount: number;
   createdAt: string;
@@ -1285,12 +1300,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: { code: string };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_df11bc4226f31ae3 };
+    response: { version: "v1"; requestId: string; data: Schema_46f68b27aa26e445 };
   };
   approveCliLogin: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: { code: string; writeAccess: boolean; workspaceId?: string };
+    body: Schema_6aaae58225511bd0;
     query: Record<string, never>;
     response: Schema_9c5905ec93ff7ca9;
   };
@@ -1306,7 +1321,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_1ea2bf1eb9aee252;
+    response: { version: "v1"; requestId: string; data: Schema_8ea840411a2af790 };
   };
   listAgentDefinitions: {
     path: Record<string, never>;
@@ -1394,21 +1409,21 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_49986f6567f7b035;
+    response: Schema_496b047ac91898c9;
   };
   createMcpToolDraft: {
     path: Record<string, never>;
     headers: { "idempotency-key": string };
     body: Schema_1e3b885e953303ec;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_5d5e6bc8d024d7a6 };
+    response: { version: "v1"; requestId: string; data: Schema_1ed8f977fec5622b };
   };
   updateMcpToolDraft: {
     path: { draftId: string };
     headers: { "idempotency-key": string };
     body: { settings: Schema_1d18ff09d9d0f5be; expectedGeneration: number };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_5d5e6bc8d024d7a6 };
+    response: { version: "v1"; requestId: string; data: Schema_1ed8f977fec5622b };
   };
   probeMcpToolDraft: {
     path: { draftId: string };

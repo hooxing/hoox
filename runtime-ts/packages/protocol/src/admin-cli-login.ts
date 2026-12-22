@@ -5,6 +5,13 @@ import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 const strict = { additionalProperties: false } as const;
 const code = Type.String({ pattern: "^[A-HJ-NP-Z2-9]{8}$" });
 const name = Type.String({ minLength: 1, maxLength: 120 });
+export const CLI_DELEGATED_SCOPES = ["external-tools:write", "skill:publish"] as const;
+export type CliDelegatedScope = (typeof CLI_DELEGATED_SCOPES)[number];
+
+export const CliDelegatedScopesSchema = Type.Array(
+  Type.Union(CLI_DELEGATED_SCOPES.map((scope) => Type.Literal(scope))),
+  { maxItems: CLI_DELEGATED_SCOPES.length, uniqueItems: true },
+);
 
 export const adminCliLogin = {
   base: "/v1/admin/control/cli-login",
@@ -23,12 +30,22 @@ export const adminCliLogin = {
   inspect: Type.Object({ code }, strict),
   inspected: successEnvelopeSchema(
     Type.Object(
-      { name, expiresAt: IsoTimestampSchema, workspaceId: Type.Optional(IdSchema) },
+      {
+        name,
+        expiresAt: IsoTimestampSchema,
+        workspaceId: Type.Optional(IdSchema),
+        delegatedScopes: Type.Optional(CliDelegatedScopesSchema),
+      },
       strict,
     ),
   ),
   approve: Type.Object(
-    { code, writeAccess: Type.Boolean(), workspaceId: Type.Optional(IdSchema) },
+    {
+      code,
+      writeAccess: Type.Boolean(),
+      workspaceId: Type.Optional(IdSchema),
+      delegatedScopes: Type.Optional(CliDelegatedScopesSchema),
+    },
     strict,
   ),
   approved: successEnvelopeSchema(Type.Object({ authorized: Type.Literal(true) }, strict)),

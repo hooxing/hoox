@@ -2,7 +2,6 @@ import { userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import type {
   AdminAccessTokenCredential,
-  AdminAccessTokenScope,
   PgAdminAccessTokenRepository,
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
@@ -17,6 +16,7 @@ import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 const READ_TOKEN = `hoox_at_${"a".repeat(43)}`;
 const WRITE_TOKEN = `hoox_at_${"b".repeat(43)}`;
 const FULL_TOKEN = `hoox_at_${"c".repeat(43)}`;
+const PUBLISH_TOKEN = `hoox_at_${"d".repeat(43)}`;
 const UNKNOWN_TOKEN = `hoox_at_${"z".repeat(43)}`;
 const MALFORMED_TOKENS = [
   "hoox_at_short",
@@ -89,7 +89,10 @@ function createIsolationHarness() {
 
   const tokenCatalog = new Map<
     string,
-    { id: string; creatorUserId: string; scopes: readonly AdminAccessTokenScope[] }
+    Pick<
+      AdminAccessTokenCredential,
+      "id" | "creatorUserId" | "scopes" | "workspaceId" | "delegatedScopes"
+    >
   >([
     [READ_TOKEN, { id: "tok_read", creatorUserId: "user_admin", scopes: ["agent-config:read"] }],
     [WRITE_TOKEN, { id: "tok_write", creatorUserId: "user_admin", scopes: ["agent-config:write"] }],
@@ -101,6 +104,16 @@ function createIsolationHarness() {
         scopes: ["agent-config:read", "agent-config:write"],
       },
     ],
+    [
+      PUBLISH_TOKEN,
+      {
+        id: "tok_publish",
+        creatorUserId: "user_admin",
+        scopes: ["agent-config:read", "agent-config:write"],
+        workspaceId: "tenant_personal",
+        delegatedScopes: ["skill:publish"],
+      },
+    ],
   ]);
 
   const authenticate = vi.fn(
@@ -110,9 +123,7 @@ function createIsolationHarness() {
       if (entry === undefined) return undefined;
       auditSeq += 1;
       return {
-        id: entry.id,
-        creatorUserId: entry.creatorUserId,
-        scopes: entry.scopes,
+        ...entry,
         auditId: `audit_${auditSeq}`,
         route,
       };
@@ -145,6 +156,7 @@ function createIsolationHarness() {
     list: listTokens,
     create: createToken,
     revoke: revokeToken,
+    allowsWorkflowObjects: async () => true,
   } as unknown as PgAdminAccessTokenRepository;
 
   const fallback: AuthContextResolver = {
@@ -244,6 +256,12 @@ function createIsolationHarness() {
     read: vi.fn(async () => ({})),
     save: vi.fn(async () => ({})),
   };
+  const integrations = {
+    createKey: vi.fn(),
+    rotateKey: vi.fn(),
+    createWebhook: vi.fn(),
+    rotateWebhook: vi.fn(),
+  };
 
   const controlAccess = {
     resolveRole: vi.fn(async () => creatorRole),
@@ -261,6 +279,9 @@ function createIsolationHarness() {
       control: control as unknown as AdminControlApiDependencies["control"],
       identity: identity as unknown as AdminControlApiDependencies["identity"],
       userApp: userApp as unknown as NonNullable<AdminControlApiDependencies["userApp"]>,
+      integrations: integrations as unknown as NonNullable<
+        AdminControlApiDependencies["integrations"]
+      >,
       branding: branding as unknown as NonNullable<AdminControlApiDependencies["branding"]>,
       modelCatalog: { listProviders: () => [], findModels: () => [] },
       skills: {
@@ -297,6 +318,7 @@ function createIsolationHarness() {
     skillNamespaces,
     control,
     userApp,
+    integrations,
     branding,
     identity,
     controlAccess,
@@ -312,6 +334,68 @@ function createIsolationHarness() {
     },
   };
 }
+
+it("单独授权后允许发布 Skill，每次请求复核角色并记录令牌审计", async () => {
+  const h = createIsolationHarness();
+  const request = (token: string) =>
+    h.app.inject({
+      method: "GET",
+      url: "/v1/admin/skill-submissions",
+      headers: { authorization: `Bearer ${token}` },
+    });
+  try {
+    expect((await request(FULL_TOKEN)).statusCode).toBe(403);
+    expect((await request(PUBLISH_TOKEN)).statusCode).toBe(200);
+    expect(h.publications.list).toHaveBeenCalledExactlyOnceWith({
+      userId: "user_admin",
+      limit: 30,
+    });
+    expect(h.finishUse).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "tok_publish" }),
+      true,
+    );
+    for (const [path, payload] of [
+      ["api-keys", { name: "目录集成", scopes: ["threads:read"] }],
+      ["api-keys/key_example/rotate"],
+      [
+        "webhooks",
+        {
+          name: "运行通知",
+          endpointUrl: "https://hooks.example.invalid/",
+          eventTypes: ["run.succeeded"],
+        },
+      ],
+      ["webhooks/hook_example/rotate-secret"],
+    ] as const) {
+      const response = await h.app.inject({
+        method: "POST",
+        url: `/v1/admin/control/integrations/tenant_personal/${path}`,
+        headers: { authorization: `Bearer ${PUBLISH_TOKEN}` },
+        ...(payload === undefined ? {} : { payload }),
+      });
+      expect(response.statusCode, path).toBe(403);
+    }
+    for (const action of Object.values(h.integrations)) expect(action).not.toHaveBeenCalled();
+    expect(
+      (
+        await h.app.inject({
+          method: "POST",
+          url: "/v1/admin/control/cli-login/approve",
+          headers: { authorization: `Bearer ${PUBLISH_TOKEN}` },
+          payload: { code: "ABCDEFGH", writeAccess: true, delegatedScopes: ["skill:publish"] },
+        })
+      ).statusCode,
+    ).toBe(403);
+    h.setCreatorRole("viewer");
+    expect((await request(PUBLISH_TOKEN)).statusCode).toBe(403);
+    expect(h.finishUse).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "tok_publish" }),
+      false,
+    );
+  } finally {
+    await h.app.close();
+  }
+});
 
 describe("createAdminAccessTokenAuthResolver 路由元数据与失败关闭边界", () => {
   it("缺少可信路由元数据时对有效令牌写拒绝审计且不回退，无效令牌不写 finishUse", async () => {

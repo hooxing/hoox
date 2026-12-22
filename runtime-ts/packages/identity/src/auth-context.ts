@@ -13,6 +13,7 @@ export interface AuthPrincipal {
   readonly adminAccessToken?: Readonly<{
     readonly id: string;
     readonly scopes: readonly ("agent-config:read" | "agent-config:write")[];
+    readonly delegatedScopes?: readonly string[];
     readonly auditId: string;
     readonly route: string;
     readonly workspaceId?: string;

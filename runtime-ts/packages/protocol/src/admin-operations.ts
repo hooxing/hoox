@@ -1,6 +1,16 @@
 import { adminCliLogin } from "./admin-cli-login.js";
+import { Value } from "@sinclair/typebox/value";
 import { evaluationRedesignRoutes } from "./admin-evaluation-redesign.js";
 import { adminRunScreeningPath } from "./admin-run-screening.js";
+import {
+  AdminExternalToolGenerationSchema,
+  AdminUpdateMcpDraftSchema,
+  CliCreateMcpDraftSchema,
+} from "./admin-external-tool.js";
+import {
+  CreateSkillSubmissionRequestSchema,
+  PublishSkillSubmissionRequestSchema,
+} from "./skill-admin.js";
 
 const control = "/v1/admin/control";
 const agents = `${control}/agent-definitions`;
@@ -68,7 +78,7 @@ export const adminOperations = {
   updateMcpToolDraft: operation("PUT", toolDraft, "external-tools:write", keyed),
   probeMcpToolDraft: operation("POST", `${toolDraft}/probe`, "external-tools:write", keyed),
   publishMcpToolDraft: operation("POST", `${toolDraft}/publish`, "external-tools:write", created),
-  listSkillSubmissions: operation("GET", skillSubmissions, "skill:read"),
+  listSkillSubmissions: operation("GET", skillSubmissions, "skill:publish"),
   createSkillSubmission: operation("POST", skillSubmissions, "skill:publish", keyed),
   publishSkillSubmission: operation(
     "POST",
@@ -108,3 +118,17 @@ export const adminOperations = {
   cancelScreeningBatch: operation("POST", `${screeningBatch}/cancel`, "screening:run"),
   getScreeningTrends: operation("GET", `${screeningTenant}/trends`, "screening:read"),
 } as const;
+
+const cliInputSchemas = {
+  createMcpToolDraft: CliCreateMcpDraftSchema,
+  updateMcpToolDraft: AdminUpdateMcpDraftSchema,
+  probeMcpToolDraft: AdminExternalToolGenerationSchema,
+  publishMcpToolDraft: AdminExternalToolGenerationSchema,
+  createSkillSubmission: CreateSkillSubmissionRequestSchema,
+  publishSkillSubmission: PublishSkillSubmissionRequestSchema,
+};
+
+export function validateAdminCliInput(operationId: keyof typeof adminOperations, input: unknown) {
+  if (!Object.hasOwn(cliInputSchemas, operationId)) return true;
+  return Value.Check(cliInputSchemas[operationId as keyof typeof cliInputSchemas], input);
+}

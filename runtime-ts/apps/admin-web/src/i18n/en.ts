@@ -146,6 +146,8 @@ export const en = {
   validDays90: "90 days",
   cliLoginEightHours: "8 hours (default)",
   cliLoginAuthorize: "Authorize the hoox CLI",
+  cliLoginPublishSkills: "Publish platform skills",
+  cliLoginPublishMcpTools: "Register, probe, and publish platform MCP tools",
   cliLoginWorkflowScope:
     "Manage agent versions, trial runs, evaluations, screening, and real run content in your personal workspace",
   cliLoginMatchCode: "Confirm that your terminal is waiting for code {1}.",

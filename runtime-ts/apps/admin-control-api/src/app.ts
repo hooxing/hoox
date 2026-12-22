@@ -53,6 +53,7 @@ import {
   type AgentMetricsQueryDto,
   AgentMetricsQueryDtoSchema,
   AgentMetricsSuccessEnvelopeSchema,
+  CliDelegatedScopesSchema,
   type ModelUsageQueryDto,
   ModelUsageQueryDtoSchema,
   ModelUsageSuccessEnvelopeSchema,
@@ -635,6 +636,9 @@ export function createAdminControlApiApp(
       requireJson,
       idempotencyKey: requireIdempotencyKey,
       responseSchemas,
+      isCliRequest: (request) =>
+        singleHeader(request, "authorization")?.startsWith("Bearer hoox_at_") === true,
+      adminWebUrl: dependencies.adminWebUrl ?? "/admin/",
     });
   }
   if (dependencies.integrations) {
@@ -918,7 +922,10 @@ export function createAdminControlApiApp(
   registerSkillAdminApiRoutes(
     app,
     { auth: dependencies.auth, ...dependencies.skills },
-    { shouldDelegateError: (error) => error instanceof AdminControlApiFailure },
+    {
+      shouldDelegateError: (error) => error instanceof AdminControlApiFailure,
+      resolveActor: async (request) => (await resolvePrincipal(request))?.userId,
+    },
   );
   if (dependencies.skillNamespaces !== undefined) {
     registerSkillNamespaceRoutes(app, {
@@ -958,6 +965,7 @@ export function createAdminControlApiApp(
                 canWrite: Type.Boolean(),
                 canPublish: Type.Boolean(),
                 workspaceId: Type.Optional(IdSchema),
+                delegatedScopes: Type.Optional(CliDelegatedScopesSchema),
               },
               strict,
             ),
@@ -977,11 +985,13 @@ export function createAdminControlApiApp(
       const canWrite =
         roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
       const workspaceId = principal.adminAccessToken?.workspaceId;
+      const delegatedScopes = principal.adminAccessToken?.delegatedScopes;
       return success(request, {
         canRead,
         canWrite,
         canPublish: workspaceId !== undefined || (tokenScopes === undefined && canWrite),
         ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(role !== "admin" || delegatedScopes === undefined ? {} : { delegatedScopes }),
       });
     },
   );
@@ -1529,6 +1539,11 @@ async function resolveAdminPrincipal(
     (entry) => entry.method === request.method && entry.path === path,
   );
   const permission = operation?.permission;
+  const delegatedAllowed =
+    workspaceId !== undefined &&
+    role === "admin" &&
+    permission !== undefined &&
+    token.delegatedScopes?.includes(permission) === true;
   const workflowPermission =
     permission !== undefined &&
     [
@@ -1545,7 +1560,8 @@ async function resolveAdminPrincipal(
     ].includes(permission);
   const workflowAllowed =
     workspaceId !== undefined && role === "admin" && (legacyAllowed || workflowPermission);
-  const scopeAllowed = workspaceId === undefined ? legacyAllowed : workflowAllowed;
+  const scopeAllowed =
+    delegatedAllowed || (workspaceId === undefined ? legacyAllowed : workflowAllowed);
   let authorized = false;
   try {
     if (!scopeAllowed) throw new AdminControlApiFailure("forbidden");

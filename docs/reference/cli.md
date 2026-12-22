@@ -63,7 +63,7 @@ hoox skill publish submission_example --input publish-skill.json --json
 
 MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。响应会显示凭据状态。需要认证的 MCP Server 返回 `pending_credential` 时，把 `credentialSetupUrl` 交给开发者，由开发者在后台填写。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。发布回执包含 Agent YAML 可引用的工具版本。
 
-Skill 提交请求包含 `files` 数组，按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。`hoox skill list --json` 可查询发布状态。仅将需要发布的技能文件打进请求。
+Skill 提交请求包括 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。文件按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。首次发布新 Skill 需要设置 `recommended: true`。`hoox skill list --json` 可查询发布状态。
 
 外部服务密钥由开发者在后台填写。公开 API Key 和 Webhook 密钥仅在后台创建。CLI 输出管理回执、配置状态和受控探测诊断。
 
@@ -76,7 +76,7 @@ hoox user-app status --json
 hoox user-app bind <definitionId> --input binding.json --json
 ```
 
-`model create` 只接受不含密钥的供应商配置，返回 `pending_credential` 和后台填写链接。模型探测仅返回受控诊断，不带出供应商错误正文或密钥。用户端绑定先返回 `pending_confirmation`、目标发布版本和后台确认链接。CLI 不直接切换已有终端用户正在使用的入口。
+`model create` 只接受不含密钥的供应商配置，返回 `pending_credential` 和后台填写链接。模型探测仅返回受控诊断，目录显示的地址省略查询参数。用户端绑定预览返回 `pending_confirmation`、目标 Agent 和后台确认链接，链接固定当前 `generation` 与发布版本。确认后启用用户端并切换入口。
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 

@@ -769,10 +769,14 @@ export function createAdminControlApiApp(
   app.get(
     "/v1/admin/control/model-providers",
     { schema: { response: responseSchemas(ModelProviderRevisionListSuccessEnvelopeSchema) } },
-    async (request) =>
-      success(request, {
-        items: await dependencies.control.listModelProviders(await actor(request)),
-      }),
+    async (request) => {
+      const principal = await resolvePrincipal(request);
+      if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
+      const items = await dependencies.control.listModelProviders(principal.userId);
+      return success(request, {
+        items: principal.adminAccessToken === undefined ? items : items.map(cliModelRevision),
+      });
+    },
   );
   app.get(
     "/v1/admin/control/model-catalog/providers",
@@ -1229,21 +1233,25 @@ function registerProviderActions(
           candidate.revision === request.params.revision,
       );
       if (revision === undefined) throw new AdminControlApiFailure("not_found");
+      const probed = await dependencies.control.probe(mutationContext(request, principal.userId), {
+        kind,
+        revision: revision as typeof revision & {
+          readonly configuration: ModelProviderConfiguration | MemoryProviderConfiguration;
+        },
+        expectedVersionToken: request.body.expectedVersionToken,
+        ...(principal.adminAccessToken === undefined ? {} : { safeDiagnostics: true as const }),
+        ...(kind === "model_provider"
+          ? {}
+          : (request.body as ProbeControlRevisionRequest).reason === undefined
+            ? {}
+            : { reason: (request.body as ProbeControlRevisionRequest).reason as string }),
+      });
+      // 历史网页配置可能在地址查询参数中保存供应商的访问参数。
       return success(
         request,
-        await dependencies.control.probe(mutationContext(request, principal.userId), {
-          kind,
-          revision: revision as typeof revision & {
-            readonly configuration: ModelProviderConfiguration | MemoryProviderConfiguration;
-          },
-          expectedVersionToken: request.body.expectedVersionToken,
-          ...(principal.adminAccessToken === undefined ? {} : { safeDiagnostics: true as const }),
-          ...(kind === "model_provider"
-            ? {}
-            : (request.body as ProbeControlRevisionRequest).reason === undefined
-              ? {}
-              : { reason: (request.body as ProbeControlRevisionRequest).reason as string }),
-        }),
+        kind === "model_provider" && principal.adminAccessToken !== undefined
+          ? cliModelRevision(probed)
+          : probed,
       );
     },
   );
@@ -1283,6 +1291,16 @@ function registerProviderActions(
       );
     },
   );
+}
+
+function cliModelRevision<T extends { readonly configuration: { readonly baseUrl: string } }>(
+  revision: T,
+) {
+  const url = new URL(revision.configuration.baseUrl);
+  return {
+    ...revision,
+    configuration: { ...revision.configuration, baseUrl: `${url.origin}${url.pathname}` },
+  };
 }
 
 function identityDto(configuration: import("@hoox/identity").IdentityConfiguration) {

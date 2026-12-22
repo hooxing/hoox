@@ -15,9 +15,13 @@
 | 动作 | 命令 |
 | --- | --- |
 | 看权限和目录 | `hoox auth status`、`hoox agent list`、`hoox catalog models`、`hoox catalog tools`、`hoox catalog workspaces` |
+| 配置模型 | `hoox model create --input provider.json --json` 创建不含密钥的草稿。将 `credentialSetupUrl` 交给开发者。开发者在后台完成后，用 `hoox catalog models` 取得有效 Revision 和 `versionToken`，再用 `hoox model probe <providerKey> <revision> --input probe.json` 探测。输入字段为 `expectedVersionToken`。 |
+| 发布 MCP 工具 | `hoox tool create --input mcp-draft.json` 接受 `draftId`、`settings` 与 `expectedGeneration: 0`。需要认证时交给开发者填写链接。用 `hoox tool probe <draftId> --input probe.json` 和 `hoox tool publish <draftId> --input publish.json`，请求使用目录中的当前 `generation` 作为 `expectedGeneration`。 |
+| 发布 Skill | `hoox skill create --input submission.json` 需要 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。用 `hoox skill publish <submissionId> --input publish.json`，传当前 `expectedVersionToken`。首次发布需设 `recommended: true`。 |
 | 试跑 | `hoox playground start --input playground.json`，用 `hoox playground status <tenantId> <runId> --wait` 等回执。 |
 | 评测 | `hoox eval create --input suite.json`，接着用 `hoox eval save-cases <suiteId> --input cases.json` 保存合成用例。`hoox eval start <suiteId> --input launch.json --json` 固定 `expectedContentVersion`、目标 Revision 与并发。单批次读取 `data.batchId`，多批次按 `data.batchIds` 逐个执行 `hoox eval status <suiteId> <batchId> --wait`，再用 `hoox eval results <suiteId>` 比较矩阵。 |
 | 发布与回滚 | `hoox agent revisions <definitionId>` 读当前状态。`hoox agent publish <definitionId> <revisionId> --input publish.json`，或给 `rollback` 传当时保存的历史 Revision。`publish.json` 的 `expectedGeneration` 从最新读请求取得。 |
+| 绑定用户端 | 用 `hoox user-app status --json` 查 `generation`，再用 `hoox user-app bind <definitionId> --input binding.json --json` 以 `expectedGeneration` 发起预览。把 `confirmationUrl` 交给开发者确认。 |
 | Run 诊断 | `hoox runs list --input filter.json` 明确指定空间、Agent 和时间窗。`hoox runs get <tenantId> <runId>` 看 Attempt 和失败阶段。`hoox runs content <tenantId> <runId>` 读取原文。轨迹用 `hoox runs trajectory <tenantId> <runId> --query attemptId=<attemptId>`，通过 `cursor` 续页。 |
 | 筛查 | `hoox screening preview --input screening.json` 看样本和估算，`hoox screening start --input screening.json` 启动。用 `hoox screening status <tenantId> <batchId> --wait` 和 `hoox screening results <tenantId> <batchId>` 读结果，`hoox screening trends <tenantId>` 按 Revision 看覆盖率和趋势。 |
 

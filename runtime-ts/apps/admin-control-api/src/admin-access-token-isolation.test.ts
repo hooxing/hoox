@@ -221,7 +221,9 @@ function createIsolationHarness() {
   const control = {
     overview: vi.fn(async () => ({})),
     agentMetrics: vi.fn(async () => []),
-    listModelProviders: vi.fn(async () => []),
+    listModelProviders: vi.fn<AdminControlApiDependencies["control"]["listModelProviders"]>(
+      async () => [],
+    ),
     listMemoryProviders: vi.fn(async () => []),
     listRuntimeSettings: vi.fn(async () => []),
     listAudits: vi.fn(async () => []),
@@ -391,6 +393,55 @@ it("单独授权后允许发布 Skill，每次请求复核角色并记录令牌�
     expect(h.finishUse).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "tok_publish" }),
       false,
+    );
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("命令行供应商目录不回显既有地址中的访问参数", async () => {
+  const h = createIsolationHarness();
+  try {
+    const placeholder = "provider-query-placeholder";
+    h.control.listModelProviders.mockResolvedValueOnce([
+      {
+        revision: 1,
+        versionToken: 1,
+        status: "active",
+        probeStatus: "healthy",
+        configuration: {
+          providerKey: "civic",
+          displayName: "市政咨询模型",
+          baseUrl: `https://model.example.invalid/v1?key=${placeholder}`,
+          protocol: "openai-completions",
+          credentialConfigured: true,
+          defaultModelId: "model",
+          models: [
+            {
+              id: "model",
+              name: "模型",
+              enabled: true,
+              reasoning: false,
+              input: ["text"],
+              contextWindow: 128_000,
+              maxTokens: 2_048,
+            },
+          ],
+        },
+        createdAt: "2026-12-22T00:00:00.000Z",
+        updatedAt: "2026-12-22T00:00:00.000Z",
+        createdBy: "user_admin",
+      },
+    ]);
+    const response = await h.app.inject({
+      method: "GET",
+      url: "/v1/admin/control/model-providers",
+      headers: { authorization: `Bearer ${PUBLISH_TOKEN}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.body.includes(placeholder)).toBe(false);
+    expect(response.json().data.items[0].configuration.baseUrl).toBe(
+      "https://model.example.invalid/v1",
     );
   } finally {
     await h.app.close();

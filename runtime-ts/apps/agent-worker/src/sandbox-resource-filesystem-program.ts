@@ -294,10 +294,11 @@ elif action == "commit":
 elif action == "cold":
     with publication_lock(True):
         initialize()
+        expected = root_identity()
         plan = checked_manifest()
         assemble(plan)
-        publish(plan["thread"], root_identity())
-        if tree.exists() or any(incoming.iterdir()):
+        publish(plan["thread"], expected)
+        if os.path.lexists(tree) or any(incoming.iterdir()):
             remove_tree(stage)
         else:
             incoming.rmdir()

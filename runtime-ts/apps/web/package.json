@@ -18,6 +18,7 @@
     "@hoox/landing-demo": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/sdk": "workspace:*",
+    "@hoox/trajectory": "workspace:*",
     "@hoox/ui-theme": "workspace:*",
     "@hoox/vendor-deepseek-markdown": "workspace:*",
     "docx-preview": "0.4.0",

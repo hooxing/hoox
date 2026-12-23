@@ -1,0 +1,48 @@
+.sample-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+.sample-badge {
+  border: 1px solid currentcolor;
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 12px;
+  opacity: 0.75;
+}
+.sample-unavailable {
+  padding: 48px 24px;
+  text-align: center;
+}
+#sample-notice {
+  position: fixed;
+  z-index: 3000;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--ink-primary);
+  color: var(--surface-card);
+  box-shadow: var(--shadow-popover);
+}
+#sample-notice[hidden] {
+  display: none;
+}
+/* 窄屏页头放不下全部控件：让出示例身份与主题选择，保留语言、标记和两个出口。 */
+@media (max-width: 640px) {
+  .platform-header .platform-operator,
+  .platform-header .platform-theme-toggle {
+    display: none;
+  }
+  .sample-actions {
+    gap: 8px;
+    font-size: 12px;
+  }
+  .sample-badge {
+    padding-inline: 6px;
+  }
+}

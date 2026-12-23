@@ -37,7 +37,7 @@ describe("Demo 持续部署契约", () => {
     const domainValidation = script.indexOf('[[ ! "$domain" =~');
     const bucketValidation = script.indexOf('[[ ! "$bucket" =~');
     const reservedValidation = script.indexOf(
-      "api|v1|app|admin|threads|join|assets|brand|licenses|trajectory",
+      "api|v1|app|admin|admin-demo|threads|join|assets|brand|licenses|trajectory",
     );
     const render = script.indexOf('sed -e "s/@@DOMAIN@@/$domain/g"');
     expect(domainValidation).toBeGreaterThan(0);

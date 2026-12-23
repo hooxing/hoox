@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   applyRobotsOrigin,
@@ -43,6 +43,10 @@ const robots = join(root, "robots.txt");
 const sitemap = join(root, "sitemap.xml");
 const workspace = join(root, "workspace.html");
 const hasWorkspace = existsSync(workspace);
+// 免登录示例后台是独立静态目录，不受用户端开关限制，且不供搜索引擎收录。
+const adminDemo = join(root, "admin-demo");
+const adminDemoIndex = join(adminDemo, "index.html");
+const hasAdminDemo = existsSync(adminDemoIndex);
 const manifest = join(root, "manifest.webmanifest");
 const crawlerFiles = new Set(["/robots.txt", "/sitemap.xml"]);
 
@@ -69,6 +73,13 @@ function resolveRequestPath(url, rootMount) {
     )
       ? workspace
       : undefined;
+  }
+  if (hasAdminDemo && url.pathname.startsWith("/admin-demo/")) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    // 只有页面深链回退到外壳；缺失的构建资源返回 404。
+    return extname(relative) || url.pathname.startsWith("/admin-demo/assets/")
+      ? undefined
+      : adminDemoIndex;
   }
   const isZhLandingPath = url.pathname === "/" || url.pathname === "/index.html";
   const isEnLandingPath =
@@ -120,6 +131,10 @@ const server = createServer(async (request, response) => {
       response.writeHead(308, { Location: `/en/${parsedUrl.search}` }).end();
       return;
     }
+    if (!rootMount && hasAdminDemo && parsedUrl.pathname === "/admin-demo") {
+      response.writeHead(308, { Location: `/admin-demo/${parsedUrl.search}` }).end();
+      return;
+    }
     path = resolveRequestPath(parsedUrl, rootMount);
   } catch {
     response.writeHead(400).end();
@@ -148,6 +163,7 @@ const server = createServer(async (request, response) => {
         : "public, max-age=31536000, immutable",
     "Content-Type": mimeTypes.get(extension) ?? "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
+    ...(path.startsWith(`${adminDemo}${sep}`) && { "X-Robots-Tag": "noindex, nofollow" }),
     ...(hasCompressed && { Vary: "Accept-Encoding" }),
     ...(useCompressed && { "Content-Encoding": "br" }),
   });

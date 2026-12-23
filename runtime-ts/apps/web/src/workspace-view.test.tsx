@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { MAX_ATTACHMENTS_PER_INPUT, MAX_RESOURCE_UPLOAD_BYTES } from "@hoox/protocol/upload-limits";
 import { act, createRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -545,7 +546,7 @@ describe("工作台展示组件", () => {
   });
 
   it.each([
-    ["running", "正在准备任务"],
+    ["running", "正在处理"],
     ["queued", "排队中"],
     ["waiting", "等待你的输入"],
     ["cancelled", "已停止"],
@@ -2118,5 +2119,88 @@ describe("工作台展示组件", () => {
     f404Root.innerHTML = failedThenThinkHtml;
     expect(f404Root.textContent).toContain("思考完成");
     expect(f404Root.querySelector(".tool-activity")).toBeNull();
+  });
+
+  it("超过单个文件上限或数量上限的附件在挂载时就拒绝并说明上限", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const changed: string[][] = [];
+    function Harness() {
+      const [files, setFiles] = useState<readonly File[]>([]);
+      return (
+        <ConversationComposer
+          input=""
+          files={files}
+          disabled={false}
+          onChange={() => undefined}
+          onFilesChange={(next) => {
+            changed.push(next.map((file) => file.name));
+            setFiles(next);
+          }}
+          onSubmit={() => undefined}
+        />
+      );
+    }
+    const choose = async (files: readonly File[]) => {
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+      if (input === null) throw new Error("缺少文件输入框");
+      Object.defineProperty(input, "files", { value: files, configurable: true });
+      await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    };
+    const sized = (name: string, size: number) => {
+      const file = new File(["x"], name);
+      Object.defineProperty(file, "size", { value: size });
+      return file;
+    };
+    try {
+      await act(async () => root.render(<Harness />));
+      await choose([
+        sized("大文件.bin", MAX_RESOURCE_UPLOAD_BYTES + 1),
+        sized("刚好.bin", MAX_RESOURCE_UPLOAD_BYTES),
+      ]);
+      expect(changed.at(-1)).toEqual(["刚好.bin"]);
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "「大文件.bin」超过单个文件 16 MB 的上限，未添加。",
+      );
+      await choose(
+        Array.from({ length: MAX_ATTACHMENTS_PER_INPUT + 1 }, (_, index) =>
+          sized(`附件-${index}.txt`, 1),
+        ),
+      );
+      expect(changed.at(-1)).toHaveLength(MAX_ATTACHMENTS_PER_INPUT);
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "每条消息最多 20 个附件，超出的 2 个未添加。",
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("离线时状态栏说明会自动继续，不显示为失败", () => {
+    const html = renderToStaticMarkup(<RunTimeline run={running} events={[]} offline />);
+    expect(html).toContain("网络已断开，恢复后会自动继续");
+    expect(html).not.toContain("已运行");
+    const settled = renderToStaticMarkup(
+      <RunTimeline run={{ ...running, status: "succeeded" }} events={[]} offline />,
+    );
+    expect(settled).not.toContain("网络已断开");
+  });
+
+  it("停止后的当前回合只保留一处停止说明", () => {
+    const notice = {
+      sequence: 1,
+      role: "runtime" as const,
+      runId: running.id,
+      text: "运行已取消。",
+      createdAt: running.createdAt,
+    };
+    const stopped = { ...running, status: "cancelled" as const };
+    const current = renderToStaticMarkup(
+      <ThreadTranscript messages={[notice]} currentRun={stopped} eventsComplete />,
+    );
+    expect(current).toContain("已停止");
+    expect(current).not.toContain("运行已取消");
+    // 成为历史轮次后仍由持久化通知说明。
+    expect(renderToStaticMarkup(<ThreadTranscript messages={[notice]} />)).toContain("运行已取消");
   });
 });

@@ -25,6 +25,7 @@ import {
   type FileSource,
   MAX_FILE_REFERENCES,
 } from "@hoox/protocol/file-references";
+import { MAX_ATTACHMENTS_PER_INPUT } from "@hoox/protocol/upload-limits";
 import { BrandingFooter, BrandLogo, moduleVisible, useBranding } from "@hoox/ui-theme/branding";
 import {
   AccountAccess,
@@ -64,7 +65,9 @@ import {
 import { recoverLatestRunForNavigation, WorkspaceNavigation } from "./navigation.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
 import { CurrentRunPoll, drainEventPages, loadAllRunEvents } from "./polling.js";
+import { downloadResolvedUrl } from "./download.js";
 import { openResolvedUrl, PopupBlockedError } from "./popup.js";
+import { useOnline } from "./use-online.js";
 import { followRunOutput } from "./run-output.js";
 import {
   clearPendingInviteToken,
@@ -75,6 +78,7 @@ import {
 } from "./site-route.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, isRunRecovering, workspaceReducer } from "./state.js";
+import { buildRunProgress } from "./event-view.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
@@ -384,11 +388,6 @@ type RecoveryUiState = {
   readonly error?: ApiError;
 };
 
-/** Thread 列表由服务端稳定排序；刷新时选择其中第一个活跃会话。 */
-export function chooseInitialThread(threads: readonly Thread[]): string | undefined {
-  return threads.find((thread) => thread.status === "active")?.id;
-}
-
 /** waiting 已由 Worker 持久化为用户输入边界，不能继续短轮询。 */
 export function shouldContinueRunPolling(
   hasMoreEvents: boolean,
@@ -430,19 +429,23 @@ export function AuthenticatedWorkspace({
   apiClient,
   accountProfile,
   onSignOut,
+  initialThreadId,
 }: {
   readonly apiClient: TeamAwareWorkspaceApi;
   readonly accountProfile: AccountProfile;
   readonly onSignOut: () => void;
+  /** 仅用于嵌入式展示页或独立测试夹具指定默认打开的会话；真实工作台入口不传此项。 */
+  readonly initialThreadId?: string;
 }) {
   const { t, text } = useWorkspaceCopy();
   const initialCompact = window.matchMedia(compactWorkspaceMedia).matches;
   const { configuration: branding } = useBranding();
   const [initialLocation] = useState(() => readWorkspaceLocation(window.location));
+  const initialSelectedThreadId = initialLocation.threadId ?? initialThreadId;
   const initialWorkspaceTeamId = initialLocation.teamId;
   const [state, dispatch] = useReducer(workspaceReducer, {
     ...initialWorkspaceState,
-    selectedThreadId: initialLocation.threadId,
+    selectedThreadId: initialSelectedThreadId,
   });
   const [uploadFiles, setUploadFiles] = useState<readonly File[]>([]);
   const [historyFiles, setHistoryFiles] = useState<readonly HistoryFile[]>([]);
@@ -450,6 +453,7 @@ export function AuthenticatedWorkspace({
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<ApiError | undefined>();
+  const online = useOnline();
   const [textPreview, setTextPreview] = useState<ArtifactPreview | undefined>();
   const [filePreview, setFilePreview] = useState<PreviewTarget>();
   const [recoveryUi, setRecoveryUi] = useState<RecoveryUiState | undefined>();
@@ -525,7 +529,7 @@ export function AuthenticatedWorkspace({
   const eventAttemptRef = useRef<string | undefined>(undefined);
   const currentRunPollRef = useRef(new CurrentRunPoll());
   const runReconcileRef = useRef<(() => void) | undefined>(undefined);
-  const [navigation] = useState(() => new WorkspaceNavigation(initialLocation.threadId));
+  const [navigation] = useState(() => new WorkspaceNavigation(initialSelectedThreadId));
   const navigationRef = useRef(navigation);
   const mobileNavigationToggleRef = useRef<HTMLButtonElement>(null);
   const runAreaRef = useRef<HTMLElement>(null);
@@ -534,9 +538,6 @@ export function AuthenticatedWorkspace({
   const followedThreadRef = useRef<string | undefined>(undefined);
   const sendInFlightRef = useRef(false);
   const uploadIdempotencyKeysRef = useRef(new WeakMap<File, string>());
-  const initialSelectionAppliedRef = useRef(
-    initialLocation.threadId !== undefined || initialLocation.teamId !== undefined,
-  );
   const skillCenterApi = useMemo(() => resolveSkillCenterApi(apiClient), [apiClient]);
   const automationCenterApi = useMemo(() => resolveAutomationCenterApi(apiClient), [apiClient]);
   const cloudDriveApi = useMemo(() => resolveCloudDriveApi(apiClient), [apiClient]);
@@ -675,8 +676,6 @@ export function AuthenticatedWorkspace({
         threadListRequests.current.sequence += 1;
         dispatch({ type: "threads", threads: [] });
       }
-      // 用户显式进入新会话时必须保持空白，不能被刷新逻辑自动选回已有任务。
-      initialSelectionAppliedRef.current = true;
       selectThread(threadId, updateLocation);
     },
     [apiClient, selectThread],
@@ -949,17 +948,6 @@ export function AuthenticatedWorkspace({
         // 后台快照可能早于正在发送的新会话，发送结束后会重新读取。
         if (!isCurrent() || (background && sendInFlightRef.current)) return;
         dispatch({ type: "threads", threads });
-        if (!initialSelectionAppliedRef.current) {
-          initialSelectionAppliedRef.current = true;
-          const initialThreadId = chooseInitialThread(threads);
-          if (
-            initialThreadId !== undefined &&
-            expectedNavigation.selectedThreadId === undefined &&
-            navigationRef.current.isCurrent(expectedNavigation)
-          ) {
-            selectThread(initialThreadId, false);
-          }
-        }
         if (!background && navigationRef.current.isCurrent(expectedNavigation)) setError(undefined);
       } catch (reason) {
         if (!background && isCurrent() && navigationRef.current.isCurrent(expectedNavigation)) {
@@ -969,7 +957,7 @@ export function AuthenticatedWorkspace({
         if (isCurrent()) setLoading(false);
       }
     },
-    [activeTeamId, apiClient, selectThread],
+    [activeTeamId, apiClient],
   );
 
   useEffect(() => {
@@ -1360,6 +1348,11 @@ export function AuthenticatedWorkspace({
     };
     const requestReconciliation = () => void poll();
     runReconcileRef.current = requestReconciliation;
+    // 网络恢复后立即对账，不等退避计时器。
+    const resumeAfterOffline = () => {
+      if (!pollingStopped) void poll(true);
+    };
+    window.addEventListener("online", resumeAfterOffline);
     if (apiClient.streamEvents !== undefined) {
       let observedStatus: string | undefined;
       void followRunOutput({
@@ -1422,6 +1415,7 @@ export function AuthenticatedWorkspace({
     void poll();
     return () => {
       stopped = true;
+      window.removeEventListener("online", resumeAfterOffline);
       if (runReconcileRef.current === requestReconciliation) runReconcileRef.current = undefined;
       outputController.abort();
       currentRunPollRef.current.invalidate(pollGeneration);
@@ -1564,9 +1558,13 @@ export function AuthenticatedWorkspace({
       if (
         attachments.length +
           new Set(fileReferences.map((reference) => reference.source.versionId)).size >
-        20
+        MAX_ATTACHMENTS_PER_INPUT
       )
-        throw new ApiError(message("combinedAttachmentLimit"), 400, false);
+        throw new ApiError(
+          message("combinedAttachmentLimit", MAX_ATTACHMENTS_PER_INPUT),
+          400,
+          false,
+        );
       let threadId = state.selectedThreadId;
       if (threadId === undefined) {
         const thread = await apiClient.createThread(deriveThreadTitle(request));
@@ -1578,6 +1576,7 @@ export function AuthenticatedWorkspace({
         expectedNavigation = navigationRef.current.navigate(thread.id);
         currentRunPollRef.current.invalidate();
         dispatch({ type: "select", threadId: thread.id });
+        updateWorkspaceLocation(thread.id, workspaceTenantRef.current);
         setPendingInputs([]);
         threadId = thread.id;
       }
@@ -1590,11 +1589,9 @@ export function AuthenticatedWorkspace({
         fileReferences,
         idempotencyKey(threadId),
       );
-      const createdThread = createdNewThreadId !== undefined;
       createdNewThreadId = undefined;
       if (receipt.disposition !== "rejected") clearSentInput(threadId, request);
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
-      if (createdThread) updateWorkspaceLocation(threadId, workspaceTenantRef.current);
       const run =
         receipt.queuedRun ??
         (receipt.queuedRunId === undefined
@@ -1661,6 +1658,7 @@ export function AuthenticatedWorkspace({
             restoreInputFrom(orphanThreadId, undefined);
             expectedNavigation = navigationRef.current.navigate(undefined);
             dispatch({ type: "select", threadId: undefined });
+            updateWorkspaceLocation(undefined, workspaceTenantRef.current, "replace");
           }
         }
       }
@@ -1813,7 +1811,7 @@ export function AuthenticatedWorkspace({
       setHistoryFiles((current) =>
         current.some(
           (item) => item.resourceId === file.resourceId && item.versionId === file.versionId,
-        ) || current.length + uploadFiles.length >= 20
+        ) || current.length + uploadFiles.length >= MAX_ATTACHMENTS_PER_INPUT
           ? current
           : [...current, file],
       ),
@@ -1825,7 +1823,7 @@ export function AuthenticatedWorkspace({
         setHistoryFiles((current) =>
           current.some(
             (item) => item.resourceId === file.resourceId && item.versionId === file.versionId,
-          ) || current.length + uploadFiles.length >= 20
+          ) || current.length + uploadFiles.length >= MAX_ATTACHMENTS_PER_INPUT
             ? current
             : [...current, file],
         );
@@ -1889,12 +1887,19 @@ export function AuthenticatedWorkspace({
     Object.entries(state.artifactsByRun).find(([, artifacts]) =>
       artifacts.some((artifact) => artifact.id === artifactId),
     )?.[0] ?? state.run?.id;
+  const saveFile = async (resolveUrl: () => Promise<string>, fallbackMessage: Message) => {
+    try {
+      await downloadResolvedUrl(resolveUrl);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason : new ApiError(fallbackMessage, 0, true));
+    }
+  };
   const download = async (artifactId: string) => {
     if (!state.selectedThreadId || !state.run) return;
     const threadId = state.selectedThreadId;
     const runId = artifactRunId(artifactId);
     if (runId === undefined) return;
-    await openArtifact(
+    await saveFile(
       () => apiClient.downloadArtifact(threadId, runId, artifactId),
       message("getDownloadUrlError"),
     );
@@ -1938,7 +1943,9 @@ export function AuthenticatedWorkspace({
     recoveryUi.requestVersion === recoveryNonce
       ? recoveryUi
       : undefined;
-  const visibleError = currentRecovery?.status === "error" ? currentRecovery.error : error;
+  const latestError = currentRecovery?.status === "error" ? currentRecovery.error : error;
+  // 离线时的网络类错误由状态栏的断网提示代替；其他错误照常显示。
+  const visibleError = !online && latestError?.status === 0 ? undefined : latestError;
   const persistedUserOccurrences = new Map<string, number>();
   for (const message of state.threadContext ?? []) {
     if (message.role !== "user") continue;
@@ -1951,6 +1958,11 @@ export function AuthenticatedWorkspace({
     (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
   );
   const recoveringRun = isRunRecovering(state);
+  // 停止状态只保留一处：回合内已显示时收起底部状态栏；有任务清单时状态栏仍承载进度。
+  const stoppedShownInTranscript =
+    state.run?.status === "cancelled" &&
+    state.eventsComplete === true &&
+    buildRunProgress(state.events).todo === undefined;
   const renderedContentVersion = [
     state.artifacts.length,
     state.events.length,
@@ -1972,7 +1984,7 @@ export function AuthenticatedWorkspace({
       runArea.scrollTop = bottom;
   }, [renderedContentVersion, state.selectedThreadId]);
   useLayoutEffect(() => {
-    if (state.selectedThreadId === undefined) return;
+    if (selected?.id === undefined) return;
     const area = runAreaRef.current;
     const content = runContentRef.current;
     if (area === null || content === null || typeof ResizeObserver === "undefined") return;
@@ -1983,7 +1995,84 @@ export function AuthenticatedWorkspace({
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [state.selectedThreadId]);
+  }, [selected?.id]);
+
+  const selectedThreadActiveRun =
+    state.selectedThreadId !== undefined &&
+    ((state.run !== undefined && pollingRunStatuses.has(state.run.status)) ||
+      visiblePendingInputs.length > 0);
+  const isThreadRunning = (thread: Thread, scopeTeamId: string | undefined): boolean =>
+    activeTeamId === scopeTeamId && thread.id === state.selectedThreadId
+      ? selectedThreadActiveRun ||
+        (state.run === undefined &&
+          recoveryUi?.status === "loading" &&
+          thread.hasActiveRun === true)
+      : thread.hasActiveRun === true;
+  const teamHasRunningThread = teamThreads.some((thread) =>
+    isThreadRunning(thread, selectedTeam?.id),
+  );
+  const hasAnyRunningThread =
+    teamHasRunningThread ||
+    visiblePersonalThreads.some((thread) => isThreadRunning(thread, undefined));
+  const hasBackgroundRunningThread =
+    visiblePersonalThreads.some(
+      (thread) =>
+        !(activeTeamId === undefined && thread.id === state.selectedThreadId) &&
+        thread.hasActiveRun === true,
+    ) ||
+    teamThreads.some(
+      (thread) =>
+        !(activeTeamId === selectedTeam?.id && thread.id === state.selectedThreadId) &&
+        thread.hasActiveRun === true,
+    );
+
+  useEffect(() => {
+    if (!hasBackgroundRunningThread || loading) return;
+    let stopped = false;
+    let inFlight = false;
+    const syncRunningThreads = () => {
+      if (stopped || inFlight || document.visibilityState === "hidden" || sendInFlightRef.current)
+        return;
+      inFlight = true;
+      const tasks: Promise<unknown>[] = [refreshThreads(true)];
+      if (apiClient.listThreadsForTenant !== undefined) {
+        if (activeTeamId !== undefined) {
+          tasks.push(
+            apiClient
+              .listThreadsForTenant(undefined)
+              .then((threads) => {
+                if (!stopped) setPersonalThreads(threads);
+              })
+              .catch(() => undefined),
+          );
+        }
+        if (browsedTeamId !== undefined && browsedTeamId !== activeTeamId) {
+          const teamId = browsedTeamId;
+          tasks.push(
+            apiClient
+              .listThreadsForTenant(teamId)
+              .then((threads) => {
+                if (!stopped) setBrowsedTeamThreads({ teamId, threads });
+              })
+              .catch(() => undefined),
+          );
+        }
+      }
+      void Promise.all(tasks).finally(() => {
+        inFlight = false;
+      });
+    };
+    const timer = window.setInterval(syncRunningThreads, externalRunDiscoveryIntervalMs);
+    window.addEventListener("focus", syncRunningThreads);
+    document.addEventListener("visibilitychange", syncRunningThreads);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", syncRunningThreads);
+      document.removeEventListener("visibilitychange", syncRunningThreads);
+    };
+  }, [activeTeamId, apiClient, browsedTeamId, hasBackgroundRunningThread, loading, refreshThreads]);
+
   if (userAppDisabled) {
     return (
       <main className="empty primary" aria-label={t("workspaceDisabled")}>
@@ -2062,6 +2151,7 @@ export function AuthenticatedWorkspace({
             <TeamSidebarSection
               team={selectedTeam}
               taskCount={teamThreads.length}
+              hasRunningThread={teamHasRunningThread}
               expanded={teamSidebarExpanded}
               onToggleExpanded={() => {
                 const next: TeamSidebarExpandPreference = teamSidebarExpanded
@@ -2094,6 +2184,7 @@ export function AuthenticatedWorkspace({
                       selected={
                         activeTeamId === selectedTeam.id && thread.id === state.selectedThreadId
                       }
+                      running={isThreadRunning(thread, selectedTeam.id)}
                       scope="team"
                       actionLoading={actionLoading}
                       onSelect={() => selectWorkspaceThread(selectedTeam.id, thread.id)}
@@ -2124,6 +2215,7 @@ export function AuthenticatedWorkspace({
                   key={thread.id}
                   thread={thread}
                   selected={activeTeamId === undefined && thread.id === state.selectedThreadId}
+                  running={isThreadRunning(thread, undefined)}
                   scope="personal"
                   actionLoading={actionLoading}
                   onSelect={() => selectWorkspaceThread(undefined, thread.id)}
@@ -2179,7 +2271,11 @@ export function AuthenticatedWorkspace({
         <section className="content" aria-label={t("conversationWorkspace")}>
           <button
             ref={mobileNavigationToggleRef}
-            className="mobile-nav-toggle icon-button"
+            className={
+              hasAnyRunningThread
+                ? "mobile-nav-toggle icon-button has-running"
+                : "mobile-nav-toggle icon-button"
+            }
             type="button"
             onClick={() => setNavigationOpen(true)}
             aria-label={t("openConversationNavigation")}
@@ -2300,9 +2396,14 @@ export function AuthenticatedWorkspace({
                   ) : null}
                 </div>
               </section>
-              {state.run && (
+              {state.run && !stoppedShownInTranscript && (
                 <div className="run-progress-dock">
-                  <RunTimeline run={state.run} events={state.events} recovering={recoveringRun} />
+                  <RunTimeline
+                    run={state.run}
+                    events={state.events}
+                    recovering={recoveringRun}
+                    offline={!online}
+                  />
                 </div>
               )}
             </>
@@ -2352,7 +2453,7 @@ export function AuthenticatedWorkspace({
             disabled={actionLoading || referenceDraft.items.length >= MAX_FILE_REFERENCES}
             onClose={() => setFilePreview(undefined)}
             onDownload={() =>
-              void openArtifact(
+              void saveFile(
                 () =>
                   apiClient.downloadArtifact(
                     filePreview.source.threadId,

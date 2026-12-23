@@ -78,6 +78,7 @@ export type Thread = {
   readonly agentDefinitionId?: string;
   readonly title: string;
   readonly status: "active" | "archived";
+  readonly hasActiveRun?: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -102,6 +103,7 @@ export type ScheduledTask = {
   readonly timezone: string;
   readonly rrule?: string;
   readonly status: "active" | "paused" | "completed" | "deleted";
+  readonly executing?: boolean;
   readonly overlapPolicy: "coalesce" | "skip";
   readonly nextRunAt?: string;
   readonly lastRunAt?: string;

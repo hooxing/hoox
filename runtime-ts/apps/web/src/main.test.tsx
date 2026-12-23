@@ -20,7 +20,6 @@ import {
 } from "./api.js";
 import {
   App,
-  chooseInitialThread,
   compactThreadTitle,
   deriveThreadTitle,
   nextExpectedUserOccurrence,
@@ -142,6 +141,16 @@ function mount(
   return { container, root };
 }
 
+function mountAt(
+  path: string,
+  apiClient: AppApi,
+  branding?: BrandConfiguration,
+  withLocaleSwitch = false,
+): { readonly container: HTMLDivElement; readonly root: Root } {
+  window.history.replaceState(null, "", path);
+  return mount(apiClient, branding, withLocaleSwitch);
+}
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.history.replaceState(null, "", "/app");
@@ -208,7 +217,7 @@ describe("Agent 工作台恢复接入", () => {
         return endedRun;
       }),
     });
-    const { container } = mount(api);
+    const { container } = mountAt(`/app/threads/${activeThread.id}`, api);
     await settle();
     expect(container.querySelector(".run-failure-notice button")).toBeNull();
     ended = true;
@@ -239,11 +248,11 @@ describe("Agent 工作台恢复接入", () => {
       dissolveTeam: vi.fn(),
       forkThread: vi.fn(async () => thread("published_brand")),
     });
-    const baseline = mount(apiClient);
+    const baseline = mountAt(`/app/threads/${personalThread.id}`, apiClient);
     await settle();
     expect(baseline.container.querySelector(".inline-artifact-delivery")).not.toBeNull();
     expect(baseline.container.textContent).toContain("发布到团队");
-    const hidden = mount(apiClient, {
+    const hidden = mountAt(`/app/threads/${personalThread.id}`, apiClient, {
       ...DEFAULT_BRANDING,
       hiddenModules: ["artifacts"],
     });
@@ -366,7 +375,8 @@ describe("Agent 工作台恢复接入", () => {
       createdAt: queuedRun.createdAt,
       updatedAt: queuedRun.updatedAt,
     }));
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${active.id}`,
       apiFixture({ listThreads: async () => [active], submitThreadInput }),
     );
     await settle();
@@ -403,7 +413,8 @@ describe("Agent 工作台恢复接入", () => {
       }
       return [{ ...textArtifact(), id: `artifact_${runId}`, name: `${runId}.txt` }];
     });
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${active.id}`,
       apiFixture({
         listThreads: async () => [active],
         listThreadContext: async () =>
@@ -443,7 +454,8 @@ describe("Agent 工作台恢复接入", () => {
       selection: { kind: "page", page: 2 },
     };
     const readArtifactContent = vi.fn(async () => new Promise<ArrayBuffer>(() => {}));
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${active.id}`,
       apiFixture({
         listThreads: async () => [active],
         listThreadContext: async () => [
@@ -472,7 +484,7 @@ describe("Agent 工作台恢复接入", () => {
   it("重新挂载工作台恢复当前会话文字草稿，成功发送后不再恢复", async () => {
     const selected = thread("draft_restore");
     const apiClient = apiFixture({ listThreads: async () => [selected] });
-    const first = mount(apiClient);
+    const first = mountAt(`/app/threads/${selected.id}`, apiClient);
     await settle();
     const input = first.container.querySelector("textarea");
     act(() => {
@@ -579,7 +591,8 @@ describe("Agent 工作台恢复接入", () => {
     );
     try {
       const active = run("run_scroll", "thread_scroll");
-      const { container } = mount(
+      const { container } = mountAt(
+        `/app/threads/${active.threadId}`,
         apiFixture({
           listThreads: vi.fn(async () => [thread(active.threadId)]),
           listLatestRuns: vi.fn(async () => [active]),
@@ -646,7 +659,7 @@ describe("Agent 工作台恢复接入", () => {
         return "settled" as const;
       }),
     });
-    const { container, root } = mount(api, undefined, true);
+    const { container, root } = mountAt(`/app/threads/${active.threadId}`, api, undefined, true);
     await waitForAssertion(() => expect(container.textContent).toContain("不等待附件的文字"));
     act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
     act(() =>
@@ -702,7 +715,7 @@ describe("Agent 工作台恢复接入", () => {
         },
       ),
     });
-    const { container } = mount(api);
+    const { container } = mountAt(`/app/threads/${active.id}`, api);
     await settle();
     expect(listArtifacts).toHaveBeenCalledTimes(1);
     expect(container.querySelector(".inline-artifact-delivery")).toBeNull();
@@ -750,7 +763,7 @@ describe("Agent 工作台恢复接入", () => {
           throw unrelated;
         }),
       });
-      const { container } = mount(api, undefined, true);
+      const { container } = mountAt(`/app/threads/${active.threadId}`, api, undefined, true);
       await settle();
       await act(async () => vi.advanceTimersByTimeAsync(3000));
       expect(container.textContent).not.toContain(disconnected.message);
@@ -843,7 +856,8 @@ describe("Agent 工作台恢复接入", () => {
   it("工作台打开云盘弹窗后按 Escape 关闭并将焦点归还云盘按钮，且不误关下层预览", async () => {
     const active = thread("thread_cloud_esc");
     const latest = run("run_cloud_esc", active.id);
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${active.id}`,
       apiFixture({
         listThreads: vi.fn(async () => [active]),
         listLatestRuns: vi.fn(async () => [latest]),
@@ -902,7 +916,8 @@ describe("Agent 工作台恢复接入", () => {
   it("单个团队发布到团队时先确认可见范围、包含内容与删除路径，取消不发布", async () => {
     const personalThread = thread("personal_task");
     const forkThread = vi.fn(async () => thread("published_task"));
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${personalThread.id}`,
       apiFixture({
         listThreads: async () => [personalThread],
         forkThread,
@@ -948,7 +963,8 @@ describe("Agent 工作台恢复接入", () => {
   it("多个团队发布到团队通过下拉选择目标并按角色实时说明删除权限，取消不创建分支", async () => {
     const personalThread = thread("personal_task");
     const forkThread = vi.fn(async () => thread("published_task"));
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${personalThread.id}`,
       apiFixture({
         listThreads: async () => [personalThread],
         forkThread,
@@ -1023,7 +1039,7 @@ describe("Agent 工作台恢复接入", () => {
       removeTeamMember: vi.fn(async () => undefined),
       dissolveTeam: vi.fn(async () => undefined),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${personalThread.id}`, apiClient);
 
     await settle();
 
@@ -1655,7 +1671,7 @@ describe("Agent 工作台恢复接入", () => {
         ],
       })),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${selectedThread.id}`, apiClient);
     await settle();
 
     expect(getRun).toHaveBeenCalledTimes(1);
@@ -1668,7 +1684,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     await settle();
     expect(container.textContent).not.toContain("正在恢复");
-    expect(container.querySelector(".run-progress-primary")?.textContent).toContain("正在准备任务");
+    expect(container.querySelector(".run-progress-primary")?.textContent).toContain("正在处理");
     latest = { ...latest, status: "cancelled" };
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     expect(container.textContent).toContain("已停止");
@@ -1690,7 +1706,7 @@ describe("Agent 工作台恢复接入", () => {
       getRun,
       listThreadContext: vi.fn(async () => []),
     });
-    mount(apiClient);
+    mountAt(`/app/threads/${selectedThread.id}`, apiClient);
     await settle();
 
     latestRun = scheduledRun;
@@ -1871,7 +1887,7 @@ describe("Agent 工作台恢复接入", () => {
       submitThreadInput,
       previewHistoryFile,
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${active.id}`, apiClient);
     await settle();
 
     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
@@ -1963,7 +1979,7 @@ describe("Agent 工作台恢复接入", () => {
       })),
       submitThreadInput,
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${active.id}`, apiClient);
     await settle();
 
     const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
@@ -2012,7 +2028,7 @@ describe("Agent 工作台恢复接入", () => {
       listLatestRuns: vi.fn(async () => [latest]),
       getRun: vi.fn(async () => latest),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${active.id}`, apiClient);
 
     await settle();
 
@@ -2042,7 +2058,7 @@ describe("Agent 工作台恢复接入", () => {
         return request.promise;
       }),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${first.id}`, apiClient);
 
     await settle();
     expect(recoveries).toHaveLength(1);
@@ -2113,7 +2129,7 @@ describe("Agent 工作台恢复接入", () => {
         ],
       })),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${first.id}`, apiClient);
     await settle();
     expect(container.textContent).toContain("正在生成文件");
     await act(async () => vi.advanceTimersByTimeAsync(1_200));
@@ -2188,7 +2204,8 @@ describe("Agent 工作台恢复接入", () => {
       .fn()
       .mockResolvedValueOnce([])
       .mockRejectedValue(new ApiError("任务不存在", 404, false));
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${selected.id}`,
       apiFixture({ listThreads: vi.fn(async () => [selected]), listLatestRuns }),
     );
     await settle();
@@ -2200,7 +2217,8 @@ describe("Agent 工作台恢复接入", () => {
 
   it("对话历史读取不隐藏非资源缺失的 404", async () => {
     const selected = thread("thread_context_route_error");
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${selected.id}`,
       apiFixture({
         listThreads: async () => [selected],
         listThreadContext: async () => {
@@ -2220,7 +2238,8 @@ describe("Agent 工作台恢复接入", () => {
       .fn()
       .mockRejectedValueOnce(new ApiError("运行读取失败", 500, true))
       .mockResolvedValue(live);
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${selected.id}`,
       apiFixture({
         listThreads: vi.fn(async () => [selected]),
         listLatestRuns: vi.fn(async () => [live]),
@@ -2257,7 +2276,7 @@ describe("Agent 工作台恢复接入", () => {
       submitThreadInput: vi.fn(async () => receipt),
       getThreadInputReceipt,
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${selected.id}`, apiClient);
     await settle();
     const textarea = container.querySelector<HTMLTextAreaElement>(".composer textarea");
     if (textarea === null) throw new Error("未找到输入框");
@@ -2294,7 +2313,8 @@ describe("Agent 工作台恢复接入", () => {
       updatedAt: selected.updatedAt,
     };
     const submitThreadInput = vi.fn(async () => receipt);
-    const { container } = mount(
+    const { container } = mountAt(
+      `/app/threads/${selected.id}`,
       apiFixture({
         listThreads: async () => [selected],
         listLatestRuns: async () => [live],
@@ -2348,7 +2368,7 @@ describe("Agent 工作台恢复接入", () => {
       submitThreadInput: vi.fn(async () => queuedReceipt(newRun)),
       getRun: vi.fn(async () => newRun),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${selectedThread.id}`, apiClient);
     await settle();
     expect(apiClient.listLatestRuns).toHaveBeenCalledWith(selectedThread.id, 1);
 
@@ -2397,7 +2417,7 @@ describe("Agent 工作台恢复接入", () => {
       listArtifacts: vi.fn(async () => [textArtifact()]),
       previewArtifact: vi.fn(async () => ({ kind: "text" as const, text: payload })),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${selectedThread.id}`, apiClient);
     await settle();
     const preview = container.querySelector<HTMLButtonElement>("[aria-label='预览 report.txt']");
     if (preview === null) throw new Error("未渲染纯文本预览按钮");
@@ -2409,9 +2429,285 @@ describe("Agent 工作台恢复接入", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("初始选择策略跳过归档 Thread，并在无活跃 Thread 时保持空选择", () => {
-    expect(chooseInitialThread([thread("archived", "archived"), thread("active")])).toBe("active");
-    expect(chooseInitialThread([thread("archived", "archived")])).toBeUndefined();
+  it("打开根路径 / 或 /app 时即使已有历史会话也显示空白新会话，提交输入后才创建并跳转", async () => {
+    const existing = thread("thread_existing_history");
+    const created = thread("thread_new_from_root");
+    const createdRun = run("run_new_from_root", created.id);
+    const listLatestRuns = vi.fn(async () => []);
+    const createThread = vi.fn(async () => created);
+    const apiClient = apiFixture({
+      listThreads: vi.fn(async () => [existing]),
+      listLatestRuns,
+      createThread,
+      submitThreadInput: vi.fn(async () => queuedReceipt(createdRun)),
+      getRun: vi.fn(async () => createdRun),
+      getPublicUserApp: vi.fn(async () => ({
+        status: "enabled" as const,
+        agent: {
+          id: "agent_default",
+          displayName: "Hoox 默认 Agent",
+          description: "",
+          suggestedQuestions: ["整理本周渠道经营指标"],
+        },
+      })),
+    });
+    const { container } = mountAt("/", apiClient);
+    await settle();
+
+    // 根路径保持空白新会话，不自动选中已有会话，也不预拉历史 Run
+    expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
+    expect(container.querySelector(".thread.selected")).toBeNull();
+    expect(container.querySelector(".suggested-question")?.textContent).toBe(
+      "整理本周渠道经营指标",
+    );
+    expect(listLatestRuns).not.toHaveBeenCalled();
+    expect(createThread).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/");
+
+    // 点击推荐问题填入输入框并提交后才创建会话并推送 /threads/:id
+    act(() => container.querySelector<HTMLButtonElement>(".suggested-question")?.click());
+    await act(async () =>
+      container
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await settle();
+
+    expect(createThread).toHaveBeenCalledExactlyOnceWith("整理本周渠道经营指标");
+    expect(window.location.pathname).toBe(`/app/threads/${created.id}`);
+    expect(container.querySelector("h1")?.textContent).toBe(created.title);
+
+    // 浏览器后退回到根路径时恢复空白新会话
+    await act(async () => {
+      window.history.replaceState(null, "", "/app");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+    expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
+    expect(container.querySelector(".thread.selected")).toBeNull();
+  });
+
+  it("根路径挂载（/）时保持空白新会话，发送后推送 /threads/:id，后退回到 /", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "hoox-root-mount";
+    meta.content = "1";
+    document.head.append(meta);
+    try {
+      const existing = thread("thread_root_existing");
+      const created = thread("thread_root_created");
+      const createdRun = run("run_root_created", created.id);
+      const apiClient = apiFixture({
+        listThreads: vi.fn(async () => [existing]),
+        createThread: vi.fn(async () => created),
+        submitThreadInput: vi.fn(async () => queuedReceipt(createdRun)),
+        getRun: vi.fn(async () => createdRun),
+      });
+      const { container } = mountAt("/", apiClient);
+      await settle();
+
+      expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
+      expect(container.querySelector(".thread.selected")).toBeNull();
+
+      const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+          textarea,
+          "排查今天转化率下降原因",
+        );
+        textarea?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () =>
+        container
+          .querySelector("form")
+          ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+      );
+      await settle();
+
+      expect(window.location.pathname).toBe(`/threads/${created.id}`);
+      expect(container.querySelector("h1")?.textContent).toBe(created.title);
+
+      await act(async () => {
+        window.history.replaceState(null, "", "/");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await settle();
+      expect(container.querySelector(".empty.primary h1")?.textContent).toBe("准备好协作了吗？");
+      expect(container.querySelector(".thread.selected")).toBeNull();
+    } finally {
+      meta.remove();
+    }
+  });
+
+  it("未登录访问 /app/threads/:id 登录后恢复该会话；未登录访问 /app 登录后停在空白新会话", async () => {
+    const target = thread("thread_prelogin_target");
+    const targetRun = run("run_prelogin_target", target.id);
+    const loginAccount = vi.fn(async () => developmentSession);
+    const makeApi = () =>
+      apiFixture({
+        loginAccount,
+        registerAccount: vi.fn(async () => developmentSession),
+        listThreads: vi.fn(async () => [target]),
+        listLatestRuns: vi.fn(async () => [targetRun]),
+        getRun: vi.fn(async () => targetRun),
+      });
+
+    // 1. 未登录访问指定会话 URL：登录后应直接恢复该会话
+    window.localStorage.clear();
+    const deepApi = makeApi();
+    const deep = mountAt(`/app/threads/${target.id}`, deepApi);
+    await settle();
+    expect(window.location.pathname).toBe(`/app/threads/${target.id}`);
+    const deepInputs = deep.container.querySelectorAll<HTMLInputElement>(
+      ".account-access-form input",
+    );
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      set?.call(deepInputs[0], "dev@local.hoox");
+      deepInputs[0]?.dispatchEvent(new Event("input", { bubbles: true }));
+      set?.call(deepInputs[1], "secret12");
+      deepInputs[1]?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      deep.container.querySelector<HTMLFormElement>(".account-access-form")?.requestSubmit(),
+    );
+    await waitForAssertion(() => {
+      expect(deep.container.querySelector("h1")?.textContent).toBe(target.title);
+      expect(deepApi.listLatestRuns).toHaveBeenCalledWith(target.id, 1);
+    });
+    act(() => deep.root.unmount());
+
+    // 2. 未登录访问工作台根路径：登录后应停在空白新会话，不自动跳到旧会话
+    window.localStorage.clear();
+    const rootApi = makeApi();
+    const rootMount = mountAt("/app", rootApi);
+    await settle();
+    const rootInputs = rootMount.container.querySelectorAll<HTMLInputElement>(
+      ".account-access-form input",
+    );
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      set?.call(rootInputs[0], "dev@local.hoox");
+      rootInputs[0]?.dispatchEvent(new Event("input", { bubbles: true }));
+      set?.call(rootInputs[1], "secret12");
+      rootInputs[1]?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      rootMount.container.querySelector<HTMLFormElement>(".account-access-form")?.requestSubmit(),
+    );
+    await waitForAssertion(() => {
+      expect(rootMount.container.querySelector(".empty.primary h1")?.textContent).toBe(
+        "准备好协作了吗？",
+      );
+    });
+    await settle();
+    expect(rootMount.container.querySelector(".thread.selected")).toBeNull();
+    expect(rootApi.listLatestRuns).not.toHaveBeenCalled();
+  });
+
+  it("侧栏展示运行中标识（个人、折叠团队与手机端抽屉按钮），点入可接续并在完成后清除", async () => {
+    vi.useFakeTimers();
+    let personalRunning = true;
+    let teamRunning = true;
+    const runningPersonal = { ...thread("thread_running_personal"), title: "华东毛利深度核查" };
+    const idlePersonal = { ...thread("thread_idle_personal"), title: "已完成周报" };
+    const runningTeam = { ...thread("thread_running_team"), title: "团队合同审查" };
+    const team: TeamSummary = {
+      id: "team_running",
+      displayName: "华东运营组",
+      role: "member",
+      joinedAt: "2026-10-12T08:00:00.000Z",
+    };
+    let liveRun: Run = { ...run("run_live_sidebar", runningPersonal.id), status: "running" };
+    const apiClient = apiFixture({
+      listTeams: vi.fn(async () => [team]),
+      createTeam: vi.fn(async () => team),
+      listTeamMembers: vi.fn(async () => []),
+      changeTeamMemberRole: vi.fn(),
+      removeTeamMember: vi.fn(),
+      dissolveTeam: vi.fn(),
+      listThreadsForTenant: vi.fn(async (teamId?: string) =>
+        teamId === team.id
+          ? [{ ...runningTeam, ...(teamRunning ? { hasActiveRun: true } : {}) }]
+          : [
+              { ...runningPersonal, ...(personalRunning ? { hasActiveRun: true } : {}) },
+              idlePersonal,
+            ],
+      ),
+      listLatestRuns: vi.fn(async (threadId: string) =>
+        threadId === runningPersonal.id ? [liveRun] : [],
+      ),
+      getRun: vi.fn(async () => liveRun),
+    });
+
+    const { container } = mountAt("/app", apiClient);
+    await settle();
+
+    // 停留在根路径空白新会话时，侧栏能直接看出运行中的个人与团队会话，手机端菜单按钮带运行中提示点
+    expect(container.querySelector(".empty.primary")).not.toBeNull();
+    const personalRunningBtn = container.querySelector<HTMLButtonElement>(
+      `nav[aria-label="个人任务列表"] button[aria-label="${runningPersonal.title}"]`,
+    );
+    const personalIdleBtn = container.querySelector<HTMLButtonElement>(
+      `nav[aria-label="个人任务列表"] button[aria-label="${idlePersonal.title}"]`,
+    );
+    expect(
+      personalRunningBtn?.querySelector('.thread-running-indicator[role="status"]'),
+    ).not.toBeNull();
+    expect(personalIdleBtn?.querySelector(".thread-running-indicator")).toBeNull();
+    expect(
+      container.querySelector(".team-sidebar-toggle .thread-running-indicator"),
+    ).not.toBeNull();
+    expect(container.querySelector(".mobile-nav-toggle.has-running")).not.toBeNull();
+
+    // 后台团队任务完成后，15 秒低频刷新自动消除折叠团队的运行中标识
+    teamRunning = false;
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    await settle();
+    expect(container.querySelector(".team-sidebar-toggle .thread-running-indicator")).toBeNull();
+
+    // 点击运行中的个人会话，进入 /app/threads/:id 接续查看
+    await act(async () => personalRunningBtn?.click());
+    await settle();
+    expect(window.location.pathname).toBe(`/app/threads/${runningPersonal.id}`);
+    expect(container.querySelector("h1")?.textContent).toBe(runningPersonal.title);
+    expect(
+      container.querySelector(
+        `nav[aria-label="个人任务列表"] button[aria-label="${runningPersonal.title}"] .thread-running-indicator`,
+      ),
+    ).not.toBeNull();
+
+    // 运行完成后立即清除侧栏与手机端按钮的运行中标识
+    personalRunning = false;
+    liveRun = { ...liveRun, status: "succeeded" };
+    await act(async () => vi.advanceTimersByTimeAsync(1_200));
+    await settle();
+    expect(
+      container.querySelector(
+        `nav[aria-label="个人任务列表"] button[aria-label="${runningPersonal.title}"] .thread-running-indicator`,
+      ),
+    ).toBeNull();
+    expect(container.querySelector(".mobile-nav-toggle.has-running")).toBeNull();
+  });
+
+  it("在根路径空白新会话打开定时任务弹窗时默认选中首个活跃会话", async () => {
+    const existing = { ...thread("thread_for_schedule"), title: "每周渠道复盘" };
+    const apiClient = apiFixture({
+      listThreads: vi.fn(async () => [existing]),
+      listScheduledTasks: vi.fn(async () => []),
+      createScheduledTask: vi.fn(),
+      updateScheduledTask: vi.fn(),
+    });
+    const { container } = mountAt("/app", apiClient);
+    await settle();
+
+    expect(container.querySelector(".thread.selected")).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>(".automation-entry")?.click());
+    await settle();
+
+    const threadSelect = container.querySelector<HTMLSelectElement>(
+      ".automation-center-dialog select",
+    );
+    expect(threadSelect?.value).toBe(existing.id);
   });
 
   it("仅依据服务端 GET /v1/auth/me 返回的 canAccessAdmin 显示「进入管理后台」入口，拒绝客户端伪造", async () => {
@@ -2513,7 +2809,7 @@ describe("Agent 工作台恢复接入", () => {
         },
       })),
     });
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${withMessages.id}`, apiClient);
     await settle();
 
     // 已有消息和已完成运行的会话底部不应再渲染空状态
@@ -2585,15 +2881,19 @@ describe("Agent 工作台恢复接入", () => {
       const { container } = mount(apiClient);
       await settle();
 
-      // URL 带 ?agent= 不再触发预选或拦截自动选中已有会话
-      expect(container.querySelector(".thread.selected")).not.toBeNull();
+      // URL 带 ?agent= 不再触发预选，停留在空白新会话且不展示 Agent 选择器
+      expect(container.querySelector(".thread.selected")).toBeNull();
       expect(container.querySelector('select[aria-label="选择 Agent"]')).toBeNull();
 
-      // 侧栏个人会话、团队会话和对话顶栏均不展示 Agent 名称
-      const personalThreadRow = container.querySelector('[aria-label="个人任务列表"] .thread');
+      // 点击已有个人会话后，侧栏个人会话、团队会话和对话顶栏均不展示 Agent 名称
+      const personalThreadRow = container.querySelector<HTMLButtonElement>(
+        '[aria-label="个人任务列表"] .thread',
+      );
       expect(personalThreadRow?.querySelector(".thread-title")?.textContent).toContain(
         "上一轮季度经营数据复盘记录",
       );
+      await act(async () => personalThreadRow?.click());
+      await settle();
       expect(container.querySelector(".conversation-header")?.textContent).not.toContain(
         "法务合规顾问",
       );
@@ -3121,7 +3421,7 @@ describe("Agent 工作台恢复接入", () => {
       dissolveTeam: vi.fn(async () => undefined),
     });
 
-    const { container } = mount(apiClient);
+    const { container } = mountAt(`/app/threads/${personalThread.id}`, apiClient);
     await settle();
 
     const toggle = () => container.querySelector<HTMLButtonElement>(".team-sidebar-toggle");

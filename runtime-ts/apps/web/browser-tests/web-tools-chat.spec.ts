@@ -294,7 +294,7 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
 
   // 1. 单次 web_search 成功：折叠摘要展示「已搜索网页 · 思考完成」
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/app");
+  await page.goto("/app/threads/thread_web_search");
   const searchSummary = page.locator(".activity-group > summary");
   await expect(searchSummary).toHaveText("已搜索网页 · 思考完成");
   await saveScreenshot(page, info, "11-user-app-search-summary-desktop.png");

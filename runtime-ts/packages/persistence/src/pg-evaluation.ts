@@ -145,6 +145,51 @@ function usage(
     costCoverage: coverage(Number(row?.cost_samples ?? 0), population),
   };
 }
+/**
+ * 批次有未执行的用例、本批没有 Run 在执行、且发起人个人空间的执行数已达单用户上限时，
+ * 返回该上限。其他情况（含全平台评测槽已满）原因不明，不返回。只回答发起人本人的批次。
+ */
+async function readUserRunLimitWaits(
+  client: PoolClient,
+  rows: BatchRow[],
+): Promise<ReadonlyMap<string, number>> {
+  const ids = rows
+    .filter(
+      (row) =>
+        row.cancel_requested_at === null && (row.status === "queued" || row.status === "running"),
+    )
+    .map((row) => row.id);
+  if (ids.length === 0) return new Map();
+  const result = await client.query<{ id: string; run_limit: number }>(
+    `SELECT b.id,settings.run_limit
+       FROM agent_evaluation_runs b
+      CROSS JOIN (
+        SELECT (revision.configuration->>'userMaxConcurrentRunsPerTenant')::int AS run_limit
+          FROM admin_control_active_configs active
+          JOIN admin_control_config_revisions revision
+            ON revision.object_kind=active.object_kind AND revision.object_key=active.object_key
+           AND revision.revision=active.revision
+         WHERE active.object_kind='runtime_settings' AND active.object_key='global'
+      ) settings
+      WHERE b.id=ANY($1::text[]) AND b.created_by=current_setting('app.user_id',true)
+        AND EXISTS (
+          SELECT 1 FROM agent_evaluation_case_jobs job
+            LEFT JOIN admin_run_directory run
+              ON run.tenant_id=job.tenant_id AND run.run_id=job.planned_run_id
+           WHERE job.evaluation_run_id=b.id AND job.status IN ('queued','starting','running')
+             AND (job.status='queued' OR run.status='queued'))
+        AND NOT EXISTS (
+          SELECT 1 FROM agent_evaluation_case_jobs job
+            JOIN admin_run_directory run
+              ON run.tenant_id=job.tenant_id AND run.run_id=job.planned_run_id
+           WHERE job.evaluation_run_id=b.id AND run.status='running')
+        AND (SELECT count(*) FROM admin_run_directory run
+              WHERE run.tenant_id=b.tenant_id AND run.status='running')>=settings.run_limit`,
+    [ids],
+  );
+  return new Map(result.rows.map((row) => [row.id, row.run_limit]));
+}
+
 async function summarizeBatches(
   client: PoolClient,
   rows: BatchRow[],
@@ -173,6 +218,7 @@ async function summarizeBatches(
       WHERE evaluation_run_id=ANY($1::text[]) AND ($2::text IS NULL OR case_id=$2)) ${usageProjection}`,
     [ids, caseId ?? null],
   );
+  const waits = await readUserRunLimitWaits(client, rows);
   const runById = new Map(run.rows.map((row) => [row.n, row]));
   const reviewById = new Map(review.rows.map((row) => [row.n, row]));
   return rows.map((row) => {
@@ -201,6 +247,9 @@ async function summarizeBatches(
       ...(row.finished_at ? { finishedAt: row.finished_at.toISOString() } : {}),
       canCancel:
         row.cancel_requested_at === null && (row.status === "queued" || row.status === "running"),
+      ...(waits.has(row.id)
+        ? { waitReason: { code: "user_run_limit" as const, limit: waits.get(row.id) as number } }
+        : {}),
       metrics: {
         runUsage: usage(runUsage, population),
         reviewUsage: usage(reviewUsage, Number(reviewUsage?.population ?? 0)),

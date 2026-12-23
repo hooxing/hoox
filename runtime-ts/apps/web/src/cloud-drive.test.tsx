@@ -276,13 +276,21 @@ describe("云盘历史文件面板", () => {
     expect(container.textContent).toContain("已搜索 2 个空间");
   });
 
-  it("下载先同步打开空窗，再写入后端返回的短期地址", async () => {
-    const replace = vi.fn();
-    const popup = { close: vi.fn(), location: { replace }, opener: {} };
-    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  it("下载用同页链接触发，不打开空窗；取链接失败时给出提示", async () => {
+    const open = vi.spyOn(window, "open");
+    const clicked: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(this.href);
+    });
+    const downloadHistoryFile = vi
+      .fn<CloudDriveApi["downloadHistoryFile"]>()
+      .mockResolvedValueOnce("http://127.0.0.1:19000/history-download")
+      .mockRejectedValueOnce(new Error("拒绝访问"));
     const api: CloudDriveApi = {
       listHistoryFiles: vi.fn(async () => page()),
-      downloadHistoryFile: vi.fn(async () => "http://127.0.0.1:19000/history-download"),
+      downloadHistoryFile,
     };
     await act(async () => root.render(<CloudDrivePanel api={api} />));
     await settle();
@@ -292,10 +300,14 @@ describe("云盘历史文件面板", () => {
     );
     await act(async () => download?.click());
     await settle();
-    expect(window.open).toHaveBeenCalledWith("about:blank", "_blank");
-    expect(api.downloadHistoryFile).toHaveBeenCalledWith(file);
-    expect(replace).toHaveBeenCalledWith("http://127.0.0.1:19000/history-download");
-    expect(popup.opener).toBeNull();
+    expect(downloadHistoryFile).toHaveBeenCalledWith(file);
+    expect(clicked).toEqual(["http://127.0.0.1:19000/history-download"]);
+    expect(open).not.toHaveBeenCalled();
+
+    await act(async () => download?.click());
+    await settle();
+    expect(container.textContent).toContain("下载历史文件失败");
+    expect(clicked).toHaveLength(1);
   });
 
   it("按 Escape 或点击关闭均可关闭云盘弹窗，约束 Tab 焦点并将焦点归还触发按钮", async () => {

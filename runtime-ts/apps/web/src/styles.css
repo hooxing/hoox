@@ -1292,11 +1292,10 @@ input {
 .thread {
   display: flex;
   min-height: 44px;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 2px;
-  padding: 7px 10px;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 11px 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
@@ -1304,17 +1303,22 @@ input {
   text-align: left;
   font-size: 14px;
 }
-.thread > span {
-  display: block;
-  overflow: hidden;
-  width: 100%;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.38;
+.thread-running-indicator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+  color: var(--action-primary);
+}
+.thread-running-indicator.is-team-summary {
+  margin-top: 0;
 }
 .thread > span.thread-title,
 .thread-title {
   display: -webkit-box;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   width: 100%;
   color: var(--text-primary);
@@ -2846,6 +2850,17 @@ small {
   padding: 4px 0 7px;
   list-style: none;
 }
+.composer-rejected {
+  color: var(--status-error-text);
+  font-size: 13px;
+  padding: 4px 4px 0;
+}
+
+.composer-rejected p {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
 .composer-file {
   display: inline-flex;
   min-width: 0;
@@ -3137,6 +3152,17 @@ small {
     z-index: 3;
     top: 11px;
     left: 12px;
+  }
+  .mobile-nav-toggle.has-running::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--action-primary);
+    box-shadow: 0 0 0 2px var(--surface-raised);
   }
   .mobile-nav-toggle[hidden] {
     display: none;

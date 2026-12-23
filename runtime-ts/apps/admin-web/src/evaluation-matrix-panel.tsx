@@ -12,6 +12,7 @@ import type {
 } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
+  batchWaitText,
   changeReasonLabels,
   evaluationRedesignKey,
   formatCoverageBadge,
@@ -409,6 +410,9 @@ export function EvaluationMatrixPanel({
                       <td>
                         <Space size={6} wrap>
                           <Tag>{batchStatusLabels(t)[batch.status]}</Tag>
+                          {batchWaitText(batch, t) && (
+                            <span className="agent-muted-text">{batchWaitText(batch, t)}</span>
+                          )}
                           <span className="eval-mono">
                             {formatPassRate(batch.passRate)}
                             {batch.passRate !== null &&
@@ -582,6 +586,9 @@ export function EvaluationMatrixPanel({
                             </Button>
                           )}
                         </div>
+                        {batchWaitText(col, t) && (
+                          <div className="agent-muted-text">{batchWaitText(col, t)}</div>
+                        )}
 
                         {col.suiteVersionDiffers && (
                           <div className="eval-col-warning" role="note">

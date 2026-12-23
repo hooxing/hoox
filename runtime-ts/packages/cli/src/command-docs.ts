@@ -8,8 +8,15 @@ export interface CommandDoc {
 }
 
 const generation = "expectedGeneration 取自 agent revisions 返回的 definition.generation。";
+const toolGeneration =
+  "expectedGeneration 取自上一步回执或 catalog tools 中草稿的 generation：新建为 0，每次修改或保存密钥后加一。";
+const tenantSource =
+  "tenantId 取自 hoox catalog workspaces；个人空间凭据填 hoox auth status 的 workspaceId。";
+const byRunIds =
+  '按运行 ID 筛查：加 "runIds": ["run_example"]，createdFrom、createdTo 仍必填且要覆盖这些运行的创建时间；去掉 selection 和 limit（limit 小于 ID 数会报找不到）。selection 取值 suspect、recent、random、all。';
 const screeningScope =
-  "tenantId、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
+  "tenantId（取自 hoox catalog workspaces）、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
+const screeningFields = `${screeningScope}${byRunIds}`;
 
 export const commandDocs: Record<CommandName, CommandDoc> = {
   "auth status": {
@@ -33,25 +40,45 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
     fields: "草稿不含密钥；需要认证时把 credentialSetupUrl 交给开发者在后台填写。",
     next: "hoox tool probe <draftId>",
   },
-  "tool update": { summary: "修改 MCP 工具草稿", next: "hoox tool probe <draftId>" },
-  "tool probe": { summary: "连接测试 MCP 工具草稿", next: "hoox tool publish <draftId>" },
-  "tool publish": { summary: "发布 MCP 工具", next: "hoox catalog tools 取版本 ID。" },
+  "tool update": {
+    summary: "修改 MCP 工具草稿",
+    fields: toolGeneration,
+    next: "hoox tool probe <draftId>",
+  },
+  "tool probe": {
+    summary: "连接测试 MCP 工具草稿",
+    fields: toolGeneration,
+    next: "hoox tool publish <draftId>",
+  },
+  "tool publish": {
+    summary: "发布 MCP 工具",
+    fields: toolGeneration,
+    next: "hoox catalog tools 取版本 ID。",
+  },
   "model create": {
     summary: "新建模型供应商草稿（不含密钥）",
     fields: "密钥只能由开发者打开 credentialSetupUrl 填写。",
     next: "hoox model probe <providerKey> <revision>",
   },
-  "model probe": { summary: "测试模型连接", next: "hoox catalog models" },
+  "model probe": {
+    summary: "测试模型连接",
+    fields: "expectedVersionToken 取自 model create 回执或 catalog models 的 versionToken。",
+    next: "hoox catalog models",
+  },
   "user-app status": {
     summary: "查看用户端当前绑定的 Agent",
     next: "hoox user-app bind <definitionId>",
   },
   "user-app bind": {
     summary: "申请把用户端切换到某个 Agent",
+    fields: "expectedGeneration 取自 user-app status 的 generation。",
     next: "把 confirmationUrl 交给开发者确认。",
   },
   "user-app features": { summary: "查看用户端功能开关", next: "hoox user-app save-features" },
-  "user-app save-features": { summary: "保存用户端功能开关" },
+  "user-app save-features": {
+    summary: "保存用户端功能开关",
+    fields: "expectedGeneration 取自 user-app features；requestId 每次新的修改换一个值。",
+  },
   "skill list": {
     summary: "列出 Skill 提交",
     next: "hoox skill publish <submissionId>",
@@ -63,13 +90,15 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "skill publish": {
     summary: "发布 Skill 提交",
-    fields: "首次发布须设 recommended: true。",
+    fields:
+      "expectedVersionToken 取自 skill create 回执或 skill list 的 versionToken，新提交为 0。首次发布须设 recommended: true。",
     next: "把 skillId 与 version 写进 Agent 配置。",
   },
   "agent list": { summary: "列出 Agent", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "新建 Agent 与首个草稿版本",
-    fields: "content 含提示词、推荐问题、模型、工具与 Skill。",
+    fields:
+      "content 含提示词、推荐问题、模型、工具与 Skill。versionNotes 可选，写这版改了什么，最长 2000 字。",
     next: "hoox playground start 试跑草稿。",
   },
   "agent revisions": {
@@ -79,7 +108,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   "agent revision": { summary: "读取一个版本的完整配置", next: "修改后 hoox agent save。" },
   "agent save": {
     summary: "为现有 Agent 追加草稿版本",
-    fields: generation,
+    fields: `${generation}回执的 definitionGeneration 是保存后的新值。versionNotes 可选，写这版改了什么，最长 2000 字。`,
     next: "用同一评测集比较新旧版本。",
   },
   "agent publish": {
@@ -121,15 +150,24 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "eval save-cases": {
     summary: "按操作列表增、改、停用用例（单次最多 100 项）",
+    fields: [
+      "expectedContentVersion 取自 eval suites 的 contentVersion，caseId 取自 eval cases。operations 每项用 op 区分（没有 create、delete）：",
+      '  新增 {"op":"add","value":{"name":"…","inputText":"…","attachments":[],"assertions":[{"kind":"text_contains","value":"确认"}]}}',
+      '  修改 {"op":"update","caseId":"case_example","changes":{"inputText":"…"}}，changes 只写要改的字段，assertions 整组替换',
+      '  停用 {"op":"retire","caseId":"case_example"}',
+    ].join("\n"),
     next: "只新增时用 hoox eval add-cases 更简单。",
   },
   "eval preview": {
     summary: "预检一次评测运行",
+    fields:
+      "expectedContentVersion 取自 eval suites 的 contentVersion。estimate 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds，否则为 null。",
     next: "hoox eval start <suiteId>",
   },
   "eval start": {
     summary: "发起评测",
-    fields: "targets 指定版本；repeats 设每题次数；caseIds 只跑部分用例。",
+    fields:
+      "expectedContentVersion 取自 eval suites 的 contentVersion。targets 指定版本；可加 repeats 设每题次数、caseIds（取自 eval cases）只跑部分用例。",
     next: "hoox eval status <suiteId> <batchId> --wait",
   },
   "eval status": { summary: "查看评测批次状态", next: "hoox eval results <suiteId>" },
@@ -150,7 +188,11 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
     next: "按 trace 修改 Agent，追加草稿后复跑。",
   },
   "eval cancel": { summary: "取消评测批次" },
-  "runs list": { summary: "按条件查找本空间的运行", next: "hoox runs trace <tenantId> <runId>" },
+  "runs list": {
+    summary: "按条件查找本空间的运行",
+    fields: tenantSource,
+    next: "hoox runs trace <tenantId> <runId> -o trace.json",
+  },
   "runs get": { summary: "查看运行状态与 Attempt", next: "hoox runs trace 导出全部内容。" },
   "runs content": { summary: "读取一个 Attempt 的正文时间线" },
   "runs trajectory": {
@@ -172,7 +214,9 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "user-runs list": {
     summary: "查找用户端真实运行",
-    next: "hoox user-runs trace <tenantId> <runId>",
+    fields:
+      "默认不带 tenantId，返回所管理 Agent 的全部用户端运行。每位终端用户有自己的空间，填自己的空间通常查不到结果。",
+    next: "用回执里每条运行的 tenantId 和 runId 执行 hoox user-runs trace <tenantId> <runId> -o trace.json",
   },
   "user-runs get": { summary: "查看用户端运行状态", next: "hoox user-runs trace" },
   "user-runs content": { summary: "读取用户端运行的正文时间线" },
@@ -183,11 +227,12 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "user-screening preview": {
     summary: "预检用户端运行筛查",
-    fields: "每批单一租户、最多 50 条。",
+    fields: `每批只限一个空间、最多 50 条。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。${byRunIds}`,
     next: "hoox user-screening start",
   },
   "user-screening start": {
     summary: "筛查用户端运行",
+    fields: `每批只限一个空间。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。${byRunIds}`,
     next: "hoox user-screening status <tenantId> <batchId> --wait",
   },
   "user-screening status": {
@@ -200,12 +245,12 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "screening preview": {
     summary: "预检运行筛查的样本与费用",
-    fields: screeningScope,
+    fields: screeningFields,
     next: "hoox screening start",
   },
   "screening start": {
     summary: "筛查已结束的运行记录",
-    fields: screeningScope,
+    fields: screeningFields,
     next: "hoox screening status <tenantId> <batchId> --wait",
   },
   "screening status": {

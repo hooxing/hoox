@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
-import { PgRenamePersonalThreadCommand } from "./pg-core-repositories.js";
+import { PgRenamePersonalThreadCommand, PgThreadRepository } from "./pg-core-repositories.js";
 
 const now = "2026-08-28T03:30:00.000Z";
 
@@ -78,5 +78,84 @@ describe("PostgreSQL 个人任务管理", () => {
     expect(update?.[0]).toContain("title_generation_version = title_generation_version + 1");
     expect(update?.[1]).toEqual(["tenant_personal", "thread_personal", "新名称", now]);
     expect(fixture.release).toHaveBeenCalledOnce();
+  });
+
+  it("PgThreadRepository.list 返回运行中标识 hasActiveRun 且非运行态省略", async () => {
+    const query = vi.fn(async (sql: string | { text: string }) => {
+      const text = typeof sql === "string" ? sql : sql.text;
+      if (text.includes("FROM threads th")) {
+        return {
+          rows: [
+            {
+              tenant_id: "tenant_personal",
+              tenant_kind: "personal",
+              owner_user_id: "user_personal",
+              display_name: null,
+              created_by_user_id: "user_personal",
+              tenant_created_at: "2026-08-27T00:00:00.000Z",
+              tenant_actor_id: "user_personal",
+              tenant_actor_created_at: "2026-08-27T00:00:00.000Z",
+              thread_id: "thread_running",
+              thread_created_by_user_id: "user_personal",
+              thread_title: "正在执行",
+              thread_status: "active",
+              thread_version: "1",
+              thread_created_at: "2026-08-27T01:00:00.000Z",
+              thread_updated_at: "2026-08-27T02:00:00.000Z",
+              thread_has_active_run: true,
+              thread_creator_id: "user_personal",
+              thread_creator_created_at: "2026-08-27T00:00:00.000Z",
+              thread_creator_membership_id: "membership_personal",
+              thread_creator_membership_role: "owner",
+              thread_creator_membership_status: "active",
+              thread_creator_membership_created_at: "2026-08-27T00:00:00.000Z",
+            },
+            {
+              tenant_id: "tenant_personal",
+              tenant_kind: "personal",
+              owner_user_id: "user_personal",
+              display_name: null,
+              created_by_user_id: "user_personal",
+              tenant_created_at: "2026-08-27T00:00:00.000Z",
+              tenant_actor_id: "user_personal",
+              tenant_actor_created_at: "2026-08-27T00:00:00.000Z",
+              thread_id: "thread_idle",
+              thread_created_by_user_id: "user_personal",
+              thread_title: "已完成",
+              thread_status: "active",
+              thread_version: "1",
+              thread_created_at: "2026-08-27T01:00:00.000Z",
+              thread_updated_at: "2026-08-27T01:30:00.000Z",
+              thread_has_active_run: false,
+              thread_creator_id: "user_personal",
+              thread_creator_created_at: "2026-08-27T00:00:00.000Z",
+              thread_creator_membership_id: "membership_personal",
+              thread_creator_membership_role: "owner",
+              thread_creator_membership_status: "active",
+              thread_creator_membership_created_at: "2026-08-27T00:00:00.000Z",
+            },
+          ],
+          rowCount: 2,
+        };
+      }
+      return { rows: [], rowCount: null };
+    });
+    const release = vi.fn();
+    const pool = {
+      connect: async () => ({ query, release }) as unknown as PoolClient,
+    } as unknown as Pool;
+    const repo = new PgThreadRepository(pool);
+    const page = await repo.list(
+      { tenantId: "tenant_personal", userId: "user_personal" } as never,
+      { limit: 20 },
+    );
+    expect(page.items).toHaveLength(2);
+    expect(page.items[0]?.entity.id).toBe("thread_running");
+    expect(page.items[0]?.hasActiveRun).toBe(true);
+    expect(page.items[1]?.entity.id).toBe("thread_idle");
+    expect(page.items[1]?.hasActiveRun).toBeUndefined();
+    const listQuery = query.mock.calls.find(([sql]) => String(sql).includes("FROM threads th"));
+    expect(String(listQuery?.[0])).toContain("r.status IN ('queued', 'running')");
+    expect(release).toHaveBeenCalledOnce();
   });
 });

@@ -75,7 +75,7 @@ hoox skill publish submission_example --input publish-skill.json --json
 
 MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。响应会显示凭据状态。需要认证的 MCP Server 返回 `pending_credential` 时，把 `credentialSetupUrl` 交给开发者，由开发者在后台填写。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。发布回执包含 Agent YAML 可引用的工具版本。
 
-Skill 提交请求包括 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。文件按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。首次发布新 Skill 需要设置 `recommended: true`。`hoox skill list --json` 可查询发布状态。
+Skill 提交请求包括 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。文件按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。新提交的 `versionToken` 为 `0`。首次发布新 Skill 需要设置 `recommended: true`。`hoox skill list --json` 可查询发布状态。
 
 外部服务密钥由开发者在后台填写。公开 API Key 和 Webhook 密钥仅在后台创建。CLI 输出管理回执、配置状态和受控探测诊断。
 
@@ -107,9 +107,21 @@ hoox user-screening status <tenantId> <batchId> --wait --json
 hoox user-screening results <tenantId> <batchId> --json
 ```
 
+筛查结果里 `snapshot.reused` 为 `true` 的条目没有重新判定，`hint` 列出这些运行和原判定完成时间；需要重新判定时用 `runIds` 加 `"refresh": true`。按运行 ID 筛查时在输入里给 `runIds`，`createdFrom`、`createdTo` 仍必填且要覆盖这些运行的创建时间，去掉 `selection` 和 `limit`（`limit` 小于 ID 数会返回找不到）。
+
+`user-runs list` 默认不带 `tenantId`（如 `{"limit":20}`），返回所管理 Agent 的全部用户端运行。每位终端用户有自己的个人空间，填开发者自己的空间通常查不到结果，这种情况回执的 `hint` 会说明。后续的 `get`、`content`、`trace` 使用回执里每条运行的 `tenantId` 和 `runId`。`user-screening` 每批只限一个空间，`tenantId` 同样取自该列表。
+
 列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用该租户选定的外发与脱敏设置。授权页和命令回执均会提示所读内容来自终端用户。
 
-令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
+令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。输入或查询参数含未声明的字段时，错误的 `errors` 给出字段路径，并提示相近的字段名或可用字段；固定取值的字段列出可用值。
+
+命令因本次登录少勾授权项返回 `403` 时，错误信息给出授权页上的选项名称并提示重新 `hoox login`。判定只依据凭据自身的授权和操作所需权限；无法确定时沿用通用的权限提示。
+
+`eval save-cases` 的 `operations` 按 `op` 区分：`add` 传 `value`，`update` 传 `caseId` 和 `changes`（只写要改的字段），`retire` 传 `caseId`。
+
+`eval preview` 的 `estimate` 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 `repeats` 为 1、不带 `caseIds`，否则为 `null`。
+
+状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
 ### 网关错误与重试
 
@@ -143,7 +155,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 以可判定次数为分母，另外返回无法判定、取消和等待的次数。
 
-`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
+`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。`agent create` 和 `agent save` 的 JSON 可填写 `versionNotes`（最长 2000 字），写这版改了什么。`agent save` 回执的 `definitionGeneration` 是保存后定义的 generation，可直接作为下一次发布或保存的 `expectedGeneration`。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
 
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表每页最多返回 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 

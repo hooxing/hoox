@@ -24,6 +24,7 @@ import { agentSessionKey } from "./agent-harness.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
+  batchWaitText,
   canLaunchEvaluationSuite,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
@@ -814,6 +815,9 @@ function AgentInlineEvaluationForm({
                       )}
                     </span>
                   </div>
+                  {batchWaitText(runningBatch, t) && (
+                    <span className="agent-muted-text">{batchWaitText(runningBatch, t)}</span>
+                  )}
                   <Progress
                     percent={
                       runningBatch.totalCases > 0
@@ -1075,6 +1079,9 @@ function AgentInlineEvaluationForm({
                           <Tag>{t("evaluationInconclusiveCount", selectedBatch.unknownCases)}</Tag>
                         )}
                       </Space>
+                      {batchWaitText(selectedBatch, t) && (
+                        <span className="agent-muted-text">{batchWaitText(selectedBatch, t)}</span>
+                      )}
                       <span className="agent-muted-text">{t("clickCaseDetailsHint")}</span>
                     </div>
                     <Space wrap size={8}>

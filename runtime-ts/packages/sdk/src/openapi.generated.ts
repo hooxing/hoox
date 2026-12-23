@@ -48,6 +48,7 @@ export type ThreadDto = {
   agentDefinitionId?: string;
   title: string;
   status: "active" | "archived";
+  hasActiveRun?: boolean;
   createdAt: string;
   updatedAt: string;
 };

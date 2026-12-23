@@ -2517,6 +2517,49 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         runId(first.plannedRunId),
       ),
     ).toBeUndefined();
+    // 排队原因：只有用户执行名额确实占满、且本批没有 Run 在执行时才给出。
+    const waitReason = async (suiteId: string, viewer = actor) =>
+      (await repo.listBatches(viewer, suiteId, {})).items[0]?.waitReason;
+    const runStatus = (status: string) =>
+      sql.query(`UPDATE "${schema}".runs SET status=$2 WHERE id=$1`, [first.plannedRunId, status]);
+    const control = new PgAdminControlRepository(
+      adminControlPool,
+      new ModelProviderCredentialCipher("placeholder-test-key-at-least-32-characters"),
+    );
+    const publishUserLimit = async (limit: number) =>
+      control.saveRuntimeSettingsConfiguration({
+        actorUserId: actor,
+        idempotencyKey: `eval-wait-limit-${limit}`,
+        requestDigest: String(limit).repeat(64),
+        command: {
+          expectedGeneration: await control.generation(actor),
+          workerMaxConcurrentRuns: 7,
+          userMaxConcurrentRunsPerTenant: limit,
+          compactionSoftLimitPercent: 90,
+          compactionTargetPercent: 65,
+          compactionRecentUserTokens: 2048,
+          compactionMaxOutputTokens: 1024,
+          compactionTimeoutMs: 45000,
+          reason: "评测排队原因",
+        },
+      });
+    // 尚未发布运行设置时原因未知。
+    await runStatus("running");
+    expect(await waitReason("eval_more")).toBeUndefined();
+    // 此时用户空间里执行中的是夹具自带的 Run 与本批首个评测 Run。
+    await publishUserLimit(3);
+    expect(await waitReason("eval_more")).toBeUndefined();
+    await publishUserLimit(2);
+    expect(await waitReason("eval_more")).toEqual({ code: "user_run_limit", limit: 2 });
+    expect(await waitReason("eval_limits")).toBeUndefined();
+    const viewer = (await createFixture("evaluation_limits_viewer", repositories)).scope.userId;
+    await sql.query(
+      `INSERT INTO "${schema}".platform_control_operators(user_id,role,status) VALUES($1,'admin','active')`,
+      [viewer],
+    );
+    expect(await waitReason("eval_more", viewer)).toBeUndefined();
+    await runStatus("queued");
+    expect(await waitReason("eval_more")).toBeUndefined();
     const wider = new PgEvaluationDriver(
       adminControlPool,
       (c) => command.execute(c),
@@ -13494,7 +13537,30 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       expect(restored).toMatchObject([
         { outboxId: dispatch.outboxId, scope: { runId: dispatch.scope.runId } },
       ]);
-      await expect(claim()).resolves.toMatchObject({ outcome: "claimed" });
+      // 排队与已派发都不算执行中；Run 进入 running 后列表才标记本任务。
+      const executing = async () =>
+        Object.fromEntries(
+          (await repository.list({ scope: fixture.scope })).map((task) => [
+            task.name,
+            task.executing,
+          ]),
+        );
+      await expect(executing()).resolves.toEqual({ once: false, recurring: false });
+      const scheduledClaim = await claim();
+      if (scheduledClaim.outcome !== "claimed") throw new Error("定时 Run 未领取");
+      const started = {
+        schemaVersion: 1,
+        idempotencyKey: "scheduled-run/running",
+        fence: scheduledClaim.fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "running",
+        events: [],
+        outbox: [],
+      } as const;
+      await expect(
+        worker.mutate({ ...started, commandDigest: runtimeMutationDigest(started) }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      await expect(executing()).resolves.toEqual({ once: true, recurring: false });
       await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
       expect((await count()).rowCount).toBe(1);
     } finally {

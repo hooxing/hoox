@@ -23,6 +23,7 @@ export const ScheduledTaskDtoSchema = Type.Object(
     timezone: Type.String({ minLength: 1, maxLength: 100 }),
     rrule: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
     status: StatusSchema,
+    executing: Type.Optional(Type.Boolean()),
     overlapPolicy: OverlapSchema,
     nextRunAt: Type.Optional(IsoTimestampSchema),
     lastRunAt: Type.Optional(IsoTimestampSchema),

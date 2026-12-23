@@ -104,18 +104,20 @@ it("缺少列取授权时明确提示重新登录和勾选的权限名称", asyn
       env,
       stdout,
       stderr: vi.fn(),
-      fetcher: async () =>
-        Response.json(
-          {
-            version: "v1",
-            requestId: "req_test",
-            error: { code: "FORBIDDEN" },
-          },
-          { status: 403 },
-        ),
+      fetcher: async (input) =>
+        String(input).endsWith("/agent-access")
+          ? Response.json({
+              version: "v1",
+              requestId: "req_test",
+              data: { workspaceId: "tenant_test", delegatedScopes: ["skill:publish"] },
+            })
+          : Response.json(
+              { version: "v1", requestId: "req_test", error: { code: "FORBIDDEN" } },
+              { status: 403 },
+            ),
     }),
   ).toBe(3);
   expect(JSON.parse(stdout.mock.calls[0]?.[0]).error.message).toContain(
-    "重新运行 hoox login，并勾选「下载本人个人空间里试跑和评测交付的文件」",
+    "缺少授权「下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）」。请重新运行 hoox login",
   );
 });

@@ -241,6 +241,15 @@ h1 {
   max-width: none;
   opacity: var(--horse, 1);
 }
+/* 影片只供画布取帧。部分浏览器不解码隐藏或屏幕外的视频，所以留一个看不见的小点。 */
+.horse-film {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 2px;
+  opacity: 0.01;
+}
 /* 画布就绪后才参与布局，否则移到最终位置会算作布局偏移。 */
 .ride:not(.is-live) .horse,
 .ride.is-still ~ .pause {

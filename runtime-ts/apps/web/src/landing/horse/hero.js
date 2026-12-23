@@ -1,12 +1,13 @@
-// 首屏机械马：文字先显示，播放器和模型同时下载；一时没准备好就先放终态静图，准备好后静图淡出、马跑入。
-// 减少动态效果、没有 WebGL、加载失败或上下文丢失时一直放静图。
+// 首屏机械马：影片在 HTML 里就开始下载，够播完时从右侧跑进来，停在终态。
+// 开始不了（减少动态效果、没有 WebGL、自动播放被拒、解码失败、太久没数据）时放终态静图，不再自动起跑。
 import { onLocaleChange, tr } from "../locale.js";
-import modelUrl from "./horse.glb?url";
+import { createFilm, place } from "./film.js";
 import stillUrl from "./still.webp?url";
-import smallUrl from "./still-small.webp?url";
+import stillPhoneUrl from "./still-phone.webp?url";
 
 const canvas = document.querySelector(".horse");
 const ride = canvas.parentElement;
+const video = ride.querySelector(".horse-film");
 const pin = canvas.closest(".pin");
 const button = document.querySelector(".pause");
 const icon = button.querySelector("path");
@@ -33,28 +34,25 @@ const SHAPE = [
   [-0.069, 0.232],
   [-0.083, 0.232],
 ];
-/** still.webp 的画布尺寸和马在其中的位置。 */
-const STILL = { width: 1200, height: 1300, x: 600, ground: 1180, horse: 1000 };
 /** 马高占首屏高的上限和下限。 */
 const TARGET = 0.72;
 const FLOOR = 0.24;
-/** 毫秒：等多久先放静图；文件已经到齐时再多等多久；等多久就不再自动起跑；静图至少停留多久；淡入淡出时长。 */
-const WAIT = 1000;
-const GRACE = 700;
+/** 毫秒：等多久还没起跑就改放静图；跑到一半断流多久就改放静图。 */
 const LATE = 8000;
-const HOLD = 600;
-const FADE = 300;
+const STALL = 4000;
+const phone = matchMedia("(max-width: 760px), (max-height: 500px)");
 
-let horse;
-let loading = false;
+let film;
 let broken = false;
+let calm = false;
 let visible = false;
 let wanted = true;
+let started = false;
+let ended = false;
+let asked = false;
+let pending = false;
+let stall = 0;
 let spot;
-let shownAt = 0;
-let fade;
-let leaving = false;
-let arrived = false;
 
 function drawSun() {
   const lines = document.querySelector(".lines");
@@ -142,13 +140,13 @@ function findSpot() {
   return best;
 }
 
+/** 手机版影片的画面较窄；还没取到影片时按屏幕判断。 */
+const isPhone = () => (video.videoWidth ? video.videoWidth < 1000 : phone.matches);
+
 function layout() {
-  if (!horse && !still.isConnected) return;
   spot = findSpot();
-  const px = (box) => {
-    for (const key of Object.keys(box)) box[key] += "px";
-    return box;
-  };
+  const px = (box) =>
+    Object.fromEntries(Object.entries(box).map(([key, value]) => [key, `${value}px`]));
   // 画布铺满首屏，马才能从页面右侧边缘冲进来；文字层始终在画布上方
   Object.assign(
     canvas.style,
@@ -159,21 +157,15 @@ function layout() {
       height: pin.clientHeight,
     }),
   );
-  horse?.resize(pin.clientWidth, pin.clientHeight);
-  const k = spot.height / STILL.horse;
-  Object.assign(
-    still.style,
-    px({
-      left: spot.x - STILL.x * k - ride.offsetLeft,
-      top: spot.ground - STILL.ground * k - ride.offsetTop,
-      width: STILL.width * k,
-      height: STILL.height * k,
-    }),
-  );
+  film?.resize(pin.clientWidth, pin.clientHeight);
+  const box = place(isPhone(), spot);
+  box.left -= ride.offsetLeft;
+  box.top -= ride.offsetTop;
+  Object.assign(still.style, px(box));
 }
 
-/** 正在播放，或者准备好就会播放。 */
-const active = () => (horse ? horse.playing || leaving : wanted);
+/** 正在播放，或者数据一到就会播放。 */
+const active = () => wanted && !ended;
 
 function label() {
   const on = active();
@@ -182,157 +174,148 @@ function label() {
   still.alt = canvas.getAttribute("aria-label");
 }
 
-/** 一直放静图，或者换回画布。 */
-function showStill(on) {
-  fade?.cancel();
-  ride.classList.toggle("is-still", on);
-  ride.classList.toggle("is-live", !on);
-  if (on) {
-    if (still.src) {
-      // 占位的小图已经在画面里，大图解码后再替换
-      const large = new Image();
-      large.src = stillUrl;
-      large.decode().then(
-        () => {
-          still.src = stillUrl;
-        },
-        () => undefined,
-      );
-    } else {
-      still.src = stillUrl;
-    }
-    ride.append(still);
-  } else {
-    still.remove();
-  }
-  layout();
+function loadStill() {
+  const url = isPhone() ? stillPhoneUrl : stillUrl;
+  if (still.getAttribute("src") !== url) still.src = url;
 }
 
-/** 加载期间的占位静图，播放按钮保持可用。 */
-async function showPlaceholder() {
-  await still.decode().catch(() => undefined);
-  if (horse || broken || still.isConnected || !still.naturalWidth) return;
+/** 放终态静图并停下。显示后不再自动起跑；final 为真时不能再播放，隐藏按钮。 */
+function rest(final) {
+  wanted = false;
+  video.pause();
+  clearTimeout(stall);
+  loadStill();
+  ride.classList.remove("is-live");
+  ride.classList.toggle("is-still", final);
   ride.append(still);
   layout();
-  shownAt = performance.now();
-  fade = still.animate([{ opacity: 0 }, {}], { duration: FADE, easing: "ease-out" });
-}
-
-/** 静图完全淡出后马才入画，画面里不会同时有两匹。 */
-async function leavePlaceholder() {
-  if (leaving) return;
-  leaving = true;
   label();
-  try {
-    await new Promise((done) => setTimeout(done, Math.max(0, shownAt + HOLD - performance.now())));
-    if (ride.classList.contains("is-still")) return;
-    fade = still.animate([{}, { opacity: 0 }], {
-      duration: FADE,
-      easing: "ease-in",
-      fill: "forwards",
-    });
-    await fade.finished;
-    if (wanted) showStill(false);
-    else fade.cancel();
-  } catch {
-    // 淡出途中改为一直放静图时，动画被取消
-  } finally {
-    leaving = false;
-    label();
-    sync();
-  }
-}
-
-function sync() {
-  if (!horse || horse.ended) return;
-  if (!visible || document.hidden || !wanted || broken || reduced.matches) horse.pause();
-  else if (still.isConnected) void leavePlaceholder();
-  else horse.play();
 }
 
 function fail(error) {
-  console.warn("3D 马无法播放，改用静图", error);
+  if (broken) return;
+  console.warn("机械马无法播放，改用静图", error);
   broken = true;
-  horse?.pause();
-  showStill(true);
+  rest(true);
 }
 
-const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-
-async function fetchModel() {
-  // 静图和播放器优先，模型用剩下的带宽
-  const response = await fetch(modelUrl, { priority: "low" });
-  if (!response.ok) throw new Error(`模型加载失败：${response.status}`);
-  return response.arrayBuffer();
+function draw(time) {
+  if (broken || calm) return;
+  film.draw(time);
+  if (ride.classList.contains("is-live")) return;
+  // 第一帧画好后才显示画布，同时撤下静图，画面里不会有两匹马
+  ride.classList.add("is-live");
+  still.remove();
 }
 
-async function load() {
-  loading = true;
-  try {
-    if (!document.createElement("canvas").getContext("webgl2")) throw new Error("没有 WebGL 2");
-    if (!still.src) still.src = smallUrl;
-    // 后台标签页没有画面，从第一帧开始计时
-    await nextFrame();
-    setTimeout(() => {
-      // 只差编译着色器时马上就能跑，放静图反而更慢
-      if (arrived) setTimeout(() => void showPlaceholder(), GRACE);
-      else void showPlaceholder();
-    }, WAIT);
-    setTimeout(() => {
-      if (horse) return;
-      wanted = false;
-      label();
-    }, LATE);
-    // 首屏文字用上最终字体后，再占用带宽和主线程
-    await document.fonts?.ready;
-    const model = fetchModel();
-    const player = import("./player.js");
-    Promise.all([model, player]).then(
-      () => {
-        arrived = true;
-      },
-      // 失败由下面的 await 处理；两者都失败时只报告一次
-      () => undefined,
-    );
-    await nextFrame();
-    const { createHorse } = await player;
-    canvas.addEventListener("webglcontextlost", () => fail(new Error("WebGL 上下文丢失")));
-    horse = await createHorse({
-      canvas,
-      model,
-      frame: () => spot,
-      dolly: innerWidth > 760 ? 1 : 0.4,
-      onChange: label,
-    });
-    if (broken) return;
-    if (reduced.matches || !still.isConnected) showStill(reduced.matches);
-    else layout();
-    label();
-    sync();
-  } catch (error) {
-    if (!broken) fail(error);
+function nextFrame() {
+  if (pending) return;
+  pending = true;
+  const onFrame = (time) => {
+    pending = false;
+    if (video.paused && !video.ended) return;
+    draw(time);
+    if (!video.ended) nextFrame();
+  };
+  if (video.requestVideoFrameCallback)
+    video.requestVideoFrameCallback((_now, { mediaTime }) => onFrame(mediaTime));
+  else requestAnimationFrame(() => onFrame(video.currentTime));
+}
+
+function sync() {
+  if (broken || calm || !film) return;
+  if (!visible || document.hidden || !active()) {
+    video.pause();
+    return;
   }
+  // 首次自动起跑要等浏览器估计能一口气播完。省流量的浏览器不预先下载，直接开始播放才会取数据
+  const enough = video.readyState >= 4 || (video.readyState >= 1 && video.networkState === 1);
+  if (!video.paused || !(started || asked || enough)) return;
+  nextFrame();
+  video.play().then(
+    () => {
+      started = true;
+    },
+    (error) => {
+      // 还没播起来就被暂停
+      if (error.name === "AbortError") return;
+      // 低电量模式等情况拒绝自动播放，访客点按钮仍可播放
+      if (error.name === "NotAllowedError") rest(false);
+      else fail(error);
+    },
+  );
+}
+
+/** 播完后停在末帧，再平顺换成更清晰的静图。 */
+function finish() {
+  ended = true;
+  draw(video.duration);
+  label();
+  loadStill();
+  still.decode().then(
+    () => {
+      if (ended && !broken) film.settle(still);
+    },
+    // 静图没取到就停在末帧
+    () => undefined,
+  );
 }
 
 function update() {
-  if (!broken) {
-    if (reduced.matches || horse) showStill(reduced.matches);
-    // 还在加载时，已有的静图留作占位
-    else ride.classList.remove("is-still");
-    // 运行中切换「减少动态效果」不重播，直接停在终态
-    if (horse) horse.finish();
+  // 只在这里读取：Chromium 中若在事件派发前读过 matches，change 事件就不再触发
+  calm = reduced.matches;
+  if (broken) return;
+  if (calm) {
+    rest(true);
+    return;
   }
-  if (!horse && !loading && !broken && visible && !reduced.matches) void load();
+  // 运行中关闭「减少动态效果」不自动起跑，留着静图等访客点播放
+  if (ride.classList.contains("is-still")) {
+    ride.classList.remove("is-still");
+    if (!video.currentSrc) video.load();
+    label();
+  }
+  if (film) return;
+  try {
+    film = createFilm({ canvas, video, spot: () => spot });
+  } catch (error) {
+    fail(error);
+    return;
+  }
+  layout();
+  // 影片在脚本运行之前就可能已经加载失败
+  if (video.networkState === 3) fail(new Error("影片无法加载"));
+  sync();
 }
 
-drawSun();
-label();
-update();
 button.addEventListener("click", () => {
   wanted = !active();
+  if (wanted) {
+    asked = true;
+    if (ended) video.currentTime = 0;
+    ended = false;
+  }
   label();
-  if (wanted && horse?.ended) horse.play();
-  else sync();
+  sync();
+});
+canvas.addEventListener("webglcontextlost", () => fail(new Error("WebGL 上下文丢失")));
+video.addEventListener("ended", finish);
+video.addEventListener("error", () => fail(video.error));
+// 所有来源都不能用时，错误只在最后一个来源上触发
+video.lastElementChild.addEventListener("error", () => {
+  if (!calm && video.networkState === 3) fail(new Error("影片无法加载"));
+});
+for (const type of ["loadedmetadata", "canplaythrough", "suspend"])
+  video.addEventListener(type, sync);
+video.addEventListener("progress", () => {
+  const { buffered, duration } = video;
+  // 影片下完后再取静图，不与影片争带宽
+  if (buffered.length && buffered.end(buffered.length - 1) >= duration - 0.1) loadStill();
+});
+video.addEventListener("playing", () => clearTimeout(stall));
+video.addEventListener("waiting", () => {
+  clearTimeout(stall);
+  if (started && active()) stall = setTimeout(() => rest(false), STALL);
 });
 onLocaleChange(() => {
   label();
@@ -342,10 +325,18 @@ reduced.addEventListener("change", update);
 document.addEventListener("visibilitychange", sync);
 new IntersectionObserver(([entry]) => {
   visible = entry.isIntersecting;
-  if (visible && !horse && !loading) update();
   sync();
 }).observe(pin);
 const resized = new ResizeObserver(layout);
 resized.observe(pin);
 resized.observe(ride);
 void document.fonts?.ready.then(layout);
+// 后台标签页没有画面，从第一帧开始计时
+requestAnimationFrame(() => {
+  setTimeout(() => {
+    if (!started && active() && visible) rest(false);
+  }, LATE);
+});
+drawSun();
+label();
+update();

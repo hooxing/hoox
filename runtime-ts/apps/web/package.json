@@ -32,7 +32,6 @@
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
-    "three": "0.180.0",
     "unified": "11.0.5"
   },
   "devDependencies": {

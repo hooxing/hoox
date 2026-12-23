@@ -25,6 +25,7 @@ import {
   type FileSource,
   MAX_FILE_REFERENCES,
 } from "@hoox/protocol/file-references";
+import { MAX_ATTACHMENTS_PER_INPUT } from "@hoox/protocol/upload-limits";
 import { BrandingFooter, BrandLogo, moduleVisible, useBranding } from "@hoox/ui-theme/branding";
 import {
   AccountAccess,
@@ -64,7 +65,9 @@ import {
 import { recoverLatestRunForNavigation, WorkspaceNavigation } from "./navigation.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
 import { CurrentRunPoll, drainEventPages, loadAllRunEvents } from "./polling.js";
+import { downloadResolvedUrl } from "./download.js";
 import { openResolvedUrl, PopupBlockedError } from "./popup.js";
+import { useOnline } from "./use-online.js";
 import { followRunOutput } from "./run-output.js";
 import {
   clearPendingInviteToken,
@@ -75,6 +78,7 @@ import {
 } from "./site-route.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, isRunRecovering, workspaceReducer } from "./state.js";
+import { buildRunProgress } from "./event-view.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
@@ -449,6 +453,7 @@ export function AuthenticatedWorkspace({
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<ApiError | undefined>();
+  const online = useOnline();
   const [textPreview, setTextPreview] = useState<ArtifactPreview | undefined>();
   const [filePreview, setFilePreview] = useState<PreviewTarget>();
   const [recoveryUi, setRecoveryUi] = useState<RecoveryUiState | undefined>();
@@ -1343,6 +1348,11 @@ export function AuthenticatedWorkspace({
     };
     const requestReconciliation = () => void poll();
     runReconcileRef.current = requestReconciliation;
+    // 网络恢复后立即对账，不等退避计时器。
+    const resumeAfterOffline = () => {
+      if (!pollingStopped) void poll(true);
+    };
+    window.addEventListener("online", resumeAfterOffline);
     if (apiClient.streamEvents !== undefined) {
       let observedStatus: string | undefined;
       void followRunOutput({
@@ -1405,6 +1415,7 @@ export function AuthenticatedWorkspace({
     void poll();
     return () => {
       stopped = true;
+      window.removeEventListener("online", resumeAfterOffline);
       if (runReconcileRef.current === requestReconciliation) runReconcileRef.current = undefined;
       outputController.abort();
       currentRunPollRef.current.invalidate(pollGeneration);
@@ -1547,9 +1558,13 @@ export function AuthenticatedWorkspace({
       if (
         attachments.length +
           new Set(fileReferences.map((reference) => reference.source.versionId)).size >
-        20
+        MAX_ATTACHMENTS_PER_INPUT
       )
-        throw new ApiError(message("combinedAttachmentLimit"), 400, false);
+        throw new ApiError(
+          message("combinedAttachmentLimit", MAX_ATTACHMENTS_PER_INPUT),
+          400,
+          false,
+        );
       let threadId = state.selectedThreadId;
       if (threadId === undefined) {
         const thread = await apiClient.createThread(deriveThreadTitle(request));
@@ -1796,7 +1811,7 @@ export function AuthenticatedWorkspace({
       setHistoryFiles((current) =>
         current.some(
           (item) => item.resourceId === file.resourceId && item.versionId === file.versionId,
-        ) || current.length + uploadFiles.length >= 20
+        ) || current.length + uploadFiles.length >= MAX_ATTACHMENTS_PER_INPUT
           ? current
           : [...current, file],
       ),
@@ -1808,7 +1823,7 @@ export function AuthenticatedWorkspace({
         setHistoryFiles((current) =>
           current.some(
             (item) => item.resourceId === file.resourceId && item.versionId === file.versionId,
-          ) || current.length + uploadFiles.length >= 20
+          ) || current.length + uploadFiles.length >= MAX_ATTACHMENTS_PER_INPUT
             ? current
             : [...current, file],
         );
@@ -1872,12 +1887,19 @@ export function AuthenticatedWorkspace({
     Object.entries(state.artifactsByRun).find(([, artifacts]) =>
       artifacts.some((artifact) => artifact.id === artifactId),
     )?.[0] ?? state.run?.id;
+  const saveFile = async (resolveUrl: () => Promise<string>, fallbackMessage: Message) => {
+    try {
+      await downloadResolvedUrl(resolveUrl);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason : new ApiError(fallbackMessage, 0, true));
+    }
+  };
   const download = async (artifactId: string) => {
     if (!state.selectedThreadId || !state.run) return;
     const threadId = state.selectedThreadId;
     const runId = artifactRunId(artifactId);
     if (runId === undefined) return;
-    await openArtifact(
+    await saveFile(
       () => apiClient.downloadArtifact(threadId, runId, artifactId),
       message("getDownloadUrlError"),
     );
@@ -1921,7 +1943,9 @@ export function AuthenticatedWorkspace({
     recoveryUi.requestVersion === recoveryNonce
       ? recoveryUi
       : undefined;
-  const visibleError = currentRecovery?.status === "error" ? currentRecovery.error : error;
+  const latestError = currentRecovery?.status === "error" ? currentRecovery.error : error;
+  // 离线时的网络类错误由状态栏的断网提示代替；其他错误照常显示。
+  const visibleError = !online && latestError?.status === 0 ? undefined : latestError;
   const persistedUserOccurrences = new Map<string, number>();
   for (const message of state.threadContext ?? []) {
     if (message.role !== "user") continue;
@@ -1934,6 +1958,11 @@ export function AuthenticatedWorkspace({
     (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
   );
   const recoveringRun = isRunRecovering(state);
+  // 停止状态只保留一处：回合内已显示时收起底部状态栏；有任务清单时状态栏仍承载进度。
+  const stoppedShownInTranscript =
+    state.run?.status === "cancelled" &&
+    state.eventsComplete === true &&
+    buildRunProgress(state.events).todo === undefined;
   const renderedContentVersion = [
     state.artifacts.length,
     state.events.length,
@@ -2367,9 +2396,14 @@ export function AuthenticatedWorkspace({
                   ) : null}
                 </div>
               </section>
-              {state.run && (
+              {state.run && !stoppedShownInTranscript && (
                 <div className="run-progress-dock">
-                  <RunTimeline run={state.run} events={state.events} recovering={recoveringRun} />
+                  <RunTimeline
+                    run={state.run}
+                    events={state.events}
+                    recovering={recoveringRun}
+                    offline={!online}
+                  />
                 </div>
               )}
             </>
@@ -2419,7 +2453,7 @@ export function AuthenticatedWorkspace({
             disabled={actionLoading || referenceDraft.items.length >= MAX_FILE_REFERENCES}
             onClose={() => setFilePreview(undefined)}
             onDownload={() =>
-              void openArtifact(
+              void saveFile(
                 () =>
                   apiClient.downloadArtifact(
                     filePreview.source.threadId,

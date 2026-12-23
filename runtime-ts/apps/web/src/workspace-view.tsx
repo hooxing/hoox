@@ -2,6 +2,7 @@ import { publicSiteHref } from "./site-route.js";
 import { zh, type Translate, useWorkspaceCopy, type MessageKey } from "./i18n/copy.js";
 import type { UiLocale } from "@hoox/ui-theme/locale";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
+import { MAX_ATTACHMENTS_PER_INPUT, MAX_RESOURCE_UPLOAD_BYTES } from "@hoox/protocol/upload-limits";
 import {
   Check,
   ChevronDown,
@@ -191,7 +192,7 @@ export const compactWorkspaceMedia = "(max-width: 820px)";
 export const composerTextareaResize = "none";
 export const userRequestCollapsedHeight = 264;
 export const userRequestCollapseCharacterThreshold = 600;
-const composerFileLimit = 20;
+const uploadSizeLimitMb = MAX_RESOURCE_UPLOAD_BYTES / (1_024 * 1_024);
 
 type ComposerFileKind = "archive" | "audio" | "code" | "document" | "image" | "sheet" | "video";
 
@@ -254,10 +255,12 @@ export function RunTimeline({
   run,
   events,
   recovering = false,
+  offline = false,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
   readonly recovering?: boolean;
+  readonly offline?: boolean;
 }) {
   const { t } = useWorkspaceCopy();
   const progress = buildRunProgress(events, t);
@@ -279,21 +282,25 @@ export function RunTimeline({
     progressDisclosure.key === progressDisclosureKey
       ? progressDisclosure.open
       : defaultProgressExpanded;
-  const summary = recovering
-    ? t("recovering")
-    : run.status === "cancelled"
-      ? t("stopped")
-      : run.status === "failed"
-        ? t("replied")
-        : isWaiting
-          ? t("awaitingYourInput")
-          : isRunning
-            ? progress.currentAction
-            : isQueued
-              ? t("queued")
-              : run.status === "succeeded"
-                ? t("completed")
-                : t("ready");
+  // 浏览器离线只影响观察，Run 状态以服务端为准。
+  const disconnected = offline && (run.status === "queued" || run.status === "running");
+  const summary = disconnected
+    ? t("offlineWillResume")
+    : recovering
+      ? t("recovering")
+      : run.status === "cancelled"
+        ? t("stopped")
+        : run.status === "failed"
+          ? t("replied")
+          : isWaiting
+            ? t("awaitingYourInput")
+            : isRunning
+              ? progress.currentAction
+              : isQueued
+                ? t("queued")
+                : run.status === "succeeded"
+                  ? t("completed")
+                  : t("ready");
   const summaryContent = (
     <div className="run-progress-primary">
       {progress.todo !== undefined ? (
@@ -304,13 +311,13 @@ export function RunTimeline({
         <ChevronRight size={16} aria-hidden="true" />
       )}
       <div>
-        <strong>{currentTodo?.content ?? summary}</strong>
+        <strong>{disconnected ? summary : (currentTodo?.content ?? summary)}</strong>
         {progress.todo !== undefined ? (
           <span>
             {completedTodos}/{progress.todo.todos.length}
           </span>
         ) : (
-          isRunning && <span>{t("elapsedRunTime", elapsedLabel(elapsed, t))}</span>
+          isRunning && !disconnected && <span>{t("elapsedRunTime", elapsedLabel(elapsed, t))}</span>
         )}
       </div>
     </div>
@@ -1225,8 +1232,23 @@ export function ThreadTranscript({
   const tailEvents = hasCurrentRunTail
     ? eventsInTranscriptInterval(currentRunEvents, currentRunTail.createdAt, undefined)
     : [];
+  // 当前回合内已写出「已停止」时，不再重复持久化的取消通知。
+  const stopShownInTurn =
+    currentRun?.status === "cancelled" &&
+    eventsComplete &&
+    !messages.some(
+      (message) =>
+        message.runId === currentRun.id &&
+        message.role === "assistant" &&
+        message.phase === "final_answer",
+    );
   const content = transcriptItems.map((item) =>
-    item.kind === "message" && item.message.role === "user" ? (
+    stopShownInTurn &&
+    item.kind === "message" &&
+    item.message.role === "runtime" &&
+    item.message.runId === currentRun?.id &&
+    item.message.text === zh("runtimeCancelled") ? null : item.kind === "message" &&
+      item.message.role === "user" ? (
       <UserRequestMessage
         text={item.message.text}
         {...(item.message.attachments === undefined
@@ -1877,14 +1899,15 @@ function appendComposerFiles(
   addedFiles: readonly File[],
   reservedSlots: number,
 ): readonly File[] {
-  const availableSlots = Math.max(0, composerFileLimit - reservedSlots);
-  return [...currentFiles, ...addedFiles]
-    .filter(
-      (file, index, combined) =>
-        combined.findIndex((candidate) => composerFileKey(candidate) === composerFileKey(file)) ===
-        index,
-    )
-    .slice(0, availableSlots);
+  const availableSlots = Math.max(0, MAX_ATTACHMENTS_PER_INPUT - reservedSlots);
+  return uniqueComposerFiles([...currentFiles, ...addedFiles]).slice(0, availableSlots);
+}
+
+function uniqueComposerFiles(files: readonly File[]): readonly File[] {
+  return files.filter(
+    (file, index, all) =>
+      all.findIndex((candidate) => composerFileKey(candidate) === composerFileKey(file)) === index,
+  );
 }
 
 function clipboardFileList(clipboardData: DataTransfer): readonly File[] {
@@ -2006,6 +2029,22 @@ export function ConversationComposer({
   const [mentionFiles, setMentionFiles] = useState<readonly HistoryFile[]>([]);
   const [mentionLoading, setMentionLoading] = useState(false);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [rejected, setRejected] = useState<{
+    readonly oversized: readonly string[];
+    readonly overflow: number;
+  }>({ oversized: [], overflow: 0 });
+  // 超限文件在挂载时就拒绝，不等发送后由服务端返回错误。
+  const attach = (added: readonly File[]) => {
+    const oversized = added.filter((file) => file.size > MAX_RESOURCE_UPLOAD_BYTES);
+    const accepted = added.filter((file) => file.size <= MAX_RESOURCE_UPLOAD_BYTES);
+    const next = appendComposerFiles(files, accepted, selectedHistoryFiles.length);
+    const requested = uniqueComposerFiles([...files, ...accepted]).length;
+    setRejected({
+      oversized: oversized.map((file) => file.name),
+      overflow: requested - next.length,
+    });
+    onFilesChange(next);
+  };
   const mention = activeHistoryMention(input);
   const mentionQuery = mention?.query;
 
@@ -2057,8 +2096,11 @@ export function ConversationComposer({
     const exists = selectedHistoryFiles.some(
       (selected) => composerHistoryFileKey(selected) === composerHistoryFileKey(file),
     );
-    if (!exists && selectedHistoryFiles.length + files.length < 20)
-      onHistoryFilesChange([...selectedHistoryFiles, file]);
+    if (!exists) {
+      const full = selectedHistoryFiles.length + files.length >= MAX_ATTACHMENTS_PER_INPUT;
+      setRejected({ oversized: [], overflow: full ? 1 : 0 });
+      if (!full) onHistoryFilesChange([...selectedHistoryFiles, file]);
+    }
     onChange(removeActiveHistoryMention(input, mention));
     setMentionFiles([]);
     setMentionActiveIndex(0);
@@ -2077,7 +2119,7 @@ export function ConversationComposer({
         const pastedFiles = clipboardFileList(event.clipboardData);
         if (pastedFiles.length === 0) return;
         event.preventDefault();
-        onFilesChange(appendComposerFiles(files, pastedFiles, selectedHistoryFiles.length));
+        attach(pastedFiles);
       }}
     >
       {references}
@@ -2135,6 +2177,16 @@ export function ConversationComposer({
             </li>
           ))}
         </ul>
+      )}
+      {(rejected.oversized.length > 0 || rejected.overflow > 0) && (
+        <div className="composer-rejected" role="alert">
+          {rejected.oversized.map((name) => (
+            <p key={name}>{t("attachmentTooLarge", name, uploadSizeLimitMb)}</p>
+          ))}
+          {rejected.overflow > 0 && (
+            <p>{t("attachmentCountExceeded", MAX_ATTACHMENTS_PER_INPUT, rejected.overflow)}</p>
+          )}
+        </div>
       )}
       {mention !== undefined &&
         historyFileApi !== undefined &&
@@ -2201,7 +2253,10 @@ export function ConversationComposer({
         }}
       />
       <div className="composer-footer">
-        <label className="attachment-button" title={t("attachOrPasteFiles")}>
+        <label
+          className="attachment-button"
+          title={t("attachOrPasteFiles", uploadSizeLimitMb, MAX_ATTACHMENTS_PER_INPUT)}
+        >
           <Paperclip size={16} aria-hidden="true" />
           <span>{t("uploadOrPaste")}</span>
           <input
@@ -2210,7 +2265,7 @@ export function ConversationComposer({
             disabled={disabled}
             onChange={(event) => {
               const selected = Array.from(event.target.files ?? []);
-              onFilesChange(appendComposerFiles(files, selected, selectedHistoryFiles.length));
+              attach(selected);
               event.target.value = "";
             }}
           />

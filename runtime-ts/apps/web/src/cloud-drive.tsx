@@ -12,7 +12,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { apiErrorCopy, type HistoryFile, type HistoryFilePage, type RuntimeApi } from "./api.js";
-import { openResolvedUrl } from "./popup.js";
+import { downloadResolvedUrl } from "./download.js";
 import { formatArtifactSize, formatArtifactType } from "./workspace-view.js";
 
 export type CloudDriveApi = Pick<RuntimeApi, "listHistoryFiles" | "downloadHistoryFile">;
@@ -482,9 +482,8 @@ export function CloudDrivePanel({
                                 className="cloud-file-action"
                                 aria-label={t("downloadNamedFile", file.entryName)}
                                 onClick={() =>
-                                  void openResolvedUrl(
-                                    () => window.open("about:blank", "_blank"),
-                                    () => api.downloadHistoryFile(file),
+                                  void downloadResolvedUrl(() =>
+                                    api.downloadHistoryFile(file),
                                   ).catch(() => setError(message("downloadHistoryFileError")))
                                 }
                               >
@@ -741,9 +740,8 @@ function CloudDriveSearchResults({
                                   file.entryName,
                                 )}
                                 onClick={() =>
-                                  void openResolvedUrl(
-                                    () => window.open("about:blank", "_blank"),
-                                    () => source.api.downloadHistoryFile(file),
+                                  void downloadResolvedUrl(() =>
+                                    source.api.downloadHistoryFile(file),
                                   )
                                 }
                               >

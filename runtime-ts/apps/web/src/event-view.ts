@@ -582,7 +582,7 @@ export function buildRunProgress(events: readonly RunEvent[], t: Translate = zh)
     currentAction:
       thinkingActive === true
         ? t("thinkingEllipsis")
-        : (active?.label ?? (messageActive ? t("replyingEllipsis") : t("preparingTaskEllipsis"))),
+        : (active?.label ?? (messageActive ? t("replyingEllipsis") : t("processingEllipsis"))),
     steps: compacted,
     todo,
     thinking:

@@ -1684,7 +1684,7 @@ describe("Agent 工作台恢复接入", () => {
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     await settle();
     expect(container.textContent).not.toContain("正在恢复");
-    expect(container.querySelector(".run-progress-primary")?.textContent).toContain("正在准备任务");
+    expect(container.querySelector(".run-progress-primary")?.textContent).toContain("正在处理");
     latest = { ...latest, status: "cancelled" };
     await act(async () => vi.advanceTimersByTimeAsync(1200));
     expect(container.textContent).toContain("已停止");

@@ -13494,7 +13494,30 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       expect(restored).toMatchObject([
         { outboxId: dispatch.outboxId, scope: { runId: dispatch.scope.runId } },
       ]);
-      await expect(claim()).resolves.toMatchObject({ outcome: "claimed" });
+      // 排队与已派发都不算执行中；Run 进入 running 后列表才标记本任务。
+      const executing = async () =>
+        Object.fromEntries(
+          (await repository.list({ scope: fixture.scope })).map((task) => [
+            task.name,
+            task.executing,
+          ]),
+        );
+      await expect(executing()).resolves.toEqual({ once: false, recurring: false });
+      const scheduledClaim = await claim();
+      if (scheduledClaim.outcome !== "claimed") throw new Error("定时 Run 未领取");
+      const started = {
+        schemaVersion: 1,
+        idempotencyKey: "scheduled-run/running",
+        fence: scheduledClaim.fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "running",
+        events: [],
+        outbox: [],
+      } as const;
+      await expect(
+        worker.mutate({ ...started, commandDigest: runtimeMutationDigest(started) }),
+      ).resolves.toMatchObject({ outcome: "applied" });
+      await expect(executing()).resolves.toEqual({ once: true, recurring: false });
       await expect(due.drainTenant(fixture.tenant.id)).resolves.toBe(0);
       expect((await count()).rowCount).toBe(1);
     } finally {

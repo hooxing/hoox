@@ -335,7 +335,7 @@ describe("用户运行进度投影", () => {
       { id: "call-private-1", label: "正在搜索网页…", status: "completed", count: 1 },
     ]);
     expect(JSON.stringify(progress)).not.toContain("cleanup_intent_persisted");
-    expect(progress.currentAction).toBe("正在准备任务…");
+    expect(progress.currentAction).toBe("正在处理…");
   });
 
   it("合并连续同类完成步骤，保留失败状态和最终回复", () => {

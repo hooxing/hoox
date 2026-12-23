@@ -77,6 +77,32 @@ describe("定时任务中心", () => {
     expect(container.textContent).toContain("已暂停");
   });
 
+  it("等待触发显示已启用，只有正在执行的任务显示运行中", async () => {
+    const completed = { ...task, id: "automation_2", status: "completed" as const };
+    await act(async () =>
+      root.render(
+        <AutomationCenterDialog
+          api={{
+            listScheduledTasks: async () => [
+              task,
+              { ...completed, executing: true },
+              { ...completed, id: "automation_3" },
+            ],
+            createScheduledTask: vi.fn(),
+            updateScheduledTask: vi.fn(),
+          }}
+          threads={[thread]}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(
+      [...container.querySelectorAll(".automation-card-title span")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["已启用", "运行中", "已完成"]);
+  });
+
   it("同名同时间任务仍可用完整标识区分，选项绑定所选任务", async () => {
     await act(async () =>
       root.render(

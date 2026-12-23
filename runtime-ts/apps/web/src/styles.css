@@ -2850,6 +2850,17 @@ small {
   padding: 4px 0 7px;
   list-style: none;
 }
+.composer-rejected {
+  color: var(--status-error-text);
+  font-size: 13px;
+  padding: 4px 4px 0;
+}
+
+.composer-rejected p {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
 .composer-file {
   display: inline-flex;
   min-width: 0;

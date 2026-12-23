@@ -14,6 +14,8 @@ export interface ScheduledTask {
   readonly timezone: string;
   readonly rrule?: string;
   readonly status: ScheduledTaskStatus;
+  /** 当前是否有本任务触发的 Run 正在执行；只在列表读取时给出。 */
+  readonly executing?: boolean;
   readonly overlapPolicy: ScheduledTaskOverlapPolicy;
   readonly nextRunAt?: string;
   readonly lastRunAt?: string;

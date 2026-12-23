@@ -1064,6 +1064,8 @@ export const en = {
   clickBatchHint: "Select a batch to see each test case’s result here",
   passedFraction: "{1}/{2} passed",
   passedFractionRate: "Passed {1} / {2} ({3})",
+  evaluationInconclusiveCount: "Inconclusive: {1}",
+  evaluationNoVerdicts: "No verdicts for “{1}”",
   clickCaseDetailsHint:
     "Select “View details” on any test case to see the assertion comparison and key step trace.",
   cancelBatch: "Cancel batch",

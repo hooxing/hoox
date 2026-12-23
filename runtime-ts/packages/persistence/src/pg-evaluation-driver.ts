@@ -42,6 +42,9 @@ type ReviewUsage = {
 // 写账不能占满下一断言的取证预算；每笔从确认用量起单独限时，含池等待和 COMMIT。
 const USAGE_APPEND_TIMEOUT_MS = 1_000;
 const ARGUMENT_RETENTION_TIMEOUT_MS = 1_000;
+const EVIDENCE_TIMEOUT_MS = 15_000;
+const REVIEW_TIMEOUT_MS = 90_000;
+const REVIEW_SETTLEMENT_MARGIN_MS = 10_000;
 type ArgumentRetentionIssue = "backlog" | "delete_failed" | "commit_unknown";
 type WriteFailure = "write_failed" | "commit_unknown";
 type UsageFailure = { assertionIndex: number; outcome: "attempt_denied" | WriteFailure };
@@ -82,14 +85,12 @@ function reviewFailureCodeOf(error: unknown, deadlineAborted: boolean): string {
   return REVIEW_FAILURE_CODES.has(message) ? message : "review_unavailable";
 }
 
-async function abortable<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) throw new Error("evaluation_deadline_exceeded");
+async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   return await new Promise<T>((resolve, reject) => {
     const abort = () => reject(new Error("evaluation_deadline_exceeded"));
-    signal.addEventListener("abort", abort, { once: true });
-    work()
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", abort));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
 }
 
@@ -262,13 +263,13 @@ export class PgEvaluationDriver {
     let judgedAttemptId: string = UNJUDGED_EVIDENCE_ATTEMPT;
     if (status === "succeeded") {
       try {
-        const expires = performance.now() + 15_000;
-        const deadline = AbortSignal.timeout(remainingEvaluationMs(expires));
-        const snapshot = await this.loadSnapshot(lease, expires);
+        const evidenceExpires = performance.now() + EVIDENCE_TIMEOUT_MS;
+        const evidenceSignal = AbortSignal.timeout(remainingEvaluationMs(evidenceExpires));
+        const snapshot = await this.loadSnapshot(lease, evidenceExpires);
         assertions = snapshot.assertions;
         const evidence: EvaluationEvidence = await abortable(
-          () => this.readEvidence(userId, tenantId, plannedRunId, expires),
-          deadline,
+          this.readEvidence(userId, tenantId, plannedRunId, evidenceExpires),
+          evidenceSignal,
         ).catch(() => ({ finalText: "", toolNames: [], artifacts: [], unavailable: true }));
         if (evidence.attemptId !== undefined && !evidence.unavailable)
           judgedAttemptId = evidence.attemptId;
@@ -286,7 +287,9 @@ export class PgEvaluationDriver {
               ])
             : undefined;
         const argumentEvidence = assertions.some((a) => a.kind === "tool_called_args")
-          ? await this.readArguments(lease, evidence.attemptId, expires).catch(() => undefined)
+          ? await this.readArguments(lease, evidence.attemptId, evidenceExpires).catch(
+              () => undefined,
+            )
           : undefined;
         const testCase = {
           id: lease.caseId,
@@ -296,6 +299,7 @@ export class PgEvaluationDriver {
           assertions,
         };
         const prepare = this.prepareReview;
+        let reviewWindow: { expires: number; signal: AbortSignal } | undefined;
         const reviewer: EvaluationReviewerPort | undefined = prepare
           ? {
               score: async (request) => {
@@ -303,30 +307,46 @@ export class PgEvaluationDriver {
                   throw new Error("review_rubric_missing");
                 const rubric = snapshot.reviewer_rubric,
                   model = snapshot.reviewer_model;
+                if (!reviewWindow) {
+                  const expires = performance.now() + REVIEW_TIMEOUT_MS;
+                  if (!(await this.extendReviewLease(lease, expires)))
+                    throw new Error("review_unavailable");
+                  reviewWindow = {
+                    expires,
+                    signal: AbortSignal.timeout(remainingEvaluationMs(expires)),
+                  };
+                }
+                const { expires, signal } = reviewWindow;
                 // 只把原因码交给评估引擎；底层错误文本可能含 URL、凭据或正文，不能外泄。
                 const send = await abortable(
-                  () =>
-                    prepare({
-                      userId: lease.userId,
-                      model,
-                      rubric,
-                      caseInput: snapshot.input_text,
-                      evidence,
-                      signal: deadline,
-                      deadline: expires,
-                      assertionIndex: request.assertionIndex,
-                    }),
-                  deadline,
+                  prepare({
+                    userId: lease.userId,
+                    model,
+                    rubric,
+                    caseInput: snapshot.input_text,
+                    evidence,
+                    signal,
+                    deadline: Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS),
+                    assertionIndex: request.assertionIndex,
+                  }),
+                  signal,
                 ).catch((error: unknown) => {
-                  throw new Error(reviewFailureCodeOf(error, deadline.aborted));
+                  throw new Error(reviewFailureCodeOf(error, signal.aborted));
                 });
                 // 预留提交是出站授权的线性化点。此后第一步就是交付已组装的请求；后续撤销按在途处理。
-                if (!(await this.reserveReview(lease, request.assertionIndex, model, expires)))
-                  throw new Error("review_unavailable");
+                const authorized = await this.reserveReview(
+                  lease,
+                  request.assertionIndex,
+                  model,
+                  expires,
+                ).catch((error: unknown) => {
+                  throw new Error(reviewFailureCodeOf(error, signal.aborted));
+                });
+                if (!authorized) throw new Error("review_unavailable");
                 const pending = send();
                 reserved.add(request.assertionIndex);
-                const reviewed = await pending.catch((error: unknown) => {
-                  throw new Error(reviewFailureCodeOf(error, deadline.aborted));
+                const reviewed = await abortable(pending, signal).catch((error: unknown) => {
+                  throw new Error(reviewFailureCodeOf(error, signal.aborted));
                 });
                 if (reviewed.inputTokens !== undefined && reviewed.outputTokens !== undefined) {
                   try {
@@ -354,7 +374,6 @@ export class PgEvaluationDriver {
           : undefined;
         result = await evaluateCase({
           testCase,
-          signal: deadline,
           evidence: {
             ...evidence,
             ...(enabledTools ? { enabledTools } : {}),
@@ -492,6 +511,29 @@ export class PgEvaluationDriver {
             cost,
           ],
         );
+      },
+    );
+  }
+  private async extendReviewLease(lease: Lease, deadline: number): Promise<boolean> {
+    return withEvaluationDeadline(
+      this.pool,
+      Math.min(deadline, performance.now() + EVIDENCE_TIMEOUT_MS),
+      async (client) => {
+        await bind(client, lease.batchId, lease.userId, lease.tenantId);
+        const result = await client.query(
+          `UPDATE agent_evaluation_case_jobs
+         SET lease_until=GREATEST(lease_until,clock_timestamp()+$5*interval '1 millisecond')
+         WHERE evaluation_run_id=$1 AND case_id=$2 AND claim_token=$3 AND generation=$4
+           AND status IN ('starting','running') AND lease_until>clock_timestamp()`,
+          [
+            lease.batchId,
+            lease.caseId,
+            lease.token,
+            lease.generation,
+            remainingEvaluationMs(deadline) + REVIEW_SETTLEMENT_MARGIN_MS,
+          ],
+        );
+        return result.rowCount === 1;
       },
     );
   }

@@ -862,10 +862,10 @@ for (const locale of ["zh-CN", "en"] as const) {
       suiteId: "suite_locale",
       target: { definitionId: agent.id, revisionId, revisionStatus: "published" as const },
       totalCases: 2,
-      passedCases: outcome === "passed" ? 2 : 1,
+      passedCases: outcome === "passed" ? 2 : outcome === "failed" ? 1 : 0,
       failedCases: outcome === "failed" ? 1 : 0,
-      unknownCases: outcome === "unknown" ? 1 : 0,
-      passRate: outcome === "failed" ? 0.5 : 1,
+      unknownCases: outcome === "unknown" ? 2 : 0,
+      passRate: outcome === "unknown" ? null : outcome === "failed" ? 0.5 : 1,
     }));
     data[`${suitePath}/batches`] = { items: batches };
     const caseNames = zh
@@ -878,7 +878,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       baselineBatchId: batches[0]?.batchId,
       columns: batches.map((batch) => ({
         ...batch,
-        passRateDelta: batch.passRate - 1,
+        passRateDelta: batch.passRate === null ? null : batch.passRate - 1,
         suiteVersionDiffers: false,
         reviewerConfigDiffers: false,
       })),
@@ -888,7 +888,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         imported: false,
         cells: batches.map(({ batchId }, sample) => ({
           batchId,
-          outcome: index === 0 ? (["passed", "failed", "unknown"] as const)[sample] : "passed",
+          outcome: sample === 2 ? "unknown" : index === 0 && sample === 1 ? "failed" : "passed",
           change: "unchanged",
           canOpenDetail: true,
         })),
@@ -896,9 +896,9 @@ for (const locale of ["zh-CN", "en"] as const) {
           {
             sampleGroupId,
             selected: 3,
-            passed: index === 0 ? 1 : 3,
+            passed: index === 0 ? 1 : 2,
             failed: index === 0 ? 1 : 0,
-            unknown: index === 0 ? 1 : 0,
+            unknown: 1,
             cancelled: 0,
             pending: 0,
             passRate: index === 0 ? 0.5 : 1,
@@ -923,6 +923,11 @@ for (const locale of ["zh-CN", "en"] as const) {
     await expect(
       page.getByText(zh ? /采样通过率 50.*2\/3/ : /Sample pass rate 50.*2\/3/),
     ).toBeVisible();
+    const inconclusive = page.locator(".eval-matrix-col-head").filter({
+      hasText: zh ? "2 条无法判定" : "Inconclusive: 2",
+    });
+    await expect(inconclusive.locator(".eval-col-rate")).toHaveText("—");
+    await expect(inconclusive).toContainText(zh ? "已完成" : "Completed");
     await expect(page.locator(".platform-content")).not.toContainText(
       /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
     );

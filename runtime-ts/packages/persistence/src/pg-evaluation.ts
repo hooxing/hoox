@@ -45,6 +45,7 @@ import { readEvaluationMatrixRows, readEvaluationSampleRates } from "./pg-evalua
 import { approvedReviewerModel, reviewerConfiguration } from "./pg-evaluation-reviewer-config.js";
 import {
   type EvaluationData,
+  evaluationBatchStatusSql,
   evaluationCommand,
   evaluationPage,
   lockEvaluationSuite,
@@ -102,7 +103,7 @@ type UsageRow = {
   latency: string | null;
   costs: EvaluationBatchSummary["metrics"]["runUsage"]["costs"];
 };
-const batchProjection = `SELECT b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,b.status,b.max_concurrency,
+const batchProjection = `SELECT b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,${evaluationBatchStatusSql("b")} AS status,b.max_concurrency,
   b.total_cases,b.passed_cases,b.failed_cases,b.unknown_cases,b.cancel_requested_at,b.created_at,b.finished_at,
   to_jsonb(b)->>'sample_group_id' AS sample_group_id,
   CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
@@ -195,7 +196,7 @@ async function summarizeBatches(
       failedCases: row.failed_cases,
       unknownCases: row.unknown_cases,
       cancelledCases: row.cancelled_cases,
-      passRate: row.total_cases ? row.passed_cases / row.total_cases : 0,
+      passRate: evaluationPassRate(row.passed_cases, row.failed_cases),
       createdAt: row.created_at.toISOString(),
       ...(row.finished_at ? { finishedAt: row.finished_at.toISOString() } : {}),
       canCancel:
@@ -1155,7 +1156,7 @@ export class PgEvaluationRepository {
         await client.query<BatchRow>(
           `${batchProjection}
         WHERE b.suite_id=$1 AND ($2::text IS NULL OR (b.created_at,b.id)<(SELECT prior.created_at,prior.id FROM agent_evaluation_runs prior WHERE prior.id=$2 AND prior.suite_id=$1))
-          AND ($3::text IS NULL OR b.definition_id=$3) AND ($4::text IS NULL OR b.revision_id=$4) AND ($5::text IS NULL OR b.status=$5)
+          AND ($3::text IS NULL OR b.definition_id=$3) AND ($4::text IS NULL OR b.revision_id=$4) AND ($5::text IS NULL OR ${evaluationBatchStatusSql("b")}=$5)
           ${sampleGroupId ? "AND b.sample_group_id=$7" : ""}
         ORDER BY b.created_at DESC,b.id DESC LIMIT $6`,
           [
@@ -1260,7 +1261,9 @@ export class PgEvaluationRepository {
           return {
             ...batch,
             passRateDelta:
-              batch.totalCases && baseline.totalCases ? batch.passRate - baseline.passRate : null,
+              batch.passRate === null || baseline.passRate === null
+                ? null
+                : batch.passRate - baseline.passRate,
             suiteVersionDiffers: batch.suiteVersion !== baseline.suiteVersion,
             reviewerConfigDiffers: reviewerDiff.get(id) ?? false,
           };
@@ -1362,7 +1365,7 @@ export class PgEvaluationRepository {
     return withTransaction(this.pool, async (client) => {
       await authorized(client, actorUserId);
       const runQuery = await client.query(
-        `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,run.status,
+        `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,${evaluationBatchStatusSql("run")} AS status,
                 run.max_concurrency,run.total_cases,run.passed_cases,run.failed_cases,
                 run.unknown_cases,run.created_at,
                 count(*) FILTER (WHERE job.status='cancelled')::int AS cancelled_cases
@@ -1497,8 +1500,7 @@ export class PgEvaluationRepository {
       status: row.status as EvaluationRunSummary["status"],
       maxConcurrency: Number(row.max_concurrency),
       totalCases: Number(row.total_cases),
-      passRate:
-        Number(row.total_cases) === 0 ? 0 : Number(row.passed_cases) / Number(row.total_cases),
+      passRate: evaluationPassRate(Number(row.passed_cases), Number(row.failed_cases)),
       passedCases: Number(row.passed_cases),
       failedCases: Number(row.failed_cases),
       unknownCases: Number(row.unknown_cases),
@@ -1524,13 +1526,18 @@ function normalizeCaseOutcome(value: string): EvaluationCaseResult["outcome"] {
   }
 }
 
+function evaluationPassRate(passed: number, failed: number): number | null {
+  const judged = passed + failed;
+  return judged === 0 ? null : passed / judged;
+}
+
 export async function refreshEvaluationBatch(client: PoolClient, runId: string): Promise<void> {
   await client.query(
     `UPDATE agent_evaluation_runs b SET passed_cases=s.passed,failed_cases=s.failed,unknown_cases=s.unknown,
-       status=CASE WHEN s.active=0 THEN CASE WHEN b.cancel_requested_at IS NOT NULL THEN 'cancelled' WHEN s.unknown=s.total THEN 'failed' ELSE 'completed' END ELSE b.status END,
+       status=CASE WHEN s.active=0 THEN CASE WHEN b.cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'completed' END ELSE b.status END,
        finished_at=CASE WHEN s.active=0 THEN COALESCE(b.finished_at,clock_timestamp()) ELSE b.finished_at END,
        cancelled_at=CASE WHEN s.active=0 AND b.cancel_requested_at IS NOT NULL THEN COALESCE(b.cancelled_at,clock_timestamp()) ELSE b.cancelled_at END
-       FROM (SELECT count(*) AS total,count(*) FILTER (WHERE status IN ('queued','starting','running')) AS active,
+       FROM (SELECT count(*) FILTER (WHERE status IN ('queued','starting','running')) AS active,
        count(*) FILTER (WHERE status='completed') AS passed,count(*) FILTER (WHERE status='failed') AS failed,
        count(*) FILTER (WHERE status='unknown') AS unknown
        FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1) s WHERE b.id=$1`,

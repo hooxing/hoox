@@ -155,6 +155,7 @@ export const EvaluationRunStatusSchema = Type.Union([
   Type.Literal("completed"),
   Type.Literal("failed"),
 ]);
+const EvaluationPassRateSchema = Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]);
 const EvaluationRunSummarySchema = Type.Object(
   {
     id: IdSchema,
@@ -164,7 +165,7 @@ const EvaluationRunSummarySchema = Type.Object(
     status: EvaluationRunStatusSchema,
     maxConcurrency: Type.Integer({ minimum: 1, maximum: 32 }),
     totalCases: Type.Integer({ minimum: 0 }),
-    passRate: Type.Number({ minimum: 0, maximum: 1 }),
+    passRate: EvaluationPassRateSchema,
     passedCases: Type.Integer({ minimum: 0 }),
     failedCases: Type.Integer({ minimum: 0 }),
     unknownCases: Type.Integer({ minimum: 0 }),
@@ -222,8 +223,8 @@ const EvaluationComparisonSchema = Type.Object(
     suiteId: IdSchema,
     left: EvaluationRunSummarySchema,
     right: EvaluationRunSummarySchema,
-    leftPassRate: Type.Number({ minimum: 0, maximum: 1 }),
-    rightPassRate: Type.Number({ minimum: 0, maximum: 1 }),
+    leftPassRate: EvaluationPassRateSchema,
+    rightPassRate: EvaluationPassRateSchema,
     cases: Type.Array(
       Type.Object(
         {

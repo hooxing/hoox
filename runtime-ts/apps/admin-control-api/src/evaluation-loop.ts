@@ -72,34 +72,40 @@ export function evaluationCommandClient(apiUrl: string) {
     return result as Exclude<EvaluationCommandResult, "stale">;
   };
 }
-export function startEvaluationLoop(driver: { tick(): Promise<boolean> }, interval: number) {
-  let stopped = false,
-    active: Promise<void> | undefined;
+export function startEvaluationLoop(
+  driver: { tick(): Promise<boolean> },
+  interval: number,
+  concurrency = 1,
+) {
+  let stopped = false;
+  const active = new Set<Promise<void>>();
+  const run = async () => {
+    try {
+      for (let i = 0; i < 32 && !stopped; i++) if (!(await driver.tick())) break;
+    } catch (error) {
+      if (error instanceof EvaluationUsageAppendError) {
+        const { batchId, caseId, generation, failures, settlementFailure } = error;
+        console.error("评审用量写入未获确认，请按原尝试对账，不要重发评审", {
+          batchId,
+          caseId,
+          generation,
+          failures,
+          ...(settlementFailure ? { settlementFailure } : {}),
+        });
+      } else console.error("评测调度未完成，将在租约到期后重试");
+    }
+  };
   const timer = setInterval(() => {
-    if (stopped || active) return;
-    active = (async () => {
-      try {
-        for (let i = 0; i < 32 && !stopped; i++) if (!(await driver.tick())) break;
-      } catch (error) {
-        if (error instanceof EvaluationUsageAppendError) {
-          const { batchId, caseId, generation, failures, settlementFailure } = error;
-          console.error("评审用量写入未获确认，请按原尝试对账，不要重发评审", {
-            batchId,
-            caseId,
-            generation,
-            failures,
-            ...(settlementFailure ? { settlementFailure } : {}),
-          });
-        } else console.error("评测调度未完成，将在租约到期后重试");
-      } finally {
-        active = undefined;
-      }
-    })();
+    if (stopped) return;
+    while (active.size < concurrency) {
+      const pending = run().finally(() => active.delete(pending));
+      active.add(pending);
+    }
   }, interval);
   timer.unref();
   return async () => {
     stopped = true;
     clearInterval(timer);
-    await active;
+    await Promise.all(active);
   };
 }

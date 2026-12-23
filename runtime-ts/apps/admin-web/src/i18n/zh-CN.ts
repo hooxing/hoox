@@ -909,6 +909,8 @@ export const zhCN = {
   clickBatchHint: "点击批次，在右侧就地查看逐条用例结果",
   passedFraction: "{1}/{2} 通过",
   passedFractionRate: "通过 {1} / {2}（{3}）",
+  evaluationInconclusiveCount: "{1} 条无法判定",
+  evaluationNoVerdicts: "「{1}」暂无可判定结果",
   clickCaseDetailsHint: "点击任意用例「查看明细」，就地查看失败断言比对与关键步骤轨迹。",
   cancelBatch: "取消批次",
   thenPublishVersion: "接着发布第 {1} 版",

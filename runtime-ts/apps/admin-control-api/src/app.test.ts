@@ -2381,10 +2381,37 @@ describe("仅提供独立评测路由", () => {
     }
   });
 
-  it("个人空间凭据可读筛查趋势，筛查发起被拒绝，运行列表缺少空间返回字段原因", async () => {
+  it("个人空间凭据可预览和发起限量筛查，拒绝跨空间并给出范围字段原因", async () => {
     const base = fixture();
     const tenantId = "tenant_workflow";
-    const preview = vi.fn();
+    const scope = {
+      tenantId,
+      createdFrom: "2026-12-01T00:00:00Z",
+      createdTo: "2026-12-23T00:00:00Z",
+    };
+    const preview = vi.fn(async () => ({
+      matchedRuns: 50,
+      suspiciousRuns: 0,
+      plannedRuns: 50,
+      credentialConfigured: true,
+      estimatedInputTokens: 0,
+      estimatedCostUsd: 0,
+      inputUsdPerMillion: 0,
+      windowDays: 22,
+    }));
+    const launch = vi.fn(async () => ({
+      id: "batch_workflow",
+      tenantId,
+      status: "queued" as const,
+      createdAt: scope.createdTo,
+      scope: { ...scope, limit: 50 },
+      total: 50,
+      processed: 0,
+      issues: 0,
+      failed: 0,
+      cancelled: 0,
+      inputTokens: 0,
+    }));
     const listRuns = vi.fn();
     const trends = vi.fn(async () => ({ total: 0 }));
     const app = createAdminControlApiApp({
@@ -2408,9 +2435,12 @@ describe("仅提供独立评测路由", () => {
       skills: { publications: base.publications },
       readiness: { async probe() {} },
       runs: { listRuns } as never,
-      runScreening: { preview, trends } as never,
+      runScreening: { preview, launch, trends } as never,
     });
-    const headers = { authorization: "Bearer hoox_at_test_workflow_placeholder" };
+    const headers = {
+      authorization: "Bearer hoox_at_test_workflow_placeholder",
+      "idempotency-key": "screening-workflow-0001",
+    };
     try {
       await app.inject({
         method: "GET",
@@ -2418,23 +2448,56 @@ describe("仅提供独立评测路由", () => {
         headers,
       });
       expect(trends).toHaveBeenCalledOnce();
-      const scope = {
-        tenantId,
-        createdFrom: "2026-12-01T00:00:00Z",
-        createdTo: "2026-12-23T00:00:00Z",
-        limit: 10,
-      };
-      expect(
-        (
-          await app.inject({
-            method: "POST",
-            url: "/v1/admin/control/run-screenings/preview",
-            headers,
-            payload: scope,
-          })
-        ).statusCode,
-      ).toBe(403);
-      expect(preview).not.toHaveBeenCalled();
+      const runIds = Array.from({ length: 50 }, (_, index) => `run_workflow_${index}`);
+      for (const [url, status] of [
+        ["/v1/admin/control/run-screenings/preview", 200],
+        ["/v1/admin/control/run-screenings", 202],
+      ] as const) {
+        for (const payload of [
+          { ...scope, selection: "recent", limit: 50 },
+          { ...scope, runIds },
+        ]) {
+          const response = await app.inject({ method: "POST", url, headers, payload });
+          expect(response.statusCode, url).toBe(status);
+        }
+        for (const [payload, path, code] of [
+          [scope, "/limit", "REQUIRED"],
+          [{ ...scope, limit: 51 }, "/limit", "INVALID_VALUE"],
+          [{ ...scope, limit: 50, selection: "all" }, "/selection", "INVALID_VALUE"],
+          [
+            { ...scope, limit: 50, runIds: [...runIds, "run_workflow_extra"] },
+            "/runIds",
+            "INVALID_VALUE",
+          ],
+        ] as const) {
+          const response = await app.inject({ method: "POST", url, headers, payload });
+          expect(response.statusCode).toBe(400);
+          expect(response.json()).toMatchObject({
+            error: { code: "INVALID_REQUEST" },
+            validationErrors: [{ path, code, message: expect.stringContaining("50") }],
+          });
+        }
+        const crossWorkspace = await app.inject({
+          method: "POST",
+          url,
+          headers,
+          payload: { ...scope, tenantId: "tenant_other", selection: "all" },
+        });
+        expect(crossWorkspace.statusCode).toBe(404);
+      }
+      expect(preview).toHaveBeenCalledTimes(2);
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(preview).toHaveBeenCalledWith(
+        "user_admin",
+        { ...scope, runIds },
+        { kind: "workspace" },
+      );
+      expect(launch).toHaveBeenCalledWith(
+        "user_admin",
+        { ...scope, runIds },
+        "screening-workflow-0001",
+        { kind: "workspace" },
+      );
       const response = await app.inject({
         method: "POST",
         url: "/v1/admin/control/runs",

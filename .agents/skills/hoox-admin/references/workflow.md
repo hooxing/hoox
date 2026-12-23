@@ -29,7 +29,7 @@ Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `
 
 使用模型评分前，运行 `hoox eval reviewer-models --json`，把选中的完整引用复制到套件的 `reviewer.model`，再填写 `reviewer.rubric`。启动前用 `hoox eval preview` 核对评审配置。`--wait` 返回退出码 `6` 和 `waitTimedOut: true` 时，用原 ID 继续查询。
 
-个人空间工作流凭据可读取筛查状态与结果。预览和发起需要 `screening:run`，且范围只接受已终结的 `normal` 和 `api` Run。
+个人空间工作流凭据可预览和发起本空间的筛查。每次最多 50 条，请指定 `limit` 或 `runIds` 并避免 `selection: "all"`。仅接受终态的 `normal` 和 `api` Run，试跑和评测记录不可筛查。
 
 要使用终端用户的真实对话，先确认 CLI 另有这项委托权限。使用 `hoox user-runs list` 缩小 Agent、版本和时间范围，从回执取得租户与 Run，再用 `get`、`content` 或 `trajectory` 读必要证据。按单一租户使用 `hoox user-screening preview`、`start`、`status` 和 `results`，每批最多 50 条。
 

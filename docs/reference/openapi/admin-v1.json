@@ -6140,7 +6140,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+                "$ref": "#/components/schemas/Schema_ab383263a339497b"
               }
             }
           }
@@ -6172,6 +6172,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -6198,7 +6208,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+                "$ref": "#/components/schemas/Schema_ab383263a339497b"
               }
             }
           }
@@ -6224,9 +6234,19 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
                 }
               }
             }
@@ -6280,7 +6300,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
                     }
                   }
                 }
@@ -6358,7 +6378,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+                "$ref": "#/components/schemas/Schema_ab383263a339497b"
               }
             }
           }
@@ -6390,6 +6410,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -6416,7 +6446,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+                "$ref": "#/components/schemas/Schema_ab383263a339497b"
               }
             }
           }
@@ -6442,9 +6472,19 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
                 }
               }
             }
@@ -6498,7 +6538,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
                     }
                   }
                 }
@@ -6612,7 +6652,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9be768ce158422f9"
+                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
                     }
                   }
                 }
@@ -15367,8 +15407,9 @@
           }
         }
       },
-      "Schema_0cfee5a9e569fb0c": {
+      "Schema_ab383263a339497b": {
         "additionalProperties": false,
+        "description": "只筛查已终结的普通运行和公开 API 运行（normal、api），试跑和评测记录不可筛查。个人空间工作流凭据可预览和发起本空间的筛查，每次最多 50 条，须提供 limit 或 runIds，selection 不可为 all。",
         "type": "object",
         "required": ["tenantId", "createdFrom", "createdTo"],
         "properties": {
@@ -15502,7 +15543,7 @@
           }
         }
       },
-      "Schema_9be768ce158422f9": {
+      "Schema_ddd081aeb41ce9f2": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -15553,7 +15594,7 @@
             ]
           },
           "scope": {
-            "$ref": "#/components/schemas/Schema_0cfee5a9e569fb0c"
+            "$ref": "#/components/schemas/Schema_ab383263a339497b"
           },
           "total": {
             "minimum": 0,

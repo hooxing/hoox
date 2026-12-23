@@ -465,7 +465,7 @@ type Schema_fa839b20e4584b9a = {
   inputUsdPerMillion: number;
   windowDays: number;
 };
-type Schema_0cfee5a9e569fb0c = {
+type Schema_ab383263a339497b = {
   tenantId: string;
   agentDefinitionIds?: Array<string>;
   agentRevisionId?: string;
@@ -477,12 +477,12 @@ type Schema_0cfee5a9e569fb0c = {
   runIds?: Array<string>;
   refresh?: true;
 };
-type Schema_9be768ce158422f9 = {
+type Schema_ddd081aeb41ce9f2 = {
   id: string;
   tenantId: string;
   createdAt: string;
   status: "queued" | "running" | "completed" | "cancelled";
-  scope: Schema_0cfee5a9e569fb0c;
+  scope: Schema_ab383263a339497b;
   total: number;
   processed: number;
   issues: number;
@@ -1782,23 +1782,23 @@ export interface Operations {
   previewUserAppScreening: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_0cfee5a9e569fb0c;
+    body: Schema_ab383263a339497b;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_fa839b20e4584b9a };
   };
   launchUserAppScreening: {
     path: Record<string, never>;
     headers: { "idempotency-key": string };
-    body: Schema_0cfee5a9e569fb0c;
+    body: Schema_ab383263a339497b;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
   };
   getUserAppScreening: {
     path: { tenantId: string; batchId: string };
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
   };
   listUserAppScreeningResults: {
     path: { tenantId: string; batchId: string };
@@ -1810,23 +1810,23 @@ export interface Operations {
   previewScreening: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_0cfee5a9e569fb0c;
+    body: Schema_ab383263a339497b;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_fa839b20e4584b9a };
   };
   launchScreening: {
     path: Record<string, never>;
     headers: { "idempotency-key": string };
-    body: Schema_0cfee5a9e569fb0c;
+    body: Schema_ab383263a339497b;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
   };
   getScreeningBatch: {
     path: { tenantId: string; batchId: string };
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
   };
   listScreeningResults: {
     path: { tenantId: string; batchId: string };
@@ -1840,7 +1840,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_9be768ce158422f9 };
+    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
   };
   getScreeningTrends: {
     path: { tenantId: string };

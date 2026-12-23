@@ -52,7 +52,7 @@ unset HOOX_PASTED_TOKEN
 
 写入权限包含读取。授权时选择个人空间工作流，可在该空间创建 Agent、发布和回滚、试运行、评测，以及读取受审计的运行原文、轨迹与筛查结果。通过工作流创建的 Agent 在发布后仅可从该空间的 API 使用。将它绑定到用户端入口需要在后台确认。8 小时手动凭据也可选择该权限。CLI 读取原文时会提示这可能是终端用户的真实对话。
 
-个人空间工作流凭据可查询筛查状态、结果与趋势。预览和发起筛查都需要另有 `screening:run` 权限。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`）。
+个人空间工作流凭据可用 `hoox screening preview` 和 `hoox screening start` 预览和发起本空间的筛查，并查询状态、结果与趋势。每次最多 50 条，须填写不超过 50 的 `limit` 或提供不超过 50 个 `runIds`。`selection` 可省略或设为 `suspect`、`recent`、`random`。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`），试跑和评测记录不可筛查。
 
 浏览器授权页单独列出平台 MCP 工具和 Skill 的发布权限。已有凭据沿用签发时的权限，增选权限需要重新登录。运行 `hoox auth status --json` 可查看当前凭据的 `delegatedScopes`。
 

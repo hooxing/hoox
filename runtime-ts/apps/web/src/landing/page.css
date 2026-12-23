@@ -227,9 +227,6 @@ h1 {
   display: none;
 }
 .pause {
-  display: none;
-}
-.pause {
   position: absolute;
   z-index: 3;
   right: var(--g);

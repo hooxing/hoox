@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "@hoox/process-runtime";
 import {
+  adminCliInputErrors,
   adminOperations,
   type EvaluationRedesignRequest,
-  validateAdminCliInput,
+  unknownFieldMessage,
 } from "@hoox/protocol";
 import { adminQueryFields, type HooxAdminClient } from "@hoox/sdk/admin";
 import { adminInputExamples } from "./admin-input-examples.js";
@@ -264,12 +265,20 @@ function requiredPermission(command: Command) {
   return adminOperations[command.operation as keyof typeof adminOperations].permission;
 }
 
-function example(command: Command, names: readonly string[]) {
+function example(name: string, command: Command, names: readonly string[]) {
   if (command.trace) return "";
   if (command.addCases)
     return `用例文件示例（JSONL，每行一条）\n{"name":"结束时间早于开始时间","inputText":"维护从今晚 23:00 到 22:30。请写通知。","assertions":[{"kind":"text_contains","value":"确认"}]}\n`;
-  const body = adminInputExamples[command.operation];
-  return `${command.body ? "请求 JSON 示例" : "查询 JSON 示例"}\n${JSON.stringify(body ?? (names.includes("limit") ? { limit: 20 } : {}), null, 2)}\n`;
+  const input = adminInputExamples[command.operation];
+  if (command.body) return `请求 JSON 示例\n${JSON.stringify(input ?? {}, null, 2)}\n`;
+  // 不带 --input 的命令只接受 --query；没有可照抄的参数时不给示例。
+  const query = input ?? (names.includes("limit") ? { limit: 20 } : undefined);
+  if (query === undefined) return "";
+  const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
+  const flags = Object.entries(query)
+    .map(([field, value]) => ` --query ${field}=${String(value)}`)
+    .join("");
+  return `查询示例\nhoox ${name}${params}${flags}\n`;
 }
 
 function helpForCommand(name: string, command: Command) {
@@ -296,7 +305,7 @@ function helpForCommand(name: string, command: Command) {
   ]
     .filter(Boolean)
     .join("\n");
-  return `hoox ${name}${params}${options}${query}\n\n${notes}\n\n${example(command, names)}`;
+  return `hoox ${name}${params}${options}${query}\n\n${notes}\n\n${example(name, command, names)}`;
 }
 
 function usage(): never {
@@ -376,12 +385,15 @@ export function parseAdminCommand(args: readonly string[]) {
     (values.query ?? []).map((entry) => {
       const split = entry.indexOf("=");
       const field = entry.slice(0, split);
-      if (
-        split < 1 ||
-        !/^[A-Za-z][A-Za-z0-9]*$/u.test(field) ||
-        (command.query !== undefined && !command.query.includes(field))
-      )
-        usage();
+      if (split < 1 || !/^[A-Za-z][A-Za-z0-9]*$/u.test(field)) usage();
+      if (command.query !== undefined && !command.query.includes(field))
+        throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox --help", [
+          {
+            path: `/${field}`,
+            code: "UNKNOWN_FIELD",
+            message: unknownFieldMessage(field, command.query),
+          },
+        ]);
       return [field, entry.slice(split + 1)];
     }),
   );
@@ -427,8 +439,17 @@ export async function runAdminCommand(
       body = { ...body, files: directory.files };
       if (directory.skipped.length) skipped = directory.skipped;
     }
-    if (!validateAdminCliInput(options.command.operation, body))
-      throw new CliError("validation", "INVALID_CONFIGURATION", "输入包含不允许或无效的字段");
+    const invalid = adminCliInputErrors(
+      options.command.operation as Parameters<typeof adminCliInputErrors>[0],
+      body,
+    );
+    if (invalid.length)
+      throw new CliError(
+        "validation",
+        "INVALID_CONFIGURATION",
+        "输入包含不允许或无效的字段",
+        invalid,
+      );
   }
   const headers = options.key === undefined ? {} : { "idempotency-key": options.key };
   const request = {
@@ -527,6 +548,7 @@ export async function runAdminCommand(
           data,
           ...(skipped ? { skippedFiles: skipped } : {}),
           ...screeningHint(options.command.operation, data),
+          ...emptyResultHint(options.command.operation, data, body),
           ...(waiting ? { waitTimedOut: true } : {}),
           ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
         };
@@ -588,6 +610,26 @@ export async function runAdminCommand(
   }
 }
 
+const userSpaceHint =
+  "终端用户的运行在各自的个人空间里，开发者自己的空间通常查不到。去掉 tenantId 执行 hoox user-runs list，再用回执里的 tenantId 和 runId。";
+
+/** 结果合法但为空时，说明最可能的原因和下一步。 */
+function emptyResultHint(operation: Operation, data: Record<string, unknown>, body?: object) {
+  const filtered = body !== undefined && "tenantId" in body;
+  if (
+    operation === "listUserAppRuns" &&
+    filtered &&
+    Array.isArray(data.items) &&
+    !data.items.length
+  )
+    return { hint: userSpaceHint };
+  if (operation === "previewEvaluationBatch" && data.estimate === null)
+    return {
+      hint: "estimate 为空表示没有可推算的历史数据：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds。",
+    };
+  return {};
+}
+
 type ExcludedScreeningRun = {
   readonly runId: string;
   readonly origin: "playground" | "evaluation";
@@ -632,7 +674,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
     } else if (data.matchedRuns === 0) {
       hints.push(
         userApp
-          ? "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。请用 hoox user-runs list 确认目标空间、放宽时间范围或调整 Agent 筛选后再试。"
+          ? "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。tenantId 应取自 hoox user-runs list（不带 tenantId 查询）回执里的运行，而不是开发者自己的空间；也可放宽时间范围或调整 Agent 筛选。"
           : "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening preview 筛查终端用户真实对话。",
       );
     }
@@ -648,7 +690,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
       const userApp = operation === "launchUserAppScreening";
       return {
         hint: userApp
-          ? "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。请用 hoox user-runs list 确认目标空间、放宽时间范围或调整 Agent 筛选后再试。"
+          ? "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。tenantId 应取自 hoox user-runs list（不带 tenantId 查询）回执里的运行，而不是开发者自己的空间；也可放宽时间范围或调整 Agent 筛选。"
           : "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening start 筛查终端用户真实对话。",
       };
     }

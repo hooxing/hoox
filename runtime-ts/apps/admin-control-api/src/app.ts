@@ -330,7 +330,7 @@ export function createAdminControlApiApp(
             error instanceof EvaluationRedesignError ||
             error instanceof AdminControlServiceError
           ? (error.validationErrors ?? [])
-          : invalidRequestFields(error);
+          : invalidRequestFields(error, request.routeOptions.schema);
     await reply
       .status(response.status)
       .send(fields.length > 0 ? { ...response.body, validationErrors: fields } : response.body);

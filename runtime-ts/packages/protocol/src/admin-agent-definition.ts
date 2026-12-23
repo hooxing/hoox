@@ -34,6 +34,14 @@ export const AdminSaveAgentRevisionSchema = Type.Object(
   strict,
 );
 export type AdminSaveAgentRevision = Static<typeof AdminSaveAgentRevisionSchema>;
+/** 追加草稿后定义的 generation 也随之前进，回执带上它供下一次发布或保存使用。 */
+export const AdminSavedAgentRevisionSchema = Type.Composite(
+  [
+    AgentRevisionDtoSchema,
+    Type.Object({ definitionGeneration: Type.Optional(Type.Integer({ minimum: 0 })) }),
+  ],
+  strict,
+);
 export const AdminAgentGenerationSchema = Type.Object({ expectedGeneration }, strict);
 export type AdminAgentGeneration = Static<typeof AdminAgentGenerationSchema>;
 const publicationReason = Type.String({ minLength: 1, maxLength: 500 });

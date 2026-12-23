@@ -13,10 +13,13 @@ const agentContent = {
   sandboxIdleAction: "pause",
   memory: { mode: "platform_default" },
 };
+// 固定日期照抄会得到空结果，按当天取最近 7 天。
+const dayMs = 86_400_000;
+const windowEnd = Math.ceil(Date.now() / dayMs) * dayMs;
 const exampleWindow = {
   tenantId: "tenant_example",
-  createdFrom: "2026-12-01T00:00:00.000Z",
-  createdTo: "2026-12-15T00:00:00.000Z",
+  createdFrom: new Date(windowEnd - 7 * dayMs).toISOString(),
+  createdTo: new Date(windowEnd).toISOString(),
 };
 const evaluationLaunch = {
   expectedContentVersion: 2,
@@ -35,9 +38,9 @@ const mcpSettings = {
 const skillMarkdown = "# 标准服务通知\n\n保留用户给出的时间范围。\n";
 export const adminInputExamples: Partial<Record<Operation, object>> = {
   createMcpToolDraft: { draftId: "draft_example", expectedGeneration: 0, settings: mcpSettings },
-  updateMcpToolDraft: { expectedGeneration: 1, settings: mcpSettings },
-  probeMcpToolDraft: { expectedGeneration: 2 },
-  publishMcpToolDraft: { expectedGeneration: 2 },
+  updateMcpToolDraft: { expectedGeneration: 0, settings: mcpSettings },
+  probeMcpToolDraft: { expectedGeneration: 0 },
+  publishMcpToolDraft: { expectedGeneration: 0 },
   createCliModelDraft: {
     providerKey: "provider_example",
     displayName: "评审服务",
@@ -84,7 +87,7 @@ export const adminInputExamples: Partial<Record<Operation, object>> = {
       },
     ],
   },
-  publishSkillSubmission: { expectedVersionToken: 1, recommended: false },
+  publishSkillSubmission: { expectedVersionToken: 0, recommended: true },
   createAgent: {
     id: "agent_example",
     revisionId: "revision_example",
@@ -119,11 +122,11 @@ export const adminInputExamples: Partial<Record<Operation, object>> = {
       },
     ],
   },
-  previewEvaluationBatch: { ...evaluationLaunch, repeats: 3 },
-  launchEvaluationBatches: { ...evaluationLaunch, repeats: 3, caseIds: ["case_example"] },
+  previewEvaluationBatch: evaluationLaunch,
+  launchEvaluationBatches: evaluationLaunch,
   getEvaluationMatrix: { batchIds: "batch_first,batch_second" },
   listRuns: { tenantId: exampleWindow.tenantId, limit: 20 },
-  listUserAppRuns: { tenantId: exampleWindow.tenantId, limit: 20 },
+  listUserAppRuns: { limit: 20 },
   getRunTrajectory: { attemptId: "attempt_example" },
   getUserAppRunTrajectory: { attemptId: "attempt_example" },
   previewUserAppScreening: { ...exampleWindow, selection: "recent", limit: 20 },

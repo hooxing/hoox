@@ -323,3 +323,76 @@ describe("说明与提示", () => {
     for (const [, group, action] of mentioned) expect(commands).toContain(`${group} ${action}`);
   });
 });
+
+describe("空结果与字段错误说明", () => {
+  const withInput = async (args: string[], body: object, fetcher: typeof fetch) => {
+    const file = join(directory, "in.json");
+    await writeFile(file, JSON.stringify(body));
+    return run([...args, "--input", file], fetcher);
+  };
+
+  it("user-runs list 带 tenantId 且为空时提示去掉它，不带时不提示", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => envelope({ items: [], contentAccess: true }));
+    const filtered = await withInput(
+      ["user-runs", "list", "--json"],
+      { tenantId: "tenant_example", limit: 20 },
+      fetcher,
+    );
+    expect(JSON.parse(filtered.stdout).hint).toContain("去掉 tenantId");
+    const all = await withInput(["user-runs", "list", "--json"], { limit: 20 }, fetcher);
+    expect(JSON.parse(all.stdout).hint).toBeUndefined();
+  });
+
+  it("eval preview 没有 estimate 时说明条件", async () => {
+    const result = await withInput(
+      ["eval", "preview", "suite_example", "--json"],
+      { expectedContentVersion: 2, maxConcurrency: 2, targets: [] },
+      vi.fn<typeof fetch>(async () => envelope({ estimate: null })),
+    );
+    expect(JSON.parse(result.stdout).hint).toContain("跑完全部用例");
+  });
+
+  it.each([
+    [["playground", "start"], { definition: "agent_example" }, "/definition", "definitionId"],
+    [
+      ["skill", "publish", "submission_example"],
+      { expectedVersionToken: 0, recommend: true },
+      "/recommend",
+      "recommended",
+    ],
+  ])("%j 的未声明字段指出路径和正确名称，且不发请求", async (args, body, path, expected) => {
+    const fetcher = vi.fn<typeof fetch>();
+    const result = await withInput([...args, "--json"], body, fetcher);
+    expect(fetcher).not.toHaveBeenCalled();
+    const error = JSON.parse(result.stdout).error.errors.find(
+      (item: { path: string }) => item.path === path,
+    );
+    expect(error.message).toContain(expected);
+  });
+
+  it("非 JSON 输出也带上服务端给出的字段路径", async () => {
+    const result = await withInput(
+      ["user-runs", "list"],
+      { definitionId: "agent_example" },
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          {
+            version: "v1",
+            requestId: "req_example",
+            error: { code: "INVALID_REQUEST", retryable: false },
+            validationErrors: [
+              {
+                path: "/definitionId",
+                code: "INVALID_VALUE",
+                message: "包含未声明的字段，是否想用 agentDefinitionId",
+              },
+            ],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    expect(result.stderr).toContain("/definitionId");
+    expect(result.stderr).toContain("agentDefinitionId");
+  });
+});

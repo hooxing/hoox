@@ -1,16 +1,17 @@
+import { Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import { adminCliLogin } from "./admin-cli-login.js";
 import {
   CliModelDraftRequestSchema,
   ModelProviderControlRevisionRequestSchema,
 } from "./admin-control.js";
-import { Value } from "@sinclair/typebox/value";
 import { evaluationRedesignRoutes } from "./admin-evaluation-redesign.js";
-import { adminRunScreeningPath } from "./admin-run-screening.js";
 import {
   AdminExternalToolGenerationSchema,
   AdminUpdateMcpDraftSchema,
   CliCreateMcpDraftSchema,
 } from "./admin-external-tool.js";
+import { adminRunScreeningPath } from "./admin-run-screening.js";
 import {
   CreateSkillSubmissionRequestSchema,
   PublishSkillSubmissionRequestSchema,
@@ -19,6 +20,7 @@ import {
   CliUserAppBindingRequestSchema,
   SaveUserAppFeatureSettingsRequestSchema,
 } from "./user-app.js";
+import { declaredFields, unknownFieldMessage } from "./validation-hints.js";
 
 const control = "/v1/admin/control";
 const agents = `${control}/agent-definitions`;
@@ -195,7 +197,19 @@ export const adminOperations = {
   getScreeningTrends: operation("GET", `${screeningTenant}/trends`, "screening:read"),
 } as const;
 
+// 试跑走运行时 API，它的 400 不带字段路径，命令行在发送前按同样的字段约束检查。
+const cliPlaygroundRunSchema = Type.Object(
+  {
+    definitionId: Type.String({ minLength: 1 }),
+    revisionId: Type.String({ minLength: 1 }),
+    message: Type.String({ minLength: 1 }),
+    mocks: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  },
+  { additionalProperties: false },
+);
+
 const cliInputSchemas = {
+  startPlaygroundRun: cliPlaygroundRunSchema,
   createCliModelDraft: CliModelDraftRequestSchema,
   probeModelProvider: ModelProviderControlRevisionRequestSchema,
   previewUserAppBinding: CliUserAppBindingRequestSchema,
@@ -211,4 +225,31 @@ const cliInputSchemas = {
 export function validateAdminCliInput(operationId: keyof typeof adminOperations, input: unknown) {
   if (!Object.hasOwn(cliInputSchemas, operationId)) return true;
   return Value.Check(cliInputSchemas[operationId as keyof typeof cliInputSchemas], input);
+}
+
+/** 本地校验失败时给出字段路径和原因，不回显字段值。 */
+export function adminCliInputErrors(operationId: keyof typeof adminOperations, input: unknown) {
+  if (validateAdminCliInput(operationId, input)) return [];
+  const schema = cliInputSchemas[operationId as keyof typeof cliInputSchemas];
+  const fields = new Map<string, { path: string; code: string; message: string }>();
+  for (const error of Value.Errors(schema, input)) {
+    if (fields.has(error.path)) continue;
+    const slash = error.path.lastIndexOf("/");
+    const unknown = error.message === "Unexpected property";
+    const missing = error.message === "Expected required property";
+    fields.set(error.path, {
+      path: error.path,
+      code: unknown ? "UNKNOWN_FIELD" : missing ? "REQUIRED" : "INVALID_VALUE",
+      message: unknown
+        ? unknownFieldMessage(
+            error.path.slice(slash + 1),
+            declaredFields(schema, error.path.slice(0, slash)),
+          )
+        : missing
+          ? "缺少必填项"
+          : "字段值无效",
+    });
+    if (fields.size === 30) break;
+  }
+  return [...fields.values()];
 }

@@ -4,8 +4,8 @@ import {
   agentDefinitionAccess,
   agentRevisionChangedSections,
   type ControlOperatorRole,
-  evaluationFieldError,
   EvaluationRedesignError,
+  evaluationFieldError,
   type ManagedSandboxProviderKey,
   MIN_BROWSER_SANDBOX_MEMORY_MB,
   type SandboxBrowserProbeFailureCode,
@@ -1062,7 +1062,7 @@ export class PgAgentDefinitionRepository
         const revision = await readRevision(client, input.revisionId);
         const next = await readDefinition(client, input.definitionId);
         if (!revision || !next) throw new TypeError("Agent 草稿 Revision 写入后缺少记录");
-        const result = mapRevision(revision, false);
+        const result = { ...mapRevision(revision, false), definitionGeneration: next.generation };
         await client.query(
           "INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason) VALUES($1,$2,$3,$4,$5,$6)",
           [

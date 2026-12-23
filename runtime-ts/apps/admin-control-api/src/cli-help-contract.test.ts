@@ -81,7 +81,17 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
       expect(help.help).toContain(`hoox ${args.join(" ")}`);
       // 组合读取与批量文件命令的输入不对应单个操作的请求 Schema，由 CLI 测试覆盖。
       if (line.includes(" -o ") || args[1] === "add-cases") continue;
-      const example = JSON.parse(help.help.slice(help.help.indexOf("\n{"))) as object;
+      // 带 --input 的命令给 JSON；其余给一行可照抄的 --query 写法，没有可传参数时不给示例。
+      const json = help.help.indexOf("\n{");
+      const example = (
+        json >= 0
+          ? JSON.parse(help.help.slice(json))
+          : Object.fromEntries(
+              [...(help.help.split("查询示例\n")[1] ?? "").matchAll(/--query (\w+)=(\S+)/gu)].map(
+                ([, key, value]) => [key, value],
+              ),
+            )
+      ) as object;
       const operation = operations.find((o) => o.operationId === help.operation);
       if (!operation) throw new Error(`缺少操作 ${line}`);
       // 筛查示例须能直接用个人空间凭据提交，Schema 不表达这条上限。
@@ -124,6 +134,19 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
         ),
       });
     }
+    // Schema 合法但照抄仍会落空的几处，单独约束。
+    const input = async (command: string) => {
+      const text = (await readHelp(command.split(" "))).help;
+      return JSON.parse(text.slice(text.indexOf("\n{"))) as Record<string, unknown>;
+    };
+    expect(await input("user-runs list")).not.toHaveProperty("tenantId");
+    expect(await input("skill publish")).toEqual({ expectedVersionToken: 0, recommended: true });
+    const preview = await input("eval preview");
+    expect(preview).not.toHaveProperty("repeats");
+    expect(preview).not.toHaveProperty("caseIds");
+    expect(Date.parse(String((await input("screening preview")).createdTo))).toBeGreaterThanOrEqual(
+      Date.now(),
+    );
     for (const { line, ...request } of requests) {
       const response = await app.inject(request);
       expect(response.statusCode, `${line}\n${response.body}`).toBe(200);

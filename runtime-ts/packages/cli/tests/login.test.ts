@@ -45,7 +45,11 @@ describe("hoox login", () => {
       expect(input.toString().endsWith("/redeem")).toBe(true);
       token = body.token;
       expect(createHash("sha256").update(body.token, "utf8").digest("hex")).toBe(proofHash);
-      return response(++polls === 1 ? { status: "pending" } : { status: "authorized", expiresAt });
+      return response(
+        ++polls === 1
+          ? { status: "pending" }
+          : { status: "authorized", expiresAt, autoRenew: true },
+      );
     });
     const f = fixture({ fetcher });
     expect(await runCli(["login", otherOrigin, "--json"], f.dependencies)).toBe(0);
@@ -55,7 +59,7 @@ describe("hoox login", () => {
     expect(f.openLoginPage.mock.calls[0]?.[0].href).toBe(authorizationUrl);
     expect(f.stderr.mock.calls[0]?.[0]).toContain(code);
     expect(f.stdout.mock.calls).toEqual([
-      [`${JSON.stringify({ ok: true, origin: otherOrigin, expiresAt })}\n`],
+      [`${JSON.stringify({ ok: true, origin: otherOrigin, expiresAt, autoRenew: true })}\n`],
     ]);
   });
 
@@ -97,7 +101,7 @@ describe("hoox login", () => {
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       expect(input.toString().endsWith("/agent-access")).toBe(true);
       expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
-      return response({ canRead: true });
+      return response({ canRead: true, expiresAt, autoRenew: true });
     });
     const f = fixture({
       fetcher,
@@ -109,6 +113,8 @@ describe("hoox login", () => {
     expect(f.storeCredential).toHaveBeenCalledWith(origin, token);
     expect(f.storeOrigin).toHaveBeenCalledWith(origin);
     expect(f.stdout.mock.calls.flat().join()).not.toContain(token);
+    expect(f.stdout.mock.calls.flat().join()).toContain(expiresAt);
+    expect(f.stdout.mock.calls.flat().join()).toContain("自动续期");
     expect(f.openLoginPage).not.toHaveBeenCalled();
   });
 
@@ -125,6 +131,26 @@ describe("hoox login", () => {
     expect(new URL(String(fetcher.mock.calls[1]?.[0])).origin).toBe(otherOrigin);
     expect(loadCredential.mock.calls).toEqual([[origin], [otherOrigin]]);
     expect(f.storeOrigin).not.toHaveBeenCalled();
+  });
+
+  it("查询当前到期时间，过期时指引重新登录", async () => {
+    const token = `hoox_at_${"C".repeat(43)}`;
+    const f = fixture({
+      env: { HOOX_URL: origin, HOOX_TOKEN: token },
+      fetcher: async () => response({ canRead: true, expiresAt, autoRenew: false }),
+    });
+    expect(await runCli(["auth", "status", "--json"], f.dependencies)).toBe(0);
+    expect(JSON.parse(f.stdout.mock.calls[0]?.[0] ?? "{}")).toMatchObject({
+      data: { expiresAt, autoRenew: false },
+    });
+    expect(
+      await runCli(["auth", "status"], {
+        ...f.dependencies,
+        fetcher: async () => new Response(null, { status: 401 }),
+      }),
+    ).toBe(3);
+    expect(f.stderr.mock.calls.flat().join()).toContain("请重新运行 hoox login");
+    expect(f.stderr.mock.calls.flat().join()).not.toContain(token);
   });
 
   it("切换到已登录部署，拒绝切换到没有保存凭据的部署", async () => {

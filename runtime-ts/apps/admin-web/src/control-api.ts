@@ -811,6 +811,7 @@ export interface AdminAccessTokenDto {
   readonly createdAt: string;
   readonly lastUsedAt: string | null;
   readonly expiresAt: string;
+  readonly autoRenew?: boolean;
   readonly revokedAt: string | null;
 }
 

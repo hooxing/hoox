@@ -20,6 +20,7 @@ export interface AdminAccessTokenSummary {
   readonly createdAt: string;
   readonly lastUsedAt: string | null;
   readonly expiresAt: string;
+  readonly autoRenew: boolean;
   readonly revokedAt: string | null;
   readonly workspaceId?: string;
 }
@@ -54,6 +55,7 @@ interface TokenRow extends QueryResultRow {
   readonly created_by: string;
   readonly created_at: Date | string;
   readonly expires_at: Date | string;
+  readonly auto_renew: boolean;
   readonly revoked_at: Date | string | null;
   readonly workspace_id: string | null;
   readonly delegated_scopes?: CliDelegatedScope[];
@@ -64,7 +66,8 @@ const prefix = "hoox_at_";
 const tokenPattern = /^hoox_at_[A-Za-z0-9_-]{43}$/u;
 const day = 86_400_000;
 const cliRequestLifetimeMs = 10 * 60_000;
-const cliCredentialLifetimeMs = 8 * 60 * 60_000;
+const cliCredentialLifetimeMs = 30 * day;
+const fixedWorkflowLifetimeMs = 8 * 60 * 60_000;
 const cliPollIntervalSeconds = 2;
 const cliCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -84,8 +87,8 @@ function cliProofHash(token: string): Buffer {
   return createHash("sha256").update(token, "utf8").digest();
 }
 export class AdminAccessTokenQuotaError extends Error {
-  constructor() {
-    super("ADMIN_ACCESS_TOKEN_QUOTA_EXCEEDED");
+  constructor(message = "ADMIN_ACCESS_TOKEN_QUOTA_EXCEEDED") {
+    super(message);
   }
 }
 
@@ -122,11 +125,10 @@ export class PgAdminAccessTokenRepository {
     if (scopes.includes("agent-config:write") && !scopes.includes("agent-config:read"))
       scopes.push("agent-config:read");
     const now = this.now();
+    const autoRenew = input.expiresAt === undefined;
     const expiresAt =
       input.expiresAt === undefined
-        ? new Date(
-            now.valueOf() + (input.workspaceId === undefined ? 90 * day : cliCredentialLifetimeMs),
-          )
+        ? new Date(now.valueOf() + cliCredentialLifetimeMs)
         : new Date(input.expiresAt);
     if (
       Number.isNaN(expiresAt.valueOf()) ||
@@ -140,7 +142,7 @@ export class PgAdminAccessTokenRepository {
       if (
         input.workspaceId !== undefined &&
         (!scopes.includes("agent-config:write") ||
-          expiresAt.valueOf() > now.valueOf() + cliCredentialLifetimeMs ||
+          (!autoRenew && expiresAt.valueOf() > now.valueOf() + fixedWorkflowLifetimeMs) ||
           !(await this.checkWorkspace(client, creatorUserId, input.workspaceId)))
       ) {
         throw new TypeError("INVALID_WORKFLOW_WORKSPACE");
@@ -153,6 +155,7 @@ export class PgAdminAccessTokenRepository {
         scopes,
         now,
         expiresAt,
+        autoRenew,
         input.workspaceId,
       );
     });
@@ -167,6 +170,7 @@ export class PgAdminAccessTokenRepository {
     scopes: readonly AdminAccessTokenScope[],
     now: Date,
     expiresAt: Date,
+    autoRenew: boolean,
     workspaceId?: string,
     delegatedScopes: readonly CliDelegatedScope[] = [],
   ): Promise<AdminAccessTokenSummary> {
@@ -179,26 +183,27 @@ export class PgAdminAccessTokenRepository {
     }>(
       `SELECT count(*) FILTER (WHERE created_by=$1)::text AS creator_count,
               count(*)::text AS global_count
-         FROM admin_access_tokens
-        WHERE revoked_at IS NULL AND expires_at > $2`,
+         FROM admin_access_tokens token
+         JOIN admin_access_token_lifetimes lifetime USING (id)
+        WHERE token.revoked_at IS NULL AND lifetime.expires_at > $2`,
       [creatorUserId, now],
     );
     if (
       Number(counts.rows[0]?.creator_count ?? 0) >= this.quotas.perCreator ||
       Number(counts.rows[0]?.global_count ?? 0) >= this.quotas.global
     ) {
-      throw new AdminAccessTokenQuotaError();
+      throw new AdminAccessTokenQuotaError(
+        `最多可为每位创建者保留 ${this.quotas.perCreator} 个有效访问令牌，平台最多保留 ${this.quotas.global} 个。请在后台撤销不用的令牌后重试。`,
+      );
     }
     const salt = randomBytes(16);
-    const workspaceColumns = workspaceId === undefined ? "" : ",workspace_id,workflow_proof_hash";
-    const workspaceValues = workspaceId === undefined ? "" : ",$10,$11";
-    const scopeColumn = delegatedScopes.length === 0 ? "" : ",delegated_scopes";
-    const scopeValue = scopeColumn === "" ? "" : ",$12";
     const result = await client.query<TokenRow>(
       `INSERT INTO admin_access_tokens
-         (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at${workspaceColumns}${scopeColumn})
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9${workspaceValues}${scopeValue})
-       RETURNING id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at${workspaceId === undefined ? "" : ",workspace_id"}${scopeColumn}`,
+         (id,name,scopes,created_by,token_prefix,token_salt,token_hash,created_at,expires_at,auto_renew,
+          workspace_id,workflow_proof_hash,delegated_scopes)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       RETURNING id,name,scopes,created_by,created_at,expires_at,auto_renew,revoked_at,last_used_at,
+         workspace_id,delegated_scopes`,
       [
         randomUUID(),
         name,
@@ -209,8 +214,10 @@ export class PgAdminAccessTokenRepository {
         hashToken(salt, token),
         now,
         expiresAt,
-        ...(workspaceId === undefined ? [] : [workspaceId, cliProofHash(token)]),
-        ...(delegatedScopes.length === 0 ? [] : [delegatedScopes]),
+        autoRenew,
+        workspaceId ?? null,
+        workspaceId === undefined ? null : cliProofHash(token),
+        delegatedScopes,
       ],
     );
     const row = result.rows[0];
@@ -370,14 +377,8 @@ export class PgAdminAccessTokenRepository {
       if ((await resolveControlOperatorRole(client, row.approved_by)) !== "admin")
         return { status: "expired" };
       if (row.redeemed_token_id) {
-        const issued = await client.query<{ expires_at: Date | string }>(
-          "SELECT expires_at FROM admin_access_tokens WHERE id=$1 AND revoked_at IS NULL AND expires_at > $2",
-          [row.redeemed_token_id, now],
-        );
-        const previous = issued.rows[0];
-        return previous
-          ? { status: "authorized", expiresAt: new Date(previous.expires_at).toISOString() }
-          : { status: "expired" };
+        const previous = await this.readLifetime(row.redeemed_token_id, client);
+        return previous ? { status: "authorized", ...previous } : { status: "expired" };
       }
       const expiresAt = new Date(now.valueOf() + cliCredentialLifetimeMs);
       const scopes: AdminAccessTokenScope[] = row.write_access
@@ -391,6 +392,7 @@ export class PgAdminAccessTokenRepository {
         scopes,
         now,
         expiresAt,
+        true,
         row.workspace_id ?? undefined,
         row.delegated_scopes,
       );
@@ -403,7 +405,7 @@ export class PgAdminAccessTokenRepository {
           VALUES($1,$2,$3,'POST /v1/admin/control/cli-login/redeem','scope_allowed')`,
         [randomUUID(), credential.id, row.approved_by],
       );
-      return { status: "authorized", expiresAt: credential.expiresAt };
+      return { status: "authorized", expiresAt: credential.expiresAt, autoRenew: true };
     });
   }
 
@@ -422,13 +424,13 @@ export class PgAdminAccessTokenRepository {
     const parameters: unknown[] = [status, this.now(), limit + 1];
     if (cursor !== undefined) parameters.push(cursor.createdAt, cursor.id);
     const result = await this.pool.query<TokenRow>(
-      `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,
-              to_jsonb(admin_access_tokens)->>'workspace_id' AS workspace_id,
-              to_jsonb(admin_access_tokens)->'delegated_scopes' AS delegated_scopes
+      `SELECT id,name,scopes,created_by,created_at,lifetime.expires_at,revoked_at,
+              lifetime.last_used_at,auto_renew,workspace_id,delegated_scopes
          FROM admin_access_tokens
+         JOIN admin_access_token_lifetimes lifetime USING (id)
         WHERE CASE $1::text
-          WHEN 'active' THEN revoked_at IS NULL AND expires_at > $2
-          WHEN 'expired' THEN revoked_at IS NULL AND expires_at <= $2
+          WHEN 'active' THEN revoked_at IS NULL AND lifetime.expires_at > $2
+          WHEN 'expired' THEN revoked_at IS NULL AND lifetime.expires_at <= $2
           WHEN 'revoked' THEN revoked_at IS NOT NULL
         END
         ${cursorFilter}
@@ -462,11 +464,11 @@ export class PgAdminAccessTokenRepository {
       const result = await client.query<
         TokenRow & { readonly token_salt: Buffer; readonly token_hash: Buffer }
       >(
-        `SELECT id,name,scopes,created_by,created_at,expires_at,revoked_at,last_used_at,
-                to_jsonb(admin_access_tokens)->>'workspace_id' AS workspace_id,
-                to_jsonb(admin_access_tokens)->'delegated_scopes' AS delegated_scopes,
-                token_salt,token_hash
-           FROM admin_access_tokens WHERE token_prefix=$1`,
+        `SELECT id,scopes,created_by,lifetime.expires_at,revoked_at,auto_renew,workspace_id,
+                delegated_scopes,token_salt,token_hash
+           FROM admin_access_tokens
+           JOIN admin_access_token_lifetimes lifetime USING (id)
+          WHERE token_prefix=$1`,
         [token.slice(0, 16)],
       );
       const row = result.rows.find((candidate) =>
@@ -483,11 +485,11 @@ export class PgAdminAccessTokenRepository {
           [auditId, row.id, row.created_by, route.slice(0, 512)],
         );
       }
-      if (usable) {
+      if (usable && !row.auto_renew) {
         await client.query(
           `UPDATE admin_access_tokens
               SET last_used_at=$2::timestamptz,last_use_audited_at=$2::timestamptz
-            WHERE id=$1 AND (last_use_audited_at IS NULL OR
+            WHERE id=$1 AND revoked_at IS NULL AND expires_at > $2 AND (last_use_audited_at IS NULL OR
               last_use_audited_at < $2::timestamptz - interval '5 minutes')`,
           [row.id, now],
         );
@@ -505,18 +507,41 @@ export class PgAdminAccessTokenRepository {
     });
   }
 
-  async finishUse(credential: AdminAccessTokenCredential, scopeAllowed: boolean): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO admin_access_token_audits(audit_id,token_id,creator_user_id,route,result)
-       VALUES($1,$2,$3,$4,$5)`,
+  async readLifetime(id: string, database: Pool | PoolClient = this.pool) {
+    const result = await database.query<Pick<TokenRow, "expires_at" | "auto_renew">>(
+      `SELECT lifetime.expires_at,token.auto_renew FROM admin_access_tokens token
+        JOIN admin_access_token_lifetimes lifetime USING (id)
+        WHERE token.id=$1 AND token.revoked_at IS NULL AND lifetime.expires_at > $2`,
+      [id, this.now()],
+    );
+    const row = result.rows[0];
+    return row && { expiresAt: new Date(row.expires_at).toISOString(), autoRenew: row.auto_renew };
+  }
+
+  async finishUse(credential: AdminAccessTokenCredential, scopeAllowed: boolean): Promise<boolean> {
+    const result = await this.pool.query<{ usable: boolean }>(
+      `WITH active AS (
+         SELECT token.auto_renew FROM admin_access_tokens token
+         JOIN admin_access_token_lifetimes lifetime USING (id)
+         WHERE $5::boolean AND token.id=$2 AND token.revoked_at IS NULL AND lifetime.expires_at > $6
+       )
+       INSERT INTO admin_access_token_audits(audit_id,token_id,creator_user_id,route,result,used_at)
+       VALUES($1,$2,$3,$4,
+         CASE WHEN NOT $5 THEN 'scope_denied'
+              WHEN EXISTS (SELECT 1 FROM active) THEN 'scope_allowed'
+              ELSE 'credential_rejected' END,
+         CASE WHEN (SELECT auto_renew FROM active) THEN $6 END)
+       RETURNING result='scope_allowed' AS usable`,
       [
         credential.auditId,
         credential.id,
         credential.creatorUserId,
         credential.route,
-        scopeAllowed ? "scope_allowed" : "scope_denied",
+        scopeAllowed,
+        this.now(),
       ],
     );
+    return result.rows[0]?.usable === true;
   }
 }
 
@@ -539,6 +564,7 @@ function summarize(row: TokenRow): AdminAccessTokenSummary {
     createdAt: new Date(row.created_at).toISOString(),
     lastUsedAt: row.last_used_at === null ? null : new Date(row.last_used_at).toISOString(),
     expiresAt: new Date(row.expires_at).toISOString(),
+    autoRenew: row.auto_renew,
     revokedAt: row.revoked_at === null ? null : new Date(row.revoked_at).toISOString(),
   };
 }

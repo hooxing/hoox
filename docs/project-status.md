@@ -30,7 +30,7 @@ Hoox 当前版本为 **`v0.1.5`**，处于 `0.x` 活跃开发阶段。本页说�
 
 - 当前工作区版本为 `0.1.5`（`0.x` 阶段），公共 API、数据库 Schema 和部署契约仍可能调整。
 - development 身份、回环网络限制、固定测试租户和本地账号端点不属于 production 契约。
-- `@hoox/sdk`、`@hoox/chat-ui` 与 `@hoox/cli` 当前随仓库源码构建，尚未发布至 npm。
+- `@hoox/sdk` 与 `@hoox/chat-ui` 当前随仓库源码构建，尚未发布至 npm。CLI 安装方式见 [hoox 命令行](reference/cli.md#安装)。
 - vendored 源码适用各自许可证，见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
 
 ## 后续方向
@@ -40,4 +40,4 @@ Hoox 当前版本为 **`v0.1.5`**，处于 `0.x` 活跃开发阶段。本页说�
 - **HTTP 工具后台发布**：支持在后台发布 HTTP 工具版本供 Agent 选择。
 - **生产验证与运行质量**：完成上述真实基础设施联合验收，并用真实流量校准上下文压缩、沙箱保留、恢复延迟与外部副作用未知结果的阈值。
 - **身份与治理完善**：补齐账号生命周期、租户配额/限流、成员完整生命周期与资产治理策略。
-- **包分发**：评估将 `@hoox/sdk`、`@hoox/chat-ui` 与 `@hoox/cli` 发布到 npm。
+- **包分发**：评估将 `@hoox/sdk` 与 `@hoox/chat-ui` 发布到 npm。

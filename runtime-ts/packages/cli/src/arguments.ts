@@ -21,6 +21,8 @@ export const help = `用法：
 环境变量：HOOX_URL（后台地址）、HOOX_TOKEN（后台 Bearer 凭据）、HOOX_CREDENTIAL_DIR（凭据目录）
 push 只创建草稿，不自动发布。pull 默认导出当前已发布版本；-o 不覆盖已有文件。
 push 自动生成幂等键。需要指定幂等键时，用 hoox agent create 或 hoox agent save 提交 JSON 请求。
+部署重启期间的 502、503、504：只读请求、--wait 和带幂等键的写操作自动退避重试（约一分钟）；
+仍失败时按错误里的 retryable 和 idempotencyKey 处理。没有幂等键的写操作不重试，先核对后台状态。
 退出码：0 成功，1 参数错误，2 校验失败，3 认证/授权失败，4 网络/服务错误，5 文件错误，6 等待超时。
 `;
 

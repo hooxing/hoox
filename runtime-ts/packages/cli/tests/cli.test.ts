@@ -326,7 +326,8 @@ describe("hoox 命令行", () => {
     const context = fixture();
     context.fetcher.mockResolvedValue(new Response(token, { status }));
     expect(await context.run(["push", "agent.yaml", "--json"])).toBe(3);
-    expect(context.fetcher).toHaveBeenCalledTimes(1);
+    // 没有错误信封的 401 会再读一次 agent-access 来区分凭据失效和接口未开放。
+    expect(context.fetcher).toHaveBeenCalledTimes(status === 401 ? 2 : 1);
     expect(context.output.join("")).not.toContain(token);
   });
 
@@ -343,7 +344,7 @@ describe("hoox 命令行", () => {
       new Response(body, { status: 401, headers: { "content-type": "text/html" } }),
     );
     expect(await context.run(["pull", "agent_example", ...(json ? ["--json"] : [])])).toBe(3);
-    expect(context.fetcher).toHaveBeenCalledOnce();
+    expect(context.fetcher).toHaveBeenCalledTimes(2);
     expect(cancel).toHaveBeenCalledOnce();
     if (json) expect(context.result()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
     else expect(context.errors.join("")).toMatch(/^UNAUTHORIZED:/u);

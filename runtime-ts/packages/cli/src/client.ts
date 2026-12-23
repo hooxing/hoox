@@ -1,4 +1,11 @@
 import { CliError, type FieldError } from "./errors.js";
+import {
+  diagnoseEntryRejection,
+  entryRejection,
+  gatewayRetryDelays,
+  gatewayStatuses,
+  retryNotice,
+} from "./gateway.js";
 
 const maximumResponseBytes = 6_500_000;
 const retryStatuses = new Set([408, 429, 500, 502, 503, 504]);
@@ -101,6 +108,7 @@ export class ControlClient {
     private readonly token: string,
     private readonly fetcher: typeof fetch,
     private readonly sleep: (milliseconds: number) => Promise<void>,
+    private readonly notify: (message: string) => void = () => {},
   ) {}
 
   async request(
@@ -114,7 +122,8 @@ export class ControlClient {
     const body = options.body === undefined ? undefined : JSON.stringify(options.body);
     if (body !== undefined) headers["content-type"] = "application/json";
     if (options.key) headers["idempotency-key"] = options.key;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    // 网关状态按部署重启的时长退避；其他可重试错误沿用三次短重试。
+    for (let attempt = 0; attempt <= gatewayRetryDelays.length; attempt += 1) {
       let response: Response;
       let text: string;
       try {
@@ -126,7 +135,13 @@ export class ControlClient {
           signal: AbortSignal.timeout(15_000),
         });
         if (response.status === 401 || response.status === 403) {
+          const enveloped = response.headers.get("content-type")?.includes("json") === true;
           void response.body?.cancel().catch(() => {});
+          if (response.status === 401 && !enveloped) {
+            const rejection =
+              entryRejection[await diagnoseEntryRejection(this.origin, this.token, this.fetcher)];
+            throw new CliError(rejection.kind, rejection.code, rejection.message);
+          }
           throw new CliError(
             "authentication",
             response.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
@@ -151,8 +166,15 @@ export class ControlClient {
           } else {
             void response.body?.cancel().catch(() => {});
           }
-          if (detail?.retryable !== false && retryStatuses.has(response.status) && attempt < 2) {
-            await this.sleep(250 * 2 ** attempt);
+          const gateway = gatewayStatuses.has(response.status);
+          const delay = gateway ? gatewayRetryDelays[attempt] : 250 * 2 ** attempt;
+          if (
+            detail?.retryable !== false &&
+            retryStatuses.has(response.status) &&
+            (gateway ? delay !== undefined : attempt < 2)
+          ) {
+            if (gateway) this.notify(retryNotice(response.status, attempt));
+            await this.sleep(delay as number);
             continue;
           }
           if (detail?.code === "TRANSACTION_OUTCOME_UNKNOWN") {
@@ -168,12 +190,14 @@ export class ControlClient {
             detail?.retryable === false || response.status < 500
               ? "后台服务未能完成请求"
               : "后台服务暂时不可用",
+            [],
+            gateway ? { retryable: detail?.retryable !== false } : undefined,
           );
         }
         text = await readResponse(response);
       } catch (error) {
         if (error instanceof CliError) throw error;
-        if (attempt === 2)
+        if (attempt >= 2)
           throw new CliError(
             "service",
             "NETWORK_ERROR",

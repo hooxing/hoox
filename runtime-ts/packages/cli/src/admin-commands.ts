@@ -11,6 +11,13 @@ import { adminInputExamples } from "./admin-input-examples.js";
 import { controlOrigin, invalidResponse, record } from "./client.js";
 import { commandDocs } from "./command-docs.js";
 import { CliError, type FieldError } from "./errors.js";
+import {
+  type diagnoseEntryRejection,
+  entryRejection,
+  gatewayRetryDelays,
+  isTransientGatewayError,
+  type ResilientAdminClient,
+} from "./gateway.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { collectTrace, type TraceSource } from "./trace.js";
 import { readValidationArtifact } from "./validation-artifacts.js";
@@ -405,8 +412,9 @@ const active = new Set(["queued", "running", "waiting", "pending", "launching", 
 
 export async function runAdminCommand(
   options: Invocation,
-  client: HooxAdminClient,
+  client: ResilientAdminClient,
   origin: URL,
+  diagnose: () => ReturnType<typeof diagnoseEntryRejection>,
   read: (path: string) => Promise<string>,
   sleep: (milliseconds: number) => Promise<void>,
   showPlannedRuns: (total: number) => void,
@@ -477,6 +485,7 @@ export async function runAdminCommand(
       showPlannedRuns(total);
     }
     const deadline = Date.now() + 10 * 60_000;
+    if (options.wait) client.deadline = deadline;
     for (;;) {
       const toolOperation =
         options.command.operation === "probeMcpToolDraft" ||
@@ -541,6 +550,38 @@ export async function runAdminCommand(
       retryable: boolean;
       fields?: readonly FieldError[];
     };
+    // 入口直接拒绝时 SDK 拿不到错误信封，只能得到 HTTP_401。
+    if (details.status === 401 && details.code === "HTTP_401") {
+      const verdict =
+        options.command.operation === "getAgentAccess" ? "credential" : await diagnose();
+      const rejection = entryRejection[verdict];
+      throw new CliError(rejection.kind, rejection.code, rejection.message, [], {
+        retryable: verdict === "unknown",
+        ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
+        nextOperation: rejection.nextOperation,
+      });
+    }
+    if (isTransientGatewayError(error)) {
+      const safety = error.replaySafety;
+      // addCases 会在原消息后追加已提交条数，保留它。
+      const advice =
+        safety === "write"
+          ? "写入结果未知。这个操作没有幂等键，请先核对后台当前状态，不要直接重复执行"
+          : safety === "keyed"
+            ? `最多重试 ${gatewayRetryDelays.length} 次后仍失败，写入结果可能未知。后台恢复后用 --idempotency-key ${options.key} 重新执行原命令`
+            : "只读请求重试后仍失败。后台可能持续故障，请稍后重新执行原命令";
+      throw new CliError("service", details.code, `${error.message}。${advice}`, [], {
+        retryable: safety !== "write",
+        ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+        ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
+        nextOperation:
+          safety === "write"
+            ? "核对操作结果"
+            : safety === "keyed"
+              ? "用原幂等键重新执行原命令"
+              : options.command.operation,
+      });
+    }
     const kind =
       details.status === 401 || details.status === 403
         ? "authentication"

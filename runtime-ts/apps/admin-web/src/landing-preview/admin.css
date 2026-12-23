@@ -271,3 +271,6 @@ body {
     gap: 6px;
   }
 }
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table textarea {
+  min-height: 112px !important;
+}

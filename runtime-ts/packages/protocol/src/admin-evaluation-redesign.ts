@@ -276,12 +276,15 @@ const CaseFileIssue = Type.Object(
   {
     row: Type.Integer({ minimum: 1, maximum: 1001 }),
     field: literals("row", "name", "inputText", "assertions"),
+    path: Type.Optional(Type.String({ maxLength: 512 })),
+    message: Type.Optional(Type.String({ maxLength: 500 })),
     code: literals(
       "INVALID_HEADER",
       "INVALID_ROW",
       "INVALID_JSON",
       "INVALID_FIELD",
       "LIMIT_EXCEEDED",
+      "REGEX_INVALID",
     ),
   },
   strict,
@@ -572,6 +575,7 @@ const AssertionSummary = Type.Object(
         "args_mismatch",
         "evidence_unavailable",
         "evidence_limit",
+        "regex_invalid",
         "review_truncated",
         "review_http_error",
         "review_format_invalid",

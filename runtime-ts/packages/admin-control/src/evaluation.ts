@@ -3,6 +3,7 @@ import type {
   EvaluationCase,
   EvaluationRedesignAssertion,
 } from "@hoox/protocol";
+import { compileEvaluationPattern, EvaluationPatternError } from "./evaluation-regex.js";
 
 export interface EvaluationEvidence {
   readonly finalText: string;
@@ -56,6 +57,7 @@ export interface EvaluationAssertionResult {
     | "args_mismatch"
     | "evidence_unavailable"
     | "evidence_limit"
+    | "regex_invalid"
     | EvaluationReviewReasonCode
     | "run_not_succeeded";
 }
@@ -129,31 +131,6 @@ function evaluateArguments(
 }
 
 const MAX_REGEX_EVIDENCE_LENGTH = 32_768;
-const REGEX_WORKER_TIMEOUT_MS = 250;
-const regexWorkerSource = `
-  const { parentPort } = require("node:worker_threads");
-  parentPort.once("message", ({ pattern, text }) => {
-    try {
-      parentPort.postMessage({ matched: new RegExp(pattern).test(text) });
-    } catch {
-      parentPort.postMessage({ error: true });
-    }
-  });
-`;
-
-function safePattern(pattern: string): void {
-  if (pattern.length > 256 || /[()\\]/.test(pattern)) {
-    throw new TypeError("正则仅支持不含分组和转义的安全子集，且最长 256 字符");
-  }
-  const quantifiers = pattern.match(/[+*?]|\{\d+(?:,\d*)?\}/g) ?? [];
-  if (quantifiers.length > 1) throw new TypeError("正则最多包含一个量词");
-  try {
-    new RegExp(pattern);
-  } catch {
-    throw new TypeError("正则表达式格式无效");
-  }
-}
-
 export async function evaluateAssertion(
   assertion: EvaluationAssertion,
   evidence: EvaluationEvidence,
@@ -167,8 +144,7 @@ export async function evaluateAssertion(
     case "text_regex":
       if (evidence.finalText.length > MAX_REGEX_EVIDENCE_LENGTH)
         throw new TypeError("正则断言证据超过长度限制");
-      safePattern(assertion.pattern);
-      passed = await testRegexInWorker(assertion.pattern, evidence.finalText);
+      passed = compileEvaluationPattern(assertion.pattern).test(evidence.finalText);
       if (assertion.negate) passed = !passed;
       break;
     case "tool_called":
@@ -187,30 +163,6 @@ export async function evaluateAssertion(
       break;
   }
   return { passed, reason: passed ? "断言通过" : "断言未通过" };
-}
-
-async function testRegexInWorker(pattern: string, text: string): Promise<boolean> {
-  const { Worker } = await import("node:worker_threads");
-  const worker = new Worker(regexWorkerSource, { eval: true });
-  return await new Promise<boolean>((resolve, reject) => {
-    let settled = false;
-    const finish = (error?: Error, value?: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      void worker.terminate();
-      if (error) reject(error);
-      else resolve(value === true);
-    };
-    const timer = setTimeout(() => finish(new Error("正则断言执行超时")), REGEX_WORKER_TIMEOUT_MS);
-    worker.once("message", (message: { matched?: unknown; error?: unknown }) => {
-      if (message.error === true || typeof message.matched !== "boolean")
-        finish(new Error("正则断言执行失败"));
-      else finish(undefined, message.matched);
-    });
-    worker.once("error", () => finish(new Error("正则断言执行失败")));
-    worker.postMessage({ pattern, text });
-  });
 }
 
 export const EVALUATION_REVIEWER_PROMPT_VERSION = "evaluation-reviewer-v2";
@@ -348,12 +300,13 @@ export async function evaluateCase(input: {
     if (assertion.kind !== "model_score") {
       try {
         assertionResults.push(await evaluateAssertion(assertion, input.evidence));
-      } catch {
+      } catch (error) {
+        const invalidPattern = error instanceof EvaluationPatternError;
         assertionResults.push({
           passed: false,
           outcome: "unknown",
-          reasonCode: "evidence_unavailable",
-          reason: "断言取证失败",
+          reasonCode: invalidPattern ? "regex_invalid" : "evidence_unavailable",
+          reason: invalidPattern ? error.message : "断言取证失败",
         });
         unknown = true;
       }

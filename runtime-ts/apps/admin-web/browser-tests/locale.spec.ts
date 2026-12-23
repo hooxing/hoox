@@ -758,6 +758,37 @@ const mainPages = [
   ["integrations/webhooks", "API access"],
 ] as const;
 
+for (const locale of ["zh-CN", "en"] as const) {
+  test(`${locale}: evaluation preflight explains a missing reviewer`, async ({ page }, info) => {
+    await mockApi(page, true, "light");
+    await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+    await page.route("**/evaluation-suites/suite_locale/batch-preview", async (route) => {
+      const message = "套件含模型评分断言，请先配置评审模型和评分标准";
+      await route.fulfill({
+        status: 400,
+        json: {
+          version: "v1",
+          requestId: "request_fixture",
+          error: { code: "INVALID_REQUEST", message: "评测请求无效", retryable: false },
+          validationErrors: [{ path: "/reviewer", code: "REVIEWER_REQUIRED", message }],
+        },
+      });
+    });
+    await page.goto(
+      `/admin/evaluations/suite_locale/launch?definitionId=${agent.id}&revisionId=${revisionId}`,
+    );
+    const expected =
+      locale === "en"
+        ? "Configure a reviewer model and rubric for model score assertions."
+        : "请为模型评分断言配置评审模型与评分标准。";
+    await expect(page.getByRole("alert").filter({ hasText: expected })).toBeVisible();
+    await expect(page.locator(".platform-content")).not.toContainText(
+      /agent_locale|suite_locale|revision_locale/,
+    );
+    await capture(page, info, "evaluation-missing-reviewer", false, locale);
+  });
+}
+
 test.describe("Admin trim batch 4", () => {
   for (const locale of ["zh-CN", "en"] as const) {
     for (const theme of ["light", "dark"] as const) {

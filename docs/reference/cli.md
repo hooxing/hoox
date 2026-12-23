@@ -52,6 +52,8 @@ unset HOOX_PASTED_TOKEN
 
 写入权限包含读取。授权时选择个人空间工作流，可在该空间创建 Agent、发布和回滚、试运行、评测，以及读取受审计的运行原文、轨迹与筛查结果。通过工作流创建的 Agent 在发布后仅可从该空间的 API 使用。将它绑定到用户端入口需要在后台确认。8 小时手动凭据也可选择该权限。CLI 读取原文时会提示这可能是终端用户的真实对话。
 
+个人空间工作流凭据可查询筛查状态、结果与趋势。预览和发起筛查都需要另有 `screening:run` 权限。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`）。
+
 浏览器授权页单独列出平台 MCP 工具和 Skill 的发布权限。已有凭据沿用签发时的权限，增选权限需要重新登录。运行 `hoox auth status --json` 可查看当前凭据的 `delegatedScopes`。
 
 ### 发布 MCP 工具与 Skill
@@ -103,7 +105,11 @@ hoox user-screening results <tenantId> <batchId> --json
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
-`hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。
+`hoox eval reviewer-models --json` 列出当前可用的评审模型。建套件时把 `data.models` 中选中的完整对象复制到 `reviewer.model`，并填写 `reviewer.rubric`。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
+
+`text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
+
+`hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
 
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表最多返回最近 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 
@@ -175,10 +181,11 @@ hoox pull agent_example --revision agent_revision_example --json
 | `1` | 命令、参数或 `HOOX_URL` 配置错误。 |
 | `2` | YAML/引用校验失败、目标不存在、没有当前发布版本，或 generation/幂等冲突。 |
 | `3` | 凭据缺失、无效、过期，或当前身份无权执行操作（401/403）。 |
-| `4` | 网络、超时、服务错误、无效响应或拒绝敏感响应。 |
+| `4` | 网络请求失败或超时、服务错误、无效响应或拒绝敏感响应。 |
 | `5` | 输入或令牌文件不可读、超过限制、不是 UTF-8 普通文件，或输出不可写/已存在。 |
+| `6` | `--wait` 达到等待上限，Run 或批次仍在执行。 |
 
 导入和导出审计由既有后台事务负责；本地校验不访问服务端，远程 dry-run 不写导入审计。
 
 
-字段校验错误只显示 Agent 配置 Schema 中已知路径及 CLI 内置的错误码固定文案；未知路径折叠为通用提示，未知错误码使用通用文案。上游错误消息不会回显。远端导出的 YAML 若无法通过本地 Schema 校验，CLI 以 `INVALID_RESPONSE` 失败，不输出解析器明细。
+管理工作流命令显示后台返回的受控字段路径、错误码与原因。Agent YAML 校验沿用配置 Schema 中已知的路径与 CLI 内置文案。远端导出的 YAML 若无法通过本地 Schema 校验，CLI 以 `INVALID_RESPONSE` 失败。

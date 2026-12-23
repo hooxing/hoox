@@ -1,4 +1,5 @@
 import {
+  type ErrorEnvelope,
   type EvaluationPortableCase,
   EvaluationPortableCaseSchema,
   type EvaluationRedesignErrorEnvelope,
@@ -6,6 +7,7 @@ import {
   evaluationCaseFileLimits,
 } from "@hoox/protocol";
 import { Value } from "@sinclair/typebox/value";
+import { compileEvaluationPattern, EvaluationPatternError } from "./evaluation-regex.js";
 
 type Details = Extract<EvaluationRedesignErrorEnvelope, { details: unknown }>["details"];
 type FileReport = Extract<Details, { kind: "invalid_case_file" }>["report"];
@@ -26,8 +28,28 @@ export class EvaluationRedesignError extends Error {
   constructor(
     readonly code: FailureCode,
     readonly details?: Details,
+    readonly validationErrors?: ErrorEnvelope["validationErrors"],
   ) {
     super(code);
+  }
+}
+
+export function evaluationFieldError(path: string, code: string, message: string) {
+  return new EvaluationRedesignError("INVALID_REQUEST", undefined, [{ path, code, message }]);
+}
+
+export function validateEvaluationPatterns(
+  assertions: EvaluationPortableCase["assertions"],
+  prefix: string,
+): void {
+  for (const [index, assertion] of assertions.entries()) {
+    if (assertion.kind !== "text_regex") continue;
+    try {
+      compileEvaluationPattern(assertion.pattern);
+    } catch (error) {
+      if (!(error instanceof EvaluationPatternError)) throw error;
+      throw evaluationFieldError(`${prefix}/${index}/pattern`, "REGEX_INVALID", error.message);
+    }
   }
 }
 
@@ -123,7 +145,7 @@ export function parseEvaluationRedesignJson(bytes: Uint8Array): unknown {
   try {
     return parseJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
-    throw new EvaluationRedesignError("INVALID_REQUEST");
+    throw evaluationFieldError("", "INVALID_JSON", "请求体须为有效且无重复键的 JSON");
   }
 }
 
@@ -212,9 +234,14 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
     throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
   const issues: FileIssue[] = [];
   let issueCount = 0;
-  function issue(row: number, field: FileIssue["field"], code: FileIssue["code"]) {
+  function issue(
+    row: number,
+    field: FileIssue["field"],
+    code: FileIssue["code"],
+    details?: Pick<FileIssue, "path" | "message">,
+  ) {
     issueCount++;
-    if (issues.length < 100) issues.push({ row, field, code });
+    if (issues.length < 100) issues.push({ row, field, code, ...details });
   }
   const cases: EvaluationPortableCase[] = [];
   let rowCount = 0;
@@ -273,6 +300,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
         continue;
       }
       assertEvaluationArguments(value);
+      validateEvaluationPatterns(value.assertions, "/assertions");
       if (Buffer.byteLength(value.name) > 200) {
         issue(line, "name", "INVALID_FIELD");
         continue;
@@ -283,7 +311,11 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
       }
       cases.push(value);
     } catch (e) {
-      issue(line, "row", e instanceof EvaluationRedesignError ? "INVALID_FIELD" : "INVALID_JSON");
+      const field = e instanceof EvaluationRedesignError ? e.validationErrors?.[0] : undefined;
+      if (field)
+        issue(line, "assertions", "REGEX_INVALID", { path: field.path, message: field.message });
+      else
+        issue(line, "row", e instanceof EvaluationRedesignError ? "INVALID_FIELD" : "INVALID_JSON");
     }
   }
   if (rowCount === 0) issue(1, "row", "INVALID_ROW");

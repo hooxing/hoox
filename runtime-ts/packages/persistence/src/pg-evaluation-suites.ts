@@ -5,6 +5,7 @@ import {
   EvaluationRedesignError,
   parseEvaluationCaseFile,
   renderEvaluationCaseFile,
+  validateEvaluationPatterns,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import {
@@ -231,12 +232,17 @@ async function getSuite(
     permissions: { canWrite: false, canExport: false, canLaunch: false },
   };
 }
-async function saveReviewer(client: PoolClient, suiteId: string, reviewer: Reviewer) {
+async function saveReviewer(
+  client: PoolClient,
+  suiteId: string,
+  reviewer: Reviewer,
+  path?: string,
+) {
   if (reviewer === null) {
     await client.query("DELETE FROM agent_evaluation_review_configs WHERE suite_id=$1", [suiteId]);
     return;
   }
-  const model = await approvedReviewerModel(client, reviewer.model, true);
+  const model = await approvedReviewerModel(client, reviewer.model, path);
   await client.query(
     `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
       VALUES($1,$2::jsonb,$3) ON CONFLICT(suite_id) DO UPDATE SET reviewer_model=EXCLUDED.reviewer_model,reviewer_rubric=EXCLUDED.reviewer_rubric`,
@@ -449,7 +455,7 @@ export class PgIndependentEvaluationSuites {
         [suiteId, input.changes.name ?? null, input.changes.description ?? null],
       );
       if (input.changes.reviewer !== undefined)
-        await saveReviewer(client, suiteId, input.changes.reviewer);
+        await saveReviewer(client, suiteId, input.changes.reviewer, "/changes/reviewer/model");
       await bumpEvaluationVersion(client, suiteId);
       await requireEvaluationRole(client, actor, true);
       return getSuite(client, actor, suiteId);
@@ -524,9 +530,10 @@ export class PgIndependentEvaluationSuites {
       const seen = new Set<string>();
       const changedCaseIds: string[] = [];
       let released = 0;
-      for (const op of input.operations) {
+      for (const [index, op] of input.operations.entries()) {
         if (op.op === "add") {
           assertEvaluationArguments(op.value);
+          validateEvaluationPatterns(op.value.assertions, `/operations/${index}/value/assertions`);
           changedCaseIds.push(...(await insertCases(client, suiteId, [op.value])));
           continue;
         }
@@ -545,7 +552,10 @@ export class PgIndependentEvaluationSuites {
           released += await releaseCopies(client, suiteId, op.caseId);
         } else {
           const { name, inputText, assertions, attachments } = op.changes;
-          if (assertions) assertEvaluationArguments({ assertions });
+          if (assertions) {
+            assertEvaluationArguments({ assertions });
+            validateEvaluationPatterns(assertions, `/operations/${index}/changes/assertions`);
+          }
           let normalized: EvaluationCase["attachments"] | undefined;
           if (attachments) {
             const keep = attachments.flatMap((item) =>

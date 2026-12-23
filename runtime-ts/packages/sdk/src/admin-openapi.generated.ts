@@ -392,10 +392,10 @@ type Schema_4d72531c17632498 = {
   rows: Array<Schema_98a5b10efbbd471b | Schema_368ef1f9b784c0fd>;
   nextCursor?: string;
 };
-type Schema_c8b07ab927329cb6 = {
+type Schema_c77c0057f019f0e2 = {
   version: "v1";
   requestId: string;
-  data: Schema_0ddd0db7b1d3575e | (Schema_01bc887b7a88d1ec | Schema_3fc1eb82b9da094f);
+  data: Schema_40e9696f4db5da78 | (Schema_29f47e940735c986 | Schema_d4cf256217ecdf2f);
 };
 type Schema_2624f18ccfb3f64a = {
   version: "v1";
@@ -783,7 +783,7 @@ type Schema_368ef1f9b784c0fd = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_0ddd0db7b1d3575e = {
+type Schema_40e9696f4db5da78 = {
   caseId: string;
   name: string;
   imported: boolean;
@@ -791,19 +791,19 @@ type Schema_0ddd0db7b1d3575e = {
   suiteId: string;
   outcome: "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled";
   score?: number;
-  assertions: Array<Schema_911c143c70d69c40>;
+  assertions: Array<Schema_ccc0a2c4c65132fc>;
   evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
   contentAccess: true;
   content: Schema_f15394f437f6dbe4;
 };
-type Schema_01bc887b7a88d1ec = {
+type Schema_29f47e940735c986 = {
   batchId: string;
   suiteId: string;
   outcome: "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled";
   score?: number;
-  assertions: Array<Schema_911c143c70d69c40>;
+  assertions: Array<Schema_ccc0a2c4c65132fc>;
   evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
@@ -812,12 +812,12 @@ type Schema_01bc887b7a88d1ec = {
   name: string;
   imported: false;
 };
-type Schema_3fc1eb82b9da094f = {
+type Schema_d4cf256217ecdf2f = {
   batchId: string;
   suiteId: string;
   outcome: "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled";
   score?: number;
-  assertions: Array<Schema_911c143c70d69c40>;
+  assertions: Array<Schema_ccc0a2c4c65132fc>;
   evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
@@ -1035,11 +1035,11 @@ type Schema_37fe4f88b02cb58c = {
   changeReason?: "status_change" | "score_drop" | "score_gain" | "coverage_change";
   canOpenDetail: boolean;
 };
-type Schema_911c143c70d69c40 = {
+type Schema_ccc0a2c4c65132fc = {
   assertionIndex: number;
   outcome: "passed" | "failed" | "unknown";
   score?: number;
-  reasonCode?: Schema_2f1c037162b339cf;
+  reasonCode?: Schema_1226a46e4015792d;
 };
 type Schema_95d2ee59306b6ffe = {
   tenantId: string;
@@ -1201,11 +1201,12 @@ type Schema_d648eb24d2bf59a9 = {
   toolName: string;
   expectedArgs: Record<string, never>;
 };
-type Schema_2f1c037162b339cf =
+type Schema_1226a46e4015792d =
   | "tool_missing"
   | "args_mismatch"
   | "evidence_unavailable"
   | "evidence_limit"
+  | "regex_invalid"
   | "review_truncated"
   | "review_http_error"
   | "review_format_invalid"
@@ -1713,7 +1714,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_c8b07ab927329cb6;
+    response: Schema_c77c0057f019f0e2;
   };
   getEvaluationCaseTrajectory: {
     path: { suiteId: string; batchId: string; caseId: string };

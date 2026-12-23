@@ -143,6 +143,7 @@ import Fastify, {
   LogController,
   type onRouteHookHandler,
 } from "fastify";
+import { invalidRequestFields } from "./validation-fields.js";
 import { AdminControlApiFailure, type FailureKind } from "./admin-control-api-failure.js";
 import { registerAgentDefinitionRoutes } from "./agent-definition-routes.js";
 import {
@@ -323,7 +324,11 @@ export function createAdminControlApiApp(
       validationMessage(error, request, failure),
     );
     const fields =
-      error instanceof AgentConfigurationError ? error.errors : invalidRequestFields(error);
+      error instanceof AgentConfigurationError
+        ? error.errors
+        : error instanceof AdminControlApiFailure || error instanceof EvaluationRedesignError
+          ? (error.validationErrors ?? [])
+          : invalidRequestFields(error);
     await reply
       .status(response.status)
       .send(fields.length > 0 ? { ...response.body, validationErrors: fields } : response.body);
@@ -1404,6 +1409,8 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
     return "dependency_unavailable";
   }
   if (error instanceof AdminControlApiFailure) return error.kind;
+  if (error instanceof EvaluationRedesignError && error.code === "INVALID_REQUEST")
+    return "bad_request";
   if (error instanceof EvaluationRedesignError && error.code === "FORBIDDEN") return "forbidden";
   if (error instanceof EvaluationRedesignError && error.code === "NOT_FOUND") return "not_found";
   if (error instanceof Error && error.message === "IDENTITY_ADMIN_NOT_AUTHORIZED")
@@ -1548,32 +1555,6 @@ function fastifyValidationDetail(error: unknown): string | undefined {
   return undefined;
 }
 
-function invalidRequestFields(error: unknown) {
-  if (
-    typeof error !== "object" ||
-    error === null ||
-    !("validation" in error) ||
-    !Array.isArray(error.validation)
-  )
-    return [];
-  return error.validation.slice(0, 30).flatMap((item) => {
-    if (typeof item?.instancePath !== "string") return [];
-    const missing =
-      item.keyword === "required" && typeof item.params?.missingProperty === "string"
-        ? `/${item.params.missingProperty}`
-        : "";
-    const path = `${item.instancePath}${missing}`;
-    if (path.length > 512 || !/^\/(?:[A-Za-z0-9_-]+\/){0,31}[A-Za-z0-9_-]+$/u.test(path)) return [];
-    return [
-      {
-        path,
-        code: missing ? "REQUIRED" : "INVALID_VALUE",
-        message: missing ? "缺少必填项" : "字段值未通过校验",
-      },
-    ];
-  });
-}
-
 function validationMessage(
   error: unknown,
   request: FastifyRequest,
@@ -1695,7 +1676,6 @@ async function resolveAdminPrincipal(
       "evaluations:run",
       "run:content",
       "screening:read",
-      "screening:run",
     ].includes(permission);
   const workflowAllowed =
     workspaceId !== undefined && role === "admin" && (legacyAllowed || workflowPermission);
@@ -1724,7 +1704,13 @@ async function resolveAdminPrincipal(
       )
         throw new AdminControlApiFailure("not_found");
       if (operation === adminOperations.listRuns && scopedBody?.tenantId !== workspaceId)
-        throw new AdminControlApiFailure("bad_request");
+        throw new AdminControlApiFailure("bad_request", [
+          {
+            path: "/tenantId",
+            code: "REQUIRED",
+            message: "个人空间凭据查询 Run 时必须指定 tenantId",
+          },
+        ]);
       if (
         (operation === adminOperations.launchScreening ||
           operation === adminOperations.previewScreening) &&

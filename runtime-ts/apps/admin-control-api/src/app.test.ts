@@ -1,5 +1,9 @@
 import { createConnection } from "node:net";
-import { AdminControlServiceError, BrandingError } from "@hoox/admin-control";
+import {
+  AdminControlServiceError,
+  BrandingError,
+  EvaluationRedesignError,
+} from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
 import type { AuthContextResolver } from "@hoox/identity/auth";
 import {
@@ -2069,6 +2073,62 @@ describe("仅提供独立评测路由", () => {
   const suite = "/v1/admin/control/evaluation-suites/suite_1";
   const sourceSearch = { method: "POST", url: `${sources}/runs`, payload: {} } as const;
 
+  it("建套件返回 Schema 和业务校验字段，但省略输入值", async () => {
+    const evaluations = evaluationFixture();
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+    const url = "/v1/admin/control/evaluation-suites";
+    const model = {
+      mode: "pinned",
+      providerKey: "provider_example",
+      providerRevision: 1,
+      modelId: "model_example",
+    };
+    try {
+      const headers = { authorization: "Bearer admin" };
+      const invalid = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: {
+          name: "套件",
+          description: "",
+          reviewer: {
+            model: { ...model, providerRevision: "private-placeholder" },
+            rubric: "准确",
+          },
+        },
+      });
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.json().validationErrors).toContainEqual({
+        path: "/reviewer/model/providerRevision",
+        code: "INVALID_VALUE",
+        message: "字段类型无效",
+      });
+      expect(invalid.body).not.toContain("private-placeholder");
+      expect(evaluations.independent.createSuite).not.toHaveBeenCalled();
+      const fields = [
+        {
+          path: "/reviewer/model/providerKey",
+          code: "REVIEWER_KEY_MISSING",
+          message: "评审模型供应商未配置 API Key",
+        },
+      ];
+      evaluations.independent.createSuite.mockRejectedValueOnce(
+        new EvaluationRedesignError("INVALID_REQUEST", undefined, fields),
+      );
+      const rejected = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: { name: "套件", description: "", reviewer: { model, rubric: "准确" } },
+      });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().validationErrors).toEqual(fields);
+    } finally {
+      await app.close();
+    }
+  });
+
   function evaluationFixture() {
     const independentEvaluations = {
       independent: {
@@ -2315,6 +2375,77 @@ describe("仅提供独立评测路由", () => {
       expect(independentEvaluations.getBatchCase).not.toHaveBeenCalled();
       expect(independentEvaluations.cancelIndependentBatch).not.toHaveBeenCalled();
       expect(finishUse).toHaveBeenCalled();
+    } finally {
+      await app.close();
+      await base.app.close();
+    }
+  });
+
+  it("个人空间凭据可读筛查趋势，筛查发起被拒绝，运行列表缺少空间返回字段原因", async () => {
+    const base = fixture();
+    const tenantId = "tenant_workflow";
+    const preview = vi.fn();
+    const listRuns = vi.fn();
+    const trends = vi.fn(async () => ({ total: 0 }));
+    const app = createAdminControlApiApp({
+      auth: {
+        resolve: async () => ({
+          userId: userId("user_admin"),
+          adminAccessToken: {
+            id: "token_workflow",
+            workspaceId: tenantId,
+            scopes: ["agent-config:read", "agent-config:write"],
+            auditId: "audit_workflow",
+            route: "POST /v1/admin/control/runs",
+          },
+        }),
+      },
+      control: base.control,
+      controlAccess: { resolveRole: async () => "admin" },
+      accessTokens: { finishUse: async () => {}, allowsWorkflowObjects: async () => true } as never,
+      identity: base.identity,
+      modelCatalog: { listProviders: () => [], findModels: () => [] },
+      skills: { publications: base.publications },
+      readiness: { async probe() {} },
+      runs: { listRuns } as never,
+      runScreening: { preview, trends } as never,
+    });
+    const headers = { authorization: "Bearer hoox_at_test_workflow_placeholder" };
+    try {
+      await app.inject({
+        method: "GET",
+        url: `/v1/admin/control/run-screenings/${tenantId}/trends`,
+        headers,
+      });
+      expect(trends).toHaveBeenCalledOnce();
+      const scope = {
+        tenantId,
+        createdFrom: "2026-12-01T00:00:00Z",
+        createdTo: "2026-12-23T00:00:00Z",
+        limit: 10,
+      };
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: "/v1/admin/control/run-screenings/preview",
+            headers,
+            payload: scope,
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(preview).not.toHaveBeenCalled();
+      const response = await app.inject({
+        method: "POST",
+        url: "/v1/admin/control/runs",
+        headers,
+        payload: {},
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().validationErrors).toMatchObject([
+        { path: "/tenantId", code: "REQUIRED" },
+      ]);
+      expect(listRuns).not.toHaveBeenCalled();
     } finally {
       await app.close();
       await base.app.close();

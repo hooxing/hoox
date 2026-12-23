@@ -49,6 +49,28 @@ describe("评测批量文件", () => {
     for (const arg of [nested, Array.from({ length: 33 }, () => 1), "甲".repeat(1500)])
       expect(parse("jsonl", row(arg)).report.valid).toBe(false);
   });
+  it("批量预检定位无效正则的行和断言下标，且不回显模式", () => {
+    const report = parse(
+      "jsonl",
+      JSON.stringify({
+        ...fixture,
+        assertions: [
+          ...fixture.assertions,
+          { kind: "text_regex", pattern: "(private-placeholder)\\1" },
+        ],
+      }),
+    ).report;
+    expect(report.issues).toEqual([
+      {
+        row: 1,
+        field: "assertions",
+        code: "REGEX_INVALID",
+        path: "/assertions/1/pattern",
+        message: expect.stringContaining("RE2"),
+      },
+    ]);
+    expect(JSON.stringify(report)).not.toContain("private-placeholder");
+  });
   it("行数、字节、UTF-8 与 CSV 结构有界", () => {
     expect(() =>
       parse(

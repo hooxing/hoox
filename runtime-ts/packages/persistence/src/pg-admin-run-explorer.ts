@@ -17,7 +17,7 @@ import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { readAttemptEventPayload, readAttemptStatus } from "./attempt-read-status.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { mapPersistenceError } from "./errors.js";
-import { evaluationFinalReply } from "./evaluation-final-reply.js";
+import { completeEvaluationEventRange, evaluationFinalReply } from "./evaluation-final-reply.js";
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { mapRunFeedback, type RunFeedbackRow } from "./pg-run-feedback.js";
 import { withTransaction } from "./postgres.js";
@@ -462,6 +462,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           { actorUserId, tenantId, runId, attemptId: attempt, auditId: randomUUID() },
           "评测结算",
         );
+        if (!events.length) return { events, attemptId: attempt, artifacts: [] };
         const artifacts = await client.query<{ name: string | null; type: string | null }>(
           "SELECT CASE WHEN length(name)<=256 THEN name END AS name,CASE WHEN length(media_type)<=128 THEN media_type END AS type FROM admin_evaluation_artifact_evidence LIMIT 129",
         );
@@ -537,15 +538,33 @@ async function auditedEvents(
   );
   await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [input.auditId]);
   if (reason === "评测结算") {
-    const budget = await client.query<{ bytes: string; too_many: boolean }>(
+    const budget = await client.query<{
+      bytes: string;
+      count: number;
+      first: string;
+      last: string;
+      next: string | null;
+    }>(
       `SELECT COALESCE(sum(octet_length(payload::text)),0)::text AS bytes,
-              count(*)>10000 AS too_many
-         FROM admin_run_event_content WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3`,
+              count(*)::int AS count,min(sequence)::text AS first,max(sequence)::text AS last,
+              (SELECT next_event_sequence::text FROM admin_evaluation_settlement_attempt) AS next
+         FROM (
+           SELECT sequence,payload - 'arguments' AS payload FROM admin_run_event_content
+            WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3 LIMIT 10001
+         ) events`,
       [input.tenantId, input.runId, input.attemptId],
     );
     const row = budget.rows[0];
-    if (!row || row.too_many || Number(row.bytes) > 128 * 1024)
-      throw new Error("评测事件超过取证读取预算");
+    if (!row || row.count > 10000 || Number(row.bytes) > 128 * 1024) return [];
+    if (
+      !completeEvaluationEventRange(
+        row.count,
+        Number(row.first),
+        Number(row.last),
+        Number(row.next),
+      )
+    )
+      return [];
   }
   const result = await client.query<EventRow>(
     `SELECT attempt_id,sequence::text,kind,occurred_at,payload

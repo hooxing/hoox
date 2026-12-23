@@ -190,7 +190,7 @@ describe("Admin Control 模型评审调用", () => {
     ).rejects.toThrow("review_evidence_too_large");
     expect(fetch).not.toHaveBeenCalled();
   });
-  it("所有评审模型统一使用 min(maxTokens, 2048) 输出预算，不依赖 reasoning 标志", async () => {
+  it("所有评审模型统一使用 min(maxTokens, 8192) 输出预算，不依赖 reasoning 标志", async () => {
     const bodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
@@ -200,16 +200,16 @@ describe("Admin Control 模型评审调用", () => {
       }),
     );
     const base = configuration.models.slice(0, 1);
-    const big = { ...configuration, models: base.map((m) => ({ ...m, maxTokens: 8192 })) };
+    const big = { ...configuration, models: base.map((m) => ({ ...m, maxTokens: 128000 })) };
     const small = { ...configuration, models: base.map((m) => ({ ...m, maxTokens: 512 })) };
     const reasoning = {
       ...configuration,
-      models: base.map((m) => ({ ...m, reasoning: true, maxTokens: 8192 })),
+      models: base.map((m) => ({ ...m, reasoning: true, maxTokens: 128000 })),
     };
     await callEvaluationReviewer({ ...input, configuration: big });
     await callEvaluationReviewer({ ...input, configuration: small });
     await callEvaluationReviewer({ ...input, configuration: reasoning });
-    expect(bodies.map((body) => body.max_tokens)).toEqual([2048, 512, 2048]);
+    expect(bodies.map((body) => body.max_tokens)).toEqual([8192, 512, 8192]);
   });
 
   it("没有工具时省略 tools 字段", async () => {
@@ -442,5 +442,81 @@ describe("Admin Control 模型评审调用", () => {
     };
     expect(gemBody.generationConfig.responseMimeType).toBe("application/json");
     expect(gemBody.generationConfig.responseSchema).not.toHaveProperty("additionalProperties");
+  });
+  // 模拟强制思考模型：思考与回答共用 max_tokens，reasoning_content 随响应体返回。
+  const thinkingModel = {
+    ...configuration,
+    providerKey: "zai",
+    baseUrl: "https://api.z.ai/api/coding/paas/v4",
+    models: configuration.models.map((m) => ({
+      ...m,
+      id: "glm-5.3-flash",
+      reasoning: true,
+      maxTokens: 128000,
+    })),
+  };
+  it.each([2_500, 7_900])("思考占用 %i token 时仍能取得评分", async (thinkingTokens) => {
+    const content = '{"score":0.8,"reason":"准确"}';
+    const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const { max_tokens: limit } = JSON.parse(String(init?.body)) as { max_tokens: number };
+      const truncated = thinkingTokens + 100 > limit;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: truncated ? "length" : "stop",
+              message: {
+                role: "assistant",
+                content: truncated ? "" : content,
+                reasoning_content: "逐项核对证据。".repeat(Math.min(thinkingTokens, limit) / 4),
+              },
+            },
+          ],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: Math.min(thinkingTokens + 100, limit),
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetch);
+    const result = await callEvaluationReviewer({
+      ...input,
+      model: { modelId: "glm-5.3-flash" },
+      configuration: thinkingModel,
+    });
+    expect(result).toMatchObject({ score: 0.8, outputTokens: thinkingTokens + 100 });
+  });
+
+  it("只对智谱端点上支持该字段的 GLM 模型发送 reasoning_effort", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return response({});
+      }),
+    );
+    const call = (modelId: string, baseUrl: string) =>
+      callEvaluationReviewer({
+        ...input,
+        model: { modelId },
+        configuration: {
+          ...thinkingModel,
+          baseUrl,
+          models: thinkingModel.models.map((m) => ({ ...m, id: modelId })),
+        },
+      });
+    for (const id of ["glm-5.3-flash", "glm-5.2", "glm-5.1", "glm-4.7"])
+      await call(id, thinkingModel.baseUrl);
+    await call("glm-5.3-flash", configuration.baseUrl);
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual([
+      "high",
+      "high",
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 });

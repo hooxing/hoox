@@ -9,8 +9,10 @@ import {
   type HistoryFilesystemCatalog,
   type HistoryFilesystemDirectory,
   type HistoryFilesystemFile,
+  type HistoryFilesystemListEntry,
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
+  type ResourceFilesystemListEntry,
   resourceFilesystemPath,
   type ThreadAttachmentFilesystemCatalog,
 } from "@hoox/resource";
@@ -65,14 +67,16 @@ export class PgResourceFilesystemCatalog
 
   async list(
     input: Parameters<ResourceFilesystemCatalog["list"]>[0],
-  ): Promise<readonly ResourceFilesystemFile[]> {
+  ): Promise<readonly ResourceFilesystemListEntry[]> {
     try {
       return await withTenantTransaction(
         this.pool,
         input,
         async (client) => {
-          const result = await client.query<ResourceFileRow>(
-            `${baseQuery}
+          const result = await client.query<ResourceFileRow & { version_created_at: number }>(
+            `SELECT ${resourceSelectColumns},
+                    EXTRACT(EPOCH FROM version.created_at)::double precision AS version_created_at
+             ${resourceSources}
               WHERE resource.tenant_id=$1 AND resource.visibility='searchable'
                 AND (resource.origin <> 'artifact' OR EXISTS (
                   SELECT 1 FROM artifact_publications publication
@@ -85,7 +89,14 @@ export class PgResourceFilesystemCatalog
               ORDER BY resource.id,version.version_number,version.id`,
             [input.tenantId],
           );
-          return Object.freeze(result.rows.map((row) => mapFile(input.tenantId, row)));
+          return Object.freeze(
+            result.rows.map((row) =>
+              Object.freeze({
+                ...mapFile(input.tenantId, row),
+                versionCreatedAtEpochSeconds: row.version_created_at,
+              }),
+            ),
+          );
         },
         { readOnly: true },
       );
@@ -539,20 +550,27 @@ export class PgResourceFilesystemCatalog
 
   async listThreadFiles(
     input: Parameters<HistoryFilesystemCatalog["listThreadFiles"]>[0],
-  ): Promise<readonly HistoryFilesystemFile[] | undefined> {
+  ): Promise<readonly HistoryFilesystemListEntry[] | undefined> {
     try {
       return await withTenantTransaction(
         this.pool,
         input,
         async (client) => {
           if (!(await isHistoryThread(client, input.tenantId, input.threadId))) return undefined;
-          const result = await client.query<HistoryFileRow>(
+          const result = await client.query<HistoryFileRow & { last_attached_epoch: number }>(
             `${historyFileQuery}
               WHERE entry.tenant_id=$1 AND entry.thread_id=$2
               ORDER BY entry.first_attached_at,entry.directory_entry_name`,
             [input.tenantId, input.threadId],
           );
-          return Object.freeze(result.rows.map((row) => mapHistoryFile(input.tenantId, row)));
+          return Object.freeze(
+            result.rows.map((row) =>
+              Object.freeze({
+                ...mapHistoryFile(input.tenantId, row),
+                lastAttachedAtEpochSeconds: row.last_attached_epoch,
+              }),
+            ),
+          );
         },
         { readOnly: true },
       );
@@ -630,6 +648,7 @@ const baseQuery = `SELECT ${resourceSelectColumns} ${resourceSources}`;
 
 const historyFileQuery = `SELECT entry.thread_id,directory.directory_name,
                                  entry.directory_entry_name,entry.last_attached_at,
+                                 EXTRACT(EPOCH FROM entry.last_attached_at)::double precision AS last_attached_epoch,
                                  resource.id AS resource_id,version.id AS version_id,resource.name,
                                  version.media_type,version.size::text,version.digest,version.blob_purpose,
                                  version.blob_incarnation_id::text,version.physical_object_key

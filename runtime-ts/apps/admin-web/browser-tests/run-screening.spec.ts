@@ -1081,16 +1081,16 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await page.goto("/admin/evaluations/screening");
   await page.getByRole("button", { name: "发起筛查" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.locator(".screening-workspace-value")).toContainText(longWorkspaceName);
+  await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
-  await expect(dialog.getByRole("status")).toContainText("切换所属空间");
+  await expect(dialog.getByRole("status")).toContainText("换一个所属空间");
   await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
   await assertDrawerFitsViewport();
   await saveScreenshot(page, info, "launch-zero-zh-1440.png");
 
   // 390px 中文：长空间名 + 0 匹配说明
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.locator(".screening-workspace-value")).toContainText(longWorkspaceName);
+  await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
   await assertDrawerFitsViewport();
   await saveScreenshot(page, info, "launch-zero-zh-390.png");
@@ -1103,7 +1103,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "EN", exact: true }).click();
   await page.getByRole("button", { name: "Start screening" }).click();
-  await expect(dialog.locator(".screening-workspace-value")).toContainText(longWorkspaceName);
+  await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText(
     "playground and evaluation runs are excluded",
   );
@@ -1111,7 +1111,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await saveScreenshot(page, info, "launch-zero-en-1440.png");
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog.getByRole("status")).toContainText("Switch workspace");
+  await expect(dialog.getByRole("status")).toContainText("pick another workspace");
   await assertDrawerFitsViewport();
   await saveScreenshot(page, info, "launch-zero-en-390.png");
   await dialog.getByRole("status").scrollIntoViewIfNeeded();
@@ -1125,9 +1125,9 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await page.locator(".screening-status-strip .ant-select").click();
   await page.locator(".ant-select-item-option", { hasText: "lin.zhiyuan@example.com" }).click();
   await page.getByRole("button", { name: "发起筛查" }).click();
-  await expect(dialog.locator(".screening-workspace-value")).toHaveText("lin.zhiyuan@example.com");
+  await expect(dialog.locator(".ant-select").first()).toHaveText("lin.zhiyuan@example.com");
 
-  await dialog.locator(".ant-select").click();
+  await dialog.locator(".ant-select").last().click();
   await page.locator(".ant-select-item-option", { hasText: "公文办公助手" }).click();
   await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   await dialog.getByText("最近 24 小时", { exact: true }).click();

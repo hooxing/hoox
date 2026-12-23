@@ -40,6 +40,35 @@ function list(value: unknown): Record<string, unknown>[] {
   return value.map(record);
 }
 
+// 与迁移 0108 一致：这些平台内置工具不消费副作用许可，后台不留参数，也不计为缺口。
+const permitFreeTools = new Set([
+  "skill",
+  "todo_write",
+  "collapse_process_for_final_answer",
+  "run_code",
+  "spawn_agent",
+  "send_message",
+  "followup_task",
+  "wait_agent",
+  "interrupt_agent",
+  "list_agents",
+]);
+
+// 评测轨迹的 partial 只表示工具参数取证不全；缺口须指出具体调用。
+function partialReason(events: Record<string, unknown>[]) {
+  const missing = events.flatMap((event) => {
+    if (event.kind !== "tool.started") return [];
+    const content = event.content === undefined ? {} : record(event.content);
+    const name = String(content.toolName ?? "未知工具");
+    return content.arguments === undefined && !permitFreeTools.has(name)
+      ? [`sequence ${event.sequence} ${name}`]
+      : [];
+  });
+  return missing.length
+    ? `后台标记轨迹证据状态为 partial：${missing.length} 次工具调用没有参数记录（${missing.join("、")}），调用事件本身仍在`
+    : "后台标记轨迹证据状态为 partial：有工具调用的参数未完整留存（含受限字段、超过上限或已过期）";
+}
+
 async function pages(
   read: Read,
   operation: Operation,
@@ -65,7 +94,8 @@ async function pages(
     cursor = next;
   }
   for (const status of statuses)
-    if (status !== "available") gap(`后台标记轨迹证据状态为 ${status}`);
+    if (status !== "available")
+      gap(status === "partial" ? partialReason(events) : `后台标记轨迹证据状态为 ${status}`);
   const truncated = events.filter((event) => event.truncated === true);
   if (truncated.length)
     gap(

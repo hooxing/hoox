@@ -4635,6 +4635,20 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       },
       metrics: { averageLatencyMs: 125, latencyCoverage: { state: "complete" } },
     });
+    // 本套件停在历史版本；单独套用 0108 的视图定义。run_code 不消费副作用许可、没有参数记录，
+    // 不再计为缺口；结束后恢复原定义。
+    const completeness = required(
+      (await loadMigrations()).find((row) => row.name === "evaluation_permit_free_tools"),
+      "缺少取证判定迁移",
+    );
+    await migrator.query(completeness.upSql);
+    try {
+      expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
+        evidenceStatus: "available",
+      });
+    } finally {
+      await migrator.query(completeness.downSql);
+    }
     async function recordArtifact(
       id: string,
       recordedAttempt: string,

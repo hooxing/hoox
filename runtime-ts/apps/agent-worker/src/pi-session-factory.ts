@@ -709,7 +709,10 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 authorizer: {
                   authorizeToolEffect: async (call) =>
                     artifactAuthorizationIssuer.issue({
-                      consumed: await authorizeStartedTool(call),
+                      consumed: await authorizeStartedTool({
+                        ...call,
+                        evaluationArguments: request.arguments,
+                      }),
                       attemptId: input.attemptId,
                     }),
                 },

@@ -113,7 +113,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox guide` 按任务给出使用流程和原始 Markdown 文档链接，不需要登录。
 
-`hoox runs trace <tenantId> <runId> -o <file>`、`hoox user-runs trace` 和 `hoox eval trace <suiteId> <batchId> <caseId> -o <file>` 组合现有读取接口，写出运行信息、输入、最终回复、全部 Attempt 和翻页取齐的轨迹。文件以 `0600` 创建，不覆盖已有文件。`complete` 为 `false` 时，`gaps` 列出后台省略、超过保留期、尚未结束或无权读取的部分。权限、空间隔离和正文审计与单独读取一致。
+`hoox runs trace <tenantId> <runId> -o <file>`、`hoox user-runs trace` 和 `hoox eval trace <suiteId> <batchId> <caseId> -o <file>` 组合现有读取接口，写出运行信息、输入、最终回复、全部 Attempt 和翻页取齐的轨迹。文件以 `0600` 创建，不覆盖已有文件。`complete` 为 `false` 时，`gaps` 列出后台省略、超过保留期、尚未结束或无权读取的部分。评测轨迹只为经过副作用许可和客户端挂起的工具调用留存参数；`skill`、`todo_write`、子 Agent 控制等平台内置工具不留参数，也不因此标为不完整。证据状态为 `partial` 时，`gaps` 指出缺参数记录的调用。权限、空间隔离和正文审计与单独读取一致。
 
 `hoox skill create --input <file> --dir <目录>` 从目录读取 Skill 文件，输入省略 `files`。隐藏文件不读取并在回执的 `skippedFiles` 列出，含符号链接时拒绝。
 

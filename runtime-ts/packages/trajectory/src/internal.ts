@@ -23,7 +23,7 @@ export interface InternalTrajectoryEventV1 {
   readonly monotonicOffsetMs: number;
   readonly source: "pi" | "runtime";
   readonly type: string;
-  /** 完整事件快照；特殊 JS 值使用 $cubeInternalType 标签编码，不做摘要或截断。 */
+  /** 事件快照。流式 Pi 更新保留增量，完整 Assistant 内容保存在 message_end。 */
   readonly event: InternalTrajectoryValue;
 }
 
@@ -241,6 +241,61 @@ function propertyPath(parent: string, key: string): string {
     : `${parent}[${JSON.stringify(key)}]`;
 }
 
+function eventObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function compactPiEvent(type: string, event: unknown): unknown {
+  const body = eventObject(event);
+  if (!body) return event;
+  switch (type) {
+    case "message_update": {
+      const update = eventObject(body.assistantMessageEvent);
+      if (!update) return { type };
+      const { type: updateType, contentIndex, delta, reason } = update;
+      return {
+        type,
+        assistantMessageEvent: {
+          type: updateType,
+          ...(typeof contentIndex === "number" ? { contentIndex } : {}),
+          ...(typeof delta === "string" ? { delta } : {}),
+          ...(typeof reason === "string" ? { reason } : {}),
+        },
+      };
+    }
+    case "message_start": {
+      const message = eventObject(body.message);
+      if (message?.role !== "assistant") return event;
+      const { content: _content, ...metadata } = message;
+      return { type, message: metadata };
+    }
+    case "turn_end":
+      return {
+        type,
+        toolResultCount: Array.isArray(body.toolResults) ? body.toolResults.length : 0,
+      };
+    case "agent_end":
+      return { type, messageCount: Array.isArray(body.messages) ? body.messages.length : 0 };
+    default:
+      return event;
+  }
+}
+
+function collectStreamToolSecrets(event: unknown, secrets: Set<string>): void {
+  const body = eventObject(event);
+  const update = eventObject(body?.assistantMessageEvent);
+  const content = eventObject(update?.partial ?? body?.message)?.content;
+  if (!Array.isArray(content)) return;
+  for (const item of content) {
+    const block = eventObject(item);
+    if (block?.type === "toolCall") {
+      collectKnownSecrets(snapshotInternalTrajectoryValue(block.arguments), secrets);
+    }
+  }
+}
+
 /**
  * 每个 Session 使用独立串行链：监听器不阻塞 Pi，但文件顺序与接收顺序一致；持久化失败
  * 被隔离在诊断面，drain 也不会向 Run 主流程抛出。
@@ -283,13 +338,22 @@ export class InternalTrajectoryAttemptRecorder {
   }
 
   record(source: InternalTrajectoryEventV1["source"], type: string, event: unknown): void {
-    if (this.#queued >= this.#queueLimit) {
+    const isStreamUpdate = source === "pi" && type === "message_update";
+    // 流式突发不能用尽队列，给消息收尾和工具边界保留容量。
+    const capacity = isStreamUpdate
+      ? this.#queueLimit - Math.min(16, Math.floor(this.#queueLimit / 4))
+      : this.#queueLimit;
+    if (this.#queued >= capacity) {
       this.#reportFailure(this.#nextSequence++);
       return;
     }
     const sequence = this.#nextSequence++;
-    const snapshot = snapshotInternalTrajectoryValue(event);
+    const snapshot = snapshotInternalTrajectoryValue(
+      source === "pi" ? compactPiEvent(type, event) : event,
+    );
     const secrets = new Set([...this.#knownSecrets, ...(this.#diagnostics.knownSecrets ?? [])]);
+    // 已解析的工具参数可能标出了增量中单独出现的凭据值。
+    if (isStreamUpdate) collectStreamToolSecrets(event, secrets);
     collectKnownSecrets(snapshot, secrets);
     const record: InternalTrajectoryDiagnosticRecord = {
       context: this.#context,

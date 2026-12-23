@@ -410,9 +410,13 @@ export function EvaluationMatrixPanel({
                         <Space size={6} wrap>
                           <Tag>{batchStatusLabels(t)[batch.status]}</Tag>
                           <span className="eval-mono">
-                            {formatPassRate(batch.passRate)} ({batch.passedCases}/{batch.totalCases}
-                            )
+                            {formatPassRate(batch.passRate)}
+                            {batch.passRate !== null &&
+                              ` (${batch.passedCases}/${batch.passedCases + batch.failedCases})`}
                           </span>
+                          {batch.unknownCases > 0 && (
+                            <Tag>{t("evaluationInconclusiveCount", batch.unknownCases)}</Tag>
+                          )}
                         </Space>
                       </td>
                       <td>
@@ -536,9 +540,11 @@ export function EvaluationMatrixPanel({
                           <strong className="eval-col-rate eval-mono">
                             {formatPassRate(col.passRate)}
                           </strong>
-                          <span className="eval-mono">
-                            {col.passedCases}/{col.totalCases}
-                          </span>
+                          {col.passRate !== null && (
+                            <span className="eval-mono">
+                              {col.passedCases}/{col.passedCases + col.failedCases}
+                            </span>
+                          )}
                           {!isBaseline && col.passRateDelta !== null && (
                             <span
                               className={`eval-delta-pill eval-mono ${
@@ -559,6 +565,9 @@ export function EvaluationMatrixPanel({
                           <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels(t)[col.status]}
                           </Tag>
+                          {col.unknownCases > 0 && (
+                            <Tag>{t("evaluationInconclusiveCount", col.unknownCases)}</Tag>
+                          )}
                           {col.canCancel && (
                             <Button
                               size="small"

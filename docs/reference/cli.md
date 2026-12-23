@@ -123,6 +123,8 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
 
+批次状态 `completed` 表示用例已结算。`passedCases`、`failedCases` 和 `unknownCases` 表示用例结果。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。
+
 启动前会预览并向标准错误输出计划运行总数。请求的 `repeats` 默认是 1，每题最多运行 5 次，每次请求最多计划 6000 次运行。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
 
 用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 以可判定次数为分母，另外返回无法判定、取消和等待的次数。

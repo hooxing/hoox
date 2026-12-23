@@ -967,8 +967,9 @@ function AgentInlineEvaluationForm({
               <div className="agent-eval-batch-list">
                 {visibleBatches.map((batch) => {
                   const selected = batch.batchId === selectedBatch?.batchId;
-                  const pct = Math.round(batch.passRate * 100);
-                  const rateClass = pct === 100 ? "is-high" : pct >= 80 ? "is-mid" : "is-low";
+                  const pct = batch.passRate === null ? null : Math.round(batch.passRate * 100);
+                  const rateClass =
+                    pct === null ? "" : pct === 100 ? "is-high" : pct >= 80 ? "is-mid" : "is-low";
                   const revInfo = lookupRevisionLabel(
                     revisionMap,
                     definitionId,
@@ -1012,9 +1013,18 @@ function AgentInlineEvaluationForm({
                         >
                           {batchStatusLabels(t)[batch.status]}
                         </Tag>
-                        <span className="agent-muted-text eval-mono">
-                          {t("passedFraction", batch.passedCases, batch.totalCases)}
-                        </span>
+                        {batch.passRate !== null && (
+                          <span className="agent-muted-text eval-mono">
+                            {t(
+                              "passedFraction",
+                              batch.passedCases,
+                              batch.passedCases + batch.failedCases,
+                            )}
+                          </span>
+                        )}
+                        {batch.unknownCases > 0 && (
+                          <Tag>{t("evaluationInconclusiveCount", batch.unknownCases)}</Tag>
+                        )}
                       </div>
                       <div className="agent-muted-text eval-mono">
                         {formatTimestamp(batch.createdAt, localeOf(t))}
@@ -1044,21 +1054,26 @@ function AgentInlineEvaluationForm({
                           fallbackStatus={selectedBatch.target.revisionStatus}
                           batchId={selectedBatch.batchId}
                         />
-                        <Tag
-                          color={
-                            selectedBatch.passedCases === selectedBatch.totalCases &&
-                            selectedBatch.totalCases > 0
-                              ? "success"
-                              : "warning"
-                          }
-                        >
-                          {t(
-                            "passedFractionRate",
-                            selectedBatch.passedCases,
-                            selectedBatch.totalCases,
-                            formatPassRate(selectedBatch.passRate),
-                          )}
-                        </Tag>
+                        {selectedBatch.passRate !== null && (
+                          <Tag
+                            color={
+                              selectedBatch.passedCases === selectedBatch.totalCases &&
+                              selectedBatch.totalCases > 0
+                                ? "success"
+                                : "warning"
+                            }
+                          >
+                            {t(
+                              "passedFractionRate",
+                              selectedBatch.passedCases,
+                              selectedBatch.passedCases + selectedBatch.failedCases,
+                              formatPassRate(selectedBatch.passRate),
+                            )}
+                          </Tag>
+                        )}
+                        {selectedBatch.unknownCases > 0 && (
+                          <Tag>{t("evaluationInconclusiveCount", selectedBatch.unknownCases)}</Tag>
+                        )}
                       </Space>
                       <span className="agent-muted-text">{t("clickCaseDetailsHint")}</span>
                     </div>
@@ -1498,7 +1513,7 @@ export function AgentPublishModal({
                 "latestAllPassed",
                 targetRevisionBatch.suiteName,
                 targetRevisionBatch.passedCases,
-                targetRevisionBatch.totalCases,
+                targetRevisionBatch.passedCases + targetRevisionBatch.failedCases,
                 formatPassRate(targetRevisionBatch.passRate),
               )}
               description={t("validationGoodPublishNow")}
@@ -1521,13 +1536,17 @@ export function AgentPublishModal({
             <Alert
               type="warning"
               showIcon
-              title={t(
-                "latestPassedPartial",
-                targetRevisionBatch.suiteName,
-                targetRevisionBatch.passedCases,
-                targetRevisionBatch.totalCases,
-                formatPassRate(targetRevisionBatch.passRate),
-              )}
+              title={
+                targetRevisionBatch.passRate === null
+                  ? t("evaluationNoVerdicts", targetRevisionBatch.suiteName)
+                  : t(
+                      "latestPassedPartial",
+                      targetRevisionBatch.suiteName,
+                      targetRevisionBatch.passedCases,
+                      targetRevisionBatch.passedCases + targetRevisionBatch.failedCases,
+                      formatPassRate(targetRevisionBatch.passRate),
+                    )
+              }
               description={t("evaluationAdvisoryNote2")}
               action={
                 onOpenSuite && (

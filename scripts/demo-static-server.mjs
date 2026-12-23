@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
   applyRobotsOrigin,
@@ -17,13 +18,13 @@ const port = Number.parseInt(process.env.STATIC_LISTEN_PORT ?? "4173", 10);
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".gif", "image/gif"],
-  [".glb", "model/gltf-binary"],
   [".html", "text/html; charset=utf-8"],
   [".ico", "image/x-icon"],
   [".jpeg", "image/jpeg"],
   [".jpg", "image/jpeg"],
   [".js", "text/javascript; charset=utf-8"],
   [".mjs", "text/javascript; charset=utf-8"],
+  [".mp4", "video/mp4"],
   [".json", "application/json; charset=utf-8"],
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
@@ -152,11 +153,18 @@ const server = createServer(async (request, response) => {
   const extension = extname(path).toLowerCase();
   const isCrawlerFile = path === robots || path === sitemap;
   const isRootManifest = rootMount && path === manifest;
-  // Web 构建为模型、脚本和样式生成 .br 副本；没有副本或客户端不支持时返回原文件。
+  // Web 构建为脚本和样式生成 .br 副本；没有副本或客户端不支持时返回原文件。
   const compressed = `${path}.br`;
   const hasCompressed = existsSync(compressed);
   const useCompressed = hasCompressed && /\bbr\b/u.test(request.headers["accept-encoding"] ?? "");
-  response.writeHead(200, {
+  // Safari 只播放支持 Range 的视频。压缩副本和要改写的页面不支持分段。
+  const size = extension === ".mp4" ? statSync(path).size : undefined;
+  const range = size === undefined ? undefined : parseRange(request.headers.range, size);
+  if (range === null) {
+    response.writeHead(416, { "Content-Range": `bytes */${size}` }).end();
+    return;
+  }
+  response.writeHead(range ? 206 : 200, {
     "Cache-Control":
       extension === ".html" || isCrawlerFile || isRootManifest
         ? "no-cache"
@@ -164,6 +172,11 @@ const server = createServer(async (request, response) => {
     "Content-Type": mimeTypes.get(extension) ?? "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
     ...(path.startsWith(`${adminDemo}${sep}`) && { "X-Robots-Tag": "noindex, nofollow" }),
+    ...(size !== undefined && {
+      "Accept-Ranges": "bytes",
+      "Content-Length": range ? range.end - range.start + 1 : size,
+    }),
+    ...(range && { "Content-Range": `bytes ${range.start}-${range.end}/${size}` }),
     ...(hasCompressed && { Vary: "Accept-Encoding" }),
     ...(useCompressed && { "Content-Encoding": "br" }),
   });
@@ -218,8 +231,19 @@ const server = createServer(async (request, response) => {
       return;
     }
   }
-  createReadStream(useCompressed ? compressed : path).pipe(response);
+  // 浏览器会中途断开视频请求，断开时关闭文件，不算错误
+  pipeline(createReadStream(useCompressed ? compressed : path, range), response, () => undefined);
 });
+
+/** 单段 Range。没有、多段或写法不对时按完整文件返回（undefined）；超出文件时返回 null。 */
+function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header ?? "");
+  if (!match || (!match[1] && !match[2])) return undefined;
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+  if (match[1] && match[2] && Number(match[2]) < start) return undefined;
+  return start < size ? { start, end } : null;
+}
 
 function injectMeta(html, name, content) {
   return html.replace(`name="${name}" content=""`, `name="${name}" content="${content}"`);

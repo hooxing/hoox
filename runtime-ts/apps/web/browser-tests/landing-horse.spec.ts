@@ -5,33 +5,43 @@ test.use({ viewport: { width: 390, height: 844 } });
 const button = (page: Page) => page.locator(".pause");
 const still = (page: Page) => page.locator(".is-still .horse-still");
 
-/** 等马开始跑。软件渲染时准备画面可能超过自动起跑的时限，这时点播放。 */
-async function waitForRun(page: Page) {
-  await expect(async () => {
-    if (await page.locator(".is-live, .is-still").count()) return;
-    if ((await button(page).getAttribute("aria-label")) === "播放动画") await button(page).click();
-    await expect(page.locator(".is-live, .is-still")).toBeVisible({ timeout: 1000 });
-  }).toPass({ timeout: 60_000 });
-}
+const horse = (page: Page) => page.locator(".is-live .horse");
 
 /** 统计 WebGL 绘制调用，用来确认播完后不再渲染。 */
 async function countDraws(page: Page) {
   await page.addInitScript(() => {
     const counter = window as unknown as { draws: number };
     counter.draws = 0;
-    const prototype = WebGL2RenderingContext.prototype;
-    const { drawElements } = prototype;
-    prototype.drawElements = function (...args) {
+    const prototype = WebGLRenderingContext.prototype;
+    const { drawArrays } = prototype;
+    prototype.drawArrays = function (...args) {
       counter.draws++;
-      drawElements.apply(this, args);
+      drawArrays.apply(this, args);
     };
   });
   return () => page.evaluate(() => (window as unknown as { draws: number }).draws);
 }
 
-test("首屏机械马播放一次后停止渲染，上下文丢失时换成静图", async ({ page }) => {
-  // CI 用软件渲染，每帧最多推进 100 毫秒，播放时间比实际动画长得多
-  test.setTimeout(120_000);
+/** 记录画面里依次出现的马：静图或画布。 */
+async function recordHorses(page: Page) {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { horses: string[] }).horses = seen;
+    new MutationObserver(() => {
+      const now = [
+        document.querySelector(".horse-still") && "静图",
+        document.querySelector(".ride.is-live") && "画布",
+      ]
+        .filter(Boolean)
+        .join("+");
+      if (now !== (seen.at(-1) ?? "")) seen.push(now);
+    }).observe(document, { attributes: true, childList: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { horses: string[] }).horses);
+}
+
+test("首屏机械马直接跑入，播完停止渲染并可重播，上下文丢失时换成静图", async ({ page }) => {
+  test.setTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   // Firefox 的控制台文本不含错误正文，由页面自己拼好
@@ -42,60 +52,97 @@ test("首屏机械马播放一次后停止渲染，上下文丢失时换成静�
   page.on("console", (message) => {
     if (message.text().includes("改用静图")) errors.push(message.text());
   });
+  const films: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes(".mp4")) films.push(new URL(request.url()).pathname);
+  });
   const draws = await countDraws(page);
+  const horses = await recordHorses(page);
   await page.goto("/");
   await expect(page.locator("h1")).toBeVisible();
-  await waitForRun(page);
+  await expect(horse(page).or(page.locator(".horse-still"))).toBeVisible({ timeout: 20_000 });
   // 意外降级时，断言直接显示原因
   expect(errors).toEqual([]);
-  await expect(button(page)).toHaveAttribute("aria-label", "播放动画", { timeout: 90_000 });
+  await expect(button(page)).toHaveAttribute("aria-label", "播放动画", { timeout: 30_000 });
+  // 从头到尾只有画布上的一匹马
+  expect(await horses()).toEqual(["画布"]);
+  expect(new Set(films).size).toBe(1);
+  expect(films[0]).toContain("film-phone");
+  await page.waitForTimeout(800);
   const finished = await draws();
   expect(finished).toBeGreaterThan(0);
   await page.waitForTimeout(500);
   expect(await draws()).toBe(finished);
 
+  await button(page).click();
+  await expect(button(page)).toHaveAttribute("aria-label", "暂停动画");
+  await expect.poll(draws).toBeGreaterThan(finished);
+
   await page.locator(".horse").evaluate((canvas: HTMLCanvasElement) => {
-    canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+    canvas.getContext("webgl")?.getExtension("WEBGL_lose_context")?.loseContext();
   });
   await expect(still(page)).toBeVisible();
   await expect(button(page)).toBeHidden();
   expect(errors).toEqual([expect.stringContaining("WebGL 上下文丢失")]);
 });
 
-test("模型下载慢时先放静图，准备好后换成马，两者不同时出现", async ({ page }) => {
-  test.setTimeout(90_000);
-  await page.addInitScript(() => {
-    const seen = window as unknown as { overlapped: boolean };
-    seen.overlapped = false;
-    new MutationObserver(() => {
-      seen.overlapped ||= document.querySelector(".is-live .horse-still") !== null;
-    }).observe(document, { attributes: true, childList: true, subtree: true });
-  });
-  let release: () => void = () => undefined;
-  const held = new Promise<void>((done) => {
-    release = done;
-  });
-  await page.route(/\.glb$/u, async (route) => {
-    await held;
+test("影片下载慢时先空着，数据到了直接跑入，不先放静图", async ({ page }) => {
+  const horses = await recordHorses(page);
+  await page.route(/\.mp4$/u, async (route) => {
+    await new Promise((done) => setTimeout(done, 3000));
     await route.continue();
   });
-  await page.goto("/");
-  await expect(page.locator(".horse-still")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".horse-still")).toHaveCSS("opacity", "1");
-  await expect(page.locator(".horse")).toBeHidden();
-  await expect(button(page)).toBeVisible();
-  release();
-  await waitForRun(page);
-  await expect(page.locator(".is-live .horse")).toBeVisible();
-  await expect(page.locator(".horse-still")).toHaveCount(0);
-  expect(await page.evaluate(() => (window as unknown as { overlapped: boolean }).overlapped)).toBe(
-    false,
-  );
+  // 影片会推迟 load 事件
+  await page.goto("/", { waitUntil: "commit" });
+  await expect(page.locator("h1")).toBeVisible();
+  await expect(horse(page)).toBeVisible({ timeout: 20_000 });
+  expect(await horses()).toEqual(["画布"]);
 });
 
-test("模型加载失败时放静图", async ({ page }) => {
-  // 只拦模型本身，不拦开发服务器上取地址的 ?url 模块
-  await page.route(/\.glb$/u, (route) => route.fulfill({ status: 404 }));
+test("自动播放被拒时一直放静图，点播放后跑入", async ({ page }) => {
+  await page.addInitScript(() => {
+    // 不用 userActivation：测试工具执行脚本也会被算作用户操作
+    let clicked = false;
+    addEventListener(
+      "click",
+      () => {
+        clicked = true;
+      },
+      true,
+    );
+    const { play } = HTMLMediaElement.prototype;
+    HTMLMediaElement.prototype.play = function () {
+      return clicked
+        ? play.call(this)
+        : Promise.reject(new DOMException("低电量模式", "NotAllowedError"));
+    };
+  });
+  const horses = await recordHorses(page);
+  await page.goto("/");
+  await expect(page.locator(".horse-still")).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(1000);
+  expect(await horses()).toEqual(["静图"]);
+  await button(page).click();
+  await expect(horse(page)).toBeVisible();
+  await expect(page.locator(".horse-still")).toHaveCount(0);
+});
+
+test("播放中打开「减少动态效果」立即换成静图，关闭后不自动起跑", async ({ page }) => {
+  await page.goto("/");
+  await expect(horse(page)).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(800);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(still(page)).toBeVisible();
+  await expect(horse(page)).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(button(page)).toHaveAttribute("aria-label", "播放动画");
+  await expect(page.locator(".horse-still")).toBeVisible();
+  await button(page).click();
+  await expect(horse(page)).toBeVisible();
+});
+
+test("影片加载失败时放静图", async ({ page }) => {
+  await page.route(/\.mp4$/u, (route) => route.fulfill({ status: 404 }));
   await page.goto("/");
   await expect(still(page)).toBeVisible({ timeout: 30_000 });
   await expect(button(page)).toBeHidden();

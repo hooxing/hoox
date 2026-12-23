@@ -44,11 +44,6 @@ await build({
         en: join(root, "en/index.html"),
         workspace: join(root, "workspace.html"),
       },
-      output: {
-        // Cloudflare 默认按扩展名缓存，不含 .glb；改名后访客才能从边缘节点取模型，不必每次回源。
-        assetFileNames: ({ names }) =>
-          names[0]?.endsWith(".glb") ? "assets/[name]-[hash].bin" : "assets/[name]-[hash][extname]",
-      },
     },
   },
   plugins: [landingHtml({ origin, links })],
@@ -117,12 +112,12 @@ for (const [appRoot, entries] of [
 // 免登录示例后台：真实后台组件装配内置示例数据，输出到 dist/admin-demo。
 await build({ configFile: join(adminRoot, "vite.demo-admin.config.ts") });
 
-// 三维模型、脚本和样式另存 .br 副本，静态服务直接发送，不在请求时压缩。
+// 脚本和样式另存 .br 副本，静态服务直接发送，不在请求时压缩。
 await Promise.all(
   [join(outDir, "assets"), join(outDir, "admin-demo/assets")].map(async (assets) =>
     Promise.all(
       (await readdir(assets))
-        .filter((name) => /\.(?:bin|css|js|mjs)$/u.test(name))
+        .filter((name) => /\.(?:css|js|mjs)$/u.test(name))
         .map(async (name) => {
           const path = join(assets, name);
           await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));
@@ -152,7 +147,6 @@ await Promise.all([
   ),
   copyFile(join(root, "src/landing/preview/SOURCE.md"), join(licenses, "landing-sources.md")),
   copyFile(join(root, "src/landing/horse/SOURCE.md"), join(licenses, "landing-horse-source.md")),
-  copyFile(new URL("../LICENSE", import.meta.resolve("three")), join(licenses, "three.txt")),
 ]);
 const robots = await readFile(join(root, "robots.txt"), "utf8");
 await writeFile(join(outDir, "robots.txt"), applyRobotsOrigin(robots, origin));

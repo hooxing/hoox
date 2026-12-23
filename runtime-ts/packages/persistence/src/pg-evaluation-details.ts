@@ -14,6 +14,7 @@ import {
   requireEvaluationRole,
 } from "./pg-evaluation-suites.js";
 import {
+  completeEvaluationEventRange,
   evaluationFinalReply,
   evidenceAttemptFor,
   evidenceBasisOf,
@@ -222,31 +223,34 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
      ORDER BY e.sequence`,
   );
   if (!rows[0]) return {};
+  if (
+    !completeEvaluationEventRange(
+      rows[0].count,
+      Number(rows[0].first),
+      Number(rows[0].last),
+      Number(attempt.next_event_sequence),
+    )
+  )
+    return {};
   const reply = evaluationFinalReply(
     rows.flatMap(({ type, payload }) => (type === null ? [] : [{ type, payload }])),
   ).finalText;
   const calls = rows.filter((event) => event.type === "tool.started");
-  const complete =
-    rows[0].first === "0" &&
-    rows[0].last === String(rows[0].count - 1) &&
-    String(rows[0].count) === attempt.next_event_sequence &&
-    calls.length <= 128;
-  // 留存可能只剩部分序列；不把缺失的调用当作没有调用。
-  const toolCalls = complete
-    ? calls.map(({ payload, arguments: args }) => {
-        const toolName = payload?.name;
-        if (
-          typeof toolName !== "string" ||
-          toolName.length === 0 ||
-          Array.from(toolName).length > 128
-        )
-          return undefined;
-        return { toolName, ...(args === null ? {} : { arguments: args }) };
-      })
-    : undefined;
+  const toolCalls =
+    calls.length <= 128
+      ? calls.map(({ payload, arguments: args }) => {
+          const toolName = payload?.name;
+          if (
+            typeof toolName !== "string" ||
+            toolName.length === 0 ||
+            Array.from(toolName).length > 128
+          )
+            return undefined;
+          return { toolName, ...(args === null ? {} : { arguments: args }) };
+        })
+      : undefined;
   return {
-    finalReply:
-      reply !== undefined && Buffer.byteLength(reply, "utf8") <= 32 * 1024 ? reply : undefined,
+    finalReply: reply,
     actualToolCalls: toolCalls?.every((call) => call !== undefined) ? toolCalls : undefined,
   };
 }

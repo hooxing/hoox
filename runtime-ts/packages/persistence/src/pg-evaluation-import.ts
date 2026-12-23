@@ -1,5 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { assertEvaluationArguments, EvaluationRedesignError } from "@hoox/admin-control";
+import {
+  assertEvaluationArguments,
+  EvaluationRedesignError,
+  validateEvaluationPatterns,
+} from "@hoox/admin-control";
 import type {
   EvaluationAssertion,
   EvaluationCase,
@@ -809,6 +813,7 @@ export async function importCaseFromRealRun(
     const firstPhase = await withTransaction(pool, async (client) => {
       await requireActiveEvaluationAdmin(client, actorUserId);
       const { valid } = await lookup(client, false);
+      if (valid && input.assertions) validateEvaluationPatterns(input.assertions, "/assertions");
       if (!valid)
         return {
           valid: false as const,

@@ -28,6 +28,12 @@ const errorLabels: Readonly<Record<string, AdminMessageKey>> = {
   EVALUATION_SUITE_CONTENT_VERSION_CONFLICT: "resourceChanged",
   EVALUATION_CASE_IMPORT_INVALID: "invalidRequest",
   EVALUATION_CASE_EXPORT_ATTACHMENTS_PRESENT: "evaluationExportAttachments",
+  REGEX_INVALID: "reasonRegexInvalid",
+  REVIEWER_REQUIRED: "evaluationReviewerRequired",
+  REVIEWER_UNPUBLISHED: "evaluationReviewerUnpublished",
+  REVIEWER_STALE: "evaluationReviewerStale",
+  REVIEWER_DISABLED: "evaluationReviewerDisabled",
+  REVIEWER_KEY_MISSING: "evaluationReviewerKeyMissing",
   UPSTREAM_MODEL_LIST_UNAVAILABLE: "dependencyUnavailable",
   UPSTREAM_MODEL_LIST_UNSUPPORTED: "modelListUnavailable",
 };

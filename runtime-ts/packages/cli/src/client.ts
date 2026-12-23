@@ -130,7 +130,9 @@ export class ControlClient {
           throw new CliError(
             "authentication",
             response.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
-            "后台凭据无效、已过期或当前身份无权执行此操作",
+            response.status === 401
+              ? "后台凭据无效、已过期或已撤销。请重新运行 hoox login。"
+              : "当前身份无权执行此操作，请运行 hoox auth status 查看权限",
           );
         }
         if (response.status >= 500 || retryStatuses.has(response.status)) {

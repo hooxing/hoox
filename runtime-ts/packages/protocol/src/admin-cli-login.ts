@@ -61,7 +61,14 @@ export const adminCliLogin = {
       Type.Object({ status: Type.Literal("pending") }, strict),
       Type.Object({ status: Type.Literal("slow_down") }, strict),
       Type.Object({ status: Type.Literal("expired") }, strict),
-      Type.Object({ status: Type.Literal("authorized"), expiresAt: IsoTimestampSchema }, strict),
+      Type.Object(
+        {
+          status: Type.Literal("authorized"),
+          expiresAt: IsoTimestampSchema,
+          autoRenew: Type.Optional(Type.Boolean()),
+        },
+        strict,
+      ),
     ]),
   ),
 };

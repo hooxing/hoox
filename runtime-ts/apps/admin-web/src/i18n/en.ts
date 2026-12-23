@@ -139,12 +139,13 @@ export const en = {
     "Use tokens to manage agent configuration from the CLI or CI. Each request runs as the creator and checks their current admin permissions. See {1}",
   cliReferences: "CLI reference",
   name: "Name",
-  tokenValidity: "Valid for",
-  validDays7: "7 days",
-  validDays30: "30 days",
-  validDays60: "60 days",
-  validDays90: "90 days",
-  cliLoginEightHours: "8 hours (default)",
+  tokenIdleExpiration:
+    "The token expires after 30 days of inactivity and renews on successful use.",
+  tokenRenewal: "Renewal",
+  tokenRenewsOnUse: "Renews on use",
+  tokenFixedExpiration: "Fixed expiration",
+  tokenQuotaError:
+    "You or this platform reached the active token limit. Revoke an unused token and try again.",
   cliLoginAuthorize: "Authorize the hoox CLI",
   cliLoginPublishSkills: "Publish platform skills",
   cliLoginPublishMcpTools: "Register, probe, and publish platform MCP tools",
@@ -158,7 +159,7 @@ export const en = {
   cliLoginMatchCode: "Confirm that your terminal is waiting for code {1}.",
   cliLoginRequestExpires: "This authorization request expires at",
   cliLoginCredentialInfo:
-    "The credential expires 8 hours after CLI sign-in. You can revoke it on this page.",
+    "The credential expires after 30 days of inactivity and renews on successful use. You can revoke it on this page.",
   cliLoginConversationNotice:
     "If you grant access to run content, the CLI receives real end-user conversations. Reads are audited.",
   cliLoginUnavailable: "This request cannot be authorized. Run hoox login again in your terminal.",

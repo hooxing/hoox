@@ -30,19 +30,21 @@ type Schema_e4ba07959088f72d = {
     | "user-app-runs:read"
   >;
 };
-type Schema_0894b011dca2336d = {
+type Schema_60fefa0026be26eb = {
   version: "v1";
   requestId: string;
   data:
     | { status: "pending" }
     | { status: "slow_down" }
     | { status: "expired" }
-    | { status: "authorized"; expiresAt: string };
+    | { status: "authorized"; expiresAt: string; autoRenew?: boolean };
 };
-type Schema_15a65b10be9ba2de = {
+type Schema_ac79b1ebba91a776 = {
   canRead: boolean;
   canWrite: boolean;
   canPublish: boolean;
+  expiresAt?: string;
+  autoRenew?: boolean;
   workspaceId?: string;
   delegatedScopes?: Array<
     | "external-tools:write"
@@ -1441,14 +1443,14 @@ export interface Operations {
     headers: Record<string, never>;
     body: { token: string };
     query: Record<string, never>;
-    response: Schema_0894b011dca2336d;
+    response: Schema_60fefa0026be26eb;
   };
   getAgentAccess: {
     path: Record<string, never>;
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_15a65b10be9ba2de };
+    response: { version: "v1"; requestId: string; data: Schema_ac79b1ebba91a776 };
   };
   listAgentDefinitions: {
     path: Record<string, never>;

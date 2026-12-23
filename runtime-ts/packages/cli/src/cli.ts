@@ -170,7 +170,11 @@ export async function runCli(
         { origin: origin.origin, ...result },
         result.expiresAt === undefined
           ? `已登录 ${origin.origin}`
-          : `已登录 ${origin.origin}，凭据到期时间 ${result.expiresAt}`,
+          : `已登录 ${origin.origin}，凭据到期时间 ${result.expiresAt}${
+              result.autoRenew === true
+                ? "。成功使用时自动续期，连续 30 天未使用后需重新运行 hoox login。"
+                : "。到期后请重新运行 hoox login。"
+            }`,
       );
       return 0;
     }
@@ -356,7 +360,7 @@ async function readStdin(input: AsyncIterable<Uint8Array>): Promise<string> {
   for await (const chunk of input) {
     bytes += chunk.byteLength;
     if (bytes > 8192)
-      throw new CliError("authentication", "INVALID_TOKEN", "请输入有效的短期后台访问令牌");
+      throw new CliError("authentication", "INVALID_TOKEN", "请输入有效的后台访问令牌");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8").trim();

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,12 +47,8 @@ const roles = {
 const migrationSourceDirectory = fileURLToPath(
   new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
 );
-let migrationDirectory: string | undefined;
+let tokenClock: number | undefined;
 const security = { schema, ...roles };
-const migrationOptions = () => ({
-  ...security,
-  ...(migrationDirectory === undefined ? {} : { directory: migrationDirectory }),
-});
 const passwords = new Map(
   Object.values(roles).map((role) => [role, randomBytes(24).toString("hex")]),
 );
@@ -149,20 +145,57 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
       `GRANT CONNECT ON DATABASE "${database}" TO ${createdRoles.map((role) => `"${role}"`).join(",")}`,
     );
     await administrator.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
-    migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-cli-migrations-"));
-    for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
-      const prefix = String(migration.version).padStart(4, "0");
-      for (const direction of ["up", "down"] as const) {
-        await copyFile(
-          join(migrationSourceDirectory, `${prefix}_${migration.name}.${direction}.sql`),
-          join(migrationDirectory, `${prefix}_${migration.name}.${direction}.sql`),
-        );
-      }
-    }
     migrator = rolePool(roles.migratorRole);
     control = rolePool(roles.adminControlRole);
-    await migrateUp(migrator, migrationOptions());
-    await bootstrapRuntimeAccess(migrator, migrationOptions());
+    // 用同一 Schema 在部署最新版之前验证历史迁移可往返。
+    const migrationDirectory = await mkdtemp(join(tmpdir(), "hoox-cli-migrations-"));
+    const options = { ...security, directory: migrationDirectory };
+    try {
+      for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 38)) {
+        const prefix = String(migration.version).padStart(4, "0");
+        for (const direction of ["up", "down"] as const) {
+          const file = `${prefix}_${migration.name}.${direction}.sql`;
+          await copyFile(join(migrationSourceDirectory, file), join(migrationDirectory, file));
+        }
+      }
+      const applied = await migrateUp(migrator, options);
+      const migration = applied.find(
+        (record) => record.name === "admin_access_token_scope_and_account_policy",
+      );
+      expect(migration).toBeDefined();
+      if (!migration) throw new Error("缺少后台访问令牌账户策略迁移");
+      const down = await migrateDown(migrator, {
+        ...options,
+        targetVersion: migration.version - 1,
+        allowDestructive: true,
+        environment: "test",
+      });
+      expect(down.some((record) => record.version === migration.version)).toBe(false);
+      expect(
+        (
+          await administrator.query(
+            `SELECT 1 FROM pg_policies WHERE schemaname=$1 AND policyname='user_accounts_admin_control_read_policy'`,
+            [schema],
+          )
+        ).rowCount,
+      ).toBe(0);
+      const replayed = await migrateUp(migrator, options);
+      expect(replayed.find((record) => record.version === migration.version)?.checksum).toBe(
+        migration.checksum,
+      );
+      expect(
+        (
+          await administrator.query(
+            `SELECT 1 FROM pg_policies WHERE schemaname=$1 AND policyname='user_accounts_admin_control_read_policy'`,
+            [schema],
+          )
+        ).rowCount,
+      ).toBe(1);
+    } finally {
+      await rm(migrationDirectory, { recursive: true, force: true });
+    }
+    await migrateUp(migrator, security);
+    await bootstrapRuntimeAccess(migrator, security);
     for (const [actor, role, status] of [
       ["cli_admin", "admin", "active"],
       ["cli_admin2", "admin", "active"],
@@ -195,7 +228,10 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
       );
     }
     repository = new PgAgentDefinitionRepository(control);
-    accessTokens = new PgAdminAccessTokenRepository(control);
+    accessTokens = new PgAdminAccessTokenRepository(
+      control,
+      () => new Date(tokenClock ?? Date.now()),
+    );
     controlRepository = new PgAdminControlRepository(control, {} as never);
     const initial = await repository.readAdminRevision(
       "cli_admin",
@@ -246,7 +282,6 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
   afterAll(async () => {
     await app?.close();
     if (directory) await rm(directory, { recursive: true, force: true });
-    if (migrationDirectory) await rm(migrationDirectory, { recursive: true, force: true });
     await Promise.all([control?.end(), migrator?.end()]);
     if (administrator) {
       await administrator.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
@@ -378,13 +413,14 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     );
     expect(response.status).toBe(201);
     const created = (await response.json()) as {
-      data: { token: string; accessToken: { id: string; expiresAt: string } };
+      data: { token: string; accessToken: { id: string; expiresAt: string; autoRenew: boolean } };
     };
     const token = created.data.token;
     expect(token).toMatch(/^hoox_at_[A-Za-z0-9_-]{43}$/u);
     const expiration = Date.parse(created.data.accessToken.expiresAt);
-    expect(expiration).toBeGreaterThan(Date.now() + 89 * 86_400_000);
-    expect(expiration).toBeLessThan(Date.now() + 91 * 86_400_000);
+    expect(created.data.accessToken.autoRenew).toBe(true);
+    expect(expiration).toBeGreaterThan(Date.now() + 29 * 86_400_000);
+    expect(expiration).toBeLessThanOrEqual(Date.now() + 30 * 86_400_000);
     const stored = await administrator.query<{ token_hash: Buffer; token_salt: Buffer }>(
       `SELECT token_hash,token_salt FROM "${schema}".admin_access_tokens WHERE id=$1`,
       [created.data.accessToken.id],
@@ -434,7 +470,7 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
       "SELECT last_used_at,last_use_audited_at FROM admin_access_tokens WHERE id=$1",
       [created.data.accessToken.id],
     );
-    expect(usage.rows[0]?.last_used_at).toBeInstanceOf(Date);
+    expect(usage.rows[0]).toEqual({ last_used_at: null, last_use_audited_at: null });
 
     let revoke: Response;
     try {
@@ -559,8 +595,8 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     });
     expect(disabled.status).toBe(200);
     expect(await controlRepository.resolveRole("cli_admin")).toBeUndefined();
-    const stored = await administrator.query<{ revoked_at: Date | null }>(
-      `SELECT revoked_at FROM "${schema}".admin_access_tokens WHERE id=$1`,
+    const stored = await administrator.query<{ revoked_at: Date | null; expires_at: Date }>(
+      `SELECT revoked_at,expires_at FROM "${schema}".admin_access_tokens WHERE id=$1`,
       [token.accessToken.id],
     );
     expect(stored.rows[0]?.revoked_at).toBeInstanceOf(Date);
@@ -571,6 +607,13 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
         })
       ).status,
     ).toBe(401);
+    expect((await accessTokens.list({ status: "revoked" })).items).toContainEqual(
+      expect.objectContaining({
+        id: token.accessToken.id,
+        expiresAt: token.accessToken.expiresAt,
+        lastUsedAt: null,
+      }),
+    );
     const reenabled = await fetch(`${origin}/v1/admin/control/users/cli_admin/status`, {
       method: "POST",
       headers: {
@@ -624,9 +667,7 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     expect(concurrent.filter((result) => result.status === "fulfilled")).toHaveLength(2);
     expect(concurrent.filter((result) => result.status === "rejected")).toHaveLength(1);
     await create("quota_other_creator", 1);
-    await expect(create("quota_global_limit", 1)).rejects.toThrow(
-      "ADMIN_ACCESS_TOKEN_QUOTA_EXCEEDED",
-    );
+    await expect(create("quota_global_limit", 1)).rejects.toThrow("请在后台撤销不用的令牌");
     expect((await quotaRepository.list()).items).toHaveLength(2);
   });
 
@@ -708,46 +749,97 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     expect(revoked.nextCursor).not.toBeNull();
   });
 
-  it("0038 迁移通过正式入口执行 up、down、up", async () => {
-    const applied = await migrateUp(migrator, migrationOptions());
-    const migration = applied.find(
-      (record) => record.name === "admin_access_token_scope_and_account_policy",
-    );
-    expect(migration).toBeDefined();
-    if (!migration) throw new Error("缺少后台访问令牌账户策略迁移");
-    const down = await migrateDown(migrator, {
-      ...migrationOptions(),
-      targetVersion: migration.version - 1,
-      allowDestructive: true,
-      environment: "test",
-    });
-    expect(down.some((record) => record.version === migration.version)).toBe(false);
-    expect(
-      (
-        await administrator.query(
-          `SELECT 1 FROM pg_policies WHERE schemaname=$1 AND policyname='user_accounts_admin_control_read_policy'`,
-          [schema],
-        )
-      ).rowCount,
-    ).toBe(0);
-    const replayed = await migrateUp(migrator, migrationOptions());
-    expect(replayed.find((record) => record.version === migration.version)?.checksum).toBe(
-      migration.checksum,
-    );
-    expect(
-      (
-        await administrator.query(
-          `SELECT 1 FROM pg_policies WHERE schemaname=$1 AND policyname='user_accounts_admin_control_read_policy'`,
-          [schema],
-        )
-      ).rowCount,
-    ).toBe(1);
+  it("浏览器和手动凭据按最近成功使用续期，保持并发、权限及到期边界", async () => {
+    const day = 86_400_000;
+    const issuedAt = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const endpoint = "/v1/admin/control/agent-access";
+    const request = (token: string, url = endpoint) =>
+      app.inject({ url, headers: { authorization: `Bearer ${token}` } });
+    tokenClock = issuedAt;
+    try {
+      const manual = await accessTokens.create("cli_admin2", {
+        name: "手动续期凭据",
+        scopes: ["agent-config:read"],
+      });
+      const browserToken = `hoox_at_${randomBytes(32).toString("base64url")}`;
+      const login = await accessTokens.startCliLogin(
+        createHash("sha256").update(browserToken).digest("hex"),
+        "浏览器续期凭据",
+      );
+      expect(login.expiresAt).toBe(iso(issuedAt + 600_000));
+      expect(await accessTokens.approveCliLogin("cli_admin2", login.code, false)).toBe(true);
+      expect(await accessTokens.redeemCliLogin(browserToken)).toEqual({
+        status: "authorized",
+        expiresAt: iso(issuedAt + 30 * day),
+        autoRenew: true,
+      });
+      expect(manual.accessToken).toMatchObject({
+        expiresAt: iso(issuedAt + 30 * day),
+        autoRenew: true,
+        lastUsedAt: null,
+      });
+
+      tokenClock = issuedAt + 29 * day;
+      const results = await Promise.all([
+        request(browserToken),
+        request(browserToken),
+        request(manual.token),
+      ]);
+      for (const result of results) {
+        expect(result.statusCode).toBe(200);
+        expect(result.json().data).toMatchObject({
+          canRead: true,
+          canWrite: false,
+          autoRenew: true,
+          expiresAt: iso(tokenClock + 30 * day),
+        });
+      }
+
+      tokenClock += 1;
+      expect((await request(manual.token)).statusCode).toBe(200);
+      const renewed = await accessTokens.readLifetime(manual.accessToken.id);
+      expect(renewed?.expiresAt).toBe(iso(issuedAt + 59 * day + 1));
+      const stored = await control.query(
+        "SELECT expires_at,last_used_at,last_use_audited_at FROM admin_access_tokens WHERE id=$1",
+        [manual.accessToken.id],
+      );
+      expect(stored.rows).toEqual([
+        {
+          expires_at: new Date(issuedAt + 30 * day),
+          last_used_at: null,
+          last_use_audited_at: null,
+        },
+      ]);
+      const active = await accessTokens.list();
+      expect(active.items.find(({ id }) => id === manual.accessToken.id)).toMatchObject({
+        expiresAt: renewed?.expiresAt,
+        lastUsedAt: iso(tokenClock),
+      });
+
+      tokenClock = issuedAt + 59 * day - 1;
+      expect((await request(manual.token, "/v1/admin/control/access")).statusCode).toBe(403);
+      expect(await accessTokens.readLifetime(manual.accessToken.id)).toEqual(renewed);
+      tokenClock = issuedAt + 59 * day;
+      expect((await request(browserToken)).statusCode).toBe(401);
+      const inFlight = await accessTokens.authenticate(manual.token, `GET ${endpoint}`);
+      if (!inFlight) throw new Error("撤销前应仍有 1 毫秒有效期");
+      expect(await accessTokens.revoke(manual.accessToken.id)).toBe(true);
+      expect(await accessTokens.finishUse(inFlight, true)).toBe(false);
+      expect((await request(manual.token)).statusCode).toBe(401);
+      expect((await accessTokens.list({ status: "revoked" })).items).toContainEqual(
+        expect.objectContaining({ id: manual.accessToken.id, expiresAt: renewed?.expiresAt }),
+      );
+    } finally {
+      tokenClock = undefined;
+    }
   });
 
   it("过期令牌被拒绝，并节流 last-used 更新但逐请求审计", async () => {
     const active = await accessTokens.create("cli_admin", {
       name: "CI 使用时间令牌",
       scopes: ["agent-config:read"],
+      expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
     });
     const listUrl = `${origin}/v1/admin/control/agent-definitions/agent_default/revisions/agent_default_revision_1/export`;
     const headers = { authorization: `Bearer ${active.token}` };

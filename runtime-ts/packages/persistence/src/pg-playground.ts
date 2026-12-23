@@ -26,6 +26,8 @@ export class PlaygroundIdempotencyConflictError extends Error {
   }
 }
 
+class PlaygroundCliCredentialExpired extends Error {}
+
 export class PgPlaygroundRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -55,15 +57,22 @@ export class PgPlaygroundRepository {
         [input.definitionId, principal.tenant_id],
       );
       if (target.rowCount !== 1) return undefined;
-      await client.query(
-        `INSERT INTO admin_cli_playground_audit(audit_id,token_id,creator_user_id,route,result)
-          VALUES($1,$2,$3,'POST /v1/playground/runs','scope_allowed')`,
-        [randomUUID(), principal.token_id, principal.user_id],
-      );
-      return this.acceptInTransaction(client, {
+      const accepted = await this.acceptInTransaction(client, {
         ...input,
         scope: { tenantId: principal.tenant_id, userId: principal.user_id },
       });
+      const audited = await client.query(
+        `INSERT INTO admin_cli_playground_audit(audit_id,token_id,creator_user_id,route,result,used_at)
+         SELECT $1,token_id,user_id,'POST /v1/playground/runs','scope_allowed',
+                CASE WHEN $2::boolean THEN statement_timestamp() END
+         FROM admin_cli_playground_principal WHERE token_id=$3`,
+        [randomUUID(), accepted !== undefined, principal.token_id],
+      );
+      if (audited.rowCount !== 1) throw new PlaygroundCliCredentialExpired();
+      return accepted;
+    }).catch((error: unknown) => {
+      if (error instanceof PlaygroundCliCredentialExpired) return undefined;
+      throw error;
     });
   }
 

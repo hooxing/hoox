@@ -189,7 +189,9 @@ async function readCliPublishRequest(
     `SELECT p.* FROM agent_cli_publish_requests p
      JOIN admin_access_tokens token ON token.id=p.token_id AND token.created_by=p.actor_user_id
        AND token.workspace_id=p.workspace_id AND token.revoked_at IS NULL
-       AND token.expires_at > clock_timestamp() AND 'agent-config:write'=ANY(token.scopes)
+       AND 'agent-config:write'=ANY(token.scopes)
+     JOIN admin_access_token_lifetimes lifetime ON lifetime.id=token.id
+       AND lifetime.expires_at > statement_timestamp()
      WHERE p.id=$1 AND p.definition_id=$2 AND p.actor_user_id=$3
        AND p.workspace_id=$4 AND p.expires_at > clock_timestamp()
      FOR SHARE OF token`,
@@ -1132,9 +1134,11 @@ export class PgAgentDefinitionRepository
       )
         throw new AgentDefinitionAccessError();
       const token = await client.query(
-        `SELECT 1 FROM admin_access_tokens WHERE id=$1 AND created_by=$2 AND workspace_id=$3
-         AND revoked_at IS NULL AND expires_at > clock_timestamp() AND 'agent-config:write'=ANY(scopes)
-         FOR SHARE`,
+        `SELECT 1 FROM admin_access_tokens token
+         JOIN admin_access_token_lifetimes lifetime USING (id)
+         WHERE token.id=$1 AND created_by=$2 AND workspace_id=$3
+         AND revoked_at IS NULL AND lifetime.expires_at > statement_timestamp() AND 'agent-config:write'=ANY(scopes)
+         FOR SHARE OF token`,
         [tokenId, input.actorUserId, input.cliWorkspaceId],
       );
       if (token.rowCount !== 1) throw new AgentDefinitionAccessError();

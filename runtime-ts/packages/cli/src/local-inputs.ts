@@ -100,10 +100,12 @@ function batches(cases: readonly CaseInput[]) {
 }
 
 function sourceFields(fields: readonly FieldError[], group: readonly CaseInput[]) {
-  return fields.map((field) => {
-    const match = /^\/operations\/(\d+)(?:\/value)?(?=\/|$)/u.exec(field.path);
+  return fields.flatMap((field) => {
+    if (field.path !== "/operations" && !field.path.startsWith("/operations/")) return [field];
+    // add-cases 始终发送 add 和对象 value，忽略服务端为其他操作分支产生的字段错误。
+    const match = /^\/operations\/(\d+)\/value(\/.+)$/u.exec(field.path);
     const source = match && group[Number(match[1])];
-    return source ? { ...field, path: source.path + field.path.slice(match[0].length) } : field;
+    return source ? [{ ...field, path: source.path + match[2] }] : [];
   });
 }
 

@@ -232,6 +232,12 @@ describe("本地输入", () => {
             error: { code: "INVALID_REQUEST" },
             validationErrors: [
               {
+                path: "/operations/0/value",
+                code: "INVALID_VALUE",
+                message: "包含未声明的字段，是否想用 value",
+              },
+              { path: "/operations/0/caseId", code: "REQUIRED", message: "缺少必填项" },
+              {
                 path: "/operations/0/value/assertions/0/pattern",
                 code: "REGEX_INVALID",
                 message: "无效正则",
@@ -251,7 +257,9 @@ describe("本地输入", () => {
     expect(sizes).toEqual([100, 100]);
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stdout).error.message).toContain("从第 201 条起");
-    expect(JSON.parse(result.stdout).error.errors[0].path).toBe("/lines/201/assertions/0/pattern");
+    expect(JSON.parse(result.stdout).error.errors).toEqual([
+      { path: "/lines/201/assertions/0/pattern", code: "REGEX_INVALID", message: "无效正则" },
+    ]);
   });
 
   it("从 Skill 目录组装文件，跳过隐藏文件，拒绝符号链接", async () => {

@@ -1,8 +1,9 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
+import { brotliCompress } from "node:zlib";
 import { build } from "vite";
 import { landingHtml } from "./landing-html.mjs";
 import { applyRobotsOrigin, parseSiteOrigin, renderSitemap } from "./landing-metadata.mjs";
@@ -108,6 +109,17 @@ for (const [appRoot, entries] of [
   });
 }
 
+// 三维模型、脚本和样式另存 .br 副本，静态服务直接发送，不在请求时压缩。
+const assets = join(outDir, "assets");
+await Promise.all(
+  (await readdir(assets))
+    .filter((name) => /\.(?:css|glb|js|mjs)$/u.test(name))
+    .map(async (name) => {
+      const path = join(assets, name);
+      await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));
+    }),
+);
+
 const licenses = join(outDir, "licenses");
 await mkdir(licenses, { recursive: true });
 const adminRequire = createRequire(join(adminRoot, "package.json"));
@@ -128,6 +140,8 @@ await Promise.all([
     join(licenses, "bike-sharing-cc-by-4.0.txt"),
   ),
   copyFile(join(root, "src/landing/preview/SOURCE.md"), join(licenses, "landing-sources.md")),
+  copyFile(join(root, "src/landing/horse/SOURCE.md"), join(licenses, "landing-horse-source.md")),
+  copyFile(new URL("../LICENSE", import.meta.resolve("three")), join(licenses, "three.txt")),
 ]);
 const robots = await readFile(join(root, "robots.txt"), "utf8");
 await writeFile(join(outDir, "robots.txt"), applyRobotsOrigin(robots, origin));

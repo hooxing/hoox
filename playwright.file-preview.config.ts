@@ -13,6 +13,20 @@ export default defineConfig({
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    // 首页面向所有访客，三维播放与降级在三种引擎上都要成立。
+    {
+      name: "firefox",
+      testMatch: "landing-horse.spec.ts",
+      use: { browserName: "firefox" },
+    },
+    {
+      name: "webkit",
+      testMatch: "landing-horse.spec.ts",
+      use: { browserName: "webkit" },
+    },
+  ],
   webServer: {
     command: "pnpm --filter @hoox/web dev --port 4188",
     url: "http://127.0.0.1:4188/browser-tests/file-preview.html",

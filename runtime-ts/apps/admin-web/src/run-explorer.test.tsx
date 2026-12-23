@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import "./testing/track-query-clients.js";
 
-import { act } from "react";
 import type { InternalTrajectoryEventV1 } from "@hoox/trajectory";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SkillAdminApiContract } from "./api.js";
@@ -15,9 +15,9 @@ import {
   RunExplorerList,
 } from "./run-explorer.js";
 import {
+  type RunDetailDto,
   RunExplorerApi,
   type RunExplorerApiContract,
-  type RunDetailDto,
   type RunSummaryDto,
   type RunTrajectoryPageDto,
 } from "./run-explorer-api.js";
@@ -712,7 +712,8 @@ describe("运行详情", () => {
       truncated: true,
     };
     const trajectory = await loadTrajectoryPages(
-      async () => ({ events: [oversized], bytes: 0, hasMore: false }),
+      // 序号 3 之前的两条没有读到。
+      async () => ({ events: [{ ...oversized, sequence: 3 }], bytes: 0, hasMore: false }),
       "tenant_a",
       "run_a",
       "attempt_a",
@@ -720,10 +721,12 @@ describe("运行详情", () => {
     );
     expect(trajectory.partial).toBe(true);
     expect(trajectory.truncatedEvents).toBe(1);
+    expect(trajectory.missingEvents).toBe(2);
     const partialView = render(
       <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={summary.usage} />,
     );
     expect(partialView.textContent).toContain("超大事件仅显示有界占位");
+    expect(partialView.textContent).toContain("轨迹不完整");
     expect(partialView.textContent).toContain("汇总仅覆盖已加载部分");
   });
 

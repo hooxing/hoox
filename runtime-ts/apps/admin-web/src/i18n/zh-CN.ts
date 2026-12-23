@@ -2557,6 +2557,7 @@ export const zhCN = {
   contextUsage: "上下文占用 ",
   fullRunTrace: "完整运行轨迹",
   summaryPartial: "汇总仅覆盖已加载部分（{1} 条事件，{2} MB）。",
+  missingEvents: "轨迹不完整：缺少 {1} 条事件（写入时丢失或已过期）。",
   oversizeEvents: "有 {1} 条超大事件仅显示有界占位；",
   readLimitReached: "已达到读取上限；",
   turnOrdinal: "第{1}{2} 轮",

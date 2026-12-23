@@ -157,6 +157,7 @@ export interface RunTrajectoryDto {
   readonly loadedEvents: number;
   readonly loadedBytes: number;
   readonly truncatedEvents: number;
+  readonly missingEvents: number;
   readonly stats: Readonly<{
     turns: number;
     calls: number;

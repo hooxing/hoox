@@ -47,6 +47,29 @@ export interface InternalTrajectoryRecorderOptions {
   readonly knownSecrets?: readonly string[];
   readonly queueLimit?: number;
   readonly writeDeadlineMs?: number;
+  /** 连续流式增量合并成一条记录前最长等待时间。 */
+  readonly streamFlushMs?: number;
+  /** 合并增量达到该字符数后立即落盘。 */
+  readonly streamFlushChars?: number;
+}
+
+interface PendingStreamDelta {
+  readonly updateType: string;
+  readonly contentIndex: unknown;
+  readonly occurredAt: string;
+  readonly monotonicOffsetMs: number;
+  timer?: ReturnType<typeof setTimeout>;
+  delta: string;
+  latest: unknown;
+}
+
+/** 仅增量事件可拼接；起止、完成与错误事件各自保留。 */
+function streamDelta(event: unknown) {
+  const update = eventObject(eventObject(event)?.assistantMessageEvent);
+  const { type, contentIndex, delta } = update ?? {};
+  return typeof type === "string" && type.endsWith("_delta") && typeof delta === "string"
+    ? { updateType: type, contentIndex, delta }
+    : undefined;
 }
 
 export interface InternalTrajectoryClock {
@@ -299,6 +322,9 @@ function collectStreamToolSecrets(event: unknown, secrets: Set<string>): void {
 /**
  * 每个 Session 使用独立串行链：监听器不阻塞 Pi，但文件顺序与接收顺序一致；持久化失败
  * 被隔离在诊断面，drain 也不会向 Run 主流程抛出。
+ *
+ * 连续的同类增量合并为一条记录（时间取首个增量），任何其他事件到达前先落盘。丢失的记录
+ * 仍占用 sequence，读取端按空号判定轨迹不完整；进程崩溃最多丢失尚未落盘的一段增量。
  */
 export class InternalTrajectoryAttemptRecorder {
   readonly #context: InternalTrajectoryContext;
@@ -308,9 +334,15 @@ export class InternalTrajectoryAttemptRecorder {
   #nextSequence = 1;
   #chain: Promise<void> = Promise.resolve();
   #queued = 0;
+  #pending: PendingStreamDelta | undefined;
+  #lost = 0;
+  #reportedLost = 0;
+  readonly #streamFlushMs: number;
+  readonly #streamFlushChars: number;
   readonly #knownSecrets: Set<string>;
   readonly #queueLimit: number;
   readonly #writeDeadlineMs: number;
+  readonly #streamWriteDeadlineMs: number;
 
   constructor(
     context: InternalTrajectoryContext,
@@ -328,7 +360,11 @@ export class InternalTrajectoryAttemptRecorder {
       ),
     );
     this.#queueLimit = options.queueLimit ?? 128;
-    this.#writeDeadlineMs = options.writeDeadlineMs ?? 2_000;
+    // 截止时间含等待 Worker 写入槽位；写入不阻塞 Run。积压时工具、消息边界比增量等得更久。
+    this.#writeDeadlineMs = options.writeDeadlineMs ?? 120_000;
+    this.#streamWriteDeadlineMs = options.writeDeadlineMs ?? 10_000;
+    this.#streamFlushMs = options.streamFlushMs ?? 5_000;
+    this.#streamFlushChars = options.streamFlushChars ?? 8_192;
     if (!Number.isSafeInteger(this.#queueLimit) || this.#queueLimit < 1) {
       throw new TypeError("运行轨迹队列上限无效");
     }
@@ -338,6 +374,65 @@ export class InternalTrajectoryAttemptRecorder {
   }
 
   record(source: InternalTrajectoryEventV1["source"], type: string, event: unknown): void {
+    const stream = source === "pi" && type === "message_update" ? streamDelta(event) : undefined;
+    const pending = this.#pending;
+    if (
+      stream !== undefined &&
+      pending?.updateType === stream.updateType &&
+      pending.contentIndex === stream.contentIndex
+    ) {
+      pending.delta += stream.delta;
+      pending.latest = event;
+    } else {
+      this.#flushPending();
+      if (stream === undefined) {
+        this.#enqueue(source, type, event, this.#timestamp());
+        return;
+      }
+      this.#pending = { ...stream, ...this.#timestamp(), latest: event };
+      this.#armFlushTimer(this.#pending);
+    }
+    if ((this.#pending?.delta.length ?? 0) >= this.#streamFlushChars) this.#flushPending();
+  }
+
+  // 仍有记录在排队时继续合并，让增量随写入积压自动变粗，把槽位留给边界事件。
+  #armFlushTimer(pending: PendingStreamDelta): void {
+    pending.timer = setTimeout(() => {
+      if (this.#queued > 0) this.#armFlushTimer(pending);
+      else this.#flushPending();
+    }, this.#streamFlushMs);
+    pending.timer.unref?.();
+  }
+
+  #timestamp() {
+    return {
+      occurredAt: this.#clock.now().toISOString(),
+      monotonicOffsetMs: Math.max(0, this.#clock.monotonicNow() - this.#startedAtMonotonicMs),
+    };
+  }
+
+  #flushPending(): void {
+    const pending = this.#pending;
+    if (pending === undefined) return;
+    this.#pending = undefined;
+    clearTimeout(pending.timer);
+    const { updateType, contentIndex, delta, latest } = pending;
+    this.#enqueue(
+      "pi",
+      "message_update",
+      { assistantMessageEvent: { type: updateType, contentIndex, delta } },
+      pending,
+      latest,
+    );
+  }
+
+  #enqueue(
+    source: InternalTrajectoryEventV1["source"],
+    type: string,
+    event: unknown,
+    at: Readonly<{ occurredAt: string; monotonicOffsetMs: number }>,
+    streamSource: unknown = event,
+  ): void {
     const isStreamUpdate = source === "pi" && type === "message_update";
     // 流式突发不能用尽队列，给消息收尾和工具边界保留容量。
     const capacity = isStreamUpdate
@@ -353,15 +448,15 @@ export class InternalTrajectoryAttemptRecorder {
     );
     const secrets = new Set([...this.#knownSecrets, ...(this.#diagnostics.knownSecrets ?? [])]);
     // 已解析的工具参数可能标出了增量中单独出现的凭据值。
-    if (isStreamUpdate) collectStreamToolSecrets(event, secrets);
+    if (isStreamUpdate) collectStreamToolSecrets(streamSource, secrets);
     collectKnownSecrets(snapshot, secrets);
     const record: InternalTrajectoryDiagnosticRecord = {
       context: this.#context,
       event: {
         schemaVersion: 1,
         sequence,
-        occurredAt: this.#clock.now().toISOString(),
-        monotonicOffsetMs: Math.max(0, this.#clock.monotonicNow() - this.#startedAtMonotonicMs),
+        occurredAt: at.occurredAt,
+        monotonicOffsetMs: at.monotonicOffsetMs,
         source,
         type,
         event: redactSensitiveValues(snapshot, [...secrets]),
@@ -376,6 +471,31 @@ export class InternalTrajectoryAttemptRecorder {
       });
   }
 
+  /**
+   * 末尾丢失不会留下空号，因此在队列排空后追加一条缺口记录；它绕过队列上限，
+   * 写入仍失败时只能从 Worker 日志发现末尾缺口。
+   */
+  #appendGapMarker(): Promise<void> {
+    if (this.#lost === this.#reportedLost) return Promise.resolve();
+    this.#reportedLost = this.#lost;
+    const sequence = this.#nextSequence++;
+    const record: InternalTrajectoryDiagnosticRecord = {
+      context: this.#context,
+      event: {
+        schemaVersion: 1,
+        sequence,
+        ...this.#timestamp(),
+        source: "runtime",
+        type: "trajectory_gap",
+        event: { type: "trajectory_gap", lostEvents: this.#lost },
+      },
+    };
+    this.#queued += 1;
+    return this.#persistWithDeadline(record).catch(() => {
+      this.#reportFailure(sequence);
+    });
+  }
+
   addKnownSecrets(secrets: readonly string[]): void {
     const filteredSecrets = secrets.filter((secret) => secret.length > 0);
     for (const secret of filteredSecrets) this.#knownSecrets.add(secret);
@@ -383,11 +503,14 @@ export class InternalTrajectoryAttemptRecorder {
   }
 
   async drain(): Promise<void> {
+    this.#flushPending();
+    this.#chain = this.#chain.then(() => this.#appendGapMarker());
     let timeout: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       this.#chain.catch(() => undefined),
       new Promise<void>((resolve) => {
-        timeout = setTimeout(resolve, this.#writeDeadlineMs + 10);
+        // 停机等待单独设上限，避免长写入截止时间拖过进程停机时限。
+        timeout = setTimeout(resolve, Math.min(this.#writeDeadlineMs, 5_000) + 10);
         timeout.unref?.();
       }),
     ]);
@@ -395,6 +518,8 @@ export class InternalTrajectoryAttemptRecorder {
   }
 
   async #persistWithDeadline(record: InternalTrajectoryDiagnosticRecord): Promise<void> {
+    const deadlineMs =
+      record.event.type === "message_update" ? this.#streamWriteDeadlineMs : this.#writeDeadlineMs;
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const operation = Promise.resolve()
@@ -409,7 +534,7 @@ export class InternalTrajectoryAttemptRecorder {
           timeout = setTimeout(() => {
             controller.abort();
             reject(new Error("RUN_TRAJECTORY_DEADLINE_EXCEEDED"));
-          }, this.#writeDeadlineMs);
+          }, deadlineMs);
           timeout.unref?.();
         }),
       ]);
@@ -419,6 +544,7 @@ export class InternalTrajectoryAttemptRecorder {
   }
 
   #reportFailure(sequence: number): void {
+    this.#lost += 1;
     try {
       this.#diagnostics.onFailure?.({ attemptId: this.#context.attemptId, sequence });
     } catch {

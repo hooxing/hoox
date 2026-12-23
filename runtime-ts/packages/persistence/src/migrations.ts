@@ -125,6 +125,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [105, "agent_publication_decisions"],
   [106, "admin_cli_idle_expiration"],
   [107, "admin_run_artifacts"],
+  // 0108 只替换既有视图定义，授权保持不变。
+  [108, "evaluation_permit_free_tools"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

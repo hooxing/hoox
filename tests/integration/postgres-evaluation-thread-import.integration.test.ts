@@ -4625,7 +4625,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const path = { suiteId: target.suiteId, batchId: batch.batchId, caseId: lease.caseId };
     expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
       assertions: [{ outcome: "passed" }, { outcome: "unknown" }],
-      evidenceStatus: "partial",
+      // run_code 不消费副作用许可、没有参数记录，不计为缺口（迁移 0108）。
+      evidenceStatus: "available",
       content: {
         finalReply: "已核对",
         actualToolCalls: [

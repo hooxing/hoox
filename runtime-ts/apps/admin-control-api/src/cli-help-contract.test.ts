@@ -82,6 +82,12 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
       const example = JSON.parse(help.help.slice(help.help.indexOf("\n{"))) as object;
       const operation = operations.find((o) => o.operationId === help.operation);
       if (!operation) throw new Error(`缺少操作 ${line}`);
+      // 筛查示例须能直接用个人空间凭据提交，Schema 不表达这条上限。
+      if (help.operation === "previewScreening" || help.operation === "launchScreening") {
+        const { selection, limit } = example as { selection?: string; limit?: number };
+        expect(selection, line).not.toBe("all");
+        expect(limit, line).toBeLessThanOrEqual(50);
+      }
       const body = operation.requestBody?.content["application/json"]?.schema;
       expect(line.includes("--input"), line).toBe(Boolean(body));
       const query = operation.parameters?.filter((parameter) => parameter.in === "query") ?? [];

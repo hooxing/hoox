@@ -133,8 +133,8 @@ import type {
   InternalTrajectoryDiagnosticsPort,
 } from "@hoox/trajectory";
 import { ConcurrencyBudget } from "./concurrency-budget.js";
-import { HeartbeatRenewalBatcher } from "./heartbeat-scheduler.js";
 import { SandboxDeliverFileSource } from "./deliver-file-source.js";
+import { HeartbeatRenewalBatcher } from "./heartbeat-scheduler.js";
 import { createManagedSandboxRegistry } from "./managed-sandbox-registry.js";
 import { ModelWireRetentionGate } from "./model-wire-retention-gate.js";
 import { installModelWireFetchInstrumentation, ModelWireTraceSession } from "./model-wire-trace.js";
@@ -175,8 +175,8 @@ import {
   telemetryEnvironmentFields,
 } from "./telemetry/configuration.js";
 import type { WorkerTelemetry } from "./telemetry/runtime.js";
-import { createThreadHistoryReader } from "./thread-history-reader.js";
 import { DEFAULT_PER_TENANT_CLAIM_LIMIT } from "./tenant-fairness.js";
+import { createThreadHistoryReader } from "./thread-history-reader.js";
 import { WorkerAdmissionController } from "./worker-admission.js";
 import { performWorkerMaintenance } from "./worker-maintenance.js";
 import { ManifestWorkspaceRuntime } from "./workspace-runtime.js";
@@ -997,6 +997,14 @@ type TrajectoryFailureReason =
   | `persistence:${string}`
   | `blob:${string}`;
 
+interface TrajectoryFailureSummary {
+  readonly attemptId: string;
+  readonly count: number;
+  readonly firstSequence: number;
+  readonly lastSequence: number;
+  readonly reasons: Readonly<Partial<Record<TrajectoryFailureReason, number>>>;
+}
+
 function classifyTrajectoryFailureReason(
   error: unknown,
   aborted: boolean,
@@ -1026,14 +1034,9 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
   readonly localMirror?: Pick<InternalTrajectoryDiagnosticsPort, "persist"> | undefined;
   readonly initialSecrets?: readonly string[];
   readonly maxConcurrentWrites?: number;
-  readonly logError?: (
-    message: string,
-    fields: Readonly<{
-      readonly attemptId: string;
-      readonly sequence: number;
-      readonly reason: TrajectoryFailureReason;
-    }>,
-  ) => void;
+  /** 同一 Attempt 的写入失败在该窗口内汇总成一条日志。 */
+  readonly failureLogWindowMs?: number;
+  readonly logError?: (message: string, fields: TrajectoryFailureSummary) => void;
   readonly logWarn?: (message: string) => void;
 }): InternalTrajectoryDiagnosticsPort & {
   readonly knownSecrets: readonly string[];
@@ -1068,6 +1071,50 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
     }
     failureReasons.set(key, reason);
   };
+  const failureSummaries = new Map<
+    string,
+    { summary: TrajectoryFailureSummary; timer: ReturnType<typeof setTimeout> }
+  >();
+  const flushFailureSummary = (attemptId: string) => {
+    const pending = failureSummaries.get(attemptId);
+    if (pending === undefined) return;
+    failureSummaries.delete(attemptId);
+    clearTimeout(pending.timer);
+    logError("运行轨迹事件写入失败", pending.summary);
+  };
+  const summarizeFailure = (
+    attemptId: string,
+    sequence: number,
+    reason: TrajectoryFailureReason,
+  ) => {
+    let pending = failureSummaries.get(attemptId);
+    if (pending === undefined) {
+      const timer = setTimeout(
+        () => flushFailureSummary(attemptId),
+        input.failureLogWindowMs ?? 30_000,
+      );
+      timer.unref?.();
+      pending = {
+        timer,
+        summary: {
+          attemptId,
+          count: 0,
+          firstSequence: sequence,
+          lastSequence: sequence,
+          reasons: {},
+        },
+      };
+      failureSummaries.set(attemptId, pending);
+    }
+    const { summary } = pending;
+    pending.summary = {
+      attemptId,
+      count: summary.count + 1,
+      firstSequence: Math.min(summary.firstSequence, sequence),
+      lastSequence: Math.max(summary.lastSequence, sequence),
+      reasons: { ...summary.reasons, [reason]: (summary.reasons[reason] ?? 0) + 1 },
+    };
+  };
   const decrementInFlight = (key: string): boolean => {
     const count = inFlightCounts.get(key) ?? 0;
     if (count <= 0) return false;
@@ -1092,6 +1139,7 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
     },
     async drain() {
       await Promise.allSettled(sessionDrains);
+      for (const attemptId of [...failureSummaries.keys()]) flushFailureSummary(attemptId);
     },
     persist: async (
       record: InternalTrajectoryDiagnosticRecord,
@@ -1154,13 +1202,13 @@ export function createInternalTrajectoryDiagnosticsPort(input: {
       const recordedReason = failureReasons.get(key);
       if (recordedReason !== undefined) {
         failureReasons.delete(key);
-        logError("运行轨迹事件写入失败", { attemptId, sequence, reason: recordedReason });
+        summarizeFailure(attemptId, sequence, recordedReason);
         return;
       }
       const reason: TrajectoryFailureReason = decrementInFlight(key)
         ? "deadline_exceeded"
         : "queue_overflow";
-      logError("运行轨迹事件写入失败", { attemptId, sequence, reason });
+      summarizeFailure(attemptId, sequence, reason);
     },
   });
 }
@@ -1351,7 +1399,7 @@ async function assembleWorkerRuntime(
     );
     const internalTrajectoryDiagnostics = createInternalTrajectoryDiagnosticsPort({
       authoritative: trajectoryStore,
-      maxConcurrentWrites: 2,
+      maxConcurrentWrites: 4,
       localMirror: localInternalTrajectoryDiagnostics,
       initialSecrets: [
         configuration.model.apiKey,

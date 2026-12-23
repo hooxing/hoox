@@ -123,6 +123,14 @@ export async function loadTrajectoryPages(
     session.push(event);
     sessions.set(sessionId, session);
   }
+  // 丢失的事件仍占用序号；每个 Session 从 1 连续编号。只读到前缀时空号同样代表缺失。
+  const missingEvents = [...sessions.values()].reduce(
+    (total, session) =>
+      total +
+      session.reduce((max, event) => Math.max(max, event.sequence), 0) -
+      new Set(session.map((event) => event.sequence)).size,
+    0,
+  );
   const projected = [...sessions.entries()].map(([sessionId, sessionEvents]) => {
     const projection = projectInternalTrajectory(
       sessionEvents.map(({ agentThreadId: _thread, agentTurnId: _turn, ...event }) => event),
@@ -229,6 +237,7 @@ export async function loadTrajectoryPages(
     loadedEvents: events.length,
     loadedBytes,
     truncatedEvents,
+    missingEvents,
   };
 }
 
@@ -2740,6 +2749,11 @@ export function DeepSeekTrajectoryDebugger({
   );
   return (
     <section className="trajectory-debugger" aria-label={t("fullRunTrace")}>
+      {trajectory.missingEvents > 0 && (
+        <p className="boundary-note" role="status">
+          {t("missingEvents", trajectory.missingEvents.toLocaleString(localeOf(t)))}
+        </p>
+      )}
       {trajectory.partial && (
         <p className="boundary-note" role="status">
           {trajectory.truncatedEvents > 0

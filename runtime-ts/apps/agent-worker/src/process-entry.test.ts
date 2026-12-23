@@ -1275,7 +1275,8 @@ describe("运行轨迹持久化端口装配", () => {
       .mockRejectedValueOnce(
         new blobPersistence.BlobStoreError("BLOB_PROVIDER_ERROR", "s3-secret-canary-must-not-leak"),
       )
-      .mockRejectedValueOnce(new Error("unexpected-secret-canary-must-not-leak"));
+      .mockRejectedValueOnce(new Error("unexpected-secret-canary-must-not-leak"))
+      .mockResolvedValue(undefined);
     const logError = vi.fn();
 
     const port = createInternalTrajectoryDiagnosticsPort({
@@ -1287,21 +1288,19 @@ describe("运行轨迹持久化端口装配", () => {
     recorder.record("pi", "event_2", {});
     recorder.record("pi", "event_3", {});
     await recorder.drain();
+    expect(logError).not.toHaveBeenCalled();
+    await port.drain();
 
-    expect(logError).toHaveBeenNthCalledWith(1, "运行轨迹事件写入失败", {
+    expect(logError).toHaveBeenCalledExactlyOnceWith("运行轨迹事件写入失败", {
       attemptId: "attempt_a",
-      sequence: 1,
-      reason: "persistence:UNAVAILABLE",
-    });
-    expect(logError).toHaveBeenNthCalledWith(2, "运行轨迹事件写入失败", {
-      attemptId: "attempt_a",
-      sequence: 2,
-      reason: "blob:BLOB_PROVIDER_ERROR",
-    });
-    expect(logError).toHaveBeenNthCalledWith(3, "运行轨迹事件写入失败", {
-      attemptId: "attempt_a",
-      sequence: 3,
-      reason: "unexpected_error",
+      count: 3,
+      firstSequence: 1,
+      lastSequence: 3,
+      reasons: {
+        "persistence:UNAVAILABLE": 1,
+        "blob:BLOB_PROVIDER_ERROR": 1,
+        unexpected_error: 1,
+      },
     });
     expect(JSON.stringify(logError.mock.calls)).not.toContain("secret-canary");
   });
@@ -1318,6 +1317,7 @@ describe("运行轨迹持久化端口装配", () => {
         ),
       },
       logError,
+      failureLogWindowMs: 100,
     });
     const recorder = new InternalTrajectoryAttemptRecorder(trajectoryContext, port, undefined, {
       queueLimit: 1,
@@ -1327,15 +1327,11 @@ describe("运行轨迹持久化端口装配", () => {
     recorder.record("pi", "turn_end", {});
     await recorder.drain();
 
-    expect(logError).toHaveBeenCalledWith("运行轨迹事件写入失败", {
+    await vi.waitFor(() => expect(logError).toHaveBeenCalled());
+    expect(logError.mock.calls[0]?.[1]).toMatchObject({
       attemptId: "attempt_a",
-      sequence: 2,
-      reason: "queue_overflow",
-    });
-    expect(logError).toHaveBeenCalledWith("运行轨迹事件写入失败", {
-      attemptId: "attempt_a",
-      sequence: 1,
-      reason: "deadline_exceeded",
+      firstSequence: 1,
+      reasons: { queue_overflow: 1, deadline_exceeded: expect.any(Number) },
     });
   });
 });

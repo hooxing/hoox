@@ -57,8 +57,8 @@ describe("trace 导出", () => {
     const file = join(directory, "trace.json");
     const fetcher = runBackend((cursor) =>
       cursor
-        ? { events: [{ sequence: 1 }], hasMore: false, bytes: 1 }
-        : { events: [{ sequence: 0 }], hasMore: true, nextCursor: "next", bytes: 1 },
+        ? { events: [{ sequence: 2 }], hasMore: false, bytes: 1 }
+        : { events: [{ sequence: 1 }], hasMore: true, nextCursor: "next", bytes: 1 },
     );
     const args = ["runs", "trace", "tenant_example", "run_example", "-o", file, "--json"];
     const result = await run(args, fetcher);
@@ -68,7 +68,7 @@ describe("trace 导出", () => {
     const trace = JSON.parse(await readFile(file, "utf8"));
     expect(trace.input).toBe("写一份通知");
     expect(trace.finalReply.text).toBe("已更正时间。");
-    expect(trace.attempts[0].events).toEqual([{ sequence: 0 }, { sequence: 1 }]);
+    expect(trace.attempts[0].events).toEqual([{ sequence: 1 }, { sequence: 2 }]);
     if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
 
     fetcher.mockClear();
@@ -90,6 +90,17 @@ describe("trace 导出", () => {
     expect(summary.complete).toBe(false);
     expect(summary.gaps.join("\n")).toContain("sequence：7");
     expect(summary.gaps.join("\n")).toContain("32768");
+  });
+
+  it("内部轨迹序号有空号时标为不完整", async () => {
+    const file = join(directory, "trace.json");
+    const result = await run(
+      ["runs", "trace", "tenant_example", "run_example", "-o", file, "--json"],
+      runBackend(() => ({ events: [{ sequence: 1 }, { sequence: 4 }], hasMore: false })),
+    );
+    const summary = JSON.parse(result.stdout);
+    expect(summary.complete).toBe(false);
+    expect(summary.gaps.join("\n")).toContain("缺少 2 条事件");
   });
 
   it("评测用例在读不到内部轨迹时保留评测视图并写明缺口", async () => {

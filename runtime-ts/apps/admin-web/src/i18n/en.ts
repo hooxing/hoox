@@ -2914,6 +2914,7 @@ export const en = {
   contextUsage: "Context usage ",
   fullRunTrace: "Full run trace",
   summaryPartial: "The summary covers only the loaded part ({1} events, {2} MB).",
+  missingEvents: "Incomplete trace: {1} events are missing (lost while being written, or expired).",
   oversizeEvents: {
     count: 1,
     one: "{1} oversized event is shown only as a bounded placeholder; ",

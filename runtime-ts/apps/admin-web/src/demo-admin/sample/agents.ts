@@ -113,8 +113,36 @@ export const agentNames: Readonly<Record<string, string>> = {
 
 export const currentRevision = primaryRevisions[1]!;
 
+// 线上版本与各版发布原因；草稿留给发布流程。
+const publicationReasons: Readonly<Record<number, string>> = {
+  3: tr(
+    "月度对照图和 Word 交付通过复核",
+    "Monthly comparison chart and Word delivery passed review",
+  ),
+  2: tr("统一同比口径后上线", "Released after unifying the year-over-year method"),
+};
+const annotatedHistory = {
+  ...primaryHistory,
+  items: primaryHistory.items.map((item) => {
+    const reason = publicationReasons[item.revision];
+    return {
+      ...item,
+      isCurrent: item.id === primaryHistory.definition.currentRevisionId,
+      ...(reason
+        ? {
+            publicationDecision: {
+              outcome: "published" as const,
+              reason,
+              recordedAt: item.createdAt,
+            },
+          }
+        : {}),
+    };
+  }),
+};
+
 export function revisionHistory(definitionId: string) {
-  if (definitionId === agentId) return primaryHistory;
+  if (definitionId === agentId) return annotatedHistory;
   const extra = extras.find((item) => item.definition.id === definitionId);
   return extra && { definition: extra.definition, items: extra.revisions.map(summarize) };
 }

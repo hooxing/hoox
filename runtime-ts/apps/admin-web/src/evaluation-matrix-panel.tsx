@@ -1,5 +1,5 @@
 import { isWriteDiscarded } from "./api.js";
-import { CopyIdButton, Identifier } from "./identifier.js";
+import { CopyIdButton } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationBatchSummary, EvaluationSuiteDetail } from "@hoox/protocol";

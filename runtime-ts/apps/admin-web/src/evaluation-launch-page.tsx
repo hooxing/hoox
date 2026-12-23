@@ -1,5 +1,4 @@
 import { isWriteDiscarded } from "./api.js";
-import { Identifier } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";

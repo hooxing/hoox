@@ -19,7 +19,8 @@ const accessToken: AdminAccessTokenDto = {
   scopes: ["agent-config:read", "agent-config:write"],
   createdBy: "admin_user",
   createdAt: "2026-11-21T00:00:00.000Z",
-  lastUsedAt: null,
+  lastUsedAt: "2026-12-22T12:00:00.000Z",
+  autoRenew: true,
   expiresAt: "2027-02-19T00:00:00.000Z",
   revokedAt: null,
 };
@@ -67,6 +68,11 @@ describe("后台访问令牌", () => {
       </MemoryRouter>,
     );
     await settle();
+    expect(root.textContent).toContain("使用时自动续期");
+    expect(root.textContent).toContain("最后使用");
+    expect(root.textContent).toContain("过期时间");
+    expect(root.textContent).not.toContain(accessToken.id);
+    expect(root.textContent).not.toContain(accessToken.createdBy);
     enter(field<HTMLInputElement>(root, "名称"), "CI 配置同步");
     await act(async () => {
       root
@@ -74,9 +80,10 @@ describe("后台访问令牌", () => {
         ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await settle();
     });
-    expect(api.createAccessToken).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "CI 配置同步", scopes: ["agent-config:read"] }),
-    );
+    expect(api.createAccessToken).toHaveBeenCalledWith({
+      name: "CI 配置同步",
+      scopes: ["agent-config:read"],
+    });
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(token);
     await act(async () => {
       button(document, "我已保存，关闭").click();
@@ -113,7 +120,7 @@ describe("后台访问令牌", () => {
     if (!dialog) throw new Error("缺少命令行授权对话框");
     expect(dialog.textContent).toContain("ABCDEFGH");
     expect(dialog.textContent).toContain("终端用户的真实对话");
-    expect(dialog.textContent).toContain("8 小时");
+    expect(dialog.textContent).toContain("连续 30 天未使用后到期");
     expect(api.approveCliLogin).not.toHaveBeenCalled();
     const skill = field<HTMLInputElement>(dialog, "发布平台 Skill");
     const tool = field<HTMLInputElement>(dialog, "注册、探测并发布平台 MCP 工具");

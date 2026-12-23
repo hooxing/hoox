@@ -191,6 +191,7 @@ function createIsolationHarness() {
   const accessTokens = {
     authenticate,
     finishUse,
+    readLifetime: async () => ({ expiresAt: "2026-12-23T20:00:00.000Z", autoRenew: false }),
     list: listTokens,
     create: createToken,
     revoke: revokeToken,
@@ -792,7 +793,13 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
       headers: { authorization: `Bearer ${WRITE_TOKEN}` },
     });
     expect(probe.statusCode).toBe(200);
-    expect(probe.json().data).toEqual({ canRead: false, canWrite: true, canPublish: false });
+    expect(probe.json().data).toEqual({
+      canRead: false,
+      canWrite: true,
+      canPublish: false,
+      autoRenew: false,
+      expiresAt: "2026-12-23T20:00:00.000Z",
+    });
     const imported = await harness.app.inject({
       method: "POST",
       url: "/v1/admin/control/agent-definitions/import",

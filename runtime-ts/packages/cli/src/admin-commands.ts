@@ -424,10 +424,16 @@ export async function runAdminCommand(
           ? "核对操作结果和原幂等键"
           : details.status === 409
             ? "重新读取当前对象及版本"
-            : details.status === 401 || details.status === 403
-              ? "hoox auth status"
-              : options.command.operation;
-    throw new CliError(kind, details.code, error.message, details.fields, {
+            : details.status === 401
+              ? "hoox login"
+              : details.status === 403
+                ? "hoox auth status"
+                : options.command.operation;
+    const message =
+      details.status === 401
+        ? "后台凭据无效、已过期或已撤销。请重新运行 hoox login，如果使用手动令牌，请提供新令牌。"
+        : error.message;
+    throw new CliError(kind, details.code, message, details.fields, {
       retryable: details.retryable,
       ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
       ...(options.key === undefined ? {} : { idempotencyKey: options.key }),

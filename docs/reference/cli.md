@@ -40,11 +40,11 @@ Demo 可用 `hoox login https://admin.hooxing.cv`。Demo 代理仅将 CLI 操作
 
 凭据依次从 `--token-file <file>`、`HOOX_TOKEN` 和当前后台地址的登录凭据读取。文件可以带结尾换行，最大 8192 字节。CLI 避免在命令参数、输出与错误中显示明文凭据。
 
-平台管理员在浏览器打开终端给出的链接并核对授权码。选择权限后，CLI 取得 8 小时有效的令牌，按后台 API 地址保存在 `~/.hoox-cli`。关闭窗口后可以从终端继续等待。浏览器授权请求在 10 分钟后到期。使用 `--no-browser` 时，CLI 只显示链接。后台的访问令牌列表支持撤销。后台网页与控制 API 的地址不同时，部署方须按[自托管说明](../operations/production-readiness.md#cli-登录与代理)配置授权页。
+平台管理员在浏览器打开终端给出的链接并核对授权码。选择权限后，CLI 取得使用时自动续期的令牌，按后台 API 地址保存在 `~/.hoox-cli`。关闭窗口后可以从终端继续等待。浏览器授权请求在 10 分钟后到期。使用 `--no-browser` 时，CLI 只显示链接。令牌自签发或最近一次通过身份和作用域校验起有效 30 天，同一令牌可供多个终端并行使用。用 `hoox auth status` 查看当前到期时间和续期规则。旧令牌按原时间到期，过期后重新运行 `hoox login`。后台访问令牌列表可查看上次使用时间和到期时间，也可撤销令牌。后台网页与控制 API 的地址不同时，部署方须按[自托管说明](../operations/production-readiness.md#cli-登录与代理)配置授权页。
 
 `HOOX_CREDENTIAL_DIR` 可指定保存登录凭据和当前后台地址的目录。Unix 系统要求目录和文件的权限分别不超过 `0700` 和 `0600`。
 
-无浏览器时，可在后台创建 8 小时令牌，通过标准输入运行 `hoox login --token-stdin`。后台只显示一次手动创建的令牌。可用受保护文件或 CI Secret 传递。在交互式 Bash 中，可以隐藏粘贴内容。
+无浏览器时，可在后台创建同样自动续期的令牌，通过标准输入运行 `hoox login --token-stdin`。后台只显示一次手动创建的令牌。达到有效令牌上限时，在后台撤销不用的令牌后重试。可用受保护文件或 CI Secret 传递。在交互式 Bash 中，可以隐藏粘贴内容。
 
 ```bash
 read -rs HOOX_PASTED_TOKEN
@@ -52,7 +52,7 @@ printf '%s' "$HOOX_PASTED_TOKEN" | hoox login https://control.example.invalid --
 unset HOOX_PASTED_TOKEN
 ```
 
-写入权限包含读取。授权时选择个人空间工作流，可在该空间创建 Agent、发布和回滚、试运行、评测，以及读取受审计的运行原文、轨迹与筛查结果。通过工作流创建的 Agent 在发布后仅可从该空间的 API 使用。将它绑定到用户端入口需要在后台确认。8 小时手动凭据也可选择该权限。CLI 读取原文时会提示这可能是终端用户的真实对话。
+写入权限包含读取。授权时选择个人空间工作流，可在该空间创建 Agent、发布和回滚、试运行、评测，以及读取受审计的运行原文、轨迹与筛查结果。通过工作流创建的 Agent 在发布后仅可从该空间的 API 使用。将它绑定到用户端入口需要在后台确认。创建手动令牌时也可选择该权限。CLI 读取原文时会提示这可能是终端用户的真实对话。
 
 个人空间工作流凭据可用 `hoox screening preview` 和 `hoox screening start` 预览和发起本空间的筛查，并查询状态、结果与趋势。每次最多 50 条，须填写不超过 50 的 `limit` 或提供不超过 50 个 `runIds`。`selection` 可省略或设为 `suspect`、`recent`、`random`。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`），试跑和评测记录不可筛查。
 
@@ -119,7 +119,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
 
-创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表最多返回最近 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
+创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表每页最多返回 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 
 `HOOX_TOKEN` 和 `--token-file` 也接受现有后台 JWT，作为兼容备选。JWT 由部署方现有受信签发流程提供：`aud` 必须匹配 `ADMIN_CONTROL_JWT_AUDIENCE`，不能使用公开 API audience；`sub` 必须是当前有效的后台身份。不要把 `ADMIN_CONTROL_JWT_SIGNING_KEYS` 交给 CLI。JWT 没有逐令牌撤销和路由作用域；创建者失权后仍会按当前后台角色复核。管理会话也可通过既有会话验证入口使用，开发固定凭据只有在显式启用时才可用。公开 API Key 不能访问后台；见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 

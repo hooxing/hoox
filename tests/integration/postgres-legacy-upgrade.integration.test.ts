@@ -477,10 +477,22 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
        VALUES('tenant_legacy_member','run_legacy_1','thread_legacy_1','succeeded',1,now(),now())`,
     );
 
-    const preUpgradeControl = env.openPool(env.roles.adminControlRole);
-    const createdToken = await new PgAdminAccessTokenRepository(preUpgradeControl).create(
-      "user_legacy_admin",
-      { name: "升级前只读令牌", scopes: ["agent-config:read"] },
+    const oldCredential = `hoox_at_${randomBytes(32).toString("base64url")}`;
+    const oldTokenId = "4696322b-610e-4c49-b4b7-a8bb72efbf00";
+    const oldSalt = randomBytes(16);
+    const oldExpiry = new Date(Date.now() + 8 * 60 * 60_000);
+    await env.admin.query(
+      `INSERT INTO admin_access_tokens
+        (id,name,scopes,created_by,token_prefix,token_salt,token_hash,expires_at)
+       VALUES($1,$6,ARRAY['agent-config:read'],'user_legacy_admin',$2,$3,$4,$5)`,
+      [
+        oldTokenId,
+        oldCredential.slice(0, 16),
+        oldSalt,
+        createHash("sha256").update(oldSalt).update(oldCredential).digest(),
+        oldExpiry,
+        "升级前只读令牌",
+      ],
     );
 
     // 还原 0046 真实历史授权状态：撤销 Admin Control 对 user_accounts.display_name 的列级 SELECT。
@@ -629,13 +641,23 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
 
     const tokenRepo = new PgAdminAccessTokenRepository(control);
     const authenticated = await tokenRepo.authenticate(
-      createdToken.token,
+      oldCredential,
       "GET /v1/admin/control/agent-definitions",
     );
     expect(authenticated).toMatchObject({
-      id: createdToken.accessToken.id,
+      id: oldTokenId,
       creatorUserId: "user_legacy_admin",
       scopes: ["agent-config:read"],
+    });
+    expect(await tokenRepo.readLifetime(oldTokenId)).toEqual({
+      autoRenew: false,
+      expiresAt: oldExpiry.toISOString(),
+    });
+    if (!authenticated) throw new Error("升级后旧令牌无法验证");
+    expect(await tokenRepo.finishUse(authenticated, true)).toBe(true);
+    expect(await tokenRepo.readLifetime(oldTokenId)).toEqual({
+      autoRenew: false,
+      expiresAt: oldExpiry.toISOString(),
     });
     expect(authenticated?.delegatedScopes).toBeUndefined();
 
@@ -728,10 +750,24 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       mocks: {},
       idempotencyKey: "playground-cli-proof",
     };
+    await env.admin.query(
+      `UPDATE admin_access_tokens SET expires_at=statement_timestamp()-interval '1 hour' WHERE id=$1`,
+      [cliAccess.id],
+    );
+    await env.admin.query(
+      `INSERT INTO admin_access_token_audits(audit_id,token_id,creator_user_id,route,result,used_at)
+       VALUES(gen_random_uuid(),$1,$2,'GET /v1/admin/control/agent-access','scope_allowed',
+              statement_timestamp()-interval '2 hours')`,
+      [cliAccess.id, cliAccess.creatorUserId],
+    );
+    const priorLifetime = await loginRepo.readLifetime(cliAccess.id);
     expect(await playground.acceptCli(localCredential, trial)).toMatchObject({
       tenantId: "tenant_legacy_admin",
       runId: expect.any(String),
     });
+    expect(
+      Date.parse((await loginRepo.readLifetime(cliAccess.id))?.expiresAt ?? ""),
+    ).toBeGreaterThan(Date.parse(priorLifetime?.expiresAt ?? ""));
     expect(
       (
         await env.admin.query(

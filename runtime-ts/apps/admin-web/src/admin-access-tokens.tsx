@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { CliDelegatedScope } from "@hoox/protocol";
+import { AdminApiError } from "./api.js";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
@@ -47,7 +48,6 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
   const [read, setRead] = useState(true);
   const [write, setWrite] = useState(false);
   const [manualWorkflow, setManualWorkflow] = useState(false);
-  const [expiryHours, setExpiryHours] = useState("8");
   const [oneTimeToken, setOneTimeToken] = useState("");
   const requestSequence = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -106,9 +106,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       const result = await api.createAccessToken({
         name: name.trim(),
         scopes,
-        ...(write && manualWorkflow && expiryHours === "8"
-          ? { workflow: true }
-          : { expiresAt: new Date(Date.now() + Number(expiryHours) * 3_600_000).toISOString() }),
+        ...(write && manualWorkflow ? { workflow: true } : {}),
       });
       setOneTimeToken(result.token);
       setName("");
@@ -116,8 +114,14 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       setCursors([null]);
       setPageIndex(0);
       await reload("active", null);
-    } catch {
-      setError(adminNotice("tokenCreateError"));
+    } catch (error) {
+      setError(
+        adminNotice(
+          error instanceof AdminApiError && error.status === 409
+            ? "tokenQuotaError"
+            : "tokenCreateError",
+        ),
+      );
     } finally {
       setBusy(false);
     }
@@ -177,6 +181,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
           </a>
           。
         </Typography.Paragraph>
+        <Typography.Paragraph>{t("tokenIdleExpiration")}</Typography.Paragraph>
         <form className="agent-fields" onSubmit={(event) => void create(event)}>
           <div className="credential-form-fields">
             <label className="agent-field" htmlFor={`${formId}-name`}>
@@ -187,21 +192,6 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                 maxLength={120}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <label className="agent-field" htmlFor={`${formId}-expiry`}>
-              {t("tokenValidity")}
-              <Select
-                id={`${formId}-expiry`}
-                value={expiryHours}
-                onChange={setExpiryHours}
-                options={[
-                  { value: "8", label: t("cliLoginEightHours") },
-                  { value: "168", label: t("validDays7") },
-                  { value: "720", label: t("validDays30") },
-                  { value: "1440", label: t("validDays60") },
-                  { value: "2160", label: t("validDays90") },
-                ]}
               />
             </label>
           </div>
@@ -219,8 +209,8 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                 {t("agentConfigurationWriteIncludesReading")}
               </Checkbox>
               <Checkbox
-                checked={manualWorkflow && write && expiryHours === "8"}
-                disabled={!write || expiryHours !== "8"}
+                checked={manualWorkflow && write}
+                disabled={!write}
                 onChange={(event) => setManualWorkflow(event.target.checked)}
               >
                 {t("cliLoginWorkflowScope")}
@@ -309,11 +299,16 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               },
               {
                 title: t("lastUse"),
-                render: (_, token) => <PlatformDate value={token.lastUsedAt} />,
+                render: (_, token) => <PlatformDate value={token.lastUsedAt} showTime />,
               },
               {
                 title: t("expirationTime"),
-                render: (_, token) => <PlatformDate value={token.expiresAt} />,
+                render: (_, token) => <PlatformDate value={token.expiresAt} showTime />,
+              },
+              {
+                title: t("tokenRenewal"),
+                render: (_, token) =>
+                  token.autoRenew ? t("tokenRenewsOnUse") : t("tokenFixedExpiration"),
               },
               {
                 title: t("status"),
@@ -445,7 +440,7 @@ function CliLoginAuthorization({
             <>
               <h3>{request.name}</h3>
               <p>
-                {t("cliLoginRequestExpires")} <PlatformDate value={request.expiresAt} />
+                {t("cliLoginRequestExpires")} <PlatformDate value={request.expiresAt} showTime />
               </p>
               <p>{t("cliLoginCredentialInfo")}</p>
               <Checkbox

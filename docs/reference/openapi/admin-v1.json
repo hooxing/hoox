@@ -192,7 +192,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_0894b011dca2336d"
+                  "$ref": "#/components/schemas/Schema_60fefa0026be26eb"
                 }
               }
             }
@@ -236,7 +236,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_15a65b10be9ba2de"
+                      "$ref": "#/components/schemas/Schema_ac79b1ebba91a776"
                     }
                   }
                 }
@@ -7399,7 +7399,7 @@
           }
         }
       },
-      "Schema_0894b011dca2336d": {
+      "Schema_60fefa0026be26eb": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -7462,6 +7462,9 @@
                     "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
                     "format": "hoox-iso-utc-timestamp-v1",
                     "type": "string"
+                  },
+                  "autoRenew": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -7469,7 +7472,7 @@
           }
         }
       },
-      "Schema_15a65b10be9ba2de": {
+      "Schema_ac79b1ebba91a776": {
         "additionalProperties": false,
         "type": "object",
         "required": ["canRead", "canWrite", "canPublish"],
@@ -7481,6 +7484,13 @@
             "type": "boolean"
           },
           "canPublish": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "autoRenew": {
             "type": "boolean"
           },
           "workspaceId": {

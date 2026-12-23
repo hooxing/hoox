@@ -100,13 +100,7 @@ export function registerCliLoginRoutes(
       schema: { body: redeem, response: { 200: redeemed, 409: ErrorEnvelopeSchema } },
     },
     async (request) => {
-      try {
-        return wrap(request, await repository.redeemCliLogin(request.body.token));
-      } catch (error) {
-        if (error instanceof AdminAccessTokenQuotaError)
-          throw new AdminControlApiFailure("conflict");
-        throw error;
-      }
+      return wrap(request, await repository.redeemCliLogin(request.body.token));
     },
   );
 }

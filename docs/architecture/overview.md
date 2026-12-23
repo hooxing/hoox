@@ -91,7 +91,7 @@ sequenceDiagram
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。
-- **CLI 会话**：控制 API 使用部署配置生成后台授权链接，审批要求管理员浏览器会话。CLI 将审批签发的受限凭据按控制 API origin 保存，可独立于后台 Web 的域名或端口使用。[代理路由](../operations/production-readiness.md#cli-登录与代理)
+- **CLI 会话**：控制 API 使用部署配置生成后台授权链接，审批要求管理员浏览器会话。CLI 将审批签发的受限凭据按控制 API origin 保存，可独立于后台 Web 的域名或端口使用。新签发的 CLI 凭据由通过身份和作用域校验的审计记录计算 30 天空闲到期时间。续期沿用原凭据和授权范围，请求仍复核签发者的当前权限，过期或撤销后立即拒绝。[代理路由](../operations/production-readiness.md#cli-登录与代理)
 - **CLI 平台发布委托**：管理员在浏览器中逐项授权 MCP 工具与 Skill 发布。授权绑定原签发者的个人空间，执行时复核实际管理员资格，并使用各领域的写入审计。旧凭据保留原有权限。MCP 凭据通过后台表单写入，已配置凭据的草稿不得向变更后的服务地址转送旧凭据。
 - **评测回复证据**：评分与详情均按 Attempt 的持久事件序号校验完整性，并使用同一规则提取正常结束的最终回复。取证继续受正文审计约束，缺失或截断的证据不能判定文字断言失败。
 - **评测采样与版本决定**：评测发起在套件版本锁内固定目标 Revision 和所选用例。同一目标的重复采样在一次幂等事务中创建独立批次，逐题通过率以可判定样本为分母。发布与回滚原因随版本切换写入审计，草稿不发布的决定追加至同一审计记录。

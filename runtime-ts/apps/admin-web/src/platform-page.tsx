@@ -13,16 +13,23 @@ export function PageAction({ children }: { readonly children: ReactNode }) {
 export function PlatformDate({
   value,
   empty = "—",
+  showTime = false,
 }: {
   readonly value?: string | null | undefined;
   readonly empty?: string;
+  readonly showTime?: boolean;
 }) {
   const { locale } = useUiLocale();
   if (!value) return empty;
   const date = new Date(value);
+  const timestamp = formatTimestamp(value, locale);
   return (
-    <time dateTime={value} title={formatTimestamp(value, locale)}>
-      {Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(locale)}
+    <time dateTime={value} title={timestamp}>
+      {showTime
+        ? timestamp
+        : Number.isNaN(date.getTime())
+          ? value
+          : date.toLocaleDateString(locale)}
     </time>
   );
 }

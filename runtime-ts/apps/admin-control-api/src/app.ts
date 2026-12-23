@@ -1078,6 +1078,8 @@ export function createAdminControlApiApp(
                 canRead: Type.Boolean(),
                 canWrite: Type.Boolean(),
                 canPublish: Type.Boolean(),
+                expiresAt: Type.Optional(Type.String({ format: "date-time" })),
+                autoRenew: Type.Optional(Type.Boolean()),
                 workspaceId: Type.Optional(IdSchema),
                 delegatedScopes: Type.Optional(CliDelegatedScopesSchema),
               },
@@ -1100,7 +1102,13 @@ export function createAdminControlApiApp(
         roleCanWrite && (tokenScopes === undefined || tokenScopes.includes("agent-config:write"));
       const workspaceId = principal.adminAccessToken?.workspaceId;
       const delegatedScopes = principal.adminAccessToken?.delegatedScopes;
+      const tokenId = principal.adminAccessToken?.id;
+      const lifetime =
+        tokenId === undefined ? undefined : await dependencies.accessTokens?.readLifetime(tokenId);
+      if (tokenId !== undefined && dependencies.accessTokens && lifetime === undefined)
+        throw new AdminControlApiFailure("unauthorized");
       return success(request, {
+        ...lifetime,
         canRead,
         canWrite,
         canPublish: workspaceId !== undefined || (tokenScopes === undefined && canWrite),
@@ -1171,22 +1179,16 @@ export function createAdminControlApiApp(
       },
       async (request, reply) => {
         const creator = await requireAdministrator(request);
-        try {
-          const { workflow, ...input } = request.body;
-          const workspaceId = workflow
-            ? await dependencies.accessTokens?.personalWorkspace(creator)
-            : undefined;
-          if (workflow && !workspaceId) throw new AdminControlApiFailure("forbidden");
-          const created = await dependencies.accessTokens?.create(creator, {
-            ...input,
-            ...(workspaceId === undefined ? {} : { workspaceId }),
-          });
-          return reply.code(201).send(success(request, created));
-        } catch (error) {
-          if (error instanceof AdminAccessTokenQuotaError)
-            throw new AdminControlApiFailure("conflict");
-          throw error;
-        }
+        const { workflow, ...input } = request.body;
+        const workspaceId = workflow
+          ? await dependencies.accessTokens?.personalWorkspace(creator)
+          : undefined;
+        if (workflow && !workspaceId) throw new AdminControlApiFailure("forbidden");
+        const created = await dependencies.accessTokens?.create(creator, {
+          ...input,
+          ...(workspaceId === undefined ? {} : { workspaceId }),
+        });
+        return reply.code(201).send(success(request, created));
       },
     );
     app.delete<{ Params: { tokenId: string } }>(
@@ -1408,6 +1410,7 @@ function failureKind(error: unknown, request: FastifyRequest): FailureKind {
     if (error.code === "TEAM_MEMBER_LIMIT_REACHED") return "conflict";
     return "dependency_unavailable";
   }
+  if (error instanceof AdminAccessTokenQuotaError) return "conflict";
   if (error instanceof AdminControlApiFailure) return error.kind;
   if (error instanceof EvaluationRedesignError && error.code === "INVALID_REQUEST")
     return "bad_request";
@@ -1564,7 +1567,8 @@ function validationMessage(
     return "请选择已发布的 Agent";
   if (error instanceof AgentConfigurationError) return "Agent 配置文件校验失败";
   if (kind === "transaction_outcome_unknown") return undefined;
-  if (error instanceof ExternalToolAdminError) return error.message;
+  if (error instanceof ExternalToolAdminError || error instanceof AdminAccessTokenQuotaError)
+    return error.message;
   if (error instanceof AdminControlServiceError && error.detail !== undefined) {
     return error.detail;
   }
@@ -1760,7 +1764,7 @@ async function resolveAdminPrincipal(
     authorized = true;
     return principal;
   } finally {
-    await dependencies.accessTokens?.finishUse(
+    const usable = await dependencies.accessTokens?.finishUse(
       {
         id: token.id,
         creatorUserId: principal.userId,
@@ -1770,6 +1774,7 @@ async function resolveAdminPrincipal(
       },
       authorized,
     );
+    if (authorized && usable === false) throw new AdminControlApiFailure("unauthorized");
   }
 }
 

@@ -3671,6 +3671,7 @@ async function assertAdminControlBoundary(
   const screeningContextEnabled =
     runScreeningEnabled && (await tableExists(client, context.schema, runScreeningContextView));
   for (const view of [
+    "admin_access_token_lifetimes",
     "admin_cli_user_app_runs",
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
@@ -5080,7 +5081,11 @@ async function grantAdminControlAccess(
       `GRANT SELECT ON TABLE ${schema}.${adminRunScreeningListView} TO ${control}`,
     );
   }
-  for (const view of ["admin_cli_user_app_runs", "admin_user_app_run_origins"])
+  for (const view of [
+    "admin_access_token_lifetimes",
+    "admin_cli_user_app_runs",
+    "admin_user_app_run_origins",
+  ])
     if (await tableExists(client, context.schema, view))
       await client.query(`GRANT SELECT ON ${schema}.${view} TO ${control}`);
   if (await tableExists(client, context.schema, "run_screening_settings")) {

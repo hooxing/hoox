@@ -51,8 +51,12 @@ export interface ThreadListCursor {
   readonly id: ThreadId;
 }
 
+export interface ThreadListItem extends Versioned<Thread> {
+  readonly hasActiveRun?: boolean;
+}
+
 export interface ThreadListPage {
-  readonly items: readonly Versioned<Thread>[];
+  readonly items: readonly ThreadListItem[];
   readonly nextCursor?: ThreadListCursor;
 }
 

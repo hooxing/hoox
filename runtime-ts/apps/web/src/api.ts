@@ -78,6 +78,7 @@ export type Thread = {
   readonly agentDefinitionId?: string;
   readonly title: string;
   readonly status: "active" | "archived";
+  readonly hasActiveRun?: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 };

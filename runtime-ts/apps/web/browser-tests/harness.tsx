@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { developmentSession, persistAccountSession } from "../src/account-access.js";
 import type { Artifact, Run, Thread } from "../src/api.js";
-import { App } from "../src/main.js";
+import { AuthenticatedWorkspace } from "../src/main.js";
 
 persistAccountSession(localStorage, developmentSession);
 const date = "2026-09-08T00:00:00.000Z";
@@ -31,7 +31,7 @@ const artifacts: Artifact[] = ["docx", "xlsx", "pptx", "pdf", "png", "txt", "md"
     updatedAt: date,
   }),
 );
-const api: NonNullable<ComponentProps<typeof App>["apiClient"]> = {
+const api: NonNullable<ComponentProps<typeof AuthenticatedWorkspace>["apiClient"]> = {
   listThreads: async () => [thread],
   listLatestRuns: async () => [run],
   getRun: async () => run,
@@ -95,6 +95,11 @@ const root = document.getElementById("preview-check");
 if (root)
   createRoot(root).render(
     <UiLocaleProvider>
-      <App apiClient={api} />
+      <AuthenticatedWorkspace
+        apiClient={api}
+        accountProfile={developmentSession.profile}
+        initialThreadId={thread.id}
+        onSignOut={() => {}}
+      />
     </UiLocaleProvider>,
   );

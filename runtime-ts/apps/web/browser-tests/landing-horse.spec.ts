@@ -5,6 +5,15 @@ test.use({ viewport: { width: 390, height: 844 } });
 const button = (page: Page) => page.locator(".pause");
 const still = (page: Page) => page.locator(".is-still .horse-still");
 
+/** 等马开始跑。软件渲染时准备画面可能超过自动起跑的时限，这时点播放。 */
+async function waitForRun(page: Page) {
+  await expect(async () => {
+    if (await page.locator(".is-live, .is-still").count()) return;
+    if ((await button(page).getAttribute("aria-label")) === "播放动画") await button(page).click();
+    await expect(page.locator(".is-live, .is-still")).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 60_000 });
+}
+
 /** 统计 WebGL 绘制调用，用来确认播完后不再渲染。 */
 async function countDraws(page: Page) {
   await page.addInitScript(() => {
@@ -36,7 +45,7 @@ test("首屏机械马播放一次后停止渲染，上下文丢失时换成静�
   const draws = await countDraws(page);
   await page.goto("/");
   await expect(page.locator("h1")).toBeVisible();
-  await expect(page.locator(".is-live, .is-still")).toBeVisible({ timeout: 60_000 });
+  await waitForRun(page);
   // 意外降级时，断言直接显示原因
   expect(errors).toEqual([]);
   await expect(button(page)).toHaveAttribute("aria-label", "播放动画", { timeout: 90_000 });
@@ -51,6 +60,37 @@ test("首屏机械马播放一次后停止渲染，上下文丢失时换成静�
   await expect(still(page)).toBeVisible();
   await expect(button(page)).toBeHidden();
   expect(errors).toEqual([expect.stringContaining("WebGL 上下文丢失")]);
+});
+
+test("模型下载慢时先放静图，准备好后换成马，两者不同时出现", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(() => {
+    const seen = window as unknown as { overlapped: boolean };
+    seen.overlapped = false;
+    new MutationObserver(() => {
+      seen.overlapped ||= document.querySelector(".is-live .horse-still") !== null;
+    }).observe(document, { attributes: true, childList: true, subtree: true });
+  });
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await page.route(/\.glb$/u, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/");
+  await expect(page.locator(".horse-still")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".horse-still")).toHaveCSS("opacity", "1");
+  await expect(page.locator(".horse")).toBeHidden();
+  await expect(button(page)).toBeVisible();
+  release();
+  await waitForRun(page);
+  await expect(page.locator(".is-live .horse")).toBeVisible();
+  await expect(page.locator(".horse-still")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { overlapped: boolean }).overlapped)).toBe(
+    false,
+  );
 });
 
 test("模型加载失败时放静图", async ({ page }) => {

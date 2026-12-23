@@ -30,6 +30,8 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
     body: `## 试跑并读取 trace
 1. hoox playground start --input run.json（固定草稿 revisionId，输入用合成数据）。
 2. hoox playground status <tenantId> <runId> --wait（退出码 6 表示仍在运行，用原 ID 继续查）。
+   部署重启造成的 502、503、504 会自动退避重试约一分钟。仍报 retryable: true 时稍后重新执行；
+   带 idempotencyKey 的写操作用 --idempotency-key 传回原键，避免重复写入。
 3. hoox runs trace <tenantId> <runId> -o trace.json
 4. 先看文件里的 complete 与 gaps：有缺口时不要把文件当作完整记录。
    再看 finalReply、attempts[].timeline（按步骤归并）和 attempts[].events（原始事件）。

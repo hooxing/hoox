@@ -111,6 +111,16 @@ hoox user-screening results <tenantId> <batchId> --json
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
+### 网关错误与重试
+
+部署重启期间后台可能短暂返回 502、503 或 504。只读请求（含 `--wait` 的每次轮询和 trace 导出）以及带幂等键的写操作按 1、2、4、8、16、30 秒退避，最多重试 6 次，每次在标准错误提示。带幂等键的写操作复用同一键和同一请求正文。`--wait` 的重试不超过十分钟的总等待时间。后台错误信封声明 `retryable: false` 时不重试。
+
+重试用尽后错误的 `retryable` 为 `true`，带幂等键的命令附 `idempotencyKey`，用 `--idempotency-key` 传回原键重新执行。没有幂等键的写操作（如 `eval create`、`eval add-cases`、`screening cancel`）只请求一次，`retryable` 为 `false`，先核对后台当前状态。
+
+### 入口返回的 401
+
+后台自己返回的 401 带 JSON 错误信封，表示凭据问题。部署入口直接拒绝时没有信封，CLI 用同一凭据读一次 `agent-access` 判定：读取成功报 `ENDPOINT_NOT_EXPOSED`（退出码 `4`，接口未向命令行开放，重新登录无效）；读取同样返回 401 报 `UNAUTHORIZED`（退出码 `3`）；无法判定报 `ENTRY_REJECTED`（退出码 `4`）。
+
 `hoox guide` 按任务给出使用流程和原始 Markdown 文档链接，不需要登录。
 
 `hoox runs trace <tenantId> <runId> -o <file>`、`hoox user-runs trace` 和 `hoox eval trace <suiteId> <batchId> <caseId> -o <file>` 组合现有读取接口，写出运行信息、输入、最终回复、全部 Attempt 和翻页取齐的轨迹。文件以 `0600` 创建，不覆盖已有文件。`complete` 为 `false` 时，`gaps` 列出后台省略、超过保留期、尚未结束或无权读取的部分。权限、空间隔离和正文审计与单独读取一致。
@@ -166,7 +176,7 @@ hoox push agent.yaml --definition agent_example --expected-generation 3 --dry-ru
 
 不指定 `--definition` 时按 YAML 中的 ID 创建 Definition 及首个草稿；可省略 generation，或显式传 `0`。向已有 Definition 追加草稿时必须同时传目标 ID 和当前 generation；文件 ID 必须匹配目标。成功输出 `definitionId`、`revisionId`、`status: draft` 和本次 `idempotencyKey`。**push 不自动发布，也不改变当前已发布 Revision。** `--dry-run` 只校验，不创建草稿。
 
-每次 push 自动生成一个 `Idempotency-Key`。单次命令对网络异常、超时、408、429、500、502、503、504 最多尝试三次，重试复用同一键和同一请求正文；后台 JSON 错误信封显式声明 `retryable: false` 或返回其他 4xx 时不重试。HTTP 500 `TRANSACTION_OUTCOME_UNKNOWN` 与重试耗尽的网络错误都不意味着服务端一定未提交。不同命令调用会生成新键；不确定结果时先在后台核对草稿，再决定是否重新 push，不能把重跑整个命令当成同一幂等请求。
+每次 push 自动生成一个 `Idempotency-Key`。单次命令对网络异常、超时、408、429、500 最多尝试三次，502、503、504 按上文的网关退避最多重试 6 次；重试复用同一键和同一请求正文；后台 JSON 错误信封显式声明 `retryable: false` 或返回其他 4xx 时不重试。HTTP 500 `TRANSACTION_OUTCOME_UNKNOWN` 与重试耗尽的网络错误都不意味着服务端一定未提交。不同命令调用会生成新键；不确定结果时先在后台核对草稿，再决定是否重新 push，不能把重跑整个命令当成同一幂等请求。
 
 `push --idempotency-key` 返回 `UNSUPPORTED_OPTION`，并在 JSON 错误的 `nextOperation` 提供替代命令。需要显式指定键时，将创建或追加草稿的请求按管理 API 契约写成 JSON。
 

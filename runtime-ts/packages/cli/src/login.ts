@@ -74,7 +74,9 @@ export async function login(options: LoginOptions): Promise<{
       try {
         result = await exchange(options, "redeem", { token });
       } catch (error) {
-        if (!(error instanceof CliError) || error.code !== "NETWORK_ERROR") throw error;
+        // 部署重启期间继续轮询；授权码到期时间限定了总等待时长。
+        if (!(error instanceof CliError) || !/^(?:NETWORK_ERROR|HTTP_50[234])$/u.test(error.code))
+          throw error;
         interval = Math.min(15_000, interval + 1_000);
         continue;
       }

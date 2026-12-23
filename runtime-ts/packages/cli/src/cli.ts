@@ -4,7 +4,6 @@ import {
   AgentConfigurationError,
   parseAgentConfiguration,
 } from "@hoox/protocol";
-import { HooxAdminClient } from "@hoox/sdk/admin";
 import { openCliLoginPage } from "@hoox/tool-router/cli-browser";
 import {
   assertCliOutputAvailable,
@@ -20,6 +19,7 @@ import { adminCommandHelp, parseAdminCommand, runAdminCommand } from "./admin-co
 import { help, parseArguments, validId } from "./arguments.js";
 import { ControlClient, controlOrigin, fieldErrors, invalidResponse, record } from "./client.js";
 import { CliError, exitCodes, platformIssueHint } from "./errors.js";
+import { diagnoseEntryRejection, ResilientAdminClient } from "./gateway.js";
 import { guide, introduction, issueReporting } from "./guide.js";
 import { login } from "./login.js";
 import type { collectTrace } from "./trace.js";
@@ -86,16 +86,23 @@ export async function runCli(
         await assertCliOutputAvailable(admin.output).catch(() => {
           throw outputFailure();
         });
+      const sleep =
+        dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
       const result = await runAdminCommand(
         admin,
-        new HooxAdminClient({
-          baseUrl: origin.origin,
-          token,
-          ...(dependencies.fetcher === undefined ? {} : { fetch: dependencies.fetcher }),
-        }),
+        new ResilientAdminClient(
+          {
+            baseUrl: origin.origin,
+            token,
+            ...(dependencies.fetcher === undefined ? {} : { fetch: dependencies.fetcher }),
+          },
+          sleep,
+          (message) => stderr(`${message}\n`),
+        ),
         origin,
+        () => diagnoseEntryRejection(origin, token, dependencies.fetcher ?? fetch),
         (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
-        dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
+        sleep,
         (total) => stderr(`计划启动 ${total} 次评测运行。\n`),
       );
       const notice =
@@ -200,7 +207,13 @@ export async function runCli(
     const origin = await selectedOrigin();
     const token = verifiedToken(await credential(options.tokenFile, origin));
     if (yaml !== undefined) parseAgentConfiguration(yaml);
-    const client = new ControlClient(origin, token, dependencies.fetcher ?? fetch, sleep);
+    const client = new ControlClient(
+      origin,
+      token,
+      dependencies.fetcher ?? fetch,
+      sleep,
+      (message) => stderr(`${message}\n`),
+    );
     if (options.command !== "pull") {
       const dryRun = options.command === "validate" || options.dryRun;
       const key = randomUUID();

@@ -19,7 +19,11 @@ export default defineConfig({
     {
       name: "firefox",
       testMatch: "landing-horse.spec.ts",
-      use: { browserName: "firefox" },
+      use: {
+        browserName: "firefox",
+        // CI 没有显卡，Firefox 默认会禁用软件渲染的 WebGL。
+        launchOptions: { firefoxUserPrefs: { "webgl.force-enabled": true } },
+      },
     },
     {
       name: "webkit",

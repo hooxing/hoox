@@ -640,6 +640,9 @@ jobs:
 
       - name: 运行文件预览与用户端浏览器用例
         # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。
+        env:
+          # 容器以 root 运行，默认的 HOME 属于其他用户，Firefox 会拒绝启动。
+          HOME: /root
         run: pnpm test:web:file-preview
 
       - name: 上传用户端中英文截图

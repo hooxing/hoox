@@ -25,10 +25,15 @@ test("首屏机械马播放一次后停止渲染，上下文丢失时换成静�
   test.setTimeout(120_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.text().includes("改用静图")) errors.push(message.text());
+  });
   const draws = await countDraws(page);
   await page.goto("/");
   await expect(page.locator("h1")).toBeVisible();
-  await expect(page.locator(".is-live .horse")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".is-live, .is-still")).toBeVisible({ timeout: 60_000 });
+  // 意外降级时，断言直接显示原因
+  expect(errors).toEqual([]);
   await expect(button(page)).toHaveAttribute("aria-label", "播放动画", { timeout: 90_000 });
   const finished = await draws();
   expect(finished).toBeGreaterThan(0);
@@ -40,7 +45,7 @@ test("首屏机械马播放一次后停止渲染，上下文丢失时换成静�
   });
   await expect(still(page)).toBeVisible();
   await expect(button(page)).toBeHidden();
-  expect(errors).toEqual([]);
+  expect(errors).toEqual([expect.stringContaining("WebGL 上下文丢失")]);
 });
 
 test("模型加载失败时放静图", async ({ page }) => {

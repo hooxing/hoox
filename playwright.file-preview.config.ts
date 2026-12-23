@@ -21,7 +21,8 @@ export default defineConfig({
       testMatch: "landing-horse.spec.ts",
       use: {
         browserName: "firefox",
-        // CI 没有显卡，Firefox 默认会禁用软件渲染的 WebGL。
+        // Linux 上的无头 Firefox 没有显示环境就建不了 WebGL，CI 用 Xvfb 提供。
+        headless: !process.env.DISPLAY,
         launchOptions: { firefoxUserPrefs: { "webgl.force-enabled": true } },
       },
     },

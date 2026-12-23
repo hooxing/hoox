@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   Copy,
   Link2,
   LoaderCircle,
@@ -186,8 +187,12 @@ export function TeamSidebarSection({
   onToggleExpanded,
   onOpenSettings,
   onNewTeamThread,
+  teams = [],
+  onSelectTeam,
   children,
 }: {
+  readonly teams?: readonly TeamSummary[];
+  readonly onSelectTeam?: (teamId: string) => void;
   readonly team: TeamSummary;
   readonly taskCount: number;
   readonly hasRunningThread?: boolean;
@@ -199,8 +204,16 @@ export function TeamSidebarSection({
 }) {
   const { t, locale } = useWorkspaceCopy();
   const panelId = useId();
+  const listId = useId();
+  const [switching, setSwitching] = useState(false);
+  const canSwitch = teams.length > 1 && onSelectTeam !== undefined;
   return (
     <section
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !switching) return;
+        event.stopPropagation();
+        setSwitching(false);
+      }}
       className={`team-sidebar-section${expanded ? " is-expanded" : ""}`}
       aria-label={t("currentNamedTeam", team.displayName)}
     >
@@ -237,6 +250,19 @@ export function TeamSidebarSection({
           </span>
         </button>
         <div className="team-sidebar-actions">
+          {canSwitch && (
+            <button
+              type="button"
+              className="team-icon-btn"
+              title={t("switchTeam")}
+              aria-label={t("switchTeam")}
+              aria-expanded={switching}
+              aria-controls={switching ? listId : undefined}
+              onClick={() => setSwitching((open) => !open)}
+            >
+              <ChevronsUpDown size={15} />
+            </button>
+          )}
           <button
             type="button"
             className="team-icon-btn"
@@ -248,6 +274,41 @@ export function TeamSidebarSection({
           </button>
         </div>
       </div>
+      {canSwitch && switching && (
+        <ul
+          id={listId}
+          className="account-menu-team-list team-switch-list"
+          aria-label={t("myTeams")}
+        >
+          {teams.map((candidate) => {
+            const current = candidate.id === team.id;
+            return (
+              <li
+                className={`account-menu-team-row${current ? " is-selected" : ""}`}
+                key={candidate.id}
+              >
+                <button
+                  type="button"
+                  className="team-switch-option"
+                  aria-current={current ? "true" : undefined}
+                  onClick={() => {
+                    setSwitching(false);
+                    onSelectTeam(candidate.id);
+                  }}
+                >
+                  <span className="team-monogram is-sm" aria-hidden="true">
+                    {teamMonogram(candidate.displayName, t)}
+                  </span>
+                  <span className="team-switch-name" title={candidate.displayName}>
+                    {candidate.displayName}
+                  </span>
+                  {current && <Check size={14} aria-hidden="true" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {expanded && (
         <div id={panelId} className="team-sidebar-body">
           <div className="team-task-heading">

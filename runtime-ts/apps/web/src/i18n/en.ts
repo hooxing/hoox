@@ -213,6 +213,8 @@ export const en = {
   thinkingEllipsis: "Thinking…",
   replyingEllipsis: "Replying…",
   processingEllipsis: "Working on it…",
+  inputMergedIntoTask: "Added to this task",
+  switchTeam: "Switch team",
   offlineWillResume: "You're offline. This will continue when you reconnect.",
   tableCellLimit:
     "This spreadsheet exceeds 100,000 cells. Split it into smaller files to preview it.",

@@ -378,6 +378,39 @@ a:focus-visible {
   place-items: center;
   color: var(--text-tertiary);
 }
+.team-switch-list {
+  padding: 0 4px;
+  list-style: none;
+}
+
+.team-switch-option {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--text-primary);
+  background: transparent;
+  text-align: left;
+}
+
+.team-switch-option:hover {
+  background: var(--surface-hover);
+}
+
+.team-switch-name {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
 .team-sidebar-actions {
   display: inline-flex;
   flex: 0 0 auto;
@@ -2854,6 +2887,10 @@ small {
   color: var(--status-error-text);
   font-size: 13px;
   padding: 4px 4px 0;
+}
+
+.cloud-drive-rejected {
+  padding: 0 20px;
 }
 
 .composer-rejected p {

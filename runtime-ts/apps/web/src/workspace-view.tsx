@@ -256,18 +256,24 @@ export function RunTimeline({
   events,
   recovering = false,
   offline = false,
+  awaitingReply = false,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
   readonly recovering?: boolean;
   readonly offline?: boolean;
+  /** 本页刚提交的输入还没有回复，当前持有的 Run 是上一轮的。 */
+  readonly awaitingReply?: boolean;
 }) {
   const { t } = useWorkspaceCopy();
   const progress = buildRunProgress(events, t);
   const isRunning = !recovering && timedRunStatuses.has(run.status);
   const isQueued = run.status === "queued";
   const isWaiting = run.status === "waiting";
-  const showActivity = isRunning || isQueued;
+  const settled =
+    run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
+  const catchingUp = awaitingReply && settled;
+  const showActivity = isRunning || isQueued || catchingUp;
   const elapsed = useElapsedSeconds(run, recovering);
 
   const completedTodos = progress.todo?.todos.filter((todo) => todo.status === "completed").length;
@@ -286,21 +292,23 @@ export function RunTimeline({
   const disconnected = offline && (run.status === "queued" || run.status === "running");
   const summary = disconnected
     ? t("offlineWillResume")
-    : recovering
-      ? t("recovering")
-      : run.status === "cancelled"
-        ? t("stopped")
-        : run.status === "failed"
-          ? t("replied")
-          : isWaiting
-            ? t("awaitingYourInput")
-            : isRunning
-              ? progress.currentAction
-              : isQueued
-                ? t("queued")
-                : run.status === "succeeded"
-                  ? t("completed")
-                  : t("ready");
+    : catchingUp
+      ? t("processingEllipsis")
+      : recovering
+        ? t("recovering")
+        : run.status === "cancelled"
+          ? t("stopped")
+          : run.status === "failed"
+            ? t("replied")
+            : isWaiting
+              ? t("awaitingYourInput")
+              : isRunning
+                ? progress.currentAction
+                : isQueued
+                  ? t("queued")
+                  : run.status === "succeeded"
+                    ? t("completed")
+                    : t("ready");
   const summaryContent = (
     <div className="run-progress-primary">
       {progress.todo !== undefined ? (
@@ -311,7 +319,7 @@ export function RunTimeline({
         <ChevronRight size={16} aria-hidden="true" />
       )}
       <div>
-        <strong>{disconnected ? summary : (currentTodo?.content ?? summary)}</strong>
+        <strong>{disconnected || catchingUp ? summary : (currentTodo?.content ?? summary)}</strong>
         {progress.todo !== undefined ? (
           <span>
             {completedTodos}/{progress.todo.todos.length}
@@ -1110,7 +1118,9 @@ function UserRequestMessage({
   attachments = [],
   loadAttachmentUrl,
   pendingInput,
+  mergedIntoTask = false,
 }: {
+  readonly mergedIntoTask?: boolean;
   readonly text: string;
   readonly attachments?: readonly ThreadContextAttachment[];
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
@@ -1175,6 +1185,9 @@ function UserRequestMessage({
           <small className={`conversation-input-status is-${pendingInput.disposition}`}>
             {threadInputDispositionLabel(pendingInput, t)}
           </small>
+        )}
+        {mergedIntoTask && (
+          <small className="conversation-input-status">{t("inputMergedIntoTask")}</small>
         )}
       </div>
     </article>
@@ -1242,6 +1255,14 @@ export function ThreadTranscript({
         message.role === "assistant" &&
         message.phase === "final_answer",
     );
+  // 同一 Run 的第二条起的用户消息，是运行中追加并已被这次任务接收的输入。
+  const mergedSequences = new Set<number>();
+  const runsWithInput = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "user" || message.runId === undefined) continue;
+    if (runsWithInput.has(message.runId)) mergedSequences.add(message.sequence);
+    else runsWithInput.add(message.runId);
+  }
   const content = transcriptItems.map((item) =>
     stopShownInTurn &&
     item.kind === "message" &&
@@ -1251,6 +1272,7 @@ export function ThreadTranscript({
       item.message.role === "user" ? (
       <UserRequestMessage
         text={item.message.text}
+        mergedIntoTask={mergedSequences.has(item.message.sequence)}
         {...(item.message.attachments === undefined
           ? {}
           : { attachments: item.message.attachments })}

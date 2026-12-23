@@ -202,6 +202,8 @@ export const zhCN = {
   thinkingEllipsis: "正在思考…",
   replyingEllipsis: "正在回复…",
   processingEllipsis: "正在处理…",
+  inputMergedIntoTask: "已并入本次任务",
+  switchTeam: "切换团队",
   offlineWillResume: "网络已断开，恢复后会自动继续",
   tableCellLimit: "表格超过 10 万个单元格，请拆分文件后预览。",
   unclosedTableQuote: "表格包含未闭合的引号，无法可靠解析。",

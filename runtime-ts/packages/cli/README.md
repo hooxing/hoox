@@ -3,7 +3,7 @@
 `hoox` 通过后台控制 API 校验、上传和导出 Agent 配置，并支持发布、试跑、评测和运行诊断。需要 Node.js 20 或更高版本。
 
 ```sh
-npm install -g @hoox/cli
+npm install -g @hooxing/cli
 hoox --version
 hoox login https://control.example.invalid
 hoox auth status --json

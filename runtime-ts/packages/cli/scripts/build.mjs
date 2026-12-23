@@ -38,7 +38,7 @@ await writeFile(
   "dist/package.json",
   `${JSON.stringify(
     {
-      name: manifest.name,
+      name: "@hooxing/cli",
       version: manifest.version,
       description: manifest.description,
       license: manifest.license,

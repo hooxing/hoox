@@ -87,7 +87,7 @@ corepack pnpm quickstart
 
 ## 最小集成示例
 
-> 注：`@hoox/sdk`、`@hoox/chat-ui` 与 `@hoox/cli` 当前随仓库源码构建（暂未发布至 npm）。运行示例前先执行 `corepack pnpm --filter @hoox/chat-ui... build`（会按拓扑一并构建 `@hoox/sdk`）。
+> 注：`@hoox/sdk` 与 `@hoox/chat-ui` 当前随仓库源码构建（暂未发布至 npm）。运行示例前先执行 `corepack pnpm --filter @hoox/chat-ui... build`（会按拓扑一并构建 `@hoox/sdk`）。管理 Agent 配置参见 [hoox 命令行](docs/reference/cli.md)。
 
 **后端调用（Node.js 20+ / `@hoox/sdk`，完整文件示例见[用自己的后端接入 Hoox](docs/reference/public-api-integration.md)）**：
 

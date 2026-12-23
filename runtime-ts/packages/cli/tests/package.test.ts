@@ -33,7 +33,7 @@ describe("hoox 发布产物", () => {
       const manifest = JSON.parse(
         await readFile(new URL("../dist/package.json", import.meta.url), "utf8"),
       );
-      expect(manifest).toMatchObject({ name: "@hoox/cli", bin: { hoox: "hoox.js" } });
+      expect(manifest).toMatchObject({ name: "@hooxing/cli", bin: { hoox: "hoox.js" } });
       expect(version.stdout).toBe(`${manifest.version}\n`);
       expect(version.stderr).toBe("");
       expect(manifest).toMatchObject({
@@ -41,9 +41,9 @@ describe("hoox 发布产物", () => {
         publishConfig: { access: "public" },
       });
       expect(manifest.dependencies).toBeUndefined();
-      expect(await readFile(new URL("../dist/README.md", import.meta.url), "utf8")).toContain(
-        "hoox login",
-      );
+      const readme = await readFile(new URL("../dist/README.md", import.meta.url), "utf8");
+      expect(readme).toContain(`npm install -g ${manifest.name}`);
+      expect(readme).toContain("hoox login");
       const licenses = await readFile(
         new URL("../dist/THIRD_PARTY_LICENSES", import.meta.url),
         "utf8",

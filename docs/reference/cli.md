@@ -1,13 +1,13 @@
 # hoox 命令行
 
-本文面向用配置文件管理 Agent 的平台管理员与 CI 调用方，定义 `@hoox/cli` 的命令、凭据、输出和失败语义。[Agent 配置文件](agent-configuration.md)拥有 YAML 字段与后台导入导出接口的契约。
+本文面向用配置文件管理 Agent 的平台管理员与 CI 调用方，定义 `hoox` 的命令、凭据、输出和失败语义。[Agent 配置文件](agent-configuration.md)拥有 YAML 字段与后台导入导出接口的契约。
 
 ## 安装
 
 需要 Node.js 20 或更高版本。安装后可用 `hoox` 命令。
 
 ```sh
-npm install -g @hoox/cli
+npm install -g @hooxing/cli
 hoox --version
 hoox --help
 ```
@@ -20,7 +20,7 @@ npx skills@1.12.2 add hooxing/hoox --skill hoox-admin --agent claude-code --agen
 
 ### 从源码构建
 
-在仓库根目录构建并验证 CLI。
+在仓库根目录通过工作区包 `@hoox/cli` 构建并验证 CLI。
 
 ```sh
 corepack pnpm install --frozen-lockfile

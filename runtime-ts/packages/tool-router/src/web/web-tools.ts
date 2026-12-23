@@ -151,6 +151,8 @@ export function createWebPiTools(
                 callId,
                 toolName: name,
                 argsDigest: digestCanonical(args),
+                // 只有评测 Run 会留存参数取证，其他来源由装配层丢弃。
+                evaluationArguments: args,
               }).catch(() => {
                 throw new WebToolError("EFFECT_REJECTED", "Runtime 未授权本次网页请求");
               });

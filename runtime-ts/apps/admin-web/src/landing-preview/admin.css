@@ -297,3 +297,16 @@ body {
 [data-preview-surface="screening"] .preview-admin .screening-page {
   max-width: none !important;
 }
+/* 品牌设置放在首页三列之一，收起说明文字，高度与相邻的代码示例接近。 */
+[data-preview-surface="branding"] .preview-admin .branding-settings :is(p, small, .text-button) {
+  display: none;
+}
+[data-preview-surface="branding"]
+  .preview-admin
+  .branding-settings
+  :is(h2, label, .brand-logo-setting) {
+  margin-block: 0 8px;
+}
+[data-preview-surface="branding"] .preview-admin .branding-settings fieldset {
+  gap: 8px;
+}

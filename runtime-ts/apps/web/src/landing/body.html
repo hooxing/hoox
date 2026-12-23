@@ -113,6 +113,7 @@
           <h3>客户端</h3>
           <p>适合不想写前端的团队：换上产品名、Logo 和主色，客户打开链接就能用。</p>
           <p class="docs"><a href="https://github.com/hooxing/hoox/blob/main/docs/reference/branding.md">品牌设置文档</a></p>
+          <div class="preview-slot" id="slot-branding" data-preview-title="品牌设置"></div>
         </article>
         <article>
           <h3>SDK</h3>
@@ -122,20 +123,12 @@
 
 const client = new HooxClient({ baseUrl, apiKey });
 const thread = await client.createThread(
-  { title, agentDefinitionId },
-  { idempotencyKey: threadKey },
-);
-const run = await client.createRun(
-  thread.id,
-  { input },
-  { idempotencyKey: runKey },
-);
-for await (const event of client.streamRunEvents(
-  thread.id,
-  run.id,
-)) {
-  render(event);
-}</pre>
+  { title }, { idempotencyKey: threadKey });
+const run = await client.createRun(thread.id,
+  { input }, { idempotencyKey: runKey });
+const events =
+  client.streamRunEvents(thread.id, run.id);
+for await (const event of events) render(event);</pre>
         </article>
         <article>
           <h3>API</h3>
@@ -154,17 +147,8 @@ curl -N -H "$auth" \
         </article>
       </div>
       <p class="small">SDK 和聊天组件还没有发布到 npm，目前从仓库构建使用。API Key 只放在你的后端。</p>
-      <h3 class="sub3">客户端长这样</h3>
-      <div class="duo brand">
-        <figure>
-          <figcaption>后台的品牌设置</figcaption>
-          <div class="preview-slot" id="slot-branding" data-preview-title="品牌设置"></div>
-        </figure>
-        <figure>
-          <figcaption>客户看到的用户端</figcaption>
-          <div class="preview-slot" id="slot-branded" data-preview-title="换好品牌的用户端"></div>
-        </figure>
-      </div>
+      <h3 class="sub3">客户看到的用户端</h3>
+      <div class="preview-slot" id="slot-branded" data-preview-title="换好品牌的用户端"></div>
     </div>
   </section>
   <section class="ch lime" id="iterate">

@@ -36,7 +36,6 @@
   "运行记录分析 · Gemini Decision API": "Run history analysis · Gemini Decision API",
   "运行记录分析": "Run history analysis",
   "发布给你的客户": "Publish under your brand",
-  "后台的品牌设置": "Brand settings in the console",
   "品牌设置": "Branding",
   "客户看到的用户端": "What your customers see",
   "换好品牌的用户端": "Rebranded user app",
@@ -73,7 +72,6 @@
   "适合任何语言的后端：调用公开 API v1，流式返回进度和结果。": "For backends in any language: call public API v1 and stream progress and results.",
   "API 文档": "API docs",
   "SDK 和聊天组件还没有发布到 npm，目前从仓库构建使用。API Key 只放在你的后端。": "The SDK and chat widget aren't on npm yet; build them from the repository. Keep the API key on your backend.",
-  "客户端长这样": "The built-in app",
   "SDK": "SDK",
   "API": "API"
 }

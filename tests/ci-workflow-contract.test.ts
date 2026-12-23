@@ -260,7 +260,10 @@ describe("CI 工作流效率契约", () => {
     expect(image?.[1]).toBe(manifest.devDependencies["@playwright/test"]);
     const buildCommand = 'pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build';
     expect(job).toContain(buildCommand);
-    for (const command of ["run: pnpm test:web:file-preview", "run: pnpm test:admin-web:browser"]) {
+    for (const command of [
+      'run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm test:web:file-preview',
+      "run: pnpm test:admin-web:browser",
+    ]) {
       expect(job.indexOf(command)).toBeGreaterThan(job.indexOf(buildCommand));
       expect(job.lastIndexOf(command)).toBe(job.indexOf(command));
     }

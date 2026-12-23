@@ -10,16 +10,24 @@ const box = (x, y, w, h) => `M${x} ${y}h${w}v${h}h${-w}Z`,
 const K = {
   sun(c, p, W, H) {
     const sun = c.querySelector(".sun"),
-      ho = c.querySelector(".horse"),
-      rd = ho.parentElement,
+      rd = c.querySelector(".ride"),
       s = sun.offsetWidth || 1,
       cx = rd.offsetLeft + sun.offsetLeft + s / 2,
       cy = rd.offsetTop + sun.offsetTop + s / 2,
       far = 2.05 * Math.hypot(Math.max(cx, W - cx), Math.max(cy, H - cy)),
       q = cl(p / 0.8);
-    sun.style.transform = `scale(${1 + q ** 1.6 * (far / s - 1)})`;
+    const scale = 1 + q ** 1.6 * (far / s - 1);
+    sun.style.transform = `scale(${scale})`;
+    // 圆日在文字下层，马才能从文字后面跑过；展开时按圆日的范围遮掉文字，否则会与第一章叠字
+    // 章节上移了 1 像素，停在页首时 q 也略大于 0
+    const r = ((s * scale) / 2) * cl((q - 0.01) * 8);
+    for (const text of c.querySelectorAll("h1, .call"))
+      text.style.maskImage = r
+        ? `radial-gradient(circle at ${cx - text.offsetLeft}px ${cy - text.offsetTop}px, transparent ${r}px, #000 ${r + 1}px)`
+        : "";
     c.querySelector(".lines").style.opacity = cl(1 - q * 5);
-    ho.style.transform = `translateX(${-ez(q) * 135}vw)`;
+    // 马已定格，原地淡出，给展开的圆日让位
+    rd.style.setProperty("--horse", cl((0.68 - q) / 0.33));
     c.querySelector(".pause").style.visibility = q > 0.25 ? "hidden" : "";
     c.querySelector("header").style.color = q > 0.75 ? "#0B3D2E" : "";
     const B = c.querySelector(".B"),
@@ -135,7 +143,7 @@ function updateMotion() {
   if (motion.matches) {
     for (const cut of cuts) {
       for (const element of cut.querySelectorAll(
-        ".A, .B, .crate span, .sun, .horse, .lines, .pause, header, .half, .horse2",
+        ".A, .B, .crate span, h1, .call, .sun, .ride, .lines, .pause, header, .half, .horse2",
       )) {
         element.removeAttribute("style");
       }

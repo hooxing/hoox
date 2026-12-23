@@ -4,11 +4,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { brotliCompressSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { renderLandingBody } from "../../runtime-ts/apps/web/landing-html.mjs";
 
 async function withStaticServer(
-  files: Record<string, string>,
+  files: Record<string, string | Uint8Array>,
   test: (url: string) => Promise<void>,
   apiOrigin = "http://127.0.0.1:1",
 ) {
@@ -92,6 +93,36 @@ it("Demo 静态入口以可执行模块类型提供 PDF Worker，保留旧 SPA �
       for (const path of ["/robots.txt", "/sitemap.xml"]) {
         expect((await fetch(`${origin}${path}`)).status).toBe(404);
       }
+    },
+  );
+});
+
+it("Demo 静态入口按请求编码发送带哈希资源的 Brotli 副本，并长期缓存", async () => {
+  const model = "glTF".repeat(200);
+  await withStaticServer(
+    {
+      "index.html": "<!doctype html><title>Hoox</title>",
+      "assets/horse-abc.glb": model,
+      "assets/horse-abc.glb.br": brotliCompressSync(model),
+      "assets/still-abc.webp": "webp",
+    },
+    async (origin) => {
+      const url = `${origin}/assets/horse-abc.glb`;
+      const compressed = await fetch(url, { headers: { "accept-encoding": "gzip, br" } });
+      expect(compressed.headers.get("content-encoding")).toBe("br");
+      expect(compressed.headers.get("content-type")).toBe("model/gltf-binary");
+      expect(compressed.headers.get("vary")).toBe("Accept-Encoding");
+      expect(compressed.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(await compressed.text()).toBe(model);
+
+      const plain = await fetch(url, { headers: { "accept-encoding": "gzip" } });
+      expect(plain.headers.get("content-encoding")).toBeNull();
+      expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+      expect(await plain.text()).toBe(model);
+
+      const image = await fetch(`${origin}/assets/still-abc.webp`);
+      expect(image.headers.get("vary")).toBeNull();
+      expect(image.headers.get("content-encoding")).toBeNull();
     },
   );
 });

@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@hoox/domain": "workspace:*",
-    "better-auth": "1.7.7",
+    "better-auth": "1.7.16",
     "nodemailer": "10.1.4",
     "pg": "8.22.0"
   },

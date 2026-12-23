@@ -31,8 +31,11 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tan
 import type { MenuProps, ConfigProviderProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
 import {
+  createContext,
   type FormEvent,
+  type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -1129,6 +1132,32 @@ export function SkillConsole({
 
 const { Content, Header, Sider } = Layout;
 
+/** 展示装配（示例后台）只开放部分页面；真实管理台不传入。 */
+export interface AdminShowcase {
+  readonly available: (pathname: string) => boolean;
+  /** 菜单项默认落点没有开放时改用的落点。 */
+  readonly menuTargets: Readonly<Record<string, string>>;
+  /** 页内链接指向未开放页面时显示的内容。 */
+  readonly unavailablePage: ReactNode;
+  /** 替换页头的用户端入口。 */
+  readonly headerActions: ReactNode;
+}
+
+function filterNavigation(
+  items: NonNullable<MenuProps["items"]>,
+  showcase: AdminShowcase,
+): NonNullable<MenuProps["items"]> {
+  return items.flatMap((item) => {
+    if (item === null) return [];
+    if ("children" in item && item.children) {
+      const children = filterNavigation(item.children, showcase);
+      return children.length > 0 ? [{ ...item, children }] : [];
+    }
+    const key = String(item.key);
+    return showcase.available(showcase.menuTargets[key] ?? key) ? [item] : [];
+  });
+}
+
 const PLATFORM_SUBMENU_KEY = "platform-management";
 
 const PLATFORM_MENU_KEYS = new Set([
@@ -1246,6 +1275,24 @@ function LegacyAdminRoute({ to, tab }: { to: string; tab?: string }) {
   return <Navigate to={{ pathname: to, search: params.toString(), hash }} replace />;
 }
 
+function PlatformContent({
+  showcase,
+  children,
+}: {
+  readonly showcase: AdminShowcase | undefined;
+  readonly children: ReactNode;
+}) {
+  const { pathname } = useLocation();
+  const unavailable = showcase !== undefined && pathname !== "/" && !showcase.available(pathname);
+  return (
+    <Content className="platform-content">
+      {unavailable ? showcase.unavailablePage : children}
+    </Content>
+  );
+}
+
+const ShowcaseContext = createContext<AdminShowcase | undefined>(undefined);
+
 function AdminSectionNav({
   label,
   links,
@@ -1254,9 +1301,11 @@ function AdminSectionNav({
   links: ReadonlyArray<readonly [path: string, label: string]>;
 }) {
   const { search } = useLocation();
+  const showcase = useContext(ShowcaseContext);
+  const visible = showcase ? links.filter(([path]) => showcase.available(path)) : links;
   return (
     <nav className="admin-section-nav" aria-label={label}>
-      {links.map(([path, title]) => (
+      {visible.map(([path, title]) => (
         <NavLink
           key={path}
           to={{ pathname: path, search: search === "?setup=1" ? search : "" }}
@@ -1804,6 +1853,7 @@ function AdminPlatform({
   themePreference,
   onChooseTheme,
   onLogout,
+  showcase,
 }: {
   readonly apiClient: SkillAdminApiContract;
   readonly controlApi?: AdminControlApiContract;
@@ -1817,6 +1867,7 @@ function AdminPlatform({
   readonly onChooseTheme: (choice: ThemePreference) => void;
   /** 仅真实管理台提供；注入客户端的测试与嵌入场景不渲染退出入口。 */
   readonly onLogout?: () => void;
+  readonly showcase?: AdminShowcase;
 }) {
   const { t } = useAdminCopy();
   const navigate = useNavigate();
@@ -1945,12 +1996,8 @@ function AdminPlatform({
     );
   }
 
-  const allowedNavigation = buildAdminNavigation(
-    controlAccess,
-    publicationAccess,
-    userAppEnabled,
-    t,
-  );
+  const navigation = buildAdminNavigation(controlAccess, publicationAccess, userAppEnabled, t);
+  const allowedNavigation = showcase ? filterNavigation(navigation, showcase) : navigation;
   const fallbackPath = controlAccess ? "/agent-definitions" : "/skills";
   const actorDisplayName = resolveAdminActorDisplayName(access?.actor, t("administrator"));
   const actorRoleLabel = controlAccess ? t("platformAdmin") : t("skillPublisher");
@@ -2023,7 +2070,9 @@ function AdminPlatform({
           {...(collapsed ? {} : { openKeys })}
           onOpenChange={(keys) => setOpenKeys(keys)}
           onClick={({ key }) => {
-            const pathname = key === "/external-tools" && publicationAccess ? "/skills" : key;
+            const pathname =
+              showcase?.menuTargets[key] ??
+              (key === "/external-tools" && publicationAccess ? "/skills" : key);
             navigate({ pathname, search: location.search === "?setup=1" ? "?setup=1" : "" });
           }}
         />
@@ -2067,7 +2116,9 @@ function AdminPlatform({
               <option value="light">{t("themeLight")}</option>
               <option value="dark">{t("themeDark")}</option>
             </select>
-            {userAppEnabled ? (
+            {showcase ? (
+              showcase.headerActions
+            ) : userAppEnabled ? (
               <a
                 className="platform-workbench-link"
                 href={userAppHref()}
@@ -2113,7 +2164,7 @@ function AdminPlatform({
             )}
           </div>
         </Header>
-        <Content className="platform-content">
+        <PlatformContent showcase={showcase}>
           <AgentBreadcrumbTarget.Provider value={breadcrumbTarget}>
             <Routes>
               {controlAccess && (
@@ -2420,7 +2471,7 @@ function AdminPlatform({
               <Route path="*" element={<LegacyAdminRoute to={fallbackPath} />} />
             </Routes>
           </AgentBreadcrumbTarget.Provider>
-        </Content>
+        </PlatformContent>
       </Layout>
     </Layout>
   );
@@ -2435,6 +2486,7 @@ export function App({
   runScreeningApi,
   tenantApi,
   initialPath,
+  showcase,
 }: {
   readonly apiClient?: SkillAdminApiContract;
   readonly controlApi?: AdminControlApiContract;
@@ -2445,6 +2497,7 @@ export function App({
   readonly tenantApi?: Pick<IntegrationApi, "listTenants">;
   /** 仅用于注入客户端的内存路由（测试与嵌入）；真实管理台以浏览器地址为准。 */
   readonly initialPath?: string;
+  readonly showcase?: AdminShowcase;
 }) {
   const { t, locale } = useAdminCopy();
   const { configuration: branding } = useBranding();
@@ -2531,6 +2584,7 @@ export function App({
               <InstallationProgress />
             )}
           <AdminPlatform
+            {...(showcase === undefined ? {} : { showcase })}
             apiClient={apiClient ?? defaultApi}
             {...(controlApi === undefined ? {} : { controlApi })}
             runApi={runApi ?? defaultRunApi}
@@ -2541,7 +2595,9 @@ export function App({
             themeMode={themeMode}
             onChooseTheme={chooseTheme}
             themePreference={themePreference}
-            {...(apiClient === undefined && controlApi === undefined ? { onLogout: logout } : {})}
+            {...(apiClient === undefined && controlApi === undefined && showcase === undefined
+              ? { onLogout: logout }
+              : {})}
           />
         </QueryClientProvider>
       </AntApp>
@@ -2567,6 +2623,8 @@ export function App({
   return apiClient !== undefined || controlApi !== undefined ? (
     <MemoryRouter initialEntries={[initialPath ?? "/"]}>{platform}</MemoryRouter>
   ) : (
-    <BrowserRouter {...(basename === undefined ? {} : { basename })}>{platform}</BrowserRouter>
+    <BrowserRouter {...(basename === undefined ? {} : { basename })}>
+      <ShowcaseContext.Provider value={showcase}>{platform}</ShowcaseContext.Provider>
+    </BrowserRouter>
   );
 }

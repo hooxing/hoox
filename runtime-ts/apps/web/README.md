@@ -18,5 +18,6 @@ corepack pnpm --filter @hoox/web build --site-origin https://hoox.example.org \
 - `--privacy-url` 和 `--terms-url` 分别接受不含凭据的 HTTP(S) 链接；未配置的入口不显示。应用不提供隐私或条款正文。
 - 官网体验链接默认使用 `/app`、`/admin/`。用户端账号菜单和后台的用户端入口默认分别使用 `/admin/start` 和 `/app`。使用 `scripts/demo-static-server.mjs` 提供静态页面时，回环代理可通过 `X-Hoox-User-Origin` 和 `X-Hoox-Admin-Origin` 注入两个入口的 HTTP(S) origin，值只包含协议、主机和可选端口。代理应覆盖或清除客户端传入的同名头。Demo 在 hooxing.cv 系列域名配置两个应用子域名，备用域名使用同站路径。
 - 静态服务为 `/` 和 `/index.html` 提供 `index.html`，为 `/en/` 提供英文首页，按实际文件提供 `/landing-preview/` 下的文档和资源。`/app`、`/join` 及其他工作台页面路由（包括旧 OAuth 错误回调）进入带 `noindex` 的 `workspace.html`。`robots.txt` 使用 `text/plain`，`sitemap.xml` 使用 `application/xml`。Demo 静态服务已实现这些规则。
+- 构建另将免登录示例后台输出到 `admin-demo/`。静态服务以 `noindex` 提供 `/admin-demo/`，页面深链回退到其 `index.html`，缺失的资源返回 404，且不受用户端开关影响。
 - 构建为 `assets/` 下的模型、脚本和样式生成 Brotli 副本（`.br`）。静态服务在请求支持 `br` 时应返回副本，并带上原文件类型、`Content-Encoding: br` 和 `Vary: Accept-Encoding`。首页模型以 `.bin` 输出，类型是 `application/octet-stream`，因为 Cloudflare 默认不缓存 `.glb`。带哈希的资源可长期缓存。Demo 静态服务已实现这些规则。
 - Demo 回环代理通过 `X-Hoox-Mount: workspace` 或 `X-Hoox-Mount: admin` 选择根挂载。代理按域名覆盖或清除该头，并将两个子域名分别转发给对应应用。放在根路径的用户端使用 `/threads/<id>`、`/join` 与独立的安装清单地址，后台运行时以 `/` 为路由基路径。默认同站构建使用 `/app/threads/<id>`、`/join` 与 `/admin/`。两种挂载共用构建产物。登录、文件和事件流请求仍使用访问页面的 origin。

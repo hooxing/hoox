@@ -392,3 +392,32 @@ it("根挂载复用工作台与后台构建，保留同站入口与静态资源�
     },
   );
 });
+
+it("示例后台在用户端关闭时仍可访问，深链回退到自身外壳且不供收录", async () => {
+  await withStaticServer(
+    {
+      "index.html": "<!doctype html><title>Hoox</title>",
+      "workspace.html": "<!doctype html><title>Workspace</title>",
+      "admin-demo/index.html": "<!doctype html><title>Sample</title>",
+      "admin-demo/assets/app.js": "export {};",
+    },
+    async (origin) => {
+      const bare = await fetch(`${origin}/admin-demo?lang=en`, { redirect: "manual" });
+      expect(bare.status).toBe(308);
+      expect(bare.headers.get("location")).toBe("/admin-demo/?lang=en");
+      for (const path of ["/admin-demo/", "/admin-demo/runs/city-operations/run-deposit"]) {
+        const page = await fetch(`${origin}${path}`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+        expect(page.headers.get("cache-control")).toBe("no-cache");
+        expect(await page.text()).toContain("<title>Sample</title>");
+      }
+      const asset = await fetch(`${origin}/admin-demo/assets/app.js`);
+      expect(asset.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+      expect((await fetch(`${origin}/admin-demo/assets/missing.js`)).status).toBe(404);
+      for (const headers of [{ "x-hoox-mount": "workspace" }]) {
+        expect((await fetch(`${origin}/admin-demo/`, { headers })).status).toBe(404);
+      }
+    },
+  );
+});

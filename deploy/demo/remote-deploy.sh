@@ -38,7 +38,7 @@ if (( ${#bucket} < 3 || ${#bucket} > 63 )) ||
   exit 2
 fi
 case "$bucket" in
-  api|v1|app|admin|threads|join|assets|brand|licenses|trajectory)
+  api|v1|app|admin|admin-demo|threads|join|assets|brand|licenses|trajectory)
     echo "Demo 对象桶名称与保留路由冲突" >&2
     exit 2
     ;;

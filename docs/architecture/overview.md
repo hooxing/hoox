@@ -88,7 +88,7 @@ sequenceDiagram
 - **Thread 受理锁序**：创建 Run 和提交输入先锁 Thread，再锁 execution head。Thread 行锁串行化受理与归档，并允许持有 execution head 的 Worker 执行外键校验。
 - **执行事务**：Worker 先锁定功能策略，再在 Tenant RLS 事务内锁定 execution head 和队列条目。领取时复核队首、Run 与 Workspace，使用 READ COMMITTED 读取等待行锁期间提交的状态。续租使用受限专用连接预算、按数据库时钟提前打散调度，并可在同租户单次 RLS 事务内按稳定锁序小批判定每条 Run 的 token、epoch 与有效期（单项过期或取消仅该项失败，可配置回退为逐条续租）。取消经 `pg_notify` 唤醒 Worker 立即复核数据库事实并保留有界兜底。首个非空正文立即提交，后续连续文本增量按有界批次持久化，保留逐条序号。工具开始、轮次安全点与终态先排空缓冲。涉及外部效果、客户端等待或 Workspace 变更的写入保留各自的事务约束。
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
-- **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 将在途硬上限、PG 领取批量与租户维护并行度解耦，按恢复优先与租户轮转顺序、以每租户首轮公平预算加空闲额度借用（work-conserving）的方式并行领取不同 Tenant，后台维护并行度默认上限为 4。过期租约与待恢复的中断任务优先于普通新请求被重领；同 Tenant 的占槽事务仍串行复核 Thread 队首和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
+- **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 将在途硬上限、PG 领取批量与租户维护并行度解耦，按恢复优先与租户轮转顺序、以每租户首轮公平预算加空闲额度借用（work-conserving）的方式并行领取不同 Tenant，后台维护并行度默认上限为 4。过期租约与待恢复的中断任务优先于普通新请求被重领；同一用户在该 Tenant 内有等待中的后台试跑时，其排队不足 10 分钟的评测排到试跑之后，空出的名额先给试跑；超过 10 分钟的评测按就绪时间排序，不会被连续试跑饿死；同 Tenant 的占槽事务仍串行复核 Thread 队首和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
 - **Run 事件流**：SSE 每页重新验证当前凭据和代表关系。Run 状态、最新 Attempt 与事件页在同一租户快照读取，并复核 Thread 归属和成员资格。空闲流由通知驱动，仅按有界抖动间隔兜底补读，事件以持久序号续传。
 - **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。

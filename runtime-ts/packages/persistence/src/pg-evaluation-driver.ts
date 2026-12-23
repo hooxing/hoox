@@ -43,7 +43,8 @@ type ReviewUsage = {
 const USAGE_APPEND_TIMEOUT_MS = 1_000;
 const ARGUMENT_RETENTION_TIMEOUT_MS = 1_000;
 const EVIDENCE_TIMEOUT_MS = 15_000;
-const REVIEW_TIMEOUT_MS = 90_000;
+// 覆盖评审输出上限 8192 token 按实测最慢约 48 token/s 生成的耗时（约 171 秒）。
+const REVIEW_TIMEOUT_MS = 180_000;
 const REVIEW_SETTLEMENT_MARGIN_MS = 10_000;
 type ArgumentRetentionIssue = "backlog" | "delete_failed" | "commit_unknown";
 type WriteFailure = "write_failed" | "commit_unknown";

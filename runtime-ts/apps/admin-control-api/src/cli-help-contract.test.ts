@@ -18,7 +18,7 @@ async function readHelp(args: string[]) {
       },
     }),
   ).toBe(0);
-  return JSON.parse(output) as { help: string; operation?: string };
+  return JSON.parse(output) as { help: string; operation?: string; guide?: string };
 }
 
 it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验", async () => {
@@ -79,8 +79,7 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
       const args = line.trim().split(" ").slice(1, 3);
       const help = await readHelp(args);
       expect(help.help).toContain(`hoox ${args.join(" ")}`);
-      // 组合读取与批量文件命令的输入不对应单个操作的请求 Schema，由 CLI 测试覆盖。
-      if (line.includes(" -o ") || args[1] === "add-cases") continue;
+      if (line.includes(" -o ")) continue;
       // 带 --input 的命令给 JSON；其余给一行可照抄的 --query 写法，没有可传参数时不给示例。
       const json = help.help.indexOf("\n{");
       const example = (
@@ -106,7 +105,14 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
       const url = `/example/${index}`;
       if (body) {
         app.post(url, { schema: { body: inline(body) } }, async () => ({ ok: true }));
-        requests.push({ method: "POST", url, payload: example, line });
+        const payload =
+          args[1] === "add-cases"
+            ? {
+                expectedContentVersion: 1,
+                operations: [{ op: "add", value: { attachments: [], ...example } }],
+              }
+            : example;
+        requests.push({ method: "POST", url, payload, line });
         continue;
       }
       app.get(
@@ -146,6 +152,11 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
       expect((await readHelp(command.split(" "))).help).toContain("最长 2000 字");
     }
     const preview = await input("eval preview");
+    expect(await input("eval create")).toMatchObject({
+      reviewer: { model: {}, rubric: expect.any(String) },
+    });
+    const addCase = await input("eval add-cases");
+    expect((await readHelp(["guide", "eval"])).guide).toContain(JSON.stringify(addCase));
     expect(preview).not.toHaveProperty("repeats");
     expect(preview).not.toHaveProperty("caseIds");
     expect(Date.parse(String((await input("screening preview")).createdTo))).toBeGreaterThanOrEqual(

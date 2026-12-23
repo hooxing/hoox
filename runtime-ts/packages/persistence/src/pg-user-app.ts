@@ -5,7 +5,7 @@ import type {
   SaveUserAppRequest,
 } from "@hoox/protocol";
 import type { Pool, PoolClient } from "pg";
-import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { GenerationConflictError, mapPersistenceError, PersistenceError } from "./errors.js";
 import { withTransaction } from "./postgres.js";
 
 export class UserAppSettingsError extends Error {
@@ -84,7 +84,7 @@ export class PgUserAppRepository {
         return audit.response;
       }
       if (previous.generation !== input.expectedGeneration)
-        throw new PersistenceError("CONFLICT", "用户端设置代数已变化");
+        throw new GenerationConflictError(previous.generation);
       if (
         input.expectedRevisionId !== undefined &&
         target?.current_revision_id !== input.expectedRevisionId
@@ -141,7 +141,7 @@ export class PgUserAppRepository {
         await authorize(client, userId);
         const settings = await readSettings(client);
         if (settings.generation !== expectedGeneration)
-          throw new PersistenceError("CONFLICT", "用户端设置代数已变化");
+          throw new GenerationConflictError(settings.generation);
         const {
           rows: [target],
         } = await client.query<{ current_revision_id: string }>(

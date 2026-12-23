@@ -198,6 +198,26 @@ export async function runCli(
     let yaml: string | undefined;
     if (options.command !== "pull") {
       yaml = await readFile(options.target, AGENT_CONFIGURATION_MAX_BYTES, read);
+      if (/^\s*\{/u.test(yaml)) {
+        const request = (() => {
+          try {
+            return JSON.parse(yaml) as unknown;
+          } catch {
+            return undefined;
+          }
+        })();
+        if (
+          request &&
+          typeof request === "object" &&
+          "revisionId" in request &&
+          "content" in request
+        )
+          throw new CliError(
+            "validation",
+            "INVALID_CONFIGURATION",
+            "validate 和 push 接收 Agent 配置 YAML。请求 JSON 请用 hoox agent create --input 或 hoox agent save --input。",
+          );
+      }
       if (options.command === "validate" && !options.remote) {
         parseAgentConfiguration(yaml);
         emit({ valid: true, source: "local" }, "本地结构校验通过（未联网，未校验远程引用）");

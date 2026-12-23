@@ -3,6 +3,7 @@
 export type { AgentDefinitionRepositoryPort } from "../agent-definition-port.js";
 export * from "../cancel-run.js";
 export {
+  GenerationConflictError,
   isPgUniqueViolation,
   mapPersistenceError,
   PersistenceError,

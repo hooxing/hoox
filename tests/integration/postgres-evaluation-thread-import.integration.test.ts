@@ -2998,7 +2998,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     }
     let sent = 0;
     let prepared = 0;
-    let mode: "valid" | "before_settlement" | "before_reservation" = "valid";
+    let mode: "valid" | "before_settlement" | "before_reservation" | "invalid_review" = "valid";
     const scrubReplayAudit = (batchId: string) =>
       administrator.query(
         `UPDATE "${schema}".admin_run_content_access_audits
@@ -3032,11 +3032,27 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
             [`eval_review_${mode}_${suffix}`],
           );
           expect(reservation.rows).toEqual([{ lease_extended: true }]);
+          const batchId = `eval_review_${mode}_${suffix}`;
+          const inProgress = await repo.getBatch(admin1UserId, suiteId, batchId);
+          expect(inProgress).toMatchObject({ status: "running", passedCases: 0, unknownCases: 0 });
+          expect(inProgress).not.toHaveProperty("finishedAt");
+          expect(
+            await repo.getMatrix(operatorUserId, suiteId, { batchIds: batchId }),
+          ).toMatchObject({
+            columns: [{ batchId, status: "running" }],
+            rows: [{ cells: [{ batchId, outcome: "running" }] }],
+          });
+          if (mode === "invalid_review") return { reasonCode: "review_format_invalid" };
           return { score: 0.95, reason: reviewReason, inputTokens: 20, outputTokens: 8 };
         };
       },
     );
-    for (const state of ["valid", "before_settlement", "before_reservation"] as const) {
+    for (const state of [
+      "valid",
+      "before_settlement",
+      "before_reservation",
+      "invalid_review",
+    ] as const) {
       mode = state;
       const id = `eval_review_${state}_${suffix}`;
       await repo.startRun(admin1UserId, {
@@ -3065,6 +3081,16 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         expect(detail?.run).toMatchObject(expectedBatch);
         expect(await repo.getBatch(admin1UserId, suiteId, id)).toMatchObject(expectedBatch);
         expect(detail?.results[0]).toMatchObject({ outcome: "unknown" });
+        if (mode === "invalid_review") {
+          expect(detail?.results[0]?.assertionResults).toMatchObject([
+            { reason: "评审模型返回格式无效" },
+          ]);
+          expect(await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).toMatchObject({
+            columns: [{ batchId: id, ...expectedBatch }],
+            rows: [{ cells: [{ batchId: id, outcome: "unknown" }] }],
+          });
+          continue;
+        }
         expect(sent).toBe(1);
         // 历史批次仍可按已完成筛选，套件摘要保留空通过率。
         await administrator.query(
@@ -3105,9 +3131,12 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           },
         },
       });
-      expect(
-        (await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).rows[0],
-      ).toMatchObject({ name: "[已脱敏导入用例]" });
+      expect(await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).toMatchObject({
+        columns: [{ batchId: id, status: "completed", passedCases: 1 }],
+        rows: [
+          { name: "[已脱敏导入用例]", cells: [{ batchId: id, outcome: "passed", score: 0.95 }] },
+        ],
+      });
       const direct = await withTransaction(control, async (client) => {
         await client.query("SELECT set_config('app.user_id',$1,true)", [admin2UserId]);
         return client.query(
@@ -3152,8 +3181,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         await setAdminRole("admin");
       }
     }
-    expect(prepared).toBe(2);
-    expect(sent).toBe(1);
+    expect(prepared).toBe(3);
+    expect(sent).toBe(2);
   });
 
   it("0041 拒绝用例及任一历史快照中的新版断言；回退失败保留数据和 ACL", async () => {
@@ -5301,13 +5330,22 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     expect(data).toMatchObject({ status: "published", generation: f.generation + 1 });
     expect(data).not.toHaveProperty("evaluationGateWarnings");
     expect((await publish()).json().data).toEqual(data);
-    for (const response of [
-      await publish("stale-generation"),
-      await publish(key, data.generation),
-    ]) {
-      expect(response.statusCode).toBe(409);
-      expect(response.json().error.code).toBe("CONFLICT");
-    }
+    const stale = await publish("stale-generation");
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({
+      error: { code: "CONFLICT" },
+      validationErrors: [
+        {
+          path: "/expectedGeneration",
+          code: "STALE_GENERATION",
+          message: expect.stringContaining(String(data.generation)),
+        },
+      ],
+    });
+    const reusedKey = await publish(key, data.generation);
+    expect(reusedKey.statusCode).toBe(409);
+    expect(reusedKey.json()).toMatchObject({ error: { code: "CONFLICT" } });
+    expect(reusedKey.json()).not.toHaveProperty("validationErrors");
 
     await f.database((client) =>
       client.query(`UPDATE agent_definition_commands SET response=$2 WHERE idempotency_key=$1`, [

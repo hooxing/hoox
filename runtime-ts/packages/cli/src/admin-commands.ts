@@ -8,9 +8,9 @@ import {
   unknownFieldMessage,
 } from "@hoox/protocol";
 import { adminQueryFields, type HooxAdminClient } from "@hoox/sdk/admin";
-import { adminInputExamples } from "./admin-input-examples.js";
+import { adminInputExamples, evaluationCaseExample } from "./admin-input-examples.js";
 import { controlOrigin, invalidResponse, record } from "./client.js";
-import { commandDocs } from "./command-docs.js";
+import { commandDocs, userAppStatusGrant } from "./command-docs.js";
 import { CliError, type FieldError } from "./errors.js";
 import {
   type diagnoseEntryRejection,
@@ -19,7 +19,7 @@ import {
   isTransientGatewayError,
   type ResilientAdminClient,
 } from "./gateway.js";
-import { missingGrants } from "./grants.js";
+import { delegatedGrantLabels, missingGrants } from "./grants.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { collectTrace, type TraceSource } from "./trace.js";
 import { readValidationArtifact } from "./validation-artifacts.js";
@@ -136,6 +136,7 @@ const table = {
   "eval suites": { operation: "listEvaluationSuites" },
   "eval reviewer-models": { operation: "listEvaluationReviewerModels", query: [] },
   "eval create": { operation: "createEvaluationSuite", body: true },
+  "eval update": { operation: "updateEvaluationSuite", paths: ["suiteId"], body: true },
   "eval cases": { operation: "listEvaluationCases", paths: ["suiteId"], privateOutput: true },
   "eval add-cases": {
     operation: "updateEvaluationCases",
@@ -276,7 +277,7 @@ function requiredPermission(command: Command) {
 function example(name: string, command: Command, names: readonly string[]) {
   if (command.trace) return "";
   if (command.addCases)
-    return `用例文件示例（JSONL，每行一条）\n{"name":"结束时间早于开始时间","inputText":"维护从今晚 23:00 到 22:30。请写通知。","assertions":[{"kind":"text_contains","value":"确认"}]}\n`;
+    return `用例文件示例（JSONL，每行一条）\n${JSON.stringify(evaluationCaseExample)}\n`;
   const input = adminInputExamples[command.operation];
   if (command.body) return `请求 JSON 示例\n${JSON.stringify(input ?? {}, null, 2)}\n`;
   // 不带 --input 的命令只接受 --query；没有可照抄的参数时不给示例。
@@ -622,10 +623,38 @@ export async function runAdminCommand(
         throw new CliError(
           "authentication",
           details.code,
-          `当前登录缺少授权${missing.map((label) => `「${label}」`).join("和")}。请重新运行 hoox login，在授权页勾选后再试。`,
+          `当前登录缺少授权${missing.map((label) => `「${label}」`).join("和")}。${options.command.operation === "getUserAppSettings" ? userAppStatusGrant : ""}请重新运行 hoox login，在授权页勾选后再试。`,
           [],
           { retryable: false, nextOperation: "hoox login" },
         );
+    }
+    const stale = details.fields?.find(
+      (field) => field.path === "/expectedGeneration" && field.code === "STALE_GENERATION",
+    );
+    if (details.status === 409 && stale) {
+      const command = options.command.operation;
+      const refresh =
+        command === "createAgent"
+          ? "新建 Agent 时填 0"
+          : command === "previewUserAppBinding"
+            ? "用 hoox user-app status 查看 generation"
+            : command === "saveUserAppFeatures"
+              ? "用 hoox user-app features 查看 generation"
+              : options.path.draftId
+                ? "用 hoox catalog tools 查看该草稿的 generation"
+                : `用 hoox agent revisions ${options.path.definitionId} 查看 definition.generation`;
+      throw new CliError(
+        "validation",
+        details.code,
+        `${stale.message}。${refresh}。`,
+        details.fields,
+        {
+          retryable: false,
+          nextOperation: refresh,
+          ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+          ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
+        },
+      );
     }
     if (artifacts && details.status === 404) {
       throw new CliError(
@@ -649,7 +678,9 @@ export async function runAdminCommand(
     const message =
       details.status === 401
         ? "后台凭据无效、已过期或已撤销。请重新运行 hoox login，如果使用手动令牌，请提供新令牌。"
-        : error.message;
+        : details.status === 403 && options.command.operation === "getUserAppSettings"
+          ? userAppStatusGrant
+          : error.message;
     throw new CliError(kind, details.code, message, details.fields, {
       retryable: details.retryable,
       ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
@@ -664,6 +695,10 @@ const userSpaceHint =
 
 /** 结果合法但为空时，说明最可能的原因和下一步。 */
 function emptyResultHint(operation: Operation, data: Record<string, unknown>, body?: object) {
+  if (operation === "declineAgentRevision" && data.outcome === "not_published")
+    return {
+      hint: "已记录不发布的决定。用 hoox agent revisions 查看该草稿的 publicationDecision。",
+    };
   const filtered = body !== undefined && "tenantId" in body;
   if (
     operation === "listUserAppRuns" &&
@@ -724,7 +759,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
       hints.push(
         userApp
           ? "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。tenantId 应取自 hoox user-runs list（不带 tenantId 查询）回执里的运行，而不是开发者自己的空间；也可放宽时间范围或调整 Agent 筛选。"
-          : "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening preview 筛查终端用户真实对话。",
+          : `当前条件下匹配数为 0。请放宽时间范围或调整 Agent 筛选。筛查终端用户真实对话请用 hoox user-screening preview，需要单独授权「${delegatedGrantLabels["user-app-runs:read"]}」。`,
       );
     }
     if (data.credentialConfigured === false) {
@@ -740,7 +775,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
       return {
         hint: userApp
           ? "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。tenantId 应取自 hoox user-runs list（不带 tenantId 查询）回执里的运行，而不是开发者自己的空间；也可放宽时间范围或调整 Agent 筛选。"
-          : "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening start 筛查终端用户真实对话。",
+          : `本次批次匹配数为 0。请放宽时间范围或调整 Agent 筛选。筛查终端用户真实对话请用 hoox user-screening start，需要单独授权「${delegatedGrantLabels["user-app-runs:read"]}」。`,
       };
     }
     return {};

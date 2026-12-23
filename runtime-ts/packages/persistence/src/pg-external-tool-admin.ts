@@ -18,7 +18,12 @@ import {
   validateExternalToolVersion,
 } from "@hoox/domain";
 import type { QueryResultRow } from "pg";
-import { coercedPgErrorCode, mapPersistenceError, pgUniqueViolationCode } from "./errors.js";
+import {
+  coercedPgErrorCode,
+  GenerationConflictError,
+  mapPersistenceError,
+  pgUniqueViolationCode,
+} from "./errors.js";
 import type {
   ExternalToolCredentialCipher,
   ExternalToolDraftCredentialCipher,
@@ -193,7 +198,7 @@ async function requireDraft(
   const draft = await readDraft(client, draftId, lock);
   if (!draft) throw new ExternalToolAdminError("NOT_FOUND", "外部工具草稿不存在");
   if (Number(draft.generation) !== expectedGeneration)
-    throw new ExternalToolAdminError("CONFLICT", "草稿已被更新，请刷新后重试");
+    throw new GenerationConflictError(draft.generation);
   return draft;
 }
 

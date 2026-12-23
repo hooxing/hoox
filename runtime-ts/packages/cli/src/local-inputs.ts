@@ -1,7 +1,8 @@
+import { adminCliInputErrors } from "@hoox/protocol";
 import type { HooxAdminClient } from "@hoox/sdk/admin";
 import { readCliDirectory } from "@hoox/tool-router/cli-files";
 import { record } from "./client.js";
-import { CliError } from "./errors.js";
+import { CliError, type FieldError } from "./errors.js";
 
 // 协议规定单次最多 100 项操作，后台请求体上限为 128 KiB。
 export const caseBatchLimits = { count: 100, bytes: 120_000 } as const;
@@ -48,31 +49,38 @@ export async function skillDirectoryFiles(directory: string) {
   };
 }
 
-function parseCases(text: string): Record<string, unknown>[] {
-  let values: unknown[];
+type CaseInput = { path: string; value: Record<string, unknown> };
+
+function parseCases(text: string): CaseInput[] {
+  let values: { path: string; value: unknown }[];
   try {
     values = text.trimStart().startsWith("[")
-      ? (JSON.parse(text) as unknown[])
-      : text
-          .split("\n")
-          .filter((line) => line.trim())
-          .map((line) => JSON.parse(line) as unknown);
-  } catch {
+      ? (JSON.parse(text) as unknown[]).map((value, index) => ({ path: `/${index}`, value }))
+      : text.split("\n").flatMap((line, index) => {
+          if (!line.trim()) return [];
+          try {
+            return [{ path: `/lines/${index + 1}`, value: JSON.parse(line) as unknown }];
+          } catch {
+            return invalid(`第 ${index + 1} 行须为有效 JSON`);
+          }
+        });
+  } catch (error) {
+    if (error instanceof CliError) throw error;
     return invalid("用例文件须为 JSON 数组，或每行一个 JSON 对象");
   }
   if (!values.length) invalid("用例文件是空的");
-  return values.map((value, index) => {
+  return values.map(({ path, value }, index) => {
     if (!value || typeof value !== "object" || Array.isArray(value))
       invalid(`第 ${index + 1} 条用例须为 JSON 对象`);
-    return { attachments: [], ...(value as Record<string, unknown>) };
+    return { path, value: { attachments: [], ...(value as Record<string, unknown>) } };
   });
 }
 
-function batches(cases: readonly Record<string, unknown>[]) {
-  const result: Record<string, unknown>[][] = [];
+function batches(cases: readonly CaseInput[]) {
+  const result: CaseInput[][] = [];
   let size = 0;
-  for (const [index, value] of cases.entries()) {
-    const bytes = Buffer.byteLength(JSON.stringify({ op: "add", value }), "utf8") + 1;
+  for (const [index, item] of cases.entries()) {
+    const bytes = Buffer.byteLength(JSON.stringify({ op: "add", value: item.value }), "utf8") + 1;
     if (bytes > caseBatchLimits.bytes)
       invalid(`第 ${index + 1} 条用例超过单次请求大小上限，请缩短内容`);
     const current = result.at(-1);
@@ -81,18 +89,38 @@ function batches(cases: readonly Record<string, unknown>[]) {
       current.length === caseBatchLimits.count ||
       size + bytes > caseBatchLimits.bytes
     ) {
-      result.push([value]);
+      result.push([item]);
       size = bytes;
     } else {
-      current.push(value);
+      current.push(item);
       size += bytes;
     }
   }
   return result;
 }
 
+function sourceFields(fields: readonly FieldError[], group: readonly CaseInput[]) {
+  return fields.map((field) => {
+    const match = /^\/operations\/(\d+)(?:\/value)?(?=\/|$)/u.exec(field.path);
+    const source = match && group[Number(match[1])];
+    return source ? { ...field, path: source.path + field.path.slice(match[0].length) } : field;
+  });
+}
+
 export async function addCases(client: HooxAdminClient, suiteId: string, text: string) {
   const groups = batches(parseCases(text));
+  for (const group of groups) {
+    const fields = adminCliInputErrors("updateEvaluationCases", {
+      operations: group.map(({ value }) => ({ op: "add", value })),
+    });
+    if (fields.length)
+      throw new CliError(
+        "validation",
+        "INVALID_CONFIGURATION",
+        "用例文件含无效字段",
+        sourceFields(fields, group),
+      );
+  }
   const call = async (operation: string, body?: object) =>
     record(
       record(
@@ -113,7 +141,7 @@ export async function addCases(client: HooxAdminClient, suiteId: string, text: s
     try {
       const data = await call("updateEvaluationCases", {
         expectedContentVersion: contentVersion,
-        operations: group.map((value) => ({ op: "add", value })),
+        operations: group.map(({ value }) => ({ op: "add", value })),
       });
       contentVersion = data.contentVersion as number;
       caseIds.push(...(data.changedCaseIds as unknown[]));
@@ -122,6 +150,13 @@ export async function addCases(client: HooxAdminClient, suiteId: string, text: s
       // 已提交的批次不会回滚；告诉调用方从哪一条接着传。
       if (error instanceof Error && added)
         error.message = `${error.message}。前 ${added} 条已添加（用例集版本 ${contentVersion}），请从第 ${added + 1} 条起另存文件后重试`;
+      if (
+        error instanceof Error &&
+        error.name === "HooxError" &&
+        "fields" in error &&
+        Array.isArray(error.fields)
+      )
+        error.fields = sourceFields(error.fields as FieldError[], group);
       throw error;
     }
   }

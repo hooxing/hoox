@@ -17,6 +17,20 @@ const byRunIds =
 const screeningScope =
   "tenantId（取自 hoox catalog workspaces）、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
 const screeningFields = `${screeningScope}${byRunIds}`;
+export const userAppStatusGrant =
+  "查看绑定也需要 user-app:write，因为状态和 generation 用于申请入口切换。";
+const reviewerConfig =
+  "模型评分标准写在 reviewer.rubric；reviewer.model 从 hoox eval reviewer-models 复制完整引用。";
+export const assertionFields = [
+  "每个断言按 kind 填字段：",
+  "  text_contains：value；可选 negate",
+  "  text_regex：pattern（RE2）；可选 negate",
+  "  tool_called：toolName；可选 negate",
+  "  tool_called_args：toolName、expectedArgs（对象）",
+  "  artifact_exists：可选 name、type",
+  "  model_score：minimumScore（0–1）",
+  "negate: true 取反。" + reviewerConfig,
+].join("\n");
 
 export const commandDocs: Record<CommandName, CommandDoc> = {
   "auth status": {
@@ -67,6 +81,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "user-app status": {
     summary: "查看用户端当前绑定的 Agent",
+    fields: userAppStatusGrant,
     next: "hoox user-app bind <definitionId>",
   },
   "user-app bind": {
@@ -98,11 +113,13 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   "agent create": {
     summary: "新建 Agent 与首个草稿版本",
     fields:
-      "content 含提示词、推荐问题、模型、工具与 Skill。versionNotes 可选，写这版改了什么，最长 2000 字。",
+      "expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。versionNotes 可选，写这版改了什么，最长 2000 字。",
     next: "hoox playground start 试跑草稿。",
   },
   "agent revisions": {
-    summary: "查看版本历史、当前线上版本和发布原因",
+    summary: "查看版本历史、当前线上版本和发布决定",
+    fields:
+      "publicationDecision.outcome 为 not_published 表示已记录不发布的决定，版本状态仍为 draft。",
     next: "hoox agent revision <definitionId> <revisionId>",
   },
   "agent revision": { summary: "读取一个版本的完整配置", next: "修改后 hoox agent save。" },
@@ -124,7 +141,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   "agent decline": {
     summary: "记录草稿不发布及原因",
     fields: generation,
-    next: "修改后追加新草稿。",
+    next: "回执 outcome 为 not_published。用 hoox agent revisions 查看该草稿的 publicationDecision。",
   },
   "agent restore": { summary: "恢复已停用的 Agent", fields: generation },
   "playground start": {
@@ -140,12 +157,20 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
     summary: "列出可用于模型评分的评审模型",
     next: "把完整对象写进评测集的 reviewer.model。",
   },
-  "eval create": { summary: "新建评测集", next: "hoox eval add-cases <suiteId>" },
+  "eval create": {
+    summary: "新建评测集",
+    fields: `reviewer 可选，可用 hoox eval update 修改。示例中的模型引用需换成当前目录中的值。\n${assertionFields}`,
+    next: "hoox eval add-cases <suiteId>",
+  },
+  "eval update": {
+    summary: "修改评测集名称、说明或评审设置",
+    fields: `expectedContentVersion 取自 eval suites。changes 只传要修改的字段，reviewer 设为 null 可清除评审设置。${reviewerConfig}修改仅用于随后发起的批次。`,
+    next: "hoox eval preview <suiteId>",
+  },
   "eval cases": { summary: "列出评测用例", next: "hoox eval preview <suiteId>" },
   "eval add-cases": {
     summary: "从一个文件批量添加用例",
-    fields:
-      "--input 是 JSON 数组或 JSONL，每条含 name、inputText、assertions，可选 attachments。超过单次上限时自动分批，已提交的批次不回滚。",
+    fields: `--input 是 JSON 数组或 JSONL，每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n${assertionFields}`,
     next: "hoox eval preview <suiteId>",
   },
   "eval save-cases": {
@@ -155,6 +180,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
       '  新增 {"op":"add","value":{"name":"…","inputText":"…","attachments":[],"assertions":[{"kind":"text_contains","value":"确认"}]}}',
       '  修改 {"op":"update","caseId":"case_example","changes":{"inputText":"…"}}，changes 只写要改的字段，assertions 整组替换',
       '  停用 {"op":"retire","caseId":"case_example"}',
+      assertionFields,
     ].join("\n"),
     next: "只新增时用 hoox eval add-cases 更简单。",
   },
@@ -170,7 +196,11 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
       "expectedContentVersion 取自 eval suites 的 contentVersion。targets 指定版本；可加 repeats 设每题次数、caseIds（取自 eval cases）只跑部分用例。",
     next: "hoox eval status <suiteId> <batchId> --wait",
   },
-  "eval status": { summary: "查看评测批次状态", next: "hoox eval results <suiteId>" },
+  "eval status": {
+    summary: "查看评测批次状态",
+    fields: "completed 表示所有用例已结算，unknown 是已结算但无法判定。--wait 只等待指定批次。",
+    next: "hoox eval results <suiteId> --query batchIds=<batchId>",
+  },
   "eval batches": {
     summary: "翻查历史批次",
     next: "hoox eval results <suiteId> --query batchIds=a,b",

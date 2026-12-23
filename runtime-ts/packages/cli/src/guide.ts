@@ -41,11 +41,14 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
   eval: {
     title: "建评测集并运行",
     body: `## 建评测集并运行
-1. hoox eval create --input suite.json。要用模型评分，先 hoox eval reviewer-models。
-2. 把场景写成 cases.jsonl（每行 name、inputText、assertions），hoox eval add-cases <suiteId> --input cases.jsonl
+1. hoox eval create --input suite.json（见 --help 的完整示例）。模型用 hoox eval reviewer-models 选取，已有套件用 hoox eval update 修改。
+2. hoox eval add-cases <suiteId> --input cases.jsonl 或用 hoox eval save-cases 修改。cases.jsonl 示例：
+${JSON.stringify(evaluationCaseExample)}
+${assertionFields}
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
    preview 的 estimate 要有同版本用例集上的完整历史批次才给出，首次运行为 null。
-4. hoox eval status <suiteId> <batchId> --wait → hoox eval results <suiteId>
+4. 对回执的每个 batchId 执行 hoox eval status <suiteId> <batchId> --wait；completed 可包含已结算的 unknown。
+   用 hoox eval results <suiteId> --query batchIds=<逗号分隔的批次ID> 比较同一批次集合。
 5. 失败的题：hoox eval trace <suiteId> <batchId> <caseId> -o case.json
 6. 核验产出时从用例详情取得 Run ID，按 hoox guide test 的交付文件步骤下载。`,
   },
@@ -53,11 +56,12 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
     title: "按结果改进并发布",
     body: `## 按结果改进并发布
 1. 从 trace 判断原因：提示词、模型、工具、Skill 还是输入本身。
-2. hoox agent save <definitionId> --input revision.json 追加草稿（expectedGeneration 用最新值）。
+2. hoox agent save <definitionId> --input revision.json 追加草稿（expectedGeneration 取自 agent revisions 的 definition.generation）。
    回执的 definitionGeneration 是保存后的新值，发布时直接用。
 3. 用同一评测集跑新旧两个版本再比较；波动的题设 repeats。
 4. 通过后 hoox agent publish <definitionId> <revisionId> --input publish.json（reason 写明依据）。
-   不发布时 hoox agent decline 记录原因；需要回退时 hoox agent rollback。
+   hoox agent decline 记录不发布的原因，agent revisions 的 publicationDecision 显示 not_published。
+   需要回退时用 hoox agent rollback。
 5. 用户端入口切换返回 confirmationUrl，交给开发者确认。`,
   },
   screening: {
@@ -69,7 +73,7 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
    用户端先用 hoox user-runs list（不带 tenantId）查运行；每位终端用户有自己的空间，
    user-screening 每批只限一个空间，tenantId 取自该回执。
    筛查只统计所选空间内用户的真实对话（normal、api 的已结束运行），试跑和评测不计入。
-   匹配数为 0 时按 hint 换空间（hoox catalog workspaces）或放宽时间；指定的 runIds 含试跑或评测时，
+   匹配数为 0 时可放宽时间范围或调整 Agent 筛选；指定的 runIds 含试跑或评测时，
    preview 在 data.excludedRuns 列出因来源不支持而被排除的运行，start 返回 UNSUPPORTED_RUN_ORIGIN 字段错误。
    credentialConfigured 为 false 表示未配置 Decision API Key，只能做规则筛查；
    请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。密钥不经过命令行。
@@ -107,3 +111,5 @@ ${links}
       .join("\n\n")}\n\n${links}\n`;
   return Object.hasOwn(guideTopics, topic) ? `${guideTopics[topic]?.body}\n` : undefined;
 }
+import { evaluationCaseExample } from "./admin-input-examples.js";
+import { assertionFields } from "./command-docs.js";

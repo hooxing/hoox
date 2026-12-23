@@ -1,4 +1,8 @@
-import { EvaluationCasesUpdateSchema } from "./admin-evaluation-redesign.js";
+import { Value } from "@sinclair/typebox/value";
+import {
+  EvaluationCasesUpdateSchema,
+  EvaluationRedesignAssertionSchema,
+} from "./admin-evaluation-redesign.js";
 import { declaredFields, unknownFieldMessage } from "./validation-hints.js";
 
 type FieldIssue = { path: string; code: string; message: string };
@@ -21,7 +25,49 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** 只检查操作名和字段名，取值仍由服务端校验。 */
+function assertionIssues(assertions: unknown[], base: string): FieldIssue[] {
+  const issues: FieldIssue[] = [];
+  const branches = EvaluationRedesignAssertionSchema.anyOf;
+  for (const [index, value] of assertions.entries()) {
+    if (issues.length >= 30) break;
+    const path = `${base}/${index}`;
+    const assertion = object(value);
+    if (!assertion) {
+      issues.push({ path, code: "INVALID_VALUE", message: "断言须为 JSON 对象" });
+      continue;
+    }
+    const branch = branches.find((item) => item.properties.kind.const === assertion.kind);
+    if (!branch) {
+      issues.push({
+        path: `${path}/kind`,
+        code: "INVALID_VALUE",
+        message: `可用断言类型：${branches.map((item) => item.properties.kind.const).join("、")}`,
+      });
+      continue;
+    }
+    const fields = new Set<string>();
+    for (const error of Value.Errors(branch, assertion)) {
+      if (fields.has(error.path)) continue;
+      fields.add(error.path);
+      const required = error.message === "Expected required property";
+      const unknown = error.message === "Unexpected property";
+      issues.push({
+        path: path + error.path,
+        code: required ? "REQUIRED" : unknown ? "UNKNOWN_FIELD" : "INVALID_VALUE",
+        message: unknown
+          ? unknownFieldMessage(error.path.slice(1), Object.keys(branch.properties))
+          : error.path === "/minimumScore"
+            ? "model_score 的 minimumScore 须为 0–1 的数字"
+            : required
+              ? "缺少必填项"
+              : "字段值无效",
+      });
+      if (issues.length >= 30) break;
+    }
+  }
+  return issues;
+}
+
 export function evaluationCaseInputErrors(input: unknown): FieldIssue[] {
   const operations = object(input)?.operations;
   if (!Array.isArray(operations)) return [];
@@ -65,6 +111,8 @@ export function evaluationCaseInputErrors(input: unknown): FieldIssue[] {
           code: "UNKNOWN_FIELD",
           message: unknownFieldMessage(key, known),
         });
+    if (Array.isArray(nested.assertions))
+      issues.push(...assertionIssues(nested.assertions, `${base}/${nestedKey}/assertions`));
   }
   return issues.slice(0, 30);
 }

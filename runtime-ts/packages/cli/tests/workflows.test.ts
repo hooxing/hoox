@@ -18,12 +18,13 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-async function run(args: string[], fetcher: typeof fetch) {
+async function run(args: string[], fetcher: typeof fetch, sleep?: (ms: number) => Promise<void>) {
   let stdout = "";
   let stderr = "";
   const code = await runCli(args, {
     env,
     fetcher,
+    ...(sleep ? { sleep } : {}),
     stdout: (text) => {
       stdout += text;
     },
@@ -165,6 +166,56 @@ describe("trace 导出", () => {
 });
 
 describe("本地输入", () => {
+  it("validate 识别 agent create 的请求 JSON", async () => {
+    const file = join(directory, "create.json");
+    await writeFile(
+      file,
+      JSON.stringify({ id: "agent_example", revisionId: "rev_example", content: {} }),
+    );
+    const fetcher = vi.fn<typeof fetch>();
+    const result = await run(["validate", file, "--json"], fetcher);
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout).error.message).toContain("hoox agent create --input");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("add-cases 用输入位置报告匹配分支的错误，JSONL=%s", async (jsonl) => {
+    const file = join(directory, "cases");
+    const first = { name: "首题", inputText: "输入", assertions: [] };
+    const bad = {
+      ...first,
+      assertions: [
+        { kind: "text_contains", value: "确认" },
+        { kind: "model_score", minimumScore: 4 },
+        { kind: "unknown_kind", value: "确认" },
+      ],
+    };
+    await writeFile(
+      file,
+      jsonl ? `${JSON.stringify(first)}\n\n${JSON.stringify(bad)}\n` : JSON.stringify([first, bad]),
+    );
+    const fetcher = vi.fn<typeof fetch>();
+    const result = await run(
+      ["eval", "add-cases", "suite_example", "--input", file, "--json"],
+      fetcher,
+    );
+    const prefix = jsonl ? "/lines/3" : "/1";
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout).error.errors).toEqual([
+      {
+        path: `${prefix}/assertions/1/minimumScore`,
+        code: "INVALID_VALUE",
+        message: "model_score 的 minimumScore 须为 0–1 的数字",
+      },
+      {
+        path: `${prefix}/assertions/2/kind`,
+        code: "INVALID_VALUE",
+        message: expect.stringContaining("text_regex"),
+      },
+    ]);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("按单次上限分批添加用例，中途失败时说明从哪里接着传", async () => {
     const file = join(directory, "cases.jsonl");
     const line = JSON.stringify({ name: "用例", inputText: "输入", assertions: [] });
@@ -176,7 +227,19 @@ describe("本地输入", () => {
       const { operations, expectedContentVersion } = JSON.parse(String(init?.body));
       expect(expectedContentVersion).toBe(version);
       if (sizes.length === 2)
-        return Response.json({ error: { code: "CONFLICT" } }, { status: 409 });
+        return Response.json(
+          {
+            error: { code: "INVALID_REQUEST" },
+            validationErrors: [
+              {
+                path: "/operations/0/value/assertions/0/pattern",
+                code: "REGEX_INVALID",
+                message: "无效正则",
+              },
+            ],
+          },
+          { status: 400 },
+        );
       sizes.push(operations.length);
       version += 1;
       return envelope({ contentVersion: version, changedCaseIds: operations.map(() => "case") });
@@ -188,6 +251,7 @@ describe("本地输入", () => {
     expect(sizes).toEqual([100, 100]);
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stdout).error.message).toContain("从第 201 条起");
+    expect(JSON.parse(result.stdout).error.errors[0].path).toBe("/lines/201/assertions/0/pattern");
   });
 
   it("从 Skill 目录组装文件，跳过隐藏文件，拒绝符号链接", async () => {
@@ -227,6 +291,71 @@ describe("本地输入", () => {
 });
 
 describe("说明与提示", () => {
+  it.each(["completed", "cancelled"])("评测等待在评分期间继续，在 %s 收尾", async (status) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(envelope({ status: "running", unknownCases: 0 }))
+      .mockResolvedValueOnce(envelope({ status, unknownCases: status === "completed" ? 1 : 0 }));
+    const sleep = vi.fn(async () => {});
+    const result = await run(
+      ["eval", "status", "suite_example", "batch_example", "--wait", "--json"],
+      fetcher,
+      sleep,
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).data.status).toBe(status);
+    expect(sleep).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["save", "publish", "rollback", "decline", "restore"])(
+    "agent %s 指出过期代数和查询方式",
+    async (command) => {
+      const file = join(directory, "write.json");
+      await writeFile(file, '{"expectedGeneration":2}');
+      const result = await run(
+        [
+          "agent",
+          command,
+          "agent_example",
+          ...(["save", "restore"].includes(command) ? [] : ["rev_example"]),
+          "--input",
+          file,
+          "--json",
+        ],
+        vi.fn<typeof fetch>(async () =>
+          Response.json(
+            {
+              error: { code: "CONFLICT" },
+              validationErrors: [
+                {
+                  path: "/expectedGeneration",
+                  code: "STALE_GENERATION",
+                  message: "expectedGeneration 已过期，当前 generation 为 3",
+                },
+              ],
+            },
+            { status: 409 },
+          ),
+        ),
+      );
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stdout).error.message).toContain(
+        "当前 generation 为 3。用 hoox agent revisions agent_example",
+      );
+    },
+  );
+
+  it("decline 回执指出不发布决定在版本历史中的字段", async () => {
+    const file = join(directory, "decline.json");
+    await writeFile(file, '{"expectedGeneration":2,"reason":"补充用例"}');
+    const result = await run(
+      ["agent", "decline", "agent_example", "rev_example", "--input", file, "--json"],
+      vi.fn<typeof fetch>(async () => envelope({ outcome: "not_published" })),
+    );
+    expect(JSON.parse(result.stdout).hint).toContain("publicationDecision");
+  });
+
   it.each([
     [500, true],
     [403, false],
@@ -274,8 +403,9 @@ describe("说明与提示", () => {
       ),
     );
     const zeroHint = JSON.parse(zeroPreview.stdout).hint as string;
-    expect(zeroHint).toContain("试跑和评测不计入");
-    expect(zeroHint).toContain("hoox catalog workspaces");
+    expect(zeroHint).toContain("放宽时间范围");
+    expect(zeroHint).not.toContain("hoox catalog workspaces");
+    expect(zeroHint).toContain(delegatedGrantLabels["user-app-runs:read"]);
 
     const excludedPreview = await run(
       ["screening", "preview", "--input", file, "--json"],
@@ -302,7 +432,9 @@ describe("说明与提示", () => {
         envelope({ id: "batch_zero", total: 0, status: "completed" }),
       ),
     );
-    expect(JSON.parse(zeroLaunch.stdout).hint).toContain("试跑和评测不计入");
+    expect(JSON.parse(zeroLaunch.stdout).hint).toContain(
+      delegatedGrantLabels["user-app-runs:read"],
+    );
 
     const userZeroPreview = await run(
       ["user-screening", "preview", "--input", file, "--json"],
@@ -481,6 +613,7 @@ describe("缺少授权与复用结果说明", () => {
   ])("%s 时指出缺的授权并提示重新登录", async (_, access) => {
     const text = await message(["user-app", "status"], backend(access));
     expect(text).toContain("「修改用户端设置并申请入口切换」");
+    expect(text).toContain("查看绑定也需要 user-app:write");
     expect(text).toContain("hoox login");
   });
 

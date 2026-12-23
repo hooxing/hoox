@@ -343,6 +343,11 @@ type Schema_7123b46247ec12c3 = {
   description: string;
   reviewer?: { model: Schema_12adb3e6eeeca451; rubric: string };
 };
+type Schema_b401802531df6fe6 = {
+  name?: string;
+  description?: string;
+  reviewer?: { model: Schema_12adb3e6eeeca451; rubric: string } | null;
+};
 type Schema_235f28baabab2adc = {
   version: "v1";
   requestId: string;
@@ -1709,6 +1714,13 @@ export interface Operations {
     query: Record<string, never>;
     response: Schema_14a2d1d8b3c9d2f0;
   };
+  updateEvaluationSuite: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: { expectedContentVersion: number; changes: Schema_b401802531df6fe6 };
+    query: Record<string, never>;
+    response: Schema_14a2d1d8b3c9d2f0;
+  };
   listEvaluationCases: {
     path: { suiteId: string };
     headers: Record<string, never>;
@@ -2196,6 +2208,13 @@ export const routes = {
   },
   getEvaluationSuite: {
     method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
+  },
+  updateEvaluationSuite: {
+    method: "PATCH",
     path: "/v1/admin/control/evaluation-suites/{suiteId}",
     accept: "application/json",
     owner: "admin",

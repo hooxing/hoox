@@ -4,8 +4,9 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `horse.glb` | 约 14.5 万三角面、一段 4.7 秒的动画，终态为抬前腿站定 |
+| `horse.glb` | 约 7.3 万三角面、一段 4.7 秒的动画，终态为抬前腿站定。已去掉播放全程都看不见的面 |
 | `still.webp` | 终态静图，画布 1200×1300。减少动态效果、没有 WebGL、加载失败或上下文丢失时使用 |
+| `still-small.webp` | 同一张静图缩到 720×780，加载较慢时先放它占位 |
 | `run.webp` | 奔跑侧面静图，动画第 0.4 秒，用于末屏转场 |
 
 ## 重新生成
@@ -13,8 +14,9 @@
 建模脚本不在本仓库。它用离线工具 `sculta-3d`（GPL-3.0-or-later）生成部分曲面，工具代码没有进入模型文件或播放器。向维护者取得脚本后：
 
 1. 运行建模脚本，选 C 款马头，环境光遮蔽采样 48 次。
-2. 用 `@gltf-transform` 导出，只做 `KHR_mesh_quantization` 量化：位置 14 位，法线 10 位，顶点属性分开存放。不要用 meshopt 或 Draco 编码，three 自带的这两种解码器都用 WebAssembly，需要放宽 CSP。
-3. 用 `player.js` 的灯光和材质以透明底重新渲染两张静图。
-4. 终态姿势或外形有变化时，重测 `player.js` 的 `HEIGHT`、`CENTER_X`、`GROUND` 和 `hero.js` 的 `SHAPE`、`STILL`。
+2. 用 `@gltf-transform` 导出，只做 `KHR_mesh_quantization` 量化：位置 12 位，法线 10 位，顶点属性分开存放；顶点颜色里的环境光遮蔽保留 5 位，边缘磨损保留 4 位。不要用 meshopt 或 Draco 编码，three 自带的这两种解码器都用 WebAssembly，需要放宽 CSP。
+3. 从完整模型开始，按 `player.js` 的镜头和主光逐帧渲染整段动画（手机和桌面两种推镜都要算），删掉镜头和主光都看不到的三角面。只被主光看到的面用来投影，不能删，法线和颜色可以清成常数以便压缩。镜头、主光或动作变化后必须从完整模型重新剔除，否则会露出空洞或漏光。
+4. 用 `player.js` 的灯光和材质以透明底重新渲染静图，`still-small.webp` 由 `still.webp` 缩小得到。
+5. 终态姿势或外形有变化时，重测 `player.js` 的 `HEIGHT`、`CENTER_X`、`GROUND` 和 `hero.js` 的 `SHAPE`、`STILL`。
 
 `look.js` 按材质名和节点名 `torso` 找对象，并从顶点颜色的 alpha 通道读边缘磨损，换模型时要保留这些约定。

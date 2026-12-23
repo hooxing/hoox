@@ -101,6 +101,9 @@ export const routes: readonly Route[] = [
   get(`/runs/${segment}/${segment}`, (_, _tenant, runId) => runs.runDetail(runId!)),
   get(`/runs/${segment}/${segment}/content`, (_, _tenant, runId) => runs.runDetail(runId!)),
   get(`/runs/${segment}/${segment}/trajectory`, (_, _tenant, runId) => runs.runTrajectory(runId!)),
+  get(`/runs/${segment}/${segment}/artifacts`, (_, _tenant, runId) =>
+    runs.runDetail(runId!) ? { items: [] } : undefined,
+  ),
 
   query("/run-screenings/preview", () => runs.screeningEstimate),
   get(`/run-screenings/${segment}/settings`, () => runs.screeningSettings),

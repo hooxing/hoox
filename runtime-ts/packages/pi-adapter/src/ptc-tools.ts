@@ -165,7 +165,7 @@ export function createPtcTool(input: {
               isError = false;
               return result;
             } catch (error) {
-              failure = projectToolFailure(error);
+              failure = projectToolFailure(error, name);
               throw new PtcToolCallError(name, failure);
             } finally {
               await input.ensureReceipt(callId, name, isError ? "failed" : "succeeded");

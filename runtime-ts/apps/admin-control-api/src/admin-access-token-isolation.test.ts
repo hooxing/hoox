@@ -319,6 +319,8 @@ function createIsolationHarness() {
     getRunDetail: vi.fn(),
     readRunContent: vi.fn(),
     readTrajectory: vi.fn(),
+    listArtifacts: vi.fn(),
+    downloadArtifact: vi.fn(),
   };
 
   const app = createAdminControlApiApp(
@@ -476,6 +478,23 @@ it("真实用户端 Run 需要单独勾选，原 Run 入口仍限制个人空间
     h.setCreatorRole("operator");
     expect((await list(USER_RUNS_TOKEN, "user-app-runs")).statusCode).toBe(403);
     expect(h.runs.listRuns).toHaveBeenCalledTimes(1);
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("现有 CLI 委托不可下载后台验证交付文件", async () => {
+  const h = createIsolationHarness();
+  const base = "/v1/admin/control/runs/tenant_personal/run_test/artifacts";
+  try {
+    for (const token of [FULL_TOKEN, PUBLISH_TOKEN, USER_RUNS_TOKEN]) {
+      for (const url of [base, `${base}/artifact_test/download`]) {
+        const response = await h.app.inject({ url, headers: { authorization: `Bearer ${token}` } });
+        expect(response.statusCode).toBe(403);
+      }
+    }
+    expect(h.runs.listArtifacts).not.toHaveBeenCalled();
+    expect(h.runs.downloadArtifact).not.toHaveBeenCalled();
   } finally {
     await h.app.close();
   }

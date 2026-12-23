@@ -146,6 +146,19 @@ export type CliRunAccess =
   | { readonly kind: "workspace" }
   | { readonly kind: "user-app"; readonly tokenId: string };
 
+export interface RunArtifactSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly sizeBytes: number;
+}
+
+export interface RunArtifactAccess {
+  readonly actorUserId: string;
+  readonly tenantId: string;
+  readonly runId: string;
+  readonly auditId: string;
+}
+
 export interface RunExplorerRepository {
   resolveRole(userId: string): Promise<OperatorRole | undefined>;
   listRuns(
@@ -198,6 +211,10 @@ export interface RunExplorerRepository {
     readonly auditId: string;
     readonly cliRunAccess?: CliRunAccess;
   }): Promise<readonly RunExplorerEventRow[]>;
+  listArtifacts?(input: RunArtifactAccess): Promise<readonly RunArtifactSummary[]>;
+  downloadArtifact?(
+    input: RunArtifactAccess & { readonly artifactId: string },
+  ): Promise<Uint8Array | undefined>;
 }
 
 export interface RunTrajectoryReaderPort {
@@ -574,6 +591,33 @@ export class RunExplorerService {
       hasMore: page.hasMore,
       ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
     });
+  }
+
+  private async artifactAccess(
+    actorUserId: string,
+    tenantId: string,
+    runId: string,
+  ): Promise<RunArtifactAccess> {
+    const capabilities = await this.capabilities(actorUserId);
+    if (!capabilities.includes("run_content.read")) throw new RunExplorerError("NOT_AUTHORIZED");
+    const run = await this.requireRun(actorUserId, tenantId, runId);
+    if (run.origin !== "playground" && run.origin !== "evaluation")
+      throw new RunExplorerError("NOT_FOUND");
+    return { actorUserId, tenantId: run.tenantId, runId: run.runId, auditId: this.auditId() };
+  }
+
+  async listArtifacts(actorUserId: string, tenantId: string, runId: string) {
+    const access = await this.artifactAccess(actorUserId, tenantId, runId);
+    if (this.repository.listArtifacts === undefined) throw new RunExplorerError("UNAVAILABLE");
+    return { items: await this.repository.listArtifacts(access) };
+  }
+
+  async downloadArtifact(actorUserId: string, tenantId: string, runId: string, artifactId: string) {
+    const access = await this.artifactAccess(actorUserId, tenantId, runId);
+    if (this.repository.downloadArtifact === undefined) throw new RunExplorerError("UNAVAILABLE");
+    const bytes = await this.repository.downloadArtifact({ ...access, artifactId });
+    if (bytes === undefined) throw new RunExplorerError("NOT_FOUND");
+    return bytes;
   }
 }
 

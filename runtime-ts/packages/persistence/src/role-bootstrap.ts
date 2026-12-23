@@ -3675,6 +3675,7 @@ async function assertAdminControlBoundary(
     "admin_cli_user_app_runs",
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
+    "admin_run_artifacts",
   ])
     if (await tableExists(client, context.schema, view))
       await assertFeatureViewPrivileges(
@@ -5409,6 +5410,9 @@ async function grantAdminControlAccess(
     const modelUsageView = (await hasModelUsageObservations(client, context.schema))
       ? `, ${schema}.admin_model_usage_observations`
       : "";
+    const artifactsView = (await tableExists(client, context.schema, "admin_run_artifacts"))
+      ? `, ${schema}.admin_run_artifacts`
+      : "";
     await client.query(
       `GRANT SELECT,INSERT ON TABLE ${schema}.admin_run_content_access_audits TO ${control};
        GRANT SELECT ON TABLE ${adminRunExplorerViews
@@ -5420,7 +5424,9 @@ async function grantAdminControlAccess(
              view !== "admin_model_usage_observations",
          )
          .map((view) => `${schema}.${view}`)
-         .join(",")}${trajectoryView}${metricsView}${feedbackView}${modelUsageView} TO ${control}`,
+         .join(
+           ",",
+         )}${trajectoryView}${metricsView}${feedbackView}${modelUsageView}${artifactsView} TO ${control}`,
     );
   }
   if (await hasAdminIntegrationTenantDirectoryState(client, context.schema)) {

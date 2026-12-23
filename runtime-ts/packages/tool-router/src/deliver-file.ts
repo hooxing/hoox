@@ -15,7 +15,7 @@ import {
   type Sha256Digest,
 } from "@hoox/domain";
 import type { ExecutionScope, ExternalEffectCall, SandboxSessionRef } from "@hoox/run-contracts";
-import { workspaceRelativePath } from "@hoox/workspace";
+import { WorkspaceDependencyError, workspaceRelativePath } from "@hoox/workspace";
 import { Value } from "typebox/value";
 import {
   type DeliverFileToolArguments,
@@ -34,9 +34,9 @@ export interface DeliverFileEffectAuthorizer {
 
 export type DeliverFileReadResult =
   | { readonly outcome: "found"; readonly relativePath: string; readonly body: Uint8Array }
-  | { readonly outcome: "not_found" | "not_regular" | "unavailable" };
+  | { readonly outcome: "not_found" | "not_regular" | "too_large" | "unavailable" };
 
-/** 该端口必须从绑定到当前 Run 的 CubeSandbox 读取文件，不能读取 Worker 宿主路径。 */
+/** 该端口只能读取绑定到当前 Run 的沙箱文件。 */
 export interface DeliverFileSourcePort {
   read(input: {
     readonly binding: DeliverFileSessionBinding;
@@ -81,6 +81,9 @@ export type DeliverFileErrorCode =
   | "INVALID_ARGUMENT"
   | "FILE_NOT_FOUND"
   | "NOT_REGULAR_FILE"
+  | "DELIVERY_FILE_TOO_LARGE"
+  | "DELIVERY_SANDBOX_UNAVAILABLE"
+  | "DELIVERY_FILE_READ_FAILED"
   | "NOT_AUTHORIZED"
   | "PUBLICATION_FAILED"
   | "PUBLICATION_RESULT_UNKNOWN"
@@ -106,6 +109,24 @@ export interface DeliverFileFailureProjection {
   readonly correctable: boolean;
   /** true 时 Tool 层必须先持久化 failed tool_result，再拒绝本轮模型 continuation。 */
   readonly fatal: boolean;
+}
+
+export function projectDeliverFileError(error: unknown): DeliverFileFailureProjection {
+  const safe =
+    error instanceof DeliverFileError
+      ? error
+      : new DeliverFileError(
+          "SERVICE_UNAVAILABLE",
+          "交付发生异常。请告知用户文件尚未交付，并将本次运行交给管理员排查。",
+          false,
+        );
+  return Object.freeze({
+    status: "failed",
+    code: safe.code,
+    message: safe.message,
+    correctable: safe.correctable,
+    fatal: safe.fatal,
+  });
 }
 
 export interface DeliverFileToolRouterPort {
@@ -146,6 +167,8 @@ export class DeliverFileToolRouterFactory implements DeliverFileToolRouterFactor
 class DeliverFileToolRouter implements DeliverFileToolRouterPort {
   readonly #consumedPermitIds = new Set<string>();
 
+  projectError = projectDeliverFileError;
+
   constructor(
     private readonly options: {
       readonly binding: DeliverFileSessionBinding;
@@ -181,8 +204,14 @@ class DeliverFileToolRouter implements DeliverFileToolRouterPort {
           }),
         { toolCallId: input.callId, toolName: "deliver_file" },
       );
-    } catch {
-      throw unavailable();
+    } catch (error) {
+      if (
+        error instanceof WorkspaceDependencyError &&
+        error.dependencyCode === "FILE_LIMIT_EXCEEDED"
+      ) {
+        throw fileTooLarge();
+      }
+      throw fileReadFailed();
     }
     if (source.outcome === "not_found") {
       throw new DeliverFileError("FILE_NOT_FOUND", `Sandbox 文件不存在：${args.path}`, true);
@@ -194,7 +223,8 @@ class DeliverFileToolRouter implements DeliverFileToolRouterPort {
         true,
       );
     }
-    if (source.outcome !== "found" || source.relativePath !== relativePath) throw unavailable();
+    if (source.outcome === "too_large") throw fileTooLarge();
+    if (source.outcome !== "found" || source.relativePath !== relativePath) throw fileReadFailed();
     if (input.signal?.aborted) throw notAuthorized();
     try {
       const published = await this.options.publications.publish({
@@ -236,19 +266,12 @@ class DeliverFileToolRouter implements DeliverFileToolRouterPort {
           true,
         );
       }
-      throw new DeliverFileError("PUBLICATION_FAILED", "文件未能保存为可下载交付物", true);
+      throw new DeliverFileError(
+        "PUBLICATION_FAILED",
+        "文件已读取，但未能保存为交付物。请告知用户交付失败，并将本次运行交给管理员排查。",
+        false,
+      );
     }
-  }
-
-  projectError(error: unknown) {
-    const safe = error instanceof DeliverFileError ? error : unavailable();
-    return Object.freeze({
-      status: "failed" as const,
-      code: safe.code,
-      message: safe.message,
-      correctable: safe.correctable,
-      fatal: safe.fatal,
-    });
   }
 
   async #authorize(callId: string, argsDigest: Sha256Digest, signal?: AbortSignal) {
@@ -312,7 +335,11 @@ function normalizeName(value: string): string {
     value.includes("\\") ||
     Buffer.byteLength(value, "utf8") > 255
   ) {
-    throw invalidArgument();
+    throw new DeliverFileError(
+      "INVALID_ARGUMENT",
+      "交付名称无效，请使用不带目录、UTF-8 编码不超过 255 字节的文件名。",
+      true,
+    );
   }
   return value;
 }
@@ -329,6 +356,18 @@ function notAuthorized(): DeliverFileError {
   return new DeliverFileError("NOT_AUTHORIZED", "当前工具调用没有有效授权", false);
 }
 
-function unavailable(): DeliverFileError {
-  return new DeliverFileError("SERVICE_UNAVAILABLE", "文件交付服务暂时不可用", false);
+function fileReadFailed(): DeliverFileError {
+  return new DeliverFileError(
+    "DELIVERY_FILE_READ_FAILED",
+    "无法读取沙箱中的交付文件。请检查路径、文件大小和沙箱状态，再决定是否重新交付。",
+    true,
+  );
+}
+
+function fileTooLarge(): DeliverFileError {
+  return new DeliverFileError(
+    "DELIVERY_FILE_TOO_LARGE",
+    "交付文件超过大小上限。请在符合用户要求的前提下压缩文件或分成多个文件后交付。",
+    true,
+  );
 }

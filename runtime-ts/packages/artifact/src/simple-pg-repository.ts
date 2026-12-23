@@ -134,10 +134,16 @@ export class PgSimpleDeliveredFileRepository implements SimpleDeliveredFileRepos
           );
           await client.query(
             `UPDATE resources
-                SET latest_version_number=1,latest_version_id=$3,visibility='searchable',
+                SET latest_version_number=1,latest_version_id=$3,
+                    visibility=CASE WHEN $4 THEN 'pending_explicit_commit' ELSE 'searchable' END,
                     updated_at=clock_timestamp()
               WHERE tenant_id=$1 AND id=$2`,
-            [input.authorization.scope.tenantId, input.ids.resourceId, input.ids.resourceVersionId],
+            [
+              input.authorization.scope.tenantId,
+              input.ids.resourceId,
+              input.ids.resourceVersionId,
+              runOrigin === "playground",
+            ],
           );
           await client.query(
             `INSERT INTO artifact_publications(

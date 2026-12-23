@@ -44,6 +44,41 @@ async function expectIsolated(page: Page) {
   ).toEqual([]);
 }
 
+for (const runOrigin of ["playground", "evaluation"] as const) {
+  test(`示例后台用本地应答隐藏 ${runOrigin} 的空产物列表`, async ({ page }) => {
+    const observed = await watch(page);
+    await page.goto(`${base}/runs?lang=zh-CN`);
+    await expect(page.locator(".sample-badge")).toBeVisible();
+    const replies = await page.evaluateHandle(
+      ({ run, runOrigin }) => {
+        const replies: number[] = [];
+        const sampleFetch = window.fetch;
+        const detail = `/v1/admin/control/${run}`;
+        window.fetch = async (input, init) => {
+          const response = await sampleFetch(input, init);
+          const path = new URL(input instanceof Request ? input.url : String(input), location.href)
+            .pathname;
+          if (path === `${detail}/artifacts`) replies.push(response.status);
+          if (path !== detail && path !== `${detail}/content`) return response;
+          const envelope = await response.json();
+          envelope.data.run.origin = runOrigin;
+          return Response.json(envelope);
+        };
+        return replies;
+      },
+      { run, runOrigin },
+    );
+
+    await page.getByRole("row", { name: /还车后/u }).click();
+    await expect(page.locator(".run-detail")).toBeVisible();
+    await expect.poll(() => replies.jsonValue()).toContain(200);
+    await expect(page.locator(".playground-artifacts")).toHaveCount(0);
+    await expect(page.locator(".run-detail")).not.toContainText("产物读取失败");
+    await expectIsolated(page);
+    expect(observed).toEqual({ requests: [], errors: [] });
+  });
+}
+
 // 打开下拉框并选第一项。
 async function pick(page: Page, label: string) {
   await page.getByRole("combobox", { name: label }).click();

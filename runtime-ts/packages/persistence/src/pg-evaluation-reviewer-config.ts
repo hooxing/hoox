@@ -1,54 +1,84 @@
+import { evaluationFieldError } from "@hoox/admin-control";
 import type { EvaluationReviewerModel } from "@hoox/protocol";
-import { PersistenceError } from "./errors.js";
 import type { PoolClient } from "./postgres.js";
 
 export async function approvedReviewerModel(
   client: PoolClient,
   reference: EvaluationReviewerModel,
-  requireDigest: boolean,
+  path = "/reviewer/model",
 ): Promise<EvaluationReviewerModel> {
-  const result = await client.query<{ configuration: unknown; configuration_digest: string }>(
-    `SELECT revision.configuration,revision.configuration_digest
+  const result = await client.query<{
+    configuration: unknown;
+    configuration_digest: string;
+    revision: string;
+  }>(
+    `SELECT revision.configuration,revision.configuration_digest,active.revision::text
        FROM admin_control_active_configs active
        JOIN admin_control_config_revisions revision
          ON revision.object_kind=active.object_kind AND revision.object_key=active.object_key
         AND revision.revision=active.revision
-      WHERE active.object_kind='model_provider' AND active.object_key=$1 AND active.revision=$2
+      WHERE active.object_kind='model_provider' AND active.object_key=$1
       FOR SHARE OF active`,
-    [reference.providerKey, reference.providerRevision],
+    [reference.providerKey],
   );
   const row = result.rows[0];
-  const config = row?.configuration;
-  const models =
-    typeof config === "object" && config !== null
-      ? (config as Record<string, unknown>).models
-      : undefined;
-  const matching = Array.isArray(models)
-    ? models.some(
-        (model) =>
-          typeof model === "object" &&
-          model !== null &&
-          (model as Record<string, unknown>).id === reference.modelId &&
-          (model as Record<string, unknown>).enabled === true,
-      )
-    : false;
-  const credential =
-    typeof config === "object" && config !== null
-      ? (config as Record<string, unknown>).credential
-      : undefined;
-  const hasCredential =
-    typeof credential === "object" &&
-    credential !== null &&
-    (credential as Record<string, unknown>).version === 1 &&
-    typeof (credential as Record<string, unknown>).nonce === "string" &&
-    typeof (credential as Record<string, unknown>).ciphertext === "string" &&
-    typeof (credential as Record<string, unknown>).authTag === "string";
-  if (
-    !row ||
-    !matching ||
-    !hasCredential ||
-    (requireDigest && reference.providerDigest !== row.configuration_digest)
-  )
-    throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型必须引用当前已发布的模型 Revision");
+  if (!row)
+    throw evaluationFieldError(
+      `${path}/providerKey`,
+      "REVIEWER_UNPUBLISHED",
+      "评审模型供应商尚未发布",
+    );
+  if (Number(row.revision) !== reference.providerRevision)
+    throw evaluationFieldError(
+      `${path}/providerRevision`,
+      "REVIEWER_STALE",
+      "评审模型须引用供应商当前发布版本",
+    );
+  const { models, hasCredential } = reviewerConfiguration(row.configuration);
+  if (!models.some((model) => model.id === reference.modelId && model.enabled === true))
+    throw evaluationFieldError(
+      `${path}/modelId`,
+      "REVIEWER_DISABLED",
+      "评审模型未在当前发布版本中启用",
+    );
+  if (!hasCredential)
+    throw evaluationFieldError(
+      `${path}/providerKey`,
+      "REVIEWER_KEY_MISSING",
+      "评审模型供应商未配置 API Key",
+    );
+  if (reference.providerDigest === undefined)
+    throw evaluationFieldError(
+      `${path}/providerDigest`,
+      "REQUIRED",
+      "请从可选评审模型复制完整引用",
+    );
+  if (reference.providerDigest !== row.configuration_digest)
+    throw evaluationFieldError(
+      `${path}/providerDigest`,
+      "REVIEWER_STALE",
+      "评审模型摘要已过期，请重新查询可选模型",
+    );
   return { ...reference, providerDigest: row.configuration_digest };
+}
+
+export function reviewerConfiguration(configuration: unknown) {
+  const config = asRecord(configuration);
+  const credential = asRecord(config?.credential);
+  return {
+    models: Array.isArray(config?.models)
+      ? (config.models as unknown[]).map(asRecord).filter((model) => model !== undefined)
+      : [],
+    hasCredential:
+      credential?.version === 1 &&
+      typeof credential.nonce === "string" &&
+      typeof credential.ciphertext === "string" &&
+      typeof credential.authTag === "string",
+  };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }

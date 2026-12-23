@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { AdminControlServiceError, EvaluationRedesignError } from "@hoox/admin-control";
+import {
+  AdminControlServiceError,
+  evaluationFieldError,
+  EvaluationRedesignError,
+  validateEvaluationPatterns,
+} from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import type {
   AgentRevisionContentDto,
@@ -36,7 +41,7 @@ import {
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
 import { readEvaluationMatrixRows } from "./pg-evaluation-matrix.js";
-import { approvedReviewerModel } from "./pg-evaluation-reviewer-config.js";
+import { approvedReviewerModel, reviewerConfiguration } from "./pg-evaluation-reviewer-config.js";
 import {
   type EvaluationData,
   evaluationCommand,
@@ -306,23 +311,9 @@ export class PgEvaluationRepository {
           ORDER BY active.object_key`,
       );
       const models = result.rows.flatMap((row) => {
-        const config = row.configuration;
-        if (typeof config !== "object" || config === null) return [];
-        const value = config as Record<string, unknown>;
-        const credential = value.credential;
-        if (typeof credential !== "object" || credential === null) return [];
-        const encrypted = credential as Record<string, unknown>;
-        if (
-          encrypted.version !== 1 ||
-          typeof encrypted.nonce !== "string" ||
-          typeof encrypted.ciphertext !== "string" ||
-          typeof encrypted.authTag !== "string" ||
-          !Array.isArray(value.models)
-        )
-          return [];
-        return value.models.flatMap((model): EvaluationReviewerModelOption[] => {
-          if (typeof model !== "object" || model === null) return [];
-          const candidate = model as Record<string, unknown>;
+        const { models, hasCredential } = reviewerConfiguration(row.configuration);
+        if (!hasCredential) return [];
+        return models.flatMap((candidate): EvaluationReviewerModelOption[] => {
           return candidate.enabled === true && typeof candidate.id === "string"
             ? [
                 {
@@ -429,10 +420,13 @@ export class PgEvaluationRepository {
         throw new PersistenceError("CONSTRAINT_VIOLATION", "目标 Agent 不存在");
       if ((suite.reviewerModel === undefined) !== (suite.reviewerRubric === undefined))
         throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型与评分标准必须同时配置");
+      for (const [index, testCase] of suite.cases.entries()) {
+        validateEvaluationPatterns(testCase.assertions, `/cases/${index}/assertions`);
+      }
       const reviewerModel =
         suite.reviewerModel === undefined
           ? undefined
-          : await approvedReviewerModel(client, suite.reviewerModel, true);
+          : await approvedReviewerModel(client, suite.reviewerModel, "/reviewerModel");
       await client.query(
         `INSERT INTO agent_evaluation_suites(id,definition_id,name,description,created_by)
          VALUES($1,$2,$3,$4,$5)
@@ -727,7 +721,7 @@ export class PgEvaluationRepository {
     if (!config) throw new AdminControlServiceError("NOT_AUTHORIZED");
     const reviewerModel =
       config.reviewer_model !== null
-        ? await approvedReviewerModel(client, config.reviewer_model, true)
+        ? await approvedReviewerModel(client, config.reviewer_model)
         : null;
     const target = await client.query<{
       definition_id: string;
@@ -1000,7 +994,7 @@ export class PgEvaluationRepository {
         [suiteId],
       )
     ).rows[0];
-    if (config) await approvedReviewerModel(client, config.reviewer_model, true);
+    if (config) await approvedReviewerModel(client, config.reviewer_model);
     const unique = new Set<string>();
     const configured: Array<{ target: Target; enabled: Set<string> }> = [];
     for (const target of input.targets) {
@@ -1042,6 +1036,7 @@ export class PgEvaluationRepository {
     const facts = await client.query<{
       bytes: string;
       readable: string;
+      needs_reviewer: boolean;
       names: Array<{ toolName: string; cases: number }>;
     }>(
       `
@@ -1057,6 +1052,7 @@ export class PgEvaluationRepository {
           AND a.query_summary->>'threadId'=p.source_thread_id AND a.query_summary->>'importAuditId'=p.import_audit_id)))
       SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+$4::int+1024),0) FROM allowed)::text AS bytes,
         (SELECT count(*) FROM allowed)::text AS readable,
+        EXISTS(SELECT 1 FROM allowed WHERE assertions @> '[{"kind":"model_score"}]'::jsonb) AS needs_reviewer,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName',t.name,'cases',t.cases) ORDER BY t.name) FROM (
           SELECT a->>'toolName' AS name,count(DISTINCT p.id)::int AS cases FROM allowed p CROSS JOIN LATERAL jsonb_array_elements(p.assertions) a
           WHERE $3::boolean AND a->>'kind' IN ('tool_called','tool_called_args') AND COALESCE(a->>'negate','false')='false'
@@ -1076,6 +1072,12 @@ export class PgEvaluationRepository {
       ).rowCount
     )
       throw new EvaluationRedesignError("FORBIDDEN");
+    if (!config && row.needs_reviewer)
+      throw evaluationFieldError(
+        "/reviewer",
+        "REVIEWER_REQUIRED",
+        "套件含模型评分断言，请先配置评审模型和评分标准",
+      );
     if (Number(row.bytes) * input.targets.length > 32 * 1024 * 1024)
       throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
     const missingTools = configured.flatMap(({ target, enabled }) =>

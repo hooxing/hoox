@@ -354,7 +354,11 @@ export const RunScreeningScopeSchema = Type.Object(
     runIds: Type.Optional(Type.Array(id, { minItems: 1, maxItems: 1000, uniqueItems: true })),
     refresh: Type.Optional(Type.Literal(true)),
   },
-  strict,
+  {
+    ...strict,
+    description:
+      "只筛查已终结的普通运行和公开 API 运行（normal、api），试跑和评测记录不可筛查。个人空间工作流凭据可预览和发起本空间的筛查，每次最多 50 条，须提供 limit 或 runIds，selection 不可为 all。",
+  },
 );
 export const RunScreeningEstimateSchema = Type.Object(
   {

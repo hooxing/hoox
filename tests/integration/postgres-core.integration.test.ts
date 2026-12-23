@@ -3359,27 +3359,21 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         ]);
         if (item.caseName === "run_fail") return;
         await c.query(
-          `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,finished_at,created_at,updated_at) SELECT tenant_id,$2,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',now(),now(),now() FROM run_execution_inputs WHERE run_id=$1`,
-          [id, `attempt_${id}`],
+          `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,finished_at,created_at,updated_at) SELECT tenant_id,$2,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',$3,now(),now(),now() FROM run_execution_inputs WHERE run_id=$1`,
+          [id, `attempt_${id}`, item.caseName === "unknown" ? 7 : 6],
         );
         const events = [
           { type: "message.delta", delta: "中间回复" },
           { type: "message.completed", stopReason: "toolUse" },
           { type: "tool.started", callId: "call_1", name: "read" },
           { type: "message.delta", delta: "最终" },
-          { type: "message.delta", delta: "回复" },
+          { type: "message.delta", delta: item.caseName === "unknown" ? "正文开头" : "回复" },
           { type: "message.completed", stopReason: "stop" },
         ];
         for (const [i, event] of events.entries())
           await c.query(
             `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload) VALUES($1,$2,$3,1,'agent_event',$4::jsonb)`,
             [item.tenantId, `attempt_${id}`, i, JSON.stringify(event)],
-          );
-        if (item.caseName === "unknown")
-          await c.query(
-            `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
-          SELECT $1,$2,n,1,'agent_event','{"type":"tool.started","name":"other"}'::jsonb FROM generate_series(10,138) AS n`,
-            [item.tenantId, `attempt_${id}`],
           );
         if (item.caseName === "pass") {
           // 此处只验证已发布元数据投影，不构造对象存储生命周期夹具。
@@ -3415,6 +3409,14 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(
       settled?.results.find((c) => c.caseName === "pass")?.assertionResults.map((a) => a.passed),
     ).toEqual([true, true, true]);
+    expect(settled?.results.find((c) => c.caseName === "unknown")).toMatchObject({
+      outcome: "unknown",
+      assertionResults: [
+        expect.objectContaining({ reason: "评测证据不可用" }),
+        expect.any(Object),
+        expect.any(Object),
+      ],
+    });
     await sql.query(
       `UPDATE "${schema}".agent_evaluation_results SET score=0.91,reason='管理员可读的理由',
          assertion_results='[{"passed":true,"score":0.91,"reason":"管理员断言理由"}]'::jsonb

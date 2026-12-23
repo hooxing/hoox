@@ -35,22 +35,34 @@ describe("评测最终回复取文本规则", () => {
     expect(evaluationFinalReply([delta("未完成")]).finalText).toBeUndefined();
   });
 
-  it("忽略非字符串的 delta 与缺失的工具名", () => {
+  it("完整回复后还有未完成的正文时，不能用前一段作为最终证据", () => {
+    expect(
+      evaluationFinalReply([delta("旧正文"), completed("stop"), delta("新版正文")]).finalText,
+    ).toBeUndefined();
+  });
+
+  it("截断的文本不能用来判断片段是否不存在", () => {
+    expect(
+      evaluationFinalReply([delta("正文开头"), completed("length")]).finalText,
+    ).toBeUndefined();
+  });
+
+  it("丢失正文增量时不判分，忽略缺失的工具名", () => {
     const result = evaluationFinalReply([
       { type: "message.delta", payload: { delta: 1 } },
       delta("正文"),
       { type: "tool.started", payload: {} },
       completed("stop"),
     ]);
-    expect(result).toEqual({ finalText: "正文", toolNames: [] });
+    expect(result).toEqual({ finalText: undefined, toolNames: [] });
   });
-  it("门控未通过的 NULL 载荷按无内容处理，不抛错", () => {
+  it("门控未通过时不能把 NULL 载荷判为空回复", () => {
     expect(
       evaluationFinalReply([
         { type: "message.delta", payload: null },
         { type: "message.completed", payload: null },
       ]),
-    ).toEqual({ finalText: "", toolNames: [] });
+    ).toEqual({ finalText: undefined, toolNames: [] });
   });
 });
 

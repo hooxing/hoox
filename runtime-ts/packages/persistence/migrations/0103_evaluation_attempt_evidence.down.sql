@@ -1,0 +1,1 @@
+DROP VIEW admin_evaluation_settlement_attempt;

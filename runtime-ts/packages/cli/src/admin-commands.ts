@@ -97,6 +97,7 @@ const commands: Readonly<Record<string, Command>> = {
   "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
   "playground status": { operation: "getRun", paths: ["tenantId", "runId"], wait: true },
   "eval suites": { operation: "listEvaluationSuites" },
+  "eval reviewer-models": { operation: "listEvaluationReviewerModels", query: [] },
   "eval create": { operation: "createEvaluationSuite", body: true },
   "eval cases": { operation: "listEvaluationCases", paths: ["suiteId"], privateOutput: true },
   "eval save-cases": { operation: "updateEvaluationCases", paths: ["suiteId"], body: true },

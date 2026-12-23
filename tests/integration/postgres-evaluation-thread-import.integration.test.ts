@@ -4396,6 +4396,61 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     expect(trajectory).not.toHaveProperty("attemptId");
   });
 
+  it("用例保存定位无效正则，预览和发起均提示缺少评审配置", async () => {
+    const f = await evaluationFixture("assertion-validation");
+    const target = await f.suite("评分检查", 0);
+    const operations = [
+      {
+        op: "add" as const,
+        value: {
+          name: "模型评分",
+          inputText: "合成输入",
+          attachments: [],
+          assertions: [{ kind: "model_score" as const, minimumScore: 0.8 }],
+        },
+      },
+    ];
+    await expect(
+      f.evaluations.independent.updateCases(admin1UserId, target.suiteId, {
+        expectedContentVersion: target.contentVersion,
+        operations: [
+          {
+            op: "add",
+            value: {
+              ...operations[0]!.value,
+              assertions: [{ kind: "text_regex", pattern: "(?=未支持)" }],
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      validationErrors: [
+        { path: "/operations/0/value/assertions/0/pattern", code: "REGEX_INVALID" },
+      ],
+    });
+    const edit = await f.evaluations.independent.updateCases(admin1UserId, target.suiteId, {
+      expectedContentVersion: target.contentVersion,
+      operations,
+    });
+    await expect(
+      f.evaluations.previewBatch(admin1UserId, target.suiteId, {
+        expectedContentVersion: edit.contentVersion,
+        targets: [{ definitionId: f.definitionId, revisionId: f.revisionId }],
+        maxConcurrency: 1,
+      }),
+    ).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      validationErrors: [{ path: "/reviewer", code: "REVIEWER_REQUIRED" }],
+    });
+    await expect(
+      f.launch({ ...target, contentVersion: edit.contentVersion }, "missing-reviewer"),
+    ).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      validationErrors: [{ path: "/reviewer", code: "REVIEWER_REQUIRED" }],
+    });
+  });
+
   it("结算按有效租约读取已绑定 Attempt 参数；详情按序取证且到期不再返回参数", async () => {
     const f = await evaluationFixture("argument-detail");
     const target = await f.suite("取证", 0);

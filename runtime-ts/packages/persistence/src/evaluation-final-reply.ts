@@ -1,5 +1,5 @@
 // 评测“最终回复”的唯一取文本规则：每个 message.completed 结束一段文本；
-// 最后一段若以 toolUse 结束则说明没有最终回复。结果详情与评分取证共用本函数。
+// 只有正常结束的最后一段才可作为证据。结果详情与评分取证共用本函数。
 export interface EvaluationReplyEvent {
   readonly type: string;
   // 门控未通过时投影 payload 为 NULL；此处按“无内容”处理，不抛错。
@@ -12,18 +12,37 @@ export function evaluationFinalReply(events: Iterable<EvaluationReplyEvent>): {
 } {
   const toolNames: string[] = [];
   let text = "";
+  let valid = true;
   let finalText: string | undefined;
   for (const event of events) {
     const payload = event.payload ?? {};
     if (event.type === "tool.started" && typeof payload.name === "string")
       toolNames.push(payload.name);
-    if (event.type === "message.delta" && typeof payload.delta === "string") text += payload.delta;
+    if (event.type === "message.delta") {
+      finalText = undefined;
+      if (typeof payload.delta === "string") text += payload.delta;
+      else valid = false;
+    }
     if (event.type === "message.completed") {
-      finalText = payload.stopReason === "toolUse" ? undefined : text;
+      finalText =
+        valid && payload.stopReason === "stop" && Buffer.byteLength(text, "utf8") <= 32 * 1024
+          ? text
+          : undefined;
       text = "";
+      valid = true;
     }
   }
   return { finalText, toolNames };
+}
+
+// Attempt 序号在持久化时连续分配。留存缺口不能作为文字或工具不存在的证据。
+export function completeEvaluationEventRange(
+  count: number,
+  first: number,
+  last: number,
+  next: number,
+): boolean {
+  return count > 0 && first === 0 && last === count - 1 && next === count;
 }
 
 // evidence_attempt_id 的三种取值含义（新结果只能写前两种之一）：

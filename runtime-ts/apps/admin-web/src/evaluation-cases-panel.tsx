@@ -1301,12 +1301,14 @@ function CaseFileImportModal({
     readonly issues: readonly {
       readonly row: number;
       readonly field: "row" | "name" | "inputText" | "assertions";
+      readonly path?: string;
       readonly code:
         | "INVALID_HEADER"
         | "INVALID_ROW"
         | "INVALID_JSON"
         | "INVALID_FIELD"
-        | "LIMIT_EXCEEDED";
+        | "LIMIT_EXCEEDED"
+        | "REGEX_INVALID";
     }[];
     readonly hasMoreIssues: boolean;
   }>();
@@ -1477,7 +1479,7 @@ function CaseFileImportModal({
                     return (
                       <li key={`${issue.row}-${issue.field}-${issue.code}-${before}`}>
                         {t("rowField", issue.row)}
-                        <code className="eval-mono">{issue.field}</code> ·{" "}
+                        <code className="eval-mono">{issue.path ?? issue.field}</code> ·{" "}
                         {caseFileIssueCodeLabels(t)[issue.code] ?? issue.code}
                       </li>
                     );

@@ -3670,7 +3670,11 @@ async function assertAdminControlBoundary(
     enabled && (await hasEvaluationCellArtifacts(client, context.schema));
   const screeningContextEnabled =
     runScreeningEnabled && (await tableExists(client, context.schema, runScreeningContextView));
-  for (const view of ["admin_cli_user_app_runs", "admin_user_app_run_origins"])
+  for (const view of [
+    "admin_cli_user_app_runs",
+    "admin_user_app_run_origins",
+    "admin_evaluation_settlement_attempt",
+  ])
     if (await tableExists(client, context.schema, view))
       await assertFeatureViewPrivileges(
         client,
@@ -5338,6 +5342,11 @@ async function grantAdminControlAccess(
     if (await hasEvaluationCellArtifacts(client, context.schema)) {
       await client.query(
         `GRANT SELECT ON TABLE ${schema}.admin_evaluation_cell_artifacts TO ${control}`,
+      );
+    }
+    if (await tableExists(client, context.schema, "admin_evaluation_settlement_attempt")) {
+      await client.query(
+        `GRANT SELECT ON TABLE ${schema}.admin_evaluation_settlement_attempt TO ${control}`,
       );
     }
     const gatePrivileges = await evaluationGateTablePrivileges(client, context.schema);

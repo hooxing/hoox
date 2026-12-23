@@ -2,6 +2,7 @@ import { legacy } from "./i18n/message.js";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
+  ErrorEnvelope,
   EvaluationRedesignErrorEnvelope,
   EvaluationRedesignRequest,
   EvaluationRedesignResponse,
@@ -176,6 +177,36 @@ interface RawErrorEnvelope {
     readonly retryable?: boolean;
   };
   readonly details?: EvaluationRedesignErrorDetails;
+  readonly validationErrors?: ErrorEnvelope["validationErrors"];
+}
+
+function evaluationValidationMessage(fields?: ErrorEnvelope["validationErrors"]) {
+  const field = fields?.find(({ code }) =>
+    [
+      "REGEX_INVALID",
+      "REVIEWER_REQUIRED",
+      "REVIEWER_UNPUBLISHED",
+      "REVIEWER_STALE",
+      "REVIEWER_DISABLED",
+      "REVIEWER_KEY_MISSING",
+    ].includes(code),
+  );
+  switch (field?.code) {
+    case "REGEX_INVALID":
+      return { code: field.code, message: `${legacy("reasonRegexInvalid")} (${field.path})` };
+    case "REVIEWER_REQUIRED":
+      return { code: field.code, message: legacy("evaluationReviewerRequired") };
+    case "REVIEWER_UNPUBLISHED":
+      return { code: field.code, message: legacy("evaluationReviewerUnpublished") };
+    case "REVIEWER_STALE":
+      return { code: field.code, message: legacy("evaluationReviewerStale") };
+    case "REVIEWER_DISABLED":
+      return { code: field.code, message: legacy("evaluationReviewerDisabled") };
+    case "REVIEWER_KEY_MISSING":
+      return { code: field.code, message: legacy("evaluationReviewerKeyMissing") };
+    default:
+      return undefined;
+  }
 }
 
 function safeStatusMessage(status: number, details?: EvaluationRedesignErrorDetails): string {
@@ -313,13 +344,21 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
       if (fingerprint !== undefined && !retryable) {
         this.pendingIdempotencyKeys.delete(fingerprint);
       }
+      const field = evaluationValidationMessage(failure?.validationErrors);
       const message =
-        response.status === 400 &&
+        field?.message ??
+        (response.status === 400 &&
         failure?.error?.message !== undefined &&
         !(details && "kind" in details && details.kind === "invalid_case_file")
           ? failure.error.message
-          : safeStatusMessage(response.status, details);
-      throw new EvaluationRedesignApiError(message, response.status, retryable, code, details);
+          : safeStatusMessage(response.status, details));
+      throw new EvaluationRedesignApiError(
+        message,
+        response.status,
+        retryable,
+        field?.code ?? code,
+        details,
+      );
     }
     if (typeof parsed !== "object" || parsed === null || !("data" in parsed)) {
       throw new EvaluationRedesignApiError(legacy("adminServiceBadData"), 502, true);

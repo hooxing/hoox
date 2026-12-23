@@ -85,7 +85,7 @@ export async function runCli(
       stdout(
         `${redact(JSON.stringify({ ok: true, ...result, ...(notice ? { notice } : {}) }, null, json ? undefined : 2))}\n`,
       );
-      return 0;
+      return result.waitTimedOut ? exitCodes.wait_timeout : 0;
     }
     const options = parseArguments(args);
     json = options.json;

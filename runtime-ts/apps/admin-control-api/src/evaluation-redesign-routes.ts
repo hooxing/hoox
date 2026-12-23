@@ -26,6 +26,7 @@ import {
   evaluationRedesignRoutes,
 } from "@hoox/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { invalidRequestFields } from "./validation-fields.js";
 
 export type IndependentEvaluationAdminPort = Pick<
   PgEvaluationRepository,
@@ -163,10 +164,15 @@ export function registerEvaluationRedesignRoutes(
           ? error.message
           : defaultMessage;
       request.log.warn({ requestId: request.id, status, code }, "评测重设计请求失败");
+      const fields =
+        error instanceof EvaluationRedesignError
+          ? error.validationErrors
+          : invalidRequestFields(error);
       const body = {
         version: "v1",
         requestId: String(request.id),
         error: { code, message, retryable: code === "DEPENDENCY_UNAVAILABLE" },
+        ...(fields?.length ? { validationErrors: fields } : {}),
         ...(error instanceof EvaluationRedesignError && error.details
           ? { details: error.details }
           : {}),

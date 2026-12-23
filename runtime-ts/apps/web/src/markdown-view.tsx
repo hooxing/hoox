@@ -13,7 +13,7 @@ export function AssistantMarkdown(props: Omit<ComponentProps<typeof ChatMarkdown
 export function ReplyAvatar() {
   const { logoDataUrl, productName } = useBranding().configuration;
   if (logoDataUrl !== null) return <img src={logoDataUrl} alt="" />;
-  return String.fromCodePoint(productName.codePointAt(0)!).toUpperCase();
+  return Array.from(productName)[0]?.toUpperCase();
 }
 
 export function AssistantMessage(

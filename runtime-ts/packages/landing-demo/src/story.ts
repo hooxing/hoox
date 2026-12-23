@@ -11,3 +11,4 @@ export const summary = demoText(
 );
 export const deliver = demoText("Word 报告已整理好，包含月度趋势图、同比结论和注册用户贡献分析。");
 export const date = "2026-12-10T19:30:00.000Z";
+export const brandColor = "#156079";

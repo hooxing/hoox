@@ -12,6 +12,7 @@ import logoDataUrl from "./bike-logo.png?inline";
 import csvText from "./rides.csv?raw";
 import localizedCsvText from "./rides-en.csv?raw";
 import {
+  brandColor,
   csvName,
   date,
   deliver,
@@ -25,12 +26,15 @@ import "@hoox/landing-demo/frame.css";
 
 const mode = new URLSearchParams(location.search).get("surface");
 const isRun = mode === "run";
-document.documentElement.dataset.previewSurface = isRun ? "run" : "user";
+/** 换好品牌的用户端：同一段任务停在终态回复，不重放。 */
+const isBranded = mode === "branded";
+const hasThread = isRun || isBranded;
+document.documentElement.dataset.previewSurface = isRun ? "run" : isBranded ? "branded" : "user";
 const name = demoText("共享单车运营复盘");
 const branding = {
   ...DEFAULT_BRANDING,
   productName: demoText("青行运营台"),
-  primaryColor: "#156079",
+  primaryColor: brandColor,
   logoDataUrl,
 };
 
@@ -68,7 +72,7 @@ const profile = {
   email: "lin.xiao@example.com",
   canAccessAdmin: false,
 };
-if (!isRun) new ConversationDrafts(profile.id).write(undefined, undefined, input);
+if (!hasThread) new ConversationDrafts(profile.id).write(undefined, undefined, input);
 async function reportArtifact(): Promise<Artifact> {
   return {
     id: "ride-report",
@@ -210,7 +214,8 @@ function apiForReplay(
     return list;
   }
   return {
-    listThreads: async () => (isRun ? [thread, prior] : []),
+    // 品牌一节打开另一段对话，避免和末节的任务回放重复。
+    listThreads: async () => (isRun ? [thread, prior] : isBranded ? [prior, thread] : []),
     listLatestRuns: async (id) => (id === thread.id ? [run()] : []),
     getRun: async () => run(),
     listArtifacts: async (id) =>
@@ -281,7 +286,7 @@ function Workbench() {
   }, []);
   return (
     <BrandingProvider initial={branding} load={false}>
-      <div className={isRun ? "preview-run" : "preview-user"}>
+      <div className={isRun ? "preview-run" : isBranded ? "preview-branded" : "preview-user"}>
         <AuthenticatedWorkspace
           key={replay}
           apiClient={client}

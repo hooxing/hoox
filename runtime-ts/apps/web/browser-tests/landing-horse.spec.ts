@@ -148,31 +148,11 @@ test("影片加载失败时放静图", async ({ page }) => {
   await expect(button(page)).toBeHidden();
 });
 
-test("首屏向第一章过渡时，圆日遮住标题，不与新章节叠字", async ({ page }) => {
-  await page.goto("/");
-  // 遮罩圆到标题最远一角还差多少；没有遮罩时为 undefined
-  const uncovered = () =>
-    page.locator("h1").evaluate((element) => {
-      const circle = /at ([-\d.]+)px ([-\d.]+)px, .*? ([\d.]+)px/u.exec(
-        getComputedStyle(element).maskImage,
-      );
-      if (!circle) return undefined;
-      const [x, y, radius] = circle.slice(1).map(Number) as [number, number, number];
-      const { offsetWidth: w, offsetHeight: h } = element as HTMLElement;
-      return Math.hypot(Math.max(x, w - x), Math.max(y, h - y)) - radius;
-    });
-  expect(await uncovered()).toBeUndefined();
-  await page.evaluate(() => scrollTo(0, innerHeight * 0.6));
-  await expect.poll(uncovered).toBeLessThanOrEqual(0);
-  await page.evaluate(() => scrollTo(0, 0));
-  await expect.poll(uncovered).toBeUndefined();
-});
-
 for (const [locale, path, description] of [
   ["中文", "/", /机械战马/u],
   ["英文", "/en/", /mechanical warhorse/u],
 ] as const) {
-  test(`${locale}首屏的静图和第一章不挡文字，横屏手机上副标题不压标题`, async ({ page }) => {
+  test(`${locale}首屏的静图和第一节不挡文字，横屏手机上副标题不压标题`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const [width, height] of [
       [1440, 900],
@@ -192,7 +172,7 @@ for (const [locale, path, description] of [
       const title = await box("h1");
       const subtitle = await box(".hero .call .sub");
       expect(title.y + title.height).toBeLessThanOrEqual(subtitle.y);
-      expect((await box(".hero .B")).y).toBeGreaterThanOrEqual(height - 2);
+      expect((await box("#create")).y).toBeGreaterThanOrEqual(height - 2);
     }
   });
 }

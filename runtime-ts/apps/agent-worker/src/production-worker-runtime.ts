@@ -506,7 +506,12 @@ export class ProviderSandboxSessionRegistry
       if (scopedMount) await prepareHistoryEntrypoints(sandbox, scope.threadId, signal);
       if (requiresResourceFilesystem && this.resourceFilesystemMaterializer !== undefined) {
         await measureExecutionPhase(phaseTiming, "sandbox_resource_prepare", async () =>
-          this.resourceFilesystemMaterializer?.materialize({ scope, sandbox, signal }),
+          this.resourceFilesystemMaterializer?.materialize({
+            scope,
+            sandbox,
+            signal,
+            ...(this.gateway.providerKey === "e2b" ? { snapshotMode: "bounded" } : {}),
+          }),
         );
       }
     } catch (error) {
@@ -557,13 +562,34 @@ export class ProviderSandboxSessionRegistry
         this.scopedCubeVolume === undefined &&
         this.resourceFilesystemMaterializer !== undefined
       ) {
-        await measureExecutionPhase(input.phaseTiming, "sandbox_resource_prepare", async () =>
-          this.resourceFilesystemMaterializer?.materialize({
-            scope: input.scope,
-            sandbox,
-            signal: input.signal,
-          }),
-        );
+        try {
+          await measureExecutionPhase(input.phaseTiming, "sandbox_resource_prepare", async () =>
+            this.resourceFilesystemMaterializer?.materialize({
+              scope: input.scope,
+              sandbox,
+              signal: input.signal,
+              reuse: true,
+              ...(this.gateway.providerKey === "e2b" ? { snapshotMode: "bounded" } : {}),
+            }),
+          );
+        } catch (error) {
+          // 失败的刷新可能保留已撤权的旧视图，或已执行切换但回执丢失。
+          console.warn(`SANDBOX_PREPARE_FAILED category=${sandboxFailureCategory(error)}`);
+          try {
+            await sandbox.kill({ timeoutMs: this.lifecycleTimeoutMs, ignoreNotFound: true });
+            return { outcome: "not_found" };
+          } catch {
+            return {
+              outcome: "unknown",
+              event: fallbackUncertainEvent(
+                this.gateway.providerKey,
+                input.registryId,
+                this.ttlSeconds,
+                sandbox.id,
+              ),
+            };
+          }
+        }
       }
       return {
         outcome: "ready",

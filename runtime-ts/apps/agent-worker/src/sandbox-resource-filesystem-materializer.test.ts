@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import type { ResourceFilesystemFile } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
@@ -59,6 +60,7 @@ function harness(
   const skillBody = new TextEncoder().encode("skill-body");
   const writes: { path: string; body: Uint8Array }[] = [];
   const commands: string[] = [];
+  const reads = vi.fn(async () => resourceBody);
   const materializer = new ManagedResourceFilesystemSnapshotMaterializer(
     {
       readAccess:
@@ -103,7 +105,7 @@ function harness(
         resolveThreadFile: async () => undefined,
       },
       blobs: {
-        getBytes: async () => resourceBody,
+        getBytes: reads,
       } as never,
       skills: {
         listDirectory: async ({ segments }) => {
@@ -132,11 +134,16 @@ function harness(
     },
     input,
   );
+  const commandsResult = vi.fn((kind: string) => ({
+    stdout: kind === "init" ? "-\n" : "",
+    stderr: "",
+    exitCode: 0,
+  }));
   const sandbox = {
     id: "sandbox-e2b-resourcefs",
     command: vi.fn(async (command: string) => {
       commands.push(command);
-      return { stdout: "", stderr: "", exitCode: 0 };
+      return commandsResult(action(command));
     }),
     runCode: async () => ({ stdout: [], stderr: [] }),
     readFile: async () => "",
@@ -149,208 +156,227 @@ function harness(
     pause: async () => undefined,
     kill: async () => undefined,
   };
-  return { materializer, sandbox, writes, commands };
+  return { materializer, sandbox, writes, commands, reads, commandsResult };
 }
 
-describe("E2B ResourceFS 受控快照物化", () => {
-  it("物化 Resource、history、Thread 稳定入口和公开 Skill，且不把存储凭据写入 Sandbox", async () => {
+function action(command: string): string {
+  return /'([a-z]+)' '\/\.hoox-resourcefs-/u.exec(command)?.[1] ?? "chunk";
+}
+
+function assembly(commands: readonly string[]) {
+  const matched = commands.find((command) =>
+    ["cold", "commit", "assemble"].includes(action(command)),
+  );
+  const encoded = /'([a-zA-Z0-9+/=]+)' '-' '\d+' '[0-9:-]+'$/u.exec(matched ?? "")?.[1];
+  if (!encoded) throw new Error("缺少测试清单");
+  return JSON.parse(gunzipSync(Buffer.from(encoded, "base64")).toString("utf8"));
+}
+
+function materialize(
+  h: ReturnType<typeof harness>,
+  reuse = false,
+  signal = new AbortController().signal,
+) {
+  return h.materializer.materialize({ scope, sandbox: h.sandbox, signal, reuse });
+}
+
+describe("E2B/AGS ResourceFS 快照传输", () => {
+  it("同批传输当前附件、云盘、历史与市场 Skill，保留视图路径且供应商不接收对象键", async () => {
     const h = harness();
-    await h.materializer.materialize({
-      scope,
-      sandbox: h.sandbox,
-      signal: new AbortController().signal,
-    });
-
-    const paths = h.writes.map((item) => item.path);
-    expect(paths.some((path) => path.endsWith("/resource-e2b/version-e2b/资料.txt"))).toBe(true);
-    expect(paths.some((path) => path.endsWith("/history/2026-08-14_测试任务/资料.txt"))).toBe(true);
-    expect(paths.some((path) => path.includes("/.thread-files/"))).toBe(false);
-    expect(h.commands.find((command) => command.includes("ln -- "))).toContain(
-      "/.thread-files/thread-e2b-resourcefs/files/资料.txt",
-    );
-    expect(paths.some((path) => path.endsWith("/skills/demo/SKILL.md"))).toBe(true);
-    expect(h.commands.join("\n")).toContain("sha256sum");
-    expect(h.commands.join("\n")).toContain("chown -R root:root");
-    expect(h.commands.join("\n")).toContain("ensure_root_link /history '/resources/history'");
-    expect(h.commands.join("\n")).toContain(
-      "ensure_root_link /thread-files '/resources/.thread-files/thread-e2b-resourcefs/files'",
-    );
-    expect(JSON.stringify({ paths, commands: h.commands })).not.toContain("opaque-e2b-key");
-  });
-
-  it("禁用历史和市场时只物化当前对话文件及 Agent 精确版本", async () => {
-    const h = harness({
-      readAccess: async () => ({ generation: "1", cloudDrive: false, skillCenter: false }),
-    });
-    await h.materializer.materialize({
-      scope,
-      sandbox: h.sandbox,
-      signal: new AbortController().signal,
-    });
-    const paths = h.writes.map(({ path }) =>
-      path.replace(/^\/tmp\/hoox-resourcefs-[^/]+/u, "/resources"),
-    );
-    expect(paths).toEqual(
+    await materialize(h);
+    const plan = assembly(h.commands);
+    expect(plan.files.map(([path]: [string]) => path)).toEqual(
       expect.arrayContaining([
-        "/resources/resource-e2b/version-e2b/资料.txt",
-        "/resources/skills/configured/2.0.0/SKILL.md",
+        "resource-e2b/version-e2b/资料.txt",
+        "resource-e2b/version-e2b/其他对话.txt",
+        "history/2026-08-14_测试任务/资料.txt",
+        "skills/demo/SKILL.md",
       ]),
     );
-    expect(paths).toHaveLength(2);
-    expect(h.commands.find((command) => command.includes("ln -- "))).toContain(
-      `/.thread-files/${scope.threadId}/files/资料.txt`,
-    );
+    expect(plan.files).toHaveLength(4);
+    expect(plan.aliases).toEqual([
+      [`.thread-files/${scope.threadId}/files/资料.txt`, expect.any(Number)],
+    ]);
+    expect(plan.batches).toHaveLength(1);
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0]?.body.byteLength).toBe(49);
+    expect(JSON.stringify({ plan, commands: h.commands })).not.toContain("opaque-e2b-key");
   });
 
-  it("历史关闭后九轮 16 MiB 合法附件不占历史预算并保留对话别名", async () => {
+  it("对话累计附件仍不占可选文件预算，固定 Skill 保持原路径", async () => {
     const h = harness({
       attachmentCount: 9,
       attachmentBytes: Buffer.alloc(16 * 1024 * 1024),
       chunkBytes: 16 * 1024 * 1024,
-      maxTotalBytes: 128 * 1024 * 1024,
-      readAccess: async () => ({ generation: "closed", cloudDrive: false, skillCenter: false }),
+      maxTotalBytes: 1,
+      readAccess: async () => ({ generation: "0", cloudDrive: false, skillCenter: false }),
     });
-    await h.materializer.materialize({
-      scope,
-      sandbox: h.sandbox,
-      signal: new AbortController().signal,
-    });
+    await materialize(h);
     expect(h.writes.filter(({ body }) => body.byteLength === 16 * 1024 * 1024)).toHaveLength(9);
-    expect(
-      h.commands
-        .flatMap((command) => command.split("\n"))
-        .filter((line) => line.startsWith("ln -- ")),
-    ).toHaveLength(9);
+    const plan = assembly(h.commands);
+    expect(plan.aliases).toHaveLength(9);
+    expect(plan.files.map(([path]: [string]) => path)).toContain(
+      "skills/configured/2.0.0/SKILL.md",
+    );
   });
 
-  it("物化期间关停不会发布旧快照；远端切换失败也不视为就绪", async () => {
+  it("实际内容匹配时只探测，局部损坏时只下载不匹配文件", async () => {
+    const h = harness();
+    h.commandsResult.mockImplementation((kind) => ({
+      stdout: kind === "init" ? "-\n" : kind === "probe" ? "view:1:1111\n" : "",
+      stderr: "",
+      exitCode: 0,
+    }));
+    await materialize(h, true);
+    expect(h.commands.map(action)).toEqual(["probe"]);
+    expect(h.reads).not.toHaveBeenCalled();
+    expect(h.writes).toHaveLength(0);
+    h.commandsResult.mockImplementation((kind) => ({
+      stdout: kind === "init" ? "-\n" : kind === "probe" ? "view:0:0111\n" : "",
+      stderr: "",
+      exitCode: 0,
+    }));
+    await materialize(h, true);
+    const plan = assembly(h.commands);
+    expect(plan.keep).toEqual([1, 2, 3]);
+    expect(plan.batches).toEqual([[0]]);
+    expect(h.reads).toHaveBeenCalledTimes(1);
+    expect(h.writes).toHaveLength(1);
+  });
+
+  it("探测回执不可信或复制间漂移时使用完整重建", async () => {
+    const h = harness();
+    h.commandsResult.mockImplementation((kind) => ({
+      stdout: kind === "init" ? "-\n" : kind === "probe" ? "view:1:0111\n" : "",
+      stderr: "",
+      exitCode: 0,
+    }));
+    await materialize(h, true);
+    expect(assembly(h.commands).keep).toEqual([]);
+    expect(h.writes).toHaveLength(1);
+
+    const drift = harness();
+    let assembled = false;
+    drift.commandsResult.mockImplementation((kind) => {
+      const changed = kind === "assemble" && !assembled;
+      if (changed) assembled = true;
+      return {
+        stdout: kind === "init" ? "-\n" : kind === "probe" ? "view:0:1111\n" : "",
+        stderr: "",
+        exitCode: changed ? 75 : 0,
+      };
+    });
+    await materialize(drift, true);
+    expect(drift.commands.map(action)).toEqual([
+      "probe",
+      "init",
+      "assemble",
+      "cleanup",
+      "init",
+      "assemble",
+      "publish",
+    ]);
+    expect(drift.writes).toHaveLength(1);
+  });
+
+  it("策略变动或切换失败关闭，最终清理私有 staging", async () => {
+    const old = { generation: "0", cloudDrive: true, skillCenter: true };
     const changed = harness({
       readAccess: vi
         .fn()
-        .mockResolvedValueOnce({ generation: "0", cloudDrive: true, skillCenter: true })
-        .mockResolvedValueOnce({ generation: "0", cloudDrive: true, skillCenter: true })
-        .mockResolvedValueOnce({ generation: "2", cloudDrive: true, skillCenter: true }),
+        .mockResolvedValueOnce(old)
+        .mockResolvedValueOnce(old)
+        .mockResolvedValue({ ...old, generation: "1" }),
     });
-    const signal = new AbortController().signal;
-    await expect(
-      changed.materializer.materialize({ scope, sandbox: changed.sandbox, signal }),
-    ).rejects.toThrow("功能策略已变化");
-    expect(changed.commands.join("\n")).not.toContain("ensure_root_link");
+    await expect(materialize(changed)).rejects.toThrow("功能策略已变化");
+    expect(changed.commands.map(action)).toEqual(["cleanup"]);
     const failure = harness();
-    failure.sandbox.command.mockImplementation(async (command) => ({
-      stdout: "",
+    failure.commandsResult.mockImplementation((kind) => ({
+      stdout: kind === "init" ? "-\n" : "",
       stderr: "",
-      exitCode: command.includes("ensure_root_link") ? 1 : 0,
+      exitCode: kind === "cold" ? 1 : 0,
     }));
-    await expect(
-      failure.materializer.materialize({ scope, sandbox: failure.sandbox, signal }),
-    ).rejects.toThrow("快照发布失败");
+    await expect(materialize(failure)).rejects.toThrow("快照展开、校验或发布失败");
+    expect(failure.commands.map(action).at(-1)).toBe("cleanup");
   });
 
-  it("大文件拆成有界分块写入，再在远端合并为最终路径", async () => {
-    const h = harness({ chunkBytes: 4, writeConcurrency: 1, writeAttempts: 1 });
-    await h.materializer.materialize({
-      scope,
-      sandbox: h.sandbox,
-      signal: new AbortController().signal,
+  it("大文件仍分块，数据面故障时重试并降低共享分块预算", async () => {
+    const h = harness({ chunkBytes: 8, writeConcurrency: 1, writeAttempts: 1 });
+    const write = h.sandbox.writeFile.getMockImplementation();
+    if (!write) throw new Error("测试夹具没有写入接口");
+    h.sandbox.writeFile.mockImplementation(async (path, body) => {
+      if (typeof body !== "string" && body.byteLength === 8) throw new Error("数据面停顿");
+      await write(path, body);
     });
-
-    const writes = h.writes.filter((item) => item.path.includes(".hooxpart-"));
-    expect(writes.length).toBeGreaterThan(0);
-    const resourceParts = writes
-      .filter((item) => item.path.includes("/resource-e2b/version-e2b/资料.txt.hooxpart-"))
-      .sort((left, right) => left.path.localeCompare(right.path));
-    expect(resourceParts.length).toBe(Math.ceil(13 / 4));
-    const assembled = Buffer.concat(resourceParts.map((item) => Buffer.from(item.body))).toString();
-    expect(assembled).toBe("resource-body");
-    // 最终路径只能由远端合并产生，不能由一次大请求直接写出。
-    expect(h.writes.some((item) => item.path.endsWith("/version-e2b/资料.txt"))).toBe(false);
-    expect(h.commands.join("\n")).toContain("cat ");
-    expect(h.commands.join("\n")).toContain("rm -f ");
-  });
-
-  it("写入瞬时失败会重试并最终成功", async () => {
-    const h = harness({ writeAttempts: 3, writeConcurrency: 1 });
-    const inner = h.sandbox.writeFile.getMockImplementation();
-    if (inner === undefined) throw new Error("测试夹具缺少 writeFile 实现");
-    let failedOnce = false;
-    h.sandbox.writeFile.mockImplementation(async (path: string, body: string | Uint8Array) => {
-      if (!failedOnce) {
-        failedOnce = true;
-        throw new Error("数据面停顿");
-      }
-      return inner(path, body);
-    });
-
-    await h.materializer.materialize({
-      scope,
-      sandbox: h.sandbox,
-      signal: new AbortController().signal,
-    });
-
-    expect(failedOnce).toBe(true);
-    expect(h.sandbox.writeFile.mock.calls.length).toBeGreaterThan(h.writes.length);
-  });
-
-  it("写入重试耗尽后失败关闭并清理 staging", async () => {
-    const h = harness({ writeAttempts: 2, writeConcurrency: 1, chunkBytes: 16 });
-    h.sandbox.writeFile.mockRejectedValue(new Error("数据面停顿"));
-
-    await expect(
-      h.materializer.materialize({
-        scope,
-        sandbox: h.sandbox,
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("数据面停顿");
-
-    // 16、4、1 字节三档，每档两次尝试；全部失败才关闭。
-    expect(h.sandbox.writeFile).toHaveBeenCalledTimes(6);
-    expect(h.commands.join("\n")).toContain("rm -rf --");
-  });
-
-  it("大分块停摆后自动降级到更小分块并成功", async () => {
-    const h = harness({ writeAttempts: 1, writeConcurrency: 1, chunkBytes: 8 });
-    const inner = h.sandbox.writeFile.getMockImplementation();
-    if (inner === undefined) throw new Error("测试夹具缺少 writeFile 实现");
-    const stalled: string[] = [];
-    h.sandbox.writeFile.mockImplementation(async (path: string, body: string | Uint8Array) => {
-      const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
-      // 只让 8 字节档位停摆，模拟大请求体被链路静默丢弃。
-      if (bytes.byteLength === 8) {
-        stalled.push(path);
-        throw new Error("数据面停顿");
-      }
-      return inner(path, body);
-    });
-
-    await h.materializer.materialize({
-      scope,
-      sandbox: h.sandbox,
-      signal: new AbortController().signal,
-    });
-
-    expect(stalled.length).toBeGreaterThan(0);
-    const written = h.writes.filter((item) => item.path.includes("/version-e2b/资料.txt"));
-    const parts = written
-      .filter((item) => item.path.includes(".hooxpart-"))
-      .sort((left, right) => left.path.localeCompare(right.path));
-    expect(parts.length).toBeGreaterThan(1);
-    expect(Buffer.concat(parts.map((item) => Buffer.from(item.body))).toString()).toBe(
+    await materialize(h);
+    const parts = h.writes.filter(
+      (w) => w.path.endsWith("body-0") || w.path.includes("body-0.hooxpart-"),
+    );
+    expect(parts.every((part) => part.body.byteLength <= 2)).toBe(true);
+    expect(Buffer.concat(parts.map(({ body }) => Buffer.from(body))).toString()).toBe(
       "resource-body",
     );
-    expect(h.commands.join("\n")).toContain("cat ");
   });
 
-  it("超过快照文件上限时在写远端前失败关闭", async () => {
+  it("冷建单包直传失败时清理临时路径并退回原暂存目录", async () => {
+    const h = harness({ writeAttempts: 1 });
+    const write = h.sandbox.writeFile.getMockImplementation();
+    if (!write) throw new Error("测试夹具没有写入接口");
+    h.sandbox.writeFile.mockImplementation(async (path, body) => {
+      if (path.startsWith("/tmp/")) throw new Error("单包直传失败");
+      await write(path, body);
+    });
+    await materialize(h);
+    expect(h.commands.map(action)).toEqual(["cleanup", "init", "commit"]);
+    expect(h.writes[0]?.path).toMatch(/^\/\.hoox-resourcefs-.*\/incoming\/body-0$/u);
+  });
+
+  it("等待并发写入收口再清理，中断后不发布", async () => {
+    const h = harness({ chunkBytes: 8, writeConcurrency: 3 });
+    const abort = new AbortController();
+    let active = 0;
+    h.sandbox.writeFile.mockImplementation(async () => {
+      active++;
+      await Promise.resolve();
+      abort.abort(new Error("中断"));
+      active--;
+      throw abort.signal.reason;
+    });
+    h.commandsResult.mockImplementation((kind) => {
+      if (kind === "cleanup") expect(active).toBe(0);
+      return { stdout: kind === "init" ? "-\n" : "", stderr: "", exitCode: 0 };
+    });
+    await expect(materialize(h, false, abort.signal)).rejects.toThrow("中断");
+    expect(h.commands.map(action)).not.toContain("publish");
+    expect(h.commands.map(action).at(-1)).toBe("cleanup");
+  });
+
+  it("可选快照数量上限保持不变，拒绝时不写入沙箱", async () => {
     const h = harness({ maxFiles: 1 });
-    await expect(
-      h.materializer.materialize({
+    await expect(materialize(h)).rejects.toThrow("文件数量超过上限");
+    expect(h.commands).toHaveLength(0);
+    expect(h.writes).toHaveLength(0);
+  });
+
+  it.each([{ maxFiles: 1 }, { maxTotalBytes: 13 }])(
+    "E2B 可选文件超量按顺序截取并写入说明，保留当前对话和固定 Skill",
+    async (limits) => {
+      const h = harness(limits);
+      await h.materializer.materialize({
         scope,
         sandbox: h.sandbox,
         signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("文件数量超过上限");
-    expect(h.sandbox.writeFile).not.toHaveBeenCalled();
-  });
+        snapshotMode: "bounded",
+      });
+      const plan = assembly(h.commands);
+      expect(plan.files.map(([path]: [string]) => path).sort()).toEqual([
+        "RESOURCEFS-NOTICE.txt",
+        "resource-e2b/version-e2b/其他对话.txt",
+        "resource-e2b/version-e2b/资料.txt",
+        "skills/configured/2.0.0/SKILL.md",
+      ]);
+      expect(Buffer.from(h.writes[0]?.body ?? []).toString()).toContain("部分已授权");
+      expect(h.reads).toHaveBeenCalledTimes(2);
+    },
+  );
 });

@@ -28,10 +28,6 @@
 
 管理后台使用 `@lobehub/icons-static-svg@1.107.0`（MIT）的内置供应商图标子集。SVG 与许可随后台构建分发。完整许可和固定来源见 [LICENSE](runtime-ts/vendor/lobe-provider-icons/LICENSE) 与 [SOURCE.md](runtime-ts/vendor/lobe-provider-icons/SOURCE.md)。
 
-## 首页三维播放器
-
-公开首页的机械马用 `three@0.180.0`（MIT，Copyright © 2010-2025 three.js authors）播放，单独分包，随 Web 构建自行分发，不请求外网。完整许可输出到构建产物的 `licenses/three.txt`。模型和静图为 Hoox 原创，说明见 [SOURCE.md](runtime-ts/apps/web/src/landing/horse/SOURCE.md)。
-
 ## 用户默认动物头像
 
 用户端与管理后台的用户默认头像使用 `microsoft/fluentui-emoji` 提交 `1ffb34c752ecf5d402f04cfb4b392c77f57c54bc`（MIT）的 28 种 3D 动物图标子集，缩放为 `128×128` WebP 随应用构建打包，运行时不请求外网。完整许可与固定来源见 [LICENSE](runtime-ts/vendor/fluent-emoji-animals/LICENSE) 与 [SOURCE.md](runtime-ts/vendor/fluent-emoji-animals/SOURCE.md)。

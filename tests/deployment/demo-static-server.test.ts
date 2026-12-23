@@ -102,15 +102,15 @@ it("Demo 静态入口按请求编码发送带哈希资源的 Brotli 副本，并
   await withStaticServer(
     {
       "index.html": "<!doctype html><title>Hoox</title>",
-      "assets/horse-abc.glb": model,
-      "assets/horse-abc.glb.br": brotliCompressSync(model),
+      "assets/page-abc.js": model,
+      "assets/page-abc.js.br": brotliCompressSync(model),
       "assets/still-abc.webp": "webp",
     },
     async (origin) => {
-      const url = `${origin}/assets/horse-abc.glb`;
+      const url = `${origin}/assets/page-abc.js`;
       const compressed = await fetch(url, { headers: { "accept-encoding": "gzip, br" } });
       expect(compressed.headers.get("content-encoding")).toBe("br");
-      expect(compressed.headers.get("content-type")).toBe("model/gltf-binary");
+      expect(compressed.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
       expect(compressed.headers.get("vary")).toBe("Accept-Encoding");
       expect(compressed.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
       expect(await compressed.text()).toBe(model);
@@ -123,6 +123,44 @@ it("Demo 静态入口按请求编码发送带哈希资源的 Brotli 副本，并
       const image = await fetch(`${origin}/assets/still-abc.webp`);
       expect(image.headers.get("vary")).toBeNull();
       expect(image.headers.get("content-encoding")).toBeNull();
+    },
+  );
+});
+
+it("Demo 静态入口按 Range 分段发送视频", async () => {
+  await withStaticServer(
+    { "index.html": "<!doctype html><title>Hoox</title>", "assets/film-abc.mp4": "0123456789" },
+    async (origin) => {
+      const get = (range?: string, method = "GET") =>
+        fetch(`${origin}/assets/film-abc.mp4`, { method, ...(range && { headers: { range } }) });
+      const full = await get();
+      expect(full.status).toBe(200);
+      expect(full.headers.get("content-type")).toBe("video/mp4");
+      expect(full.headers.get("accept-ranges")).toBe("bytes");
+      expect(full.headers.get("content-length")).toBe("10");
+      expect(await full.text()).toBe("0123456789");
+      for (const [range, contentRange, body] of [
+        ["bytes=0-1", "bytes 0-1/10", "01"],
+        ["bytes=4-", "bytes 4-9/10", "456789"],
+        ["bytes=8-99", "bytes 8-9/10", "89"],
+        ["bytes=-3", "bytes 7-9/10", "789"],
+      ] as const) {
+        const part = await get(range);
+        expect(part.status).toBe(206);
+        expect(part.headers.get("content-range")).toBe(contentRange);
+        expect(part.headers.get("content-length")).toBe(String(body.length));
+        expect(part.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+        expect(await part.text()).toBe(body);
+      }
+      const head = await get("bytes=0-1", "HEAD");
+      expect(head.status).toBe(206);
+      expect(await head.text()).toBe("");
+      const beyond = await get("bytes=10-");
+      expect(beyond.status).toBe(416);
+      expect(beyond.headers.get("content-range")).toBe("bytes */10");
+      // 多段或写法不对的 Range 按完整文件返回
+      for (const range of ["bytes=0-1,4-5", "bytes=5-2", "lines=1-2"])
+        expect((await get(range)).status).toBe(200);
     },
   );
 });

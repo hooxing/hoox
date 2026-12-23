@@ -11,6 +11,7 @@ import {
 } from "@hoox/domain";
 import { injectRetrievedMemories, type MemoryRetriever } from "@hoox/memory";
 import { type RuntimeAgentEvent, renderPersonalizedUserTurn } from "@hoox/pi-adapter";
+import { describeErrorForLog } from "@hoox/run-contracts";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import type { ConcurrencyBudget } from "./concurrency-budget.js";
 import { DurableOperationLane } from "./durable-operation-lane.js";
@@ -326,6 +327,19 @@ export class RunWorker {
     try {
       return await this.#runAttempt(run);
     } catch (error) {
+      // 对外只给稳定错误码；本地停止信号引发的抛出属于预期收口，不记录。
+      if (!context.stopped)
+        console.warn(
+          JSON.stringify({
+            event: "run.attempt_failed",
+            tenantId: scope.tenantId,
+            threadId: scope.threadId,
+            runId: scope.runId,
+            attemptId: context.attemptId,
+            stage: context.actualCommittedStage,
+            ...describeErrorForLog(error),
+          }),
+        );
       return await this.#failAttempt(run, error instanceof PinnedRunModelUnavailableError);
     } finally {
       for (const release of context.activeToolPermits.values()) release();

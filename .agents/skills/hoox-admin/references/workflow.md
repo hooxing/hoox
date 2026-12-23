@@ -29,6 +29,10 @@ Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `
 
 使用模型评分前，运行 `hoox eval reviewer-models --json`，把选中的完整引用复制到套件的 `reviewer.model`，再填写 `reviewer.rubric`。启动前用 `hoox eval preview` 核对评审配置。`--wait` 返回退出码 `6` 和 `waitTimedOut: true` 时，用原 ID 继续查询。
 
+`hoox eval save-cases` 的操作是 `add`（`value`）、`update`（`caseId`、`changes`）和 `retire`（`caseId`）。
+
+按运行 ID 筛查时给 `runIds`，时间范围仍必填且要覆盖它们，去掉 `selection` 和 `limit`。结果回执的 `hint` 列出复用了此前判定的运行。命令因缺少授权被拒时按错误里的选项名称请开发者重新 `hoox login` 勾选。
+
 读用户端真实运行用 `hoox user-runs list`，默认不带 `tenantId`。每位终端用户有自己的空间，后续命令和 `user-screening`（每批一个空间）使用回执里的 `tenantId` 与 `runId`。`hoox agent save` 回执的 `definitionGeneration` 可直接用于发布。
 
 个人空间工作流凭据可预览和发起本空间的筛查。每次最多 50 条，请指定 `limit` 或 `runIds` 并避免 `selection: "all"`。仅接受终态的 `normal` 和 `api` Run，试跑和评测记录不可筛查。匹配为 `0` 时按回执 `hint` 切换空间或放宽时间；指定 `runIds` 含当前凭据有权读取的试跑或评测运行时，`preview` 在 `data.excludedRuns` 列出被排除的运行，`start` 返回 `UNSUPPORTED_RUN_ORIGIN` 字段错误；无权读取的运行按不存在处理。

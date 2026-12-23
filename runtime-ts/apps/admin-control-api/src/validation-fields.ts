@@ -1,5 +1,5 @@
 import type { ErrorEnvelope } from "@hoox/protocol";
-import { declaredFields, unknownFieldMessage } from "@hoox/protocol";
+import { allowedValuesMessage, declaredFields, unknownFieldMessage } from "@hoox/protocol";
 
 export function invalidRequestFields(
   error: unknown,
@@ -40,17 +40,16 @@ export function invalidRequestFields(
       continue;
     const limit = typeof item.params?.limit === "number" ? item.params.limit : undefined;
     const context = "validationContext" in error ? error.validationContext : undefined;
+    const target = context === "querystring" ? schema?.querystring : schema?.body;
+    // 联合类型的每个分支各报一次错，取值清单相同，按路径和文案去重后只留一条。
+    const allowed = ["anyOf", "oneOf", "const", "enum"].includes(item.keyword)
+      ? allowedValuesMessage(target, item.instancePath)
+      : undefined;
     const message = required
       ? "缺少必填项"
       : unknown !== undefined
-        ? unknownFieldMessage(
-            unknown,
-            declaredFields(
-              context === "querystring" ? schema?.querystring : schema?.body,
-              item.instancePath,
-            ),
-          )
-        : validationReason(item.keyword, limit);
+        ? unknownFieldMessage(unknown, declaredFields(target, item.instancePath))
+        : (allowed ?? validationReason(item.keyword, limit));
     if (message === undefined) continue;
     const code = required ? "REQUIRED" : "INVALID_VALUE";
     const key = `${path}:${message}`;

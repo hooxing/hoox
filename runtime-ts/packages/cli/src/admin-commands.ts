@@ -12,6 +12,7 @@ import { adminInputExamples } from "./admin-input-examples.js";
 import { controlOrigin, invalidResponse, record } from "./client.js";
 import { commandDocs } from "./command-docs.js";
 import { CliError, type FieldError } from "./errors.js";
+import { missingGrants } from "./grants.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { collectTrace, type TraceSource } from "./trace.js";
 import { readValidationArtifact } from "./validation-artifacts.js";
@@ -571,12 +572,19 @@ export async function runAdminCommand(
           : "service";
     const artifacts =
       options.command.operation === "listRunArtifacts" || options.command.download === true;
-    if (artifacts && details.status === 403) {
-      throw new CliError(
-        "authentication",
-        details.code,
-        "请重新运行 hoox login，并勾选「下载本人个人空间里试跑和评测交付的文件」。",
+    if (details.status === 403) {
+      const missing = await missingGrants(
+        client,
+        options.command.operation as Parameters<typeof missingGrants>[1],
       );
+      if (missing.length)
+        throw new CliError(
+          "authentication",
+          details.code,
+          `当前登录缺少授权${missing.map((label) => `「${label}」`).join("和")}。请重新运行 hoox login，在授权页勾选后再试。`,
+          [],
+          { retryable: false, nextOperation: "hoox login" },
+        );
     }
     if (artifacts && details.status === 404) {
       throw new CliError(
@@ -702,14 +710,26 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
     const source = record(record(item).screening).source;
     if (source === "decision" || source === "rule" || source === "manual") methods[source] += 1;
   }
-  return {
-    methods,
-    ...(methods.rule && !methods.decision
-      ? {
-          hint: "本页没有 Decision API 判定。若未配置密钥，请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
-        }
-      : {}),
-  };
+  const hints: string[] = [];
+  if (methods.rule && !methods.decision)
+    hints.push(
+      "本页没有 Decision API 判定。若未配置密钥，请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+    );
+  const reused = reusedResultsHint(data.items);
+  if (reused) hints.push(reused);
+  return { methods, ...(hints.length ? { hint: hints.join(" ") } : {}) };
+}
+
+function reusedResultsHint(items: readonly unknown[]): string | undefined {
+  const reused = items.flatMap((item) => {
+    const { runId, snapshot } = record(item);
+    if (typeof snapshot !== "object" || snapshot === null) return [];
+    const { reused, finishedAt } = record(snapshot);
+    return reused === true ? [`${String(runId)}（判定于 ${String(finishedAt)}）`] : [];
+  });
+  if (!reused.length) return undefined;
+  const more = reused.length > 5 ? ` 等（逐条见 items[].snapshot）` : "";
+  return `本页 ${reused.length} 条没有重新判定，复用了此前的结果：${reused.slice(0, 5).join("、")}${more}。需要重新判定时，用 runIds 加 "refresh": true 发起筛查。`;
 }
 
 function resolveAdminLink(data: Record<string, unknown>, key: string, origin: URL) {

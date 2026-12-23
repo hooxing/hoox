@@ -62,6 +62,8 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
     title: "筛查真实记录并修正",
     body: `## 筛查真实记录并修正
 1. hoox screening preview --input screening.json（用户端真实对话用 user-screening，需单独授权）。
+   按运行 ID 筛查时给 runIds，时间范围仍必填且要覆盖它们，去掉 selection 和 limit。
+   results 的 hint 会列出复用了此前判定的运行。
    用户端先用 hoox user-runs list（不带 tenantId）查运行；每位终端用户有自己的空间，
    user-screening 每批只限一个空间，tenantId 取自该回执。
    筛查只统计所选空间内用户的真实对话（normal、api 的已结束运行），试跑和评测不计入。

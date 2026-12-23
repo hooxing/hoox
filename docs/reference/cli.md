@@ -107,11 +107,17 @@ hoox user-screening status <tenantId> <batchId> --wait --json
 hoox user-screening results <tenantId> <batchId> --json
 ```
 
+筛查结果里 `snapshot.reused` 为 `true` 的条目没有重新判定，`hint` 列出这些运行和原判定完成时间；需要重新判定时用 `runIds` 加 `"refresh": true`。按运行 ID 筛查时在输入里给 `runIds`，`createdFrom`、`createdTo` 仍必填且要覆盖这些运行的创建时间，去掉 `selection` 和 `limit`（`limit` 小于 ID 数会返回找不到）。
+
 `user-runs list` 默认不带 `tenantId`（如 `{"limit":20}`），返回所管理 Agent 的全部用户端运行。每位终端用户有自己的个人空间，填开发者自己的空间通常查不到结果，这种情况回执的 `hint` 会说明。后续的 `get`、`content`、`trace` 使用回执里每条运行的 `tenantId` 和 `runId`。`user-screening` 每批只限一个空间，`tenantId` 同样取自该列表。
 
 列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用该租户选定的外发与脱敏设置。授权页和命令回执均会提示所读内容来自终端用户。
 
-令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。输入或查询参数含未声明的字段时，错误的 `errors` 给出字段路径，并提示相近的字段名或可用字段。
+令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。输入或查询参数含未声明的字段时，错误的 `errors` 给出字段路径，并提示相近的字段名或可用字段；固定取值的字段列出可用值。
+
+命令因本次登录少勾授权项返回 `403` 时，错误信息给出授权页上的选项名称并提示重新 `hoox login`。判定只依据凭据自身的授权和操作所需权限；无法确定时沿用通用的权限提示。
+
+`eval save-cases` 的 `operations` 按 `op` 区分：`add` 传 `value`，`update` 传 `caseId` 和 `changes`（只写要改的字段），`retire` 传 `caseId`。
 
 `eval preview` 的 `estimate` 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 `repeats` 为 1、不带 `caseIds`，否则为 `null`。
 

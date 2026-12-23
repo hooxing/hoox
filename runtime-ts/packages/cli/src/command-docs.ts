@@ -12,8 +12,11 @@ const toolGeneration =
   "expectedGeneration 取自上一步回执或 catalog tools 中草稿的 generation：新建为 0，每次修改或保存密钥后加一。";
 const tenantSource =
   "tenantId 取自 hoox catalog workspaces；个人空间凭据填 hoox auth status 的 workspaceId。";
+const byRunIds =
+  '按运行 ID 筛查：加 "runIds": ["run_example"]，createdFrom、createdTo 仍必填且要覆盖这些运行的创建时间；去掉 selection 和 limit（limit 小于 ID 数会报找不到）。selection 取值 suspect、recent、random、all。';
 const screeningScope =
   "tenantId（取自 hoox catalog workspaces）、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
+const screeningFields = `${screeningScope}${byRunIds}`;
 
 export const commandDocs: Record<CommandName, CommandDoc> = {
   "auth status": {
@@ -146,6 +149,12 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "eval save-cases": {
     summary: "按操作列表增、改、停用用例（单次最多 100 项）",
+    fields: [
+      "expectedContentVersion 取自 eval suites 的 contentVersion，caseId 取自 eval cases。operations 每项用 op 区分（没有 create、delete）：",
+      '  新增 {"op":"add","value":{"name":"…","inputText":"…","attachments":[],"assertions":[{"kind":"text_contains","value":"确认"}]}}',
+      '  修改 {"op":"update","caseId":"case_example","changes":{"inputText":"…"}}，changes 只写要改的字段，assertions 整组替换',
+      '  停用 {"op":"retire","caseId":"case_example"}',
+    ].join("\n"),
     next: "只新增时用 hoox eval add-cases 更简单。",
   },
   "eval preview": {
@@ -217,14 +226,12 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "user-screening preview": {
     summary: "预检用户端运行筛查",
-    fields:
-      "每批只限一个空间、最多 50 条。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。",
+    fields: `每批只限一个空间、最多 50 条。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。${byRunIds}`,
     next: "hoox user-screening start",
   },
   "user-screening start": {
     summary: "筛查用户端运行",
-    fields:
-      "每批只限一个空间。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。",
+    fields: `每批只限一个空间。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。${byRunIds}`,
     next: "hoox user-screening status <tenantId> <batchId> --wait",
   },
   "user-screening status": {
@@ -237,12 +244,12 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "screening preview": {
     summary: "预检运行筛查的样本与费用",
-    fields: screeningScope,
+    fields: screeningFields,
     next: "hoox screening start",
   },
   "screening start": {
     summary: "筛查已结束的运行记录",
-    fields: screeningScope,
+    fields: screeningFields,
     next: "hoox screening status <tenantId> <batchId> --wait",
   },
   "screening status": {

@@ -30,29 +30,49 @@ function closest(name: string, known: readonly string[]): string | undefined {
   return best?.candidate;
 }
 
-/** JSON Pointer 指向对象处声明过的字段名；联合类型取各分支的并集。 */
-export function declaredFields(schema: unknown, path: string): string[] {
-  let nodes: Record<string, unknown>[] = [];
-  const expand = (value: unknown): Record<string, unknown>[] => {
-    if (typeof value !== "object" || value === null) return [];
-    const node = value as Record<string, unknown>;
-    const branches = [node.anyOf, node.oneOf, node.allOf].flatMap((list) =>
-      Array.isArray(list) ? list.flatMap(expand) : [],
-    );
-    return [node, ...branches];
-  };
-  nodes = expand(schema);
+function branches(value: unknown): Record<string, unknown>[] {
+  if (typeof value !== "object" || value === null) return [];
+  const node = value as Record<string, unknown>;
+  const nested = [node.anyOf, node.oneOf, node.allOf].flatMap((list) =>
+    Array.isArray(list) ? list.flatMap(branches) : [],
+  );
+  return [node, ...nested];
+}
+
+/** JSON Pointer 指向处的全部 Schema 节点；联合类型展开各分支。 */
+function nodesAt(schema: unknown, path: string): Record<string, unknown>[] {
+  let nodes = branches(schema);
   for (const segment of path.split("/").filter(Boolean))
     nodes = nodes.flatMap((node) =>
-      expand(
+      branches(
         /^\d+$/u.test(segment)
           ? node.items
           : (node.properties as Record<string, unknown> | undefined)?.[segment],
       ),
     );
+  return nodes;
+}
+
+export function declaredFields(schema: unknown, path: string): string[] {
   return [
-    ...new Set(nodes.flatMap((node) => Object.keys((node.properties as object | undefined) ?? {}))),
+    ...new Set(
+      nodesAt(schema, path).flatMap((node) =>
+        Object.keys((node.properties as object | undefined) ?? {}),
+      ),
+    ),
   ];
+}
+
+/** 字段只接受固定取值时给出清单；还接受其他值的字段返回 undefined。 */
+export function allowedValuesMessage(schema: unknown, path: string): string | undefined {
+  const leaves = nodesAt(schema, path).filter((node) => !node.anyOf && !node.oneOf && !node.allOf);
+  const values = leaves.map((node) =>
+    Array.isArray(node.enum) ? node.enum : "const" in node ? [node.const] : undefined,
+  );
+  if (!leaves.length || values.includes(undefined)) return undefined;
+  const list = [...new Set(values.flat().map(String))].join("、");
+  const message = `字段值无效，可用取值：${list}`;
+  return message.length <= 500 ? message : undefined;
 }
 
 export function unknownFieldMessage(name: string, known: readonly string[]): string {

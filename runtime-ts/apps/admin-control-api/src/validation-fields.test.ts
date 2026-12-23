@@ -18,6 +18,12 @@ async function fields(url: string, payload: object) {
         body: {
           ...object,
           properties: {
+            selection: {
+              anyOf: [
+                { type: "string", const: "suspect" },
+                { type: "string", const: "recent" },
+              ],
+            },
             agentDefinitionId: { type: "string" },
             targets: {
               type: "array",
@@ -50,11 +56,21 @@ describe("未声明字段", () => {
       {
         path: "/zzz",
         code: "INVALID_VALUE",
-        message: "包含未声明的字段，可用字段：agentDefinitionId、targets",
+        message: "包含未声明的字段，可用字段：selection、agentDefinitionId、targets",
       },
     ]);
     expect(await fields("/runs", { "<x>": 1 })).toEqual([
       { path: "", code: "INVALID_VALUE", message: "包含未声明的字段" },
+    ]);
+  });
+
+  it("固定取值的字段列出可用值", async () => {
+    expect(await fields("/runs", { selection: "latest" })).toEqual([
+      {
+        path: "/selection",
+        code: "INVALID_VALUE",
+        message: "字段值无效，可用取值：suspect、recent",
+      },
     ]);
   });
 });

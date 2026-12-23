@@ -333,6 +333,10 @@ export const en = {
   createTaskBranchError: "Couldn't create a task branch.",
   teamRequired: "Create or join a team first.",
   publishToTeam: "Publish to team",
+  publishToTeamConfirmation:
+    "Copies this conversation's title and messages to “{1}”. Everyone on the team can view it. You can delete it later from team conversations.",
+  publishToTeamConfirmationMember:
+    "Copies this conversation's title and messages to “{1}”. Everyone on the team can view it. A team admin can delete it later from team conversations.",
   publish: "Publish",
   targetTeam: "Team",
   importTeamFileError: "Couldn't import the team file.",

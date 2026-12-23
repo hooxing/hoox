@@ -1671,4 +1671,47 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     const diffBox = drawer.querySelector<HTMLElement>(".eval-diff-box.is-actual");
     expect(diffBox?.textContent).toContain(longReply);
   });
+
+  it("评测集列表加载中显示加载状态，不显示「本页 0 个评测集」或空状态", async () => {
+    let resolveSuites!: (
+      value: Awaited<ReturnType<EvaluationRedesignApiContract["listSuites"]>>,
+    ) => void;
+    const pendingSuites = new Promise<
+      Awaited<ReturnType<EvaluationRedesignApiContract["listSuites"]>>
+    >((resolve) => {
+      resolveSuites = resolve;
+    });
+    const baseApi = createRedesignApiFixture();
+    const resolvedSuites = await baseApi.listSuites();
+    const api = createRedesignApiFixture({
+      listSuites: vi.fn(() => pendingSuites),
+    });
+    const agents = createAgentFixture();
+
+    const root = render(
+      <App
+        apiClient={{} as SkillAdminApiContract}
+        controlApi={
+          { getControlAccess: async () => ({ allowed: true }) } as AdminControlApiContract
+        }
+        agentApi={agents}
+        evaluationRedesignApi={api}
+        initialPath="/evaluations"
+      />,
+    );
+    await settle();
+
+    expect(root.textContent).toContain("正在加载评测集");
+    expect(root.textContent).not.toContain("本页 0 个评测集");
+    expect(root.textContent).not.toContain("暂无符合条件的评测集");
+    expect(root.querySelector('[aria-label="正在加载评测集"]')).not.toBeNull();
+
+    await act(async () => {
+      resolveSuites(resolvedSuites);
+    });
+    await settle();
+
+    expect(root.textContent).toContain("本页 1 个评测集");
+    expect(root.textContent).toContain("退款回归");
+  });
 });

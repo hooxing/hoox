@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 
 interface DialogOptions {
   readonly title: Message | string;
-  readonly description?: Message | string;
+  readonly description?: Message | string | ((value: string) => Message | string);
   readonly confirmLabel: Message | string;
   readonly danger?: boolean;
   readonly field?: {
@@ -57,6 +57,10 @@ function ActionDialog({
   const panel = useRef<HTMLDivElement>(null);
   const [value, setValue] = useState(options.field?.initialValue ?? "");
   const [error, setError] = useState(false);
+  const description =
+    typeof options.description === "function"
+      ? label(options.description(value))
+      : label(options.description);
   useEffect(() => {
     const element = panel.current;
     if (!element) return;
@@ -110,7 +114,7 @@ function ActionDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}
-        aria-describedby={options.description ? `${id}-description` : undefined}
+        aria-describedby={description ? `${id}-description` : undefined}
       >
         <header>
           <h2 id={`${id}-title`}>{label(options.title)}</h2>
@@ -123,7 +127,7 @@ function ActionDialog({
             <X size={20} />
           </button>
         </header>
-        {options.description && <p id={`${id}-description`}>{label(options.description)}</p>}
+        {description && <p id={`${id}-description`}>{description}</p>}
         <form
           noValidate
           onSubmit={(event) => {

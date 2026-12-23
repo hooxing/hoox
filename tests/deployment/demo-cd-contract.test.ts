@@ -148,6 +148,10 @@ describe("Demo 持续部署契约", () => {
     expect(dockerfile).not.toContain("trajectory-web");
     expect(dockerfile).toContain("RUN mkdir -p model-wire-traces");
     expect(dockerfile).toContain("pnpm --filter @hoox/admin-web build:demo");
+    expect(dockerfile).toContain("node runtime-ts/apps/web/build.mjs --admin-demo-only");
+    expect(dockerfile).toContain(
+      "COPY --from=admin-web-build --chown=1000:1000 /opt/hoox/runtime-ts/apps/web/dist/admin-demo ./runtime-ts/apps/web/dist/admin-demo",
+    );
     expect(dockerfile).not.toContain("&& pnpm build");
     const runtime = dockerfile.split("FROM build AS runtime-build\n")[1]?.split("\nFROM ")[0];
     expect(runtime).toContain(

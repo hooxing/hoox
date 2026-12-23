@@ -598,14 +598,25 @@ footer nav span:last-child {
   body {
     font-size: 17px;
   }
+  header {
+    gap: 10px;
+  }
   header nav {
-    gap: 20px;
+    gap: 12px;
+    font-size: 14px;
+  }
+  header nav a {
+    white-space: nowrap;
+  }
+  header nav a svg.ico {
+    margin-right: 0.3em;
   }
   header svg:not(.ico) {
-    width: 96px;
+    width: 82px;
+    height: 24px;
   }
-  header nav a[href$="/docs"] {
-    display: none;
+  .landing-language {
+    flex-shrink: 0;
   }
   h1 {
     top: 96px;

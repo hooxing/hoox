@@ -21,7 +21,9 @@ FROM build AS admin-web-build
 ARG HOOX_BUILD_SHA
 ARG HOOX_BUILD_TIME
 RUN --network=none HOOX_BUILD_SHA="$HOOX_BUILD_SHA" HOOX_BUILD_TIME="$HOOX_BUILD_TIME" \
-  pnpm --filter @hoox/admin-web build:demo
+  pnpm --filter @hoox/admin-web build:demo \
+ && HOOX_BUILD_SHA="$HOOX_BUILD_SHA" HOOX_BUILD_TIME="$HOOX_BUILD_TIME" \
+  node runtime-ts/apps/web/build.mjs --admin-demo-only
 
 FROM build AS runtime-build
 # 发布脚本依赖 tsup 等开发工具。运行层保留 build 阶段已经生成的产物。
@@ -36,6 +38,7 @@ LABEL org.opencontainers.image.source="https://github.com/hooxing/hoox" \
       org.opencontainers.image.description="Hoox 单机测试演示运行时"
 COPY --from=runtime-build --chown=1000:1000 /opt/hoox /opt/hoox
 COPY --from=admin-web-build --chown=1000:1000 /opt/hoox/runtime-ts/apps/admin-web/dist ./runtime-ts/apps/admin-web/dist
+COPY --from=admin-web-build --chown=1000:1000 /opt/hoox/runtime-ts/apps/web/dist/admin-demo ./runtime-ts/apps/web/dist/admin-demo
 USER 1000:1000
 
 CMD ["node", "scripts/demo-static-server.mjs"]

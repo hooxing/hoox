@@ -899,20 +899,73 @@ describe("Agent 工作台恢复接入", () => {
     expect(document.activeElement).toBe(cloudDriveEntry);
   });
 
-  it("发布到团队通过下拉选择目标，取消不创建分支", async () => {
+  it("单个团队发布到团队时先确认可见范围、包含内容与删除路径，取消不发布", async () => {
     const personalThread = thread("personal_task");
     const forkThread = vi.fn(async () => thread("published_task"));
     const { container } = mount(
       apiFixture({
         listThreads: async () => [personalThread],
         forkThread,
-        listTeams: async () =>
-          ["one", "two"].map((id) => ({
-            id,
-            displayName: "同名团队",
-            role: "owner" as const,
+        listTeams: async () => [
+          {
+            id: "team_ops",
+            displayName: "市直机关公文工作组",
+            role: "owner",
             joinedAt: "2026-08-09T08:00:00.000Z",
-          })),
+          },
+        ],
+        createTeam: vi.fn(),
+        listTeamMembers: async () => [],
+        changeTeamMemberRole: vi.fn(),
+        removeTeamMember: vi.fn(),
+        dissolveTeam: vi.fn(),
+      }),
+    );
+    await settle();
+    const publishSingle = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (button) => button.textContent === "发布到团队",
+    );
+    expect(publishSingle).toBeDefined();
+    await act(async () => publishSingle?.click());
+    expect(forkThread).not.toHaveBeenCalled();
+    const singleDialogText = document.querySelector(".action-dialog")?.textContent ?? "";
+    expect(singleDialogText).toContain("市直机关公文工作组");
+    expect(singleDialogText).toContain("标题和对话内容");
+    expect(singleDialogText).toContain("该团队所有成员都可查看");
+    expect(singleDialogText).toContain("可在团队对话列表中删除");
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>(".action-dialog [data-cancel]")?.click(),
+    );
+    expect(forkThread).not.toHaveBeenCalled();
+
+    await act(async () => publishSingle?.click());
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
+    );
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith("personal_task", "team_ops");
+  });
+
+  it("多个团队发布到团队通过下拉选择目标并按角色实时说明删除权限，取消不创建分支", async () => {
+    const personalThread = thread("personal_task");
+    const forkThread = vi.fn(async () => thread("published_task"));
+    const { container } = mount(
+      apiFixture({
+        listThreads: async () => [personalThread],
+        forkThread,
+        listTeams: async () => [
+          {
+            id: "one",
+            displayName: "华东运营组",
+            role: "owner",
+            joinedAt: "2026-08-09T08:00:00.000Z",
+          },
+          {
+            id: "two",
+            displayName: "华南支持组",
+            role: "member",
+            joinedAt: "2026-08-09T08:00:00.000Z",
+          },
+        ],
         createTeam: vi.fn(),
         listTeamMembers: async () => [],
         changeTeamMemberRole: vi.fn(),
@@ -927,6 +980,10 @@ describe("Agent 工作台恢复接入", () => {
     expect(publish).toBeDefined();
     await act(async () => publish?.click());
     expect(forkThread).not.toHaveBeenCalled();
+    expect(document.querySelector(".action-dialog")?.textContent).toContain("华东运营组");
+    expect(document.querySelector(".action-dialog")?.textContent).toContain(
+      "可在团队对话列表中删除",
+    );
     await act(async () =>
       document.querySelector<HTMLButtonElement>(".action-dialog [data-cancel]")?.click(),
     );
@@ -940,6 +997,10 @@ describe("Agent 工作台恢复接入", () => {
         select.dispatchEvent(new Event("change", { bubbles: true }));
       }
     });
+    expect(document.querySelector(".action-dialog")?.textContent).toContain("华南支持组");
+    expect(document.querySelector(".action-dialog")?.textContent).toContain(
+      "需由团队管理员在团队对话列表中删除",
+    );
     await act(async () =>
       document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
     );
@@ -3067,12 +3128,15 @@ describe("Agent 工作台恢复接入", () => {
     // 初始停留在个人任务，未手动操作过团队区块 -> 默认折叠
     expect(toggle()?.getAttribute("aria-expanded")).toBe("false");
 
-    // 发布当前个人任务到团队，立即进入该团队对话 -> 命中例外规则自动展开
+    // 发布当前个人任务到团队，确认后立即进入该团队对话 -> 命中例外规则自动展开
     const publishBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
       (btn) => btn.textContent?.includes("发布到团队"),
     );
     expect(publishBtn).toBeDefined();
     await act(async () => publishBtn?.click());
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
+    );
     await settle();
 
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
@@ -3097,6 +3161,9 @@ describe("Agent 工作台恢复接入", () => {
     ).find((btn) => btn.textContent?.includes("发布到团队"));
     expect(publishBtnAgain).toBeDefined();
     await act(async () => publishBtnAgain?.click());
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.action-dialog button[type="submit"]')?.click(),
+    );
     await settle();
     expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
 

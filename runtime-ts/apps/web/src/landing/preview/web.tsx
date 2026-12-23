@@ -286,6 +286,7 @@ function Workbench() {
           key={replay}
           apiClient={client}
           accountProfile={profile}
+          initialThreadId={isRun ? thread.id : prior.id}
           onSignOut={blockWrite}
         />
         {isRun && (

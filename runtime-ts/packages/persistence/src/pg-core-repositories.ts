@@ -277,7 +277,13 @@ export class PgThreadRepository implements ThreadRepository {
     try {
       return await withTenantTransaction(this.pool, scope, async (client) => {
         const result = await client.query(
-          `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns}
+          `SELECT ${tenantColumns}, ${authColumns}, ${threadColumns},
+                  EXISTS (
+                    SELECT 1 FROM runs r
+                     WHERE r.tenant_id = th.tenant_id
+                       AND r.thread_id = th.id
+                       AND r.status IN ('queued', 'running')
+                  ) AS thread_has_active_run
              FROM threads th ${threadJoins}
             WHERE th.tenant_id = $1
               AND ($3::timestamptz IS NULL OR (th.updated_at, th.id) < ($3::timestamptz, $4))
@@ -295,6 +301,7 @@ export class PgThreadRepository implements ThreadRepository {
         const items = pageRows.map((row) => ({
           entity: mapThread(row, mapTenant(row)),
           version: BigInt(row.thread_version),
+          ...(row.thread_has_active_run === true ? { hasActiveRun: true } : {}),
         }));
         const last = items.at(-1);
         if (result.rows.length > input.limit && last !== undefined) {

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   Link2,
+  LoaderCircle,
   Lock,
   Mail,
   Plus,
@@ -180,6 +181,7 @@ export function writeTeamSidebarExpandPreference(
 export function TeamSidebarSection({
   team,
   taskCount,
+  hasRunningThread = false,
   expanded,
   onToggleExpanded,
   onOpenSettings,
@@ -188,6 +190,7 @@ export function TeamSidebarSection({
 }: {
   readonly team: TeamSummary;
   readonly taskCount: number;
+  readonly hasRunningThread?: boolean;
   readonly expanded: boolean;
   readonly onToggleExpanded: () => void;
   readonly onOpenSettings: () => void;
@@ -216,6 +219,16 @@ export function TeamSidebarSection({
           <strong className="team-sidebar-name" title={team.displayName}>
             {team.displayName}
           </strong>
+          {!expanded && hasRunningThread && (
+            <span
+              className="thread-running-indicator is-team-summary"
+              role="status"
+              aria-label={t("running")}
+              title={t("running")}
+            >
+              <LoaderCircle className="spin" size={12} aria-hidden="true" />
+            </span>
+          )}
           <span className="team-sidebar-count" aria-hidden="true">
             {new Intl.NumberFormat(locale).format(taskCount)}
           </span>

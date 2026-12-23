@@ -217,7 +217,15 @@ class FakeApiState
                 );
               })();
         const actualStart = start < 0 ? ordered.length : start;
-        const items = ordered.slice(actualStart, actualStart + input.limit);
+        const items = ordered.slice(actualStart, actualStart + input.limit).map((item) => {
+          const hasActiveRun = [...this.runs.values()].some(
+            ({ entity }) =>
+              entity.tenantId === scope.tenantId &&
+              entity.threadId === item.entity.id &&
+              (entity.status === "queued" || entity.status === "running"),
+          );
+          return hasActiveRun ? { ...item, hasActiveRun: true } : item;
+        });
         const last = items.at(-1)?.entity;
         return {
           items,
@@ -6353,6 +6361,92 @@ describe("请求头真实路由契约", () => {
         message: "当前 Agent 未安装或未启用技能 /custom-skill，请检查技能名称或联系管理员配置。",
         retryable: false,
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("GET /v1/threads 为存在 queued 或 running Run 的会话返回 hasActiveRun: true，其余省略", async () => {
+    const { app, state } = fixture({ isolated: true });
+    try {
+      const headers = {
+        authorization: "Bearer token-a",
+        "content-type": "application/json",
+      };
+      const create = async (title: string, key: string) => {
+        const response = await app.inject({
+          method: "POST",
+          url: "/v1/threads",
+          headers: { ...headers, "idempotency-key": key },
+          payload: { title },
+        });
+        expect(response.statusCode).toBe(200);
+        return response.json().data.id as string;
+      };
+      const runningThreadId = await create("运行中会话", "has-active-run-1");
+      const doneThreadId = await create("已完成会话", "has-active-run-2");
+      const idleThreadId = await create("空闲会话", "has-active-run-3");
+
+      const started = await app.inject({
+        method: "POST",
+        url: `/v1/threads/${runningThreadId}/runs`,
+        headers: { ...headers, "idempotency-key": "has-active-run-start-1" },
+        payload: { input: "开始分析" },
+      });
+      expect(started.statusCode).toBe(200);
+      const startedRunId = started.json().data.id as string;
+
+      const finished = await app.inject({
+        method: "POST",
+        url: `/v1/threads/${doneThreadId}/runs`,
+        headers: { ...headers, "idempotency-key": "has-active-run-start-2" },
+        payload: { input: "已完成任务" },
+      });
+      expect(finished.statusCode).toBe(200);
+      const doneRunId = finished.json().data.id as string;
+      const findRunEntry = (runId: string) => {
+        const entry = [...state.runs.entries()].find(([, stored]) => stored.entity.id === runId);
+        if (entry === undefined) throw new Error(`缺少测试 Run: ${runId}`);
+        return entry;
+      };
+      const [doneKey, doneRun] = findRunEntry(doneRunId);
+      const runningDone = transitionRun(doneRun.entity, "running", baseTime);
+      state.runs.set(doneKey, {
+        entity: transitionRun(runningDone, "succeeded", baseTime),
+        version: doneRun.version + 2n,
+      });
+
+      const listed = await app.inject({
+        method: "GET",
+        url: "/v1/threads",
+        headers: { authorization: "Bearer token-a" },
+      });
+      expect(listed.statusCode).toBe(200);
+      const byId = new Map<string, { hasActiveRun?: boolean }>(
+        (listed.json().data.items as Array<{ id: string; hasActiveRun?: boolean }>).map((item) => [
+          item.id,
+          item,
+        ]),
+      );
+      expect(byId.get(runningThreadId)?.hasActiveRun).toBe(true);
+      expect(byId.get(doneThreadId)?.hasActiveRun).toBeUndefined();
+      expect(byId.get(idleThreadId)?.hasActiveRun).toBeUndefined();
+
+      const [activeKey, activeRun] = findRunEntry(startedRunId);
+      const activeRunning = transitionRun(activeRun.entity, "running", baseTime);
+      state.runs.set(activeKey, {
+        entity: transitionRun(activeRunning, "waiting", baseTime),
+        version: activeRun.version + 2n,
+      });
+      const listedWaiting = await app.inject({
+        method: "GET",
+        url: "/v1/threads",
+        headers: { authorization: "Bearer token-a" },
+      });
+      const waitingItem = (
+        listedWaiting.json().data.items as Array<{ id: string; hasActiveRun?: boolean }>
+      ).find((item) => item.id === runningThreadId);
+      expect(waitingItem?.hasActiveRun).toBeUndefined();
     } finally {
       await app.close();
     }

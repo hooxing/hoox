@@ -7,7 +7,7 @@
 需要 Node.js 20 或更高版本。安装后可用 `hoox` 命令。
 
 ```sh
-npm install -g @hooxing/cli
+npm install -g @hooxing/hoox-cli
 hoox --version
 hoox --help
 ```

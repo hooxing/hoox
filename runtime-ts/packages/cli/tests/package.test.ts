@@ -33,7 +33,7 @@ describe("hoox 发布产物", () => {
       const manifest = JSON.parse(
         await readFile(new URL("../dist/package.json", import.meta.url), "utf8"),
       );
-      expect(manifest).toMatchObject({ name: "@hooxing/cli", bin: { hoox: "hoox.js" } });
+      expect(manifest).toMatchObject({ name: "@hooxing/hoox-cli", bin: { hoox: "hoox.js" } });
       expect(version.stdout).toBe(`${manifest.version}\n`);
       expect(version.stderr).toBe("");
       expect(manifest).toMatchObject({

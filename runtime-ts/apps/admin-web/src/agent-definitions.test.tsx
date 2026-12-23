@@ -2821,7 +2821,7 @@ describe("后台 Agent 管理", () => {
     });
   });
 
-  it("交给 CLI 管理前告知公开 API 版本可能即时切换", async () => {
+  it("交给 CLI 管理前按用户端绑定状态告知 CLI 发布何时生效", async () => {
     const update = vi.fn(async () => definition);
     const api = {
       ...fixture(true),
@@ -2839,7 +2839,10 @@ describe("后台 Agent 管理", () => {
     await waitForAssertion(() => expect(button(view, "交给我的 CLI 管理")).toBeTruthy());
     act(() => button(view, "交给我的 CLI 管理").click());
     await waitForAssertion(() => {
-      expect(document.body.textContent).toContain("之后通过公开 API 新发起的运行也会使用新版本");
+      // 这里读不到用户端设置，两种情况都要说明。
+      expect(document.body.textContent).toContain(
+        "如果此 Agent 正在用户端使用，CLI 发布或回滚需要你在后台确认后才生效",
+      );
       expect(update).not.toHaveBeenCalled();
     });
   });

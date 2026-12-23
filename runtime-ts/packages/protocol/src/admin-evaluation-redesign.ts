@@ -441,6 +441,13 @@ export const EvaluationBatchSummarySchema = Type.Object(
     cancelledCases: Count,
     finishedAt: Type.Optional(IsoTimestampSchema),
     canCancel: Type.Boolean(),
+    // 只在后端能确认原因时返回，且仅对批次发起人可见。
+    waitReason: Type.Optional(
+      Type.Object(
+        { code: Type.Literal("user_run_limit"), limit: Type.Integer({ minimum: 1 }) },
+        strict,
+      ),
+    ),
     metrics: Metrics,
   },
   strict,

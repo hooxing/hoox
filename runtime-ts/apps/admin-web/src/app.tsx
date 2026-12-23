@@ -2043,7 +2043,9 @@ function AdminPlatform({
           aria-label={t("backToAdminHome")}
           onClick={() => navigate(fallbackPath)}
         >
+          {/* 按形态换元素：新图加载完之前，浏览器不会把横版字标裁进图标框。 */}
           <BrandLogo
+            key={collapsed ? "mark" : "wordmark"}
             showName={false}
             className={
               collapsed || customName || branding.logoDataUrl

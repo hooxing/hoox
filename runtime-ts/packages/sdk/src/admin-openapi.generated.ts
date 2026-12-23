@@ -383,18 +383,18 @@ type Schema_a9de8b72f371a7e5 = {
   repeats?: number;
   caseIds?: Array<string>;
 };
-type Schema_26fd78c74b7795db = {
+type Schema_3833a7d394bdbf5b = {
   batchId?: string;
   batchIds: Array<string>;
-  batches: Array<Schema_2da2f19c43999067>;
+  batches: Array<Schema_1d7772bcb2efe795>;
   missingTools: Array<Schema_e81ce3613ab0125e>;
 };
-type Schema_7c94fd9e6cdbceb1 = {
+type Schema_e4254a114e0ba0ad = {
   version: "v1";
   requestId: string;
-  data: { items: Array<Schema_2da2f19c43999067>; nextCursor?: string };
+  data: { items: Array<Schema_1d7772bcb2efe795>; nextCursor?: string };
 };
-type Schema_2da2f19c43999067 = {
+type Schema_1d7772bcb2efe795 = {
   batchId: string;
   target: Schema_ccad6e0f7e4ae9c6;
   createdAt: string;
@@ -411,15 +411,16 @@ type Schema_2da2f19c43999067 = {
   cancelledCases: number;
   finishedAt?: string;
   canCancel: boolean;
+  waitReason?: { code: "user_run_limit"; limit: number };
   metrics: Schema_8a9d941ee25df29f;
 };
 type Schema_c88023fd79d25423 = {
   batchId: string;
   cancellation: "requested" | "already_requested" | "already_settled";
 };
-type Schema_5a6dbec4e1afa317 = {
+type Schema_be9cf8384f735d29 = {
   baselineBatchId: string | null;
-  columns: Array<Schema_903a4cba267bd5e3>;
+  columns: Array<Schema_96c9c78d0b7bca7d>;
   rows: Array<Schema_d6b31871a72a1701 | Schema_3374c4a32897cd95>;
   nextCursor?: string;
 };
@@ -785,7 +786,7 @@ type Schema_ccad6e0f7e4ae9c6 = {
   revisionId: string;
   revisionStatus: "draft" | "published" | "revoked";
 };
-type Schema_903a4cba267bd5e3 = {
+type Schema_96c9c78d0b7bca7d = {
   batchId: string;
   target: Schema_ccad6e0f7e4ae9c6;
   createdAt: string;
@@ -802,6 +803,7 @@ type Schema_903a4cba267bd5e3 = {
   cancelledCases: number;
   finishedAt?: string;
   canCancel: boolean;
+  waitReason?: { code: "user_run_limit"; limit: number };
   metrics: Schema_8a9d941ee25df29f;
   passRateDelta: number | null;
   suiteVersionDiffers: boolean;
@@ -1740,7 +1742,7 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: Schema_a9de8b72f371a7e5;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_26fd78c74b7795db };
+    response: { version: "v1"; requestId: string; data: Schema_3833a7d394bdbf5b };
   };
   listEvaluationBatches: {
     path: { suiteId: string };
@@ -1754,14 +1756,14 @@ export interface Operations {
       sampleGroupId?: string;
       status?: "queued" | "running" | "cancelled" | "completed" | "failed";
     };
-    response: Schema_7c94fd9e6cdbceb1;
+    response: Schema_e4254a114e0ba0ad;
   };
   getEvaluationBatch: {
     path: { suiteId: string; batchId: string };
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_2da2f19c43999067 };
+    response: { version: "v1"; requestId: string; data: Schema_1d7772bcb2efe795 };
   };
   cancelEvaluationBatch: {
     path: { suiteId: string; batchId: string };
@@ -1782,7 +1784,7 @@ export interface Operations {
       sampleGroupId?: string;
       change?: "all" | "changed" | "regressed";
     };
-    response: { version: "v1"; requestId: string; data: Schema_5a6dbec4e1afa317 };
+    response: { version: "v1"; requestId: string; data: Schema_be9cf8384f735d29 };
   };
   getEvaluationBatchCase: {
     path: { suiteId: string; batchId: string; caseId: string };

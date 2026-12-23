@@ -404,6 +404,13 @@ export const batchStatusLabels = (
   cancelled: t("canceled"),
 });
 
+/** 后端给出原因时才返回说明；界面不自行推断。 */
+export const batchWaitText = (
+  batch: Pick<EvaluationBatchSummary, "waitReason">,
+  t: AdminTranslate = zh,
+): string | undefined =>
+  batch.waitReason ? t("evaluationWaitingUserRunLimit", batch.waitReason.limit) : undefined;
+
 export const outcomeLabels = (
   t: AdminTranslate = zh,
 ): Readonly<

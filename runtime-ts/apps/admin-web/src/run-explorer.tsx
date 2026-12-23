@@ -2086,6 +2086,10 @@ export function RunExplorerDetail({
           </section>
         )}
 
+        {!live && run && ["queued", "running", "waiting"].includes(run.status) && (
+          <p className="boundary-note">{t("runMetricsPending")}</p>
+        )}
+
         {run &&
           usageMetrics &&
           (live ? (

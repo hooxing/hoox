@@ -912,8 +912,8 @@ function SessionAgentDefinitionsPage({
                             {revision && `· ${formatAgentCreator(revision, t)}`}
                           </span>
                         </td>
-                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                          <Space size={4}>
+                        <td style={{ textAlign: "right" }}>
+                          <Space size={4} wrap style={{ justifyContent: "flex-end" }}>
                             {isPublished && !isBound && canManage && onUpdateUserApp ? (
                               <Button
                                 size="small"
@@ -2018,7 +2018,7 @@ function AgentHistory({
             </span>
           )}
         </div>
-        <Tag>{t("agentReadOnly")}</Tag>
+        <Tag>{t(canManage && !isRevoked ? "agentReadOnlyUntilEdit" : "agentReadOnly")}</Tag>
       </div>
     );
 
@@ -2074,6 +2074,9 @@ function AgentHistory({
                 sessionScope={permissionScope}
                 publication={cliPublication}
                 writeLocked={baselineLocked}
+                liveInUserApp={
+                  deliverySettings ? isBoundToUserApp && deliverySettings.enabled : undefined
+                }
                 onChanged={refreshDetail}
               />
             )}

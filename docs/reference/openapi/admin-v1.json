@@ -4771,7 +4771,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_26fd78c74b7795db"
+                      "$ref": "#/components/schemas/Schema_3833a7d394bdbf5b"
                     }
                   }
                 }
@@ -4931,7 +4931,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_7c94fd9e6cdbceb1"
+                  "$ref": "#/components/schemas/Schema_e4254a114e0ba0ad"
                 }
               }
             }
@@ -5035,7 +5035,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_2da2f19c43999067"
+                      "$ref": "#/components/schemas/Schema_1d7772bcb2efe795"
                     }
                   }
                 }
@@ -5306,7 +5306,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_5a6dbec4e1afa317"
+                      "$ref": "#/components/schemas/Schema_be9cf8384f735d29"
                     }
                   }
                 }
@@ -12478,7 +12478,7 @@
           }
         }
       },
-      "Schema_2da2f19c43999067": {
+      "Schema_1d7772bcb2efe795": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -12604,12 +12604,27 @@
           "canCancel": {
             "type": "boolean"
           },
+          "waitReason": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["code", "limit"],
+            "properties": {
+              "code": {
+                "const": "user_run_limit",
+                "type": "string"
+              },
+              "limit": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            }
+          },
           "metrics": {
             "$ref": "#/components/schemas/Schema_8a9d941ee25df29f"
           }
         }
       },
-      "Schema_26fd78c74b7795db": {
+      "Schema_3833a7d394bdbf5b": {
         "additionalProperties": false,
         "type": "object",
         "required": ["batchIds", "batches", "missingTools"],
@@ -12637,7 +12652,7 @@
             "maxItems": 30,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2da2f19c43999067"
+              "$ref": "#/components/schemas/Schema_1d7772bcb2efe795"
             }
           },
           "missingTools": {
@@ -12648,7 +12663,7 @@
           }
         }
       },
-      "Schema_7c94fd9e6cdbceb1": {
+      "Schema_e4254a114e0ba0ad": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -12672,7 +12687,7 @@
                 "maxItems": 100,
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_2da2f19c43999067"
+                  "$ref": "#/components/schemas/Schema_1d7772bcb2efe795"
                 }
               },
               "nextCursor": {
@@ -12713,7 +12728,7 @@
           }
         }
       },
-      "Schema_903a4cba267bd5e3": {
+      "Schema_96c9c78d0b7bca7d": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -12841,6 +12856,21 @@
           },
           "canCancel": {
             "type": "boolean"
+          },
+          "waitReason": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["code", "limit"],
+            "properties": {
+              "code": {
+                "const": "user_run_limit",
+                "type": "string"
+              },
+              "limit": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            }
           },
           "metrics": {
             "$ref": "#/components/schemas/Schema_8a9d941ee25df29f"
@@ -13099,7 +13129,7 @@
           }
         }
       },
-      "Schema_5a6dbec4e1afa317": {
+      "Schema_be9cf8384f735d29": {
         "additionalProperties": false,
         "type": "object",
         "required": ["baselineBatchId", "columns", "rows"],
@@ -13121,7 +13151,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_903a4cba267bd5e3"
+              "$ref": "#/components/schemas/Schema_96c9c78d0b7bca7d"
             }
           },
           "rows": {

@@ -1,4 +1,10 @@
-export type ErrorKind = "usage" | "validation" | "authentication" | "service" | "file";
+export type ErrorKind =
+  | "usage"
+  | "validation"
+  | "authentication"
+  | "service"
+  | "file"
+  | "wait_timeout";
 export type FieldError = { path: string; code: string; message: string };
 
 export const exitCodes: Record<ErrorKind, number> = {
@@ -7,6 +13,7 @@ export const exitCodes: Record<ErrorKind, number> = {
   authentication: 3,
   service: 4,
   file: 5,
+  wait_timeout: 6,
 };
 
 export class CliError extends Error {

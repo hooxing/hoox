@@ -73,12 +73,14 @@ export function isInvalidCaseFileError(error: unknown): error is EvaluationRedes
       readonly issues: readonly {
         readonly row: number;
         readonly field: "row" | "name" | "inputText" | "assertions";
+        readonly path?: string;
         readonly code:
           | "INVALID_HEADER"
           | "INVALID_ROW"
           | "INVALID_JSON"
           | "INVALID_FIELD"
-          | "LIMIT_EXCEEDED";
+          | "LIMIT_EXCEEDED"
+          | "REGEX_INVALID";
       }[];
       readonly hasMoreIssues: boolean;
     };
@@ -447,6 +449,7 @@ export const assertionReasonCodeLabels = (
     | "args_mismatch"
     | "evidence_unavailable"
     | "evidence_limit"
+    | "regex_invalid"
     | "review_truncated"
     | "review_http_error"
     | "review_format_invalid"
@@ -461,6 +464,7 @@ export const assertionReasonCodeLabels = (
   args_mismatch: t("reasonToolArgsMismatch"),
   evidence_unavailable: t("reasonEvidenceUnavailable"),
   evidence_limit: t("reasonEvidenceOverBudget"),
+  regex_invalid: t("reasonRegexInvalid"),
   review_truncated: t("reasonJudgeOutputTruncated"),
   review_http_error: t("reasonJudgeRequestError"),
   review_format_invalid: t("reasonJudgeInvalidFormat"),
@@ -558,4 +562,5 @@ export const caseFileIssueCodeLabels = (
   INVALID_JSON: t("importErrJson"),
   INVALID_FIELD: t("importErrFieldValue"),
   LIMIT_EXCEEDED: t("importErrLimit"),
+  REGEX_INVALID: t("reasonRegexInvalid"),
 });

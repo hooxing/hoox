@@ -1,8 +1,9 @@
 import type { CliRunAccess } from "@hoox/admin-control";
 import type { PgRunScreeningRepository } from "@hoox/persistence/admin";
-import { createRequestHeaderGuards } from "@hoox/process-runtime";
+import type { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
   adminRunScreeningPath,
+  ErrorEnvelopeSchema,
   RunScreeningBatchPageSchema,
   RunScreeningBatchPathSchema,
   RunScreeningBatchSchema,
@@ -122,7 +123,10 @@ export function registerRunScreeningRoutes(
     {
       schema: {
         body: RunScreeningScopeSchema,
-        response: { 200: successEnvelopeSchema(RunScreeningEstimateSchema) },
+        response: {
+          200: successEnvelopeSchema(RunScreeningEstimateSchema),
+          400: ErrorEnvelopeSchema,
+        },
       },
     },
     async (request) =>
@@ -136,7 +140,7 @@ export function registerRunScreeningRoutes(
     {
       schema: {
         body: RunScreeningScopeSchema,
-        response: { 202: successEnvelopeSchema(RunScreeningBatchSchema) },
+        response: { 202: successEnvelopeSchema(RunScreeningBatchSchema), 400: ErrorEnvelopeSchema },
       },
     },
     async (request, reply) => {

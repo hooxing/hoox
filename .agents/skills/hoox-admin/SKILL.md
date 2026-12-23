@@ -11,9 +11,9 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 
 1. 运行 `hoox login <后台 API 地址>`，由开发者在浏览器核对授权码和授权范围。再次使用已登录的其他部署时，运行 `hoox use <后台 API 地址>`。确认当前终端的 `HOOX_URL` 覆盖值与目标一致。运行 `hoox auth status --json` 查看当前权限。
 2. 先读取 `hoox agent list --json` 和目录信息。决定要新建 Definition 还是在现有 Definition 上追加 Revision。按目标编写 `agent.yaml`，选择已批准的模型、工具和 Skill 版本。用 `hoox validate agent.yaml --remote` 校验，再用 `hoox push agent.yaml --json` 创建草稿。
-3. 在 Playground 固定草稿 Revision，用合成输入和获准的 mock 验证。记录 `tenantId`、`runId`、`attemptId` 与 Revision。用评测集固定用例，再运行 `hoox eval start <suiteId> --input launch.json --json`。单批次从 `data.batchId` 取 ID，多批次读取 `data.batchIds`。保存 ID 后可退出，稍后查询或等待。
+3. 在 Playground 固定草稿 Revision，用合成输入和获准的 mock 验证。记录 `tenantId`、`runId`、`attemptId` 与 Revision。用评测集固定用例，使用模型评分时先通过 `hoox eval reviewer-models` 查可用引用。运行 `hoox eval start <suiteId> --input launch.json --json`，保存 `data.batchId` 或 `data.batchIds`。等待返回退出码 `6` 时，保留原 ID 继续查询。
 4. 在已授权的验证环境发布明确的 Revision。先读取当前 `generation` 和旧版 ID，保存回滚回执。切换已有终端用户在用的入口时，由开发者在后台确认一次。
-5. 通过隔离空间的工作台或公开 API 生成普通运行。根据 Run 结构、错误和筛查定位问题。正文和轨迹可能包含终端用户的真实对话内容，读取受后台授权与审计约束。只取任务所需的 Run，避免把原文写入日志、代码、Issue 或评测文件。
+5. 通过隔离空间的工作台或公开 API 生成普通运行。个人空间凭据可预览和发起本空间最多 50 条已终结 `normal` 或 `api` Run 的筛查。正文和轨迹可能包含终端用户的真实对话内容，读取受后台授权与审计约束。只取任务所需的 Run，避免把原文写入日志、代码、Issue 或评测文件。
 6. 修复时追加草稿 Revision，以相同用例比较两个版本。重新发布后检查结果。必要时用 `hoox agent rollback` 重新发布上一有效 Revision，回读当前版本。
 
 完整命令、领域对象与故障处理见 [CLI 工作流参考](references/workflow.md)。

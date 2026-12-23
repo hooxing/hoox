@@ -1,3 +1,5 @@
+import type { ErrorEnvelope } from "@hoox/protocol";
+
 export type FailureKind =
   | "bad_request"
   | "unsupported_media_type"
@@ -11,7 +13,10 @@ export type FailureKind =
   | "internal";
 
 export class AdminControlApiFailure extends Error {
-  constructor(readonly kind: FailureKind) {
+  constructor(
+    readonly kind: FailureKind,
+    readonly validationErrors?: ErrorEnvelope["validationErrors"],
+  ) {
     super(kind);
   }
 }

@@ -111,28 +111,27 @@ describe("评测确定性断言", () => {
     ).toBe(true);
   });
 
-  it("在可终止 Worker 中执行受限正则，并拒绝超长证据", async () => {
+  it("使用线性匹配支持分组、转义和多个量词，并拒绝超长证据", async () => {
     expect(
       (await evaluateAssertion({ kind: "text_regex", pattern: "^订单.*完成$" }, evidence)).passed,
     ).toBe(true);
+    expect(
+      (await evaluateAssertion({ kind: "text_regex", pattern: "(订单|交易)\\s*.+完成$" }, evidence))
+        .passed,
+    ).toBe(true);
+    const longEvidence = { ...evidence, finalText: `${"a".repeat(32_767)}!` };
+    expect(
+      (await evaluateAssertion({ kind: "text_regex", pattern: "(a+)+$" }, longEvidence)).passed,
+    ).toBe(false);
     await expect(
-      evaluateAssertion({ kind: "text_regex", pattern: "(a+)+$" }, evidence),
-    ).rejects.toThrow();
-    await expect(
-      evaluateAssertion({ kind: "text_regex", pattern: "a*a*a" }, evidence),
-    ).rejects.toThrow();
-    await expect(
-      evaluateAssertion(
-        { kind: "text_regex", pattern: "a+$" },
-        { ...evidence, finalText: `${"a".repeat(32_767)}!` },
-      ),
-    ).rejects.toThrow("超时");
+      evaluateAssertion({ kind: "text_regex", pattern: "(a)\\1" }, evidence),
+    ).rejects.toThrow("超出 RE2 支持范围");
     await expect(
       evaluateAssertion(
         { kind: "text_regex", pattern: "a+" },
         { ...evidence, finalText: "a".repeat(32_769) },
       ),
-    ).rejects.toThrow("过长");
+    ).rejects.toThrow("超过长度限制");
   });
 
   it("评审 Prompt 固定且不拼入用例正文", () => {
@@ -144,6 +143,28 @@ describe("评测确定性断言", () => {
     expect(createHash("sha256").update(evaluationReviewerPrompt()).digest("hex")).toBe(
       "5a8fb94fda23c824b76c901f2348d1dc64abde590f01d9a7c9712520982f1715",
     );
+  });
+
+  it("历史无效正则返回独立原因，文字断言在缺少证据时无法判定", async () => {
+    const testCase = { id: "case", name: "正则", inputText: "", attachments: [] };
+    for (const [assertion, facts, reasonCode] of [
+      [{ kind: "text_regex", pattern: "(?=订单)" }, evidence, "regex_invalid"],
+      [
+        { kind: "text_contains", value: "完成", negate: true },
+        { ...evidence, unavailable: true },
+        "evidence_unavailable",
+      ],
+    ] as const) {
+      await expect(
+        evaluateCase({
+          testCase: { ...testCase, assertions: [assertion] },
+          evidence: facts,
+        }),
+      ).resolves.toMatchObject({
+        outcome: "unknown",
+        assertionResults: [{ outcome: "unknown", reasonCode }],
+      });
+    }
   });
 
   it("把评分用例放入评审模型 user turn，并返回替身评分", async () => {

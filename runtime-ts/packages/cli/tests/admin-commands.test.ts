@@ -176,6 +176,51 @@ describe("hoox 管理工作流", () => {
     });
   });
 
+  it("等待超时保留批次状态和 waitTimedOut，并返回退出码 6", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+    const output = vi.fn();
+    try {
+      const result = await runCli(
+        ["eval", "status", "suite_example", "batch_example", "--wait", "--json"],
+        {
+          env,
+          fetcher: async () => envelope({ status: "running", batchId: "batch_example" }),
+          stdout: output,
+          sleep: async () => {
+            clock.mockReturnValue(600_000);
+          },
+        },
+      );
+      expect(result).toBe(6);
+      expect(output).toHaveBeenCalledOnce();
+      expect(JSON.parse(output.mock.calls[0]?.[0])).toMatchObject({
+        data: { status: "running", batchId: "batch_example" },
+        waitTimedOut: true,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("评审模型目录返回可直接用于建套件的引用", async () => {
+    const model = {
+      mode: "pinned",
+      providerKey: "provider_example",
+      providerRevision: 3,
+      providerDigest: "a".repeat(64),
+      modelId: "judge-example",
+    };
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ contentAccess: true, models: [model] }),
+    );
+    const stdout = vi.fn();
+    expect(await runCli(["eval", "reviewer-models", "--json"], { env, fetcher, stdout })).toBe(0);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/evaluations/reviewer-models`,
+    );
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.models).toEqual([model]);
+  });
+
   it("读正文时同时提示真实对话和审计", async () => {
     const fetcher = vi.fn<typeof fetch>(async () =>
       envelope({ auditId: "audit_example", text: "办理退休需要提前预约吗？" }),
@@ -239,7 +284,7 @@ describe("hoox 管理工作流", () => {
         retryable: false,
         requestId: "req_example",
         nextOperation: expect.any(String),
-        errors: [{ path: "/expectedGeneration" }],
+        errors: [{ path: "/expectedGeneration", message: "内部详情" }],
       },
     });
   });

@@ -1687,6 +1687,7 @@ async function resolveAdminPrincipal(
   const scopeAllowed =
     delegatedAllowed || (workspaceId === undefined ? legacyAllowed : workflowAllowed);
   let authorized = false;
+  let usable: boolean | undefined;
   try {
     if (!scopeAllowed) throw new AdminControlApiFailure("forbidden");
     if (workspaceId !== undefined) {
@@ -1762,9 +1763,8 @@ async function resolveAdminPrincipal(
         throw new AdminControlApiFailure("not_found");
     }
     authorized = true;
-    return principal;
   } finally {
-    const usable = await dependencies.accessTokens?.finishUse(
+    usable = await dependencies.accessTokens?.finishUse(
       {
         id: token.id,
         creatorUserId: principal.userId,
@@ -1774,8 +1774,9 @@ async function resolveAdminPrincipal(
       },
       authorized,
     );
-    if (authorized && usable === false) throw new AdminControlApiFailure("unauthorized");
   }
+  if (usable === false) throw new AdminControlApiFailure("unauthorized");
+  return principal;
 }
 
 function requiredAgentConfigurationScope(

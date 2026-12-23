@@ -747,6 +747,8 @@ export const en = {
   turnOnUserAppLink: "Turn on user app",
   tryInPlayground: "Try in Playground",
   restoreAgent: "Restore agent",
+  cliLoginReadValidationArtifacts:
+    "Download files delivered by trial and evaluation runs in your personal workspace (excludes files from real user conversations)",
   cliLoginReadUserAppRuns:
     "Read and screen real user conversations for managed agents, including messages and traces",
   assignAgentCli: "Assign to my CLI",

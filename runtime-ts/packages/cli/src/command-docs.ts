@@ -161,6 +161,15 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
     summary: "把运行的输入、回复、全部 Attempt 与完整轨迹写到文件",
     next: "检查文件里的 complete 与 gaps，再决定改哪里。",
   },
+  "runs artifacts": {
+    summary: "列出本人个人空间里一次试跑或评测的交付文件",
+    next: "用文件 ID 执行 hoox runs download <tenantId> <runId> <artifactId> -o <file>。",
+  },
+  "runs download": {
+    summary: "下载本人个人空间里一次试跑或评测交付的文件",
+    fields: "校验大小和摘要，已有文件不会覆盖。",
+    next: "缺少权限时重新运行 hoox login 并勾选「下载本人个人空间里试跑和评测交付的文件」。",
+  },
   "user-runs list": {
     summary: "查找用户端真实运行",
     next: "hoox user-runs trace <tenantId> <runId>",

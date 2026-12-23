@@ -357,6 +357,11 @@ describe("Demo 持续部署契约", () => {
       ["POST", `${base}/agent_example/revisions/revision_123/publish`],
       ["PATCH", "/v1/admin/control/evaluation-suites/eval_suite_example/cases"],
       ["GET", "/v1/admin/control/run-screenings/tenant_example/trends?days=7"],
+      ["GET", "/v1/admin/control/runs/tenant_example/run_example/artifacts"],
+      [
+        "GET",
+        "/v1/admin/control/runs/tenant_example/run_example/artifacts/artifact_example/download",
+      ],
     ] as const)
       expect(matches(token, method, uri)).toBe(true);
     for (const auth of [
@@ -369,6 +374,8 @@ describe("Demo 持续部署契约", () => {
       expect(matches(auth, "GET", `${base}/agent_example/revisions`)).toBe(false);
     for (const [method, uri] of [
       ["GET", "/v1/admin/control/overview"],
+      ["POST", "/v1/admin/control/runs/tenant_example/run_example/artifacts"],
+      ["GET", "/v1/admin/control/user-app-runs/tenant_example/run_example/artifacts"],
       ["POST", "/v1/admin/control/cli-login/approve"],
       ["PUT", `${base}/agent_example/revisions?x=1`],
       [

@@ -52,9 +52,9 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 - `S3_CONDITIONAL_WRITE` 为可选覆盖，仅接受 `if-none-match` 或 `oss-forbid-overwrite`；不配置时，各客户端按自身 `S3_ENDPOINT` 或 `SKILL_PUBLISHER_S3_ENDPOINT` 主机判断：`*.aliyuncs.com` 使用 OSS 禁止覆盖请求头，其他使用 `If-None-Match: *`。显式值同时作用于 Runtime Blob 与 Skill 发布存储；混合供应商部署通常应省略，反向代理隐藏 OSS 域名时才需显式选择。OSS 类型回退也适用于显式 `oss-forbid-overwrite` 模式，兼容性验证见[部署与生产就绪说明](../operations/production-readiness.md#对象存储与真实对话附件导入前提)。
 - 不要执行 `docker compose down -v`，除非明确要删除本地 MinIO 数据。
 
-完整逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
+逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
 
-Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入两条。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
+Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入两条。Pi 流式事件记录增量、内容块索引和边界类型，完整助手消息保存在 `message_end`。诊断队列为消息与工具边界保留容量，流式突发超过容量时保留序号缺口。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
 
 Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离与并发边界见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 

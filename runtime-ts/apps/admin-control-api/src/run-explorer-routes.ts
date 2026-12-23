@@ -207,7 +207,12 @@ function responses(success: TSchema) {
 
 export type RunExplorerRouteService = Pick<
   RunExplorerService,
-  "listRuns" | "getRunDetail" | "readRunContent" | "readTrajectory"
+  | "listRuns"
+  | "getRunDetail"
+  | "readRunContent"
+  | "readTrajectory"
+  | "listArtifacts"
+  | "downloadArtifact"
 >;
 
 interface RunListQuery extends RunScreeningFilters {
@@ -323,4 +328,57 @@ export function registerRunExplorerRoutes(
         ),
       ),
   );
+  if (!helpers.userApp) {
+    const artifactsPath = `${base}/:tenantId/:runId/artifacts`;
+    const artifactParams = Type.Object(
+      { ...RunPathSchema.properties, artifactId: IdentifierSchema },
+      strict,
+    );
+    app.get<{ Params: { tenantId: string; runId: string } }>(
+      artifactsPath,
+      {
+        schema: {
+          params: RunPathSchema,
+          response: responses(
+            envelope(
+              Type.Object(
+                {
+                  items: Type.Array(
+                    Type.Object(
+                      {
+                        id: IdentifierSchema,
+                        name: Type.String(),
+                        sizeBytes: Type.Integer({ minimum: 0 }),
+                      },
+                      strict,
+                    ),
+                  ),
+                },
+                strict,
+              ),
+            ),
+          ),
+        },
+      },
+      async (request) => {
+        const actor = await helpers.actor(request);
+        const { tenantId, runId } = request.params;
+        return helpers.success(request, await runs.listArtifacts(actor, tenantId, runId));
+      },
+    );
+    app.get<{ Params: { tenantId: string; runId: string; artifactId: string } }>(
+      `${artifactsPath}/:artifactId/download`,
+      { schema: { params: artifactParams } },
+      async (request, reply) => {
+        const actor = await helpers.actor(request);
+        const { tenantId, runId, artifactId } = request.params;
+        const content = await runs.downloadArtifact(actor, tenantId, runId, artifactId);
+        return reply
+          .type("application/octet-stream")
+          .header("x-content-type-options", "nosniff")
+          .header("content-disposition", "attachment")
+          .send(Buffer.from(content));
+      },
+    );
+  }
 }

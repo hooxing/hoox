@@ -71,7 +71,9 @@ import {
   createClientTools,
   createHttpExternalToolTransport,
   createPlaygroundClientToolMocks,
+  DeliverFileError,
   McpExternalToolTransport,
+  projectDeliverFileError,
 } from "@hoox/tool-router";
 import {
   InternalTrajectoryAttemptRecorder,
@@ -685,12 +687,17 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               readonly arguments: unknown;
               readonly signal?: AbortSignal;
             }) => {
-              if (input.origin === "playground")
-                throw new Error("PLAYGROUND_ARTIFACT_PUBLICATION_FORBIDDEN");
               const prepared = await prepareStartedSandboxTool({
                 callId: request.callId,
                 toolName: "deliver_file",
                 argsDigest: digestCanonical(request.arguments),
+              }).catch(() => {
+                throw new DeliverFileError(
+                  "DELIVERY_SANDBOX_UNAVAILABLE",
+                  "无法连接本次运行的沙箱。请告知用户文件尚未交付，并在沙箱恢复后重新运行。",
+                  false,
+                  true,
+                );
               });
               activeDeliverFileRouter ??= deliverFileTools.create({
                 ...(input.phaseTiming === undefined ? {} : { phaseTiming: input.phaseTiming }),
@@ -709,15 +716,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               });
               return await activeDeliverFileRouter.deliverFile(request);
             },
-            projectError: (error: unknown) =>
-              activeDeliverFileRouter?.projectError(error) ??
-              Object.freeze({
-                status: "failed" as const,
-                code: "SERVICE_UNAVAILABLE",
-                message: "Sandbox 未能准备，文件无法交付",
-                correctable: false,
-                fatal: true,
-              }),
+            projectError: projectDeliverFileError,
           };
     const skillToolExecutor = {
       invoke: async (request: {

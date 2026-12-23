@@ -2141,11 +2141,11 @@ export function RunExplorerDetail({
             </p>
           )
         )}
-        {live &&
-          detail?.contentAccess &&
+        {detail?.contentAccess &&
           run &&
+          (run.origin === "playground" || run.origin === "evaluation") &&
           ["succeeded", "failed", "cancelled"].includes(run.status) && (
-            <PlaygroundArtifacts threadId={run.threadId} runId={runId} />
+            <PlaygroundArtifacts key={`${tenantId}/${runId}`} tenantId={tenantId} runId={runId} />
           )}
         {!live && detail?.contentAccess && run?.feedback !== undefined && (
           <section className="run-feedback-card" aria-label={t("endUserFeedback")}>

@@ -76,7 +76,10 @@ import {
   SandboxCleanupConsumer,
   SandboxCleanupRouterResolver,
 } from "../../runtime-ts/apps/scheduler/src/sandbox-cleanup-consumer.js";
-import { AdminControlService } from "../../runtime-ts/packages/admin-control/src/index.js";
+import {
+  AdminControlService,
+  RunExplorerService,
+} from "../../runtime-ts/packages/admin-control/src/index.js";
 import {
   createArtifactExecutionAuthorizationAuthority,
   PgSimpleDeliveredFileRepository,
@@ -96,6 +99,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
 import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
 import {
@@ -8714,14 +8718,36 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
   });
 
   it.each([
-    { deployment: true, cloudDrive: true, recorded: true },
-    { deployment: false, cloudDrive: true, recorded: false },
-    { deployment: true, cloudDrive: false, recorded: false },
+    { deployment: true, cloudDrive: true, recorded: true, origin: "normal" },
+    { deployment: false, cloudDrive: true, recorded: false, origin: "normal" },
+    { deployment: true, cloudDrive: false, recorded: false, origin: "normal" },
+    { deployment: true, cloudDrive: true, recorded: false, origin: "playground" },
+    { deployment: true, cloudDrive: true, recorded: false, origin: "evaluation" },
   ])(
-    "deliver_file 按历史部署和功能开关登记云盘且重放不补录（$deployment / $cloudDrive）",
-    async ({ deployment, cloudDrive, recorded }) => {
-      const label = `delivery-history-${deployment}-${cloudDrive}-${suffix}`;
+    "deliver_file 按 Run 来源和功能开关登记云盘且重放不补录（$origin / $deployment / $cloudDrive）",
+    async ({ deployment, cloudDrive, recorded, origin }) => {
+      const label = `delivery-history-${origin}-${deployment}-${cloudDrive}-${suffix}`;
       const f = await fixture(label);
+      if (origin === "playground") {
+        await admin.query(
+          `UPDATE "${schema}".threads SET is_playground=true WHERE tenant_id=$1 AND id=$2`,
+          [f.scope.tenantId, f.scope.threadId],
+        );
+        await admin.query(
+          `UPDATE "${schema}".runs SET origin='playground' WHERE tenant_id=$1 AND id=$2`,
+          [f.scope.tenantId, f.scope.runId],
+        );
+      }
+      if (origin === "evaluation") {
+        await admin.query(
+          `UPDATE "${schema}".threads SET is_evaluation=true WHERE tenant_id=$1 AND id=$2`,
+          [f.scope.tenantId, f.scope.threadId],
+        );
+        await admin.query(
+          `UPDATE "${schema}".runs SET origin='evaluation' WHERE tenant_id=$1 AND id=$2`,
+          [f.scope.tenantId, f.scope.runId],
+        );
+      }
       const claimed = await persistence.claim({
         scope: f.scope,
         workerId: "delivery-history-worker",
@@ -8810,14 +8836,14 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       expect(delivery).toMatchObject({ artifactId: command.ids.artifactId, name });
       const files = new PgResourceFilesystemCatalog(runtime);
-      await expect(
-        files.resolveCurrentThreadFile({
-          tenantId: f.scope.tenantId,
-          threadId: f.scope.threadId,
-          resourceId: resourceId(command.ids.resourceId),
-          versionId: command.ids.resourceVersionId,
-        }),
-      ).resolves.toMatchObject({ name });
+      const currentFile = await files.resolveCurrentThreadFile({
+        tenantId: f.scope.tenantId,
+        threadId: f.scope.threadId,
+        resourceId: resourceId(command.ids.resourceId),
+        versionId: command.ids.resourceVersionId,
+      });
+      if (origin === "playground") expect(currentFile).toBeUndefined();
+      else expect(currentFile).toMatchObject({ name });
       const library = new HistoryFileLibraryService(new PgResourceFilesystemCatalog(runtime));
       const context = { tenantId: tenant, userId: f.user.id };
       const recent = await library.list({ context });
@@ -8856,6 +8882,62 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       await expect(replay.commit(command)).resolves.toEqual(delivery);
       expect((await library.list({ context })).items).toEqual(recent.items);
+      if (origin !== "normal") {
+        const run = { scope: context, runId: f.scope.runId };
+        await expect(
+          new PgRunExperienceReadRepository(runtime).listArtifacts(run),
+        ).resolves.toEqual({
+          outcome: "not_found",
+        });
+        await admin.query(
+          `INSERT INTO "${schema}".platform_control_operators(user_id,role,status) VALUES($1,'admin','active')`,
+          [f.user.id],
+        );
+        const controlUrl = new URL(adminUrl);
+        controlUrl.searchParams.set(
+          "options",
+          `-c role=${adminControlRole} -c search_path=${schema}`,
+        );
+        const control = createPostgresPool({ connectionString: controlUrl.toString() });
+        try {
+          const bytes = new Uint8Array([1, 2, 3]);
+          const getBytes = vi.fn(async () => bytes);
+          const explorer = new RunExplorerService(
+            new PgAdminRunExplorerRepository(control, { getBytes }),
+            () => `run_content_${randomBytes(16).toString("hex")}`,
+          );
+          const { runId } = f.scope;
+          expect(await explorer.listArtifacts(f.user.id, tenant, runId)).toEqual({
+            items: [{ id: delivery.artifactId, name, sizeBytes: blob.size }],
+          });
+          await expect(
+            explorer.downloadArtifact(f.user.id, tenant, runId, "missing_artifact"),
+          ).rejects.toMatchObject({ code: "NOT_FOUND" });
+          await expect(
+            explorer.downloadArtifact(f.user.id, "other_tenant", runId, delivery.artifactId),
+          ).rejects.toMatchObject({ code: "NOT_FOUND" });
+          expect(getBytes).not.toHaveBeenCalled();
+          await expect(
+            explorer.downloadArtifact(f.user.id, tenant, runId, delivery.artifactId),
+          ).resolves.toEqual(bytes);
+          expect(getBytes).toHaveBeenCalledWith({ tenantId: tenant }, blob);
+          await expect(control.query("SELECT * FROM admin_run_artifacts")).resolves.toMatchObject({
+            rowCount: 0,
+          });
+          const audit = await admin.query(
+            `SELECT query_summary FROM "${schema}".admin_run_content_access_audits
+              WHERE tenant_id=$1 AND run_id=$2 AND query_summary->>'reason'='run_artifacts'`,
+            [tenant, runId],
+          );
+          expect(audit.rows).toEqual(
+            expect.arrayContaining([
+              { query_summary: { reason: "run_artifacts", artifactId: delivery.artifactId } },
+            ]),
+          );
+        } finally {
+          await control.end();
+        }
+      }
     },
   );
 

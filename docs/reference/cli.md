@@ -56,6 +56,8 @@ unset HOOX_PASTED_TOKEN
 
 个人空间工作流凭据可用 `hoox screening preview` 和 `hoox screening start` 预览和发起本空间的筛查，并查询状态、结果与趋势。每次最多 50 条，须填写不超过 50 的 `limit` 或提供不超过 50 个 `runIds`。`selection` 可省略或设为 `suspect`、`recent`、`random`。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`），试跑和评测记录不可筛查。
 
+试跑和评测产出的文件可在后台「运行记录」打开对应 Run，在「产物」中下载。需要管理员正文访问权限。CLI 可通过 `hoox runs trace` 检查交付结果，下载文件需使用后台会话。
+
 浏览器授权页单独列出平台 MCP 工具和 Skill 的发布权限。已有凭据沿用签发时的权限，增选权限需要重新登录。运行 `hoox auth status --json` 可查看当前凭据的 `delegatedScopes`。
 
 ### 发布 MCP 工具与 Skill

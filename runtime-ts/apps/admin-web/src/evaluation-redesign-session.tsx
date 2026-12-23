@@ -328,8 +328,8 @@ export function triggerBlobDownload(blob: Blob, filename: string) {
   }
 }
 
-export function formatPassRate(rate: number): string {
-  return `${(rate * 100).toFixed(1)}%`;
+export function formatPassRate(rate: number | null): string {
+  return rate === null ? "—" : `${(rate * 100).toFixed(1)}%`;
 }
 
 export function formatPassRateDelta(delta: number | null): string {

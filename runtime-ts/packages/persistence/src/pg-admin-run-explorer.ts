@@ -417,11 +417,11 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     return await this.read(input.actorUserId, "读取 Run 结构事件", async (client) => {
       await setCliRunAccess(client, input.cliRunAccess);
       const result = await client.query<EventRow>(
-        `SELECT attempt_id,sequence::text,kind,occurred_at,payload
-           FROM admin_run_event_outline
-          WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+        `SELECT event.attempt_id,event.sequence::text,event.kind,event.occurred_at,event.payload
+           FROM admin_run_event_outline event
+          WHERE event.tenant_id=$1 AND event.run_id=$2 AND event.attempt_id=$3
           ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}
-          ORDER BY sequence`,
+          ORDER BY event.sequence`,
         [input.tenantId, input.runId, input.attemptId],
       );
       return Object.freeze(result.rows.map(mapEvent));
@@ -657,11 +657,11 @@ async function auditedEvents(
       return [];
   }
   const result = await client.query<EventRow>(
-    `SELECT attempt_id,sequence::text,kind,occurred_at,payload
-             FROM admin_run_event_content
-            WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
+    `SELECT event.attempt_id,event.sequence::text,event.kind,event.occurred_at,event.payload
+             FROM admin_run_event_content event
+            WHERE event.tenant_id=$1 AND event.run_id=$2 AND event.attempt_id=$3
             ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}
-            ORDER BY sequence`,
+            ORDER BY event.sequence`,
     [input.tenantId, input.runId, input.attemptId],
   );
   return Object.freeze(result.rows.map(mapEvent));

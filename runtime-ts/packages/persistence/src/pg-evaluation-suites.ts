@@ -151,17 +151,22 @@ interface SuiteDetailRow extends SuiteRow {
   allowed: boolean;
   reviewer: Reviewer;
 }
+// 旧批次把全部无法判定持久化为 failed；读取时保留原始结算并统一批次生命周期语义。
+export function evaluationBatchStatusSql(alias: "b" | "run"): string {
+  return `CASE WHEN ${alias}.status='failed' AND ${alias}.total_cases>0 AND ${alias}.unknown_cases=${alias}.total_cases THEN 'completed' ELSE ${alias}.status END`;
+}
 const suiteColumns = `suite.id, jsonb_strip_nulls(jsonb_build_object(
   'suiteId',suite.id,'name',suite.name,'description',suite.description,'contentVersion',suite.content_version,
   'status',CASE WHEN suite.archived_at IS NULL THEN 'active' ELSE 'archived' END,
   'caseCount',(SELECT count(*) FROM agent_evaluation_cases c WHERE c.suite_id=suite.id AND c.removed_at IS NULL),
-  'recentBatch',recent.info,'usedDefinitionIds',COALESCE((SELECT jsonb_agg(DISTINCT b.definition_id ORDER BY b.definition_id) FROM agent_evaluation_runs b WHERE b.suite_id=suite.id),'[]'::jsonb),'updatedAt',suite.updated_at
-)) AS info`;
+  'usedDefinitionIds',COALESCE((SELECT jsonb_agg(DISTINCT b.definition_id ORDER BY b.definition_id) FROM agent_evaluation_runs b WHERE b.suite_id=suite.id),'[]'::jsonb),'updatedAt',suite.updated_at
+)) || CASE WHEN recent.info IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('recentBatch',recent.info) END AS info`;
 const suiteSource = `FROM agent_evaluation_suites suite
 LEFT JOIN LATERAL (
  SELECT jsonb_build_object('batchId',b.id,'target',jsonb_build_object('definitionId',b.definition_id,'revisionId',b.revision_id,
  'revisionStatus',CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END),
- 'createdAt',b.created_at,'status',b.status,'passRate',CASE WHEN b.total_cases=0 THEN 0 ELSE b.passed_cases::numeric/b.total_cases END) AS info
+ 'createdAt',b.created_at,'status',${evaluationBatchStatusSql("b")},
+ 'passRate',b.passed_cases::numeric/NULLIF(b.passed_cases+b.failed_cases,0)) AS info
  FROM agent_evaluation_runs b JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id
  WHERE b.suite_id=suite.id ORDER BY b.created_at DESC,b.id DESC LIMIT 1

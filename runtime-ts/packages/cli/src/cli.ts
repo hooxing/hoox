@@ -41,6 +41,7 @@ export async function runCli(
   dependencies: CliDependencies = {},
 ): Promise<number> {
   const env = dependencies.env ?? process.env;
+  const credentialDirectory = env.HOOX_CREDENTIAL_DIR || undefined;
   const stdout =
     dependencies.stdout ??
     ((text) => {
@@ -62,6 +63,14 @@ export async function runCli(
   let json = args.includes("--json");
   try {
     const admin = parseAdminCommand(args);
+    if (admin?.help) {
+      stdout(
+        admin.json
+          ? `${JSON.stringify({ ok: true, help: admin.usage, ...("operation" in admin ? { operation: admin.operation } : {}) })}\n`
+          : admin.usage,
+      );
+      return 0;
+    }
     if (admin && !admin.help) {
       json = admin.json;
       const origin = await selectedOrigin();
@@ -77,6 +86,7 @@ export async function runCli(
         origin,
         (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
         dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
+        (total) => stderr(`计划启动 ${total} 次评测运行。\n`),
       );
       const notice = admin.command.privateOutput
         ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
@@ -90,7 +100,9 @@ export async function runCli(
     const options = parseArguments(args);
     json = options.json;
     if (options.command === "help") {
-      const usage = `${help}\n管理工作流命令\n${adminCommandHelp}\n使用 --query 字段=值 传递查询参数。支持写入的命令可用 --idempotency-key 指定幂等键。\n`;
+      const usage =
+        options.usage ??
+        `${help}\n管理工作流命令\n${adminCommandHelp}\n使用 --query 字段=值 传递查询参数。支持写入的命令可用 --idempotency-key 指定幂等键。\n`;
       stdout(json ? `${JSON.stringify({ ok: true, help: usage })}\n` : usage);
       return 0;
     }
@@ -119,7 +131,9 @@ export async function runCli(
         fetcher: dependencies.fetcher ?? fetch,
         sleep,
         openPage: dependencies.openLoginPage ?? openCliLoginPage,
-        save: dependencies.storeCredential ?? storeCliCredential,
+        save:
+          dependencies.storeCredential ??
+          ((origin, token) => storeCliCredential(origin, token, credentialDirectory)),
         inform: (message) => (json ? stderr : stdout)(`${message}\n`),
       });
       await selectOrigin(origin);
@@ -260,7 +274,10 @@ export async function runCli(
   }
 
   function savedCredential(origin: URL) {
-    return (dependencies.loadCredential ?? loadCliCredential)(origin.origin).catch(() => {
+    return (
+      dependencies.loadCredential?.(origin.origin) ??
+      loadCliCredential(origin.origin, credentialDirectory)
+    ).catch(() => {
       throw new CliError("file", "CREDENTIAL_READ_FAILED", "无法安全读取本地凭据，请重新登录");
     });
   }
@@ -269,7 +286,7 @@ export async function runCli(
     const value =
       target ??
       env.HOOX_URL ??
-      (await (dependencies.loadOrigin ?? loadCliOrigin)().catch(() => {
+      (await (dependencies.loadOrigin?.() ?? loadCliOrigin(credentialDirectory)).catch(() => {
         throw new CliError("file", "ORIGIN_READ_FAILED", "无法安全读取已选择的后台地址");
       }));
     return controlOrigin(value);
@@ -277,7 +294,8 @@ export async function runCli(
 
   async function selectOrigin(origin: URL) {
     try {
-      await (dependencies.storeOrigin ?? storeCliOrigin)(origin.origin);
+      await (dependencies.storeOrigin?.(origin.origin) ??
+        storeCliOrigin(origin.origin, credentialDirectory));
     } catch {
       throw new CliError(
         "file",

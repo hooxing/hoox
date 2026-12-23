@@ -79,6 +79,7 @@ export const adminOperations = {
   createAgent: operation("POST", agents, "agent-config:write", created),
   saveAgentRevision: operation("POST", `${agent}/revisions`, "agent-config:write", created),
   publishAgentRevision: evaluation("publishRevision", "agent:publish", keyed),
+  declineAgentRevision: evaluation("declineRevision", "agent:publish", keyed),
   restoreAgent: operation("POST", `${agent}/restore`, "agent:publish", keyed),
   listModelProviders: operation("GET", `${control}/model-providers`, "catalog:read"),
   createCliModelDraft: operation(
@@ -128,6 +129,7 @@ export const adminOperations = {
   previewEvaluationBatch: evaluation("previewBatch", "evaluations:run"),
   launchEvaluationBatches: evaluation("launchBatches", "evaluations:run", keyed),
   getEvaluationBatch: evaluation("getBatch", "evaluations:read"),
+  listEvaluationBatches: evaluation("listBatches", "evaluations:read"),
   cancelEvaluationBatch: evaluation("cancelBatch", "evaluations:run"),
   getEvaluationMatrix: evaluation("getMatrix", "evaluations:read"),
   getEvaluationBatchCase: evaluation("getBatchCase", "evaluations:read"),

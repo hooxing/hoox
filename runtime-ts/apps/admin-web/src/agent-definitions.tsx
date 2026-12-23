@@ -3323,6 +3323,16 @@ function RevisionHistoryRow({
         <span>{formatAgentCreator(item, t)}</span>
       </div>
       <div className="agent-rev-item-notes">{notesSummary(item.versionNotes, t)}</div>
+      {item.publicationDecision && (
+        <div className="agent-rev-item-notes">
+          {t(
+            item.publicationDecision.outcome === "not_published"
+              ? "agentDeclineReasonNote"
+              : "agentPublicationReasonNote",
+            item.publicationDecision.reason,
+          )}
+        </div>
+      )}
       <div className="agent-rev-item-sections">
         {item.changedSections === undefined
           ? item.revision === 1

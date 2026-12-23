@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
 import { serializeAgentConfiguration } from "@hoox/protocol";
-import { runCli, type CliDependencies } from "../src/cli.js";
+import { describe, expect, it, vi } from "vitest";
+import { type CliDependencies, runCli } from "../src/cli.js";
 
 const token = "background-credential-placeholder";
 const configuration = {
@@ -135,6 +135,37 @@ describe("hoox 命令行", () => {
     const context = fixture({ env: {} });
     expect(await context.run(["--help"])).toBe(0);
     expect(context.output.join("")).toContain("hoox push");
+    expect(context.fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { command: "login", example: { origin: expect.any(String), expiresAt: expect.any(String) } },
+    { command: "use", example: { origin: expect.any(String) } },
+    { command: "validate", example: { valid: true, source: "local" } },
+    {
+      command: "push",
+      example: {
+        definitionId: expect.any(String),
+        revisionId: expect.any(String),
+        status: "draft",
+        idempotencyKey: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+      },
+    },
+    {
+      command: "pull",
+      example: {
+        definitionId: expect.any(String),
+        revisionId: expect.any(String),
+        output: expect.any(String),
+      },
+    },
+  ])("$command 的帮助包含单独的用法与可解析的输出示例", async ({ command, example }) => {
+    const context = fixture({ env: {} });
+    expect(await context.run([command, "--help", "--json"])).toBe(0);
+    const helpText = String(context.result().help);
+    expect(helpText).toContain(`hoox ${command} `);
+    expect(helpText).toContain("--help");
+    expect(JSON.parse(helpText.slice(helpText.indexOf("\n{")))).toEqual({ ok: true, ...example });
     expect(context.fetcher).not.toHaveBeenCalled();
   });
 

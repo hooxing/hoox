@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "@hoox/process-runtime";
-import { validateAdminCliInput } from "@hoox/protocol";
-import { HooxAdminClient } from "@hoox/sdk/admin";
+import { type EvaluationRedesignRequest, validateAdminCliInput } from "@hoox/protocol";
+import { HooxAdminClient, adminQueryFields } from "@hoox/sdk/admin";
+import { adminInputExamples } from "./admin-input-examples.js";
 import { controlOrigin, invalidResponse, record } from "./client.js";
 import { CliError, type FieldError } from "./errors.js";
 
@@ -93,6 +94,12 @@ const commands: Readonly<Record<string, Command>> = {
     body: true,
     keyed: true,
   },
+  "agent decline": {
+    operation: "declineAgentRevision",
+    paths: ["definitionId", "revisionId"],
+    body: true,
+    keyed: true,
+  },
   "agent restore": { operation: "restoreAgent", paths: ["definitionId"], body: true, keyed: true },
   "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
   "playground status": { operation: "getRun", paths: ["tenantId", "runId"], wait: true },
@@ -109,6 +116,7 @@ const commands: Readonly<Record<string, Command>> = {
     keyed: true,
   },
   "eval status": { operation: "getEvaluationBatch", paths: ["suiteId", "batchId"], wait: true },
+  "eval batches": { operation: "listEvaluationBatches", paths: ["suiteId"] },
   "eval results": { operation: "getEvaluationMatrix", paths: ["suiteId"] },
   "eval case": {
     operation: "getEvaluationBatchCase",
@@ -191,6 +199,22 @@ export const adminCommandHelp = Object.entries(commands)
   )
   .join("\n");
 
+function helpForCommand(name: string, command: Command) {
+  const names = command.query ?? adminQueryFields(command.operation);
+  const query = names.length ? ` [--query <字段=值>]\n查询字段：${names.join("、")}` : "";
+  const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
+  const options = [
+    command.body && " --input <file.json>",
+    command.keyed && " [--idempotency-key <key>]",
+    command.wait && " [--wait]",
+    " [--json] [--token-file <file>] [--help]",
+  ]
+    .filter(Boolean)
+    .join("");
+  const body = adminInputExamples[command.operation];
+  return `hoox ${name}${params}${options}${query}\n\n${command.body ? "请求 JSON 示例" : "查询 JSON 示例"}\n${JSON.stringify(body ?? (names.includes("limit") ? { limit: 20 } : {}), null, 2)}\n`;
+}
+
 function usage(): never {
   throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox --help");
 }
@@ -198,7 +222,21 @@ function usage(): never {
 export function parseAdminCommand(args: readonly string[]) {
   const name = args.slice(0, 2).join(" ");
   const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
-  if (!command) return undefined;
+  if (!command) {
+    const group = args[0];
+    if (group && args.includes("--help")) {
+      const lines = adminCommandHelp
+        .split("\n")
+        .filter((line) => line.startsWith(`  hoox ${group} `));
+      if (lines.length)
+        return {
+          help: true,
+          json: args.includes("--json"),
+          usage: `${lines.join("\n")}\n`,
+        } as const;
+    }
+    return undefined;
+  }
   const parsed = (() => {
     try {
       return parseArgs({
@@ -222,7 +260,13 @@ export function parseAdminCommand(args: readonly string[]) {
   })();
   const { values, positionals } = parsed;
   const json = values.json === true;
-  if (values.help) return { help: true, json } as const;
+  if (values.help)
+    return {
+      help: true,
+      json,
+      usage: helpForCommand(name, command),
+      operation: String(command.operation),
+    } as const;
   const pathKeys = command.paths ?? [];
   if (
     positionals.length !== pathKeys.length ||
@@ -272,6 +316,7 @@ export async function runAdminCommand(
   origin: URL,
   read: (path: string) => Promise<string>,
   sleep: (milliseconds: number) => Promise<void>,
+  showPlannedRuns: (total: number) => void,
 ) {
   let body: object | undefined;
   if (options.inputFile) {
@@ -293,6 +338,16 @@ export async function runAdminCommand(
   };
   let envelope: unknown;
   try {
+    if (options.command.operation === "launchEvaluationBatches" && body) {
+      const preview = await client.request("previewEvaluationBatch", {
+        path: { suiteId: String(options.path.suiteId) },
+        body: body as EvaluationRedesignRequest<"previewBatch">["body"],
+        signal: AbortSignal.timeout(30_000),
+      });
+      const total = preview.data.totalRuns;
+      if (!Number.isSafeInteger(total) || total < 0) return invalidResponse();
+      showPlannedRuns(total);
+    }
     const deadline = Date.now() + 10 * 60_000;
     for (;;) {
       const toolOperation =
@@ -303,6 +358,15 @@ export async function runAdminCommand(
         signal: AbortSignal.timeout(toolOperation ? 190_000 : 30_000),
       } as Parameters<HooxAdminClient["request"]>[1]);
       const data = record(record(envelope).data);
+      if (options.command.operation === "listAgentRevisions" && Array.isArray(data.items)) {
+        const definition = record(data.definition);
+        for (const item of data.items) {
+          const revision = record(item);
+          if (revision.isCurrent === undefined)
+            revision.isCurrent =
+              definition.status === "published" && revision.id === definition.currentRevisionId;
+        }
+      }
       resolveAdminLink(data, "credentialSetupUrl", origin);
       if (
         options.command.operation === "previewUserAppBinding" ||

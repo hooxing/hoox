@@ -1,5 +1,6 @@
 import { docxName, docxType, input } from "@hoox/landing-demo/story";
 import { evaluationApi } from "../../landing-preview/admin-data.js";
+import { sourceId } from "./ids.js";
 import { tr } from "../text.js";
 
 const suites = (await evaluationApi.listSuites({})).items;
@@ -10,7 +11,15 @@ export const suite = {
   permissions: { canWrite: true, canExport: true, canLaunch: true },
 };
 export const suiteId = primary.suiteId;
-export const batches = (await evaluationApi.listBatches(suiteId, {})).items;
+const [latest, previous] = (await evaluationApi.listBatches(suiteId, {})).items;
+// 上一版按每题 3 次运行，用来展示重复采样与逐题通过率。
+const sampleGroupId = "report-samples";
+const sampled = { ...previous!, sampleGroupId };
+const repeats = [2, 3].map((run) => ({ ...sampled, batchId: `report-repeat-${run}` }));
+// 第三次运行三题全过，其余两次的结果与原批次一致。
+const allPassed = repeats[1]!.batchId;
+Object.assign(repeats[1]!, { passRate: 1, passedCases: 3, failedCases: 0 });
+export const batches = [latest!, sampled, ...repeats];
 suite.recentBatch = (({ batchId, target, createdAt, status, passRate }) => ({
   batchId,
   target,
@@ -20,6 +29,55 @@ suite.recentBatch = (({ batchId, target, createdAt, status, passRate }) => ({
 }))(batches[0]!);
 
 const matrix = await evaluationApi.getMatrix(suiteId, {});
+
+/** 重复运行的用例详情沿用结果相同的原批次。 */
+export const detailBatchId = (batchId: string): string =>
+  batchId === allPassed
+    ? latest!.batchId
+    : repeats.some((batch) => batch.batchId === batchId)
+      ? sampled.batchId
+      : batchId;
+
+export function matrixFor(query: URLSearchParams) {
+  const selected = query.has("sampleGroupId")
+    ? [sampled.batchId, ...repeats.map((batch) => batch.batchId)]
+    : (query.get("batchIds")?.split(",").map(sourceId) ?? [latest!.batchId, sampled.batchId]);
+  const columns = batches
+    .filter((batch) => selected.includes(batch.batchId))
+    .map((batch) => ({
+      ...matrix.columns.find((column) => column.batchId === detailBatchId(batch.batchId))!,
+      ...batch,
+    }));
+  const rows = matrix.rows.map((row) => {
+    const cellFor = (batchId: string) => ({
+      ...row.cells.find((cell) => cell.batchId === detailBatchId(batchId))!,
+      batchId,
+    });
+    const passed = [sampled, ...repeats].filter(
+      (batch) => cellFor(batch.batchId).outcome === "passed",
+    ).length;
+    return {
+      ...row,
+      cells: columns.map((column) => cellFor(column.batchId)),
+      sampleRates: columns.some((column) => "sampleGroupId" in column)
+        ? [
+            {
+              sampleGroupId,
+              selected: 3,
+              passed,
+              failed: 3 - passed,
+              unknown: 0,
+              cancelled: 0,
+              pending: 0,
+              passRate: passed / 3,
+            },
+          ]
+        : [],
+    };
+  });
+  const baselineBatchId = query.has("sampleGroupId") ? sampled.batchId : matrix.baselineBatchId;
+  return { ...matrix, baselineBatchId, columns, rows };
+}
 const assertions = [
   [{ kind: "text_contains", value: "64.9%" }],
   [{ kind: "text_contains", value: tr("84 次来自注册用户", "84 out of every 100") }],

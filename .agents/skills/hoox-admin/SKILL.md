@@ -9,6 +9,8 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 
 外部服务的密钥只能由开发者在后台填写。不要向用户索要密钥，也不要读取含密钥的文件。需要配置密钥时，把 CLI 提供的后台链接交给开发者。
 
+可用 `HOOX_CREDENTIAL_DIR` 将本次工作使用的登录凭据和后台地址保存在指定私有目录。命令参数和 JSON 示例见对应子命令的 `--help`。
+
 1. 运行 `hoox login <后台 API 地址>`，由开发者在浏览器核对授权码和授权范围。再次使用已登录的其他部署时，运行 `hoox use <后台 API 地址>`。确认当前终端的 `HOOX_URL` 覆盖值与目标一致。运行 `hoox auth status --json` 查看当前权限。
 2. 先读取 `hoox agent list --json` 和目录信息。决定要新建 Definition 还是在现有 Definition 上追加 Revision。按目标编写 `agent.yaml`，选择已批准的模型、工具和 Skill 版本。用 `hoox validate agent.yaml --remote` 校验，再用 `hoox push agent.yaml --json` 创建草稿。
 3. 在 Playground 固定草稿 Revision，用合成输入和获准的 mock 验证。记录 `tenantId`、`runId`、`attemptId` 与 Revision。用评测集固定用例，使用模型评分时先通过 `hoox eval reviewer-models` 查可用引用。运行 `hoox eval start <suiteId> --input launch.json --json`，保存 `data.batchId` 或 `data.batchIds`。等待返回退出码 `6` 时，保留原 ID 继续查询。

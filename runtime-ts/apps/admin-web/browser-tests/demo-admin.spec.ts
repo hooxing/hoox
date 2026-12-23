@@ -128,11 +128,12 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   expect(observed).toEqual({ requests: [], errors: [] });
 });
 
-// 页面文字（不含示例说明）。写操作前后应完全一致：既没有错误提示，也没有成功提示。
+// 页面文字（不含示例说明和下拉浮层）。写操作前后应完全一致：既没有错误提示，也没有成功提示。
+// 下拉浮层退场与移除的时机随负载变化，其中只有选项文字。
 const visibleText = (page: Page) =>
   page.evaluate(() =>
     [...document.body.children]
-      .filter((node) => node.id !== "sample-notice")
+      .filter((node) => node.id !== "sample-notice" && !node.querySelector(".ant-select-dropdown"))
       .map((node) => (node as HTMLElement).innerText.trim())
       .filter(Boolean)
       .join("\n"),
@@ -172,6 +173,17 @@ const writes: readonly Write[] = [
     },
   },
   {
+    name: "带原因发布",
+    path: `${agent}?tab=delivery`,
+    prepare: async (page, say) => {
+      await button(page, say("发布此版本", "Publish this version")).click();
+      await page
+        .getByRole("textbox", { name: say("原因（选填）", "Reason (optional)") })
+        .fill("sample");
+      return button(page, say("确认发布", "Publish"));
+    },
+  },
+  {
     name: "导出配置",
     path: `${agent}?tab=delivery`,
     prepare: async (page, say) =>
@@ -189,6 +201,22 @@ const writes: readonly Write[] = [
       await pick(page, say("目标 Agent", "Target agent"));
       await pick(page, say("目标 Revision", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
+      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+    },
+  },
+  {
+    name: "按重复次数发起评测",
+    path: "evaluations/report-checks/launch",
+    prepare: async (page, say) => {
+      await pick(page, say("目标 Agent", "Target agent"));
+      await pick(page, say("目标 Revision", "Target version"));
+      await button(page, say("+ 加入目标", "+ Add target")).click();
+      await page.getByText(say("高级执行参数", "Advanced execution settings")).click();
+      await page
+        .getByRole("spinbutton", { name: say("每题运行次数", "Runs per test case") })
+        .fill("3");
+      // 预检按次数算出总运行数后才能发起。
+      await expect(page.locator("dd.eval-mono").filter({ hasText: /^9$/u })).toBeVisible();
       return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
     },
   },
@@ -303,6 +331,21 @@ for (const lang of ["zh-CN", "en"] as const) {
     expect(observed).toEqual({ requests: [], errors: [] });
   });
 }
+
+test("版本原因与重复采样使用示例数据", async ({ page }) => {
+  const observed = await watch(page);
+  await page.goto(`${base}/${agent}?tab=delivery&lang=zh-CN`);
+  const content = page.locator(".platform-content");
+  await expect(content).toContainText("发布原因：月度对照图和 Word 交付通过复核");
+
+  await page.goto(`${base}/evaluations/report-checks?lang=zh-CN`);
+  await expect(content).toContainText("采样通过率 33.3% · 已判定 3/3 次");
+  await page.getByText("历史批次 (4)").click();
+  await button(page, "比较重复采样").click();
+  await expect(content.getByText("采样通过率 100.0% · 已判定 3/3 次").first()).toBeVisible();
+  await expectIsolated(page);
+  expect(observed).toEqual({ requests: [], errors: [] });
+});
 
 test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

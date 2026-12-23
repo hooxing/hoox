@@ -1222,7 +1222,10 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     act(() => button(root, "历史批次 (2+)").click());
     await settle();
-    expect(root.textContent).toContain("batch_published");
+    const history = root.querySelector(".eval-redesign-table-wrap");
+    const batchCopyButtons = 'tbody td:first-child button[aria-label="复制标识符"]';
+    expect(history?.querySelectorAll(batchCopyButtons)).toHaveLength(2);
+    expect(root.textContent).not.toContain("batch_published");
 
     act(() => button(root, "加载更多历史批次").click());
     await settle();
@@ -1230,7 +1233,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       cursor: "cur_batches_2",
       limit: 50,
     });
-    expect(root.textContent).toContain("batch_historic_extra");
+    expect(history?.querySelectorAll(batchCopyButtons)).toHaveLength(3);
+    expect(root.textContent).not.toContain("batch_historic_extra");
     act(() => button(root, "加入对比").click());
     await settle();
     expect(api.getMatrix).toHaveBeenLastCalledWith(

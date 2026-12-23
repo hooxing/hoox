@@ -136,6 +136,7 @@ export function AgentCliControls({
           </p>
         )}
         {pending.isLoading && <p>{t("loadingAgents")}</p>}
+        {pending.data?.reason && <p>{t("agentPublicationReasonNote", pending.data.reason)}</p>}
         {(pending.isError || (confirm.isError && !isWriteDiscarded(confirm.error))) && (
           <Alert type="error" title={t("cliPublicationUnavailable")} />
         )}

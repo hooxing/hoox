@@ -1,6 +1,6 @@
 # 配置参考
 
-CLI 的可选 `HOOX_URL` 和 `HOOX_TOKEN` 只由命令行进程读取，分别覆盖已保存的后台 API origin 与登录凭据。`--token-file` 优先于 `HOOX_TOKEN`，本地离线校验无需部署地址或凭据。[CLI 参考](cli.md)
+CLI 的 `HOOX_URL` 和 `HOOX_TOKEN` 分别覆盖已保存的后台 API origin 与登录凭据。`HOOX_CREDENTIAL_DIR` 指定凭据和当前后台地址的存储目录，默认是 `~/.hoox-cli`。`--token-file` 优先于 `HOOX_TOKEN`。本地离线校验无需部署地址或凭据。[CLI 参考](cli.md)
 
 `ADMIN_WEB_URL` 由 Admin Control API 读取，用来生成 CLI 浏览器授权链接。填入后台网页的 HTTPS 根地址或 `/admin/` 地址，本机回环地址可用 HTTP。留空时使用控制 API 同源的 `/admin/access-tokens`。[自托管登录路由](../operations/production-readiness.md#cli-登录与代理)
 

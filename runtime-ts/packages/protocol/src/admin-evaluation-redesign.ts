@@ -1,5 +1,9 @@
 import { type Static, type TProperties, type TSchema, Type } from "@sinclair/typebox";
-import { AdminAgentGenerationSchema } from "./admin-agent-definition.js";
+import {
+  AdminDeclineAgentRevisionSchema,
+  AdminPublishAgentRevisionSchema,
+  AgentPublicationDecisionSchema,
+} from "./admin-agent-definition.js";
 import {
   EvaluationAssertionSchema,
   EvaluationCaseSchema,
@@ -429,6 +433,7 @@ export const EvaluationBatchSummarySchema = Type.Object(
     suiteId: IdSchema,
     suiteVersion: Version,
     maxConcurrency: Type.Integer({ minimum: 1, maximum: 32 }),
+    sampleGroupId: Type.Optional(IdSchema),
     totalCases: Count,
     passedCases: Count,
     failedCases: Count,
@@ -441,11 +446,16 @@ export const EvaluationBatchSummarySchema = Type.Object(
   strict,
 );
 export type EvaluationBatchSummary = Static<typeof EvaluationBatchSummarySchema>;
+export const evaluationMaxRepeats = 5;
 export const EvaluationBatchLaunchSchema = Type.Object(
   {
     expectedContentVersion: Version,
     targets: Type.Array(Target, { minItems: 1, maxItems: 6, uniqueItems: true }),
     maxConcurrency: EvaluationBatchSummarySchema.properties.maxConcurrency,
+    repeats: Type.Optional(Type.Integer({ minimum: 1, maximum: evaluationMaxRepeats })),
+    caseIds: Type.Optional(
+      Type.Array(IdSchema, { minItems: 1, maxItems: 1000, uniqueItems: true }),
+    ),
   },
   strict,
 );
@@ -473,10 +483,13 @@ const BatchLaunchResult = Type.Object(
     batchId: Type.Optional(IdSchema),
     batchIds: Type.Array(IdSchema, {
       minItems: 1,
-      maxItems: 6,
+      maxItems: 6 * evaluationMaxRepeats,
       description: "按响应 batches 数组顺序返回全部批次 ID。",
     }),
-    batches: Type.Array(EvaluationBatchSummarySchema, { minItems: 1, maxItems: 6 }),
+    batches: Type.Array(EvaluationBatchSummarySchema, {
+      minItems: 1,
+      maxItems: 6 * evaluationMaxRepeats,
+    }),
     missingTools: Type.Array(MissingTool),
   },
   strict,
@@ -486,6 +499,7 @@ const BatchesQuery = Type.Object(
     ...pageQuery,
     definitionId: Type.Optional(IdSchema),
     revisionId: Type.Optional(IdSchema),
+    sampleGroupId: Type.Optional(IdSchema),
     status: Type.Optional(EvaluationRunStatusSchema),
   },
   strict,
@@ -513,6 +527,7 @@ const MatrixQuery = Type.Object(
       }),
     ),
     baselineBatchId: Type.Optional(IdSchema),
+    sampleGroupId: Type.Optional(IdSchema),
     change: Type.Optional(literals("all", "changed", "regressed")),
   },
   strict,
@@ -527,6 +542,19 @@ const MatrixCell = Type.Object(
       literals("status_change", "score_drop", "score_gain", "coverage_change"),
     ),
     canOpenDetail: Type.Boolean(),
+  },
+  strict,
+);
+const CaseSampleRate = Type.Object(
+  {
+    sampleGroupId: IdSchema,
+    selected: Count,
+    passed: Count,
+    failed: Count,
+    unknown: Count,
+    cancelled: Count,
+    pending: Count,
+    passRate: nullable(Rate),
   },
   strict,
 );
@@ -546,7 +574,10 @@ export const EvaluationMatrixSchema = Type.Object(
       { maxItems: 6 },
     ),
     rows: Type.Array(
-      redactedCaseSchema({ cells: Type.Array(MatrixCell, { minItems: 1, maxItems: 6 }) }),
+      redactedCaseSchema({
+        cells: Type.Array(MatrixCell, { minItems: 1, maxItems: 6 }),
+        sampleRates: Type.Optional(Type.Array(CaseSampleRate, { maxItems: 6 })),
+      }),
       { maxItems: 100 },
     ),
     ...pageResult,
@@ -976,9 +1007,18 @@ export const evaluationRedesignRoutes = {
     path: `${revision}/publish`,
     params: RevisionPath,
     headers: IdempotencyHeader,
-    body: AdminAgentGenerationSchema,
+    body: AdminPublishAgentRevisionSchema,
     status: 200,
     response: response(Type.Union([AgentDefinitionDtoSchema, CliAgentPublishPendingSchema])),
+  },
+  declineRevision: {
+    method: "POST",
+    path: `${revision}/decline`,
+    params: RevisionPath,
+    headers: IdempotencyHeader,
+    body: AdminDeclineAgentRevisionSchema,
+    status: 200,
+    response: response(AgentPublicationDecisionSchema),
   },
 } as const;
 

@@ -91,3 +91,38 @@ export async function readEvaluationMatrixRows(
     ...(nextCursor ? { nextCursor } : {}),
   };
 }
+
+export async function readEvaluationSampleRates(
+  client: PoolClient,
+  suiteId: string,
+  caseIds: string[],
+  sampleGroupIds: string[],
+) {
+  const rates = new Map<string, NonNullable<Row["sampleRates"]>>();
+  if (!caseIds.length || !sampleGroupIds.length) return rates;
+  // 比较列可以只含组内的部分样本。逐题通过率使用该组全部样本的结算状态。
+  const { rows } = await client.query<
+    Omit<NonNullable<Row["sampleRates"]>[number], "passRate"> & { caseId: string }
+  >(
+    `SELECT c.case_id AS "caseId",b.sample_group_id AS "sampleGroupId",
+       count(*)::int AS selected,
+       count(*) FILTER (WHERE c.outcome='passed')::int AS passed,
+       count(*) FILTER (WHERE c.outcome='failed')::int AS failed,
+       count(*) FILTER (WHERE c.outcome='unknown')::int AS unknown,
+       count(*) FILTER (WHERE c.outcome='cancelled')::int AS cancelled,
+       count(*) FILTER (WHERE c.outcome IN ('queued','running'))::int AS pending
+       FROM agent_evaluation_runs b
+       JOIN admin_evaluation_matrix_cells c ON c.batch_id=b.id AND c.suite_id=b.suite_id
+       WHERE b.suite_id=$1 AND b.sample_group_id=ANY($2) AND c.case_id=ANY($3)
+       GROUP BY c.case_id,b.sample_group_id ORDER BY c.case_id,b.sample_group_id`,
+    [suiteId, sampleGroupIds, caseIds],
+  );
+  for (const { caseId, ...row } of rows) {
+    const judged = row.passed + row.failed;
+    const rate = { ...row, passRate: judged ? row.passed / judged : null };
+    const existing = rates.get(caseId);
+    if (existing) existing.push(rate);
+    else rates.set(caseId, [rate]);
+  }
+  return rates;
+}

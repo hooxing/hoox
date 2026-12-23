@@ -120,7 +120,7 @@ export function registerEvaluationRedesignRoutes(
   app: FastifyInstance,
   ports: {
     evaluations?: IndependentEvaluationAdminPort;
-    agents?: Pick<AgentDefinitionAdminRepositoryPort, "publish" | "publishCli">;
+    agents?: Pick<AgentDefinitionAdminRepositoryPort, "publish" | "publishCli" | "decline">;
   },
   helpers: {
     actor(request: FastifyRequest): Promise<string>;
@@ -258,6 +258,18 @@ export function registerEvaluationRedesignRoutes(
     }
     const agents = ports.agents;
     if (agents) {
+      route("declineRevision", async (actor, { params, headers, body }, _reply, request) => {
+        const cliWorkspaceId = helpers.cliWorkspace?.(request);
+        return rejectUnless(
+          await agents.decline?.({
+            ...params,
+            ...body,
+            actorUserId: actor,
+            idempotencyKey: headers["idempotency-key"],
+            ...(cliWorkspaceId === undefined ? {} : { cliWorkspaceId }),
+          }),
+        );
+      });
       route("publishRevision", async (actor, { params, headers, body }, _reply, request) => {
         const cliWorkspaceId = helpers.cliWorkspace?.(request);
         const tokenId = helpers.cliTokenId?.(request);

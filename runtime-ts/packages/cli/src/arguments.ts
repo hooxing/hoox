@@ -11,10 +11,10 @@ export const help = `用法：
   hoox pull <definitionId> [--revision <id>] [-o <file>]
 
 公共参数：--json、--token-file <file>、--help
-环境变量：HOOX_URL（后台地址）、HOOX_TOKEN（后台 Bearer 凭据）
+环境变量：HOOX_URL（后台地址）、HOOX_TOKEN（后台 Bearer 凭据）、HOOX_CREDENTIAL_DIR（凭据目录）
 push 只创建草稿，不自动发布。pull 默认导出当前已发布版本；-o 不覆盖已有文件。
 push 自动生成幂等键。需要指定幂等键时，用 hoox agent create 或 hoox agent save 提交 JSON 请求。
-退出码：0 成功，1 参数错误，2 校验失败，3 认证/授权失败，4 网络/服务错误，5 文件错误。
+退出码：0 成功，1 参数错误，2 校验失败，3 认证/授权失败，4 网络/服务错误，5 文件错误，6 等待超时。
 `;
 
 const common = ["json", "token-file", "help"];
@@ -86,7 +86,24 @@ export function parseArguments(args: readonly string[]) {
     if (seen.has(token.name)) usage();
     seen.add(token.name);
   }
-  if (values.help) return { command: "help" as const, json: values.json === true };
+  if (values.help) {
+    const topic = positionals[0];
+    const lines = help.split("\n").filter((line) => line.startsWith(`  hoox ${topic} `));
+    const flags = topic && allowed[topic];
+    const agent = { definitionId: "agent_example", revisionId: "revision_example" };
+    const examples: Record<string, object> = {
+      use: { origin: "https://control.example.invalid" },
+      login: { origin: "https://control.example.invalid", expiresAt: "2026-12-23T20:00:00.000Z" },
+      validate: { valid: true, source: "local" },
+      push: { ...agent, status: "draft", idempotencyKey: "5cb9f86e-b0af-4ceb-b3bc-cbb33e6be36e" },
+      pull: { ...agent, output: "agent.yaml" },
+    };
+    const usage =
+      flags && lines.length
+        ? `${lines.join("\n")}\n\n选项：${flags.map((flag) => `--${flag}`).join("、")}\n输出 JSON 示例\n${JSON.stringify({ ok: true, ...examples[topic] }, null, 2)}\n`
+        : undefined;
+    return { command: "help" as const, json: values.json === true, usage };
+  }
   const [command, target] = positionals;
   if (command === "use") {
     if (

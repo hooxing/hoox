@@ -1,0 +1,133 @@
+import type { HooxAdminClient } from "@hoox/sdk/admin";
+
+type Operation = Parameters<HooxAdminClient["request"]>[0];
+const agentContent = {
+  displayName: "维护通知助手",
+  description: "为服务维护撰写通知",
+  suggestedQuestions: [],
+  operatorInstructions: "仅依据输入事实起草通知，并指出缺失的信息。",
+  model: { mode: "platform_default" },
+  tools: { mode: "platform_default" },
+  skillVersions: [],
+  includeTenantSkills: false,
+  sandboxIdleAction: "pause",
+  memory: { mode: "platform_default" },
+};
+const exampleWindow = {
+  tenantId: "tenant_example",
+  createdFrom: "2026-12-01T00:00:00.000Z",
+  createdTo: "2026-12-15T00:00:00.000Z",
+};
+const evaluationLaunch = {
+  expectedContentVersion: 2,
+  maxConcurrency: 2,
+  targets: [{ definitionId: "agent_example", revisionId: "revision_example" }],
+};
+const mcpSettings = {
+  displayName: "工单目录",
+  serverName: "tickets",
+  endpoint: "https://tools.example.invalid/mcp",
+  timeoutMs: 10000,
+  maxResponseBytes: 65536,
+  sideEffect: "read_only",
+  idempotent: true,
+};
+const skillMarkdown = "# 标准服务通知\n\n保留用户给出的时间范围。\n";
+export const adminInputExamples: Partial<Record<Operation, object>> = {
+  createMcpToolDraft: { draftId: "draft_example", expectedGeneration: 0, settings: mcpSettings },
+  updateMcpToolDraft: { expectedGeneration: 1, settings: mcpSettings },
+  probeMcpToolDraft: { expectedGeneration: 2 },
+  publishMcpToolDraft: { expectedGeneration: 2 },
+  createCliModelDraft: {
+    providerKey: "provider_example",
+    displayName: "评审服务",
+    defaultModelId: "judge-example",
+    baseUrl: "https://models.example.invalid/v1",
+    models: [
+      {
+        id: "judge-example",
+        name: "示例评审",
+        enabled: true,
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 32768,
+        maxTokens: 4096,
+      },
+    ],
+  },
+  probeModelProvider: { expectedVersionToken: 1 },
+  previewUserAppBinding: { expectedGeneration: 3 },
+  saveUserAppFeatures: {
+    expectedGeneration: 3,
+    requestId: "request_example",
+    features: {
+      teams: true,
+      personalization: true,
+      cloudDrive: true,
+      scheduledTasks: false,
+      skillCenter: false,
+    },
+    team: { maxTeamsPerCreator: 3, maxMembersPerTeam: 50, creationMode: "all", creatorUserIds: [] },
+  },
+  createSkillSubmission: {
+    canonicalKey: "service-notice",
+    displayName: "服务通知格式",
+    publisher: "示例团队",
+    description: "为服务维护撰写通知。",
+    files: [
+      {
+        path: "SKILL.md",
+        mediaType: "text/markdown",
+        contentBase64: Buffer.from(
+          `---\nname: service-notice\ndescription: Draft service maintenance notices.\n---\n${skillMarkdown}`,
+        ).toString("base64"),
+      },
+    ],
+  },
+  publishSkillSubmission: { expectedVersionToken: 1, recommended: false },
+  createAgent: {
+    id: "agent_example",
+    revisionId: "revision_example",
+    expectedGeneration: 0,
+    content: agentContent,
+  },
+  saveAgentRevision: {
+    revisionId: "revision_candidate",
+    expectedGeneration: 2,
+    content: agentContent,
+  },
+  publishAgentRevision: { expectedGeneration: 3, reason: "维护通知回归用例全部通过。" },
+  declineAgentRevision: { expectedGeneration: 3, reason: "缺少跨时区维护通知的覆盖。" },
+  restoreAgent: { expectedGeneration: 3, revisionId: "revision_example" },
+  startPlaygroundRun: {
+    definitionId: "agent_example",
+    revisionId: "revision_example",
+    message: "为计划维护起草一份状态页通知。",
+  },
+  createEvaluationSuite: { name: "维护通知回归", description: "涵盖延期通知和更正公告。" },
+  updateEvaluationCases: {
+    expectedContentVersion: 1,
+    operations: [
+      {
+        op: "add",
+        value: {
+          name: "结束时间早于开始时间",
+          inputText: "维护从今晚 23:00 到 22:30。请写通知。",
+          attachments: [],
+          assertions: [{ kind: "text_contains", value: "确认" }],
+        },
+      },
+    ],
+  },
+  previewEvaluationBatch: { ...evaluationLaunch, repeats: 3 },
+  launchEvaluationBatches: { ...evaluationLaunch, repeats: 3, caseIds: ["case_example"] },
+  getEvaluationMatrix: { batchIds: "batch_first,batch_second" },
+  listRuns: { tenantId: exampleWindow.tenantId, limit: 20 },
+  listUserAppRuns: { tenantId: exampleWindow.tenantId, limit: 20 },
+  getRunTrajectory: { attemptId: "attempt_example" },
+  getUserAppRunTrajectory: { attemptId: "attempt_example" },
+  previewUserAppScreening: { ...exampleWindow, selection: "recent", limit: 20 },
+  launchUserAppScreening: { ...exampleWindow, selection: "recent", limit: 20 },
+  previewScreening: { ...exampleWindow, selection: "recent", limit: 20 },
+  launchScreening: { ...exampleWindow, selection: "recent", limit: 20 },
+};

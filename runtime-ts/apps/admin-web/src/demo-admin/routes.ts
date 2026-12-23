@@ -3,8 +3,10 @@ import { agentList, revision, revisionHistory } from "./sample/agents.js";
 import {
   batches,
   cases,
+  detailBatchId,
   evaluationApi,
   listSummary,
+  matrixFor,
   reviewerModels,
   suite,
   suiteId,
@@ -80,16 +82,18 @@ export const routes: readonly Route[] = [
   get(`/evaluation-suites/${segment}/batches/${segment}`, (_, _suite, batchId) =>
     batches.find((batch) => batch.batchId === batchId),
   ),
-  get(`/evaluation-suites/${segment}/matrix`, () => evaluationApi.getMatrix(suiteId, {})),
+  get(`/evaluation-suites/${segment}/matrix`, (request) => matrixFor(request.query)),
   get(`/evaluation-suites/${segment}/batches/${segment}/cases/${segment}`, (_, id, batch, item) =>
-    evaluationApi.getBatchCase(id!, batch!, item!),
+    evaluationApi.getBatchCase(id!, detailBatchId(batch!), item!),
   ),
   get(`/evaluation-suites/${segment}/batches/${segment}/cases/${segment}/trajectory`, () =>
     evaluationApi.getCaseTrajectory(suiteId, "", ""),
   ),
-  query(`/evaluation-suites/${segment}/batch-preview`, () =>
-    evaluationApi.previewBatch(suiteId, { targets: [], maxConcurrency: 4 } as never),
-  ),
+  query(`/evaluation-suites/${segment}/batch-preview`, async (request) => {
+    const preview = await evaluationApi.previewBatch(suiteId, {} as never);
+    const { targets, repeats = 1 } = request.body as { targets: unknown[]; repeats?: number };
+    return { ...preview, totalRuns: preview.totalRuns * targets.length * repeats };
+  }),
   get("/evaluations/reviewer-models", () => reviewerModels),
   get("/evaluations/import-sources/access", () => ({ contentAccess: false })),
 

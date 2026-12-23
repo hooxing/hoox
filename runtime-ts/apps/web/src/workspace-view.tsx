@@ -61,7 +61,7 @@ import {
 } from "./event-view.js";
 import { MessageFileReferences } from "./file-reference-view.js";
 import { FileTypeIcon } from "./file-type-icon.js";
-import { AssistantMarkdown, AssistantMessage } from "./markdown-view.js";
+import { AssistantMarkdown, AssistantMessage, ReplyAvatar } from "./markdown-view.js";
 
 /** 追加时只折叠新事件；补页、Attempt 切换或已有事件替换时才重建投影。 */
 function useConversationBlocks(events: readonly RunEvent[]) {
@@ -753,7 +753,7 @@ function AgentTurn({
       aria-label={configuration.productName}
     >
       <span className="message-avatar" aria-hidden="true">
-        H
+        <ReplyAvatar />
       </span>
       <div className="message-card">
         <span className="message-label">{configuration.productName}</span>

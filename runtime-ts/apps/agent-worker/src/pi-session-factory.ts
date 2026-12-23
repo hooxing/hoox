@@ -1430,7 +1430,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       trajectoryRecorder === undefined
         ? undefined
         : controller.subscribeInternal((event) => {
-            // 原始 Pi 事件在公开 RuntimeAgentEvent 投影、thinking 合并及内容裁剪前完整快照。
+            // 在公开事件投影前交给诊断记录器，保留原始增量及消息边界。
             trajectoryRecorder.record("pi", event.type, event);
           });
     // 该订阅先于 RunWorker 的持久订阅注册，只负责证明 Pi 已真实发布 tool.started。

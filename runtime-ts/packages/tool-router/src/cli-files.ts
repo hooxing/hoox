@@ -1,6 +1,6 @@
-import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -27,6 +27,50 @@ export async function readCliTextFile(path: string, maximumBytes: number): Promi
 
 export async function writeCliTextFile(path: string, content: string): Promise<void> {
   await writeFile(path, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+}
+
+/** 长时间读取前先确认输出路径空闲；最终写入仍以 wx 标志为准。 */
+export async function assertCliOutputAvailable(path: string): Promise<void> {
+  try {
+    await lstat(path);
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
+      return;
+    throw error;
+  }
+  throw new Error("CLI_FILE_EXISTS");
+}
+
+/**
+ * 读取用户指定的目录用于上传。隐藏文件（含 `.env`、`.git`）不读取并返回名单；
+ * 符号链接与特殊文件直接拒绝，避免把目录外的内容带出去。
+ */
+export async function readCliDirectory(
+  root: string,
+  limits: { readonly maximumBytes: number; readonly maximumFiles: number },
+): Promise<{ files: { path: string; content: Buffer }[]; skipped: string[] }> {
+  const files: { path: string; content: Buffer }[] = [];
+  const skipped: string[] = [];
+  let total = 0;
+  async function visit(directory: string, prefix: string) {
+    const entries = await readdir(directory, { withFileTypes: true });
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = `${prefix}${entry.name}`;
+      if (entry.name.startsWith(".")) skipped.push(path);
+      else if (entry.isDirectory()) await visit(join(directory, entry.name), `${path}/`);
+      else if (!entry.isFile()) throw new Error("CLI_FILE_NOT_REGULAR");
+      else {
+        if (files.length >= limits.maximumFiles) throw new Error("CLI_DIRECTORY_TOO_LARGE");
+        const content = await readFile(join(directory, entry.name));
+        total += content.byteLength;
+        if (total > limits.maximumBytes) throw new Error("CLI_DIRECTORY_TOO_LARGE");
+        files.push({ path, content });
+      }
+    }
+  }
+  if (!(await lstat(root)).isDirectory()) throw new Error("CLI_DIRECTORY_REQUIRED");
+  await visit(root, "");
+  return { files, skipped };
 }
 
 function cliDirectory(override?: string) {

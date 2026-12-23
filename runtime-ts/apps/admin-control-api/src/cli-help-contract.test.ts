@@ -79,6 +79,8 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
       const args = line.trim().split(" ").slice(1, 3);
       const help = await readHelp(args);
       expect(help.help).toContain(`hoox ${args.join(" ")}`);
+      // 组合读取与批量文件命令的输入不对应单个操作的请求 Schema，由 CLI 测试覆盖。
+      if (line.includes(" -o ") || args[1] === "add-cases") continue;
       const example = JSON.parse(help.help.slice(help.help.indexOf("\n{"))) as object;
       const operation = operations.find((o) => o.operationId === help.operation);
       if (!operation) throw new Error(`缺少操作 ${line}`);

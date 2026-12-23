@@ -1,14 +1,21 @@
 import { parseArgs } from "node:util";
+import { builtinDocs } from "./command-docs.js";
 import { CliError } from "./errors.js";
 
 export const help = `用法：
   hoox --version
+  hoox guide [主题]          按任务阅读使用说明与文档链接
   hoox login [<后台 API 地址>] [--name <设备名>] [--no-browser]
   hoox login [<后台 API 地址>] --token-stdin
+      登录后台，浏览器里确认授权范围
   hoox use <后台 API 地址>
+      在已登录的后台之间切换
   hoox validate <file.yaml> [--remote] [--definition <id> --expected-generation <n>]
+      校验 Agent YAML
   hoox push <file.yaml> [--definition <id>] [--expected-generation <n>] [--dry-run]
+      把 Agent YAML 上传为草稿（不发布）
   hoox pull <definitionId> [--revision <id>] [-o <file>]
+      导出 Agent 为 YAML
 
 公共参数：--json、--token-file <file>、--help
 环境变量：HOOX_URL（后台地址）、HOOX_TOKEN（后台 Bearer 凭据）、HOOX_CREDENTIAL_DIR（凭据目录）
@@ -100,7 +107,7 @@ export function parseArguments(args: readonly string[]) {
     };
     const usage =
       flags && lines.length
-        ? `${lines.join("\n")}\n\n选项：${flags.map((flag) => `--${flag}`).join("、")}\n输出 JSON 示例\n${JSON.stringify({ ok: true, ...examples[topic] }, null, 2)}\n`
+        ? `${lines.join("\n")}\n\n${builtinDocs[topic] ?? ""}\n\n选项：${flags.map((flag) => `--${flag}`).join("、")}\n输出 JSON 示例\n${JSON.stringify({ ok: true, ...examples[topic] }, null, 2)}\n`
         : undefined;
     return { command: "help" as const, json: values.json === true, usage };
   }

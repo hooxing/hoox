@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 /// <reference types="node" />
 
+import { DEFAULT_BRANDING } from "@hoox/protocol";
+import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AssistantMarkdown } from "./markdown-view.js";
+import { AssistantMarkdown, AssistantMessage } from "./markdown-view.js";
 
 const webStylesPath = [
   resolve(process.cwd(), "src/styles.css"),
@@ -110,5 +112,37 @@ const ready = true;
     expect(checkboxRule).toContain("padding: 0");
     expect(checkboxRule).toContain("border: 0");
     expect(checkboxRule).toContain("appearance: auto");
+  });
+});
+
+describe("回复头像", () => {
+  const logo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  function reply(productName: string, logoDataUrl: string | null) {
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(
+      <BrandingProvider initial={{ ...DEFAULT_BRANDING, productName, logoDataUrl }} load={false}>
+        <AssistantMessage text="好的" />
+      </BrandingProvider>,
+    );
+    return {
+      label: container.querySelector(".message-label")?.textContent,
+      avatar: container.querySelector(".message-avatar")!,
+    };
+  }
+
+  it("默认品牌保持「H」", () => {
+    expect(reply("Hoox", null).avatar.textContent).toBe("H");
+  });
+
+  it("换品牌后使用品牌 Logo 和产品名", () => {
+    const { label, avatar } = reply("青行运营台", logo);
+    expect(label).toBe("青行运营台");
+    expect(avatar.querySelector("img")?.getAttribute("src")).toBe(logo);
+    expect(avatar.textContent).toBe("");
+  });
+
+  it("没有 Logo 时取产品名首字", () => {
+    expect(reply("rideOps", null).avatar.textContent).toBe("R");
   });
 });

@@ -73,5 +73,19 @@
   "月份": "Month",
   "2011年租车次数": "2011 rentals",
   "2012年租车次数": "2012 rentals",
-  "Word 报告已整理好，包含月度趋势图、同比结论和注册用户贡献分析。": "The Word report is ready with a monthly chart, year-over-year findings, and a breakdown of growth from registered riders."
+  "Word 报告已整理好，包含月度趋势图、同比结论和注册用户贡献分析。": "The Word report is ready with a monthly chart, year-over-year findings, and a breakdown of growth from registered riders.",
+  "对比这两年的租借量，说明增长主要来自哪类用户。": "Compare both years and tell me which riders drove the growth.",
+  "回复把总增长当成了会员贡献，没有区分两类用户。": "The reply treated total growth as member growth and never separated the two groups.",
+  "赵一航": "Zhao Yihang",
+  "今年的增长里，注册用户贡献了多少？": "How much of this year’s growth came from registered riders?",
+  "周五复盘要用：今年的增长里，注册用户贡献了多少？": "For Friday: how much of this year’s growth came from registered riders?",
+  "导出工具返回超时，回复没有说明结果不完整。": "The export tool timed out and the reply did not say the result was incomplete.",
+  "导出上个月各片区的租借量，发我一份表格。": "Export last month’s rentals by district as a spreadsheet.",
+  "帮我拆一下新增租借里，会员和散客各占多少。": "Break down the additional rentals into members and casual riders.",
+  "回复只给了总量和同比，没有回答注册用户贡献了多少。": "The reply gave totals and growth, but never said how much came from registered riders.",
+  "王敏": "Wang Min",
+  "回复没有按用户分组拆分，问题里要的贡献比例缺失。": "The reply did not split riders by group, so the requested share is missing.",
+  "陈可": "Chen Ke",
+  "整理成带月度趋势图的 Word 报告。": "Put it in a Word report with a monthly trend chart.",
+  "运营空间": "Operations"
 }

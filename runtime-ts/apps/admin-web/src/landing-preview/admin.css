@@ -120,3 +120,193 @@ body {
     padding: 4px 6px;
   }
 }
+
+/* 首页裁切：每个画面只留支撑该章节的部分。 */
+:is(
+  [data-preview-surface="screening"],
+  [data-preview-surface="evaluate"],
+  [data-preview-surface="branding"]
+) .preview-admin {
+  padding: 16px;
+}
+.preview-suite-name {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+[data-preview-surface="evaluate"]
+  .preview-admin
+  :is(
+    .eval-redesign-muted-line.eval-mono,
+    .eval-redesign-matrix-hint,
+    .eval-col-badges,
+    .eval-col-metrics,
+    .eval-col-phase2-slot,
+    .eval-column-details summary,
+    .eval-col-top .ant-space,
+    .eval-cell-bottom
+  ),
+[data-preview-surface="screening"]
+  .preview-admin
+  :is(
+    .screening-kpi-grid,
+    .screening-stacked-bar,
+    .screening-evidence-pin,
+    .screening-conf,
+    th:last-child,
+    td:last-child
+  ),
+[data-preview-surface="branding"] .preview-admin :is(details, .branding-actions:last-child),
+[data-preview-surface="agent"]
+  .preview-admin
+  .agent-summary-grid
+  > div.agent-summary
+  > .ant-card:is(:first-child, :nth-child(n + 5)),
+[data-preview-surface="evaluate"]
+  .preview-admin
+  :is(
+    .eval-redesign-toolbar:has(.ant-select),
+    .eval-redesign-toolbar .ant-input-affix-wrapper,
+    .eval-redesign-table :is(th, td):nth-child(3),
+    .eval-redesign-table :is(th, td):nth-child(5)
+  ),
+[data-preview-surface="screening"]
+  .preview-admin
+  :is(.workspace-page-actions, .eval-redesign-toolbar:has(.ant-input-affix-wrapper)) {
+  display: none;
+}
+[data-preview-surface="agent"] .preview-admin {
+  padding: 24px;
+}
+[data-preview-surface="screening"] .preview-admin .screening-cat-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+[data-preview-surface="screening"] .preview-admin {
+  padding: 28px;
+}
+[data-preview-surface="evaluate"] .preview-admin {
+  padding: 28px;
+}
+[data-preview-surface="evaluate"] .preview-admin .preview-suite-name {
+  margin-bottom: 16px;
+}
+[data-preview-surface="evaluate"] .preview-admin .preview-evaluate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+}
+@media (max-width: 1000px) {
+  [data-preview-surface="screening"] .preview-admin .screening-cat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table {
+  min-width: 0;
+}
+[data-preview-surface="agent"] .preview-admin .agent-summary-instructions summary {
+  display: none;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table {
+  width: 100%;
+  table-layout: fixed;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table th:first-child {
+  width: 30% !important;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table td {
+  overflow-wrap: anywhere;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table .ant-tag {
+  white-space: normal;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-matrix-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-matrix-table :is(th, td) {
+  min-width: 0;
+  white-space: normal;
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-matrix-sticky-col {
+  position: static;
+  width: 40%;
+}
+@media (max-width: 600px) {
+  /* 手机上只留指令、模型和工具，版本历史与生效情况收起。 */
+  [data-preview-surface="agent"]
+    .preview-admin
+    :is(aside.agent-summary, .agent-context-bar, .agent-head-actions) {
+    display: none;
+  }
+  [data-preview-surface="agent"] .preview-admin,
+  [data-preview-surface="evaluate"] .preview-admin,
+  [data-preview-surface="screening"] .preview-admin {
+    padding: 14px;
+  }
+  [data-preview-surface="evaluate"] .preview-admin :is(.eval-redesign-toolbar, thead) {
+    display: none;
+  }
+  [data-preview-surface="evaluate"] .preview-admin .eval-matrix-table thead {
+    display: table-header-group;
+  }
+  [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table :is(tbody, tr, td) {
+    display: block;
+    width: 100%;
+  }
+  [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table td:nth-child(2) {
+    display: none;
+  }
+  [data-preview-surface="evaluate"] .preview-admin .eval-col-identity > :first-child {
+    display: none;
+  }
+  [data-preview-surface="screening"] .preview-admin :is(table, tbody, tr, td) {
+    display: block;
+    width: 100%;
+  }
+  [data-preview-surface="screening"] .preview-admin :is(thead, td:last-child) {
+    display: none;
+  }
+  [data-preview-surface="screening"] .preview-admin tbody tr:nth-child(3) {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  /* 版本全名在两个窄列里逐词换行，换成短版本号。 */
+  [data-preview-surface="evaluate"]
+    .preview-admin
+    :is(.eval-column-details, .eval-cell-top > :not(:first-child)) {
+    display: none;
+  }
+  [data-preview-surface="evaluate"] .preview-admin th.eval-matrix-col-head:nth-child(2)::after {
+    content: "v4";
+  }
+  [data-preview-surface="evaluate"] .preview-admin th.eval-matrix-col-head:nth-child(3)::after {
+    content: "v3";
+  }
+  [data-preview-surface="evaluate"] .preview-admin .eval-matrix-table :is(th, td) {
+    padding: 8px 6px;
+  }
+  [data-preview-surface="screening"] .preview-admin .screening-cat-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+[data-preview-surface="evaluate"] .preview-admin .eval-redesign-table textarea {
+  min-height: 88px !important;
+}
+[data-preview-surface="screening"] .preview-admin .screening-page {
+  max-width: none !important;
+}
+/* 品牌设置放在首页三列之一，收起说明文字，高度与相邻的代码示例接近。 */
+[data-preview-surface="branding"] .preview-admin .branding-settings :is(p, small, .text-button) {
+  display: none;
+}
+[data-preview-surface="branding"]
+  .preview-admin
+  .branding-settings
+  :is(h2, label, .brand-logo-setting) {
+  margin-block: 0 8px;
+}
+[data-preview-surface="branding"] .preview-admin .branding-settings fieldset {
+  gap: 8px;
+}

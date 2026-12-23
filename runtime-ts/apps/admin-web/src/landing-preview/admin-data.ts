@@ -327,6 +327,20 @@ const assertions = [
 function passed(caseName: string, batchId: string) {
   return caseName !== cases[1] || batchId !== batches[1]?.batchId;
 }
+export const exampleCases = cases.map((name, index) => ({
+  caseId: name,
+  name,
+  imported: false,
+  content: {
+    inputText: [
+      input,
+      demoText("今年的增长里，注册用户贡献了多少？"),
+      demoText("整理成带月度趋势图的 Word 报告。"),
+    ][index]!,
+    assertions: [assertions[index]!],
+    attachments: [],
+  },
+}));
 export const evaluationApi = {
   listSuites: async () => ({ canCreate: false, items: [suite] }),
   getSuite: async () => suite,

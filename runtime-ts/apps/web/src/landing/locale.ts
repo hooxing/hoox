@@ -43,8 +43,9 @@ for (const attribute of ["aria-label", "data-preview-title"]) {
   }
 }
 
-const titleKey = "Hoox，10 分钟交付你的 Agent";
-const descriptionKey = "Hoox 是面向开发者的开源云端 Agent 平台。10 分钟交付你的 Agent。";
+const titleKey = "Hoox：通用型、更好评测、能持续迭代的云端 Agent 平台";
+const descriptionKey =
+  "Hoox 是开源、可自己部署的通用型云端 Agent 平台：创建 Agent，做评测、分析运行记录，用自带客户端、SDK 或 API 交给客户，再让 Claude Code、Codex 通过 CLI 持续改进。";
 const shareImages = {
   "zh-CN": "/brand/hoox-open-graph.png",
   en: "/brand/hoox-open-graph-en.png",
@@ -92,9 +93,7 @@ const switches = document.querySelectorAll(".landing-language");
 function applyLocale(next: UiLocale, manual = false) {
   if (next === locale) return;
   if (manual) {
-    const landmarks = document.querySelectorAll(
-      "main, main > section, .body, .body .gap, .preview-slot, footer",
-    );
+    const landmarks = document.querySelectorAll("main, main > section, .preview-slot, footer");
     const element =
       document.activeElement?.closest(".landing-language") ??
       [...landmarks].filter((landmark) => landmark.getBoundingClientRect().top <= 24).at(-1) ??

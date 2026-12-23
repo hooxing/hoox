@@ -5,13 +5,13 @@ import { DEFAULT_BRANDING } from "@hoox/protocol";
 import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { AuthenticatedWorkspace } from "../../main.js";
-import { ConversationDrafts } from "../../conversation-draft.js";
 import type { Artifact, Run, RunEvent, Thread, ThreadContextMessage } from "../../api.js";
 import { blockWrite, installGuards, noWrite, demoText, locale } from "@hoox/landing-demo/frame";
 import logoDataUrl from "./bike-logo.png?inline";
 import csvText from "./rides.csv?raw";
 import localizedCsvText from "./rides-en.csv?raw";
 import {
+  brandColor,
   csvName,
   date,
   deliver,
@@ -23,14 +23,14 @@ import {
 import "./web.css";
 import "@hoox/landing-demo/frame.css";
 
-const mode = new URLSearchParams(location.search).get("surface");
-const isRun = mode === "run";
-document.documentElement.dataset.previewSurface = isRun ? "run" : "user";
+/** 两个画面：任务回放（run）和换好品牌的用户端（branded）。 */
+const isRun = new URLSearchParams(location.search).get("surface") === "run";
+document.documentElement.dataset.previewSurface = isRun ? "run" : "branded";
 const name = demoText("共享单车运营复盘");
 const branding = {
   ...DEFAULT_BRANDING,
   productName: demoText("青行运营台"),
-  primaryColor: "#156079",
+  primaryColor: brandColor,
   logoDataUrl,
 };
 
@@ -68,7 +68,6 @@ const profile = {
   email: "lin.xiao@example.com",
   canAccessAdmin: false,
 };
-if (!isRun) new ConversationDrafts(profile.id).write(undefined, undefined, input);
 async function reportArtifact(): Promise<Artifact> {
   return {
     id: "ride-report",
@@ -210,7 +209,8 @@ function apiForReplay(
     return list;
   }
   return {
-    listThreads: async () => (isRun ? [thread, prior] : []),
+    // 品牌一节打开另一段对话，避免和末节的任务回放重复。
+    listThreads: async () => (isRun ? [thread, prior] : [prior, thread]),
     listLatestRuns: async (id) => (id === thread.id ? [run()] : []),
     getRun: async () => run(),
     listArtifacts: async (id) =>
@@ -281,7 +281,7 @@ function Workbench() {
   }, []);
   return (
     <BrandingProvider initial={branding} load={false}>
-      <div className={isRun ? "preview-run" : "preview-user"}>
+      <div className={isRun ? "preview-run" : "preview-branded"}>
         <AuthenticatedWorkspace
           key={replay}
           apiClient={client}

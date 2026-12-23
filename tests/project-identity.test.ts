@@ -68,10 +68,10 @@ describe("Hoox 项目身份契约", () => {
       }
     }
     expect(readText("runtime-ts/apps/web/index.html")).toContain(
-      "<title>Hoox，10 分钟交付你的 Agent</title>",
+      "<title>Hoox：通用型、更好评测、能持续迭代的云端 Agent 平台</title>",
     );
     expect(readText("runtime-ts/apps/web/en/index.html")).toContain(
-      "<title>Hoox — Ship your agent in 10 minutes</title>",
+      "<title>Hoox — A general-purpose cloud agent platform with better evals, built to keep improving</title>",
     );
     expect(readText("runtime-ts/apps/admin-web/index.html")).toContain("<title>Hoox</title>");
     expect(readText("runtime-ts/apps/trajectory-web/src/html.ts")).toContain(

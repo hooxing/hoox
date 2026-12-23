@@ -9,7 +9,6 @@ import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { AgentDefinitionsPage } from "../agent-definitions.js";
-import { ModelConfigWorkspace } from "../model-config-workspace.js";
 import { applyAdminThemeMode, buildAntdThemeConfig } from "../admin-theme.js";
 import { buildPinnedModelCatalog } from "../model-config-helpers.js";
 import { EvaluationExecutionNotice } from "../agent-evaluations.js";
@@ -18,18 +17,15 @@ import { EvaluationCasesPanel } from "../evaluation-cases-panel.js";
 import { EvaluationMatrixPanel } from "../evaluation-matrix-panel.js";
 import type { EvaluationRedesignApiContract } from "../evaluation-redesign-api.js";
 import { RunScreeningDetailPage } from "../run-screening-pages.js";
-import { type AdminTranslate, zh } from "../i18n/copy.js";
 import {
   agentApi,
   agentId,
   evaluationApi,
   exampleCases,
-  modelApi,
   modelName,
   modelRevisions,
   overview,
   playgroundRunApi,
-  providers,
   userAppSettings,
 } from "./admin-data.js";
 import { installGuards, noWrite, demoText, locale } from "@hoox/landing-demo/frame";
@@ -46,9 +42,6 @@ const queryClient = new QueryClient({
 });
 applyAdminThemeMode("light");
 installGuards();
-
-const modelPreviewCopy: AdminTranslate = (key, ...args) =>
-  zh(key, ...args).replaceAll("测试", "验证");
 
 /** 首页要直接看到指令原文和版本列名，打开对应折叠。 */
 function useOpenDetails(selector: string) {
@@ -92,24 +85,6 @@ function AgentPane() {
     </EvaluationExecutionNotice.Provider>
   );
 }
-function ModelPane() {
-  return (
-    <ModelConfigWorkspace
-      api={modelApi}
-      {...(locale === "zh-CN" ? { translate: modelPreviewCopy } : {})}
-      revisions={modelRevisions}
-      revisionsLoaded
-      overview={overview}
-      catalogProviders={providers}
-      controlUnavailable={false}
-      onDismissQueryError={() => {}}
-      onRefresh={async () => ({ overview, modelProviders: modelRevisions })}
-      onSaveProvider={noWrite}
-      onProbeProvider={noWrite}
-      onActivateProvider={noWrite}
-    />
-  );
-}
 const redesignApi = {
   ...evaluationApi,
   listCases: async () => ({
@@ -143,13 +118,15 @@ function EvaluatePane() {
   return (
     <>
       <h3 className="preview-suite-name">{suite.name}</h3>
-      <EvaluationCasesPanel {...shared} onSuiteMutated={async () => {}} />
-      <EvaluationMatrixPanel
-        {...shared}
-        agents={agentApi}
-        agentNameById={new Map([[agentId, demoText("运营复盘助理")]])}
-        onOpenLaunch={() => {}}
-      />
+      <div className="preview-evaluate">
+        <EvaluationCasesPanel {...shared} onSuiteMutated={async () => {}} />
+        <EvaluationMatrixPanel
+          {...shared}
+          agents={agentApi}
+          agentNameById={new Map([[agentId, demoText("运营复盘助理")]])}
+          onOpenLaunch={() => {}}
+        />
+      </div>
     </>
   );
 }
@@ -189,7 +166,6 @@ function BrandPane() {
   );
 }
 const panes: Record<string, () => ReactNode> = {
-  model: ModelPane,
   agent: AgentPane,
   evaluate: EvaluatePane,
   screening: ScreeningPane,

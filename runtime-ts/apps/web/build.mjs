@@ -51,7 +51,7 @@ await build({
 
 // 各展示入口在所属应用中装配真实组件，独立构建以免改变工作台或后台的产品分包。
 for (const [appRoot, entries] of [
-  [root, ["chat", "workspace"]],
+  [root, ["workspace"]],
   [adminRoot, ["admin"]],
 ]) {
   await build({

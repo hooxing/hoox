@@ -44,9 +44,9 @@
             </fieldset>
           </nav>
         </header>
-      <h1><span><i>类 manus、</i><i>更好评测、</i></span><span>能持续迭代的</span><span>Agent 创作平台</span></h1>
+      <h1><span><i>通用型、</i><i>更好评测、</i></span><span>能持续迭代的</span><span>云端 Agent 平台</span></h1>
       <div class="call">
-        <p class="sub">Hoox 是开源、可自己部署的云端 Agent 平台：创建、评测、发布，再持续改进。</p>
+        <p class="sub">Hoox 开源、可自己部署：创建和评测 Agent，发布给客户，再持续改进。</p>
         <div class="btns">
           <a class="btn" href="https://github.com/hooxing/hoox"><svg class="ico" aria-hidden="true"><use href="#ico-gh" /></svg>GitHub</a><a class="btn o" href="/admin-demo/">体验后台</a><a class="btn o" href="/app">体验用户端</a>
         </div>
@@ -88,7 +88,7 @@
           <p class="lead">让改进有据可查：把要求写成评测用例，比较新旧版本；用 Decision API 分析历史运行记录，看到问题类型和原因。</p>
         </div>
       </div>
-      <div class="duo">
+      <div class="stack">
         <figure>
           <figcaption>评测用例与版本对比</figcaption>
           <div class="preview-slot" id="slot-evaluate" data-preview-title="评测集"></div>
@@ -105,9 +105,56 @@
       <div class="head">
         <h2>发布给你的客户</h2>
         <div>
-          <p class="lead">换上你的产品名、Logo 和主色，客户打开链接就能用。已有产品可以用 API、SDK 或聊天组件接入。</p>
+          <p class="lead">三种交付方式：直接用自带的用户端，或者用 SDK、API 接进你自己的产品。</p>
         </div>
       </div>
+      <div class="ways">
+        <article>
+          <h3>客户端</h3>
+          <p>适合不想写前端的团队：换上产品名、Logo 和主色，客户打开链接就能用。</p>
+          <p class="docs"><a href="https://github.com/hooxing/hoox/blob/main/docs/reference/branding.md">品牌设置文档</a></p>
+        </article>
+        <article>
+          <h3>SDK</h3>
+          <p>适合已有网页或 Node 产品：用 TypeScript SDK 或聊天组件放进自己的界面。</p>
+          <p class="docs"><a href="https://github.com/hooxing/hoox/blob/main/docs/reference/sdk-typescript.md">SDK 文档</a><a href="https://github.com/hooxing/hoox/blob/main/docs/reference/chat-embed.md">聊天组件文档</a></p>
+          <pre>import { HooxClient } from "@hoox/sdk";
+
+const client = new HooxClient({ baseUrl, apiKey });
+const thread = await client.createThread(
+  { title, agentDefinitionId },
+  { idempotencyKey: threadKey },
+);
+const run = await client.createRun(
+  thread.id,
+  { input },
+  { idempotencyKey: runKey },
+);
+for await (const event of client.streamRunEvents(
+  thread.id,
+  run.id,
+)) {
+  render(event);
+}</pre>
+        </article>
+        <article>
+          <h3>API</h3>
+          <p>适合任何语言的后端：调用公开 API v1，流式返回进度和结果。</p>
+          <p class="docs"><a href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md">API 文档</a></p>
+          <pre>runs="$HOOX_API_ORIGIN/v1/threads/$thread_id/runs"
+auth="Authorization: Bearer $HOOX_API_KEY"
+
+curl "$runs" -H "$auth" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+  -d '{"input":"Summarize this week."}'
+
+curl -N -H "$auth" \
+  "$runs/$run_id/events/stream"</pre>
+        </article>
+      </div>
+      <p class="small">SDK 和聊天组件还没有发布到 npm，目前从仓库构建使用。API Key 只放在你的后端。</p>
+      <h3 class="sub3">客户端长这样</h3>
       <div class="duo brand">
         <figure>
           <figcaption>后台的品牌设置</figcaption>
@@ -168,7 +215,7 @@
       <div>
         <h3>自己部署</h3>
         <p>装好 Git、Node.js 24.18.0、pnpm 10.15.1 和 Docker，执行四行命令。Apache-2.0 许可，可以商用。处理文件和代码还要接一个云端沙箱。</p>
-        <button class="btn" id="copy" type="button">复制命令</button>
+        <button class="btn" id="copy" type="button">复制命令</button><a class="btn o" href="/admin/">体验管理后台</a><a class="btn o" href="/app">体验用户端</a>
       </div>
       <pre id="cmd">git clone https://github.com/hooxing/hoox.git
 cd hoox
@@ -198,7 +245,7 @@ corepack pnpm quickstart</pre>
       <use href="#logo" x="140" y="166" width="1650" height="475" />
     </svg>
     <nav aria-label="页脚">
-      <span>开源云端 Agent 平台</span
+      <span>开源的通用型云端 Agent 平台</span
       ><span
         ><a href="https://github.com/hooxing/hoox/tree/main/docs"><svg class="ico" aria-hidden="true"><use href="#ico-doc" /></svg>文档</a
         ><a href="https://github.com/hooxing/hoox"><svg class="ico" aria-hidden="true"><use href="#ico-gh" /></svg>GitHub</a><!-- hoox:policies -->

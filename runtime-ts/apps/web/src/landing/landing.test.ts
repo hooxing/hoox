@@ -9,8 +9,8 @@ afterEach(() => {
 });
 
 it.each([
-  ["zh-CN", "类 manus、更好评测、", "创建 Agent"],
-  ["en", "A Manus-like agent platform", "Create an agent"],
+  ["zh-CN", "通用型、更好评测、", "创建 Agent"],
+  ["en", "A general-purpose cloud agent platform", "Create an agent"],
 ] as const)("直接输出 %s 首页正文与站内导航", (locale, heading, firstSection) => {
   document.body.innerHTML = renderLandingBody(locale, {
     termsUrl: "https://hoox.example.org/terms?ref=home&lang=en",
@@ -64,11 +64,13 @@ it("首页沿用产品语言并将手动选择写回同一个键", async () => {
   document.body.innerHTML = renderLandingBody("zh-CN");
   await import("./locale.js");
   expect(document.documentElement.lang).toBe("en");
-  expect(document.querySelector("h1 span")?.textContent).toBe("A Manus-like agent platform");
+  expect(document.querySelector("h1 span")?.textContent).toBe(
+    "A general-purpose cloud agent platform",
+  );
 
   document.querySelector<HTMLButtonElement>('button[lang="zh-CN"]')?.click();
   expect(document.documentElement.lang).toBe("zh-CN");
-  expect(document.querySelector("h1 span")?.textContent).toBe("类 manus、更好评测、");
+  expect(document.querySelector("h1 span")?.textContent).toBe("通用型、更好评测、");
   expect(localStorage.getItem(storageKey)).toBe("zh-CN");
   expect(localStorage.getItem("hoox.auth-session.v2")).toBe("fixture");
 });

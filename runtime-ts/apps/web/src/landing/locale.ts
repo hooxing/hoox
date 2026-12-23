@@ -43,9 +43,9 @@ for (const attribute of ["aria-label", "data-preview-title"]) {
   }
 }
 
-const titleKey = "Hoox：类 manus、更好评测、能持续迭代的 Agent 创作平台";
+const titleKey = "Hoox：通用型、更好评测、能持续迭代的云端 Agent 平台";
 const descriptionKey =
-  "Hoox 是开源、可自己部署的云端 Agent 平台：创建 Agent，做评测、分析运行记录，白标发布给客户，再让 Claude Code、Codex 通过 CLI 持续改进。";
+  "Hoox 是开源、可自己部署的通用型云端 Agent 平台：创建 Agent，做评测、分析运行记录，用自带客户端、SDK 或 API 交给客户，再让 Claude Code、Codex 通过 CLI 持续改进。";
 const shareImages = {
   "zh-CN": "/brand/hoox-open-graph.png",
   en: "/brand/hoox-open-graph-en.png",

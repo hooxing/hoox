@@ -4,6 +4,8 @@ import {
   type EvaluationEvidence,
   RUN_EXPLORER_ORIGINS,
   RUN_EXPLORER_STATUSES,
+  type RunArtifactAccess,
+  RunExplorerError,
   type RunExplorerAttempt,
   type RunExplorerEventRow,
   type RunExplorerOrigin,
@@ -15,6 +17,7 @@ import {
 import type { RunScreeningSummary } from "@hoox/protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { readAttemptEventPayload, readAttemptStatus } from "./attempt-read-status.js";
+import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { mapPersistenceError } from "./errors.js";
 import { completeEvaluationEventRange, evaluationFinalReply } from "./evaluation-final-reply.js";
@@ -210,7 +213,10 @@ function mapEvent(row: EventRow): RunExplorerEventRow {
  * 每个事务都设置 app.user_id，视图与 RLS 据此确认有效控制面身份。
  */
 export class PgAdminRunExplorerRepository implements RunExplorerRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly artifactBlobs?: Pick<BlobStore, "getBytes">,
+  ) {}
 
   async resolveRole(userId: string): Promise<ControlOperatorRole | undefined> {
     return await this.read(userId, "解析后台控制面角色", async (client) => {
@@ -431,6 +437,91 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       });
     } catch (error) {
       throw mapPersistenceError(error, "读取 Run 正文");
+    }
+  }
+
+  async listArtifacts(input: RunArtifactAccess) {
+    return this.auditedArtifactRead(input, async (client) => {
+      const result = await client.query<{ id: string; name: string; size: string }>(
+        "SELECT id,name,size::text FROM admin_run_artifacts ORDER BY created_at,id",
+      );
+      return result.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        sizeBytes: count(row.size, "交付文件大小"),
+      }));
+    });
+  }
+
+  async downloadArtifact(input: RunArtifactAccess & { readonly artifactId: string }) {
+    if (this.artifactBlobs === undefined) throw new RunExplorerError("UNAVAILABLE");
+    const blob = await this.auditedArtifactRead(
+      input,
+      async (client): Promise<StableBlobRef | undefined> => {
+        const {
+          rows: [row],
+        } = await client.query<{
+          size: string;
+          media_type: string;
+          digest: string;
+          blob_purpose: StableBlobRef["purpose"];
+          blob_incarnation_id: string;
+          physical_object_key: string;
+        }>(
+          `SELECT size::text,media_type,digest,blob_purpose,blob_incarnation_id::text,physical_object_key
+           FROM admin_run_artifacts WHERE id=$1`,
+          [input.artifactId],
+        );
+        if (row === undefined) return undefined;
+        return {
+          kind: "stable",
+          tenantId: input.tenantId,
+          purpose: row.blob_purpose,
+          size: count(row.size, "交付文件大小"),
+          mediaType: row.media_type,
+          sha256: row.digest,
+          incarnationId: row.blob_incarnation_id,
+          physicalObjectKey: row.physical_object_key,
+        };
+      },
+    );
+    if (blob === undefined) return undefined;
+    try {
+      const bytes = await this.artifactBlobs.getBytes({ tenantId: input.tenantId }, blob);
+      return { bytes, sizeBytes: blob.size, sha256: blob.sha256 };
+    } catch {
+      throw new RunExplorerError("UNAVAILABLE");
+    }
+  }
+
+  private async auditedArtifactRead<T>(
+    input: RunArtifactAccess & { readonly artifactId?: string },
+    read: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await withTransaction(this.pool, async (client) => {
+        await client.query(
+          "SELECT set_config('app.user_id',$1,true),set_config('app.tenant_id',$2,true)",
+          [input.actorUserId, input.tenantId],
+        );
+        await client.query(
+          `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
+           VALUES($1,$2,$3,$4,$5::jsonb)`,
+          [
+            input.auditId,
+            input.actorUserId,
+            input.tenantId,
+            input.runId,
+            JSON.stringify({ reason: "run_artifacts", artifactId: input.artifactId }),
+          ],
+        );
+        await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [
+          input.auditId,
+        ]);
+        return read(client);
+      });
+    } catch (error) {
+      throw mapPersistenceError(error, "读取运行交付物");
     }
   }
 

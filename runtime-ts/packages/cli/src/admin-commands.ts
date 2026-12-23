@@ -13,6 +13,7 @@ import { commandDocs } from "./command-docs.js";
 import { CliError, type FieldError } from "./errors.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { collectTrace, type TraceSource } from "./trace.js";
+import { readValidationArtifact } from "./validation-artifacts.js";
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
 const idempotencyKeyPattern = new RegExp(IDEMPOTENCY_KEY_PATTERN_SOURCE, "u");
@@ -26,6 +27,7 @@ type Command = {
   readonly privateOutput?: true;
   /** 组合多次读取，结果写入 -o 指定的文件。 */
   readonly trace?: TraceSource;
+  readonly download?: true;
   /** 从 --input 读取用例清单并分批提交。 */
   readonly addCases?: true;
   /** 允许用 --dir 提供文件内容。 */
@@ -175,6 +177,13 @@ const table = {
     query: [],
     trace: "run",
   },
+  "runs artifacts": { operation: "listRunArtifacts", paths: ["tenantId", "runId"], query: [] },
+  "runs download": {
+    operation: "downloadRunArtifact",
+    paths: ["tenantId", "runId", "artifactId"],
+    query: [],
+    download: true,
+  },
   "user-runs list": { operation: "listUserAppRuns", body: true, privateOutput: true },
   "user-runs get": {
     operation: "getUserAppRun",
@@ -240,7 +249,7 @@ export type CommandName = keyof typeof table;
 const commands: Readonly<Record<string, Command>> = table;
 
 function signature(name: string, command: Command) {
-  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? " --input <file.json>" : ""}${command.trace ? " -o <file.json>" : ""}${command.wait ? " [--wait]" : ""}`;
+  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? " --input <file.json>" : ""}${command.trace ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
 export const adminCommandHelp = Object.entries(commands)
@@ -271,6 +280,7 @@ function helpForCommand(name: string, command: Command) {
     command.body && " --input <file.json>",
     command.directory && " [--dir <目录>]",
     command.trace && " -o <file.json>",
+    command.download && " -o <file>",
     command.keyed && " [--idempotency-key <key>]",
     command.wait && " [--wait]",
     " [--json] [--token-file <file>] [--help]",
@@ -354,7 +364,7 @@ export function parseAdminCommand(args: readonly string[]) {
     usage();
   if (
     Boolean(values.input) !== Boolean(command.body) ||
-    Boolean(values.output) !== Boolean(command.trace) ||
+    Boolean(values.output) !== Boolean(command.trace || command.download) ||
     (values.dir !== undefined && (!command.directory || !values.dir)) ||
     (values.wait && !command.wait) ||
     (values["idempotency-key"] !== undefined &&
@@ -429,6 +439,17 @@ export async function runAdminCommand(
   };
   let envelope: unknown;
   try {
+    if (options.command.download) {
+      const response = await client.request("downloadRunArtifact", {
+        path: {
+          tenantId: options.path.tenantId as string,
+          runId: options.path.runId as string,
+          artifactId: options.path.artifactId as string,
+        },
+        signal: AbortSignal.timeout(60_000),
+      });
+      return { download: await readValidationArtifact(response) };
+    }
     if (options.command.trace)
       return {
         data: await collectTrace(
@@ -526,6 +547,22 @@ export async function runAdminCommand(
         : details.status && details.status >= 400 && details.status < 500
           ? "validation"
           : "service";
+    const artifacts =
+      options.command.operation === "listRunArtifacts" || options.command.download === true;
+    if (artifacts && details.status === 403) {
+      throw new CliError(
+        "authentication",
+        details.code,
+        "请重新运行 hoox login，并勾选「下载本人个人空间里试跑和评测交付的文件」。",
+      );
+    }
+    if (artifacts && details.status === 404) {
+      throw new CliError(
+        "validation",
+        details.code,
+        "找不到交付物。请确认 Run 属于本人个人空间的试跑或评测，并在后台运行详情核对 Run 和文件 ID。",
+      );
+    }
     const nextOperation =
       details.code === "AGENT_BOUND_TO_USER_APP"
         ? "在后台确认用户端入口的版本切换"
@@ -551,12 +588,72 @@ export async function runAdminCommand(
   }
 }
 
+type ExcludedScreeningRun = {
+  readonly runId: string;
+  readonly origin: "playground" | "evaluation";
+};
+
+function readExcludedScreeningRuns(value: unknown): readonly ExcludedScreeningRun[] {
+  if (!Array.isArray(value)) return [];
+  const result: ExcludedScreeningRun[] = [];
+  for (const item of value) {
+    const entry = record(item);
+    if (
+      typeof entry.runId === "string" &&
+      (entry.origin === "playground" || entry.origin === "evaluation")
+    ) {
+      result.push({ runId: entry.runId, origin: entry.origin });
+    }
+  }
+  return result;
+}
+
+function formatExcludedRunsHint(excluded: readonly ExcludedScreeningRun[], userApp: boolean) {
+  const listed = excluded
+    .slice(0, 5)
+    .map((item) => `${item.runId}（${item.origin === "playground" ? "试跑" : "评测"}）`)
+    .join("、");
+  const suffix =
+    excluded.length > 5 ? ` 等 ${excluded.length} 条（完整清单见 data.excludedRuns）` : "";
+  const next = userApp
+    ? "请用 hoox user-runs list 查出可筛查的真实运行后再试。"
+    : "请移除这些运行，或用 hoox runs list / hoox user-runs list 查出可筛查的真实运行后再试。";
+  return `以下指定运行因来源不支持已被排除（筛查只统计已结束的真实对话 normal 和 api，试跑和评测不计入）：${listed}${suffix}。${next}`;
+}
+
 /** 让调用方不必查协议就知道结果是怎么判出来的。 */
 function screeningHint(operation: Operation, data: Record<string, unknown>) {
-  if (data.credentialConfigured === false && /^preview\w*Screening$/u.test(operation))
-    return {
-      hint: "未配置 Decision API Key，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
-    };
+  if (/^preview\w*Screening$/u.test(operation)) {
+    const userApp = operation === "previewUserAppScreening";
+    const hints: string[] = [];
+    const excluded = readExcludedScreeningRuns(data.excludedRuns);
+    if (excluded.length > 0) {
+      hints.push(formatExcludedRunsHint(excluded, userApp));
+    } else if (data.matchedRuns === 0) {
+      hints.push(
+        userApp
+          ? "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。请用 hoox user-runs list 确认目标空间、放宽时间范围或调整 Agent 筛选后再试。"
+          : "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening preview 筛查终端用户真实对话。",
+      );
+    }
+    if (data.credentialConfigured === false) {
+      hints.push(
+        "未配置 Decision API Key，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+      );
+    }
+    return hints.length > 0 ? { hint: hints.join(" ") } : {};
+  }
+  if (/^launch\w*Screening$/u.test(operation)) {
+    if (data.total === 0) {
+      const userApp = operation === "launchUserAppScreening";
+      return {
+        hint: userApp
+          ? "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。请用 hoox user-runs list 确认目标空间、放宽时间范围或调整 Agent 筛选后再试。"
+          : "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening start 筛查终端用户真实对话。",
+      };
+    }
+    return {};
+  }
   if (!/^list\w*ScreeningResults$/u.test(operation) || !Array.isArray(data.items)) return {};
   const methods = { decision: 0, rule: 0, manual: 0 };
   for (const item of data.items) {

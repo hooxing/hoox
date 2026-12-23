@@ -515,6 +515,8 @@ export const en = {
   executionAndMemory: "Execution and memory",
   toolsAndSkillsArrow: "Tools and skills →",
   welcomeMessage: "Welcome message",
+  welcomeMessageApiOnlyHint:
+    "For custom UIs integrated via the API; not shown in the Hoox user app",
   suggestedQuestionsLimits: "Suggested questions (up to 12, each ≤ 500 bytes)",
   noSuggestedQuestions: "No suggested questions yet.",
   suggestedQuestionPlaceholder2: "Enter a sample question users can start with one click",
@@ -747,6 +749,8 @@ export const en = {
   turnOnUserAppLink: "Turn on user app",
   tryInPlayground: "Try in Playground",
   restoreAgent: "Restore agent",
+  cliLoginReadValidationArtifacts:
+    "Download files delivered by trial and evaluation runs in your personal workspace (excludes files from real user conversations)",
   cliLoginReadUserAppRuns:
     "Read and screen real user conversations for managed agents, including messages and traces",
   assignAgentCli: "Assign to my CLI",
@@ -3498,6 +3502,10 @@ export const en = {
   screeningEstimatePlanned: "Planned",
   screeningEstimateTokens: "Est. input tokens",
   screeningEstimateCost: "Est. cost (USD)",
+  screeningEstimateZeroHint:
+    "Screening only counts completed live conversations (User app and API) in “{1}”; playground and evaluation runs are excluded. Switch workspace, widen the time window, or clear the agent filter and try again.",
+  screeningEstimateZeroHintGeneric:
+    "Screening only counts completed live conversations (User app and API) in the selected workspace; playground and evaluation runs are excluded. Switch workspace, widen the time window, or clear the agent filter and try again.",
   screeningRuleOnlyHint:
     "No Gemini Decision API key is configured for this workspace. This batch will use built-in rules without sending data externally. Configure a key in Screening settings to enable semantic classification.",
   screeningBackfillLimitHint:

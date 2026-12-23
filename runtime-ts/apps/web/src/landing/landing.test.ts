@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderLandingBody } from "../../landing-html.mjs";
 
@@ -54,6 +56,16 @@ it.each(["zh-CN", "en"] as const)("%s 页首与页尾的链接顺序一致且带
       .map((link) => link.querySelector("use")?.getAttribute("href"));
   expect(links("header nav")).toEqual(["#ico-doc", "#ico-gh"]);
   expect(links("footer nav")).toEqual(["#ico-doc", "#ico-gh"]);
+});
+
+it("移动端顶栏保留文档入口，不隐藏 /docs 链接", () => {
+  const cssPath = [
+    resolve(process.cwd(), "src/landing/page.css"),
+    resolve(process.cwd(), "runtime-ts/apps/web/src/landing/page.css"),
+  ].find((candidate) => existsSync(candidate));
+  if (!cssPath) throw new Error("未找到 landing/page.css");
+  const css = readFileSync(cssPath, "utf8");
+  expect(css).not.toMatch(/header\s+nav\s+a\[href\$="\/docs"\]\s*\{[^}]*display\s*:\s*none/u);
 });
 
 it("首页沿用产品语言并将手动选择写回同一个键", async () => {

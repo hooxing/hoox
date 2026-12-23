@@ -199,6 +199,7 @@ function responses(success: TSchema) {
     200: success,
     400: ErrorEnvelopeSchema,
     401: ErrorEnvelopeSchema,
+    403: ErrorEnvelopeSchema,
     404: ErrorEnvelopeSchema,
     500: ErrorEnvelopeSchema,
     503: ErrorEnvelopeSchema,
@@ -207,7 +208,12 @@ function responses(success: TSchema) {
 
 export type RunExplorerRouteService = Pick<
   RunExplorerService,
-  "listRuns" | "getRunDetail" | "readRunContent" | "readTrajectory"
+  | "listRuns"
+  | "getRunDetail"
+  | "readRunContent"
+  | "readTrajectory"
+  | "listArtifacts"
+  | "downloadArtifact"
 >;
 
 interface RunListQuery extends RunScreeningFilters {
@@ -323,4 +329,82 @@ export function registerRunExplorerRoutes(
         ),
       ),
   );
+  if (!helpers.userApp) {
+    const artifactsPath = `${base}/:tenantId/:runId/artifacts`;
+    const artifactParams = Type.Object(
+      { ...RunPathSchema.properties, artifactId: IdentifierSchema },
+      strict,
+    );
+    app.get<{ Params: { tenantId: string; runId: string } }>(
+      artifactsPath,
+      {
+        schema: {
+          params: RunPathSchema,
+          response: responses(
+            envelope(
+              Type.Object(
+                {
+                  items: Type.Array(
+                    Type.Object(
+                      {
+                        id: IdentifierSchema,
+                        name: Type.String(),
+                        sizeBytes: Type.Integer({ minimum: 0 }),
+                      },
+                      strict,
+                    ),
+                  ),
+                },
+                strict,
+              ),
+            ),
+          ),
+        },
+      },
+      async (request) => {
+        const actor = await helpers.actor(request);
+        const { tenantId, runId } = request.params;
+        const cliAccess = await helpers.cliAccess?.(request);
+        return helpers.success(
+          request,
+          await runs.listArtifacts(actor, tenantId, runId, cliAccess),
+        );
+      },
+    );
+    app.get<{ Params: { tenantId: string; runId: string; artifactId: string } }>(
+      `${artifactsPath}/:artifactId/download`,
+      {
+        schema: {
+          params: artifactParams,
+          response: {
+            400: ErrorEnvelopeSchema,
+            401: ErrorEnvelopeSchema,
+            403: ErrorEnvelopeSchema,
+            404: ErrorEnvelopeSchema,
+            500: ErrorEnvelopeSchema,
+            503: ErrorEnvelopeSchema,
+          },
+        },
+      },
+      async (request, reply) => {
+        const actor = await helpers.actor(request);
+        const { tenantId, runId, artifactId } = request.params;
+        const cliAccess = await helpers.cliAccess?.(request);
+        const { bytes, sizeBytes, sha256 } = await runs.downloadArtifact(
+          actor,
+          tenantId,
+          runId,
+          artifactId,
+          cliAccess,
+        );
+        return reply
+          .type("application/octet-stream")
+          .header("x-content-type-options", "nosniff")
+          .header("content-disposition", "attachment")
+          .header("content-length", sizeBytes)
+          .header("content-digest", `sha-256=:${Buffer.from(sha256, "hex").toString("base64")}:`)
+          .send(Buffer.from(bytes));
+      },
+    );
+  }
 }

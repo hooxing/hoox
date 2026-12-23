@@ -1,7 +1,7 @@
 import type { DeliverFileSessionBinding, DeliverFileSourcePort } from "@hoox/tool-router";
 import { type SandboxWorkspacePort, workspaceRelativePath } from "@hoox/workspace";
 
-/** 把 deliver_file 的绝对路径收窄为当前 CubeSandbox 的 /workspace 二进制读取。 */
+/** 把交付路径收窄为本次运行沙箱的 /workspace 二进制读取。 */
 export class SandboxDeliverFileSource implements DeliverFileSourcePort {
   constructor(
     private readonly openWorkspace: (input: {
@@ -31,9 +31,8 @@ export class SandboxDeliverFileSource implements DeliverFileSourcePort {
     const chunks: Uint8Array[] = [];
     let size = 0;
     for await (const chunk of inspected.body) {
-      if (!(chunk instanceof Uint8Array) || size > this.maxBytes - chunk.byteLength) {
-        return { outcome: "unavailable" as const };
-      }
+      if (!(chunk instanceof Uint8Array)) return { outcome: "unavailable" as const };
+      if (size > this.maxBytes - chunk.byteLength) return { outcome: "too_large" as const };
       size += chunk.byteLength;
       chunks.push(Uint8Array.from(chunk));
     }

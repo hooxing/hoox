@@ -11,6 +11,7 @@ export const CLI_DELEGATED_SCOPES = [
   "model-providers:write",
   "user-app:write",
   "user-app-runs:read",
+  "validation-artifacts:read",
 ] as const;
 export type CliDelegatedScope = (typeof CLI_DELEGATED_SCOPES)[number];
 

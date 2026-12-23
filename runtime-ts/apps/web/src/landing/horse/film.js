@@ -1,4 +1,4 @@
-// 预录的机械马：上半幅是颜色、下半幅是透明度的 H.264 视频，在画布上合成。视频只拍马周围一块，入场的位移由这里按帧加上。
+// 预录的机械马：每帧上半幅是颜色、下半幅是透明度，在画布上合成。影片只拍马周围一块，入场的位移由这里按帧加上。
 
 /** 各版影片的取景，长度以马高为 1：画幅宽高、画面顶到蹄底、从动画第几秒开始、画幅中心每 0.25 秒的横向位置。随影片一起重新生成。 */
 const PHONE = {
@@ -68,8 +68,8 @@ void main() {
   gl_FragColor = mix(vec4(texture2D(film, vec2(uv.x, y)).rgb * a, a), texture2D(still, uv), settle);
 }`;
 
-/** 没有 WebGL 时抛错。spot() 返回当前落点。 */
-export function createFilm({ canvas, video, spot }) {
+/** 没有 WebGL 时抛错。phone 表示用手机版影片，spot() 返回当前落点，playing() 表示正在播放。 */
+export function createFilm({ canvas, phone, spot, playing }) {
   const gl = canvas.getContext("webgl", { alpha: true, antialias: false });
   if (!gl) throw new Error("没有 WebGL");
   const program = gl.createProgram();
@@ -104,7 +104,8 @@ export function createFilm({ canvas, video, spot }) {
 
   let W = 0;
   let H = 0;
-  let drawn = false;
+  /** 当前帧的高度（像素），还没有画面时为 0。 */
+  let size = 0;
   let time = 0;
   let settle = 0;
   let last;
@@ -116,7 +117,7 @@ export function createFilm({ canvas, video, spot }) {
     const next = spot();
     if (shown && last !== next) moving = { from: shown, at: performance.now() };
     last = next;
-    if (video.paused) moving = undefined;
+    if (!playing()) moving = undefined;
     const k = moving ? smooth(0, MOVE, performance.now() - moving.at) : 1;
     if (k === 1) {
       moving = undefined;
@@ -130,8 +131,8 @@ export function createFilm({ canvas, video, spot }) {
     return mixed;
   }
   function render() {
-    if (!drawn || !W || !H) return;
-    const box = place(video.videoWidth < 1000, target(), time);
+    if (!size || !W || !H) return;
+    const box = place(phone, target(), time);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform4f(
@@ -142,17 +143,18 @@ export function createFilm({ canvas, video, spot }) {
       (-box.height / H) * 2,
     );
     gl.uniform1f(uniforms.settle, settle);
-    gl.uniform1f(uniforms.texel, 0.5 / video.videoHeight);
+    gl.uniform1f(uniforms.texel, 0.5 / size);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   return {
-    /** 画出视频的当前帧；mediaTime 是这一帧在影片里的秒数。 */
-    draw(mediaTime) {
+    /** 画出并释放一帧（VideoFrame）。 */
+    draw(frame) {
       gl.activeTexture(gl.TEXTURE0);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
-      drawn = true;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, frame);
+      size = frame.displayHeight;
       settle = 0;
-      time = Math.min(END, mediaTime + (video.videoWidth < 1000 ? PHONE : DESKTOP).from);
+      time = Math.min(END, frame.timestamp / 1e6 + (phone ? PHONE : DESKTOP).from);
+      frame.close();
       render();
     },
     resize(width, height) {
@@ -173,7 +175,7 @@ export function createFilm({ canvas, video, spot }) {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       const start = performance.now();
       const step = () => {
-        if (!video.ended) return;
+        if (playing()) return;
         settle = Math.min(1, (performance.now() - start) / SETTLE);
         render();
         if (settle < 1) requestAnimationFrame(step);

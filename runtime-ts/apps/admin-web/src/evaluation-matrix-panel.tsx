@@ -504,7 +504,7 @@ export function EvaluationMatrixPanel({
               action={<Button onClick={() => void matrixQuery.refetch()}>{t("retry")}</Button>}
             />
           </div>
-        ) : matrixQuery.isLoading ? (
+        ) : matrixQuery.isPending ? (
           <div className="eval-redesign-state">
             <Spin aria-label={t("loadingResultsMatrix")} />
           </div>

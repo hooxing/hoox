@@ -1774,11 +1774,29 @@ export function AuthenticatedWorkspace({
       setError(new ApiError(message("teamRequired"), 422, false));
       return;
     }
+    const describePublish = (team: TeamSummary) =>
+      message(
+        team.role === "owner" || team.role === "admin"
+          ? "publishToTeamConfirmation"
+          : "publishToTeamConfirmationMember",
+        team.displayName,
+      );
+    const singleTeam = teams.length === 1 ? teams[0] : undefined;
     const selectedId =
-      teams.length === 1
-        ? teams[0]?.id
+      singleTeam !== undefined
+        ? (await ask({
+            title: message("publishToTeam"),
+            description: describePublish(singleTeam),
+            confirmLabel: message("publish"),
+          })) === null
+          ? null
+          : singleTeam.id
         : await ask({
             title: message("publishToTeam"),
+            description: (teamId) => {
+              const picked = teams.find((team) => team.id === teamId) ?? teams[0];
+              return picked ? describePublish(picked) : "";
+            },
             confirmLabel: message("publish"),
             field: {
               label: message("targetTeam"),

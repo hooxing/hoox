@@ -60,6 +60,20 @@ const FAILURE_MESSAGES = new Map<string, string>([
   ["PTC_TOOL_INVALID_ARGUMENTS", "PTC 工具参数无效，请检查参数"],
 ]);
 
+const DELIVERY_FAILURE_MESSAGES = new Map<string, string>([
+  ["INVALID_ARGUMENT", "交付参数无效，请检查 /workspace 下的文件路径和交付名称"],
+  ["FILE_NOT_FOUND", "交付文件不存在，请核对路径"],
+  ["NOT_REGULAR_FILE", "交付路径不是普通文件，请选择具体文件"],
+  ["DELIVERY_FILE_TOO_LARGE", "交付文件超过大小上限，请压缩或拆分文件"],
+  ["NOT_AUTHORIZED", "当前运行未获得交付授权，请检查运行状态"],
+  ["DELIVERY_SANDBOX_UNAVAILABLE", "无法连接本次运行的沙箱，请检查运行状态后重新运行"],
+  ["DELIVERY_FILE_READ_FAILED", "交付文件读取失败，请检查路径、大小和沙箱状态"],
+  ["PUBLICATION_FAILED", "文件已读取，但保存交付物失败，请检查本次运行"],
+  ["PUBLICATION_RESULT_UNKNOWN", "交付结果待确认，请等待运行恢复"],
+  ["CLEANUP_RESULT_UNKNOWN", "交付清理结果待确认，请等待运行恢复"],
+  ["SERVICE_UNAVAILABLE", "交付发生异常，请检查本次运行"],
+]);
+
 type ControlledPtcToolCallError = {
   readonly toolName: string;
   readonly failure: ToolFailure;
@@ -68,9 +82,11 @@ type ControlledPtcToolCallError = {
 // 私有登记是唯一可信来源；原型、公开属性和子类都不能伪造或更改桥接结果。
 const CONTROLLED_ERRORS = new WeakMap<object, ControlledPtcToolCallError>();
 
-function failureForCode(code: unknown): ToolFailure {
+function failureForCode(code: unknown, toolName?: string): ToolFailure {
   if (typeof code !== "string" || code === "TOOL_FAILED") return UNKNOWN_FAILURE;
-  const message = FAILURE_MESSAGES.get(code);
+  const message =
+    (toolName === "deliver_file" ? DELIVERY_FAILURE_MESSAGES.get(code) : undefined) ??
+    FAILURE_MESSAGES.get(code);
   return message === undefined ? UNKNOWN_FAILURE : Object.freeze({ code, message });
 }
 
@@ -82,7 +98,7 @@ export function readPtcToolCallError(error: unknown): ControlledPtcToolCallError
 }
 
 /** 只读取真实 Error 的自有 message 数据字段；固定提示不包含任何宿主诊断。 */
-export function projectToolFailure(error: unknown): ToolFailure {
+export function projectToolFailure(error: unknown, toolName?: string): ToolFailure {
   if (types.isProxy(error) || !types.isNativeError(error)) return UNKNOWN_FAILURE;
   const descriptor = Object.getOwnPropertyDescriptor(error, "message");
   if (!descriptor || !Object.hasOwn(descriptor, "value")) return UNKNOWN_FAILURE;
@@ -95,7 +111,7 @@ export function projectToolFailure(error: unknown): ToolFailure {
     if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded))
       return UNKNOWN_FAILURE;
     const code: unknown = Object.getOwnPropertyDescriptor(decoded, "code")?.value;
-    return failureForCode(code);
+    return failureForCode(code, toolName);
   } catch {
     return UNKNOWN_FAILURE;
   }
@@ -116,6 +132,7 @@ export class PtcToolCallError extends Error {
         : undefined;
     const normalized = failureForCode(
       descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined,
+      name,
     );
     super(normalized.message);
     Object.defineProperty(this, "name", {

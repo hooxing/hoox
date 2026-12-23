@@ -91,7 +91,11 @@ const types = operations.map((operation) => {
         ...new Set(
           Object.entries(operation.responses)
             .filter(([status]) => status.startsWith("2"))
-            .map(([, entry]) => typeOf(Object.values(entry.content)[0].schema)),
+            .map(([, entry]) =>
+              entry.content["application/octet-stream"]
+                ? "Response"
+                : typeOf(Object.values(entry.content)[0].schema),
+            ),
         ),
       ].join(" | ")
     : response

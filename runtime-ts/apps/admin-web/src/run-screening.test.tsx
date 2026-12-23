@@ -373,6 +373,13 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     value: vi.fn().mockImplementation(() => ({
@@ -555,5 +562,156 @@ describe("运行筛查管理后台前端", () => {
     expect(drawer?.textContent).toContain("Batch assessment snapshot");
     expect(drawer?.textContent).toContain("9,100 input tokens, 1 retry");
     expect(drawer?.textContent).toContain("A tool call failed at event #3");
+  });
+
+  it("发起筛查对话框显示可读空间名并在匹配为 0 时以中英文说明原因与下一步", async () => {
+    const zeroEstimate: RunScreeningEstimate = {
+      matchedRuns: 0,
+      suspiciousRuns: 0,
+      plannedRuns: 0,
+      credentialConfigured: true,
+      estimatedInputTokens: 0,
+      estimatedCostUsd: 0,
+      inputUsdPerMillion: 0.1,
+      windowDays: 7,
+    };
+
+    const zhMocks = createMocks();
+    vi.mocked(zhMocks.screeningApi.preview).mockResolvedValue(zeroEstimate);
+    const zhRoot = renderApp("/evaluations/screening", zhMocks, "zh-CN");
+    await settle();
+    await act(async () => {
+      findButton(zhRoot, "发起筛查").click();
+    });
+    await settle();
+    const zhDialog = document.body.querySelector('[role="dialog"]');
+    expect(zhDialog?.textContent).toContain("所属空间");
+    expect(zhDialog?.textContent).toContain("华东单车运营空间");
+    expect(zhDialog?.textContent).toContain("用户的真实对话");
+    expect(zhDialog?.textContent).toContain("试跑和评测不计入");
+    expect(zhDialog?.textContent).toContain("切换所属空间");
+    expect(findButton(zhDialog as ParentNode, "开始筛查").disabled).toBe(true);
+
+    // 清理后检查英文界面
+    while (roots.length > 0) {
+      const r = roots.pop();
+      act(() => r?.unmount());
+    }
+    document.body.innerHTML = "";
+
+    const enMocks = createMocks();
+    vi.mocked(enMocks.screeningApi.preview).mockResolvedValue(zeroEstimate);
+    const enRoot = renderApp("/evaluations/screening", enMocks, "en");
+    await settle();
+    await act(async () => {
+      findButton(enRoot, "Start screening").click();
+    });
+    await settle();
+    const enDialog = document.body.querySelector('[role="dialog"]');
+    expect(enDialog?.textContent).toContain("Workspace");
+    expect(enDialog?.textContent).toContain("华东单车运营空间");
+    expect(enDialog?.textContent).toContain("playground and evaluation runs are excluded");
+    expect(enDialog?.textContent).toContain("Switch workspace");
+  });
+
+  it("发起筛查对话框选完单个 Agent 后立即收起下拉框，接着切最近 24 小时并提交准确范围", async () => {
+    const mocks = createMocks();
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    await act(async () => {
+      findButton(root, "发起筛查").click();
+    });
+    await settle();
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    // 有匹配时不显示 0 匹配说明
+    expect(dialog?.textContent).not.toContain("试跑和评测不计入");
+
+    const selector = dialog?.querySelector<HTMLElement>(".ant-select-selector, .ant-select");
+    expect(selector).not.toBeNull();
+    await act(async () => {
+      selector?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      selector?.click();
+    });
+    await settle();
+    const option = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".ant-select-item-option"),
+    ).find((el) => el.textContent?.includes("华东单车调度助手"));
+    expect(option).toBeDefined();
+    await act(async () => {
+      option?.click();
+    });
+    await settle();
+    // 下拉框已收起，不会挡住下方的时间范围选项
+    const visibleDropdowns = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".ant-select-dropdown"),
+    ).filter((el) => !el.classList.contains("ant-select-dropdown-hidden"));
+    expect(visibleDropdowns).toHaveLength(0);
+
+    // 切换时间范围到最近 24 小时并提交
+    const last24h = Array.from(
+      dialog?.querySelectorAll<HTMLElement>(".ant-segmented-item") ?? [],
+    ).find((el) => el.textContent?.includes("最近 24 小时"));
+    expect(last24h).toBeDefined();
+    await act(async () => {
+      last24h?.click();
+    });
+    await settle();
+    await act(async () => {
+      findButton(dialog as ParentNode, "开始筛查").click();
+    });
+    await settle();
+
+    expect(mocks.screeningApi.launch).toHaveBeenCalledTimes(1);
+    const launchedScope = vi.mocked(mocks.screeningApi.launch).mock.calls[0]?.[0];
+    expect(launchedScope?.agentDefinitionIds).toEqual(["agent_dispatch"]);
+    const spanHours =
+      (Date.parse(launchedScope?.createdTo ?? "") - Date.parse(launchedScope?.createdFrom ?? "")) /
+      3_600_000;
+    expect(spanHours).toBeGreaterThan(23.5);
+    expect(spanHours).toBeLessThan(24.5);
+  });
+
+  it("运行筛查列表在空间尚未加载完时保持加载态，不闪现空列表提示", async () => {
+    let resolveTenants!: (
+      value: readonly {
+        readonly tenantId: string;
+        readonly kind: "personal" | "team";
+        readonly displayName: string;
+        readonly isDefault: boolean;
+      }[],
+    ) => void;
+    const pendingTenants = new Promise<
+      readonly {
+        readonly tenantId: string;
+        readonly kind: "personal" | "team";
+        readonly displayName: string;
+        readonly isDefault: boolean;
+      }[]
+    >((resolve) => {
+      resolveTenants = resolve;
+    });
+    const mocks = createMocks();
+    mocks.tenantApi.listTenants = vi.fn(() => pendingTenants);
+    const root = renderApp("/evaluations/screening", mocks);
+    await settle();
+
+    expect(root.querySelector('[aria-label="正在读取…"]')).not.toBeNull();
+    expect(root.textContent).not.toContain("当前空间暂无运行筛查记录");
+
+    await act(async () => {
+      resolveTenants([
+        {
+          tenantId: "tenant_east_ops",
+          kind: "personal",
+          displayName: "华东单车运营空间",
+          isDefault: true,
+        },
+      ]);
+    });
+    await settle();
+
+    expect(root.textContent).toContain("华东单车运营空间");
+    expect(root.textContent).toContain("华东单车调度助手");
   });
 });

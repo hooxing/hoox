@@ -191,24 +191,38 @@ h1 {
   border-radius: 50%;
   background: var(--l);
 }
-/* 画布和静图都由 horse/hero.js 定位。 */
+/* 画布和静图都由 horse/hero.js 定位；这里的位置只在脚本没到时用，取各屏幕上不压文字的大致落点。 */
 .horse,
 .horse-still {
   position: absolute;
   max-width: none;
   opacity: var(--horse, 1);
 }
-/* 影片只供画布取帧。部分浏览器不解码隐藏或屏幕外的视频，所以留一个看不见的小点。 */
-.horse-film {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 2px;
-  height: 2px;
-  opacity: 0.01;
+/* 影片约 2.5 秒内没能起跑就直接露出静图，不等脚本。露出后 hero.js 不再自动起跑。 */
+.horse-still {
+  left: 18%;
+  top: -25%;
+  width: 74%;
+  visibility: hidden;
+  animation: horse-still 0s 2.5s forwards;
+}
+.ride.is-rest .horse-still {
+  visibility: visible;
+  animation: none;
+}
+@keyframes horse-still {
+  to {
+    visibility: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .horse-still {
+    animation-delay: 0s;
+  }
 }
 /* 画布就绪后才参与布局，否则移到最终位置会算作布局偏移。 */
 .ride:not(.is-live) .horse,
+.ride.is-live .horse-still,
 .ride.is-still ~ .pause {
   display: none;
 }
@@ -598,14 +612,25 @@ footer nav span:last-child {
   body {
     font-size: 17px;
   }
+  header {
+    gap: 10px;
+  }
   header nav {
-    gap: 20px;
+    gap: 12px;
+    font-size: 14px;
+  }
+  header nav a {
+    white-space: nowrap;
+  }
+  header nav a svg.ico {
+    margin-right: 0.3em;
   }
   header svg:not(.ico) {
-    width: 96px;
+    width: 82px;
+    height: 24px;
   }
-  header nav a[href$="/docs"] {
-    display: none;
+  .landing-language {
+    flex-shrink: 0;
   }
   h1 {
     top: 96px;
@@ -637,6 +662,11 @@ footer nav span:last-child {
     right: -22vw;
     bottom: 190px;
   }
+  .horse-still {
+    left: 17%;
+    top: -8%;
+    width: 72%;
+  }
   .head,
   .start,
   .faq {
@@ -656,6 +686,11 @@ footer nav span:last-child {
     width: 100vw;
     right: -5vw;
     bottom: 190px;
+  }
+  .horse-still {
+    left: 27%;
+    top: 12%;
+    width: 54%;
   }
 }
 :lang(en) h1 {

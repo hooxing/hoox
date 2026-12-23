@@ -53,12 +53,12 @@
       </div>
         <div class="ride">
           <div class="sun"></div>
-          <canvas class="lines" aria-hidden="true"></canvas
-          ><video class="horse-film" aria-hidden="true" tabindex="-1" muted playsinline preload="auto" disablepictureinpicture disableremoteplayback>
-            <source src="/src/landing/horse/film-phone.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference) and (max-width: 760px), (prefers-reduced-motion: no-preference) and (max-height: 500px)">
-            <source src="/src/landing/horse/film.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)">
-          </video
-          ><canvas
+          <canvas class="lines" aria-hidden="true"></canvas>
+          <picture>
+            <source media="(max-width: 760px), (max-height: 500px)" srcset="/src/landing/horse/still-phone.webp">
+            <img class="horse-still" src="/src/landing/horse/still.webp" alt="一匹白色重甲机械战马在亮黄绿圆日前提起前腿、昂首站定">
+          </picture>
+          <canvas
             class="horse"
             role="img"
             aria-label="一匹白色重甲机械战马在亮黄绿圆日前提起前腿、昂首站定"

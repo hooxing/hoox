@@ -95,9 +95,11 @@ import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persiste
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
 import {
+  inputDigest,
   PgRunDispatchCreation,
   PgRunDispatchOutbox,
 } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
+import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
   PgExecutionPersistence,
   PgRunExecutionSetup,
@@ -14149,6 +14151,175 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     } finally {
       await test.close();
     }
+  });
+});
+
+describe("PostgreSQL Run dispatch 试跑让位", () => {
+  type Origin = "normal" | "playground" | "evaluation";
+
+  async function dispatchFixture(label: string) {
+    const target = await createIsolatedMigrationTarget(label);
+    const pools = await webhookIsolatedPools(target);
+    onTestFinished(async () => {
+      await pools.close();
+      await target.close();
+    });
+    await migrateUp(target.pool, target.context);
+    const schema = `"${target.context.schema}"`;
+    const tenant = `tenant_${label}_${process.pid}`;
+    const sql = (text: string, values: unknown[]) => administrativePool.query(text, values);
+    for (const user of ["alice", "bob"]) {
+      await sql(`INSERT INTO ${schema}.app_users(id,created_at) VALUES($1,clock_timestamp())`, [
+        `${user}_${label}`,
+      ]);
+    }
+    await sql(
+      `INSERT INTO ${schema}.tenants(id,kind,created_by_user_id,display_name,created_at)
+       VALUES($1,'team',$2,'试跑让位',clock_timestamp())`,
+      [tenant, `alice_${label}`],
+    );
+    for (const user of ["alice", "bob"]) {
+      await sql(
+        `INSERT INTO ${schema}.memberships(tenant_id,id,user_id,role,status,created_at)
+         VALUES($1,$2,$3,$4,'active',clock_timestamp())`,
+        [tenant, user, `${user}_${label}`, user === "alice" ? "owner" : "member"],
+      );
+    }
+    const outbox = new PgRunDispatchOutbox(pools.runtime);
+    const claim = (limit = 1) =>
+      outbox.claim({
+        tenantId: tenant,
+        dispatcherId: "trial-priority",
+        limit,
+        leaseMilliseconds: 60_000,
+        userMaxConcurrentRunsPerTenant: 2,
+      });
+    const claimIds = async (limit = 1) => (await claim(limit)).map(({ scope }) => scope.runId);
+    return {
+      claim,
+      claimIds,
+      async queue(id: string, origin: Origin, user = "alice") {
+        await sql(
+          `INSERT INTO ${schema}.threads(tenant_id,id,created_by_user_id,title,status,
+                                       is_playground,is_evaluation,created_at,updated_at)
+           VALUES($1,$2,$3,'试跑让位','active',$4,$5,clock_timestamp(),clock_timestamp())`,
+          [tenant, id, `${user}_${label}`, origin === "playground", origin === "evaluation"],
+        );
+        await sql(
+          `INSERT INTO ${schema}.workspaces(tenant_id,id,thread_id,created_at,updated_at)
+           VALUES($1,$2,$2,clock_timestamp(),clock_timestamp())`,
+          [tenant, id],
+        );
+        await sql(
+          `INSERT INTO ${schema}.runs(tenant_id,id,thread_id,status,created_at,updated_at,origin)
+           VALUES($1,$2,$2,'queued',clock_timestamp(),clock_timestamp(),$3)`,
+          [tenant, id, origin],
+        );
+        await withTenantTransaction(pools.runtime, { tenantId: tenant }, (client) =>
+          enqueueThreadFollowUp(client, {
+            tenantId: tenant,
+            threadId: id,
+            runId: id,
+            clientRequestId: `trial-priority-${id}`,
+            requestDigest: "a".repeat(64),
+            inputText: id,
+            inputDigest: inputDigest(id),
+          }),
+        );
+      },
+      /** 领取一条并断言来自指定 Run，随后结束投递以释放名额。 */
+      async release(claimed: Awaited<ReturnType<typeof claim>>[number]) {
+        await outbox.acknowledge({ claim: claimed, outcome: "dispatched" });
+      },
+      async age(id: string, minutes: number) {
+        await sql(
+          `UPDATE ${schema}.run_dispatch_outbox
+              SET created_at=created_at-($3::int * interval '1 minute'),
+                  next_attempt_at=next_attempt_at-($3::int * interval '1 minute')
+            WHERE tenant_id=$1 AND run_id=$2`,
+          [tenant, id, minutes],
+        );
+      },
+      async expireLease(id: string) {
+        await sql(
+          `UPDATE ${schema}.run_dispatch_outbox SET lease_expires_at=clock_timestamp()-interval '1 second'
+            WHERE tenant_id=$1 AND run_id=$2 AND state='claimed'`,
+          [tenant, id],
+        );
+      },
+    };
+  }
+
+  it("评测占满名额时下一个空位先给试跑，且不越过用户端运行", async () => {
+    const f = await dispatchFixture("trial_next_slot");
+    for (const id of ["eval_1", "eval_2", "eval_3"]) await f.queue(id, "evaluation");
+    const [first, second] = await f.claim(10);
+    if (!first || !second) throw new Error("评测未占满名额");
+    expect([first.scope.runId, second.scope.runId]).toEqual(["eval_1", "eval_2"]);
+    await f.queue("chat", "normal");
+    await f.queue("trial", "playground");
+    await expect(f.claimIds()).resolves.toEqual([]);
+    await f.release(first);
+    // 用户端运行本来就在评测之后入队，让位不会让它排到试跑后面。
+    const [chat] = await f.claim();
+    if (!chat) throw new Error("用户端运行未领取");
+    expect(chat.scope.runId).toBe("chat");
+    await f.release(second);
+    await expect(f.claimIds(10)).resolves.toEqual(["trial"]);
+  });
+
+  it("连续试跑时等待过久的评测恢复正常排序", async () => {
+    const f = await dispatchFixture("trial_no_starvation");
+    await f.queue("eval_fresh", "evaluation");
+    await f.queue("blocker", "normal");
+    await f.queue("trial_1", "playground");
+    // blocker 占住一个名额，只留一个名额给试跑和评测轮换。
+    await f.age("blocker", 30);
+    const [blocker, trial] = await f.claim(2);
+    expect([blocker?.scope.runId, trial?.scope.runId]).toEqual(["blocker", "trial_1"]);
+    if (!trial) throw new Error("试跑未领取");
+    await f.queue("trial_2", "playground");
+    await f.release(trial);
+    const [next] = await f.claim();
+    if (!next) throw new Error("第二次试跑未领取");
+    expect(next.scope.runId).toBe("trial_2");
+    await f.queue("trial_3", "playground");
+    await f.age("eval_fresh", 11);
+    await f.release(next);
+    await expect(f.claimIds()).resolves.toEqual(["eval_fresh"]);
+  });
+
+  it("中断恢复的评测仍排在等待中的试跑之前", async () => {
+    const f = await dispatchFixture("trial_recovery_first");
+    await f.queue("eval_lost", "evaluation");
+    await expect(f.claimIds()).resolves.toEqual(["eval_lost"]);
+    await f.expireLease("eval_lost");
+    await f.queue("trial", "playground");
+    await expect(f.claimIds()).resolves.toEqual(["eval_lost"]);
+    await expect(f.claimIds()).resolves.toEqual(["trial"]);
+  });
+
+  it("一个用户的试跑不影响另一用户评测的顺序", async () => {
+    const f = await dispatchFixture("trial_per_user");
+    await f.queue("alice_eval", "evaluation", "alice");
+    await f.queue("bob_eval", "evaluation", "bob");
+    await f.queue("alice_trial", "playground", "alice");
+    await expect(f.claimIds(10)).resolves.toEqual(["bob_eval", "alice_trial", "alice_eval"]);
+  });
+
+  it("多个 Worker 并发领取时不重复且不超过用户名额", async () => {
+    const f = await dispatchFixture("trial_concurrent");
+    for (const user of ["alice", "bob"]) {
+      for (const n of [1, 2, 3]) await f.queue(`${user}_eval_${n}`, "evaluation", user);
+      await f.queue(`${user}_trial`, "playground", user);
+    }
+    const claimed = (await Promise.all(Array.from({ length: 6 }, () => f.claimIds(2)))).flat();
+    expect(claimed).toHaveLength(4);
+    expect(new Set(claimed).size).toBe(4);
+    expect(claimed.filter((id) => id.endsWith("_trial")).sort()).toEqual([
+      "alice_trial",
+      "bob_trial",
+    ]);
   });
 });
 

@@ -431,6 +431,51 @@ it("根挂载复用工作台与后台构建，保留同站入口与静态资源�
   );
 });
 
+it("只有不带参数的公开首页允许 Cloudflare 短时缓存", async () => {
+  await withStaticServer(
+    {
+      "index.html": "<title>官网</title>",
+      "en/index.html": "<title>Website</title>",
+      "workspace.html": "<title>Workspace</title>",
+      "assets/example.js": "export {};",
+    },
+    async (origin) => {
+      const edge = async (path: string, headers = {}) => {
+        const response = await fetch(`${origin}${path}`, { headers });
+        return response.headers.get("cloudflare-cdn-cache-control");
+      };
+      for (const path of ["/", "/en/"]) {
+        expect(await edge(path)).toBe("max-age=60");
+        expect((await fetch(`${origin}${path}`)).headers.get("cache-control")).toBe("no-cache");
+      }
+      // OAuth 回调、工作台、子域名根挂载和构建资源都不受影响
+      for (const path of ["/?error=access_denied", "/?ref=x", "/app", "/assets/example.js"])
+        expect(await edge(path)).toBeNull();
+      expect(await edge("/", { "x-hoox-mount": "workspace" })).toBeNull();
+    },
+  );
+  // 用户端关闭时的 404 不缓存
+  const closed = createServer((_request, response) => response.writeHead(404).end());
+  closed.listen(0, "127.0.0.1");
+  await once(closed, "listening");
+  const address = closed.address();
+  if (!address || typeof address === "string") throw new Error("缺少端口");
+  try {
+    await withStaticServer(
+      { "index.html": "<title>官网</title>", "workspace.html": "<title>Workspace</title>" },
+      async (origin) => {
+        const response = await fetch(origin);
+        expect(response.status).toBe(404);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.headers.get("cloudflare-cdn-cache-control")).toBeNull();
+      },
+      `http://127.0.0.1:${address.port}`,
+    );
+  } finally {
+    closed.close();
+  }
+});
+
 it("示例后台在用户端关闭时仍可访问，深链回退到自身外壳且不供收录", async () => {
   await withStaticServer(
     {

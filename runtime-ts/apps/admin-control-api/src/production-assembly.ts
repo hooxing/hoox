@@ -232,7 +232,7 @@ async function assembleRealService(
     const skillPostgresProbe = () => probePostgres(skillPublisherPool, input.expectedPublisherRole);
     const objectStorageProbe = () => probeS3StableSkillPublisher(activePublisher);
     const sandboxRepository = new PgSandboxControlRepository(controlPool, cipher);
-    const explorer = new PgAdminRunExplorerRepository(controlPool);
+    const explorer = new PgAdminRunExplorerRepository(controlPool, trajectoryBlobs);
     const runScreening = new PgRunScreeningRepository(controlPool, cipher, undefined, {
       trajectories: trajectoryStore,
       blobs: trajectoryBlobs,

@@ -7,6 +7,53 @@ import { type AdminControlApiDependencies, createAdminControlApiApp } from "./ap
 
 const secret = "SECRET-模型正文";
 
+it.each(["normal", "api"] as const)("后台验证交付拒绝 %s 运行", async (origin) => {
+  const base = "/v1/admin/control/runs/tenant_a/run_1/artifacts";
+  const headers = { authorization: "Bearer member" };
+  const { app, repository } = fixture("admin", origin);
+  for (const url of [base, `${base}/artifact_docx/download`]) {
+    expect((await app.inject({ url, headers })).statusCode).toBe(404);
+  }
+  expect(repository.listArtifacts).not.toHaveBeenCalled();
+  expect(repository.downloadArtifact).not.toHaveBeenCalled();
+});
+
+it.each(["playground", "evaluation"] as const)(
+  "后台下载已发布的 %s 文件且要求正文权限",
+  async (origin) => {
+    const base = "/v1/admin/control/runs/tenant_a/run_1/artifacts";
+    const headers = { authorization: "Bearer member" };
+    const { app, repository } = fixture("admin", origin);
+    const list = await app.inject({ url: base, headers });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().data.items).toEqual([
+      { id: "artifact_docx", name: "公文.docx", sizeBytes: 3 },
+    ]);
+    const download = await app.inject({ url: `${base}/artifact_docx/download`, headers });
+    expect(download.statusCode).toBe(200);
+    expect(download.rawPayload).toEqual(Buffer.from([1, 2, 3]));
+    expect(download.headers).toMatchObject({
+      "cache-control": expect.stringContaining("no-store"),
+      "content-type": "application/octet-stream",
+      "content-disposition": "attachment",
+      "content-length": "3",
+      "content-digest": "sha-256=:A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E=:",
+    });
+    expect(repository.downloadArtifact).toHaveBeenCalledWith({
+      actorUserId: "user_member",
+      tenantId: "tenant_a",
+      runId: "run_1",
+      artifactId: "artifact_docx",
+      auditId: "run_content_audit_1",
+    });
+    const viewer = fixture("viewer", origin);
+    expect(
+      (await viewer.app.inject({ url: `${base}/artifact_docx/download`, headers })).statusCode,
+    ).toBe(401);
+    expect(viewer.repository.downloadArtifact).not.toHaveBeenCalled();
+  },
+);
+
 const summary = {
   tenantId: "tenant_a",
   runId: "run_1",
@@ -39,12 +86,16 @@ afterAll(async () => {
   activeRunRepository = undefined;
 });
 
-function fixture(role: "viewer" | "admin") {
+function fixture(
+  role: "viewer" | "admin",
+  origin: "playground" | "evaluation" | "normal" | "api" | null = null,
+) {
   const repository = {
     resolveRole: vi.fn(async () => role),
     listRuns: vi.fn(async (_input: Parameters<RunExplorerRepository["listRuns"]>[0]) => [summary]),
     getRun: vi.fn(async () => ({
       ...summary,
+      origin,
       attempts: [
         {
           attemptId: "attempt_1",
@@ -72,6 +123,12 @@ function fixture(role: "viewer" | "admin") {
         payload: { type: "message.delta", delta: secret },
       },
     ]),
+    listArtifacts: vi.fn(async () => [{ id: "artifact_docx", name: "公文.docx", sizeBytes: 3 }]),
+    downloadArtifact: vi.fn(async () => ({
+      bytes: new Uint8Array([1, 2, 3]),
+      sizeBytes: 3,
+      sha256: "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
+    })),
   } satisfies RunExplorerRepository;
   if (sharedRunApp === undefined) {
     const delegated = new Proxy({} as RunExplorerRepository, {

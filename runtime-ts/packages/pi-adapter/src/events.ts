@@ -101,6 +101,7 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
                     (item: { type: string; text?: string }) => item.type === "text",
                   )?.text ?? "",
                 ),
+                event.toolName,
               ),
             }
           : {}),

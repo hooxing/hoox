@@ -2276,6 +2276,7 @@ export function ThreadNavigation({
 export function ThreadNavigationRow({
   thread,
   selected,
+  running = false,
   scope,
   actionLoading,
   onSelect,
@@ -2284,6 +2285,7 @@ export function ThreadNavigationRow({
 }: {
   readonly thread: Thread;
   readonly selected: boolean;
+  readonly running?: boolean;
   readonly scope: "personal" | "team";
   readonly actionLoading: boolean;
   readonly onSelect: () => void;
@@ -2299,6 +2301,16 @@ export function ThreadNavigationRow({
         onClick={onSelect}
         aria-label={thread.title}
       >
+        {running && (
+          <span
+            className="thread-running-indicator"
+            role="status"
+            aria-label={t("running")}
+            title={t("running")}
+          >
+            <LoaderCircle className="spin" size={13} aria-hidden="true" />
+          </span>
+        )}
         <span className="thread-title" title={thread.title}>
           {thread.title}
         </span>

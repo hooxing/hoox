@@ -191,6 +191,8 @@ test("云盘最近文件提供原对话回找指引", async ({ page }) => {
 
 test("切换会话清除上一会话的文件活动和快速恢复占位", async ({ page }) => {
   const { unexpected } = await mockWorkspace(page);
+  await page.getByRole("button", { name: runningThread.title, exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/threads\/thread_running$/u);
   await expect(page.locator(".run-progress-primary").getByText("正在生成文件")).toBeVisible();
   await page.getByRole("button", { name: cleanThread.title, exact: true }).click();
   await expect(page).toHaveURL(/\/app\/threads\/thread_clean$/u);
@@ -202,6 +204,8 @@ test("切换会话清除上一会话的文件活动和快速恢复占位", async
   await capture(page, "02-switch-thread-clean");
   await page.reload();
   await expect(page.getByRole("heading", { name: cleanThread.title })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/threads\/thread_running$/u);
   await page.goBack();
   await expect(page).toHaveURL(/\/app$/u);
   await expect(page.getByRole("heading", { name: cleanThread.title })).toHaveCount(0);
@@ -349,7 +353,7 @@ test("已有消息会话不渲染空状态且不显示 Agent 名称，回答反�
         return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
     }
   });
-  await page.goto("/app");
+  await page.goto("/app/threads/thread_margin_review");
   await expect(page.getByRole("heading", { name: savedThread.title })).toBeVisible();
   await expect(page.locator(".conversation-empty")).toHaveCount(0);
   await expect(page.getByText("Hoox 默认 Agent")).toHaveCount(0);

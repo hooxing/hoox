@@ -11,6 +11,7 @@ export const ThreadDtoSchema = Type.Object(
     agentDefinitionId: Type.Optional(IdSchema),
     title: Type.String({ minLength: 1, maxLength: 200 }),
     status: Type.Union([Type.Literal("active"), Type.Literal("archived")]),
+    hasActiveRun: Type.Optional(Type.Boolean()),
     createdAt: IsoTimestampSchema,
     updatedAt: IsoTimestampSchema,
   },

@@ -119,6 +119,38 @@ describe("trace 导出", () => {
     ]);
     expect(JSON.parse(await readFile(file, "utf8")).attempts[0].events).toHaveLength(1);
   });
+
+  it("评测轨迹为 partial 时指出缺参数记录的调用", async () => {
+    const file = join(directory, "partial.json");
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.includes("/control/runs/"))
+        return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
+      if (pathname.endsWith("/trajectory"))
+        return envelope({
+          events: [
+            { sequence: 3, kind: "tool.started", content: { toolName: "bash", arguments: {} } },
+            { sequence: 11, kind: "tool.started", content: { toolName: "web_search" } },
+            { sequence: 12, kind: "tool.started", content: { toolName: "skill" } },
+          ],
+          evidenceStatus: "partial",
+        });
+      return envelope({
+        contentAccess: true,
+        run: {
+          tenantId: "tenant_example",
+          runId: "run_example",
+          attempts: [{ attemptId: "attempt_example" }],
+        },
+      });
+    });
+    const result = await run(
+      ["eval", "trace", "suite_example", "batch_example", "case_example", "-o", file, "--json"],
+      fetcher,
+    );
+    const { gaps } = JSON.parse(result.stdout);
+    expect(gaps[0]).toContain("1 次工具调用没有参数记录（sequence 11 web_search）");
+  });
 });
 
 describe("本地输入", () => {

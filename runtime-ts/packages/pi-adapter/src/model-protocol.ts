@@ -76,6 +76,8 @@ export interface InvokeProtocolSingleTurnInput {
   readonly userPrompt: string;
   readonly maxOutputTokens: number;
   readonly temperature?: number;
+  /** 仅 openai-completions 发送 reasoning_effort；调用方须确认目标模型接受该值。 */
+  readonly reasoningEffort?: "low" | "high" | "max";
   readonly structuredOutput?: ProtocolStructuredOutputSpec;
   readonly maxResponseBytes: number;
   readonly maxErrorBytes?: number;
@@ -424,6 +426,9 @@ function buildSingleTurnRequest(input: InvokeProtocolSingleTurnInput): {
           model: input.modelId,
           ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
           max_tokens: input.maxOutputTokens,
+          ...(input.reasoningEffort === undefined
+            ? {}
+            : { reasoning_effort: input.reasoningEffort }),
           stream: false,
           ...(input.structuredOutput === undefined
             ? {}

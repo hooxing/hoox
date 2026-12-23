@@ -7,11 +7,12 @@ import {
 } from "@hoox/admin-control";
 import { ambiguousJsonFields, invokeProtocolSingleTurn } from "@hoox/pi-adapter/model-protocol";
 
-// 所有评审模型统一使用 min(maxTokens, 2048) 作为输出上限。上限只是封顶，不改变短 JSON 的实际输出量；
-// 不依赖管理员配置的 reasoning 标志（它不能在 Demo 上核对），因为强制思考模型的推理 token 会占用输出预算，
-// 固定 256 会导致 finish_reason=length。
-const EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS = 2048;
-const MAX_RESPONSE_BYTES = 32 * 1024;
+// 所有评审模型统一使用 min(maxTokens, 8192) 作为输出上限，不依赖管理员配置的 reasoning 标志。
+// 强制思考模型的推理 token 计入该上限，2048 会被思考用尽而得不到评分。上限只封顶，不改变短 JSON 的输出量。
+// 调整时须同步评审时限（pg-evaluation-driver 的 REVIEW_TIMEOUT_MS）。
+const EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS = 8192;
+// 响应体含 reasoning_content，须容得下用满输出上限的思考文本及其 JSON 转义。
+const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_REASON_LENGTH = 2_000;
 const RESPONSE_SCHEMA = Object.freeze({
   type: "object",
@@ -61,8 +62,12 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
   if (input.signal.aborted) throw new Error("review_deadline");
 
   const protocol = resolveModelProtocol(input.configuration, model);
-  const preferJsonObject =
-    protocol === "openai-completions" && requiresJsonObjectFormat(input.configuration.baseUrl);
+  const zaiEndpoint =
+    protocol === "openai-completions" && isZaiEndpoint(input.configuration.baseUrl);
+  // GLM-5.2 起支持 reasoning_effort，默认 max；GLM-5.3 系列强制思考且只接受 max/high/low。
+  // 评审取 high：保留深度思考，同时避免默认强度长时间占用输出上限。其他模型不发送该字段。
+  const reasoningEffort =
+    zaiEndpoint && /^glm-5\.[234](?:$|-)/iu.test(model.id) ? ("high" as const) : undefined;
   const maxOutputTokens = Math.min(model.maxTokens, EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS);
 
   return async (): Promise<ReviewOutcome> => {
@@ -75,11 +80,13 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
       systemPrompt: evaluationReviewerPrompt(),
       userPrompt: userTurn,
       maxOutputTokens,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       structuredOutput: {
         name: "evaluation_score",
         schema: RESPONSE_SCHEMA,
         googleSchema: GOOGLE_RESPONSE_SCHEMA,
-        preferJsonObject,
+        // 智谱端点的文档只列出 json_object。
+        preferJsonObject: zaiEndpoint,
       },
       maxResponseBytes: MAX_RESPONSE_BYTES,
       maxErrorBytes: MAX_RESPONSE_BYTES,
@@ -139,9 +146,8 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
   };
 }
 
-// 识别范围：z.ai 与 bigmodel.cn 及其子域（忽略末尾的根域点）。这些端点的文档只列出 json_object；
-// 其他 openai-completions Provider 保持原有 json_schema 请求。
-function requiresJsonObjectFormat(baseUrl: string): boolean {
+// 识别范围：z.ai 与 bigmodel.cn 及其子域（忽略末尾的根域点）。
+function isZaiEndpoint(baseUrl: string): boolean {
   let hostname: string;
   try {
     hostname = new URL(baseUrl).hostname.toLowerCase().replace(/\.$/u, "");

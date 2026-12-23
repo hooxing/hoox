@@ -501,7 +501,7 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
       }),
     ).resolves.toBeUndefined();
 
-    await withTenantTransaction(runtime, tenantA.scope, async (client) => {
+    const lastAttachedAt = await withTenantTransaction(runtime, tenantA.scope, async (client) => {
       await client.query(
         `INSERT INTO thread_history_directories(
            tenant_id,thread_id,directory_name,directory_timestamp,directory_time_zone,naming_state,
@@ -512,13 +512,14 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
            FROM threads thread WHERE thread.tenant_id=$1 AND thread.id=$2`,
         [tenantA.scope.tenantId, tenantA.threadId, directoryName],
       );
-      await client.query(
+      const attached = await client.query<{ epoch: number }>(
         `INSERT INTO thread_history_file_entries(
            tenant_id,thread_id,resource_id,resource_version_id,relation_type,directory_entry_name,
            first_receipt_id,first_attached_at,last_attached_at,attachment_count
          ) VALUES (
-           $1,$2,$3,$4,'user_attachment',$5,$6,clock_timestamp(),clock_timestamp(),1
-         )`,
+           $1,$2,$3,$4,'user_attachment',$5,$6,clock_timestamp()-interval '1 day',clock_timestamp(),1
+         )
+         RETURNING EXTRACT(EPOCH FROM last_attached_at)::double precision AS epoch`,
         [
           tenantA.scope.tenantId,
           tenantA.threadId,
@@ -528,6 +529,7 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
           receiptId,
         ],
       );
+      return attached.rows[0]?.epoch;
     });
 
     const directories = await filesystem.listRecentDirectories({
@@ -544,14 +546,20 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
       tenantId: tenantA.scope.tenantId,
       threadId: tenantA.threadId,
     });
+    expect(lastAttachedAt).toEqual(expect.any(Number));
     expect(files).toEqual([
       expect.objectContaining({
         resourceId: input.resourceId,
         versionId: input.resourceVersionId,
         directoryName,
         entryName,
+        lastAttachedAtEpochSeconds: lastAttachedAt,
       }),
     ]);
+    const cloud = await filesystem.list({ tenantId: tenantA.scope.tenantId });
+    const listed = cloud.find((file) => file.versionId === input.resourceVersionId);
+    expect(listed?.versionCreatedAtEpochSeconds).toEqual(expect.any(Number));
+    expect(listed?.versionCreatedAtEpochSeconds).toBeLessThan(lastAttachedAt ?? 0);
     await expect(
       filesystem.resolveHistoryFile({
         tenantId: tenantA.scope.tenantId,

@@ -8,7 +8,7 @@ import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import {
   createResourceFilesystemCapabilityCodec,
   type ResourceFilesystemCatalog,
-  type ResourceFilesystemFile,
+  type ResourceFilesystemListEntry,
 } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
@@ -683,7 +683,9 @@ async function stableResource(
   };
 }
 
-async function resourceFiles(bodies: readonly Uint8Array[]): Promise<ResourceFilesystemFile[]> {
+async function resourceFiles(
+  bodies: readonly Uint8Array[],
+): Promise<ResourceFilesystemListEntry[]> {
   return Promise.all(
     bodies.map(async (body, index) => {
       const object = await stableResource(body);
@@ -697,16 +699,17 @@ async function resourceFiles(bodies: readonly Uint8Array[]): Promise<ResourceFil
         path: `/resources/${id}/${version}/${name}`,
         mediaType: object.mediaType,
         sizeBytes: object.size,
+        versionCreatedAtEpochSeconds: index,
         object,
       };
     }),
   );
 }
 
-function catalogFor(files: readonly ResourceFilesystemFile[]): ResourceFilesystemCatalog {
+function catalogFor(files: readonly ResourceFilesystemListEntry[]) {
   return {
     list: async () => files,
-    resolve: async (input) =>
+    resolve: async (input: Parameters<ResourceFilesystemCatalog["resolve"]>[0]) =>
       files.find(
         (file) => file.resourceId === input.resourceId && file.versionId === input.versionId,
       ),

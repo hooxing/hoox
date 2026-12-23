@@ -48,6 +48,10 @@ export interface ResourceFilesystemFile extends ResourceAttachment {
   readonly object: ResourceFilesystemStoredObject;
 }
 
+export interface ResourceFilesystemListEntry extends ResourceFilesystemFile {
+  readonly versionCreatedAtEpochSeconds: number;
+}
+
 export interface HistoryFilesystemDirectory {
   readonly threadId: string;
   readonly name: string;
@@ -60,6 +64,10 @@ export interface HistoryFilesystemFile extends ResourceFilesystemFile {
   readonly threadId: string;
   readonly directoryName: string;
   readonly entryName: string;
+}
+
+export interface HistoryFilesystemListEntry extends HistoryFilesystemFile {
+  readonly lastAttachedAtEpochSeconds: number;
 }
 
 /**

@@ -5,10 +5,12 @@ import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
   type CurrentThreadResourceFilesystemCatalog,
   type HistoryFilesystemCatalog,
+  type HistoryFilesystemListEntry,
   historyFilesystemEntryCollisionName,
   historyFilesystemEntryName,
   type ResourceFilesystemCatalog,
   type ResourceFilesystemFile,
+  type ResourceFilesystemListEntry,
 } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
@@ -109,8 +111,15 @@ interface ManagedResourceFilesystemDependencies {
   readonly listAgentSkillPackages: (
     scope: ExecutionScope,
   ) => Promise<readonly (readonly [string, string])[]>;
-  readonly resources: ResourceFilesystemCatalog;
-  readonly history: HistoryFilesystemCatalog;
+  readonly resources: Omit<ResourceFilesystemCatalog, "list"> & {
+    list(input: { readonly tenantId: TenantId }): Promise<readonly ResourceFilesystemListEntry[]>;
+  };
+  readonly history: Omit<HistoryFilesystemCatalog, "listThreadFiles"> & {
+    listThreadFiles(input: {
+      readonly tenantId: TenantId;
+      readonly threadId: string;
+    }): Promise<readonly HistoryFilesystemListEntry[] | undefined>;
+  };
   readonly blobs: BlobStore;
   readonly skills: SkillFilesystemCatalog;
   readonly skillContents: SkillContentStore;
@@ -714,9 +723,14 @@ rm -f ${quoted.join(" ")}`,
     }
 
     if (access.cloudDrive) {
-      for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
+      const candidates: { file: SnapshotFile; timestamp: number }[] = [];
+      const select = (file: SnapshotFile, timestamp: number) => {
         assertNotAborted(signal);
-        add(resourceFile(file), false);
+        if (mode === "bounded") candidates.push({ file, timestamp });
+        else add(file, false);
+      };
+      for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
+        select(resourceFile(file), file.versionCreatedAtEpochSeconds);
       }
       const directories = await this.dependencies.history.listRecentDirectories({
         tenantId: scope.tenantId,
@@ -728,11 +742,20 @@ rm -f ${quoted.join(" ")}`,
           threadId: directory.threadId,
         });
         for (const file of historyFiles ?? []) {
-          add(
+          select(
             resourceFile(file, `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`),
-            false,
+            file.lastAttachedAtEpochSeconds,
           );
         }
+      }
+      candidates.sort((left, right) => {
+        if (left.timestamp !== right.timestamp) return right.timestamp - left.timestamp;
+        if (left.file.path < right.file.path) return -1;
+        return left.file.path === right.file.path ? 0 : 1;
+      });
+      for (const { file } of candidates) {
+        assertNotAborted(signal);
+        add(file, false);
       }
     }
 
@@ -744,7 +767,7 @@ rm -f ${quoted.join(" ")}`,
     }
     if (mode === "bounded" && omitted > 0) {
       const contents = new TextEncoder().encode(
-        "当前使用有容量上限的 ResourceFS 快照。部分已授权的云盘、历史文件或公开 Skill 文件未放入沙箱。\n",
+        "部分已授权文件未放入有容量上限的 ResourceFS 快照，其中可选文件先按云盘版本创建时间与历史文件最近附加时间合并从新到旧选取（时间相同按路径排序），再选公开 Skill 文件。\n",
       );
       if (files.has(SNAPSHOT_NOTICE)) throw new Error("ResourceFS 快照路径冲突");
       files.set(SNAPSHOT_NOTICE, {

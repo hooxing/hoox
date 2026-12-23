@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
-import type { ResourceFilesystemFile } from "@hoox/resource";
+import type { HistoryFilesystemListEntry, ResourceFilesystemListEntry } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
 import { ManagedResourceFilesystemSnapshotMaterializer } from "./sandbox-resource-filesystem-materializer.js";
@@ -18,7 +18,11 @@ function digest(body: Uint8Array): string {
   return createHash("sha256").update(body).digest("hex");
 }
 
-function resource(pathName: string, body: Uint8Array): ResourceFilesystemFile {
+function resource(
+  pathName: string,
+  body: Uint8Array,
+  versionCreatedAtEpochSeconds = 1,
+): ResourceFilesystemListEntry {
   const sha256 = digest(body);
   return Object.freeze({
     resourceId: resourceId("resource-e2b"),
@@ -27,6 +31,7 @@ function resource(pathName: string, body: Uint8Array): ResourceFilesystemFile {
     path: `/resources/resource-e2b/version-e2b/${pathName}`,
     mediaType: "text/plain",
     sizeBytes: body.byteLength,
+    versionCreatedAtEpochSeconds,
     object: Object.freeze({
       tenantId: scope.tenantId,
       purpose: "resource" as const,
@@ -39,6 +44,16 @@ function resource(pathName: string, body: Uint8Array): ResourceFilesystemFile {
   });
 }
 
+function history(file: ResourceFilesystemListEntry, lastAttachedAtEpochSeconds: number) {
+  return {
+    ...file,
+    threadId: scope.threadId,
+    directoryName: "2026-08-14_测试任务",
+    entryName: file.name,
+    lastAttachedAtEpochSeconds,
+  } satisfies HistoryFilesystemListEntry;
+}
+
 function harness(
   input: {
     readonly maxFiles?: number;
@@ -49,6 +64,8 @@ function harness(
     readonly writeAttempts?: number;
     readonly writeConcurrency?: number;
     readonly writeAttemptTimeoutMs?: number;
+    readonly cloudFiles?: (body: Uint8Array) => readonly ResourceFilesystemListEntry[];
+    readonly historyFiles?: (body: Uint8Array) => readonly HistoryFilesystemListEntry[];
     readonly readAccess?: () => Promise<{
       generation: string;
       cloudDrive: boolean;
@@ -60,7 +77,9 @@ function harness(
   const skillBody = new TextEncoder().encode("skill-body");
   const writes: { path: string; body: Uint8Array }[] = [];
   const commands: string[] = [];
-  const reads = vi.fn(async () => resourceBody);
+  const reads = vi.fn(async (_context: unknown, ref: { size: number }) =>
+    resourceBody.subarray(0, ref.size),
+  );
   const materializer = new ManagedResourceFilesystemSnapshotMaterializer(
     {
       readAccess:
@@ -75,10 +94,11 @@ function harness(
       },
       listAgentSkillPackages: async () => [["configured", "2.0.0"]],
       resources: {
-        list: async () => [
-          resource("资料.txt", resourceBody),
-          resource("其他对话.txt", resourceBody),
-        ],
+        list: async () =>
+          input.cloudFiles?.(resourceBody) ?? [
+            resource("资料.txt", resourceBody),
+            resource("其他对话.txt", resourceBody, 2),
+          ],
         resolve: async () => undefined,
       },
       history: {
@@ -93,14 +113,8 @@ function harness(
         ],
         listThreadIds: async () => [scope.threadId],
         resolveDirectory: async () => undefined,
-        listThreadFiles: async () => [
-          {
-            ...resource("资料.txt", resourceBody),
-            threadId: scope.threadId,
-            directoryName: "2026-08-14_测试任务",
-            entryName: "资料.txt",
-          },
-        ],
+        listThreadFiles: async () =>
+          input.historyFiles?.(resourceBody) ?? [history(resource("资料.txt", resourceBody), 1)],
         resolveHistoryFile: async () => undefined,
         resolveThreadFile: async () => undefined,
       },
@@ -176,8 +190,15 @@ function materialize(
   h: ReturnType<typeof harness>,
   reuse = false,
   signal = new AbortController().signal,
+  snapshotMode?: "bounded",
 ) {
-  return h.materializer.materialize({ scope, sandbox: h.sandbox, signal, reuse });
+  return h.materializer.materialize({
+    scope,
+    sandbox: h.sandbox,
+    signal,
+    reuse,
+    ...(snapshotMode === undefined ? {} : { snapshotMode }),
+  });
 }
 
 describe("E2B/AGS ResourceFS 快照传输", () => {
@@ -359,19 +380,17 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
   });
 
   it.each([{ maxFiles: 1 }, { maxTotalBytes: 13 }])(
-    "E2B 可选文件超量按顺序截取并写入说明，保留当前对话和固定 Skill",
+    "E2B 可选文件超限时取最新云盘版本，保留当前对话和固定 Skill",
     async (limits) => {
-      const h = harness(limits);
-      await h.materializer.materialize({
-        scope,
-        sandbox: h.sandbox,
-        signal: new AbortController().signal,
-        snapshotMode: "bounded",
+      const h = harness({
+        ...limits,
+        cloudFiles: (body) => [resource("较旧.txt", body, 1), resource("最新.txt", body, 3)],
       });
+      await materialize(h, false, undefined, "bounded");
       const plan = assembly(h.commands);
       expect(plan.files.map(([path]: [string]) => path).sort()).toEqual([
         "RESOURCEFS-NOTICE.txt",
-        "resource-e2b/version-e2b/其他对话.txt",
+        "resource-e2b/version-e2b/最新.txt",
         "resource-e2b/version-e2b/资料.txt",
         "skills/configured/2.0.0/SKILL.md",
       ]);
@@ -379,4 +398,86 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
       expect(h.reads).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("合并比较云盘版本和历史附加时间，时间相同按路径稳定选取", async () => {
+    const h = harness({
+      maxFiles: 3,
+      cloudFiles: (body) => [
+        resource("cloud-tie.txt", body, 4),
+        resource("cloud-new.txt", body, 6),
+        resource("cloud-old.txt", body, 1),
+      ],
+      historyFiles: (body) => [
+        history(resource("history-z.txt", body, 9), 4),
+        history(resource("history-a.txt", body, 1), 4),
+        history(resource("history-new.txt", body, 1), 5),
+      ],
+    });
+    await materialize(h, false, undefined, "bounded");
+    expect(
+      assembly(h.commands)
+        .files.map(([path]: [string]) => path)
+        .sort(),
+    ).toEqual([
+      "RESOURCEFS-NOTICE.txt",
+      "history/2026-08-14_测试任务/history-a.txt",
+      "history/2026-08-14_测试任务/history-new.txt",
+      "resource-e2b/version-e2b/cloud-new.txt",
+      "resource-e2b/version-e2b/资料.txt",
+      "skills/configured/2.0.0/SKILL.md",
+    ]);
+  });
+
+  it("放不进剩余容量的文件跳过，仍选入较旧的小文件", async () => {
+    const h = harness({
+      maxTotalBytes: 8,
+      cloudFiles: (body) => [
+        resource("older-small.txt", body.subarray(0, 3), 1),
+        resource("middle-large.txt", body.subarray(0, 6), 2),
+      ],
+      historyFiles: (body) => [history(resource("new-small.txt", body.subarray(0, 5)), 3)],
+    });
+    await materialize(h, false, undefined, "bounded");
+    expect(
+      assembly(h.commands)
+        .files.map(([path]: [string]) => path)
+        .sort(),
+    ).toEqual([
+      "RESOURCEFS-NOTICE.txt",
+      "history/2026-08-14_测试任务/new-small.txt",
+      "resource-e2b/version-e2b/older-small.txt",
+      "resource-e2b/version-e2b/资料.txt",
+      "skills/configured/2.0.0/SKILL.md",
+    ]);
+  });
+
+  it("未超限时保留全部云盘、历史、公开 Skill 及必需文件", async () => {
+    const bounded = harness();
+    const original = harness();
+    await materialize(bounded, false, undefined, "bounded");
+    await materialize(original);
+    const plan = assembly(bounded.commands);
+    expect(
+      plan.files.filter(([path]: [string]) => path !== "skills/configured/2.0.0/SKILL.md"),
+    ).toEqual(assembly(original.commands).files);
+    expect(plan.files).toContainEqual(["skills/configured/2.0.0/SKILL.md", 10, expect.any(String)]);
+  });
+
+  it("复核发现更新的可选文件时保留已准备且有效的文件", async () => {
+    let reads = 0;
+    const h = harness({
+      maxFiles: 1,
+      cloudFiles: (body) => [
+        resource("prepared.txt", body, 1),
+        ...(++reads > 1 ? [resource("arrived.txt", body, 9)] : []),
+      ],
+      historyFiles: () => [],
+    });
+    await materialize(h, false, undefined, "bounded");
+    expect(h.commands.map(action)).toEqual(["cold"]);
+    expect(assembly(h.commands).files.map(([path]: [string]) => path)).toContain(
+      "resource-e2b/version-e2b/prepared.txt",
+    );
+    expect(h.reads).toHaveBeenCalledTimes(2);
+  });
 });

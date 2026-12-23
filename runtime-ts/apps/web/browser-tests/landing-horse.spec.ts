@@ -25,6 +25,28 @@ test("首屏机械马播放一次后停止渲染，上下文丢失时换成静�
   test.setTimeout(120_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  // Firefox 的控制台文本不含错误正文，由页面自己拼好；WebGL 不可用的原因只在创建失败事件里
+  await page.addInitScript(() => {
+    const { warn } = console;
+    let reason = "";
+    addEventListener(
+      "webglcontextcreationerror",
+      (event) => {
+        reason = (event as WebGLContextEvent).statusMessage;
+      },
+      true,
+    );
+    const { getContext } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: never) {
+      if (!this.isConnected) {
+        this.addEventListener("webglcontextcreationerror", (event) => {
+          reason = (event as WebGLContextEvent).statusMessage;
+        });
+      }
+      return getContext.apply(this, args);
+    } as never;
+    console.warn = (...args) => warn([...args.map(String), reason].join(" "));
+  });
   page.on("console", (message) => {
     if (message.text().includes("改用静图")) errors.push(message.text());
   });

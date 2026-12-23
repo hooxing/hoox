@@ -3753,6 +3753,171 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     ).resolves.toEqual({ outcome: "unavailable" });
   });
 
+  it("复制到团队的任务能带着历史继续：首轮可见、工具轮后和后续 Run 都能重建", async () => {
+    const source = await serialQueueFixture(`fork-source-${suffix}`);
+    const target = await serialQueueFixture(`fork-target-${suffix}`, undefined, "team");
+    const createdAt = isoTimestamp("2099-07-26T00:00:00.000Z");
+    // 只复制可见正文，没有模型身份与停止原因；已经写坏的线上任务就是这个形状。
+    await expect(
+      new PgThreadForkRepository(runtime).seed({
+        scope: target.tenantScope,
+        childThreadId: target.thread.id,
+        sourceTenantId: source.tenantScope.tenantId,
+        sourceThreadId: source.thread.id,
+        kind: "team_publish",
+        hasClientToolHistory: false,
+        messages: [
+          { role: "user", text: "复制前的要求", createdAt },
+          { role: "assistant", text: "复制前的第一版稿件", createdAt },
+          { role: "assistant", text: "复制前的补充说明", createdAt },
+        ],
+      }),
+    ).resolves.toBe("seeded");
+
+    const faux = fauxProvider({ api: "fork-api", provider: "fork-provider" });
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify(faux.provider.id, async () => ({
+      type: "api_key",
+      key: "placeholder-key",
+    }));
+    const models = createModels({ credentials });
+    models.setProvider(faux.provider);
+    const requests: string[] = [];
+    const reply = (message: ReturnType<typeof fauxAssistantMessage>) => (context: unknown) => {
+      requests.push(JSON.stringify(context));
+      return message;
+    };
+    const blobs = {} as BlobStore; // 本用例的历史与回执均为内联正文。
+    const readHistory = createThreadHistoryReader(
+      new PgThreadContextHistoryRepository(runtime, blobs),
+      { record: async () => undefined },
+    );
+    // 倒数计数：1 是建会话时的首次读取，2 是工具轮后的重建。
+    let readsBeforeFailure = 0;
+    const submit = async (label: string) => {
+      const run = createRun({
+        id: runId(`${label}-${suffix}`),
+        thread: target.thread,
+        now: createdAt,
+      });
+      await new PgRunDispatchCreation(runtime).createQueuedRun({
+        scope: target.tenantScope,
+        run,
+        thread: target.thread,
+        inputText: label,
+        idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+      });
+    };
+    const execute = async (label: string) => {
+      const [dispatch] = await runDispatchOutbox.claim({
+        tenantId: target.tenantScope.tenantId,
+        dispatcherId: label,
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      });
+      if (!dispatch) throw new Error("复制任务未领取投递");
+      const gateway = new FakeSandboxGateway();
+      const registry = new PgBackedSandboxSessionRegistry(runtime, {
+        acquire: async () => {
+          const sandbox = await gateway.create({ templateId: "fork-test", ttlSeconds: 120 });
+          const id = randomUUID();
+          return {
+            outcome: "ready",
+            session: {
+              registryId: id,
+              providerKey: "cube",
+              providerSandboxId: id,
+              mode: "created",
+              sandbox,
+            },
+          };
+        },
+        settle: async () => ({ outcome: "settled" }),
+      });
+      const observations = createPgDurableObservationSession({
+        blobRepository: new PgBlobLifecycleRepository(runtime),
+        blobs,
+        rolloutRepository: new PgRuntimeRolloutRepository(runtime),
+        policy: { maxModelObservationBytes: 4096 },
+      });
+      const result = await new RunWorker(
+        {
+          persistence: new PgExecutionPersistence(runtime),
+          threadContextBodies: new FakeThreadContextBodies(),
+          revisions: new FakeRevisionVerifier(),
+          sandboxes: registry,
+          orphanSandboxes: registry,
+          sessions: new PiWorkerSessionFactory(
+            faux.getModel(),
+            models,
+            observations.createRecorder,
+            undefined,
+            observations.prepare,
+            undefined,
+            undefined,
+            async (input, compatibility) => {
+              // 只让一次轮间重建失败：本 Run 应换 Attempt 接着做，而不是整体失败。
+              if (readsBeforeFailure > 0 && --readsBeforeFailure === 0) {
+                throw new Error("THREAD_CONTEXT_UNAVAILABLE");
+              }
+              return await readHistory(input, compatibility);
+            },
+          ),
+          cancellation: new FakeCancellationPort(),
+          clock: new FakeClock(),
+          metrics: new FakeRecoveryMetrics(),
+        },
+        { workerId: label, leaseDurationMs: 30_000, heartbeatMs: 10_000 },
+      ).execute(dispatch.scope as ExecutionScope);
+      await runDispatchOutbox.acknowledge(
+        result.outcome === "interrupted"
+          ? { claim: dispatch, outcome: "defer", retryAfterMilliseconds: 1_000 }
+          : { claim: dispatch, outcome: "terminal" },
+      );
+      return result;
+    };
+
+    faux.setResponses([
+      reply(
+        fauxAssistantMessage([fauxToolCall("todo_write", { todos: [] }, { id: "fork-todo" })], {
+          stopReason: "toolUse",
+        }),
+      ),
+      reply(fauxAssistantMessage("改好了", { stopReason: "stop" })),
+      reply(fauxAssistantMessage("又改了一版", { stopReason: "stop" })),
+      reply(
+        fauxAssistantMessage([fauxToolCall("todo_write", { todos: [] }, { id: "retry-todo" })], {
+          stopReason: "toolUse",
+        }),
+      ),
+      reply(fauxAssistantMessage("接手后完成", { stopReason: "stop" })),
+    ]);
+
+    await submit("fork-first");
+    await expect(execute("fork-first")).resolves.toEqual({ outcome: "succeeded" });
+    await submit("fork-second");
+    await expect(execute("fork-second")).resolves.toEqual({ outcome: "succeeded" });
+    expect(requests).toHaveLength(3);
+    for (const request of requests) {
+      expect(request).toContain("复制前的要求");
+      expect(request).toContain("复制前的第一版稿件");
+    }
+    expect(requests[2]).toContain("改好了");
+
+    await submit("fork-third");
+    readsBeforeFailure = 2;
+    await expect(execute("fork-third")).resolves.toEqual({
+      outcome: "interrupted",
+      code: "INTERNAL",
+    });
+    // 与生产一致：Worker 确认中断后立即巡检，让同一 Run 重新排队由新 Attempt 接手。
+    await workerTenantAssignments.reconcileInterruptedTenant(target.tenantScope.tenantId);
+    await expect(execute("fork-third-retry")).resolves.toEqual({ outcome: "succeeded" });
+    expect(requests).toHaveLength(5);
+    expect(requests[4]).toContain("复制前的第一版稿件");
+    expect(requests[4]).toContain("retry-todo");
+  });
+
   it("阶段 2 让 Run B 只读取激活时冻结的 Run A 历史，重启重建 digest 稳定", async () => {
     const f = await serialQueueFixture(`context-v2-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);

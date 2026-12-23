@@ -105,6 +105,21 @@ async function pages(
   return events;
 }
 
+// 丢失的轨迹事件仍占用序号；每个 Session 从 1 连续编号，空号就是缺口。
+function missingEventCount(events: Record<string, unknown>[]) {
+  const sessions = new Map<string, Set<number>>();
+  for (const event of events) {
+    const key = JSON.stringify([event.agentThreadId, event.agentTurnId]);
+    const seen = sessions.get(key) ?? new Set<number>();
+    if (typeof event.sequence === "number") seen.add(event.sequence);
+    sessions.set(key, seen);
+  }
+  let missing = 0;
+  for (const seen of sessions.values())
+    missing += [...seen].reduce((max, value) => Math.max(max, value), 0) - seen.size;
+  return missing;
+}
+
 async function collectRun(
   read: Read,
   source: "run" | "user-run",
@@ -135,6 +150,8 @@ async function collectRun(
         finalReply = { attemptId, text, stopReason: record(item.detail).stopReason };
     }
     const events = await pages(read, operations.events, path, { attemptId }, gap);
+    const missing = missingEventCount(events);
+    if (missing > 0) gap(`内部轨迹缺少 ${missing} 条事件（序号不连续，写入时丢失或已过期）`);
     attempts.push({ ...attempt, timeline, events });
   }
   if (!attempts.length) gaps.push("运行还没有 Attempt");

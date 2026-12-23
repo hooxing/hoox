@@ -480,6 +480,7 @@ export class AdminControlServiceError extends Error {
       | "PROBE_FAILED"
       | "INVALID_INPUT",
     readonly detail?: string,
+    readonly validationErrors?: import("@hoox/protocol").ErrorEnvelope["validationErrors"],
   ) {
     super(detail ?? code);
     this.name = "AdminControlServiceError";

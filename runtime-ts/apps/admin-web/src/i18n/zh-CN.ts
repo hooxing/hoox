@@ -3082,6 +3082,10 @@ export const zhCN = {
   screeningEstimatePlanned: "本次计划筛查",
   screeningEstimateTokens: "预计输入 Token",
   screeningEstimateCost: "预计费用（USD）",
+  screeningEstimateZeroHint:
+    "筛查只统计「{1}」中用户的真实对话（用户端和 API 的已结束运行），试跑和评测不计入。可以切换所属空间，或放宽时间范围、清空目标 Agent 后再试。",
+  screeningEstimateZeroHintGeneric:
+    "筛查只统计当前空间中用户的真实对话（用户端和 API 的已结束运行），试跑和评测不计入。可以切换所属空间，或放宽时间范围、清空目标 Agent 后再试。",
   screeningRuleOnlyHint:
     "当前空间未配置 Gemini Decision API Key，本次将执行内置规则筛查（不向外部发送数据）。如需语义归类可先在「筛查配置」中填写密钥。",
   screeningBackfillLimitHint:

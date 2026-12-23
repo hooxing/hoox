@@ -3498,6 +3498,10 @@ export const en = {
   screeningEstimatePlanned: "Planned",
   screeningEstimateTokens: "Est. input tokens",
   screeningEstimateCost: "Est. cost (USD)",
+  screeningEstimateZeroHint:
+    "Screening only counts completed live conversations (User app and API) in “{1}”; playground and evaluation runs are excluded. Switch workspace, widen the time window, or clear the agent filter and try again.",
+  screeningEstimateZeroHintGeneric:
+    "Screening only counts completed live conversations (User app and API) in the selected workspace; playground and evaluation runs are excluded. Switch workspace, widen the time window, or clear the agent filter and try again.",
   screeningRuleOnlyHint:
     "No Gemini Decision API key is configured for this workspace. This batch will use built-in rules without sending data externally. Configure a key in Screening settings to enable semantic classification.",
   screeningBackfillLimitHint:

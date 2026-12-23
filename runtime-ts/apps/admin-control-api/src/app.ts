@@ -326,7 +326,9 @@ export function createAdminControlApiApp(
     const fields =
       error instanceof AgentConfigurationError
         ? error.errors
-        : error instanceof AdminControlApiFailure || error instanceof EvaluationRedesignError
+        : error instanceof AdminControlApiFailure ||
+            error instanceof EvaluationRedesignError ||
+            error instanceof AdminControlServiceError
           ? (error.validationErrors ?? [])
           : invalidRequestFields(error);
     await reply

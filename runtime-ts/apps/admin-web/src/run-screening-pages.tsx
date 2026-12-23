@@ -253,9 +253,9 @@ export function RunScreeningListPage({
               <span className="screening-form-label">{t("screeningWorkspaceLabel")}</span>
               <Select
                 aria-label={t("screeningWorkspaceLabel")}
+                className="screening-workspace-select"
                 value={tenantId}
                 virtual={false}
-                style={{ minWidth: 200 }}
                 options={tenants.map((item) => ({
                   value: item.tenantId,
                   label: readableWorkspaceName(item, t),
@@ -460,6 +460,7 @@ export interface RunScreeningDetailPageProps {
   readonly runApi: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
   readonly evaluationApi: EvaluationRedesignApiContract;
+  readonly tenantApi?: Pick<IntegrationApi, "listTenants">;
   readonly onBack: () => void;
   readonly onOpenRun: (tenantId: string, runId: string) => void;
   readonly onOpenAgent: (definitionId: string) => void;
@@ -477,6 +478,7 @@ export function RunScreeningDetailPage({
   runApi,
   agentApi,
   evaluationApi,
+  tenantApi = integrationApi,
   onBack,
   onOpenRun,
   onOpenAgent,
@@ -491,6 +493,7 @@ export function RunScreeningDetailPage({
   const [results, setResults] = useState<readonly BatchResultItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string>();
   const [agentOptions, setAgentOptions] = useState<readonly ScreeningAgentOption[]>([]);
+  const [workspaceName, setWorkspaceName] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string>();
@@ -510,22 +513,24 @@ export function RunScreeningDetailPage({
 
   useEffect(() => {
     let active = true;
-    void agentApi
-      .listAgentDefinitions()
-      .then((defs) => {
-        if (!active) return;
-        setAgentOptions(
-          defs.items.map(({ definition, revision }) => ({
-            id: definition.id,
-            name: revision?.displayName?.trim() || t("agentNameUnavailable"),
-          })),
-        );
-      })
-      .catch(() => undefined);
+    void Promise.all([
+      agentApi.listAgentDefinitions().catch(() => ({ items: [] })),
+      tenantApi.listTenants().catch(() => [] as readonly IntegrationTenantDto[]),
+    ]).then(([defs, tenantItems]) => {
+      if (!active) return;
+      setAgentOptions(
+        defs.items.map(({ definition, revision }) => ({
+          id: definition.id,
+          name: revision?.displayName?.trim() || t("agentNameUnavailable"),
+        })),
+      );
+      const matched = tenantItems.find((item) => item.tenantId === tenantId);
+      setWorkspaceName(matched ? readableWorkspaceName(matched, t) : undefined);
+    });
     return () => {
       active = false;
     };
-  }, [agentApi, t]);
+  }, [agentApi, t, tenantApi, tenantId]);
 
   const agentNameById = useMemo(
     () => new Map(agentOptions.map((item) => [item.id, item.name])),
@@ -1067,6 +1072,7 @@ export function RunScreeningDetailPage({
       <RunScreeningLaunchDrawer
         open={launchOpen}
         tenantId={tenantId}
+        workspaceName={workspaceName}
         api={screeningApi}
         agentOptions={agentOptions}
         prefill={

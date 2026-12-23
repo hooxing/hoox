@@ -3524,12 +3524,13 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         if (item.caseName === "run_fail") return;
         await c.query(
           `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,finished_at,created_at,updated_at) SELECT tenant_id,$2,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',$3,now(),now(),now() FROM run_execution_inputs WHERE run_id=$1`,
-          [id, `attempt_${id}`, item.caseName === "unknown" ? 7 : 6],
+          [id, `attempt_${id}`, item.caseName === "unknown" ? 13 : 12],
         );
         const events = [
           { type: "message.delta", delta: "中间回复" },
           { type: "message.completed", stopReason: "toolUse" },
           { type: "tool.started", callId: "call_1", name: "read" },
+          ...Array.from({ length: 6 }, () => ({ type: "thinking.delta", delta: "推理" })),
           { type: "message.delta", delta: "最终" },
           { type: "message.delta", delta: item.caseName === "unknown" ? "正文开头" : "回复" },
           { type: "message.completed", stopReason: "stop" },
@@ -3560,7 +3561,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const settled = await repo.readRun(actor, "agent_default", "eval_verdicts");
     expect(settled?.run).toMatchObject({
       status: "completed",
-      passRate: 0.25,
+      passRate: 1 / 3,
       passedCases: 1,
       failedCases: 2,
       unknownCases: 1,

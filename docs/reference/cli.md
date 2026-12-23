@@ -107,6 +107,16 @@ hoox user-screening results <tenantId> <batchId> --json
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
+`hoox guide` 按任务给出使用流程和原始 Markdown 文档链接，不需要登录。
+
+`hoox runs trace <tenantId> <runId> -o <file>`、`hoox user-runs trace` 和 `hoox eval trace <suiteId> <batchId> <caseId> -o <file>` 组合现有读取接口，写出运行信息、输入、最终回复、全部 Attempt 和翻页取齐的轨迹。文件以 `0600` 创建，不覆盖已有文件。`complete` 为 `false` 时，`gaps` 列出后台省略、超过保留期、尚未结束或无权读取的部分。权限、空间隔离和正文审计与单独读取一致。
+
+`hoox skill create --input <file> --dir <目录>` 从目录读取 Skill 文件，输入省略 `files`。隐藏文件不读取并在回执的 `skippedFiles` 列出，含符号链接时拒绝。
+
+`hoox eval add-cases <suiteId> --input <file>` 接受 JSON 数组或 JSONL，按单次 100 条和请求体大小自动分批。分批不是整体事务，中途失败时错误说明已添加的条数和续传位置。
+
+筛查结果回执的 `methods` 按 `decision`、`rule`、`manual` 统计本页判定方式。预检发现未配置 Decision API Key 时给出 `hint`。
+
 `hoox eval reviewer-models --json` 列出当前可用的评审模型。建套件时把 `data.models` 中选中的完整对象复制到 `reviewer.model`，并填写 `reviewer.rubric`。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
@@ -170,6 +180,8 @@ hoox pull agent_example --revision agent_revision_example --json
 默认解析该 Definition 的当前已发布 Revision，并导出其精确版本；没有当前发布版本时失败，不隐式选择最新草稿。`--revision` 可显式导出获准读取的指定草稿或历史版本。默认标准输出为后台返回的原始 UTF-8 YAML，不增加换行或重新格式化；`-o` / `--output` 写入相同字节。为避免覆盖本地配置，输出文件必须尚不存在；新文件默认权限为 `0600`（Windows 沿用系统权限）。
 
 ## 输出与退出码
+
+服务端 5xx、无效响应或 CLI 内部错误时，标准错误附一行提示，可按 `hoox guide issues` 向仓库提 issue。参数、权限和网络错误不提示。CLI 不代为调用 `gh`，也不上传内容。
 
 所有命令支持 `--json`。标准输出只写一条结果 JSON，评测启动前的总数和受审计读取提示写到标准错误。普通模式成功写标准输出，失败写标准错误。pull 的普通标准输出只含 YAML。
 

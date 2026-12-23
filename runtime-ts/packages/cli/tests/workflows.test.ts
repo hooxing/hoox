@@ -1,0 +1,243 @@
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adminCommandHelp } from "../src/admin-commands.js";
+import { runCli } from "../src/cli.js";
+import { guide } from "../src/guide.js";
+
+const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const envelope = (data: unknown, status = 200) =>
+  Response.json({ version: "v1", requestId: "req_example", data }, { status });
+let directory: string;
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "hoox-cli-"));
+});
+afterEach(async () => {
+  await rm(directory, { recursive: true, force: true });
+});
+
+async function run(args: string[], fetcher: typeof fetch) {
+  let stdout = "";
+  let stderr = "";
+  const code = await runCli(args, {
+    env,
+    fetcher,
+    stdout: (text) => {
+      stdout += text;
+    },
+    stderr: (text) => {
+      stderr += text;
+    },
+  });
+  return { code, stdout, stderr };
+}
+
+function runBackend(events: (cursor: string | null) => unknown, text = "已更正时间。") {
+  return vi.fn<typeof fetch>(async (input) => {
+    const url = new URL(String(input));
+    const summary = {
+      runId: "run_example",
+      status: "succeeded",
+      userInput: "写一份通知",
+      attempts: [{ attemptId: "attempt_example", status: "succeeded" }],
+    };
+    if (url.pathname.endsWith("/trajectory"))
+      return envelope(events(url.searchParams.get("cursor")));
+    const records = [
+      { id: "assistant-1", kind: "assistant", detail: { text, stopReason: "stop" } },
+    ];
+    return envelope({ run: summary, contentAccess: true, timeline: { records } });
+  });
+}
+
+describe("trace 导出", () => {
+  it("自动翻页后写入私有文件，且不覆盖已有文件", async () => {
+    const file = join(directory, "trace.json");
+    const fetcher = runBackend((cursor) =>
+      cursor
+        ? { events: [{ sequence: 1 }], hasMore: false, bytes: 1 }
+        : { events: [{ sequence: 0 }], hasMore: true, nextCursor: "next", bytes: 1 },
+    );
+    const args = ["runs", "trace", "tenant_example", "run_example", "-o", file, "--json"];
+    const result = await run(args, fetcher);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain("真实对话");
+    expect(JSON.parse(result.stdout)).toMatchObject({ complete: true, gaps: [] });
+    const trace = JSON.parse(await readFile(file, "utf8"));
+    expect(trace.input).toBe("写一份通知");
+    expect(trace.finalReply.text).toBe("已更正时间。");
+    expect(trace.attempts[0].events).toEqual([{ sequence: 0 }, { sequence: 1 }]);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
+
+    fetcher.mockClear();
+    const again = await run(args, fetcher);
+    expect(again.code).toBe(5);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("后台省略事件或回复被截断时标为不完整", async () => {
+    const file = join(directory, "trace.json");
+    const result = await run(
+      ["user-runs", "trace", "tenant_example", "run_example", "-o", file, "--json"],
+      runBackend(
+        () => ({ events: [{ sequence: 7, truncated: true }], hasMore: false }),
+        "长".repeat(32_768),
+      ),
+    );
+    const summary = JSON.parse(result.stdout);
+    expect(summary.complete).toBe(false);
+    expect(summary.gaps.join("\n")).toContain("sequence：7");
+    expect(summary.gaps.join("\n")).toContain("32768");
+  });
+
+  it("评测用例在读不到内部轨迹时保留评测视图并写明缺口", async () => {
+    const file = join(directory, "case.json");
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.includes("/control/runs/"))
+        return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
+      if (pathname.endsWith("/trajectory"))
+        return envelope({ events: [{ sequence: 0 }], evidenceStatus: "available" });
+      return envelope({
+        contentAccess: true,
+        run: {
+          tenantId: "tenant_example",
+          runId: "run_example",
+          attempts: [{ attemptId: "attempt_example" }],
+        },
+      });
+    });
+    const result = await run(
+      ["eval", "trace", "suite_example", "batch_example", "case_example", "-o", file, "--json"],
+      fetcher,
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).gaps).toEqual([
+      "当前凭据不能读取这条运行的内部轨迹，文件只含评测视图的轨迹",
+    ]);
+    expect(JSON.parse(await readFile(file, "utf8")).attempts[0].events).toHaveLength(1);
+  });
+});
+
+describe("本地输入", () => {
+  it("按单次上限分批添加用例，中途失败时说明从哪里接着传", async () => {
+    const file = join(directory, "cases.jsonl");
+    const line = JSON.stringify({ name: "用例", inputText: "输入", assertions: [] });
+    await writeFile(file, Array.from({ length: 201 }, () => line).join("\n"));
+    let version = 1;
+    const sizes: number[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === "GET") return envelope({ contentVersion: version });
+      const { operations, expectedContentVersion } = JSON.parse(String(init?.body));
+      expect(expectedContentVersion).toBe(version);
+      if (sizes.length === 2)
+        return Response.json({ error: { code: "CONFLICT" } }, { status: 409 });
+      sizes.push(operations.length);
+      version += 1;
+      return envelope({ contentVersion: version, changedCaseIds: operations.map(() => "case") });
+    });
+    const result = await run(
+      ["eval", "add-cases", "suite_example", "--input", file, "--json"],
+      fetcher,
+    );
+    expect(sizes).toEqual([100, 100]);
+    expect(result.code).toBe(2);
+    expect(JSON.parse(result.stdout).error.message).toContain("从第 201 条起");
+  });
+
+  it("从 Skill 目录组装文件，跳过隐藏文件，拒绝符号链接", async () => {
+    const skill = join(directory, "skill");
+    await mkdir(join(skill, "scripts"), { recursive: true });
+    await writeFile(join(skill, "SKILL.md"), "# 说明\n");
+    await writeFile(join(skill, "scripts", "run.py"), "print(1)\n");
+    await writeFile(join(skill, ".env"), "SECRET=placeholder\n");
+    const meta = join(directory, "meta.json");
+    await writeFile(
+      meta,
+      JSON.stringify({
+        canonicalKey: "notice",
+        displayName: "通知",
+        publisher: "示例团队",
+        description: "撰写通知",
+      }),
+    );
+    let body = "";
+    const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+      body = String(init?.body);
+      return envelope({});
+    });
+    const args = ["skill", "create", "--input", meta, "--dir", skill, "--json"];
+    const result = await run(args, fetcher);
+    expect(JSON.parse(result.stdout).skippedFiles).toEqual([".env"]);
+    expect(JSON.parse(body).files.map((file: { path: string }) => file.path)).toEqual([
+      "SKILL.md",
+      "scripts/run.py",
+    ]);
+
+    await symlink(meta, join(skill, "linked.json"));
+    fetcher.mockClear();
+    expect((await run(args, fetcher)).code).toBe(5);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("说明与提示", () => {
+  it.each([
+    [500, true],
+    [403, false],
+    [400, false],
+  ])("HTTP %s 时是否提示提 issue：%s", async (status, hinted) => {
+    const result = await run(
+      ["agent", "list", "--json"],
+      vi.fn<typeof fetch>(async () => Response.json({ error: { code: "FAILED" } }, { status })),
+    );
+    expect(result.stderr.includes("hoox guide issues")).toBe(hinted);
+    expect(JSON.parse(result.stdout).ok).toBe(false);
+  });
+
+  it("网络不通时不提示提 issue", async () => {
+    const result = await run(
+      ["agent", "list", "--json"],
+      vi.fn<typeof fetch>(async () => {
+        throw new Error("offline");
+      }),
+    );
+    expect(result.stderr).toBe("");
+  });
+
+  it("筛查结果标出判定方式，预检提示未配置密钥", async () => {
+    const results = await run(
+      ["screening", "results", "tenant_example", "batch_example", "--json"],
+      vi.fn<typeof fetch>(async () => envelope({ items: [{ screening: { source: "rule" } }] })),
+    );
+    expect(JSON.parse(results.stdout).methods).toEqual({ decision: 0, rule: 1, manual: 0 });
+    const file = join(directory, "scope.json");
+    await writeFile(file, "{}");
+    const preview = await run(
+      ["screening", "preview", "--input", file, "--json"],
+      vi.fn<typeof fetch>(async () => envelope({ credentialConfigured: false })),
+    );
+    expect(JSON.parse(preview.stdout).hint).toContain("后台");
+  });
+
+  it("guide 与 Skill 里提到的命令都存在", async () => {
+    const commands = new Set(
+      [...adminCommandHelp.matchAll(/^ {2}hoox (\S+) ([a-z-]+)/gmu)].map(
+        ([, group, action]) => `${group} ${action}`,
+      ),
+    );
+    const groups = new Set([...commands].map((command) => command.split(" ")[0]));
+    const skill = new URL("../../../../.agents/skills/hoox-admin/", import.meta.url);
+    const text = [
+      guide("all"),
+      await readFile(new URL("SKILL.md", skill), "utf8"),
+      await readFile(new URL("references/workflow.md", skill), "utf8"),
+    ].join("\n");
+    const mentioned = [...text.matchAll(/hoox ([a-z][a-z-]*) ([a-z][a-z-]+)/gu)].filter(
+      ([, group]) => groups.has(group),
+    );
+    expect(mentioned.length).toBeGreaterThan(20);
+    for (const [, group, action] of mentioned) expect(commands).toContain(`${group} ${action}`);
+  });
+});

@@ -1,0 +1,221 @@
+import type { CommandName } from "./admin-commands.js";
+
+/** 每条管理命令的用途与下一步。参数、权限和示例由命令表与协议生成，这里不重复。 */
+export interface CommandDoc {
+  readonly summary: string;
+  readonly fields?: string;
+  readonly next?: string;
+}
+
+const generation = "expectedGeneration 取自 agent revisions 返回的 definition.generation。";
+const screeningScope =
+  "tenantId、createdFrom、createdTo 必填。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
+
+export const commandDocs: Record<CommandName, CommandDoc> = {
+  "auth status": {
+    summary: "查看当前凭据能做什么",
+    next: "缺少权限时重新 hoox login 并在浏览器勾选。",
+  },
+  "catalog models": {
+    summary: "列出可用模型与版本",
+    next: "把选中的模型写进 Agent 配置的 model。",
+  },
+  "catalog tools": {
+    summary: "列出已发布的外部工具与草稿",
+    next: "把版本 ID 写进 Agent 配置的 tools。",
+  },
+  "catalog workspaces": {
+    summary: "列出可访问的空间（tenantId）",
+    next: "运行与筛查命令需要 tenantId。",
+  },
+  "tool create": {
+    summary: "新建 MCP 工具草稿",
+    fields: "草稿不含密钥；需要认证时把 credentialSetupUrl 交给开发者在后台填写。",
+    next: "hoox tool probe <draftId>",
+  },
+  "tool update": { summary: "修改 MCP 工具草稿", next: "hoox tool probe <draftId>" },
+  "tool probe": { summary: "连接测试 MCP 工具草稿", next: "hoox tool publish <draftId>" },
+  "tool publish": { summary: "发布 MCP 工具", next: "hoox catalog tools 取版本 ID。" },
+  "model create": {
+    summary: "新建模型供应商草稿（不含密钥）",
+    fields: "密钥只能由开发者打开 credentialSetupUrl 填写。",
+    next: "hoox model probe <providerKey> <revision>",
+  },
+  "model probe": { summary: "测试模型连接", next: "hoox catalog models" },
+  "user-app status": {
+    summary: "查看用户端当前绑定的 Agent",
+    next: "hoox user-app bind <definitionId>",
+  },
+  "user-app bind": {
+    summary: "申请把用户端切换到某个 Agent",
+    next: "把 confirmationUrl 交给开发者确认。",
+  },
+  "user-app features": { summary: "查看用户端功能开关", next: "hoox user-app save-features" },
+  "user-app save-features": { summary: "保存用户端功能开关" },
+  "skill list": {
+    summary: "列出 Skill 提交",
+    next: "hoox skill publish <submissionId>",
+  },
+  "skill create": {
+    summary: "提交一个 Skill 版本",
+    fields: "用 --dir 指定含 SKILL.md 的本地目录时，输入 JSON 省略 files。",
+    next: "hoox skill publish <submissionId>",
+  },
+  "skill publish": {
+    summary: "发布 Skill 提交",
+    fields: "首次发布须设 recommended: true。",
+    next: "把 skillId 与 version 写进 Agent 配置。",
+  },
+  "agent list": { summary: "列出 Agent", next: "hoox agent revisions <definitionId>" },
+  "agent create": {
+    summary: "新建 Agent 与首个草稿版本",
+    fields: "content 含提示词、推荐问题、模型、工具与 Skill。",
+    next: "hoox playground start 试跑草稿。",
+  },
+  "agent revisions": {
+    summary: "查看版本历史、当前线上版本和发布原因",
+    next: "hoox agent revision <definitionId> <revisionId>",
+  },
+  "agent revision": { summary: "读取一个版本的完整配置", next: "修改后 hoox agent save。" },
+  "agent save": {
+    summary: "为现有 Agent 追加草稿版本",
+    fields: generation,
+    next: "用同一评测集比较新旧版本。",
+  },
+  "agent publish": {
+    summary: "发布指定版本",
+    fields: `${generation} reason 可写发布原因。`,
+    next: "返回 pending_confirmation 时把 confirmationUrl 交给开发者。",
+  },
+  "agent rollback": {
+    summary: "重新发布历史版本",
+    fields: generation,
+    next: "hoox agent revisions 核对当前版本。",
+  },
+  "agent decline": {
+    summary: "记录草稿不发布及原因",
+    fields: generation,
+    next: "修改后追加新草稿。",
+  },
+  "agent restore": { summary: "恢复已停用的 Agent", fields: generation },
+  "playground start": {
+    summary: "用指定版本发起一次试跑",
+    next: "hoox playground status <tenantId> <runId> --wait",
+  },
+  "playground status": {
+    summary: "查看试跑状态",
+    next: "hoox runs trace <tenantId> <runId> -o trace.json",
+  },
+  "eval suites": { summary: "列出评测集", next: "hoox eval cases <suiteId>" },
+  "eval reviewer-models": {
+    summary: "列出可用于模型评分的评审模型",
+    next: "把完整对象写进评测集的 reviewer.model。",
+  },
+  "eval create": { summary: "新建评测集", next: "hoox eval add-cases <suiteId>" },
+  "eval cases": { summary: "列出评测用例", next: "hoox eval preview <suiteId>" },
+  "eval add-cases": {
+    summary: "从一个文件批量添加用例",
+    fields:
+      "--input 是 JSON 数组或 JSONL，每条含 name、inputText、assertions，可选 attachments。超过单次上限时自动分批，已提交的批次不回滚。",
+    next: "hoox eval preview <suiteId>",
+  },
+  "eval save-cases": {
+    summary: "按操作列表增、改、停用用例（单次最多 100 项）",
+    next: "只新增时用 hoox eval add-cases 更简单。",
+  },
+  "eval preview": {
+    summary: "预检一次评测运行",
+    next: "hoox eval start <suiteId>",
+  },
+  "eval start": {
+    summary: "发起评测",
+    fields: "targets 指定版本；repeats 设每题次数；caseIds 只跑部分用例。",
+    next: "hoox eval status <suiteId> <batchId> --wait",
+  },
+  "eval status": { summary: "查看评测批次状态", next: "hoox eval results <suiteId>" },
+  "eval batches": {
+    summary: "翻查历史批次",
+    next: "hoox eval results <suiteId> --query batchIds=a,b",
+  },
+  "eval results": {
+    summary: "查看逐题结果矩阵",
+    next: "对失败的题用 hoox eval trace <suiteId> <batchId> <caseId> -o trace.json",
+  },
+  "eval case": {
+    summary: "读取一条用例的回复与断言结果",
+    next: "hoox eval trace 取完整轨迹。",
+  },
+  "eval trace": {
+    summary: "导出一条评测用例的详情与完整轨迹到文件",
+    next: "按 trace 修改 Agent，追加草稿后复跑。",
+  },
+  "eval cancel": { summary: "取消评测批次" },
+  "runs list": { summary: "按条件查找本空间的运行", next: "hoox runs trace <tenantId> <runId>" },
+  "runs get": { summary: "查看运行状态与 Attempt", next: "hoox runs trace 导出全部内容。" },
+  "runs content": { summary: "读取一个 Attempt 的正文时间线" },
+  "runs trajectory": {
+    summary: "读取一页原始轨迹事件",
+    next: "要完整内容直接用 hoox runs trace。",
+  },
+  "runs trace": {
+    summary: "把运行的输入、回复、全部 Attempt 与完整轨迹写到文件",
+    next: "检查文件里的 complete 与 gaps，再决定改哪里。",
+  },
+  "user-runs list": {
+    summary: "查找用户端真实运行",
+    next: "hoox user-runs trace <tenantId> <runId>",
+  },
+  "user-runs get": { summary: "查看用户端运行状态", next: "hoox user-runs trace" },
+  "user-runs content": { summary: "读取用户端运行的正文时间线" },
+  "user-runs trajectory": { summary: "读取用户端运行的一页原始轨迹事件" },
+  "user-runs trace": {
+    summary: "把用户端运行的完整内容写到文件",
+    next: "文件含真实用户对话，只在本机使用。",
+  },
+  "user-screening preview": {
+    summary: "预检用户端运行筛查",
+    fields: "每批单一租户、最多 50 条。",
+    next: "hoox user-screening start",
+  },
+  "user-screening start": {
+    summary: "筛查用户端运行",
+    next: "hoox user-screening status <tenantId> <batchId> --wait",
+  },
+  "user-screening status": {
+    summary: "查看用户端筛查批次状态",
+    next: "hoox user-screening results <tenantId> <batchId>",
+  },
+  "user-screening results": {
+    summary: "读取用户端筛查结果与判定方式",
+    next: "对有问题的条目用 hoox user-runs trace。",
+  },
+  "screening preview": {
+    summary: "预检运行筛查的样本与费用",
+    fields: screeningScope,
+    next: "hoox screening start",
+  },
+  "screening start": {
+    summary: "筛查已结束的运行记录",
+    fields: screeningScope,
+    next: "hoox screening status <tenantId> <batchId> --wait",
+  },
+  "screening status": {
+    summary: "查看筛查批次状态",
+    next: "hoox screening results <tenantId> <batchId>",
+  },
+  "screening results": {
+    summary: "读取筛查结果与判定方式",
+    fields: "screening.source：decision 为 Decision API，rule 为规则筛查，manual 为人工。",
+    next: "对有问题的条目用 hoox runs trace，改 Agent 后把该场景加进评测集。",
+  },
+  "screening trends": { summary: "按版本查看筛查覆盖率与问题趋势" },
+  "screening cancel": { summary: "取消筛查批次" },
+};
+
+export const builtinDocs: Readonly<Record<string, string>> = {
+  login: "登录后台，浏览器里确认授权范围",
+  use: "在已登录的后台之间切换",
+  validate: "校验 Agent YAML；--remote 需要 agent-config:read",
+  push: "把 Agent YAML 上传为草稿（不发布）；需要 agent-config:write。下一步 hoox playground start",
+  pull: "导出 Agent 为 YAML；需要 agent-config:read",
+};

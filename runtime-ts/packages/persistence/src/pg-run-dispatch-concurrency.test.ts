@@ -96,9 +96,7 @@ describe("PostgreSQL Run dispatch 用户并发占槽", () => {
     expect(selection?.sql).toContain(
       "ORDER BY CASE WHEN (outbox.state='claimed' AND outbox.lease_expires_at < clock_timestamp())",
     );
-    expect(selection?.sql).toContain(
-      "COALESCE(active.active_run_count,0),outbox.next_attempt_at,outbox.created_at",
-    );
+    expect(selection?.sql).toContain("GREATEST(outbox.next_attempt_at,");
     expect(selection?.sql).toContain("AND NOT EXISTS (");
     expect(selection?.sql).toContain("active_attempt.thread_id=outbox.thread_id");
     expect(selection?.sql).toContain("FOR UPDATE OF outbox SKIP LOCKED");

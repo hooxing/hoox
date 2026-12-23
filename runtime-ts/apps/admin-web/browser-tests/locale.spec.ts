@@ -1052,9 +1052,14 @@ test.describe("Admin trim batch 4", () => {
         await expect(card).toHaveCount(0);
         await platform.click();
         await expect(sidebar.locator(".ant-menu-sub > .ant-menu-item")).toHaveCount(5);
-        await sidebar
-          .getByRole("menuitem", { name: zh ? "运营" : "Operations", exact: true })
-          .click();
+        const operations = sidebar.getByRole("menuitem", {
+          name: zh ? "运营" : "Operations",
+          exact: true,
+        });
+        await operations.focus();
+        await expect(operations).toBeFocused();
+        await operations.press("Enter");
+        await expect(page).toHaveURL(/\/operations$/u);
         await expect(
           page.getByRole("navigation", { name: zh ? "运营" : "Operations" }),
         ).toBeVisible();

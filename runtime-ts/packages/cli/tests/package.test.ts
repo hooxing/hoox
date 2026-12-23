@@ -16,6 +16,9 @@ describe("hoox 发布产物", () => {
       const result = await execute(process.execPath, [executable, "--help"], { cwd: directory });
       expect(result.stdout).toContain("hoox validate");
       expect(result.stderr).toBe("");
+      const version = await execute(process.execPath, [executable, "--version"], {
+        cwd: directory,
+      });
       const source = join(directory, "invalid.yaml");
       await writeFile(source, "schemaVersion: 2\n");
       const rejected = await execute(process.execPath, [executable, "validate", source, "--json"], {
@@ -30,15 +33,17 @@ describe("hoox 发布产物", () => {
       const manifest = JSON.parse(
         await readFile(new URL("../dist/package.json", import.meta.url), "utf8"),
       );
-      expect(manifest).toMatchObject({ name: "@hoox/cli", bin: { hoox: "hoox.js" } });
+      expect(manifest).toMatchObject({ name: "@hooxing/hoox-cli", bin: { hoox: "hoox.js" } });
+      expect(version.stdout).toBe(`${manifest.version}\n`);
+      expect(version.stderr).toBe("");
       expect(manifest).toMatchObject({
         repository: { directory: "runtime-ts/packages/cli" },
         publishConfig: { access: "public" },
       });
       expect(manifest.dependencies).toBeUndefined();
-      expect(await readFile(new URL("../dist/README.md", import.meta.url), "utf8")).toContain(
-        "hoox login",
-      );
+      const readme = await readFile(new URL("../dist/README.md", import.meta.url), "utf8");
+      expect(readme).toContain(`npm install -g ${manifest.name}`);
+      expect(readme).toContain("hoox login");
       const licenses = await readFile(
         new URL("../dist/THIRD_PARTY_LICENSES", import.meta.url),
         "utf8",
@@ -52,6 +57,10 @@ describe("hoox 发布产物", () => {
       expect(manifest.files).toContain("LICENSE");
       expect(await readFile(new URL("../dist/LICENSE", import.meta.url), "utf8")).toContain(
         "Apache License",
+      );
+      expect(manifest.files).toContain("NOTICE");
+      expect(await readFile(new URL("../dist/NOTICE", import.meta.url), "utf8")).toContain(
+        "Hoox contributors",
       );
     } finally {
       await rm(directory, { recursive: true, force: true });

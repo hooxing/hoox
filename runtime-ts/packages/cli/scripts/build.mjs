@@ -1,6 +1,7 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
+const manifest = JSON.parse(await readFile("package.json", "utf8"));
 await build({
   entryPoints: ["src/bin.ts"],
   outfile: "dist/hoox.js",
@@ -9,6 +10,7 @@ await build({
   format: "esm",
   target: "node20",
   sourcemap: true,
+  define: { HOOX_CLI_VERSION: JSON.stringify(manifest.version) },
   banner: {
     js: 'import { createRequire as createBundleRequire } from "node:module"; const require = createBundleRequire(import.meta.url);',
   },
@@ -28,7 +30,7 @@ await writeFile(
   await readFile(new URL("../../../../LICENSE", import.meta.url), "utf8"),
 );
 await writeFile("dist/README.md", await readFile("README.md", "utf8"));
-const manifest = JSON.parse(await readFile("package.json", "utf8"));
+await writeFile("dist/NOTICE", await readFile("NOTICE", "utf8"));
 const { repository, bugs } = JSON.parse(
   await readFile(new URL("../../../../package.json", import.meta.url), "utf8"),
 );
@@ -36,7 +38,7 @@ await writeFile(
   "dist/package.json",
   `${JSON.stringify(
     {
-      name: manifest.name,
+      name: "@hooxing/hoox-cli",
       version: manifest.version,
       description: manifest.description,
       license: manifest.license,
@@ -46,7 +48,7 @@ await writeFile(
       homepage: "https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md",
       bugs,
       bin: { hoox: "hoox.js" },
-      files: ["hoox.js", "hoox.js.map", "LICENSE", "THIRD_PARTY_LICENSES"],
+      files: ["hoox.js", "hoox.js.map", "LICENSE", "NOTICE", "THIRD_PARTY_LICENSES"],
       publishConfig: { access: "public" },
     },
     null,

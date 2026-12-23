@@ -3024,6 +3024,14 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           await scrubReplayAudit(`eval_review_before_reservation_${suffix}`);
         return async () => {
           sent++;
+          const reservation = await administrator.query<{ lease_extended: boolean }>(
+            `SELECT j.lease_until>a.created_at+interval '75 seconds' AS lease_extended
+               FROM "${schema}".agent_evaluation_model_review_attempts a
+               JOIN "${schema}".agent_evaluation_case_jobs j USING(evaluation_run_id,case_id)
+              WHERE a.evaluation_run_id=$1`,
+            [`eval_review_${mode}_${suffix}`],
+          );
+          expect(reservation.rows).toEqual([{ lease_extended: true }]);
           return { score: 0.95, reason: reviewReason, inputTokens: 20, outputTokens: 8 };
         };
       },
@@ -3048,8 +3056,31 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       await driver.process(lease);
       const detail = await repo.readRun(admin2UserId, "agent_default", id);
       if (mode !== "valid") {
+        const expectedBatch = {
+          status: "completed",
+          unknownCases: 1,
+          failedCases: 0,
+          passRate: null,
+        };
+        expect(detail?.run).toMatchObject(expectedBatch);
+        expect(await repo.getBatch(admin1UserId, suiteId, id)).toMatchObject(expectedBatch);
         expect(detail?.results[0]).toMatchObject({ outcome: "unknown" });
         expect(sent).toBe(1);
+        // 历史批次仍可按已完成筛选，套件摘要保留空通过率。
+        await administrator.query(
+          `UPDATE "${schema}".agent_evaluation_runs SET status='failed' WHERE id=$1`,
+          [id],
+        );
+        expect(
+          await repo.listBatches(admin1UserId, suiteId, { status: "completed" }),
+        ).toMatchObject({
+          items: expect.arrayContaining([
+            expect.objectContaining({ batchId: id, ...expectedBatch }),
+          ]),
+        });
+        expect(await repo.independent.getSuite(admin1UserId, suiteId)).toMatchObject({
+          recentBatch: { batchId: id, status: "completed", passRate: null },
+        });
         continue;
       }
       expect(detail?.results[0]).toMatchObject({

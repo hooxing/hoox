@@ -83,15 +83,8 @@ describe("projectInternalTrajectory", () => {
         type: "message_update",
         assistantMessageEvent: {
           type: "text_delta",
+          contentIndex: 1,
           delta: "完成",
-          partial: {
-            role: "assistant",
-            responseId: "chatcmpl-1",
-            content: [
-              { type: "thinking", thinking: "先读取" },
-              { type: "text", text: "完成" },
-            ],
-          },
         },
       }),
       event(8, 50, "message_end", {
@@ -153,6 +146,19 @@ describe("projectInternalTrajectory", () => {
         },
       },
     });
+  });
+
+  it("旧快照在缺少消息结束事件时仍可显示已记录的正文", () => {
+    const projection = projectInternalTrajectory([
+      event(1, 10, "message_update", {
+        assistantMessageEvent: {
+          type: "text_delta",
+          delta: "旧正文",
+          partial: { role: "assistant", content: [{ type: "text", text: "旧正文" }] },
+        },
+      }),
+    ]);
+    expect(projection.records[0]?.summary).toBe("旧正文");
   });
 
   it("将工具 start、update、end 聚合为一个记录并保留完整结果", () => {

@@ -35,6 +35,99 @@ describe("snapshotInternalTrajectoryValue", () => {
 });
 
 describe("InternalTrajectoryAttemptRecorder", () => {
+  it("仅在消息结束保留完整助手内容，保留流式增量及边界语义", async () => {
+    const persist = vi.fn(async (_record: InternalTrajectoryDiagnosticRecord) => undefined);
+    const recorder = new InternalTrajectoryAttemptRecorder(
+      { tenantId: "tenant_1", threadId: "thread_1", runId: "run_1", attemptId: "attempt_1" },
+      { persist, knownSecrets: ["sample-private-value"] },
+    );
+    const message = {
+      role: "assistant",
+      responseId: "response_1",
+      content: [{ type: "text", text: "完整正文" }],
+    };
+    recorder.record("pi", "message_start", { type: "message_start", message });
+    recorder.record("pi", "message_update", {
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "thinking_delta",
+        contentIndex: 0,
+        delta: "sample-private-value",
+        partial: message,
+      },
+    });
+    recorder.record("pi", "message_update", {
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "toolcall_delta",
+        contentIndex: 2,
+        delta: "bare-secret-value",
+        partial: { content: [{ type: "toolCall", arguments: { apiKey: "bare-secret-value" } }] },
+      },
+    });
+    recorder.record("pi", "message_update", {
+      type: "message_update",
+      message,
+      assistantMessageEvent: {
+        type: "text_end",
+        contentIndex: 1,
+        content: "完整正文",
+        partial: message,
+      },
+    });
+    recorder.record("pi", "message_end", { type: "message_end", message });
+    recorder.record("pi", "turn_end", { type: "turn_end", message, toolResults: [] });
+    recorder.record("pi", "agent_end", { type: "agent_end", messages: [message] });
+    await recorder.drain();
+
+    const snapshots = persist.mock.calls.map(([record]) => record.event.event);
+    expect(snapshots).toEqual([
+      { type: "message_start", message: { role: "assistant", responseId: "response_1" } },
+      {
+        type: "message_update",
+        assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "[REDACTED]" },
+      },
+      {
+        type: "message_update",
+        assistantMessageEvent: { type: "toolcall_delta", contentIndex: 2, delta: "[REDACTED]" },
+      },
+      { type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: 1 } },
+      { type: "message_end", message },
+      { type: "turn_end", toolResultCount: 0 },
+      { type: "agent_end", messageCount: 1 },
+    ]);
+  });
+
+  it("流式突发耗尽增量容量时仍保留消息与工具边界", async () => {
+    const persist = vi.fn(async (_record: InternalTrajectoryDiagnosticRecord) => undefined);
+    const onFailure = vi.fn();
+    const recorder = new InternalTrajectoryAttemptRecorder(
+      { tenantId: "tenant_1", threadId: "thread_1", runId: "run_1", attemptId: "attempt_1" },
+      { persist, onFailure },
+      undefined,
+      { queueLimit: 12 },
+    );
+    for (let i = 0; i < 12; i++) {
+      recorder.record("pi", "message_update", {
+        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "字" },
+      });
+    }
+    recorder.record("pi", "message_end", { message: { role: "assistant" } });
+    recorder.record("pi", "tool_execution_start", { toolCallId: "call", toolName: "read" });
+    recorder.record("pi", "tool_execution_end", { toolCallId: "call", toolName: "read" });
+    await recorder.drain();
+
+    const events = persist.mock.calls.map(([record]) => record.event);
+    expect(events.slice(-3).map(({ sequence, type }) => [sequence, type])).toEqual([
+      [13, "message_end"],
+      [14, "tool_execution_start"],
+      [15, "tool_execution_end"],
+    ]);
+    expect(onFailure.mock.calls.map(([failure]) => failure.sequence)).toEqual([10, 11, 12]);
+  });
+
   it("按接收顺序分配精确时间和独立 sequence", async () => {
     const records: InternalTrajectoryDiagnosticRecord[] = [];
     const diagnostics: InternalTrajectoryDiagnosticsPort = {

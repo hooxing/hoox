@@ -182,7 +182,7 @@ const BatchHeadline = Type.Object(
     target: BatchTarget,
     createdAt: IsoTimestampSchema,
     status: EvaluationRunStatusSchema,
-    passRate: Rate,
+    passRate: nullable(Rate),
   },
   strict,
 );

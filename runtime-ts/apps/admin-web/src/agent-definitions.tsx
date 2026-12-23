@@ -2331,13 +2331,15 @@ function AgentHistory({
                       )
                     : ""}
                   {canManage && latestDraftBatch
-                    ? t(
-                        "recentEvaluation",
-                        latestDraftBatch.suiteName,
-                        latestDraftBatch.passedCases,
-                        latestDraftBatch.totalCases,
-                        formatPassRate(latestDraftBatch.passRate),
-                      )
+                    ? latestDraftBatch.passRate === null
+                      ? ` · ${t("evaluationNoVerdicts", latestDraftBatch.suiteName)}`
+                      : t(
+                          "recentEvaluation",
+                          latestDraftBatch.suiteName,
+                          latestDraftBatch.passedCases,
+                          latestDraftBatch.passedCases + latestDraftBatch.failedCases,
+                          formatPassRate(latestDraftBatch.passRate),
+                        )
                     : canManage
                       ? t("evaluateBeforePublish")
                       : ""}

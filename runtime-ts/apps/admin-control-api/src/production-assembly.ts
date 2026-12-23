@@ -357,6 +357,7 @@ async function assembleRealService(
     await app.listen({ host: configuration.listenHost, port: configuration.listenPort });
     const listeningApp = app;
     const pollMs = configuration.evaluationPollMs ?? 1000;
+    const evaluationConcurrency = configuration.evaluationGlobalConcurrency ?? 8;
     const stopScreening = startRunScreeningLoop(runScreening);
     const stopLoop = startEvaluationLoop(
       new PgEvaluationDriver(
@@ -365,7 +366,7 @@ async function assembleRealService(
         (user, tenant, run, deadline) => explorer.evaluationEvidence(user, tenant, run, deadline),
         {
           pollMs,
-          globalLimit: configuration.evaluationGlobalConcurrency ?? 8,
+          globalLimit: evaluationConcurrency,
           leaseMs: 30000,
           onArgumentRetentionIssue: (issue) => console.warn("评测参数留存清理未完成", { issue }),
         },
@@ -399,6 +400,7 @@ async function assembleRealService(
         () => evaluations.cleanupReleasedAttachments(),
       ),
       pollMs,
+      Math.min(evaluationConcurrency, 8),
     );
     return Object.freeze({
       stopAccepting: async () => {

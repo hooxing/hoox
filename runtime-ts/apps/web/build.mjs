@@ -46,7 +46,28 @@ await build({
       },
     },
   },
-  plugins: [landingHtml({ origin, links })],
+  plugins: [
+    landingHtml({ origin, links }),
+    {
+      // 首页脚本由入口动态加载。提前声明，慢网上不必等入口执行完再多一次往返，也不会排在影片后面。
+      name: "hoox-landing-modulepreload",
+      transformIndexHtml: {
+        order: "post",
+        handler(html, { bundle }) {
+          if (!html.includes('data-surface="landing"')) return;
+          const page = Object.values(bundle).find(
+            (chunk) =>
+              chunk.type === "chunk" && chunk.facadeModuleId?.endsWith("/src/landing/page.js"),
+          );
+          return [page.fileName, ...page.imports].map((name) => ({
+            tag: "link",
+            attrs: { rel: "modulepreload", crossorigin: true, href: `/${name}` },
+            injectTo: "head",
+          }));
+        },
+      },
+    },
+  ],
 });
 
 // 各展示入口在所属应用中装配真实组件，独立构建以免改变工作台或后台的产品分包。

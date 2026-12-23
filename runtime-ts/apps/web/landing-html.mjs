@@ -21,7 +21,7 @@ export function renderLandingBody(locale, { privacyUrl, termsUrl } = {}) {
           if (tag) {
             return tag
               .replace(
-                /(aria-label|data-preview-title|title)="([^"]+)"/gu,
+                /(aria-label|data-preview-title|title|alt)="([^"]+)"/gu,
                 (_attr, name, value) => `${name}="${escapeHtml(copy[value] ?? value)}"`,
               )
               .replace(

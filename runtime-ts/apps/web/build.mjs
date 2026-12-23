@@ -109,15 +109,21 @@ for (const [appRoot, entries] of [
   });
 }
 
+// 免登录示例后台：真实后台组件装配内置示例数据，输出到 dist/admin-demo。
+await build({ configFile: join(adminRoot, "vite.demo-admin.config.ts") });
+
 // 三维模型、脚本和样式另存 .br 副本，静态服务直接发送，不在请求时压缩。
-const assets = join(outDir, "assets");
 await Promise.all(
-  (await readdir(assets))
-    .filter((name) => /\.(?:css|glb|js|mjs)$/u.test(name))
-    .map(async (name) => {
-      const path = join(assets, name);
-      await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));
-    }),
+  [join(outDir, "assets"), join(outDir, "admin-demo/assets")].map(async (assets) =>
+    Promise.all(
+      (await readdir(assets))
+        .filter((name) => /\.(?:css|glb|js|mjs)$/u.test(name))
+        .map(async (name) => {
+          const path = join(assets, name);
+          await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));
+        }),
+    ),
+  ),
 );
 
 const licenses = join(outDir, "licenses");

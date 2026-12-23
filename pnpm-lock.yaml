@@ -390,6 +390,9 @@ importers:
       '@hoox/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@hoox/trajectory':
+        specifier: workspace:*
+        version: link:../../packages/trajectory
       '@hoox/ui-theme':
         specifier: workspace:*
         version: link:../../packages/ui-theme

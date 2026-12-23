@@ -19,11 +19,12 @@ const smooth = (a, b, x) => {
 const deviceDpr = () => Math.min(2, globalThis.devicePixelRatio || 1);
 
 /**
+ * model 是模型字节的 Promise：渲染器和环境贴图在下载期间就能准备好。
  * frame() 返回终态马的位置：x 中心像素、ground 最低蹄底像素、height 马高像素、
  * lead 转弯开始时比终态再靠左多少像素、from 从第几秒开始播（跳过马还没入画的空白）。
  * 画布可以比马大得多，入场段因此能从画布边缘冲进来。
  */
-export async function createHorse({ canvas, url, frame, dolly, onChange }) {
+export async function createHorse({ canvas, model, frame, dolly, onChange }) {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -46,7 +47,7 @@ export async function createHorse({ canvas, url, frame, dolly, onChange }) {
   floor.receiveShadow = true;
   scene.add(floor);
 
-  const gltf = await new GLTFLoader().loadAsync(url);
+  const gltf = await new GLTFLoader().parseAsync(await model, "");
   tune(gltf.scene);
   scene.add(gltf.scene);
   const torso = gltf.scene.getObjectByName("torso");

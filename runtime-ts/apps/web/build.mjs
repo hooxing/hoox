@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,11 @@ await build({
         index: join(root, "index.html"),
         en: join(root, "en/index.html"),
         workspace: join(root, "workspace.html"),
+      },
+      output: {
+        // Cloudflare 默认按扩展名缓存，不含 .glb；改名后访客才能从边缘节点取模型，不必每次回源。
+        assetFileNames: ({ names }) =>
+          names[0]?.endsWith(".glb") ? "assets/[name]-[hash].bin" : "assets/[name]-[hash][extname]",
       },
     },
   },
@@ -117,7 +122,7 @@ await Promise.all(
   [join(outDir, "assets"), join(outDir, "admin-demo/assets")].map(async (assets) =>
     Promise.all(
       (await readdir(assets))
-        .filter((name) => /\.(?:css|glb|js|mjs)$/u.test(name))
+        .filter((name) => /\.(?:bin|css|js|mjs)$/u.test(name))
         .map(async (name) => {
           const path = join(assets, name);
           await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));

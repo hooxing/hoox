@@ -1,7 +1,9 @@
-// 首屏机械马：文字先显示，播放器和模型随后加载。减少动态效果、没有 WebGL、加载失败或上下文丢失时放终态静图。
+// 首屏机械马：文字先显示，播放器和模型同时下载；一时没准备好就先放终态静图，准备好后静图淡出、马跑入。
+// 减少动态效果、没有 WebGL、加载失败或上下文丢失时一直放静图。
 import { onLocaleChange, tr } from "../locale.js";
 import modelUrl from "./horse.glb?url";
 import stillUrl from "./still.webp?url";
+import smallUrl from "./still-small.webp?url";
 
 const canvas = document.querySelector(".horse");
 const ride = canvas.parentElement;
@@ -36,6 +38,12 @@ const STILL = { width: 1200, height: 1300, x: 600, ground: 1180, horse: 1000 };
 /** 马高占首屏高的上限和下限。 */
 const TARGET = 0.72;
 const FLOOR = 0.24;
+/** 毫秒：等多久先放静图；文件已经到齐时再多等多久；等多久就不再自动起跑；静图至少停留多久；淡入淡出时长。 */
+const WAIT = 1000;
+const GRACE = 700;
+const LATE = 8000;
+const HOLD = 600;
+const FADE = 300;
 
 let horse;
 let loading = false;
@@ -43,6 +51,10 @@ let broken = false;
 let visible = false;
 let wanted = true;
 let spot;
+let shownAt = 0;
+let fade;
+let leaving = false;
+let arrived = false;
 
 function drawSun() {
   const lines = document.querySelector(".lines");
@@ -160,18 +172,35 @@ function layout() {
   );
 }
 
+/** 正在播放，或者准备好就会播放。 */
+const active = () => (horse ? horse.playing || leaving : wanted);
+
 function label() {
-  const on = horse ? horse.playing : wanted;
+  const on = active();
   icon.setAttribute("d", on ? "M2 1h3v10H2zM7 1h3v10H7z" : "M3 1l8 5-8 5z");
   button.setAttribute("aria-label", tr(on ? "暂停动画" : "播放动画"));
   still.alt = canvas.getAttribute("aria-label");
 }
 
+/** 一直放静图，或者换回画布。 */
 function showStill(on) {
+  fade?.cancel();
   ride.classList.toggle("is-still", on);
-  ride.classList.toggle("is-live", !on && Boolean(horse));
+  ride.classList.toggle("is-live", !on);
   if (on) {
-    still.src = stillUrl;
+    if (still.src) {
+      // 占位的小图已经在画面里，大图解码后再替换
+      const large = new Image();
+      large.src = stillUrl;
+      large.decode().then(
+        () => {
+          still.src = stillUrl;
+        },
+        () => undefined,
+      );
+    } else {
+      still.src = stillUrl;
+    }
     ride.append(still);
   } else {
     still.remove();
@@ -179,10 +208,46 @@ function showStill(on) {
   layout();
 }
 
+/** 加载期间的占位静图，播放按钮保持可用。 */
+async function showPlaceholder() {
+  await still.decode().catch(() => undefined);
+  if (horse || broken || still.isConnected || !still.naturalWidth) return;
+  ride.append(still);
+  layout();
+  shownAt = performance.now();
+  fade = still.animate([{ opacity: 0 }, {}], { duration: FADE, easing: "ease-out" });
+}
+
+/** 静图完全淡出后马才入画，画面里不会同时有两匹。 */
+async function leavePlaceholder() {
+  if (leaving) return;
+  leaving = true;
+  label();
+  try {
+    await new Promise((done) => setTimeout(done, Math.max(0, shownAt + HOLD - performance.now())));
+    if (ride.classList.contains("is-still")) return;
+    fade = still.animate([{}, { opacity: 0 }], {
+      duration: FADE,
+      easing: "ease-in",
+      fill: "forwards",
+    });
+    await fade.finished;
+    if (wanted) showStill(false);
+    else fade.cancel();
+  } catch {
+    // 淡出途中改为一直放静图时，动画被取消
+  } finally {
+    leaving = false;
+    label();
+    sync();
+  }
+}
+
 function sync() {
   if (!horse || horse.ended) return;
-  if (visible && !document.hidden && wanted && !broken && !reduced.matches) horse.play();
-  else horse.pause();
+  if (!visible || document.hidden || !wanted || broken || reduced.matches) horse.pause();
+  else if (still.isConnected) void leavePlaceholder();
+  else horse.play();
 }
 
 function fail(error) {
@@ -192,33 +257,57 @@ function fail(error) {
   showStill(true);
 }
 
-/** 等首屏文字用上最终字体并绘制一帧，再占用网络和主线程。 */
-async function afterText() {
-  await document.fonts?.ready;
-  await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+
+async function fetchModel() {
+  // 静图和播放器优先，模型用剩下的带宽
+  const response = await fetch(modelUrl, { priority: "low" });
+  if (!response.ok) throw new Error(`模型加载失败：${response.status}`);
+  return response.arrayBuffer();
 }
 
 async function load() {
   loading = true;
   try {
-    await afterText();
-    // 带锚点打开时首屏可能已经滚走，等它再次进入视口再加载
-    if (!visible || reduced.matches) {
-      loading = false;
-      return;
-    }
     if (!document.createElement("canvas").getContext("webgl2")) throw new Error("没有 WebGL 2");
-    const { createHorse } = await import("./player.js");
+    if (!still.src) still.src = smallUrl;
+    // 后台标签页没有画面，从第一帧开始计时
+    await nextFrame();
+    setTimeout(() => {
+      // 只差编译着色器时马上就能跑，放静图反而更慢
+      if (arrived) setTimeout(() => void showPlaceholder(), GRACE);
+      else void showPlaceholder();
+    }, WAIT);
+    setTimeout(() => {
+      if (horse) return;
+      wanted = false;
+      label();
+    }, LATE);
+    // 首屏文字用上最终字体后，再占用带宽和主线程
+    await document.fonts?.ready;
+    const model = fetchModel();
+    const player = import("./player.js");
+    Promise.all([model, player]).then(
+      () => {
+        arrived = true;
+      },
+      // 失败由下面的 await 处理；两者都失败时只报告一次
+      () => undefined,
+    );
+    await nextFrame();
+    const { createHorse } = await player;
     canvas.addEventListener("webglcontextlost", () => fail(new Error("WebGL 上下文丢失")));
     horse = await createHorse({
       canvas,
-      url: modelUrl,
+      model,
       frame: () => spot,
       dolly: innerWidth > 760 ? 1 : 0.4,
       onChange: label,
     });
     if (broken) return;
-    showStill(reduced.matches);
+    if (reduced.matches || !still.isConnected) showStill(reduced.matches);
+    else layout();
+    label();
     sync();
   } catch (error) {
     if (!broken) fail(error);
@@ -227,7 +316,9 @@ async function load() {
 
 function update() {
   if (!broken) {
-    showStill(reduced.matches);
+    if (reduced.matches || horse) showStill(reduced.matches);
+    // 还在加载时，已有的静图留作占位
+    else ride.classList.remove("is-still");
     // 运行中切换「减少动态效果」不重播，直接停在终态
     if (horse) horse.finish();
   }
@@ -238,10 +329,10 @@ drawSun();
 label();
 update();
 button.addEventListener("click", () => {
-  wanted = horse ? !horse.playing : !wanted;
-  if (!horse) label();
-  else if (wanted) horse.play();
-  else horse.pause();
+  wanted = !active();
+  label();
+  if (wanted && horse?.ended) horse.play();
+  else sync();
 });
 onLocaleChange(() => {
   label();

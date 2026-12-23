@@ -515,6 +515,8 @@ export const en = {
   executionAndMemory: "Execution and memory",
   toolsAndSkillsArrow: "Tools and skills →",
   welcomeMessage: "Welcome message",
+  welcomeMessageApiOnlyHint:
+    "For custom UIs integrated via the API; not shown in the Hoox user app",
   suggestedQuestionsLimits: "Suggested questions (up to 12, each ≤ 500 bytes)",
   noSuggestedQuestions: "No suggested questions yet.",
   suggestedQuestionPlaceholder2: "Enter a sample question users can start with one click",

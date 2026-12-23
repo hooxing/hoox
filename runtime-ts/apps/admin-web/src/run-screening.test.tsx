@@ -556,4 +556,47 @@ describe("运行筛查管理后台前端", () => {
     expect(drawer?.textContent).toContain("9,100 input tokens, 1 retry");
     expect(drawer?.textContent).toContain("A tool call failed at event #3");
   });
+
+  it("运行筛查列表在空间尚未加载完时保持加载态，不闪现空列表提示", async () => {
+    let resolveTenants!: (
+      value: readonly {
+        readonly tenantId: string;
+        readonly kind: "personal" | "team";
+        readonly displayName: string;
+        readonly isDefault: boolean;
+      }[],
+    ) => void;
+    const pendingTenants = new Promise<
+      readonly {
+        readonly tenantId: string;
+        readonly kind: "personal" | "team";
+        readonly displayName: string;
+        readonly isDefault: boolean;
+      }[]
+    >((resolve) => {
+      resolveTenants = resolve;
+    });
+    const mocks = createMocks();
+    mocks.tenantApi.listTenants = vi.fn(() => pendingTenants);
+    const root = renderApp("/evaluations/screening", mocks);
+    await settle();
+
+    expect(root.querySelector('[aria-label="正在读取…"]')).not.toBeNull();
+    expect(root.textContent).not.toContain("当前空间暂无运行筛查记录");
+
+    await act(async () => {
+      resolveTenants([
+        {
+          tenantId: "tenant_east_ops",
+          kind: "personal",
+          displayName: "华东单车运营空间",
+          isDefault: true,
+        },
+      ]);
+    });
+    await settle();
+
+    expect(root.textContent).toContain("华东单车运营空间");
+    expect(root.textContent).toContain("华东单车调度助手");
+  });
 });

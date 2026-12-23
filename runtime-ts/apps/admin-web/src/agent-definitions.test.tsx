@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import type {
   AdminUserApp,
   AgentDefinitionDto,
@@ -776,6 +777,11 @@ describe("后台 Agent 管理", () => {
     expect(advanced?.open).toBe(false);
     expect(welcomeField.closest("details")).toBe(advanced);
     expect(welcomeField.value).toBe(welcomeMessage);
+    const welcomeHintId = welcomeField.getAttribute("aria-describedby");
+    if (!welcomeHintId) throw new Error("缺少欢迎语说明关联");
+    expect(document.getElementById(welcomeHintId)?.textContent).toBe(
+      "供通过 API 接入的自建界面使用，Hoox 用户端不显示",
+    );
     enter(field<HTMLInputElement>(page, "显示名称（必填）"), "入库单助手");
     act(() => button(page, "保存新草稿").click());
     await settle();
@@ -4489,5 +4495,56 @@ describe("已撤销 Agent 的独立恢复", () => {
         builtinTools: expect.arrayContaining(["read", "exec_command", "skill"]),
       }),
     );
+  });
+
+  it("英文界面展示欢迎语 API 专用说明，且列表摘要在版本号与链接间保留空格", async () => {
+    const editor = render(
+      <UiLocaleProvider initialLocale="en">
+        <AgentDefinitionEditor
+          initial={current.content}
+          builtinToolLimit={[]}
+          pinnedModelOptions={[]}
+          saving={false}
+          onSave={vi.fn(async () => undefined)}
+          onCancel={vi.fn()}
+        />
+      </UiLocaleProvider>,
+    );
+    const welcomeField = field<HTMLTextAreaElement>(editor, "Welcome message");
+    const welcomeHintId = welcomeField.getAttribute("aria-describedby");
+    if (!welcomeHintId) throw new Error("Missing welcome message hint association");
+    expect(document.getElementById(welcomeHintId)?.textContent).toBe(
+      "For custom UIs integrated via the API; not shown in the Hoox user app",
+    );
+
+    const api = fixture(true);
+    const listPage = render(
+      <UiLocaleProvider initialLocale="en">
+        <AgentDefinitionsPage
+          api={api}
+          destination={{ kind: "list" }}
+          userAppSettings={{
+            enabled: true,
+            boundAgentDefinitionId: definition.id,
+            generation: 1,
+            agent: {
+              id: definition.id,
+              displayName: "Operations review assistant",
+              currentRevision: 3,
+              status: "published",
+            },
+          }}
+          onOpenUserAppSettings={vi.fn()}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </UiLocaleProvider>,
+    );
+    await settle();
+    const headingText = listPage.querySelector(".agent-list-heading")?.textContent ?? "";
+    expect(headingText).toContain(
+      "User app is connected to Operations review assistant (version 3) Open user app User app settings",
+    );
+    expect(headingText).not.toContain("(version 3)Open user app");
   });
 });

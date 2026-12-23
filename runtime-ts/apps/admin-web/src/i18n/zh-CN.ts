@@ -438,6 +438,7 @@ export const zhCN = {
   executionAndMemory: "执行与记忆",
   toolsAndSkillsArrow: "工具与 Skill →",
   welcomeMessage: "欢迎语",
+  welcomeMessageApiOnlyHint: "供通过 API 接入的自建界面使用，Hoox 用户端不显示",
   suggestedQuestionsLimits: "建议问题（最多 12 条，每条 ≤ 500 字节）",
   noSuggestedQuestions: "尚未配置建议问题。",
   suggestedQuestionPlaceholder2: "输入终端用户可一键发起的示例问题",

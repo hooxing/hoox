@@ -126,6 +126,7 @@ export function RunScreeningListPage({
   const [agentOptions, setAgentOptions] = useState<readonly ScreeningAgentOption[]>([]);
   const [settings, setSettings] = useState<RunScreeningSettings>();
   const [batches, setBatches] = useState<readonly RunScreeningBatch[]>([]);
+  const [tenantsLoading, setTenantsLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -139,19 +140,23 @@ export function RunScreeningListPage({
     void Promise.all([
       tenantApi.listTenants().catch(() => [] as readonly IntegrationTenantDto[]),
       agentApi.listAgentDefinitions().catch(() => ({ items: [] })),
-    ]).then(([tenantItems, defs]) => {
-      if (!active) return;
-      setTenants(tenantItems);
-      const preferred =
-        tenantItems.find((item) => item.isDefault)?.tenantId ?? tenantItems[0]?.tenantId;
-      setTenantId((current) => current ?? preferred);
-      setAgentOptions(
-        defs.items.map(({ definition, revision }) => ({
-          id: definition.id,
-          name: revision?.displayName?.trim() || t("agentNameUnavailable"),
-        })),
-      );
-    });
+    ])
+      .then(([tenantItems, defs]) => {
+        if (!active) return;
+        setTenants(tenantItems);
+        const preferred =
+          tenantItems.find((item) => item.isDefault)?.tenantId ?? tenantItems[0]?.tenantId;
+        setTenantId((current) => current ?? preferred);
+        setAgentOptions(
+          defs.items.map(({ definition, revision }) => ({
+            id: definition.id,
+            name: revision?.displayName?.trim() || t("agentNameUnavailable"),
+          })),
+        );
+      })
+      .finally(() => {
+        if (active) setTenantsLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -183,12 +188,13 @@ export function RunScreeningListPage({
   );
 
   useEffect(() => {
+    if (tenantsLoading) return;
     if (!tenantId) {
       setLoading(false);
       return;
     }
     void loadWorkspaceData(tenantId);
-  }, [loadWorkspaceData, tenantId]);
+  }, [loadWorkspaceData, tenantId, tenantsLoading]);
 
   const hasActiveBatch = batches.some(
     (batch) => batch.status === "queued" || batch.status === "running",
@@ -325,9 +331,9 @@ export function RunScreeningListPage({
         />
       )}
       <section className="eval-redesign-panel" hidden={activeView !== "batches"}>
-        {loading && batches.length === 0 ? (
+        {(tenantsLoading || loading) && batches.length === 0 ? (
           <div className="eval-redesign-state">
-            <Spin />
+            <Spin aria-label={t("loadingEllipsis2")} />
           </div>
         ) : batches.length === 0 ? (
           <div className="eval-redesign-state">

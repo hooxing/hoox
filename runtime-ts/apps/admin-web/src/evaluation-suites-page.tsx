@@ -215,7 +215,13 @@ function SessionSuitesPage({
       <WorkspacePageHead
         title={t("evaluationSuites")}
         titleId="eval-suites-title"
-        description={<>{t("suitesPageSummary", items.length, activeCount, totalCaseCount)}</>}
+        description={
+          suitesQuery.isPending ? (
+            <>{t("loadingSuites2")}</>
+          ) : suitesQuery.isError ? undefined : (
+            <>{t("suitesPageSummary", items.length, activeCount, totalCaseCount)}</>
+          )
+        }
         actions={
           <Space wrap>
             {canCreate && (
@@ -335,7 +341,7 @@ function SessionSuitesPage({
               action={<Button onClick={() => void suitesQuery.refetch()}>{t("retry")}</Button>}
             />
           </div>
-        ) : suitesQuery.isLoading ? (
+        ) : suitesQuery.isPending ? (
           <div className="eval-redesign-state">
             <Spin aria-label={t("loadingSuites2")} />
           </div>

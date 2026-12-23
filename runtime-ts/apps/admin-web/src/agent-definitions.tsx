@@ -661,18 +661,24 @@ function SessionAgentDefinitionsPage({
               {boundAgentName}
               {boundAgentRevision !== undefined && t("versionParen", boundAgentRevision)}
               {effectiveUserApp.enabled && (
-                <a className="agent-summary-link" href={userAppHref()}>
-                  {t("openUserApp")}
-                </a>
+                <>
+                  {" "}
+                  <a className="agent-summary-link" href={userAppHref()}>
+                    {t("openUserApp")}
+                  </a>
+                </>
               )}
               {onOpenUserAppSettings && (
-                <button
-                  type="button"
-                  className="agent-inline-link agent-summary-link"
-                  onClick={onOpenUserAppSettings}
-                >
-                  {t("userAppSettings")}
-                </button>
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="agent-inline-link agent-summary-link"
+                    onClick={onOpenUserAppSettings}
+                  >
+                    {t("userAppSettings")}
+                  </button>
+                </>
               )}
             </Typography.Text>
           )}

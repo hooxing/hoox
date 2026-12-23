@@ -93,11 +93,13 @@ export const adminInputExamples: Partial<Record<Operation, object>> = {
     revisionId: "revision_example",
     expectedGeneration: 0,
     content: agentContent,
+    versionNotes: "首个版本：起草维护通知。",
   },
   saveAgentRevision: {
     revisionId: "revision_candidate",
     expectedGeneration: 2,
     content: agentContent,
+    versionNotes: "结束时间早于开始时间时，先向用户确认。",
   },
   publishAgentRevision: { expectedGeneration: 3, reason: "维护通知回归用例全部通过。" },
   declineAgentRevision: { expectedGeneration: 3, reason: "缺少跨时区维护通知的覆盖。" },

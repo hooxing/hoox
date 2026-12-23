@@ -97,7 +97,8 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   "agent list": { summary: "列出 Agent", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "新建 Agent 与首个草稿版本",
-    fields: "content 含提示词、推荐问题、模型、工具与 Skill。",
+    fields:
+      "content 含提示词、推荐问题、模型、工具与 Skill。versionNotes 可选，写这版改了什么，最长 2000 字。",
     next: "hoox playground start 试跑草稿。",
   },
   "agent revisions": {
@@ -107,7 +108,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   "agent revision": { summary: "读取一个版本的完整配置", next: "修改后 hoox agent save。" },
   "agent save": {
     summary: "为现有 Agent 追加草稿版本",
-    fields: `${generation}回执的 definitionGeneration 是保存后的新值。`,
+    fields: `${generation}回执的 definitionGeneration 是保存后的新值。versionNotes 可选，写这版改了什么，最长 2000 字。`,
     next: "用同一评测集比较新旧版本。",
   },
   "agent publish": {

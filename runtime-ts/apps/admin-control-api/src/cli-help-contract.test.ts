@@ -141,6 +141,10 @@ it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验",
     };
     expect(await input("user-runs list")).not.toHaveProperty("tenantId");
     expect(await input("skill publish")).toEqual({ expectedVersionToken: 0, recommended: true });
+    for (const command of ["agent create", "agent save"]) {
+      expect(await input(command)).toHaveProperty("versionNotes");
+      expect((await readHelp(command.split(" "))).help).toContain("最长 2000 字");
+    }
     const preview = await input("eval preview");
     expect(preview).not.toHaveProperty("repeats");
     expect(preview).not.toHaveProperty("caseIds");

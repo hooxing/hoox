@@ -47,6 +47,6 @@ Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `
 
 - CLI 提示可能是平台问题时，按 `hoox guide issues` 判断、查重并提交 issue。
 - `401` 或 `403` 先确认凭据和实际 scope。正文权限须覆盖对应空间。模型与全局密钥由后台单独管理。
-- `409` 时读取对象与当前版本，按差异重新决定目标。网络断开且提交结果未知时，先按回执或对象查状态。需要显式幂等键时，用 `hoox agent create --input agent.json --idempotency-key <key>` 新建，或用 `hoox agent save <definitionId> --input revision.json --idempotency-key <key>` 追加草稿。两者接收 JSON，`hoox push` 自动生成键。确认未提交且允许重放时，保留相同请求和原键。
+- `409` 时读取对象与当前版本，按差异重新决定目标。网络断开且提交结果未知时，先按回执或对象查状态。需要显式幂等键时，用 `hoox agent create --input agent.json --idempotency-key <key>` 新建，或用 `hoox agent save <definitionId> --input revision.json --idempotency-key <key>` 追加草稿。两者接收 JSON（`versionNotes` 写这版改了什么，最长 2000 字），`hoox push` 自动生成键。确认未提交且允许重放时，保留相同请求和原键。
 - 接到字段路径时，回到输入文件和目录修正。外部依赖失败时查看 Attempt 及最小必要证据。调用工具失败与业务回复错误可能需要分别修复。
 - 数量有限的合成用例适合比较两个 Revision 的反应。用受控普通流量验证发布后的实际筛查，记录来源、样本数量、时间窗和覆盖率。证据不足的筛查项先人工或按权限复核。

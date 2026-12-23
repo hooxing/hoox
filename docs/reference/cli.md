@@ -155,7 +155,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 以可判定次数为分母，另外返回无法判定、取消和等待的次数。
 
-`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。`agent save` 回执的 `definitionGeneration` 是保存后定义的 generation，可直接作为下一次发布或保存的 `expectedGeneration`。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
+`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。`agent create` 和 `agent save` 的 JSON 可填写 `versionNotes`（最长 2000 字），写这版改了什么。`agent save` 回执的 `definitionGeneration` 是保存后定义的 generation，可直接作为下一次发布或保存的 `expectedGeneration`。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
 
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表每页最多返回 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 

@@ -15,7 +15,12 @@ const catalogs = new Set([
   `${web}/src/i18n/en.ts`,
   `${chat}/src/chat-copy.ts`,
 ]);
-const landingCopyRoots = [`${web}/src/landing/`, `${admin}/src/landing-preview/`];
+// 展示入口的双语示例内容就地维护，不进产品翻译目录。
+const landingCopyRoots = [
+  `${web}/src/landing/`,
+  `${admin}/src/landing-preview/`,
+  `${admin}/src/demo-admin/`,
+];
 const han = /\p{Script=Han}/u;
 const violations = [];
 

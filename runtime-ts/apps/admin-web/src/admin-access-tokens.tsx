@@ -29,6 +29,7 @@ const delegatedScopeLabels = {
   "skill:publish": "cliLoginPublishSkills",
   "model-providers:write": "cliLoginConfigureModels",
   "user-app-runs:read": "cliLoginReadUserAppRuns",
+  "validation-artifacts:read": "cliLoginReadValidationArtifacts",
   "user-app:write": "cliLoginConfigureUserApp",
 } as const satisfies Record<CliDelegatedScope, string>;
 

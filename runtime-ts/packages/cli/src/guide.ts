@@ -32,7 +32,9 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
 2. hoox playground status <tenantId> <runId> --wait（退出码 6 表示仍在运行，用原 ID 继续查）。
 3. hoox runs trace <tenantId> <runId> -o trace.json
 4. 先看文件里的 complete 与 gaps：有缺口时不要把文件当作完整记录。
-   再看 finalReply、attempts[].timeline（按步骤归并）和 attempts[].events（原始事件）。`,
+   再看 finalReply、attempts[].timeline（按步骤归并）和 attempts[].events（原始事件）。
+5. 核验交付文件：重新运行 hoox login 并勾选「下载本人个人空间里试跑和评测交付的文件」，
+   用 hoox runs artifacts <tenantId> <runId> 列出文件，再用 hoox runs download <tenantId> <runId> <artifactId> -o <file> 下载。`,
   },
   eval: {
     title: "建评测集并运行",
@@ -41,7 +43,8 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
 2. 把场景写成 cases.jsonl（每行 name、inputText、assertions），hoox eval add-cases <suiteId> --input cases.jsonl
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
 4. hoox eval status <suiteId> <batchId> --wait → hoox eval results <suiteId>
-5. 失败的题：hoox eval trace <suiteId> <batchId> <caseId> -o case.json`,
+5. 失败的题：hoox eval trace <suiteId> <batchId> <caseId> -o case.json
+6. 核验产出时从用例详情取得 Run ID，按 hoox guide test 的交付文件步骤下载。`,
   },
   improve: {
     title: "按结果改进并发布",

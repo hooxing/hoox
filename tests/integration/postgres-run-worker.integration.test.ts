@@ -8919,7 +8919,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           expect(getBytes).not.toHaveBeenCalled();
           await expect(
             explorer.downloadArtifact(f.user.id, tenant, runId, delivery.artifactId),
-          ).resolves.toEqual(bytes);
+          ).resolves.toEqual({ bytes, sizeBytes: blob.size, sha256: blob.sha256 });
           expect(getBytes).toHaveBeenCalledWith({ tenantId: tenant }, blob);
           await expect(control.query("SELECT * FROM admin_run_artifacts")).resolves.toMatchObject({
             rowCount: 0,

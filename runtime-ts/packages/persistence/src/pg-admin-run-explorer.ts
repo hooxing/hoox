@@ -487,7 +487,8 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     );
     if (blob === undefined) return undefined;
     try {
-      return await this.artifactBlobs.getBytes({ tenantId: input.tenantId }, blob);
+      const bytes = await this.artifactBlobs.getBytes({ tenantId: input.tenantId }, blob);
+      return { bytes, sizeBytes: blob.size, sha256: blob.sha256 };
     } catch {
       throw new RunExplorerError("UNAVAILABLE");
     }

@@ -5,7 +5,7 @@ type Schema_b2064d6537846174 = {
   intervalSeconds: number;
   authorizationUrl: string;
 };
-type Schema_f1ef3a659b257fae = {
+type Schema_20ae4a8fa334bb60 = {
   name: string;
   expiresAt: string;
   workspaceId?: string;
@@ -15,10 +15,11 @@ type Schema_f1ef3a659b257fae = {
     | "model-providers:write"
     | "user-app:write"
     | "user-app-runs:read"
+    | "validation-artifacts:read"
   >;
 };
 type Schema_9c5905ec93ff7ca9 = { version: "v1"; requestId: string; data: { authorized: true } };
-type Schema_e4ba07959088f72d = {
+type Schema_9bd5c6975513303b = {
   code: string;
   writeAccess: boolean;
   workspaceId?: string;
@@ -28,6 +29,7 @@ type Schema_e4ba07959088f72d = {
     | "model-providers:write"
     | "user-app:write"
     | "user-app-runs:read"
+    | "validation-artifacts:read"
   >;
 };
 type Schema_60fefa0026be26eb = {
@@ -39,7 +41,7 @@ type Schema_60fefa0026be26eb = {
     | { status: "expired" }
     | { status: "authorized"; expiresAt: string; autoRenew?: boolean };
 };
-type Schema_ac79b1ebba91a776 = {
+type Schema_96d0a790a4f592b4 = {
   canRead: boolean;
   canWrite: boolean;
   canPublish: boolean;
@@ -52,6 +54,7 @@ type Schema_ac79b1ebba91a776 = {
     | "model-providers:write"
     | "user-app:write"
     | "user-app-runs:read"
+    | "validation-artifacts:read"
   >;
 };
 type Schema_092c81af3efa4e74 = {
@@ -470,6 +473,7 @@ type Schema_7a1afab113f98547 = {
     nextCursor?: string;
   };
 };
+type Schema_7512661da0fadc51 = { items: Array<{ id: string; name: string; sizeBytes: number }> };
 type Schema_fa839b20e4584b9a = {
   matchedRuns: number;
   suspiciousRuns: number;
@@ -1429,12 +1433,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: { code: string };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_f1ef3a659b257fae };
+    response: { version: "v1"; requestId: string; data: Schema_20ae4a8fa334bb60 };
   };
   approveCliLogin: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_e4ba07959088f72d;
+    body: Schema_9bd5c6975513303b;
     query: Record<string, never>;
     response: Schema_9c5905ec93ff7ca9;
   };
@@ -1450,7 +1454,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_ac79b1ebba91a776 };
+    response: { version: "v1"; requestId: string; data: Schema_96d0a790a4f592b4 };
   };
   listAgentDefinitions: {
     path: Record<string, never>;
@@ -1802,6 +1806,20 @@ export interface Operations {
     body: never;
     query: { attemptId: string; cursor?: string };
     response: Schema_7a1afab113f98547;
+  };
+  listRunArtifacts: {
+    path: { tenantId: string; runId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_7512661da0fadc51 };
+  };
+  downloadRunArtifact: {
+    path: { tenantId: string; runId: string; artifactId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Response;
   };
   listUserAppRuns: {
     path: Record<string, never>;
@@ -2266,6 +2284,20 @@ export const routes = {
     accept: "application/json",
     owner: "admin",
     queryFields: ["attemptId", "cursor"],
+  },
+  listRunArtifacts: {
+    method: "GET",
+    path: "/v1/admin/control/runs/{tenantId}/{runId}/artifacts",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
+  },
+  downloadRunArtifact: {
+    method: "GET",
+    path: "/v1/admin/control/runs/{tenantId}/{runId}/artifacts/{artifactId}/download",
+    accept: "application/octet-stream",
+    owner: "admin",
+    queryFields: [],
   },
   listUserAppRuns: {
     method: "POST",

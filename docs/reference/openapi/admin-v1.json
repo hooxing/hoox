@@ -124,7 +124,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_f1ef3a659b257fae"
+                      "$ref": "#/components/schemas/Schema_20ae4a8fa334bb60"
                     }
                   }
                 }
@@ -144,7 +144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_e4ba07959088f72d"
+                "$ref": "#/components/schemas/Schema_9bd5c6975513303b"
               }
             }
           }
@@ -236,7 +236,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_ac79b1ebba91a776"
+                      "$ref": "#/components/schemas/Schema_96d0a790a4f592b4"
                     }
                   }
                 }
@@ -5653,6 +5653,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "请求失败。",
             "content": {
@@ -5756,6 +5766,16 @@
             }
           },
           "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "请求失败。",
             "content": {
               "application/json": {
@@ -5877,6 +5897,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "请求失败。",
             "content": {
@@ -5985,6 +6015,253 @@
               }
             }
           },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/runs/{tenantId}/{runId}/artifacts": {
+      "get": {
+        "operationId": "listRunArtifacts",
+        "x-hoox-permission": "validation-artifacts:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_7512661da0fadc51"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/runs/{tenantId}/{runId}/artifacts/{artifactId}/download": {
+      "get": {
+        "operationId": "downloadRunArtifact",
+        "x-hoox-permission": "validation-artifacts:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "tenantId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "headers": {
+              "Content-Length": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "Content-Digest": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "请求失败。",
             "content": {
@@ -6069,6 +6346,16 @@
             }
           },
           "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "请求失败。",
             "content": {
               "application/json": {
@@ -6190,6 +6477,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "请求失败。",
             "content": {
@@ -6302,6 +6599,16 @@
               }
             }
           },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "请求失败。",
             "content": {
@@ -6401,6 +6708,16 @@
             }
           },
           "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
             "description": "请求失败。",
             "content": {
               "application/json": {
@@ -7270,7 +7587,7 @@
           }
         }
       },
-      "Schema_f1ef3a659b257fae": {
+      "Schema_20ae4a8fa334bb60": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "expiresAt"],
@@ -7292,7 +7609,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 5,
+            "maxItems": 6,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -7315,6 +7632,10 @@
                 },
                 {
                   "const": "user-app-runs:read",
+                  "type": "string"
+                },
+                {
+                  "const": "validation-artifacts:read",
                   "type": "string"
                 }
               ]
@@ -7350,7 +7671,7 @@
           }
         }
       },
-      "Schema_e4ba07959088f72d": {
+      "Schema_9bd5c6975513303b": {
         "additionalProperties": false,
         "type": "object",
         "required": ["code", "writeAccess"],
@@ -7369,7 +7690,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 5,
+            "maxItems": 6,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -7392,6 +7713,10 @@
                 },
                 {
                   "const": "user-app-runs:read",
+                  "type": "string"
+                },
+                {
+                  "const": "validation-artifacts:read",
                   "type": "string"
                 }
               ]
@@ -7472,7 +7797,7 @@
           }
         }
       },
-      "Schema_ac79b1ebba91a776": {
+      "Schema_96d0a790a4f592b4": {
         "additionalProperties": false,
         "type": "object",
         "required": ["canRead", "canWrite", "canPublish"],
@@ -7500,7 +7825,7 @@
             "type": "string"
           },
           "delegatedScopes": {
-            "maxItems": 5,
+            "maxItems": 6,
             "uniqueItems": true,
             "type": "array",
             "items": {
@@ -7523,6 +7848,10 @@
                 },
                 {
                   "const": "user-app-runs:read",
+                  "type": "string"
+                },
+                {
+                  "const": "validation-artifacts:read",
                   "type": "string"
                 }
               ]
@@ -15881,6 +16210,34 @@
               },
               "nextCursor": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Schema_7512661da0fadc51": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["id", "name", "sizeBytes"],
+              "properties": {
+                "id": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
               }
             }
           }

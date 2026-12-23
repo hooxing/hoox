@@ -648,6 +648,8 @@ export const zhCN = {
   tryInPlayground: "Playground 试跑",
   restoreAgent: "恢复 Agent",
   cliLoginReadUserAppRuns: "查看和筛查所管理 Agent 的终端用户真实对话（含原文和轨迹）",
+  cliLoginReadValidationArtifacts:
+    "下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）",
   assignAgentCli: "交给我的 CLI 管理",
   revokeAgentCli: "收回 CLI 管理权限",
   assignAgentCliDescription:

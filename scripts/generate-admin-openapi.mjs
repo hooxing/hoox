@@ -140,13 +140,28 @@ for (const [operationId, operation] of Object.entries(adminOperations)) {
   const responses = {};
   for (const status of operation.success ?? [200]) {
     const response = schema.response?.[status];
-    if (!response && operation.responseType !== "application/yaml")
+    if (!response && !operation.responseType)
       throw new Error(`${operationId} 缺少 HTTP ${status} 响应 Schema`);
     responses[status] = {
       description: "操作成功。",
+      ...(operation.responseType === "application/octet-stream"
+        ? {
+            headers: {
+              "Content-Length": { required: true, schema: { type: "integer", minimum: 0 } },
+              "Content-Digest": { required: true, schema: { type: "string" } },
+            },
+          }
+        : {}),
       content: {
         [operation.responseType ?? "application/json"]: {
-          schema: response ? jsonSchema(response) : { type: "string" },
+          schema: response
+            ? jsonSchema(response)
+            : {
+                type: "string",
+                ...(operation.responseType === "application/octet-stream"
+                  ? { format: "binary" }
+                  : {}),
+              },
         },
       },
     };

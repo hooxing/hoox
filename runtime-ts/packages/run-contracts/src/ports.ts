@@ -1136,7 +1136,8 @@ export type AgentTurnOutcome =
         | "IDEMPOTENCY_CONFLICT"
         | "SANDBOX_FAILED"
         | "EXTERNAL_TOOL_RESULT_UNKNOWN"
-        | "EXTERNAL_TOOL_REVOKED";
+        | "EXTERNAL_TOOL_REVOKED"
+        | "INTERNAL";
     }
   | {
       readonly kind: "waiting";

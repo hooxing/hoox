@@ -54,7 +54,7 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 
 逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
 
-Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入两条。Pi 流式事件记录增量、内容块索引和边界类型，完整助手消息保存在 `message_end`。诊断队列为消息与工具边界保留容量，流式突发超过容量时保留序号缺口。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
+Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入四条。Pi 流式事件记录增量、内容块索引和边界类型，完整助手消息保存在 `message_end`。同一内容块的连续增量合并为一条记录（空闲时最长 5 秒落盘，写入积压时继续合并到 8192 字符），进程异常退出时最多丢失尚未落盘的一段。诊断队列为消息与工具边界保留容量；丢失的事件保留序号缺口，Session 结束时追加 `trajectory_gap` 记录丢失条数，后台运行详情与 trace 导出据此标为不完整。写入失败日志按 Attempt 每 30 秒汇总一条。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
 
 Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离与并发边界见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 

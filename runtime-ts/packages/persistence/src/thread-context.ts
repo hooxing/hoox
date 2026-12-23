@@ -16,6 +16,7 @@ import type {
 } from "@hoox/run-contracts";
 import {
   assertThreadActiveHistory,
+  describeErrorForLog,
   MODEL_FAILURE_REPLY,
   type ThreadActiveHistoryV1,
   type ThreadHistoryMessageV1,
@@ -294,6 +295,21 @@ export class ThreadContextBodyPersistence implements ThreadContextBodyPersistenc
   }
 }
 
+/** 任务分支快照里助手与用户条目的来源标记；读取投影与领取游标都依赖它。 */
+export const FORK_SNAPSHOT_SOURCE = "thread_fork_snapshot";
+
+export async function forkSnapshotCursor(
+  client: PoolClient,
+  scope: ExecutionScope,
+): Promise<string | null> {
+  const result = await client.query<{ cursor: string | null }>(
+    `SELECT max(sequence)::text AS cursor FROM thread_context_entries
+      WHERE tenant_id=$1 AND thread_id=$2 AND run_id IS NULL AND body_inline->>'source'=$3`,
+    [scope.tenantId, scope.threadId, FORK_SNAPSHOT_SOURCE],
+  );
+  return result.rows[0]?.cursor ?? null;
+}
+
 /** 首次 V2 Context 写入时，只为确实存在的旧 Run 标记无法回填的前缀。 */
 export async function recordLegacyThreadContextGap(
   client: PoolClient,
@@ -405,7 +421,17 @@ export class PgThreadContextHistoryRepository implements ThreadContextHistoryPor
         },
         { isolationLevel: "REPEATABLE READ" },
       );
-    } catch {
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          event: "thread_context.read_failed",
+          tenantId: input.scope.tenantId,
+          threadId: input.scope.threadId,
+          runId: input.scope.runId,
+          attemptId: input.attemptId,
+          ...describeErrorForLog(error),
+        }),
+      );
       return { outcome: "unavailable" };
     }
   }
@@ -1263,6 +1289,20 @@ export function projectAssistantHistoryMessage(
   occurredAt: number,
 ): Extract<ThreadHistoryMessageV1, { role: "assistant" }> {
   const assistantText = stringValue(body.text);
+  // 任务分支与发布到团队只复制可见正文，没有来源模型身份与停止原因；读取时补固定值，
+  // 不改写已持久化事实。固定值同时保证历史 digest 与模型前缀可复现。
+  if (body.source === FORK_SNAPSHOT_SOURCE) {
+    return {
+      sequence,
+      role: "assistant",
+      content: assistantHistoryContent(undefined, assistantText),
+      api: FORK_SNAPSHOT_SOURCE,
+      provider: FORK_SNAPSHOT_SOURCE,
+      model: FORK_SNAPSHOT_SOURCE,
+      stopReason: "stop",
+      timestamp: occurredAt,
+    };
+  }
   return {
     sequence,
     role: "assistant",

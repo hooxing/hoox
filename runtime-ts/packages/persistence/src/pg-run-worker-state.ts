@@ -69,7 +69,11 @@ import {
   withTenantTransaction,
 } from "./postgres.js";
 import { mapRun, mapTenant, mapThread, mapWorkspace, pgTimestamp } from "./row-mappers.js";
-import { appendThreadContext, recordLegacyThreadContextGap } from "./thread-context.js";
+import {
+  appendThreadContext,
+  forkSnapshotCursor,
+  recordLegacyThreadContextGap,
+} from "./thread-context.js";
 import { applyThreadSandboxTerminal } from "./thread-sandbox-session.js";
 
 type AppliedMutation = Extract<
@@ -1273,6 +1277,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               (await recordLegacyThreadContextGap(client, input.scope, databaseNow)) ??
               contextThroughSequence;
           }
+          // 分支快照在建任务时写入，不推进 head；首个 Run（含它的接手 Attempt）仍须读到。
+          contextThroughSequence ??= await forkSnapshotCursor(client, input.scope);
           const userText = String(row.answer_text ?? row.input_text);
           const startedBody = {
             attemptId,

@@ -1266,6 +1266,8 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           );
     input.agentControl?.setParentHistory(initialThreadHistory);
     let externalSteerPending = false;
+    // Pi 会把安全点抛错包装成模型消息；单独记下历史重建失败，避免被当成不可重试的协议错误。
+    let historyRebuildFailed = false;
     controller = await measureStartup("pi_session_create", () =>
       createSafePiSession({
         ...sessionMaterial,
@@ -1299,7 +1301,12 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                 let replacement: ThreadActiveHistoryV1 | undefined;
                 if (hasNextTurn && this.prepareThreadHistory !== undefined) {
                   const nextInput = { ...input, contextThroughSequence: persisted.throughSequence };
-                  const rebuilt = await this.prepareThreadHistory(nextInput, compatibility);
+                  const rebuilt = await this.prepareThreadHistory(nextInput, compatibility).catch(
+                    (error: unknown) => {
+                      historyRebuildFailed = true;
+                      throw error;
+                    },
+                  );
                   replacement =
                     this.prepareRuntimeCompaction === undefined
                       ? rebuilt
@@ -1547,6 +1554,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           if (observationRecoveryCode !== undefined) {
             return { kind: "interrupted", code: observationRecoveryCode };
           }
+          if (historyRebuildFailed) return { kind: "interrupted", code: "INTERNAL" };
           if (providerUnavailable) return { kind: "interrupted", code: "PROVIDER" };
           if (error instanceof ContextBudgetAdmissionError)
             return { kind: "context_too_large", action: "rebuild_context" };
@@ -1556,6 +1564,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         if (observationRecoveryCode !== undefined) {
           return { kind: "interrupted", code: observationRecoveryCode };
         }
+        if (historyRebuildFailed) return { kind: "interrupted", code: "INTERNAL" };
         if (providerUnavailable) return { kind: "interrupted", code: "PROVIDER" };
         if (pendingClientTools.length > 0) {
           // 未启用 Thread 历史的 Run 也要带走本 Attempt 最新的 durable 回执，不能只存 Session 启动前的投影。

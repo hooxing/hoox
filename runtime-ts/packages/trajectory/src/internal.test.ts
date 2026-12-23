@@ -109,9 +109,10 @@ describe("InternalTrajectoryAttemptRecorder", () => {
       undefined,
       { queueLimit: 12 },
     );
+    // 交替内容块，使每条增量各自成记录。
     for (let i = 0; i < 12; i++) {
       recorder.record("pi", "message_update", {
-        assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "字" },
+        assistantMessageEvent: { type: "text_delta", contentIndex: i % 2, delta: "字" },
       });
     }
     recorder.record("pi", "message_end", { message: { role: "assistant" } });
@@ -120,12 +121,106 @@ describe("InternalTrajectoryAttemptRecorder", () => {
     await recorder.drain();
 
     const events = persist.mock.calls.map(([record]) => record.event);
-    expect(events.slice(-3).map(({ sequence, type }) => [sequence, type])).toEqual([
+    expect(events.slice(-4, -1).map(({ sequence, type }) => [sequence, type])).toEqual([
       [13, "message_end"],
       [14, "tool_execution_start"],
       [15, "tool_execution_end"],
     ]);
     expect(onFailure.mock.calls.map(([failure]) => failure.sequence)).toEqual([10, 11, 12]);
+    expect(events.at(-5)?.sequence).toBe(9);
+    expect(events.at(-1)?.type).toBe("trajectory_gap");
+  });
+
+  const identity = {
+    tenantId: "tenant_1",
+    threadId: "thread_1",
+    runId: "run_1",
+    attemptId: "attempt_1",
+  };
+  const delta = (type: string, text: string, contentIndex = 0) => ({
+    assistantMessageEvent: { type, contentIndex, delta: text },
+  });
+
+  it("合并连续同类增量，内容不变且在其他事件前落盘", async () => {
+    const persist = vi.fn(async (_record: InternalTrajectoryDiagnosticRecord) => undefined);
+    const recorder = new InternalTrajectoryAttemptRecorder(identity, { persist }, undefined, {
+      streamFlushChars: 4_000,
+    });
+    for (let i = 0; i < 10_000; i++)
+      recorder.record("pi", "message_update", delta("text_delta", "a"));
+    recorder.record("pi", "message_update", delta("thinking_delta", "想"));
+    recorder.record("pi", "message_update", delta("thinking_delta", "法", 1));
+    recorder.record("pi", "tool_execution_start", { toolName: "read" });
+    await recorder.drain();
+
+    const events = persist.mock.calls.map(([record]) => record.event);
+    expect(events.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(
+      events.map(
+        ({ event }) =>
+          (event as { assistantMessageEvent?: { delta: string } }).assistantMessageEvent?.delta
+            .length,
+      ),
+    ).toEqual([4_000, 4_000, 2_000, 1, 1, undefined]);
+    expect(events.at(-1)?.type).toBe("tool_execution_start");
+  });
+
+  it("停顿的流按时间落盘，跨增量拆开的已知秘密合并后被脱敏", async () => {
+    const persist = vi.fn(async (_record: InternalTrajectoryDiagnosticRecord) => undefined);
+    const recorder = new InternalTrajectoryAttemptRecorder(
+      identity,
+      { persist, knownSecrets: ["sample-private-value"] },
+      undefined,
+      { streamFlushMs: 5 },
+    );
+    recorder.record("pi", "message_update", delta("text_delta", "sample-private-"));
+    recorder.record("pi", "message_update", delta("text_delta", "value"));
+    await vi.waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(persist.mock.calls)).toContain("[REDACTED]");
+    expect(JSON.stringify(persist.mock.calls)).not.toContain("sample-private");
+  });
+
+  it("写入积压时增量继续合并，不按时间切出新记录", async () => {
+    let release: () => void = () => undefined;
+    const persist = vi.fn((_record: InternalTrajectoryDiagnosticRecord) =>
+      persist.mock.calls.length === 1
+        ? new Promise<void>((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve(),
+    );
+    const recorder = new InternalTrajectoryAttemptRecorder(identity, { persist }, undefined, {
+      streamFlushMs: 5,
+    });
+    recorder.record("pi", "turn_start", {});
+    recorder.record("pi", "message_update", delta("text_delta", "甲"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    recorder.record("pi", "message_update", delta("text_delta", "乙"));
+    release();
+    await vi.waitFor(() => expect(persist).toHaveBeenCalledTimes(2));
+    expect(persist.mock.calls[1]?.[0].event.event).toMatchObject({
+      assistantMessageEvent: { delta: "甲乙" },
+    });
+  });
+
+  it("丢失事件后追加带总数的缺口记录，末尾丢失也能从空号发现", async () => {
+    const records: InternalTrajectoryDiagnosticRecord[] = [];
+    const recorder = new InternalTrajectoryAttemptRecorder(identity, {
+      persist: vi.fn(async (record) => {
+        if (record.event.type === "agent_end") throw new Error("disk full");
+        records.push(record);
+      }),
+    });
+    recorder.record("pi", "agent_start", {});
+    recorder.record("pi", "agent_end", {});
+    await recorder.drain();
+    await recorder.drain();
+
+    expect(records.map(({ event }) => [event.sequence, event.type])).toEqual([
+      [1, "agent_start"],
+      [3, "trajectory_gap"],
+    ]);
+    expect(records[1]?.event.event).toEqual({ type: "trajectory_gap", lostEvents: 1 });
   });
 
   it("按接收顺序分配精确时间和独立 sequence", async () => {
@@ -303,13 +398,13 @@ describe("InternalTrajectoryAttemptRecorder", () => {
   });
 
   it("队列有界，写入超时会取消且 drain 不等待诊断后端", async () => {
-    let signal: AbortSignal | undefined;
+    const signals: AbortSignal[] = [];
     const failureObserver = vi.fn();
     const recorder = new InternalTrajectoryAttemptRecorder(
       { tenantId: "tenant_1", threadId: "thread_1", runId: "run_1", attemptId: "attempt_1" },
       {
         persist: vi.fn((_record, options) => {
-          signal = options?.signal;
+          if (options) signals.push(options.signal);
           return new Promise<void>(() => undefined);
         }),
         onFailure: failureObserver,
@@ -320,7 +415,7 @@ describe("InternalTrajectoryAttemptRecorder", () => {
     recorder.record("pi", "turn_start", {});
     recorder.record("pi", "turn_start", {});
     await recorder.drain();
-    expect(signal?.aborted).toBe(true);
+    expect(signals[0]?.aborted).toBe(true);
     expect(failureObserver).toHaveBeenCalledTimes(2);
   });
 
@@ -345,7 +440,8 @@ describe("InternalTrajectoryAttemptRecorder", () => {
     recorder.record("pi", "agent_start", { type: "agent_start" });
     recorder.record("pi", "turn_start", { type: "turn_start" });
     await recorder.drain();
-    expect(persisted).toEqual([2]);
+    // 3 是缺口记录。
+    expect(persisted).toEqual([2, 3]);
     expect(failureObserver).toHaveBeenCalledWith({ attemptId: "attempt_1", sequence: 1 });
   });
 });

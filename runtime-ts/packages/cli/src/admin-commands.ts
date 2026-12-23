@@ -588,12 +588,72 @@ export async function runAdminCommand(
   }
 }
 
+type ExcludedScreeningRun = {
+  readonly runId: string;
+  readonly origin: "playground" | "evaluation";
+};
+
+function readExcludedScreeningRuns(value: unknown): readonly ExcludedScreeningRun[] {
+  if (!Array.isArray(value)) return [];
+  const result: ExcludedScreeningRun[] = [];
+  for (const item of value) {
+    const entry = record(item);
+    if (
+      typeof entry.runId === "string" &&
+      (entry.origin === "playground" || entry.origin === "evaluation")
+    ) {
+      result.push({ runId: entry.runId, origin: entry.origin });
+    }
+  }
+  return result;
+}
+
+function formatExcludedRunsHint(excluded: readonly ExcludedScreeningRun[], userApp: boolean) {
+  const listed = excluded
+    .slice(0, 5)
+    .map((item) => `${item.runId}（${item.origin === "playground" ? "试跑" : "评测"}）`)
+    .join("、");
+  const suffix =
+    excluded.length > 5 ? ` 等 ${excluded.length} 条（完整清单见 data.excludedRuns）` : "";
+  const next = userApp
+    ? "请用 hoox user-runs list 查出可筛查的真实运行后再试。"
+    : "请移除这些运行，或用 hoox runs list / hoox user-runs list 查出可筛查的真实运行后再试。";
+  return `以下指定运行因来源不支持已被排除（筛查只统计已结束的真实对话 normal 和 api，试跑和评测不计入）：${listed}${suffix}。${next}`;
+}
+
 /** 让调用方不必查协议就知道结果是怎么判出来的。 */
 function screeningHint(operation: Operation, data: Record<string, unknown>) {
-  if (data.credentialConfigured === false && /^preview\w*Screening$/u.test(operation))
-    return {
-      hint: "未配置 Decision API Key，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
-    };
+  if (/^preview\w*Screening$/u.test(operation)) {
+    const userApp = operation === "previewUserAppScreening";
+    const hints: string[] = [];
+    const excluded = readExcludedScreeningRuns(data.excludedRuns);
+    if (excluded.length > 0) {
+      hints.push(formatExcludedRunsHint(excluded, userApp));
+    } else if (data.matchedRuns === 0) {
+      hints.push(
+        userApp
+          ? "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。请用 hoox user-runs list 确认目标空间、放宽时间范围或调整 Agent 筛选后再试。"
+          : "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening preview 筛查终端用户真实对话。",
+      );
+    }
+    if (data.credentialConfigured === false) {
+      hints.push(
+        "未配置 Decision API Key，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+      );
+    }
+    return hints.length > 0 ? { hint: hints.join(" ") } : {};
+  }
+  if (/^launch\w*Screening$/u.test(operation)) {
+    if (data.total === 0) {
+      const userApp = operation === "launchUserAppScreening";
+      return {
+        hint: userApp
+          ? "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。请用 hoox user-runs list 确认目标空间、放宽时间范围或调整 Agent 筛选后再试。"
+          : "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。可用 hoox catalog workspaces 换空间、放宽时间范围或调整 Agent 筛选，或用 hoox user-screening start 筛查终端用户真实对话。",
+      };
+    }
+    return {};
+  }
   if (!/^list\w*ScreeningResults$/u.test(operation) || !Array.isArray(data.items)) return {};
   const methods = { decision: 0, rule: 0, manual: 0 };
   for (const item of data.items) {

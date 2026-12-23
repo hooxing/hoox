@@ -324,6 +324,39 @@ function requireRow<T>(value: T | undefined): T {
   return value;
 }
 
+type ExcludedUnsupportedRun = {
+  readonly runId: string;
+  readonly origin: "playground" | "evaluation";
+  readonly reason: "unsupported_origin";
+};
+
+/** 仅返回当前凭据有权读取且位于当前空间的试跑/评测运行，无权运行按不存在处理。 */
+async function findUnsupportedOriginRuns(
+  client: PoolClient,
+  tenantId: string,
+  runIds: readonly string[] | undefined,
+  cliRunAccess: CliRunAccess | undefined,
+): Promise<readonly ExcludedUnsupportedRun[]> {
+  if (!runIds?.length) return [];
+  const rows = (
+    await client.query<{ run_id: string; origin: "playground" | "evaluation" }>(
+      `SELECT directory.run_id, directory.origin
+         FROM admin_run_directory directory
+        WHERE directory.tenant_id=$1
+          AND directory.run_id=ANY($2::text[])
+          AND directory.origin IN ('playground','evaluation')
+          ${cliRunAccessPredicate(cliRunAccess, "directory.tenant_id", "directory.run_id")}
+        ORDER BY directory.run_id`,
+      [tenantId, runIds],
+    )
+  ).rows;
+  return rows.map((row) => ({
+    runId: row.run_id,
+    origin: row.origin,
+    reason: "unsupported_origin" as const,
+  }));
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -526,6 +559,12 @@ export class PgRunScreeningRepository {
                 row.matched,
             )
           : plannedRuns * screeningEstimatedTokensPerRun;
+      const excludedRuns = await findUnsupportedOriginRuns(
+        client,
+        scope.tenantId,
+        scope.runIds,
+        cliRunAccess,
+      );
       return {
         matchedRuns: row.matched,
         suspiciousRuns: row.suspicious,
@@ -535,6 +574,7 @@ export class PgRunScreeningRepository {
         estimatedCostUsd: (estimatedInputTokens * decisionInputUsdPerMillion) / 1_000_000,
         inputUsdPerMillion: decisionInputUsdPerMillion,
         windowDays: (Date.parse(scope.createdTo) - Date.parse(scope.createdFrom)) / 86_400_000,
+        ...(excludedRuns.length > 0 ? { excludedRuns } : {}),
       };
     });
   }
@@ -590,8 +630,28 @@ export class PgRunScreeningRepository {
       const ids = selected.rows.map((row) => row.run_id).sort();
       if (ids.length > screeningMaximumBatchSize)
         throw new AdminControlServiceError("INVALID_INPUT", "请缩小历史回补时间范围");
-      if (scope.runIds && scope.runIds.some((id) => !ids.includes(id)))
+      if (scope.runIds && scope.runIds.some((id) => !ids.includes(id))) {
+        const excludedRuns = await findUnsupportedOriginRuns(
+          client,
+          scope.tenantId,
+          scope.runIds,
+          cliRunAccess,
+        );
+        if (excludedRuns.length > 0) {
+          const indexByRunId = new Map(scope.runIds.map((id, index) => [id, index]));
+          const validationErrors = excludedRuns.slice(0, 100).map((item) => ({
+            path: `/runIds/${indexByRunId.get(item.runId) ?? 0}`,
+            code: "UNSUPPORTED_RUN_ORIGIN",
+            message: `${item.runId} 来源为${item.origin === "playground" ? "试跑（playground）" : "评测（evaluation）"}，不可筛查`,
+          }));
+          throw new AdminControlServiceError(
+            "INVALID_INPUT",
+            "指定的 runIds 中包含试跑或评测运行，筛查仅统计已结束的用户真实对话（normal、api）。请移除这些运行后重试。",
+            validationErrors,
+          );
+        }
         throw new AdminControlServiceError("NOT_FOUND");
+      }
       const profiles = JSON.stringify(
         Object.fromEntries(
           selected.rows.map((row) => [row.run_id, profileFor(settings, row.agent_definition_id)]),

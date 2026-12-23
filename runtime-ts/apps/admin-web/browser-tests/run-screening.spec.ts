@@ -848,3 +848,297 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   ).toBeVisible();
   await saveScreenshot(page, info, "admin-en-run-screening-provider-error.png", false);
 });
+
+test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文）与单选 Agent 后直接切 24 小时", async ({
+  page,
+}, info) => {
+  await page.addInitScript(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+    },
+    {
+      key: SESSION_KEY,
+      value: JSON.stringify({
+        accessToken: "hoox_session_admin_demo",
+        expiresAt: "2099-12-31T23:59:59.000Z",
+      }),
+    },
+  );
+
+  const longWorkspaceName =
+    "华东大区政企公文与协同办公自动化测试示范工作空间（demo-admin-long-workspace@hoox.aisay.cc）";
+  let launchedScope: Record<string, unknown> | undefined;
+
+  await page.route("**/api/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const data = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "req_api", data: value } });
+    if (pathname === "/api/v1/installation") return data({ initialized: true });
+    if (pathname === "/api/v1/public/branding") {
+      return data({
+        productName: "Hoox",
+        logoDataUrl: null,
+        primaryColor: null,
+        footerLinks: [],
+        hiddenModules: [],
+      });
+    }
+    if (pathname === "/api/v1/auth/admin-principal") {
+      return data({
+        userId: "u_admin",
+        displayName: "林致远",
+        email: "lin.zhiyuan@qingqi.invalid",
+        role: "admin",
+      });
+    }
+    if (pathname === "/api/v1/auth/me") {
+      return data({
+        id: "u_admin",
+        displayName: "林致远",
+        email: "lin.zhiyuan@qingqi.invalid",
+        canAccessAdmin: true,
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+  });
+
+  await page.route("**/v1/admin/**", async (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    const path = url.pathname;
+    if (path === "/v1/admin/control/access") {
+      return route.fulfill({
+        json: envelope({
+          allowed: true,
+          canTransferRuntimeConfig: false,
+          actor: {
+            userId: "u_admin",
+            displayName: "林致远",
+            email: "lin.zhiyuan@qingqi.invalid",
+          },
+        }),
+      });
+    }
+    if (path === "/v1/admin/skills/access")
+      return route.fulfill({ json: envelope({ allowed: true }) });
+    if (path === "/v1/admin/control/branding")
+      return route.fulfill({ json: envelope({ productName: "Hoox" }) });
+    if (path === "/v1/admin/control/user-app")
+      return route.fulfill({ json: envelope({ enabled: true }) });
+    if (path === "/v1/admin/control/integrations/tenants") {
+      return route.fulfill({
+        json: envelope({
+          items: [
+            {
+              tenantId: "tenant_long_empty",
+              displayName: longWorkspaceName,
+              kind: "team",
+              isDefault: true,
+            },
+            {
+              tenantId: "tenant_live_data",
+              displayName: "lin.zhiyuan@example.com",
+              kind: "personal",
+              isDefault: false,
+            },
+          ],
+        }),
+      });
+    }
+    if (path === "/v1/admin/control/agent-definitions") {
+      return route.fulfill({
+        json: envelope({
+          items: [
+            {
+              definition: { id: "agent_default", status: "published" },
+              revision: {
+                id: "rev_1",
+                revision: 1,
+                displayName: "Hoox 默认助手",
+                status: "published",
+              },
+            },
+            {
+              definition: { id: "agent_friday", status: "published" },
+              revision: {
+                id: "rev_2",
+                revision: 2,
+                displayName: "Friday Review Assistant",
+                status: "published",
+              },
+            },
+            {
+              definition: { id: "agent_doc", status: "published" },
+              revision: {
+                id: "rev_3",
+                revision: 3,
+                displayName: "公文办公助手",
+                status: "published",
+              },
+            },
+            {
+              definition: { id: "agent_bike", status: "published" },
+              revision: {
+                id: "rev_4",
+                revision: 4,
+                displayName: "单车运营分析师",
+                status: "published",
+              },
+            },
+          ],
+          skillOptions: [],
+        }),
+      });
+    }
+    if (path.endsWith("/settings")) {
+      return route.fulfill({
+        json: envelope({
+          credentialConfigured: true,
+          automatic: { enabled: false, agentDefinitionIds: [] },
+          disclosure: { zh: "脱敏后发送给 Google", en: "Sent redacted to Google" },
+        }),
+      });
+    }
+    if (path.endsWith("/batches")) {
+      return route.fulfill({ json: envelope({ items: [] }) });
+    }
+    if (path === "/v1/admin/control/run-screenings/preview" && method === "POST") {
+      const body = route.request().postDataJSON() as { tenantId?: string };
+      const matched = body.tenantId === "tenant_live_data" ? 6 : 0;
+      return route.fulfill({
+        json: envelope({
+          matchedRuns: matched,
+          suspiciousRuns: matched > 0 ? 1 : 0,
+          plannedRuns: matched,
+          credentialConfigured: true,
+          estimatedInputTokens: matched * 3000,
+          estimatedCostUsd: (matched * 3000 * 0.1) / 1_000_000,
+          inputUsdPerMillion: 0.1,
+          windowDays: 7,
+        }),
+      });
+    }
+    if (path === "/v1/admin/control/run-screenings" && method === "POST") {
+      launchedScope = route.request().postDataJSON() as Record<string, unknown>;
+      return route.fulfill({
+        status: 202,
+        json: envelope({
+          id: "batch_live_1",
+          tenantId: "tenant_live_data",
+          createdAt: "2026-12-23T17:43:56.000Z",
+          status: "queued",
+          scope: launchedScope,
+          total: 6,
+          processed: 0,
+          issues: 0,
+          failed: 0,
+          cancelled: 0,
+          inputTokens: 0,
+        }),
+      });
+    }
+    return route.fulfill({ json: envelope({ items: [] }) });
+  });
+
+  async function assertDrawerFitsViewport() {
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const body = document.querySelector<HTMLElement>(".ant-drawer-body");
+          const content = document.querySelector<HTMLElement>(".ant-drawer-content-wrapper");
+          const rect = content?.getBoundingClientRect();
+          return {
+            bodyOverflow: body ? body.scrollWidth - body.clientWidth : 999,
+            rightOverflow: rect ? rect.right - window.innerWidth : 999,
+            leftUnderflow: rect ? -rect.left : 999,
+          };
+        }),
+      )
+      .toEqual({
+        bodyOverflow: expect.any(Number),
+        rightOverflow: expect.any(Number),
+        leftUnderflow: expect.any(Number),
+      });
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const body = document.querySelector<HTMLElement>(".ant-drawer-body");
+          const content = document.querySelector<HTMLElement>(".ant-drawer-content-wrapper");
+          const rect = content?.getBoundingClientRect();
+          if (!body || !rect) return 999;
+          return Math.max(
+            body.scrollWidth - body.clientWidth,
+            rect.right - window.innerWidth,
+            -rect.left,
+          );
+        }),
+      )
+      .toBeLessThanOrEqual(1);
+  }
+
+  // 1440px 中文：长空间名 + 0 匹配说明
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/admin/evaluations/screening");
+  await page.getByRole("button", { name: "发起筛查" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".screening-workspace-value")).toContainText(longWorkspaceName);
+  await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
+  await expect(dialog.getByRole("status")).toContainText("切换所属空间");
+  await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
+  await assertDrawerFitsViewport();
+  await saveScreenshot(page, info, "launch-zero-zh-1440.png");
+
+  // 390px 中文：长空间名 + 0 匹配说明
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.locator(".screening-workspace-value")).toContainText(longWorkspaceName);
+  await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
+  await assertDrawerFitsViewport();
+  await saveScreenshot(page, info, "launch-zero-zh-390.png");
+  await dialog.getByRole("status").scrollIntoViewIfNeeded();
+  await saveScreenshot(page, info, "launch-zero-zh-390-bottom.png");
+
+  // 切英文检查 1440px 与 390px
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await page.getByRole("button", { name: "Start screening" }).click();
+  await expect(dialog.locator(".screening-workspace-value")).toContainText(longWorkspaceName);
+  await expect(dialog.getByRole("status")).toContainText(
+    "playground and evaluation runs are excluded",
+  );
+  await assertDrawerFitsViewport();
+  await saveScreenshot(page, info, "launch-zero-en-1440.png");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole("status")).toContainText("Switch workspace");
+  await assertDrawerFitsViewport();
+  await saveScreenshot(page, info, "launch-zero-en-390.png");
+  await dialog.getByRole("status").scrollIntoViewIfNeeded();
+  await saveScreenshot(page, info, "launch-zero-en-390-bottom.png");
+
+  // F-06 回归：选完单个 Agent 后下拉立即收起，紧接着点击「最近 24 小时」不会误选其他 Agent
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await page.locator(".screening-status-strip .ant-select").click();
+  await page.locator(".ant-select-item-option", { hasText: "lin.zhiyuan@example.com" }).click();
+  await page.getByRole("button", { name: "发起筛查" }).click();
+  await expect(dialog.locator(".screening-workspace-value")).toHaveText("lin.zhiyuan@example.com");
+
+  await dialog.locator(".ant-select").click();
+  await page.locator(".ant-select-item-option", { hasText: "公文办公助手" }).click();
+  await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
+  await dialog.getByText("最近 24 小时", { exact: true }).click();
+  await dialog.getByRole("button", { name: "开始筛查" }).click();
+
+  await expect.poll(() => launchedScope).toBeDefined();
+  expect(launchedScope?.agentDefinitionIds).toEqual(["agent_doc"]);
+  const hours =
+    (Date.parse(String(launchedScope?.createdTo)) -
+      Date.parse(String(launchedScope?.createdFrom))) /
+    3_600_000;
+  expect(hours).toBeGreaterThan(23.5);
+  expect(hours).toBeLessThan(24.5);
+});

@@ -206,7 +206,7 @@ describe("说明与提示", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("筛查结果标出判定方式，预检提示未配置密钥", async () => {
+  it("筛查结果标出判定方式，预检与发起对 0 匹配、排除来源和未配置密钥给出说明", async () => {
     const results = await run(
       ["screening", "results", "tenant_example", "batch_example", "--json"],
       vi.fn<typeof fetch>(async () => envelope({ items: [{ screening: { source: "rule" } }] })),
@@ -214,11 +214,93 @@ describe("说明与提示", () => {
     expect(JSON.parse(results.stdout).methods).toEqual({ decision: 0, rule: 1, manual: 0 });
     const file = join(directory, "scope.json");
     await writeFile(file, "{}");
-    const preview = await run(
+
+    const missingKey = await run(
       ["screening", "preview", "--input", file, "--json"],
-      vi.fn<typeof fetch>(async () => envelope({ credentialConfigured: false })),
+      vi.fn<typeof fetch>(async () =>
+        envelope({ matchedRuns: 3, plannedRuns: 3, credentialConfigured: false }),
+      ),
     );
-    expect(JSON.parse(preview.stdout).hint).toContain("后台");
+    expect(JSON.parse(missingKey.stdout).hint).toContain("后台");
+
+    const zeroPreview = await run(
+      ["screening", "preview", "--input", file, "--json"],
+      vi.fn<typeof fetch>(async () =>
+        envelope({ matchedRuns: 0, plannedRuns: 0, credentialConfigured: true }),
+      ),
+    );
+    const zeroHint = JSON.parse(zeroPreview.stdout).hint as string;
+    expect(zeroHint).toContain("试跑和评测不计入");
+    expect(zeroHint).toContain("hoox catalog workspaces");
+
+    const excludedPreview = await run(
+      ["screening", "preview", "--input", file, "--json"],
+      vi.fn<typeof fetch>(async () =>
+        envelope({
+          matchedRuns: 0,
+          plannedRuns: 0,
+          credentialConfigured: false,
+          excludedRuns: [
+            { runId: "run_pg_demo", origin: "playground", reason: "unsupported_origin" },
+            { runId: "run_eval_demo", origin: "evaluation", reason: "unsupported_origin" },
+          ],
+        }),
+      ),
+    );
+    const excludedPayload = JSON.parse(excludedPreview.stdout);
+    expect(excludedPayload.hint).toContain("run_pg_demo（试跑）");
+    expect(excludedPayload.hint).toContain("run_eval_demo（评测）");
+    expect(excludedPayload.hint).toContain("未配置 Decision API Key");
+
+    const zeroLaunch = await run(
+      ["screening", "start", "--input", file, "--json"],
+      vi.fn<typeof fetch>(async () =>
+        envelope({ id: "batch_zero", total: 0, status: "completed" }),
+      ),
+    );
+    expect(JSON.parse(zeroLaunch.stdout).hint).toContain("试跑和评测不计入");
+
+    const userZeroPreview = await run(
+      ["user-screening", "preview", "--input", file, "--json"],
+      vi.fn<typeof fetch>(async () =>
+        envelope({ matchedRuns: 0, plannedRuns: 0, credentialConfigured: true }),
+      ),
+    );
+    expect(JSON.parse(userZeroPreview.stdout).hint).toContain("hoox user-runs list");
+
+    const rejectedLaunch = await run(
+      ["screening", "start", "--input", file, "--json"],
+      vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              version: "v1",
+              requestId: "req_rejected",
+              error: {
+                code: "INVALID_REQUEST",
+                message: "指定的 runIds 中包含试跑或评测运行",
+                retryable: false,
+              },
+              validationErrors: [
+                {
+                  path: "/runIds/0",
+                  code: "UNSUPPORTED_RUN_ORIGIN",
+                  message: "run_pg_demo 来源为试跑（playground），不可筛查",
+                },
+              ],
+            }),
+            { status: 400, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    );
+    expect(rejectedLaunch.code).toBe(2);
+    expect(JSON.parse(rejectedLaunch.stdout).error.errors).toEqual([
+      {
+        path: "/runIds/0",
+        code: "UNSUPPORTED_RUN_ORIGIN",
+        message: "run_pg_demo 来源为试跑（playground），不可筛查",
+      },
+    ]);
   });
 
   it("guide 与 Skill 里提到的命令都存在", async () => {

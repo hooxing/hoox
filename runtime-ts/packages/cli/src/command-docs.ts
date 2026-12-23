@@ -9,7 +9,7 @@ export interface CommandDoc {
 
 const generation = "expectedGeneration 取自 agent revisions 返回的 definition.generation。";
 const screeningScope =
-  "tenantId、createdFrom、createdTo 必填。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
+  "tenantId、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
 
 export const commandDocs: Record<CommandName, CommandDoc> = {
   "auth status": {

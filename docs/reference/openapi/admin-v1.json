@@ -6796,7 +6796,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_fa839b20e4584b9a"
+                      "$ref": "#/components/schemas/Schema_44afb0d69b49002a"
                     }
                   }
                 }
@@ -7034,7 +7034,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_fa839b20e4584b9a"
+                      "$ref": "#/components/schemas/Schema_44afb0d69b49002a"
                     }
                   }
                 }
@@ -16243,7 +16243,34 @@
           }
         }
       },
-      "Schema_fa839b20e4584b9a": {
+      "Schema_2d465ba85df29fff": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["runId", "origin", "reason"],
+        "properties": {
+          "runId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "const": "playground",
+                "type": "string"
+              },
+              {
+                "const": "evaluation",
+                "type": "string"
+              }
+            ]
+          },
+          "reason": {
+            "const": "unsupported_origin",
+            "type": "string"
+          }
+        }
+      },
+      "Schema_44afb0d69b49002a": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -16287,6 +16314,13 @@
           "windowDays": {
             "minimum": 0,
             "type": "number"
+          },
+          "excludedRuns": {
+            "maxItems": 1000,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_2d465ba85df29fff"
+            }
           }
         }
       },

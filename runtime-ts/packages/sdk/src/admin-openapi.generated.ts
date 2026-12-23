@@ -474,7 +474,7 @@ type Schema_7a1afab113f98547 = {
   };
 };
 type Schema_7512661da0fadc51 = { items: Array<{ id: string; name: string; sizeBytes: number }> };
-type Schema_fa839b20e4584b9a = {
+type Schema_44afb0d69b49002a = {
   matchedRuns: number;
   suspiciousRuns: number;
   plannedRuns: number;
@@ -483,6 +483,7 @@ type Schema_fa839b20e4584b9a = {
   estimatedCostUsd: number;
   inputUsdPerMillion: number;
   windowDays: number;
+  excludedRuns?: Array<Schema_2d465ba85df29fff>;
 };
 type Schema_ab383263a339497b = {
   tenantId: string;
@@ -977,6 +978,11 @@ type Schema_185de4a2ac798a22 = {
   failedToolCalls: number;
   errors: number;
   durationMs?: number;
+};
+type Schema_2d465ba85df29fff = {
+  runId: string;
+  origin: "playground" | "evaluation";
+  reason: "unsupported_origin";
 };
 type Schema_e3d479ab34706f61 = {
   model?: number;
@@ -1854,7 +1860,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_ab383263a339497b;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_fa839b20e4584b9a };
+    response: { version: "v1"; requestId: string; data: Schema_44afb0d69b49002a };
   };
   launchUserAppScreening: {
     path: Record<string, never>;
@@ -1882,7 +1888,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_ab383263a339497b;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_fa839b20e4584b9a };
+    response: { version: "v1"; requestId: string; data: Schema_44afb0d69b49002a };
   };
   launchScreening: {
     path: Record<string, never>;

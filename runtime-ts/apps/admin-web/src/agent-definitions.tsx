@@ -83,7 +83,7 @@ import {
   usePurgeAgentSession,
   utf8ByteLength,
 } from "./agent-harness.js";
-import { AdminApiError, type SkillAdminApiContract } from "./api.js";
+import { AdminApiError, type SkillAdminApiContract, isWriteDiscarded } from "./api.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   defaultEvaluationRedesignApi,
@@ -2211,7 +2211,7 @@ function AgentHistory({
       )}
       {notice && <Alert type="success" showIcon title={notice} />}
       {transferError && <Alert type="error" showIcon title={transferError} />}
-      {mutation.isError && !revokeWork && !isEditing && (
+      {mutation.isError && !isWriteDiscarded(mutation.error) && !revokeWork && !isEditing && (
         <Alert
           type="error"
           showIcon
@@ -3003,7 +3003,7 @@ function AgentHistory({
               />
             )}
             <p>{t("disableConsequence")}</p>
-            {mutation.error && (
+            {mutation.error && !isWriteDiscarded(mutation.error) && (
               <Alert
                 type="error"
                 showIcon
@@ -3093,7 +3093,7 @@ function AgentHistory({
             <div className="agent-muted-text agent-mono" style={{ marginTop: 4 }}>
               {t("revokeReasonBytes", utf8ByteLength(reason.trim()))}
             </div>
-            {mutation.error && (
+            {mutation.error && !isWriteDiscarded(mutation.error) && (
               <Alert
                 type="error"
                 showIcon

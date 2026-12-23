@@ -1,3 +1,4 @@
+import { WRITE_DISCARDED_CODE } from "../api.js";
 import { sampleNotice } from "./notice.js";
 import { routes, type SampleRequest } from "./routes.js";
 import { publishIds, sourceId } from "./sample/ids.js";
@@ -24,7 +25,8 @@ async function respond(request: SampleRequest): Promise<Response> {
   // 写操作与导出下载都不生效。
   if (request.method !== "GET" || request.path.endsWith("/export")) {
     sampleNotice();
-    return json(403, JSON.stringify({ error: { code: "SAMPLE_READ_ONLY", retryable: false } }));
+    // 不能用 401/403：页面会当成权限被撤销。
+    return json(499, JSON.stringify({ error: { code: WRITE_DISCARDED_CODE, retryable: false } }));
   }
   return json(404, JSON.stringify({ error: { code: "NOT_FOUND", retryable: false } }));
 }

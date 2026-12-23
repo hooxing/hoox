@@ -6,7 +6,7 @@ import type {
   TenantWebhookDto,
 } from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
-import { AdminApiError } from "./api.js";
+import { AdminApiError, throwIfWriteDiscarded } from "./api.js";
 
 export class IntegrationApi {
   constructor(
@@ -59,6 +59,7 @@ export class IntegrationApi {
       throw new AdminApiError(legacy("outcomeUnconfirmed"), 0, true);
     }
     if (!response.ok) {
+      await throwIfWriteDiscarded(response);
       const message =
         response.status === 401 || response.status === 403
           ? legacy("integrationAdminOnly")

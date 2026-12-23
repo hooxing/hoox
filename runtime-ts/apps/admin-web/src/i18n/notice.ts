@@ -1,4 +1,5 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
+import { isWriteDiscarded } from "../api.js";
 import { adminErrorMessage, displayError } from "../admin-error-message.js";
 import { type AdminMessageKey, type AdminTranslate, useAdminCopy } from "./copy.js";
 import type { MessageArgument } from "@hoox/ui-theme/locale";
@@ -35,6 +36,7 @@ export function renderNotice(
         typeof arg === "object" && arg !== null ? renderNotice(arg, t) : arg,
       ),
     );
+  if (isWriteDiscarded(value.reason)) return undefined;
   const format = value.keepLocalMessage ? displayError : adminErrorMessage;
   return format(value.reason, t, renderNotice(value.fallback, t));
 }

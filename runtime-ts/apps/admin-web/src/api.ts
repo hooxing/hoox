@@ -38,6 +38,24 @@ type ErrorEnvelope = {
   };
 };
 
+/** 写请求被有意丢弃（示例后台）时的错误码；真实服务端不返回它。页面据此结束操作，不显示错误或成功。 */
+export const WRITE_DISCARDED_CODE = "SAMPLE_READ_ONLY";
+
+export function isWriteDiscarded(reason: unknown): boolean {
+  return reason instanceof AdminApiError && reason.code === WRITE_DISCARDED_CODE;
+}
+
+/** 供不保留错误码的客户端使用：命中时带错误码抛出，其余响应按原逻辑处理。 */
+export async function throwIfWriteDiscarded(response: Response): Promise<void> {
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => undefined)) as ErrorEnvelope | undefined;
+  if (body?.error?.code === WRITE_DISCARDED_CODE) {
+    throw new AdminApiError("", response.status, false, WRITE_DISCARDED_CODE);
+  }
+}
+
 const defaultFetcher: typeof fetch = (input, init) => globalThis.fetch(input, init);
 
 export class AdminApiError extends Error {

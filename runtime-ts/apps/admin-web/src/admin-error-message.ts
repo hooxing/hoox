@@ -1,4 +1,4 @@
-import { AdminApiError } from "./api.js";
+import { AdminApiError, isWriteDiscarded } from "./api.js";
 import { type AdminTranslate, legacy, type AdminMessageKey, zh } from "./i18n/copy.js";
 
 export const ADMIN_OPERATION_FAILED_MESSAGE = legacy("actionIncompleteRefresh");
@@ -43,6 +43,7 @@ export function adminErrorMessage(
   t: AdminTranslate = zh,
   fallback = t("actionIncompleteRefresh"),
 ): string {
+  if (isWriteDiscarded(reason)) return "";
   if (!(reason instanceof AdminApiError)) return fallback;
   if (t === zh) return reason.message;
   const key =
@@ -52,7 +53,7 @@ export function adminErrorMessage(
 }
 
 export function displayError(reason: unknown, t: AdminTranslate, fallback?: string): string {
-  if (t === zh && reason instanceof Error) return reason.message;
+  if (t === zh && reason instanceof Error && !isWriteDiscarded(reason)) return reason.message;
   return adminErrorMessage(reason, t, fallback);
 }
 

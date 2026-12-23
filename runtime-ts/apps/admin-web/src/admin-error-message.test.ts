@@ -1,8 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ADMIN_OPERATION_FAILED_MESSAGE, adminErrorMessage } from "./admin-error-message.js";
-import { AdminApiError } from "./api.js";
+import {
+  ADMIN_OPERATION_FAILED_MESSAGE,
+  adminErrorMessage,
+  displayError,
+} from "./admin-error-message.js";
+import { AdminApiError, WRITE_DISCARDED_CODE } from "./api.js";
+import { zh } from "./i18n/copy.js";
+import { apiErrorNotice, errorNotice, renderNotice } from "./i18n/notice.js";
 
 describe("adminErrorMessage", () => {
   it("AdminApiError 透出服务端给出的用户可读文案", () => {
@@ -77,5 +83,21 @@ describe("管理端前端单一实现约束", () => {
     for (const source of allowed) {
       expect(forbiddenDeclaration.test(source), source).toBe(false);
     }
+  });
+});
+
+describe("被丢弃的写请求（示例后台）", () => {
+  const discarded = new AdminApiError("服务暂不可用。", 499, false, WRITE_DISCARDED_CODE);
+
+  it("任何语言都不产生错误文案", () => {
+    expect(adminErrorMessage(discarded)).toBe("");
+    expect(displayError(discarded, zh)).toBe("");
+    expect(renderNotice(errorNotice(discarded, "保存失败"), zh)).toBeUndefined();
+    expect(renderNotice(apiErrorNotice(discarded), zh)).toBeUndefined();
+  });
+
+  it("其他错误照常显示", () => {
+    const failed = new AdminApiError("服务暂不可用。", 499, false);
+    expect(renderNotice(errorNotice(failed, "保存失败"), zh)).toBe("服务暂不可用。");
   });
 });

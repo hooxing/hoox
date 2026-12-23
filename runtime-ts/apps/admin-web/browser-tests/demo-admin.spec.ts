@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const origin = "http://127.0.0.1:4190";
 const base = `${origin}/admin-demo`;
@@ -42,6 +42,18 @@ async function expectIsolated(page: Page) {
   expect(
     await page.evaluate(() => (window as unknown as { touchedStorage: string[] }).touchedStorage),
   ).toEqual([]);
+}
+
+// 打开下拉框并选第一项。
+async function pick(page: Page, label: string) {
+  await page.getByRole("combobox", { name: label }).click();
+  // 回车选中当前高亮项；浮层带进场动画，点选项不稳定。
+  await expect(page.locator(".ant-select-dropdown:visible:not(.ant-slide-up-leave)")).toHaveCount(
+    1,
+  );
+  await page.keyboard.press("Enter");
+  // 浮层退场完再继续，否则它的文字会混进写操作前的页面快照。
+  await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
 }
 
 const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
@@ -115,6 +127,182 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await expectIsolated(page);
   expect(observed).toEqual({ requests: [], errors: [] });
 });
+
+// 页面文字（不含示例说明）。写操作前后应完全一致：既没有错误提示，也没有成功提示。
+const visibleText = (page: Page) =>
+  page.evaluate(() =>
+    [...document.body.children]
+      .filter((node) => node.id !== "sample-notice")
+      .map((node) => (node as HTMLElement).innerText.trim())
+      .filter(Boolean)
+      .join("\n"),
+  );
+
+type Write = {
+  readonly name: string;
+  readonly path: string;
+  /** 打开表单并填好，返回最后那个会发出写请求的按钮。 */
+  readonly prepare: (page: Page, say: (zh: string, en: string) => string) => Promise<Locator>;
+};
+
+const button = (scope: Page | Locator, name: string) =>
+  // 加载图标退场期间，按钮的可访问名称还带着 "loading " 前缀。
+  scope
+    .getByRole("button", {
+      name: new RegExp(`^(loading )?${name.replace(/[+]/gu, "\\+")}$`, "u"),
+    })
+    .first();
+
+const writes: readonly Write[] = [
+  {
+    name: "保存配置",
+    path: `${agent}?tab=config`,
+    prepare: async (page, say) => {
+      await button(page, say("继续编辑", "Continue editing")).click();
+      await page.locator('input[id$="-display-name"]').fill("Sample edit");
+      return button(page, say("保存新草稿", "Save new draft"));
+    },
+  },
+  {
+    name: "发布",
+    path: `${agent}?tab=delivery`,
+    prepare: async (page, say) => {
+      await button(page, say("发布此版本", "Publish this version")).click();
+      return button(page, say("确认发布", "Publish"));
+    },
+  },
+  {
+    name: "导出配置",
+    path: `${agent}?tab=delivery`,
+    prepare: async (page, say) =>
+      button(page, say("导出此版本 YAML", "Export this version as YAML")),
+  },
+  {
+    name: "页内发起评测",
+    path: `${agent}?tab=verify`,
+    prepare: async (page, say) => button(page, say("发起评测", "Start evaluation")),
+  },
+  {
+    name: "发起评测",
+    path: "evaluations/report-checks/launch",
+    prepare: async (page, say) => {
+      await pick(page, say("目标 Agent", "Target agent"));
+      await pick(page, say("目标 Revision", "Target version"));
+      await button(page, say("+ 加入目标", "+ Add target")).click();
+      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+    },
+  },
+  {
+    name: "发起筛查",
+    path: "evaluations/screening",
+    prepare: async (page, say) => {
+      await pick(page, say("所属空间", "Workspace"));
+      await button(page, say("发起筛查", "Start screening")).click();
+      return button(page.locator(".ant-drawer"), say("开始筛查", "Start screening"));
+    },
+  },
+  {
+    name: "保存筛查配置",
+    path: "evaluations/screening",
+    prepare: async (page, say) => {
+      await pick(page, say("所属空间", "Workspace"));
+      await button(page, say("筛查配置", "Screening settings")).click();
+      return button(page.locator(".ant-drawer"), say("保存配置", "Save settings"));
+    },
+  },
+  {
+    name: "应用沙箱分配",
+    path: "sandboxes",
+    prepare: async (page, say) => button(page, say("应用分配", "Apply distribution")),
+  },
+  {
+    name: "验证沙箱连接",
+    path: "sandboxes",
+    prepare: async (page, say) => button(page, say("验证连接", "Verify connection")),
+  },
+  {
+    name: "更换用户端 Agent",
+    path: "agent-definitions",
+    prepare: async (page, say) => {
+      await button(page, say("设为用户端", "Set as user app agent")).click();
+      return page.locator(".ant-modal-footer .ant-btn-primary:visible");
+    },
+  },
+  {
+    name: "保存品牌设置",
+    path: "user-app?tab=branding",
+    prepare: async (page, say) => {
+      // 保存会顺带刷新预览；先点预览，保存前后的页面才可直接比较。
+      await button(page, say("预览", "Preview")).click();
+      return button(page, say("保存品牌设置", "Save brand settings"));
+    },
+  },
+  {
+    name: "保存模型",
+    path: "models",
+    prepare: async (page, say) => {
+      await button(page, say("编辑", "Edit")).click();
+      return button(page, say("保存", "Save"));
+    },
+  },
+  {
+    name: "测试模型连接",
+    path: "models",
+    prepare: async (page, say) => button(page, say("测试连接", "Test connection")),
+  },
+  {
+    name: "新建 API Key",
+    path: "integrations",
+    prepare: async (page, say) => {
+      await button(page, say("新建 API Key", "New API key")).click();
+      await page.locator('input[id$="-name"]').fill("sample-key");
+      return button(page, say("创建 API Key", "Create API key"));
+    },
+  },
+  {
+    name: "注册 Webhook",
+    path: "integrations/webhooks",
+    prepare: async (page, say) => {
+      await button(page, say("添加 Webhook", "Add webhook")).click();
+      await page.locator('input[id$="-name"]').fill("sample-hook");
+      await page.locator('input[id$="-endpoint"]').fill("https://example.com/hook");
+      return button(page, say("注册 Webhook", "Register webhook"));
+    },
+  },
+  {
+    name: "保存功能设置",
+    path: "user-app?tab=features",
+    prepare: async (page, say) => button(page, say("保存功能设置", "Save feature settings")),
+  },
+];
+
+for (const lang of ["zh-CN", "en"] as const) {
+  test(`写操作只出现示例说明，不显示错误或成功（${lang}）`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const say = (zh: string, en: string) => (lang === "en" ? en : zh);
+    const observed = await watch(page);
+    for (const write of writes) {
+      await test.step(write.name, async () => {
+        const separator = write.path.includes("?") ? "&" : "?";
+        await page.goto(`${base}/${write.path}${separator}lang=${lang}`);
+        const submit = await write.prepare(page, say);
+        await expect(submit).toBeEnabled();
+        await page.waitForLoadState("networkidle");
+        const before = await visibleText(page);
+        await submit.click();
+        await expect(page.locator("#sample-notice")).toHaveText(
+          say("这是示例后台，改动不会保存。", "This is a sample console. Changes aren’t saved."),
+        );
+        // 按钮回到可用状态，页面没有停在加载中。
+        await expect(page.locator(".ant-btn-loading")).toHaveCount(0);
+        await expect(submit).toBeEnabled();
+        await expect.poll(() => visibleText(page)).toBe(before);
+      });
+    }
+    await expectIsolated(page);
+    expect(observed).toEqual({ requests: [], errors: [] });
+  });
+}
 
 test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

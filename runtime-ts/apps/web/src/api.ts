@@ -103,6 +103,7 @@ export type ScheduledTask = {
   readonly timezone: string;
   readonly rrule?: string;
   readonly status: "active" | "paused" | "completed" | "deleted";
+  readonly executing?: boolean;
   readonly overlapPolicy: "coalesce" | "skip";
   readonly nextRunAt?: string;
   readonly lastRunAt?: string;

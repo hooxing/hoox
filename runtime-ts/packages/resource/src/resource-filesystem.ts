@@ -10,6 +10,7 @@ import {
   type AttachmentFactParseStrategy,
   parseAttachmentFactSection,
 } from "@hoox/protocol/attachment-facts";
+import { MAX_ATTACHMENTS_PER_INPUT } from "@hoox/protocol/upload-limits";
 import type { ResourceCatalog, TrustedResourceContext } from "./contracts.js";
 import { ResourceServiceError, resourceInvariant } from "./errors.js";
 
@@ -18,7 +19,6 @@ const LENIENT_ATTACHMENT_FACTS: AttachmentFactParseStrategy = { kind: "lenient" 
 export const RESOURCE_FILESYSTEM_ROOT = "/resources" as const;
 export const HISTORY_FILESYSTEM_ROOT_SEGMENT = "history" as const;
 export const THREAD_FILESYSTEM_INTERNAL_ROOT_SEGMENT = ".thread-files" as const;
-export const MAX_ATTACHMENTS_PER_INPUT = 20;
 
 export interface ResourceAttachmentReference {
   readonly resourceId: ResourceId;

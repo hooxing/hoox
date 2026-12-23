@@ -546,6 +546,8 @@ for i in "${!sandbox_env_files[@]}"; do
     mv -f -- "${sandbox_env_copies[i]}" "$file"
   fi
 done
+# 关闭时 Worker 需要 PostgreSQL 和对象存储来收尾并释放租约。容器宽限覆盖进程的关闭期限。
+compose stop --timeout 20 worker
 compose up -d --force-recreate postgres minio
 # 只经 TCP 判定就绪：首次初始化期间的临时服务器只监听 Unix socket，避免与初始化脚本并发。
 postgres_ready=false
@@ -585,8 +587,8 @@ compose --profile ops run --rm --no-deps --entrypoint node scheduler --input-typ
   }
 '
 compose --profile ops run --rm minio-init
-# 业务迁移可能更新持久化契约；旧写入者不得跨越迁移提交。
-compose stop api admin-control scheduler worker
+# 业务迁移可能更新持久化契约；其余旧写入者也不得跨越迁移提交。
+compose stop api admin-control scheduler
 # 旧写入者已停止；拒绝在遗留 Run 未取消时切换到唯一的 V2 执行路径。
 if ! legacy_run_count="$(legacy_run_inventory false)" || [[ ! "$legacy_run_count" =~ ^[0-9]+$ ]]; then
   echo '无法验证 Demo 的历史 Run 已排空；请检查数据库连接、权限与 Schema，未启动迁移。' >&2

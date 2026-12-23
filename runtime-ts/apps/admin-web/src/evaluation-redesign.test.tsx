@@ -1223,7 +1223,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     act(() => button(root, "历史批次 (2+)").click());
     await settle();
     const history = root.querySelector(".eval-redesign-table-wrap");
-    const batchCopyButtons = 'tbody td:first-child button[aria-label="复制标识"]';
+    const batchCopyButtons = 'tbody td:first-child button[aria-label="复制标识符"]';
     expect(history?.querySelectorAll(batchCopyButtons)).toHaveLength(2);
     expect(root.textContent).not.toContain("batch_published");
 

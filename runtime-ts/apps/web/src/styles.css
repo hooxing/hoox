@@ -2889,6 +2889,19 @@ small {
   padding: 4px 4px 0;
 }
 
+.composer-uploading {
+  margin: 0;
+  padding: 4px 4px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.send-button[aria-busy="true"]:disabled {
+  border-color: var(--action-primary);
+  color: var(--action-primary-text);
+  background: var(--action-primary);
+  cursor: progress;
+}
+
 .cloud-drive-rejected {
   padding: 0 20px;
 }

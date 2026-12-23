@@ -62,7 +62,14 @@ async function mockWorkspace(
     readonly delayStream?: boolean;
   },
 ) {
-  const state = { offline: false, submissions: 0 };
+  const state = {
+    offline: false,
+    submissions: 0,
+    feedback: null as Record<string, unknown> | null,
+    feedbackWrites: [] as unknown[],
+    failFeedback: false,
+    releaseUpload: undefined as (() => void) | undefined,
+  };
   const run = { ...baseRun, status: options.status };
   await page.addInitScript(() => {
     localStorage.setItem(
@@ -89,6 +96,34 @@ async function mockWorkspace(
         createdAt: now,
         updatedAt: now,
       });
+    }
+    if (pathname === "/api/v1/resources/uploads") {
+      // 挂起到测试放行，再以失败结束。
+      await new Promise<void>((resolve) => {
+        state.releaseUpload = resolve;
+      });
+      return route.abort("connectionreset");
+    }
+    if (pathname === `${base}/runs/${run.id}/feedback`) {
+      if (route.request().method() === "PUT") {
+        if (state.failFeedback) {
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "DEPENDENCY_UNAVAILABLE", message: "x", retryable: true } },
+          });
+        }
+        const body = route.request().postDataJSON();
+        state.feedbackWrites.push(body);
+        state.feedback = {
+          runId: run.id,
+          revisionId: "revision_states",
+          userId: "user_fixture",
+          ...body,
+          createdAt: now,
+          updatedAt: now,
+        };
+      }
+      return data({ feedback: state.feedback });
     }
     const fixed: Record<string, unknown> = {
       "/api/v1/installation": { initialized: true },
@@ -163,7 +198,6 @@ async function mockWorkspace(
       [`${base}/runs/${run.id}/artifacts/${artifact.id}/download`]: {
         url: `${storageOrigin}/request.docx`,
       },
-      [`${base}/runs/${run.id}/feedback`]: { feedback: null },
     };
     if (pathname in fixed) return data(fixed[pathname]);
     if (pathname === `${base}/runs/${run.id}/events/stream`) {
@@ -192,6 +226,15 @@ const copy = {
     running: "运行中",
     openNavigation: "打开会话导航",
     send: "发送任务",
+    uploading: "正在上传附件…",
+    uploadFailed: "附件没有上传成功，消息未发送。",
+    helpful: "有帮助",
+    markedHelpful: "已评有帮助",
+    changeToUnhelpful: "改评为没帮助",
+    saved: "评价已保存",
+    saveError: "反馈没有保存成功，请重试。",
+    note: "反馈附言",
+    saveNote: "保存附言",
   },
   "en-US": {
     download: `Download ${artifact.name}`,
@@ -204,6 +247,15 @@ const copy = {
     running: "Running",
     openNavigation: "Open conversation navigation",
     send: "Send task",
+    uploading: "Uploading attachments…",
+    uploadFailed: "The attachments didn't upload, so nothing was sent.",
+    helpful: "Helpful",
+    markedHelpful: "Marked helpful",
+    changeToUnhelpful: "Change to unhelpful",
+    saved: "Rating saved",
+    saveError: "Your feedback wasn't saved. Try again.",
+    note: "Feedback note",
+    saveNote: "Save note",
   },
 } as const;
 
@@ -219,6 +271,60 @@ for (const [locale, text] of Object.entries(copy)) {
       const path = `/app/threads/${thread.id}`;
       const shot = (page: Page, info: TestInfo, name: string) =>
         screenshot(page, info, `${name}-${locale}-${device}.png`);
+
+      test("附件上传期间发送按钮忙碌，失败后保留草稿并说明原因", async ({ page }, info) => {
+        const state = await mockWorkspace(page, { status: "succeeded" });
+        await page.goto(path);
+        await page.locator('.composer input[type="file"]').setInputFiles({
+          name: "large.bin",
+          mimeType: "application/octet-stream",
+          buffer: Buffer.alloc(1024),
+        });
+        await page.locator("#agent-request").fill("请归纳这些材料");
+        await page.locator(".send-button").click();
+        await expect(page.locator(".composer-uploading")).toHaveText(text.uploading);
+        await expect(page.locator(".send-button")).toHaveAttribute("aria-busy", "true");
+        await expect(page.locator(".send-button")).toBeDisabled();
+        await shot(page, info, "upload-busy");
+        await expect.poll(() => state.releaseUpload !== undefined).toBe(true);
+        state.releaseUpload?.();
+        await expect(page.locator(".composer-rejected")).toContainText(text.uploadFailed);
+        await expect(page.locator("#agent-request")).toHaveValue("请归纳这些材料");
+        await expect(page.locator(".composer-files")).toContainText("large.bin");
+        await expect(page.locator(".send-button")).toBeEnabled();
+        expect(state.submissions).toBe(0);
+        await shot(page, info, "upload-failed");
+      });
+
+      test("点赞立即保存，附言更新同一条反馈，失败时按钮恢复", async ({ page }, info) => {
+        const state = await mockWorkspace(page, { status: "succeeded" });
+        await page.goto(path);
+        const bar = page.locator(".run-feedback");
+        await bar.getByRole("button", { name: text.helpful, exact: true }).click();
+        await expect(bar.locator(".rf-panel-title")).toContainText(text.saved);
+        expect(state.feedbackWrites).toEqual([{ rating: "up" }]);
+        await bar.scrollIntoViewIfNeeded();
+        await shot(page, info, "feedback-saved");
+        await page.reload();
+        await expect(
+          bar.getByRole("button", { name: text.markedHelpful, exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await bar.getByRole("button", { name: text.markedHelpful, exact: true }).click();
+        await bar.getByRole("textbox", { name: text.note }).fill("note");
+        await bar.getByRole("button", { name: text.saveNote }).click();
+        await expect(bar.locator(".rf-comment-preview")).toContainText("note");
+        expect(state.feedbackWrites).toEqual([{ rating: "up" }, { rating: "up", comment: "note" }]);
+        state.failFeedback = true;
+        const down = bar.getByRole("button", { name: text.changeToUnhelpful, exact: true });
+        await down.click();
+        await expect(bar.getByRole("alert")).toHaveText(text.saveError);
+        await expect(down).toHaveAttribute("aria-pressed", "false");
+        await expect(
+          bar.getByRole("button", { name: text.markedHelpful, exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await bar.scrollIntoViewIfNeeded();
+        await shot(page, info, "feedback-failed");
+      });
 
       test("下载触发 download 事件且不打开新窗口，超限附件在挂载时被拒绝", async ({
         page,

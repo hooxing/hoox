@@ -1457,12 +1457,13 @@ function RunFeedbackControl({
   }, [api, threadId, runId]);
 
   useEffect(() => {
-    if (open) {
+    if (open && !pending) {
       textareaRef.current?.focus();
     }
-  }, [open]);
+  }, [open, pending]);
 
-  const selectRating = (nextRating: "up" | "down") => {
+  // 评分点击即保存，附言只是对同一条反馈的后续更新。
+  const selectRating = async (nextRating: "up" | "down") => {
     editVersion.current += 1;
     setRating(nextRating);
     if (!open) {
@@ -1470,6 +1471,21 @@ function RunFeedbackControl({
     }
     setSaveError(false);
     setOpen(true);
+    if (feedback?.rating === nextRating) return;
+    mutationVersion.current += 1;
+    setPending(true);
+    try {
+      // PUT 整体覆盖记录，改评分时须带上已保存的附言，避免被清空。
+      const value = await api.putRunFeedback(threadId, runId, nextRating, feedback?.comment);
+      setFeedback(value.feedback);
+      setRating(value.feedback.rating);
+    } catch {
+      setRating(feedback?.rating);
+      setOpen(open && feedback !== null);
+      setSaveError(true);
+    } finally {
+      setPending(false);
+    }
   };
 
   const cancelDraft = () => {
@@ -1532,7 +1548,11 @@ function RunFeedbackControl({
         ? t("markUnhelpfulInstead")
         : t("unhelpful");
   const panelTitle =
-    rating === "down" ? t("feedbackImprovementPrompt") : t("feedbackHelpfulPrompt");
+    feedback?.rating !== rating
+      ? t("savingFeedback")
+      : rating === "down"
+        ? t("feedbackImprovementPrompt")
+        : t("feedbackHelpfulPrompt");
   const panelPlaceholder =
     rating === "down" ? t("feedbackImprovementPlaceholder") : t("feedbackHelpfulPlaceholder");
 
@@ -1543,10 +1563,10 @@ function RunFeedbackControl({
           type="button"
           className="rf-icon-btn"
           data-rating="up"
-          disabled={pending}
+          disabled={pending || loadState === "loading"}
           aria-pressed={activeRating === "up"}
           aria-label={upTooltip}
-          onClick={() => selectRating("up")}
+          onClick={() => void selectRating("up")}
         >
           <ThumbsUp size={15} strokeWidth={1.75} aria-hidden="true" />
           <span className="rf-tooltip" aria-hidden="true">
@@ -1557,10 +1577,10 @@ function RunFeedbackControl({
           type="button"
           className="rf-icon-btn"
           data-rating="down"
-          disabled={pending}
+          disabled={pending || loadState === "loading"}
           aria-pressed={activeRating === "down"}
           aria-label={downTooltip}
-          onClick={() => selectRating("down")}
+          onClick={() => void selectRating("down")}
         >
           <ThumbsDown size={15} strokeWidth={1.75} aria-hidden="true" />
           <span className="rf-tooltip" aria-hidden="true">
@@ -1650,15 +1670,17 @@ function RunFeedbackControl({
                 disabled={pending}
                 onClick={cancelDraft}
               >
-                {t("cancel")}
+                {t("hideFeedbackNote")}
               </button>
               <button
                 type="button"
                 className="rf-btn-submit"
-                disabled={pending || loadState !== "ready" || rating === undefined}
+                disabled={
+                  pending || rating === undefined || comment.trim() === (feedback?.comment ?? "")
+                }
                 onClick={() => void save()}
               >
-                {feedback !== null ? t("save") : t("submit")}
+                {t("saveFeedbackNote")}
               </button>
             </div>
           </div>
@@ -2033,7 +2055,12 @@ export function ConversationComposer({
   selectedHistoryFiles = [],
   onHistoryFilesChange,
   historyFileApi,
+  upload,
 }: {
+  // 仅在能取得真实进度时才可展示百分比；当前上传接口不提供进度事件。
+  readonly upload?:
+    | { readonly status: "uploading" }
+    | { readonly status: "failed"; readonly reason: string };
   readonly input: string;
   readonly files: readonly File[];
   readonly disabled: boolean;
@@ -2274,6 +2301,17 @@ export function ConversationComposer({
           }
         }}
       />
+      {upload?.status === "uploading" && (
+        <p className="composer-uploading" role="status">
+          {t("uploadingAttachments")}
+        </p>
+      )}
+      {upload?.status === "failed" && (
+        <div className="composer-rejected" role="alert">
+          <p>{t("attachmentUploadFailed")}</p>
+          <p>{upload.reason}</p>
+        </div>
+      )}
       <div className="composer-footer">
         <label
           className="attachment-button"
@@ -2297,10 +2335,15 @@ export function ConversationComposer({
           type="submit"
           className="send-button"
           title={t("send")}
-          aria-label={t("sendTask")}
+          aria-label={upload?.status === "uploading" ? t("uploadingAttachments") : t("sendTask")}
+          aria-busy={upload?.status === "uploading"}
           disabled={disabled || !hasInput}
         >
-          <Send size={16} />
+          {upload?.status === "uploading" ? (
+            <LoaderCircle className="spin" size={16} />
+          ) : (
+            <Send size={16} />
+          )}
           <span className="send-label">{t("send")}</span>
         </button>
       </div>

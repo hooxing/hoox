@@ -449,6 +449,9 @@ export function AuthenticatedWorkspace({
     selectedThreadId: initialSelectedThreadId,
   });
   const [uploadFiles, setUploadFiles] = useState<readonly File[]>([]);
+  const [upload, setUpload] = useState<
+    { readonly status: "uploading" } | { readonly status: "failed"; readonly reason: unknown }
+  >();
   const [historyFiles, setHistoryFiles] = useState<readonly HistoryFile[]>([]);
   const [pendingInputs, setPendingInputs] = useState<readonly PendingConversationInput[]>([]);
   const [loading, setLoading] = useState(true);
@@ -659,6 +662,7 @@ export function AuthenticatedWorkspace({
     setPendingInputs([]);
     setRecoveryUi(undefined);
     setUploadFiles([]);
+    setUpload(undefined);
     setHistoryFiles([]);
     setTextPreview(undefined);
     setFilePreview(undefined);
@@ -1540,6 +1544,12 @@ export function AuthenticatedWorkspace({
     setActionLoading(true);
     let createdNewThreadId: string | undefined;
     let createdTeamThread = false;
+    let uploading =
+      uploadFiles.length > 0 ||
+      referenceDraft.items.some(
+        (draft) => draft.snapshotDataUrl && !snapshotUploads.current.has(draft.id),
+      );
+    setUpload(uploading ? { status: "uploading" } : undefined);
     try {
       // 仅附件任务使用固定请求正文，界面语言不能影响发送给模型的内容。
       const request = input.trim() || zh("attachmentOnlyPrompt");
@@ -1581,6 +1591,8 @@ export function AuthenticatedWorkspace({
           return apiClient.uploadResource(file, idempotencyKey);
         }),
       );
+      uploading = false;
+      setUpload(undefined);
       const attachments = [...uploaded, ...historyFiles, ...snapshotAttachments];
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
       if (
@@ -1690,8 +1702,13 @@ export function AuthenticatedWorkspace({
           }
         }
       }
-      if (navigationRef.current.isCurrent(expectedNavigation)) setError(reason as ApiError);
+      if (navigationRef.current.isCurrent(expectedNavigation)) {
+        // 上传失败发生在提交之前：原因显示在输入框旁，草稿和附件原样保留。
+        if (uploading) setUpload({ status: "failed", reason });
+        else setError(reason as ApiError);
+      }
     } finally {
+      setUpload((current) => (current?.status === "uploading" ? undefined : current));
       sendInFlightRef.current = false;
       setActionLoading(false);
       if (createdTeamThread) void refreshThreads(true);
@@ -2453,7 +2470,23 @@ export function AuthenticatedWorkspace({
                 })}
             disabled={actionLoading || teamScopePending}
             onChange={setInput}
-            onFilesChange={setUploadFiles}
+            onFilesChange={(files) => {
+              setUpload(undefined);
+              setUploadFiles(files);
+            }}
+            {...(upload === undefined
+              ? {}
+              : {
+                  upload:
+                    upload.status === "uploading"
+                      ? upload
+                      : {
+                          status: upload.status,
+                          reason:
+                            text(apiErrorCopy(upload.reason, "uploadFileError")) ??
+                            t("uploadFileError"),
+                        },
+                })}
             onSubmit={(event) => {
               event.preventDefault();
               void send();

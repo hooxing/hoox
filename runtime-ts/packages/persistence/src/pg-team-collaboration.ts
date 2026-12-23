@@ -25,6 +25,7 @@ import type {
 } from "./ports.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
+import { FORK_SNAPSHOT_SOURCE } from "./thread-context.js";
 
 interface TeamDirectoryRow extends QueryResultRow {
   readonly team_id: string;
@@ -674,7 +675,7 @@ export class PgThreadForkRepository implements ThreadForkPort {
           [input.scope.tenantId, input.childThreadId, input.messages.length + 1],
         );
         for (const [index, message] of input.messages.entries()) {
-          const body = Object.freeze({ text: message.text, source: "thread_fork_snapshot" });
+          const body = Object.freeze({ text: message.text, source: FORK_SNAPSHOT_SOURCE });
           await client.query(
             `INSERT INTO thread_context_entries(
                  tenant_id,thread_id,sequence,entry_id,kind,body_inline,body_sha256,body_size,occurred_at

@@ -271,6 +271,7 @@ export const zhCN = {
   agentToolsCurrentlyAvailable: "{1} 项可用",
   editingAgentDraftFrom: "基于第 {2} 版编辑第 {1} 版草稿。发布草稿后，线上配置才会更新。",
   agentReadOnly: "只读",
+  agentReadOnlyUntilEdit: "只读，进入编辑后可修改",
   agentAvailabilityReadOnly: "查看平台模型与工具的可用状态需要 Agent 管理权限。",
   agentAdvancedSettingsSummary: "基础运行规则、沙箱、长期记忆和欢迎语",
   agentNoticeSaveStillWorks: "仍可保存草稿。沙箱就绪后，浏览器能力才会生效。",
@@ -654,7 +655,13 @@ export const zhCN = {
   assignAgentCli: "交给我的 CLI 管理",
   revokeAgentCli: "收回 CLI 管理权限",
   assignAgentCliDescription:
-    "允许你个人空间里已授权的 CLI 凭据维护此 Agent。Agent 如果未绑定到已启用的用户端，CLI 发布会直接生效，无需再次确认。之后通过公开 API 新发起的运行也会使用新版本。",
+    "允许你个人空间里已授权的 CLI 凭据维护此 Agent，网页端仍可照常编辑和发布。",
+  assignAgentCliPublishLive:
+    "此 Agent 正在用户端使用：CLI 发布或回滚后不会立即生效，需要你在后台确认（请求 15 分钟内有效），确认前仍使用当前版本。",
+  assignAgentCliPublishDirect:
+    "此 Agent 目前未在用户端使用：CLI 发布或回滚会直接生效，无需确认，之后通过公开 API 新发起的运行使用新版本。",
+  assignAgentCliPublishUnknown:
+    "如果此 Agent 正在用户端使用，CLI 发布或回滚需要你在后台确认后才生效；否则直接生效。",
   revokeAgentCliDescription: "此 Agent 的现有 CLI 凭据将失去维护权限。",
   changeAgentCliFailed: "CLI 管理权限更新失败，请刷新后重试。",
   confirmCliPublication: "确认切换用户端版本",
@@ -1509,6 +1516,7 @@ export const zhCN = {
   cacheSuffix: " (缓存 {1})",
   partialOfTotal: "{1}（部分 {2}/{3}）",
   queued: "排队中",
+  evaluationWaitingUserRunLimit: "正在等待你的其他任务完成（最多同时 {1} 个）",
   running: "运行中",
   completed: "已完成",
   canceled: "已取消",
@@ -2512,6 +2520,7 @@ export const zhCN = {
   copyErrorCode: "复制错误码",
   jumpToTraceError: "定位到轨迹错误行 ↓",
   fullRunRecord: "完整运行记录",
+  runMetricsPending: "运行尚未结束，以下数字是打开页面时的值，完成后汇总。",
   runKeyMetrics: "运行关键指标",
   callCountModelTool: "调用次数（模型 / 工具）",
   question: "提问",
@@ -2840,7 +2849,7 @@ export const zhCN = {
   switchToThisAgent: "切换为此 Agent",
   unpublishedDraftsPrefix: "尚有 {1} 个未发布草稿（",
   unpublishedDraftsSuffix:
-    "），发布后即可在此绑定。如需同时面向用户提供多个不同 Agent，请通过「上线与运行 → API Key」调用公开 API 自建前端。",
+    "），发布后即可在此绑定。如需同时面向用户提供多个不同 Agent，请通过「API 接入 → API Key」调用公开 API 自建前端。",
   userAppSignInMode: "用户端账号方式",
   builtinSignIn: " 自带注册登录",
   builtinSignInHint: "用户通过邮箱、手机或第三方账号登录。",

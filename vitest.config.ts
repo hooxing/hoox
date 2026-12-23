@@ -20,6 +20,9 @@ export default defineConfig({
       "@hoox/protocol/file-references": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/file-references.ts", import.meta.url),
       ),
+      "@hoox/protocol/upload-limits": fileURLToPath(
+        new URL("./runtime-ts/packages/protocol/src/upload-limits.ts", import.meta.url),
+      ),
       "@hoox/sandbox/testing": fileURLToPath(
         new URL("./runtime-ts/packages/sandbox/src/testing/fake.ts", import.meta.url),
       ),

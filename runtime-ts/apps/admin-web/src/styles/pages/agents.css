@@ -2845,3 +2845,19 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 窄屏列表仍横向滚动；收窄名称列，让下一列露出一部分。 */
+@media (max-width: 680px) {
+  .agent-list-heading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-list-heading > :last-child {
+    justify-self: start;
+  }
+  .agent-table {
+    min-width: 860px;
+  }
+  .agent-table col:first-child {
+    width: 180px !important;
+  }
+}

@@ -12,6 +12,7 @@ export function AgentCliControls({
   sessionScope,
   publication,
   writeLocked,
+  liveInUserApp,
   onChanged,
 }: {
   readonly api: AgentDefinitionApiContract;
@@ -20,6 +21,8 @@ export function AgentCliControls({
   readonly sessionScope: string;
   readonly publication?: { id: string; close(): void } | undefined;
   readonly writeLocked: boolean;
+  /** 用户端设置尚未读到时为 undefined，文案按两种情况说明。 */
+  readonly liveInUserApp: boolean | undefined;
   readonly onChanged: () => Promise<unknown>;
 }) {
   const { t } = useAdminCopy();
@@ -104,6 +107,17 @@ export function AgentCliControls({
               : "revokeAgentCliDescription",
           )}
         </p>
+        {ownershipAction === "assign" && (
+          <p>
+            {t(
+              liveInUserApp === undefined
+                ? "assignAgentCliPublishUnknown"
+                : liveInUserApp
+                  ? "assignAgentCliPublishLive"
+                  : "assignAgentCliPublishDirect",
+            )}
+          </p>
+        )}
         {changeOwnership.isError && !isWriteDiscarded(changeOwnership.error) && (
           <Alert type="error" title={t("changeAgentCliFailed")} />
         )}

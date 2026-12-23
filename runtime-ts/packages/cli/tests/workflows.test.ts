@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminCommandHelp } from "../src/admin-commands.js";
 import { runCli } from "../src/cli.js";
+import { delegatedGrantLabels, workflowGrantLabel, writeGrantLabel } from "../src/grants.js";
 import { guide } from "../src/guide.js";
 
 const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
@@ -364,5 +365,183 @@ describe("说明与提示", () => {
     );
     expect(mentioned.length).toBeGreaterThan(20);
     for (const [, group, action] of mentioned) expect(commands).toContain(`${group} ${action}`);
+  });
+});
+
+describe("空结果与字段错误说明", () => {
+  const withInput = async (args: string[], body: object, fetcher: typeof fetch) => {
+    const file = join(directory, "in.json");
+    await writeFile(file, JSON.stringify(body));
+    return run([...args, "--input", file], fetcher);
+  };
+
+  it("user-runs list 带 tenantId 且为空时提示去掉它，不带时不提示", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => envelope({ items: [], contentAccess: true }));
+    const filtered = await withInput(
+      ["user-runs", "list", "--json"],
+      { tenantId: "tenant_example", limit: 20 },
+      fetcher,
+    );
+    expect(JSON.parse(filtered.stdout).hint).toContain("去掉 tenantId");
+    const all = await withInput(["user-runs", "list", "--json"], { limit: 20 }, fetcher);
+    expect(JSON.parse(all.stdout).hint).toBeUndefined();
+  });
+
+  it("eval preview 没有 estimate 时说明条件", async () => {
+    const result = await withInput(
+      ["eval", "preview", "suite_example", "--json"],
+      { expectedContentVersion: 2, maxConcurrency: 2, targets: [] },
+      vi.fn<typeof fetch>(async () => envelope({ estimate: null })),
+    );
+    expect(JSON.parse(result.stdout).hint).toContain("跑完全部用例");
+  });
+
+  it.each([
+    [["playground", "start"], { definition: "agent_example" }, "/definition", "definitionId"],
+    [
+      ["skill", "publish", "submission_example"],
+      { expectedVersionToken: 0, recommend: true },
+      "/recommend",
+      "recommended",
+    ],
+  ])("%j 的未声明字段指出路径和正确名称，且不发请求", async (args, body, path, expected) => {
+    const fetcher = vi.fn<typeof fetch>();
+    const result = await withInput([...args, "--json"], body, fetcher);
+    expect(fetcher).not.toHaveBeenCalled();
+    const error = JSON.parse(result.stdout).error.errors.find(
+      (item: { path: string }) => item.path === path,
+    );
+    expect(error.message).toContain(expected);
+  });
+
+  it("非 JSON 输出也带上服务端给出的字段路径", async () => {
+    const result = await withInput(
+      ["user-runs", "list"],
+      { definitionId: "agent_example" },
+      vi.fn<typeof fetch>(async () =>
+        Response.json(
+          {
+            version: "v1",
+            requestId: "req_example",
+            error: { code: "INVALID_REQUEST", retryable: false },
+            validationErrors: [
+              {
+                path: "/definitionId",
+                code: "INVALID_VALUE",
+                message: "包含未声明的字段，是否想用 agentDefinitionId",
+              },
+            ],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    expect(result.stderr).toContain("/definitionId");
+    expect(result.stderr).toContain("agentDefinitionId");
+  });
+});
+
+describe("缺少授权与复用结果说明", () => {
+  const forbidden = () =>
+    Response.json(
+      { version: "v1", requestId: "req_example", error: { code: "FORBIDDEN", retryable: false } },
+      { status: 403 },
+    );
+  const backend = (access: object, directory: () => Response = () => envelope({ items: [] })) =>
+    vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith("/agent-access")) return envelope(access);
+      if (pathname.endsWith("/integrations/tenants")) return directory();
+      return forbidden();
+    });
+  const personal = { canRead: true, canWrite: true, workspaceId: "tenant_example" };
+  const message = async (args: string[], fetcher: typeof fetch) => {
+    const result = await run([...args, "--json"], fetcher);
+    expect(result.code).toBe(3);
+    return JSON.parse(result.stdout).error.message as string;
+  };
+
+  it("授权项名称与网页授权页一致", async () => {
+    // 按文本对照，命令行包不依赖后台应用的源码。
+    const copy = await readFile(
+      new URL("../../../apps/admin-web/src/i18n/zh-CN.ts", import.meta.url),
+      "utf8",
+    );
+    for (const label of [
+      ...Object.values(delegatedGrantLabels),
+      workflowGrantLabel,
+      writeGrantLabel,
+    ])
+      expect(copy).toContain(`"${label}"`);
+  });
+
+  it.each([
+    ["勾了别的项", { ...personal, delegatedScopes: ["skill:publish"] }],
+    ["一项都没勾", personal],
+  ])("%s 时指出缺的授权并提示重新登录", async (_, access) => {
+    const text = await message(["user-app", "status"], backend(access));
+    expect(text).toContain("「修改用户端设置并申请入口切换」");
+    expect(text).toContain("hoox login");
+  });
+
+  it("没有授权个人空间时两项都指出", async () => {
+    const text = await message(["skill", "list"], backend({ canRead: true, canWrite: true }));
+    expect(text).toContain(workflowGrantLabel);
+    expect(text).toContain("「发布平台 Skill」");
+  });
+
+  it.each([
+    ["已有该授权", { ...personal, delegatedScopes: ["user-app:write"] }, undefined],
+    ["账号已不是管理员", personal, forbidden],
+  ])("%s 时不说缺授权", async (_, access, directory) => {
+    const text = await message(["user-app", "status"], backend(access, directory));
+    expect(text).not.toContain("缺少授权");
+  });
+
+  it("筛查结果指出复用了哪次判定", async () => {
+    const items = [
+      {
+        runId: "run_old",
+        screening: { source: "decision" },
+        snapshot: { reused: true, finishedAt: "2026-12-20T00:00:00.000Z" },
+      },
+      { runId: "run_new", screening: { source: "decision" }, snapshot: { reused: false } },
+    ];
+    const result = await run(
+      ["screening", "results", "tenant_example", "batch_example", "--json"],
+      vi.fn<typeof fetch>(async () => envelope({ items })),
+    );
+    const { hint } = JSON.parse(result.stdout);
+    expect(hint).toContain("run_old（判定于 2026-12-20T00:00:00.000Z）");
+    expect(hint).not.toContain("run_new");
+  });
+});
+
+describe("eval save-cases 输入", () => {
+  it.each([
+    [
+      { op: "update", caseId: "case_example", value: { name: "新名称" } },
+      "/operations/0/value",
+      "changes",
+    ],
+    [{ op: "delete", caseId: "case_example" }, "/operations/0/op", "retire"],
+    [
+      { op: "update", caseId: "case_example", changes: { input: "原文" } },
+      "/operations/0/changes/input",
+      "inputText",
+    ],
+  ])("%j 指出应使用的写法且不发请求", async (operation, path, expected) => {
+    const file = join(directory, "cases.json");
+    await writeFile(file, JSON.stringify({ expectedContentVersion: 1, operations: [operation] }));
+    const fetcher = vi.fn<typeof fetch>();
+    const result = await run(
+      ["eval", "save-cases", "suite_example", "--input", file, "--json"],
+      fetcher,
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    const error = JSON.parse(result.stdout).error.errors.find(
+      (item: { path: string }) => item.path === path,
+    );
+    expect(error.message).toContain(expected);
   });
 });

@@ -247,6 +247,7 @@ describe("运行详情", () => {
       "调用次数（模型 / 工具）",
     );
     expect(container.querySelector(".run-detail-metrics")?.textContent).not.toContain("等待恢复");
+    expect(container.textContent).toContain("运行尚未结束，以下数字是打开页面时的值");
   });
 
   it("非管理员详情只展示结构且不含正文", async () => {

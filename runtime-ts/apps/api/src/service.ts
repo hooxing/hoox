@@ -459,7 +459,10 @@ export class ApiService {
         ? undefined
         : this.dependencies.cursorCodec.encode(auth.scope, page.nextCursor);
     return {
-      items: page.items.map(({ entity }) => toThreadDto(entity)),
+      items: page.items.map(({ entity, hasActiveRun }) => ({
+        ...toThreadDto(entity),
+        ...(hasActiveRun === true ? { hasActiveRun: true } : {}),
+      })),
       ...(nextCursor === undefined ? {} : { nextCursor }),
     };
   }

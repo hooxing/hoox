@@ -551,7 +551,7 @@ for (const width of [1440, 390]) {
       page,
     }, info) => {
       const api = await mockBrowserApi(page, true);
-      await page.goto("/app");
+      await page.goto("/app/threads/thread_fixture");
       const composer = page.getByRole("textbox", { name: "Task for Fieldnote" });
       await expect(composer).toBeVisible();
       await expect(page.getByText("Writing", { exact: false }).first()).toBeVisible();

@@ -65,6 +65,28 @@ export function mergeEvents(
   return [...unique.values()].sort((left, right) => left.sequence - right.sequence);
 }
 
+function isActiveRunStatus(status: Run["status"] | undefined): boolean {
+  return status === "queued" || status === "running";
+}
+
+function updateThreadActiveRun(
+  threads: readonly Thread[],
+  threadId: string,
+  active: boolean,
+): readonly Thread[] {
+  let changed = false;
+  const next = threads.map((thread) => {
+    if (thread.id !== threadId) return thread;
+    const currentlyActive = thread.hasActiveRun === true;
+    if (currentlyActive === active) return thread;
+    changed = true;
+    if (active) return { ...thread, hasActiveRun: true };
+    const { hasActiveRun: _ignored, ...rest } = thread;
+    return rest;
+  });
+  return changed ? next : threads;
+}
+
 export function workspaceReducer(
   state: WorkspaceState,
   action:
@@ -140,6 +162,11 @@ export function workspaceReducer(
       }
       return {
         ...state,
+        threads: updateThreadActiveRun(
+          state.threads,
+          action.threadId,
+          isActiveRunStatus(action.run?.status),
+        ),
         run: action.run,
         eventAttemptId: undefined,
         priorEventCount: 0,
@@ -156,10 +183,23 @@ export function workspaceReducer(
           JSON.stringify(state.run) === JSON.stringify(action.run))
       )
         return state;
-      return { ...state, run: action.run };
+      return {
+        ...state,
+        threads: updateThreadActiveRun(
+          state.threads,
+          action.run.threadId,
+          isActiveRunStatus(action.run.status),
+        ),
+        run: action.run,
+      };
     case "startRun":
       return {
         ...state,
+        threads: updateThreadActiveRun(
+          state.threads,
+          action.run.threadId,
+          isActiveRunStatus(action.run.status),
+        ),
         run: action.run,
         eventAttemptId: undefined,
         priorEventCount: 0,

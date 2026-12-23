@@ -167,7 +167,7 @@ export function registerEvaluationRedesignRoutes(
       const fields =
         error instanceof EvaluationRedesignError
           ? error.validationErrors
-          : invalidRequestFields(error);
+          : invalidRequestFields(error, request.routeOptions.schema);
       const body = {
         version: "v1",
         requestId: String(request.id),

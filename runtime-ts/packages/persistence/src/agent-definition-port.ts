@@ -76,7 +76,9 @@ export interface AgentDefinitionRepositoryPort {
     readonly definition: StoredAgentDefinition;
     readonly revision: StoredAgentRevision;
   }>;
-  createDraftRevision(input: CreateAgentRevisionDraftInput): Promise<StoredAgentRevision>;
+  createDraftRevision(
+    input: CreateAgentRevisionDraftInput,
+  ): Promise<StoredAgentRevision & { readonly definitionGeneration?: number }>;
   publish(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition>;
   deactivate(input: AgentDefinitionCommandInput): Promise<StoredAgentDefinition>;
   revoke(input: RevokeAgentRevisionInput): Promise<StoredAgentDefinition>;

@@ -297,6 +297,7 @@ export const en = {
   editingAgentDraftFrom:
     "Editing draft v{1} based on v{2}. The live configuration updates when you publish the draft.",
   agentReadOnly: "Read-only",
+  agentReadOnlyUntilEdit: "Read-only until you start editing",
   agentAvailabilityReadOnly:
     "Agent management access is required to check platform model and tool availability.",
   agentAdvancedSettingsSummary: "Harness, sandbox, long-term memory, and welcome message",
@@ -756,7 +757,13 @@ export const en = {
   assignAgentCli: "Assign to my CLI",
   revokeAgentCli: "Revoke CLI management",
   assignAgentCliDescription:
-    "Allow authorized CLI credentials in your personal workspace to manage this agent. For an agent outside the enabled user app, CLI publishing takes effect immediately without another confirmation. New runs started through the public API also use the new version.",
+    "Allow authorized CLI credentials in your personal workspace to manage this agent. You can still edit and publish it here.",
+  assignAgentCliPublishLive:
+    "This agent is live in the user app: a CLI publish or rollback does not take effect until you confirm it here (the request expires in 15 minutes). The current version stays in use until then.",
+  assignAgentCliPublishDirect:
+    "This agent is not live in the user app: a CLI publish or rollback takes effect immediately without confirmation, and new public API runs use the new version.",
+  assignAgentCliPublishUnknown:
+    "If this agent is live in the user app, a CLI publish or rollback takes effect only after you confirm it here. Otherwise it takes effect immediately.",
   revokeAgentCliDescription: "Existing CLI credentials will lose management access to this agent.",
   changeAgentCliFailed: "Could not update CLI access. Refresh and try again.",
   confirmCliPublication: "Confirm user app version",
@@ -1734,6 +1741,7 @@ export const en = {
   cacheSuffix: " (cached {1})",
   partialOfTotal: "{1} (partial {2}/{3})",
   queued: "Queued",
+  evaluationWaitingUserRunLimit: "Waiting for your other tasks to finish (up to {1} at a time)",
   running: "Running",
   completed: "Completed",
   canceled: "Canceled",
@@ -2857,6 +2865,8 @@ export const en = {
   copyErrorCode: "Copy error code",
   jumpToTraceError: "Jump to the error in the trace ↓",
   fullRunRecord: "Full run record",
+  runMetricsPending:
+    "This run has not finished. These figures are from when you opened the page; totals are final after it completes.",
   runKeyMetrics: "Run metrics",
   callCountModelTool: "Calls (model / tool)",
   question: "Question",
@@ -3237,7 +3247,7 @@ export const en = {
     other: "{1} drafts aren’t published yet (",
   },
   unpublishedDraftsSuffix:
-    "). Publish it to connect it here. To offer several different agents to users at the same time, call the public API from your own front end with “Publish and runs → API keys”.",
+    "). Publish it to connect it here. To offer several different agents to users at the same time, call the public API from your own front end with “API access → API keys”.",
   userAppSignInMode: "User app sign-in method",
   builtinSignIn: " Built-in sign-up and sign-in",
   builtinSignInHint: "Users sign in with email, phone, or a third-party account.",

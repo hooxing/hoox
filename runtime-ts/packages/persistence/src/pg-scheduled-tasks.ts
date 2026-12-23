@@ -51,6 +51,8 @@ interface ScheduledTaskRow extends QueryResultRow {
   readonly current_revision: number | string;
   readonly created_at: Date | string;
   readonly updated_at: Date | string;
+  /** 仅列表查询返回。 */
+  readonly executing?: boolean;
 }
 
 function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
@@ -65,6 +67,7 @@ function taskFromRow(row: ScheduledTaskRow): ScheduledTask {
     timezone: row.timezone,
     ...(row.rrule === null ? {} : { rrule: row.rrule }),
     status: row.status,
+    ...(row.executing === undefined ? {} : { executing: row.executing }),
     overlapPolicy: row.overlap_policy,
     ...(row.next_run_at === null ? {} : { nextRunAt: pgTimestamp(row.next_run_at) }),
     ...(row.last_run_at === null ? {} : { lastRunAt: pgTimestamp(row.last_run_at) }),
@@ -121,9 +124,16 @@ export class PgScheduledTaskRepository implements ScheduledTaskManagementPort {
           if (!(await readScheduledTasksGate(client, false)).enabled)
             throw new UserAppFeatureDisabledError("scheduledTasks");
           const rows = await client.query<ScheduledTaskRow>(
-            `SELECT * FROM scheduled_tasks
-            WHERE tenant_id=$1 AND owner_user_id=$2 AND status<>'deleted'
-            ORDER BY updated_at DESC,id`,
+            // 「执行中」只认 Worker 正在跑的 Run；排队、等待补充信息和已结束都不算。
+            `SELECT task.*,EXISTS (
+               SELECT 1 FROM scheduled_task_occurrences occurrence
+                 JOIN runs run ON run.tenant_id=occurrence.tenant_id AND run.id=occurrence.run_id
+                WHERE occurrence.tenant_id=task.tenant_id AND occurrence.task_id=task.id
+                  AND run.status='running'
+             ) AS executing
+              FROM scheduled_tasks task
+             WHERE task.tenant_id=$1 AND task.owner_user_id=$2 AND task.status<>'deleted'
+             ORDER BY task.updated_at DESC,task.id`,
             [input.scope.tenantId, input.scope.userId],
           );
           return Object.freeze(rows.rows.map(taskFromRow));

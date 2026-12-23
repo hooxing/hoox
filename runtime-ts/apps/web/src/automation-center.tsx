@@ -166,11 +166,12 @@ export function AutomationCenterDialog({
                 <option key={thread.id} value={thread.id}>
                   {t(
                     "scheduledTaskOption",
+                    // 日期在前：窄屏下拉框截断的是尾部标题。
+                    new Date(thread.createdAt).toLocaleString(locale, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }),
                     thread.title,
-                    new Date(thread.createdAt).toLocaleString(
-                      locale,
-                      locale === "en" ? { dateStyle: "medium" } : undefined,
-                    ),
                     thread.id,
                   )}
                 </option>
@@ -234,12 +235,14 @@ export function AutomationCenterDialog({
                 <div>
                   <div className="automation-card-title">
                     <h3>{task.name}</h3>
-                    <span data-status={task.status}>
-                      {task.status === "active"
+                    <span data-status={task.executing ? "active" : task.status}>
+                      {task.executing
                         ? t("running")
-                        : task.status === "paused"
-                          ? t("paused")
-                          : t("completed")}
+                        : task.status === "active"
+                          ? t("scheduledTaskEnabled")
+                          : task.status === "paused"
+                            ? t("paused")
+                            : t("completed")}
                     </span>
                   </div>
                   <p>{task.instruction}</p>

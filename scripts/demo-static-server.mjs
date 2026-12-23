@@ -17,6 +17,7 @@ const port = Number.parseInt(process.env.STATIC_LISTEN_PORT ?? "4173", 10);
 const mimeTypes = new Map([
   [".css", "text/css; charset=utf-8"],
   [".gif", "image/gif"],
+  [".glb", "model/gltf-binary"],
   [".html", "text/html; charset=utf-8"],
   [".ico", "image/x-icon"],
   [".jpeg", "image/jpeg"],
@@ -136,6 +137,10 @@ const server = createServer(async (request, response) => {
   const extension = extname(path).toLowerCase();
   const isCrawlerFile = path === robots || path === sitemap;
   const isRootManifest = rootMount && path === manifest;
+  // Web 构建为模型、脚本和样式生成 .br 副本；没有副本或客户端不支持时返回原文件。
+  const compressed = `${path}.br`;
+  const hasCompressed = existsSync(compressed);
+  const useCompressed = hasCompressed && /\bbr\b/u.test(request.headers["accept-encoding"] ?? "");
   response.writeHead(200, {
     "Cache-Control":
       extension === ".html" || isCrawlerFile || isRootManifest
@@ -143,6 +148,8 @@ const server = createServer(async (request, response) => {
         : "public, max-age=31536000, immutable",
     "Content-Type": mimeTypes.get(extension) ?? "application/octet-stream",
     "X-Content-Type-Options": "nosniff",
+    ...(hasCompressed && { Vary: "Accept-Encoding" }),
+    ...(useCompressed && { "Content-Encoding": "br" }),
   });
   if (request.method === "HEAD") {
     response.end();
@@ -195,7 +202,7 @@ const server = createServer(async (request, response) => {
       return;
     }
   }
-  createReadStream(path).pipe(response);
+  createReadStream(useCompressed ? compressed : path).pipe(response);
 });
 
 function injectMeta(html, name, content) {

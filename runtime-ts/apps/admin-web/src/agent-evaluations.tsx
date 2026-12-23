@@ -932,6 +932,7 @@ function AgentInlineEvaluationForm({
           <Space wrap size={10}>
             {batches.length > 0 && revisionFilterOptions.length > 1 && (
               <Segmented
+                className="agent-eval-rev-filter"
                 aria-label={t("filterBatchesByVersion")}
                 size="small"
                 value={revFilter}

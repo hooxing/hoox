@@ -1860,6 +1860,56 @@ describe("Agent 工作台恢复接入", () => {
     expect(apiClient.createThread).toHaveBeenCalledWith("核查这份补充协议里的违约责任上限");
   });
 
+  it("附件上传期间发送按钮显示忙碌且不重复提交，失败时保留输入和附件并说明原因", async () => {
+    const active = thread("thread_upload");
+    const file = new File(["data"], "large.bin");
+    const pending = deferred<never>();
+    const uploadResource = vi.fn(() => pending.promise);
+    const submitThreadInput = vi.fn();
+    const apiClient = apiFixture({
+      listThreads: vi.fn(async () => [active]),
+      listLatestRuns: vi.fn(async () => []),
+      uploadResource,
+      submitThreadInput,
+    });
+    const { container } = mountAt(`/app/threads/${active.id}`, apiClient);
+    await settle();
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
+    if (fileInput === null || textarea === null) throw new Error("未渲染附件输入区");
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+    act(() => fileInput.dispatchEvent(new Event("change", { bubbles: true })));
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "归纳材料");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const form = textarea.closest("form");
+    if (form === null) throw new Error("未渲染输入表单");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    const button = container.querySelector<HTMLButtonElement>(".send-button");
+    expect(button?.getAttribute("aria-busy")).toBe("true");
+    expect(button?.disabled).toBe(true);
+    expect(container.querySelector(".composer-uploading")?.textContent).toBe("正在上传附件…");
+    expect(uploadResource).toHaveBeenCalledOnce();
+
+    await act(async () => pending.reject(new ApiError("上传连接中断", 0, true)));
+    await settle();
+    expect(container.querySelector(".composer-uploading")).toBeNull();
+    expect(container.querySelector(".composer-rejected")?.textContent).toContain("消息未发送");
+    expect(container.querySelector(".composer-rejected")?.textContent).toContain("上传连接中断");
+    expect(textarea.value).toBe("归纳材料");
+    expect(container.querySelector(".composer-files")?.textContent).toContain("large.bin");
+    expect(button?.getAttribute("aria-busy")).toBe("false");
+    expect(button?.disabled).toBe(false);
+    expect(submitThreadInput).not.toHaveBeenCalled();
+  });
+
   it("上传图片发送后保留在用户消息中并加载 inline 预览", async () => {
     const active = thread("thread_image_upload");
     const image = new File([new Uint8Array([1, 2, 3])], "向日葵.png", { type: "image/png" });

@@ -389,3 +389,22 @@ test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   await expect(page.locator(".platform-content")).toContainText("运营复盘助理");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+for (const [lang, tab] of [
+  ["zh-CN", "验证"],
+  ["en", "Verify"],
+] as const) {
+  test(`手机尺寸下 Agent 验证页与版本筛选条不超出屏幕（${lang}）`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/${agent}?lang=${lang}`);
+    await page.getByRole("tab", { name: tab }).click();
+    const filter = page.locator(".agent-eval-rev-filter");
+    await expect(filter).toBeVisible();
+    await expect(page.locator(".agent-eval-batch-card").first()).toBeVisible();
+    const box = await filter.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+  });
+}

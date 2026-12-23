@@ -429,6 +429,11 @@ export function RunScreeningListPage({
         open={launchOpen}
         tenantId={tenantId}
         workspaceName={selectedWorkspaceName}
+        workspaces={tenants.map((item) => ({
+          value: item.tenantId,
+          label: readableWorkspaceName(item, t),
+        }))}
+        onWorkspaceChange={setTenantId}
         api={screeningApi}
         agentOptions={agentOptions}
         onClose={() => setLaunchOpen(false)}

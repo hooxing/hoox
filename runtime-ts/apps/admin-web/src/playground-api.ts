@@ -1,6 +1,6 @@
 import { legacy } from "./i18n/message.js";
 import { adminAuthorizationHeader } from "./admin-session.js";
-import { AdminApiError } from "./api.js";
+import { AdminApiError, throwIfWriteDiscarded } from "./api.js";
 
 export interface PlaygroundInput {
   readonly definitionId: string;
@@ -55,6 +55,7 @@ export async function startPlaygroundRun(
     throw new AdminApiError(legacy("runAcceptanceUnconfirmed"), 0, true);
   }
   if (!response.ok) {
+    await throwIfWriteDiscarded(response);
     const reason =
       response.status === 401 || response.status === 403
         ? legacy("noPermissionPlayground")

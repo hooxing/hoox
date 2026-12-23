@@ -1,3 +1,4 @@
+import { isWriteDiscarded } from "./api.js";
 import { Identifier } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
 import { useAdminCopy } from "./i18n/copy.js";
@@ -289,9 +290,11 @@ export function EvaluationMatrixPanel({
         />
       )}
 
-      {cancelMutation.isError && !isAuthDenied(cancelMutation.error) && (
-        <Alert type="error" showIcon title={displayError(cancelMutation.error, t)} />
-      )}
+      {cancelMutation.isError &&
+        !isWriteDiscarded(cancelMutation.error) &&
+        !isAuthDenied(cancelMutation.error) && (
+          <Alert type="error" showIcon title={displayError(cancelMutation.error, t)} />
+        )}
 
       <section className="eval-redesign-panel" aria-label={t("resultsMatrix")}>
         <div className="eval-redesign-toolbar">

@@ -79,6 +79,7 @@ import {
   type SkillAdminApiContract,
   type SkillNamespaceDto,
   type SkillSubmissionViewDto,
+  isWriteDiscarded,
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import {
@@ -211,6 +212,7 @@ export function mergeSelectedFiles(
 
 function ErrorBanner({ error, onDismiss }: { error: AdminApiError; onDismiss: () => void }) {
   const { t } = useAdminCopy();
+  if (isWriteDiscarded(error)) return null;
   return (
     <div className="error-banner" role="alert">
       <span>

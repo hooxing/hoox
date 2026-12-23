@@ -59,7 +59,7 @@ import type {
   WebToolsConfiguration,
 } from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
-import { AdminApiError } from "./api.js";
+import { AdminApiError, throwIfWriteDiscarded } from "./api.js";
 import type { AdminBranding, SaveBrandingRequest } from "@hoox/protocol";
 import {
   findLocalPiModelCatalogModels,
@@ -431,6 +431,7 @@ export class AdminControlApi {
       throw new AdminApiError(legacy("adminServiceUnreachable"), 0, true);
     }
     if (!response.ok) {
+      await throwIfWriteDiscarded(response);
       throw new AdminApiError(messageFor(response.status), response.status, response.status >= 500);
     }
     return response.text();

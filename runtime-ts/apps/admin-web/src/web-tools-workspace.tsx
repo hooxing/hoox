@@ -12,7 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage, operationDetail } from "./admin-error-message.js";
-import { AdminApiError } from "./api.js";
+import { AdminApiError, isWriteDiscarded } from "./api.js";
 import {
   AdminControlApi,
   type WebToolsApiContract,
@@ -571,6 +571,7 @@ export function WebToolsWorkspace({
       }
     } catch (reason) {
       if (testSeqRef.current[provider][operation] !== seq) return;
+      if (isWriteDiscarded(reason)) return;
       setTestResults((current) => ({
         ...current,
         [provider]: {
@@ -712,6 +713,7 @@ export function WebToolsWorkspace({
       });
       showToast(saved.enabled ? t("webToolsSaved") : t("webToolsSavedOff"));
     } catch (reason) {
+      if (isWriteDiscarded(reason)) return;
       setSaveBanner({
         title: t("saveError"),
         detail: adminErrorMessage(reason, t),

@@ -1,3 +1,4 @@
+import { isWriteDiscarded } from "./api.js";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space } from "antd";
 import { useState } from "react";
@@ -103,7 +104,9 @@ export function AgentCliControls({
               : "revokeAgentCliDescription",
           )}
         </p>
-        {changeOwnership.isError && <Alert type="error" title={t("changeAgentCliFailed")} />}
+        {changeOwnership.isError && !isWriteDiscarded(changeOwnership.error) && (
+          <Alert type="error" title={t("changeAgentCliFailed")} />
+        )}
       </Modal>
       <Modal
         open={publication !== undefined}
@@ -133,7 +136,7 @@ export function AgentCliControls({
           </p>
         )}
         {pending.isLoading && <p>{t("loadingAgents")}</p>}
-        {(pending.isError || confirm.isError) && (
+        {(pending.isError || (confirm.isError && !isWriteDiscarded(confirm.error))) && (
           <Alert type="error" title={t("cliPublicationUnavailable")} />
         )}
       </Modal>

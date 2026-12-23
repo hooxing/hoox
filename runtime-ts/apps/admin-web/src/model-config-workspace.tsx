@@ -20,7 +20,7 @@ import {
   useState,
 } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
-import { AdminApiError } from "./api.js";
+import { AdminApiError, isWriteDiscarded } from "./api.js";
 import type { AdminControlApiContract } from "./control-api.js";
 import {
   buildCustomProviderKey,
@@ -1634,6 +1634,7 @@ export function ModelConfigWorkspace({
     } catch (reason) {
       if (matchingDraft() === undefined) return;
       clearToast();
+      if (isWriteDiscarded(reason)) return;
       updateDraftByScope(scope, (current) => ({
         ...current,
         discoverError: formatDiscoverFailure(adminErrorMessage(reason, t), t),
@@ -1828,6 +1829,7 @@ export function ModelConfigWorkspace({
       }
     } catch (reason) {
       clearToast();
+      if (isWriteDiscarded(reason)) return;
       const updated = mapSaveErrorToDraft(nextDraft, reason, t);
       updateDraftByScope(scope, () => updated);
       if (updated.focusedField !== undefined) {
@@ -1866,6 +1868,7 @@ export function ModelConfigWorkspace({
       }
       showToast(`${revision.configuration.displayName} ${detail}`);
     } catch (reason) {
+      if (isWriteDiscarded(reason)) return;
       const message = adminErrorMessage(reason, t);
       const concise = stripDefaultModelPrefix(message, "test") ?? message;
       setLocalProbeSuccesses((previous) => {
@@ -1954,6 +1957,7 @@ export function ModelConfigWorkspace({
         ),
       );
     } catch (reason) {
+      if (isWriteDiscarded(reason)) return;
       const detail = adminErrorMessage(reason, t);
       setTopBanner({
         title: detail.includes(t("compressionMaxOutput"))

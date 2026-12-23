@@ -1,3 +1,4 @@
+import { isWriteDiscarded } from "./api.js";
 import { Identifier } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
 import { zh, useAdminCopy } from "./i18n/copy.js";
@@ -686,9 +687,11 @@ function EvaluationLaunchForm({
 
           <Alert type="warning" showIcon title={t("realCallWarning")} />
 
-          {launchMutation.isError && conflictVersion === undefined && (
-            <Alert type="error" showIcon title={displayError(launchMutation.error, t)} />
-          )}
+          {launchMutation.isError &&
+            !isWriteDiscarded(launchMutation.error) &&
+            conflictVersion === undefined && (
+              <Alert type="error" showIcon title={displayError(launchMutation.error, t)} />
+            )}
         </aside>
       </div>
     </div>

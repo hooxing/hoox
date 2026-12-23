@@ -8,6 +8,7 @@ hoox --version
 hoox login https://control.example.invalid
 hoox auth status --json
 hoox --help
+hoox guide
 ```
 
 在浏览器核对终端显示的授权码和权限。CLI 保存最近登录的后台地址。登录过多个部署时，用 `hoox use <后台地址>` 选择部署。

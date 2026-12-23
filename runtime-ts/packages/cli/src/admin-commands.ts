@@ -1,11 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { IDEMPOTENCY_KEY_PATTERN_SOURCE } from "@hoox/process-runtime";
-import { type EvaluationRedesignRequest, validateAdminCliInput } from "@hoox/protocol";
-import { HooxAdminClient, adminQueryFields } from "@hoox/sdk/admin";
+import {
+  adminOperations,
+  type EvaluationRedesignRequest,
+  validateAdminCliInput,
+} from "@hoox/protocol";
+import { adminQueryFields, type HooxAdminClient } from "@hoox/sdk/admin";
 import { adminInputExamples } from "./admin-input-examples.js";
 import { controlOrigin, invalidResponse, record } from "./client.js";
+import { commandDocs } from "./command-docs.js";
 import { CliError, type FieldError } from "./errors.js";
+import { addCases, skillDirectoryFiles } from "./local-inputs.js";
+import { collectTrace, type TraceSource } from "./trace.js";
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
 const idempotencyKeyPattern = new RegExp(IDEMPOTENCY_KEY_PATTERN_SOURCE, "u");
@@ -17,9 +24,15 @@ type Command = {
   readonly keyed?: true;
   readonly wait?: true;
   readonly privateOutput?: true;
+  /** 组合多次读取，结果写入 -o 指定的文件。 */
+  readonly trace?: TraceSource;
+  /** 从 --input 读取用例清单并分批提交。 */
+  readonly addCases?: true;
+  /** 允许用 --dir 提供文件内容。 */
+  readonly directory?: true;
 };
 
-const commands: Readonly<Record<string, Command>> = {
+const table = {
   "auth status": { operation: "getAgentAccess" },
   "catalog models": { operation: "listModelProviders" },
   "catalog tools": { operation: "listExternalTools" },
@@ -64,7 +77,13 @@ const commands: Readonly<Record<string, Command>> = {
   "user-app features": { operation: "getUserAppFeatures", query: [] },
   "user-app save-features": { operation: "saveUserAppFeatures", body: true, query: [] },
   "skill list": { operation: "listSkillSubmissions", query: ["cursor", "limit", "latestOnly"] },
-  "skill create": { operation: "createSkillSubmission", body: true, keyed: true, query: [] },
+  "skill create": {
+    operation: "createSkillSubmission",
+    body: true,
+    keyed: true,
+    query: [],
+    directory: true,
+  },
   "skill publish": {
     operation: "publishSkillSubmission",
     paths: ["submissionId"],
@@ -107,6 +126,13 @@ const commands: Readonly<Record<string, Command>> = {
   "eval reviewer-models": { operation: "listEvaluationReviewerModels", query: [] },
   "eval create": { operation: "createEvaluationSuite", body: true },
   "eval cases": { operation: "listEvaluationCases", paths: ["suiteId"], privateOutput: true },
+  "eval add-cases": {
+    operation: "updateEvaluationCases",
+    paths: ["suiteId"],
+    body: true,
+    query: [],
+    addCases: true,
+  },
   "eval save-cases": { operation: "updateEvaluationCases", paths: ["suiteId"], body: true },
   "eval preview": { operation: "previewEvaluationBatch", paths: ["suiteId"], body: true },
   "eval start": {
@@ -123,6 +149,12 @@ const commands: Readonly<Record<string, Command>> = {
     paths: ["suiteId", "batchId", "caseId"],
     privateOutput: true,
   },
+  "eval trace": {
+    operation: "getEvaluationBatchCase",
+    paths: ["suiteId", "batchId", "caseId"],
+    query: [],
+    trace: "case",
+  },
   "eval cancel": { operation: "cancelEvaluationBatch", paths: ["suiteId", "batchId"] },
   "runs list": { operation: "listRuns", body: true, privateOutput: true },
   "runs get": {
@@ -136,6 +168,12 @@ const commands: Readonly<Record<string, Command>> = {
     operation: "getRunTrajectory",
     paths: ["tenantId", "runId"],
     privateOutput: true,
+  },
+  "runs trace": {
+    operation: "getRunContent",
+    paths: ["tenantId", "runId"],
+    query: [],
+    trace: "run",
   },
   "user-runs list": { operation: "listUserAppRuns", body: true, privateOutput: true },
   "user-runs get": {
@@ -153,6 +191,12 @@ const commands: Readonly<Record<string, Command>> = {
     operation: "getUserAppRunTrajectory",
     paths: ["tenantId", "runId"],
     privateOutput: true,
+  },
+  "user-runs trace": {
+    operation: "getUserAppRunContent",
+    paths: ["tenantId", "runId"],
+    query: [],
+    trace: "user-run",
   },
   "user-screening preview": {
     operation: "previewUserAppScreening",
@@ -190,14 +234,34 @@ const commands: Readonly<Record<string, Command>> = {
   },
   "screening trends": { operation: "getScreeningTrends", paths: ["tenantId"] },
   "screening cancel": { operation: "cancelScreeningBatch", paths: ["tenantId", "batchId"] },
-};
+} satisfies Record<string, Command>;
+
+export type CommandName = keyof typeof table;
+const commands: Readonly<Record<string, Command>> = table;
+
+function signature(name: string, command: Command) {
+  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? " --input <file.json>" : ""}${command.trace ? " -o <file.json>" : ""}${command.wait ? " [--wait]" : ""}`;
+}
 
 export const adminCommandHelp = Object.entries(commands)
   .map(
     ([name, command]) =>
-      `  hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? " --input <file.json>" : ""}${command.wait ? " [--wait]" : ""}`,
+      `  ${signature(name, command)}\n      ${commandDocs[name as CommandName].summary}`,
   )
   .join("\n");
+
+function requiredPermission(command: Command) {
+  if (command.trace === "case") return adminOperations.getEvaluationBatchCase.permission;
+  return adminOperations[command.operation as keyof typeof adminOperations].permission;
+}
+
+function example(command: Command, names: readonly string[]) {
+  if (command.trace) return "";
+  if (command.addCases)
+    return `用例文件示例（JSONL，每行一条）\n{"name":"结束时间早于开始时间","inputText":"维护从今晚 23:00 到 22:30。请写通知。","assertions":[{"kind":"text_contains","value":"确认"}]}\n`;
+  const body = adminInputExamples[command.operation];
+  return `${command.body ? "请求 JSON 示例" : "查询 JSON 示例"}\n${JSON.stringify(body ?? (names.includes("limit") ? { limit: 20 } : {}), null, 2)}\n`;
+}
 
 function helpForCommand(name: string, command: Command) {
   const names = command.query ?? adminQueryFields(command.operation);
@@ -205,14 +269,24 @@ function helpForCommand(name: string, command: Command) {
   const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
   const options = [
     command.body && " --input <file.json>",
+    command.directory && " [--dir <目录>]",
+    command.trace && " -o <file.json>",
     command.keyed && " [--idempotency-key <key>]",
     command.wait && " [--wait]",
     " [--json] [--token-file <file>] [--help]",
   ]
     .filter(Boolean)
     .join("");
-  const body = adminInputExamples[command.operation];
-  return `hoox ${name}${params}${options}${query}\n\n${command.body ? "请求 JSON 示例" : "查询 JSON 示例"}\n${JSON.stringify(body ?? (names.includes("limit") ? { limit: 20 } : {}), null, 2)}\n`;
+  const doc = commandDocs[name as CommandName];
+  const notes = [
+    doc.summary,
+    `所需权限：${requiredPermission(command)}（hoox auth status 查看当前凭据）`,
+    doc.fields && `要点：${doc.fields}`,
+    doc.next && `下一步：${doc.next}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return `hoox ${name}${params}${options}${query}\n\n${notes}\n\n${example(command, names)}`;
 }
 
 function usage(): never {
@@ -232,7 +306,10 @@ export function parseAdminCommand(args: readonly string[]) {
         return {
           help: true,
           json: args.includes("--json"),
-          usage: `${lines.join("\n")}\n`,
+          usage: `${adminCommandHelp
+            .split(/\n(?= {2}hoox )/u)
+            .filter((entry) => entry.startsWith(`  hoox ${group} `))
+            .join("\n")}\n`,
         } as const;
     }
     return undefined;
@@ -252,6 +329,8 @@ export function parseAdminCommand(args: readonly string[]) {
           wait: { type: "boolean" },
           "token-file": { type: "string" },
           "idempotency-key": { type: "string" },
+          output: { type: "string", short: "o" },
+          dir: { type: "string" },
         },
       });
     } catch {
@@ -275,6 +354,8 @@ export function parseAdminCommand(args: readonly string[]) {
     usage();
   if (
     Boolean(values.input) !== Boolean(command.body) ||
+    Boolean(values.output) !== Boolean(command.trace) ||
+    (values.dir !== undefined && (!command.directory || !values.dir)) ||
     (values.wait && !command.wait) ||
     (values["idempotency-key"] !== undefined &&
       (!command.keyed || !idempotencyKeyPattern.test(values["idempotency-key"]))) ||
@@ -300,6 +381,8 @@ export function parseAdminCommand(args: readonly string[]) {
     command,
     tokenFile: values["token-file"],
     inputFile: values.input,
+    output: values.output,
+    directory: values.dir,
     wait: values.wait === true,
     path: Object.fromEntries(pathKeys.map((key, index) => [key, positionals[index]])),
     query,
@@ -319,12 +402,20 @@ export async function runAdminCommand(
   showPlannedRuns: (total: number) => void,
 ) {
   let body: object | undefined;
-  if (options.inputFile) {
+  let skipped: string[] | undefined;
+  if (options.inputFile && !options.command.addCases) {
     const text = await read(options.inputFile);
     try {
       body = record(JSON.parse(text));
     } catch {
       throw new CliError("usage", "INVALID_INPUT_JSON", "输入须为 JSON 对象");
+    }
+    if (options.directory) {
+      if ("files" in body)
+        throw new CliError("usage", "INVALID_INPUT_FILE", "使用 --dir 时输入 JSON 须省略 files");
+      const directory = await skillDirectoryFiles(options.directory);
+      body = { ...body, files: directory.files };
+      if (directory.skipped.length) skipped = directory.skipped;
     }
     if (!validateAdminCliInput(options.command.operation, body))
       throw new CliError("validation", "INVALID_CONFIGURATION", "输入包含不允许或无效的字段");
@@ -338,6 +429,22 @@ export async function runAdminCommand(
   };
   let envelope: unknown;
   try {
+    if (options.command.trace)
+      return {
+        data: await collectTrace(
+          client,
+          options.command.trace,
+          options.path as Record<string, string>,
+        ),
+      };
+    if (options.command.addCases)
+      return {
+        data: await addCases(
+          client,
+          String(options.path.suiteId),
+          await read(String(options.inputFile)),
+        ),
+      };
     if (options.command.operation === "launchEvaluationBatches" && body) {
       const preview = await client.request("previewEvaluationBatch", {
         path: { suiteId: String(options.path.suiteId) },
@@ -397,6 +504,8 @@ export async function runAdminCommand(
       if (!waiting || Date.now() >= deadline)
         return {
           data,
+          ...(skipped ? { skippedFiles: skipped } : {}),
+          ...screeningHint(options.command.operation, data),
           ...(waiting ? { waitTimedOut: true } : {}),
           ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
         };
@@ -440,6 +549,28 @@ export async function runAdminCommand(
       nextOperation,
     });
   }
+}
+
+/** 让调用方不必查协议就知道结果是怎么判出来的。 */
+function screeningHint(operation: Operation, data: Record<string, unknown>) {
+  if (data.credentialConfigured === false && /^preview\w*Screening$/u.test(operation))
+    return {
+      hint: "未配置 Decision API Key，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+    };
+  if (!/^list\w*ScreeningResults$/u.test(operation) || !Array.isArray(data.items)) return {};
+  const methods = { decision: 0, rule: 0, manual: 0 };
+  for (const item of data.items) {
+    const source = record(record(item).screening).source;
+    if (source === "decision" || source === "rule" || source === "manual") methods[source] += 1;
+  }
+  return {
+    methods,
+    ...(methods.rule && !methods.decision
+      ? {
+          hint: "本页没有 Decision API 判定。若未配置密钥，请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+        }
+      : {}),
+  };
 }
 
 function resolveAdminLink(data: Record<string, unknown>, key: string, origin: URL) {

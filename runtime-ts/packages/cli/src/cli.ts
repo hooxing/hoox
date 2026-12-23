@@ -4,8 +4,10 @@ import {
   AgentConfigurationError,
   parseAgentConfiguration,
 } from "@hoox/protocol";
+import { HooxAdminClient } from "@hoox/sdk/admin";
 import { openCliLoginPage } from "@hoox/tool-router/cli-browser";
 import {
+  assertCliOutputAvailable,
   loadCliCredential,
   loadCliOrigin,
   readCliTextFile,
@@ -13,12 +15,13 @@ import {
   storeCliOrigin,
   writeCliTextFile,
 } from "@hoox/tool-router/cli-files";
-import { HooxAdminClient } from "@hoox/sdk/admin";
 import { adminCommandHelp, parseAdminCommand, runAdminCommand } from "./admin-commands.js";
 import { help, parseArguments, validId } from "./arguments.js";
 import { ControlClient, controlOrigin, fieldErrors, invalidResponse, record } from "./client.js";
-import { CliError, exitCodes } from "./errors.js";
+import { CliError, exitCodes, platformIssueHint } from "./errors.js";
+import { guide, introduction, issueReporting } from "./guide.js";
 import { login } from "./login.js";
+import type { collectTrace } from "./trace.js";
 
 export interface CliDependencies {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -76,6 +79,12 @@ export async function runCli(
       const origin = await selectedOrigin();
       const rawToken = await credential(admin.tokenFile, origin);
       const token = verifiedToken(rawToken);
+      const outputFailure = () =>
+        new CliError("file", "WRITE_FAILED", "无法写入输出文件；文件已存在时不会覆盖");
+      if (admin.output !== undefined)
+        await assertCliOutputAvailable(admin.output).catch(() => {
+          throw outputFailure();
+        });
       const result = await runAdminCommand(
         admin,
         new HooxAdminClient({
@@ -88,21 +97,41 @@ export async function runCli(
         dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))),
         (total) => stderr(`计划启动 ${total} 次评测运行。\n`),
       );
-      const notice = admin.command.privateOutput
-        ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
-        : undefined;
+      const notice =
+        admin.command.privateOutput || admin.command.trace
+          ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
+          : undefined;
       if (notice) stderr(`${notice}\n`);
+      if (admin.output !== undefined) {
+        const trace = result.data as Awaited<ReturnType<typeof collectTrace>>;
+        await write(admin.output, `${redact(JSON.stringify(trace, null, 2))}\n`).catch(() => {
+          throw outputFailure();
+        });
+        const summary = { output: admin.output, complete: trace.complete, gaps: trace.gaps };
+        stdout(
+          `${redact(JSON.stringify({ ok: true, ...summary, notice }, null, json ? undefined : 2))}\n`,
+        );
+        return 0;
+      }
       stdout(
         `${redact(JSON.stringify({ ok: true, ...result, ...(notice ? { notice } : {}) }, null, json ? undefined : 2))}\n`,
       );
-      return result.waitTimedOut ? exitCodes.wait_timeout : 0;
+      return "waitTimedOut" in result && result.waitTimedOut ? exitCodes.wait_timeout : 0;
+    }
+    if (args[0] === "guide") {
+      const rest = args.slice(1).filter((value) => value !== "--json" && value !== "--help");
+      const text = rest.length > 1 ? undefined : guide(rest[0]);
+      if (text === undefined)
+        throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox guide 查看主题");
+      stdout(json ? `${JSON.stringify({ ok: true, guide: text })}\n` : text);
+      return 0;
     }
     const options = parseArguments(args);
     json = options.json;
     if (options.command === "help") {
       const usage =
         options.usage ??
-        `${help}\n管理工作流命令\n${adminCommandHelp}\n使用 --query 字段=值 传递查询参数。支持写入的命令可用 --idempotency-key 指定幂等键。\n`;
+        `${introduction}\n\n${help}\n管理工作流命令\n${adminCommandHelp}\n使用 --query 字段=值 传递查询参数。支持写入的命令可用 --idempotency-key 指定幂等键。\n\n${issueReporting}\n`;
       stdout(json ? `${JSON.stringify({ ok: true, help: usage })}\n` : usage);
       return 0;
     }
@@ -269,6 +298,8 @@ export async function runCli(
       stderr(
         `${failure.code}: ${redact(failure.message)}\n${payload.error.errors.map((item) => `${item.path}: ${item.code}: ${item.message}\n`).join("")}`,
       );
+    const issueHint = platformIssueHint(failure);
+    if (issueHint) stderr(`${issueHint}\n`);
     return exitCodes[failure.kind];
   }
 

@@ -948,7 +948,20 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       revisionId: draft.id,
       expectedGeneration: history.definition.generation + 1,
       idempotencyKey: "live-cli-publish",
+      reason: "维护恢复测试已通过",
     };
+    const decline = { ...publish, idempotencyKey: "live-cli-decline", reason: "等待一项验证" };
+    const decision = await agentRepo.decline(decline);
+    expect(decision).toMatchObject({ outcome: "not_published", reason: decline.reason });
+    expect(await agentRepo.decline(decline)).toEqual(decision);
+    expect(
+      (await agentRepo.listRevisions("user_legacy_admin", binding.agentDefinitionId))?.items,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: draft.id, isCurrent: false, publicationDecision: decision }),
+        expect.objectContaining({ id: "rev_legacy_1", isCurrent: true }),
+      ]),
+    );
     const pending = await agentRepo.publishCli(publish);
     if (pending.status !== "pending_confirmation") throw new Error("上线发布未要求确认");
     expect(await agentRepo.publishCli(publish)).toEqual(pending);
@@ -962,7 +975,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
         binding.agentDefinitionId,
         pending.requestId,
       ),
-    ).toMatchObject({ currentVersion: 1, targetVersion: draft.revision });
+    ).toMatchObject({ currentVersion: 1, targetVersion: draft.revision, reason: publish.reason });
     await expect(
       agentRepo.confirmCliPublication("user_legacy_admin", "agent_default", pending.requestId),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -980,6 +993,20 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     );
     expect(live.currentRevisionId).toBe(draft.id);
     expect(
+      (await agentRepo.listRevisions("user_legacy_admin", binding.agentDefinitionId))?.items,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: draft.id,
+          isCurrent: true,
+          publicationDecision: expect.objectContaining({
+            outcome: "published",
+            reason: publish.reason,
+          }),
+        }),
+      ]),
+    );
+    expect(
       await agentRepo.confirmCliPublication(
         "user_legacy_admin",
         binding.agentDefinitionId,
@@ -991,6 +1018,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       revisionId: "rev_legacy_1",
       expectedGeneration: live.generation,
       idempotencyKey: "live-cli-rollback",
+      reason: "发现上一版本兼容性回归",
     };
     const staleRollback = await agentRepo.publishCli(rollbackInput);
     if (staleRollback.status !== "pending_confirmation") throw new Error("上线回滚未要求确认");

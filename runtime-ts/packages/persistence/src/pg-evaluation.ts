@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   AdminControlServiceError,
-  evaluationFieldError,
   EvaluationRedesignError,
+  evaluationFieldError,
   validateEvaluationPatterns,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
@@ -25,6 +25,7 @@ import type {
   EvaluationRunSummary,
   EvaluationSuite,
 } from "@hoox/protocol";
+import { evaluationMaxRepeats } from "@hoox/protocol";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
 import { PgEvaluationDetails } from "./pg-evaluation-details.js";
@@ -40,7 +41,7 @@ import {
   searchFormalRunsForEvaluationImport,
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
-import { readEvaluationMatrixRows } from "./pg-evaluation-matrix.js";
+import { readEvaluationMatrixRows, readEvaluationSampleRates } from "./pg-evaluation-matrix.js";
 import { approvedReviewerModel, reviewerConfiguration } from "./pg-evaluation-reviewer-config.js";
 import {
   type EvaluationData,
@@ -66,6 +67,8 @@ type RunInput = Target & {
   readonly id: string;
   readonly suiteId: string;
   readonly maxConcurrency: number;
+  readonly caseIds?: readonly string[];
+  readonly sampleGroupId?: string;
 };
 
 type BatchRow = {
@@ -74,6 +77,7 @@ type BatchRow = {
   revision_id: string;
   revision_status: TargetStatus;
   suite_id: string;
+  sample_group_id: string | null;
   suite_version: string;
   status: EvaluationBatchSummary["status"];
   max_concurrency: number;
@@ -100,6 +104,7 @@ type UsageRow = {
 };
 const batchProjection = `SELECT b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,b.status,b.max_concurrency,
   b.total_cases,b.passed_cases,b.failed_cases,b.unknown_cases,b.cancel_requested_at,b.created_at,b.finished_at,
+  to_jsonb(b)->>'sample_group_id' AS sample_group_id,
   CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
   (SELECT count(*)::int FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id AND j.status='cancelled') AS cancelled_cases
   FROM agent_evaluation_runs b JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
@@ -177,6 +182,7 @@ async function summarizeBatches(
       batchId: row.id,
       suiteId: row.suite_id,
       suiteVersion: Number(row.suite_version),
+      ...(row.sample_group_id ? { sampleGroupId: row.sample_group_id } : {}),
       target: {
         definitionId: row.definition_id,
         revisionId: row.revision_id,
@@ -205,6 +211,7 @@ async function summarizeBatches(
 }
 
 type Metric = EvaluationBatchSummary["metrics"];
+
 function combineEvaluationMetrics(samples: Metric[]): Metric | null {
   const sumCoverage = (items: Metric["latencyCoverage"][]) =>
     coverage(
@@ -733,9 +740,10 @@ export class PgEvaluationRepository {
            JOIN agent_revisions revision ON revision.definition_id=$2
              AND revision.id=$3 AND revision.status IN ('draft','published')
            LEFT JOIN agent_evaluation_cases test_case ON test_case.suite_id=suite.id AND test_case.removed_at IS NULL
+             AND ($5::text[] IS NULL OR test_case.id=ANY($5))
           WHERE suite.id=$1 AND (NOT $4::boolean OR NOT EXISTS (SELECT 1 FROM agent_revision_revocations WHERE revision_id=$3))
           GROUP BY revision.definition_id,suite.content_version`,
-      [input.suiteId, input.definitionId, input.revisionId, independent],
+      [input.suiteId, input.definitionId, input.revisionId, independent, input.caseIds ?? null],
     );
     const row = target.rows[0];
     if (!row) {
@@ -749,16 +757,17 @@ export class PgEvaluationRepository {
                 'threadId',p.source_thread_id,'importAuditId',p.import_audit_id,'evaluationRunId',$4::text),1
        FROM (SELECT DISTINCT p.source_tenant_id,p.source_thread_id,p.source_run_id,p.import_audit_id
          FROM admin_evaluation_case_projection p JOIN agent_evaluation_cases c USING(suite_id,id)
-         WHERE suite_id=$1 AND c.removed_at IS NULL AND p.import_audit_id IS NOT NULL) p`,
-      [input.suiteId, actorUserId, input.definitionId, input.id],
+         WHERE suite_id=$1 AND c.removed_at IS NULL AND p.import_audit_id IS NOT NULL
+           AND ($5::text[] IS NULL OR c.id=ANY($5))) p`,
+      [input.suiteId, actorUserId, input.definitionId, input.id, input.caseIds ?? null],
     );
     const executionCases = await client.query<{
       readonly id: string;
       readonly attachments: EvaluationSuite["cases"][number]["attachments"];
     }>(
       `SELECT id, e.attachments FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
-          WHERE suite_id=$1 AND c.removed_at IS NULL`,
-      [input.suiteId],
+          WHERE suite_id=$1 AND c.removed_at IS NULL AND ($2::text[] IS NULL OR c.id=ANY($2))`,
+      [input.suiteId, input.caseIds ?? null],
     );
     if (executionCases.rowCount !== row.total_cases) {
       throw new PersistenceError("CONSTRAINT_VIOLATION", "无法读取完整评测用例快照");
@@ -776,8 +785,8 @@ export class PgEvaluationRepository {
       `SELECT copy_id, case_id, name, media_type, size_bytes::text, sha256,
                 incarnation_id::text, physical_object_key
            FROM agent_evaluation_case_attachments
-          WHERE suite_id=$1`,
-      [input.suiteId],
+          WHERE suite_id=$1 AND ($2::text[] IS NULL OR case_id=ANY($2))`,
+      [input.suiteId, input.caseIds ?? null],
     );
     const activeCopyById = new Map(
       protectedRows.rows.map((attRow) => [attRow.copy_id, attRow] as const),
@@ -800,8 +809,8 @@ export class PgEvaluationRepository {
     }
     const inserted = await client.query(
       `INSERT INTO agent_evaluation_runs(
-           id,definition_id,suite_id,suite_version,revision_id,tenant_id,status,max_concurrency,total_cases,created_by,finished_at
-         ) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $8::integer=0 THEN 'completed' ELSE 'queued' END,$7,$8,$9,CASE WHEN $8=0 THEN clock_timestamp() END)`,
+           id,definition_id,suite_id,suite_version,revision_id,tenant_id,status,max_concurrency,total_cases,created_by,finished_at${input.sampleGroupId ? ",sample_group_id" : ""}
+         ) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $8::integer=0 THEN 'completed' ELSE 'queued' END,$7,$8,$9,CASE WHEN $8=0 THEN clock_timestamp() END${input.sampleGroupId ? ",$10" : ""})`,
       [
         input.id,
         row.definition_id,
@@ -812,6 +821,7 @@ export class PgEvaluationRepository {
         input.maxConcurrency,
         row.total_cases,
         actorUserId,
+        ...(input.sampleGroupId ? [input.sampleGroupId] : []),
       ],
     );
     if (!inserted.rowCount) throw new TypeError("评测运行未写入");
@@ -821,13 +831,15 @@ export class PgEvaluationRepository {
          ) SELECT $1,$2,id,'queued',$3,
                   jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions),
                   e.name,e.assertions,is_imported,source,$4::jsonb,$5::text
-             FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id) WHERE suite_id=$2 AND c.removed_at IS NULL`,
+             FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
+            WHERE suite_id=$2 AND c.removed_at IS NULL AND ($6::text[] IS NULL OR c.id=ANY($6))`,
       [
         input.id,
         input.suiteId,
         tenantId,
         reviewerModel === null ? null : JSON.stringify(reviewerModel),
         config.reviewer_rubric,
+        input.caseIds ?? null,
       ],
     );
     const active = await resolveActiveEvaluationContentAccess(client, actorUserId);
@@ -866,7 +878,7 @@ export class PgEvaluationRepository {
     input: LaunchInput,
   ): Promise<EvaluationData<"previewBatch">> {
     return withTransaction(this.pool, async (client) => {
-      const { suiteVersion, totalCases, missingTools } = await this.inspectLaunch(
+      const { suiteVersion, totalCases, totalRuns, missingTools } = await this.inspectLaunch(
         client,
         actor,
         suiteId,
@@ -876,9 +888,18 @@ export class PgEvaluationRepository {
         suiteId,
         suiteVersion,
         totalCases,
-        totalRuns: totalCases * input.targets.length,
+        totalRuns,
         missingTools,
-        estimate: await this.estimateBatchMetrics(client, suiteId, suiteVersion, input.targets),
+        estimate:
+          input.caseIds || (input.repeats ?? 1) > 1
+            ? null
+            : await this.estimateBatchMetrics(
+                client,
+                suiteId,
+                suiteVersion,
+                totalCases,
+                input.targets,
+              ),
       };
     });
   }
@@ -887,6 +908,7 @@ export class PgEvaluationRepository {
     client: PoolClient,
     suiteId: string,
     version: number,
+    totalCases: number,
     targets: Target[],
   ) {
     const selected = (
@@ -896,10 +918,16 @@ export class PgEvaluationRepository {
       FROM unnest($3::text[],$4::text[]) WITH ORDINALITY AS target(definition_id,revision_id,ordinality)
       CROSS JOIN LATERAL (SELECT b.id FROM agent_evaluation_runs b WHERE b.suite_id=$1 AND b.suite_version=$2
         AND b.definition_id=target.definition_id AND b.revision_id=target.revision_id
-        AND b.status='completed' AND b.total_cases>0 AND b.finished_at IS NOT NULL
+        AND b.status='completed' AND b.total_cases=$5 AND b.total_cases>0 AND b.finished_at IS NOT NULL
         ORDER BY b.finished_at DESC,b.id DESC LIMIT 1) latest
     ) ${batchProjection} JOIN chosen ON chosen.id=b.id ORDER BY chosen.ordinality`,
-        [suiteId, version, targets.map((t) => t.definitionId), targets.map((t) => t.revisionId)],
+        [
+          suiteId,
+          version,
+          targets.map((t) => t.definitionId),
+          targets.map((t) => t.revisionId),
+          totalCases,
+        ],
       )
     ).rows;
     if (selected.length !== targets.length) return null;
@@ -924,17 +952,22 @@ export class PgEvaluationRepository {
           const { missingTools } = await this.inspectLaunch(client, actor, suiteId, input);
           const batches: EvaluationBatchSummary[] = [];
           for (const target of input.targets) {
-            const id = `eval_batch_${randomUUID()}`;
-            if (
-              !(await this.startRunInTransaction(
-                client,
-                actor,
-                { ...target, id, suiteId, maxConcurrency: input.maxConcurrency },
-                true,
-              ))
-            )
-              throw new EvaluationRedesignError("NOT_FOUND");
-            batches.push(await this.getBatchInTransaction(client, suiteId, id));
+            const repeats = input.repeats ?? 1;
+            const sampleGroupId = repeats > 1 ? `eval_samples_${randomUUID()}` : undefined;
+            for (let sample = 0; sample < repeats; sample++) {
+              const id = `eval_batch_${randomUUID()}`;
+              const inputForSample = {
+                ...target,
+                id,
+                suiteId,
+                maxConcurrency: input.maxConcurrency,
+                ...(input.caseIds ? { caseIds: input.caseIds } : {}),
+                ...(sampleGroupId ? { sampleGroupId } : {}),
+              };
+              if (!(await this.startRunInTransaction(client, actor, inputForSample, true)))
+                throw new EvaluationRedesignError("NOT_FOUND");
+              batches.push(await this.getBatchInTransaction(client, suiteId, id));
+            }
           }
           await requireEvaluationRole(client, actor, true);
           if (
@@ -1023,15 +1056,24 @@ export class PgEvaluationRepository {
           enabled: new Set([...tools.builtinTools, ...tools.clientTools.map((t) => t.name)]),
         });
     }
+    const repeats = input.repeats ?? 1;
+    if (!Number.isInteger(repeats) || repeats < 1 || repeats > evaluationMaxRepeats)
+      throw evaluationFieldError(
+        "/repeats",
+        "INVALID_VALUE",
+        `重复次数须在 1 至 ${evaluationMaxRepeats} 之间`,
+      );
     const count = (
       await client.query<{ count: string }>(
-        "SELECT count(*) FROM agent_evaluation_cases WHERE suite_id=$1 AND removed_at IS NULL",
-        [suiteId],
+        "SELECT count(*) FROM agent_evaluation_cases WHERE suite_id=$1 AND removed_at IS NULL AND ($2::text[] IS NULL OR id=ANY($2))",
+        [suiteId, input.caseIds ?? null],
       )
     ).rows[0];
     const totalCases = Number(count?.count ?? 0);
-    if (totalCases * input.targets.length > 6000)
-      throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
+    if (input.caseIds && (input.caseIds.length === 0 || input.caseIds.length !== totalCases))
+      throw evaluationFieldError("/caseIds", "INVALID_VALUE", "请指定该套件内仍有效且不重复的用例");
+    const totalRuns = totalCases * input.targets.length * repeats;
+    if (totalRuns > 6000) throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
     // 同语句给精确来源记审计，只返回大小和可用于缺工具提示的断言类型/工具名。
     const facts = await client.query<{
       bytes: string;
@@ -1041,7 +1083,8 @@ export class PgEvaluationRepository {
     }>(
       `
       WITH selected AS MATERIALIZED (SELECT p.* FROM admin_evaluation_case_projection p
-        JOIN agent_evaluation_cases c USING(suite_id,id) WHERE suite_id=$1 AND c.removed_at IS NULL),
+        JOIN agent_evaluation_cases c USING(suite_id,id) WHERE suite_id=$1 AND c.removed_at IS NULL
+          AND ($5::text[] IS NULL OR c.id=ANY($5))),
       audited AS (INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
         SELECT 'eval_audit_' || gen_random_uuid()::text,$2,source_tenant_id,source_run_id,
           jsonb_build_object('reason','评测发起预检','suiteId',suite_id,'caseId',id,'threadId',source_thread_id,'importAuditId',import_audit_id),1
@@ -1058,7 +1101,7 @@ export class PgEvaluationRepository {
           WHERE $3::boolean AND a->>'kind' IN ('tool_called','tool_called_args') AND COALESCE(a->>'negate','false')='false'
             AND char_length(a->>'toolName') BETWEEN 1 AND 128 GROUP BY a->>'toolName') t),'[]'::jsonb) AS names
     `,
-      [suiteId, actor, configured.length > 0, config?.bytes ?? 0],
+      [suiteId, actor, configured.length > 0, config?.bytes ?? 0, input.caseIds ?? null],
     );
     const row = facts.rows[0];
     await requireEvaluationRole(client, actor, true);
@@ -1078,14 +1121,14 @@ export class PgEvaluationRepository {
         "REVIEWER_REQUIRED",
         "套件含模型评分断言，请先配置评审模型和评分标准",
       );
-    if (Number(row.bytes) * input.targets.length > 32 * 1024 * 1024)
+    if (Number(row.bytes) * input.targets.length * repeats > 32 * 1024 * 1024)
       throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
     const missingTools = configured.flatMap(({ target, enabled }) =>
       row.names
         .filter((name) => !enabled.has(name.toolName))
         .map((name) => ({ target, toolName: name.toolName, affectedCaseCount: name.cases })),
     );
-    return { suiteVersion, totalCases, missingTools };
+    return { suiteVersion, totalCases, totalRuns, missingTools };
   }
 
   async listBatches(
@@ -1100,18 +1143,20 @@ export class PgEvaluationRepository {
           .rowCount
       )
         throw new EvaluationRedesignError("NOT_FOUND");
-      const { cursor, limit = 50, definitionId, revisionId, status } = query;
+      const { cursor, limit = 50, definitionId, revisionId, status, sampleGroupId } = query;
       const page = evaluationPage(cursor, [
         suiteId,
         definitionId ?? null,
         revisionId ?? null,
         status ?? null,
+        ...(sampleGroupId ? [sampleGroupId] : []),
       ]);
       const rows = (
         await client.query<BatchRow>(
           `${batchProjection}
         WHERE b.suite_id=$1 AND ($2::text IS NULL OR (b.created_at,b.id)<(SELECT prior.created_at,prior.id FROM agent_evaluation_runs prior WHERE prior.id=$2 AND prior.suite_id=$1))
           AND ($3::text IS NULL OR b.definition_id=$3) AND ($4::text IS NULL OR b.revision_id=$4) AND ($5::text IS NULL OR b.status=$5)
+          ${sampleGroupId ? "AND b.sample_group_id=$7" : ""}
         ORDER BY b.created_at DESC,b.id DESC LIMIT $6`,
           [
             suiteId,
@@ -1120,6 +1165,7 @@ export class PgEvaluationRepository {
             revisionId ?? null,
             status ?? null,
             limit + 1,
+            ...(sampleGroupId ? [sampleGroupId] : []),
           ],
         )
       ).rows;
@@ -1137,6 +1183,8 @@ export class PgEvaluationRepository {
     query: EvaluationRedesignRequest<"getMatrix">["query"],
   ): Promise<EvaluationData<"getMatrix">> {
     const specified = query.batchIds?.split(",");
+    if (specified && query.sampleGroupId)
+      throw evaluationFieldError("/sampleGroupId", "INVALID_VALUE", "选择重复采样组或指定批次");
     if (specified && new Set(specified).size !== specified.length)
       throw new EvaluationRedesignError("INVALID_REQUEST");
     return withTransaction(this.pool, async (client) => {
@@ -1148,12 +1196,14 @@ export class PgEvaluationRepository {
         throw new EvaluationRedesignError("NOT_FOUND");
       const { rows } = await client.query<BatchRow>(
         `${batchProjection} WHERE b.suite_id=$1 AND ($2::text[] IS NULL OR b.id=ANY($2))
+          ${query.sampleGroupId ? "AND b.sample_group_id=$3" : ""}
           ORDER BY b.created_at DESC,b.id DESC LIMIT 6`,
-        [suiteId, specified ?? null],
+        [suiteId, specified ?? null, ...(query.sampleGroupId ? [query.sampleGroupId] : [])],
       );
       if (specified && rows.length !== specified.length)
         throw new EvaluationRedesignError("NOT_FOUND");
-      const newest = specified ? rows : rows.slice(0, 4);
+      if (query.sampleGroupId && rows.length === 0) throw new EvaluationRedesignError("NOT_FOUND");
+      const newest = specified || query.sampleGroupId ? rows : rows.slice(0, 4);
       const ids = specified ?? newest.map(({ id }) => id);
       const baselineBatchId =
         query.baselineBatchId ??
@@ -1173,6 +1223,16 @@ export class PgEvaluationRepository {
         limit: query.limit ?? 50,
         ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       });
+      const rates = await readEvaluationSampleRates(
+        client,
+        suiteId,
+        page.rows.map(({ caseId }) => caseId),
+        [
+          ...new Set(
+            newest.flatMap(({ sample_group_id }) => (sample_group_id ? [sample_group_id] : [])),
+          ),
+        ],
+      );
       const batches = await summarizeBatches(client, newest);
       const columnsById = new Map(batches.map((b) => [b.batchId, b]));
       const baseline = columnsById.get(baselineBatchId);
@@ -1189,6 +1249,10 @@ export class PgEvaluationRepository {
       await requireEvaluationRole(client, actor);
       return {
         ...page,
+        rows: page.rows.map((row) => {
+          const sampleRates = rates.get(row.caseId);
+          return sampleRates ? { ...row, sampleRates } : row;
+        }),
         baselineBatchId,
         columns: ids.map((id) => {
           const batch = columnsById.get(id);

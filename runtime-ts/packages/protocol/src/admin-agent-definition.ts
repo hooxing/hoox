@@ -8,7 +8,7 @@ import {
   AgentVersionNotesSchema,
 } from "./agent-definition.js";
 import { ErrorEnvelopeSchema } from "./envelopes.js";
-import { IdSchema } from "./schemas.js";
+import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
 const expectedGeneration = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
@@ -36,6 +36,28 @@ export const AdminSaveAgentRevisionSchema = Type.Object(
 export type AdminSaveAgentRevision = Static<typeof AdminSaveAgentRevisionSchema>;
 export const AdminAgentGenerationSchema = Type.Object({ expectedGeneration }, strict);
 export type AdminAgentGeneration = Static<typeof AdminAgentGenerationSchema>;
+const publicationReason = Type.String({ minLength: 1, maxLength: 500 });
+export const AdminPublishAgentRevisionSchema = Type.Object(
+  { expectedGeneration, reason: Type.Optional(publicationReason) },
+  strict,
+);
+export const AdminDeclineAgentRevisionSchema = Type.Object(
+  { expectedGeneration, reason: publicationReason },
+  strict,
+);
+export const AgentPublicationDecisionSchema = Type.Object(
+  {
+    outcome: Type.Union([
+      Type.Literal("published"),
+      Type.Literal("restored"),
+      Type.Literal("not_published"),
+    ]),
+    reason: publicationReason,
+    recordedAt: IsoTimestampSchema,
+  },
+  strict,
+);
+export type AgentPublicationDecision = Static<typeof AgentPublicationDecisionSchema>;
 export const AdminRestoreAgentDefinitionSchema = Type.Object(
   { revisionId: IdSchema, expectedGeneration },
   strict,
@@ -95,6 +117,8 @@ const AgentRevisionSummarySchema = Type.Object(
     ...Type.Omit(AgentRevisionDtoSchema, ["content"]).properties,
     displayName: Type.String(),
     changedSections: Type.Optional(Type.Array(AgentRevisionSectionSchema)),
+    isCurrent: Type.Optional(Type.Boolean()),
+    publicationDecision: Type.Optional(AgentPublicationDecisionSchema),
   },
   strict,
 );

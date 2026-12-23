@@ -2,13 +2,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   AdminAgentDefinitionList,
+  AdminAgentRevisionHistory,
   AgentDefinitionDto,
   AgentMetricsRowDto,
   AgentRevisionDto,
 } from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
-import { expect, type Page, test, type TestInfo } from "@playwright/test";
+import { expect, type Page, type TestInfo, test } from "@playwright/test";
 
 const date = "2026-12-09T16:00:00.000Z";
 const actor = {
@@ -759,6 +760,175 @@ const mainPages = [
 ] as const;
 
 for (const locale of ["zh-CN", "en"] as const) {
+  test(`${locale}: publication dialog accepts a reason for the revision history`, async ({
+    page,
+  }, info) => {
+    const { data, revisionSummary, draft } = await mockApi(page, true, "light", true, true);
+    await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+    const zh = locale === "zh-CN";
+    const reason = zh
+      ? "保留草稿，待完成欧洲与亚太物流合作方的跨时区交接回归后复审。"
+      : "Retain the draft pending regression coverage for handovers between European and Asia-Pacific logistics partners.";
+    const historyPath = `/v1/admin/control/agent-definitions/${agent.id}/revisions`;
+    const history = data[historyPath] as AdminAgentRevisionHistory;
+    data[historyPath] = {
+      ...history,
+      items: history.items.map((item) =>
+        item.id === draft.id
+          ? { ...item, publicationDecision: { outcome: "not_published", reason, recordedAt: date } }
+          : { ...revisionSummary, isCurrent: true },
+      ),
+    };
+    await page.goto(`/admin/agent-definitions/${agent.id}?tab=versions`);
+    await expect(page.getByText(zh ? "当前线上" : "Live", { exact: true })).toBeVisible();
+    await expect(page.getByText(reason, { exact: false })).toBeVisible();
+    const historyPanel = page.locator(".agent-rev-timeline");
+    await expect(historyPanel).not.toContainText(/agent_locale|revision_locale/);
+    await historyPanel.scrollIntoViewIfNeeded();
+    await capture(page, info, "agent-publication-history", false, locale);
+    await page
+      .getByRole("button", { name: zh ? "发布此版本" : "Publish this version", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog");
+    const textbox = dialog.getByRole("textbox", {
+      name: zh ? "原因（选填）" : "Reason (optional)",
+    });
+    await textbox.fill(
+      zh
+        ? "跨时区供应链故障的升级通知和对外状态更新已通过完整回归。"
+        : "Regression checks passed for incident escalation and customer updates across all supported time zones.",
+    );
+    await expect(dialog).not.toContainText(/agent_locale|revision_locale_draft/);
+    await capture(page, info, "agent-publication-reason", false, locale);
+  });
+
+  test(`${locale}: evaluation preflight counts repeated runs before launch`, async ({
+    page,
+  }, info) => {
+    const { data } = await mockApi(page, true, "light");
+    const suitePath = "/v1/admin/control/evaluation-suites/suite_locale";
+    data[suitePath] = { ...(data[suitePath] as object), caseCount: 14 };
+    data["/v1/admin/control/evaluation-suites"] = {
+      items: [data[suitePath]],
+      canCreate: true,
+    };
+    await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+    await page.route("**/evaluation-suites/suite_locale/batch-preview", async (route) => {
+      const body = route.request().postDataJSON() as { repeats?: number };
+      await route.fulfill({
+        json: {
+          data: {
+            suiteId: "suite_locale",
+            suiteVersion: 7,
+            totalCases: 14,
+            totalRuns: 14 * (body.repeats ?? 1),
+            missingTools: [],
+            estimate: null,
+          },
+        },
+      });
+    });
+    await page.goto(
+      `/admin/evaluations/suite_locale/launch?definitionId=${agent.id}&revisionId=${revisionId}`,
+    );
+    const zh = locale === "zh-CN";
+    await page.getByText(zh ? "高级执行参数" : "Advanced execution settings").click();
+    const repeats = page.getByRole("spinbutton", {
+      name: zh ? "每题运行次数" : "Runs per test case",
+    });
+    await repeats.fill("3");
+    await repeats.press("Tab");
+    const summary = page.getByRole("complementary", {
+      name: zh ? "运行预检与预估" : "Preflight and estimate",
+    });
+    await expect(summary.getByText("42", { exact: true })).toBeVisible();
+    await expect(page.locator(".platform-content")).not.toContainText(
+      /agent_locale|suite_locale|revision_locale/,
+    );
+    await capture(page, info, "evaluation-repeat-preview", false, locale);
+  });
+
+  test(`${locale}: evaluation matrix compares the full sample group`, async ({ page }, info) => {
+    const { data } = await mockApi(page, true, "light");
+    const zh = locale === "zh-CN";
+    await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+    const suitePath = "/v1/admin/control/evaluation-suites/suite_locale";
+    data[suitePath] = { ...(data[suitePath] as object), caseCount: 2 };
+    const sampleGroupId = "eval_samples_74dbc223-96fe-4800-afc9-1d21ed3b0e44";
+    const batches = ["passed", "failed", "unknown"].map((outcome, index) => ({
+      ...evaluationRedesignFixtures.batch.data,
+      batchId: `eval_batch_c31e61e6-ccdc-4bff-9a89-887763d2200${index}`,
+      sampleGroupId,
+      suiteId: "suite_locale",
+      target: { definitionId: agent.id, revisionId, revisionStatus: "published" as const },
+      totalCases: 2,
+      passedCases: outcome === "passed" ? 2 : 1,
+      failedCases: outcome === "failed" ? 1 : 0,
+      unknownCases: outcome === "unknown" ? 1 : 0,
+      passRate: outcome === "failed" ? 0.5 : 1,
+    }));
+    data[`${suitePath}/batches`] = { items: batches };
+    const caseNames = zh
+      ? ["核实两个地区同时停运时的跨时区升级与交接流程", "向受承运商延误影响的客户发送状态更新"]
+      : [
+          "Coordinate escalation and handover when an outage affects two regions",
+          "Prepare a customer status update after a regional carrier delay",
+        ];
+    const matrix = {
+      baselineBatchId: batches[0]?.batchId,
+      columns: batches.map((batch) => ({
+        ...batch,
+        passRateDelta: batch.passRate - 1,
+        suiteVersionDiffers: false,
+        reviewerConfigDiffers: false,
+      })),
+      rows: caseNames.map((name, index) => ({
+        caseId: `eval_case_989e7c6a-ed2e-4d95-acf4-3c6b206bb20${index}`,
+        name,
+        imported: false,
+        cells: batches.map(({ batchId }, sample) => ({
+          batchId,
+          outcome: index === 0 ? (["passed", "failed", "unknown"] as const)[sample] : "passed",
+          change: "unchanged",
+          canOpenDetail: true,
+        })),
+        sampleRates: [
+          {
+            sampleGroupId,
+            selected: 3,
+            passed: index === 0 ? 1 : 3,
+            failed: index === 0 ? 1 : 0,
+            unknown: index === 0 ? 1 : 0,
+            cancelled: 0,
+            pending: 0,
+            passRate: index === 0 ? 0.5 : 1,
+          },
+        ],
+      })),
+    };
+    data[`${suitePath}/matrix`] = matrix;
+    await page.goto("/admin/evaluations/suite_locale");
+    await page.getByRole("button", { name: zh ? /历史批次/ : /Past batches/ }).click();
+    const requestedGroup = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith("/matrix") && url.searchParams.get("sampleGroupId") === sampleGroupId
+      );
+    });
+    await page
+      .getByRole("button", { name: zh ? "比较重复采样" : "Compare samples" })
+      .first()
+      .click();
+    await requestedGroup;
+    await expect(
+      page.getByText(zh ? /采样通过率 50.*2\/3/ : /Sample pass rate 50.*2\/3/),
+    ).toBeVisible();
+    await expect(page.locator(".platform-content")).not.toContainText(
+      /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
+    );
+    await capture(page, info, "evaluation-sample-matrix", true, locale);
+  });
+
   test(`${locale}: evaluation preflight explains a missing reviewer`, async ({ page }, info) => {
     await mockApi(page, true, "light");
     await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);

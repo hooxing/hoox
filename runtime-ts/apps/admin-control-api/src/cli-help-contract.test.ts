@@ -1,0 +1,126 @@
+import { readFile } from "node:fs/promises";
+import Fastify from "fastify";
+import { expect, it } from "vitest";
+
+type RunCli = (
+  args: string[],
+  dependencies: { env: Record<string, never>; stdout: (text: string) => void },
+) => Promise<number>;
+const cli = new URL("../../../packages/cli/dist/cli.js", import.meta.url);
+async function readHelp(args: string[]) {
+  const { runCli } = (await import(cli.href)) as { runCli: RunCli };
+  let output = "";
+  expect(
+    await runCli([...args, "--help", "--json"], {
+      env: {},
+      stdout: (text) => {
+        output += text;
+      },
+    }),
+  ).toBe(0);
+  return JSON.parse(output) as { help: string; operation?: string };
+}
+
+it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验", async () => {
+  const { paths, components } = JSON.parse(
+    await readFile(
+      new URL("../../../../docs/reference/openapi/admin-v1.json", import.meta.url),
+      "utf8",
+    ),
+  ) as {
+    paths: Record<
+      string,
+      Record<
+        string,
+        {
+          operationId: string;
+          requestBody?: { content: Record<string, { schema: object }> };
+          parameters?: { name: string; in: string; required?: boolean; schema: object }[];
+        }
+      >
+    >;
+    components: { schemas: Record<string, object> };
+  };
+  const operations = Object.values(paths).flatMap((methods) => Object.values(methods));
+  function inline(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(inline);
+    if (!value || typeof value !== "object") return value;
+    if ("$ref" in value && typeof value.$ref === "string") {
+      const key = value.$ref.split("/").at(-1) ?? "";
+      return inline(components.schemas[key]);
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, value]) => [key, inline(value)]));
+  }
+  const app = Fastify({
+    ajv: {
+      customOptions: {
+        strict: false,
+        formats: { "hoox-iso-utc-timestamp-v1": true },
+        removeAdditional: false,
+      },
+    },
+  });
+  try {
+    const rootHelp = (await readHelp([])).help;
+    const commands =
+      rootHelp
+        .split("管理工作流命令\n")[1]
+        ?.split("\n")
+        .filter((line) => line.startsWith("  hoox ")) ?? [];
+    expect(commands.length).toBeGreaterThan(40);
+    const requests: {
+      line: string;
+      url: string;
+      method: "GET" | "POST";
+      payload?: object;
+      query?: Record<string, string>;
+    }[] = [];
+    for (const [index, line] of commands.entries()) {
+      const args = line.trim().split(" ").slice(1, 3);
+      const help = await readHelp(args);
+      expect(help.help).toContain(`hoox ${args.join(" ")}`);
+      const example = JSON.parse(help.help.slice(help.help.indexOf("\n{"))) as object;
+      const operation = operations.find((o) => o.operationId === help.operation);
+      if (!operation) throw new Error(`缺少操作 ${line}`);
+      const body = operation.requestBody?.content["application/json"]?.schema;
+      expect(line.includes("--input"), line).toBe(Boolean(body));
+      const query = operation.parameters?.filter((parameter) => parameter.in === "query") ?? [];
+      const url = `/example/${index}`;
+      if (body) {
+        app.post(url, { schema: { body: inline(body) } }, async () => ({ ok: true }));
+        requests.push({ method: "POST", url, payload: example, line });
+        continue;
+      }
+      app.get(
+        url,
+        {
+          schema: {
+            querystring: {
+              type: "object",
+              additionalProperties: false,
+              required: query.filter(({ required }) => required).map(({ name }) => name),
+              properties: Object.fromEntries(
+                query.map(({ name, schema }) => [name, inline(schema)]),
+              ),
+            },
+          },
+        },
+        async () => ({ ok: true }),
+      );
+      requests.push({
+        method: "GET",
+        url,
+        line,
+        query: Object.fromEntries(
+          Object.entries(example).map(([key, value]) => [key, String(value)]),
+        ),
+      });
+    }
+    for (const { line, ...request } of requests) {
+      const response = await app.inject(request);
+      expect(response.statusCode, `${line}\n${response.body}`).toBe(200);
+    }
+  } finally {
+    await app.close();
+  }
+}, 60_000);

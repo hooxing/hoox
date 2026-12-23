@@ -51,16 +51,30 @@ describe("hoox 管理工作流", () => {
     { batchIds: ["batch_one", "batch_two"], batchId: undefined },
   ])("从旧后台回执提取评测批次 ID", async ({ batchIds, batchId }) => {
     const batches = batchIds.map((id) => ({ batchId: id, status: "queued" }));
-    const fetcher = vi.fn<typeof fetch>(async () => envelope({ batches, missingTools: [] }));
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith("/batch-preview")
+        ? envelope({ totalRuns: batches.length })
+        : envelope({ batches, missingTools: [] }),
+    );
     const stdout = vi.fn();
+    const stderr = vi.fn();
+    const input = {
+      maxConcurrency: 1,
+      expectedContentVersion: 1,
+      targets: [{ definitionId: "agent_example", revisionId: "revision_example" }],
+    };
     expect(
       await runCli(["eval", "start", "suite_example", "--input", "launch.json", "--json"], {
         env,
         fetcher,
         stdout,
-        readFile: async () => "{}",
+        stderr,
+        readFile: async () => JSON.stringify(input),
       }),
     ).toBe(0);
+    expect(String(fetcher.mock.calls[0]?.[0])).toMatch(/\/batch-preview$/u);
+    expect(String(fetcher.mock.calls[1]?.[0])).toMatch(/\/batches$/u);
+    expect(stderr).toHaveBeenCalledWith(`计划启动 ${batches.length} 次评测运行。\n`);
     expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
       batches,
       missingTools: [],
@@ -219,6 +233,33 @@ describe("hoox 管理工作流", () => {
       `${env.HOOX_URL}/v1/admin/control/evaluations/reviewer-models`,
     );
     expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.models).toEqual([model]);
+  });
+
+  it("可翻页查历史批次，并按指定批次或重复采样组比较", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => envelope({ items: [], rows: [] }));
+    const stdout = vi.fn();
+    for (const [command, query, pathname, key, value] of [
+      ["batches", "cursor=page_example", "batches", "cursor", "page_example"],
+      [
+        "results",
+        "batchIds=batch_first,batch_second",
+        "matrix",
+        "batchIds",
+        "batch_first,batch_second",
+      ],
+      ["results", "sampleGroupId=group_example", "matrix", "sampleGroupId", "group_example"],
+    ] as const) {
+      expect(
+        await runCli(["eval", command, "suite_example", "--query", query, "--json"], {
+          env,
+          fetcher,
+          stdout,
+        }),
+      ).toBe(0);
+      const url = new URL(String(fetcher.mock.lastCall?.[0]));
+      expect(url.pathname).toBe(`/v1/admin/control/evaluation-suites/suite_example/${pathname}`);
+      expect(url.searchParams.get(key)).toBe(value);
+    }
   });
 
   it("读正文时同时提示真实对话和审计", async () => {

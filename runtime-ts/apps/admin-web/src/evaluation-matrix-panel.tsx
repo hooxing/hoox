@@ -1,5 +1,5 @@
 import { isWriteDiscarded } from "./api.js";
-import { Identifier } from "./identifier.js";
+import { CopyIdButton, Identifier } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationBatchSummary, EvaluationSuiteDetail } from "@hoox/protocol";
@@ -73,6 +73,7 @@ export function EvaluationMatrixPanel({
       : undefined,
   );
   const [baselineBatchId, setBaselineBatchId] = useState<string | undefined>(undefined);
+  const [sampleGroupId, setSampleGroupId] = useState<string>();
   const [changeFilter, setChangeFilter] = useState<"all" | "changed" | "regressed">("all");
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [activeCell, setActiveCell] = useState<{
@@ -129,6 +130,7 @@ export function EvaluationMatrixPanel({
       "matrix",
       suite.suiteId,
       batchIdsParam ?? "",
+      sampleGroupId ?? "",
       baselineBatchId ?? "",
       changeFilter,
       currentCursor ?? "",
@@ -136,6 +138,7 @@ export function EvaluationMatrixPanel({
     queryFn: () =>
       api.getMatrix(suite.suiteId, {
         ...(batchIdsParam === undefined ? {} : { batchIds: batchIdsParam }),
+        ...(sampleGroupId === undefined ? {} : { sampleGroupId }),
         ...(baselineBatchId === undefined ? {} : { baselineBatchId }),
         change: changeFilter,
         ...(currentCursor === undefined ? {} : { cursor: currentCursor }),
@@ -210,7 +213,8 @@ export function EvaluationMatrixPanel({
   const batchOptions = useMemo(
     () =>
       allBatches.map((item) => {
-        const agentName = agentNameById.get(item.target.definitionId) ?? item.target.definitionId;
+        const agentName =
+          agentNameById.get(item.target.definitionId) ?? t("evaluationAgentUnavailable");
         const info = lookupRevisionLabel(
           revisionMap,
           item.target.definitionId,
@@ -235,7 +239,8 @@ export function EvaluationMatrixPanel({
   const baselineOptions = useMemo(
     () =>
       columns.map((col) => {
-        const agentName = agentNameById.get(col.target.definitionId) ?? col.target.definitionId;
+        const agentName =
+          agentNameById.get(col.target.definitionId) ?? t("evaluationAgentUnavailable");
         const info = lookupRevisionLabel(
           revisionMap,
           col.target.definitionId,
@@ -266,6 +271,7 @@ export function EvaluationMatrixPanel({
 
   const handleBatchSelectionChange = (values: string[]) => {
     const unique = [...new Set(values)].slice(0, MAX_MATRIX_COLUMNS);
+    setSampleGroupId(undefined);
     setSelectedBatchIds(unique.length > 0 ? unique : undefined);
     if (baselineBatchId && (unique.length === 0 || !unique.includes(baselineBatchId))) {
       setBaselineBatchId(undefined);
@@ -378,13 +384,13 @@ export function EvaluationMatrixPanel({
                   return (
                     <tr key={batch.batchId}>
                       <td className="eval-id">
-                        <Identifier value={batch.batchId} />
+                        <CopyIdButton value={batch.batchId} label={t("copyIdentifier")} />
                       </td>
                       <td>
                         <div className="eval-target-inline">
                           <strong>
                             {agentNameById.get(batch.target.definitionId) ??
-                              batch.target.definitionId}
+                              t("evaluationAgentUnavailable")}
                           </strong>
                           <span>·</span>
                           <RevisionLabel
@@ -414,6 +420,20 @@ export function EvaluationMatrixPanel({
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
+                          {batch.sampleGroupId && (
+                            <Button
+                              size="small"
+                              type="link"
+                              onClick={() => {
+                                setSampleGroupId(batch.sampleGroupId);
+                                setSelectedBatchIds(undefined);
+                                setBaselineBatchId(undefined);
+                                resetPagination();
+                              }}
+                            >
+                              {t("evaluationShowSamples")}
+                            </Button>
+                          )}
                           {inMatrix ? (
                             <Tag>{t("alreadyInMatrix")}</Tag>
                           ) : (
@@ -501,7 +521,7 @@ export function EvaluationMatrixPanel({
                   {columns.map((col) => {
                     const isBaseline = col.batchId === effectiveBaselineId;
                     const agentName =
-                      agentNameById.get(col.target.definitionId) ?? col.target.definitionId;
+                      agentNameById.get(col.target.definitionId) ?? t("evaluationAgentUnavailable");
                     const revisionInfo = lookupRevisionLabel(
                       revisionMap,
                       col.target.definitionId,
@@ -671,11 +691,19 @@ export function EvaluationMatrixPanel({
                           {row.imported && <Tag>{t("import")}</Tag>}
                         </div>
                         <div className="eval-redesign-muted-line eval-mono">
-                          <Identifier value={row.caseId} />
+                          <CopyIdButton value={row.caseId} label={t("copyIdentifier")} />
                         </div>
                       </td>
                       {columns.map((col) => {
                         const cell = row.cells.find((item) => item.batchId === col.batchId);
+                        const sample =
+                          col.sampleGroupId &&
+                          columns.find((item) => item.sampleGroupId === col.sampleGroupId)
+                            ?.batchId === col.batchId
+                            ? row.sampleRates?.find(
+                                (item) => item.sampleGroupId === col.sampleGroupId,
+                              )
+                            : undefined;
                         const isBaseline = col.batchId === effectiveBaselineId;
                         if (!cell || cell.outcome === "not_in_batch") {
                           return (
@@ -757,6 +785,18 @@ export function EvaluationMatrixPanel({
                                   </span>
                                 )}
                               </div>
+                              {sample && (
+                                <div className="eval-redesign-muted-line">
+                                  {t(
+                                    "evaluationSampleRate",
+                                    sample.passRate === null
+                                      ? "—"
+                                      : formatPassRate(sample.passRate),
+                                    sample.passed + sample.failed,
+                                    sample.selected,
+                                  )}
+                                </div>
+                              )}
                               <div className="eval-cell-bottom">
                                 <span className="eval-mono">
                                   {cell.score !== undefined
@@ -816,7 +856,7 @@ export function EvaluationMatrixPanel({
           agentName={
             activeColumn
               ? (agentNameById.get(activeColumn.target.definitionId) ??
-                activeColumn.target.definitionId)
+                t("evaluationAgentUnavailable"))
               : undefined
           }
           revisionInfo={

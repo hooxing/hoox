@@ -52,7 +52,7 @@ type Schema_15a65b10be9ba2de = {
     | "user-app-runs:read"
   >;
 };
-type Schema_dd06d232d2572c2a = {
+type Schema_092c81af3efa4e74 = {
   canManage: boolean;
   defaultHarnessPrompt: string;
   builtinToolLimit: Array<string>;
@@ -60,7 +60,7 @@ type Schema_dd06d232d2572c2a = {
   pinnedModelOptions: Array<Schema_0d4193c087e50a6f>;
   skillOptions: Array<Schema_e782056a3fedab2b>;
   externalToolOptions: Array<Schema_ef0ffe0c67aa6ff9>;
-  items: Array<{ definition: AgentDefinitionDto; revision?: Schema_2ad358cac91b4804 }>;
+  items: Array<{ definition: AgentDefinitionDto; revision?: Schema_0da0578cf2295375 }>;
 };
 type AgentDefinitionResponse = { definition: AgentDefinitionDto; revision?: AgentRevisionDto };
 type Schema_2830f5f979744ac8 = {
@@ -70,10 +70,10 @@ type Schema_2830f5f979744ac8 = {
   versionNotes?: string;
   expectedGeneration: number;
 };
-type Schema_3d42ab6b0989c4ab = {
+type Schema_9dc111e8eb1fe05d = {
   version: "v1";
   requestId: string;
-  data: { definition: AgentDefinitionDto; items: Array<Schema_2ad358cac91b4804> };
+  data: { definition: AgentDefinitionDto; items: Array<Schema_0da0578cf2295375> };
 };
 type AgentRevisionDto = {
   id: string;
@@ -102,6 +102,11 @@ type Schema_d7eb107f1806288f = {
   version: "v1";
   requestId: string;
   data: AgentDefinitionDto | { status: "pending_confirmation"; confirmationUrl: string };
+};
+type Schema_c908dcbf4085d6e8 = {
+  outcome: "published" | "restored" | "not_published";
+  reason: string;
+  recordedAt: string;
 };
 type Schema_c28623d7ba2f7871 = {
   id: string;
@@ -353,18 +358,25 @@ type Schema_728a4b48072fbeae = {
   missingTools: Array<Schema_e81ce3613ab0125e>;
   estimate: Schema_8a9d941ee25df29f | null;
 };
-type Schema_fc389fb16b3b7235 = {
+type Schema_a9de8b72f371a7e5 = {
   expectedContentVersion: number;
   targets: Array<{ definitionId: string; revisionId: string }>;
   maxConcurrency: number;
+  repeats?: number;
+  caseIds?: Array<string>;
 };
-type Schema_df5fa8ecbbb29221 = {
+type Schema_7a816111a533d8fd = {
   batchId?: string;
   batchIds: Array<string>;
-  batches: Array<Schema_b2ec7f0b3dc2bdbd>;
+  batches: Array<Schema_314d1bc339df151d>;
   missingTools: Array<Schema_e81ce3613ab0125e>;
 };
-type Schema_b2ec7f0b3dc2bdbd = {
+type Schema_3212ed2576d0ce5e = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_314d1bc339df151d>; nextCursor?: string };
+};
+type Schema_314d1bc339df151d = {
   batchId: string;
   target: Schema_ccad6e0f7e4ae9c6;
   createdAt: string;
@@ -373,6 +385,7 @@ type Schema_b2ec7f0b3dc2bdbd = {
   suiteId: string;
   suiteVersion: number;
   maxConcurrency: number;
+  sampleGroupId?: string;
   totalCases: number;
   passedCases: number;
   failedCases: number;
@@ -386,10 +399,10 @@ type Schema_c88023fd79d25423 = {
   batchId: string;
   cancellation: "requested" | "already_requested" | "already_settled";
 };
-type Schema_4d72531c17632498 = {
+type Schema_350c088f872a22c5 = {
   baselineBatchId: string | null;
-  columns: Array<Schema_df34c781bcaf00c0>;
-  rows: Array<Schema_98a5b10efbbd471b | Schema_368ef1f9b784c0fd>;
+  columns: Array<Schema_11ee5fe79a54fbf7>;
+  rows: Array<Schema_d6b31871a72a1701 | Schema_3374c4a32897cd95>;
   nextCursor?: string;
 };
 type Schema_c77c0057f019f0e2 = {
@@ -540,7 +553,7 @@ type AgentDefinitionDto = {
   createdAt: string;
   updatedAt: string;
 };
-type Schema_2ad358cac91b4804 = {
+type Schema_0da0578cf2295375 = {
   id: string;
   definitionId: string;
   revision: number;
@@ -554,6 +567,8 @@ type Schema_2ad358cac91b4804 = {
   changedSections?: Array<
     "instructions" | "model" | "tools" | "skills" | "sandbox" | "memory" | "display"
   >;
+  isCurrent?: boolean;
+  publicationDecision?: Schema_c908dcbf4085d6e8;
 };
 type AgentRevisionContent = {
   displayName: string;
@@ -750,7 +765,7 @@ type Schema_ccad6e0f7e4ae9c6 = {
   revisionId: string;
   revisionStatus: "draft" | "published" | "revoked";
 };
-type Schema_df34c781bcaf00c0 = {
+type Schema_11ee5fe79a54fbf7 = {
   batchId: string;
   target: Schema_ccad6e0f7e4ae9c6;
   createdAt: string;
@@ -759,6 +774,7 @@ type Schema_df34c781bcaf00c0 = {
   suiteId: string;
   suiteVersion: number;
   maxConcurrency: number;
+  sampleGroupId?: string;
   totalCases: number;
   passedCases: number;
   failedCases: number;
@@ -771,14 +787,16 @@ type Schema_df34c781bcaf00c0 = {
   suiteVersionDiffers: boolean;
   reviewerConfigDiffers: boolean;
 };
-type Schema_98a5b10efbbd471b = {
+type Schema_d6b31871a72a1701 = {
   cells: Array<Schema_37fe4f88b02cb58c>;
+  sampleRates?: Array<Schema_8ff05102b22523d6>;
   caseId: string;
   name: string;
   imported: false;
 };
-type Schema_368ef1f9b784c0fd = {
+type Schema_3374c4a32897cd95 = {
   cells: Array<Schema_37fe4f88b02cb58c>;
+  sampleRates?: Array<Schema_8ff05102b22523d6>;
   caseId: string;
   imported: true;
   name: "[已脱敏导入用例]";
@@ -1034,6 +1052,16 @@ type Schema_37fe4f88b02cb58c = {
   change: "unchanged" | "changed" | "improved" | "regressed";
   changeReason?: "status_change" | "score_drop" | "score_gain" | "coverage_change";
   canOpenDetail: boolean;
+};
+type Schema_8ff05102b22523d6 = {
+  sampleGroupId: string;
+  selected: number;
+  passed: number;
+  failed: number;
+  unknown: number;
+  cancelled: number;
+  pending: number;
+  passRate: number | null;
 };
 type Schema_ccc0a2c4c65132fc = {
   assertionIndex: number;
@@ -1427,7 +1455,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_dd06d232d2572c2a };
+    response: { version: "v1"; requestId: string; data: Schema_092c81af3efa4e74 };
   };
   createAgent: {
     path: Record<string, never>;
@@ -1441,7 +1469,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_3d42ab6b0989c4ab;
+    response: Schema_9dc111e8eb1fe05d;
   };
   saveAgentRevision: {
     path: { definitionId: string };
@@ -1485,9 +1513,16 @@ export interface Operations {
   publishAgentRevision: {
     path: { definitionId: string; revisionId: string };
     headers: { "idempotency-key": string };
-    body: { expectedGeneration: number };
+    body: { expectedGeneration: number; reason?: string };
     query: Record<string, never>;
     response: Schema_d7eb107f1806288f;
+  };
+  declineAgentRevision: {
+    path: { definitionId: string; revisionId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number; reason: string };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_c908dcbf4085d6e8 };
   };
   restoreAgent: {
     path: { definitionId: string };
@@ -1671,23 +1706,37 @@ export interface Operations {
   previewEvaluationBatch: {
     path: { suiteId: string };
     headers: Record<string, never>;
-    body: Schema_fc389fb16b3b7235;
+    body: Schema_a9de8b72f371a7e5;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_728a4b48072fbeae };
   };
   launchEvaluationBatches: {
     path: { suiteId: string };
     headers: { "idempotency-key": string };
-    body: Schema_fc389fb16b3b7235;
+    body: Schema_a9de8b72f371a7e5;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_df5fa8ecbbb29221 };
+    response: { version: "v1"; requestId: string; data: Schema_7a816111a533d8fd };
+  };
+  listEvaluationBatches: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: {
+      cursor?: string;
+      limit?: number;
+      definitionId?: string;
+      revisionId?: string;
+      sampleGroupId?: string;
+      status?: "queued" | "running" | "cancelled" | "completed" | "failed";
+    };
+    response: Schema_3212ed2576d0ce5e;
   };
   getEvaluationBatch: {
     path: { suiteId: string; batchId: string };
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_b2ec7f0b3dc2bdbd };
+    response: { version: "v1"; requestId: string; data: Schema_314d1bc339df151d };
   };
   cancelEvaluationBatch: {
     path: { suiteId: string; batchId: string };
@@ -1705,9 +1754,10 @@ export interface Operations {
       limit?: number;
       batchIds?: string;
       baselineBatchId?: string;
+      sampleGroupId?: string;
       change?: "all" | "changed" | "regressed";
     };
-    response: { version: "v1"; requestId: string; data: Schema_4d72531c17632498 };
+    response: { version: "v1"; requestId: string; data: Schema_350c088f872a22c5 };
   };
   getEvaluationBatchCase: {
     path: { suiteId: string; batchId: string; caseId: string };
@@ -1861,6 +1911,7 @@ export const routes = {
     path: "/v1/admin/control/cli-login/start",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
     anonymous: true,
   },
   inspectCliLogin: {
@@ -1868,18 +1919,21 @@ export const routes = {
     path: "/v1/admin/control/cli-login/inspect",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   approveCliLogin: {
     method: "POST",
     path: "/v1/admin/control/cli-login/approve",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   redeemCliLogin: {
     method: "POST",
     path: "/v1/admin/control/cli-login/redeem",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
     anonymous: true,
   },
   getAgentAccess: {
@@ -1887,353 +1941,426 @@ export const routes = {
     path: "/v1/admin/control/agent-access",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listAgentDefinitions: {
     method: "GET",
     path: "/v1/admin/control/agent-definitions",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   createAgent: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listAgentRevisions: {
     method: "GET",
     path: "/v1/admin/control/agent-definitions/{definitionId}/revisions",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   saveAgentRevision: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions/{definitionId}/revisions",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getAgentRevision: {
     method: "GET",
     path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   exportAgentRevision: {
     method: "GET",
     path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}/export",
     accept: "application/yaml",
     owner: "admin",
+    queryFields: [],
   },
   importAgent: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions/import",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   importAgentRevision: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions/{definitionId}/import",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   publishAgentRevision: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}/publish",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
+  },
+  declineAgentRevision: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}/decline",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
   },
   restoreAgent: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions/{definitionId}/restore",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listModelProviders: {
     method: "GET",
     path: "/v1/admin/control/model-providers",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   createCliModelDraft: {
     method: "POST",
     path: "/v1/admin/control/model-providers/cli-drafts",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   probeModelProvider: {
     method: "POST",
     path: "/v1/admin/control/model-providers/{providerKey}/revisions/{revision}/probe",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listExternalTools: {
     method: "GET",
     path: "/v1/admin/control/external-tools",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   createMcpToolDraft: {
     method: "POST",
     path: "/v1/admin/control/external-tools/mcp-drafts",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   updateMcpToolDraft: {
     method: "PUT",
     path: "/v1/admin/control/external-tools/mcp-drafts/{draftId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   probeMcpToolDraft: {
     method: "POST",
     path: "/v1/admin/control/external-tools/mcp-drafts/{draftId}/probe",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   publishMcpToolDraft: {
     method: "POST",
     path: "/v1/admin/control/external-tools/mcp-drafts/{draftId}/publish",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listSkillSubmissions: {
     method: "GET",
     path: "/v1/admin/skill-submissions",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["cursor", "limit", "latestOnly"],
   },
   createSkillSubmission: {
     method: "POST",
     path: "/v1/admin/skill-submissions",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   publishSkillSubmission: {
     method: "POST",
     path: "/v1/admin/skill-submissions/{submissionId}/publish",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listWorkspaces: {
     method: "GET",
     path: "/v1/admin/control/integrations/tenants",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getUserAppSettings: {
     method: "GET",
     path: "/v1/admin/control/user-app",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   previewUserAppBinding: {
     method: "POST",
     path: "/v1/admin/control/user-app/cli-binding/{definitionId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getUserAppFeatures: {
     method: "GET",
     path: "/v1/admin/control/user-app/features",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   saveUserAppFeatures: {
     method: "PUT",
     path: "/v1/admin/control/user-app/features",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   startPlaygroundRun: {
     method: "POST",
     path: "/v1/playground/runs",
     accept: "application/json",
     owner: "runtime",
+    queryFields: [],
   },
   listEvaluationSuites: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["cursor", "limit", "search", "definitionId", "includeArchived"],
   },
   createEvaluationSuite: {
     method: "POST",
     path: "/v1/admin/control/evaluation-suites",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getEvaluationSuite: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listEvaluationCases: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/cases",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["cursor", "limit", "contentVersion"],
   },
   updateEvaluationCases: {
     method: "PATCH",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/cases",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listEvaluationReviewerModels: {
     method: "GET",
     path: "/v1/admin/control/evaluations/reviewer-models",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   previewEvaluationBatch: {
     method: "POST",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/batch-preview",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   launchEvaluationBatches: {
     method: "POST",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/batches",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
+  },
+  listEvaluationBatches: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: ["cursor", "limit", "definitionId", "revisionId", "sampleGroupId", "status"],
   },
   getEvaluationBatch: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   cancelEvaluationBatch: {
     method: "DELETE",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getEvaluationMatrix: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/matrix",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["cursor", "limit", "batchIds", "baselineBatchId", "sampleGroupId", "change"],
   },
   getEvaluationBatchCase: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getEvaluationCaseTrajectory: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/trajectory",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId", "cursor", "limit"],
   },
   listRuns: {
     method: "POST",
     path: "/v1/admin/control/runs",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getRun: {
     method: "GET",
     path: "/v1/admin/control/runs/{tenantId}/{runId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId"],
   },
   getRunContent: {
     method: "GET",
     path: "/v1/admin/control/runs/{tenantId}/{runId}/content",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId"],
   },
   getRunTrajectory: {
     method: "GET",
     path: "/v1/admin/control/runs/{tenantId}/{runId}/trajectory",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId", "cursor"],
   },
   listUserAppRuns: {
     method: "POST",
     path: "/v1/admin/control/user-app-runs",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getUserAppRun: {
     method: "GET",
     path: "/v1/admin/control/user-app-runs/{tenantId}/{runId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId"],
   },
   getUserAppRunContent: {
     method: "GET",
     path: "/v1/admin/control/user-app-runs/{tenantId}/{runId}/content",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId"],
   },
   getUserAppRunTrajectory: {
     method: "GET",
     path: "/v1/admin/control/user-app-runs/{tenantId}/{runId}/trajectory",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["attemptId", "cursor"],
   },
   previewUserAppScreening: {
     method: "POST",
     path: "/v1/admin/control/user-app-screenings/preview",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   launchUserAppScreening: {
     method: "POST",
     path: "/v1/admin/control/user-app-screenings",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getUserAppScreening: {
     method: "GET",
     path: "/v1/admin/control/user-app-screenings/{tenantId}/batches/{batchId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listUserAppScreeningResults: {
     method: "GET",
     path: "/v1/admin/control/user-app-screenings/{tenantId}/batches/{batchId}/results",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["cursor", "limit"],
   },
   previewScreening: {
     method: "POST",
     path: "/v1/admin/control/run-screenings/preview",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   launchScreening: {
     method: "POST",
     path: "/v1/admin/control/run-screenings",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getScreeningBatch: {
     method: "GET",
     path: "/v1/admin/control/run-screenings/{tenantId}/batches/{batchId}",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   listScreeningResults: {
     method: "GET",
     path: "/v1/admin/control/run-screenings/{tenantId}/batches/{batchId}/results",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["cursor", "limit"],
   },
   cancelScreeningBatch: {
     method: "POST",
     path: "/v1/admin/control/run-screenings/{tenantId}/batches/{batchId}/cancel",
     accept: "application/json",
     owner: "admin",
+    queryFields: [],
   },
   getScreeningTrends: {
     method: "GET",
     path: "/v1/admin/control/run-screenings/{tenantId}/trends",
     accept: "application/json",
     owner: "admin",
+    queryFields: ["days", "agentDefinitionId", "origin", "questionSetVersion"],
   },
 } as const;

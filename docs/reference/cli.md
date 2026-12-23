@@ -42,6 +42,8 @@ Demo 可用 `hoox login https://admin.hooxing.cv`。Demo 代理仅将 CLI 操作
 
 平台管理员在浏览器打开终端给出的链接并核对授权码。选择权限后，CLI 取得 8 小时有效的令牌，按后台 API 地址保存在 `~/.hoox-cli`。关闭窗口后可以从终端继续等待。浏览器授权请求在 10 分钟后到期。使用 `--no-browser` 时，CLI 只显示链接。后台的访问令牌列表支持撤销。后台网页与控制 API 的地址不同时，部署方须按[自托管说明](../operations/production-readiness.md#cli-登录与代理)配置授权页。
 
+`HOOX_CREDENTIAL_DIR` 可指定保存登录凭据和当前后台地址的目录。Unix 系统要求目录和文件的权限分别不超过 `0700` 和 `0600`。
+
 无浏览器时，可在后台创建 8 小时令牌，通过标准输入运行 `hoox login --token-stdin`。后台只显示一次手动创建的令牌。可用受保护文件或 CI Secret 传递。在交互式 Bash 中，可以隐藏粘贴内容。
 
 ```bash
@@ -103,13 +105,19 @@ hoox user-screening results <tenantId> <batchId> --json
 
 列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用该租户选定的外发与脱敏设置。授权页和命令回执均会提示所读内容来自终端用户。
 
-令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。工作流命令与用法可用 `hoox --help` 查看。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
+令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
 
 `hoox eval reviewer-models --json` 列出当前可用的评审模型。建套件时把 `data.models` 中选中的完整对象复制到 `reviewer.model`，并填写 `reviewer.rubric`。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
+
+启动前会预览并向标准错误输出计划运行总数。请求的 `repeats` 默认是 1，每题最多运行 5 次，每次请求最多计划 6000 次运行。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
+
+用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 以可判定次数为分母，另外返回无法判定、取消和等待的次数。
+
+`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
 
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表最多返回最近 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 
@@ -163,7 +171,7 @@ hoox pull agent_example --revision agent_revision_example --json
 
 ## 输出与退出码
 
-所有命令支持 `--json`：成功或失败都只向标准输出写一条 JSON，标准错误为空。普通模式成功写标准输出，失败写标准错误；pull 的普通标准输出只含 YAML。
+所有命令支持 `--json`。标准输出只写一条结果 JSON，评测启动前的总数和受审计读取提示写到标准错误。普通模式成功写标准输出，失败写标准错误。pull 的普通标准输出只含 YAML。
 
 ```json
 {"ok":true,"definitionId":"agent_example","revisionId":"agent_revision_example","status":"draft","idempotencyKey":"00000000-0000-4000-8000-000000000000"}

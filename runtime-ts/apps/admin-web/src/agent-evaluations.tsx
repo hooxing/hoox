@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   Empty,
+  Input,
   InputNumber,
   Modal,
   Progress,
@@ -1331,6 +1332,8 @@ export function AgentPublishModal({
 }) {
   const { t } = useAdminCopy();
   const [submitError, setSubmitError] = useAdminNotice();
+  const [reason, setReason] = useState("");
+  const reasonFieldId = useId();
 
   const latestEvaluation = useQuery({
     queryKey: agentSessionKey(session, "publish-eval-reference", definitionId, revisionId),
@@ -1345,6 +1348,7 @@ export function AgentPublishModal({
   useEffect(() => {
     if (open) {
       setSubmitError(undefined);
+      setReason("");
     }
   }, [open, setSubmitError]);
 
@@ -1386,7 +1390,10 @@ export function AgentPublishModal({
     mutationFn: () =>
       write(() => {
         if (targetRevoked) throw new Error(t("revokedNotPublishable"));
-        return api.publishRevision(definitionId, revisionId, { expectedGeneration });
+        return api.publishRevision(definitionId, revisionId, {
+          expectedGeneration,
+          ...(reason.trim() ? { reason: reason.trim() } : {}),
+        });
       }),
     onSuccess: async (result) => {
       setSubmitError(undefined);
@@ -1569,6 +1576,17 @@ export function AgentPublishModal({
             : t("publishTakesEffect")}
         </Typography.Text>
 
+        <label htmlFor={reasonFieldId}>
+          {t("agentPublicationReason")}
+          <Input.TextArea
+            id={reasonFieldId}
+            aria-label={t("agentPublicationReason")}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+            autoSize={{ minRows: 2, maxRows: 4 }}
+          />
+        </label>
         {submitError && <Alert type="error" showIcon title={submitError} />}
       </Space>
     </Modal>

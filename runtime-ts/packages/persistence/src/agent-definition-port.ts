@@ -1,5 +1,6 @@
 import type { SandboxBrowserReadiness } from "@hoox/admin-control";
 import type { AgentRevisionContent } from "@hoox/domain";
+import type { AgentPublicationDecision } from "@hoox/protocol";
 
 export interface StoredAgentDefinition {
   readonly id: string;
@@ -53,6 +54,7 @@ export interface AgentDefinitionCommandInput {
 export interface PublishAgentRevisionInput extends AgentDefinitionCommandInput {
   readonly revisionId: string;
   readonly cliWorkspaceId?: string;
+  readonly reason?: string;
 }
 export interface CliAgentPublishRequest {
   readonly id: string;
@@ -61,6 +63,7 @@ export interface CliAgentPublishRequest {
   readonly targetVersion: number;
   readonly displayName: string;
   readonly expiresAt: string;
+  readonly reason?: string;
 }
 export type CliPublishAgentResult =
   | StoredAgentDefinition
@@ -99,6 +102,8 @@ export interface AgentDefinitionRepositoryPort {
 
 export interface StoredAgentRevisionSummary extends Omit<StoredAgentRevision, "content"> {
   readonly displayName: string;
+  readonly isCurrent?: boolean;
+  readonly publicationDecision?: AgentPublicationDecision;
   readonly changedSections?: readonly (
     | "instructions"
     | "model"
@@ -116,6 +121,9 @@ export interface AgentDefinitionAdminRepositoryPort
     "createDraft" | "createDraftRevision" | "publish" | "deactivate" | "revoke"
   > {
   restore(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition>;
+  decline?(
+    input: PublishAgentRevisionInput & { readonly reason: string },
+  ): Promise<AgentPublicationDecision>;
   publishCli?(
     input: PublishAgentRevisionInput & {
       readonly cliWorkspaceId: string;

@@ -153,6 +153,7 @@ export const CliAgentPublishRequestSchema = Type.Object(
     targetVersion: Type.Integer({ minimum: 1 }),
     displayName: Type.String(),
     expiresAt: IsoTimestampSchema,
+    reason: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
   },
   { additionalProperties: false },
 );

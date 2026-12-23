@@ -125,6 +125,9 @@ const routes = Object.fromEntries(
                 .content,
             )[0],
             owner: operation["x-hoox-route-owner"],
+            queryFields: (operation.parameters ?? [])
+              .filter((parameter) => parameter.in === "query")
+              .map((parameter) => parameter.name),
             ...(!operation.security?.length && operation.security ? { anonymous: true } : {}),
           }
         : {}),

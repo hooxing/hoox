@@ -1,12 +1,12 @@
 import { isWriteDiscarded } from "./api.js";
 import { Identifier } from "./identifier.js";
 import { displayError } from "./admin-error-message.js";
-import { zh, useAdminCopy } from "./i18n/copy.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
-import type { EvaluationRedesignResponse } from "@hoox/protocol";
+import { evaluationMaxRepeats, type EvaluationRedesignResponse } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, InputNumber, Select, Space, Spin, Tag, Typography } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -35,6 +35,13 @@ import {
 } from "./evaluation-revision-labels.js";
 
 const MAX_LAUNCH_TARGETS = 6;
+
+function initialBatchIds(result: EvaluationRedesignResponse<"launchBatches">["data"]) {
+  const group = result.batches[0]?.sampleGroupId;
+  return result.batches
+    .filter((batch) => batch.sampleGroupId === group)
+    .map((batch) => batch.batchId);
+}
 
 interface SelectedTarget {
   readonly definitionId: string;
@@ -121,6 +128,8 @@ function EvaluationLaunchForm({
   const [pickerRevisionId, setPickerRevisionId] = useState<string>(initialTarget?.revisionId ?? "");
   const [targets, setTargets] = useState<readonly SelectedTarget[]>([]);
   const [maxConcurrency, setMaxConcurrency] = useState<number>(4);
+  const [repeats, setRepeats] = useState(1);
+  const repeatsFieldId = useId();
   const [launchedResult, setLaunchedResult] = useState<{
     suiteId: string;
     result: EvaluationRedesignResponse<"launchBatches">["data"];
@@ -239,6 +248,7 @@ function EvaluationLaunchForm({
       suiteId,
       suiteDetail?.contentVersion ?? 0,
       maxConcurrency,
+      repeats,
       targetPayload.map((item) => `${item.definitionId}:${item.revisionId}`).join(","),
     ),
     queryFn: () =>
@@ -247,6 +257,7 @@ function EvaluationLaunchForm({
           expectedContentVersion: suiteDetail?.contentVersion ?? 1,
           targets: targetPayload,
           maxConcurrency,
+          ...(repeats > 1 ? { repeats } : {}),
         }),
       ),
     enabled: canLaunchEvaluationSuite(suiteDetail) && targetPayload.length > 0,
@@ -274,16 +285,14 @@ function EvaluationLaunchForm({
             expectedContentVersion: suite.contentVersion,
             targets: targetPayload,
             maxConcurrency,
+            ...(repeats > 1 ? { repeats } : {}),
           });
         },
         (result) => {
           if (!canLaunchEvaluationSuite(currentSuite(suiteId))) return;
           setConflictVersion(undefined);
           setLaunchedResult({ suiteId, result });
-          onLaunched(
-            suiteId,
-            result.batches.map((batch) => batch.batchId),
-          );
+          onLaunched(suiteId, initialBatchIds(result));
         },
       ),
     onError: (caught) => {
@@ -352,6 +361,7 @@ function EvaluationLaunchForm({
             disabled={
               !canLaunchEvaluationSuite(suiteDetail) ||
               targets.length === 0 ||
+              (repeats > 1 && (!preview || previewQuery.isFetching || previewQuery.isError)) ||
               Boolean(launchedResult)
             }
             onClick={() => launchMutation.mutate()}
@@ -366,19 +376,7 @@ function EvaluationLaunchForm({
           showIcon
           title={t("batchesStarted", launchedResult.result.batches.length)}
           description={
-            <Space orientation="vertical" size={6}>
-              <span>
-                {t("batchIdColon")}
-                {t === zh
-                  ? launchedResult.result.batches.map((b) => b.batchId).join("、")
-                  : launchedResult.result.batches.map((b) => (
-                      <Identifier key={b.batchId} value={b.batchId} />
-                    ))}
-              </span>
-              {launchedResult.result.missingTools.length > 0 && (
-                <span>{t("someTargetsMissingTools")}</span>
-              )}
-            </Space>
+            launchedResult.result.missingTools.length > 0 ? t("someTargetsMissingTools") : undefined
           }
           action={
             <Button
@@ -388,10 +386,7 @@ function EvaluationLaunchForm({
                   !canLaunchEvaluationSuite(currentSuite(launchedResult.suiteId))
                 )
                   return;
-                onLaunched(
-                  launchedResult.suiteId,
-                  launchedResult.result.batches.map((batch) => batch.batchId),
-                );
+                onLaunched(launchedResult.suiteId, initialBatchIds(launchedResult.result));
               }}
             >
               {t("goToResultsMatrix")}
@@ -501,9 +496,7 @@ function EvaluationLaunchForm({
                     )
                     .map(({ definition, revision }) => ({
                       value: definition.id,
-                      label:
-                        revision?.displayName ??
-                        (t === zh ? definition.id : t("agentNameUnavailable")),
+                      label: revision?.displayName ?? t("agentNameUnavailable"),
                     }))}
                   onChange={(value) => {
                     setPickerDefinitionId(value ?? "");
@@ -611,6 +604,18 @@ function EvaluationLaunchForm({
                   {t("schedulingGlobalLimit")}
                 </Typography.Text>
               </div>
+              <label className="eval-field" htmlFor={repeatsFieldId}>
+                <span>{t("evaluationRepeats")}</span>
+                <InputNumber
+                  id={repeatsFieldId}
+                  aria-label={t("evaluationRepeats")}
+                  min={1}
+                  max={evaluationMaxRepeats}
+                  precision={0}
+                  value={repeats}
+                  onChange={(value) => setRepeats(value ?? 1)}
+                />
+              </label>
             </div>
           </details>
         </div>

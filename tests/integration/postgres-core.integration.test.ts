@@ -3317,6 +3317,170 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
   });
 
+  it("草稿不发布、发布与历史版本回滚记录原因并标记当前线上版本", async () => {
+    const { actor, adminControlPool } = await evaluationFixture("decisions", 1);
+    const agents = new PgAgentDefinitionRepository(adminControlPool);
+    const definitionId = "agent_default";
+    const revisionId = "eval_revision_decisions";
+    const history = await agents.listRevisions(actor, definitionId);
+    const previous = history?.definition.currentRevisionId;
+    if (!history || !previous) throw new Error("缺少已发布版本");
+    const draft = {
+      actorUserId: actor,
+      definitionId,
+      revisionId,
+      expectedGeneration: history.definition.generation,
+      idempotencyKey: "revision-decline-decision",
+      reason: "待补充覆盖跨时区通知的用例",
+    };
+    const decision = await agents.decline(draft);
+    expect(await agents.decline(draft)).toEqual(decision);
+    expect((await agents.listRevisions(actor, definitionId))?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: revisionId,
+          status: "draft",
+          isCurrent: false,
+          publicationDecision: expect.objectContaining({
+            outcome: "not_published",
+            reason: draft.reason,
+          }),
+        }),
+        expect.objectContaining({ id: previous, isCurrent: true }),
+      ]),
+    );
+    const publish = {
+      ...draft,
+      idempotencyKey: "revision-publish-decision",
+      reason: "补充用例后验证通过",
+    };
+    const live = await agents.publish(publish);
+    expect(live.currentRevisionId).toBe(revisionId);
+    const rollback = {
+      ...publish,
+      revisionId: previous,
+      expectedGeneration: live.generation,
+      idempotencyKey: "revision-rollback-decision",
+      reason: "恢复上一版维护通知模板",
+    };
+    expect(await agents.publish(rollback)).toMatchObject({ currentRevisionId: previous });
+    expect((await agents.listRevisions(actor, definitionId))?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: revisionId,
+          isCurrent: false,
+          publicationDecision: expect.objectContaining({
+            outcome: "published",
+            reason: publish.reason,
+          }),
+        }),
+        expect.objectContaining({
+          id: previous,
+          isCurrent: true,
+          publicationDecision: expect.objectContaining({
+            outcome: "published",
+            reason: rollback.reason,
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it("评测可按题补跑、限制重复采样，并跨完整采样组计算逐题通过率", async () => {
+    const { actor, repo, schema, sql, adminControlPool } = await evaluationFixture("repeat", 5);
+    const agents = new PgAgentDefinitionRepository(adminControlPool);
+    const history = await agents.listRevisions(actor, "agent_default");
+    const prior = history?.definition.currentRevisionId;
+    if (!history || !prior) throw new Error("缺少可补跑的旧版本");
+    await agents.publish({
+      actorUserId: actor,
+      definitionId: "agent_default",
+      revisionId: "eval_revision_repeat",
+      expectedGeneration: history.definition.generation,
+      idempotencyKey: "publish-before-repeat-backfill",
+    });
+    const suite = await repo.independent.createSuite(actor, { name: "重复采样", description: "" });
+    const saved = await repo.independent.updateCases(actor, suite.suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: ["既有用例", "新增边界用例"].map((name) => ({
+        op: "add",
+        value: { name, inputText: "合成输入", assertions: [], attachments: [] },
+      })),
+    });
+    const selected = saved.changedCaseIds[1];
+    if (!selected) throw new Error("缺少新增用例");
+    const input = {
+      expectedContentVersion: saved.contentVersion,
+      targets: [{ definitionId: "agent_default", revisionId: prior }],
+      maxConcurrency: 1,
+      repeats: 3,
+      caseIds: [selected],
+    };
+    await expect(
+      repo.previewBatch(actor, suite.suiteId, { ...input, repeats: 6 }),
+    ).rejects.toMatchObject({ validationErrors: [{ path: "/repeats" }] });
+    await expect(
+      repo.previewBatch(actor, suite.suiteId, { ...input, caseIds: ["missing_case"] }),
+    ).rejects.toMatchObject({ validationErrors: [{ path: "/caseIds" }] });
+    await expect(repo.previewBatch(actor, suite.suiteId, input)).resolves.toMatchObject({
+      totalCases: 1,
+      totalRuns: 3,
+    });
+    const launched = await repo.launchBatches(actor, suite.suiteId, input, "repeat-case-launch");
+    expect(await repo.launchBatches(actor, suite.suiteId, input, "repeat-case-launch")).toEqual(
+      launched,
+    );
+    const group = launched.batches[0]?.sampleGroupId;
+    if (!group) throw new Error("缺少重复采样组");
+    expect(launched.batches).toHaveLength(3);
+    expect(launched.batches.every((b) => b.sampleGroupId === group && b.totalCases === 1)).toBe(
+      true,
+    );
+    expect(launched.batches.every(({ target }) => target.revisionId === prior)).toBe(true);
+    for (const [index, batch] of launched.batches.entries()) {
+      await withTransaction(sql, async (client) => {
+        await client.query(`SET LOCAL search_path TO "${schema}"`);
+        const passed = index === 0;
+        const outcome = passed ? "passed" : index === 1 ? "failed" : "unknown";
+        await client.query(
+          `UPDATE agent_evaluation_case_jobs SET status=$2 WHERE evaluation_run_id=$1`,
+          [batch.batchId, passed ? "completed" : outcome],
+        );
+      });
+    }
+    const batchesPage = await repo.listBatches(actor, suite.suiteId, {
+      sampleGroupId: group,
+      limit: 2,
+    });
+    expect(batchesPage.items).toHaveLength(2);
+    expect(batchesPage.nextCursor).toBeDefined();
+    const matrix = await repo.getMatrix(actor, suite.suiteId, { sampleGroupId: group });
+    expect(matrix.columns).toHaveLength(3);
+    expect(matrix.rows).toHaveLength(1);
+    expect(matrix.rows[0]).toMatchObject({
+      caseId: selected,
+      sampleRates: [
+        {
+          sampleGroupId: group,
+          selected: 3,
+          passed: 1,
+          failed: 1,
+          unknown: 1,
+          cancelled: 0,
+          pending: 0,
+          passRate: 0.5,
+        },
+      ],
+    });
+    const firstBatch = launched.batches[0];
+    if (!firstBatch) throw new Error("缺少首个样本");
+    const partialComparison = await repo.getMatrix(actor, suite.suiteId, {
+      batchIds: firstBatch.batchId,
+    });
+    expect(partialComparison.columns).toHaveLength(1);
+    expect(partialComparison.rows[0]?.sampleRates).toEqual(matrix.rows[0]?.sampleRates);
+  });
+
   it("评测结算：持久回复、工具和已发布 Artifact 必须经过本人正文审计", async () => {
     const { actor, repo, driver, sql, schema } = await evaluationFixture("evidence", 8);
     const assertions: EvaluationCase["assertions"] = [

@@ -2,6 +2,9 @@ import { type Operations, routes } from "./admin-openapi.generated.js";
 import { HooxError } from "./errors.js";
 
 type Operation = keyof Operations;
+export function adminQueryFields(operation: Operation): readonly string[] {
+  return routes[operation].queryFields;
+}
 type Values = Record<string, string | number | boolean>;
 
 type InputField<Key extends string, Value> = [Value] extends [never]

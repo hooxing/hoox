@@ -1622,6 +1622,13 @@ export const en = {
   missingToolsStartAllowed:
     ". You can still start the run, but the matching assertions will be scored as not passed.",
   advancedExecution: "Advanced execution settings",
+  evaluationRepeats: "Runs per test case",
+  evaluationShowSamples: "Compare samples",
+  evaluationAgentUnavailable: "Agent unavailable",
+  evaluationSampleRate: "Sample pass rate {1} · {2}/{3} judged",
+  agentPublicationReason: "Reason (optional)",
+  agentPublicationReasonNote: "Publication reason: {1}",
+  agentDeclineReasonNote: "Not published: {1}",
   maxBatchConcurrencyRange: "Max concurrency per batch (1–32)",
   maxBatchConcurrency: "Max concurrency per batch",
   schedulingGlobalLimit:

@@ -31,6 +31,10 @@ Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `
 
 个人空间工作流凭据可预览和发起本空间的筛查。每次最多 50 条，请指定 `limit` 或 `runIds` 并避免 `selection: "all"`。仅接受终态的 `normal` 和 `api` Run，试跑和评测记录不可筛查。
 
+用 `eval start --help` 查发起参数。对波动用例设置 `repeats`，用 `caseIds` 只补跑新用例；回执中的 `sampleGroupId` 可传给 `eval results --query sampleGroupId=<id>` 查看逐题通过率。用 `eval batches` 找到较早批次。
+
+发布或回滚时在 JSON 中写明 `reason`。用 `agent decline` 记录草稿不发布的决定和原因，用 `agent revisions` 查看当前版本和各版的决定。
+
 要使用终端用户的真实对话，先确认 CLI 另有这项委托权限。使用 `hoox user-runs list` 缩小 Agent、版本和时间范围，从回执取得租户与 Run，再用 `get`、`content` 或 `trajectory` 读必要证据。按单一租户使用 `hoox user-screening preview`、`start`、`status` 和 `results`，每批最多 50 条。
 
 ## 失败时的处理

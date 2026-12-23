@@ -4,6 +4,7 @@ import {
   agentDefinitionAccess,
   agentRevisionChangedSections,
   type ControlOperatorRole,
+  evaluationFieldError,
   EvaluationRedesignError,
   type ManagedSandboxProviderKey,
   MIN_BROWSER_SANDBOX_MEMORY_MB,
@@ -18,6 +19,7 @@ import {
   validateAgentRevisionContent,
   validateAgentVersionNotes,
 } from "@hoox/domain";
+import type { AgentPublicationDecision } from "@hoox/protocol";
 import type { QueryResultRow } from "pg";
 import type {
   AgentDefinitionAdminRepositoryPort,
@@ -71,6 +73,7 @@ interface CliPublishRow extends QueryResultRow {
   expected_generation: string;
   user_app_generation: string;
   expires_at: Date | string;
+  publication_reason?: string | null;
 }
 function mapDefinition(row: DefinitionRow): StoredAgentDefinition {
   return Object.freeze({
@@ -133,6 +136,17 @@ function versionNotes(value: string | undefined): string | null {
     if (error instanceof DomainError) throw new AgentDefinitionValidationError(error.message);
     throw error;
   }
+}
+
+function publicationReason(value: string) {
+  if (
+    !value.trim() ||
+    !value.isWellFormed() ||
+    value.includes("\0") ||
+    Buffer.byteLength(value) > 500
+  )
+    throw evaluationFieldError("/reason", "INVALID_VALUE", "原因须为非空正文，且不超过 500 字节");
+  return value.trim();
 }
 
 async function resolveAgentAccess(client: PoolClient, actorUserId: string) {
@@ -560,7 +574,7 @@ async function lockRevisionCommand(
   > & {
     revisionId: string;
   },
-  action: "publish" | "restore" | "revoke",
+  action: "publish" | "restore" | "revoke" | "decline",
 ) {
   // 发布、恢复和撤销共用 Definition 行锁；锁内读取撤销事实，不能只看 Revision 状态列。
   const definition = await readDefinition(client, input.definitionId, true);
@@ -574,12 +588,15 @@ async function lockRevisionCommand(
     throw new PersistenceError("AGENT_NOT_REVOKED", "只有已撤销的 Agent 可以恢复");
   const revision = await readRevision(client, input.revisionId);
   if (!revision || revision.definition_id !== definition.id) {
-    if (action === "publish") throw new EvaluationRedesignError("NOT_FOUND");
+    if (action === "publish" || action === "decline")
+      throw new EvaluationRedesignError("NOT_FOUND");
     if (action === "restore") throw new AgentDefinitionValidationError("目标 Agent 版本不存在");
     throw new PersistenceError("CONSTRAINT_VIOLATION", "已发布 Revision 不存在");
   }
   if (action === "revoke" && revision.status !== "published")
     throw new PersistenceError("CONSTRAINT_VIOLATION", "已发布 Revision 不存在");
+  if (action === "decline" && revision.status !== "draft")
+    throw new EvaluationRedesignError("CONFLICT");
   if (revision.status === "revoked" || (await revocationExists(client, revision.id))) {
     if (action === "revoke") throw new PersistenceError("CONFLICT", "Agent Revision 已撤销");
     throw new AgentDefinitionValidationError("Agent Revision 已撤销");
@@ -628,13 +645,14 @@ async function applyAgentPublication(
       input.revisionId,
       restoring ? "restored" : "published",
       row.generation,
-      confirmed
-        ? `在后台确认将用户端切换到第 ${revision.revision} 版`
-        : restoring
-          ? "恢复已撤销 Agent"
-          : revision.status === "published"
-            ? `重新发布历史版本：第 ${revision.revision} 版`
-            : "发布 Agent Revision",
+      input.reason ??
+        (confirmed
+          ? `在后台确认将用户端切换到第 ${revision.revision} 版`
+          : restoring
+            ? "恢复已撤销 Agent"
+            : revision.status === "published"
+              ? `重新发布历史版本：第 ${revision.revision} 版`
+              : "发布 Agent Revision"),
     ],
   );
   await requireAgentManager(client, input.actorUserId);
@@ -850,8 +868,23 @@ export class PgAgentDefinitionRepository
     return adminRead(this.pool, actorUserId, async (client, canManage) => {
       const row = await readDefinition(client, definitionId);
       if (!row || (!canManage && row.status === "draft")) return undefined;
-      const revisions = await client.query<RevisionSummaryRow & { content: AgentRevisionContent }>(
-        `SELECT ${revisionSummaryColumns},r.content FROM agent_revisions r
+      const revisions = await client.query<
+        RevisionSummaryRow & {
+          content: AgentRevisionContent;
+          decision: AgentPublicationDecision["outcome"] | null;
+          decision_reason: string | null;
+          decision_at: Date | string | null;
+        }
+      >(
+        `WITH decisions AS (
+           SELECT DISTINCT ON (revision_id) revision_id,action,reason,created_at
+           FROM agent_definition_audits
+           WHERE definition_id=$1 AND $2 AND action IN ('published','restored','not_published')
+           ORDER BY revision_id,audit_id DESC
+         )
+         SELECT ${revisionSummaryColumns},r.content,
+           decisions.action AS decision,decisions.reason AS decision_reason,decisions.created_at AS decision_at
+          FROM agent_revisions r LEFT JOIN decisions ON decisions.revision_id=r.id
           WHERE r.definition_id=$1 AND ($2 OR r.status IN ('published','revoked')) ORDER BY r.revision DESC`,
         [definitionId, canManage],
       );
@@ -861,6 +894,16 @@ export class PgAgentDefinitionRepository
           const previous = revisions.rows[index + 1];
           return {
             ...mapRevisionSummary(revision),
+            isCurrent: row.status === "published" && row.current_revision_id === revision.id,
+            ...(revision.decision && revision.decision_reason && revision.decision_at
+              ? {
+                  publicationDecision: {
+                    outcome: revision.decision,
+                    reason: revision.decision_reason,
+                    recordedAt: pgTimestamp(revision.decision_at),
+                  },
+                }
+              : {}),
             ...(previous === undefined
               ? {}
               : {
@@ -1040,16 +1083,49 @@ export class PgAgentDefinitionRepository
   }
 
   async publish(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition> {
-    return this.setCurrentRevision(input, "publish");
+    return this.setCurrentRevision(
+      input.reason === undefined ? input : { ...input, reason: publicationReason(input.reason) },
+      "publish",
+    );
+  }
+
+  async decline(
+    input: PublishAgentRevisionInput & { reason: string },
+  ): Promise<AgentPublicationDecision> {
+    const reason = publicationReason(input.reason);
+    return admin(this.pool, input.actorUserId, async (client) => {
+      const request = { ...input, reason, action: "decline" };
+      const replay = await lockIdempotency(client, input.idempotencyKey, request);
+      await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
+      if (replay !== undefined) return replay as AgentPublicationDecision;
+      const { definition } = await lockRevisionCommand(client, input, "decline");
+      await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
+      const { rows } = await client.query<{ created_at: Date | string }>(
+        `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason)
+         VALUES($1,$2,$3,'not_published',$4,$5) RETURNING created_at`,
+        [input.actorUserId, input.definitionId, input.revisionId, definition.generation, reason],
+      );
+      if (!rows[0]) throw new AgentDefinitionAccessError();
+      const result = {
+        outcome: "not_published",
+        reason,
+        recordedAt: pgTimestamp(rows[0].created_at),
+      } as const;
+      await recordCommand(client, input.idempotencyKey, request, result);
+      return result;
+    });
   }
 
   async publishCli({
     tokenId,
-    ...input
+    reason: rawReason,
+    ...request
   }: PublishAgentRevisionInput & {
     cliWorkspaceId: string;
     tokenId: string;
   }): Promise<CliPublishAgentResult> {
+    const reason = rawReason === undefined ? undefined : publicationReason(rawReason);
+    const input = reason === undefined ? request : { ...request, reason };
     return admin(this.pool, input.actorUserId, async (client) => {
       if (
         (await requireCliAdministratorWorkspace(client, input.actorUserId)) !== input.cliWorkspaceId
@@ -1078,8 +1154,8 @@ export class PgAgentDefinitionRepository
         await client.query(
           `INSERT INTO agent_cli_publish_requests
            (id,token_id,actor_user_id,workspace_id,definition_id,current_revision_id,target_revision_id,
-            expected_generation,user_app_generation,expires_at)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()+interval '15 minutes')`,
+            expected_generation,user_app_generation,expires_at${reason ? ",publication_reason" : ""})
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()+interval '15 minutes'${reason ? ",$10" : ""})`,
           [
             id,
             tokenId,
@@ -1090,6 +1166,7 @@ export class PgAgentDefinitionRepository
             input.revisionId,
             input.expectedGeneration,
             userAppGeneration,
+            ...(reason ? [reason] : []),
           ],
         );
         result = { status: "pending_confirmation", requestId: id };
@@ -1116,6 +1193,7 @@ export class PgAgentDefinitionRepository
         targetVersion: Number(target.revision),
         displayName: decodeRevisionContent(target).displayName,
         expiresAt: pgTimestamp(proposal.expires_at),
+        ...(proposal.publication_reason ? { reason: proposal.publication_reason } : {}),
       };
     });
   }
@@ -1129,6 +1207,7 @@ export class PgAgentDefinitionRepository
         revisionId: proposal.target_revision_id,
         expectedGeneration: Number(proposal.expected_generation),
         idempotencyKey: `cli-publication:${requestId}`,
+        ...(proposal.publication_reason ? { reason: proposal.publication_reason } : {}),
       };
       const command = { ...input, confirmationRequestId: requestId };
       const replay = await lockIdempotency(client, input.idempotencyKey, command);

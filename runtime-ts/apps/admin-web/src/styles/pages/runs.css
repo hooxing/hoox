@@ -795,7 +795,6 @@
 
 @media (max-width: 1040px) {
   .agent-eval-launch-grid,
-  .agent-eval-results-split,
   .agent-eval-form-row {
     grid-template-columns: 1fr;
   }

@@ -827,10 +827,13 @@ export function RunExplorerList({
     [tenants],
   );
   const activeTenantId = tenantId.trim() || page?.items[0]?.tenantId || defaultTenantId;
-  const activeWorkspaceName = useMemo(() => {
-    const matched = tenants.find((item) => item.tenantId === activeTenantId);
+  // 筛查抽屉里换的空间只作用于筛查与其设置，不改列表的筛选条件。
+  const [pickedScreeningTenantId, setPickedScreeningTenantId] = useState<string>();
+  const screeningTenantId = pickedScreeningTenantId ?? activeTenantId;
+  const screeningWorkspaceName = useMemo(() => {
+    const matched = tenants.find((item) => item.tenantId === screeningTenantId);
     return matched ? readableTenantLabel(matched, t) : undefined;
-  }, [activeTenantId, t, tenants]);
+  }, [screeningTenantId, t, tenants]);
 
   useEffect(() => {
     let active = true;
@@ -1082,13 +1085,22 @@ export function RunExplorerList({
             </Button>
             {canScreenRuns && (
               <>
-                <Button disabled={!activeTenantId} onClick={() => setSettingsOpen(true)}>
+                <Button
+                  disabled={!activeTenantId}
+                  onClick={() => {
+                    setPickedScreeningTenantId(undefined);
+                    setSettingsOpen(true);
+                  }}
+                >
                   {t("screeningSettingsBtn")}
                 </Button>
                 <Button
                   type="primary"
                   disabled={!activeTenantId}
-                  onClick={() => setLaunchOpen(true)}
+                  onClick={() => {
+                    setPickedScreeningTenantId(undefined);
+                    setLaunchOpen(true);
+                  }}
                 >
                   {t("screeningScreenCurrentRuns")}
                 </Button>
@@ -1513,8 +1525,13 @@ export function RunExplorerList({
         <>
           <RunScreeningLaunchDrawer
             open={launchOpen}
-            tenantId={activeTenantId}
-            workspaceName={activeWorkspaceName}
+            tenantId={screeningTenantId}
+            workspaceName={screeningWorkspaceName}
+            workspaces={tenants.map((item) => ({
+              value: item.tenantId,
+              label: readableTenantLabel(item, t),
+            }))}
+            onWorkspaceChange={setPickedScreeningTenantId}
             api={screeningApi}
             agentOptions={agentOptions}
             prefill={{
@@ -1536,8 +1553,8 @@ export function RunExplorerList({
 
           <RunScreeningSettingsDrawer
             open={settingsOpen}
-            tenantId={activeTenantId}
-            workspaceName={activeWorkspaceName}
+            tenantId={screeningTenantId}
+            workspaceName={screeningWorkspaceName}
             api={screeningApi}
             agentOptions={agentOptions}
             onClose={() => setSettingsOpen(false)}

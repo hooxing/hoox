@@ -589,7 +589,8 @@ describe("运行筛查管理后台前端", () => {
     expect(zhDialog?.textContent).toContain("华东单车运营空间");
     expect(zhDialog?.textContent).toContain("用户的真实对话");
     expect(zhDialog?.textContent).toContain("试跑和评测不计入");
-    expect(zhDialog?.textContent).toContain("切换所属空间");
+    // 只有一个空间时不提示切换。
+    expect(zhDialog?.textContent).not.toContain("换一个所属空间");
     expect(findButton(zhDialog as ParentNode, "开始筛查").disabled).toBe(true);
 
     // 清理后检查英文界面
@@ -611,7 +612,49 @@ describe("运行筛查管理后台前端", () => {
     expect(enDialog?.textContent).toContain("Workspace");
     expect(enDialog?.textContent).toContain("华东单车运营空间");
     expect(enDialog?.textContent).toContain("playground and evaluation runs are excluded");
-    expect(enDialog?.textContent).toContain("Switch workspace");
+    expect(enDialog?.textContent).not.toContain("pick another workspace");
+  });
+
+  it("发起筛查抽屉内可换到个人空间，预估与提交按所选空间", async () => {
+    const mocks = createMocks();
+    mocks.tenantApi.listTenants = vi.fn(async () => [
+      ...tenants,
+      {
+        tenantId: "tenant_personal_lin",
+        displayName: "lin.zhiyuan@example.com",
+        kind: "personal" as const,
+        isDefault: false,
+      },
+    ]);
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    await act(async () => {
+      findButton(root, "发起筛查").click();
+    });
+    await settle();
+    const dialog = document.body.querySelector('[role="dialog"]');
+    const workspace = dialog?.querySelector<HTMLElement>(".ant-select");
+    await act(async () => {
+      workspace?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    await settle();
+    const option = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".ant-select-item-option"),
+    ).find((el) => el.textContent?.includes("lin.zhiyuan@example.com"));
+    await act(async () => {
+      option?.click();
+    });
+    await settle();
+    expect(vi.mocked(mocks.screeningApi.preview).mock.calls.at(-1)?.[0].tenantId).toBe(
+      "tenant_personal_lin",
+    );
+    await act(async () => {
+      findButton(dialog as ParentNode, "开始筛查").click();
+    });
+    await settle();
+    expect(vi.mocked(mocks.screeningApi.launch).mock.calls[0]?.[0].tenantId).toBe(
+      "tenant_personal_lin",
+    );
   });
 
   it("发起筛查对话框选完单个 Agent 后立即收起下拉框，接着切最近 24 小时并提交准确范围", async () => {

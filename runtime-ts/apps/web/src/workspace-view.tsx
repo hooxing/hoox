@@ -256,18 +256,24 @@ export function RunTimeline({
   events,
   recovering = false,
   offline = false,
+  awaitingReply = false,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
   readonly recovering?: boolean;
   readonly offline?: boolean;
+  /** 本页刚提交的输入还没有回复，当前持有的 Run 是上一轮的。 */
+  readonly awaitingReply?: boolean;
 }) {
   const { t } = useWorkspaceCopy();
   const progress = buildRunProgress(events, t);
   const isRunning = !recovering && timedRunStatuses.has(run.status);
   const isQueued = run.status === "queued";
   const isWaiting = run.status === "waiting";
-  const showActivity = isRunning || isQueued;
+  const settled =
+    run.status === "succeeded" || run.status === "failed" || run.status === "cancelled";
+  const catchingUp = awaitingReply && settled;
+  const showActivity = isRunning || isQueued || catchingUp;
   const elapsed = useElapsedSeconds(run, recovering);
 
   const completedTodos = progress.todo?.todos.filter((todo) => todo.status === "completed").length;
@@ -286,21 +292,23 @@ export function RunTimeline({
   const disconnected = offline && (run.status === "queued" || run.status === "running");
   const summary = disconnected
     ? t("offlineWillResume")
-    : recovering
-      ? t("recovering")
-      : run.status === "cancelled"
-        ? t("stopped")
-        : run.status === "failed"
-          ? t("replied")
-          : isWaiting
-            ? t("awaitingYourInput")
-            : isRunning
-              ? progress.currentAction
-              : isQueued
-                ? t("queued")
-                : run.status === "succeeded"
-                  ? t("completed")
-                  : t("ready");
+    : catchingUp
+      ? t("processingEllipsis")
+      : recovering
+        ? t("recovering")
+        : run.status === "cancelled"
+          ? t("stopped")
+          : run.status === "failed"
+            ? t("replied")
+            : isWaiting
+              ? t("awaitingYourInput")
+              : isRunning
+                ? progress.currentAction
+                : isQueued
+                  ? t("queued")
+                  : run.status === "succeeded"
+                    ? t("completed")
+                    : t("ready");
   const summaryContent = (
     <div className="run-progress-primary">
       {progress.todo !== undefined ? (
@@ -311,7 +319,7 @@ export function RunTimeline({
         <ChevronRight size={16} aria-hidden="true" />
       )}
       <div>
-        <strong>{disconnected ? summary : (currentTodo?.content ?? summary)}</strong>
+        <strong>{disconnected || catchingUp ? summary : (currentTodo?.content ?? summary)}</strong>
         {progress.todo !== undefined ? (
           <span>
             {completedTodos}/{progress.todo.todos.length}
@@ -1110,7 +1118,9 @@ function UserRequestMessage({
   attachments = [],
   loadAttachmentUrl,
   pendingInput,
+  mergedIntoTask = false,
 }: {
+  readonly mergedIntoTask?: boolean;
   readonly text: string;
   readonly attachments?: readonly ThreadContextAttachment[];
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
@@ -1175,6 +1185,9 @@ function UserRequestMessage({
           <small className={`conversation-input-status is-${pendingInput.disposition}`}>
             {threadInputDispositionLabel(pendingInput, t)}
           </small>
+        )}
+        {mergedIntoTask && (
+          <small className="conversation-input-status">{t("inputMergedIntoTask")}</small>
         )}
       </div>
     </article>
@@ -1242,6 +1255,14 @@ export function ThreadTranscript({
         message.role === "assistant" &&
         message.phase === "final_answer",
     );
+  // 同一 Run 的第二条起的用户消息，是运行中追加并已被这次任务接收的输入。
+  const mergedSequences = new Set<number>();
+  const runsWithInput = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "user" || message.runId === undefined) continue;
+    if (runsWithInput.has(message.runId)) mergedSequences.add(message.sequence);
+    else runsWithInput.add(message.runId);
+  }
   const content = transcriptItems.map((item) =>
     stopShownInTurn &&
     item.kind === "message" &&
@@ -1251,6 +1272,7 @@ export function ThreadTranscript({
       item.message.role === "user" ? (
       <UserRequestMessage
         text={item.message.text}
+        mergedIntoTask={mergedSequences.has(item.message.sequence)}
         {...(item.message.attachments === undefined
           ? {}
           : { attachments: item.message.attachments })}
@@ -1435,12 +1457,13 @@ function RunFeedbackControl({
   }, [api, threadId, runId]);
 
   useEffect(() => {
-    if (open) {
+    if (open && !pending) {
       textareaRef.current?.focus();
     }
-  }, [open]);
+  }, [open, pending]);
 
-  const selectRating = (nextRating: "up" | "down") => {
+  // 评分点击即保存，附言只是对同一条反馈的后续更新。
+  const selectRating = async (nextRating: "up" | "down") => {
     editVersion.current += 1;
     setRating(nextRating);
     if (!open) {
@@ -1448,6 +1471,21 @@ function RunFeedbackControl({
     }
     setSaveError(false);
     setOpen(true);
+    if (feedback?.rating === nextRating) return;
+    mutationVersion.current += 1;
+    setPending(true);
+    try {
+      // PUT 整体覆盖记录，改评分时须带上已保存的附言，避免被清空。
+      const value = await api.putRunFeedback(threadId, runId, nextRating, feedback?.comment);
+      setFeedback(value.feedback);
+      setRating(value.feedback.rating);
+    } catch {
+      setRating(feedback?.rating);
+      setOpen(open && feedback !== null);
+      setSaveError(true);
+    } finally {
+      setPending(false);
+    }
   };
 
   const cancelDraft = () => {
@@ -1510,7 +1548,11 @@ function RunFeedbackControl({
         ? t("markUnhelpfulInstead")
         : t("unhelpful");
   const panelTitle =
-    rating === "down" ? t("feedbackImprovementPrompt") : t("feedbackHelpfulPrompt");
+    feedback?.rating !== rating
+      ? t("savingFeedback")
+      : rating === "down"
+        ? t("feedbackImprovementPrompt")
+        : t("feedbackHelpfulPrompt");
   const panelPlaceholder =
     rating === "down" ? t("feedbackImprovementPlaceholder") : t("feedbackHelpfulPlaceholder");
 
@@ -1521,10 +1563,10 @@ function RunFeedbackControl({
           type="button"
           className="rf-icon-btn"
           data-rating="up"
-          disabled={pending}
+          disabled={pending || loadState === "loading"}
           aria-pressed={activeRating === "up"}
           aria-label={upTooltip}
-          onClick={() => selectRating("up")}
+          onClick={() => void selectRating("up")}
         >
           <ThumbsUp size={15} strokeWidth={1.75} aria-hidden="true" />
           <span className="rf-tooltip" aria-hidden="true">
@@ -1535,10 +1577,10 @@ function RunFeedbackControl({
           type="button"
           className="rf-icon-btn"
           data-rating="down"
-          disabled={pending}
+          disabled={pending || loadState === "loading"}
           aria-pressed={activeRating === "down"}
           aria-label={downTooltip}
-          onClick={() => selectRating("down")}
+          onClick={() => void selectRating("down")}
         >
           <ThumbsDown size={15} strokeWidth={1.75} aria-hidden="true" />
           <span className="rf-tooltip" aria-hidden="true">
@@ -1628,15 +1670,17 @@ function RunFeedbackControl({
                 disabled={pending}
                 onClick={cancelDraft}
               >
-                {t("cancel")}
+                {t("hideFeedbackNote")}
               </button>
               <button
                 type="button"
                 className="rf-btn-submit"
-                disabled={pending || loadState !== "ready" || rating === undefined}
+                disabled={
+                  pending || rating === undefined || comment.trim() === (feedback?.comment ?? "")
+                }
                 onClick={() => void save()}
               >
-                {feedback !== null ? t("save") : t("submit")}
+                {t("saveFeedbackNote")}
               </button>
             </div>
           </div>
@@ -2011,7 +2055,12 @@ export function ConversationComposer({
   selectedHistoryFiles = [],
   onHistoryFilesChange,
   historyFileApi,
+  upload,
 }: {
+  // 仅在能取得真实进度时才可展示百分比；当前上传接口不提供进度事件。
+  readonly upload?:
+    | { readonly status: "uploading" }
+    | { readonly status: "failed"; readonly reason: string };
   readonly input: string;
   readonly files: readonly File[];
   readonly disabled: boolean;
@@ -2252,6 +2301,17 @@ export function ConversationComposer({
           }
         }}
       />
+      {upload?.status === "uploading" && (
+        <p className="composer-uploading" role="status">
+          {t("uploadingAttachments")}
+        </p>
+      )}
+      {upload?.status === "failed" && (
+        <div className="composer-rejected" role="alert">
+          <p>{t("attachmentUploadFailed")}</p>
+          <p>{upload.reason}</p>
+        </div>
+      )}
       <div className="composer-footer">
         <label
           className="attachment-button"
@@ -2275,10 +2335,15 @@ export function ConversationComposer({
           type="submit"
           className="send-button"
           title={t("send")}
-          aria-label={t("sendTask")}
+          aria-label={upload?.status === "uploading" ? t("uploadingAttachments") : t("sendTask")}
+          aria-busy={upload?.status === "uploading"}
           disabled={disabled || !hasInput}
         >
-          <Send size={16} />
+          {upload?.status === "uploading" ? (
+            <LoaderCircle className="spin" size={16} />
+          ) : (
+            <Send size={16} />
+          )}
           <span className="send-label">{t("send")}</span>
         </button>
       </div>

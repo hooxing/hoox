@@ -367,7 +367,7 @@ test("已有消息会话不渲染空状态且不显示 Agent 名称，回答反�
   await feedback
     .getByRole("textbox", { name: "反馈附言" })
     .fill("建议补充华东各渠道冷链临采溢价拆分明细。");
-  await feedback.getByRole("button", { name: "提交" }).click();
+  await feedback.getByRole("button", { name: "保存附言" }).click();
   await expect(feedback).toHaveAttribute("data-state", "submitted");
   await expect(feedback.getByText("感谢反馈")).toBeVisible();
 

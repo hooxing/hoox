@@ -119,6 +119,7 @@ import {
 
 const api = new RuntimeApi();
 const externalRunDiscoveryIntervalMs = 15_000;
+const awaitingReplyDiscoveryIntervalMs = 1_200;
 const streamedRunReconciliationIntervalMs = 15_000;
 
 type PendingConversationInput = PendingThreadInputView & {
@@ -448,6 +449,9 @@ export function AuthenticatedWorkspace({
     selectedThreadId: initialSelectedThreadId,
   });
   const [uploadFiles, setUploadFiles] = useState<readonly File[]>([]);
+  const [upload, setUpload] = useState<
+    { readonly status: "uploading" } | { readonly status: "failed"; readonly reason: unknown }
+  >();
   const [historyFiles, setHistoryFiles] = useState<readonly HistoryFile[]>([]);
   const [pendingInputs, setPendingInputs] = useState<readonly PendingConversationInput[]>([]);
   const [loading, setLoading] = useState(true);
@@ -589,6 +593,11 @@ export function AuthenticatedWorkspace({
   const canDeleteTeamThread =
     apiClient.archiveThreadForTenant !== undefined &&
     (selectedTeam?.role === "owner" || selectedTeam?.role === "admin");
+  const selectTeam = (teamId: string) => {
+    setSelectedTeamId(teamId);
+    setCloudTeamId(teamId);
+    if (activeTeamId !== undefined && activeTeamId !== teamId) switchWorkspace(teamId);
+  };
   const selectedTeamPreferenceKey =
     selectedTeam === undefined
       ? undefined
@@ -653,6 +662,7 @@ export function AuthenticatedWorkspace({
     setPendingInputs([]);
     setRecoveryUi(undefined);
     setUploadFiles([]);
+    setUpload(undefined);
     setHistoryFiles([]);
     setTextPreview(undefined);
     setFilePreview(undefined);
@@ -1070,19 +1080,35 @@ export function AuthenticatedWorkspace({
     };
   }, [apiClient, recoveryNonce, state.selectedThreadId, state.selectionGeneration]);
 
+  const persistedUserOccurrences = new Map<string, number>();
+  for (const message of state.threadContext ?? []) {
+    if (message.role !== "user") continue;
+    persistedUserOccurrences.set(
+      message.text,
+      (persistedUserOccurrences.get(message.text) ?? 0) + 1,
+    );
+  }
+  const visiblePendingInputs = pendingInputs.filter(
+    (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
+  );
+  // 运行中追加或同时发送的输入可能落在本页还没发现的 Run 上；回复到达前不能沿用上一轮的「已完成」。
+  const awaitingReply = visiblePendingInputs.some((item) => item.disposition !== "rejected");
+
   useEffect(() => {
     const threadId = state.selectedThreadId;
     if (threadId === undefined || pollingRunStatuses.has(state.run?.status ?? "succeeded")) return;
     const expectedNavigation = navigationRef.current.capture();
     let stopped = false;
     let timer: number | undefined;
-    let delay = externalRunDiscoveryIntervalMs;
+    let delay = awaitingReply ? awaitingReplyDiscoveryIntervalMs : externalRunDiscoveryIntervalMs;
     const discoverExternalRun = async () => {
       if (stopped || !navigationRef.current.isCurrent(expectedNavigation)) return;
       try {
         if (document.visibilityState !== "hidden") {
           const [latest] = await apiClient.listLatestRuns(threadId, 1);
-          delay = externalRunDiscoveryIntervalMs;
+          delay = awaitingReply
+            ? Math.min(delay * 2, externalRunDiscoveryIntervalMs)
+            : externalRunDiscoveryIntervalMs;
           if (
             !stopped &&
             navigationRef.current.isCurrent(expectedNavigation) &&
@@ -1093,6 +1119,12 @@ export function AuthenticatedWorkspace({
             eventAttemptRef.current = undefined;
             dispatch({ type: "startRun", run: latest });
             return;
+          }
+          // 追加也可能已并入本页认得的 Run，此时只需读回对话内容。
+          if (awaitingReply && apiClient.listThreadContext !== undefined) {
+            const items = await apiClient.listThreadContext(threadId);
+            if (!stopped && navigationRef.current.isCurrent(expectedNavigation))
+              dispatch({ type: "threadContext", items });
           }
         }
       } catch (reason) {
@@ -1106,12 +1138,12 @@ export function AuthenticatedWorkspace({
       if (!stopped && navigationRef.current.isCurrent(expectedNavigation))
         timer = window.setTimeout(() => void discoverExternalRun(), delay);
     };
-    timer = window.setTimeout(() => void discoverExternalRun(), externalRunDiscoveryIntervalMs);
+    timer = window.setTimeout(() => void discoverExternalRun(), delay);
     return () => {
       stopped = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [apiClient, state.run?.id, state.run?.status, state.selectedThreadId]);
+  }, [apiClient, awaitingReply, state.run?.id, state.run?.status, state.selectedThreadId]);
 
   useEffect(() => {
     const threadId = state.selectedThreadId;
@@ -1512,6 +1544,12 @@ export function AuthenticatedWorkspace({
     setActionLoading(true);
     let createdNewThreadId: string | undefined;
     let createdTeamThread = false;
+    let uploading =
+      uploadFiles.length > 0 ||
+      referenceDraft.items.some(
+        (draft) => draft.snapshotDataUrl && !snapshotUploads.current.has(draft.id),
+      );
+    setUpload(uploading ? { status: "uploading" } : undefined);
     try {
       // 仅附件任务使用固定请求正文，界面语言不能影响发送给模型的内容。
       const request = input.trim() || zh("attachmentOnlyPrompt");
@@ -1553,6 +1591,8 @@ export function AuthenticatedWorkspace({
           return apiClient.uploadResource(file, idempotencyKey);
         }),
       );
+      uploading = false;
+      setUpload(undefined);
       const attachments = [...uploaded, ...historyFiles, ...snapshotAttachments];
       if (!navigationRef.current.isCurrent(expectedNavigation)) return;
       if (
@@ -1662,8 +1702,13 @@ export function AuthenticatedWorkspace({
           }
         }
       }
-      if (navigationRef.current.isCurrent(expectedNavigation)) setError(reason as ApiError);
+      if (navigationRef.current.isCurrent(expectedNavigation)) {
+        // 上传失败发生在提交之前：原因显示在输入框旁，草稿和附件原样保留。
+        if (uploading) setUpload({ status: "failed", reason });
+        else setError(reason as ApiError);
+      }
     } finally {
+      setUpload((current) => (current?.status === "uploading" ? undefined : current));
       sendInFlightRef.current = false;
       setActionLoading(false);
       if (createdTeamThread) void refreshThreads(true);
@@ -1946,21 +1991,11 @@ export function AuthenticatedWorkspace({
   const latestError = currentRecovery?.status === "error" ? currentRecovery.error : error;
   // 离线时的网络类错误由状态栏的断网提示代替；其他错误照常显示。
   const visibleError = !online && latestError?.status === 0 ? undefined : latestError;
-  const persistedUserOccurrences = new Map<string, number>();
-  for (const message of state.threadContext ?? []) {
-    if (message.role !== "user") continue;
-    persistedUserOccurrences.set(
-      message.text,
-      (persistedUserOccurrences.get(message.text) ?? 0) + 1,
-    );
-  }
-  const visiblePendingInputs = pendingInputs.filter(
-    (message) => (persistedUserOccurrences.get(message.text) ?? 0) < message.expectedUserOccurrence,
-  );
   const recoveringRun = isRunRecovering(state);
   // 停止状态只保留一处：回合内已显示时收起底部状态栏；有任务清单时状态栏仍承载进度。
   const stoppedShownInTranscript =
     state.run?.status === "cancelled" &&
+    !awaitingReply &&
     state.eventsComplete === true &&
     buildRunProgress(state.events).todo === undefined;
   const renderedContentVersion = [
@@ -2150,6 +2185,8 @@ export function AuthenticatedWorkspace({
           {teamsEnabled && teamWorkspaceApi !== undefined && selectedTeam !== undefined && (
             <TeamSidebarSection
               team={selectedTeam}
+              teams={teams}
+              onSelectTeam={selectTeam}
               taskCount={teamThreads.length}
               hasRunningThread={teamHasRunningThread}
               expanded={teamSidebarExpanded}
@@ -2242,13 +2279,7 @@ export function AuthenticatedWorkspace({
               void syncUserAppFeatures();
               void refreshTeams();
             }}
-            onSelectTeam={(teamId) => {
-              setSelectedTeamId(teamId);
-              setCloudTeamId(teamId);
-              if (activeTeamId !== undefined && activeTeamId !== teamId) {
-                switchWorkspace(teamId);
-              }
-            }}
+            onSelectTeam={selectTeam}
             onOpenTeamSettings={(teamId) => {
               setSelectedTeamId(teamId);
               setTeamManagementOpen(true);
@@ -2403,6 +2434,7 @@ export function AuthenticatedWorkspace({
                     events={state.events}
                     recovering={recoveringRun}
                     offline={!online}
+                    awaitingReply={awaitingReply}
                   />
                 </div>
               )}
@@ -2438,7 +2470,23 @@ export function AuthenticatedWorkspace({
                 })}
             disabled={actionLoading || teamScopePending}
             onChange={setInput}
-            onFilesChange={setUploadFiles}
+            onFilesChange={(files) => {
+              setUpload(undefined);
+              setUploadFiles(files);
+            }}
+            {...(upload === undefined
+              ? {}
+              : {
+                  upload:
+                    upload.status === "uploading"
+                      ? upload
+                      : {
+                          status: upload.status,
+                          reason:
+                            text(apiErrorCopy(upload.reason, "uploadFileError")) ??
+                            t("uploadFileError"),
+                        },
+                })}
             onSubmit={(event) => {
               event.preventDefault();
               void send();
@@ -2540,6 +2588,9 @@ export function AuthenticatedWorkspace({
           <CloudDriveDialog
             api={personalCloudDriveApi}
             selectedFiles={historyFiles}
+            attachmentSlotsFull={
+              historyFiles.length + uploadFiles.length >= MAX_ATTACHMENTS_PER_INPUT
+            }
             {...(activeTeamId === undefined
               ? {
                   onSelectFile: selectPersonalCloudFile,

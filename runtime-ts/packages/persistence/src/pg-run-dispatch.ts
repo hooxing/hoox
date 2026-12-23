@@ -39,6 +39,11 @@ import { mapRun } from "./row-mappers.js";
 const maxInputBytes = 1_048_576;
 const maxOutboxLeaseMilliseconds = 300_000;
 const maxOutboxRetryMilliseconds = 86_400_000;
+/**
+ * 评测最多为同一用户的试跑让位这么久（从投递创建起算），超时后按自身就绪时间排序。
+ * 批量评测正常排队可达约 9 分半钟，取更短的值会让积压的评测重新排到试跑前面；取更长则推迟防饿死保证。
+ */
+const evaluationYieldToTrialMilliseconds = 600_000;
 
 export function inputDigest(value: string): string {
   if (
@@ -390,6 +395,17 @@ export class PgRunDispatchOutbox {
          ), active_user_counts AS (
            SELECT user_id,count(*)::bigint AS active_run_count
              FROM active_user_runs GROUP BY user_id
+         ), waiting_trials AS MATERIALIZED (
+           -- 只用于排序，不过滤候选：试跑即使暂时领不到，也不会让空闲名额闲置。
+           SELECT trial_thread.created_by_user_id AS user_id,
+                  max(trial.next_attempt_at) AS latest_ready_at
+             FROM run_dispatch_outbox trial
+             JOIN threads trial_thread
+               ON trial_thread.tenant_id=trial.tenant_id AND trial_thread.id=trial.thread_id
+              AND trial_thread.is_playground
+            WHERE trial.tenant_id=$1 AND trial.state='ready'
+              AND trial.next_attempt_at<=clock_timestamp()
+            GROUP BY trial_thread.created_by_user_id
          )
          SELECT outbox.outbox_id,outbox.run_id,outbox.thread_id,outbox.workspace_id,
                 outbox.root_run_id,input.base_revision_id,outbox.generation,
@@ -450,9 +466,22 @@ export class PgRunDispatchOutbox {
           ORDER BY CASE WHEN (outbox.state='claimed' AND outbox.lease_expires_at < clock_timestamp())
                              OR (outbox.dispatch_attempts > 0 AND outbox.dispatch_attempts <= 3)
                         THEN 0 ELSE 1 END,
-                   COALESCE(active.active_run_count,0),outbox.next_attempt_at,outbox.created_at
+                   COALESCE(active.active_run_count,0),
+                   -- 让位的评测排到同一用户所有等待中试跑之后；其他来源和用户仍按原就绪时间排序。
+                   -- 用排序子查询而非 JOIN：多一个连接项会让规划器改变整条领取查询的连接顺序。
+                   GREATEST(outbox.next_attempt_at,
+                     (SELECT trial.latest_ready_at + interval '1 microsecond' FROM waiting_trials trial
+                       WHERE thread.is_evaluation
+                         AND trial.user_id=COALESCE(snapshot.user_id,thread.created_by_user_id)
+                         AND outbox.created_at>clock_timestamp()-($4::bigint * interval '1 millisecond'))),
+                   outbox.created_at
           LIMIT $3 FOR UPDATE OF outbox SKIP LOCKED`,
-        [input.tenantId, userMaxConcurrentRunsPerTenant, candidateLimit],
+        [
+          input.tenantId,
+          userMaxConcurrentRunsPerTenant,
+          candidateLimit,
+          evaluationYieldToTrialMilliseconds,
+        ],
       );
       const claims: PgClaimedRunDispatch[] = [];
       for (const row of rows.rows) {

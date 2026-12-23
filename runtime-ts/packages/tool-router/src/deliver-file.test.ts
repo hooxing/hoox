@@ -16,8 +16,13 @@ import {
 } from "@hoox/domain";
 import type { ConsumedExternalEffectAuthorization, ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
+import { WorkspaceDependencyError } from "@hoox/workspace";
 import { describe, expect, it } from "vitest";
-import { type DeliverFileReadResult, DeliverFileToolRouterFactory } from "./deliver-file.js";
+import {
+  type DeliverFileReadResult,
+  DeliverFileToolRouterFactory,
+  projectDeliverFileError,
+} from "./deliver-file.js";
 
 const scope: ExecutionScope = {
   tenantId: tenantId("tenant_deliver"),
@@ -27,12 +32,17 @@ const scope: ExecutionScope = {
   workspaceId: workspaceId("workspace_deliver"),
 };
 
-function harness(read: DeliverFileReadResult, publicationError?: Error) {
+function harness(read: DeliverFileReadResult | Error, publicationError?: Error) {
   const authority = createArtifactExecutionAuthorizationAuthority({ now: () => 100 });
   const publications: unknown[] = [];
   const phases: ExecutionPhaseTiming[] = [];
   const factory = new DeliverFileToolRouterFactory({
-    source: { read: async () => read },
+    source: {
+      read: async () => {
+        if (read instanceof Error) throw read;
+        return read;
+      },
+    },
     publications: {
       publish: async (input) => {
         publications.push(input);
@@ -122,7 +132,7 @@ describe("deliver_file Tool Router", () => {
         callId: "call-deliver-2",
         arguments: { path: "/workspace/missing.docx" },
       })
-      .catch((caught: unknown) => router.projectError(caught));
+      .catch(projectDeliverFileError);
     expect(error).toEqual({
       status: "failed",
       code: "FILE_NOT_FOUND",
@@ -130,6 +140,23 @@ describe("deliver_file Tool Router", () => {
       correctable: true,
       fatal: false,
     });
+  });
+
+  it.each([
+    [{ outcome: "too_large" } as const, "DELIVERY_FILE_TOO_LARGE"],
+    [new WorkspaceDependencyError("known", "FILE_LIMIT_EXCEEDED"), "DELIVERY_FILE_TOO_LARGE"],
+    [new Error("host-detail-placeholder"), "DELIVERY_FILE_READ_FAILED"],
+  ])("区分文件限制和无法读取的情况（%#）", async (read, code) => {
+    const { router, publications } = harness(read);
+    await expect(
+      router
+        .deliverFile({
+          callId: "call-size",
+          arguments: { path: "/workspace/report.docx" },
+        })
+        .catch(projectDeliverFileError),
+    ).resolves.toMatchObject({ code, correctable: true });
+    expect(publications).toEqual([]);
   });
 
   it.each([
@@ -157,7 +184,7 @@ describe("deliver_file Tool Router", () => {
         callId: `call-${code}`,
         arguments: { path: "/workspace/reports/final.pdf" },
       })
-      .catch((error: unknown) => router.projectError(error));
+      .catch(projectDeliverFileError);
     expect(failure).toEqual({
       status: "failed",
       code,

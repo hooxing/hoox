@@ -1,3 +1,4 @@
+import { idle } from "./horse/hero.js";
 import { onLocaleChange, restoreScroll } from "./locale.js";
 
 const frames = new Map([
@@ -99,6 +100,10 @@ const loadNearby = new IntersectionObserver(
   { rootMargin: "850px 0px" },
 );
 
-for (const id of frames.keys()) {
-  loadNearby.observe(document.getElementById(id));
-}
+// 展示页共有 2 MB 多的脚本，第一张在首屏就落在加载范围内。等马停下或访客开始滚动再加载
+const scrolled = new Promise((resolve) => {
+  addEventListener("scroll", resolve, { once: true, passive: true });
+});
+void Promise.race([idle, scrolled]).then(() => {
+  for (const id of frames.keys()) loadNearby.observe(document.getElementById(id));
+});

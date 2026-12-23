@@ -1,49 +1,49 @@
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { adminAuthorizationHeader } from "./admin-session.js";
+import { triggerBlobDownload } from "./evaluation-redesign-session.js";
 
 type Artifact = { id: string; name: string; sizeBytes: number };
 
-export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; runId: string }) {
+export function PlaygroundArtifacts({ tenantId, runId }: { tenantId: string; runId: string }) {
   const { t } = useAdminCopy();
   const [items, setItems] = useState<Artifact[]>([]);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const [downloadError, setDownloadError] = useState(false);
-  const base = `/api/v1/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/artifacts`;
+  const active = useRef<AbortController | undefined>(undefined);
+  const base = `/v1/admin/control/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}/artifacts`;
   async function download(item: Artifact) {
     const authorization = adminAuthorizationHeader();
+    const signal = active.current?.signal;
     setDownloadError(false);
     try {
-      if (!authorization) throw new Error();
+      if (!authorization || signal === undefined) throw new Error();
       const response = await fetch(`${base}/${encodeURIComponent(item.id)}/download`, {
         headers: { Authorization: authorization },
         credentials: "same-origin",
         redirect: "error",
         cache: "no-store",
+        signal,
       });
       if (!response.ok) throw new Error();
-      const { data } = await response.json();
-      const url = new URL(data.url);
+      if (response.headers.get("content-type") !== "application/octet-stream") throw new Error();
+      const blob = await response.blob();
       if (
-        data.disposition !== "download" ||
-        !["https:", "http:"].includes(url.protocol) ||
-        adminAuthorizationHeader() !== authorization
+        signal.aborted ||
+        adminAuthorizationHeader() !== authorization ||
+        blob.size !== item.sizeBytes
       )
         throw new Error();
-      const link = document.createElement("a");
-      link.href = url.href;
-      link.download = item.name;
-      link.rel = "noreferrer noopener";
-      link.referrerPolicy = "no-referrer";
-      link.click();
+      triggerBlobDownload(blob, item.name);
     } catch {
-      setDownloadError(true);
+      if (!signal?.aborted) setDownloadError(true);
     }
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: 重试仅刷新同一运行的产物。
   useEffect(() => {
     const controller = new AbortController();
+    active.current = controller;
     const read = async () => {
       const authorization = adminAuthorizationHeader();
       if (!authorization) throw new Error();
@@ -57,6 +57,7 @@ export function PlaygroundArtifacts({ threadId, runId }: { threadId: string; run
       if (!response.ok) throw new Error();
       const result = await response.json();
       if (!Array.isArray(result.data?.items)) throw new Error();
+      if (adminAuthorizationHeader() !== authorization) throw new Error();
       if (!controller.signal.aborted) setItems(result.data.items);
     };
     setError(false);

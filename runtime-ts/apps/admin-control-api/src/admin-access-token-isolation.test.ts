@@ -19,6 +19,7 @@ const FULL_TOKEN = `hoox_at_${"c".repeat(43)}`;
 const PUBLISH_TOKEN = `hoox_at_${"d".repeat(43)}`;
 const MODEL_TOKEN = `hoox_at_${"e".repeat(43)}`;
 const USER_RUNS_TOKEN = `hoox_at_${"f".repeat(43)}`;
+const VALIDATION_ARTIFACTS_TOKEN = `hoox_at_${"g".repeat(43)}`;
 const UNKNOWN_TOKEN = `hoox_at_${"z".repeat(43)}`;
 const MALFORMED_TOKENS = [
   "hoox_at_short",
@@ -153,6 +154,13 @@ function createIsolationHarness() {
     workspaceId: "tenant_personal",
     delegatedScopes: ["user-app-runs:read"],
   });
+  tokenCatalog.set(VALIDATION_ARTIFACTS_TOKEN, {
+    id: "tok_validation_artifacts",
+    creatorUserId: "user_admin",
+    scopes: ["agent-config:read", "agent-config:write"],
+    workspaceId: "tenant_personal",
+    delegatedScopes: ["validation-artifacts:read"],
+  });
 
   const authenticate = vi.fn(
     async (token: string, route: string): Promise<AdminAccessTokenCredential | undefined> => {
@@ -168,8 +176,9 @@ function createIsolationHarness() {
     },
   );
   const finishUse = vi.fn(
-    async (_credential: AdminAccessTokenCredential, _allowed: boolean): Promise<void> => {
+    async (_credential: AdminAccessTokenCredential, allowed: boolean): Promise<boolean> => {
       if (finishUseError !== undefined) throw finishUseError;
+      return allowed;
     },
   );
   const listTokens = vi.fn(async () => ({ items: [], nextCursor: null }));
@@ -319,6 +328,8 @@ function createIsolationHarness() {
     getRunDetail: vi.fn(),
     readRunContent: vi.fn(),
     readTrajectory: vi.fn(),
+    listArtifacts: vi.fn(),
+    downloadArtifact: vi.fn(),
   };
 
   const app = createAdminControlApiApp(
@@ -476,6 +487,73 @@ it("真实用户端 Run 需要单独勾选，原 Run 入口仍限制个人空间
     h.setCreatorRole("operator");
     expect((await list(USER_RUNS_TOKEN, "user-app-runs")).statusCode).toBe(403);
     expect(h.runs.listRuns).toHaveBeenCalledTimes(1);
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("现有 CLI 委托不可下载后台验证交付文件", async () => {
+  const h = createIsolationHarness();
+  const base = "/v1/admin/control/runs/tenant_personal/run_test/artifacts";
+  try {
+    for (const token of [FULL_TOKEN, PUBLISH_TOKEN, USER_RUNS_TOKEN]) {
+      for (const url of [base, `${base}/artifact_test/download`]) {
+        const response = await h.app.inject({ url, headers: { authorization: `Bearer ${token}` } });
+        expect(response.statusCode).toBe(403);
+      }
+    }
+    expect(h.runs.listArtifacts).not.toHaveBeenCalled();
+    expect(h.runs.downloadArtifact).not.toHaveBeenCalled();
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("单独授权后才允许同空间列表和下载，撤销与跨空间请求不触达文件", async () => {
+  const h = createIsolationHarness();
+  const base = "/v1/admin/control/runs/tenant_personal/run_test/artifacts";
+  const headers = { authorization: `Bearer ${VALIDATION_ARTIFACTS_TOKEN}` };
+  h.runs.listArtifacts.mockResolvedValue({ items: [] });
+  h.runs.downloadArtifact.mockResolvedValue({
+    bytes: Uint8Array.of(1),
+    sizeBytes: 1,
+    sha256: "a".repeat(64),
+  });
+  try {
+    for (const url of [base, `${base}/artifact_test/download`]) {
+      expect(
+        (await h.app.inject({ url: url.replace("tenant_personal", "tenant_other"), headers }))
+          .statusCode,
+      ).toBe(404);
+      expect(h.finishUse).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: "tok_validation_artifacts" }),
+        false,
+      );
+      expect((await h.app.inject({ url, headers })).statusCode).toBe(200);
+      expect(h.finishUse).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: "tok_validation_artifacts",
+          route: expect.stringContaining("/artifacts"),
+        }),
+        true,
+      );
+      // 模拟通过初次解析后在最终用途确认前被撤销。
+      h.finishUse.mockResolvedValueOnce(false);
+      expect((await h.app.inject({ url, headers })).statusCode).toBe(401);
+    }
+    expect(h.runs.listArtifacts).toHaveBeenCalledExactlyOnceWith(
+      "user_admin",
+      "tenant_personal",
+      "run_test",
+      { kind: "workspace" },
+    );
+    expect(h.runs.downloadArtifact).toHaveBeenCalledExactlyOnceWith(
+      "user_admin",
+      "tenant_personal",
+      "run_test",
+      "artifact_test",
+      { kind: "workspace" },
+    );
   } finally {
     await h.app.close();
   }

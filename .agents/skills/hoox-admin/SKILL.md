@@ -18,6 +18,8 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 5. 通过隔离空间的工作台或公开 API 生成普通运行。个人空间凭据可预览和发起本空间最多 50 条已终结 `normal` 或 `api` Run 的筛查。正文和轨迹可能包含终端用户的真实对话内容，读取受后台授权与审计约束。只取任务所需的 Run，避免把原文写入日志、代码、Issue 或评测文件。
 6. 修复时追加草稿 Revision，以相同用例比较两个版本。重新发布后检查结果。必要时用 `hoox agent rollback` 重新发布上一有效 Revision，回读当前版本。
 
+核验试跑和评测的交付文件时，由开发者在 `hoox login` 授权页勾选「下载本人个人空间里试跑和评测交付的文件」。用 `hoox runs artifacts <tenantId> <runId>` 查看文件列表，用 `hoox runs download <tenantId> <runId> <artifactId> -o <file>` 下载并核验内容。
+
 确认是 hoox 平台缺陷时，按 `hoox guide issues` 查重并提 issue，只提 issue，不写密钥、客户原文或完整 trace。
 
 完整命令、领域对象与故障处理见 [CLI 工作流参考](references/workflow.md)。

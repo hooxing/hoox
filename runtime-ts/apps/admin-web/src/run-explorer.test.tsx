@@ -1016,6 +1016,43 @@ describe("运行详情", () => {
     act(() => button(container, "第 4 版").click());
     expect(onOpenAgent).toHaveBeenCalledWith("agent_refund", "rev_refund_4");
   });
+
+  it("运行记录列表加载中显示加载状态，不显示「已显示 0 条记录」或空状态", async () => {
+    let resolveRuns!: (value: Awaited<ReturnType<RunExplorerApiContract["listRuns"]>>) => void;
+    const pendingRuns = new Promise<Awaited<ReturnType<RunExplorerApiContract["listRuns"]>>>(
+      (resolve) => {
+        resolveRuns = resolve;
+      },
+    );
+    const api: RunExplorerApiContract = {
+      listRuns: vi.fn(() => pendingRuns),
+      getRun: vi.fn(async () => {
+        throw new Error("unused");
+      }),
+      readRunContent: vi.fn(async () => {
+        throw new Error("unused");
+      }),
+    };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+    act(() => {
+      root.render(<RunExplorerList api={api} onOpen={vi.fn()} />);
+    });
+    await settle();
+
+    expect(container.textContent).toContain("正在读取运行记录…");
+    expect(container.textContent).not.toContain("已显示 0 条记录");
+    expect(container.textContent).not.toContain("暂无数据");
+
+    await act(async () => {
+      resolveRuns({ items: [summary], contentAccess: false });
+    });
+    await settle();
+
+    expect(container.textContent).toContain("已显示 1 条记录");
+  });
 });
 
 describe("运行记录 API 客户端", () => {

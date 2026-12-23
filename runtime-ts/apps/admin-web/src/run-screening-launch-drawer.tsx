@@ -72,6 +72,7 @@ export function RunScreeningLaunchDrawer({
   const locale = localeOf(t);
 
   const [agentIds, setAgentIds] = useState<string[]>([]);
+  const [agentSelectOpen, setAgentSelectOpen] = useState(false);
   const [timePreset, setTimePreset] = useState<LaunchTimePreset>("7d");
   const [customFrom, setCustomFrom] = useState(() =>
     toLocalDateTimeInput(new Date(Date.now() - 7 * 24 * 3_600_000)),
@@ -87,6 +88,7 @@ export function RunScreeningLaunchDrawer({
   const [error, setError] = useState<string>();
 
   useEffect(() => {
+    setAgentSelectOpen(false);
     if (!open) return;
     setError(undefined);
     setAgentIds(prefill?.agentDefinitionId ? [prefill.agentDefinitionId] : []);
@@ -159,8 +161,7 @@ export function RunScreeningLaunchDrawer({
       size="large"
       destroyOnHidden
       footer={
-        <div className="screening-drawer-foot">
-          <span className="screening-form-hint">{workspaceName ?? ""}</span>
+        <div className="screening-drawer-foot is-end">
           <Space>
             <Button onClick={onClose}>{t("cancel")}</Button>
             <Button
@@ -179,6 +180,13 @@ export function RunScreeningLaunchDrawer({
         <p className="screening-form-hint">{t("screeningLaunchDesc")}</p>
         {error && <Alert type="error" showIcon title={error} />}
 
+        {workspaceName && (
+          <div className="screening-form-field">
+            <span className="screening-form-label">{t("screeningWorkspaceLabel")}</span>
+            <span className="screening-workspace-value">{workspaceName}</span>
+          </div>
+        )}
+
         <div className="screening-form-field">
           <span className="screening-form-label">{t("screeningFieldAgents")}</span>
           <Select
@@ -186,6 +194,9 @@ export function RunScreeningLaunchDrawer({
             allowClear
             showSearch={{ optionFilterProp: "label" }}
             virtual={false}
+            open={agentSelectOpen}
+            onOpenChange={setAgentSelectOpen}
+            onSelect={() => setAgentSelectOpen(false)}
             placeholder={t("screeningAllAgentsScope")}
             value={agentIds}
             onChange={(values) => setAgentIds(values)}
@@ -280,26 +291,36 @@ export function RunScreeningLaunchDrawer({
           {estimating ? (
             <p className="screening-form-hint">{t("screeningEstimateLoading")}</p>
           ) : estimate ? (
-            <div className="screening-estimate-grid">
-              <div>
-                <small>{t("screeningEstimateMatched")}</small>
-                <strong>
-                  {estimate.matchedRuns.toLocaleString(locale)} ({t("screeningEstimateSuspicious")}{" "}
-                  {estimate.suspiciousRuns.toLocaleString(locale)})
-                </strong>
+            <>
+              <div className="screening-estimate-grid">
+                <div>
+                  <small>{t("screeningEstimateMatched")}</small>
+                  <strong>
+                    {estimate.matchedRuns.toLocaleString(locale)} (
+                    {t("screeningEstimateSuspicious")}{" "}
+                    {estimate.suspiciousRuns.toLocaleString(locale)})
+                  </strong>
+                </div>
+                <div>
+                  <small>{t("screeningEstimatePlanned")}</small>
+                  <strong>{estimate.plannedRuns.toLocaleString(locale)}</strong>
+                </div>
+                <div>
+                  <small>{t("screeningEstimateCost")}</small>
+                  <strong>
+                    {formatScreeningCostUsd(estimate.estimatedCostUsd)} ·{" "}
+                    {formatScreeningTokens(estimate.estimatedInputTokens, t)}
+                  </strong>
+                </div>
               </div>
-              <div>
-                <small>{t("screeningEstimatePlanned")}</small>
-                <strong>{estimate.plannedRuns.toLocaleString(locale)}</strong>
-              </div>
-              <div>
-                <small>{t("screeningEstimateCost")}</small>
-                <strong>
-                  {formatScreeningCostUsd(estimate.estimatedCostUsd)} ·{" "}
-                  {formatScreeningTokens(estimate.estimatedInputTokens, t)}
-                </strong>
-              </div>
-            </div>
+              {estimate.matchedRuns === 0 && (
+                <p className="screening-form-hint" role="status">
+                  {workspaceName
+                    ? t("screeningEstimateZeroHint", workspaceName)
+                    : t("screeningEstimateZeroHintGeneric")}
+                </p>
+              )}
+            </>
           ) : null}
         </div>
 

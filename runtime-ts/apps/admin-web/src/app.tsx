@@ -1512,12 +1512,14 @@ function RunScreeningDetailRoute({
   runApi,
   agentApi,
   evaluationApi,
+  tenantApi,
   canPublishSkills,
 }: {
   readonly screeningApi: RunScreeningApiContract;
   readonly runApi: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
   readonly evaluationApi: EvaluationRedesignApiContract;
+  readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
@@ -1534,6 +1536,7 @@ function RunScreeningDetailRoute({
       runApi={runApi}
       agentApi={agentApi}
       evaluationApi={evaluationApi}
+      {...(tenantApi === undefined ? {} : { tenantApi })}
       onBack={() => navigate("/evaluations/screening")}
       onOpenRun={(tid, rid) =>
         navigate(`/runs/${encodeURIComponent(tid)}/${encodeURIComponent(rid)}`)
@@ -2368,6 +2371,7 @@ function AdminPlatform({
                           runApi={runApi}
                           agentApi={agentApi}
                           evaluationApi={evaluationRedesignApi}
+                          tenantApi={tenantApi}
                           canPublishSkills={publicationAccess}
                         />
                       }

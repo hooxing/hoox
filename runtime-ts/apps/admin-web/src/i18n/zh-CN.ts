@@ -438,6 +438,7 @@ export const zhCN = {
   executionAndMemory: "执行与记忆",
   toolsAndSkillsArrow: "工具与 Skill →",
   welcomeMessage: "欢迎语",
+  welcomeMessageApiOnlyHint: "供通过 API 接入的自建界面使用，Hoox 用户端不显示",
   suggestedQuestionsLimits: "建议问题（最多 12 条，每条 ≤ 500 字节）",
   noSuggestedQuestions: "尚未配置建议问题。",
   suggestedQuestionPlaceholder2: "输入终端用户可一键发起的示例问题",
@@ -648,6 +649,8 @@ export const zhCN = {
   tryInPlayground: "Playground 试跑",
   restoreAgent: "恢复 Agent",
   cliLoginReadUserAppRuns: "查看和筛查所管理 Agent 的终端用户真实对话（含原文和轨迹）",
+  cliLoginReadValidationArtifacts:
+    "下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）",
   assignAgentCli: "交给我的 CLI 管理",
   revokeAgentCli: "收回 CLI 管理权限",
   assignAgentCliDescription:
@@ -3082,6 +3085,10 @@ export const zhCN = {
   screeningEstimatePlanned: "本次计划筛查",
   screeningEstimateTokens: "预计输入 Token",
   screeningEstimateCost: "预计费用（USD）",
+  screeningEstimateZeroHint:
+    "筛查只统计「{1}」中用户的真实对话（用户端和 API 的已结束运行），试跑和评测不计入。可以切换所属空间，或放宽时间范围、清空目标 Agent 后再试。",
+  screeningEstimateZeroHintGeneric:
+    "筛查只统计当前空间中用户的真实对话（用户端和 API 的已结束运行），试跑和评测不计入。可以切换所属空间，或放宽时间范围、清空目标 Agent 后再试。",
   screeningRuleOnlyHint:
     "当前空间未配置 Gemini Decision API Key，本次将执行内置规则筛查（不向外部发送数据）。如需语义归类可先在「筛查配置」中填写密钥。",
   screeningBackfillLimitHint:

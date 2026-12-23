@@ -164,7 +164,12 @@ const server = createServer(async (request, response) => {
     response.writeHead(416, { "Content-Range": `bytes */${size}` }).end();
     return;
   }
+  // 只有不带参数的公开首页允许 Cloudflare 短时缓存，浏览器仍每次确认；需要在 Cloudflare 加缓存规则才生效。
+  // 发版后旧版的脚本和样式立即 404，所以期限要短，也不加 stale-while-revalidate。
+  const isPublicLanding =
+    hasWorkspace && !rootMount && !parsedUrl.search && (path === index || path === enIndex);
   response.writeHead(range ? 206 : 200, {
+    ...(isPublicLanding && { "Cloudflare-CDN-Cache-Control": "max-age=60" }),
     "Cache-Control":
       extension === ".html" || isCrawlerFile || isRootManifest
         ? "no-cache"

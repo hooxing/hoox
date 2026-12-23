@@ -722,7 +722,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
         delegatedRequest.code,
         true,
         "tenant_legacy_admin",
-        ["skill:publish", "user-app-runs:read"],
+        ["skill:publish", "user-app-runs:read", "validation-artifacts:read"],
       ),
     ).toBe(true);
     expect(await loginRepo.redeemCliLogin(delegatedCredential)).toMatchObject({
@@ -733,7 +733,7 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       "POST /v1/admin/skill-submissions",
     );
     expect(delegatedAccess).toMatchObject({
-      delegatedScopes: ["skill:publish", "user-app-runs:read"],
+      delegatedScopes: ["skill:publish", "user-app-runs:read", "validation-artifacts:read"],
       workspaceId: "tenant_legacy_admin",
     });
     if (!delegatedAccess) throw new Error("委托凭据未签发");
@@ -784,6 +784,15 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
         ).rowCount;
       }),
     ).toBe(0);
+    const initialLifetime = await loginRepo.readLifetime(cliAccess.id);
+    cliTime += 60_000;
+    expect(await loginRepo.finishUse(cliAccess, true)).toBe(true);
+    const renewed = await loginRepo.authenticate(localCredential, cliAccess.route);
+    expect(renewed?.id).toBe(cliAccess.id);
+    expect(renewed?.delegatedScopes).toBeUndefined();
+    expect(
+      Date.parse((await loginRepo.readLifetime(cliAccess.id))?.expiresAt ?? ""),
+    ).toBeGreaterThan(Date.parse(initialLifetime?.expiresAt ?? ""));
     expect(await loginRepo.revoke(cliAccess.id)).toBe(true);
     expect(await playground.acceptCli(localCredential, trial)).toBeUndefined();
     expect(
@@ -1091,6 +1100,12 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       "UPDATE platform_control_operators SET role='admin' WHERE user_id='user_legacy_admin'",
     );
     expect(await loginRepo.revoke(delegatedAccess.id)).toBe(true);
+    expect(
+      await loginRepo.authenticate(
+        delegatedCredential,
+        "GET /v1/admin/control/runs/:tenantId/:runId/artifacts/:artifactId/download",
+      ),
+    ).toBeUndefined();
     expect(await listLive()).toEqual([]);
     await expect(
       agentRepo.confirmCliPublication(

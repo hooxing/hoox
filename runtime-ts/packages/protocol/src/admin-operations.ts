@@ -35,7 +35,7 @@ type OperationOptions = {
   readonly anonymous?: true;
   readonly owner?: "runtime";
   readonly idempotency?: "required" | "exceptDryRun";
-  readonly responseType?: "application/yaml";
+  readonly responseType?: "application/yaml" | "application/octet-stream";
   readonly success?: readonly number[];
 };
 
@@ -138,6 +138,15 @@ export const adminOperations = {
   getRun: operation("GET", run, "run:content"),
   getRunContent: operation("GET", `${run}/content`, "run:content"),
   getRunTrajectory: operation("GET", `${run}/trajectory`, "run:content"),
+  listRunArtifacts: operation("GET", `${run}/artifacts`, "validation-artifacts:read"),
+  downloadRunArtifact: operation(
+    "GET",
+    `${run}/artifacts/:artifactId/download`,
+    "validation-artifacts:read",
+    {
+      responseType: "application/octet-stream",
+    },
+  ),
   listUserAppRuns: operation("POST", `${control}/user-app-runs`, "user-app-runs:read"),
   getUserAppRun: operation(
     "GET",

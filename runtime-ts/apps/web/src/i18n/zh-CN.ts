@@ -314,6 +314,10 @@ export const zhCN = {
   createTaskBranchError: "创建任务分支失败",
   teamRequired: "请先创建或加入一个团队",
   publishToTeam: "发布到团队",
+  publishToTeamConfirmation:
+    "将当前会话的标题和对话内容复制到团队“{1}”，该团队所有成员都可查看。发布后可在团队对话列表中删除。",
+  publishToTeamConfirmationMember:
+    "将当前会话的标题和对话内容复制到团队“{1}”，该团队所有成员都可查看。发布后需由团队管理员在团队对话列表中删除。",
   publish: "发布",
   targetTeam: "目标团队",
   importTeamFileError: "导入团队文件失败",

@@ -73,6 +73,18 @@ const knownCodes = [
 ];
 
 describe("工具失败安全投影", () => {
+  it("交付故障只向开发者投影当前阶段的固定提示", () => {
+    const error = encodedError("DELIVERY_SANDBOX_UNAVAILABLE");
+    expect(projectToolFailure(error, "deliver_file")).toEqual({
+      code: "DELIVERY_SANDBOX_UNAVAILABLE",
+      message: "无法连接本次运行的沙箱，请检查运行状态后重新运行",
+    });
+    expect(projectToolFailure(error, "exec_command")).toEqual(unknownFailure);
+    expect(projectToolFailure(encodedError("INTERNAL_STORAGE_SECRET"), "deliver_file")).toEqual(
+      unknownFailure,
+    );
+  });
+
   it.each(knownCodes)("只保留白名单 %s 与固定中文提示", (code) => {
     const failure = projectToolFailure(encodedError(code));
     expect(failure.code).toBe(code);

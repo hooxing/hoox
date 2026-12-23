@@ -2023,17 +2023,23 @@ export function AgentDefinitionEditor({
                     }))
                   }
                 />
-                <label className="agent-field" htmlFor={`${formId}-welcome`}>
-                  <span>{t("welcomeMessage")}</span>
+                <div className="agent-field">
+                  <span className="agent-field-header-row">
+                    <label htmlFor={`${formId}-welcome`}>{t("welcomeMessage")}</label>
+                    <span id={`${formId}-welcome-hint`} className="agent-muted-text">
+                      {t("welcomeMessageApiOnlyHint")}
+                    </span>
+                  </span>
                   <Input.TextArea
                     id={`${formId}-welcome`}
+                    aria-describedby={`${formId}-welcome-hint`}
                     rows={2}
                     value={content.welcomeMessage ?? ""}
                     maxLength={2048}
                     disabled={readOnly}
                     onChange={(event) => change("welcomeMessage", event.target.value)}
                   />
-                </label>
+                </div>
 
                 <div className="agent-field">
                   <span>{t("sandboxIdleBehavior2")}</span>

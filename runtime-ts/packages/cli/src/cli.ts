@@ -13,6 +13,7 @@ import {
   readCliTextFile,
   storeCliCredential,
   storeCliOrigin,
+  writeCliBinaryFile,
   writeCliTextFile,
 } from "@hoox/tool-router/cli-files";
 import { adminCommandHelp, parseAdminCommand, runAdminCommand } from "./admin-commands.js";
@@ -80,7 +81,7 @@ export async function runCli(
       const rawToken = await credential(admin.tokenFile, origin);
       const token = verifiedToken(rawToken);
       const outputFailure = () =>
-        new CliError("file", "WRITE_FAILED", "无法写入输出文件；文件已存在时不会覆盖");
+        new CliError("file", "WRITE_FAILED", "请指定可写目录中的新文件名，已有文件不会覆盖。");
       if (admin.output !== undefined)
         await assertCliOutputAvailable(admin.output).catch(() => {
           throw outputFailure();
@@ -102,6 +103,15 @@ export async function runCli(
           ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
           : undefined;
       if (notice) stderr(`${notice}\n`);
+      if (admin.output !== undefined && result.download !== undefined) {
+        await writeCliBinaryFile(admin.output, result.download.bytes).catch(() => {
+          throw outputFailure();
+        });
+        stdout(
+          `${redact(JSON.stringify({ ok: true, output: admin.output, sizeBytes: result.download.sizeBytes }, null, json ? undefined : 2))}\n`,
+        );
+        return 0;
+      }
       if (admin.output !== undefined) {
         const trace = result.data as Awaited<ReturnType<typeof collectTrace>>;
         await write(admin.output, `${redact(JSON.stringify(trace, null, 2))}\n`).catch(() => {

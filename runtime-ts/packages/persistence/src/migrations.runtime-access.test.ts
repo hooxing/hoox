@@ -36,6 +36,7 @@ const v102 = m(102, "cli_user_app_runs");
 const v103 = m(103, "evaluation_attempt_evidence");
 const v105 = m(105, "agent_publication_decisions");
 const v106 = m(106, "admin_cli_idle_expiration");
+const v107 = m(107, "admin_run_artifacts");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -99,6 +100,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["结算证据视图重复部署只校验 ACL", { migrations: [v102, v103], pending: [] }, "verify"],
     ["CLI 续期视图由迁移直接授权", { migrations: [v105, v106], pending: [v106] }, "verify"],
     ["CLI 续期重复部署只校验 ACL", { migrations: [v105, v106], pending: [] }, "verify"],
+    ["后台交付视图由迁移直接授权", { migrations: [v106, v107], pending: [v107] }, "verify"],
+    ["后台交付视图重复部署只校验 ACL", { migrations: [v106, v107], pending: [] }, "verify"],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

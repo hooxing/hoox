@@ -16,8 +16,31 @@ const { values } = parseArgs({
     "site-origin": { type: "string" },
     "privacy-url": { type: "string" },
     "terms-url": { type: "string" },
+    "admin-demo-only": { type: "boolean", default: false },
   },
 });
+
+async function compressAssets(assets) {
+  await Promise.all(
+    (await readdir(assets))
+      .filter((name) => /\.(?:css|js|mjs)$/u.test(name))
+      .map(async (name) => {
+        const path = join(assets, name);
+        await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));
+      }),
+  );
+}
+
+async function buildAdminDemo() {
+  // 免登录示例后台：真实后台组件装配内置示例数据，输出到 dist/admin-demo。
+  await build({ configFile: join(adminRoot, "vite.demo-admin.config.ts") });
+  await compressAssets(join(outDir, "admin-demo/assets"));
+}
+
+if (values["admin-demo-only"]) {
+  await buildAdminDemo();
+  process.exit(0);
+}
 const origin = parseSiteOrigin(values["site-origin"]);
 if (values["site-origin"] !== undefined && !origin) {
   throw new Error("--site-origin 必须是 HTTP(S) 站点源");
@@ -46,7 +69,28 @@ await build({
       },
     },
   },
-  plugins: [landingHtml({ origin, links })],
+  plugins: [
+    landingHtml({ origin, links }),
+    {
+      // 首页脚本由入口动态加载。提前声明，慢网上不必等入口执行完再多一次往返，也不会排在影片后面。
+      name: "hoox-landing-modulepreload",
+      transformIndexHtml: {
+        order: "post",
+        handler(html, { bundle }) {
+          if (!html.includes('data-surface="landing"')) return;
+          const page = Object.values(bundle).find(
+            (chunk) =>
+              chunk.type === "chunk" && chunk.facadeModuleId?.endsWith("/src/landing/page.js"),
+          );
+          return [page.fileName, ...page.imports].map((name) => ({
+            tag: "link",
+            attrs: { rel: "modulepreload", crossorigin: true, href: `/${name}` },
+            injectTo: "head",
+          }));
+        },
+      },
+    },
+  ],
 });
 
 // 各展示入口在所属应用中装配真实组件，独立构建以免改变工作台或后台的产品分包。
@@ -109,22 +153,10 @@ for (const [appRoot, entries] of [
   });
 }
 
-// 免登录示例后台：真实后台组件装配内置示例数据，输出到 dist/admin-demo。
-await build({ configFile: join(adminRoot, "vite.demo-admin.config.ts") });
+await buildAdminDemo();
 
 // 脚本和样式另存 .br 副本，静态服务直接发送，不在请求时压缩。
-await Promise.all(
-  [join(outDir, "assets"), join(outDir, "admin-demo/assets")].map(async (assets) =>
-    Promise.all(
-      (await readdir(assets))
-        .filter((name) => /\.(?:css|js|mjs)$/u.test(name))
-        .map(async (name) => {
-          const path = join(assets, name);
-          await writeFile(`${path}.br`, await promisify(brotliCompress)(await readFile(path)));
-        }),
-    ),
-  ),
-);
+await compressAssets(join(outDir, "assets"));
 
 const licenses = join(outDir, "licenses");
 await mkdir(licenses, { recursive: true });

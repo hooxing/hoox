@@ -1742,7 +1742,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     ]);
   });
 
-  it("Playground deliver_file 在执行入口拒绝且不准备 Sandbox 或发布 Artifact", async () => {
+  it("Playground deliver_file 使用已授权的沙箱和持久回执交付中文 Word 文件", async () => {
     const authority = createArtifactExecutionAuthorizationAuthority();
     let sourceReads = 0;
     let publications = 0;
@@ -1752,7 +1752,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
           sourceReads += 1;
           return {
             outcome: "found" as const,
-            relativePath: "reports/final.pdf",
+            relativePath: "reports/自助终端布设商洽函.docx",
             body: new Uint8Array([1, 2, 3]),
           };
         },
@@ -1766,7 +1766,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
             name: input.name,
             size: input.body.byteLength,
             sha256: sha256Digest("a".repeat(64)),
-            mediaType: "application/pdf",
+            mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           };
         },
       },
@@ -1787,12 +1787,19 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
       fauxAssistantMessage(
         fauxToolCall(
           "deliver_file",
-          { path: "/workspace/reports/final.pdf" },
+          { path: "/workspace/reports/自助终端布设商洽函.docx" },
           { id: "call-playground-deliver" },
         ),
         { stopReason: "toolUse" },
       ),
-      fauxAssistantMessage("Playground 不发布 Artifact"),
+      (context) => {
+        expect(context.messages.at(-1)).toMatchObject({
+          role: "toolResult",
+          isError: false,
+          content: [{ type: "text", text: expect.stringContaining('"download_ready":true') }],
+        });
+        return fauxAssistantMessage("已交付 Word 文件");
+      },
     ]);
     const credentials = new InMemoryCredentialStore();
     await credentials.modify(faux.provider.id, async () => ({
@@ -1839,11 +1846,11 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     );
 
     await expect(worker.execute(scope)).resolves.toEqual({ outcome: "succeeded" });
-    expect(sourceReads).toBe(0);
-    expect(publications).toBe(0);
-    expect(persistence.permits.filter(({ permit }) => permit.effect === "tool_execution")).toEqual(
-      [],
-    );
+    expect(sourceReads).toBe(1);
+    expect(publications).toBe(1);
+    expect(
+      persistence.permits.filter(({ permit }) => permit.effect === "tool_execution"),
+    ).toMatchObject([{ permit: { callId: "call-playground-deliver", toolName: "deliver_file" } }]);
     expect(operations).toEqual([
       "call:call-playground-deliver:deliver_file",
       "result:call-playground-deliver:deliver_file",
@@ -1855,7 +1862,7 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
           (event) =>
             event.kind === "agent_event" &&
             event.payload.type === "tool.completed" &&
-            event.payload.isError,
+            !event.payload.isError,
         ),
     ).toBe(true);
   });

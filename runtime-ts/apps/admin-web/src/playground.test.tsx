@@ -62,6 +62,7 @@ function mount({
       return response({
         run: {
           ...receipt,
+          origin: "playground",
           status: "succeeded",
           modelCalls: 1,
           toolCalls: 2,
@@ -72,12 +73,14 @@ function mount({
         contentAccess,
         timeline: { records: [], stats: {} },
       });
-    if (path === `/api/v1/threads/${receipt.threadId}/runs/${receipt.runId}/artifacts`)
+    if (path === `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}/artifacts`)
       return response({
         items: [{ id: "published_report", name: "季度报告.pdf", sizeBytes: 2048 }],
       });
     if (String(path).endsWith("/published_report/download"))
-      return response({ disposition: "download", url: "https://files.example.invalid/report.pdf" });
+      return new Response(new Uint8Array(2048), {
+        headers: { "content-type": "application/octet-stream" },
+      });
     throw Error("意外请求");
   });
   vi.stubGlobal("fetch", fetcher);
@@ -178,15 +181,21 @@ describe("后台 Playground", () => {
     await submit(page);
     expect(page.querySelector(".playground-artifacts")?.textContent).toContain("季度报告.pdf");
     expect(page.querySelector(".playground-artifacts")?.textContent).toContain("2 KB");
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = vi.fn(() => "blob:test");
+        static override revokeObjectURL = vi.fn();
+      },
+    );
     const downloaded = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     try {
       await act(async () => button(page, "下载").click());
       await settle();
-      expect((downloaded.mock.instances[0] as HTMLAnchorElement)?.href).toBe(
-        "https://files.example.invalid/report.pdf",
-      );
+      expect((downloaded.mock.instances[0] as HTMLAnchorElement)?.download).toBe("季度报告.pdf");
     } finally {
       downloaded.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 

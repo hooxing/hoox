@@ -780,7 +780,7 @@ export function RunExplorerList({
   const [filters, setFilters] = useState<RunListFilters>(initialFilters);
   const [page, setPage] = useState<RunPageDto>();
   const [error, setError] = useAdminNotice();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
 
   const [agentOptions, setAgentOptions] = useState<
     readonly { readonly id: string; readonly name: string }[]
@@ -1068,7 +1068,13 @@ export function RunExplorerList({
     >
       <WorkspacePageHead
         title={t("navRuns")}
-        description={t("recordsShownHint", page?.items.length ?? 0)}
+        description={
+          page === undefined
+            ? busy
+              ? t("loadingRuns")
+              : undefined
+            : t("recordsShownHint", page.items.length)
+        }
         actions={
           <Space wrap>
             <Button disabled={busy} onClick={() => void load(filters, false)}>
@@ -2141,11 +2147,11 @@ export function RunExplorerDetail({
             </p>
           )
         )}
-        {live &&
-          detail?.contentAccess &&
+        {detail?.contentAccess &&
           run &&
+          (run.origin === "playground" || run.origin === "evaluation") &&
           ["succeeded", "failed", "cancelled"].includes(run.status) && (
-            <PlaygroundArtifacts threadId={run.threadId} runId={runId} />
+            <PlaygroundArtifacts key={`${tenantId}/${runId}`} tenantId={tenantId} runId={runId} />
           )}
         {!live && detail?.contentAccess && run?.feedback !== undefined && (
           <section className="run-feedback-card" aria-label={t("endUserFeedback")}>

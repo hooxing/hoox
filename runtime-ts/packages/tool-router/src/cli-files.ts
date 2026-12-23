@@ -1,8 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export async function readCliTextFile(path: string, maximumBytes: number): Promise<string> {
   if (!(await lstat(path)).isFile()) throw new Error("CLI_FILE_NOT_REGULAR");
@@ -27,6 +39,19 @@ export async function readCliTextFile(path: string, maximumBytes: number): Promi
 
 export async function writeCliTextFile(path: string, content: string): Promise<void> {
   await writeFile(path, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+}
+
+export async function writeCliBinaryFile(path: string, content: Uint8Array): Promise<void> {
+  const output = resolve(path);
+  const directory = await mkdtemp(join(dirname(output), ".hoox-download-"));
+  const temporary = join(directory, "content");
+  try {
+    await writeFile(temporary, content, { flag: "wx", mode: 0o600 });
+    // 同目录硬链接同时发布完整文件并拒绝覆盖并发创建的目标。
+    await link(temporary, output);
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 /** 长时间读取前先确认输出路径空闲；最终写入仍以 wx 标志为准。 */

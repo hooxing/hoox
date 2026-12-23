@@ -110,6 +110,13 @@ export class HooxAdminClient {
         throw new HooxError("管理 API 返回了无效响应", "INVALID_RESPONSE", response.status);
       return (await response.text()) as Operations[Key]["response"];
     }
+    if (response.ok && route.accept === "application/octet-stream") {
+      if (response.headers.get("content-type") !== route.accept) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new HooxError("管理 API 返回了无效响应", "INVALID_RESPONSE", response.status);
+      }
+      return response as Operations[Key]["response"];
+    }
     const envelope = record(await response.json().catch(() => undefined));
     if (!response.ok) {
       const error = record(envelope?.error);

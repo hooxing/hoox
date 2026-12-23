@@ -148,6 +148,10 @@ describe("Demo 持续部署契约", () => {
     expect(dockerfile).not.toContain("trajectory-web");
     expect(dockerfile).toContain("RUN mkdir -p model-wire-traces");
     expect(dockerfile).toContain("pnpm --filter @hoox/admin-web build:demo");
+    expect(dockerfile).toContain("node runtime-ts/apps/web/build.mjs --admin-demo-only");
+    expect(dockerfile).toContain(
+      "COPY --from=admin-web-build --chown=1000:1000 /opt/hoox/runtime-ts/apps/web/dist/admin-demo ./runtime-ts/apps/web/dist/admin-demo",
+    );
     expect(dockerfile).not.toContain("&& pnpm build");
     const runtime = dockerfile.split("FROM build AS runtime-build\n")[1]?.split("\nFROM ")[0];
     expect(runtime).toContain(
@@ -357,6 +361,11 @@ describe("Demo 持续部署契约", () => {
       ["POST", `${base}/agent_example/revisions/revision_123/publish`],
       ["PATCH", "/v1/admin/control/evaluation-suites/eval_suite_example/cases"],
       ["GET", "/v1/admin/control/run-screenings/tenant_example/trends?days=7"],
+      ["GET", "/v1/admin/control/runs/tenant_example/run_example/artifacts"],
+      [
+        "GET",
+        "/v1/admin/control/runs/tenant_example/run_example/artifacts/artifact_example/download",
+      ],
     ] as const)
       expect(matches(token, method, uri)).toBe(true);
     for (const auth of [
@@ -369,6 +378,8 @@ describe("Demo 持续部署契约", () => {
       expect(matches(auth, "GET", `${base}/agent_example/revisions`)).toBe(false);
     for (const [method, uri] of [
       ["GET", "/v1/admin/control/overview"],
+      ["POST", "/v1/admin/control/runs/tenant_example/run_example/artifacts"],
+      ["GET", "/v1/admin/control/user-app-runs/tenant_example/run_example/artifacts"],
       ["POST", "/v1/admin/control/cli-login/approve"],
       ["PUT", `${base}/agent_example/revisions?x=1`],
       [

@@ -4,11 +4,34 @@ import { renderLandingBody } from "../../../landing-html.mjs";
 
 const film = { draw: vi.fn(), resize: vi.fn(), settle: vi.fn() };
 const createFilm = vi.fn();
-const play = vi.fn<() => Promise<void>>();
+const END = 4;
+const movie = {
+  ready: vi.fn(() => buffered),
+  head: () => (decoded > shown ? decoded : undefined),
+  take: vi.fn((time: number) => {
+    const at = Math.min(time, decoded);
+    if (at <= shown) return undefined;
+    shown = at;
+    return { timestamp: at * 1e6, displayHeight: 2, close: () => undefined };
+  }),
+  end: () => END,
+  rewind: vi.fn(() => {
+    shown = -1;
+  }),
+  close: vi.fn(),
+};
+const openMovie = vi.fn();
 let reduced: { matches: boolean; change: () => void };
 let intersect: (isIntersecting: boolean) => void;
-let media: { paused: boolean; ended: boolean; readyState: number; networkState: number };
-let frame: ((now: number, metadata: { mediaTime: number }) => void) | undefined;
+let small: boolean;
+/** 影片够一口气播完、已解码到第几秒、已取走到第几秒。 */
+let buffered: boolean;
+let decoded: number;
+let shown: number;
+/** 样式表里 2.5 秒的期限是否已到。 */
+let late: boolean;
+/** 上一个用例的脚本仍监听着 document，用完要解除。 */
+let leave: AbortController;
 
 const query = <T extends Element>(selector: string) => {
   const element = document.querySelector<T>(selector);
@@ -16,57 +39,53 @@ const query = <T extends Element>(selector: string) => {
   return element;
 };
 const ride = () => query(".ride").classList;
-const still = () => document.querySelector<HTMLImageElement>(".horse-still");
-const video = () => query<HTMLVideoElement>(".horse-film");
 const button = () => query<HTMLButtonElement>(".pause");
 const label = () => button().getAttribute("aria-label");
-
-/** 浏览器呈现一帧影片。 */
-function present(mediaTime = 0) {
-  const callback = frame;
-  frame = undefined;
-  callback?.(0, { mediaTime });
+const { onChange, onError } = {
+  onChange: () => openMovie.mock.lastCall?.[1].onChange(),
+  onError: (error: Error) => openMovie.mock.lastCall?.[1].onError(error),
+};
+/** 影片下载并解码到能播完。 */
+function buffer() {
+  buffered = true;
+  decoded = END;
+  onChange();
 }
-/** 影片数据够播完。 */
-function buffered() {
-  media.readyState = 4;
-  video().dispatchEvent(new Event("canplaythrough"));
+function expire() {
+  late = true;
+  query(".horse-still").dispatchEvent(new Event("animationend"));
 }
-function end() {
-  Object.assign(media, { paused: true, ended: true });
-  video().dispatchEvent(new Event("ended"));
-}
+const run = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  leave = new AbortController();
+  const listen = document.addEventListener.bind(document);
+  vi.spyOn(document, "addEventListener").mockImplementation(
+    (type: string, listener: EventListenerOrEventListenerObject) =>
+      listen(type, listener, { signal: leave.signal }),
+  );
   reduced = { matches: false, change: () => undefined };
-  media = { paused: true, ended: false, readyState: 0, networkState: 2 };
-  frame = undefined;
-  for (const mock of Object.values(film)) mock.mockReset();
+  small = false;
+  buffered = late = false;
+  decoded = shown = -1;
+  for (const mock of [...Object.values(film), movie.rewind, movie.close]) mock.mockClear();
   createFilm.mockReset().mockReturnValue(film);
+  openMovie.mockReset().mockReturnValue(movie);
   vi.doMock("./film.js", async (original) => ({ ...(await original<object>()), createFilm }));
+  vi.doMock("./movie.js", () => ({ openMovie }));
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-  play.mockReset().mockImplementation(async () => {
-    Object.assign(media, { paused: false, ended: false });
-  });
-  const prototype = HTMLMediaElement.prototype;
-  vi.spyOn(prototype, "play").mockImplementation(play);
-  vi.spyOn(prototype, "pause").mockImplementation(() => {
-    media.paused = true;
-  });
-  vi.spyOn(prototype, "load").mockImplementation(() => undefined);
-  for (const key of ["paused", "ended", "readyState", "networkState"] as const)
-    vi.spyOn(prototype, key, "get").mockImplementation(() => media[key] as never);
-  HTMLVideoElement.prototype.requestVideoFrameCallback = (callback) => {
-    frame = callback as typeof frame;
-    return 1;
-  };
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(1280);
   HTMLImageElement.prototype.decode = async () => undefined;
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  // jsdom 不加载样式表，由变量代替
+  vi.stubGlobal("getComputedStyle", () => ({
+    visibility: late || ride().contains("is-rest") ? "visible" : "hidden",
+  }));
   vi.stubGlobal("matchMedia", (text: string) => ({
     get matches() {
-      return text.includes("reduced-motion") && reduced.matches;
+      return text.includes("reduced-motion") ? reduced.matches : small;
     },
     addEventListener: (_type: string, listener: () => void) => {
       if (text.includes("reduced-motion")) reduced.change = listener;
@@ -93,10 +112,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  leave.abort();
   vi.useRealTimers();
   localStorage.clear();
   document.body.replaceChildren();
   vi.doUnmock("./film.js");
+  vi.doUnmock("./movie.js");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
@@ -106,173 +127,201 @@ afterEach(() => {
 async function open(visible = true) {
   // @ts-expect-error 首页脚本是没有类型声明的 JavaScript
   await import("./hero.js");
+  // 首次绘制之后才建 WebGL
+  await run(20);
   intersect(visible);
 }
-const flush = () => vi.advanceTimersByTimeAsync(0);
 
-it.each(["zh-CN", "en"] as const)("%s 页面在 HTML 里就声明影片，按屏幕只取一版", (locale) => {
+it.each([
+  ["zh-CN", /机械战马/u],
+  ["en", /mechanical warhorse/u],
+] as const)("%s 页面不靠脚本也有静图，按屏幕只取一版", (locale, description) => {
   document.body.innerHTML = renderLandingBody(locale);
-  expect(video().preload).toBe("auto");
-  expect(video().hasAttribute("muted")).toBe(true);
-  expect(video().hasAttribute("playsinline")).toBe(true);
-  const [phone, desktop, ...rest] = video().querySelectorAll("source");
-  expect(rest).toEqual([]);
-  expect(phone?.getAttribute("src")).toContain("film-phone.mp4");
-  expect(phone?.media).toContain("max-width: 760px");
-  expect(desktop?.getAttribute("src")).toContain("film.mp4");
-  // 减少动态效果时一版都不下载
-  for (const part of `${phone?.media},${desktop?.media}`.split(","))
-    expect(part).toContain("prefers-reduced-motion: no-preference");
+  const image = query<HTMLImageElement>("picture > .horse-still");
+  expect(image.getAttribute("src")).toContain("still.webp");
+  expect(image.alt).toMatch(description);
+  const source = query<HTMLSourceElement>("picture > source");
+  expect(source.srcset).toContain("still-phone.webp");
+  expect(source.media).toContain("max-width: 760px");
 });
 
-it("数据够播完才起跑，第一帧画好才显示，等待时不放静图", async () => {
+it.each([
+  [true, "film-phone.mp4"],
+  [false, "film.mp4"],
+])("手机屏幕为 %s 时只下载 %s", async (phone, name) => {
+  small = phone;
   await open();
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(play).not.toHaveBeenCalled();
-  expect(still()).toBeNull();
+  expect(openMovie).toHaveBeenCalledTimes(1);
+  expect(openMovie.mock.lastCall?.[0]).toContain(name);
+});
+
+it("够播完才起跑，首帧画好才显示画布，跑完停在画布上并换成清晰静图", async () => {
+  await open();
+  decoded = 0.1;
+  onChange();
+  await run(1000);
+  expect(film.draw).not.toHaveBeenCalled();
   expect(ride().contains("is-live")).toBe(false);
 
-  buffered();
-  await flush();
-  expect(play).toHaveBeenCalledTimes(1);
-  expect(ride().contains("is-live")).toBe(false);
-  present(0.1);
-  expect(film.draw).toHaveBeenLastCalledWith(0.1);
+  film.draw.mockImplementationOnce(() => expect(ride().contains("is-live")).toBe(false));
+  buffer();
+  expect(film.draw).toHaveBeenCalledTimes(1);
   expect(ride().contains("is-live")).toBe(true);
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(still()).toBeNull();
   expect(label()).toBe("暂停动画");
-});
+  // 起跑后静图的期限不再有作用
+  expire();
+  expect(ride().contains("is-live")).toBe(true);
 
-it("浏览器不肯预先下载时直接播放，由播放触发下载", async () => {
-  await open();
-  Object.assign(media, { readyState: 1, networkState: 1 });
-  video().dispatchEvent(new Event("suspend"));
-  expect(play).toHaveBeenCalledTimes(1);
-});
-
-it("离开视口或隐藏标签页即暂停，回来接着跑", async () => {
-  await open(false);
-  buffered();
-  expect(play).not.toHaveBeenCalled();
-  intersect(true);
-  await flush();
-  present();
-  expect(media.paused).toBe(false);
-
-  intersect(false);
-  expect(media.paused).toBe(true);
-  intersect(true);
-  expect(media.paused).toBe(false);
-
-  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-  document.dispatchEvent(new Event("visibilitychange"));
-  expect(media.paused).toBe(true);
-  hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event("visibilitychange"));
-  expect(media.paused).toBe(false);
-});
-
-it("播完停在画布上并换成清晰静图，按钮可以重播，标签随语言切换", async () => {
-  await open();
-  buffered();
-  await flush();
-  present();
-  end();
-  await flush();
+  await run(3000);
+  expect(film.settle).not.toHaveBeenCalled();
+  await run(1500);
   expect(film.settle).toHaveBeenCalledTimes(1);
-  // 静图画进画布，不另外叠一张
-  expect(still()).toBeNull();
   expect(ride().contains("is-live")).toBe(true);
   expect(label()).toBe("播放动画");
-  intersect(false);
-  intersect(true);
-  expect(play).toHaveBeenCalledTimes(1);
+  const draws = film.draw.mock.calls.length;
+  await run(1000);
+  expect(film.draw).toHaveBeenCalledTimes(draws);
 
   query<HTMLButtonElement>('.landing-language button[lang="en"]').click();
   expect(label()).toBe("Play animation");
   expect(query(".horse").getAttribute("aria-label")).toContain("mechanical warhorse");
   button().click();
-  expect(play).toHaveBeenCalledTimes(2);
-  expect(video().currentTime).toBe(0);
+  expect(movie.rewind).toHaveBeenCalledTimes(1);
   expect(label()).toBe("Pause animation");
+  await run(100);
+  expect(film.draw.mock.calls.length).toBeGreaterThan(draws);
 });
 
-it("自动播放被拒时放静图并一直留着，点播放后再跑", async () => {
-  play.mockRejectedValueOnce(Object.assign(new Error("拒绝"), { name: "NotAllowedError" }));
+it("主线程卡住后接着跑，不跳帧", async () => {
   await open();
-  buffered();
-  await flush();
-  expect(still()?.src).toContain("still.webp");
-  expect(ride().contains("is-still")).toBe(false);
-  expect(label()).toBe("播放动画");
-  buffered();
+  buffer();
+  await run(100);
+  const before = shown;
+  vi.setSystemTime(Date.now() + 3000);
+  await run(40);
+  expect(shown - before).toBeLessThan(0.2);
+});
+
+it("离开视口或隐藏标签页即暂停，回来接着跑", async () => {
+  await open(false);
+  buffer();
+  expect(film.draw).not.toHaveBeenCalled();
+  intersect(true);
+  await run(500);
+  const paused = async (action: () => void) => {
+    action();
+    const at = shown;
+    await run(1000);
+    expect(shown).toBe(at);
+    return at;
+  };
+  const at = await paused(() => intersect(false));
+  intersect(true);
+  await run(100);
+  expect(shown).toBeGreaterThan(at);
+  expect(shown).toBeLessThan(at + 0.3);
+
+  // 同一帧里停下又继续，速度不变
+  const before = shown;
   intersect(false);
   intersect(true);
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(play).toHaveBeenCalledTimes(1);
+  movie.take.mockClear();
+  await run(160);
+  expect(movie.take.mock.calls.length).toBeLessThanOrEqual(10);
+  expect(shown - before).toBeLessThan(0.2);
+
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await paused(() => document.dispatchEvent(new Event("visibilitychange")));
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await run(100);
+  expect(shown).toBeGreaterThan(at + 0.1);
+  await paused(() => button().click());
+});
+
+it("期限到了就留在静图，影片随后到达也不起跑，点播放才跑", async () => {
+  await open();
+  expire();
+  expect(ride().contains("is-rest")).toBe(true);
+  expect(ride().contains("is-still")).toBe(false);
+  expect(label()).toBe("播放动画");
+  buffer();
+  intersect(false);
+  intersect(true);
+  await run(10_000);
+  expect(film.draw).not.toHaveBeenCalled();
 
   button().click();
-  await flush();
-  expect(still()).not.toBeNull();
-  present();
-  expect(still()).toBeNull();
+  expect(ride().contains("is-live")).toBe(true);
+  expect(ride().contains("is-rest")).toBe(false);
+});
+
+it("静图先露出、脚本后到时也不起跑", async () => {
+  late = true;
+  await open();
+  buffer();
+  expect(film.draw).not.toHaveBeenCalled();
+  expect(ride().contains("is-rest")).toBe(true);
+});
+
+it("WebGL 还没准备好时，影片先到也等着", async () => {
+  // @ts-expect-error 首页脚本是没有类型声明的 JavaScript
+  await import("./hero.js");
+  intersect(true);
+  buffer();
+  expect(openMovie).toHaveBeenCalledTimes(1);
+  expect(createFilm).not.toHaveBeenCalled();
+  await run(20);
   expect(ride().contains("is-live")).toBe(true);
 });
 
-it("太久没数据就放静图，之后数据到了也不自动起跑", async () => {
+it("静图取不到时，影片来得再晚也照常跑", async () => {
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(0);
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
   await open();
-  await vi.advanceTimersByTimeAsync(8100);
-  expect(still()).not.toBeNull();
-  buffered();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(play).not.toHaveBeenCalled();
-  expect(still()).not.toBeNull();
-  button().click();
-  expect(play).toHaveBeenCalledTimes(1);
+  expire();
+  buffer();
+  expect(ride().contains("is-live")).toBe(true);
 });
 
 it("跑到一半断流，短暂等待可以续上，太久则停在静图", async () => {
   await open();
-  buffered();
-  await flush();
-  present();
-  video().dispatchEvent(new Event("waiting"));
-  await vi.advanceTimersByTimeAsync(2000);
-  video().dispatchEvent(new Event("playing"));
-  await vi.advanceTimersByTimeAsync(10_000);
+  buffered = true;
+  decoded = 0.5;
+  onChange();
+  await run(3000);
   expect(ride().contains("is-live")).toBe(true);
+  decoded = 1;
+  await run(100);
+  expect(shown).toBeGreaterThan(0.5);
+  expect(shown).toBeLessThan(0.7);
 
-  video().dispatchEvent(new Event("waiting"));
-  await vi.advanceTimersByTimeAsync(4100);
+  await run(5000);
   expect(ride().contains("is-live")).toBe(false);
-  expect(still()).not.toBeNull();
+  expect(ride().contains("is-rest")).toBe(true);
   expect(label()).toBe("播放动画");
 });
 
-it("减少动态效果时只放静图；关闭后留着静图，点播放才跑", async () => {
+it("减少动态效果时只放静图、不下载影片；关闭后留着静图，点播放才跑", async () => {
   reduced.matches = true;
   await open();
-  buffered();
   expect(ride().contains("is-still")).toBe(true);
-  expect(still()?.alt).toBe(query(".horse").getAttribute("aria-label"));
   expect(createFilm).not.toHaveBeenCalled();
-  expect(play).not.toHaveBeenCalled();
+  expect(openMovie).not.toHaveBeenCalled();
 
   reduced.matches = false;
   reduced.change();
-  await flush();
+  await run(20);
   expect(ride().contains("is-still")).toBe(false);
-  expect(still()).not.toBeNull();
-  expect(play).not.toHaveBeenCalled();
+  expect(ride().contains("is-rest")).toBe(true);
+  buffer();
+  expect(ride().contains("is-live")).toBe(false);
   button().click();
-  await flush();
-  present();
   expect(ride().contains("is-live")).toBe(true);
 
   reduced.matches = true;
   reduced.change();
-  expect(media.paused).toBe(true);
+  expect(ride().contains("is-live")).toBe(false);
   expect(ride().contains("is-still")).toBe(true);
 });
 
@@ -287,28 +336,22 @@ const failures: [name: string, before: () => void, after: () => void][] = [
     },
     nothing,
   ],
+  ["影片无法下载或解码", nothing, () => onError(new Error("解码失败"))],
   [
-    "脚本运行前影片已加载失败",
-    () => {
-      media.networkState = 3;
-    },
-    nothing,
-  ],
-  ["解码失败", nothing, () => void video().dispatchEvent(new Event("error"))],
-  [
-    "播放中丢失 WebGL 上下文",
+    "丢失 WebGL 上下文",
     nothing,
     () => void query(".horse").dispatchEvent(new Event("webglcontextlost")),
   ],
 ];
-it.each(failures)("%s时放静图，不再播放", async (_name, before, after) => {
+it.each(failures)("%s时立即放静图，不再播放", async (_name, before, after) => {
   before();
   await open();
   after();
   expect(ride().contains("is-still")).toBe(true);
-  expect(ride().contains("is-live")).toBe(false);
-  play.mockClear();
-  buffered();
+  expect(ride().contains("is-rest")).toBe(true);
+  buffered = true;
+  decoded = END;
   intersect(true);
-  expect(play).not.toHaveBeenCalled();
+  await run(100);
+  expect(ride().contains("is-live")).toBe(false);
 });

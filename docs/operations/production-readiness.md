@@ -118,6 +118,7 @@ RELEASE_ID=domain-preflight HOOX_DEMO_DOMAIN=hooxing.cv \
 
 - **先迁移再发布**：先执行向前兼容迁移，再灰度基于绿色 CI 提交构建的不可变镜像 digest；禁止在目标主机现场重建镜像。
 - **前向修复优先**：应用涉及敏感列撤权或表结构变更的迁移后，**不得**自动回滚到旧镜像，也不要在生产直接执行破坏性 `db:migrate:down` 或修改 `runtime_schema_migrations`；应保留数据库并发布修复版本。
+- **Demo Worker 交接**：重建 PostgreSQL 和 MinIO 前，先向旧 Worker 发送停止信号，最多等待 20 秒。Worker 停止领取，尝试中断在途执行并释放租约。交接未提交时，新 Worker 等待租约到期后接手。
 - **用户端功能开关升级**：升级涉及用户端功能策略时，先阻断后台设置写入，确认旧 API、Scheduler、Worker 已停止接收/领取任务且在途执行已排空或移交新版恢复后，再放行写口；确保 API 与后台的 `API_PUBLIC_ORIGIN`（Demo 为 `DEMO_PUBLIC_ORIGIN`）指向同一可信 HTTPS origin。
 - **评测应用回滚**：回滚前先停止新批次并排空在途调用；若已有模型评审配置或评分事实，保留新数据库 Schema，勿删除事实或关闭 RLS。
 

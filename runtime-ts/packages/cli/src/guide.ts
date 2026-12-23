@@ -44,6 +44,7 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
 1. hoox eval create --input suite.json。要用模型评分，先 hoox eval reviewer-models。
 2. 把场景写成 cases.jsonl（每行 name、inputText、assertions），hoox eval add-cases <suiteId> --input cases.jsonl
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
+   preview 的 estimate 要有同版本用例集上的完整历史批次才给出，首次运行为 null。
 4. hoox eval status <suiteId> <batchId> --wait → hoox eval results <suiteId>
 5. 失败的题：hoox eval trace <suiteId> <batchId> <caseId> -o case.json
 6. 核验产出时从用例详情取得 Run ID，按 hoox guide test 的交付文件步骤下载。`,
@@ -53,6 +54,7 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
     body: `## 按结果改进并发布
 1. 从 trace 判断原因：提示词、模型、工具、Skill 还是输入本身。
 2. hoox agent save <definitionId> --input revision.json 追加草稿（expectedGeneration 用最新值）。
+   回执的 definitionGeneration 是保存后的新值，发布时直接用。
 3. 用同一评测集跑新旧两个版本再比较；波动的题设 repeats。
 4. 通过后 hoox agent publish <definitionId> <revisionId> --input publish.json（reason 写明依据）。
    不发布时 hoox agent decline 记录原因；需要回退时 hoox agent rollback。
@@ -62,6 +64,10 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
     title: "筛查真实记录并修正",
     body: `## 筛查真实记录并修正
 1. hoox screening preview --input screening.json（用户端真实对话用 user-screening，需单独授权）。
+   按运行 ID 筛查时给 runIds，时间范围仍必填且要覆盖它们，去掉 selection 和 limit。
+   results 的 hint 会列出复用了此前判定的运行。
+   用户端先用 hoox user-runs list（不带 tenantId）查运行；每位终端用户有自己的空间，
+   user-screening 每批只限一个空间，tenantId 取自该回执。
    筛查只统计所选空间内用户的真实对话（normal、api 的已结束运行），试跑和评测不计入。
    匹配数为 0 时按 hint 换空间（hoox catalog workspaces）或放宽时间；指定的 runIds 含试跑或评测时，
    preview 在 data.excludedRuns 列出因来源不支持而被排除的运行，start 返回 UNSUPPORTED_RUN_ORIGIN 字段错误。

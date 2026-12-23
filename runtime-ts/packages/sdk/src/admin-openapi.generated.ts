@@ -80,6 +80,25 @@ type Schema_9dc111e8eb1fe05d = {
   requestId: string;
   data: { definition: AgentDefinitionDto; items: Array<Schema_0da0578cf2295375> };
 };
+type Schema_01f6677975211724 = {
+  id: string;
+  definitionId: string;
+  revision: number;
+  status: "draft" | "published" | "revoked";
+  content: AgentRevisionContent;
+  versionNotes?: string;
+  digest: string;
+  createdAt: string;
+  createdBy: string;
+  createdByDisplayName?: string;
+  definitionGeneration?: number;
+};
+type Schema_8187812f91352530 = {
+  revisionId: string;
+  content: AgentRevisionContent;
+  versionNotes?: string;
+  expectedGeneration: number;
+};
 type AgentRevisionDto = {
   id: string;
   definitionId: string;
@@ -91,12 +110,6 @@ type AgentRevisionDto = {
   createdAt: string;
   createdBy: string;
   createdByDisplayName?: string;
-};
-type Schema_8187812f91352530 = {
-  revisionId: string;
-  content: AgentRevisionContent;
-  versionNotes?: string;
-  expectedGeneration: number;
 };
 type Schema_b6ad1ad613d87328 = {
   version: "v1";
@@ -1488,7 +1501,7 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: Schema_8187812f91352530;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: AgentRevisionDto };
+    response: { version: "v1"; requestId: string; data: Schema_01f6677975211724 };
   };
   getAgentRevision: {
     path: { definitionId: string; revisionId: string };

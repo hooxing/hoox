@@ -40,7 +40,7 @@ function list(value: unknown): Record<string, unknown>[] {
   return value.map(record);
 }
 
-// 与迁移 0108 一致：这些平台内置工具不消费副作用许可，后台不留参数，也不计为缺口。
+// 兼容未返回 argumentStatus 的后台。
 const permitFreeTools = new Set([
   "skill",
   "todo_write",
@@ -54,19 +54,43 @@ const permitFreeTools = new Set([
   "list_agents",
 ]);
 
-// 评测轨迹的 partial 只表示工具参数取证不全；缺口须指出具体调用。
-function partialReason(events: Record<string, unknown>[]) {
+const argumentGapReasons: Readonly<Record<string, string>> = {
+  partial: "受限字段已省略",
+  limit: "超过参数取证上限",
+  not_recorded: "未记录或已过期",
+};
+
+function partialReasons(
+  events: Record<string, unknown>[],
+  evidenceGaps: Record<string, unknown> | undefined,
+  argumentImpact: string,
+) {
+  const missingEvents = evidenceGaps?.missingEvents;
+  const reasons: string[] = [];
+  if (typeof missingEvents === "number" && missingEvents > 0)
+    reasons.push(`评测轨迹缺少 ${missingEvents} 条持久事件，可能影响对评分依据的复核`);
+  if (evidenceGaps?.incompleteArguments === false) return reasons;
   const missing = events.flatMap((event) => {
     if (event.kind !== "tool.started") return [];
     const content = event.content === undefined ? {} : record(event.content);
     const name = String(content.toolName ?? "未知工具");
+    const status = content.argumentStatus;
+    if (typeof status === "string") {
+      const reason = Object.hasOwn(argumentGapReasons, status)
+        ? argumentGapReasons[status]
+        : undefined;
+      return reason ? [`sequence ${event.sequence} ${name}（${reason}）`] : [];
+    }
     return content.arguments === undefined && !permitFreeTools.has(name)
       ? [`sequence ${event.sequence} ${name}`]
       : [];
   });
-  return missing.length
-    ? `后台标记轨迹证据状态为 partial：${missing.length} 次工具调用没有参数记录（${missing.join("、")}），调用事件本身仍在`
-    : "后台标记轨迹证据状态为 partial：有工具调用的参数未完整留存（含受限字段、超过上限或已过期）";
+  reasons.push(
+    missing.length
+      ? `${missing.length} 次工具调用的参数未完整留存（${missing.join("、")}）。${argumentImpact}`
+      : `有工具调用的参数未完整留存（受限字段、超过取证上限、未记录或已过期）。${argumentImpact}`,
+  );
+  return reasons;
 }
 
 async function pages(
@@ -75,9 +99,11 @@ async function pages(
   path: Record<string, string>,
   query: Record<string, string | number>,
   gap: (reason: string) => void,
+  argumentImpact = "参数缺口只影响工具参数的复核。",
 ) {
   const events: Record<string, unknown>[] = [];
   const statuses = new Set<string>();
+  let evidenceGaps: Record<string, unknown> | undefined;
   let cursor: string | undefined;
   for (let page = 0; ; page += 1) {
     if (page === maximumPages) {
@@ -87,15 +113,18 @@ async function pages(
     const data = await read(operation, path, { ...query, ...(cursor ? { cursor } : {}) });
     events.push(...list(data.events));
     if (typeof data.evidenceStatus === "string") statuses.add(data.evidenceStatus);
+    if (data.evidenceGaps !== undefined) evidenceGaps = record(data.evidenceGaps);
     if (data.contentAccess === false) statuses.add("redacted");
     const next = typeof data.nextCursor === "string" ? data.nextCursor : undefined;
     if (data.hasMore === true && !next) invalidResponse();
     if (!next || next === cursor) break;
     cursor = next;
   }
-  for (const status of statuses)
-    if (status !== "available")
-      gap(status === "partial" ? partialReason(events) : `后台标记轨迹证据状态为 ${status}`);
+  for (const status of statuses) {
+    if (status === "partial") {
+      for (const reason of partialReasons(events, evidenceGaps, argumentImpact)) gap(reason);
+    } else if (status !== "available") gap(`后台标记轨迹证据状态为 ${status}`);
+  }
   const truncated = events.filter((event) => event.truncated === true);
   if (truncated.length)
     gap(
@@ -174,6 +203,15 @@ async function collectCase(
     return { case: detail, attempts: [], runTrace: null };
   }
   const run = record(detail.run);
+  const assertions =
+    detail.contentAccess === true && detail.content !== undefined
+      ? record(detail.content).assertions
+      : undefined;
+  const argumentImpact =
+    Array.isArray(assertions) &&
+    !list(assertions).some((assertion) => assertion.kind === "tool_called_args")
+      ? "本用例的断言无需工具参数。"
+      : "参数缺口只影响工具参数断言的判定和复核，具体判定见断言结果。";
   const attempts = [];
   for (const attempt of list(run.attempts)) {
     const attemptId = String(attempt.attemptId);
@@ -183,6 +221,7 @@ async function collectCase(
       path,
       { attemptId, limit: 100 },
       (reason) => gaps.push(`Attempt ${attemptId}：${reason}`),
+      argumentImpact,
     );
     attempts.push({ ...attempt, events });
   }

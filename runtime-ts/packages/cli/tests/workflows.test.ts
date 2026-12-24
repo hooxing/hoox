@@ -132,7 +132,7 @@ describe("trace 导出", () => {
     expect(JSON.parse(await readFile(file, "utf8")).attempts[0].events).toHaveLength(1);
   });
 
-  it("评测轨迹为 partial 时指出缺参数记录的调用", async () => {
+  it.each([false, true])("评测轨迹说明参数缺口及断言影响，旧接口为 %s", async (legacy) => {
     const file = join(directory, "partial.json");
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const { pathname } = new URL(String(input));
@@ -142,13 +142,26 @@ describe("trace 导出", () => {
         return envelope({
           events: [
             { sequence: 3, kind: "tool.started", content: { toolName: "bash", arguments: {} } },
-            { sequence: 11, kind: "tool.started", content: { toolName: "web_search" } },
-            { sequence: 12, kind: "tool.started", content: { toolName: "skill" } },
+            {
+              sequence: 11,
+              kind: "tool.started",
+              content: { toolName: "write", ...(!legacy ? { argumentStatus: "limit" } : {}) },
+            },
+            {
+              sequence: 12,
+              kind: "tool.started",
+              content: {
+                toolName: "skill",
+                ...(!legacy ? { argumentStatus: "not_retained" } : {}),
+              },
+            },
           ],
           evidenceStatus: "partial",
+          ...(!legacy ? { evidenceGaps: { missingEvents: 0, incompleteArguments: true } } : {}),
         });
       return envelope({
         contentAccess: true,
+        content: { assertions: [{ kind: "text_contains" }] },
         run: {
           tenantId: "tenant_example",
           runId: "run_example",
@@ -161,7 +174,10 @@ describe("trace 导出", () => {
       fetcher,
     );
     const { gaps } = JSON.parse(result.stdout);
-    expect(gaps[0]).toContain("1 次工具调用没有参数记录（sequence 11 web_search）");
+    expect(gaps[0]).toContain("1 次工具调用的参数未完整留存（sequence 11 write");
+    expect(gaps[0]).toContain("本用例的断言无需工具参数");
+    expect(gaps[0].includes("超过参数取证上限")).toBe(!legacy);
+    expect(gaps[0]).not.toContain("skill");
   });
 });
 

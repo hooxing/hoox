@@ -346,16 +346,45 @@ export class PgEvaluationDriver {
                 if (!authorized) throw new Error("review_unavailable");
                 const pending = send();
                 reserved.add(request.assertionIndex);
-                const reviewed = await abortable(pending, signal).catch((error: unknown) => {
+                let reviewed = await abortable(pending, signal).catch((error: unknown) => {
                   throw new Error(reviewFailureCodeOf(error, signal.aborted));
                 });
-                if (reviewed.inputTokens !== undefined && reviewed.outputTokens !== undefined) {
+                const responses = [reviewed];
+                if (reviewed.reasonCode === "review_format_invalid" && !signal.aborted) {
+                  // 重试沿用原请求和用例时限，出站前重新通过原预留策略。
                   try {
-                    await this.recordReviewUsage(lease, request.assertionIndex, {
-                      inputTokens: reviewed.inputTokens,
-                      outputTokens: reviewed.outputTokens,
-                      ...(reviewed.pricing === undefined ? {} : { pricing: reviewed.pricing }),
-                    });
+                    const retryAuthorized = await this.reserveReview(
+                      lease,
+                      request.assertionIndex,
+                      model,
+                      expires,
+                      true,
+                    );
+                    if (retryAuthorized && !signal.aborted) {
+                      reviewed = await abortable(send(), signal);
+                      responses.push(reviewed);
+                    }
+                  } catch (error) {
+                    const code = reviewFailureCodeOf(error, signal.aborted);
+                    reviewed = {
+                      reasonCode: code === "review_unavailable" ? "review_format_invalid" : code,
+                    };
+                  }
+                }
+                const usages = responses.flatMap(({ inputTokens, outputTokens, pricing }) =>
+                  inputTokens === undefined || outputTokens === undefined
+                    ? []
+                    : [
+                        {
+                          inputTokens,
+                          outputTokens,
+                          ...(pricing === undefined ? {} : { pricing }),
+                        },
+                      ],
+                );
+                if (usages.length) {
+                  try {
+                    await this.recordReviewUsage(lease, request.assertionIndex, usages);
                   } catch (error) {
                     usageFailures.push({
                       assertionIndex: request.assertionIndex,
@@ -480,18 +509,20 @@ export class PgEvaluationDriver {
   private async recordReviewUsage(
     lease: Lease,
     assertionIndex: number,
-    usage: ReviewUsage,
+    usages: readonly ReviewUsage[],
   ): Promise<void> {
     await withEvaluationDeadline(
       this.pool,
       performance.now() + USAGE_APPEND_TIMEOUT_MS,
       async (client) => {
         await bind(client, lease.batchId, lease.userId);
-        const pricing = usage.pricing;
+        const pricing = usages[0]?.pricing;
+        const inputTokens = usages.reduce((sum, usage) => sum + BigInt(usage.inputTokens), 0n);
+        const outputTokens = usages.reduce((sum, usage) => sum + BigInt(usage.outputTokens), 0n);
         const cost =
           pricing?.inputPerMillion !== undefined && pricing.outputPerMillion !== undefined
-            ? (usage.inputTokens * pricing.inputPerMillion +
-                usage.outputTokens * pricing.outputPerMillion) /
+            ? (Number(inputTokens) * pricing.inputPerMillion +
+                Number(outputTokens) * pricing.outputPerMillion) /
               1_000_000
             : null;
         await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
@@ -504,8 +535,8 @@ export class PgEvaluationDriver {
            provider_key,provider_revision,model_id,input_tokens,output_tokens,currency,input_per_million,output_per_million,cost)
          SELECT evaluation_run_id,suite_id,case_id,assertion_index,tenant_id,run_id,run_origin,generation,provider_key,provider_revision,model_id,$5,$6,$7,$8,$9,$10 FROM attempt`,
           [
-            usage.inputTokens,
-            usage.outputTokens,
+            inputTokens.toString(),
+            outputTokens.toString(),
             pricing?.currency ?? null,
             pricing?.inputPerMillion ?? null,
             pricing?.outputPerMillion ?? null,
@@ -543,18 +574,29 @@ export class PgEvaluationDriver {
     assertionIndex: number,
     model: EvaluationReviewerModel,
     deadline: number,
+    retry = false,
   ): Promise<boolean> {
     return withEvaluationDeadline(this.pool, deadline, async (client) => {
       await bind(client, lease.batchId, lease.userId, lease.tenantId);
       await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
-      const result = await client.query(
-        `INSERT INTO agent_evaluation_model_review_attempts(
+      // PostgreSQL 在处理 ON CONFLICT 前检查 INSERT RLS；重试必须命中同租约的既有预留。
+      const result = await client.query<{ authorized: boolean }>(
+        `WITH candidate AS MATERIALIZED (
+          SELECT evaluation_run_id,suite_id,case_id,generation,tenant_id,planned_run_id,claim_token
+          FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2
+            AND claim_token=$3 AND generation=$4 AND tenant_id=$5
+         ), reservation AS (INSERT INTO agent_evaluation_model_review_attempts(
            evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,claim_token,
            provider_key,provider_revision,provider_digest,model_id)
          SELECT evaluation_run_id,suite_id,case_id,$6,generation,tenant_id,planned_run_id,claim_token,$7,$8,$9,$10
-           FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2
-            AND claim_token=$3 AND generation=$4 AND tenant_id=$5
-         ON CONFLICT DO NOTHING`,
+           FROM candidate ON CONFLICT DO NOTHING RETURNING 1)
+         SELECT CASE WHEN $11::boolean THEN EXISTS (SELECT 1 FROM candidate)
+            AND NOT EXISTS (SELECT 1 FROM reservation)
+            AND EXISTS (SELECT 1 FROM agent_evaluation_model_review_attempts
+              WHERE evaluation_run_id=$1 AND case_id=$2 AND claim_token=$3 AND generation=$4
+                AND tenant_id=$5 AND assertion_index=$6 AND provider_key=$7
+                AND provider_revision=$8 AND provider_digest=$9 AND model_id=$10)
+          ELSE EXISTS (SELECT 1 FROM reservation) END AS authorized`,
         [
           lease.batchId,
           lease.caseId,
@@ -566,9 +608,10 @@ export class PgEvaluationDriver {
           model.providerRevision,
           model.providerDigest,
           model.modelId,
+          retry,
         ],
       );
-      return result.rowCount === 1;
+      return result.rows[0]?.authorized === true;
     });
   }
   private async pruneExpiredArguments(): Promise<void> {

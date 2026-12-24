@@ -30,7 +30,7 @@ export type EvaluationReviewReasonCode = (typeof EVALUATION_REVIEW_REASON_CODES)
 const REVIEW_REASON_TEXT: Readonly<Record<EvaluationReviewReasonCode, string>> = {
   review_truncated: "评审模型输出被截断",
   review_http_error: "评审模型请求失败",
-  review_format_invalid: "评审模型返回格式无效",
+  review_format_invalid: "评审模型未返回可验证的分数和理由",
   review_deadline: "评审超过时限",
   review_evidence_too_large: "评审证据超过预算",
   review_unavailable: "评审模型不可用",

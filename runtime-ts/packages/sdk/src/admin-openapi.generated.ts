@@ -429,15 +429,15 @@ type Schema_be9cf8384f735d29 = {
   rows: Array<Schema_d6b31871a72a1701 | Schema_3374c4a32897cd95>;
   nextCursor?: string;
 };
-type Schema_c77c0057f019f0e2 = {
+type Schema_10a877e523ba936e = {
   version: "v1";
   requestId: string;
-  data: Schema_40e9696f4db5da78 | (Schema_29f47e940735c986 | Schema_d4cf256217ecdf2f);
+  data: Schema_b27ebd00e9bfdbc1 | (Schema_29f47e940735c986 | Schema_d4cf256217ecdf2f);
 };
-type Schema_2624f18ccfb3f64a = {
+type Schema_df673f26b7dd7456 = {
   version: "v1";
   requestId: string;
-  data: Schema_56c8b8892f3d2426 | Schema_e08753920d5e9fdf;
+  data: Schema_c8b777ee478ed0b2 | Schema_e08753920d5e9fdf;
 };
 type Schema_7b49bfe154a2212f = {
   items: Array<Schema_b2c60b10fb9f1bcf>;
@@ -828,7 +828,7 @@ type Schema_3374c4a32897cd95 = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_40e9696f4db5da78 = {
+type Schema_b27ebd00e9bfdbc1 = {
   caseId: string;
   name: string;
   imported: boolean;
@@ -841,7 +841,7 @@ type Schema_40e9696f4db5da78 = {
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
   contentAccess: true;
-  content: Schema_f15394f437f6dbe4;
+  content: Schema_6bda86fb0b6b2a50;
 };
 type Schema_29f47e940735c986 = {
   batchId: string;
@@ -871,12 +871,13 @@ type Schema_d4cf256217ecdf2f = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_56c8b8892f3d2426 = {
+type Schema_c8b777ee478ed0b2 = {
   evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
   attemptId?: string;
   nextCursor?: string;
   contentAccess: true;
-  events: Array<Schema_0d34cddeb4c9be79>;
+  evidenceGaps?: { missingEvents: number; incompleteArguments: boolean };
+  events: Array<Schema_648a1b2ccbcf588f>;
 };
 type Schema_e08753920d5e9fdf = {
   evidenceStatus: "available" | "partial" | "not_recorded" | "expired" | "not_started" | "redacted";
@@ -1107,34 +1108,27 @@ type Schema_95d2ee59306b6ffe = {
   attempts: Array<Schema_8c24888e1f651eaf>;
   modelGenerationMs: number | null;
 };
-type Schema_f15394f437f6dbe4 = {
+type Schema_6bda86fb0b6b2a50 = {
   inputText: string;
   assertions: Array<Schema_50bdb331da869757>;
   attachments: Array<
     { kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed | Schema_a0b23ce733359da1
   >;
   source?: Schema_4d4ee407ef4a80cd;
+  evidenceGaps?: { missingEvents: number; incompleteArguments: boolean };
   finalReply?: string;
   actualToolCalls?: Array<{ toolName: string; arguments?: { [key: string]: unknown } }>;
   actualArtifacts?: Array<{ name: string; mediaType: string }>;
   replyBasis?: "judged" | "historical" | "unjudged";
   explanations: Array<{ assertionIndex: number; reason: string }>;
 };
-type Schema_0d34cddeb4c9be79 = {
+type Schema_648a1b2ccbcf588f = {
   sequence: number;
   occurredAt: string;
   lane: "run" | "model" | "tool";
   kind: string;
   callId?: string;
-  content?: {
-    text?: string;
-    reasoning?: string;
-    modelId?: string;
-    toolName?: string;
-    arguments?: { [key: string]: unknown };
-    result?: unknown;
-    fields?: { [key: string]: unknown };
-  };
+  content?: Schema_963b34066fe8613e;
 };
 type Schema_0e66f5c797807cb0 = {
   sequence: number;
@@ -1293,6 +1287,16 @@ type Schema_4d4ee407ef4a80cd = {
   importedAt: string;
   importedByUserId: string;
   importAuditId: string;
+};
+type Schema_963b34066fe8613e = {
+  text?: string;
+  reasoning?: string;
+  modelId?: string;
+  toolName?: string;
+  arguments?: { [key: string]: unknown };
+  argumentStatus?: "available" | "partial" | "limit" | "not_recorded" | "not_retained";
+  result?: unknown;
+  fields?: { [key: string]: unknown };
 };
 type Schema_dbdf14f1c010f4af =
   | "run_failed"
@@ -1803,14 +1807,14 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_c77c0057f019f0e2;
+    response: Schema_10a877e523ba936e;
   };
   getEvaluationCaseTrajectory: {
     path: { suiteId: string; batchId: string; caseId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string; cursor?: string; limit?: number };
-    response: Schema_2624f18ccfb3f64a;
+    response: Schema_df673f26b7dd7456;
   };
   listRuns: {
     path: Record<string, never>;

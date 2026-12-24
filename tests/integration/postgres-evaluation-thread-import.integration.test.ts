@@ -2998,7 +2998,14 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     }
     let sent = 0;
     let prepared = 0;
-    let mode: "valid" | "before_settlement" | "before_reservation" | "invalid_review" = "valid";
+    let mode:
+      | "valid"
+      | "before_settlement"
+      | "before_reservation"
+      | "invalid_review"
+      | "recovered"
+      | "retry_denied" = "valid";
+    let sendsForCase = 0;
     const scrubReplayAudit = (batchId: string) =>
       administrator.query(
         `UPDATE "${schema}".admin_run_content_access_audits
@@ -3024,6 +3031,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           await scrubReplayAudit(`eval_review_before_reservation_${suffix}`);
         return async () => {
           sent++;
+          sendsForCase++;
           const reservation = await administrator.query<{ lease_extended: boolean }>(
             `SELECT j.lease_until>a.created_at+interval '75 seconds' AS lease_extended
                FROM "${schema}".agent_evaluation_model_review_attempts a
@@ -3042,7 +3050,14 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
             columns: [{ batchId, status: "running" }],
             rows: [{ cells: [{ batchId, outcome: "running" }] }],
           });
-          if (mode === "invalid_review") return { reasonCode: "review_format_invalid" };
+          if (mode === "retry_denied") await scrubReplayAudit(batchId);
+          if (
+            mode === "invalid_review" ||
+            mode === "retry_denied" ||
+            (mode === "recovered" && sendsForCase === 1)
+          ) {
+            return { reasonCode: "review_format_invalid", inputTokens: 20, outputTokens: 8 };
+          }
           return { score: 0.95, reason: reviewReason, inputTokens: 20, outputTokens: 8 };
         };
       },
@@ -3052,8 +3067,11 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       "before_settlement",
       "before_reservation",
       "invalid_review",
+      "recovered",
+      "retry_denied",
     ] as const) {
       mode = state;
+      sendsForCase = 0;
       const id = `eval_review_${state}_${suffix}`;
       await repo.startRun(admin1UserId, {
         id,
@@ -3071,7 +3089,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       if (mode === "before_settlement") expect((await scrubReplayAudit(id)).rowCount).toBe(1);
       await driver.process(lease);
       const detail = await repo.readRun(admin2UserId, "agent_default", id);
-      if (mode !== "valid") {
+      if (mode !== "valid" && mode !== "recovered") {
         const expectedBatch = {
           status: "completed",
           unknownCases: 1,
@@ -3081,9 +3099,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         expect(detail?.run).toMatchObject(expectedBatch);
         expect(await repo.getBatch(admin1UserId, suiteId, id)).toMatchObject(expectedBatch);
         expect(detail?.results[0]).toMatchObject({ outcome: "unknown" });
-        if (mode === "invalid_review") {
+        if (mode === "invalid_review" || mode === "retry_denied") {
+          expect(sendsForCase).toBe(mode === "invalid_review" ? 2 : 1);
           expect(detail?.results[0]?.assertionResults).toMatchObject([
-            { reason: "评审模型返回格式无效" },
+            { reason: "评审模型未返回可验证的分数和理由" },
           ]);
           expect(await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).toMatchObject({
             columns: [{ batchId: id, ...expectedBatch }],
@@ -3117,6 +3136,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       });
       const cellPath = { suiteId, batchId: id, caseId: imported.testCase.id };
       const cell = await repo.getBatchCase(admin2UserId, cellPath);
+      expect(sendsForCase).toBe(mode === "recovered" ? 2 : 1);
       expect(cell).toMatchObject({
         contentAccess: true,
         content: {
@@ -3125,12 +3145,17 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         },
         metrics: {
           reviewUsage: {
-            tokens: { input: 20, output: 8, cacheRead: 0 },
+            tokens: {
+              input: mode === "recovered" ? 40 : 20,
+              output: mode === "recovered" ? 16 : 8,
+              cacheRead: 0,
+            },
             tokenCoverage: { state: "complete", samples: 1, population: 1 },
             costCoverage: { state: "missing" },
           },
         },
       });
+      if (mode === "recovered") continue;
       expect(await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).toMatchObject({
         columns: [{ batchId: id, status: "completed", passedCases: 1 }],
         rows: [
@@ -3181,8 +3206,8 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         await setAdminRole("admin");
       }
     }
-    expect(prepared).toBe(3);
-    expect(sent).toBe(2);
+    expect(prepared).toBe(5);
+    expect(sent).toBe(6);
   });
 
   it("0041 拒绝用例及任一历史快照中的新版断言；回退失败保留数据和 ACL", async () => {
@@ -4664,18 +4689,86 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       },
       metrics: { averageLatencyMs: 125, latencyCoverage: { state: "complete" } },
     });
-    // 本套件停在历史版本；单独套用 0108 的视图定义。run_code 不消费副作用许可、没有参数记录，
-    // 不再计为缺口；结束后恢复原定义。
+    // 本套件停在历史版本，单独验证当前的取证投影与回退。
     const completeness = required(
       (await loadMigrations()).find((row) => row.name === "evaluation_permit_free_tools"),
       "缺少取证判定迁移",
     );
+    const gapsMigration = required(
+      (await loadMigrations()).find((row) => row.name === "evaluation_trace_gaps"),
+      "缺少取证缺口迁移",
+    );
+    const applyGaps = (sql: string) =>
+      withTransaction(migrator, async (client) => {
+        await client.query("SELECT set_config('app.admin_control_role',$1,true)", [
+          roles.adminControlRole,
+        ]);
+        await client.query(sql);
+      });
     await migrator.query(completeness.upSql);
+    await applyGaps(gapsMigration.upSql);
     try {
       expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
         evidenceStatus: "available",
       });
+      const setCaptureLimited = (limited: boolean) =>
+        f.database(async (c) => {
+          await c.query(
+            `UPDATE evaluation_tool_argument_evidence SET capture_status=$2,arguments=$3,argument_bytes=$4
+           WHERE attempt_id=$1 AND call_id='argument_call'`,
+            [
+              attemptId,
+              limited ? "limit" : "available",
+              limited ? null : { order: 1 },
+              limited ? 0 : 11,
+            ],
+          );
+        });
+      await setCaptureLimited(true);
+      try {
+        expect(await f.evaluations.getBatchCase(admin1UserId, path)).toMatchObject({
+          evidenceStatus: "partial",
+          content: {
+            evidenceGaps: { missingEvents: 0, incompleteArguments: true },
+            finalReply: "已核对",
+          },
+          assertions: [{ outcome: "passed" }, { outcome: "unknown" }],
+        });
+        const page = await f.evaluations.getCaseTrajectory(admin1UserId, path, { limit: 3 });
+        expect(page).toMatchObject({
+          evidenceGaps: { missingEvents: 0, incompleteArguments: true },
+          events: [
+            { sequence: 0 },
+            { sequence: 1, content: { argumentStatus: "not_retained" } },
+            { sequence: 2, content: { argumentStatus: "limit" } },
+          ],
+        });
+        expect(page.events[2]).not.toHaveProperty("content.arguments");
+        const redacted = await f.evaluations.getCaseTrajectory(operatorUserId, path, {});
+        expect(redacted.evidenceStatus).toBe("redacted");
+        expect(redacted).not.toHaveProperty("evidenceGaps");
+        expect(redacted.events[2]).not.toHaveProperty("content");
+      } finally {
+        await setCaptureLimited(false);
+      }
+      const setNextSequence = (next: number) =>
+        f.database((c) =>
+          c.query("UPDATE execution_attempts SET next_event_sequence=$2 WHERE attempt_id=$1", [
+            attemptId,
+            next,
+          ]),
+        );
+      await setNextSequence(6);
+      try {
+        expect(await f.evaluations.getCaseTrajectory(admin1UserId, path, {})).toMatchObject({
+          evidenceStatus: "partial",
+          evidenceGaps: { missingEvents: 1, incompleteArguments: false },
+        });
+      } finally {
+        await setNextSequence(5);
+      }
     } finally {
+      await applyGaps(gapsMigration.downSql);
       await migrator.query(completeness.downSql);
     }
     async function recordArtifact(

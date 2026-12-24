@@ -137,7 +137,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox guide` 按任务给出使用流程和原始 Markdown 文档链接，不需要登录。
 
-`hoox runs trace <tenantId> <runId> -o <file>`、`hoox user-runs trace` 和 `hoox eval trace <suiteId> <batchId> <caseId> -o <file>` 组合现有读取接口，写出运行信息、输入、最终回复、全部 Attempt 和翻页取齐的轨迹。文件以 `0600` 创建，不覆盖已有文件。`complete` 为 `false` 时，`gaps` 列出后台省略、超过保留期、尚未结束或无权读取的部分。评测轨迹只为经过副作用许可和客户端挂起的工具调用留存参数；`skill`、`todo_write`、子 Agent 控制等平台内置工具不留参数，也不因此标为不完整。证据状态为 `partial` 时，`gaps` 指出缺参数记录的调用。权限、空间隔离和正文审计与单独读取一致。
+`hoox runs trace <tenantId> <runId> -o <file>`、`hoox user-runs trace` 和 `hoox eval trace <suiteId> <batchId> <caseId> -o <file>` 组合现有读取接口，写出运行信息、输入、最终回复、全部 Attempt 和翻页取齐的轨迹。文件以 `0600` 创建，不覆盖已有文件。`complete` 为 `false` 时，`gaps` 列出后台省略、超过保留期、尚未结束或无权读取的部分。权限、空间隔离和正文审计与单独读取一致。
 
 `hoox skill create --input <file> --dir <目录>` 从目录读取 Skill 文件，输入省略 `files`。隐藏文件不读取并在回执的 `skippedFiles` 列出，含符号链接时拒绝。
 
@@ -147,7 +147,13 @@ hoox user-screening results <tenantId> <batchId> --json
 
 个人空间凭据筛查匹配为零时，可放宽时间范围或调整 Agent 筛选。筛查终端用户的对话用 `user-screening`，需要单独授权。
 
+### 评测证据与评审
+
+评测轨迹分别报告缺失的持久事件和未完整留存参数的工具调用。参数只为经过副作用许可和客户端挂起的工具调用留存，每次调用的参数上限为 4 KiB。`skill`、`todo_write`、子 Agent 控制等平台内置工具按规则省略参数，不计为缺口。`partial` 时查看 `gaps` 和具体调用的 `argumentStatus`。超限、未记录、过期或有受限字段时，参数取证可能影响工具参数断言的判定和复核。用例的断言结果会注明因证据不足而无法判定的项。
+
 `hoox eval reviewer-models --json` 列出当前可用的评审模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`，评分标准写入 `reviewer.rubric`。用 `hoox eval update <suiteId> --input update.json` 修改已有套件，传入 `eval suites` 返回的 `contentVersion` 作为 `expectedContentVersion`，在 `changes.reviewer` 写完整配置或用 `null` 清除。修改应用于随后发起的评测批次。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
+
+评审响应可为 JSON 对象或包住该对象的单个 Markdown 代码围栏。响应必须含 0 到 1 的数值分数与非空理由。格式无效且仍获授权时，评审在用例时限内用同一请求重试一次。仍无法取得有效结果时，断言记录 `unknown` 和原因码。评审用量计入每次响应中可确认的用量。
 
 每个断言都填写 `kind`，其余字段按类型填写。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
 

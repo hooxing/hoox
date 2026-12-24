@@ -44,6 +44,7 @@ type Attempt = {
   attempt_id: string;
   has_events: boolean;
   missing_args: boolean;
+  missing_events?: string;
   next_event_sequence: string;
 };
 type Event = {
@@ -53,6 +54,7 @@ type Event = {
   call_id: string | null;
   payload: Record<string, unknown> | null;
   arguments: Record<string, unknown> | null;
+  argument_status?: "available" | "partial" | "limit" | "not_recorded" | "not_retained" | null;
 };
 type Result = {
   outcome: Detail["outcome"];
@@ -137,7 +139,15 @@ function evidenceStatus(
   if (!attempt.has_events)
     return Number(attempt.next_event_sequence) > 0 ? "expired" : "not_recorded";
   if (!allowed) return "redacted";
-  return attempt.missing_args ? "partial" : "available";
+  return evidenceGaps(attempt) ? "partial" : "available";
+}
+
+function evidenceGaps(attempt: Attempt | undefined) {
+  if (!attempt?.has_events) return undefined;
+  const missingEvents = Number(attempt.missing_events ?? 0);
+  return missingEvents || attempt.missing_args
+    ? { missingEvents, incompleteArguments: attempt.missing_args }
+    : undefined;
 }
 
 function eventShape(event: Event) {
@@ -160,8 +170,9 @@ export function eventContent({
   event_type,
   payload,
   arguments: args,
-}: Pick<Event, "event_type" | "payload" | "arguments">) {
-  if (!payload && !args) return {};
+  argument_status: argumentStatus,
+}: Pick<Event, "event_type" | "payload" | "arguments" | "argument_status">) {
+  if (!payload && !args && !argumentStatus) return {};
   const { delta, name, type: _type, callId: _callId, ...fields } = payload ?? {};
   return {
     content: {
@@ -171,6 +182,7 @@ export function eventContent({
         : {}),
       ...(typeof name === "string" && event_type.startsWith("tool.") ? { toolName: name } : {}),
       ...(args ? { arguments: args } : {}),
+      ...(argumentStatus ? { argumentStatus } : {}),
       ...(Object.keys(fields).length ? { fields } : {}),
     },
   };
@@ -395,7 +407,8 @@ export class PgEvaluationDetails {
             }
           : {}),
       };
-      if (allowed)
+      if (allowed) {
+        const gaps = evidenceGaps(attempt);
         return {
           ...summary,
           name: snapshot.case_name,
@@ -405,6 +418,7 @@ export class PgEvaluationDetails {
             inputText: snapshot.input_text,
             assertions: snapshot.assertions,
             attachments: snapshot.attachments,
+            ...(gaps ? { evidenceGaps: gaps } : {}),
             ...(snapshot.source ? { source: snapshot.source } : {}),
             ...(evidence.finalReply === undefined ? {} : { finalReply: evidence.finalReply }),
             ...(result && evidence.actualToolCalls !== undefined
@@ -415,6 +429,7 @@ export class PgEvaluationDetails {
             explanations,
           },
         };
+      }
       const heading = cell.is_imported
         ? { imported: true as const, name: redactedName as "[已脱敏导入用例]" }
         : { imported: false as const, name: cell.case_name };
@@ -468,8 +483,7 @@ export class PgEvaluationDetails {
         async () =>
           (
             await client.query<Event>(
-              `SELECT sequence,occurred_at,event_type,call_id,payload,arguments
-          FROM admin_evaluation_cell_events WHERE sequence>$1 ORDER BY sequence LIMIT $2`,
+              `SELECT * FROM admin_evaluation_cell_events WHERE sequence>$1 ORDER BY sequence LIMIT $2`,
               [after, limit + 1],
             )
           ).rows,
@@ -482,10 +496,12 @@ export class PgEvaluationDetails {
           : {}),
       };
       const selected = rows.slice(0, limit);
+      const gaps = allowed ? evidenceGaps(attempt) : undefined;
       return allowed
         ? {
             ...pagination,
             contentAccess: true,
+            ...(gaps ? { evidenceGaps: gaps } : {}),
             events: selected.map((e) => ({ ...eventShape(e), ...eventContent(e) })),
           }
         : { ...pagination, contentAccess: false, events: selected.map(eventShape) };

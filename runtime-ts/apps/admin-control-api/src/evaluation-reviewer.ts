@@ -117,12 +117,15 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
         if (result.finishReason !== "stop" || Buffer.byteLength(result.text, "utf8") > 4_096) {
           return { ...usageSnapshot, reasonCode: "review_format_invalid" };
         }
+        const text = result.text.trim();
+        // 仅接受包住整个 JSON 的单个代码围栏，歧义检查仍针对原始 JSON。
+        const json = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(text)?.[1] ?? text;
         let parsed: unknown;
         try {
-          if (ambiguousJsonFields(result.text).size > 0) {
+          if (ambiguousJsonFields(json).size > 0) {
             return { ...usageSnapshot, reasonCode: "review_format_invalid" };
           }
-          parsed = JSON.parse(result.text);
+          parsed = JSON.parse(json);
         } catch {
           return { ...usageSnapshot, reasonCode: "review_format_invalid" };
         }

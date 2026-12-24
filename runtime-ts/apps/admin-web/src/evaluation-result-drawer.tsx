@@ -44,6 +44,32 @@ type VisibleTrajectoryEvent = Extract<
   { readonly contentAccess: true }
 >["events"][number];
 type TrajectoryEventContent = NonNullable<VisibleTrajectoryEvent["content"]>;
+type EvidenceGaps = Extract<TrajectoryData, { contentAccess: true }>["evidenceGaps"];
+
+function describeEvidenceGaps(
+  gaps: EvidenceGaps,
+  requiresToolArguments: boolean | undefined,
+  t: AdminTranslate,
+) {
+  if (!gaps) return undefined;
+  const descriptions: string[] = [];
+  if (gaps.missingEvents > 0) descriptions.push(t("evidenceMissingEvents", gaps.missingEvents));
+  if (gaps.incompleteArguments) {
+    descriptions.push(t("evidenceMissingArguments"));
+    descriptions.push(
+      t(requiresToolArguments === false ? "evidenceArgumentsUnused" : "evidenceArgumentsImpact"),
+    );
+  }
+  return descriptions.join(" ");
+}
+
+const argumentStatusLabels = (t: AdminTranslate) => ({
+  available: undefined,
+  partial: t("evidenceArgumentsRestricted"),
+  limit: t("evidenceArgumentsLimit"),
+  not_recorded: t("evidenceArgumentsNotRecorded"),
+  not_retained: t("evidenceArgumentsNotRetained"),
+});
 
 const laneLabels = (t: AdminTranslate = zh): Readonly<Record<TrajectoryEvent["lane"], string>> => ({
   run: t("run"),
@@ -491,6 +517,12 @@ export function EvaluationResultDrawer({
   const trajectoryEvidence = trajectory
     ? evidenceStatusInfo(t)[trajectory.evidenceStatus]
     : undefined;
+  const detailGaps = detail?.contentAccess ? detail.content.evidenceGaps : undefined;
+  const requiresToolArguments = detail?.contentAccess
+    ? detail.content.assertions.some((assertion) => assertion.kind === "tool_called_args")
+    : undefined;
+  const trajectoryGaps = trajectory?.contentAccess ? trajectory.evidenceGaps : undefined;
+  const argumentLabels = argumentStatusLabels(t);
   const runTenantId =
     detail?.run !== undefined
       ? (detail.run as typeof detail.run & EvaluationBatchCaseP2Run).tenantId
@@ -649,7 +681,9 @@ export function EvaluationResultDrawer({
               type={detailEvidence.tone === "warning" ? "warning" : "info"}
               showIcon
               title={detailEvidence.label}
-              description={detailEvidence.detail}
+              description={
+                describeEvidenceGaps(detailGaps, requiresToolArguments, t) ?? detailEvidence.detail
+              }
             />
           )}
 
@@ -732,7 +766,10 @@ export function EvaluationResultDrawer({
                               assertion={snapshotAssertion}
                               score={item.score}
                               finalReply={detail.content.finalReply}
-                              completeEvidence={detail.evidenceStatus === "available"}
+                              completeEvidence={
+                                detail.evidenceStatus === "available" ||
+                                detailGaps?.missingEvents === 0
+                              }
                               actualToolCalls={
                                 Array.isArray(p2Content?.actualToolCalls)
                                   ? p2Content.actualToolCalls
@@ -926,7 +963,10 @@ export function EvaluationResultDrawer({
                     type={trajectoryEvidence.tone === "warning" ? "warning" : "info"}
                     showIcon
                     title={trajectoryEvidence.label}
-                    description={trajectoryEvidence.detail}
+                    description={
+                      describeEvidenceGaps(trajectoryGaps, requiresToolArguments, t) ??
+                      trajectoryEvidence.detail
+                    }
                   />
                 )}
 
@@ -974,6 +1014,8 @@ export function EvaluationResultDrawer({
                           trajectory.contentAccess && "content" in ev
                             ? (ev.content as TrajectoryEventContent | undefined)
                             : undefined;
+                        const argumentLabel =
+                          content?.argumentStatus && argumentLabels[content.argumentStatus];
                         return (
                           <div
                             key={`${ev.sequence}-${ev.kind}`}
@@ -1007,6 +1049,7 @@ export function EvaluationResultDrawer({
                                         : trajectory.contentAccess
                                           ? (ev.callId ?? "—")
                                           : t("contentRedactedParen")}
+                                {argumentLabel && ` · ${argumentLabel}`}
                               </span>
                               <span className="eval-mono eval-traj-time">
                                 {formatTimestamp(ev.occurredAt, localeOf(t))}

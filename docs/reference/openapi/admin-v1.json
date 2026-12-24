@@ -5506,7 +5506,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_c77c0057f019f0e2"
+                  "$ref": "#/components/schemas/Schema_10a877e523ba936e"
                 }
               }
             }
@@ -5637,7 +5637,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_2624f18ccfb3f64a"
+                  "$ref": "#/components/schemas/Schema_df673f26b7dd7456"
                 }
               }
             }
@@ -13555,7 +13555,7 @@
           }
         }
       },
-      "Schema_f15394f437f6dbe4": {
+      "Schema_6bda86fb0b6b2a50": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -13604,6 +13604,21 @@
           },
           "source": {
             "$ref": "#/components/schemas/Schema_4d4ee407ef4a80cd"
+          },
+          "evidenceGaps": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["missingEvents", "incompleteArguments"],
+            "properties": {
+              "missingEvents": {
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "incompleteArguments": {
+                "type": "boolean"
+              }
+            }
           },
           "finalReply": {
             "type": "string"
@@ -13687,7 +13702,7 @@
           }
         }
       },
-      "Schema_40e9696f4db5da78": {
+      "Schema_b27ebd00e9bfdbc1": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -13809,7 +13824,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_f15394f437f6dbe4"
+            "$ref": "#/components/schemas/Schema_6bda86fb0b6b2a50"
           }
         }
       },
@@ -14058,7 +14073,7 @@
           }
         }
       },
-      "Schema_c77c0057f019f0e2": {
+      "Schema_10a877e523ba936e": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14076,7 +14091,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_40e9696f4db5da78"
+                "$ref": "#/components/schemas/Schema_b27ebd00e9bfdbc1"
               },
               {
                 "anyOf": [
@@ -14092,7 +14107,62 @@
           }
         }
       },
-      "Schema_0d34cddeb4c9be79": {
+      "Schema_963b34066fe8613e": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "reasoning": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "object",
+            "patternProperties": {
+              "^(.*)$": {}
+            }
+          },
+          "argumentStatus": {
+            "anyOf": [
+              {
+                "const": "available",
+                "type": "string"
+              },
+              {
+                "const": "partial",
+                "type": "string"
+              },
+              {
+                "const": "limit",
+                "type": "string"
+              },
+              {
+                "const": "not_recorded",
+                "type": "string"
+              },
+              {
+                "const": "not_retained",
+                "type": "string"
+              }
+            ]
+          },
+          "result": {},
+          "fields": {
+            "type": "object",
+            "patternProperties": {
+              "^(.*)$": {}
+            }
+          }
+        }
+      },
+      "Schema_648a1b2ccbcf588f": {
         "additionalProperties": false,
         "type": "object",
         "required": ["sequence", "occurredAt", "lane", "kind"],
@@ -14135,39 +14205,11 @@
             "type": "string"
           },
           "content": {
-            "additionalProperties": false,
-            "type": "object",
-            "properties": {
-              "text": {
-                "type": "string"
-              },
-              "reasoning": {
-                "type": "string"
-              },
-              "modelId": {
-                "type": "string"
-              },
-              "toolName": {
-                "type": "string"
-              },
-              "arguments": {
-                "type": "object",
-                "patternProperties": {
-                  "^(.*)$": {}
-                }
-              },
-              "result": {},
-              "fields": {
-                "type": "object",
-                "patternProperties": {
-                  "^(.*)$": {}
-                }
-              }
-            }
+            "$ref": "#/components/schemas/Schema_963b34066fe8613e"
           }
         }
       },
-      "Schema_56c8b8892f3d2426": {
+      "Schema_c8b777ee478ed0b2": {
         "additionalProperties": false,
         "type": "object",
         "required": ["evidenceStatus", "contentAccess", "events"],
@@ -14215,11 +14257,26 @@
             "const": true,
             "type": "boolean"
           },
+          "evidenceGaps": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["missingEvents", "incompleteArguments"],
+            "properties": {
+              "missingEvents": {
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "incompleteArguments": {
+                "type": "boolean"
+              }
+            }
+          },
           "events": {
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_0d34cddeb4c9be79"
+              "$ref": "#/components/schemas/Schema_648a1b2ccbcf588f"
             }
           }
         }
@@ -14325,7 +14382,7 @@
           }
         }
       },
-      "Schema_2624f18ccfb3f64a": {
+      "Schema_df673f26b7dd7456": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14343,7 +14400,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_56c8b8892f3d2426"
+                "$ref": "#/components/schemas/Schema_c8b777ee478ed0b2"
               },
               {
                 "$ref": "#/components/schemas/Schema_e08753920d5e9fdf"

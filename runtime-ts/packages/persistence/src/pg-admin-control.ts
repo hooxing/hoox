@@ -479,6 +479,21 @@ export class PgAdminControlRepository
     }
   }
 
+  /** 按访问者身份批量读取显示名；读取范围由账号资料的行级策略决定，读不到的用户不在结果里。 */
+  async resolveDisplayNames(
+    actorUserId: string,
+    userIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    if (userIds.length === 0) return new Map();
+    return await this.readAs(actorUserId, async (client) => {
+      const result = await client.query<{
+        readonly user_id: string;
+        readonly display_name: string;
+      }>(`SELECT user_id,display_name FROM user_accounts WHERE user_id=ANY($1::text[])`, [userIds]);
+      return new Map(result.rows.map((row) => [row.user_id, row.display_name]));
+    });
+  }
+
   async resolveRole(userId: string): Promise<ControlOperatorRole | undefined> {
     try {
       return await resolveControlOperatorRole(this.db, userId);

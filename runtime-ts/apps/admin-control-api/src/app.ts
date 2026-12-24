@@ -220,6 +220,10 @@ export interface AdminControlApiDependencies {
   readonly controlAccess?: {
     resolveRole(userId: string): Promise<string | undefined>;
     resolveActor?(userId: string): Promise<{ readonly displayName: string } | undefined>;
+    resolveDisplayNames?(
+      actorUserId: string,
+      userIds: readonly string[],
+    ): Promise<ReadonlyMap<string, string>>;
   };
   readonly webTools?: {
     readonly repository: Pick<
@@ -1057,6 +1061,7 @@ export function createAdminControlApiApp(
     registerSkillNamespaceRoutes(app, {
       auth: dependencies.auth,
       publications: dependencies.skillNamespaces,
+      ...(dependencies.controlAccess === undefined ? {} : { names: dependencies.controlAccess }),
     });
   }
   if (dependencies.controlAccess !== undefined) {

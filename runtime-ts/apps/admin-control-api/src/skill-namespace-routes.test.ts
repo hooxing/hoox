@@ -11,7 +11,7 @@ import { registerSkillNamespaceRoutes } from "./skill-namespace-routes.js";
 
 const actorId = userId("user_skill_admin");
 
-function fixture() {
+function fixture(names?: Parameters<typeof registerSkillNamespaceRoutes>[1]["names"]) {
   const auth: AuthContextResolver = {
     async resolve({ authorization }) {
       return authorization === "Bearer valid" ? { userId: actorId } : undefined;
@@ -28,7 +28,7 @@ function fixture() {
     revokeNamespace: vi.fn(async () => undefined),
   };
   const app = Fastify();
-  registerSkillNamespaceRoutes(app, { auth, publications });
+  registerSkillNamespaceRoutes(app, { auth, publications, ...(names ? { names } : {}) });
   return { app, publications };
 }
 
@@ -82,6 +82,38 @@ describe("Skill 命名空间管理路由", () => {
       expect(response.statusCode).toBe(200);
       expect(response.json().data).toEqual(listed);
     }
+    await app.close();
+  });
+
+  it("发布者姓名按访问者身份读取，读不到姓名的发布者不带该字段", async () => {
+    const resolveDisplayNames = vi.fn(async () => new Map([["user_named", "欧阳慕容若曦"]]));
+    const { app, publications } = fixture({ resolveDisplayNames });
+    const grant = (id: string) => ({
+      userId: userId(id),
+      grantedBy: actorId,
+      grantedAt: "2026-12-02T00:00:00.000Z",
+    });
+    const namespace = (name: string, publishers: string[]) => ({
+      namespace: name,
+      createdBy: actorId,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      publishers: publishers.map(grant),
+    });
+    publications.listNamespaces.mockResolvedValueOnce([
+      namespace("docs-tools", ["user_named"]),
+      namespace("team-tools", ["user_named", "user_hidden"]),
+    ] as never);
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/admin/control/skill-namespaces",
+      headers: { authorization: "Bearer valid" },
+    });
+    expect(resolveDisplayNames).toHaveBeenCalledWith(actorId, ["user_named", "user_hidden"]);
+    const named = { ...grant("user_named"), displayName: "欧阳慕容若曦" };
+    expect(response.json().data).toEqual([
+      { ...namespace("docs-tools", []), publishers: [named] },
+      { ...namespace("team-tools", []), publishers: [named, grant("user_hidden")] },
+    ]);
     await app.close();
   });
 

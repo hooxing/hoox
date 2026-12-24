@@ -613,6 +613,13 @@
 .skill-access > section {
   padding-top: 16px;
 }
+.skill-publisher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
 .skill-page .submission-list,
 .skill-page .detail-region {
   background: var(--surface-card);

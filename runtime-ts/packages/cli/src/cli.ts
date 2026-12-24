@@ -120,11 +120,16 @@ export async function runCli(
         return 0;
       }
       if (admin.output !== undefined) {
-        const trace = result.data as Awaited<ReturnType<typeof collectTrace>>;
+        const trace = result.data as Awaited<ReturnType<typeof collectTrace>> & { hint?: string };
         await write(admin.output, `${redact(JSON.stringify(trace, null, 2))}\n`).catch(() => {
           throw outputFailure();
         });
-        const summary = { output: admin.output, complete: trace.complete, gaps: trace.gaps };
+        const summary = {
+          output: admin.output,
+          complete: trace.complete,
+          gaps: trace.gaps,
+          ...(trace.hint ? { hint: trace.hint } : {}),
+        };
         stdout(
           `${redact(JSON.stringify({ ok: true, ...summary, notice }, null, json ? undefined : 2))}\n`,
         );

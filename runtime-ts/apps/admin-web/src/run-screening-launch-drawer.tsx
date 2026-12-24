@@ -6,6 +6,7 @@ import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import { formatScreeningCostUsd, formatScreeningTokens } from "./run-screening-catalog.js";
 import type { ScreeningAgentOption } from "./run-screening-settings-drawer.js";
+import { workspacePopupClassNames } from "./workspace-label.js";
 
 type LaunchTimePreset = "24h" | "7d" | "30d" | "custom";
 type LaunchSelection = NonNullable<RunScreeningScope["selection"]>;
@@ -193,6 +194,7 @@ export function RunScreeningLaunchDrawer({
             {canSwitchWorkspace ? (
               <Select
                 aria-label={t("screeningWorkspaceLabel")}
+                classNames={workspacePopupClassNames}
                 showSearch={{ optionFilterProp: "label" }}
                 virtual={false}
                 value={tenantId}

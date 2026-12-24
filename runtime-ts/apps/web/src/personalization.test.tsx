@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api.js";
 import {
   isPersonalizationTooLarge,
   PERSONALIZATION_MAX_BYTES,
@@ -72,6 +73,63 @@ describe("个人个性化弹窗", () => {
       applyToTeamTasks: false,
       expectedVersion: 1,
     });
+  });
+
+  it("连续保存沿用新版本号并提示已保存；冲突时保留输入，重新载入后可继续保存", async () => {
+    let server = { content: "初稿", applyToTeamTasks: true, version: 1 };
+    const api = {
+      getPersonalPersonalization: vi.fn(async () => server),
+      updatePersonalPersonalization: vi.fn(
+        async (input: { content: string; applyToTeamTasks: boolean; expectedVersion: number }) => {
+          if (input.expectedVersion !== server.version)
+            throw new ApiError("资源状态已经变化", 409, true, "CONFLICT");
+          server = { ...input, version: server.version + 1 };
+          return server;
+        },
+      ),
+    };
+    await act(async () =>
+      root.render(<PersonalizationDialog api={api} hasTeams={false} onClose={vi.fn()} />),
+    );
+    const textarea = () => container.querySelector<HTMLTextAreaElement>("textarea")!;
+    const type = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+          textarea(),
+          value,
+        );
+        textarea().dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const save = () =>
+      act(async () => {
+        container
+          .querySelector("form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+    const status = () => container.querySelector('[role="status"]')!.textContent;
+
+    await type("第二版");
+    await save();
+    expect(status()).toBe("已保存");
+    await type("");
+    expect(status()).toBe("");
+    await save();
+    expect(server).toMatchObject({ content: "", version: 3 });
+    expect(status()).toBe("已保存");
+
+    server = { content: "别的窗口写的", applyToTeamTasks: true, version: 4 };
+    await type("我正在写的");
+    await save();
+    expect(textarea().value).toBe("我正在写的");
+    expect(status()).toBe("");
+    const alert = container.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("你的输入还在");
+    await act(async () => alert.querySelector("button")!.click());
+    expect(textarea().value).toBe("别的窗口写的");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await type("合并后的内容");
+    await save();
+    expect(server).toMatchObject({ content: "合并后的内容", version: 5 });
   });
 
   it("尚未加入团队时隐藏团队开关，但不改变服务端已有值", async () => {

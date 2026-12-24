@@ -426,6 +426,23 @@ describe("团队改版界面组件", () => {
       expectedVersion: 3,
     });
 
+    // 别处已改过：保留输入，点「重新载入」后才换成服务端内容。
+    const updatePreference = api.updateTeamPersonalization;
+    if (updatePreference === undefined) throw new Error("expected team preference update");
+    vi.mocked(updatePreference).mockRejectedValueOnce(
+      new ApiError("资源状态已经变化", 409, true, "CONFLICT"),
+    );
+    await act(async () => setControlValue(textarea, "尚未保存的团队偏好"));
+    await act(async () => savePref?.click());
+    expect(textarea.value).toBe("尚未保存的团队偏好");
+    expect(container.textContent).toContain("你的输入还在");
+    const reload = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent === "重新载入",
+    );
+    await act(async () => reload?.click());
+    expect(textarea.value).toBe("默认按华东六省一市口径拆解经营指标");
+    expect(container.textContent).not.toContain("你的输入还在");
+
     // 切换到「设置」标签：改团队名 + 唯一负责人不可退出 + 可解散团队
     const generalTab = Array.from(
       container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),

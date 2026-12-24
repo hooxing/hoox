@@ -729,7 +729,11 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await expect(page.locator("table").getByText("华东单车调度助手").first()).toBeVisible();
   // 成员在别人的团队对话里发起时，同时标出对话创建者。
   await expect(
-    page.locator("table").getByText("对话创建者 zhou.yutong@qingqi.invalid").first(),
+    page
+      .locator("table .run-meta-line")
+      .filter({ hasText: "对话创建者" })
+      .filter({ hasText: "zhou.yutong@qingqi.invalid" })
+      .first(),
   ).toBeVisible();
   await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
   const screeningRequest = page.waitForRequest(

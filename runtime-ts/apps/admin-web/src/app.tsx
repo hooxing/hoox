@@ -104,6 +104,7 @@ import { PlatformBuildInfo } from "./platform-build-info.js";
 import { PlaygroundPage } from "./playground.js";
 import { RunExplorerDetail, RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
+import { writeRunFilterParams } from "./run-explorer-url.js";
 import { defaultRunScreeningApi, type RunScreeningApiContract } from "./run-screening-api.js";
 import { RunScreeningDetailPage, RunScreeningListPage } from "./run-screening-pages.js";
 import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
@@ -1572,15 +1573,35 @@ function RunExplorerListRoute({
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const writtenSearch = useRef(search);
+  const [visit, setVisit] = useState(0);
+  // 网址被别处改动（例如点侧栏回到无条件的列表）时重建页面，让表单与网址一致。
+  useEffect(() => {
+    if (search === writtenSearch.current) return;
+    writtenSearch.current = search;
+    setVisit((current) => current + 1);
+  }, [search]);
   return (
     <RunExplorerList
+      key={visit}
+      initialSearch={search}
+      onFiltersApplied={(filters, range) => {
+        const next = writeRunFilterParams(search, filters, range);
+        writtenSearch.current = next;
+        setSearchParams(new URLSearchParams(next), { replace: true });
+      }}
       api={api}
       agentApi={agentApi}
       screeningApi={screeningApi}
       evaluationApi={evaluationApi}
       {...(tenantApi === undefined ? {} : { tenantApi })}
       onOpen={(run) =>
-        navigate(`/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}`)
+        // 详情网址带着列表条件，返回时原样带回。
+        navigate(
+          `/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}${search}`,
+        )
       }
       onOpenScreening={() => navigate("/evaluations/screening")}
       onOpenGroup={(groupId) =>
@@ -1608,6 +1629,7 @@ function RunExplorerDetailRoute({
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
+  const { search } = useLocation();
   const { tenantId, runId } = useParams();
   if (tenantId === undefined || runId === undefined) return <Navigate to="/runs" replace />;
   return (
@@ -1619,7 +1641,7 @@ function RunExplorerDetailRoute({
       evaluationApi={evaluationApi}
       tenantId={tenantId}
       runId={runId}
-      onBack={() => navigate("/runs")}
+      onBack={() => navigate(`/runs${search}`)}
       onOpenAgent={(definitionId, revisionId) => {
         const query = new URLSearchParams();
         if (revisionId) {

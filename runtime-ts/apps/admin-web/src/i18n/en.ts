@@ -2846,6 +2846,10 @@ export const en = {
   runSource: "Run source",
   allSources: "All sources",
   allWorkspaces: "All workspaces",
+  workspaceQueryNoMatch:
+    "No workspace matches, so nothing was searched. Edit the text or pick from the list.",
+  workspaceQueryManyMatches:
+    "Several workspaces match, so nothing was searched. Pick one from the list.",
   agentVersion: "Agent version",
   allVersions: "All versions",
   createdAfter: "Created after",
@@ -2895,8 +2899,8 @@ export const en = {
   attributionAndContext: "Attribution and context",
   ownerAgent: "Agent",
   executedVersion: "Executed version",
-  conversationCreatedBy: "Conversation by {1}",
-  userAndWorkspace: "User and workspace",
+  conversationCreator: "Conversation creator",
+  runInitiator: "Started by",
   workspaceIdLabel: "Workspace ID: {1}",
   failedToolCalls: { count: 1, one: "{1} tool call failed", other: "{1} tool calls failed" },
   tokenBreakdown: "New input {1} · cache read{2}{3} · output {4}{5}tokens",

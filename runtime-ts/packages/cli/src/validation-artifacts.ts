@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { CliError } from "./errors.js";
+import { messages } from "./i18n/index.js";
 
 const maximumDownloadBytes = 32 * 1024 * 1024;
 
@@ -17,11 +18,7 @@ export async function readValidationArtifact(response: Response) {
     response.body === null
   ) {
     await response.body?.cancel().catch(() => undefined);
-    throw new CliError(
-      "service",
-      "INVALID_ARTIFACT_METADATA",
-      "后台没有返回可校验的文件大小和摘要，或文件超过 32 MiB。请在后台运行详情核对交付物。",
-    );
+    throw new CliError("service", "INVALID_ARTIFACT_METADATA", messages().artifactMetadata);
   }
 
   const hash = createHash("sha256");
@@ -40,7 +37,7 @@ export async function readValidationArtifact(response: Response) {
   } catch (error) {
     await reader.cancel().catch(() => undefined);
     if (error instanceof CliError) throw error;
-    throw new CliError("service", "ARTIFACT_READ_FAILED", "下载中断，请检查网络后重新下载。");
+    throw new CliError("service", "ARTIFACT_READ_FAILED", messages().artifactInterrupted);
   } finally {
     reader.releaseLock();
   }
@@ -49,9 +46,5 @@ export async function readValidationArtifact(response: Response) {
 }
 
 function invalidContent() {
-  return new CliError(
-    "service",
-    "ARTIFACT_INTEGRITY_MISMATCH",
-    "文件大小或摘要校验失败。请重新下载，仍失败时在后台运行详情核对交付物。",
-  );
+  return new CliError("service", "ARTIFACT_INTEGRITY_MISMATCH", messages().artifactMismatch);
 }

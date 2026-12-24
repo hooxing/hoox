@@ -6,10 +6,13 @@ import {
   gatewayStatuses,
   retryNotice,
 } from "./gateway.js";
+import { messages } from "./i18n/index.js";
 
 const maximumResponseBytes = 6_500_000;
 const retryStatuses = new Set([408, 429, 500, 502, 503, 504]);
 const base = "/v1/admin/control/agent-definitions";
+/** 汇总被隐藏字段用的占位路径，写入 --json，取值不随语言变化。 */
+export const otherFieldsPath = "配置";
 
 export function controlOrigin(value: string | undefined): URL {
   try {
@@ -26,31 +29,9 @@ export function controlOrigin(value: string | undefined): URL {
       throw new Error();
     return url;
   } catch {
-    throw new CliError(
-      "usage",
-      "INVALID_URL",
-      "请用 hoox login <后台地址> 选择后台 HTTPS origin（本机可用 HTTP），或设置 HOOX_URL",
-    );
+    throw new CliError("usage", "INVALID_URL", messages().invalidUrl);
   }
 }
-
-const fieldErrorMessages = new Map<string, string>([
-  ["INVALID", "字段值无效"],
-  ["REQUIRED", "缺少必填字段"],
-  ["UNKNOWN_FIELD", "包含未知字段"],
-  ["TOO_SMALL", "字段值低于允许范围"],
-  ["TOO_LARGE", "字段值超过允许范围"],
-  ["INVALID_TYPE", "字段类型无效"],
-  ["INVALID_FORMAT", "字段格式无效"],
-  ["CONFLICT", "字段与当前状态冲突"],
-  ["UNKNOWN_SCHEMA_VERSION", "不支持的配置格式版本"],
-  ["INVALID_VALUE", "字段值无效"],
-  ["YAML_SYNTAX", "YAML 语法无效"],
-  ["YAML_DUPLICATE_KEY", "YAML 中存在重复键"],
-  ["YAML_ALIAS", "YAML 别名无效"],
-  ["YAML_COMPLEXITY_LIMIT", "YAML 结构超过复杂度限制"],
-  ["DOCUMENT_TOO_LARGE", "配置文件超过允许大小"],
-]);
 
 const knownAgentConfigurationPaths = [
   /^\/(?:schemaVersion|definition|revision)$/u,
@@ -85,7 +66,7 @@ export function fieldErrors(value: unknown): FieldError[] {
       result.push({
         path,
         code: error.code,
-        message: `${error.message}。用 hoox agent revisions <definitionId> 查看 definition.generation。`,
+        message: messages().staleGenerationHint(error.message),
       });
       continue;
     }
@@ -93,15 +74,21 @@ export function fieldErrors(value: unknown): FieldError[] {
       hiddenField = true;
       continue;
     }
-    const knownMessage = fieldErrorMessages.get(error.code.slice(0, 64));
+    const code = error.code.slice(0, 64);
+    const codes: Readonly<Record<string, string>> = messages().fieldCodes;
+    const knownMessage = Object.hasOwn(codes, code) ? codes[code] : undefined;
     result.push({
       path,
       code: knownMessage ? error.code : "INVALID_VALUE",
-      message: knownMessage ?? "字段值未通过校验",
+      message: knownMessage ?? messages().fieldRejected,
     });
   }
   if (hiddenField) {
-    result.push({ path: "配置", code: "INVALID_VALUE", message: "另有字段未通过校验" });
+    result.push({
+      path: otherFieldsPath,
+      code: "INVALID_VALUE",
+      message: messages().otherFieldsRejected,
+    });
   }
   return result;
 }
@@ -116,7 +103,7 @@ export function record(value: unknown): Record<string, unknown> {
 }
 
 export function invalidResponse(): never {
-  throw new CliError("service", "INVALID_RESPONSE", "后台返回了无效响应");
+  throw new CliError("service", "INVALID_RESPONSE", messages().invalidResponse);
 }
 
 export class ControlClient {
@@ -155,16 +142,15 @@ export class ControlClient {
           const enveloped = response.headers.get("content-type")?.includes("json") === true;
           void response.body?.cancel().catch(() => {});
           if (response.status === 401 && !enveloped) {
-            const rejection =
-              entryRejection[await diagnoseEntryRejection(this.origin, this.token, this.fetcher)];
+            const rejection = entryRejection(
+              await diagnoseEntryRejection(this.origin, this.token, this.fetcher),
+            );
             throw new CliError(rejection.kind, rejection.code, rejection.message);
           }
           throw new CliError(
             "authentication",
             response.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
-            response.status === 401
-              ? "后台凭据无效、已过期或已撤销。请重新运行 hoox login。"
-              : "当前身份无权执行此操作，请运行 hoox auth status 查看权限",
+            response.status === 401 ? messages().unauthorized : messages().forbidden,
           );
         }
         if (response.status >= 500 || retryStatuses.has(response.status)) {
@@ -198,18 +184,14 @@ export class ControlClient {
             continue;
           }
           if (detail?.code === "TRANSACTION_OUTCOME_UNKNOWN") {
-            throw new CliError(
-              "service",
-              "TRANSACTION_OUTCOME_UNKNOWN",
-              "写入结果未知，请先核对后台草稿，不要直接重复推送",
-            );
+            throw new CliError("service", "TRANSACTION_OUTCOME_UNKNOWN", messages().outcomeUnknown);
           }
           throw new CliError(
             "service",
             response.status >= 500 ? "HTTP_ERROR" : `HTTP_${response.status}`,
             detail?.retryable === false || response.status < 500
-              ? "后台服务未能完成请求"
-              : "后台服务暂时不可用",
+              ? messages().serviceFailed
+              : messages().serviceUnavailable,
             [],
             gateway || requestId
               ? {
@@ -222,12 +204,7 @@ export class ControlClient {
         text = await readResponse(response);
       } catch (error) {
         if (error instanceof CliError) throw error;
-        if (attempt >= 2)
-          throw new CliError(
-            "service",
-            "NETWORK_ERROR",
-            "后台请求失败或超时；未确认 push 结果时请先核对后台草稿，勿直接重复推送",
-          );
+        if (attempt >= 2) throw new CliError("service", "NETWORK_ERROR", messages().requestFailed);
         await this.sleep(250 * 2 ** attempt);
         continue;
       }
@@ -235,7 +212,7 @@ export class ControlClient {
         if (!response.headers.get("content-type")?.startsWith("application/yaml"))
           invalidResponse();
         if (text.includes(this.token))
-          throw new CliError("service", "SENSITIVE_RESPONSE", "后台响应包含敏感凭据，已拒绝输出");
+          throw new CliError("service", "SENSITIVE_RESPONSE", messages().sensitiveResponse);
         return text;
       }
       let envelope: Record<string, unknown>;
@@ -251,16 +228,14 @@ export class ControlClient {
           throw new CliError(
             "validation",
             `HTTP_${response.status}`,
-            response.status === 404
-              ? "找不到指定的 Agent 或版本。请核对 ID；当前身份看不到的对象也按找不到处理。"
-              : "配置校验失败、目标不存在或版本冲突",
+            response.status === 404 ? messages().agentNotFound : messages().validationFailed,
             fieldErrors(envelope.validationErrors),
             details,
           );
         throw new CliError(
           "service",
           `HTTP_${response.status}`,
-          "后台服务未能完成请求",
+          messages().serviceFailed,
           [],
           details,
         );

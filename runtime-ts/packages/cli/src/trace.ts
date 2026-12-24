@@ -1,5 +1,6 @@
 import type { HooxAdminClient } from "@hoox/sdk/admin";
 import { invalidResponse, record } from "./client.js";
+import { messages } from "./i18n/index.js";
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
 export type TraceSource = "run" | "user-run" | "case";
@@ -54,41 +55,37 @@ const permitFreeTools = new Set([
   "list_agents",
 ]);
 
-const argumentGapReasons: Readonly<Record<string, string>> = {
-  partial: "受限字段已省略",
-  limit: "超过参数取证上限",
-  not_recorded: "未记录或已过期",
-};
-
 function partialReasons(
   events: Record<string, unknown>[],
   evidenceGaps: Record<string, unknown> | undefined,
   argumentImpact: string,
 ) {
+  const text = messages().trace;
+  const argumentGapReasons: Readonly<Record<string, string>> = text.argumentStatus;
   const missingEvents = evidenceGaps?.missingEvents;
   const reasons: string[] = [];
   if (typeof missingEvents === "number" && missingEvents > 0)
-    reasons.push(`评测轨迹缺少 ${missingEvents} 条持久事件，可能影响对评分依据的复核`);
+    reasons.push(text.missingEvents(missingEvents));
   if (evidenceGaps?.incompleteArguments === false) return reasons;
   const missing = events.flatMap((event) => {
     if (event.kind !== "tool.started") return [];
     const content = event.content === undefined ? {} : record(event.content);
-    const name = String(content.toolName ?? "未知工具");
+    const name = String(content.toolName ?? text.unknownTool);
     const status = content.argumentStatus;
     if (typeof status === "string") {
       const reason = Object.hasOwn(argumentGapReasons, status)
         ? argumentGapReasons[status]
         : undefined;
-      return reason ? [`sequence ${event.sequence} ${name}（${reason}）`] : [];
+      return reason ? [text.toolCall(String(event.sequence), name, reason)] : [];
     }
     return content.arguments === undefined && !permitFreeTools.has(name)
-      ? [`sequence ${event.sequence} ${name}`]
+      ? [text.toolCall(String(event.sequence), name, undefined)]
       : [];
   });
   reasons.push(
     missing.length
-      ? `${missing.length} 次工具调用的参数未完整留存（${missing.join("、")}）。${argumentImpact}`
-      : `有工具调用的参数未完整留存（受限字段、超过取证上限、未记录或已过期）。${argumentImpact}`,
+      ? text.missingArguments(missing, argumentImpact)
+      : text.someArgumentsMissing(argumentImpact),
   );
   return reasons;
 }
@@ -99,15 +96,16 @@ async function pages(
   path: Record<string, string>,
   query: Record<string, string | number>,
   gap: (reason: string) => void,
-  argumentImpact = "参数缺口只影响工具参数的复核。",
+  argumentImpact = messages().trace.argumentImpact,
 ) {
+  const text = messages().trace;
   const events: Record<string, unknown>[] = [];
   const statuses = new Set<string>();
   let evidenceGaps: Record<string, unknown> | undefined;
   let cursor: string | undefined;
   for (let page = 0; ; page += 1) {
     if (page === maximumPages) {
-      gap(`轨迹超过 ${maximumPages} 页，其余事件未读取`);
+      gap(text.tooManyPages(maximumPages));
       break;
     }
     const data = await read(operation, path, { ...query, ...(cursor ? { cursor } : {}) });
@@ -123,14 +121,11 @@ async function pages(
   for (const status of statuses) {
     if (status === "partial") {
       for (const reason of partialReasons(events, evidenceGaps, argumentImpact)) gap(reason);
-    } else if (status !== "available") gap(`后台标记轨迹证据状态为 ${status}`);
+    } else if (status !== "available") gap(text.evidenceStatus(status));
   }
   const truncated = events.filter((event) => event.truncated === true);
-  if (truncated.length)
-    gap(
-      `${truncated.length} 个事件超过后台单页上限，正文被后台省略（sequence：${truncated.map((event) => event.sequence).join("、")}）`,
-    );
-  if (!events.length) gap("没有轨迹事件：可能尚未记录，或已超过保留期");
+  if (truncated.length) gap(text.truncatedEvents(truncated.map((event) => String(event.sequence))));
+  if (!events.length) gap(text.noEvents);
   return events;
 }
 
@@ -155,38 +150,37 @@ async function collectRun(
   path: { tenantId: string; runId: string },
   gaps: string[],
 ) {
+  const text = messages().trace;
   const operations = runOperations[source];
   const detail = await read(operations.detail, path);
   const run = record(detail.run);
   if (typeof run.status === "string" && active.has(run.status))
-    gaps.push(`运行尚未结束（状态 ${run.status}），结束后重新导出`);
+    gaps.push(text.unfinished(run.status));
   const attempts = [];
   let finalReply: { attemptId: string; text: string; stopReason?: unknown } | null = null;
   for (const attempt of list(run.attempts)) {
     const attemptId = String(attempt.attemptId);
-    const gap = (reason: string) => gaps.push(`Attempt ${attemptId}：${reason}`);
+    const gap = (reason: string) => gaps.push(text.attempt(attemptId, reason));
     const content = await read(operations.content, path, { attemptId });
-    if (content.contentAccess !== true) gap("当前凭据无权读取正文");
+    if (content.contentAccess !== true) gap(text.noContentAccess);
     const timeline = record(content.timeline);
     for (const item of list(timeline.records)) {
-      const text = item.detail === undefined ? undefined : record(item.detail).text;
-      if (typeof text !== "string") continue;
-      if (text.length >= timelineTextLimit)
-        gap(
-          `时间线记录 ${item.id} 的文字只保留末尾 ${timelineTextLimit} 个字符，完整内容以 events 为准`,
-        );
-      if (item.kind === "assistant" && text)
-        finalReply = { attemptId, text, stopReason: record(item.detail).stopReason };
+      const reply = item.detail === undefined ? undefined : record(item.detail).text;
+      if (typeof reply !== "string") continue;
+      if (reply.length >= timelineTextLimit)
+        gap(text.truncatedTimeline(String(item.id), timelineTextLimit));
+      if (item.kind === "assistant" && reply)
+        finalReply = { attemptId, text: reply, stopReason: record(item.detail).stopReason };
     }
     const events = await pages(read, operations.events, path, { attemptId }, gap);
     const missing = missingEventCount(events);
-    if (missing > 0) gap(`内部轨迹缺少 ${missing} 条事件（序号不连续，写入时丢失或已过期）`);
+    if (missing > 0) gap(text.missingInternalEvents(missing));
     attempts.push({ ...attempt, timeline, events });
   }
-  if (!attempts.length) gaps.push("运行还没有 Attempt");
-  if (!finalReply) gaps.push("没有取得最终回复");
+  if (!attempts.length) gaps.push(text.noAttempts);
+  if (!finalReply) gaps.push(text.noFinalReply);
   else if (finalReply.stopReason !== undefined && finalReply.stopReason !== "stop")
-    gaps.push(`最后一段回复未正常结束（stopReason：${String(finalReply.stopReason)}）`);
+    gaps.push(text.unfinishedReply(String(finalReply.stopReason)));
   return { run, input: run.userInput ?? null, finalReply, attempts };
 }
 
@@ -196,10 +190,11 @@ async function collectCase(
   path: { suiteId: string; batchId: string; caseId: string },
   gaps: string[],
 ) {
+  const text = messages().trace;
   const detail = await read("getEvaluationBatchCase", path);
-  if (detail.contentAccess !== true) gaps.push("当前凭据无权读取这条用例的正文");
+  if (detail.contentAccess !== true) gaps.push(text.caseNoContentAccess);
   if (detail.run === undefined) {
-    gaps.push("这条用例还没有运行记录");
+    gaps.push(text.caseNoRun);
     return { case: detail, attempts: [], runTrace: null };
   }
   const run = record(detail.run);
@@ -210,8 +205,8 @@ async function collectCase(
   const argumentImpact =
     Array.isArray(assertions) &&
     !list(assertions).some((assertion) => assertion.kind === "tool_called_args")
-      ? "本用例的断言无需工具参数。"
-      : "参数缺口只影响工具参数断言的判定和复核，具体判定见断言结果。";
+      ? text.caseNeedsNoArguments
+      : text.caseArgumentImpact;
   const attempts = [];
   for (const attempt of list(run.attempts)) {
     const attemptId = String(attempt.attemptId);
@@ -220,12 +215,12 @@ async function collectCase(
       "getEvaluationCaseTrajectory",
       path,
       { attemptId, limit: 100 },
-      (reason) => gaps.push(`Attempt ${attemptId}：${reason}`),
+      (reason) => gaps.push(text.attempt(attemptId, reason)),
       argumentImpact,
     );
     attempts.push({ ...attempt, events });
   }
-  if (!attempts.length) gaps.push("这条用例还没有 Attempt");
+  if (!attempts.length) gaps.push(text.caseNoAttempts);
   // 运行接口另有按空间的正文授权；取不到时保留评测视图并写明缺口。
   let runTrace = null;
   const runGaps: string[] = [];
@@ -240,7 +235,7 @@ async function collectCase(
   } catch (error) {
     const status = (error as { status?: number }).status;
     if (status !== 403 && status !== 404) throw error;
-    gaps.push("当前凭据不能读取这条运行的内部轨迹，文件只含评测视图的轨迹");
+    gaps.push(text.caseNoRunTrace);
   }
   return { case: detail, attempts, runTrace };
 }
@@ -257,7 +252,7 @@ export async function collectTrace(
       ? await collectCase(read, client, path as Parameters<typeof collectCase>[2], gaps)
       : await collectRun(read, source, path as Parameters<typeof collectRun>[2], gaps);
   return {
-    notice: "本文件可能包含终端用户的真实对话内容。读取已按后台权限审计。",
+    notice: messages().trace.notice,
     source,
     complete: gaps.length === 0,
     gaps,

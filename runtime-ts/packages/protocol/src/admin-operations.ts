@@ -24,7 +24,13 @@ import {
   CliUserAppBindingRequestSchema,
   SaveUserAppFeatureSettingsRequestSchema,
 } from "./user-app.js";
-import { allowedValuesMessage, declaredFields, unknownFieldMessage } from "./validation-hints.js";
+import {
+  allowedValuesMessage,
+  declaredFields,
+  type FieldWording,
+  unknownFieldMessage,
+  zhFieldWording,
+} from "./validation-hints.js";
 
 const control = "/v1/admin/control";
 const agents = `${control}/agent-definitions`;
@@ -241,8 +247,12 @@ export function validateAdminCliInput(operationId: keyof typeof adminOperations,
 }
 
 /** 本地校验失败时给出字段路径和原因，不回显字段值。 */
-export function adminCliInputErrors(operationId: keyof typeof adminOperations, input: unknown) {
-  if (operationId === "updateEvaluationCases") return evaluationCaseInputErrors(input);
+export function adminCliInputErrors(
+  operationId: keyof typeof adminOperations,
+  input: unknown,
+  wording: FieldWording = zhFieldWording,
+) {
+  if (operationId === "updateEvaluationCases") return evaluationCaseInputErrors(input, wording);
   if (validateAdminCliInput(operationId, input)) return [];
   const schema = cliInputSchemas[operationId as keyof typeof cliInputSchemas];
   const fields = new Map<string, { path: string; code: string; message: string }>();
@@ -258,10 +268,11 @@ export function adminCliInputErrors(operationId: keyof typeof adminOperations, i
         ? unknownFieldMessage(
             error.path.slice(slash + 1),
             declaredFields(schema, error.path.slice(0, slash)),
+            wording,
           )
         : missing
-          ? "缺少必填项"
-          : (allowedValuesMessage(schema, error.path) ?? "字段值无效"),
+          ? wording.missing
+          : (allowedValuesMessage(schema, error.path, wording) ?? wording.invalidValue),
     });
     if (fields.size === 30) break;
   }

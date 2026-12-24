@@ -94,6 +94,7 @@ export const optionalEnvironmentKeys = Object.freeze([
   "HOOX_URL",
   "HOOX_TOKEN",
   "HOOX_CREDENTIAL_DIR",
+  "HOOX_LANG",
   "HOOX_BUILD_VERSION",
   "HOOX_BUILD_SHA",
   "HOOX_BUILD_TIME",

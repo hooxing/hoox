@@ -3,7 +3,12 @@ import {
   EvaluationCasesUpdateSchema,
   EvaluationRedesignAssertionSchema,
 } from "./admin-evaluation-redesign.js";
-import { declaredFields, unknownFieldMessage } from "./validation-hints.js";
+import {
+  declaredFields,
+  type FieldWording,
+  unknownFieldMessage,
+  zhFieldWording,
+} from "./validation-hints.js";
 
 type FieldIssue = { path: string; code: string; message: string };
 
@@ -25,7 +30,7 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function assertionIssues(assertions: unknown[], base: string): FieldIssue[] {
+function assertionIssues(assertions: unknown[], base: string, wording: FieldWording): FieldIssue[] {
   const issues: FieldIssue[] = [];
   const branches = EvaluationRedesignAssertionSchema.anyOf;
   for (const [index, value] of assertions.entries()) {
@@ -33,7 +38,7 @@ function assertionIssues(assertions: unknown[], base: string): FieldIssue[] {
     const path = `${base}/${index}`;
     const assertion = object(value);
     if (!assertion) {
-      issues.push({ path, code: "INVALID_VALUE", message: "断言须为 JSON 对象" });
+      issues.push({ path, code: "INVALID_VALUE", message: wording.assertionNotObject });
       continue;
     }
     const branch = branches.find((item) => item.properties.kind.const === assertion.kind);
@@ -41,7 +46,7 @@ function assertionIssues(assertions: unknown[], base: string): FieldIssue[] {
       issues.push({
         path: `${path}/kind`,
         code: "INVALID_VALUE",
-        message: `可用断言类型：${branches.map((item) => item.properties.kind.const).join("、")}`,
+        message: wording.assertionKinds(branches.map((item) => item.properties.kind.const)),
       });
       continue;
     }
@@ -55,12 +60,12 @@ function assertionIssues(assertions: unknown[], base: string): FieldIssue[] {
         path: path + error.path,
         code: required ? "REQUIRED" : unknown ? "UNKNOWN_FIELD" : "INVALID_VALUE",
         message: unknown
-          ? unknownFieldMessage(error.path.slice(1), Object.keys(branch.properties))
+          ? unknownFieldMessage(error.path.slice(1), Object.keys(branch.properties), wording)
           : error.path === "/minimumScore"
-            ? "model_score 的 minimumScore 须为 0–1 的数字"
+            ? wording.minimumScore
             : required
-              ? "缺少必填项"
-              : "字段值无效",
+              ? wording.missing
+              : wording.invalidValue,
       });
       if (issues.length >= 30) break;
     }
@@ -68,7 +73,10 @@ function assertionIssues(assertions: unknown[], base: string): FieldIssue[] {
   return issues;
 }
 
-export function evaluationCaseInputErrors(input: unknown): FieldIssue[] {
+export function evaluationCaseInputErrors(
+  input: unknown,
+  wording: FieldWording = zhFieldWording,
+): FieldIssue[] {
   const operations = object(input)?.operations;
   if (!Array.isArray(operations)) return [];
   const issues: FieldIssue[] = [];
@@ -83,7 +91,7 @@ export function evaluationCaseInputErrors(input: unknown): FieldIssue[] {
       issues.push({
         path: `${base}/op`,
         code: "INVALID_VALUE",
-        message: `字段值无效，${alias ? `是否想用 ${alias}；` : ""}可用取值：add、update、retire`,
+        message: wording.unknownOperation(alias),
       });
       continue;
     }
@@ -94,12 +102,12 @@ export function evaluationCaseInputErrors(input: unknown): FieldIssue[] {
         code: "UNKNOWN_FIELD",
         message:
           op === "update" && !("changes" in operation)
-            ? "包含未声明的字段，update 要改的字段放在 changes 里"
-            : unknownFieldMessage(key, ["op", ...expected]),
+            ? wording.updateFieldsInChanges
+            : unknownFieldMessage(key, ["op", ...expected], wording),
       });
     for (const key of expected)
       if (!(key in operation))
-        issues.push({ path: `${base}/${key}`, code: "REQUIRED", message: "缺少必填项" });
+        issues.push({ path: `${base}/${key}`, code: "REQUIRED", message: wording.missing });
     const nestedKey = op === "add" ? "value" : "changes";
     const nested = object(operation[nestedKey]);
     if (!expected.includes(nestedKey) || !nested) continue;
@@ -109,10 +117,12 @@ export function evaluationCaseInputErrors(input: unknown): FieldIssue[] {
         issues.push({
           path: `${base}/${nestedKey}/${key}`,
           code: "UNKNOWN_FIELD",
-          message: unknownFieldMessage(key, known),
+          message: unknownFieldMessage(key, known, wording),
         });
     if (Array.isArray(nested.assertions))
-      issues.push(...assertionIssues(nested.assertions, `${base}/${nestedKey}/assertions`));
+      issues.push(
+        ...assertionIssues(nested.assertions, `${base}/${nestedKey}/assertions`, wording),
+      );
   }
   return issues.slice(0, 30);
 }

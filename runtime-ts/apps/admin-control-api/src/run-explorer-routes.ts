@@ -29,7 +29,10 @@ const RunListQuerySchema = Type.Object(
     createdTo: Type.Optional(TimestampSchema),
     agentDefinitionId: Type.Optional(IdentifierSchema),
     agentRevisionId: Type.Optional(IdentifierSchema),
-    origin: Type.Optional(Type.Union(RUN_EXPLORER_ORIGINS.map((value) => Type.Literal(value)))),
+    origin: Type.Optional(
+      Type.Union([...RUN_EXPLORER_ORIGINS, "formal" as const].map((value) => Type.Literal(value))),
+    ),
+    excludeArchived: Type.Optional(Type.Boolean()),
     search: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, default: 50 })),
@@ -160,6 +163,7 @@ const RunPageEnvelope = envelope(
       items: Type.Array(RunSummarySchema),
       nextCursor: Type.Optional(Type.String()),
       contentAccess: Type.Boolean(),
+      archivedHidden: Type.Optional(Type.Boolean()),
       qualityCoverage: Type.Optional(
         Type.Object(
           {

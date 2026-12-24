@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  type CliRunAccess,
   type ControlOperatorRole,
   type EvaluationEvidence,
   RUN_EXPLORER_ORIGINS,
@@ -207,6 +208,87 @@ function summary(row: DirectoryRow): RunExplorerSummary {
 const screeningDetailJoin = `LEFT JOIN LATERAL (SELECT state,machine,review FROM run_screening_results result
   WHERE result.tenant_id=admin_run_directory.tenant_id AND result.run_id=admin_run_directory.run_id) screening ON true`;
 
+function archivedThread(run: string): string {
+  return `EXISTS (SELECT 1 FROM admin_run_archived_threads archived
+    WHERE archived.tenant_id=${run}.tenant_id AND archived.thread_id=${run}.thread_id)`;
+}
+
+/** 运行列表与“是否有归档记录被隐藏”共用的范围；参数顺序见 listValues。 */
+function listScope(
+  source: string,
+  cliRunAccess: CliRunAccess | undefined,
+  archived: boolean | undefined,
+): string {
+  return `FROM ${source}
+           LEFT JOIN (SELECT tenant_id,run_id,status AS screening_status,category,label,source,confidence,metric_flags
+               FROM admin_run_screening_list) screening USING (tenant_id,run_id)
+          WHERE ($1::text IS NULL OR tenant_id=$1)
+            AND ($2::text IS NULL OR status=$2)
+            AND ($3::timestamptz IS NULL OR created_at>=$3)
+            AND ($4::timestamptz IS NULL OR created_at<=$4)
+            AND ($5::text IS NULL OR agent_definition_id=$5)
+            AND ($6::text IS NULL OR agent_revision_id=$6)
+            AND ($7::text IS NULL OR origin=$7 OR ($7='formal' AND origin IN ('normal','api')))
+            AND ($8::text IS NULL OR thread_title ILIKE '%'||$8||'%' OR user_input ILIKE '%'||$8||'%')
+            AND ($9::timestamptz IS NULL
+                 OR (created_at,tenant_id,run_id) < ($9::timestamptz,$10::text,$11::text))
+            AND ($13::text IS NULL OR CASE WHEN $13='has_issue'
+                 THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$13 END)
+            AND ($14::text IS NULL OR screening.label=$14)
+            AND ($15::text IS NULL OR COALESCE(screening.screening_status,'not_screened')=$15)
+            AND ($16::text IS NULL OR $16=ANY(screening.metric_flags))
+            ${archived === undefined ? "" : `AND ${archived ? "" : "NOT "}${archivedThread("admin_run_directory")}`}
+            ${cliRunAccessPredicate(cliRunAccess, "admin_run_directory.tenant_id", "admin_run_directory.run_id")}`;
+}
+
+function listValues(
+  input: Parameters<RunExplorerRepository["listRuns"]>[0],
+  after: Parameters<RunExplorerRepository["listRuns"]>[0]["after"],
+  limit: number,
+) {
+  return [
+    input.tenantId ?? null,
+    input.status ?? null,
+    input.createdFrom ?? null,
+    input.createdTo ?? null,
+    input.agentDefinitionId ?? null,
+    input.agentRevisionId ?? null,
+    input.origin ?? null,
+    input.search ?? null,
+    after?.createdAt ?? null,
+    after?.tenantId ?? null,
+    after?.runId ?? null,
+    limit,
+    input.screeningCategory ?? null,
+    input.screeningLabel ?? null,
+    input.screeningStatus ?? null,
+    input.screeningMetric ?? null,
+  ];
+}
+
+async function bindScreeningScope(
+  client: PoolClient,
+  input: Parameters<RunExplorerRepository["listRuns"]>[0],
+  aggregate: "quality_coverage" | "archived_hidden",
+) {
+  await client.query(
+    `WITH access AS (
+      INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
+      VALUES($1,$2,$3,'*',$4::jsonb) RETURNING audit_id
+    ) SELECT set_config('app.run_content_audit_id',audit_id,true) FROM access`,
+    [
+      randomUUID(),
+      input.actorUserId,
+      input.tenantId ?? "*",
+      JSON.stringify({
+        ...input.audit?.querySummary,
+        type: "run_list_screening_scope",
+        aggregate,
+      }),
+    ],
+  );
+}
+
 function mapEvent(row: EventRow): RunExplorerEventRow {
   return Object.freeze({
     attemptId: row.attempt_id,
@@ -255,45 +337,10 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
         `SELECT ${directoryColumns},CASE WHEN screening.screening_status IS NOT NULL THEN
              jsonb_strip_nulls(jsonb_build_object('status',screening.screening_status,'category',screening.category,
                'label',screening.label,'source',screening.source,'confidence',screening.confidence)) END AS screening_summary
-           FROM ${directorySource}
-           LEFT JOIN (SELECT tenant_id,run_id,status AS screening_status,category,label,source,confidence,metric_flags
-               FROM admin_run_screening_list) screening USING (tenant_id,run_id)
-          WHERE ($1::text IS NULL OR tenant_id=$1)
-            AND ($2::text IS NULL OR status=$2)
-            AND ($3::timestamptz IS NULL OR created_at>=$3)
-            AND ($4::timestamptz IS NULL OR created_at<=$4)
-            AND ($5::text IS NULL OR agent_definition_id=$5)
-            AND ($6::text IS NULL OR agent_revision_id=$6)
-            AND ($7::text IS NULL OR origin=$7)
-            AND ($8::text IS NULL OR thread_title ILIKE '%'||$8||'%' OR user_input ILIKE '%'||$8||'%')
-            AND ($9::timestamptz IS NULL
-                 OR (created_at,tenant_id,run_id) < ($9::timestamptz,$10::text,$11::text))
-            AND ($13::text IS NULL OR CASE WHEN $13='has_issue'
-                 THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$13 END)
-            AND ($14::text IS NULL OR screening.label=$14)
-            AND ($15::text IS NULL OR COALESCE(screening.screening_status,'not_screened')=$15)
-            AND ($16::text IS NULL OR $16=ANY(screening.metric_flags))
-            ${cliRunAccessPredicate(input.cliRunAccess, "admin_run_directory.tenant_id", "admin_run_directory.run_id")}
+           ${listScope(directorySource, input.cliRunAccess, input.excludeArchived ? false : undefined)}
           ORDER BY created_at DESC,tenant_id DESC,run_id DESC
           LIMIT $12`,
-        [
-          input.tenantId ?? null,
-          input.status ?? null,
-          input.createdFrom ?? null,
-          input.createdTo ?? null,
-          input.agentDefinitionId ?? null,
-          input.agentRevisionId ?? null,
-          input.origin ?? null,
-          input.search ?? null,
-          input.after?.createdAt ?? null,
-          input.after?.tenantId ?? null,
-          input.after?.runId ?? null,
-          input.limit,
-          input.screeningCategory ?? null,
-          input.screeningLabel ?? null,
-          input.screeningStatus ?? null,
-          input.screeningMetric ?? null,
-        ],
+        listValues(input, input.after, input.limit),
       );
       if (input.audit !== undefined) {
         await client.query(
@@ -321,26 +368,36 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
     }
   }
 
+  async hasArchivedRuns(input: Parameters<RunExplorerRepository["listRuns"]>[0]) {
+    try {
+      return await withTransaction(this.pool, async (client) => {
+        await client.query("SELECT set_config('app.user_id',$1,true)", [input.actorUserId]);
+        await setCliRunAccess(client, input.cliRunAccess);
+        // 筛查摘要视图只对带审计范围的事务返回行，按筛查条件判断时需要同样绑定。
+        if (
+          input.screeningCategory ||
+          input.screeningLabel ||
+          input.screeningStatus ||
+          input.screeningMetric
+        )
+          await bindScreeningScope(client, input, "archived_hidden");
+        const { rows } = await client.query<{ present: boolean }>(
+          `SELECT EXISTS(SELECT 1 ${listScope("admin_run_directory", input.cliRunAccess, true)}
+             LIMIT $12) AS present`,
+          listValues(input, undefined, 1),
+        );
+        return rows[0]?.present === true;
+      });
+    } catch (error) {
+      throw mapPersistenceError(error, "读取 Run 列表");
+    }
+  }
+
   async readQualityCoverage(input: Parameters<RunExplorerRepository["listRuns"]>[0]) {
     return withTransaction(this.pool, async (client) => {
       await client.query(`SELECT set_config('app.user_id',$1,true)`, [input.actorUserId]);
       await setCliRunAccess(client, input.cliRunAccess);
-      await client.query(
-        `WITH access AS (
-          INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary)
-          VALUES($1,$2,$3,'*',$4::jsonb) RETURNING audit_id
-        ) SELECT set_config('app.run_content_audit_id',audit_id,true) FROM access`,
-        [
-          randomUUID(),
-          input.actorUserId,
-          input.tenantId ?? "*",
-          JSON.stringify({
-            ...input.audit?.querySummary,
-            type: "run_list_screening_scope",
-            aggregate: "quality_coverage",
-          }),
-        ],
-      );
+      await bindScreeningScope(client, input, "quality_coverage");
       const { rows } = await client.query<{ judged: number; unjudged: number }>(
         `SELECT count(*) FILTER (WHERE COALESCE($12=ANY(screening.judged_flags),false))::int AS judged,
            count(*) FILTER (WHERE NOT COALESCE($12=ANY(screening.judged_flags),false))::int AS unjudged
@@ -353,12 +410,13 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           AND ($4::timestamptz IS NULL OR directory.created_at<=$4)
           AND ($5::text IS NULL OR directory.agent_definition_id=$5)
           AND ($6::text IS NULL OR directory.agent_revision_id=$6)
-          AND ($7::text IS NULL OR directory.origin=$7)
+          AND ($7::text IS NULL OR directory.origin=$7 OR $7='formal')
           AND ($8::text IS NULL OR directory.thread_title ILIKE '%'||$8||'%' OR directory.user_input ILIKE '%'||$8||'%')
           AND ($9::text IS NULL OR CASE WHEN $9='has_issue'
              THEN screening.category NOT IN ('no_issue','insufficient_evidence') ELSE screening.category=$9 END)
           AND ($10::text IS NULL OR screening.label=$10)
           AND ($11::text IS NULL OR COALESCE(screening.status,'not_screened')=$11)
+          ${input.excludeArchived ? `AND NOT ${archivedThread("directory")}` : ""}
           ${cliRunAccessPredicate(input.cliRunAccess, "directory.tenant_id", "directory.run_id")}`,
         [
           input.tenantId ?? null,

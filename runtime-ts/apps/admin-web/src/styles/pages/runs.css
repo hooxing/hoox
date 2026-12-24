@@ -402,6 +402,13 @@
   white-space: nowrap;
 }
 
+.screening-form-hint.run-scope-hint {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  margin: 10px 0 12px;
+}
+
 .run-filters-extra {
   display: flex;
   flex-wrap: wrap;

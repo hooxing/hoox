@@ -41,6 +41,9 @@ export function controlCapabilities(role: OperatorRole | undefined): readonly Co
   return role === undefined ? [] : capabilityMatrix[role];
 }
 
+/** `formal` 表示正式运行，即用户端与 API 两类来源。 */
+export type RunExplorerOriginFilter = RunExplorerOrigin | "formal";
+
 export interface RunExplorerQuery extends RunScreeningFilters {
   readonly tenantId?: string;
   readonly status?: RunExplorerStatus;
@@ -48,7 +51,9 @@ export interface RunExplorerQuery extends RunScreeningFilters {
   readonly createdTo?: string;
   readonly agentDefinitionId?: string;
   readonly agentRevisionId?: string;
-  readonly origin?: RunExplorerOrigin;
+  readonly origin?: RunExplorerOriginFilter;
+  /** 不列出已归档任务的运行；缺省时列出全部。 */
+  readonly excludeArchived?: boolean;
   readonly search?: string;
   readonly cursor?: string;
   readonly limit?: number;
@@ -129,6 +134,8 @@ export interface RunExplorerPage {
   readonly items: readonly RunExplorerSummary[];
   readonly nextCursor?: string;
   readonly contentAccess: boolean;
+  /** 仅首页返回：当前条件下有已归档任务的运行未列出。 */
+  readonly archivedHidden?: boolean;
   readonly qualityCoverage?: { readonly judged: number; readonly unjudged: number };
 }
 
@@ -180,7 +187,8 @@ export interface RunExplorerRepository {
       readonly createdTo?: string;
       readonly agentDefinitionId?: string;
       readonly agentRevisionId?: string;
-      readonly origin?: RunExplorerOrigin;
+      readonly origin?: RunExplorerOriginFilter;
+      readonly excludeArchived?: boolean;
       readonly search?: string;
       readonly after?: RunExplorerCursor;
       readonly limit: number;
@@ -193,6 +201,8 @@ export interface RunExplorerRepository {
   readQualityCoverage?(
     input: Parameters<RunExplorerRepository["listRuns"]>[0],
   ): Promise<NonNullable<RunExplorerPage["qualityCoverage"]>>;
+  /** 相同筛选条件下是否存在已归档任务的运行。 */
+  hasArchivedRuns?(input: Parameters<RunExplorerRepository["listRuns"]>[0]): Promise<boolean>;
   getRun(input: {
     readonly actorUserId: string;
     readonly tenantId: string;
@@ -387,7 +397,11 @@ export class RunExplorerService {
       throw new TypeError("Run 条数无效");
     if (query.status !== undefined && !RUN_EXPLORER_STATUSES.includes(query.status))
       throw new TypeError("Run 状态无效");
-    if (query.origin !== undefined && !RUN_EXPLORER_ORIGINS.includes(query.origin))
+    if (
+      query.origin !== undefined &&
+      query.origin !== "formal" &&
+      !RUN_EXPLORER_ORIGINS.includes(query.origin)
+    )
       throw new TypeError("Run 来源无效");
     const createdFrom = isoTimestamp(query.createdFrom, "开始时间");
     const createdTo = isoTimestamp(query.createdTo, "结束时间");
@@ -418,6 +432,7 @@ export class RunExplorerService {
       ...(agentDefinitionId === undefined ? {} : { agentDefinitionId }),
       ...(agentRevisionId === undefined ? {} : { agentRevisionId }),
       ...(query.origin === undefined ? {} : { origin: query.origin }),
+      ...(query.excludeArchived ? { excludeArchived: true } : {}),
       ...(search === undefined || search.length === 0 ? {} : { search }),
       ...(screeningCategory === undefined ? {} : { screeningCategory }),
       ...(screeningLabel === undefined ? {} : { screeningLabel }),
@@ -438,6 +453,7 @@ export class RunExplorerService {
                 agentDefinitionId: agentDefinitionId ?? null,
                 agentRevisionId: agentRevisionId ?? null,
                 origin: query.origin ?? null,
+                ...(query.excludeArchived ? { excludeArchived: true } : {}),
                 ...(screeningCategory === undefined ? {} : { screeningCategory }),
                 ...(screeningLabel === undefined ? {} : { screeningLabel }),
                 ...(screeningStatus === undefined ? {} : { screeningStatus }),
@@ -454,6 +470,10 @@ export class RunExplorerService {
       rows.length === 0 && screeningMetric && auditId && !query.cursor
         ? await this.repository.readQualityCoverage?.(input)
         : undefined;
+    const archivedHidden =
+      query.excludeArchived && !query.cursor
+        ? await this.repository.hasArchivedRuns?.(input)
+        : false;
     const items = rows
       .slice(0, limit)
       .map((run) => (capabilities.includes("run_content.read") ? run : redactRunInput(run)));
@@ -471,6 +491,7 @@ export class RunExplorerService {
         : {}),
       contentAccess: capabilities.includes("run_content.read"),
       ...(qualityCoverage ? { qualityCoverage } : {}),
+      ...(archivedHidden ? { archivedHidden: true } : {}),
     });
   }
 

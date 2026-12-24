@@ -3,10 +3,34 @@ import {
   RunScreeningLabelSchema,
   RunScreeningStatusSchema,
 } from "@hoox/protocol";
-import { type RunListFilters, runOrigins, runStatuses } from "./run-explorer-api.js";
+import {
+  type RunListFilters,
+  type RunOrigin,
+  runOrigins,
+  runStatuses,
+} from "./run-explorer-api.js";
 
 export const timePresets = ["all", "24h", "7d", "30d", "custom"] as const;
 export type TimePreset = (typeof timePresets)[number];
+
+/** 列表页的条件：来源缺省只看正式运行，`all` 为全部来源；已归档对话的运行缺省不显示。 */
+export type RunViewFilters = Omit<RunListFilters, "origin" | "excludeArchived"> & {
+  readonly origin?: RunOrigin | "all";
+  readonly showArchived?: boolean;
+};
+
+/** 把页面条件换成接口条件；接口缺省值是全部来源、包含归档。 */
+export function toRunListFilters({
+  origin,
+  showArchived,
+  ...filters
+}: RunViewFilters): RunListFilters {
+  return {
+    ...filters,
+    ...(origin === "all" ? {} : { origin: origin ?? "formal" }),
+    ...(showArchived ? {} : { excludeArchived: true }),
+  };
+}
 
 // 与服务端的 ID 约束一致：邮箱、姓名、空格都不匹配，不会留在网址里。
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
@@ -29,6 +53,7 @@ const urlKeys = [
   "agentDefinitionId",
   "agentRevisionId",
   "origin",
+  "showArchived",
   "status",
   "range",
   "createdFrom",
@@ -60,7 +85,8 @@ export function readRunFilterParams(search: string) {
     tenantId: id("tenantId"),
     agentDefinitionId: id("agentDefinitionId"),
     agentRevisionId: id("agentRevisionId"),
-    origin: oneOf("origin", runOrigins),
+    origin: oneOf("origin", [...runOrigins, "all" as const]),
+    showArchived: params.get("showArchived") === "true" ? true : undefined,
     status: oneOf("status", runStatuses),
     ...(range === "custom" ? { createdFrom, createdTo } : {}),
     screeningCategory: oneOf("screeningCategory", screeningCategories),
@@ -70,14 +96,14 @@ export function readRunFilterParams(search: string) {
   };
   const filters = Object.fromEntries(
     Object.entries(values).filter(([, value]) => value !== undefined),
-  ) as RunListFilters;
+  ) as RunViewFilters;
   return { filters, range };
 }
 
 /** 按已查询的条件改写网址参数，保留与筛选无关的参数。 */
 export function writeRunFilterParams(
   current: string,
-  filters: RunListFilters,
+  filters: RunViewFilters,
   range: TimePreset,
 ): string {
   const params = new URLSearchParams(current);
@@ -87,7 +113,7 @@ export function writeRunFilterParams(
     // 相对时间只记预设名，刷新后仍按当前时刻计算。
     if (key === "range" || (relative && (key === "createdFrom" || key === "createdTo"))) continue;
     const value = filters[key];
-    if (value !== undefined) params.set(key, value);
+    if (value !== undefined) params.set(key, String(value));
   }
   if (relative) params.set("range", range);
   // 手工输入框里的值同样要过一遍读取校验，才能进网址。

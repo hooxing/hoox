@@ -48,6 +48,8 @@ export function isSafeDisplayText(text: string): boolean {
 const cellFormula = /(?<![A-Za-z0-9])\$?[A-Z]{1,3}\$?\d{1,5}\s*=|=\s*[A-Z]{2,}\(/u;
 const openingQuote = /^[（(【[]?\s*["'“‘「『]/u;
 const chineseEnd = /[。！？；][”’"'）)】」』]*$/u;
+// 以分号收尾的是并列分句里的一截，单独显示不成话。
+const sentenceEnd = /[。！？][”’"'）)】」』]*$/u;
 // 整句是一段带分句的引文：照抄的条款、正文句子，保留。省略号结尾的是截断的草稿。
 const quotedClause = /^["'“‘「『][^"“”「」『』]*，[^"“”「」『』]*(?<!\.\.|…)["'”’」』][.;]?$/u;
 
@@ -81,7 +83,7 @@ function isUnbalanced(text: string): boolean {
 
 /** 思考里的中文只认完整陈述句：以句末标点收尾、以汉字为主，不是提纲、数据、算式、自问或半截引文。 */
 function isThoughtSentence(text: string): boolean {
-  if (!chineseEnd.test(text) || isUnbalanced(text)) return false;
+  if (!sentenceEnd.test(text) || isUnbalanced(text)) return false;
   if ([notation, labelled, aside].some((pattern) => pattern.test(text))) return false;
   // 标准号、日期和英文名称按一个字计。
   const visible = text.replace(/[A-Za-z0-9./-]+/gu, "a").replace(/\s/gu, "");
@@ -218,17 +220,33 @@ export type TickerLine = {
   readonly note?: string;
 };
 
-/** 清单里正在做的步骤；它完成后、下一步开始前没有当前步骤。 */
-function currentTodo(turn: readonly ConversationBlock[]): string | undefined {
+const producing = new Set<ToolAction>(["command", "create", "write", "edit", "deliver"]);
+
+/**
+ * 清单里正在做的步骤；它完成后、下一步开始前没有当前步骤。
+ * 模型可能做完几步才更新一次清单：之后执行过命令或写过文件、又写了节点时，
+ * 清单里的步骤多半已经过时（outdated），不再采用。只查过资料的不算。
+ */
+function currentTodo(turn: readonly ConversationBlock[]): {
+  readonly text?: string;
+  readonly outdated: boolean;
+} {
   const index = turn.findLastIndex((block) => block.type === "signal" && block.signal === "todo");
   const todo = turn[index];
-  if (todo?.type !== "signal") return undefined;
-  const done = turn
-    .slice(index + 1)
-    .some(
+  if (todo?.type !== "signal") return { outdated: false };
+  const since = turn.slice(index + 1);
+  if (
+    since.some(
       (block) => block.type === "signal" && block.signal === "todoDone" && block.text === todo.text,
-    );
-  return done ? undefined : todo.text;
+    )
+  )
+    return { outdated: false };
+  const produced = since.findIndex(
+    (block) => block.type === "tool" && block.status === "completed" && producing.has(block.action),
+  );
+  const outdated =
+    produced >= 0 && since.slice(produced + 1).some((block) => block.type === "milestone");
+  return outdated ? { outdated } : { text: todo.text, outdated };
 }
 
 /** 等待时补充已经发生的事实：清单当前步骤，没有清单时是最近做完的一次操作。 */
@@ -242,9 +260,11 @@ function waitingNote(
     !internalTalk.some((pattern) => pattern.test(text)) &&
     sentenceLanguage(text) === locale;
   const todo = currentTodo(turn);
-  if (todo !== undefined && showable(todo)) return todo.slice(0, SENTENCE_LIMIT);
+  if (todo.text !== undefined && showable(todo.text)) return todo.text.slice(0, SENTENCE_LIMIT);
   for (let index = turn.length - 1; index >= 0; index -= 1) {
     const block = turn[index];
+    // 清单没跟上时，节点之前的操作也已经被节点概括，再往前说只会更旧。
+    if (block?.type === "milestone" && todo.outdated) return undefined;
     if (block?.type !== "tool" || block.status !== "completed") continue;
     if (block.action === "search" || block.action === "fetch")
       return t("tickerLastStep", t("tickerWeb"));

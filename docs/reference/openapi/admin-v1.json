@@ -5701,7 +5701,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_c015bee356b165d0"
+                "$ref": "#/components/schemas/Schema_44ea740aba1b98c6"
               }
             }
           }
@@ -5724,7 +5724,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_1fba6a805ba76246"
+                      "$ref": "#/components/schemas/Schema_673ee259445f3423"
                     }
                   }
                 }
@@ -6403,7 +6403,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_c015bee356b165d0"
+                "$ref": "#/components/schemas/Schema_44ea740aba1b98c6"
               }
             }
           }
@@ -6426,7 +6426,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_1fba6a805ba76246"
+                      "$ref": "#/components/schemas/Schema_673ee259445f3423"
                     }
                   }
                 }
@@ -14758,7 +14758,7 @@
           }
         }
       },
-      "Schema_1fba6a805ba76246": {
+      "Schema_673ee259445f3423": {
         "additionalProperties": false,
         "type": "object",
         "required": ["items", "contentAccess"],
@@ -14773,6 +14773,9 @@
             "type": "string"
           },
           "contentAccess": {
+            "type": "boolean"
+          },
+          "archivedHidden": {
             "type": "boolean"
           },
           "qualityCoverage": {
@@ -14792,7 +14795,7 @@
           }
         }
       },
-      "Schema_c015bee356b165d0": {
+      "Schema_44ea740aba1b98c6": {
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -14863,8 +14866,15 @@
               {
                 "const": "api",
                 "type": "string"
+              },
+              {
+                "const": "formal",
+                "type": "string"
               }
             ]
+          },
+          "excludeArchived": {
+            "type": "boolean"
           },
           "search": {
             "minLength": 1,

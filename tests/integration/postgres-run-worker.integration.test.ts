@@ -3912,6 +3912,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
     // 与生产一致：Worker 确认中断后立即巡检，让同一 Run 重新排队由新 Attempt 接手。
     await workerTenantAssignments.reconcileInterruptedTenant(target.tenantScope.tenantId);
+    // 内部错误的重试带退避，直接把投递置为到期。
+    await admin.query(
+      `UPDATE "${schema}".run_dispatch_outbox SET next_attempt_at=clock_timestamp() WHERE tenant_id=$1 AND state='ready'`,
+      [target.tenantScope.tenantId],
+    );
     await expect(execute("fork-third-retry")).resolves.toEqual({ outcome: "succeeded" });
     expect(requests).toHaveLength(5);
     expect(requests[4]).toContain("复制前的第一版稿件");

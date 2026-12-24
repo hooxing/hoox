@@ -3412,12 +3412,12 @@ export const en = {
   screeningRepreview: "Preview again",
   screeningLimitInvalid: "Enter a whole number of 1 or more.",
   screeningBatchLimitReason:
-    "A batch is limited to {1} runs because starting it pins every run and its evidence settings in one transaction. Narrow the time window and screen in several batches.",
+    "A batch is limited to {1} runs. Narrow the time window and screen in several batches.",
   screeningEstimateSpaces: "Workspaces",
   screeningLimitExceedsMatched:
     "You asked for {1}, more than the {2} matching runs, so only those are counted.",
   screeningKeyGoogleNotice:
-    "This key is shared by every workspace. With screening on, real conversations from all user workspaces are sent to Google.",
+    "This key is shared by every workspace. During screening, real conversations in the selected scope are sent to Google, which may include conversations from all user workspaces.",
   screeningAutoLegacyScope:
     "Automatic screening currently covers only the workspaces where it was on before the upgrade. Changing the switch or agent scope extends it to all workspaces.",
   screeningAutoLegacyPill: "Previously enabled workspaces only",
@@ -3439,7 +3439,7 @@ export const en = {
   screeningTrendLastDays: "Last {1} days",
   screeningTrendOrigin: "Run source",
   screeningTrendAllOrigins: "All sources",
-  screeningTrendNormalOrigin: "Workspace",
+  screeningTrendNormalOrigin: "User app",
   screeningTrendApiOrigin: "API",
   screeningTrendCompletion: "Completion rate",
   screeningTrendAbstention: "Completion abstention",

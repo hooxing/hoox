@@ -2373,7 +2373,7 @@ export const zhCN = {
   noPriceConfigured: "未配置单价",
   statsTime: "统计时间",
   source: "来源",
-  sourceUserApp: "工作台",
+  sourceUserApp: "用户端",
   failureAndUnknownRate: "失败率 / 结果未知率",
   toolFailureRate: "工具失败率",
   likesDislikes: "点赞 / 点踩",
@@ -2994,12 +2994,11 @@ export const zhCN = {
   screeningPreviewStale: "记录或配置在预览后发生了变化，本次没有发起。已填内容保留，请重新预览。",
   screeningRepreview: "重新预览",
   screeningLimitInvalid: "请输入不小于 1 的整数。",
-  screeningBatchLimitReason:
-    "单批最多 {1} 条：发起时要在同一事务内固定全部记录和取证设置。可以缩小时间范围分批跑。",
+  screeningBatchLimitReason: "单批最多 {1} 条。请缩小时间范围，分几批筛查。",
   screeningEstimateSpaces: "涉及空间",
   screeningLimitExceedsMatched: "填写的 {1} 条超过匹配数，本次按匹配的 {2} 条计算。",
   screeningKeyGoogleNotice:
-    "这把密钥供所有空间共用。开启筛查后，所有用户空间的真实对话会发给 Google。",
+    "这把密钥供所有空间共用。筛查时，所选范围内的真实对话会发给 Google，可能包括所有用户空间的对话。",
   screeningAutoLegacyScope:
     "自动筛查目前只覆盖升级前已开启的空间。改动开关或 Agent 范围会扩展到全部空间。",
   screeningAutoLegacyPill: "仅升级前已开启的空间",
@@ -3019,7 +3018,7 @@ export const zhCN = {
   screeningTrendLastDays: "近 {1} 天",
   screeningTrendOrigin: "运行来源",
   screeningTrendAllOrigins: "全部来源",
-  screeningTrendNormalOrigin: "用户工作台",
+  screeningTrendNormalOrigin: "用户端",
   screeningTrendApiOrigin: "API",
   screeningTrendCompletion: "任务完成率",
   screeningTrendAbstention: "完成判断弃权率",

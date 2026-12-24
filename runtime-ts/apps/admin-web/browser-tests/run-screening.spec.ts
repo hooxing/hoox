@@ -1304,6 +1304,14 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
     await page.getByRole("button", { name: "发起筛查" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("涉及空间")).toBeVisible();
+    const tops = await dialog.locator(".screening-limit-row > *").evaluateAll((items) =>
+      items.map((item) => {
+        const rect = item.getBoundingClientRect();
+        return Math.round(rect.top + rect.height / 2);
+      }),
+    );
+    expect(tops).toHaveLength(4);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(2);
     await saveScreenshot(page, info, `one-key-launch-${width}.png`);
     await dialog.locator("#screening-limit").fill("2000");
     await expect(dialog.getByText("单批最多 1000 条", { exact: false })).toBeVisible();
@@ -1314,9 +1322,7 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
     await expect(dialog).toBeHidden();
 
     await page.getByRole("button", { name: "筛查配置" }).click();
-    await expect(
-      dialog.getByText("所有用户空间的真实对话会发给 Google", { exact: false }),
-    ).toBeVisible();
+    await expect(dialog.getByText("可能包括所有用户空间的对话", { exact: false })).toBeVisible();
     await saveScreenshot(page, info, `one-key-settings-${width}.png`);
     await dialog.getByText("只覆盖升级前已开启的空间", { exact: false }).scrollIntoViewIfNeeded();
     await saveScreenshot(page, info, `one-key-settings-auto-${width}.png`);

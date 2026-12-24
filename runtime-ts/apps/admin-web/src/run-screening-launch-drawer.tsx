@@ -356,7 +356,7 @@ export function RunScreeningLaunchDrawer({
             <label className="screening-form-label" htmlFor="screening-limit">
               {t("screeningFieldLimit")}
             </label>
-            <Space wrap>
+            <div className="screening-limit-row">
               <Input
                 id="screening-limit"
                 className="screening-limit-input"
@@ -376,7 +376,7 @@ export function RunScreeningLaunchDrawer({
                   {t("screeningLimitUnit", value)}
                 </Button>
               ))}
-            </Space>
+            </div>
             {invalidLimit && (
               <p className="screening-form-hint" role="alert">
                 {t("screeningLimitInvalid")}

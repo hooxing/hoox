@@ -743,7 +743,7 @@ describe("运行筛查管理后台前端", () => {
     await typeLimit(dialog, "50");
     await typeLimit(dialog, "1001");
     expect(dialog.textContent).toContain("单批最多 1000 条");
-    expect(dialog.textContent).toContain("同一事务");
+    expect(dialog.textContent).toContain("请缩小时间范围，分几批筛查");
     expect(submit().disabled).toBe(true);
   });
 
@@ -790,7 +790,7 @@ describe("运行筛查管理后台前端", () => {
     });
     await settle();
     expect(document.body.textContent).toContain("只覆盖升级前已开启的空间");
-    expect(document.body.textContent).toContain("所有用户空间的真实对话会发给 Google");
+    expect(document.body.textContent).toContain("可能包括所有用户空间的对话");
 
     const allAgents = Array.from(document.body.querySelectorAll("label")).find(
       (label) => label.textContent === "全部 Agent",

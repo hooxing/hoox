@@ -726,7 +726,7 @@ export async function runAdminCommand(
 
 function hiddenEmails(options: Invocation, data: unknown) {
   const { identity } = options.command;
-  return identity && !options.showEmail ? hideEmails(identity, data) : undefined;
+  return identity ? hideEmails(identity, data, options.showEmail) : undefined;
 }
 
 const userSpaceHint =

@@ -409,6 +409,51 @@ describe("终端用户邮箱", () => {
     expect(JSON.parse(shown.output).data.items).toEqual(items);
   });
 
+  it("空间用姓名称呼，邮箱形式的所有者与接入标识默认隐藏，空名称仍可区分", async () => {
+    const personal = { kind: "personal" };
+    const items = [
+      { ...personal, displayName: "alice@example.com", ownerName: "张三" },
+      { ...personal, displayName: "dave@example.com", ownerName: "张三" },
+      { ...personal, displayName: "bob@example.com", ownerName: "bob@example.com" },
+      { ...personal, displayName: "", apiUserId: "carol@example.com" },
+      { ...personal, displayName: "", apiUserId: "user-42" },
+      { ...personal, displayName: "" },
+      { kind: "team", displayName: "个人空间 1" },
+    ];
+    const hidden = await run(["catalog", "workspaces", "--json"], { items });
+    expect(hidden.output).not.toContain("@example.com");
+    expect(JSON.parse(hidden.output).data.items).toEqual([
+      { ...personal, displayName: "张三的个人空间", ownerName: "张三" },
+      { ...personal, displayName: "张三的个人空间（2）", ownerName: "张三" },
+      { ...personal, displayName: "个人空间 2" },
+      { ...personal, displayName: "个人空间 3" },
+      { ...personal, displayName: "接入用户 user-42", apiUserId: "user-42" },
+      { ...personal, displayName: "个人空间 4" },
+      { kind: "team", displayName: "个人空间 1" },
+    ]);
+    const shown = await run(["catalog", "workspaces", "--show-email", "--json"], { items });
+    const result = JSON.parse(shown.output);
+    expect(result.hint).toBeUndefined();
+    expect(result.data.items.slice(0, 3)).toEqual(items.slice(0, 3));
+    expect(result.data.items[3]).toEqual({
+      ...items[3],
+      displayName: "接入用户 carol@example.com",
+    });
+  });
+
+  it("编号称呼避开同一批里的真实姓名", async () => {
+    const { output } = await run(["user-runs", "list", "--input", "r.json", "--json"], {
+      items: [
+        { userEmail: "alice@example.com" },
+        { userEmail: "bob@example.com", userDisplayName: "用户 1" },
+      ],
+    });
+    expect(JSON.parse(output).data.items).toEqual([
+      { userDisplayName: "用户 2" },
+      { userDisplayName: "用户 1" },
+    ]);
+  });
+
   it.each([false, true])("轨迹导出文件按 --show-email=%s 处理邮箱", async (show) => {
     const fetcher = vi.fn<typeof fetch>(async (url) => {
       const path = new URL(String(url)).pathname;

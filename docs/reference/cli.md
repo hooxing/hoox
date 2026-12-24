@@ -117,7 +117,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `runs` 与 `user-runs` 的 `list`、`get`、`content`、`trace`，`eval trace`，`screening results`、`user-screening results` 和 `catalog workspaces` 默认不输出终端用户邮箱，文字输出、`--json` 和导出文件一致。需要时加 `--show-email`。有内容被隐藏时，回执和导出文件的 `hint` 会说明。
 
-运行记录移除 `userEmail`，`userDisplayName` 保留姓名。没有姓名或姓名含邮箱时显示 `用户 N`，同名的不同用户追加序号。以邮箱命名的空间显示为 `个人空间 N` 或 `团队空间 N`。编号只在本次输出内有效，翻页或重新执行后可能变化。
+运行记录移除 `userEmail`，`userDisplayName` 保留姓名。没有姓名或姓名含邮箱时显示 `用户 N`，同名的不同用户追加序号。`catalog workspaces` 的 `displayName` 为邮箱或空字符串时，个人空间依次用所有者姓名（`张三的个人空间`）、接入方用户标识（`接入用户 <apiUserId>`）、`个人空间 N` 称呼，团队空间用 `团队空间 N`。`ownerName`、`apiUserId` 含邮箱时一并移除。`--show-email` 保留邮箱原值，空的 `displayName` 仍按此规则补齐。编号只在本次输出内有效，翻页或重新执行后可能变化。
 
 隐藏在 CLI 侧完成，后台接口和网页显示不变。对话正文、轨迹事件和反馈评论保持原文，其中由用户写下的邮箱不改动。`auth status` 不受影响。
 

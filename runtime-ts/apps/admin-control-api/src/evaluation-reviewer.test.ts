@@ -104,6 +104,7 @@ describe("Admin Control 模型评审调用", () => {
   it("拒绝重复键、NUL 及不可持久化理由但仍返回用量", async () => {
     for (const content of [
       '{"score":0.8,"score":0.2,"reason":"重复"}',
+      '```json\n{"score":0.8,"score":0.2,"reason":"重复"}\n```',
       '{"score":0.8,"reason":"\u0000"}',
       '{"score":0.8,"reason":"\ud800"}',
     ]) {
@@ -115,6 +116,13 @@ describe("Admin Control 模型评审调用", () => {
       expect(result).not.toHaveProperty("score");
       expect(result.inputTokens).toBe(100);
     }
+  });
+
+  it.each(["```json\r\n", "```\n"])("接受单个围栏内的完整评分", async (fence) => {
+    vi.stubGlobal("fetch", async () =>
+      response({ content: ` ${fence}{"score":0.8,"reason":"准确"}\n\`\`\`\n` }),
+    );
+    expect(await callEvaluationReviewer(input)).toMatchObject({ score: 0.8, reason: "准确" });
   });
 
   it("Provider 返回错误状态时拒绝评分，但不丢弃报文中明确的用量", async () => {
@@ -274,8 +282,8 @@ describe("Admin Control 模型评审调用", () => {
       "review_http_error",
     ],
     [
-      "围栏 JSON",
-      async () => response({ content: '```json\n{"score":0.8,"reason":"x"}\n```' }),
+      "围栏外还有正文",
+      async () => response({ content: '```json\n{"score":0.8,"reason":"x"}\n```\n说明' }),
       "review_format_invalid",
     ],
     [

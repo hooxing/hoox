@@ -1770,16 +1770,27 @@ export const en = {
   reasonEvidenceOverBudget: "Argument evidence exceeded the recording budget",
   reasonJudgeOutputTruncated: "Judge model output was truncated (output budget used up)",
   reasonJudgeRequestError: "The judge model request didn’t complete",
-  reasonJudgeInvalidFormat: "The judge model returned an invalid format",
+  reasonJudgeInvalidFormat: "The judge model did not return a verifiable score and reason",
   reasonJudgeTimeout: "The judge timed out",
   reasonJudgeEvidenceOverBudget: "The judge evidence exceeded the budget",
   reasonJudgeUnavailable: "The judge model is unavailable",
   reasonRunNotSuccessful: "The linked run didn’t finish successfully",
   evidenceComplete: "Evidence complete",
-  evidenceCompleteDetail: "Full execution and argument evidence was recorded.",
+  evidenceCompleteDetail: "Execution events and tool arguments eligible for capture are complete.",
   evidencePartial: "Evidence partly available",
   evidencePartialDetail:
     "Some execution events or argument evidence went over budget or wasn’t collected. The batch result is unchanged.",
+  evidenceMissingEvents:
+    "{1} saved events are missing, which may affect verification of the score.",
+  evidenceMissingArguments:
+    "Some tool arguments are incomplete. See the affected calls in the trace.",
+  evidenceArgumentsUnused: "This case has no assertions that require tool arguments.",
+  evidenceArgumentsImpact:
+    "Argument gaps affect only tool argument assertions. See the assertion results for their outcomes.",
+  evidenceArgumentsRestricted: "Restricted argument fields omitted",
+  evidenceArgumentsLimit: "Argument capture limit exceeded",
+  evidenceArgumentsNotRecorded: "Arguments were unrecorded or have expired",
+  evidenceArgumentsNotRetained: "Argument capture excludes this built-in tool",
   evidenceNotRecorded: "No raw evidence for this past batch",
   evidenceNotRecordedDetail:
     "This past batch didn’t collect raw traces or argument evidence. The batch result is unchanged, and no trace is made up.",

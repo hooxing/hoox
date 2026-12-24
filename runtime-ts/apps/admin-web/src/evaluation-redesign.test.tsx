@@ -1508,6 +1508,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     "评测抽屉区分%s，缺失的工具参数不是空对象",
     async (state) => {
       const base = evaluationRedesignFixtures.detailVisible.data;
+      const limited = state === "部分证据且产物为空";
+      const evidenceGaps = { missingEvents: 0, incompleteArguments: true };
       const api = createRedesignApiFixture({
         getBatchCase: vi.fn(async () => ({
           ...base,
@@ -1524,6 +1526,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
           })),
           content: {
             ...base.content,
+            ...(limited ? { evidenceGaps } : {}),
             assertions: [
               { kind: "tool_called" as const, toolName: "lookup" },
               {
@@ -1540,6 +1543,24 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
                 : { actualToolCalls: [{ toolName: "lookup" }] }),
           },
         })),
+        ...(limited
+          ? {
+              getCaseTrajectory: vi.fn(async () => ({
+                contentAccess: true as const,
+                evidenceStatus: "partial" as const,
+                evidenceGaps,
+                events: [
+                  {
+                    sequence: 1,
+                    occurredAt: timestamp,
+                    lane: "tool" as const,
+                    kind: "tool.started",
+                    content: { toolName: "lookup", argumentStatus: "limit" as const },
+                  },
+                ],
+              })),
+            }
+          : {}),
       });
       render(
         <EvaluationResultDrawer
@@ -1569,7 +1590,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         expect(drawer.textContent).toContain("未调用工具 lookup");
       } else {
         expect(drawer.textContent).toContain("当前接口暂未返回实际工具参数明细");
-        if (state === "部分证据且产物为空") {
+        if (limited) {
+          expect(drawer.textContent).toContain("超过参数取证上限");
+          expect(drawer.textContent).toContain("参数缺口只影响工具参数断言的判定和复核");
           expect(drawer.textContent).toContain("本次运行未产出任何交付产物");
           expect(drawer.textContent).not.toContain("当前接口暂未返回实际产物明细");
         } else {

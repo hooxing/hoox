@@ -646,9 +646,14 @@ const CaseDetailSummary = {
   ),
   metrics: Metrics,
 };
+const EvidenceGaps = Type.Object(
+  { missingEvents: Count, incompleteArguments: Type.Boolean() },
+  strict,
+);
 const CaseDetailContent = Type.Object(
   {
     ...CaseContent.properties,
+    evidenceGaps: Type.Optional(EvidenceGaps),
     finalReply: Type.Optional(Type.String()),
     actualToolCalls: Type.Optional(
       Type.Array(
@@ -714,6 +719,9 @@ const EventContent = Type.Object(
     modelId: Type.Optional(Type.String()),
     toolName: Type.Optional(Type.String()),
     arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+    argumentStatus: Type.Optional(
+      literals("available", "partial", "limit", "not_recorded", "not_retained"),
+    ),
     result: Type.Optional(Type.Unknown()),
     fields: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   },
@@ -729,6 +737,7 @@ const TrajectoryPage = Type.Union([
     {
       ...trajectoryPage,
       contentAccess: Type.Literal(true),
+      evidenceGaps: Type.Optional(EvidenceGaps),
       events: Type.Array(
         Type.Object({ ...EventSummary, content: Type.Optional(EventContent) }, strict),
         { maxItems: 100 },

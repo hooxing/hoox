@@ -36,6 +36,24 @@ const mcpSettings = {
   idempotent: true,
 };
 const skillMarkdown = "# 标准服务通知\n\n保留用户给出的时间范围。\n";
+const reviewer = {
+  model: {
+    mode: "pinned",
+    providerKey: "provider_example",
+    providerRevision: 1,
+    modelId: "judge-example",
+  },
+  rubric: "明确请用户核对时间且不自行修改时间得 1 分，否则得 0 分。",
+};
+export const evaluationCaseExample = {
+  name: "结束时间早于开始时间",
+  inputText: "维护从今晚 23:00 到 22:30。请写通知。",
+  assertions: [
+    { kind: "text_contains", value: "确认" },
+    { kind: "text_regex", pattern: "已发布|已发送", negate: true },
+    { kind: "model_score", minimumScore: 0.8 },
+  ],
+};
 export const adminInputExamples: Partial<Record<Operation, object>> = {
   createMcpToolDraft: { draftId: "draft_example", expectedGeneration: 0, settings: mcpSettings },
   updateMcpToolDraft: { expectedGeneration: 0, settings: mcpSettings },
@@ -109,18 +127,14 @@ export const adminInputExamples: Partial<Record<Operation, object>> = {
     revisionId: "revision_example",
     message: "为计划维护起草一份状态页通知。",
   },
-  createEvaluationSuite: { name: "维护通知回归", description: "涵盖延期通知和更正公告。" },
+  createEvaluationSuite: { name: "维护通知回归", description: "核对维护时段。", reviewer },
+  updateEvaluationSuite: { expectedContentVersion: 1, changes: { reviewer } },
   updateEvaluationCases: {
     expectedContentVersion: 1,
     operations: [
       {
         op: "add",
-        value: {
-          name: "结束时间早于开始时间",
-          inputText: "维护从今晚 23:00 到 22:30。请写通知。",
-          attachments: [],
-          assertions: [{ kind: "text_contains", value: "确认" }],
-        },
+        value: { ...evaluationCaseExample, attachments: [] },
       },
     ],
   },

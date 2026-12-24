@@ -95,7 +95,16 @@ describe("工作台展示组件", () => {
       expect(initialButtons[1]?.querySelector("svg")).not.toBeNull();
 
       await act(async () => initialButtons[0]?.click());
+      // 点击即保存，附言框只用于补充同一条反馈。
+      expect(feedbackApi.putRunFeedback).toHaveBeenCalledExactlyOnceWith(
+        "thread-1",
+        "run-1",
+        "up",
+        undefined,
+      );
       expect(fieldset?.dataset.state).toBe("expanded");
+      expect(container.querySelector(".rf-panel-title")?.textContent).toContain("评价已保存");
+      expect(container.querySelector<HTMLButtonElement>(".rf-btn-submit")?.disabled).toBe(true);
       const textarea = container.querySelector<HTMLTextAreaElement>(".run-feedback textarea");
       if (textarea === null) throw new Error("反馈附言输入框缺失");
       await act(async () => {
@@ -106,7 +115,7 @@ describe("工作台展示组件", () => {
         textarea.dispatchEvent(new Event("input", { bubbles: true }));
       });
       const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
-      expect(submit?.textContent).toBe("提交");
+      expect(submit?.textContent).toBe("保存附言");
       await act(async () => submit?.click());
       expect(feedbackApi.putRunFeedback).toHaveBeenCalledWith(
         "thread-1",
@@ -197,8 +206,7 @@ describe("工作台展示组件", () => {
       expect(container.querySelector('[role="alert"]')).toBeNull();
       const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback .rf-icon-btn");
       await act(async () => buttons[0]?.click());
-      const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
-      await act(async () => submit?.click());
+      expect(container.querySelector(".rf-panel-title")?.textContent).toBe("正在保存评价…");
       const textarea = container.querySelector<HTMLTextAreaElement>(".run-feedback textarea");
       expect(textarea?.disabled).toBe(true);
       await act(async () =>
@@ -213,31 +221,23 @@ describe("工作台展示组件", () => {
           },
         }),
       );
-      expect(container.querySelector(".run-feedback textarea")).toBeNull();
       expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.querySelector(".rf-panel-title")?.textContent).toContain("评价已保存");
+      await act(async () => container.querySelector<HTMLButtonElement>(".rf-btn-cancel")?.click());
       expect(container.textContent).toContain("感谢反馈");
       expect(container.textContent).toContain("补充附言");
     } finally {
       await act(async () => root.unmount());
     }
   });
-  it("迟到的反馈读取不会覆盖加载期间编辑的草稿", async () => {
+  it("已有反馈读回前禁用评分按钮，避免覆盖已保存的附言", async () => {
     let resolveFeedback!: (value: { feedback: null }) => void;
     const feedbackApi = {
       getRunFeedback: vi.fn(
         () => new Promise<{ feedback: null }>((resolve) => (resolveFeedback = resolve)),
       ),
-      putRunFeedback: vi.fn(async (_threadId: string, _runId: string, rating: "up" | "down") => ({
-        feedback: {
-          runId: "run-1",
-          revisionId: "revision-1",
-          userId: "user-1",
-          rating,
-          createdAt: "2026-11-20T00:00:00.000Z",
-          updatedAt: "2026-11-20T00:00:00.000Z",
-        },
-      })),
-      deleteRunFeedback: vi.fn(async () => ({ feedback: null })),
+      putRunFeedback: vi.fn(),
+      deleteRunFeedback: vi.fn(),
     };
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -253,28 +253,14 @@ describe("工作台展示组件", () => {
         ),
       );
       const buttons = container.querySelectorAll<HTMLButtonElement>(".run-feedback .rf-icon-btn");
-      await act(async () => buttons[0]?.click());
-      const textarea = container.querySelector<HTMLTextAreaElement>(".run-feedback textarea");
-      const submit = container.querySelector<HTMLButtonElement>(".rf-btn-submit");
-      if (textarea === null || submit === null) throw new Error("反馈附言输入框缺失");
-      expect(submit.disabled).toBe(true);
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-          textarea,
-          "编辑中的草稿",
-        );
-        textarea.dispatchEvent(new Event("input", { bubbles: true }));
-      });
+      expect(buttons[0]?.disabled).toBe(true);
       await act(async () => resolveFeedback({ feedback: null }));
-      expect(textarea.value).toBe("编辑中的草稿");
-      expect(submit.disabled).toBe(false);
-      expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
-      expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
+      expect(buttons[0]?.disabled).toBe(false);
     } finally {
       await act(async () => root.unmount());
     }
   });
-  it("更改已保存评分时只选中当前草稿评分，取消可还原已提交态", async () => {
+  it("改评分立即保存并保留附言，保存失败时按钮恢复原状并提示", async () => {
     const feedbackApi = {
       getRunFeedback: vi.fn(async () => ({
         feedback: {
@@ -282,6 +268,7 @@ describe("工作台展示组件", () => {
           revisionId: "revision-1",
           userId: "user-1",
           rating: "up" as const,
+          comment: "原附言",
           createdAt: "2026-11-20T00:00:00.000Z",
           updatedAt: "2026-11-20T00:00:00.000Z",
         },
@@ -318,12 +305,22 @@ describe("工作台展示组件", () => {
       await act(async () => buttons[1]?.click());
       expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
       expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
-      expect(container.querySelector(".rf-btn-submit")?.textContent).toBe("保存");
-
+      expect(feedbackApi.putRunFeedback).toHaveBeenCalledExactlyOnceWith(
+        "thread-1",
+        "run-1",
+        "down",
+        "原附言",
+      );
       await act(async () => container.querySelector<HTMLButtonElement>(".rf-btn-cancel")?.click());
-      expect(container.querySelector(".run-feedback textarea")).toBeNull();
-      expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
-      expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
+      expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+
+      feedbackApi.putRunFeedback.mockRejectedValueOnce(new Error("写入失败"));
+      await act(async () => buttons[0]?.click());
+      expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
+      expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "反馈没有保存成功，请重试。",
+      );
     } finally {
       await act(async () => root.unmount());
     }

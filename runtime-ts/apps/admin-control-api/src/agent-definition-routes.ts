@@ -6,7 +6,7 @@ import {
   type AgentDefinitionAdminRepositoryPort,
   AgentDefinitionValidationError,
 } from "@hoox/persistence/admin";
-import { PersistenceError } from "@hoox/persistence/postgres";
+import { GenerationConflictError, PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_AGENT_HARNESS_PROMPT } from "@hoox/prompt-builder";
 import {
   AdminAgentDefinitionConflictSchema,
@@ -321,6 +321,8 @@ export function registerAgentDefinitionRoutes(
             ],
           });
         }
+        if (error instanceof GenerationConflictError)
+          return success(request, { valid: false, errors: error.validationErrors });
         if (error instanceof PersistenceError && error.code === "CONFLICT") {
           return success(request, {
             valid: false,

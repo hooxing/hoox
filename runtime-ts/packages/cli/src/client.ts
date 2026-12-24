@@ -76,6 +76,19 @@ export function fieldErrors(value: unknown): FieldError[] {
     const error = item as Record<string, unknown>;
     if (typeof error.path !== "string" || typeof error.code !== "string") continue;
     const path = error.path.slice(0, 256);
+    if (
+      path === "/expectedGeneration" &&
+      error.code === "STALE_GENERATION" &&
+      typeof error.message === "string" &&
+      /^expectedGeneration 已过期，当前 generation 为 \d{1,16}$/u.test(error.message)
+    ) {
+      result.push({
+        path,
+        code: error.code,
+        message: `${error.message}。用 hoox agent revisions <definitionId> 查看 definition.generation。`,
+      });
+      continue;
+    }
     if (!knownAgentConfigurationPath(path)) {
       hiddenField = true;
       continue;

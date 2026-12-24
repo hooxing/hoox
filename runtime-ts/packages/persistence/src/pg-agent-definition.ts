@@ -31,7 +31,7 @@ import type {
   StoredAgentRevision,
   StoredAgentRevisionSummary,
 } from "./agent-definition-port.js";
-import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { GenerationConflictError, mapPersistenceError, PersistenceError } from "./errors.js";
 import { EXTERNAL_TOOL_REVOCATION_LOCK } from "./external-tool-version-write.js";
 import { mapSavedModelProviderConfiguration } from "./pg-admin-control.js";
 import {
@@ -575,17 +575,20 @@ async function lockRevisionCommand(
     "actorUserId" | "definitionId" | "expectedGeneration"
   > & {
     revisionId: string;
+    cliWorkspaceId?: string;
   },
   action: "publish" | "restore" | "revoke" | "decline",
 ) {
   // 发布、恢复和撤销共用 Definition 行锁；锁内读取撤销事实，不能只看 Revision 状态列。
   const definition = await readDefinition(client, input.definitionId, true);
   await requireAgentManager(client, input.actorUserId);
+  await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
   if (!definition && action !== "revoke") throw new EvaluationRedesignError("NOT_FOUND");
   if (action === "publish" && definition?.status === "revoked")
     throw new PersistenceError("AGENT_REVOKED", "Agent 已撤销，请使用恢复操作");
-  if (!definition || Number(definition.generation) !== input.expectedGeneration)
-    throw new PersistenceError("CONFLICT", "Agent generation 已变化");
+  if (!definition) throw new PersistenceError("CONFLICT", "Agent 不存在");
+  if (Number(definition.generation) !== input.expectedGeneration)
+    throw new GenerationConflictError(definition.generation);
   if (action === "restore" && definition.status !== "revoked")
     throw new PersistenceError("AGENT_NOT_REVOKED", "只有已撤销的 Agent 可以恢复");
   const revision = await readRevision(client, input.revisionId);
@@ -751,12 +754,15 @@ export class PgAgentDefinitionRepository
           if (
             !definition ||
             definition.id !== configuration.id ||
-            definition.status === "revoked" ||
-            (configuration.expectedGeneration !== undefined &&
-              Number(definition.generation) !== configuration.expectedGeneration)
+            definition.status === "revoked"
           ) {
-            throw new PersistenceError("CONFLICT", "导入目标 Agent 状态或 generation 已变化");
+            throw new PersistenceError("CONFLICT", "导入目标 Agent 状态已变化");
           }
+          if (
+            configuration.expectedGeneration !== undefined &&
+            Number(definition.generation) !== configuration.expectedGeneration
+          )
+            throw new GenerationConflictError(definition.generation);
         } else if (await readDefinition(client, configuration.id)) {
           throw new PersistenceError("CONFLICT", "导入文件中的 Agent ID 已被占用");
         }
@@ -948,8 +954,7 @@ export class PgAgentDefinitionRepository
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
         if (replay !== undefined)
           return replay as { definition: StoredAgentDefinition; revision: StoredAgentRevision };
-        if (input.expectedGeneration !== 0)
-          throw new PersistenceError("CONFLICT", "Agent generation 已变化");
+        if (input.expectedGeneration !== 0) throw new GenerationConflictError(0);
         const normalizedContent = await validateDraft(client, input.content);
         const digestValue = digestCanonical(normalizedContent);
         const hasCreatorName = await hasRevisionCreatorDisplayNameColumn(client);
@@ -1020,13 +1025,10 @@ export class PgAgentDefinitionRepository
         if (replay !== undefined) return replay as StoredAgentRevision;
         const definition = await readDefinition(client, input.definitionId, true);
         await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
-        if (
-          !definition ||
-          Number(definition.generation) !== input.expectedGeneration ||
-          definition.status === "revoked"
-        ) {
-          throw new PersistenceError("CONFLICT", "Agent generation 或状态已变化");
-        }
+        if (!definition || definition.status === "revoked")
+          throw new PersistenceError("CONFLICT", "Agent 不存在或已撤销");
+        if (Number(definition.generation) !== input.expectedGeneration)
+          throw new GenerationConflictError(definition.generation);
         if (input.importDefinition !== undefined) {
           if (input.importDefinition.id !== definition.id) {
             throw new AgentDefinitionValidationError("文件中的 Agent ID 与导入目标不一致");
@@ -1101,7 +1103,6 @@ export class PgAgentDefinitionRepository
       await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
       if (replay !== undefined) return replay as AgentPublicationDecision;
       const { definition } = await lockRevisionCommand(client, input, "decline");
-      await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
       const { rows } = await client.query<{ created_at: Date | string }>(
         `INSERT INTO agent_definition_audits(actor_user_id,definition_id,revision_id,action,generation,reason)
          VALUES($1,$2,$3,'not_published',$4,$5) RETURNING created_at`,
@@ -1261,7 +1262,7 @@ export class PgAgentDefinitionRepository
       const current = await readDefinition(client, input.definitionId, true);
       if (current === undefined) throw new EvaluationRedesignError("NOT_FOUND");
       if (Number(current.generation) !== input.expectedGeneration)
-        throw new PersistenceError("CONFLICT", "Agent generation 已变化");
+        throw new GenerationConflictError(current.generation);
       // 先固定原有公开范围，再更新管理归属，避免收回或交接时改变可见性。
       const {
         rows: [row],
@@ -1320,7 +1321,6 @@ export class PgAgentDefinitionRepository
           };
         }
         const { revision } = await lockRevisionCommand(client, input, action);
-        await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
         if (input.cliWorkspaceId !== undefined)
           await requireAgentNotBoundToUserApp(client, input.definitionId);
         const result = await applyAgentPublication(client, input, revision, restoring);
@@ -1400,8 +1400,9 @@ export class PgAgentDefinitionRepository
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
         if (replay !== undefined) return replay as StoredAgentDefinition;
         const def = await readDefinition(client, input.definitionId, true);
-        if (!def || Number(def.generation) !== input.expectedGeneration)
-          throw new PersistenceError("CONFLICT", "Agent generation 已变化");
+        if (!def) throw new PersistenceError("CONFLICT", "Agent 不存在");
+        if (Number(def.generation) !== input.expectedGeneration)
+          throw new GenerationConflictError(def.generation);
         if (def.status !== "published")
           throw new PersistenceError("CONSTRAINT_VIOLATION", "只有已发布 AgentDefinition 可以停用");
         await requireAgentNotBoundToUserApp(client, def.id);

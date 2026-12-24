@@ -90,6 +90,8 @@ hoox user-app bind <definitionId> --input binding.json --json
 
 `model create` 只接受不含密钥的供应商配置，返回 `pending_credential` 和后台填写链接。模型探测仅返回受控诊断，目录显示的地址省略查询参数。用户端绑定预览返回 `pending_confirmation`、目标 Agent 和后台确认链接，链接固定当前 `generation` 与发布版本。确认后启用用户端并切换入口。
 
+`user-app status` 查询绑定状态和切换所需的 `generation`，需要在登录时勾选「修改用户端设置并申请入口切换」（`user-app:write`）。
+
 绑定用户端后，原 CLI 空间仍可追加草稿、试跑和评测。对已启用用户端的 Agent 执行 `agent publish` 或 `agent rollback` 时，返回 `pending_confirmation` 和 `confirmationUrl`。在 15 分钟内，由发起该 CLI 登录的管理员打开链接并确认。预览后若发布版本、用户端绑定或 CLI 管理归属发生变化，重新发起请求。管理员可在 Agent 页面把后台创建的 Agent 交给自己的 CLI 空间管理，也可收回管理权限。
 
 ### 用户端真实对话与筛查
@@ -139,23 +141,40 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox skill create --input <file> --dir <目录>` 从目录读取 Skill 文件，输入省略 `files`。隐藏文件不读取并在回执的 `skippedFiles` 列出，含符号链接时拒绝。
 
-`hoox eval add-cases <suiteId> --input <file>` 接受 JSON 数组或 JSONL，按单次 100 条和请求体大小自动分批。分批不是整体事务，中途失败时错误说明已添加的条数和续传位置。
+`hoox eval add-cases <suiteId> --input <file>` 接受 JSON 数组或 JSONL，按单次 100 条和请求体大小自动分批。错误路径 `/0/assertions/1` 指数组第一条的第二个断言，`/lines/3/assertions/1` 指 JSONL 第三行的第二个断言。中途失败时错误说明已添加的条数和续传位置。
 
 筛查结果回执的 `methods` 按 `decision`、`rule`、`manual` 统计本页判定方式。预检和发起筛查在匹配数为 `0`、指定了试跑或评测运行，或预检发现未配置 Decision API Key 时给出 `hint`；预检还在 `data.excludedRuns` 列出有权读取但因来源不支持被排除的 Run。
 
-`hoox eval reviewer-models --json` 列出当前可用的评审模型。建套件时把 `data.models` 中选中的完整对象复制到 `reviewer.model`，并填写 `reviewer.rubric`。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
+个人空间凭据筛查匹配为零时，可放宽时间范围或调整 Agent 筛选。筛查终端用户的对话用 `user-screening`，需要单独授权。
+
+`hoox eval reviewer-models --json` 列出当前可用的评审模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`，评分标准写入 `reviewer.rubric`。用 `hoox eval update <suiteId> --input update.json` 修改已有套件，传入 `eval suites` 返回的 `contentVersion` 作为 `expectedContentVersion`，在 `changes.reviewer` 写完整配置或用 `null` 清除。修改应用于随后发起的评测批次。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
+
+每个断言都填写 `kind`，其余字段按类型填写。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
+
+| kind | 其他字段 |
+| --- | --- |
+| `text_contains` | `value`，可选 `negate` |
+| `text_regex` | `pattern`，可选 `negate` |
+| `tool_called` | `toolName`，可选 `negate` |
+| `tool_called_args` | `toolName`、`expectedArgs`（对象） |
+| `artifact_exists` | 可选 `name`、`type` |
+| `model_score` | `minimumScore`（0–1） |
+
+`negate: true` 取反。
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
 
 `hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
 
-批次状态 `completed` 表示用例已结算。`passedCases`、`failedCases` 和 `unknownCases` 表示用例结果。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。
+批次状态 `completed` 表示所有用例已结算。评审失败、超时或证据不足可产生终态 `unknown`，用 `eval case` 查看原因。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。多目标运行应逐个等待回执里的批次，再按同一组批次 ID 比较。
 
 启动前会预览并向标准错误输出计划运行总数。请求的 `repeats` 默认是 1，每题最多运行 5 次，每次请求最多计划 6000 次运行。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
 
 用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 以可判定次数为分母，另外返回无法判定、取消和等待的次数。
 
-`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 给草稿记录不发布的决定。`agent create` 和 `agent save` 的 JSON 可填写 `versionNotes`（最长 2000 字），写这版改了什么。`agent save` 回执的 `definitionGeneration` 是保存后定义的 generation，可直接作为下一次发布或保存的 `expectedGeneration`。用 `hoox agent revisions` 的 `isCurrent` 查看当前线上版本，用 `publicationDecision` 查看每版最近的决定。
+`hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 记录不发布，回执的 `outcome` 为 `not_published`。在 `agent revisions` 中，该决定见 `publicationDecision`，草稿状态仍为 `draft`。`isCurrent` 标记当前线上版本。
+
+`agent create` 和 `agent save` 的 JSON 可填写 `versionNotes`（最长 2000 字）。`agent save` 回执的 `definitionGeneration` 可用于下次写入。`expectedGeneration` 过期时用 `hoox agent revisions <definitionId>` 重新读取 `definition.generation`，核对最新状态后再提交。
 
 创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表每页最多返回 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
 
@@ -175,6 +194,8 @@ hoox validate agent.yaml
 hoox validate agent.yaml --remote --token-file /path/to/hoox-access-token
 hoox validate agent.yaml --remote --definition agent_example --expected-generation 3
 ```
+
+`validate` 和 `push` 接收 Agent 配置 YAML。创建或保存草稿的请求 JSON 分别交给 `agent create --input` 或 `agent save --input`。
 
 默认完全离线，使用 protocol 的同一 YAML 解析器与结构校验；不要求 URL 或凭据，不读取令牌文件，不检查远程引用。`--remote` 先进行本地校验，再调用后台导入接口的 dry-run，检查当前权限、目标、模型和外部工具引用。默认按新建 Definition 校验；检查已存在的 Definition 时同时提供 `--definition` 与 `--expected-generation`。Tenant 外键的最终确认仍在实际导入事务中完成，不把 dry-run 当成提交承诺。
 

@@ -11,7 +11,7 @@ import {
   EvaluationImportForbidden,
   type PgEvaluationRepository,
 } from "@hoox/persistence/admin";
-import { PersistenceError } from "@hoox/persistence/postgres";
+import { GenerationConflictError, PersistenceError } from "@hoox/persistence/postgres";
 import { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
   AdminAgentDefinitionConflictSchema,
@@ -160,12 +160,13 @@ export function registerEvaluationRedesignRoutes(
       const [status, defaultMessage] = failure[code];
       // AgentDefinitionValidationError 仅承载受控中文业务校验文案（不含凭据或底层 SQL），发布失败时直接透出。
       const message =
-        code === "INVALID_REQUEST" && error instanceof AgentDefinitionValidationError
+        error instanceof GenerationConflictError ||
+        (code === "INVALID_REQUEST" && error instanceof AgentDefinitionValidationError)
           ? error.message
           : defaultMessage;
       request.log.warn({ requestId: request.id, status, code }, "评测重设计请求失败");
       const fields =
-        error instanceof EvaluationRedesignError
+        error instanceof EvaluationRedesignError || error instanceof GenerationConflictError
           ? error.validationErrors
           : invalidRequestFields(error, request.routeOptions.schema);
       const body = {

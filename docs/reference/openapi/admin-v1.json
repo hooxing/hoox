@@ -4330,6 +4330,104 @@
             }
           }
         }
+      },
+      "patch": {
+        "operationId": "updateEvaluationSuite",
+        "x-hoox-permission": "evaluations:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "suiteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["expectedContentVersion", "changes"],
+                "properties": {
+                  "expectedContentVersion": {
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "changes": {
+                    "$ref": "#/components/schemas/Schema_b401802531df6fe6"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_14a2d1d8b3c9d2f0"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/admin/control/evaluation-suites/{suiteId}/cases": {
@@ -11538,6 +11636,44 @@
             }
           }
         }
+      },
+      "Schema_b401802531df6fe6": {
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "maxLength": 200,
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "reviewer": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["model", "rubric"],
+                "properties": {
+                  "model": {
+                    "$ref": "#/components/schemas/Schema_12adb3e6eeeca451"
+                  },
+                  "rubric": {
+                    "minLength": 1,
+                    "maxLength": 8000,
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "minProperties": 1
       },
       "Schema_d648eb24d2bf59a9": {
         "additionalProperties": false,

@@ -13,6 +13,7 @@ import {
 } from "react";
 import { apiErrorCopy, type HistoryFile, type HistoryFilePage, type RuntimeApi } from "./api.js";
 import { downloadResolvedUrl } from "./download.js";
+import { MAX_ATTACHMENTS_PER_INPUT } from "@hoox/protocol/upload-limits";
 import { formatArtifactSize, formatArtifactType } from "./workspace-view.js";
 
 export type CloudDriveApi = Pick<RuntimeApi, "listHistoryFiles" | "downloadHistoryFile">;
@@ -63,8 +64,9 @@ export function CloudDriveDialog({
   teams = [],
   selectedTeamId,
   selectedFiles = [],
-  onSelectFile,
-  onSelectTeamFile,
+  attachmentSlotsFull = false,
+  onSelectFile: addFile,
+  onSelectTeamFile: addTeamFile,
   onSwitchTeam,
   onClose,
 }: {
@@ -72,6 +74,8 @@ export function CloudDriveDialog({
   readonly teams?: readonly TeamCloudDriveSource[];
   readonly selectedTeamId?: string;
   readonly selectedFiles?: readonly HistoryFile[];
+  /** 输入框附件已达单条消息上限。 */
+  readonly attachmentSlotsFull?: boolean;
   readonly onSelectFile?: (file: HistoryFile) => void;
   readonly onSelectTeamFile?: (teamId: string, file: HistoryFile) => void;
   readonly onSwitchTeam?: (teamId: string) => void;
@@ -85,6 +89,30 @@ export function CloudDriveDialog({
   const dialogRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const [rejected, setRejected] = useState(false);
+  const slotsFullRef = useRef(attachmentSlotsFull);
+  slotsFullRef.current = attachmentSlotsFull;
+  // 满额时点「添加」要说明原因，不能没有反应。
+  const onSelectFile = useMemo(
+    () =>
+      addFile === undefined
+        ? undefined
+        : (file: HistoryFile) => {
+            setRejected(slotsFullRef.current);
+            if (!slotsFullRef.current) addFile(file);
+          },
+    [addFile],
+  );
+  const onSelectTeamFile = useMemo(
+    () =>
+      addTeamFile === undefined
+        ? undefined
+        : (teamId: string, file: HistoryFile) => {
+            setRejected(slotsFullRef.current);
+            if (!slotsFullRef.current) addTeamFile(teamId, file);
+          },
+    [addTeamFile],
+  );
 
   useEffect(() => {
     const previousFocus = document.activeElement;
@@ -269,6 +297,11 @@ export function CloudDriveDialog({
               {t("teamDrive")}
             </button>
             {submittedQuery && <span>{t("searchResultsFor", submittedQuery)}</span>}
+          </div>
+        )}
+        {rejected && attachmentSlotsFull && (
+          <div className="composer-rejected cloud-drive-rejected" role="alert">
+            <p>{t("attachmentCountExceeded", MAX_ATTACHMENTS_PER_INPUT, 1)}</p>
           </div>
         )}
         <div className="cloud-drive-content">

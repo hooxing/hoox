@@ -22,6 +22,9 @@ export interface RunScreeningLaunchDrawerProps {
   readonly open: boolean;
   readonly tenantId: string | undefined;
   readonly workspaceName?: string | undefined;
+  /** 与 onWorkspaceChange 同时给出时可在抽屉内换空间；可选范围由空间目录接口决定。 */
+  readonly workspaces?: readonly { readonly value: string; readonly label: string }[] | undefined;
+  readonly onWorkspaceChange?: ((tenantId: string) => void) | undefined;
   readonly api: RunScreeningApiContract;
   readonly agentOptions: readonly ScreeningAgentOption[];
   readonly prefill?: RunScreeningLaunchPrefill | undefined;
@@ -61,6 +64,8 @@ export function RunScreeningLaunchDrawer({
   open,
   tenantId,
   workspaceName,
+  workspaces,
+  onWorkspaceChange,
   api,
   agentOptions,
   prefill,
@@ -138,6 +143,8 @@ export function RunScreeningLaunchDrawer({
 
   const exceedsBackfillCap = selection === "all" && (estimate?.matchedRuns ?? 0) > 1000;
 
+  const canSwitchWorkspace = Boolean(onWorkspaceChange && workspaces && workspaces.length > 1);
+
   async function handleLaunch() {
     if (!scope) return;
     setSubmitting(true);
@@ -180,10 +187,21 @@ export function RunScreeningLaunchDrawer({
         <p className="screening-form-hint">{t("screeningLaunchDesc")}</p>
         {error && <Alert type="error" showIcon title={error} />}
 
-        {workspaceName && (
+        {(canSwitchWorkspace || workspaceName) && (
           <div className="screening-form-field">
             <span className="screening-form-label">{t("screeningWorkspaceLabel")}</span>
-            <span className="screening-workspace-value">{workspaceName}</span>
+            {canSwitchWorkspace ? (
+              <Select
+                aria-label={t("screeningWorkspaceLabel")}
+                showSearch={{ optionFilterProp: "label" }}
+                virtual={false}
+                value={tenantId}
+                options={[...(workspaces ?? [])]}
+                onChange={(next) => next && onWorkspaceChange?.(next)}
+              />
+            ) : (
+              <span className="screening-workspace-value">{workspaceName}</span>
+            )}
           </div>
         )}
 
@@ -318,6 +336,7 @@ export function RunScreeningLaunchDrawer({
                   {workspaceName
                     ? t("screeningEstimateZeroHint", workspaceName)
                     : t("screeningEstimateZeroHintGeneric")}
+                  {canSwitchWorkspace && t("screeningEstimateZeroSwitchHint")}
                 </p>
               )}
             </>

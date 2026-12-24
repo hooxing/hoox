@@ -126,6 +126,7 @@ export const adminOperations = {
   listEvaluationSuites: evaluation("listSuites", "evaluations:read"),
   createEvaluationSuite: evaluation("createSuite", "evaluations:write"),
   getEvaluationSuite: evaluation("getSuite", "evaluations:read"),
+  updateEvaluationSuite: evaluation("updateSuite", "evaluations:write"),
   listEvaluationCases: evaluation("listCases", "evaluations:read"),
   updateEvaluationCases: evaluation("updateCases", "evaluations:write"),
   listEvaluationReviewerModels: evaluation("listReviewerModels", "evaluations:read"),

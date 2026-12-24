@@ -2005,6 +2005,13 @@
   align-items: start;
 }
 
+/* 本文件在 runs.css 之后引入，窄屏单列要在这里声明才不被上面的规则盖掉。 */
+@media (max-width: 1040px) {
+  .agent-eval-results-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .agent-eval-batch-list {
   display: flex;
   flex-direction: column;
@@ -2860,4 +2867,17 @@
   .agent-table col:first-child {
     width: 180px !important;
   }
+}
+
+/* 版本较多或屏幕较窄时换行，不撑出卡片。 */
+.agent-eval-rev-filter.ant-segmented {
+  max-width: 100%;
+}
+.agent-eval-rev-filter .ant-segmented-group {
+  flex-wrap: wrap;
+}
+.agent-eval-card .ant-card-extra,
+.agent-eval-card .ant-card-extra .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
 }

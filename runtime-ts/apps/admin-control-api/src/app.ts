@@ -30,7 +30,11 @@ import {
   UserAppFeatureSettingsError,
   UserAppSettingsError,
 } from "@hoox/persistence/admin";
-import { PersistenceError, TransactionCommitUnknownError } from "@hoox/persistence/postgres";
+import {
+  GenerationConflictError,
+  PersistenceError,
+  TransactionCommitUnknownError,
+} from "@hoox/persistence/postgres";
 import {
   beijingPinoTimestamp,
   createRequestHeaderGuards,
@@ -327,6 +331,7 @@ export function createAdminControlApiApp(
       error instanceof AgentConfigurationError
         ? error.errors
         : error instanceof AdminControlApiFailure ||
+            error instanceof GenerationConflictError ||
             error instanceof EvaluationRedesignError ||
             error instanceof AdminControlServiceError
           ? (error.validationErrors ?? [])
@@ -1387,6 +1392,7 @@ function identityDto(configuration: import("@hoox/identity").IdentityConfigurati
   };
 }
 function failureKind(error: unknown, request: FastifyRequest): FailureKind {
+  if (error instanceof GenerationConflictError) return "conflict";
   if (error instanceof UserAppFeatureSettingsError) {
     if (error.kind === "forbidden") return "forbidden";
     if (error.kind === "invalid_creator") return "bad_request";
@@ -1568,6 +1574,7 @@ function validationMessage(
   if (error instanceof UserAppSettingsError && error.kind === "invalid_agent")
     return "请选择已发布的 Agent";
   if (error instanceof AgentConfigurationError) return "Agent 配置文件校验失败";
+  if (error instanceof GenerationConflictError) return error.message;
   if (kind === "transaction_outcome_unknown") return undefined;
   if (error instanceof ExternalToolAdminError || error instanceof AdminAccessTokenQuotaError)
     return error.message;

@@ -6,6 +6,7 @@ import type {
 } from "@hoox/persistence/admin";
 import { PersistenceError } from "@hoox/persistence/postgres";
 import { DEFAULT_BRANDING, serializeAgentConfiguration } from "@hoox/protocol";
+import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { registerSkillAdminApiRoutes } from "@hoox/skill-admin-api";
 import Fastify from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -197,6 +198,10 @@ function createIsolationHarness() {
   }));
   const revokeToken = vi.fn(async () => true);
 
+  const allowsWorkflowObjects = vi.fn(
+    async (_actor: string, _workspace: string, _agents: string[], suiteId?: string) =>
+      suiteId !== "suite_other",
+  );
   const accessTokens = {
     authenticate,
     finishUse,
@@ -204,7 +209,7 @@ function createIsolationHarness() {
     list: listTokens,
     create: createToken,
     revoke: revokeToken,
-    allowsWorkflowObjects: async () => true,
+    allowsWorkflowObjects,
   } as unknown as PgAdminAccessTokenRepository;
 
   const fallback: AuthContextResolver = {
@@ -332,11 +337,15 @@ function createIsolationHarness() {
     downloadArtifact: vi.fn(),
   };
 
+  const updateSuite = vi.fn(async () => evaluationRedesignFixtures.suiteVisible.data);
   const app = createAdminControlApiApp(
     {
       auth,
       runs,
       accessTokens,
+      independentEvaluations: { independent: { updateSuite } } as unknown as NonNullable<
+        AdminControlApiDependencies["independentEvaluations"]
+      >,
       controlAccess,
       agents: agents as unknown as NonNullable<AdminControlApiDependencies["agents"]>,
       control: control as unknown as AdminControlApiDependencies["control"],
@@ -377,6 +386,8 @@ function createIsolationHarness() {
     revokeToken,
     fallback,
     agents,
+    updateSuite,
+    allowsWorkflowObjects,
     publications,
     skillNamespaces,
     control,
@@ -456,6 +467,35 @@ it("单独授权后允许发布 Skill，每次请求复核角色并记录令牌�
       expect.objectContaining({ id: "tok_publish" }),
       false,
     );
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("评测设置更新只委托给管理员本人空间内的套件", async () => {
+  const h = createIsolationHarness();
+  const payload = { expectedContentVersion: 2, changes: { reviewer: null } };
+  const change = (token: string, suiteId: string, method: "PATCH" | "DELETE" = "PATCH") =>
+    h.app.inject({
+      method,
+      url: `/v1/admin/control/evaluation-suites/${suiteId}`,
+      headers: { authorization: `Bearer ${token}`, "if-match": '"2"' },
+      ...(method === "PATCH" ? { payload } : {}),
+    });
+  try {
+    expect((await change(READ_TOKEN, "suite_refund")).statusCode).toBe(403);
+    expect((await change(PUBLISH_TOKEN, "suite_other")).statusCode).toBe(404);
+    expect((await change(PUBLISH_TOKEN, "suite_refund", "DELETE")).statusCode).toBe(403);
+    expect((await change(PUBLISH_TOKEN, "suite_refund")).statusCode).toBe(200);
+    expect(h.allowsWorkflowObjects).toHaveBeenLastCalledWith(
+      "user_admin",
+      "tenant_personal",
+      [],
+      "suite_refund",
+    );
+    h.setCreatorRole("operator");
+    expect((await change(PUBLISH_TOKEN, "suite_refund")).statusCode).toBe(403);
+    expect(h.updateSuite).toHaveBeenCalledExactlyOnceWith("user_admin", "suite_refund", payload);
   } finally {
     await h.app.close();
   }

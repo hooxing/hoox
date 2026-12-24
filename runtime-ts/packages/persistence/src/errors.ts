@@ -19,6 +19,17 @@ export class PersistenceError extends Error {
   }
 }
 
+export class GenerationConflictError extends PersistenceError {
+  readonly validationErrors;
+
+  constructor(generation: number | string) {
+    super("CONFLICT", `expectedGeneration 已过期，当前 generation 为 ${Number(generation)}`);
+    this.validationErrors = [
+      { path: "/expectedGeneration", code: "STALE_GENERATION", message: this.message },
+    ];
+  }
+}
+
 /**
  * 需要被共享错误边界稳定收敛为 UNAVAILABLE 的内部异常基类。
  *

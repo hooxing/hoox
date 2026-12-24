@@ -9,7 +9,7 @@ import type {
   UserAppFeatures,
 } from "@hoox/protocol";
 import type { Pool, PoolClient } from "pg";
-import { mapPersistenceError, PersistenceError } from "./errors.js";
+import { GenerationConflictError, mapPersistenceError, PersistenceError } from "./errors.js";
 import { withTenantTransaction, withTransaction } from "./postgres.js";
 
 type Settings = Omit<AdminUserAppFeatureSettings, "mail">;
@@ -292,7 +292,8 @@ export class PgUserAppFeatureSettingsRepository {
           input.expectedGeneration,
         ],
       );
-      if (rowCount !== 1) throw new UserAppFeatureSettingsError("conflict");
+      if (rowCount !== 1)
+        throw new GenerationConflictError((await readSettings(client)).generation);
       await replaceAllowlist(client, team.creatorUserIds);
       const setting = await readSettings(client);
       await client.query(

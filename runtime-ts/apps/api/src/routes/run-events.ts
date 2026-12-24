@@ -199,6 +199,7 @@ const publicAgentEventTypes = new Set([
   "thinking.completed",
   "activity.preparing",
   "tool.arguments.preview",
+  "milestone.recorded",
   "message.delta",
   "message.completed",
   "tool.started",

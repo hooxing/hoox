@@ -206,6 +206,57 @@ afterAll(async () => {
   await administrator?.end();
 }, 60_000);
 
+/**
+ * 一次操作读取的运行与事件行数，与机器快慢无关。单连接池保证强制刷新统计的就是执行操作的后端。
+ */
+async function measureReads(operation: (repository: PgRunScreeningRepository) => Promise<unknown>) {
+  const pool = createPostgresPool({
+    connectionString: roleUrl(roles.adminControlRole),
+    schema,
+    maxConnections: 1,
+  });
+  let candidateQueries = 0;
+  const counting = {
+    connect: async () => {
+      const client = await pool.connect();
+      return {
+        query: (...args: Parameters<typeof client.query>) => {
+          if (String(args[0]).startsWith("WITH eligible AS")) candidateQueries += 1;
+          return client.query(...args);
+        },
+        release: (error?: Error) => client.release(error),
+      };
+    },
+  } as unknown as Pool;
+  const read = async () => {
+    await pool.query("SELECT pg_stat_force_next_flush()");
+    const result = await administrator.query<{ relname: string; rows: string }>(
+      `SELECT relname,COALESCE(seq_tup_read,0)+COALESCE(idx_tup_fetch,0) AS rows
+         FROM pg_stat_user_tables WHERE schemaname=$1 AND relname IN ('runs','run_events')`,
+      [schema],
+    );
+    return Object.fromEntries(result.rows.map((row) => [row.relname, Number(row.rows)]));
+  };
+  try {
+    const before = await read();
+    await operation(screeningRepository(counting));
+    const after = await read();
+    return {
+      candidateQueries,
+      runs: (after.runs ?? 0) - (before.runs ?? 0),
+      events: (after.run_events ?? 0) - (before.run_events ?? 0),
+    };
+  } finally {
+    await pool.end();
+  }
+}
+
+const screeningRepository = (pool: Pool) =>
+  new PgRunScreeningRepository(
+    pool,
+    new ModelProviderCredentialCipher(Buffer.alloc(32, 19).toString("base64")),
+  );
+
 const timed = async <T>(label: string, operation: () => Promise<T>) => {
   const started = performance.now();
   const value = await operation();
@@ -221,10 +272,7 @@ describe("运行筛查在实际部署规模下的耗时", () => {
   };
 
   it("全部空间的预览与发起明显低于后台连接超时", async () => {
-    const screening = new PgRunScreeningRepository(
-      control,
-      new ModelProviderCredentialCipher(Buffer.alloc(32, 19).toString("base64")),
-    );
+    const screening = screeningRepository(control);
     for (const selection of ["suspect", "all"] as const) {
       const preview = await timed(`预览 ${selection}`, () =>
         screening.previewGroup("user_admin", { ...window, selection }),
@@ -247,5 +295,19 @@ describe("运行筛查在实际部署规模下的耗时", () => {
     const listed = await timed("批次组列表", () => screening.listGroups("user_admin", {}));
     expect(listed.value.items).toHaveLength(1);
     expect(listed.elapsed).toBeLessThan(budgetMs);
+  });
+
+  // 墙钟预算随机器快慢浮动；下面按读取行数与语句数判断规模关系，任何机器上结果一致。
+  it("全部空间的预览只读取各空间自己的运行，没有运行的空间不做候选查询", async () => {
+    const reads = await measureReads((repository) =>
+      repository.previewGroup("user_admin", { ...window, selection: "suspect" }),
+    );
+    console.log(`[筛查规模] 读取行数: runs ${reads.runs}, run_events ${reads.events}`);
+    expect(reads.candidateQueries).toBe(runsPerSpace.length);
+    // 每条事件读一次。租户条件没能以常量限定时，每个空间都会读全部事件，行数放大约 30 倍。
+    expect(reads.events).toBeGreaterThan(0);
+    expect(reads.events).toBeLessThanOrEqual(totalRuns * eventsPerRun * 2);
+    expect(reads.runs).toBeGreaterThan(0);
+    expect(reads.runs).toBeLessThanOrEqual(totalRuns * 6);
   });
 });

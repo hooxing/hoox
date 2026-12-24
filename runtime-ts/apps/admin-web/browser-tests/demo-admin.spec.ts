@@ -84,9 +84,10 @@ for (const runOrigin of ["playground", "evaluation"] as const) {
 async function pick(page: Page, label: string) {
   await page.getByRole("combobox", { name: label }).click();
   // 回车选中当前高亮项；浮层带进场动画，点选项不稳定。
-  await expect(page.locator(".ant-select-dropdown:visible:not(.ant-slide-up-leave)")).toHaveCount(
-    1,
-  );
+  const dropdown = page.locator(".ant-select-dropdown:visible:not(.ant-slide-up-leave)");
+  await expect(dropdown).toHaveCount(1);
+  // 选项还没读到时回车什么也选不中。
+  await expect(dropdown.locator(".ant-select-item-option-active")).toHaveCount(1);
   await page.keyboard.press("Enter");
   // 浮层退场完再继续，否则它的文字会混进写操作前的页面快照。
   await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
@@ -190,6 +191,17 @@ const button = (scope: Page | Locator, name: string) =>
     })
     .first();
 
+// 交付页分几批读取：归属操作、最近评测与版本对比都出来后页面才不再变化。
+async function deliveryReady(page: Page, say: (zh: string, en: string) => string) {
+  await expect(button(page, say("交给我的 CLI 管理", "Assign to my CLI"))).toBeVisible();
+  await expect(page.locator(".platform-content")).toContainText(
+    say("最近评测：", "Latest evaluation:"),
+  );
+  await expect(page.locator("#agent-revision-comparison")).toContainText(
+    say("详情与对比", "details and comparison"),
+  );
+}
+
 const writes: readonly Write[] = [
   {
     name: "保存配置",
@@ -204,6 +216,7 @@ const writes: readonly Write[] = [
     name: "发布",
     path: `${agent}?tab=delivery`,
     prepare: async (page, say) => {
+      await deliveryReady(page, say);
       await button(page, say("发布此版本", "Publish this version")).click();
       return button(page, say("确认发布", "Publish"));
     },
@@ -212,6 +225,7 @@ const writes: readonly Write[] = [
     name: "带原因发布",
     path: `${agent}?tab=delivery`,
     prepare: async (page, say) => {
+      await deliveryReady(page, say);
       await button(page, say("发布此版本", "Publish this version")).click();
       await page
         .getByRole("textbox", { name: say("原因（选填）", "Reason (optional)") })
@@ -222,13 +236,18 @@ const writes: readonly Write[] = [
   {
     name: "导出配置",
     path: `${agent}?tab=delivery`,
-    prepare: async (page, say) =>
-      button(page, say("导出此版本 YAML", "Export this version as YAML")),
+    prepare: async (page, say) => {
+      await deliveryReady(page, say);
+      return button(page, say("导出此版本 YAML", "Export this version as YAML"));
+    },
   },
   {
     name: "页内发起评测",
     path: `${agent}?tab=verify`,
-    prepare: async (page, say) => button(page, say("发起评测", "Start evaluation")),
+    prepare: async (page, say) => {
+      await expect(page.locator(".agent-eval-preview-dl")).toBeVisible();
+      return button(page, say("发起评测", "Start evaluation"));
+    },
   },
   {
     name: "发起评测",
@@ -237,6 +256,8 @@ const writes: readonly Write[] = [
       await pick(page, say("目标 Agent", "Target agent"));
       await pick(page, say("目标 Revision", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
+      // 只跑一次时发起按钮不等预检，预检结果出来后页面才不再变化。
+      await expect(page.locator(".eval-summary-dl")).toBeVisible();
       return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
     },
   },
@@ -271,6 +292,8 @@ const writes: readonly Write[] = [
     prepare: async (page, say) => {
       await pick(page, say("所属空间", "Workspace"));
       await button(page, say("筛查配置", "Screening settings")).click();
+      // 保存按钮不等费用估算。
+      await expect(page.locator(".ant-drawer .screening-estimate-grid")).toBeVisible();
       return button(page.locator(".ant-drawer"), say("保存配置", "Save settings"));
     },
   },
@@ -352,6 +375,7 @@ for (const lang of ["zh-CN", "en"] as const) {
         const submit = await write.prepare(page, say);
         await expect(submit).toBeEnabled();
         await page.waitForLoadState("networkidle");
+        // 示例应答在页内完成，networkidle 等不到晚到的数据；各项的 prepare 要等到页面就绪。
         const before = await visibleText(page);
         await submit.click();
         await expect(page.locator("#sample-notice")).toHaveText(

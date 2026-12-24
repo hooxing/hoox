@@ -695,6 +695,31 @@ function withLostCommitResponse(
   } as unknown as Pool;
 }
 
+/** 在首条匹配语句发出前插入一段并发操作，用真实数据库固定事务交错。 */
+function beforeFirstStatement(
+  upstream: Pool,
+  statementFragment: string,
+  interleave: () => Promise<void>,
+): Pool {
+  let interleaved = false;
+  return {
+    connect: async () => {
+      const client = await upstream.connect();
+      const originalQuery = client.query.bind(client) as (
+        ...args: readonly unknown[]
+      ) => Promise<unknown>;
+      client.query = (async (...args: readonly unknown[]) => {
+        if (!interleaved && String(args[0]).includes(statementFragment)) {
+          interleaved = true;
+          await interleave();
+        }
+        return await originalQuery(...args);
+      }) as typeof client.query;
+      return client;
+    },
+  } as unknown as Pool;
+}
+
 function withOneSerializationFailure(
   upstream: Pool,
   statementFragment: string,
@@ -11016,6 +11041,62 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       [schema],
     );
     expect(routines.rows[0]?.count).toBe("0");
+  });
+
+  it("Cleanup 领取者的快照落后于另一领取者的提交时，不抛串行化错误也不重复领取", async () => {
+    const f = await fixture(`cleanup-late-snapshot-${suffix}`);
+    const claimed = await persistence.claim({
+      scope: f.scope,
+      workerId: "cleanup-seed",
+      leaseDurationMs: 30_000,
+    });
+    if (claimed.outcome !== "claimed") throw new Error("Cleanup fixture 未能取得 Attempt");
+    const attemptId = claimed.snapshot.attempt.attemptId;
+    await withTenantTransaction(runtime, { tenantId: f.scope.tenantId }, async (client) => {
+      await client.query(
+        `INSERT INTO sandbox_registry(tenant_id,registry_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,provider_sandbox_id,request_id,state,actual_ttl_seconds)
+         VALUES ($1,'late-snapshot-registry',$2,$3,$4,$5,$6,'late-snapshot-sandbox','late-snapshot-request','ready',120)`,
+        [
+          f.scope.tenantId,
+          attemptId,
+          f.scope.runId,
+          f.scope.threadId,
+          f.scope.workspaceId,
+          f.scope.rootRunId,
+        ],
+      );
+      await client.query(
+        `INSERT INTO cleanup_outbox(tenant_id,attempt_id,idempotency_key,registry_id,provider_sandbox_id,state,armed,identity_digest,payload,payload_digest)
+         VALUES ($1,$2,'late-snapshot-key','late-snapshot-registry','late-snapshot-sandbox','pending',true,$3,$4::jsonb,$5)`,
+        [
+          f.scope.tenantId,
+          attemptId,
+          "e".repeat(64),
+          JSON.stringify({ schemaVersion: 1 }),
+          "f".repeat(64),
+        ],
+      );
+      await client.query(
+        `UPDATE run_claims SET released_at=clock_timestamp() WHERE tenant_id=$1 AND attempt_id=$2`,
+        [f.scope.tenantId, attemptId],
+      );
+    });
+    const rival = new PgSandboxCleanupConsumerStore(runtime);
+    let rivalClaim: Awaited<ReturnType<typeof rival.claimNext>>;
+    // 固定交错：落后者已经取得快照、尚未锁定候选时，另一领取者完成领取并提交。
+    const late = new PgSandboxCleanupConsumerStore(
+      beforeFirstStatement(runtime, "SELECT c.*,a.status", async () => {
+        rivalClaim = await rival.claimNext({
+          tenantId: f.scope.tenantId,
+          workerId: "cleanup-rival",
+          leaseMs: 210_000,
+        });
+      }),
+    );
+    await expect(
+      late.claimNext({ tenantId: f.scope.tenantId, workerId: "cleanup-late", leaseMs: 210_000 }),
+    ).resolves.toBeUndefined();
+    expect(rivalClaim?.generation).toBe(1);
   });
 
   it("Cleanup Store 在真实 PostgreSQL 保持领取、栅栏、RLS 与恢复事实", async () => {

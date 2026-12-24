@@ -274,12 +274,21 @@ const batchProjection = `SELECT batch.*,stats.*,cats.category_counts FROM run_sc
   ) grouped
 ) cats`;
 
-const matchRuns = `FROM admin_run_screening_terminal_runs run
-  WHERE run.tenant_id=$1 AND run.created_at >= $2 AND run.created_at <= $3
+const runFilters = `run.created_at >= $2 AND run.created_at <= $3
     AND ($4::text[] IS NULL OR run.agent_definition_id=ANY($4))
     AND ($5::text IS NULL OR run.agent_revision_id=$5)
     AND ($6::text IS NULL OR run.origin=$6)
     AND ($7::text[] IS NULL OR run.run_id=ANY($7))`;
+const matchRuns = `FROM admin_run_screening_terminal_runs run
+  WHERE run.tenant_id=$1 AND ${runFilters}`;
+/**
+ * 一次列出范围内有终态运行的空间，其余空间不必逐个进入：候选查询单是规划就比它的执行贵。
+ * 这里只取租户标识，取数仍逐空间经 app.run_screening_tenant_id 限定的视图。
+ */
+const spacesWithRuns = `SELECT DISTINCT run.tenant_id FROM admin_run_directory run
+  WHERE ($1::text IS NULL OR run.tenant_id=$1)
+    AND run.status IN ('succeeded','failed','cancelled') AND run.origin IN ('normal','api')
+    AND ${runFilters}`;
 const decisionMaxRetries = 3;
 const sharedCredentialBinding = "run-screening:platform";
 /** 单批上限来自一次发起在同一事务内固定全部记录和取证设置；报错文案与后台界面一致。 */
@@ -310,7 +319,8 @@ const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancel
       WHERE item.tenant_id=result.tenant_id AND item.run_id=result.run_id AND batch.cancelled_at IS NULL
         AND COALESCE(item.evaluation_generation,0)=result.evaluation_generation)`;
 
-function scopeParams(scope: RunScreeningScope) {
+/** tenantId 缺省时第一个参数为 NULL，只有跨空间的列空间查询这样用。 */
+function scopeParams(scope: Omit<RunScreeningScope, "tenantId"> & { tenantId?: string }) {
   if (
     (scope.refresh && !scope.runIds?.length) ||
     Date.parse(scope.createdFrom) > Date.parse(scope.createdTo) ||
@@ -1025,7 +1035,13 @@ export class PgRunScreeningRepository {
     const candidatesFound: ScreeningCandidate[] = [];
     const matched = new Map<string, number>();
     let suspicious = 0;
+    const occupied = new Set(
+      (await client.query<{ tenant_id: string }>(spacesWithRuns, scopeParams(criteria))).rows.map(
+        (row) => row.tenant_id,
+      ),
+    );
     for (const tenantId of await this.tenantIds(client, scope.tenantId)) {
+      if (!occupied.has(tenantId)) continue;
       await this.enterTenant(client, tenantId);
       const rows = (
         await client.query<

@@ -113,6 +113,14 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `user-runs list` 默认不带 `tenantId`（如 `{"limit":20}`），返回所管理 Agent 的全部用户端运行。每位终端用户有自己的个人空间，填开发者自己的空间通常查不到结果，这种情况回执的 `hint` 会说明。后续的 `get`、`content`、`trace` 使用回执里每条运行的 `tenantId` 和 `runId`。`user-screening` 每批只限一个空间，`tenantId` 同样取自该列表。
 
+### 终端用户邮箱
+
+`runs` 与 `user-runs` 的 `list`、`get`、`content`、`trace`，`eval trace`，`screening results`、`user-screening results` 和 `catalog workspaces` 默认不输出终端用户邮箱，文字输出、`--json` 和导出文件一致。需要时加 `--show-email`。有内容被隐藏时，回执和导出文件的 `hint` 会说明。
+
+运行记录移除 `userEmail`，`userDisplayName` 保留姓名。没有姓名或姓名含邮箱时显示 `用户 N`，同名的不同用户追加序号。`catalog workspaces` 的 `displayName` 为邮箱或空字符串时，个人空间依次用所有者姓名（`张三的个人空间`）、接入方用户标识（`接入用户 <apiUserId>`）、`个人空间 N` 称呼，团队空间用 `团队空间 N`。`ownerName`、`apiUserId` 含邮箱时一并移除。`--show-email` 保留邮箱原值，空的 `displayName` 仍按此规则补齐。编号只在本次输出内有效，翻页或重新执行后可能变化。
+
+隐藏在 CLI 侧完成，后台接口和网页显示不变。对话正文、轨迹事件和反馈评论保持原文，其中由用户写下的邮箱不改动。`auth status` 不受影响。
+
 列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用后台的共用外发与脱敏设置。命令行不能读写筛查配置和密钥，也不能发起跨空间筛查。授权页和命令回执均会提示所读内容来自终端用户。
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。输入或查询参数含未声明的字段时，错误的 `errors` 给出字段路径，并提示相近的字段名或可用字段；固定取值的字段列出可用值。

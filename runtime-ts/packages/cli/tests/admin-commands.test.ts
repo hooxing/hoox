@@ -330,3 +330,176 @@ describe("hoox 管理工作流", () => {
     });
   });
 });
+
+describe("终端用户邮箱", () => {
+  const people = [
+    { userEmail: "alice@example.com", userDisplayName: "张三" },
+    { userEmail: "bob@example.com", userDisplayName: "bob@example.com" },
+    { userEmail: "carol@example.com" },
+    { userEmail: "bob@example.com", userDisplayName: "bob@example.com" },
+    { userEmail: "dave@example.com", userDisplayName: "张三" },
+    { userDisplayName: "Erin <erin@example.com>" },
+  ];
+  const labels = ["张三", "用户 1", "用户 2", "用户 1", "张三（2）", "用户 3"];
+  const body = "请回信到 body@example.com";
+
+  async function run(args: string[], data: unknown) {
+    const stdout = vi.fn();
+    const writeFile = vi.fn(async (_path: string, _text: string) => {});
+    const code = await runCli(args, {
+      env,
+      fetcher: vi.fn<typeof fetch>(async () => envelope(structuredClone(data))),
+      stdout,
+      stderr: vi.fn(),
+      readFile: async () => "{}",
+      writeFile,
+    });
+    return { code, output: String(stdout.mock.calls[0]?.[0]), writeFile };
+  }
+
+  it.each([["--json"], []])("运行列表默认隐藏邮箱并区分用户 %s", async (...flags) => {
+    const items = people.map((person) => ({ ...person, userInput: body }));
+    const { code, output } = await run(["user-runs", "list", "--input", "r.json", ...flags], {
+      items,
+    });
+    expect(code).toBe(0);
+    const result = JSON.parse(output);
+    expect(result.data.items).toEqual(
+      labels.map((userDisplayName) => ({ userDisplayName, userInput: body })),
+    );
+    expect(result.hint).toContain("--show-email");
+  });
+
+  it("--show-email 原样输出", async () => {
+    const { output } = await run(
+      ["user-runs", "list", "--input", "r.json", "--show-email", "--json"],
+      { items: people },
+    );
+    const result = JSON.parse(output);
+    expect(result.data.items).toEqual(people);
+    expect(result.hint).toBeUndefined();
+  });
+
+  it("筛查结果隐藏邮箱并保留原有提示", async () => {
+    const items = people.slice(0, 2).map((person, index) => ({
+      runId: `run_${index}`,
+      screening: { source: "rule" },
+      run: person,
+    }));
+    const { output } = await run(["user-screening", "results", "t", "b", "--json"], { items });
+    expect(output).not.toContain("@example.com");
+    const result = JSON.parse(output);
+    expect(result.data.items[1].run.userDisplayName).toBe("用户 1");
+    expect(result.hint).toContain("Decision API");
+    expect(result.hint).toContain("邮箱已隐藏");
+  });
+
+  it("邮箱命名的空间默认改用编号", async () => {
+    const items = [
+      { tenantId: "t1", kind: "personal", displayName: "alice@example.com" },
+      { tenantId: "t2", kind: "team", displayName: "bob@example.com 的团队" },
+      { tenantId: "t3", kind: "team", displayName: "城市运营部" },
+    ];
+    const hidden = await run(["catalog", "workspaces", "--json"], { items });
+    expect(
+      JSON.parse(hidden.output).data.items.map((item: { displayName: string }) => item.displayName),
+    ).toEqual(["个人空间 1", "团队空间 1", "城市运营部"]);
+    expect(hidden.output).not.toContain("@example.com");
+    const shown = await run(["catalog", "workspaces", "--show-email", "--json"], { items });
+    expect(JSON.parse(shown.output).data.items).toEqual(items);
+  });
+
+  it("空间用姓名称呼，邮箱形式的所有者与接入标识默认隐藏，空名称仍可区分", async () => {
+    const personal = { kind: "personal" };
+    const items = [
+      { ...personal, displayName: "alice@example.com", ownerName: "张三" },
+      { ...personal, displayName: "dave@example.com", ownerName: "张三" },
+      { ...personal, displayName: "bob@example.com", ownerName: "bob@example.com" },
+      { ...personal, displayName: "", apiUserId: "carol@example.com" },
+      { ...personal, displayName: "", apiUserId: "user-42" },
+      { ...personal, displayName: "" },
+      { kind: "team", displayName: "个人空间 1" },
+    ];
+    const hidden = await run(["catalog", "workspaces", "--json"], { items });
+    expect(hidden.output).not.toContain("@example.com");
+    expect(JSON.parse(hidden.output).data.items).toEqual([
+      { ...personal, displayName: "张三的个人空间", ownerName: "张三" },
+      { ...personal, displayName: "张三的个人空间（2）", ownerName: "张三" },
+      { ...personal, displayName: "个人空间 2" },
+      { ...personal, displayName: "个人空间 3" },
+      { ...personal, displayName: "接入用户 user-42", apiUserId: "user-42" },
+      { ...personal, displayName: "个人空间 4" },
+      { kind: "team", displayName: "个人空间 1" },
+    ]);
+    const shown = await run(["catalog", "workspaces", "--show-email", "--json"], { items });
+    const result = JSON.parse(shown.output);
+    expect(result.hint).toBeUndefined();
+    expect(result.data.items.slice(0, 3)).toEqual(items.slice(0, 3));
+    expect(result.data.items[3]).toEqual({
+      ...items[3],
+      displayName: "接入用户 carol@example.com",
+    });
+  });
+
+  it("编号称呼避开同一批里的真实姓名", async () => {
+    const { output } = await run(["user-runs", "list", "--input", "r.json", "--json"], {
+      items: [
+        { userEmail: "alice@example.com" },
+        { userEmail: "bob@example.com", userDisplayName: "用户 1" },
+      ],
+    });
+    expect(JSON.parse(output).data.items).toEqual([
+      { userDisplayName: "用户 2" },
+      { userDisplayName: "用户 1" },
+    ]);
+  });
+
+  it.each([false, true])("轨迹导出文件按 --show-email=%s 处理邮箱", async (show) => {
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/trajectory"))
+        return envelope({
+          events: [{ sequence: 1, kind: "message", content: body }],
+          hasMore: false,
+        });
+      if (path.endsWith("/content"))
+        return envelope({ contentAccess: true, timeline: { records: [] } });
+      return envelope({
+        run: {
+          status: "succeeded",
+          userEmail: "alice@example.com",
+          userDisplayName: "alice@example.com",
+          userInput: body,
+          attempts: [{ attemptId: "attempt_example" }],
+        },
+      });
+    });
+    const writeFile = vi.fn(async (_path: string, _text: string) => {});
+    const stdout = vi.fn();
+    expect(
+      await runCli(
+        [
+          "user-runs",
+          "trace",
+          "t",
+          "r",
+          "-o",
+          `trace-email-${show}.json`,
+          "--json",
+          ...(show ? ["--show-email"] : []),
+        ],
+        { env, fetcher, stdout, stderr: vi.fn(), writeFile },
+      ),
+    ).toBe(0);
+    const file = String(writeFile.mock.calls[0]?.[1]);
+    expect(file.includes("alice@example.com")).toBe(show);
+    expect(file).toContain(body);
+    expect(JSON.parse(file).hint === undefined).toBe(show);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).hint === undefined).toBe(show);
+  });
+
+  it("不含终端用户身份的命令拒绝 --show-email", async () => {
+    const { code } = await run(["agent", "list", "--show-email", "--json"], {});
+    expect(code).not.toBe(0);
+  });
+});

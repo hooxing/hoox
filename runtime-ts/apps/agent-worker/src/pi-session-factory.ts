@@ -971,6 +971,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         ? {}
         : { webTools: { runtime: webToolRuntime, enabled: enabledWebTools } }),
       toolCallingMode: this.toolCallingMode,
+      ...(input.agent?.agentKind === "subagent" ? {} : { progressMarkers: true }),
       ...(this.enabledTools === undefined ? {} : { enabledTools: this.enabledTools }),
       preparePtcProgram: async (callId: string) => {
         await recordStartedTool({ toolCallId: callId, toolName: "run_code" });

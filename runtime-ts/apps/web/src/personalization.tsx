@@ -1,7 +1,14 @@
-import { message, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import { X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { apiErrorCopy, ApiError, type PersonalPersonalization } from "./api.js";
+import { ApiError, apiErrorCopy, type PersonalPersonalization } from "./api.js";
+import {
+  DEFAULT_DISPLAY_DETAIL,
+  DISPLAY_DETAILS,
+  type DisplayDetail,
+  type DisplayPreferencesApi,
+  displayDetailOf,
+} from "./display-detail.js";
+import { type Message, message, useWorkspaceCopy } from "./i18n/copy.js";
 
 export interface PersonalizationApi {
   getPersonalPersonalization(): Promise<PersonalPersonalization>;
@@ -11,6 +18,12 @@ export interface PersonalizationApi {
     readonly expectedVersion: number;
   }): Promise<PersonalPersonalization>;
 }
+
+const displayDetailCopy = {
+  detailed: { name: "displayDetailed", hint: "displayDetailedHint" },
+  milestones: { name: "displayMilestones", hint: "displayMilestonesHint" },
+  result: { name: "displayResult", hint: "displayResultHint" },
+} as const;
 
 export const PERSONALIZATION_MAX_CHARACTERS = 2_000;
 export const PERSONALIZATION_MAX_BYTES = 8 * 1_024;
@@ -29,10 +42,15 @@ export function isPersonalizationTooLarge(size: ReturnType<typeof personalizatio
 
 export function PersonalizationDialog({
   api,
+  displayApi,
+  onDisplayDetailSaved,
   hasTeams,
   onClose,
 }: {
   readonly api: PersonalizationApi;
+  /** 省略或读取失败（接口未部署、个性化关闭）时不显示“展示内容”。 */
+  readonly displayApi?: DisplayPreferencesApi;
+  readonly onDisplayDetailSaved?: (detail: DisplayDetail) => void;
   readonly hasTeams: boolean;
   readonly onClose: () => void;
 }) {
@@ -44,6 +62,8 @@ export function PersonalizationDialog({
   const [error, setError] = useState<Message>();
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [storedDetail, setStoredDetail] = useState<DisplayDetail>();
+  const [detail, setDetail] = useState<DisplayDetail>();
   const dialogRef = useRef<HTMLElement>(null);
   const size = personalizationSize(content);
   const tooLarge = isPersonalizationTooLarge(size);
@@ -74,6 +94,21 @@ export function PersonalizationDialog({
     };
   }, [api]);
 
+  useEffect(() => {
+    let stopped = false;
+    void displayApi
+      ?.getDisplayPreferences()
+      .then((value) => {
+        if (stopped) return;
+        setStoredDetail(displayDetailOf(value));
+        setDetail(displayDetailOf(value));
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+    };
+  }, [displayApi]);
+
   // 只在用户明确要求时用服务端内容覆盖当前输入。
   const reload = async () => {
     try {
@@ -93,6 +128,20 @@ export function PersonalizationDialog({
     if (setting === undefined || saving || tooLarge) return;
     setSaving(true);
     setSaved(false);
+    if (displayApi !== undefined && detail !== undefined && detail !== storedDetail) {
+      try {
+        const applied = displayDetailOf(
+          await displayApi.updateDisplayPreferences({ displayDetail: detail }),
+        );
+        setStoredDetail(applied);
+        setDetail(applied);
+        onDisplayDetailSaved?.(applied);
+      } catch (reason) {
+        setError(apiErrorCopy(reason, "saveDisplayDetailError"));
+        setSaving(false);
+        return;
+      }
+    }
     try {
       const value = await api.updatePersonalPersonalization({
         content,
@@ -133,11 +182,12 @@ export function PersonalizationDialog({
             onClose();
           }
           if (event.key === "Tab") {
+            // 单选组只有选中项在 Tab 顺序里。
             const controls = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>(
+              ...event.currentTarget.querySelectorAll<HTMLInputElement>(
                 "button:not(:disabled), textarea:not(:disabled), input:not(:disabled)",
               ),
-            ];
+            ].filter((control) => control.type !== "radio" || control.checked);
             const first = controls[0];
             const last = controls.at(-1);
             if (
@@ -185,12 +235,40 @@ export function PersonalizationDialog({
           <p className="personalization-loading">{t("loadingPersonalization")}</p>
         ) : (
           <form onSubmit={(event) => void save(event)}>
+            {detail !== undefined && (
+              <fieldset className="display-detail-options">
+                <legend>
+                  <strong>{t("displayDetail")}</strong>
+                  <span>{t("displayDetailHint")}</span>
+                </legend>
+                {DISPLAY_DETAILS.map((value) => (
+                  <label key={value}>
+                    <input
+                      type="radio"
+                      name="display-detail"
+                      value={value}
+                      checked={detail === value}
+                      onChange={() => {
+                        setDetail(value);
+                        setSaved(false);
+                      }}
+                    />
+                    <span>
+                      <strong>{t(displayDetailCopy[value].name)}</strong>
+                      {value === DEFAULT_DISPLAY_DETAIL && <em>{t("displayDefaultTag")}</em>}
+                      <small>{t(displayDetailCopy[value].hint)}</small>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label className="personalization-field">
               <strong>{t("customInstructions")}</strong>
               <span>{t("customInstructionsHint")}</span>
               <textarea
                 value={content}
-                rows={11}
+                // 上方有展示内容三档时收矮，保存按钮不用滚动就能看到。
+                rows={detail === undefined ? 11 : 4}
                 placeholder={t("customInstructionsPlaceholder")}
                 onChange={(event) => {
                   setContent(event.target.value);

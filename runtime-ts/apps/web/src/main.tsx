@@ -57,6 +57,7 @@ import { type AutomationCenterApi, AutomationCenterDialog } from "./automation-c
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
 import { type CloudDriveApi, CloudDriveDialog } from "./cloud-drive.js";
 import { clearAccountDrafts, useConversationDraft } from "./conversation-draft.js";
+import { type DisplayPreferencesApi, useDisplayDetail } from "./display-detail.js";
 import { downloadResolvedUrl } from "./download.js";
 import { buildRunProgress } from "./event-view.js";
 import { FilePreviewPanel, type PreviewTarget } from "./file-preview-panel.js";
@@ -67,7 +68,7 @@ import {
 } from "./file-reference-view.js";
 import { recoverLatestRunForNavigation, WorkspaceNavigation } from "./navigation.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
-import { CurrentRunPoll, drainEventPages, loadAllRunEvents } from "./polling.js";
+import { CurrentRunPoll, drainEventPages, loadAllRunEvents, loadRunEventRange } from "./polling.js";
 import { openResolvedUrl, PopupBlockedError } from "./popup.js";
 import { followRunOutput } from "./run-output.js";
 import {
@@ -108,6 +109,7 @@ import "@hoox/ui-theme/theme.css";
 import "@hoox/ui-theme/user-avatar.css";
 import "@hoox/chat-ui/styles.css";
 import "./styles.css";
+import "./process-timeline.css";
 
 import { useActionDialog } from "./action-dialog.js";
 import {
@@ -217,7 +219,7 @@ type WorkspaceApi = Pick<
 } & Partial<SkillCenterApi & CloudDriveApi & AutomationCenterApi>;
 
 type TeamAwareWorkspaceApi = WorkspaceApi &
-  Partial<PersonalizationApi> &
+  Partial<PersonalizationApi & DisplayPreferencesApi> &
   Partial<
     TeamWorkspaceApi &
       Pick<
@@ -392,6 +394,19 @@ function resolvePersonalizationApi(client: TeamAwareWorkspaceApi): Personalizati
   };
 }
 
+function resolveDisplayPreferencesApi(
+  client: TeamAwareWorkspaceApi,
+): DisplayPreferencesApi | undefined {
+  const { getDisplayPreferences, updateDisplayPreferences } = client;
+  if (getDisplayPreferences === undefined || updateDisplayPreferences === undefined) {
+    return undefined;
+  }
+  return {
+    getDisplayPreferences: getDisplayPreferences.bind(client),
+    updateDisplayPreferences: updateDisplayPreferences.bind(client),
+  };
+}
+
 type RecoveryUiState = {
   readonly threadId: string;
   readonly selectionGeneration: number;
@@ -484,6 +499,7 @@ export function AuthenticatedWorkspace({
   const [searchJump, setSearchJump] = useState<{
     readonly threadId: string;
     readonly anchor: ThreadSearchAnchor;
+    readonly title: string;
     readonly query: string;
   }>();
   const [markedSequence, setMarkedSequence] = useState<number>();
@@ -566,6 +582,7 @@ export function AuthenticatedWorkspace({
   const cloudDriveApi = useMemo(() => resolveCloudDriveApi(apiClient), [apiClient]);
   const teamWorkspaceApi = useMemo(() => resolveTeamWorkspaceApi(apiClient), [apiClient]);
   const personalizationApi = useMemo(() => resolvePersonalizationApi(apiClient), [apiClient]);
+  const displayPreferencesApi = useMemo(() => resolveDisplayPreferencesApi(apiClient), [apiClient]);
   const runFeedbackApi = useMemo(() => {
     if (
       apiClient.getRunFeedback === undefined ||
@@ -585,6 +602,10 @@ export function AuthenticatedWorkspace({
   );
   const teamsEnabled = userAppFeatures.teams;
   const personalizationEnabled = userAppFeatures.personalization;
+  const displayDetail = useDisplayDetail(
+    personalizationEnabled ? displayPreferencesApi : undefined,
+    accountProfile.id,
+  );
   const cloudDriveEnabled = userAppFeatures.cloudDrive;
   const scheduledTasksEnabled = userAppFeatures.scheduledTasks;
   const skillCenterEnabled = userAppFeatures.skillCenter;
@@ -2079,7 +2100,7 @@ export function AuthenticatedWorkspace({
       if (
         sameThread &&
         anchor !== undefined &&
-        locateSearchMessage(state.threadContext ?? [], anchor, query) === undefined
+        locateSearchMessage(state.threadContext ?? [], anchor, query, item.title) === undefined
       )
         freshContext = await apiClient.listThreadContext?.(item.threadId);
     } catch (reason) {
@@ -2098,7 +2119,11 @@ export function AuthenticatedWorkspace({
         dispatch({ type: "threadCreated", thread });
     }
     setMarkedSequence(undefined);
-    setSearchJump(anchor === undefined ? undefined : { threadId: item.threadId, anchor, query });
+    setSearchJump(
+      anchor === undefined
+        ? undefined
+        : { threadId: item.threadId, anchor, query, title: item.title },
+    );
     return "opened";
   };
   useEffect(() => {
@@ -2106,7 +2131,12 @@ export function AuthenticatedWorkspace({
     if (searchJump === undefined || loading || selected?.id !== searchJump.threadId) return;
     if (state.threadContext === undefined) return;
     setMarkedSequence(
-      locateSearchMessage(state.threadContext, searchJump.anchor, searchJump.query),
+      locateSearchMessage(
+        state.threadContext,
+        searchJump.anchor,
+        searchJump.query,
+        searchJump.title,
+      ),
     );
     setSearchJump(undefined);
   }, [loading, searchJump, selected?.id, state.threadContext]);
@@ -2558,6 +2588,14 @@ export function AuthenticatedWorkspace({
                       : {})}
                     threadId={selected.id}
                     markedSequence={markedSequence}
+                    displayDetail={displayDetail.value}
+                    loadProcessRange={(range) =>
+                      loadRunEventRange(
+                        (after, limit) =>
+                          apiClient.listEvents(selected.id, range.runId, after, limit),
+                        range,
+                      )
+                    }
                     pendingInputs={visiblePendingInputs}
                     loadRunEvents={(runId) =>
                       loadAllRunEvents((after, limit) =>
@@ -2754,6 +2792,9 @@ export function AuthenticatedWorkspace({
         {personalizationEnabled && personalizationOpen && personalizationApi !== undefined && (
           <PersonalizationDialog
             api={personalizationApi}
+            {...(displayPreferencesApi === undefined
+              ? {}
+              : { displayApi: displayPreferencesApi, onDisplayDetailSaved: displayDetail.apply })}
             hasTeams={teamsEnabled && teams.length > 0}
             onClose={() => setPersonalizationOpen(false)}
           />

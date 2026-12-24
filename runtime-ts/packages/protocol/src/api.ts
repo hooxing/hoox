@@ -260,6 +260,25 @@ export const ThreadContextAttachmentDtoSchema = Type.Object(
   { ...strict, $id: "v1.ThreadContextAttachmentDto" },
 );
 
+export const ThreadMilestoneDtoSchema = Type.Object(
+  {
+    id: IdSchema,
+    text: Type.String({ minLength: 1, maxLength: 1024 }),
+    process: Type.Optional(
+      Type.Object(
+        {
+          runId: IdSchema,
+          attemptId: IdSchema,
+          after: Type.Integer({ minimum: -1, maximum: Number.MAX_SAFE_INTEGER }),
+          before: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+        },
+        strict,
+      ),
+    ),
+  },
+  { ...strict, $id: "v1.ThreadMilestoneDto" },
+);
+
 export const ThreadContextMessageDtoSchema = Type.Object(
   {
     sequence: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
@@ -268,6 +287,7 @@ export const ThreadContextMessageDtoSchema = Type.Object(
     text: Type.String({ maxLength: 8 * 1024 * 1024 }),
     attachments: Type.Optional(Type.Array(ThreadContextAttachmentDtoSchema, { maxItems: 20 })),
     phase: Type.Optional(Type.Union([Type.Literal("commentary"), Type.Literal("final_answer")])),
+    milestones: Type.Optional(Type.Array(ThreadMilestoneDtoSchema, { maxItems: 100 })),
     createdAt: IsoTimestampSchema,
   },
   { ...strict, $id: "v1.ThreadContextMessageDto" },

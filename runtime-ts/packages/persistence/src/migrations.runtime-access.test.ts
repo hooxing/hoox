@@ -42,6 +42,7 @@ const v109 = m(109, "evaluation_trace_gaps");
 const v110 = m(110, "admin_run_initiator");
 const v111 = m(111, "run_screening_shared_settings");
 const v112 = m(112, "thread_search_steer_authors");
+const v113 = m(113, "user_display_preferences");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -152,6 +153,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
       { migrations: all, pending: [v44, v45], customDirectory: true },
       "bootstrap",
     ],
+    ["展示偏好新表由迁移直接授权", { migrations: [v111, v113], pending: [v113] }, "verify"],
+    ["展示偏好重复部署只校验 ACL", { migrations: [v111, v113], pending: [] }, "verify"],
     ["目录为空", { migrations: [], pending: [] }, "bootstrap"],
   ])("%s → 选择对应路径", (_name, input, expected) => {
     expect(runtimeAccessPath({ customDirectory: false, ...input })).toBe(expected);

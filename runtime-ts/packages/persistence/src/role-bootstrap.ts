@@ -1679,6 +1679,8 @@ export async function activeTablePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeTablePolicy);
+  if (await tableExists(client, schema, "user_display_preferences"))
+    policy.set("user_display_preferences", new Set(["SELECT", "INSERT"]));
   if (await tableExists(client, schema, "scheduler_retention_heartbeats"))
     policy.set("scheduler_retention_heartbeats", new Set(["SELECT"]));
   if (await tableExists(client, schema, "web_tools_configuration"))
@@ -2000,6 +2002,8 @@ export async function activeColumnUpdatePolicy(
   schema: string,
 ): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
   const policy = new Map(runtimeColumnUpdatePolicy);
+  if (await tableExists(client, schema, "user_display_preferences"))
+    policy.set("user_display_preferences", new Set(["display_detail"]));
   if (!(await hasResourcePromotionState(client, schema)))
     policy.delete("resource_promotion_authorizations");
   if (await tableExists(client, schema, "user_app_scheduled_tasks_gate"))
@@ -2901,6 +2905,8 @@ async function activeTeamCoordinatorTablePolicy(
     policy.set("scheduler_retention_heartbeats", new Set());
   if (policy.has("web_tools_configuration")) policy.set("web_tools_configuration", new Set());
   policy.delete("better_auth_mailbox_proofs");
+  // 展示偏好只归账号本人，协调者不读写。
+  policy.delete("user_display_preferences");
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
   if (await hasPersonalizationSettingsState(client, schema)) {
     policy.set("team_personalization_settings", new Set(["SELECT", "INSERT"]));
@@ -2933,6 +2939,7 @@ async function activeTeamCoordinatorColumnUpdatePolicy(
   policy.delete("tenant_webhooks");
   policy.delete("thread_attachment_uploads");
   policy.delete("webhook_outbox");
+  policy.delete("user_display_preferences");
   if (await hasAgentEvaluationImportState(client, schema)) {
     policy.set("agent_evaluation_materialization_staging", new Set());
   }
@@ -6022,6 +6029,11 @@ export async function bootstrapRuntimeAccessOnClient(
        GRANT SELECT ON TABLE ${schema}.team_personalization_settings TO ${role};
        GRANT UPDATE(content,apply_to_team_tasks,version,updated_at)
          ON TABLE ${schema}.user_personalization_settings TO ${role}`,
+    );
+  }
+  if (await tableExists(client, context.schema, "user_display_preferences")) {
+    await client.query(
+      `GRANT SELECT,INSERT,UPDATE(display_detail) ON TABLE ${schema}.user_display_preferences TO ${role}`,
     );
   }
   if (await hasLocalAccountState(client, context.schema)) {

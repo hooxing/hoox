@@ -177,6 +177,24 @@ export type TeamPersonalization = {
   readonly updatedAt?: string;
 };
 
+/** 节点之前那段过程在事件流里的位置；两个边界都不包含。 */
+export type ProcessRange = {
+  readonly runId: string;
+  readonly attemptId: string;
+  readonly after: number;
+  readonly before: number;
+};
+
+export type Milestone = {
+  readonly id: string;
+  readonly text: string;
+  readonly process?: ProcessRange;
+};
+
+export type DisplayPreferences = {
+  readonly displayDetail: "detailed" | "milestones" | "result";
+};
+
 export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
 export type Run = {
   readonly id: string;
@@ -318,6 +336,8 @@ export type ThreadContextMessage = {
   readonly text: string;
   readonly attachments?: readonly ThreadContextAttachment[];
   readonly phase?: "commentary" | "final_answer";
+  /** 按过程时间排序；旧消息与无节点的回复没有该字段。 */
+  readonly milestones?: readonly Milestone[];
   readonly createdAt: string;
 };
 
@@ -748,6 +768,18 @@ export class RuntimeApi {
   }): Promise<PersonalPersonalization> {
     return this.request(
       "/v1/me/personalization",
+      { method: "PUT", body: JSON.stringify(input) },
+      null,
+    );
+  }
+
+  getDisplayPreferences(): Promise<DisplayPreferences> {
+    return this.request("/v1/me/display-preferences", {}, null);
+  }
+
+  updateDisplayPreferences(input: DisplayPreferences): Promise<DisplayPreferences> {
+    return this.request(
+      "/v1/me/display-preferences",
       { method: "PUT", body: JSON.stringify(input) },
       null,
     );

@@ -230,6 +230,8 @@ test("用户端区分 web_fetch 与 web_search 文案、展示成功网页工具
       });
     }
     if (pathname === "/api/v1/me/teams") return data({ items: [] });
+    // 本用例核对逐条过程里的网页工具文案，固定使用详细档。
+    if (pathname === "/api/v1/me/display-preferences") return data({ displayDetail: "detailed" });
     if (pathname === "/api/v1/me/team-invitations") return data({ items: [], nextCursor: null });
     if (pathname === "/api/v1/me/history-files")
       return data({ items: [], range: {}, hasOlder: false });

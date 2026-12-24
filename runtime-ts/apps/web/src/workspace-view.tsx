@@ -40,6 +40,8 @@ import {
   type AvailableAgent,
   canPreviewArtifact,
   type HistoryFile,
+  type Milestone,
+  type ProcessRange,
   type Run,
   type RunEvent,
   type RunFeedback,
@@ -50,6 +52,7 @@ import {
   type ThreadContextMessage,
 } from "./api.js";
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
+import type { DisplayDetail } from "./display-detail.js";
 import {
   buildConversationBlocks,
   buildConversationSections,
@@ -62,7 +65,10 @@ import { MessageFileReferences } from "./file-reference-view.js";
 import { FileTypeIcon } from "./file-type-icon.js";
 import { type MessageKey, type Translate, useWorkspaceCopy, zh } from "./i18n/copy.js";
 import { AssistantMarkdown, AssistantMessage, ReplyAvatar } from "./markdown-view.js";
+import { ProcessTimeline, type TimelineRowView } from "./process-timeline.js";
+import { buildTimeline, isSubstantialText, panelBlocks, type TimelineRow } from "./process-view.js";
 import { publicSiteHref } from "./site-route.js";
+import { tickerText } from "./ticker-text.js";
 
 /** 追加时只折叠新事件；补页、Attempt 切换或已有事件替换时才重建投影。 */
 function useConversationBlocks(events: readonly RunEvent[]) {
@@ -102,10 +108,15 @@ function CurrentAgentTurn({
   artifacts = [],
   onPreviewArtifact,
   onDownloadArtifact,
+  displayDetail,
+  tail = true,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
   readonly recovering: boolean;
+  readonly displayDetail: DisplayDetail;
+  /** 追加输入把同一任务切成多段时，只有最后一段仍在进行。 */
+  readonly tail?: boolean;
   readonly messages?: readonly ThreadContextMessage[];
   readonly eventsComplete: boolean;
   readonly feedbackApi?: Pick<
@@ -121,7 +132,14 @@ function CurrentAgentTurn({
   const storedFinal = messages.some((m) => m.role === "assistant" && m.phase === "final_answer");
   const fallback =
     eventsComplete && !storedFinal ? terminalFallbackAnswer(run, projected, t) : undefined;
-  const stored = messages.filter((m) => m.role === "assistant");
+  const assistant = messages.filter((m) => m.role === "assistant");
+  // 过程事件还读不到时，精简两档按历史回复处理：中间说明不冒充回复。
+  const stored =
+    displayDetail !== "detailed" &&
+    events.length === 0 &&
+    assistant.some((m) => m.phase === "final_answer")
+      ? assistant.filter((m) => m.phase === "final_answer" || isSubstantialText(m.text))
+      : assistant;
   const projectedAnswers = projected.filter((block) => block.type === "answer");
   const committedBlocks = stored.map((m) => ({
     id: `persisted-${m.sequence}`,
@@ -141,10 +159,16 @@ function CurrentAgentTurn({
       text: m.text,
       status: "completed" as const,
     }));
+  // 过程事件读不到时（例如已过期），节点仍按持久消息显示。
+  const storedMilestones =
+    events.length === 0
+      ? milestoneBlocks(assistant.flatMap((message) => message.milestones ?? []))
+      : [];
   const blocks =
     storedFinal && run.status === "failed"
       ? committedBlocks
       : [
+          ...storedMilestones,
           ...prefix,
           ...projected,
           ...(!projectedAnswers.length
@@ -159,11 +183,14 @@ function CurrentAgentTurn({
     ) : undefined;
   return (
     <>
-      {blocks.length > 0 ? (
+      {hasTurnContent(blocks, displayDetail) ? (
         <AgentTurn
           run={run}
           blocks={blocks}
           recovering={recovering}
+          displayDetail={displayDetail}
+          tail={tail}
+          finishedAt={events.at(-1)?.occurredAt || run.updatedAt}
           {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
         />
       ) : (
@@ -414,9 +441,11 @@ function terminalFallbackAnswer(
 export function RunTranscript({
   run,
   events,
+  displayDetail = "detailed",
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
+  readonly displayDetail?: DisplayDetail;
 }) {
   const { t } = useWorkspaceCopy();
   const { configuration } = useBranding();
@@ -436,7 +465,14 @@ export function RunTranscript({
       className="assistant-transcript"
       aria-label={t("replyBody", configuration.productName)}
     >
-      {blocks.length > 0 && <AgentTurn run={run} blocks={blocks} />}
+      {hasTurnContent(blocks, displayDetail) && (
+        <AgentTurn
+          run={run}
+          blocks={blocks}
+          displayDetail={displayDetail}
+          finishedAt={events.at(-1)?.occurredAt || run.updatedAt}
+        />
+      )}
       {progress.waitingQuestion !== undefined && (
         <AssistantMessage label={t("inputRequired")} text={progress.waitingQuestion} />
       )}
@@ -600,7 +636,10 @@ function ThinkingActivity({
   readonly recovering: boolean;
 }) {
   const { t } = useWorkspaceCopy();
-  const label = thinkingActivityLabel(block, recovering, t);
+  const label =
+    runIsLive && block.status === "running"
+      ? t("thinking")
+      : thinkingActivityLabel(block, recovering, t);
   return (
     <details className="activity-item thinking-activity">
       <summary>
@@ -708,59 +747,180 @@ function answerText(block: Extract<ConversationBlock, { type: "answer" }>, run: 
   return t("requestError");
 }
 
-function AgentTurn({
+function milestoneBlocks(milestones: readonly Milestone[]): ConversationBlock[] {
+  return milestones.map((milestone) => ({
+    id: `persisted-milestone-${milestone.id}`,
+    type: "milestone",
+    milestone,
+  }));
+}
+
+function hasTurnContent(blocks: readonly ConversationBlock[], displayDetail: DisplayDetail) {
+  return displayDetail === "detailed"
+    ? blocks.some((block) => block.type !== "signal")
+    : blocks.length > 0;
+}
+
+/** 节点文字通常也在正文里；正文里没有时，详细档把它当一段说明显示。 */
+function detailedBlocks(blocks: readonly ConversationBlock[]): readonly ConversationBlock[] {
+  return blocks.map((block) =>
+    block.type === "milestone" &&
+    !blocks.some((other) => other.type === "answer" && other.text.includes(block.milestone.text))
+      ? { id: block.id, type: "answer", text: block.milestone.text, status: "completed" }
+      : block,
+  );
+}
+
+/** 展开一行看到的内容，与详细档这一段一致。 */
+function ProcessDetails({
   run,
   blocks,
-  recovering = false,
-  onProcessExpand,
-  processLoading = false,
-  processLoadFailed = false,
-  footer,
+  runIsLive,
+  recovering,
 }: {
   readonly run: Run;
   readonly blocks: readonly ConversationBlock[];
-  readonly recovering?: boolean;
-  readonly onProcessExpand?: () => void;
-  readonly processLoading?: boolean;
-  readonly processLoadFailed?: boolean;
-  readonly footer?: ReactNode;
+  readonly runIsLive: boolean;
+  readonly recovering: boolean;
 }) {
   const { t } = useWorkspaceCopy();
-  const { configuration } = useBranding();
-  const markerIndex = blocks.findLastIndex((block) => block.type === "finalization");
-  const marker = markerIndex < 0 ? undefined : blocks[markerIndex];
-  const runIsLive = run.status === "running" && !recovering;
-  const finalizationActive =
-    marker?.type === "finalization" &&
-    marker.callId !== `${run.id}/closing-answer` &&
-    (marker.status === "committed" || (marker.status === "started" && runIsLive));
-  const processBlocks = finalizationActive
-    ? blocks.slice(0, markerIndex).filter((block) => block.type !== "finalization")
-    : [];
-  const processWebSummary = summarizeCompletedWebTools(processBlocks, t);
-  const answerBlocks = finalizationActive
-    ? blocks.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
-    : blocks.filter((block) => block.type !== "finalization");
-  const renderBlocks = (items: readonly ConversationBlock[]) =>
-    buildConversationSections(items).map((section) =>
-      section.type === "activity" ? (
-        <ActivityGroup
-          key={section.id}
-          runIsLive={runIsLive}
-          recovering={recovering}
-          items={section.items}
+  const items = panelBlocks(blocks);
+  if (items.length === 0) return <small className="pt-panel-note">{t("processEmpty")}</small>;
+  return items.map((block) =>
+    block.type === "thinking" ? (
+      <ThinkingActivity
+        key={block.id}
+        block={block}
+        runIsLive={runIsLive}
+        recovering={recovering}
+      />
+    ) : block.type === "tool" ? (
+      <ToolActivity key={block.id} block={block} live={runIsLive} />
+    ) : block.type === "answer" ? (
+      <div className="agent-answer-block" key={block.id}>
+        <AssistantMarkdown
+          text={answerText(block, run, t)}
+          streaming={block.status === "streaming" && runIsLive}
         />
-      ) : section.type === "answer" ? (
-        <div className="agent-answer-block" key={section.id}>
-          <AssistantMarkdown
-            text={answerText(section, run, t)}
-            streaming={section.status === "streaming" && runIsLive}
-          />
-        </div>
-      ) : (
-        <ToolActivity key={section.id} block={section} live={runIsLive} />
-      ),
-    );
+      </div>
+    ) : block.type === "milestone" ? (
+      <p className="pt-panel-milestone" key={block.id}>
+        {block.milestone.text}
+      </p>
+    ) : null,
+  );
+}
+
+function AnswerBlock({
+  run,
+  block,
+  runIsLive,
+}: {
+  readonly run: Run;
+  readonly block: Extract<ConversationBlock, { type: "answer" }>;
+  readonly runIsLive: boolean;
+}) {
+  const { t } = useWorkspaceCopy();
+  return (
+    <div className="agent-answer-block">
+      <AssistantMarkdown
+        text={answerText(block, run, t)}
+        streaming={block.status === "streaming" && runIsLive}
+      />
+    </div>
+  );
+}
+
+/** 重要节点与只看结果两档：过程收进时间轴，回复单独列出。 */
+function CompactTurnBody({
+  run,
+  blocks,
+  level,
+  recovering,
+  tail,
+  finishedAt,
+}: {
+  readonly run: Run;
+  readonly blocks: readonly ConversationBlock[];
+  readonly level: "milestones" | "result";
+  readonly recovering: boolean;
+  readonly tail: boolean;
+  readonly finishedAt: string | undefined;
+}) {
+  const { t } = useWorkspaceCopy();
+  const live = tail && (run.status === "running" || run.status === "queued");
+  const runIsLive = tail && run.status === "running" && !recovering;
+  const items = buildTimeline(blocks, { level, live });
+  const rows = items.flatMap((item) => (item.type === "rows" ? item.rows : []));
+  const hasMilestones = rows.some((row) => row.milestone !== undefined);
+  const last = items.at(-1);
+  const current = runIsLive && last?.type === "rows" ? last.rows.at(-1) : undefined;
+  const seconds = Math.floor((Date.parse(finishedAt ?? "") - Date.parse(run.createdAt)) / 1_000);
+  const doneLabel = hasMilestones
+    ? t("viewRemainingProcess")
+    : run.status === "succeeded" && rows.length === 1 && seconds >= 0
+      ? t("processDoneSummary", elapsedLabel(seconds, t))
+      : t("viewProcess");
+  const marker = blocks.findLast((block) => block.type === "finalization");
+  const view = (row: TimelineRow): TimelineRowView => {
+    const rowLive = row === current && row.milestone === undefined;
+    const ticker = rowLive ? tickerText(row.process, t) : undefined;
+    return {
+      key: row.key,
+      live: rowLive,
+      ...(row.milestone === undefined ? {} : { milestone: row.milestone.text }),
+      ...(ticker === undefined ? {} : { ticker }),
+      ...(row.milestone === undefined && !rowLive ? { label: doneLabel } : {}),
+      ...(rowLive || panelBlocks(row.process).length > 0
+        ? {
+            panel: () => (
+              <ProcessDetails
+                run={run}
+                blocks={row.process}
+                runIsLive={runIsLive}
+                recovering={recovering}
+              />
+            ),
+          }
+        : {}),
+    };
+  };
+  return (
+    <>
+      {items.map((item) =>
+        item.type === "rows" ? (
+          <ProcessTimeline key={item.key} rows={item.rows.map(view)} settled={!live} />
+        ) : (
+          <AnswerBlock key={item.block.id} run={run} block={item.block} runIsLive={runIsLive} />
+        ),
+      )}
+      {runIsLive &&
+        marker?.type === "finalization" &&
+        marker.status === "started" &&
+        marker.callId !== `${run.id}/closing-answer` &&
+        blocks.at(-1) === marker && <FinalReplyPlaceholder />}
+    </>
+  );
+}
+
+function FinalReplyPlaceholder() {
+  const { t } = useWorkspaceCopy();
+  return (
+    <div className="final-answer-placeholder">
+      <LoaderCircle className="spin" size={14} aria-hidden="true" />
+      <span>{t("preparingFinalReply")}</span>
+    </div>
+  );
+}
+
+function AgentTurnFrame({
+  children,
+  footer,
+}: {
+  readonly children: ReactNode;
+  readonly footer?: ReactNode;
+}) {
+  const { configuration } = useBranding();
   return (
     <article
       className="message assistant-message agent-turn"
@@ -771,47 +931,117 @@ function AgentTurn({
       </span>
       <div className="message-card">
         <span className="message-label">{configuration.productName}</span>
-        <div className="agent-turn-blocks">
-          {finalizationActive && processBlocks.length > 0 && (
-            <details
-              className="final-answer-process"
-              onToggle={(event) => {
-                if (event.currentTarget.open) onProcessExpand?.();
-              }}
-            >
-              <summary>
-                <ChevronRight
-                  className="final-answer-process-chevron"
-                  size={14}
-                  aria-hidden="true"
-                />
-                <strong>
-                  {processLoading
-                    ? t("loadingActivity")
-                    : processWebSummary === undefined
-                      ? t("viewActivity")
-                      : t("viewActivityWithDetails", processWebSummary)}
-                </strong>
-              </summary>
-              <div className="final-answer-process-content">
-                {renderBlocks(processBlocks)}
-                {processLoadFailed && (
-                  <small className="final-answer-process-error">{t("activityDetailsError")}</small>
-                )}
-              </div>
-            </details>
-          )}
-          {renderBlocks(answerBlocks)}
-          {finalizationActive && answerBlocks.length === 0 && marker.status === "started" && (
-            <div className="final-answer-placeholder">
-              <LoaderCircle className="spin" size={14} aria-hidden="true" />
-              <span>{t("preparingFinalReply")}</span>
-            </div>
-          )}
-        </div>
+        <div className="agent-turn-blocks">{children}</div>
         {footer}
       </div>
     </article>
+  );
+}
+
+function AgentTurn({
+  run,
+  blocks,
+  recovering = false,
+  displayDetail = "detailed",
+  tail = true,
+  finishedAt,
+  collapseProcess = false,
+  onProcessExpand,
+  processLoading = false,
+  processLoadFailed = false,
+  footer,
+}: {
+  readonly run: Run;
+  readonly blocks: readonly ConversationBlock[];
+  readonly recovering?: boolean;
+  readonly displayDetail?: DisplayDetail;
+  readonly tail?: boolean;
+  readonly finishedAt?: string;
+  /** 只用于详细档的历史回复：过程按需加载，先收起。 */
+  readonly collapseProcess?: boolean;
+  readonly onProcessExpand?: () => void;
+  readonly processLoading?: boolean;
+  readonly processLoadFailed?: boolean;
+  readonly footer?: ReactNode;
+}) {
+  const { t } = useWorkspaceCopy();
+  if (displayDetail !== "detailed") {
+    return (
+      <AgentTurnFrame footer={footer}>
+        <CompactTurnBody
+          run={run}
+          blocks={blocks}
+          level={displayDetail}
+          recovering={recovering}
+          tail={tail}
+          finishedAt={finishedAt}
+        />
+      </AgentTurnFrame>
+    );
+  }
+  const source = detailedBlocks(blocks);
+  const markerIndex = source.findLastIndex((block) => block.type === "finalization");
+  const marker = markerIndex < 0 ? undefined : source[markerIndex];
+  const runIsLive = run.status === "running" && !recovering;
+  const finalizationActive =
+    marker?.type === "finalization" &&
+    marker.callId !== `${run.id}/closing-answer` &&
+    (marker.status === "committed" || (marker.status === "started" && runIsLive));
+  const collapsed = collapseProcess && finalizationActive;
+  const processBlocks = collapsed
+    ? source.slice(0, markerIndex).filter((block) => block.type !== "finalization")
+    : [];
+  const processWebSummary = summarizeCompletedWebTools(processBlocks, t);
+  const answerBlocks = collapsed
+    ? source.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
+    : source.filter((block) => block.type !== "finalization");
+  const renderBlocks = (items: readonly ConversationBlock[]) =>
+    buildConversationSections(items).map((section) =>
+      section.type === "activity" ? (
+        <ActivityGroup
+          key={section.id}
+          runIsLive={runIsLive}
+          recovering={recovering}
+          items={section.items}
+        />
+      ) : section.type === "answer" ? (
+        <AnswerBlock key={section.id} run={run} block={section} runIsLive={runIsLive} />
+      ) : (
+        <ToolActivity key={section.id} block={section} live={runIsLive} />
+      ),
+    );
+  return (
+    <AgentTurnFrame footer={footer}>
+      {collapsed && processBlocks.length > 0 && (
+        <details
+          className="final-answer-process"
+          onToggle={(event) => {
+            if (event.currentTarget.open) onProcessExpand?.();
+          }}
+        >
+          <summary>
+            <ChevronRight className="final-answer-process-chevron" size={14} aria-hidden="true" />
+            <strong>
+              {processLoading
+                ? t("loadingActivity")
+                : processWebSummary === undefined
+                  ? t("viewActivity")
+                  : t("viewActivityWithDetails", processWebSummary)}
+            </strong>
+          </summary>
+          <div className="final-answer-process-content">
+            {renderBlocks(processBlocks)}
+            {processLoadFailed && (
+              <small className="final-answer-process-error">{t("activityDetailsError")}</small>
+            )}
+          </div>
+        </details>
+      )}
+      {renderBlocks(answerBlocks)}
+      {finalizationActive && marker.status === "started" && markerIndex === source.length - 1 && (
+        <FinalReplyPlaceholder />
+      )}
+    </AgentTurnFrame>
   );
 }
 
@@ -910,21 +1140,187 @@ function eventsInTranscriptInterval(
   });
 }
 
+type LazyProcess = readonly ConversationBlock[] | "loading" | "failed";
+
+/** 只在展开时读取过程；失败后再次展开会重试。 */
+function useLazyProcess() {
+  const [loaded, setLoaded] = useState<Readonly<Record<string, LazyProcess>>>({});
+  const load = (key: string, read: () => Promise<readonly RunEvent[]>) => {
+    if (loaded[key] !== undefined && loaded[key] !== "failed") return;
+    setLoaded((current) => ({ ...current, [key]: "loading" }));
+    void read().then(
+      (events) => setLoaded((current) => ({ ...current, [key]: buildConversationBlocks(events) })),
+      () => setLoaded((current) => ({ ...current, [key]: "failed" })),
+    );
+  };
+  return { loaded, load };
+}
+
+/** 历史回复的重要节点与只看结果两档：节点来自持久消息，过程点开才读取。 */
+function CompactHistoricalTurn({
+  run,
+  messages,
+  level,
+  hasArtifacts,
+  loadRunEvents,
+  loadProcessRange,
+  footer,
+}: {
+  readonly run: Run;
+  readonly messages: readonly AssistantThreadContextMessage[];
+  readonly level: "milestones" | "result";
+  readonly hasArtifacts: boolean;
+  readonly loadRunEvents?: (runId: string) => Promise<readonly RunEvent[]>;
+  readonly loadProcessRange?: (range: ProcessRange) => Promise<readonly RunEvent[]>;
+  readonly footer?: ReactNode;
+}) {
+  const { t } = useWorkspaceCopy();
+  const { loaded, load } = useLazyProcess();
+  const finals = messages.filter((message) => message.phase === "final_answer");
+  const milestones =
+    level === "milestones"
+      ? [
+          ...new Map(
+            messages
+              .flatMap((message) => message.milestones ?? [])
+              .map((milestone) => [milestone.id, milestone]),
+          ).values(),
+        ]
+      : [];
+  const nodeLines = new Set(milestones.map((milestone) => milestone.text));
+  const withoutNodeLines = (value: string) =>
+    value
+      .split("\n")
+      .filter((line) => !nodeLines.has(line.trim()))
+      .join("\n")
+      .trim();
+  // 没有最终回复的旧记录（例如提问后等待回答）正文照常显示。
+  const shown =
+    finals.length === 0
+      ? messages
+      : messages.filter(
+          (message) => message.phase === "final_answer" || isSubstantialText(message.text),
+        );
+  const panel = (key: string) => () => {
+    const process = loaded[key];
+    if (process === "failed")
+      return <small className="final-answer-process-error">{t("processLoadError")}</small>;
+    if (process === undefined || process === "loading")
+      return <small className="pt-panel-note">{t("loadingActivity")}</small>;
+    const answers = new Set(finals.map((message) => message.text));
+    return (
+      <ProcessDetails
+        run={run}
+        blocks={process.flatMap((block): ConversationBlock[] => {
+          if (block.type === "milestone") return [];
+          if (block.type !== "answer") return [block];
+          if (answers.has(block.text)) return [];
+          const stripped = withoutNodeLines(block.text);
+          return stripped.length === 0 ? [] : [{ ...block, text: stripped }];
+        })}
+        runIsLive={false}
+        recovering={false}
+      />
+    );
+  };
+  const rows: TimelineRowView[] = milestones.map((milestone) => {
+    const range = milestone.process;
+    return {
+      key: milestone.id,
+      milestone: milestone.text,
+      live: false,
+      ...(range === undefined || loadProcessRange === undefined
+        ? {}
+        : {
+            panel: panel(milestone.id),
+            onOpen: () => load(milestone.id, () => loadProcessRange(range)),
+          }),
+    };
+  });
+  // 没有中间说明、节点或交付文件的回复没做过多步工作，不挂一行空的“查看过程”。
+  const worked =
+    hasArtifacts ||
+    messages.some((message) => message.phase !== "final_answer" || message.milestones?.length);
+  if (finals.length > 0 && worked && loadRunEvents !== undefined) {
+    rows.push({
+      key: "history-process",
+      label: milestones.length > 0 ? t("viewRemainingProcess") : t("viewProcess"),
+      live: false,
+      panel: panel("history-process"),
+      onOpen: () =>
+        load("history-process", async () => {
+          const events = await loadRunEvents(run.id);
+          if (milestones.length === 0) return events;
+          // 节点之后的过程没有单独定位，从最后一个节点事件往后取。
+          const last = events.findLast((event) => event.type === "milestone.recorded");
+          return last === undefined
+            ? events
+            : events.filter((event) => event.sequence > last.sequence);
+        }),
+    });
+  }
+  return (
+    <AgentTurnFrame footer={footer}>
+      {rows.length > 0 && <ProcessTimeline rows={rows} settled />}
+      {shown.map((message) => {
+        const text =
+          finals.length > 0 && message.phase === "final_answer"
+            ? message.text
+            : withoutNodeLines(message.text) || (rows.length > 0 ? "" : message.text);
+        return text.length === 0 ? null : (
+          <div className="agent-answer-block" key={message.sequence}>
+            <AssistantMarkdown text={text} streaming={false} />
+          </div>
+        );
+      })}
+    </AgentTurnFrame>
+  );
+}
+
 function HistoricalAgentTurn({
   runId,
   messages,
+  displayDetail,
+  hasArtifacts,
   loadRunEvents,
+  loadProcessRange,
   footer,
 }: {
   readonly runId: string;
   readonly messages: readonly AssistantThreadContextMessage[];
+  readonly displayDetail: DisplayDetail;
+  readonly hasArtifacts: boolean;
   readonly loadRunEvents?: (runId: string) => Promise<readonly RunEvent[]>;
+  readonly loadProcessRange?: (range: ProcessRange) => Promise<readonly RunEvent[]>;
   readonly loadAttachmentUrl?: (attachment: ThreadContextAttachment) => Promise<string>;
   readonly footer?: ReactNode;
 }) {
   const [loadedEvents, setLoadedEvents] = useState<readonly RunEvent[] | undefined>();
   const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">("idle");
   const finalMessages = messages.filter((message) => message.phase === "final_answer");
+  const run: Run = {
+    id: runId,
+    threadId: "historical",
+    status: "succeeded",
+    createdAt: messages[0]?.createdAt ?? "",
+    updatedAt: messages.at(-1)?.createdAt ?? "",
+  };
+  if (
+    displayDetail !== "detailed" &&
+    (finalMessages.length > 0 || messages.some((message) => message.milestones?.length))
+  ) {
+    return (
+      <CompactHistoricalTurn
+        run={run}
+        messages={messages}
+        level={displayDetail}
+        hasArtifacts={hasArtifacts}
+        {...(loadRunEvents === undefined ? {} : { loadRunEvents })}
+        {...(loadProcessRange === undefined ? {} : { loadProcessRange })}
+        {...(footer === undefined ? {} : { footer })}
+      />
+    );
+  }
   if (finalMessages.length === 0) {
     return (
       <>
@@ -972,17 +1368,11 @@ function HistoricalAgentTurn({
       () => setLoadState("failed"),
     );
   };
-  const run: Run = {
-    id: runId,
-    threadId: "historical",
-    status: "succeeded",
-    createdAt: messages[0]?.createdAt ?? "",
-    updatedAt: messages.at(-1)?.createdAt ?? "",
-  };
   return (
     <AgentTurn
       run={run}
       blocks={blocks}
+      collapseProcess
       onProcessExpand={loadProcess}
       processLoading={loadState === "loading"}
       processLoadFailed={loadState === "failed"}
@@ -1220,9 +1610,13 @@ export function ThreadTranscript({
   onPreviewArtifact,
   onDownloadArtifact,
   markedSequence,
+  displayDetail = "detailed",
+  loadProcessRange,
 }: {
   readonly markedSequence?: number | undefined;
   readonly messages: readonly ThreadContextMessage[];
+  readonly displayDetail?: DisplayDetail;
+  readonly loadProcessRange?: (range: ProcessRange) => Promise<readonly RunEvent[]>;
   readonly pendingInputs?: readonly PendingThreadInputView[];
   readonly currentRun?: Run;
   readonly currentRunEvents?: readonly RunEvent[];
@@ -1276,6 +1670,11 @@ export function ThreadTranscript({
     if (runsWithInput.has(message.runId)) mergedSequences.add(message.sequence);
     else runsWithInput.add(message.runId);
   }
+  const liveSegment = hasCurrentRunTail
+    ? undefined
+    : transcriptItems.findLast(
+        (item) => item.kind === "assistant" && item.runId === currentRun?.id,
+      );
   const content = transcriptItems.map((item) =>
     stopShownInTurn &&
     item.kind === "message" &&
@@ -1313,6 +1712,8 @@ export function ThreadTranscript({
               }
               run={currentRun}
               recovering={recoveringRun}
+              displayDetail={displayDetail}
+              tail={item === liveSegment}
               events={segmentEvents}
               messages={item.messages}
               artifacts={artifactsByRun[item.runId] ?? []}
@@ -1339,6 +1740,9 @@ export function ThreadTranscript({
               key={firstMessage.sequence}
               runId={item.runId}
               messages={item.messages}
+              displayDetail={displayDetail}
+              hasArtifacts={(artifactsByRun[item.runId]?.length ?? 0) > 0}
+              {...(loadProcessRange === undefined ? {} : { loadProcessRange })}
               {...(loadSegmentEvents === undefined ? {} : { loadRunEvents: loadSegmentEvents })}
               {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
             />
@@ -1385,6 +1789,7 @@ export function ThreadTranscript({
         key={`current-run-tail-${currentRun.id}-${currentRunTail?.sequence ?? "unknown"}`}
         run={currentRun}
         recovering={recoveringRun}
+        displayDetail={displayDetail}
         events={tailEvents}
         artifacts={artifactsByRun[currentRun.id] ?? []}
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
@@ -1402,6 +1807,7 @@ export function ThreadTranscript({
         key={`current-${currentRun.id}`}
         run={currentRun}
         recovering={recoveringRun}
+        displayDetail={displayDetail}
         events={currentRunEvents}
         artifacts={artifactsByRun[currentRun.id] ?? []}
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}

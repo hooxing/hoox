@@ -10,6 +10,9 @@ export default defineConfig({
       "@hoox/protocol/file-references": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/file-references.ts", import.meta.url),
       ),
+      "@hoox/protocol/thread-search-terms": fileURLToPath(
+        new URL("./runtime-ts/packages/protocol/src/thread-search-terms.ts", import.meta.url),
+      ),
       "@hoox/protocol/upload-limits": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/upload-limits.ts", import.meta.url),
       ),
@@ -75,6 +78,9 @@ export default defineConfig({
       ),
       "@hoox/run-contracts/thread-history": fileURLToPath(
         new URL("./runtime-ts/packages/run-contracts/src/thread-history.ts", import.meta.url),
+      ),
+      "@hoox/run-contracts/milestone": fileURLToPath(
+        new URL("./runtime-ts/packages/run-contracts/src/milestone.ts", import.meta.url),
       ),
       "@hoox/run-contracts/mutation-protocol": fileURLToPath(
         new URL("./runtime-ts/packages/run-contracts/src/mutation-protocol.ts", import.meta.url),

@@ -1,5 +1,5 @@
+import { EVENT_PAGE_LIMIT, type ProcessRange, type RunEvent, type RunEventPage } from "./api.js";
 import { LocalError } from "./i18n/message.js";
-import { EVENT_PAGE_LIMIT, type RunEvent, type RunEventPage } from "./api.js";
 
 export type DrainedEventPage = {
   readonly attemptId: string | undefined;
@@ -94,5 +94,26 @@ export async function loadAllRunEvents(
     if (!page.hasMore) return items;
     if (page.nextAfter <= after) throw new LocalError("stalledRunHistoryCursor");
     after = page.nextAfter;
+  }
+}
+
+/**
+ * 读取一个节点之前的过程，两个边界都不包含。Attempt 已变时旧定位失效，按读取失败处理。
+ */
+export async function loadRunEventRange(
+  listPage: (after: number, limit: number) => Promise<RunEventPage>,
+  range: ProcessRange,
+): Promise<readonly RunEvent[]> {
+  let after = range.after;
+  const items: RunEvent[] = [];
+  for (;;) {
+    const page = await listPage(after, EVENT_PAGE_LIMIT);
+    if (page.attemptId !== range.attemptId) throw new LocalError("expiredRunProcess");
+    items.push(...page.items.filter((event) => event.sequence < range.before));
+    const next = page.items.at(-1)?.sequence ?? after;
+    const hasMore = page.hasMore ?? page.items.length >= EVENT_PAGE_LIMIT;
+    if (!hasMore || next >= range.before - 1) return items;
+    if (next <= after) throw new LocalError("stalledRunHistoryCursor");
+    after = next;
   }
 }

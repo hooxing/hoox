@@ -17,6 +17,7 @@ import type {
   AcceptTeamInvitationResult,
   CreateTeamEmailInvitationRequest,
   CreateTeamLinkInvitationResult,
+  DisplayPreferences,
   PendingTeamEmailInvitationDto,
   TeamCapabilities,
   TeamInvitationDto,
@@ -60,12 +61,24 @@ export interface ThreadListPage {
   readonly nextCursor?: ThreadListCursor;
 }
 
+export interface ThreadMilestoneView {
+  readonly id: string;
+  readonly text: string;
+  readonly process?: {
+    readonly runId: string;
+    readonly attemptId: string;
+    readonly after: number;
+    readonly before: number;
+  };
+}
+
 export interface ThreadContextMessageView {
   readonly sequence: number;
   readonly runId?: string;
   readonly role: "user" | "assistant" | "runtime";
   readonly text: string;
   readonly phase?: "commentary" | "final_answer";
+  readonly milestones?: readonly ThreadMilestoneView[];
   readonly createdAt: string;
 }
 
@@ -335,6 +348,11 @@ export interface PersonalizationSettingsPort {
   }): Promise<PersonalizationUpdateResult<TeamPersonalizationView>>;
 }
 
+export interface DisplayPreferencesPort {
+  getDisplayPreferences(userId: UserId): Promise<DisplayPreferences>;
+  updateDisplayPreferences(userId: UserId, value: DisplayPreferences): Promise<DisplayPreferences>;
+}
+
 /** Worker 只拿到当前用户与当前 Tenant 可见的合并快照，不能取得设置写能力。 */
 export interface RunPersonalizationReadPort {
   resolveForRun(input: { readonly scope: TenantScope }): Promise<RunPersonalizationSnapshot>;
@@ -457,6 +475,8 @@ export interface TeamEmailInvitationPort {
 export interface ForkedThreadMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
+  /** 过程定位只对源对话有效，副本只带标识和文字。 */
+  readonly milestones?: readonly { readonly id: string; readonly text: string }[];
   readonly createdAt: string;
 }
 

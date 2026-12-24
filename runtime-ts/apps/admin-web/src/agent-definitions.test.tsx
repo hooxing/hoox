@@ -291,9 +291,122 @@ async function assertReconnectAndSubmit(
   await settle();
 }
 
+function inlineSkillApi(): import("./api.js").SkillAdminApiContract {
+  const publishedSubmission = {
+    submissionId: "sub_inline_1",
+    canonicalKey: "contract-check",
+    skillId: "skill_inline_contract",
+    displayName: "合同条款校验",
+    publisher: "法务团队",
+    description: "核对标准协议关键条款",
+    version: "upload-20261201101010-abcd1234",
+    versionLabel: "v1",
+    compatibility: "hoox-skill/1",
+    sourceUrl: "",
+    sourceRevision: "",
+    status: "published" as const,
+    securityStatus: "restricted" as const,
+    packageDigest: "b".repeat(64),
+    entrypointDigest: "c".repeat(64),
+    entrypointMarkdown: "# 合同条款校验",
+    createdBy: "usr_admin",
+    files: [
+      {
+        path: "SKILL.md",
+        mediaType: "text/markdown",
+        sizeBytes: 32,
+        contentDigest: "d".repeat(64),
+      },
+    ],
+    fileCount: 1,
+    totalBytes: 32,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    versionToken: 1,
+  };
+  const createSubmission = vi.fn<import("./api.js").SkillAdminApiContract["createSubmission"]>(
+    async () => ({ ...publishedSubmission, status: "draft" as const }),
+  );
+  const publishSubmission = vi.fn<import("./api.js").SkillAdminApiContract["publishSubmission"]>(
+    async () => publishedSubmission,
+  );
+  return {
+    listSubmissions: vi.fn(async () => ({ items: [] })),
+    getSubmission: vi.fn(async () => publishedSubmission),
+    createSubmission,
+    submitSubmission: vi.fn(async () => publishedSubmission),
+    reviewSubmission: vi.fn(async () => publishedSubmission),
+    publishSubmission,
+    revokeSubmission: vi.fn(async () => publishedSubmission),
+  };
+}
+
+async function uploadInlineSkill(container: HTMLElement) {
+  act(() => button(container, "+ 上传新 Skill").click());
+  await settle();
+
+  const modalEl = document.body.querySelector<HTMLElement>(".ant-modal");
+  if (!modalEl) throw new Error("未找到内联上传 Skill 弹窗");
+  const keyInput = [...modalEl.querySelectorAll("label")]
+    .find((label) => label.textContent?.includes("规范键"))
+    ?.querySelector<HTMLInputElement>("input");
+  const nameInput = [...modalEl.querySelectorAll("label")]
+    .find((label) => label.textContent?.includes("显示名称"))
+    ?.querySelector<HTMLInputElement>("input");
+  const publisherInput = [...modalEl.querySelectorAll("label")]
+    .find((label) => label.textContent?.includes("发布者"))
+    ?.querySelector<HTMLInputElement>("input");
+  const descInput = [...modalEl.querySelectorAll("label")]
+    .find((label) => label.textContent?.includes("简介"))
+    ?.querySelector<HTMLTextAreaElement>("textarea");
+  if (!keyInput || !nameInput || !publisherInput || !descInput) {
+    throw new Error("未找到内联上传 Skill 弹窗字段");
+  }
+  enter(keyInput, "contract-check");
+  enter(nameInput, "合同条款校验");
+  enter(publisherInput, "法务团队");
+  enter(descInput, "核对标准协议关键条款");
+
+  const file = new File(["# 合同条款校验"], "SKILL.md", { type: "text/markdown" });
+  Object.defineProperty(file, "arrayBuffer", {
+    configurable: true,
+    value: async () => new TextEncoder().encode("# 合同条款校验").buffer,
+  });
+  const modalFileInput = modalEl.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!modalFileInput) throw new Error("未找到弹窗文件输入");
+  Object.defineProperty(modalFileInput, "files", { configurable: true, value: [file] });
+  act(() => modalFileInput.dispatchEvent(new Event("change", { bubbles: true })));
+  await settle();
+
+  const submitUploadBtn = [...modalEl.querySelectorAll<HTMLButtonElement>("button")].find((node) =>
+    node.textContent?.includes("上传、发布并添加到此 Agent"),
+  );
+  expect(submitUploadBtn).toBeDefined();
+  const modalForm = modalEl.querySelector<HTMLFormElement>("form");
+  await act(async () => {
+    modalForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+  });
+  await settle();
+}
+
 describe("后台 Agent 管理", () => {
-  it("导入页先校验 YAML，再确认生成未发布草稿", async () => {
+  it("导入页先校验 YAML，再确认生成未发布草稿，列表随即出现新 Agent", async () => {
     const api = fixture(true);
+    const before = await api.listAgentDefinitions();
+    api.importAgentConfiguration.mockImplementationOnce(async () => {
+      api.listAgentDefinitions.mockResolvedValue({
+        ...before,
+        items: [
+          ...before.items,
+          {
+            definition: { ...definition, id: "agent_imported", status: "draft" },
+            revision: { ...summary(current), displayName: "导入的助手", status: "draft" },
+          },
+        ],
+      });
+      return { definition, revision: current };
+    });
     const view = render(
       <AgentDefinitionsPage
         api={api}
@@ -325,6 +438,7 @@ describe("后台 Agent 管理", () => {
       undefined,
     );
     expect(view.textContent).toContain("已导入新的 Agent 草稿，未发布。");
+    expect(view.querySelector("tbody")?.textContent).toContain("导入的助手");
   });
 
   it("校验期间修改 YAML 后丢弃迟到的校验结果", async () => {
@@ -402,11 +516,23 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
+    const pill = (label: string) => {
+      const match = [...view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")].find(
+        (item) => item.querySelector("span")?.textContent === label,
+      );
+      if (!match) throw new Error(`缺少筛选按钮：${label}`);
+      return match;
+    };
+    // 缺省不列出已停用的 Agent，切到“已停用”筛选后可见。
+    expect(view.querySelector("tbody")?.textContent).not.toContain("已停用助手");
+    expect(pill("未停用").textContent).toBe("未停用2");
+    act(() => pill("已停用").click());
     const disabledRow = [...view.querySelectorAll("tbody tr")].find((row) =>
       row.textContent?.includes("已停用助手"),
     );
     expect(disabledRow?.textContent).toContain("已停用，无法绑定");
     expect(disabledRow?.textContent).not.toContain("发布后可绑定");
+    act(() => pill("未停用").click());
     expect(view.textContent).toContain("用户端使用");
     expect(view.textContent).toContain("查看详情");
     expect(view.textContent).toContain("新版助手");
@@ -417,19 +543,11 @@ describe("后台 Agent 管理", () => {
     expect(view.textContent).not.toContain("发布门槛状态");
     expect(view.textContent).not.toContain("回复语言");
 
-    const draftPill = Array.from(
-      view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill"),
-    ).find((item) => item.textContent?.includes("草稿"));
-    if (!draftPill) throw new Error("缺少草稿筛选按钮");
-    act(() => draftPill.click());
+    act(() => pill("草稿").click());
     expect(view.textContent).toContain("草稿专员");
     expect(view.textContent).not.toContain("新版助手");
 
-    const allPill = Array.from(view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")).find(
-      (item) => item.textContent?.includes("全部"),
-    );
-    if (!allPill) throw new Error("缺少全部筛选按钮");
-    act(() => allPill.click());
+    act(() => pill("未停用").click());
     const searchInput = view.querySelector<HTMLInputElement>('input[aria-label="搜索 Agent"]');
     if (!searchInput) throw new Error("缺少搜索框");
     enter(searchInput, "新版助手");
@@ -3768,54 +3886,7 @@ describe("后台 Agent 管理", () => {
   it("新建 Agent 页支持原地上传并发布 Skill，无需离开当前表单即可自动绑定", async () => {
     const api = fixture(true);
     const evalApi = evaluationFixture();
-    const publishedSubmission = {
-      submissionId: "sub_inline_1",
-      canonicalKey: "contract-check",
-      skillId: "skill_inline_contract",
-      displayName: "合同条款校验",
-      publisher: "法务团队",
-      description: "核对标准协议关键条款",
-      version: "upload-20261201101010-abcd1234",
-      versionLabel: "v1",
-      compatibility: "hoox-skill/1",
-      sourceUrl: "",
-      sourceRevision: "",
-      status: "published" as const,
-      securityStatus: "restricted" as const,
-      packageDigest: "b".repeat(64),
-      entrypointDigest: "c".repeat(64),
-      entrypointMarkdown: "# 合同条款校验",
-      createdBy: "usr_admin",
-      files: [
-        {
-          path: "SKILL.md",
-          mediaType: "text/markdown",
-          sizeBytes: 32,
-          contentDigest: "d".repeat(64),
-        },
-      ],
-      fileCount: 1,
-      totalBytes: 32,
-      createdAt: "2026-12-01T00:00:00.000Z",
-      updatedAt: "2026-12-01T00:00:00.000Z",
-      versionToken: 1,
-    };
-    const createSubmission = vi.fn<import("./api.js").SkillAdminApiContract["createSubmission"]>(
-      async () => ({ ...publishedSubmission, status: "draft" as const }),
-    );
-    const publishSubmission = vi.fn<import("./api.js").SkillAdminApiContract["publishSubmission"]>(
-      async () => publishedSubmission,
-    );
-    const skillApi: import("./api.js").SkillAdminApiContract = {
-      listSubmissions: vi.fn(async () => ({ items: [] })),
-      getSubmission: vi.fn(async () => publishedSubmission),
-      createSubmission,
-      submitSubmission: vi.fn(async () => publishedSubmission),
-      reviewSubmission: vi.fn(async () => publishedSubmission),
-      publishSubmission,
-      revokeSubmission: vi.fn(async () => publishedSubmission),
-    };
-
+    const skillApi = inlineSkillApi();
     const container = render(
       <AgentDefinitionsPage
         api={api}
@@ -3828,56 +3899,13 @@ describe("后台 Agent 管理", () => {
     );
     await settle();
 
-    act(() => button(container, "+ 上传新 Skill").click());
-    await settle();
+    await uploadInlineSkill(container);
 
-    const modalEl = document.body.querySelector<HTMLElement>(".ant-modal");
-    if (!modalEl) throw new Error("未找到内联上传 Skill 弹窗");
-    const keyInput = [...modalEl.querySelectorAll("label")]
-      .find((label) => label.textContent?.includes("规范键"))
-      ?.querySelector<HTMLInputElement>("input");
-    const nameInput = [...modalEl.querySelectorAll("label")]
-      .find((label) => label.textContent?.includes("显示名称"))
-      ?.querySelector<HTMLInputElement>("input");
-    const publisherInput = [...modalEl.querySelectorAll("label")]
-      .find((label) => label.textContent?.includes("发布者"))
-      ?.querySelector<HTMLInputElement>("input");
-    const descInput = [...modalEl.querySelectorAll("label")]
-      .find((label) => label.textContent?.includes("简介"))
-      ?.querySelector<HTMLTextAreaElement>("textarea");
-    if (!keyInput || !nameInput || !publisherInput || !descInput) {
-      throw new Error("未找到内联上传 Skill 弹窗字段");
-    }
-    enter(keyInput, "contract-check");
-    enter(nameInput, "合同条款校验");
-    enter(publisherInput, "法务团队");
-    enter(descInput, "核对标准协议关键条款");
-
-    const file = new File(["# 合同条款校验"], "SKILL.md", { type: "text/markdown" });
-    Object.defineProperty(file, "arrayBuffer", {
-      configurable: true,
-      value: async () => new TextEncoder().encode("# 合同条款校验").buffer,
-    });
-    const modalFileInput = modalEl.querySelector<HTMLInputElement>('input[type="file"]');
-    if (!modalFileInput) throw new Error("未找到弹窗文件输入");
-    Object.defineProperty(modalFileInput, "files", { configurable: true, value: [file] });
-    act(() => modalFileInput.dispatchEvent(new Event("change", { bubbles: true })));
-    await settle();
-
-    const submitUploadBtn = [...modalEl.querySelectorAll<HTMLButtonElement>("button")].find(
-      (node) => node.textContent?.includes("上传、发布并添加到此 Agent"),
+    expect(skillApi.createSubmission).toHaveBeenCalledTimes(1);
+    expect("licenseSpdx" in (vi.mocked(skillApi.createSubmission).mock.calls[0]?.[0] ?? {})).toBe(
+      false,
     );
-    expect(submitUploadBtn).toBeDefined();
-    const modalForm = modalEl.querySelector<HTMLFormElement>("form");
-    await act(async () => {
-      modalForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    await settle();
-
-    expect(createSubmission).toHaveBeenCalledTimes(1);
-    expect("licenseSpdx" in (createSubmission.mock.calls[0]?.[0] ?? {})).toBe(false);
-    expect(publishSubmission).toHaveBeenCalledWith("sub_inline_1", {
+    expect(skillApi.publishSubmission).toHaveBeenCalledWith("sub_inline_1", {
       expectedVersionToken: 1,
       recommended: true,
     });
@@ -3893,6 +3921,55 @@ describe("后台 Agent 管理", () => {
     expect(availableSkillIds).toContain("skill_inline_contract");
     expect(availableSkillIds).not.toContain("contract-check");
     expect(new Set(availableSkillIds).size).toBe(availableSkillIds.length);
+  });
+
+  it("发布 Skill 后离开编辑页再进入，可选项不需要刷新页面就包含新 Skill", async () => {
+    const api = fixture(true);
+    const before = await api.listAgentDefinitions();
+    const skillApi = inlineSkillApi();
+    const published = await skillApi.getSubmission("sub_inline_1");
+    vi.mocked(skillApi.publishSubmission).mockImplementation(async () => {
+      // 发布后服务端的可选项即包含新 Skill。
+      api.listAgentDefinitions.mockResolvedValue({
+        ...before,
+        skillOptions: [
+          ...before.skillOptions,
+          {
+            skillId: "skill_inline_contract",
+            displayName: "合同条款校验",
+            description: "核对标准协议关键条款",
+            versions: ["upload-20261201101010-abcd1234"],
+          },
+        ],
+      });
+      return published;
+    });
+    const view = render(
+      <App
+        apiClient={{
+          ...skillApi,
+          getPublicationAccess: async () => ({ role: "admin", namespaces: [] }) as never,
+        }}
+        controlApi={
+          { getControlAccess: async () => ({ allowed: true }) } as AdminControlApiContract
+        }
+        agentApi={api}
+        initialPath="/agent-definitions/draft/new"
+      />,
+    );
+    await settle();
+    await uploadInlineSkill(view);
+
+    act(() => button(view, "返回列表").click());
+    await settle();
+    act(() => button(view, "查看详情").click());
+    await settle();
+    act(() => button(view, "编辑为新草稿").click());
+    await settle();
+
+    expect(view.querySelector(".agent-skill-pane:first-child")?.textContent).toContain(
+      "合同条款校验",
+    );
   });
 
   it("版本历史里任意未撤销的旧已发布版本可通过「发布此版本」一次确认重新上线，已撤销版本不显示发布入口", async () => {

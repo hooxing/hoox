@@ -627,6 +627,7 @@ export const en = {
   draft: "Draft",
   published: "Published",
   disabled: "Disabled",
+  notDisabled: "Not disabled",
   noPermissionReadAgents: "Your account doesn’t have permission to read agents.",
   sessionExpiredSignInRefresh:
     "Your session expired or your permissions changed. Sign in again and refresh.",
@@ -2851,6 +2852,11 @@ export const en = {
   reset: "Reset",
   runSource: "Run source",
   allSources: "All sources",
+  sourceFormal: "Live runs (user app and API)",
+  formalRunsOnlyHint:
+    "Only live runs are listed. Choose a run source under More filters to see evaluation and Playground runs.",
+  archivedRunsHiddenHint:
+    "Runs from archived conversations are hidden. Select Show archived to see them.",
   allWorkspaces: "All workspaces",
   workspaceQueryNoMatch:
     "No workspace matches, so nothing was searched. Edit the text or pick from the list.",

@@ -104,6 +104,8 @@ export interface RunPageDto {
   readonly items: readonly RunSummaryDto[];
   readonly nextCursor?: string;
   readonly contentAccess: boolean;
+  /** 仅首页返回：当前条件下有已归档对话的运行未列出。 */
+  readonly archivedHidden?: boolean;
   readonly qualityCoverage?: { readonly judged: number; readonly unjudged: number };
   readonly auditId?: string;
 }
@@ -187,7 +189,9 @@ export interface RunListFilters extends RunScreeningFilters {
   readonly createdTo?: string;
   readonly agentDefinitionId?: string;
   readonly agentRevisionId?: string;
-  readonly origin?: RunOrigin;
+  /** `formal` 为用户端与 API 两类来源。 */
+  readonly origin?: RunOrigin | "formal";
+  readonly excludeArchived?: boolean;
   readonly search?: string;
   readonly cursor?: string;
   readonly limit?: number;

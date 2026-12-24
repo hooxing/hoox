@@ -14,6 +14,9 @@ import { settle } from "./testing/query-client-registry.js";
 
 const roots: Root[] = [];
 
+// 页面缺省只查正式运行，并排除已归档对话。
+const defaults = { origin: "formal", excludeArchived: true } as const;
+
 const run: RunSummaryDto = {
   tenantId: "tenant_lin",
   runId: "run_1",
@@ -36,9 +39,13 @@ const run: RunSummaryDto = {
 const tenant = (tenantId: string, displayName: string) =>
   ({ tenantId, displayName, kind: "team", isDefault: false }) as IntegrationTenantDto;
 
-function renderApp(initialPath: string, item: RunSummaryDto = run) {
+function renderApp(initialPath: string, item: RunSummaryDto = run, archivedHidden = false) {
   const runApi = {
-    listRuns: vi.fn(async (_filters: RunListFilters) => ({ items: [item], contentAccess: false })),
+    listRuns: vi.fn(async (filters: RunListFilters) => ({
+      items: [item],
+      contentAccess: false,
+      ...(archivedHidden && filters.excludeArchived ? { archivedHidden: true } : {}),
+    })),
     getRun: vi.fn(async () => ({
       run: { ...item, attempts: [] },
       contentAccess: false,
@@ -142,7 +149,7 @@ describe("运行记录筛选条件", () => {
     click(container, "查询");
     await settle();
 
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ tenantId: "tenant_lin" });
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({ ...defaults, tenantId: "tenant_lin" });
   });
 
   it.each([
@@ -170,6 +177,7 @@ describe("运行记录筛选条件", () => {
     );
     await settle();
     const expected = {
+      ...defaults,
       tenantId: "tenant_lin",
       agentDefinitionId: "agent_a",
       status: "succeeded",
@@ -204,13 +212,17 @@ describe("运行记录筛选条件", () => {
     change("input.run-filter-search", "张三的报销");
     click(container, "查询");
     await settle();
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ status: "failed", search: "张三的报销" });
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({
+      ...defaults,
+      status: "failed",
+      search: "张三的报销",
+    });
 
     act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
     await settle();
     click(container, "运行记录");
     await settle();
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ status: "failed" });
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({ ...defaults, status: "failed" });
   });
 
   it("点侧栏回到列表时表单与网址一起清空", async () => {
@@ -219,8 +231,49 @@ describe("运行记录筛选条件", () => {
     act(() => container.querySelector<HTMLElement>(".ant-menu-item-selected")?.click());
     await settle();
 
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({});
+    expect(runApi.listRuns).toHaveBeenLastCalledWith(defaults);
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="状态"]')?.value).toBe("");
+  });
+
+  it("缺省只查正式运行并说明有归档记录未显示，勾选后经详情返回仍保留", async () => {
+    const { container, runApi } = renderApp("/runs", run, true);
+    await settle();
+    const hint = () => container.querySelector(".run-scope-hint")?.textContent ?? "";
+    const archivedToggle = () =>
+      [...container.querySelectorAll<HTMLLabelElement>("label.ant-checkbox-wrapper")]
+        .find((label) => label.textContent === "显示已归档")
+        ?.querySelector("input");
+
+    expect(runApi.listRuns).toHaveBeenLastCalledWith(defaults);
+    expect(hint()).toContain("当前只列出正式运行");
+    expect(hint()).toContain("有已归档对话的运行记录未显示");
+    expect(archivedToggle()?.checked).toBe(false);
+
+    act(() => archivedToggle()?.click());
+    await settle();
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({ origin: "formal" });
+    expect(hint()).not.toContain("已归档");
+
+    act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
+    await settle();
+    click(container, "运行记录");
+    await settle();
+    expect(archivedToggle()?.checked).toBe(true);
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({ origin: "formal" });
+  });
+
+  it("网址选择全部来源时不带来源条件，也不再提示只列正式运行", async () => {
+    const { container, runApi } = renderApp("/runs?origin=all&showArchived=true");
+    await settle();
+
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({});
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="运行来源"]')?.value).toBe(
+      "all",
+    );
+    expect(container.querySelector(".run-scope-hint")).toBeNull();
+    expect(writeRunFilterParams("", { origin: "all", showArchived: true }, "all")).toBe(
+      "?origin=all&showArchived=true",
+    );
   });
 
   it("团队运行在列表和详情首屏都按姓名、邮箱显示发起人与对话创建者", async () => {

@@ -183,10 +183,34 @@ describe("用户端夜间模式（中性石墨）令牌与预览约束", () => {
     for (const [fg, bg] of [
       ["--border-default", "--surface-raised"],
       ["--border-strong", "--surface-overlay"],
+      ["--border-field", "--surface-dialog"],
+      ["--border-select-soft", "--surface-dialog"],
       ["--action-primary", "--surface-raised"],
     ] as const) {
       expect(hexContrast(resolveHex(fg), resolveHex(bg)), `${fg}/${bg}`).toBeGreaterThanOrEqual(3);
     }
+    const blendHex = (fg: string, bg: string, alpha: number) => {
+      const parse = (h: string) => [
+        Number.parseInt(h.slice(1, 3), 16),
+        Number.parseInt(h.slice(3, 5), 16),
+        Number.parseInt(h.slice(5, 7), 16),
+      ];
+      const f = parse(fg);
+      const b = parse(bg);
+      return `#${f
+        .map((v, i) =>
+          Math.round(v * alpha + b[i]! * (1 - alpha))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")}`;
+    };
+    const chevronBlended = blendHex(
+      resolveHex("--timeline-chevron"),
+      resolveHex("--surface-page"),
+      0.52,
+    );
+    expect(hexContrast(chevronBlended, resolveHex("--surface-page"))).toBeGreaterThanOrEqual(3);
   });
 
   it("表格预览锁定白纸黑字且账号菜单团队图标居中、不拉伸合一胶囊", () => {

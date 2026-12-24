@@ -32,26 +32,18 @@ const CreateNamespaceBody = Type.Object(
   strict,
 );
 const GrantPublisherBody = Type.Object({ userId: IdSchema }, strict);
-const NamespaceList = Type.Object(
-  {
-    items: Type.Array(
-      Type.Object(
-        {
-          namespace: Type.String(),
-          createdBy: IdSchema,
-          createdAt: Type.String(),
-          publishers: Type.Array(
-            Type.Object(
-              { userId: IdSchema, grantedBy: IdSchema, grantedAt: Type.String() },
-              strict,
-            ),
-          ),
-        },
-        strict,
+const NamespaceList = Type.Array(
+  Type.Object(
+    {
+      namespace: Type.String(),
+      createdBy: IdSchema,
+      createdAt: Type.String(),
+      publishers: Type.Array(
+        Type.Object({ userId: IdSchema, grantedBy: IdSchema, grantedAt: Type.String() }, strict),
       ),
-    ),
-  },
-  strict,
+    },
+    strict,
+  ),
 );
 
 export function registerSkillNamespaceRoutes(

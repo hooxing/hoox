@@ -58,6 +58,33 @@ describe("Skill 命名空间管理路由", () => {
     await app.close();
   });
 
+  it("命名空间列表按后台读取的数组格式返回", async () => {
+    const { app, publications } = fixture();
+    const namespace = {
+      namespace: "team-tools",
+      createdBy: actorId,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      publishers: [
+        {
+          userId: userId("user_publisher"),
+          grantedBy: actorId,
+          grantedAt: "2026-12-02T00:00:00.000Z",
+        },
+      ],
+    };
+    for (const listed of [[], [namespace]]) {
+      publications.listNamespaces.mockResolvedValueOnce(listed as never);
+      const response = await app.inject({
+        method: "GET",
+        url: "/v1/admin/control/skill-namespaces",
+        headers: { authorization: "Bearer valid" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data).toEqual(listed);
+    }
+    await app.close();
+  });
+
   it("未认证和越权主体不会泄露命名空间资源", async () => {
     const { app, publications } = fixture();
     const missingAuth = await app.inject({

@@ -125,6 +125,9 @@ export default defineConfig({
       "@hoox/skill": fileURLToPath(
         new URL("./runtime-ts/packages/skill/src/index.ts", import.meta.url),
       ),
+      "@hoox/skill-admin-api": fileURLToPath(
+        new URL("./runtime-ts/apps/skill-admin-api/src/index.ts", import.meta.url),
+      ),
       "@hoox/trajectory": fileURLToPath(
         new URL("./runtime-ts/packages/trajectory/src/index.ts", import.meta.url),
       ),

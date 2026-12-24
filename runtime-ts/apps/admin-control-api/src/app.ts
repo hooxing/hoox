@@ -8,6 +8,7 @@ import {
   EvaluationRedesignError,
   ExternalToolAdminError,
   type ExternalToolAdminService,
+  type ControlRevision,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
   RunExplorerError,
@@ -1337,9 +1338,9 @@ function registerProviderActions(
       requireJson(request);
       const principal = await resolvePrincipal(request);
       if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
-      return success(
-        request,
-        await dependencies.control.publish(mutationContext(request, principal.userId), {
+      const published = await dependencies.control.publish(
+        mutationContext(request, principal.userId),
+        {
           kind,
           objectKey: request.params.providerKey,
           revision: request.params.revision,
@@ -1350,7 +1351,14 @@ function registerProviderActions(
                   reason: "切换当前模型配置",
                 }
               : (request.body as PublishControlRevisionRequest),
-        }),
+        },
+      );
+      // 这两条路由只发布供应商配置，返回值不会是运行设置。
+      return success(
+        request,
+        published as
+          | ControlRevision<ModelProviderConfiguration>
+          | ControlRevision<MemoryProviderConfiguration>,
       );
     },
   );

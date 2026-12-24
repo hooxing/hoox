@@ -419,6 +419,7 @@ describe("滚动行文字", () => {
     "节点提示：完成一份可用成果时写一条。",
     "不需要写节点（这是最终答复）。",
     "回复不提工具名。",
+    "借阅人需登记姓名和归还日期；",
   ])("思考里不成句的片段不进滚动行：%s", (sentence) => {
     expect(latestSentence(`${sentence}\n`, "zh-CN", true)).toBeUndefined();
   });
@@ -500,6 +501,30 @@ describe("滚动行文字", () => {
       expect(line([...before, step("in_progress"), step("completed"), ...english])?.note).toBe(
         "上一步：核对各月合计",
       );
+    });
+
+    it("清单没跟上时，做完操作又写过节点就不再说清单里的旧步骤", () => {
+      const step = todos(["draft", "起草通知正文", "in_progress"]);
+      const drafted = done("exec_command", "command", "生成三份材料");
+      const looked = done("web_search", "search");
+      const reported = node("m1", "三份材料已生成");
+      expect(line([step, ...drafted, ...reported, ...english])).toEqual({
+        text: "正在思考",
+        since: at,
+      });
+      const checked = done("read_back", "command", "读回文件核对版式");
+      expect(line([step, ...drafted, ...reported, ...checked, ...english])?.note).toBe(
+        "上一步：读回文件核对版式",
+      );
+      // 只查过资料，或节点写在动手之前，清单步骤仍然可信。
+      expect(line([step, ...looked, ...reported, ...english])?.note).toBe("起草通知正文");
+      expect(line([step, ...reported, ...drafted, ...english])?.note).toBe("起草通知正文");
+      // 清单跟上之后照常说当前步骤。
+      const next = todos(
+        ["draft", "起草通知正文", "completed"],
+        ["check", "核对三份材料", "in_progress"],
+      );
+      expect(line([step, ...drafted, ...reported, next, ...english])?.note).toBe("核对三份材料");
     });
 
     it("正在执行的调用给出开始时间，完成后不再计时", () => {

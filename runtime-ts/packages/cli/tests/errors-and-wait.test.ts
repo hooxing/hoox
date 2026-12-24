@@ -79,6 +79,12 @@ describe("评测发起的输入", () => {
   });
 });
 
+it("顶部帮助的退出码包含等待时被中断的 130 和 143", async () => {
+  const result = await run(["--help"], vi.fn<typeof fetch>());
+  expect(result.stdout).toContain("130 等待时按 Ctrl+C，143 等待时收到终止信号（SIGTERM）");
+  expect(result.stdout).toContain("任务不受影响、仍在后台执行");
+});
+
 describe("找不到对象时的报错", () => {
   it.each([
     [

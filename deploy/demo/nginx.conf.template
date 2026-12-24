@@ -36,6 +36,7 @@ map $request_uri $hoox_demo_cli_uri {
     "~^/v1/admin/control/external-tools/mcp-drafts/[A-Za-z0-9_-]+/(?:probe|publish)$" POST;
     "/v1/admin/control/integrations/tenants" GET;
     "/v1/admin/control/evaluations/reviewer-models" GET;
+    "/v1/admin/control/evaluations/import-sources/drafts" POST;
     "~^/v1/admin/skill-submissions(?:\?.*)?$" BOTH;
     "~^/v1/admin/skill-submissions/[A-Za-z0-9_-]+/publish(?:\?.*)?$" POST;
     "~^/v1/admin/control/agent-definitions/[A-Za-z0-9_-]+/restore(?:\?.*)?$" POST;
@@ -45,6 +46,7 @@ map $request_uri $hoox_demo_cli_uri {
     "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/cases(?:\?.*)?$" CASE;
     "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/batches(?:\?.*)?$" BOTH;
     "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/batch-preview(?:\?.*)?$" POST;
+    "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/import-cases(?:\?.*)?$" POST;
     "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+/batches/[A-Za-z0-9_-]+(?:\?.*)?$" BATCH;
     "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+(?:\?.*)?$" SUITE;
     "~^/v1/admin/control/evaluation-suites/[A-Za-z0-9_-]+(?:/matrix|/batches/[A-Za-z0-9_-]+/cases/[A-Za-z0-9_-]+(?:/trajectory)?)(?:\?.*)?$" GET;

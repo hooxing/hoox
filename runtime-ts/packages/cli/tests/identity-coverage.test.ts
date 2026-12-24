@@ -85,6 +85,11 @@ const objectNames: Readonly<Record<string, readonly string[]>> = {
     "items[].content.attachments[].name",
     "items[].name",
   ],
+  draftEvaluationImportCases: [
+    "items[].name",
+    "items[].attachments[].name",
+    "items[].assertions[].name",
+  ],
   getEvaluationMatrix: ["rows[].name"],
   getEvaluationBatchCase: [
     "content.actualArtifacts[].name",

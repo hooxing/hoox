@@ -22,6 +22,14 @@ export type ToolPresentation = {
   readonly title?: string;
 };
 
+/** 节点之前、上一个节点之后的过程；两个边界都不包含。 */
+export interface MilestoneProcessRange {
+  runId: string;
+  attemptId: string;
+  after: number;
+  before: number;
+}
+
 export type RuntimeAgentEvent =
   | { type: "agent.started" }
   | { type: "agent.settled" }
@@ -30,6 +38,10 @@ export type RuntimeAgentEvent =
   | { type: "thinking.completed" }
   /** 模型开始组织一次工具调用；只带类别，不含工具名、参数或路径。 */
   | { type: "activity.preparing"; action: ToolPresentation["action"] }
+  /** 模型正在写入的一句中文正文；已过滤，只供滚动行展示。 */
+  | { type: "tool.arguments.preview"; text: string }
+  /** 模型自报的进展节点；适配层只给文字，Worker 落盘前补齐标识与过程定位。 */
+  | { type: "milestone.recorded"; text: string; id?: string; process?: MilestoneProcessRange }
   | { type: "message.delta"; delta: string }
   | { type: "message.completed"; stopReason: "stop" | "length" | "toolUse" }
   | {

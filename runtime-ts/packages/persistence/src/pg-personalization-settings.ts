@@ -2,11 +2,14 @@ import {
   assertRunPersonalizationSnapshot,
   normalizePersonalizationContent,
   type RunPersonalizationSnapshot,
+  type UserId,
 } from "@hoox/domain";
+import type { DisplayPreferences } from "@hoox/protocol";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { lockUserAppFeatures, UserAppFeatureDisabledError } from "./pg-user-app-features.js";
 import type {
+  DisplayPreferencesPort,
   PersonalizationSettingsPort,
   PersonalizationUpdateResult,
   PersonalPersonalizationView,
@@ -88,12 +91,67 @@ function mapTeam(row: TeamRow): TeamPersonalizationView {
  * Worker 只调用 resolveForRun，因此即使共享该实现也不会获得设置修改能力。
  */
 export class PgPersonalizationSettingsRepository
-  implements PersonalizationSettingsPort, RunPersonalizationReadPort
+  implements PersonalizationSettingsPort, RunPersonalizationReadPort, DisplayPreferencesPort
 {
   constructor(
     private readonly runtimePool: Pool,
     private readonly teamMutationPool: Pool = runtimePool,
   ) {}
+
+  getDisplayPreferences(userId: UserId): Promise<DisplayPreferences> {
+    return this.#withDisplayPreference(
+      userId,
+      "读取展示偏好",
+      async (client) => {
+        const {
+          rows: [row],
+        } = await client.query<{ display_detail: DisplayPreferences["displayDetail"] }>(
+          "SELECT display_detail FROM user_display_preferences WHERE user_id=$1",
+          [userId],
+        );
+        return { displayDetail: row?.display_detail ?? "milestones" };
+      },
+      true,
+    );
+  }
+
+  updateDisplayPreferences(userId: UserId, value: DisplayPreferences): Promise<DisplayPreferences> {
+    return this.#withDisplayPreference(
+      userId,
+      "更新展示偏好",
+      async (client) => {
+        await client.query(
+          `INSERT INTO user_display_preferences (user_id,display_detail) VALUES ($1,$2)
+         ON CONFLICT (user_id) DO UPDATE SET display_detail=excluded.display_detail`,
+          [userId, value.displayDetail],
+        );
+        return value;
+      },
+      false,
+    );
+  }
+
+  async #withDisplayPreference(
+    userId: UserId,
+    operation: string,
+    read: (client: PoolClient) => Promise<DisplayPreferences>,
+    readOnly: boolean,
+  ): Promise<DisplayPreferences> {
+    try {
+      return await withTransaction(
+        this.runtimePool,
+        async (client) => {
+          await requirePersonalization(client);
+          await client.query("SELECT set_config('app.user_id', $1, true)", [userId]);
+          return read(client);
+        },
+        { readOnly },
+      );
+    } catch (error) {
+      if (error instanceof UserAppFeatureDisabledError) throw error;
+      throw mapPersistenceError(error, operation);
+    }
+  }
 
   async getPersonal(input: { readonly scope: TenantScope }): Promise<PersonalPersonalizationView> {
     try {

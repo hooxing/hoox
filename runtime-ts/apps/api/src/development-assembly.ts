@@ -291,6 +291,7 @@ export const developmentApiAssembler: ServiceAssemblyFactory<ApiProcessConfigura
           evaluationAttachmentCommand,
           apiKeys: persistence.apiKeys,
           personalizations: persistence.personalizations,
+          displayPreferences: persistence.personalizations,
           scheduledTasks: persistence.scheduledTasks,
           teamRuntimeAccess: persistence.teamRuntimeAccess,
           ...(persistence.teamCollaboration === undefined

@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./milestone": {
+      "types": "./src/milestone.ts",
+      "default": "./dist/milestone.js"
+    },
     "./mutation-protocol": {
       "types": "./src/mutation-protocol.ts",
       "default": "./dist/mutation-protocol.js"

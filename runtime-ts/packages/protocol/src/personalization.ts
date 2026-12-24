@@ -6,6 +6,20 @@ const strict = { additionalProperties: false } as const;
 // TypeBox maxLength 按 UTF-16 code unit 工作；真正的 2,000 Unicode 字符与 8 KiB 边界由领域层验证。
 export const PERSONALIZATION_CONTENT_SCHEMA_MAX_LENGTH = 8_192;
 
+export const DisplayPreferencesSchema = Type.Object(
+  {
+    displayDetail: Type.Union([
+      Type.Literal("detailed"),
+      Type.Literal("milestones"),
+      Type.Literal("result"),
+    ]),
+  },
+  strict,
+);
+export type DisplayPreferences = Static<typeof DisplayPreferencesSchema>;
+export const DisplayPreferencesSuccessEnvelopeSchema =
+  successEnvelopeSchema(DisplayPreferencesSchema);
+
 export const PersonalPersonalizationDtoSchema = Type.Object(
   {
     content: Type.String({ maxLength: PERSONALIZATION_CONTENT_SCHEMA_MAX_LENGTH }),

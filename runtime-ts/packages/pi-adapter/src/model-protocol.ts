@@ -322,7 +322,14 @@ export async function createModelPiProvider(
       };
     }
     const headers = builtin?.headers ?? index.defaultHeadersByProvider.get(providerId);
-    const compat = builtin?.compat;
+    const origin = new URL(modelBaseUrl).origin;
+    // tool_stream 是智谱传输选项，和参与缓存的消息与工具 Schema 无关。
+    const compat =
+      api === "openai-completions" &&
+      /^glm-/iu.test(model.id) &&
+      (origin === "https://api.z.ai" || origin === "https://open.bigmodel.cn")
+        ? { ...builtin?.compat, zaiToolStream: true }
+        : builtin?.compat;
     const thinkingLevelMap = model.reasoning ? builtin?.thinkingLevelMap : undefined;
     return {
       id: model.id,

@@ -591,6 +591,7 @@ async function readForkMessages(
     role: "user" | "assistant";
     text: string;
     createdAt: string;
+    milestones?: { id: string; text: string }[];
   }> = [];
   let after = 0;
   let hasClientToolHistory = false;
@@ -607,7 +608,14 @@ async function readForkMessages(
     else hasClientToolHistory ||= result.hasClientToolHistory;
     for (const item of result.items) {
       if (item.role === "runtime") continue;
-      messages.push({ role: item.role, text: item.text, createdAt: item.createdAt });
+      messages.push({
+        role: item.role,
+        text: item.text,
+        createdAt: item.createdAt,
+        ...(item.milestones === undefined
+          ? {}
+          : { milestones: item.milestones.map(({ id, text }) => ({ id, text })) }),
+      });
     }
     const tail = result.items.at(-1);
     if (!result.hasMore)

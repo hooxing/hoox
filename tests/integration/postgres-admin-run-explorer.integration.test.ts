@@ -259,6 +259,7 @@ beforeAll(async () => {
         "run_screening_quota_acl",
         "run_screening_full_context",
         "run_screening_decision_snapshots",
+        "admin_run_initiator",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");

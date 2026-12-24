@@ -531,7 +531,7 @@ describe("终端用户邮箱", () => {
   });
 
   it("不含终端用户身份的命令拒绝 --show-email", async () => {
-    const { code } = await run(["agent", "list", "--show-email", "--json"], {});
+    const { code } = await run(["eval", "suites", "--show-email", "--json"], {});
     expect(code).not.toBe(0);
   });
 });

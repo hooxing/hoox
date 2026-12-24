@@ -88,6 +88,7 @@ export async function runCli(
         });
       const sleep =
         dependencies.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+      const release = admin.resume ? announceInterrupt(admin.resume, stderr) : undefined;
       const result = await runAdminCommand(
         admin,
         new ResilientAdminClient(
@@ -104,7 +105,7 @@ export async function runCli(
         (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
         sleep,
         (total) => stderr(`计划启动 ${total} 次评测运行。\n`),
-      );
+      ).finally(release);
       const notice =
         admin.command.privateOutput || admin.command.trace
           ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
@@ -342,10 +343,12 @@ export async function runCli(
       },
     };
     if (json) stdout(`${JSON.stringify(payload)}\n`);
-    else
+    else {
+      const requestId = failure.details?.requestId;
       stderr(
-        `${failure.code}: ${redact(failure.message)}\n${payload.error.errors.map((item) => `${item.path}: ${item.code}: ${item.message}\n`).join("")}`,
+        `${failure.code}: ${redact(failure.message)}\n${payload.error.errors.map((item) => `${item.path}: ${item.code}: ${item.message}\n`).join("")}${requestId ? `requestId: ${redact(requestId)}\n` : ""}`,
       );
+    }
     const issueHint = platformIssueHint(failure);
     if (issueHint) stderr(`${issueHint}\n`);
     return exitCodes[failure.kind];
@@ -400,6 +403,22 @@ export async function runCli(
       );
     return token;
   }
+}
+
+/** --wait 被中断时先给出续查命令，再按原信号退出。中断的只是轮询，后台任务继续执行。 */
+function announceInterrupt(resume: string, stderr: (text: string) => void) {
+  const signals = ["SIGINT", "SIGTERM"] as const;
+  const release = () => {
+    for (const signal of signals) process.off(signal, interrupted);
+  };
+  const interrupted = (signal: NodeJS.Signals) => {
+    release();
+    stderr(`已中断等待，任务不受影响，仍在后台执行。继续查看：${resume}\n`);
+    // 写完提示再重新发出信号，退出状态与未拦截时一致。
+    process.stderr.write("", () => process.kill(process.pid, signal));
+  };
+  for (const signal of signals) process.on(signal, interrupted);
+  return release;
 }
 
 async function readStdin(input: AsyncIterable<Uint8Array>): Promise<string> {

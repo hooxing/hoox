@@ -113,11 +113,11 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `user-runs list` 默认不带 `tenantId`（如 `{"limit":20}`），返回所管理 Agent 的全部用户端运行。每位终端用户有自己的个人空间，填开发者自己的空间通常查不到结果，这种情况回执的 `hint` 会说明。后续的 `get`、`content`、`trace` 使用回执里每条运行的 `tenantId` 和 `runId`。`user-screening` 每批只限一个空间，`tenantId` 同样取自该列表。
 
-### 终端用户邮箱
+### 邮箱默认隐藏
 
-`runs` 与 `user-runs` 的 `list`、`get`、`content`、`trace`，`eval trace`，`screening results`、`user-screening results` 和 `catalog workspaces` 默认不输出终端用户邮箱，文字输出、`--json` 和导出文件一致。需要时加 `--show-email`。有内容被隐藏时，回执和导出文件的 `hint` 会说明。
+`runs` 与 `user-runs` 的 `list`、`get`、`content`、`trace`，`playground status`，`eval trace`，`screening results`、`user-screening results` 和 `catalog workspaces` 默认不输出终端用户邮箱；`agent list`、`agent create`、`agent revisions`、`agent revision`、`agent save` 默认不输出用作版本创建者姓名的邮箱。文字输出、`--json` 和导出文件一致。需要时加 `--show-email`。有内容被隐藏时，回执和导出文件的 `hint` 会说明。
 
-运行记录移除 `userEmail`，`userDisplayName` 保留姓名。没有姓名或姓名含邮箱时显示 `用户 N`，同名的不同用户追加序号。`catalog workspaces` 的 `displayName` 为邮箱或空字符串时，个人空间依次用所有者姓名（`张三的个人空间`）、接入方用户标识（`接入用户 <apiUserId>`）、`个人空间 N` 称呼，团队空间用 `团队空间 N`。`ownerName`、`apiUserId` 含邮箱时一并移除。`--show-email` 保留邮箱原值，空的 `displayName` 仍按此规则补齐。编号只在本次输出内有效，翻页或重新执行后可能变化。
+运行记录移除 `userEmail`，`userDisplayName` 保留姓名。没有姓名或姓名含邮箱时显示 `用户 N`，同名的不同用户追加序号。版本记录的 `createdByDisplayName` 含邮箱时同样替换为 `用户 N`。`catalog workspaces` 的 `displayName` 为邮箱或空字符串时，个人空间依次用所有者姓名（`张三的个人空间`）、接入方用户标识（`接入用户 <apiUserId>`）、`个人空间 N` 称呼，团队空间用 `团队空间 N`。`ownerName`、`apiUserId` 含邮箱时一并移除。`--show-email` 保留邮箱原值，空的 `displayName` 仍按此规则补齐。编号只在本次输出内有效，翻页或重新执行后可能变化。
 
 隐藏在 CLI 侧完成，后台接口和网页显示不变。对话正文、轨迹事件和反馈评论保持原文，其中由用户写下的邮箱不改动。`auth status` 不受影响。
 
@@ -129,9 +129,13 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `eval save-cases` 的 `operations` 按 `op` 区分：`add` 传 `value`，`update` 传 `caseId` 和 `changes`（只写要改的字段），`retire` 传 `caseId`。
 
+`eval update` 只改评测集的名称、说明和评审设置；改用例用 `eval save-cases`。
+
+`eval preview` 和 `eval start` 的输入必填 `expectedContentVersion`、`targets`（每项含 `definitionId`、`revisionId`）和 `maxConcurrency`，可选 `repeats`、`caseIds`。缺少必填字段时 CLI 不发请求，一次列出全部缺项。
+
 `eval preview` 的 `estimate` 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 `repeats` 为 1、不带 `caseIds`，否则为 `null`。
 
-状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。
+状态命令的 `--wait` 最多等待十分钟，继续查询可使用原 Run 或批次 ID。`--wait` 被 `SIGINT`（Ctrl+C）或 `SIGTERM` 中断时，标准错误给出续查命令，进程仍按该信号退出（shell 中为 `130`、`143`）；中断只停止轮询，后台任务继续执行。
 
 ### 网关错误与重试
 
@@ -149,9 +153,11 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox skill create --input <file> --dir <目录>` 从目录读取 Skill 文件，输入省略 `files`。隐藏文件不读取并在回执的 `skippedFiles` 列出，含符号链接时拒绝。
 
-`hoox eval add-cases <suiteId> --input <file>` 接受 JSON 数组或 JSONL，按单次 100 条和请求体大小自动分批。错误路径 `/0/assertions/1` 指数组第一条的第二个断言，`/lines/3/assertions/1` 指 JSONL 第三行的第二个断言。中途失败时错误说明已添加的条数和续传位置。
+`hoox eval add-cases <suiteId> --input <file>` 接受 JSON 数组或 JSONL，按单次 100 条和请求体大小自动分批。错误路径 `/0/assertions/1` 指数组第一条的第二个断言，`/lines/3/assertions/1` 指 JSONL 第三行的第二个断言。中途失败时错误说明已添加的条数和续传位置。`eval cases`、`eval results` 和后台评测页面按添加顺序排列用例，修改用例不改变位置。早期版本在同一请求里写入的用例没有记录批内先后，仍按标识排列。
 
 筛查结果回执的 `methods` 按 `decision`、`rule`、`manual` 统计本页判定方式。预检和发起筛查在匹配数为 `0`、指定了试跑或评测运行，或预检发现没有可用的共用 Decision API 密钥时给出 `hint`；预检还在 `data.excludedRuns` 列出有权读取但因来源不支持被排除的 Run。
+
+筛查批次回执同时给出 `batchId` 和 `id`，两者相同，`status`、`results`、`cancel` 的参数用这个值。预检的 `estimatedCostUsd` 按全部重新判定估算；已有可用判定的运行默认复用、不再计费，实际复用条数见发起回执的 `reusedRuns`。
 
 个人空间凭据筛查匹配为零时，可放宽时间范围或调整 Agent 筛选。筛查终端用户的对话用 `user-screening`，需要单独授权。
 
@@ -245,6 +251,8 @@ hoox pull agent_example --revision agent_revision_example --json
 ## 输出与退出码
 
 服务端 5xx、无效响应或 CLI 内部错误时，标准错误附一行提示，可按 `hoox guide issues` 向仓库提 issue。参数、权限和网络错误不提示。CLI 不代为调用 `gh`，也不上传内容。
+
+失败时默认文字输出和 `--json` 都带后台返回的 `requestId`。后台返回找不到对象时，错误说明要找的对象类别；当前身份看不到的对象同样按找不到处理，不说明它是否存在。
 
 所有命令支持 `--json`。标准输出只写一条结果 JSON，评测启动前的总数和受审计读取提示写到标准错误。普通模式成功写标准输出，失败写标准错误。pull 的普通标准输出只含 YAML。
 

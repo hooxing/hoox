@@ -287,12 +287,14 @@ async function selectCases(
          WHERE a.user_id=$2 AND a.status='active' AND a.role='admin' AND u.status='active') AS allowed
        FROM agent_evaluation_suites suite WHERE suite.id=$1
      ), picked AS MATERIALIZED (
-       SELECT c.id FROM agent_evaluation_cases c CROSS JOIN scope
+       SELECT c.id,c.created_at FROM agent_evaluation_cases c CROSS JOIN scope
        WHERE c.suite_id=$1 AND c.removed_at IS NULL AND ($3::bigint IS NULL OR scope.content_version=$3)
-         AND ($6::text[] IS NULL OR c.id=ANY($6)) AND ($4::text IS NULL OR c.id>$4)
-       ORDER BY c.id LIMIT ($5 + 1)
+         AND ($6::text[] IS NULL OR c.id=ANY($6))
+         AND ($4::text IS NULL OR (c.created_at,c.id COLLATE "C")>(SELECT prior.created_at,prior.id COLLATE "C"
+           FROM agent_evaluation_cases prior WHERE prior.suite_id=$1 AND prior.id=$4))
+       ORDER BY c.created_at,c.id COLLATE "C" LIMIT ($5 + 1)
      ), selected AS MATERIALIZED (
-       SELECT p.* FROM (SELECT id FROM picked ORDER BY id LIMIT $5) ids
+       SELECT p.* FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
        JOIN admin_evaluation_case_projection p ON p.id=ids.id AND p.suite_id=$1
      ), audited AS (
        INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
@@ -310,7 +312,7 @@ async function selectCases(
            'origin',p.source_origin,'tenantId',p.source_tenant_id,'threadId',p.source_thread_id,'runId',p.source_run_id,
            'importedAt',to_char(p.imported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
            'importedByUserId',p.imported_by_user_id,'importAuditId',p.import_audit_id
-         )) ELSE '{}'::jsonb END END) ORDER BY p.id)
+         )) ELSE '{}'::jsonb END END) ORDER BY p.created_at,p.id COLLATE "C")
        FROM selected p CROSS JOIN LATERAL (SELECT NOT p.is_imported OR EXISTS (
          SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
            AND a.query_summary->>'suiteId'=p.suite_id AND a.query_summary->>'caseId'=p.id
@@ -344,15 +346,20 @@ async function insertCases(
   suiteId: string,
   values: Array<EvaluationPortableCase & { attachments?: EvaluationCase["attachments"] }>,
 ): Promise<string[]> {
-  const rows = values.map((value) => ({
+  const rows = values.map((value, position) => ({
     ...value,
     id: `eval_case_${randomUUID()}`,
     attachments: value.attachments ?? [],
+    position,
   }));
+  // 用例按 created_at 展示，而默认值是事务时间，同批会并列。起点取一次时钟时间，批内按提交位置递增。
   await client.query(
-    `INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions)
-   SELECT item.id,$1,item.name,item."inputText",item.attachments,item.assertions
-   FROM jsonb_to_recordset($2::jsonb) AS item(id text,name text,"inputText" text,attachments jsonb,assertions jsonb)`,
+    `WITH stamped AS MATERIALIZED (SELECT clock_timestamp() AS started)
+   INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions,created_at)
+   SELECT item.id,$1,item.name,item."inputText",item.attachments,item.assertions,
+          stamped.started+item.position*interval '1 microsecond'
+   FROM stamped,jsonb_to_recordset($2::jsonb)
+     AS item(id text,name text,"inputText" text,attachments jsonb,assertions jsonb,position integer)`,
     [suiteId, JSON.stringify(rows)],
   );
   return rows.map((row) => row.id);

@@ -4,11 +4,14 @@ import type { PoolClient } from "./postgres.js";
 
 type Row = EvaluationMatrix["rows"][number];
 
+// 行顺序与用例列表一致：按用例创建时间，并列时按标识。
 export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
-  SELECT j.case_id,j.batch_id,j.case_name,j.is_imported,j.outcome,j.score
+  SELECT j.case_id,j.batch_id,j.case_name,j.is_imported,j.outcome,j.score,test_case.created_at AS position
   FROM unnest($1::text[]) AS selected(batch_id)
   JOIN admin_evaluation_matrix_cells j ON j.batch_id=selected.batch_id AND j.suite_id=$2
-  WHERE ($5::text IS NULL OR j.case_id COLLATE "C">$5)
+  JOIN agent_evaluation_cases test_case ON test_case.suite_id=$2 AND test_case.id=j.case_id
+  WHERE ($5::text IS NULL OR (test_case.created_at,test_case.id COLLATE "C")>(SELECT prior.created_at,prior.id COLLATE "C"
+    FROM agent_evaluation_cases prior WHERE prior.suite_id=$2 AND prior.id=$5))
 ), compared AS (
   SELECT s.*,
   CASE
@@ -28,7 +31,7 @@ export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
   END AS reason
   FROM snapshots s LEFT JOIN snapshots b ON b.case_id=s.case_id AND b.batch_id=$3
 ), page AS (
-  SELECT case_id,
+  SELECT case_id,min(position) AS position,
     (array_agg(case_name ORDER BY (batch_id=$3) DESC,array_position($4::text[],batch_id)))[1] AS name,
     (array_agg(is_imported ORDER BY (batch_id=$3) DESC,array_position($4::text[],batch_id)))[1] AS imported,
     jsonb_object_agg(batch_id,jsonb_strip_nulls(jsonb_build_object('batchId',batch_id,'outcome',outcome,
@@ -36,9 +39,9 @@ export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
   FROM compared GROUP BY case_id
   HAVING $6='all' OR ($6='regressed' AND bool_or(change='regressed'))
     OR ($6='changed' AND (count(*)<cardinality($1::text[]) OR bool_or(change<>'unchanged')))
-  ORDER BY case_id COLLATE "C" LIMIT $7
+  ORDER BY min(position),case_id COLLATE "C" LIMIT $7
 )
-SELECT * FROM page ORDER BY case_id COLLATE "C"`;
+SELECT * FROM page ORDER BY position,case_id COLLATE "C"`;
 
 export async function readEvaluationMatrixRows(
   client: PoolClient,

@@ -1,18 +1,7 @@
-import { adminOperations, CLI_DELEGATED_SCOPES, type CliDelegatedScope } from "@hoox/protocol";
+import { adminOperations, CLI_DELEGATED_SCOPES } from "@hoox/protocol";
 import type { HooxAdminClient } from "@hoox/sdk/admin";
 import { record } from "./client.js";
-
-// 与网页授权页上的选项名称一致，测试对照后台文案。
-export const delegatedGrantLabels: Readonly<Record<CliDelegatedScope, string>> = {
-  "external-tools:write": "注册、探测并发布平台 MCP 工具",
-  "skill:publish": "发布平台 Skill",
-  "model-providers:write": "创建模型供应商草稿并探测连接",
-  "user-app:write": "修改用户端设置并申请入口切换",
-  "user-app-runs:read": "查看和筛查所管理 Agent 的终端用户真实对话（含原文和轨迹）",
-  "validation-artifacts:read": "下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）",
-};
-export const workflowGrantLabel = "管理个人空间中的 Agent 版本、试运行、评测、筛查和真实运行原文";
-export const writeGrantLabel = "Agent 配置写入（包含读取）";
+import { messages } from "./i18n/index.js";
 
 const workflowPermissions: ReadonlySet<string> = new Set([
   "agent:publish",
@@ -42,21 +31,23 @@ export async function missingGrants(
 ): Promise<string[]> {
   const permission: string = adminOperations[operation]?.permission ?? "";
   const delegated = CLI_DELEGATED_SCOPES.find((scope) => scope === permission);
+  // 选项名称与网页授权页一致，测试对照后台中英文案。
+  const { delegated: labels, workflow, write } = messages().grants;
   try {
     const access = await read(client, "getAgentAccess");
     const personal = access.workspaceId !== undefined;
     if (delegated) {
-      const label = delegatedGrantLabels[delegated];
+      const label = labels[delegated];
       // 附加授权只发给个人空间登录。
-      if (!personal) return [workflowGrantLabel, label];
+      if (!personal) return [workflow, label];
       if (Array.isArray(access.delegatedScopes))
         return access.delegatedScopes.includes(delegated) ? [] : [label];
       // 字段省略可能是一项都没勾，也可能账号已不是管理员；后者读不了空间目录。
       await read(client, "listWorkspaces");
       return [label];
     }
-    if (permission === "agent-config:write" && access.canWrite === false) return [writeGrantLabel];
-    if (!personal && workflowPermissions.has(permission)) return [workflowGrantLabel];
+    if (permission === "agent-config:write" && access.canWrite === false) return [write];
+    if (!personal && workflowPermissions.has(permission)) return [workflow];
     return [];
   } catch {
     return [];

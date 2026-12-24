@@ -88,7 +88,7 @@ async function cli(args: string[], token = credential()) {
   const output: string[] = [];
   const errors: string[] = [];
   const code = await runCli([...args, "--json"], {
-    env: { HOOX_URL: origin, HOOX_TOKEN: token },
+    env: { HOOX_LANG: "zh", HOOX_URL: origin, HOOX_TOKEN: token },
     stdout: (text) => {
       output.push(text);
     },
@@ -105,7 +105,7 @@ async function cliWithToken(args: string[], token: string) {
   const output: string[] = [];
   const errors: string[] = [];
   const code = await runCli([...args, "--json"], {
-    env: { HOOX_URL: origin, HOOX_TOKEN: token },
+    env: { HOOX_LANG: "zh", HOOX_URL: origin, HOOX_TOKEN: token },
     stdout: (text) => output.push(text),
     stderr: (text) => errors.push(text),
   });
@@ -343,7 +343,7 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     const output: string[] = [];
     let lost = false;
     const code = await runCli(["push", retrySource, "--json"], {
-      env: { HOOX_URL: origin, HOOX_TOKEN: credential() },
+      env: { HOOX_LANG: "zh", HOOX_URL: origin, HOOX_TOKEN: credential() },
       stdout: (text) => {
         output.push(text);
       },

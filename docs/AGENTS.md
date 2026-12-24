@@ -26,6 +26,7 @@
 | `docs/operations/self-hosting.md` | 单机自托管的启动、配置、备份、恢复与升级 |
 | `docs/operations/production-readiness.md` | 自托管部署最小说明、秘密分片、升级回滚边界与生产验收清单 |
 | `docs/reference/` | 环境变量、公开 API v1、OpenAPI、SDK、嵌入组件、Webhook、CLI、YAML 与品牌参考 |
+| `*.en.md` | 英文读者从快速启动到 API 接入的主路径，保持简短；对应中文页的步骤变化时同步 |
 
 ## 修改与验证
 

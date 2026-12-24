@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
 
-const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const env = {
+  HOOX_LANG: "zh",
+  HOOX_URL: "https://admin.example.invalid",
+  HOOX_TOKEN: "placeholder",
+};
 const bytes = Uint8Array.of(0, 1, 127, 255);
 const digest = `sha-256=:${createHash("sha256").update(bytes).digest("base64")}:`;
 const downloadArgs = ["runs", "download", "tenant_test", "run_test", "artifact_test"];

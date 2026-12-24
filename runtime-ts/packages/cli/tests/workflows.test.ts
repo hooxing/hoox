@@ -4,13 +4,19 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminCommandHelp } from "../src/admin-commands.js";
 import { runCli } from "../src/cli.js";
-import { delegatedGrantLabels, workflowGrantLabel, writeGrantLabel } from "../src/grants.js";
 import { guide } from "../src/guide.js";
+import { messages, withLocale } from "../src/i18n/index.js";
 
-const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const env = {
+  HOOX_LANG: "zh",
+  HOOX_URL: "https://admin.example.invalid",
+  HOOX_TOKEN: "placeholder",
+};
 const envelope = (data: unknown, status = 200) =>
   Response.json({ version: "v1", requestId: "req_example", data }, { status });
 let directory: string;
+const { delegated: delegatedGrantLabels, workflow: workflowGrantLabel } = messages().grants;
+
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "hoox-cli-"));
 });
@@ -505,7 +511,7 @@ describe("说明与提示", () => {
 
   it("guide 与 Skill 里提到的命令都存在", async () => {
     const commands = new Set(
-      [...adminCommandHelp.matchAll(/^ {2}hoox (\S+) ([a-z-]+)/gmu)].map(
+      [...adminCommandHelp().matchAll(/^ {2}hoox (\S+) ([a-z-]+)/gmu)].map(
         ([, group, action]) => `${group} ${action}`,
       ),
     );
@@ -617,17 +623,17 @@ describe("缺少授权与复用结果说明", () => {
     return JSON.parse(result.stdout).error.message as string;
   };
 
-  it("授权项名称与网页授权页一致", async () => {
+  it.each([
+    ["zh", "zh-CN.ts"],
+    ["en", "en.ts"],
+  ] as const)("授权项名称与网页授权页一致（%s）", async (locale, file) => {
     // 按文本对照，命令行包不依赖后台应用的源码。
     const copy = await readFile(
-      new URL("../../../apps/admin-web/src/i18n/zh-CN.ts", import.meta.url),
+      new URL(`../../../apps/admin-web/src/i18n/${file}`, import.meta.url),
       "utf8",
     );
-    for (const label of [
-      ...Object.values(delegatedGrantLabels),
-      workflowGrantLabel,
-      writeGrantLabel,
-    ])
+    const { delegated, workflow, write } = withLocale(locale, () => messages().grants);
+    for (const label of [...Object.values(delegated), workflow, write])
       expect(copy).toContain(`"${label}"`);
   });
 

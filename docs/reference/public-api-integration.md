@@ -1,5 +1,7 @@
 # 用自己的后端接入 Hoox
 
+[English](public-api-integration.en.md)
+
 本指南面向保留自有登录、后端和界面的开发者。用合成 CSV 运行一个完整请求：选择 Agent、创建 Thread、带文件发送消息、流式接收回复并保存交付文件。示例不需要使用 Hoox 自带的聊天界面。
 
 ## 1. 发布 Agent，创建服务端 Key

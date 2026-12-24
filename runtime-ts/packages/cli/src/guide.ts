@@ -80,6 +80,7 @@ ${assertionFields}
 2. hoox screening start → screening status --wait → screening results。
    每条结果的 screening.source 是判定方式：decision（Decision API）、rule（规则）、manual（人工）。
 3. 有问题的记录：用结果里的 runId 执行 hoox runs trace <tenantId> <runId> -o trace.json。
+   运行、筛查结果和空间列表默认不输出终端用户邮箱，确实需要时加 --show-email；对话正文保持原文。
 4. 改 Agent（见 hoox guide improve），再把这个场景改写成合成用例加入评测集
    （hoox eval add-cases），避免把真实对话原文复制进用例、代码或 issue。`,
   },

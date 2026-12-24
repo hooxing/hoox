@@ -780,6 +780,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   // 3. 中文·日间：评测 → 运行筛查批次详情页（KPI + 分类分布 + 原因与证据）
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
   await expect(page.getByText("问题分类分布")).toBeVisible();
+  await expect(page.getByText("所属空间：华东单车运营空间")).toBeVisible();
   await expect(page.getByText("已达到 Decision API 配额", { exact: false })).toBeVisible();
   await expect(page.getByText("89%", { exact: true })).toHaveCount(0);
   await expect(page.getByText("现有证据不足以确认归因。")).toHaveCount(0);
@@ -836,6 +837,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await page.locator("select.platform-theme-toggle").selectOption("dark");
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
   await expect(page.getByText("Category breakdown")).toBeVisible();
+  await expect(page.getByText("Workspace: 华东单车运营空间")).toBeVisible();
   await expect(page.getByText("Decision API quota reached", { exact: false })).toBeVisible();
   await saveScreenshot(page, info, "admin-en-run-screening-batch.png", true);
   await page

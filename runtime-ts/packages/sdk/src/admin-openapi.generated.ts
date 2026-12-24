@@ -280,10 +280,10 @@ type Schema_f7039169f6da9c01 = {
   licenseSpdx?: string;
   files: Array<Schema_51b80db1a27a1236>;
 };
-type Schema_36076dbd96a85c18 = {
+type Schema_87b0c34931ac8930 = {
   version: "v1";
   requestId: string;
-  data: { items: Array<Schema_25304aeca3303c59> };
+  data: { items: Array<Schema_14abc1d7641b7b76> };
 };
 type Schema_52ab6ca3da958805 = {
   enabled: boolean;
@@ -672,11 +672,13 @@ type SkillSubmissionFileDto = {
   contentDigest: string;
 };
 type Schema_51b80db1a27a1236 = { path: string; mediaType: string; contentBase64: string };
-type Schema_25304aeca3303c59 = {
+type Schema_14abc1d7641b7b76 = {
   tenantId: string;
   displayName: string;
   kind: "personal" | "team";
   isDefault: boolean;
+  ownerName?: string;
+  apiUserId?: string;
 };
 type AvailableAgentDto = {
   id: string;
@@ -1649,7 +1651,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_36076dbd96a85c18;
+    response: Schema_87b0c34931ac8930;
   };
   getUserAppSettings: {
     path: Record<string, never>;

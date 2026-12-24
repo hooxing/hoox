@@ -10,7 +10,7 @@ import {
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { Alert, Button, Dropdown, Space, Tooltip } from "antd";
+import { Alert, Button, Dropdown, Select, Space, Tooltip } from "antd";
 import {
   createContext,
   type FormEvent,
@@ -75,6 +75,7 @@ import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { adminBasePath } from "./site-route.js";
+import { workspaceLabel, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export async function loadTrajectoryPages(
@@ -520,11 +521,6 @@ function extractRunError(
   return undefined;
 }
 
-function readableTenantLabel(tenant: IntegrationTenantDto | undefined, t: AdminTranslate): string {
-  const name = tenant?.displayName.trim();
-  return name && name !== tenant?.tenantId ? name : t("unknownWorkspace");
-}
-
 function RunRow({
   run,
   agentNameById,
@@ -840,8 +836,7 @@ export function RunExplorerList({
   const [pickedScreeningTenantId, setPickedScreeningTenantId] = useState<string>();
   const screeningTenantId = pickedScreeningTenantId ?? activeTenantId;
   const screeningWorkspaceName = useMemo(() => {
-    const matched = tenants.find((item) => item.tenantId === screeningTenantId);
-    return matched ? readableTenantLabel(matched, t) : undefined;
+    return workspaceLabel(tenants, screeningTenantId, t);
   }, [screeningTenantId, t, tenants]);
 
   useEffect(() => {
@@ -1231,21 +1226,22 @@ export function RunExplorerList({
               </label>
 
               {tenants.length > 0 ? (
-                <label>
-                  {t("workspace")}
-                  <select
+                <div className="run-filter-field">
+                  <span>{t("workspace")}</span>
+                  <Select
+                    className="run-filter-workspace"
+                    classNames={workspacePopupClassNames}
                     aria-label={t("workspace")}
+                    showSearch={{ optionFilterProp: "label" }}
+                    virtual={false}
                     value={tenantId}
-                    onChange={(event) => setTenantId(event.target.value)}
-                  >
-                    <option value="">{t("allWorkspaces")}</option>
-                    {tenants.map((item) => (
-                      <option key={item.tenantId} value={item.tenantId}>
-                        {readableTenantLabel(item, t)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={[
+                      { value: "", label: t("allWorkspaces") },
+                      ...workspaceOptions(tenants, t),
+                    ]}
+                    onChange={(next) => setTenantId(next)}
+                  />
+                </div>
               ) : (
                 <label>
                   {t("workspace")}
@@ -1536,10 +1532,7 @@ export function RunExplorerList({
             open={launchOpen}
             tenantId={screeningTenantId}
             workspaceName={screeningWorkspaceName}
-            workspaces={tenants.map((item) => ({
-              value: item.tenantId,
-              label: readableTenantLabel(item, t),
-            }))}
+            workspaces={workspaceOptions(tenants, t)}
             onWorkspaceChange={setPickedScreeningTenantId}
             api={screeningApi}
             agentOptions={agentOptions}

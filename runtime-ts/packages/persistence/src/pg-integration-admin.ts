@@ -64,10 +64,19 @@ export class PgIntegrationAdminRepository {
         display_name: string;
         kind: "personal" | "team";
         is_default: boolean;
+        owner_name: string | null;
+        api_user_id: string | null;
       }>(
-        `SELECT tenant_id,display_name,kind,is_default
-           FROM admin_integration_tenant_directory
-          ORDER BY is_default DESC,display_name,tenant_id`,
+        // 目录视图只给邮箱或姓名之一；另取姓名与接入方用户标识，供搜索和区分同名空间。
+        `SELECT directory.tenant_id,directory.kind,directory.is_default,
+                COALESCE(NULLIF(directory.display_name,'个人空间'),'') AS display_name,
+                NULLIF(account.display_name,'') AS owner_name,mapped.external_id AS api_user_id
+           FROM admin_integration_tenant_directory directory
+           LEFT JOIN feature_team_creator_accounts account
+             ON directory.kind='personal' AND account.email=directory.display_name
+           LEFT JOIN api_end_users mapped
+             ON directory.kind='personal' AND mapped.personal_tenant_id=directory.tenant_id
+          ORDER BY directory.is_default DESC,directory.display_name,directory.tenant_id`,
       );
       if (result.rowCount === 0) {
         const authorized = await client.query(
@@ -83,6 +92,8 @@ export class PgIntegrationAdminRepository {
             displayName: row.display_name,
             kind: row.kind,
             isDefault: row.is_default,
+            ...(row.owner_name ? { ownerName: row.owner_name } : {}),
+            ...(row.api_user_id ? { apiUserId: row.api_user_id } : {}),
           }),
         ),
       );

@@ -77,6 +77,8 @@ async function main() {
   } catch {
     throw new Error("缺少 .env。请先复制 .env.example 并完成首次配置。");
   }
+  // 开发启动器默认让预检和 API 输出脱敏后的失败原因；显式设为其它值即关闭。
+  const childEnv = { HOOX_QUICKSTART_DIAGNOSTICS: "true", ...process.env, ...env };
   const runtime = resolve(repo, ".tmp/development-runtime");
   await mkdir(runtime, { recursive: true });
   const apiPort = Number(env.API_LISTEN_PORT || 3001);
@@ -94,7 +96,7 @@ async function main() {
   } else console.log("[1/5] 已跳过构建");
   console.log("[2/5] 检查 .env 外部服务");
   run("node", ["runtime-ts/apps/agent-worker/dist/development-preflight-main.js"], {
-    env: { ...process.env, ...env },
+    env: childEnv,
   });
   const withAdmin = !options.coreOnly;
   const services = [
@@ -158,7 +160,7 @@ async function main() {
     const args = service.entry ? [service.entry] : ["pnpm", ...service.command.slice(1)];
     const child = spawn(command, args, {
       cwd: repo,
-      env: { ...process.env, ...env },
+      env: childEnv,
       detached: true,
       stdio: ["ignore", logHandle.fd, logHandle.fd],
       shell: ps,

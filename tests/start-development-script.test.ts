@@ -66,6 +66,7 @@ describe("跨平台开发环境启动入口", () => {
           process.env.ADMIN_CONTROL_LISTEN_PORT,
           process.env.FIXTURE_VALUE,
           process.env.FIXTURE_INHERITED,
+          process.env.HOOX_QUICKSTART_DIAGNOSTICS,
         ]));
         process.exitCode = 1;
       `,
@@ -79,11 +80,12 @@ describe("跨平台开发环境启动入口", () => {
             ADMIN_CONTROL_LISTEN_PORT: "4011",
             FIXTURE_VALUE: "inherited",
             FIXTURE_INHERITED: "kept",
+            HOOX_QUICKSTART_DIAGNOSTICS: undefined,
           },
         }),
       ).rejects.toMatchObject({
         code: 1,
-        stdout: expect.stringContaining(JSON.stringify(["3010", "3011", value, "kept"])),
+        stdout: expect.stringContaining(JSON.stringify(["3010", "3011", value, "kept", "true"])),
         stderr: expect.stringContaining("node 执行失败"),
       });
     } finally {

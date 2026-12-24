@@ -10,4 +10,6 @@
 
 `titleHighlight` 标记标题的首处命中。若本人正文也有命中，`message` 返回最近命中的纯文本摘录、摘录的首处高亮和定位信息。高亮偏移以 UTF-16 代码单元表示，起点包含、终点排除。跳转使用 `threadId` 和对应空间，消息优先用 `message.anchor.sequence` 定位。尚无上下文序号时可用 `runId` 和可选的 `receiptId` 查找相应输入。只有标题命中时直接打开对话。
 
+用户端工作台在侧栏提供搜索入口，苹果设备用 ⌘K、其他设备用 Ctrl+K 打开。打开结果前按对应空间读取对话，读不到时留在搜索面板并说明。尚未进入上下文的待处理输入无法定位，只打开对话。
+
 无有效会话返回 `401 UNAUTHORIZED`，非用户端凭据返回 `403 FORBIDDEN`，个人空间已失权时返回 `404 NOT_FOUND`。输入格式或范围无效返回 `400 BAD_REQUEST`，正文过大返回 `413 PAYLOAD_TOO_LARGE`，正文媒体类型无效返回 `415 UNSUPPORTED_MEDIA_TYPE`。每个 API 进程对每名用户每分钟最多受理 120 次，超过后返回 `429 RATE_LIMITED` 及 `Retry-After`。查询超时或依赖不可用返回 `503 DEPENDENCY_UNAVAILABLE`。

@@ -177,21 +177,24 @@ export function fileSelectionLabel(selection: FileSelection): string {
   }
 }
 
-const marker = "\n\n<hoox-file-references-v1>\n";
-const endMarker = "\n</hoox-file-references-v1>";
+export const FILE_REFERENCES_MARKER = "\n\n<hoox-file-references-v1>\n";
+export const FILE_REFERENCES_END_MARKER = "\n</hoox-file-references-v1>";
 /** 版本化引用事实保存在最新用户消息中；只承载用户选区数据，不改变系统提示词。 */
 export function appendFileReferences(input: string, references: readonly FileReference[]): string {
   return references.length === 0
     ? input
-    : `${input}${marker}${JSON.stringify(references)}${endMarker}`;
+    : `${input}${FILE_REFERENCES_MARKER}${JSON.stringify(references)}${FILE_REFERENCES_END_MARKER}`;
 }
 export function splitFileReferences(input: string): { text: string; candidates: unknown } {
-  const start = input.lastIndexOf(marker);
-  if (start < 0 || !input.endsWith(endMarker)) return { text: input, candidates: [] };
+  const start = input.lastIndexOf(FILE_REFERENCES_MARKER);
+  if (start < 0 || !input.endsWith(FILE_REFERENCES_END_MARKER))
+    return { text: input, candidates: [] };
   try {
     return {
       text: input.slice(0, start),
-      candidates: JSON.parse(input.slice(start + marker.length, -endMarker.length)),
+      candidates: JSON.parse(
+        input.slice(start + FILE_REFERENCES_MARKER.length, -FILE_REFERENCES_END_MARKER.length),
+      ),
     };
   } catch {
     return { text: input, candidates: [] };

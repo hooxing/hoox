@@ -6,11 +6,13 @@ const strict = { additionalProperties: false } as const;
 const maxResults = 50;
 
 // POST /v1/user-app/threads/search。搜索词放在 JSON 正文中，避免进入 URL 访问日志。
-// 400 BAD_REQUEST、401 UNAUTHORIZED、403 FORBIDDEN、429 RATE_LIMITED、
-// 500 INTERNAL_ERROR、503 DEPENDENCY_UNAVAILABLE；正文须为 application/json。
 export const ThreadSearchRequestSchema = Type.Object(
   {
-    q: Type.String({ minLength: 1, maxLength: 120, pattern: "^[^\\u0000]*\\S[^\\u0000]*$" }),
+    q: Type.String({
+      minLength: 1,
+      maxLength: 120,
+      pattern: "^[^\\u0000]*[^\\s\\u0000][^\\u0000]*$",
+    }),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: maxResults, default: 20 })),
   },
   strict,

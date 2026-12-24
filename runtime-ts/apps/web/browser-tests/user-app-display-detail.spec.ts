@@ -155,6 +155,8 @@ type Scenario = {
   readonly delivered?: boolean;
   /** 追加一轮已经结束的旧对话，节点与过程按需读取。 */
   readonly history?: boolean;
+  /** 旧对话的最终回复；同时作为一条没有运行记录的回复（团队副本）再出现一次。 */
+  readonly historyReply?: string;
 };
 
 function finalText(items: readonly Item[] | undefined) {
@@ -208,9 +210,20 @@ async function open(page: Page, scenario: Scenario) {
             sequence: 3,
             role: "assistant",
             phase: "final_answer",
-            text: copy.says[1],
+            text: scenario.historyReply ?? copy.says[1],
             createdAt: at(-700),
             runId: "run_old",
+          },
+        ]
+      : []),
+    ...(scenario.historyReply
+      ? [
+          {
+            sequence: 100,
+            role: "assistant",
+            phase: "final_answer",
+            text: scenario.historyReply,
+            createdAt: at(-600),
           },
         ]
       : []),
@@ -347,6 +360,12 @@ function longItems(locale: Locale, done: boolean): Item[] {
     ["message.completed", { stopReason: "stop" }],
   ];
 }
+
+const wideTable = [
+  "改动说明如下。",
+  "| 原文 | 改后 | 改动理由 |\n| --- | --- | --- |\n| 大家 | 各位值班人员 | 口语泛称改为明确受文对象，避免责任主体不清、执行时互相推诿 |\n| 交上来 | 报送 | 口语动词改为公文规范用语，与前句动词保持用词一致 |",
+  "以上两处请结合实际情况确认后再印发，如另有固定表述以本单位惯例为准。",
+].join("\n\n");
 
 /** 超出屏幕的元素；代码块和表格自己的横向滚动区内的内容除外。 */
 function overflowing(page: Page) {
@@ -504,6 +523,18 @@ for (const locale of ["zh-CN", "en-US"] as const) {
       test.use({ locale, viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
 
       for (const level of ["detailed", "milestones", "result"] as const) {
+        test(`${level} 历史回复里的宽表格自己横向滑动`, async ({ page }) => {
+          await open(page, { locale, level, done: true, history: true, historyReply: wideTable });
+          const tables = page.locator(".assistant-markdown table");
+          await expect(tables).toHaveCount(2);
+          expect(await overflowing(page)).toEqual([]);
+          for (const table of await tables.all()) {
+            expect(
+              await table.evaluate((element) => element.scrollWidth > element.clientWidth),
+            ).toBe(true);
+          }
+        });
+
         for (const done of [false, true]) {
           test(`${level} ${done ? "完成后" : "运行中"}`, async ({ page }, info) => {
             await open(page, {

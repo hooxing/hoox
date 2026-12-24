@@ -21,6 +21,8 @@ export type TimelineOptions = {
   readonly level: "milestones" | "result";
   /** 当前段仍在运行：末尾的正文还可能只是中间说明。 */
   readonly live: boolean;
+  /** 被追加输入切开的前半段：还不是回复，做过事就整段收进过程。 */
+  readonly partial?: boolean;
 };
 
 /** 模型写在中间的长内容直接显示，避免正经内容被收进一行。 */
@@ -53,7 +55,7 @@ function withoutLines(text: string, lines: ReadonlySet<string>): string {
  */
 export function buildTimeline(
   blocks: readonly ConversationBlock[],
-  { level, live }: TimelineOptions,
+  { level, live, partial = false }: TimelineOptions,
 ): readonly TimelineItem[] {
   let source = blocks;
   if (level === "milestones" && !live && !source.some((block) => block.type === "milestone")) {
@@ -80,6 +82,8 @@ export function buildTimeline(
     (block.type === "signal" && (block.signal === "preparing" || block.signal === "writing")) ||
     (block.type === "milestone" && !answer.includes(block.milestone.text));
 
+  const folded =
+    partial && source.some((block) => block.type === "tool" || block.type === "milestone");
   let acted = false;
   const visible = new Set<number>();
   source.forEach((block, index) => {
@@ -93,7 +97,7 @@ export function buildTimeline(
       block.id.startsWith("runtime-terminal-fallback-") ||
       (marker >= 0 && index > marker) ||
       isSubstantialText(block.text) ||
-      (trailing && (!live || (!acted && block.text.length > DIRECT_ANSWER_LENGTH)))
+      (!folded && trailing && (!live || (!acted && block.text.length > DIRECT_ANSWER_LENGTH)))
     ) {
       visible.add(index);
     }
@@ -101,7 +105,7 @@ export function buildTimeline(
 
   // 结束后一定要有回复：最终正文后面还跟着交付等调用时，把最后一段正文提到末尾。
   let promoted: number | undefined;
-  if (!live) {
+  if (!live && !folded) {
     const lastAnswer = source.findLastIndex((block) => block.type === "answer");
     if (lastAnswer >= 0 && ![...visible].some((index) => index >= lastAnswer)) {
       promoted = lastAnswer;

@@ -317,4 +317,181 @@ describe("过程时间轴", () => {
     expect(container.querySelector(".final-answer-process")?.textContent).toContain("生成文档");
     expect(container.textContent?.split("通知已经起草好。")).toHaveLength(2);
   });
+
+  it.each(["detailed", "milestones", "result"] as const)(
+    "%s 档：没有收起标志的历史回复只把最终回复放在正文",
+    async (displayDetail) => {
+      const table = "| 项目 | 结果 |\n| --- | --- |\n| 日期 | 一致 |";
+      const step = (sequence: number, text: string, extra: Partial<ThreadContextMessage> = {}) => ({
+        sequence,
+        runId: "run-old",
+        role: "assistant" as const,
+        text,
+        hasProcess: true,
+        createdAt: run.createdAt,
+        ...extra,
+      });
+      render(
+        <ThreadTranscript
+          messages={[
+            step(1, "先读取附件。\n附件已经读完", {
+              milestones: [{ id: "m1", text: "附件已经读完" }],
+            }),
+            step(2, table),
+            step(3, "通知已经起草好。", { finalReply: true }),
+          ]}
+          displayDetail={displayDetail}
+          loadRunEvents={readProcess()}
+        />,
+      );
+      // 收起的过程区之外才是正文。
+      const body = [...container.querySelectorAll(".agent-answer-block")]
+        .filter((block) => block.closest("details") === null)
+        .map((block) => block.textContent)
+        .join("");
+      expect(body).not.toContain("先读取附件");
+      expect(body).toContain("日期");
+      expect(container.textContent?.split("通知已经起草好。")).toHaveLength(2);
+      if (displayDetail === "detailed") {
+        expect(container.querySelector(".final-answer-process")?.textContent).toContain(
+          "先读取附件",
+        );
+      } else {
+        expect(container.textContent).not.toContain("先读取附件");
+        expect(lines()).toEqual(
+          displayDetail === "milestones" ? ["附件已经读完", "查看其余过程"] : ["查看过程"],
+        );
+      }
+    },
+  );
+
+  it.each(["detailed", "milestones", "result"] as const)(
+    "%s 档：同一段有收起标志时不采用推断",
+    (displayDetail) => {
+      render(
+        <ThreadTranscript
+          messages={[
+            reply({
+              phase: "commentary",
+              text: "先整理一下。",
+              hasProcess: true,
+              finalReply: true,
+            }),
+            reply({ sequence: 2, hasProcess: true }),
+          ]}
+          displayDetail={displayDetail}
+          loadRunEvents={readProcess()}
+        />,
+      );
+      const body = [...container.querySelectorAll(".agent-answer-block")]
+        .filter((block) => block.closest("details") === null)
+        .map((block) => block.textContent);
+      expect(body).toEqual(["通知已经起草好。"]);
+    },
+  );
+
+  const appendedAt = "2026-12-23T00:00:10.000Z";
+  const appendedMessages: readonly ThreadContextMessage[] = [
+    { sequence: 1, runId: run.id, role: "user", text: "写通知", createdAt: run.createdAt },
+    reply({
+      sequence: 2,
+      runId: run.id,
+      phase: "commentary",
+      text: "先确认生成环境。",
+      hasProcess: true,
+    }),
+    { sequence: 3, runId: run.id, role: "user", text: "加上联系人", createdAt: appendedAt },
+    reply({
+      sequence: 4,
+      runId: run.id,
+      phase: "commentary",
+      text: "通知已经起草好。",
+      hasProcess: true,
+      finalReply: true,
+      createdAt: "2026-12-23T00:00:20.000Z",
+    }),
+  ];
+  const appendedEvents = events(
+    command("c1", "检查环境"),
+    ["tool.completed", { callId: "c1", name: "exec_command" }],
+    ["message.delta", { delta: "先确认生成环境。" }],
+    ["message.completed", {}],
+  ).concat(
+    events(command("c2", "生成文档"), ["message.delta", { delta: "通知已经起草好。" }]).map(
+      (event, index) => ({
+        ...event,
+        eventId: `late${index}`,
+        sequence: 10 + index,
+        occurredAt: `2026-12-23T00:00:${15 + index}.000Z`,
+      }),
+    ),
+  );
+  const card = {
+    id: "file-1",
+    runId: run.id,
+    name: "通知.docx",
+    mediaType: "application/octet-stream",
+    sizeBytes: 10,
+    status: "published" as const,
+    createdAt: "2026-12-23T00:00:18.000Z",
+    updatedAt: "2026-12-23T00:00:18.000Z",
+  };
+
+  it.each(
+    (["detailed", "milestones", "result"] as const).flatMap((displayDetail) =>
+      (["running", "succeeded", "history"] as const).map((state) => ({ displayDetail, state })),
+    ),
+  )(
+    "$displayDetail 档 $state：追加输入之前的半段不当回复，交付卡片只出现一次",
+    ({ displayDetail, state }) => {
+      render(
+        <ThreadTranscript
+          messages={state === "running" ? appendedMessages.slice(0, 3) : appendedMessages}
+          {...(state === "history"
+            ? { loadRunEvents: async () => appendedEvents }
+            : { currentRun: { ...run, status: state }, currentRunEvents: appendedEvents })}
+          displayDetail={displayDetail}
+          artifactsByRun={{ [run.id]: [card] }}
+          onPreviewArtifact={() => {}}
+          onDownloadArtifact={() => {}}
+        />,
+      );
+      expect(container.querySelectorAll(".inline-artifact-delivery")).toHaveLength(1);
+      const [upper] = container.querySelectorAll(".agent-turn");
+      expect(upper?.textContent).not.toContain("已完成 · 用时");
+      // 卡片在追加输入之后的那一段。
+      const appendedMessage = container.querySelectorAll(".user-request")[1];
+      const delivery = container.querySelector(".inline-artifact-delivery");
+      expect(delivery && appendedMessage?.compareDocumentPosition(delivery)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      if (displayDetail !== "detailed") {
+        expect(upper?.querySelector(".agent-answer-block")).toBeNull();
+        expect(upper?.querySelector(".process-timeline")).not.toBeNull();
+      }
+    },
+  );
+
+  it.each(["milestones", "result"] as const)(
+    "%s 档：停止的运行没有最终回复时正文照常显示",
+    (displayDetail) => {
+      render(
+        <ThreadTranscript
+          messages={[
+            reply({ phase: "commentary", text: "先读取附件。", hasProcess: true }),
+            {
+              sequence: 2,
+              runId: "run-old",
+              role: "runtime",
+              text: "运行已取消。",
+              createdAt: run.createdAt,
+            },
+          ]}
+          displayDetail={displayDetail}
+          loadRunEvents={readProcess()}
+        />,
+      );
+      expect(container.querySelector(".agent-answer-block")?.textContent).toBe("先读取附件。");
+    },
+  );
 });

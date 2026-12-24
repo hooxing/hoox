@@ -110,10 +110,12 @@ function CurrentAgentTurn({
   onDownloadArtifact,
   displayDetail,
   tail = true,
+  partial = false,
 }: {
   readonly run: Run;
   readonly events: readonly RunEvent[];
   readonly recovering: boolean;
+  readonly partial?: boolean;
   readonly displayDetail: DisplayDetail;
   /** 追加输入把同一任务切成多段时，只有最后一段仍在进行。 */
   readonly tail?: boolean;
@@ -134,11 +136,10 @@ function CurrentAgentTurn({
     eventsComplete && !storedFinal ? terminalFallbackAnswer(run, projected, t) : undefined;
   const assistant = messages.filter((m) => m.role === "assistant");
   // 过程事件还读不到时，精简两档按历史回复处理：中间说明不冒充回复。
+  const finals = finalReplies(assistant);
   const stored =
-    displayDetail !== "detailed" &&
-    events.length === 0 &&
-    assistant.some((m) => m.phase === "final_answer")
-      ? assistant.filter((m) => m.phase === "final_answer" || isSubstantialText(m.text))
+    displayDetail !== "detailed" && events.length === 0 && finals.length > 0
+      ? assistant.filter((m) => finals.includes(m) || isSubstantialText(m.text))
       : assistant;
   const projectedAnswers = projected.filter((block) => block.type === "answer");
   const committedBlocks = stored.map((m) => ({
@@ -190,6 +191,7 @@ function CurrentAgentTurn({
           recovering={recovering}
           displayDetail={displayDetail}
           tail={tail}
+          partial={partial}
           finishedAt={events.at(-1)?.occurredAt || run.updatedAt}
           {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
         />
@@ -856,6 +858,7 @@ function CompactTurnBody({
   level,
   recovering,
   tail,
+  partial,
   finishedAt,
 }: {
   readonly run: Run;
@@ -863,12 +866,13 @@ function CompactTurnBody({
   readonly level: "milestones" | "result";
   readonly recovering: boolean;
   readonly tail: boolean;
+  readonly partial: boolean;
   readonly finishedAt: string | undefined;
 }) {
   const { t, locale } = useWorkspaceCopy();
   const live = tail && (run.status === "running" || run.status === "queued");
   const runIsLive = tail && run.status === "running" && !recovering;
-  const items = buildTimeline(blocks, { level, live });
+  const items = buildTimeline(blocks, { level, live, partial });
   const rows = items.flatMap((item) => (item.type === "rows" ? item.rows : []));
   const hasMilestones = rows.some((row) => row.milestone !== undefined);
   const last = items.at(-1);
@@ -876,7 +880,7 @@ function CompactTurnBody({
   const seconds = Math.floor((Date.parse(finishedAt ?? "") - Date.parse(run.createdAt)) / 1_000);
   const doneLabel = hasMilestones
     ? t("viewRemainingProcess")
-    : run.status === "succeeded" && rows.length === 1 && seconds >= 0
+    : !partial && run.status === "succeeded" && rows.length === 1 && seconds >= 0
       ? t("processDoneSummary", elapsedLabel(seconds, t))
       : t("viewProcess");
   const marker = blocks.findLast((block) => block.type === "finalization");
@@ -962,6 +966,7 @@ function AgentTurn({
   recovering = false,
   displayDetail = "detailed",
   tail = true,
+  partial = false,
   finishedAt,
   collapseProcess = false,
   processAvailable = false,
@@ -975,6 +980,7 @@ function AgentTurn({
   readonly recovering?: boolean;
   readonly displayDetail?: DisplayDetail;
   readonly tail?: boolean;
+  readonly partial?: boolean;
   readonly finishedAt?: string;
   /** 只用于详细档的历史回复：过程按需加载，先收起。 */
   readonly collapseProcess?: boolean;
@@ -995,6 +1001,7 @@ function AgentTurn({
           level={displayDetail}
           recovering={recovering}
           tail={tail}
+          partial={partial}
           finishedAt={finishedAt}
         />
       </AgentTurnFrame>
@@ -1067,6 +1074,12 @@ function AgentTurn({
 }
 
 type AssistantThreadContextMessage = ThreadContextMessage & { readonly role: "assistant" };
+
+/** 一段历史回复里的最终回复：收起标志优先，没有时用服务端的推断。 */
+function finalReplies<T extends ThreadContextMessage>(messages: readonly T[]): readonly T[] {
+  const marked = messages.filter((message) => message.phase === "final_answer");
+  return marked.length > 0 ? marked : messages.filter((message) => message.finalReply);
+}
 
 type AssistantTranscriptSegment = {
   readonly kind: "assistant";
@@ -1183,6 +1196,7 @@ function CompactHistoricalTurn({
   messages,
   level,
   hasArtifacts,
+  partial,
   loadRunEvents,
   loadProcessRange,
   footer,
@@ -1191,13 +1205,14 @@ function CompactHistoricalTurn({
   readonly messages: readonly AssistantThreadContextMessage[];
   readonly level: "milestones" | "result";
   readonly hasArtifacts: boolean;
+  readonly partial: boolean;
   readonly loadRunEvents?: (runId: string) => Promise<readonly RunEvent[]>;
   readonly loadProcessRange?: (range: ProcessRange) => Promise<readonly RunEvent[]>;
   readonly footer?: ReactNode;
 }) {
   const { t } = useWorkspaceCopy();
   const { loaded, load } = useLazyProcess();
-  const finals = messages.filter((message) => message.phase === "final_answer");
+  const finals = finalReplies(messages);
   const milestones =
     level === "milestones"
       ? [
@@ -1215,13 +1230,14 @@ function CompactHistoricalTurn({
       .filter((line) => !nodeLines.has(line.trim()))
       .join("\n")
       .trim();
-  // 没有最终回复的旧记录（例如提问后等待回答）正文照常显示。
+  // 认不出最终回复时（例如停止在工具调用上、提问后等待回答）正文照常显示；被追加输入切开的
+  // 前半段例外，过程读得到就把中间说明收进去。
+  const folded =
+    partial && loadRunEvents !== undefined && messages.some((message) => message.hasProcess);
   const shown =
-    finals.length === 0
+    finals.length === 0 && !folded
       ? messages
-      : messages.filter(
-          (message) => message.phase === "final_answer" || isSubstantialText(message.text),
-        );
+      : messages.filter((message) => finals.includes(message) || isSubstantialText(message.text));
   const panel = (key: string) => () => {
     const process = loaded[key];
     if (process === "failed")
@@ -1229,14 +1245,14 @@ function CompactHistoricalTurn({
     if (process === undefined || process === "loading")
       return <small className="pt-panel-note">{t("loadingActivity")}</small>;
     // 正文区已经显示的内容不在过程里重复。
-    const answers = new Set(shown.map((message) => message.text));
+    const answers = new Set(shown.map((message) => message.text.trim()));
     return (
       <ProcessDetails
         run={run}
         blocks={process.flatMap((block): ConversationBlock[] => {
           if (block.type === "milestone") return [];
           if (block.type !== "answer") return [block];
-          if (answers.has(block.text)) return [];
+          if (answers.has(block.text.trim())) return [];
           const stripped = withoutNodeLines(block.text);
           return stripped.length === 0 ? [] : [{ ...block, text: stripped }];
         })}
@@ -1264,9 +1280,7 @@ function CompactHistoricalTurn({
     messages.some((message) => message.hasProcess) ||
     (finals.length > 0 &&
       (hasArtifacts ||
-        messages.some(
-          (message) => message.phase !== "final_answer" || message.milestones?.length,
-        )));
+        messages.some((message) => !finals.includes(message) || message.milestones?.length)));
   if (worked && loadRunEvents !== undefined) {
     rows.push({
       key: "history-process",
@@ -1289,10 +1303,9 @@ function CompactHistoricalTurn({
     <AgentTurnFrame footer={footer}>
       {rows.length > 0 && <ProcessTimeline rows={rows} settled />}
       {shown.map((message) => {
-        const text =
-          finals.length > 0 && message.phase === "final_answer"
-            ? message.text
-            : withoutNodeLines(message.text) || (rows.length > 0 ? "" : message.text);
+        const text = finals.includes(message)
+          ? message.text
+          : withoutNodeLines(message.text) || (rows.length > 0 ? "" : message.text);
         return text.length === 0 ? null : (
           <div className="agent-answer-block" key={message.sequence}>
             <AssistantMarkdown text={text} streaming={false} />
@@ -1308,10 +1321,12 @@ function HistoricalAgentTurn({
   messages,
   displayDetail,
   hasArtifacts,
+  partial,
   loadRunEvents,
   loadProcessRange,
   footer,
 }: {
+  readonly partial: boolean;
   readonly runId: string;
   readonly messages: readonly AssistantThreadContextMessage[];
   readonly displayDetail: DisplayDetail;
@@ -1323,7 +1338,7 @@ function HistoricalAgentTurn({
 }) {
   const [loadedEvents, setLoadedEvents] = useState<readonly RunEvent[] | undefined>();
   const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">("idle");
-  const finalMessages = messages.filter((message) => message.phase === "final_answer");
+  const finalMessages = finalReplies(messages);
   const run: Run = {
     id: runId,
     threadId: "historical",
@@ -1342,6 +1357,7 @@ function HistoricalAgentTurn({
         messages={messages}
         level={displayDetail}
         hasArtifacts={hasArtifacts}
+        partial={partial}
         {...(loadRunEvents === undefined ? {} : { loadRunEvents })}
         {...(loadProcessRange === undefined ? {} : { loadProcessRange })}
         {...(footer === undefined ? {} : { footer })}
@@ -1364,8 +1380,15 @@ function HistoricalAgentTurn({
     text: message.text,
     status: "completed" as const,
   });
-  // 没有最终回复的旧记录（例如已停止），正文全部照常显示。
-  const visible = finalMessages.length > 0 ? finalMessages : messages;
+  // 认不出最终回复时（例如停止在工具调用上）正文全部照常显示。推断出最终回复时，长内容仍不收起。
+  const inferred = finalMessages.some((message) => message.phase !== "final_answer");
+  const visible =
+    finalMessages.length === 0
+      ? messages
+      : messages.filter(
+          (message) =>
+            finalMessages.includes(message) || (inferred && isSubstantialText(message.text)),
+        );
   const answers: ConversationBlock[] = [
     {
       id: `persisted-finalization-${runId}`,
@@ -1716,6 +1739,25 @@ export function ThreadTranscript({
     : transcriptItems.findLast(
         (item) => item.kind === "assistant" && item.runId === currentRun?.id,
       );
+  // 追加输入把一次运行切成几段。每张交付卡片只挂在交付它的那一段：按交付时间落段，
+  // 那一段没有回复时顺延到后面的段。
+  const appended = messages.filter((message) => mergedSequences.has(message.sequence));
+  const appendedTo = (runId: string) => appended.filter((message) => message.runId === runId);
+  const segmentIndex = (runId: string, sequence: number) =>
+    appendedTo(runId).filter((message) => message.sequence < sequence).length;
+  const segmentArtifacts = (runId: string, index: number): readonly Artifact[] => {
+    const boundaries = appendedTo(runId).map((message) => Date.parse(message.createdAt));
+    const indexes = transcriptItems.flatMap((item) =>
+      item.kind === "assistant" && item.runId === runId
+        ? [segmentIndex(runId, item.messages[0]?.sequence ?? 0)]
+        : [],
+    );
+    if (hasCurrentRunTail && currentRun?.id === runId) indexes.push(boundaries.length);
+    return (artifactsByRun[runId] ?? []).filter((artifact) => {
+      const delivered = boundaries.filter((at) => at < Date.parse(artifact.createdAt)).length;
+      return (indexes.find((value) => value >= delivered) ?? indexes.at(-1) ?? 0) === index;
+    });
+  };
   const content = transcriptItems.map((item) =>
     stopShownInTurn &&
     item.kind === "message" &&
@@ -1739,6 +1781,14 @@ export function ThreadTranscript({
         const firstMessage = item.messages[0];
         if (firstMessage === undefined) return null;
         const segmented = segmentedRuns.has(item.runId);
+        const artifacts = segmentArtifacts(
+          item.runId,
+          segmentIndex(item.runId, firstMessage.sequence),
+        );
+        // 后面还有追加输入、又没有收起标志的段不是完整回复。
+        const partial =
+          appendedTo(item.runId).some((message) => message.sequence > firstMessage.sequence) &&
+          !item.messages.some((message) => message.phase === "final_answer");
         if (currentRun !== undefined && item.runId === currentRun.id) {
           const segmentEvents = segmented
             ? eventsInTranscriptInterval(currentRunEvents, item.after, item.before)
@@ -1755,9 +1805,10 @@ export function ThreadTranscript({
               recovering={recoveringRun}
               displayDetail={displayDetail}
               tail={item === liveSegment}
+              partial={partial}
               events={segmentEvents}
               messages={item.messages}
-              artifacts={artifactsByRun[item.runId] ?? []}
+              artifacts={artifacts}
               {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
               {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
               {...(feedbackApi === undefined ? {} : { feedbackApi })}
@@ -1782,16 +1833,17 @@ export function ThreadTranscript({
               runId={item.runId}
               messages={item.messages}
               displayDetail={displayDetail}
-              hasArtifacts={(artifactsByRun[item.runId]?.length ?? 0) > 0}
+              hasArtifacts={artifacts.length > 0}
+              partial={partial}
               {...(loadProcessRange === undefined ? {} : { loadProcessRange })}
               {...(loadSegmentEvents === undefined ? {} : { loadRunEvents: loadSegmentEvents })}
               {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
             />
-            {(artifactsByRun[item.runId]?.length ?? 0) > 0 &&
+            {artifacts.length > 0 &&
               onPreviewArtifact !== undefined &&
               onDownloadArtifact !== undefined && (
                 <InlineArtifactDelivery
-                  artifacts={artifactsByRun[item.runId] ?? []}
+                  artifacts={artifacts}
                   onPreview={onPreviewArtifact}
                   onDownload={onDownloadArtifact}
                 />
@@ -1832,7 +1884,7 @@ export function ThreadTranscript({
         recovering={recoveringRun}
         displayDetail={displayDetail}
         events={tailEvents}
-        artifacts={artifactsByRun[currentRun.id] ?? []}
+        artifacts={segmentArtifacts(currentRun.id, appendedTo(currentRun.id).length)}
         {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
         {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
         {...(feedbackApi === undefined ? {} : { feedbackApi })}

@@ -888,7 +888,13 @@ async function withMilestoneProcess(
 /** 收起过程的标志调用不算过程。 */
 const PROCESS_MARKER_TOOLS = ["collapse_process_for_final_answer", "begin_final_answer"];
 
-/** 追加输入把一次运行切成几段，每段只看自己的工具调用；一段只有正文时没有过程。 */
+/**
+ * 追加输入把一次运行切成几段，每段只看自己的工具调用；一段只有正文时没有过程。
+ * 模型不一定调用收起标志，所以还按调用顺序推断最终回复，只认运行的最后一段（被追加输入切开的
+ * 前半段不是完整回复）：最后一次工具调用之后的正文；运行成功时再加本段最后一段正文（它后面可能
+ * 只剩交付一类调用）。停止、失败或等待中的运行没有前者时不推断，界面照常显示全部正文。
+ * 查询覆盖整段条目，结果与分页无关。
+ */
 async function withProcessFlag(
   client: PoolClient,
   tenantId: string,
@@ -897,20 +903,44 @@ async function withProcessFlag(
 ): Promise<readonly ThreadContextMessageView[]> {
   const replies = items.filter((item) => item.role === "assistant" && item.runId !== undefined);
   if (replies.length === 0) return items;
-  const worked = await client.query<{ sequence: string }>(
-    `SELECT reply.sequence::text
-       FROM unnest($3::text[], $4::bigint[]) AS reply(run_id, sequence)
+  const worked = await client.query<{ sequence: string; final_reply: boolean }>(
+    `WITH segment AS (
+       SELECT reply.run_id, reply.sequence,
+              coalesce((SELECT max(input.sequence) FROM thread_context_entries input
+                 WHERE input.tenant_id=$1 AND input.thread_id=$2 AND input.run_id=reply.run_id
+                   AND input.kind='user_message' AND input.sequence < reply.sequence), 0) AS lower,
+              coalesce((SELECT min(input.sequence) FROM thread_context_entries input
+                 WHERE input.tenant_id=$1 AND input.thread_id=$2 AND input.run_id=reply.run_id
+                   AND input.kind='user_message' AND input.sequence > reply.sequence),
+                9223372036854775807) AS upper
+         FROM unnest($3::text[], $4::bigint[]) AS reply(run_id, sequence)
+     )
+     SELECT segment.sequence::text,
+            segment.upper = 9223372036854775807 AND (
+              NOT EXISTS (
+                SELECT 1 FROM thread_context_entries later
+                 WHERE later.tenant_id=$1 AND later.thread_id=$2 AND later.run_id=segment.run_id
+                   AND later.sequence > segment.sequence
+                   AND later.kind IN ('tool_call','tool_result')
+                   AND later.tool_name <> ALL($5::text[])
+              ) OR (
+                EXISTS (SELECT 1 FROM runs
+                         WHERE runs.tenant_id=$1 AND runs.id=segment.run_id
+                           AND runs.status='succeeded')
+                AND NOT EXISTS (
+                  SELECT 1 FROM thread_context_entries later
+                   WHERE later.tenant_id=$1 AND later.thread_id=$2 AND later.run_id=segment.run_id
+                     AND later.sequence > segment.sequence AND later.kind='assistant_message'
+                     AND coalesce(later.body_inline->>'text', '-') <> ''
+                )
+              )
+            ) AS final_reply
+       FROM segment
       WHERE EXISTS (
         SELECT 1 FROM thread_context_entries result
-         WHERE result.tenant_id=$1 AND result.thread_id=$2 AND result.run_id=reply.run_id
+         WHERE result.tenant_id=$1 AND result.thread_id=$2 AND result.run_id=segment.run_id
+           AND result.sequence > segment.lower AND result.sequence < segment.upper
            AND result.kind='tool_result' AND result.tool_name <> ALL($5::text[])
-           AND NOT EXISTS (
-             SELECT 1 FROM thread_context_entries input
-              WHERE input.tenant_id=$1 AND input.thread_id=$2 AND input.run_id=reply.run_id
-                AND input.kind='user_message'
-                AND input.sequence BETWEEN LEAST(result.sequence, reply.sequence)
-                                       AND GREATEST(result.sequence, reply.sequence)
-           )
       )`,
     [
       tenantId,
@@ -920,8 +950,18 @@ async function withProcessFlag(
       PROCESS_MARKER_TOOLS,
     ],
   );
-  const sequences = new Set(worked.rows.map((row) => safeSequence(row.sequence)));
-  return items.map((item) => (sequences.has(item.sequence) ? { ...item, hasProcess: true } : item));
+  const sequences = new Map(
+    worked.rows.map((row) => [safeSequence(row.sequence), row.final_reply] as const),
+  );
+  return items.map((item) => {
+    const final = sequences.get(item.sequence);
+    if (final === undefined) return item;
+    return {
+      ...item,
+      hasProcess: true,
+      ...(final && item.phase === undefined ? { finalReply: true } : {}),
+    };
+  });
 }
 
 interface ContextRow {

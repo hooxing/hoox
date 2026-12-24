@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { expect, type Page, type Request, type TestInfo, test } from "@playwright/test";
 
 // 展示内容三档：时间轴、滚动行、点开过程与历史回复。API 全部由夹具应答，内容取自公文起草任务。
 
@@ -157,6 +157,10 @@ type Scenario = {
   readonly history?: boolean;
   /** 旧对话的最终回复；同时作为一条没有运行记录的回复（团队副本）再出现一次。 */
   readonly historyReply?: string;
+  /** 抢在默认夹具前应答个别请求；返回 undefined 时走默认。 */
+  readonly intercept?: (request: Request, pathname: string) => unknown;
+  /** 页面地址的查询串，团队对话用 `?team=`。 */
+  readonly query?: string;
 };
 
 function finalText(items: readonly Item[] | undefined) {
@@ -258,6 +262,8 @@ async function open(page: Page, scenario: Scenario) {
     const { pathname } = url;
     const data = (value: unknown) => route.fulfill({ json: { data: value } });
     const base = `/api/v1/threads/${thread.id}`;
+    const intercepted = scenario.intercept?.(request, pathname);
+    if (intercepted !== undefined) return data(intercepted);
     if (pathname === "/api/v1/me/display-preferences") {
       if (request.method() === "PUT") stored = request.postDataJSON().displayDetail;
       return data({ displayDetail: stored });
@@ -323,7 +329,7 @@ async function open(page: Page, scenario: Scenario) {
     }
     return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
   });
-  await page.goto(`/app/threads/${thread.id}`);
+  await page.goto(`/app/threads/${thread.id}${scenario.query ?? ""}`);
 }
 
 const delivered = {
@@ -566,3 +572,124 @@ for (const locale of ["zh-CN", "en-US"] as const) {
     });
   }
 }
+
+/** 多步任务完成后追问：上一轮变成历史回复，模型全程没有调用收起标志。 */
+async function followUp(page: Page, level: Level, team = false) {
+  const copy = content["zh-CN"];
+  const now = new Date().toISOString();
+  const next = {
+    id: "run_next",
+    threadId: "thread_detail",
+    status: "succeeded",
+    createdAt: now,
+    updatedAt: now,
+  };
+  let asked = false;
+  const receipt = {
+    receiptId: "receipt_next",
+    inputSequence: 20,
+    requestedMode: "auto",
+    disposition: "queued",
+    queuedRunId: next.id,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const reply = (sequence: number, text: string, extra: Record<string, unknown> = {}) => ({
+    sequence,
+    role: "assistant",
+    runId: "run_detail",
+    text,
+    hasProcess: true,
+    createdAt: now,
+    ...extra,
+  });
+  const node = (index: number) => ({
+    milestones: [{ id: `m${index + 1}`, text: copy.nodes[index] }],
+  });
+  const context = [
+    { sequence: 1, role: "user", runId: "run_detail", text: copy.request, createdAt: now },
+    reply(2, `${copy.says[0]}\n${copy.nodes[0]}`, node(0)),
+    reply(3, `${copy.says[1]}\n${copy.nodes[1]}`, node(1)),
+    reply(4, copy.nodes[2] as string, node(2)),
+    reply(5, copy.nodes[3] as string, node(3)),
+    reply(6, copy.final, { finalReply: true }),
+    { sequence: 7, role: "user", runId: next.id, text: "把会议时间改到下午", createdAt: now },
+    { sequence: 8, role: "assistant", runId: next.id, text: "已改到下午。", createdAt: now },
+  ];
+  await open(page, {
+    locale: "zh-CN",
+    level,
+    done: true,
+    ...(team ? { query: "?team=tenant_one" } : {}),
+    intercept: (request, pathname) => {
+      const base = "/api/v1/threads/thread_detail";
+      if (team && pathname === "/api/v1/public/user-app/features")
+        return {
+          teams: true,
+          personalization: true,
+          cloudDrive: true,
+          scheduledTasks: true,
+          skillCenter: true,
+        };
+      if (team && pathname === "/api/v1/me/teams")
+        return {
+          items: [{ id: "tenant_one", displayName: "公文组", role: "member", joinedAt: now }],
+        };
+      if (request.method() === "POST" && pathname === `${base}/inputs`) {
+        asked = true;
+        return receipt;
+      }
+      if (!asked) return undefined;
+      if (pathname === `${base}/inputs/${receipt.receiptId}`) return receipt;
+      if (pathname === `${base}/context`) return { items: context, hasMore: false };
+      if (pathname === `${base}/runs`) return { items: [next] };
+      if (pathname === `${base}/runs/${next.id}`) return next;
+      if (pathname === `${base}/runs/${next.id}/events`)
+        return { attemptId: "att_next", items: [], hasMore: false };
+      if (pathname === `${base}/runs/${next.id}/artifacts`) return { items: [] };
+      if (pathname === `${base}/runs/${next.id}/feedback`) return { feedback: null };
+      return undefined;
+    },
+  });
+  await expect(page.getByText("一、核验结果（优先告知）")).toBeVisible();
+  await page.getByRole("textbox").last().fill("把会议时间改到下午");
+  await page.getByRole("button", { name: "发送任务" }).click();
+  await expect(page.getByText("已改到下午。")).toBeVisible();
+}
+
+test.describe("追问后上一轮的显示", () => {
+  test.use({ locale: "zh-CN", ...viewports[1440] });
+
+  const cases = (["detailed", "milestones", "result"] as const).flatMap((level) =>
+    [false, true].map((team) => ({ level, team })),
+  );
+  for (const { level, team } of cases) {
+    const space = team ? "团队" : "个人";
+    test(`${space} ${level}：中间说明不在正文，最终回复只出现一次`, async ({ page }, info) => {
+      const copy = content["zh-CN"];
+      await followUp(page, level, team);
+      const previous = page.locator(".agent-turn").first();
+      const body = previous.locator(".agent-answer-block:visible");
+      await expect(body).toHaveCount(1);
+      await expect(body).toContainText("文档已生成并交付");
+      await expect(body).not.toContainText(copy.says[0]);
+      await expect(previous.getByText(copy.says[0])).toBeHidden();
+      await expect(previous.getByText("一、核验结果（优先告知）")).toHaveCount(1);
+      await expect(previous.locator('.pt-row[data-kind="node"]')).toHaveCount(
+        level === "milestones" ? 4 : 0,
+      );
+      await previous.scrollIntoViewIfNeeded();
+      await shot(page, info, `follow-up-${level}${team ? "-team" : ""}.png`);
+      const toggle =
+        level === "detailed"
+          ? previous.locator(".final-answer-process > summary")
+          : previous.getByRole("button", { name: /查看(其余)?过程/u });
+      await toggle.click();
+      // 重要节点档的其余过程从最后一个节点之后读起，只剩交付。
+      await expect(previous).toContainText(
+        level === "milestones" ? "notice.docx" : copy.purposes[3],
+      );
+      await expect(previous.getByText("一、核验结果（优先告知）")).toHaveCount(1);
+    });
+  }
+});

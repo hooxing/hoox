@@ -56,6 +56,7 @@ import {
   createEmbeddedBetterAuth,
   emptyIdentityConfiguration,
 } from "../../runtime-ts/packages/identity/src/index.js";
+import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
 import {
   assertEvaluationRoleSafe,
   bootstrapEvaluationRole,
@@ -122,8 +123,6 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
-import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
-import { PgThreadContextReadRepository } from "../../runtime-ts/packages/persistence/src/thread-context.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
@@ -158,6 +157,7 @@ import {
   bootstrapRuntimeAccess,
   bootstrapRuntimeAccessOnClient,
 } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
+import { PgThreadContextReadRepository } from "../../runtime-ts/packages/persistence/src/thread-context.js";
 import { WebhookSecretCipher } from "../../runtime-ts/packages/persistence/src/webhook-crypto.js";
 import {
   buildRuntimeSystemPrompt,
@@ -14257,6 +14257,117 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       ]);
       // 工具调用落在上一页时，这一页的回复照样标明。
       await expect(replies(3, 1)).resolves.toEqual([["通知已起草。", true]]);
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+    }
+  });
+
+  it("没有收起标志时按工具调用顺序推断历史回复的最终回复", async () => {
+    const target = await createIsolatedMigrationTarget("history_final_reply");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    try {
+      await migrateUp(target.pool, target.context);
+      const fixture = await createFixture("history_final", new PgCoreRepositories(appPool));
+      const { scope, thread, run } = fixture;
+      const user = (text: string) => ({ kind: "user_message", body: { text } });
+      const say = (text: string) => ({ kind: "assistant_message", body: { text } });
+      const call = (callId: string, tool = "bash") => ({
+        kind: "tool_call",
+        tool,
+        callId,
+        body: {},
+      });
+      const result = (callId: string, callSequence: number, tool = "bash") => ({
+        kind: "tool_result",
+        tool,
+        callId,
+        call: callSequence,
+        body: {},
+      });
+      const entries = [
+        user("整理材料"),
+        say("先读附件。"),
+        call("call_1"),
+        result("call_1", 3),
+        say("开始起草。"),
+        call("call_2"),
+        result("call_2", 6),
+        say("通知已经整理好。"),
+        user("附上名单"),
+        say("先找名单。"),
+        call("call_3"),
+        result("call_3", 11),
+        say("名单已附上。"),
+        call("call_4", "deliver_file"),
+        result("call_4", 14, "deliver_file"),
+        say(""),
+      ];
+      let sequence = 0;
+      const append = (added: readonly (typeof entries)[number][]) =>
+        withTenantTransaction(appPool, scope, async (client) => {
+          for (const entry of added) {
+            sequence += 1;
+            await client.query(
+              `INSERT INTO thread_context_entries(tenant_id,thread_id,sequence,entry_id,run_id,kind,
+                 tool_call_id,tool_name,tool_call_sequence,body_inline,body_sha256,body_size)
+               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12)`,
+              [
+                scope.tenantId,
+                thread.id,
+                sequence,
+                `final_entry_${sequence}`,
+                run.id,
+                entry.kind,
+                "callId" in entry ? entry.callId : null,
+                "tool" in entry ? entry.tool : null,
+                "call" in entry ? entry.call : null,
+                JSON.stringify(entry.body),
+                digestCanonical(entry.body),
+                Buffer.byteLength(JSON.stringify(entry.body)),
+              ],
+            );
+          }
+        });
+      await withTenantTransaction(appPool, scope, (client) =>
+        client.query(
+          "INSERT INTO thread_context_streams(tenant_id,thread_id,next_sequence) VALUES($1,$2,100)",
+          [scope.tenantId, thread.id],
+        ),
+      );
+      await append(entries);
+      const reader = new PgThreadContextReadRepository(appPool, {} as BlobStore);
+      const finals = async (after = 0, limit = 100) => {
+        const read = await reader.listMessages({ scope, threadId: thread.id, after, limit });
+        if (read.outcome !== "found") throw new Error("未读到对话");
+        return read.items
+          .filter((item) => item.role === "assistant" && item.finalReply)
+          .map((item) => item.sequence);
+      };
+      const setStatus = (status: string) =>
+        withTenantTransaction(appPool, scope, async (client) => {
+          const updated = await client.query(
+            "UPDATE runs SET status=$3 WHERE tenant_id=$1 AND id=$2",
+            [scope.tenantId, run.id, status],
+          );
+          expect(updated.rowCount).toBe(1);
+        });
+      // 停在工具调用上的停止、失败和等待回答不推断。
+      for (const status of ["cancelled", "failed", "waiting"]) {
+        await setStatus(status);
+        await expect(finals()).resolves.toEqual([]);
+      }
+      // 运行成功：最终回复后面只剩交付调用时，最后一段正文就是回复；追加输入之前的段不算。
+      await setStatus("succeeded");
+      await expect(finals()).resolves.toEqual([13]);
+      await expect(finals(7, 1)).resolves.toEqual([]);
+      await expect(finals(12, 1)).resolves.toEqual([13]);
+      // 最后一次工具调用之后的正文在任何状态下都是回复。
+      await append([say("名单放在附件里。")]);
+      for (const status of ["succeeded", "cancelled"]) {
+        await setStatus(status);
+        await expect(finals()).resolves.toEqual([17]);
+      }
     } finally {
       await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
       await target.close();

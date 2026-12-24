@@ -543,7 +543,8 @@ function SessionAgentDefinitionsPage({
           skillOptions={skillOptions}
           skillApi={skillApi}
           onSkillPublished={() => {
-            void refetchList({ cancelRefetch: false });
+            // 可选 Skill 随列表返回，权限复核不会更新它。
+            void query.refetch();
           }}
           onOpenSandboxSettings={onOpenSandboxSettings}
           configurationLinks={configurationLinks}
@@ -586,7 +587,8 @@ function SessionAgentDefinitionsPage({
           skillOptions={skillOptions}
           skillApi={skillApi}
           onSkillPublished={() => {
-            void refetchList({ cancelRefetch: false });
+            // 可选 Skill 随列表返回，权限复核不会更新它。
+            void query.refetch();
           }}
           evaluationRedesignApi={evaluationRedesignApi}
           userAppSettings={userAppSettings}

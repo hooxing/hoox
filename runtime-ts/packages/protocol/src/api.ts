@@ -3,8 +3,8 @@ import { Value } from "@sinclair/typebox/value";
 import { ArtifactDtoSchema, RunDtoSchema, ThreadDtoSchema } from "./dto.js";
 import { successEnvelopeSchema } from "./envelopes.js";
 import { FileReferenceSchema, MAX_FILE_REFERENCES } from "./file-references.js";
-import { MAX_ATTACHMENTS_PER_INPUT } from "./upload-limits.js";
 import { IdSchema, IsoTimestampSchema, Sha256DigestSchema } from "./schemas.js";
+import { MAX_ATTACHMENTS_PER_INPUT } from "./upload-limits.js";
 
 const strict = { additionalProperties: false } as const;
 
@@ -289,6 +289,7 @@ export const ThreadContextMessageDtoSchema = Type.Object(
     phase: Type.Optional(Type.Union([Type.Literal("commentary"), Type.Literal("final_answer")])),
     milestones: Type.Optional(Type.Array(ThreadMilestoneDtoSchema, { maxItems: 100 })),
     hasProcess: Type.Optional(Type.Boolean()),
+    finalReply: Type.Optional(Type.Boolean()),
     createdAt: IsoTimestampSchema,
   },
   { ...strict, $id: "v1.ThreadContextMessageDto" },

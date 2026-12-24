@@ -81,6 +81,8 @@ export interface ThreadContextMessageView {
   readonly milestones?: readonly ThreadMilestoneView[];
   /** 这条回复所在的一段做过工具调用，有过程可读。 */
   readonly hasProcess?: boolean;
+  /** 没有收起标志时按工具调用顺序推断出的最终回复；同一段有 `final_answer` 时以后者为准。 */
+  readonly finalReply?: boolean;
   readonly createdAt: string;
 }
 

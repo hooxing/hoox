@@ -340,6 +340,8 @@ export type ThreadContextMessage = {
   readonly milestones?: readonly Milestone[];
   /** 这条回复做过工具调用，有过程可读。 */
   readonly hasProcess?: boolean;
+  /** 服务端按工具调用顺序推断的最终回复；同一段有 `final_answer` 时以后者为准。 */
+  readonly finalReply?: boolean;
   readonly createdAt: string;
 };
 

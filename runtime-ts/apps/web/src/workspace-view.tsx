@@ -51,7 +51,7 @@ import {
   type ThreadContextAttachment,
   type ThreadContextMessage,
 } from "./api.js";
-import { HOOX_HORIZONTAL_PATH } from "./brand.js";
+import { HOOX_HORIZONTAL_DARK_PATH, HOOX_HORIZONTAL_PATH } from "./brand.js";
 import type { DisplayDetail } from "./display-detail.js";
 import {
   buildConversationBlocks,
@@ -2987,7 +2987,12 @@ export function NavigationSidebar({
           aria-label={t("publicSite")}
           title={t("publicSite")}
         >
-          <BrandLogo className="brand-logo" src={HOOX_HORIZONTAL_PATH} alt="Hoox" />
+          <BrandLogo
+            className="brand-logo"
+            src={HOOX_HORIZONTAL_PATH}
+            darkSrc={HOOX_HORIZONTAL_DARK_PATH}
+            alt="Hoox"
+          />
         </a>
         <button
           className="mobile-only icon-button"

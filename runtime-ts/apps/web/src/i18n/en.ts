@@ -937,4 +937,5 @@ export const en = {
   displayResult: "Result only",
   displayResultHint: "Activity folds into one line; read the reply when it's done.",
   saveDisplayDetailError: "Couldn't save the display setting. Try again later.",
+  appearanceAndLanguage: "Theme & language",
 } satisfies Record<keyof typeof zhCN, MessagePattern>;

@@ -227,8 +227,8 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
 const toChinese = { name: "中文", exact: true } as const;
 const toEnglish = { name: "English", exact: true } as const;
 
-// 登录页用下拉菜单，账号菜单里仍是两段按钮。
-async function chooseOnSignIn(page: Page, option: typeof toChinese | typeof toEnglish) {
+// 登录页与账号菜单共用同一「主题＋语言」合一胶囊的语言下拉菜单。
+async function chooseLanguage(page: Page, option: typeof toChinese | typeof toEnglish) {
   await page.locator(".ui-language-trigger").click();
   await page.getByRole("menuitemradio", option).click();
 }
@@ -537,7 +537,7 @@ for (const width of [1440, 390]) {
       await screenshot(page, info, "sign-in");
       const email = page.getByRole("textbox", { name: "Email", exact: true });
       await email.fill("avery@example.invalid");
-      await chooseOnSignIn(page, toChinese);
+      await chooseLanguage(page, toChinese);
       await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
       await expect(page.getByRole("textbox", { name: "邮箱", exact: true })).toHaveValue(
         "avery@example.invalid",
@@ -545,7 +545,7 @@ for (const width of [1440, 390]) {
       await expect(page).toHaveTitle("Fieldnote 工作台");
       await page.reload();
       await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
-      await chooseOnSignIn(page, toEnglish);
+      await chooseLanguage(page, toEnglish);
       await page.getByRole("tab", { name: "Sign up" }).click();
       await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
       await expect(page.getByPlaceholder("Enter your password again")).toBeVisible();
@@ -600,10 +600,10 @@ for (const width of [1440, 390]) {
       expect(styles.create).toEqual({ "border-top-width": "1px", "border-top-style": "solid" });
       expect(styles.signOut).toEqual({ color: styles.danger });
       const requests = api.streamRequests();
-      await page.getByRole("button", toChinese).click();
+      await chooseLanguage(page, toChinese);
       await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
       await screenshot(page, info, "account-menu-zh");
-      await page.getByRole("button", toEnglish).click();
+      await chooseLanguage(page, toEnglish);
       await expect(page.getByRole("button", { name: /Sign out/ })).toBeVisible();
       expect(api.streamRequests()).toBe(requests);
       await page.getByRole("button", { name: "Close account menu" }).click();

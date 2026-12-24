@@ -27,3 +27,10 @@ it("管理后台模板标记 noindex 避免搜索引擎收录", () => {
   const adminHtml = readFileSync(new URL("../../admin-web/index.html", import.meta.url), "utf8");
   expect(adminHtml).toContain('<meta name="robots" content="noindex, nofollow" />');
 });
+
+it("用户端工作台模板在首屏渲染前同步解析主题偏好以避免闪白", () => {
+  const workspaceHtml = readFileSync(new URL("../workspace.html", import.meta.url), "utf8");
+  expect(workspaceHtml).toContain('localStorage.getItem("hoox.web-theme.v1")');
+  expect(workspaceHtml).toContain("document.documentElement.dataset.theme = mode");
+  expect(workspaceHtml).toContain('<meta name="color-scheme" content="light dark" />');
+});

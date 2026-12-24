@@ -6,6 +6,7 @@ import {
   type MessageKey,
 } from "./i18n/copy.js";
 import { FileTypeIcon } from "./file-type-icon.js";
+import { useUiTheme } from "@hoox/ui-theme/theme";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   filePreviewKind,
@@ -53,6 +54,7 @@ export function FilePreviewPanel({
   disabled: boolean;
 }) {
   const { t, text, locale } = useWorkspaceCopy();
+  const { mode: themeMode } = useUiTheme();
   const translate = useRef(t);
   translate.current = t;
   const kind = filePreviewKind(target.source.name, target.source.mediaType);
@@ -129,6 +131,16 @@ export function FilePreviewPanel({
       });
     return () => abort.abort();
   }, [target.source, readContent, retry]);
+
+  useEffect(() => {
+    const doc = frame.current?.contentDocument;
+    if (!frameReady || doc === undefined || doc === null) return;
+    doc.documentElement.dataset.hostTheme = themeMode;
+    const theme = getComputedStyle(document.documentElement);
+    for (const token of ["--surface-sunken", "--action-primary"]) {
+      doc.documentElement.style.setProperty(token, theme.getPropertyValue(token));
+    }
+  }, [frameReady, themeMode]);
 
   useEffect(() => {
     const doc = frame.current?.contentDocument;

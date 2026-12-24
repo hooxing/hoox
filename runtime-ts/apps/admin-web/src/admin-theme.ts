@@ -1,6 +1,6 @@
 import { brandForeground, brandingTokens, contrast } from "@hoox/ui-theme/branding";
+import { applyThemeMode, type ThemePreference, useThemePreference } from "@hoox/ui-theme/theme";
 import { theme as antdTheme, type ThemeConfig } from "antd";
-import { useEffect, useLayoutEffect, useState } from "react";
 import {
   ADMIN_FONT_BODY,
   ADMIN_FONT_MONO,
@@ -10,57 +10,19 @@ import {
 
 const ADMIN_THEME_STORAGE_KEY = "hoox.admin-theme.v1";
 
-export type { AdminThemeMode };
-
-export type ThemePreference = AdminThemeMode | "system";
-
-export function readThemePreference(): ThemePreference {
-  if (typeof window === "undefined") return "system";
-  try {
-    const stored = window.localStorage.getItem(ADMIN_THEME_STORAGE_KEY);
-    return stored === "dark" || stored === "light" ? stored : "system";
-  } catch {
-    return "system";
-  }
-}
-
-export function writeAdminThemeMode(mode: ThemePreference): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(ADMIN_THEME_STORAGE_KEY, mode);
-  } catch {
-    // 浏览器禁用本地存储时降级为当前会话内切换。
-  }
-}
+export type { AdminThemeMode, ThemePreference };
 
 export function applyAdminThemeMode(mode: AdminThemeMode): void {
-  if (typeof document === "undefined") return;
-  document.documentElement.dataset.theme = mode;
-  document.documentElement.style.colorScheme = mode;
+  applyThemeMode(mode);
 }
 
 /** 读取、应用并记住主题偏好。同一时刻只应挂载一个使用者，避免旧状态覆盖新选择。 */
-export function useAdminTheme() {
-  const [preference, setPreference] = useState(readThemePreference);
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false,
-  );
-  useEffect(() => {
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!media) return;
-    const update = () => setSystemDark(media.matches);
-    media.addEventListener?.("change", update);
-    update();
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  const mode: AdminThemeMode =
-    preference === "system" ? (systemDark ? "dark" : "light") : preference;
-  useLayoutEffect(() => applyAdminThemeMode(mode), [mode]);
-  function choose(choice: ThemePreference) {
-    writeAdminThemeMode(choice);
-    setPreference(choice);
-  }
-  return { preference, mode, choose };
+export function useAdminTheme(): {
+  readonly mode: AdminThemeMode;
+  readonly preference: ThemePreference;
+  readonly choose: (next: ThemePreference) => void;
+} {
+  return useThemePreference(ADMIN_THEME_STORAGE_KEY);
 }
 
 export function adminBrandColors(color: string) {

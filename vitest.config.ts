@@ -8,6 +8,9 @@ export default defineConfig({
       "@hoox/ui-theme/locale": fileURLToPath(
         new URL("./runtime-ts/packages/ui-theme/src/locale.tsx", import.meta.url),
       ),
+      "@hoox/ui-theme/theme": fileURLToPath(
+        new URL("./runtime-ts/packages/ui-theme/src/theme.tsx", import.meta.url),
+      ),
       "@hoox/ui-theme/branding": fileURLToPath(
         new URL("./runtime-ts/packages/ui-theme/branding.tsx", import.meta.url),
       ),

@@ -878,4 +878,5 @@ export const zhCN = {
   displayResult: "只看结果",
   displayResultHint: "过程收成一行，完成后直接看回复。",
   saveDisplayDetailError: "展示内容没有保存成功，请稍后重试。",
+  appearanceAndLanguage: "外观与语言",
 } as const;

@@ -19,7 +19,7 @@ import {
 } from "@ant-design/icons";
 import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
 import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
-import { LanguageSwitch } from "@hoox/ui-theme/locale";
+import { ThemeLanguageSwitch } from "@hoox/ui-theme/theme";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConfigProviderProps, MenuProps } from "antd";
@@ -114,7 +114,6 @@ import {
   skillMetadataLabels,
 } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
-import { ThemeToggle } from "./theme-toggle.js";
 import {
   createDegradedUserAppSettings,
   type UpdateUserAppSettingsInput,
@@ -2135,8 +2134,10 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <LanguageSwitch
-              leading={<ThemeToggle preference={themePreference} onChoose={onChooseTheme} />}
+            <ThemeLanguageSwitch
+              preference={themePreference}
+              onChoose={onChooseTheme}
+              toggleClassName="platform-theme-toggle"
             />
             {showcase ? (
               showcase.headerActions

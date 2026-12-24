@@ -87,16 +87,22 @@ export function LanguageSwitch({
   variant = "compact",
   className,
   leading,
+  direction = "down",
 }: {
   readonly variant?: "compact" | "menu-item";
   readonly className?: string;
   /** 紧凑形态下与语言按钮同处一个胶囊的前置控件（如主题按钮）。 */
   readonly leading?: ReactNode;
+  readonly direction?: "down" | "up";
 } = {}) {
   return variant === "menu-item" ? (
     <LanguageSegments {...(className === undefined ? {} : { className })} />
   ) : (
-    <LanguageMenu {...(className === undefined ? {} : { className })} leading={leading} />
+    <LanguageMenu
+      {...(className === undefined ? {} : { className })}
+      leading={leading}
+      direction={direction}
+    />
   );
 }
 
@@ -190,9 +196,11 @@ export function alignFloating(anchor: Element, floating: HTMLElement) {
 function LanguageMenu({
   className,
   leading,
+  direction = "down",
 }: {
   readonly className?: string;
   readonly leading?: ReactNode;
+  readonly direction?: "down" | "up";
 }) {
   const { locale, setLocale } = useUiLocale();
   const [open, setOpen] = useState(false);
@@ -246,7 +254,11 @@ function LanguageMenu({
   const classes = ["ui-switch-capsule", "ui-language-switch", "ui-language-switch--compact"];
   if (className) classes.push(className);
   return (
-    <div className={classes.join(" ")} ref={rootRef}>
+    <div
+      className={classes.join(" ")}
+      data-direction={direction === "up" ? "up" : undefined}
+      ref={rootRef}
+    >
       {leading}
       <button
         ref={triggerRef}
@@ -284,6 +296,7 @@ function LanguageMenu({
               }}
               type="button"
               role="menuitemradio"
+              className="ui-switch-menu-option"
               tabIndex={-1}
               lang={option}
               aria-checked={locale === option}

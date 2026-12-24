@@ -25,8 +25,8 @@
   padding: 1px 6px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  color: var(--neutral-600);
-  background: var(--neutral-200);
+  color: var(--text-tertiary);
+  background: var(--surface-sunken);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   font-weight: var(--weight-normal);
@@ -40,7 +40,7 @@
   align-items: flex-start;
   justify-content: center;
   padding: min(96px, 10vh) 24px 24px;
-  background: rgb(25 25 24 / 36%);
+  background: var(--surface-backdrop-soft);
 }
 .thread-search-dialog {
   display: flex;
@@ -51,8 +51,8 @@
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
   color: var(--text-primary);
-  background: #fff;
-  box-shadow: 0 24px 64px rgb(25 25 24 / 22%);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-modal);
 }
 .thread-search-header {
   display: flex;
@@ -140,8 +140,8 @@
   overflow-wrap: anywhere;
 }
 .thread-search-option[aria-selected="true"] {
-  border-color: var(--neutral-400);
-  background: var(--neutral-200);
+  border-color: var(--border-default);
+  background: var(--surface-hover);
 }
 .thread-search-option strong,
 .thread-search-option p {
@@ -156,14 +156,15 @@
 }
 .thread-search-option p {
   margin: 2px 0 0;
-  color: var(--neutral-700);
+  color: var(--text-secondary);
   font-size: 13px;
   line-height: 1.6;
 }
 .thread-search-option mark {
   border-radius: 3px;
-  color: var(--success-800);
-  background: var(--success-100);
+  color: var(--mark-text);
+  background: var(--mark-bg);
+  box-shadow: var(--mark-ring);
   font-weight: var(--weight-semibold);
 }
 .thread-search-meta {
@@ -243,8 +244,8 @@
   gap: var(--space-4);
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--border-subtle);
-  color: var(--neutral-600);
-  background: var(--neutral-100);
+  color: var(--text-tertiary);
+  background: var(--surface-page);
   font-size: var(--text-xs);
 }
 .thread-search-footer > span {

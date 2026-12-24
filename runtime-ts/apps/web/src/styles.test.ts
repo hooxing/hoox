@@ -131,3 +131,77 @@ describe("回答反馈与精简欢迎区样式", () => {
     );
   });
 });
+
+describe("用户端夜间模式（中性石墨）令牌与预览约束", () => {
+  const darkBlock = /\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/u.exec(styles)?.[1] ?? "";
+  const darkTokens = new Map(
+    [...darkBlock.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/gu)].map((match) => [
+      match[1]!,
+      match[2]!.trim(),
+    ]),
+  );
+
+  function resolveHex(token: string): string {
+    const raw = darkTokens.get(token);
+    if (raw === undefined) throw new Error(`缺少暗色令牌：${token}`);
+    const ref = /^var\((--[a-z0-9-]+)\)$/u.exec(raw);
+    return ref?.[1] ? resolveHex(ref[1]) : raw;
+  }
+
+  function hexContrast(a: string, b: string): number {
+    const lum = (hex: string) =>
+      [1, 3, 5]
+        .map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, index) => sum + v * [0.2126, 0.7152, 0.0722][index]!, 0);
+    const l1 = lum(a);
+    const l2 = lum(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  it("正文、辅助字、松绿与状态色满足 WCAG 4.5:1，交互边框满足 3:1", () => {
+    for (const [fg, bg] of [
+      ["--text-primary", "--surface-page"],
+      ["--text-primary", "--surface-overlay"],
+      ["--text-secondary", "--surface-page"],
+      ["--text-tertiary", "--surface-overlay"],
+      ["--brand-green", "--surface-page"],
+      ["--brand-green", "--surface-overlay"],
+      ["--action-primary-text", "--action-primary"],
+      ["--action-primary-text", "--action-primary-hover"],
+      ["--mark-text", "--mark-bg"],
+      ["--text-code", "--surface-code"],
+      ["--status-success-text", "--status-success-surface"],
+      ["--status-info-text", "--status-info-surface"],
+      ["--status-warning-text", "--status-warning-surface"],
+      ["--status-error-text", "--status-error-surface"],
+    ] as const) {
+      expect(hexContrast(resolveHex(fg), resolveHex(bg)), `${fg}/${bg}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
+    for (const [fg, bg] of [
+      ["--border-default", "--surface-raised"],
+      ["--border-strong", "--surface-overlay"],
+      ["--action-primary", "--surface-raised"],
+    ] as const) {
+      expect(hexContrast(resolveHex(fg), resolveHex(bg)), `${fg}/${bg}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("表格预览锁定白纸黑字且账号菜单团队图标居中、不拉伸合一胶囊", () => {
+    const filePreview = readFileSync(
+      fileURLToPath(new URL("./file-preview.css", import.meta.url)),
+      "utf8",
+    );
+    expect(filePreview).toMatch(
+      /\.file-table-scroll table\s*\{[^}]*background:\s*#ffffff;[^}]*color:\s*#1c1d1c;[^}]*color-scheme:\s*light;/su,
+    );
+    expect(styles).toMatch(
+      /\.account-menu-section \.account-menu-team-select > span\s*\{[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/su,
+    );
+    expect(styles).toMatch(
+      /\.account-menu-section\s+button:where\(\s*:not\(\.ui-language-switch-option\):not\(\.ui-switch-button\):not\(\.ui-switch-menu-option\)\s*\)/u,
+    );
+  });
+});

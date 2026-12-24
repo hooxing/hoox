@@ -793,29 +793,6 @@
   --switch-hover: var(--surface-hover);
 }
 
-.platform-theme-switch {
-  display: inline-flex;
-  position: relative;
-}
-
-.ui-switch-tip {
-  visibility: hidden;
-  padding: 7px 10px;
-  border-radius: 8px;
-  color: var(--ink-primary);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-.platform-theme-switch:hover .ui-switch-tip,
-.platform-theme-toggle:focus-visible + .ui-switch-tip {
-  visibility: visible;
-}
-
-.platform-theme-switch .ui-switch-tip[data-dismissed] {
-  visibility: hidden;
-}
-
 @media (575px < width <= 680px) {
   html[lang="en"] .platform-page-context .platform-breadcrumb strong {
     overflow: visible;

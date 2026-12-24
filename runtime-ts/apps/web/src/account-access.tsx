@@ -1,6 +1,6 @@
 import { adminEntryHref, publicSiteHref } from "./site-route.js";
 import { message, useWorkspaceCopy, type Message, zh } from "./i18n/copy.js";
-import { LanguageSwitch } from "@hoox/ui-theme/locale";
+import { ThemeLanguageSwitch } from "@hoox/ui-theme/theme";
 import { BrandingFooter, BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import {
@@ -461,7 +461,7 @@ export function AccountAccess({
               alt=""
             />
           </a>
-          <LanguageSwitch />
+          <ThemeLanguageSwitch />
         </div>
         <div className="account-access-heading">
           <span>
@@ -1018,7 +1018,10 @@ export function AccountMenu({
             </section>
           )}
           <div className="account-menu-section account-menu-language">
-            <LanguageSwitch variant="menu-item" />
+            <div className="account-menu-appearance-row">
+              <span className="account-menu-appearance-label">{t("appearanceAndLanguage")}</span>
+              <ThemeLanguageSwitch direction="up" />
+            </div>
           </div>
           <div className="account-menu-section account-menu-session">
             <button type="button" onClick={() => runAction(onSignOut)}>

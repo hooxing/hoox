@@ -579,37 +579,36 @@ export class PgEvaluationDriver {
     return withEvaluationDeadline(this.pool, deadline, async (client) => {
       await bind(client, lease.batchId, lease.userId, lease.tenantId);
       await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
-      // PostgreSQL 在处理 ON CONFLICT 前检查 INSERT RLS；重试必须命中同租约的既有预留。
-      const result = await client.query<{ authorized: boolean }>(
-        `WITH candidate AS MATERIALIZED (
-          SELECT evaluation_run_id,suite_id,case_id,generation,tenant_id,planned_run_id,claim_token
-          FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2
-            AND claim_token=$3 AND generation=$4 AND tenant_id=$5
-         ), reservation AS (INSERT INTO agent_evaluation_model_review_attempts(
+      const claim = `evaluation_run_id=$1 AND case_id=$2
+            AND claim_token=$3 AND generation=$4 AND tenant_id=$5`;
+      const insert = `INSERT INTO agent_evaluation_model_review_attempts(
            evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,claim_token,
            provider_key,provider_revision,provider_digest,model_id)
          SELECT evaluation_run_id,suite_id,case_id,$6,generation,tenant_id,planned_run_id,claim_token,$7,$8,$9,$10
-           FROM candidate ON CONFLICT DO NOTHING RETURNING 1)
-         SELECT CASE WHEN $11::boolean THEN EXISTS (SELECT 1 FROM candidate)
-            AND NOT EXISTS (SELECT 1 FROM reservation)
+           FROM agent_evaluation_case_jobs WHERE ${claim} ON CONFLICT DO NOTHING`;
+      const parameters = [
+        lease.batchId,
+        lease.caseId,
+        lease.token,
+        lease.generation,
+        lease.tenantId,
+        assertionIndex,
+        model.providerKey,
+        model.providerRevision,
+        model.providerDigest,
+        model.modelId,
+      ];
+      if (!retry) return (await client.query(insert, parameters)).rowCount === 1;
+
+      // PostgreSQL 在处理 ON CONFLICT 前检查 INSERT RLS；重试必须命中同租约的既有预留。
+      const result = await client.query<{ authorized: boolean }>(
+        `WITH reservation AS (${insert} RETURNING 1)
+         SELECT NOT EXISTS (SELECT 1 FROM reservation)
+            AND EXISTS (SELECT 1 FROM agent_evaluation_case_jobs WHERE ${claim})
             AND EXISTS (SELECT 1 FROM agent_evaluation_model_review_attempts
-              WHERE evaluation_run_id=$1 AND case_id=$2 AND claim_token=$3 AND generation=$4
-                AND tenant_id=$5 AND assertion_index=$6 AND provider_key=$7
-                AND provider_revision=$8 AND provider_digest=$9 AND model_id=$10)
-          ELSE EXISTS (SELECT 1 FROM reservation) END AS authorized`,
-        [
-          lease.batchId,
-          lease.caseId,
-          lease.token,
-          lease.generation,
-          lease.tenantId,
-          assertionIndex,
-          model.providerKey,
-          model.providerRevision,
-          model.providerDigest,
-          model.modelId,
-          retry,
-        ],
+              WHERE ${claim} AND assertion_index=$6 AND provider_key=$7
+                AND provider_revision=$8 AND provider_digest=$9 AND model_id=$10) AS authorized`,
+        parameters,
       );
       return result.rows[0]?.authorized === true;
     });

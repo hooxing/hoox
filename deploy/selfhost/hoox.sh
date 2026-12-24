@@ -27,7 +27,8 @@ backup() {
     chmod 600 /backup/*
     chown "$HOST_OWNER" /backup/*
   '
-  compose start seaweedfs $apps
+  # 等服务恢复可用再报告完成；--no-recreate 沿用原有容器，不在备份时换版本。
+  compose up -d --wait --no-recreate
   trap - EXIT
   echo "备份完成：$target（含全部密钥，按秘密保管）"
 }

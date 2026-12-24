@@ -4,7 +4,7 @@
 
 ## 启动
 
-需要 Git、Docker Engine 与 Docker Compose v2。执行对话还需要一个模型 API（OpenAI 兼容，HTTPS 地址）和一个 Sandbox（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）。
+需要 Git、Docker Engine 与 Docker Compose v2（CI 在 2.38.2 和 5.1.3 上验证；更早版本未验证，`up --wait` 可能把正常退出的初始化服务判为失败）。执行对话还需要一个模型 API（OpenAI 兼容，HTTPS 地址）和一个 Sandbox（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）。
 
 ```sh
 git clone https://github.com/hooxing/hoox.git && cd hoox

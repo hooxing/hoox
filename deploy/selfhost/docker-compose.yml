@@ -211,6 +211,15 @@ services:
       STATIC_LISTEN_HOST: 127.0.0.1
       STATIC_LISTEN_PORT: "4173"
     command: ["node", "scripts/demo-static-server.mjs"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:4173/app").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
+      interval: 5s
+      timeout: 5s
+      retries: 30
     depends_on: *after-setup
 
   admin-web:
@@ -220,6 +229,15 @@ services:
       STATIC_LISTEN_HOST: 127.0.0.1
       STATIC_LISTEN_PORT: "4174"
     command: ["node", "scripts/demo-static-server.mjs"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:4174/").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
+      interval: 5s
+      timeout: 5s
+      retries: 30
     depends_on: *after-setup
 
   # 只供 hoox.sh 备份与恢复使用。

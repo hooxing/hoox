@@ -165,6 +165,17 @@ describe("API 进程入口", () => {
     ).toThrow("INVALID:API_LISTEN_PORT");
   });
 
+  it("开发装配以 API_PUBLIC_ORIGIN 决定认证地址，缺省回退到回环监听地址", () => {
+    const behindProxy = developmentEnvironment({
+      API_PUBLIC_ORIGIN: "https://hoox.example.invalid/",
+    });
+    expect(parseApiProcessEnvironment(behindProxy).identityAuth.baseURL).toBe(
+      "https://hoox.example.invalid",
+    );
+    const { API_PUBLIC_ORIGIN: _omitted, ...local } = developmentEnvironment();
+    expect(parseApiProcessEnvironment(local).identityAuth.baseURL).toBe("http://127.0.0.1:3001");
+  });
+
   it("公开 Demo 显式关闭固定开发身份，并保持回环监听与 HTTPS 外部边界", () => {
     const parsed = parseApiProcessEnvironment(
       developmentEnvironment({

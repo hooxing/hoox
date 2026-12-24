@@ -1,7 +1,7 @@
 {
   "name": "@hoox/cli",
   "version": "0.1.7",
-  "description": "Hoox Agent 配置命令行",
+  "description": "Command line for Hoox Agents · Hoox Agent 配置命令行",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {

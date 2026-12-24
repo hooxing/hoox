@@ -15,7 +15,7 @@ function fixture(overrides: CliDependencies) {
   const storeOrigin = vi.fn(async (_origin: string) => undefined);
   const openLoginPage = vi.fn<(url: URL) => void>();
   const dependencies = {
-    env: { HOOX_URL: origin },
+    env: { HOOX_LANG: "zh", HOOX_URL: origin },
     stdout,
     stderr,
     storeCredential,
@@ -122,11 +122,19 @@ describe("hoox login", () => {
     const token = `hoox_at_${"B".repeat(43)}`;
     const loadCredential = vi.fn(async (_address: string) => token);
     const fetcher = vi.fn<typeof fetch>(async () => response({ canRead: true }));
-    const f = fixture({ env: {}, loadOrigin: async () => origin, loadCredential, fetcher });
+    const f = fixture({
+      env: { HOOX_LANG: "zh" },
+      loadOrigin: async () => origin,
+      loadCredential,
+      fetcher,
+    });
     expect(await runCli(["auth", "status"], f.dependencies)).toBe(0);
     expect(new URL(String(fetcher.mock.calls[0]?.[0])).origin).toBe(origin);
     expect(
-      await runCli(["auth", "status"], { ...f.dependencies, env: { HOOX_URL: otherOrigin } }),
+      await runCli(["auth", "status"], {
+        ...f.dependencies,
+        env: { HOOX_LANG: "zh", HOOX_URL: otherOrigin },
+      }),
     ).toBe(0);
     expect(new URL(String(fetcher.mock.calls[1]?.[0])).origin).toBe(otherOrigin);
     expect(loadCredential.mock.calls).toEqual([[origin], [otherOrigin]]);
@@ -136,7 +144,7 @@ describe("hoox login", () => {
   it("查询当前到期时间，过期时指引重新登录", async () => {
     const token = `hoox_at_${"C".repeat(43)}`;
     const f = fixture({
-      env: { HOOX_URL: origin, HOOX_TOKEN: token },
+      env: { HOOX_LANG: "zh", HOOX_URL: origin, HOOX_TOKEN: token },
       fetcher: async () => response({ canRead: true, expiresAt, autoRenew: false }),
     });
     expect(await runCli(["auth", "status", "--json"], f.dependencies)).toBe(0);

@@ -25,9 +25,20 @@ function redactErrorText(value) {
   return result;
 }
 
+// 中文环境用中文提示和任务，其他环境用英文；HOOX_LANG 可显式指定。
+const chinese = /^zh(?![a-z])/iu.test(
+  process.env.HOOX_LANG ||
+    process.env.LC_ALL ||
+    process.env.LC_MESSAGES ||
+    process.env.LANG ||
+    Intl.DateTimeFormat().resolvedOptions().locale,
+);
+const say = (zh, en) => (chinese ? zh : en);
+
 async function main() {
   const apiKey = process.env.HOOX_API_KEY;
-  if (!apiKey || apiKey.includes("REPLACE")) throw new Error("请安全注入 HOOX_API_KEY");
+  if (!apiKey || apiKey.includes("REPLACE"))
+    throw new Error(say("请安全注入 HOOX_API_KEY", "Provide HOOX_API_KEY from your secret store"));
   const client = new HooxClient({
     baseUrl: process.env.HOOX_API_ORIGIN ?? "http://127.0.0.1:3001",
     apiKey,
@@ -36,9 +47,12 @@ async function main() {
   });
   const agents = await client.listAgents();
   const agent = agents.items.find(({ id }) => id === process.env.HOOX_AGENT_ID);
-  if (!agent) throw new Error("请将 HOOX_AGENT_ID 设为已发布的 Agent ID");
+  if (!agent)
+    throw new Error(
+      say("请将 HOOX_AGENT_ID 设为已发布的 Agent ID", "Set HOOX_AGENT_ID to a published agent ID"),
+    );
   const thread = await client.createThread(
-    { title: "销量汇总", agentDefinitionId: agent.id },
+    { title: say("销量汇总", "Sales summary"), agentDefinitionId: agent.id },
     { idempotencyKey: randomUUID() },
   );
   const filename = process.argv[2] ?? new URL("./sales.csv", import.meta.url);
@@ -53,7 +67,10 @@ async function main() {
   const run = await client.createRun(
     thread.id,
     {
-      input: "读取附件 CSV，汇总销量，生成一份 summary.csv 并将其发布为交付物。",
+      input: say(
+        "读取附件 CSV，汇总销量，生成一份 summary.csv 并将其发布为交付物。",
+        "Read the attached CSV, total the units, write summary.csv and publish it as a deliverable.",
+      ),
       attachments: [{ resourceId, versionId }],
     },
     { idempotencyKey: randomUUID() },
@@ -87,24 +104,37 @@ async function main() {
     }
   }
   const completed = await client.getRun(thread.id, run.id);
-  console.log(`\nRun ${run.id}：${completed.status}`);
-  if (completed.status !== "succeeded") throw new Error("Run 未成功完成");
+  console.log(`\nRun ${run.id}${say("：", ": ")}${completed.status}`);
+  if (completed.status !== "succeeded")
+    throw new Error(say("Run 未成功完成", "The run didn't succeed"));
   const { items } = await client.listArtifacts(thread.id, run.id);
-  if (items.length === 0) throw new Error("没有已发布的交付物，请确认 Agent 启用了文件交付工具");
+  if (items.length === 0)
+    throw new Error(
+      say(
+        "没有已发布的交付物，请确认 Agent 启用了文件交付工具",
+        "No deliverable was published; check that the agent has the file delivery tool enabled",
+      ),
+    );
   const dir = await mkdtemp(join(tmpdir(), "hoox-deliverables-"));
   for (const [index, item] of items.entries()) {
     const delivery = await client.downloadArtifact(thread.id, run.id, item.id);
-    if (!("url" in delivery)) throw new Error("交付地址不可用");
+    if (!("url" in delivery))
+      throw new Error(say("交付地址不可用", "No download URL is available"));
     // 下载 URL 是短时凭据；请求对象存储时不携带 Hoox API Key，也不输出该 URL。
     const response = await fetch(delivery.url, {
       redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok || !response.body)
-      throw new Error(`交付物下载失败（HTTP ${response.status}）`);
+      throw new Error(
+        say(
+          `交付物下载失败（HTTP ${response.status}）`,
+          `Download failed (HTTP ${response.status})`,
+        ),
+      );
     const target = join(dir, `${index + 1}-${sanitizeFileName(item.name)}`);
     await pipeline(Readable.fromWeb(response.body), createWriteStream(target, { flags: "wx" }));
-    console.log(`已保存：${target}`);
+    console.log(say(`已保存：${target}`, `Saved: ${target}`));
   }
 }
 
@@ -122,7 +152,12 @@ try {
   } else if (error instanceof Error && error.message.trim().length > 0) {
     console.error(redactErrorText(error.message));
   } else {
-    console.error("示例未完成；请检查 API Key、Agent ID、文件及对象存储地址是否可用。");
+    console.error(
+      say(
+        "示例未完成；请检查 API Key、Agent ID、文件及对象存储地址是否可用。",
+        "The example didn't finish. Check the API key, agent ID, file and object storage address.",
+      ),
+    );
   }
   process.exitCode = 1;
 }

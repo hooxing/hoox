@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
 
-const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const env = {
+  HOOX_LANG: "zh",
+  HOOX_URL: "https://admin.example.invalid",
+  HOOX_TOKEN: "placeholder",
+};
 const launch = {
   expectedContentVersion: 1,
   maxConcurrency: 1,
@@ -190,7 +194,7 @@ describe.skipIf(process.platform === "win32")("--wait 被中断", () => {
             "run_example",
             "--wait",
           ],
-          { env: { ...process.env, HOOX_URL: origin, HOOX_TOKEN: "placeholder" } },
+          { env: { ...process.env, HOOX_LANG: "zh", HOOX_URL: origin, HOOX_TOKEN: "placeholder" } },
         );
         let stderr = "";
         child.stderr.on("data", (chunk) => {

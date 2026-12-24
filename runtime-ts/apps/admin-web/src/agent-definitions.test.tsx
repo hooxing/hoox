@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
-import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import type {
   AdminUserApp,
   AgentDefinitionDto,
   AgentRevisionContentDto,
   AgentRevisionDto,
 } from "@hoox/protocol";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntApp } from "antd";
 import { act } from "react";
@@ -2819,6 +2819,43 @@ describe("后台 Agent 管理", () => {
       expect(confirm).toHaveBeenCalledExactlyOnceWith(definition.id, "req_example");
       expect(close).toHaveBeenCalledOnce();
     });
+  });
+
+  it.each([
+    [{ unavailable: "expired" as const }, "确认链接已超过 15 分钟有效期"],
+    [{ unavailable: "changed" as const }, "这次请求不能再确认"],
+    [undefined, "只能由发起它的管理员确认"],
+  ])("CLI 发布链接失效（%j）时说明原因且不可确认", async (state, message) => {
+    const api = {
+      ...fixture(true),
+      readCliAgentPublication: vi.fn(async () => {
+        if (state === undefined) throw new AdminApiError("not found", 404, false);
+        return {
+          id: "req_example",
+          definitionId: definition.id,
+          currentVersion: 2,
+          targetVersion: 3,
+          displayName: "市政服务指南",
+          expiresAt: timestamp,
+          ...state,
+        };
+      }),
+      confirmCliAgentPublication: vi.fn(async () => definition),
+    };
+    render(
+      <AgentDefinitionsPage
+        api={api}
+        destination={{
+          kind: "detail",
+          id: definition.id,
+          cliPublication: { id: "req_example", close: vi.fn() },
+        }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await waitForAssertion(() => expect(document.body.textContent).toContain(message));
+    expect(button(document.body, "确认").disabled).toBe(true);
   });
 
   it("交给 CLI 管理前按用户端绑定状态告知 CLI 发布何时生效", async () => {

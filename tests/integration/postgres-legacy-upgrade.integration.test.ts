@@ -1228,6 +1228,13 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     );
     expect(live.currentRevisionId).toBe(draft.id);
     expect(
+      await agentRepo.inspectCliPublication(
+        "user_legacy_admin",
+        binding.agentDefinitionId,
+        pending.requestId,
+      ),
+    ).toMatchObject({ unavailable: "changed" });
+    expect(
       (await agentRepo.listRevisions("user_legacy_admin", binding.agentDefinitionId))?.items,
     ).toEqual(
       expect.arrayContaining([

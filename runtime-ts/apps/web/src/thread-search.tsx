@@ -1,4 +1,5 @@
 import type { ThreadSearchResponse, ThreadSearchResult } from "@hoox/protocol";
+import { foldSearchText, splitThreadSearchTerms } from "@hoox/protocol/thread-search-terms";
 import { LoaderCircle, Search, SearchX, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ApiError, type ThreadContextMessage } from "./api.js";
@@ -9,7 +10,14 @@ export type ThreadSearchAnchor = NonNullable<ThreadSearchResult["message"]>["anc
 
 export type ThreadSearchItem = Pick<
   ThreadSearchResult,
-  "threadId" | "space" | "title" | "updatedAt" | "hasActiveRun" | "titleHighlight" | "message"
+  | "threadId"
+  | "space"
+  | "title"
+  | "updatedAt"
+  | "hasActiveRun"
+  | "titleHighlight"
+  | "titleHighlights"
+  | "message"
 >;
 
 export type ThreadOpenOutcome = "opened" | "gone" | "failed";
@@ -24,14 +32,22 @@ export function locateSearchMessage(
   messages: readonly ThreadContextMessage[],
   anchor: ThreadSearchAnchor,
   query: string,
+  title = "",
 ): number | undefined {
   const own = messages.filter((item) => item.role === "user");
   const exact = own.find((item) => item.sequence === anchor.sequence);
   if (exact !== undefined) return exact.sequence;
-  const needle = query.toLowerCase();
-  return own.findLast(
-    (item) => item.runId === anchor.runId && item.text.toLowerCase().includes(needle),
-  )?.sequence;
+  // 与服务端一致：标题里没有的词都在这条消息里，且消息至少含一个词。
+  const terms = splitThreadSearchTerms(query).map(foldSearchText);
+  const heading = foldSearchText(title);
+  const required = terms.filter((term) => !heading.includes(term));
+  return own.findLast((item) => {
+    if (item.runId !== anchor.runId) return false;
+    const text = foldSearchText(item.text);
+    return (
+      required.every((term) => text.includes(term)) && terms.some((term) => text.includes(term))
+    );
+  })?.sequence;
 }
 
 /** 命中位置靠后时裁掉前文，避免两行截断把关键词藏掉。偏移按 UTF-16 计算。 */
@@ -56,21 +72,33 @@ export function clipToHighlight(
 
 function Highlighted({
   text,
-  range,
+  ranges,
   lead,
 }: {
   readonly text: string;
-  readonly range: { readonly start: number; readonly end: number } | undefined;
+  readonly ranges: readonly { readonly start: number; readonly end: number }[];
   readonly lead: number;
 }) {
-  const { before, hit, after } = clipToHighlight(text, range, lead);
-  return (
-    <>
-      {before}
-      {hit && <mark>{hit}</mark>}
-      {after}
-    </>
-  );
+  const { before, hit, after } = clipToHighlight(text, ranges[0], lead);
+  const parts: ReactNode[] = [before];
+  if (hit) parts.push(<mark key={0}>{hit}</mark>);
+  let rest = ranges[0]?.end ?? 0;
+  if (ranges.length > 1) {
+    for (const range of ranges.slice(1)) {
+      parts.push(
+        text.slice(rest, range.start),
+        <mark key={range.start}>{text.slice(range.start, range.end)}</mark>,
+      );
+      rest = range.end;
+    }
+    parts.push(text.slice(rest));
+  } else parts.push(after);
+  return <>{parts}</>;
+}
+
+// 旧服务端只给单个高亮。
+function highlightRanges<T>(many: readonly T[] | undefined, one: T | undefined): readonly T[] {
+  return many ?? (one === undefined ? [] : [one]);
 }
 
 export function formatSearchTime(value: string, locale: string, now = new Date()): string {
@@ -367,13 +395,17 @@ export function ThreadSearchDialog({
                 onClick={() => void open(item)}
               >
                 <strong>
-                  <Highlighted text={item.title} range={item.titleHighlight} lead={24} />
+                  <Highlighted
+                    text={item.title}
+                    ranges={highlightRanges(item.titleHighlights, item.titleHighlight)}
+                    lead={24}
+                  />
                 </strong>
                 {item.message !== undefined && (
                   <p>
                     <Highlighted
                       text={item.message.excerpt}
-                      range={item.message.highlight}
+                      ranges={highlightRanges(item.message.highlights, item.message.highlight)}
                       lead={18}
                     />
                   </p>

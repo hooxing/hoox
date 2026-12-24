@@ -10,6 +10,9 @@ export default defineConfig({
       "@hoox/protocol/file-references": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/file-references.ts", import.meta.url),
       ),
+      "@hoox/protocol/thread-search-terms": fileURLToPath(
+        new URL("./runtime-ts/packages/protocol/src/thread-search-terms.ts", import.meta.url),
+      ),
       "@hoox/protocol/upload-limits": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/upload-limits.ts", import.meta.url),
       ),

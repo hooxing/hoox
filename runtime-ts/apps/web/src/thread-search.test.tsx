@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { ThreadSearchResponse } from "@hoox/protocol";
+import { splitThreadSearchTerms } from "@hoox/protocol/thread-search-terms";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +40,17 @@ describe("历史对话搜索的定位与高亮", () => {
     expect(locateSearchMessage(context, { runId: "run_a", receiptId: "r" }, "窗口作风")).toBe(1);
     expect(locateSearchMessage(context, { runId: "run_a", sequence: 2 }, "不存在")).toBeUndefined();
     expect(locateSearchMessage(context, { runId: "run_b" }, "窗口")).toBeUndefined();
+  });
+
+  it("多词定位要求标题里没有的词都在同一条消息里", () => {
+    const anchor = { runId: "run_a", receiptId: "r" };
+    expect(locateSearchMessage(context, anchor, "通知　窗口")).toBe(1);
+    expect(locateSearchMessage(context, anchor, "窗口 整改")).toBeUndefined();
+    expect(locateSearchMessage(context, anchor, "窗口 整改", "窗口整治")).toBe(3);
+  });
+
+  it("切词按空白分开、忽略大小写去重并最多取 5 个", () => {
+    expect(splitThreadSearchTerms(" Ab　ab  c d e f g ")).toEqual(["Ab", "c", "d", "e", "f"]);
   });
 
   it("按 UTF-16 偏移切片，裁掉前文时不拆开代理对", () => {
@@ -191,6 +203,26 @@ describe("历史对话搜索面板", () => {
     await tick(searchDebounceMs);
     expect(search.mock.calls.map((call: unknown[]) => call[0])).toEqual(["通知"]);
     expect(container.textContent).toContain("没有找到相关对话");
+  });
+
+  it("多个命中词都高亮", async () => {
+    const hit = {
+      ...item("a", "窗口服务作风"),
+      titleHighlight: { start: 0, end: 2 },
+      titleHighlights: [
+        { start: 0, end: 2 },
+        { start: 4, end: 6 },
+      ],
+    };
+    await mount(async () => page(hit));
+    await type("窗口 作风");
+    await tick(searchDebounceMs);
+    const title = container.querySelector('[role="option"] strong');
+    expect(title?.textContent).toBe("窗口服务作风");
+    expect([...(title?.querySelectorAll("mark") ?? [])].map((node) => node.textContent)).toEqual([
+      "窗口",
+      "作风",
+    ]);
   });
 
   it("上下键循环选择，回车打开，Esc 关闭", async () => {

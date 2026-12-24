@@ -769,6 +769,12 @@ export const en = {
   confirmCliPublication: "Confirm user app version",
   confirmCliPublicationDescription:
     "Switch {1} in the user app from version {2} to version {3}. New conversation runs will use this version after confirmation.",
+  cliPublicationExpired:
+    "This confirmation link is past its 15-minute lifetime. Publish version {1} here in the console, or request it again from the CLI.",
+  cliPublicationChanged:
+    "The version, user app binding, or CLI access has changed since this request, so it can no longer be confirmed. Check the current state, then publish version {1} in the console or request it again from the CLI.",
+  cliPublicationNotYours:
+    "There is no such publish request for this account. A confirmation link can only be confirmed by the administrator who created it. You can publish the version you need in the console.",
   cliPublicationUnavailable:
     "This request expired, changed, or requires another account. Check the agent in admin and submit a new request from the CLI.",
   publishVersionN: "Publish version {1}",
@@ -972,6 +978,9 @@ export const en = {
   suggestedQuestions: "Suggested questions",
   tools: "Tools",
   mergeWorkspaceSkills: "Merge workspace skills",
+  skillsCenterIgnoredByAgent:
+    'The bound Agent has "Merge workspace skills" turned off, so installed skills have no effect and the user app hides the skill center.',
+  editBoundAgent: "Edit Agent",
   sandboxTemplate: "Sandbox template",
   memory: "Memory",
   notSet: "Not set",

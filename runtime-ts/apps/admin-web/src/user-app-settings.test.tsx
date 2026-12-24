@@ -10,6 +10,7 @@ import type {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
@@ -760,6 +761,31 @@ describe("P3 后台用户端设置与导航收敛", () => {
     act(() => goMailBtn?.click());
     await settle();
     expect(container.querySelector("#identity-mail-settings.is-highlighted")).not.toBeNull();
+  });
+
+  it("技能中心开着但绑定 Agent 不使用空间 Skill 时提示并给出修改入口", async () => {
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+        agentUsesTenantSkills: false,
+      })),
+      getIdentityConfiguration: vi.fn(async () => makeIdentity()),
+    } as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+    const container = mount(
+      <MemoryRouter>
+        <UserAppSettingsPage controlApi={controlApi} agentApi={agentApi} initialTab="features" />
+      </MemoryRouter>,
+    );
+    await settle();
+    expect(container.textContent).toContain("用户端暂不展示技能中心");
+    expect(
+      container.querySelector(`a[href="/agent-definitions/${legalDefinition.id}"]`),
+    ).not.toBeNull();
   });
 
   it("品牌外观页签不再保留旧的「隐藏工作台模块」复选框", async () => {

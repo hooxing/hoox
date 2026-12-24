@@ -154,6 +154,8 @@ export const CliAgentPublishRequestSchema = Type.Object(
     displayName: Type.String(),
     expiresAt: IsoTimestampSchema,
     reason: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+    /** 本人请求已不能确认的原因；省略表示仍可确认。 */
+    unavailable: Type.Optional(Type.Union([Type.Literal("expired"), Type.Literal("changed")])),
   },
   { additionalProperties: false },
 );

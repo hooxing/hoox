@@ -69,7 +69,36 @@ export async function readRunAgentSkillPackages(
   );
 }
 
-/** 全局公开 Skill 市场投影；用户安装关系不参与文件可见性。 */
+/**
+ * 该空间明确停用、且不是本次运行 Agent 自带的 Skill；运行的市场目录不展示它们。
+ * 安装表按成员身份做行级隔离，这里在当前事务内以本次运行的发起用户读取。
+ */
+export async function readRunHiddenSkillKeys(
+  client: PoolClient,
+  input: { readonly tenantId: string; readonly runId: string },
+): Promise<readonly string[]> {
+  await client.query(
+    `SELECT set_config('app.user_id',user_id,true) FROM run_skill_snapshots
+      WHERE tenant_id=$1 AND run_id=$2`,
+    [input.tenantId, input.runId],
+  );
+  const result = await client.query<SkillKeyRow>(
+    `SELECT skill.canonical_key
+       FROM tenant_skill_installations installation
+       JOIN skills skill ON skill.id=installation.skill_id
+      WHERE installation.tenant_id=$1 AND installation.status='disabled'
+        AND NOT EXISTS (
+          SELECT 1 FROM run_skill_snapshot_items item
+           WHERE item.tenant_id=$1 AND item.run_id=$2 AND item.source='agent'
+             AND item.canonical_key=skill.canonical_key
+        )
+      ORDER BY skill.canonical_key COLLATE "C"`,
+    [input.tenantId, input.runId],
+  );
+  return result.rows.map((row) => row.canonical_key);
+}
+
+/** 全局公开 Skill 市场投影；按运行过滤停用项由调用方完成。 */
 export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
   constructor(private readonly pool: Pool) {}
 
@@ -84,6 +113,18 @@ export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
       async (client) => {
         return readRunAgentSkillPackages(client, input);
       },
+      { readOnly: true },
+    );
+  }
+
+  async listHiddenSkillKeys(input: {
+    readonly tenantId: Parameters<SkillFilesystemCatalog["listDirectory"]>[0]["tenantId"];
+    readonly runId: string;
+  }): Promise<readonly string[]> {
+    return await withTenantTransaction(
+      this.pool,
+      input,
+      (client) => readRunHiddenSkillKeys(client, input),
       { readOnly: true },
     );
   }

@@ -125,6 +125,10 @@ export function createApiApp(
       reply.header("Cache-Control", "no-store");
       const policy = await normalizedDependencies.readUserAppFeaturePolicy?.();
       if (policy === undefined) throw new ApiFailure("not_found");
+      // 绑定 Agent 不使用已安装 Skill 时，技能中心的开关对运行无效，按关闭处理。
+      const agentIgnoresSkills =
+        policy.skillCenter &&
+        (await normalizedDependencies.publicUserApp?.usesTenantSkills?.()) === false;
       return success(request, {
         teams: policy.teams && normalizedDependencies.teamCollaboration !== undefined,
         personalization:
@@ -132,7 +136,10 @@ export function createApiApp(
         cloudDrive: policy.cloudDrive && normalizedDependencies.historyFiles !== undefined,
         scheduledTasks:
           policy.scheduledTasks && normalizedDependencies.scheduledTasks !== undefined,
-        skillCenter: policy.skillCenter && normalizedDependencies.skillCenter !== undefined,
+        skillCenter:
+          policy.skillCenter &&
+          !agentIgnoresSkills &&
+          normalizedDependencies.skillCenter !== undefined,
       });
     },
   );

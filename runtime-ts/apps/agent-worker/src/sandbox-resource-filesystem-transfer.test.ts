@@ -92,6 +92,7 @@ async function harness() {
     readAccess: async () => ({ generation: "0", cloudDrive: false, skillCenter: false }),
     currentFiles: { listCurrentThreadFiles: async () => current },
     listAgentSkillPackages: async () => [],
+    listHiddenSkillKeys: async () => [],
     resources: { list: async () => [], resolve: async () => undefined },
     history: {
       listRecentDirectories: async () => [],

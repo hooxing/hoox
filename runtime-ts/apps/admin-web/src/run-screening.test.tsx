@@ -405,11 +405,19 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
   return match;
 }
 
+/** 预览在范围停止变化后才发出：先越过防抖，再等结果落到界面。 */
+async function settlePreview() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  await settle();
+}
+
 async function openLaunch(root: ParentNode): Promise<HTMLElement> {
   await act(async () => {
     findButton(root, "发起筛查").click();
   });
-  await settle();
+  await settlePreview();
   return document.body.querySelector<HTMLElement>('[role="dialog"]') as HTMLElement;
 }
 
@@ -420,7 +428,7 @@ async function typeLimit(dialog: ParentNode, value: string) {
     setter?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await settle();
+  await settlePreview();
 }
 
 function lastPreview(mocks: ReturnType<typeof createMocks>) {
@@ -640,7 +648,7 @@ describe("运行筛查管理后台前端", () => {
     await act(async () => {
       findButton(zhRoot, "发起筛查").click();
     });
-    await settle();
+    await settlePreview();
     const zhDialog = document.body.querySelector('[role="dialog"]');
     expect(zhDialog?.textContent).toContain("所属空间");
     expect(zhDialog?.textContent).toContain("全部空间");
@@ -664,7 +672,7 @@ describe("运行筛查管理后台前端", () => {
     await act(async () => {
       findButton(enRoot, "Start screening").click();
     });
-    await settle();
+    await settlePreview();
     const enDialog = document.body.querySelector('[role="dialog"]');
     expect(enDialog?.textContent).toContain("Workspace");
     expect(enDialog?.textContent).toContain("All workspaces");
@@ -698,7 +706,7 @@ describe("运行筛查管理后台前端", () => {
     await act(async () => {
       option?.click();
     });
-    await settle();
+    await settlePreview();
     expect(lastPreview(mocks)?.tenantId).toBe("tenant_personal_lin");
     await act(async () => {
       findButton(dialog, "开始筛查").click();
@@ -747,6 +755,68 @@ describe("运行筛查管理后台前端", () => {
     expect(submit().disabled).toBe(true);
   });
 
+  it("范围连续变化时只发最后一次预览，在途的旧预览被取消且结果不落到界面", async () => {
+    const mocks = createMocks();
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    const dialog = await openLaunch(root);
+    const previewGroup = vi.mocked(mocks.screeningApi.previewGroup);
+    const template = await previewGroup.mock.results[0]?.value;
+    // 打开时的预填只应产生一次请求。
+    expect(previewGroup).toHaveBeenCalledTimes(1);
+
+    let finishStale: (() => void) | undefined;
+    previewGroup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishStale = () => resolve({ ...template, matchedRuns: 7777 });
+        }),
+    );
+    await typeLimit(dialog, "7");
+    const staleSignal = previewGroup.mock.calls.at(-1)?.[1];
+    expect(staleSignal?.aborted).toBe(false);
+
+    previewGroup.mockClear();
+    const input = dialog.querySelector<HTMLInputElement>("#screening-limit") as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    for (const value of ["5", "50", "500"]) {
+      await act(async () => {
+        setter?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await settlePreview();
+    expect(staleSignal?.aborted).toBe(true);
+    expect(previewGroup.mock.calls.map(([scope]) => scope.limit)).toEqual([500]);
+    await act(async () => {
+      finishStale?.();
+    });
+    await settle();
+    expect(dialog.textContent).not.toContain("7,777");
+    expect(findButton(dialog, "开始筛查").disabled).toBe(false);
+  });
+
+  it("预览失败时说明原因并可重试", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.previewGroup).mockRejectedValueOnce(
+      new AdminApiError("无法连接后台控制服务。", 0, true),
+    );
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    const dialog = await openLaunch(root);
+    expect(dialog.textContent).toContain("预览失败，暂时不能开始筛查");
+    expect(dialog.textContent).toContain("无法连接后台控制服务。");
+    expect(dialog.textContent).toContain("仍然失败时，缩小时间范围或只选一个空间");
+    expect(findButton(dialog, "开始筛查").disabled).toBe(true);
+
+    await act(async () => {
+      findButton(dialog, "重试").click();
+    });
+    await settlePreview();
+    expect(dialog.textContent).not.toContain("预览失败");
+    expect(findButton(dialog, "开始筛查").disabled).toBe(false);
+  });
+
   it("409 时提示重新预览并保留已填内容，重试沿用幂等键", async () => {
     const mocks = createMocks();
     vi.mocked(mocks.screeningApi.launchGroup)
@@ -770,7 +840,7 @@ describe("运行筛查管理后台前端", () => {
     await act(async () => {
       findButton(dialog, "重新预览").click();
     });
-    await settle();
+    await settlePreview();
     expect(vi.mocked(mocks.screeningApi.previewGroup).mock.calls.length).toBeGreaterThan(previews);
     expect(dialog.querySelector<HTMLInputElement>("#screening-limit")?.value).toBe("37");
     expect(findButton(dialog, "开始筛查").disabled).toBe(false);
@@ -869,7 +939,7 @@ describe("运行筛查管理后台前端", () => {
     await act(async () => {
       last24h?.click();
     });
-    await settle();
+    await settlePreview();
     await act(async () => {
       findButton(dialog as ParentNode, "开始筛查").click();
     });

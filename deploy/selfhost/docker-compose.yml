@@ -160,7 +160,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch("http://127.0.0.1:3001/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+        - 'fetch("http://127.0.0.1:3001/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
       interval: 5s
       timeout: 5s
       retries: 30
@@ -179,7 +179,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch("http://127.0.0.1:3003/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+        - 'fetch("http://127.0.0.1:3003/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))'
       interval: 5s
       timeout: 5s
       retries: 30

@@ -53,7 +53,7 @@ hoox eval results <suiteId> --query batchIds=<batchId>
 hoox agent publish <definitionId> <revisionId> --input publish.json
 ```
 
-To turn real user app conversations into cases instead, run `hoox eval draft-cases --input runs.json -o cases.json`, complete the rubrics in the file, then `hoox eval import-runs <suiteId> --input cases.json`. This needs the permission to read real user conversations, which you grant when running `hoox login`.
+To turn real user app conversations into cases instead, run `hoox eval draft-cases --input runs.json -o cases.json`, complete the rubrics in the file, then `hoox eval import-runs <suiteId> --input cases.json`. If a conversation was moved or branched from another one, the turns before that can't be included. This needs the permission to read real user conversations, which you grant when running `hoox login`.
 
 Each command that takes `--input` prints an example of the file with `--help`, for instance `hoox agent save --help`. If publishing returns `pending_confirmation`, open `confirmationUrl` in the console to confirm.
 

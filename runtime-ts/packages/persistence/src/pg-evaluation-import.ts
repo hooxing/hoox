@@ -6,6 +6,7 @@ import {
   evaluationCaseJudgement,
   evaluationFieldError,
   judgementHasIssue,
+  priorTurnsUnavailableMessage,
   validateEvaluationPatterns,
 } from "@hoox/admin-control";
 import {
@@ -28,6 +29,7 @@ import {
   type EvaluationRedesignAssertion,
   type EvaluationRedesignRequest,
   evaluationPriorTurnLimits,
+  type RunScreeningDetail,
 } from "@hoox/protocol";
 import { readFileReferences } from "@hoox/protocol/file-references";
 import {
@@ -138,9 +140,24 @@ export class EvaluationImportItemError extends PersistenceError {
     readonly reason: EvaluationImportFailure,
     message: string,
     code: "CONSTRAINT_VIOLATION" | "UNAVAILABLE" = "CONSTRAINT_VIOLATION",
+    readonly errors?: readonly EvaluationImportFieldError[],
   ) {
     super(code, message);
   }
+}
+
+export interface EvaluationImportFieldError {
+  readonly path: string;
+  readonly code: string;
+  readonly message: string;
+}
+
+/** 要的轮数超过现有轮数时整条失败，并告诉使用者最多能带几轮。 */
+export function priorTurnsUnavailable(available: number, locale?: "zh" | "en") {
+  const message = priorTurnsUnavailableMessage(available, locale);
+  return new EvaluationImportItemError("prior_turns_unavailable", message, undefined, [
+    { path: "/priorTurnCount", code: "PRIOR_TURNS_UNAVAILABLE", message },
+  ]);
 }
 
 /** 同一评测集里已有这条运行；不是失败，批量导入据此跳过。 */
@@ -286,6 +303,16 @@ function extractAssistantReplyFromEvents(rows: readonly EventContentRow[]): stri
   const finalReply = (completedReply || activeDeltas.join("")).trim();
   if (finalReply.length === 0) return undefined;
   return finalReply.length <= 65_536 ? finalReply : finalReply.slice(0, 65_536);
+}
+
+function terminalFailureCode(rows: readonly EventContentRow[]): string | undefined {
+  for (const { kind, payload } of [...rows].reverse()) {
+    if (kind !== "attempt_state_changed" || typeof payload !== "object" || payload === null)
+      continue;
+    const { code } = payload as Readonly<Record<string, unknown>>;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
 }
 
 async function writeImportAudit(
@@ -623,6 +650,8 @@ export async function loadAuditedTurnForImport(
       readonly cleanInputText: string;
       readonly attachments: readonly ImportAttachmentRow[];
       readonly assistantReply?: string;
+      /** 失败运行的终态错误码；只在读取事件时给出。 */
+      readonly failureCode?: string;
       readonly toolCalls: number;
     }
   | undefined
@@ -712,6 +741,7 @@ export async function loadAuditedTurnForImport(
   }
 
   let assistantReply: string | undefined;
+  let failureCode: string | undefined;
   if (input.includeAssistantReply && metadata.latest_attempt_id !== null) {
     const events = await client.query<EventContentRow>(
       `SELECT kind, payload
@@ -721,6 +751,7 @@ export async function loadAuditedTurnForImport(
       [metadata.tenant_id, metadata.run_id, metadata.latest_attempt_id],
     );
     assistantReply = extractAssistantReplyFromEvents(events.rows);
+    if (metadata.status === "failed") failureCode = terminalFailureCode(events.rows);
   }
 
   return {
@@ -731,6 +762,7 @@ export async function loadAuditedTurnForImport(
     attachments: sortedAttachments,
     toolCalls: Number(metadata.tool_calls),
     ...(assistantReply === undefined ? {} : { assistantReply }),
+    ...(failureCode === undefined ? {} : { failureCode }),
   };
 }
 
@@ -744,6 +776,14 @@ export async function loadImportJudgement(
   tenantId: string,
   runId: string,
 ): Promise<EvaluationCaseJudgement | undefined> {
+  return evaluationCaseJudgement(await loadImportScreening(client, tenantId, runId));
+}
+
+export async function loadImportScreening(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+): Promise<RunScreeningDetail | undefined> {
   const available = await client.query<{ readonly present: boolean }>(
     "SELECT to_regclass('run_screening_results') IS NOT NULL AS present",
   );
@@ -753,23 +793,30 @@ export async function loadImportJudgement(
     "SELECT state,machine,review FROM run_screening_results WHERE tenant_id=$1 AND run_id=$2",
     [tenantId, runId],
   );
-  return evaluationCaseJudgement(projectRunScreening(result.rows[0]));
+  return projectRunScreening(result.rows[0]);
 }
 
-/** 按时间倒序返回同一对话里更早的运行 ID；只读结构字段，不含正文。 */
+/**
+ * 按时间倒序返回同一对话里更早的运行 ID；只读结构字段，不含正文。
+ * reachesFirstTurn 表示列表已包含本空间里最早的一轮。
+ */
 export async function listPriorRunIds(
   client: PoolClient,
   run: { readonly tenantId: string; readonly threadId: string; readonly runId: string },
-): Promise<readonly string[]> {
+): Promise<{ readonly runIds: readonly string[]; readonly reachesFirstTurn: boolean }> {
+  const { count } = evaluationPriorTurnLimits;
   const result = await client.query<{ readonly run_id: string }>(
     `SELECT prior.run_id FROM admin_run_directory prior
       WHERE prior.tenant_id=$1 AND prior.thread_id=$2 AND prior.origin IN ('normal','api')
         AND (prior.created_at,prior.run_id)<(SELECT source.created_at,source.run_id
           FROM admin_run_directory source WHERE source.tenant_id=$1 AND source.run_id=$3)
       ORDER BY prior.created_at DESC,prior.run_id DESC LIMIT $4`,
-    [run.tenantId, run.threadId, run.runId, evaluationPriorTurnLimits.count],
+    [run.tenantId, run.threadId, run.runId, count + 1],
   );
-  return result.rows.map((row) => row.run_id);
+  return {
+    runIds: result.rows.slice(0, count).map((row) => row.run_id),
+    reachesFirstTurn: result.rows.length <= count,
+  };
 }
 
 /** 每一轮各写一条导入审计后才读取正文；返回按时间正序排列的轮次。 */
@@ -1042,16 +1089,14 @@ export async function importCaseFromRealRun(
       const priorRunIds =
         priorTurnCount === 0
           ? []
-          : await listPriorRunIds(client, {
-              tenantId: turn.run.tenant_id,
-              threadId: turn.run.thread_id,
-              runId: turn.run.run_id,
-            });
-      if (priorRunIds.length < priorTurnCount)
-        throw new EvaluationImportItemError(
-          "prior_turns_unavailable",
-          "这条运行之前没有这么多轮对话",
-        );
+          : (
+              await listPriorRunIds(client, {
+                tenantId: turn.run.tenant_id,
+                threadId: turn.run.thread_id,
+                runId: turn.run.run_id,
+              })
+            ).runIds;
+      if (priorRunIds.length < priorTurnCount) throw priorTurnsUnavailable(priorRunIds.length);
       const prior = await loadPriorTurnsForImport(client, {
         ...scope,
         runIds: priorRunIds.slice(0, priorTurnCount),

@@ -85,6 +85,9 @@ describe("从真实运行生成评测用例", () => {
     const file = await input({ items: [source(1), { ...source(2), textOnly: true }, source(3)] });
     const output = join(directory, "cases.json");
     const requests: unknown[] = [];
+    const turns = [
+      { path: "/priorTurnCount", code: "PRIOR_TURNS_UNAVAILABLE", message: "最多能带 1 轮" },
+    ];
     const drafted = await run(
       ["eval", "draft-cases", "--input", file, "-o", output],
       vi.fn<typeof fetch>(async (_url, init) => {
@@ -93,8 +96,11 @@ describe("从真实运行生成评测用例", () => {
         return envelope({
           items: items.map((item) =>
             item.runId === "run_3"
-              ? { ...source(3), status: "failed", reason: "not_found" }
-              : draft(item, item.runId === "run_1" ? "限制：〔待补充：范围〕" : "标准"),
+              ? { ...source(3), status: "failed", reason: "prior_turns_unavailable", errors: turns }
+              : {
+                  ...draft(item, item.runId === "run_1" ? "限制：〔待补充：范围〕" : "标准"),
+                  limitations: ["prior_workspace", "prior_turns_may_be_elsewhere"],
+                },
           ),
         });
       }),
@@ -105,9 +111,9 @@ describe("从真实运行生成评测用例", () => {
     });
     expect(drafted.result).toMatchObject({
       drafted: 2,
-      failed: [{ runId: "run_3", reason: "not_found" }],
+      failed: [{ runId: "run_3", reason: "prior_turns_unavailable", errors: turns }],
       needsInput: ["run_1"],
-      hint: expect.stringContaining("待补充"),
+      hint: expect.stringMatching(/待补充.*如果对话是从别处转入或分出的/u),
     });
     expect(JSON.stringify(drafted.result)).not.toContain(reply);
     expect((await stat(output)).mode & 0o077).toBe(0);

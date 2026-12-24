@@ -1,5 +1,6 @@
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { displayError } from "./admin-error-message.js";
+import { agentOptionLabel, historyAgentOptions, toAgentOption } from "./agent-options.js";
 import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteSummary } from "@hoox/protocol";
@@ -307,11 +308,15 @@ function SessionSuitesPage({
                 resetPagination();
               }}
               style={{ width: 220 }}
-              options={(definitionsQuery.data?.items ?? []).map(({ definition, revision }) => ({
-                value: definition.id,
-                label:
-                  revision?.displayName ?? (t === zh ? definition.id : t("agentNameUnavailable")),
-              }))}
+              options={historyAgentOptions(
+                (definitionsQuery.data?.items ?? []).map((item) =>
+                  toAgentOption(
+                    item,
+                    item.revision?.displayName ??
+                      (t === zh ? item.definition.id : t("agentNameUnavailable")),
+                  ),
+                ),
+              ).map((option) => ({ value: option.id, label: agentOptionLabel(option, t) }))}
             />
             <Checkbox
               checked={includeArchived}

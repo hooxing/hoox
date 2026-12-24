@@ -426,6 +426,7 @@ const RunScreeningRunContextSchema = Type.Object(
     userInput: Type.Optional(Type.String()),
     userEmail: Type.Optional(Type.String()),
     userDisplayName: Type.Optional(Type.String()),
+    userSource: Type.Optional(Type.Literal("api_mapping")),
     agentDisplayName: Type.Optional(Type.String()),
     agentDefinitionId: Type.Union([Type.String(), Type.Null()]),
     agentRevisionId: Type.Union([Type.String(), Type.Null()]),

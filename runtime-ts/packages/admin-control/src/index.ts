@@ -124,6 +124,8 @@ export interface ControlRevision<T> {
 export interface ControlAuditEvent {
   readonly auditId: string;
   readonly actorUserId: string;
+  /** 操作人显示名；读取者无权查看账号资料时省略。 */
+  readonly actorName?: string;
   readonly objectKind: "model_provider" | "memory_provider" | "runtime_settings";
   readonly objectKey: string;
   readonly revision: number;
@@ -425,6 +427,9 @@ export interface AgentMetricsBucket {
   readonly revisionNumber: number | null;
   readonly versionNotes: string | null;
   readonly tenantName: string;
+  readonly tenantKind: "team" | "personal" | "api_user" | "removed";
+  /** 个人空间的归属人：账号显示名，或接入方传来的用户标识。 */
+  readonly tenantOwner?: string;
   readonly originLabel: string;
   readonly agentDefinitionId: string | null;
   readonly agentRevisionId: string | null;

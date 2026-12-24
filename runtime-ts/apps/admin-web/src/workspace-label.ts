@@ -8,6 +8,40 @@ function workspaceCode(tenantId: string): string {
   return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6).toUpperCase();
 }
 
+/** 运营指标行的空间名称。 */
+export function metricWorkspaceName(
+  row: {
+    readonly tenantId: string;
+    readonly tenantName?: string | null | undefined;
+    readonly tenantKind?: "team" | "personal" | "api_user" | "removed" | undefined;
+    readonly tenantOwner?: string | undefined;
+  },
+  t: AdminTranslate,
+): string {
+  if (row.tenantKind === "removed") return t("removedWorkspace");
+  if (row.tenantKind === "api_user" && row.tenantOwner)
+    return t("apiUserWorkspace", row.tenantOwner);
+  if (row.tenantKind === "personal")
+    return row.tenantOwner
+      ? t("ownedPersonalWorkspace", row.tenantOwner)
+      : t("unnamedPersonalWorkspace", workspaceCode(row.tenantId));
+  return row.tenantName || t("workspaceNameUnavailable");
+}
+
+/** 运行发起人的叫法；API 终端用户没有账号资料，显示接入方传来的标识。 */
+export function runUserName(
+  run:
+    | {
+        readonly userDisplayName?: string | undefined;
+        readonly userSource?: "api_mapping" | undefined;
+      }
+    | undefined,
+  t: AdminTranslate,
+): string | undefined {
+  const name = run?.userDisplayName;
+  return name && run?.userSource === "api_mapping" ? t("apiUserWorkspace", name) : name;
+}
+
 /** 标签同时带姓名和邮箱，下拉框按标签搜索时两者都能命中。 */
 export function workspaceName(tenant: IntegrationTenantDto | undefined, t: AdminTranslate): string {
   if (!tenant) return t("unknownWorkspace");

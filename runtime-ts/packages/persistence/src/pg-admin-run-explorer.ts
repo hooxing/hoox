@@ -25,6 +25,7 @@ import { completeEvaluationEventRange, evaluationFinalReply } from "./evaluation
 import { type EvaluationSql, withEvaluationDeadline } from "./pg-evaluation-deadline.js";
 import { mapRunFeedback, type RunFeedbackRow } from "./pg-run-feedback.js";
 import { withTransaction } from "./postgres.js";
+import { apiEndUserJoin } from "./api-end-user-join.js";
 import { projectRunScreening } from "./pg-run-screening.js";
 import { pgTimestamp } from "./row-mappers.js";
 
@@ -38,6 +39,7 @@ interface DirectoryRow extends QueryResultRow {
   readonly user_input: string | null;
   readonly user_email: string | null;
   readonly user_display_name: string | null;
+  readonly api_external_id: string | null;
   readonly conversation_creator_email: string | null;
   readonly conversation_creator_display_name: string | null;
   readonly agent_display_name: string | null;
@@ -73,8 +75,10 @@ interface EventRow extends QueryResultRow {
 }
 
 // 缓存写入来自独立的模型用量观测视图；无观测行时为 NULL，表示未上报（区别于上报 0）。
-const directorySource = `(SELECT directory.*,written.cache_write_tokens
+const directorySource = `(SELECT directory.*,written.cache_write_tokens,
+      api_user.external_id AS api_external_id
     FROM admin_run_directory directory
+    ${apiEndUserJoin("directory.tenant_id")}
     LEFT JOIN LATERAL (
       SELECT sum(usage.value)::text AS cache_write_tokens
         FROM admin_model_usage_observations usage
@@ -83,7 +87,7 @@ const directorySource = `(SELECT directory.*,written.cache_write_tokens
     ) written ON true) admin_run_directory`;
 
 const directoryColumns = `tenant_id,run_id,thread_id,status,created_at,updated_at,
-  thread_title,user_input,user_email,user_display_name,agent_display_name,
+  thread_title,user_input,user_email,user_display_name,api_external_id,agent_display_name,
   conversation_creator_email,conversation_creator_display_name,
   agent_definition_id,agent_revision_id,origin,attempt_count::text,attempts,
   latest_attempt_id,latest_attempt_status,latest_attempt_started_at,latest_attempt_finished_at,
@@ -152,6 +156,10 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
     ...(row.user_input === null ? {} : { userInput: row.user_input }),
     ...(row.user_email === null ? {} : { userEmail: row.user_email }),
     ...(row.user_display_name === null ? {} : { userDisplayName: row.user_display_name }),
+    // 沿用 userDisplayName，命令行对含邮箱姓名的默认隐藏才会一并生效。
+    ...(row.api_external_id === null
+      ? {}
+      : { userDisplayName: row.api_external_id, userSource: "api_mapping" as const }),
     ...(row.conversation_creator_email === null
       ? {}
       : { conversationCreatorEmail: row.conversation_creator_email }),

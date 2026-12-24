@@ -44,6 +44,7 @@ import { readFileReferences } from "@hoox/protocol/file-references";
 import { stripAttachmentsFromUserFacingPrompt } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import type { SkillContentStore } from "@hoox/skill";
+import { apiEndUserJoin } from "./api-end-user-join.js";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
@@ -883,6 +884,7 @@ export class PgRunScreeningRepository {
           user_input: string | null;
           user_email: string | null;
           user_display_name: string | null;
+          api_external_id: string | null;
           agent_display_name: string | null;
           agent_definition_id: string | null;
           agent_revision_id: string | null;
@@ -896,13 +898,15 @@ export class PgRunScreeningRepository {
                   archived.finished_at AS snapshot_finished_at,archived.input_tokens AS snapshot_input_tokens,
                   archived.retries AS snapshot_retries,archived.reused AS snapshot_reused,
                   directory.thread_title,directory.user_input,directory.user_email,
-                  directory.user_display_name,directory.agent_display_name,
+                  directory.user_display_name,api_user.external_id AS api_external_id,
+                  directory.agent_display_name,
                   directory.agent_definition_id,directory.agent_revision_id,
                   directory.status AS run_status,directory.origin AS run_origin,
                   directory.created_at AS run_created_at
         ${batchResult}
         LEFT JOIN admin_run_directory directory
           ON directory.tenant_id=item.tenant_id AND directory.run_id=item.run_id
+        ${apiEndUserJoin("directory.tenant_id")}
         WHERE item.tenant_id=$1 AND item.batch_id=$2 AND ($3::text IS NULL OR item.run_id>$3)
         ${cliRunAccessPredicate(cliRunAccess, "item.tenant_id", "item.run_id")}
         ORDER BY item.run_id LIMIT $4`,
@@ -954,6 +958,9 @@ export class PgRunScreeningRepository {
                 ...(row.user_input ? { userInput: row.user_input } : {}),
                 ...(row.user_email ? { userEmail: row.user_email } : {}),
                 ...(row.user_display_name ? { userDisplayName: row.user_display_name } : {}),
+                ...(row.api_external_id
+                  ? { userDisplayName: row.api_external_id, userSource: "api_mapping" as const }
+                  : {}),
                 ...(row.agent_display_name ? { agentDisplayName: row.agent_display_name } : {}),
                 agentDefinitionId: row.agent_definition_id,
                 agentRevisionId: row.agent_revision_id,

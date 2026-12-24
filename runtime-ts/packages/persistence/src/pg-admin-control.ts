@@ -1028,6 +1028,7 @@ export class PgAdminControlRepository
       const result = await client.query<{
         readonly audit_id: string;
         readonly actor_user_id: string;
+        readonly actor_name: string | null;
         readonly object_kind: ControlAuditEvent["objectKind"];
         readonly object_key: string;
         readonly revision: string;
@@ -1036,14 +1037,19 @@ export class PgAdminControlRepository
         readonly outcome: ControlAuditEvent["outcome"];
         readonly created_at: Date | string;
       }>(
-        `SELECT audit_id,actor_user_id,object_kind,object_key,revision::text,
-                action,reason,outcome,created_at
-           FROM admin_control_audits ORDER BY created_at DESC,audit_id DESC LIMIT $1`,
+        // 账号资料沿用既有行级策略：只有管理员读得到别人的显示名，其他角色得到空值。
+        `SELECT audit.audit_id,audit.actor_user_id,account.display_name AS actor_name,
+                audit.object_kind,audit.object_key,audit.revision::text,
+                audit.action,audit.reason,audit.outcome,audit.created_at
+           FROM admin_control_audits audit
+           LEFT JOIN user_accounts account ON account.user_id=audit.actor_user_id
+          ORDER BY audit.created_at DESC,audit.audit_id DESC LIMIT $1`,
         [limit],
       );
       return result.rows.map((row) => ({
         auditId: row.audit_id,
         actorUserId: row.actor_user_id,
+        ...(row.actor_name?.trim() ? { actorName: row.actor_name.trim() } : {}),
         objectKind: row.object_kind,
         objectKey: row.object_key,
         revision: safeInteger(row.revision, "审计 Revision", 1),
@@ -1187,6 +1193,7 @@ export class PgAdminControlRepository
             LIMIT 10001
            ), spaces AS MATERIALIZED (
              SELECT ids.tenant_id, directory.kind, directory.display_name,
+                    mapped.external_id AS api_user_id,
                     COALESCE(NULLIF(account.display_name,''), mapped.external_id,
                              NULLIF(directory.display_name,'个人空间')) AS owner_name
                FROM (SELECT DISTINCT tenant_id FROM buckets) ids
@@ -1202,6 +1209,12 @@ export class PgAdminControlRepository
                   CASE WHEN r.revision IS NOT NULL THEN concat('第 ',r.revision,' 版',CASE WHEN nullif(r.version_notes,'') IS NOT NULL THEN ' · '||r.version_notes ELSE '' END)
                        WHEN b.agent_revision_id IS NULL THEN '未记录版本'
                        WHEN actor.role='admin' THEN '已删除的版本' ELSE '版本不可见' END AS revision_label,
+                  -- 空间名里的中文后缀只给非界面调用方；界面按类型和归属人自己拼。
+                  CASE WHEN space.kind='team' THEN 'team'
+                       WHEN space.api_user_id IS NOT NULL THEN 'api_user'
+                       WHEN space.kind IS NULL AND actor.role='admin' THEN 'removed'
+                       ELSE 'personal' END AS tenant_kind,
+                  CASE WHEN space.kind IS DISTINCT FROM 'team' THEN space.owner_name END AS tenant_owner,
                   CASE WHEN space.kind='team' THEN space.display_name
                        WHEN space.owner_name IS NOT NULL THEN space.owner_name || '的个人空间'
                        WHEN space.kind IS NULL AND actor.role='admin' THEN '已删除的空间'
@@ -1232,6 +1245,8 @@ export class PgAdminControlRepository
               revisionLabel: String(row.revision_label),
               versionNotes: row.version_notes as string | null,
               tenantName: String(row.tenant_name),
+              tenantKind: row.tenant_kind as AgentMetricsBucket["tenantKind"],
+              ...(typeof row.tenant_owner === "string" ? { tenantOwner: row.tenant_owner } : {}),
               originLabel:
                 (
                   {

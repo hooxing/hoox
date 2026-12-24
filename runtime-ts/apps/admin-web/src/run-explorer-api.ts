@@ -38,6 +38,7 @@ export interface RunSummaryDto {
   readonly userInput?: string;
   readonly userEmail?: string;
   readonly userDisplayName?: string;
+  readonly userSource?: "api_mapping";
   readonly conversationCreatorEmail?: string;
   readonly conversationCreatorDisplayName?: string;
   readonly agentDisplayName?: string;

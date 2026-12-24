@@ -26,6 +26,7 @@ import {
   screeningStatusText,
   screeningSubLabel,
 } from "./run-screening-catalog.js";
+import { runUserName } from "./workspace-label.js";
 
 export interface RunScreeningEvidenceDrawerProps {
   readonly open: boolean;
@@ -201,7 +202,7 @@ export function RunScreeningEvidenceDrawer({
   const agentName =
     run?.agentDisplayName ??
     (run?.agentDefinitionId ? agentNameById?.get(run.agentDefinitionId) : undefined);
-  const userLabel = run?.userDisplayName ?? run?.userEmail;
+  const userLabel = runUserName(run, t) ?? run?.userEmail;
   const createdLabel = run?.createdAt
     ? new Date(run.createdAt).toLocaleString(locale, { hour12: false })
     : undefined;

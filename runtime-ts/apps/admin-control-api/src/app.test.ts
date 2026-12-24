@@ -748,7 +748,7 @@ describe("后台控制 API", () => {
     ).toBe(403);
   });
 
-  it("控制面访问只为本人产品会话返回本人资料，不返回其他用户资料", async () => {
+  it("控制面访问只返回本人资料，命令行令牌不返回", async () => {
     const resolveRole = vi.fn(async () => "operator");
     const resolveActor = vi.fn(async (userId: string) =>
       userId === "user_admin" ? { displayName: "管理员本人" } : undefined,
@@ -764,15 +764,27 @@ describe("后台控制 API", () => {
     });
     expect(resolveActor).toHaveBeenCalledWith("user_admin");
 
-    const tokenResponse = await app.inject({
+    // 部署代理核实登录后会换成后台凭据，请求头不再是会话令牌，本人资料仍要给出。
+    const proxiedResponse = await app.inject({
       url: "/v1/admin/control/access",
       headers: { authorization: "Bearer admin" },
     });
-    expect(tokenResponse.json().data).toEqual({ allowed: true });
-    expect(resolveActor).toHaveBeenCalledTimes(1);
+    expect(proxiedResponse.json().data).toEqual({
+      allowed: true,
+      actor: { userId: "user_admin", displayName: "管理员本人" },
+    });
+
+    resolveActor.mockClear();
+    const tokenResponse = await app.inject({
+      url: "/v1/admin/control/access",
+      headers: { authorization: "Bearer admin_config_token" },
+    });
+    expect(tokenResponse.statusCode).toBe(403);
+    expect(tokenResponse.body).not.toContain("管理员本人");
+    expect(resolveActor).not.toHaveBeenCalled();
   });
 
-  it("Demo 发布 ID 只随有控制面权限的会话返回，不进入健康探针", async () => {
+  it("Demo 发布 ID 只随有控制面权限的操作人返回，不进入健康探针", async () => {
     const resolveRole = vi
       .fn<NonNullable<AdminControlApiDependencies["controlAccess"]>["resolveRole"]>()
       .mockResolvedValueOnce("operator")
@@ -786,8 +798,11 @@ describe("后台控制 API", () => {
     expect(allowed.headers["cache-control"]).toContain("no-store");
     const denied = await app.inject({ url, headers });
     expect(denied.json().data).toEqual({ allowed: false });
-    const nonSession = await app.inject({ url, headers: { authorization: "Bearer admin" } });
-    expect(nonSession.json().data).toEqual({ allowed: true });
+    const cliToken = await app.inject({
+      url,
+      headers: { authorization: "Bearer admin_config_token" },
+    });
+    expect(cliToken.body).not.toContain("demo-42");
     const anonymous = await app.inject({ url });
     expect(anonymous.statusCode).toBe(401);
     expect(anonymous.body).not.toContain("demo-42");

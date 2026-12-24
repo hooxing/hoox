@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Input, Spin } from "antd";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { agentSessionKey, useAgentSessionIdentity } from "./agent-harness.js";
+import { agentOptionLabel, selectableAgentOptions, toAgentOption } from "./agent-options.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { startPlaygroundRun, type PlaygroundReceipt } from "./playground-api.js";
 import { RunExplorerDetail } from "./run-explorer.js";
@@ -85,9 +86,18 @@ function StandalonePlayground({
               }}
             >
               <option value="">{t("selectAgent")}</option>
-              {items.map(({ definition, revision }) => (
-                <option key={definition.id} value={definition.id}>
-                  {revision?.displayName ?? (t === zh ? definition.id : t("agentNameUnavailable"))}
+              {selectableAgentOptions(
+                items.map((item) =>
+                  toAgentOption(
+                    item,
+                    item.revision?.displayName ??
+                      (t === zh ? item.definition.id : t("agentNameUnavailable")),
+                  ),
+                ),
+                [definitionId],
+              ).map((option) => (
+                <option key={option.id} value={option.id}>
+                  {agentOptionLabel(option, t)}
                 </option>
               ))}
             </select>

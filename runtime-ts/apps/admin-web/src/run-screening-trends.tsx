@@ -6,10 +6,10 @@ import type {
 import { Alert, Button, Empty, Segmented, Select, Spin } from "antd";
 import { useEffect, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
+import { type AgentOption, agentOptionLabel, historyAgentOptions } from "./agent-options.js";
 import { type AdminTranslate, useAdminCopy } from "./i18n/copy.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import { screeningCategoryLabel } from "./run-screening-catalog.js";
-import type { ScreeningAgentOption } from "./run-screening-settings-drawer.js";
 
 type Version = RunScreeningTrend["versions"][number];
 type Counts = Version["counts"];
@@ -210,7 +210,7 @@ export function RunScreeningTrendsPanel({
 }: {
   tenantId: string;
   api: Pick<RunScreeningApiContract, "trends">;
-  agentOptions: readonly ScreeningAgentOption[];
+  agentOptions: readonly AgentOption[];
 }) {
   const { t, locale } = useAdminCopy();
   const [filters, setFilters] = useState({
@@ -274,7 +274,10 @@ export function RunScreeningTrendsPanel({
                 agentDefinitionId: agentDefinitionId ?? null,
               }))
             }
-            options={agentOptions.map(({ id, name }) => ({ value: id, label: name }))}
+            options={historyAgentOptions(agentOptions).map((item) => ({
+              value: item.id,
+              label: agentOptionLabel(item, t),
+            }))}
           />
           <Select<"normal" | "api">
             aria-label={t("screeningTrendOrigin")}

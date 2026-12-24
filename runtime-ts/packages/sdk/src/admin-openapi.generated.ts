@@ -440,8 +440,8 @@ type Schema_df673f26b7dd7456 = {
   requestId: string;
   data: Schema_c8b777ee478ed0b2 | Schema_e08753920d5e9fdf;
 };
-type Schema_673ee259445f3423 = {
-  items: Array<Schema_77dd67772f259425>;
+type Schema_bb9d22d5e20cbf8c = {
+  items: Array<Schema_9d2423f76b4ced22>;
   nextCursor?: string;
   contentAccess: boolean;
   archivedHidden?: boolean;
@@ -471,15 +471,15 @@ type Schema_44ea740aba1b98c6 = {
     | "failed";
   screeningMetric?: "incomplete" | "constraint_violation" | "fact_conflict" | "better_path";
 };
-type Schema_1e816db938905ec2 = {
-  run: Schema_b00817dee1f5ce29;
+type Schema_9da6fb886353399b = {
+  run: Schema_17f9e94357c9416e;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
   auditId?: string;
 };
-type Schema_961a3e80411f840b = {
-  run: Schema_b00817dee1f5ce29;
+type Schema_5226f20e31cb7d68 = {
+  run: Schema_17f9e94357c9416e;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
@@ -536,10 +536,10 @@ type Schema_4fc6bc28c875b8f5 = {
   reusedFinishedAt?: string;
   categoryCounts?: Schema_e3d479ab34706f61;
 };
-type Schema_4b820dbf1ae8abdc = {
+type Schema_ef76df7d5cb24f85 = {
   version: "v1";
   requestId: string;
-  data: { items: Array<Schema_de153c83a5d8b018>; nextCursor?: string };
+  data: { items: Array<Schema_21fd2be0624a3dec>; nextCursor?: string };
 };
 type Schema_f0293b8714104824 = {
   version: "v1";
@@ -921,7 +921,7 @@ type Schema_e08753920d5e9fdf = {
   contentAccess: false;
   events: Array<Schema_0e66f5c797807cb0>;
 };
-type Schema_77dd67772f259425 = {
+type Schema_9d2423f76b4ced22 = {
   tenantId: string;
   runId: string;
   threadId: string;
@@ -929,6 +929,7 @@ type Schema_77dd67772f259425 = {
   userInput?: string;
   userEmail?: string;
   userDisplayName?: string;
+  userSource?: "api_mapping";
   conversationCreatorEmail?: string;
   conversationCreatorDisplayName?: string;
   agentDisplayName?: string;
@@ -978,7 +979,7 @@ type Schema_f7d87fb509cb200d =
   | "external_service_failure"
   | "persistent_external_failure"
   | "business_rule_violation";
-type Schema_b00817dee1f5ce29 = {
+type Schema_17f9e94357c9416e = {
   tenantId: string;
   runId: string;
   threadId: string;
@@ -986,6 +987,7 @@ type Schema_b00817dee1f5ce29 = {
   userInput?: string;
   userEmail?: string;
   userDisplayName?: string;
+  userSource?: "api_mapping";
   conversationCreatorEmail?: string;
   conversationCreatorDisplayName?: string;
   agentDisplayName?: string;
@@ -1057,11 +1059,11 @@ type Schema_e3d479ab34706f61 = {
   insufficient_evidence?: number;
   no_issue?: number;
 };
-type Schema_de153c83a5d8b018 = {
+type Schema_21fd2be0624a3dec = {
   runId: string;
   screening: Schema_d30527c656bae644;
   snapshot?: Schema_7f06a424984f4ce4;
-  run?: Schema_4acdd9f214af163f;
+  run?: Schema_6afaafc6f327647c;
 };
 type Schema_5f7428d500bf125e = {
   tenantId: string;
@@ -1279,11 +1281,12 @@ type Schema_7f06a424984f4ce4 = {
   retries: number;
   reused: boolean;
 };
-type Schema_4acdd9f214af163f = {
+type Schema_6afaafc6f327647c = {
   threadTitle: string;
   userInput?: string;
   userEmail?: string;
   userDisplayName?: string;
+  userSource?: "api_mapping";
   agentDisplayName?: string;
   agentDefinitionId: string | null;
   agentRevisionId: string | null;
@@ -1951,21 +1954,21 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_44ea740aba1b98c6;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_673ee259445f3423 };
+    response: { version: "v1"; requestId: string; data: Schema_bb9d22d5e20cbf8c };
   };
   getRun: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_1e816db938905ec2 };
+    response: { version: "v1"; requestId: string; data: Schema_9da6fb886353399b };
   };
   getRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_961a3e80411f840b };
+    response: { version: "v1"; requestId: string; data: Schema_5226f20e31cb7d68 };
   };
   getRunTrajectory: {
     path: { tenantId: string; runId: string };
@@ -1993,21 +1996,21 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_44ea740aba1b98c6;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_673ee259445f3423 };
+    response: { version: "v1"; requestId: string; data: Schema_bb9d22d5e20cbf8c };
   };
   getUserAppRun: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_1e816db938905ec2 };
+    response: { version: "v1"; requestId: string; data: Schema_9da6fb886353399b };
   };
   getUserAppRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_961a3e80411f840b };
+    response: { version: "v1"; requestId: string; data: Schema_5226f20e31cb7d68 };
   };
   getUserAppRunTrajectory: {
     path: { tenantId: string; runId: string };
@@ -2042,7 +2045,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number };
-    response: Schema_4b820dbf1ae8abdc;
+    response: Schema_ef76df7d5cb24f85;
   };
   draftEvaluationImportCases: {
     path: Record<string, never>;
@@ -2084,7 +2087,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number };
-    response: Schema_4b820dbf1ae8abdc;
+    response: Schema_ef76df7d5cb24f85;
   };
   cancelScreeningBatch: {
     path: { tenantId: string; batchId: string };

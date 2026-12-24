@@ -3805,4 +3805,7 @@ export const en = {
   screeningFailSourceUnavailable: "Run content unavailable",
   screeningUnnamedRun: "Untitled run",
   screeningAllAgentsScope: "All agents",
+  agentOptionUnavailable: "{1} ({2})",
+  ownedPersonalWorkspace: "{1}'s personal workspace",
+  removedWorkspace: "Deleted workspace",
 } satisfies Record<keyof typeof zhCN, MessagePattern>;

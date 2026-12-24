@@ -6,6 +6,7 @@ import type {
 import { Alert, Button, Drawer, Input, Radio, Segmented, Select, Space } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
+import { type AgentOption, agentOptionLabel, historyAgentOptions } from "./agent-options.js";
 import { AdminApiError } from "./api.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import {
@@ -13,7 +14,6 @@ import {
   type RunScreeningApiContract,
 } from "./run-screening-api.js";
 import { formatScreeningCostUsd, formatScreeningTokens } from "./run-screening-catalog.js";
-import type { ScreeningAgentOption } from "./run-screening-settings-drawer.js";
 import { workspacePopupClassNames } from "./workspace-label.js";
 
 type LaunchTimePreset = "24h" | "7d" | "30d" | "custom";
@@ -32,7 +32,7 @@ export interface RunScreeningLaunchDrawerProps {
   /** 可单独选择的空间；默认覆盖全部空间。 */
   readonly workspaces: readonly { readonly value: string; readonly label: string }[];
   readonly api: RunScreeningApiContract;
-  readonly agentOptions: readonly ScreeningAgentOption[];
+  readonly agentOptions: readonly AgentOption[];
   readonly prefill?: RunScreeningLaunchPrefill | undefined;
   readonly onClose: () => void;
   readonly onOpenSettings?: () => void;
@@ -289,7 +289,10 @@ export function RunScreeningLaunchDrawer({
             placeholder={t("screeningAllAgentsScope")}
             value={agentIds}
             onChange={(values) => setAgentIds(values)}
-            options={agentOptions.map((item) => ({ value: item.id, label: item.name }))}
+            options={historyAgentOptions(agentOptions).map((item) => ({
+              value: item.id,
+              label: agentOptionLabel(item, t),
+            }))}
           />
         </div>
 

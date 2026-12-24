@@ -496,6 +496,22 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           },
         ],
       });
+      await administrator.query(
+        `BEGIN;
+         SET LOCAL session_replication_role=replica;
+         INSERT INTO "${schema}".api_end_users(integration_tenant_id,created_by_api_key_id,created_by_integration_user_id,external_id,user_id,personal_tenant_id,created_at)
+         VALUES('tenant_team','key_screening','user_admin','Screening:A','user_owner_a','tenant_a',now());
+         COMMIT`,
+      );
+      try {
+        expect(await screening.listResults("user_admin", "tenant_a", batch.id, {})).toMatchObject({
+          items: [{ run: { userDisplayName: "Screening:A", userSource: "api_mapping" } }],
+        });
+      } finally {
+        await administrator.query(
+          `DELETE FROM "${schema}".api_end_users WHERE external_id='Screening:A'`,
+        );
+      }
       const cancelledBatch = await screening.launch(
         "user_admin",
         { ...scope, runIds: ["run_a1"] },
@@ -1517,6 +1533,8 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       ),
     ).toMatchObject({
       tenantName: "林晓的个人空间",
+      tenantKind: "personal",
+      tenantOwner: "林晓",
       originLabel: "工作台",
       agentName: "Hoox 默认助手",
       revisionLabel: "未记录版本",
@@ -1535,14 +1553,13 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     await administrator.query(
       `UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id='user_owner_a'`,
     );
-    const readNames = async () =>
-      (
-        await new PgAdminControlRepository(control, {} as never, "unused").readAgentMetrics({
-          actorUserId: "user_admin",
-          from: "2026-11-19T00:00:00.000Z",
-          to: "2026-11-20T00:00:00.000Z",
-        })
-      ).map((row) => row.tenantName);
+    const readRows = () =>
+      new PgAdminControlRepository(control, {} as never, "unused").readAgentMetrics({
+        actorUserId: "user_admin",
+        from: "2026-11-19T00:00:00.000Z",
+        to: "2026-11-20T00:00:00.000Z",
+      });
+    const readNames = async () => (await readRows()).map((row) => row.tenantName);
     expect(await readNames()).toContain("lin@example.invalid的个人空间");
     await administrator.query(
       `BEGIN;
@@ -1558,6 +1575,12 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     expect(await readNames()).toEqual(
       expect.arrayContaining(["Weather:Lin的个人空间", "团队空间"]),
     );
+    expect(await readRows()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ tenantKind: "api_user", tenantOwner: "Weather:Lin" }),
+        expect.objectContaining({ tenantKind: "team", tenantName: "团队空间" }),
+      ]),
+    );
     const viewerRows = await new PgAdminControlRepository(
       control,
       {} as never,
@@ -1569,6 +1592,9 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     });
     expect(viewerRows.length).toBeGreaterThan(0);
     expect(viewerRows.every((row) => row.tenantName === "个人空间")).toBe(true);
+    expect(
+      viewerRows.every((row) => row.tenantKind === "personal" && row.tenantOwner === undefined),
+    ).toBe(true);
     await administrator.query(`DELETE FROM "${schema}".user_accounts WHERE user_id='user_owner_a'`);
     await administrator.query(
       `DELETE FROM "${schema}".api_end_users WHERE user_id='user_owner_b';
@@ -1614,6 +1640,35 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     await administrator.query(
       `DELETE FROM "${schema}".runs WHERE tenant_id='tenant_a' AND id='run_evaluation_metrics'`,
     );
+  });
+
+  it("配置变更记录带操作人显示名，非管理员读不到别人的账号资料", async () => {
+    await administrator.query(
+      `BEGIN;
+       SET LOCAL session_replication_role=replica;
+       INSERT INTO "${schema}".admin_control_audits(audit_id,actor_user_id,object_kind,object_key,revision,action,reason,outcome,created_at)
+       VALUES('audit_name_admin','user_admin','model_provider','example',1,'probe','连接测试','succeeded','2026-11-19T02:00:00Z'),
+             ('audit_name_unknown','user_owner_b','model_provider','example',1,'publish','启用配置','succeeded','2026-11-19T01:00:00Z');
+       COMMIT`,
+    );
+    const repository = new PgAdminControlRepository(control, {} as never, "unused");
+    try {
+      const [own, other] = await repository.listAudits("user_admin", 2);
+      expect(own).toMatchObject({ actorUserId: "user_admin", actorName: "平台管理员" });
+      // 没有账号资料的操作人仍列出记录，只是没有姓名。
+      expect(other?.actorUserId).toBe("user_owner_b");
+      expect(other).not.toHaveProperty("actorName");
+      const viewed = await repository.listAudits("user_viewer", 2);
+      expect(viewed).toHaveLength(2);
+      for (const event of viewed) expect(event).not.toHaveProperty("actorName");
+    } finally {
+      await administrator.query(
+        `BEGIN;
+         SET LOCAL session_replication_role=replica;
+         DELETE FROM "${schema}".admin_control_audits WHERE audit_id LIKE 'audit_name_%';
+         COMMIT`,
+      );
+    }
   });
 
   it("指标视图 EXPLAIN 将原始时间窗口下推到 Run 创建时间索引", async () => {
@@ -2032,6 +2087,23 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(
         (await integrations.listTenants("user_admin")).find((item) => item.tenantId === "tenant_b"),
       ).toMatchObject({ apiUserId: "Directory:B" });
+      const endUserRun = { userDisplayName: "Directory:B", userSource: "api_mapping" };
+      const listed = (await explorer.listRuns("user_admin")).items;
+      expect(listed.find((run) => run.runId === "run_b1")).toMatchObject(endUserRun);
+      expect(listed.find((run) => run.runId === "run_a1")).not.toHaveProperty("userSource");
+      // 直接读存储层：服务层的详情会写正文审计，本套件后面要核对审计记录。
+      expect(
+        await new PgAdminRunExplorerRepository(control).getRun({
+          actorUserId: "user_admin",
+          tenantId: "tenant_b",
+          runId: "run_b1",
+        }),
+      ).toMatchObject(endUserRun);
+      // 终端用户资料只给管理员。
+      for (const run of (await explorer.listRuns("user_viewer")).items) {
+        expect(run).not.toHaveProperty("userDisplayName");
+        expect(run).not.toHaveProperty("userSource");
+      }
     } finally {
       await administrator.query(
         `DELETE FROM "${schema}".api_end_users WHERE external_id='Directory:B'`,

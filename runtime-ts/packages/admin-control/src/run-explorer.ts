@@ -92,6 +92,8 @@ export interface RunExplorerSummary {
   readonly userInput?: string;
   readonly userEmail?: string;
   readonly userDisplayName?: string;
+  /** 发起人是 API 终端用户；此时 userDisplayName 是接入方传来的用户标识。 */
+  readonly userSource?: "api_mapping";
   /** 仅当运行发起人不是对话创建者时给出。 */
   readonly conversationCreatorEmail?: string;
   readonly conversationCreatorDisplayName?: string;

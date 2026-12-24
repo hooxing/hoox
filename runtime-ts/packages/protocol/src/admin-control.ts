@@ -114,6 +114,15 @@ export const AgentMetricsRowDtoSchema = Type.Object(
     revisionNumber: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])),
     versionNotes: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     tenantName: Type.Optional(Type.String()),
+    tenantKind: Type.Optional(
+      Type.Union([
+        Type.Literal("team"),
+        Type.Literal("personal"),
+        Type.Literal("api_user"),
+        Type.Literal("removed"),
+      ]),
+    ),
+    tenantOwner: Type.Optional(Type.String()),
     originLabel: Type.Optional(Type.String()),
     agentDefinitionId: Type.Union([IdSchema, Type.Null()]),
     agentRevisionId: Type.Union([IdSchema, Type.Null()]),
@@ -621,6 +630,7 @@ export const ControlAuditEventDtoSchema = Type.Object(
   {
     auditId: IdSchema,
     actorUserId: IdSchema,
+    actorName: Type.Optional(Type.String({ minLength: 1 })),
     objectKind: Type.Union([
       Type.Literal("model_provider"),
       Type.Literal("memory_provider"),

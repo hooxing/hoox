@@ -1126,6 +1126,18 @@ function fixture(
                     payload: { type: "final_answer.committed", callId: "call-final" },
                     occurredAt: baseTime,
                   },
+                  {
+                    sequence: 9,
+                    kind: "agent_event",
+                    payload: { type: "tool.arguments.preview", text: "先核对数据。" },
+                    occurredAt: baseTime,
+                  },
+                  {
+                    sequence: 10,
+                    kind: "agent_event",
+                    payload: { type: "milestone.recorded", id: "ms_1", text: "数据已核对。" },
+                    occurredAt: baseTime,
+                  },
                 ]
                   .filter((event) => event.sequence > after)
                   .slice(0, limit),
@@ -4106,6 +4118,12 @@ describe("Fastify API 契约", () => {
           type: "final_answer.committed",
           payload: { callId: "call-final" },
         },
+        { sequence: 9, type: "tool.arguments.preview", payload: { text: "先核对数据。" } },
+        {
+          sequence: 10,
+          type: "milestone.recorded",
+          payload: { id: "ms_1", text: "数据已核对。" },
+        },
       ],
     });
     const initial = await app.inject({
@@ -4162,7 +4180,7 @@ describe("Fastify API 契约", () => {
     expect(response.body).toContain('"sequence":8');
     expect(response.body).not.toContain('"sequence":7');
     expect(response.body).toContain('event: end\ndata: {"reason":"settled"}');
-    expect(response.body).toContain("id: attempt_1-8\nevent: run-events");
+    expect(response.body).toContain("id: attempt_1-10\nevent: run-events");
     const fromStart = await app.inject({
       method: "GET",
       url,
@@ -4173,10 +4191,10 @@ describe("Fastify API 契约", () => {
     const alreadyRead = await app.inject({
       method: "GET",
       url,
-      headers: { authorization: "Bearer token-a", "last-event-id": "attempt_1-8" },
+      headers: { authorization: "Bearer token-a", "last-event-id": "attempt_1-10" },
     });
     expect(alreadyRead.statusCode).toBe(200);
-    expect(alreadyRead.body).toContain("id: attempt_1-8\nevent: run-events");
+    expect(alreadyRead.body).toContain("id: attempt_1-10\nevent: run-events");
     expect(alreadyRead.body).toContain('"items":[]');
     expect(
       (await app.inject({ method: "GET", url, headers: { authorization: "Bearer token-b" } }))

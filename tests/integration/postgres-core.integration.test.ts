@@ -121,6 +121,7 @@ import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistenc
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import { PgThreadSearchRepository } from "../../runtime-ts/packages/persistence/src/pg-thread-search.js";
 import {
   PgPublicUserAppRepository,
   PgUserAppRepository,
@@ -162,6 +163,12 @@ import {
   parseAgentConfiguration,
   serializeAgentConfiguration,
 } from "../../runtime-ts/packages/protocol/src/agent-configuration.js";
+import { ATTACHMENT_FACT_MARKER } from "../../runtime-ts/packages/protocol/src/attachment-facts.js";
+import {
+  FILE_REFERENCES_END_MARKER,
+  FILE_REFERENCES_MARKER,
+} from "../../runtime-ts/packages/protocol/src/file-references.js";
+import type { ThreadSearchResponse } from "../../runtime-ts/packages/protocol/src/thread-search.js";
 import { assertRunSkillSnapshot } from "../../runtime-ts/packages/skill/src/runtime.js";
 import { apiEndUserTests } from "./postgres-api-end-users.js";
 import { externalToolRegistryTests } from "./postgres-external-tool-registry.js";
@@ -12703,6 +12710,216 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await Promise.all([operatorPool.end(), teamPool.end(), dispatcher.end(), appPool.end()]);
       await target.close();
     }
+  });
+
+  it("历史对话搜索按当前 Membership 隔离标题和本人正文，并返回可定位的字面命中", async () => {
+    const [owner, other] = await Promise.all([
+      createFixture("thread_search_owner"),
+      createFixture("thread_search_other"),
+    ]);
+    const shared = tenantId("team_search_shared");
+    const privateTeam = tenantId("team_search_private");
+    const ownerInTeam = { tenantId: shared, userId: owner.user.id };
+    const otherInTeam = { tenantId: shared, userId: other.user.id };
+    const literal = "100%_\\《办法》〔2025〕";
+    const input = `🙂${"前".repeat(58)} WinDow ${literal} <plain> 标题优先 ${"后".repeat(80)}${FILE_REFERENCES_MARKER}[{"quote":"selection-needle"}]${FILE_REFERENCES_END_MARKER}${ATTACHMENT_FACT_MARKER}- {"文件名":"attachment-needle","文件地址":"/resources/res/version/file"}`;
+    // 以合成数据建立读取场景；搜索、改名和离队均通过各自的受限角色执行。
+    await withTransaction(administrativePool, async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        `INSERT INTO tenants(id,kind,created_by_user_id,display_name,created_at) VALUES
+           ($1,'team',$3,'公文协作',now()),($2,'team',$3,'内部协作',now());`,
+        [shared, privateTeam, other.user.id],
+      );
+      await client.query(
+        `INSERT INTO memberships(tenant_id,id,user_id,role,status,created_at) VALUES
+           ($1,'member_search_owner',$3,'member','active',now()),
+           ($1,'member_search_other',$4,'owner','active',now()),
+           ($2,'member_search_private',$4,'owner','active',now());`,
+        [shared, privateTeam, owner.user.id, other.user.id],
+      );
+      await client.query(
+        `INSERT INTO team_member_directory(team_id,user_id,display_name,role,status,joined_at)
+         SELECT m.tenant_id,m.user_id,t.display_name,m.role,m.status,m.created_at
+           FROM memberships m JOIN tenants t ON t.id=m.tenant_id WHERE t.id IN ($1,$2)`,
+        [shared, privateTeam],
+      );
+      await client.query(`UPDATE threads SET title='检索同名通知' WHERE tenant_id=$1 AND id=$2`, [
+        owner.scope.tenantId,
+        owner.thread.id,
+      ]);
+      await client.query(
+        `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at,agent_definition_id,is_playground,is_evaluation)
+         SELECT tenant,id,$3,title,status,$4::timestamptz,$4,'agent_default',playground,evaluation FROM (VALUES
+          ($1::text,'thread_search_shared','检索同名通知','active',false,false),
+          ($1,'thread_search_title','标题优先','active',false,false),
+          ($2,'thread_search_private','检索私密团队','active',false,false),
+          ($1,'thread_search_archived','检索归档','archived',false,false),
+          ($1,'thread_search_playground','检索试跑','active',true,false),
+          ($1,'thread_search_evaluation','检索评测','active',false,true)
+         ) AS seed(tenant,id,title,status,playground,evaluation)`,
+        [shared, privateTeam, other.user.id, timestamp(0)],
+      );
+      await client.query(
+        `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at)
+         VALUES ($1,'run_search_target','thread_search_shared','running',now(),now())`,
+        [shared],
+      );
+      await client.query(
+        `INSERT INTO run_skill_snapshots(tenant_id,run_id,user_id,schema_version,snapshot_digest)
+         VALUES ($1,'run_search_target',$2,1,repeat('0',64))`,
+        [shared, other.user.id],
+      );
+      await client.query(
+        `INSERT INTO run_execution_inputs(tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,initial_projection,initial_projection_digest)
+         VALUES ($1,'run_search_target','thread_search_shared','workspace_seed','run_search_target','colleague-needle','{}',repeat('0',64)),
+                ($2,$3,$4,$5,$3,$6,'{}',repeat('0',64)),
+                ($7,$8,$9,$10,$8,'other-personal-needle','{}',repeat('0',64))`,
+        [
+          shared,
+          owner.scope.tenantId,
+          owner.run.id,
+          owner.thread.id,
+          owner.workspace.id,
+          input,
+          other.scope.tenantId,
+          other.run.id,
+          other.thread.id,
+          other.workspace.id,
+        ],
+      );
+      await client.query(
+        `INSERT INTO thread_context_entries(tenant_id,thread_id,sequence,entry_id,run_id,attempt_id,kind,body_inline,body_sha256,body_size)
+         VALUES ($1,$2,2,'attempt_search/user-message',$3,'attempt_search','user_message',jsonb_build_object('text',$4::text),repeat('0',64),0),
+                ($1,$2,4,'attempt_search/assistant',$3,'attempt_search','assistant_message','{"text":"assistant-needle"}',repeat('0',64),0),
+                ($1,$2,6,'attempt_tool/user-message',$3,'attempt_tool','user_message','{"text":"client-tool-needle"}',repeat('0',64),0)`,
+        [owner.scope.tenantId, owner.thread.id, owner.run.id, input],
+      );
+      await client.query(
+        `INSERT INTO thread_input_receipts(tenant_id,thread_id,receipt_id,client_request_id,request_digest,requested_mode,
+                                         state,disposition,input_sequence,input_text,body_digest,body_size_bytes,
+                                         target_run_id,target_turn_id,steer_author_user_id)
+         VALUES ($1,'thread_search_shared','input_search','search-fixture-key',repeat('0',64),'steer','pending','pending_steer',1,
+                  'author-steer-needle',repeat('0',64),octet_length('author-steer-needle'),'run_search_target','turn-1',$2)`,
+        [shared, owner.user.id],
+      );
+    });
+
+    const teams = new PgTeamCollaborationRepository(teamCoordinatorPool);
+    const app = createApiApp(
+      {
+        auth: {
+          resolve: async ({ authorization }) => {
+            if (authorization === "Bearer search-owner") return owner.scope;
+            if (authorization === "Bearer search-other") return other.scope;
+            return undefined;
+          },
+        },
+        repositories,
+        threadSearch: new PgThreadSearchRepository(runtimePool, teams),
+        archiveThread: new PgArchiveThreadCommand(runtimePool),
+        renamePersonalThread: new PgRenamePersonalThreadCommand(runtimePool),
+        cursorCodec: createThreadCursorCodec({
+          activeKid: "search",
+          keys: [{ kid: "search", secret: Buffer.alloc(32, 12).toString("base64url") }],
+          clock: { now: () => timestamp(20) },
+          ttlMilliseconds: 60_000,
+          maximumTtlMilliseconds: 60_000,
+        }),
+        readiness: { probe: async () => undefined },
+        clock: { now: () => timestamp(20) },
+        ids: {
+          thread: () => owner.thread.id,
+          workspace: () => owner.workspace.id,
+          run: () => owner.run.id,
+        },
+      },
+      { logger: false },
+    );
+    onTestFinished(() => app.close());
+    const url = "/v1/user-app/threads/search";
+    const request = (payload: { q: unknown; limit?: number }, actor = "owner") =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: { authorization: `Bearer search-${actor}`, "x-tenant-id": privateTeam },
+        payload,
+      });
+    const search = async (q: string, limit?: number, actor?: string) => {
+      const response = await request({ q, ...(limit === undefined ? {} : { limit }) }, actor);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json<{ data: ThreadSearchResponse }>().data;
+    };
+    const same = await search("检索");
+    expect(same.items.map((item) => [item.title, item.space.kind])).toEqual([
+      ["检索同名通知", "personal"],
+      ["检索同名通知", "team"],
+    ]);
+    expect(await search("检索", 1)).toEqual({ items: same.items.slice(0, 1), hasMore: true });
+    expect((await search("标题优先")).items.map((item) => item.threadId)).toEqual([
+      "thread_search_title",
+      owner.thread.id,
+    ]);
+    for (const q of [literal, "%", "_", "\\", "办", "办法", "WINDOW"]) {
+      const result = (await search(q)).items[0];
+      expect(result?.threadId).toBe(owner.thread.id);
+      const message = result?.message;
+      expect(message?.anchor).toMatchObject({ runId: owner.run.id, sequence: 2 });
+      expect(
+        message?.excerpt.slice(message.highlight.start, message.highlight.end).toUpperCase(),
+      ).toBe(q);
+    }
+    for (const q of [
+      "attachment-needle",
+      "selection-needle",
+      "assistant-needle",
+      "client-tool-needle",
+      "other-personal-needle",
+      "colleague-needle",
+    ]) {
+      expect((await search(q)).items).toEqual([]);
+    }
+    expect((await search("colleague-needle", undefined, "other")).items).toHaveLength(1);
+    expect((await search("author-steer-needle")).items[0]).toMatchObject({
+      space: { kind: "team", teamId: shared, displayName: "公文协作" },
+      hasActiveRun: true,
+      message: { anchor: { runId: "run_search_target", receiptId: "input_search" } },
+    });
+    expect((await search("author-steer-needle", undefined, "other")).items).toEqual([]);
+    expect((await request({ q: "x" }, "anonymous")).statusCode).toBe(401);
+    for (const invalid of [" ", "x\0y", "长".repeat(121), 123]) {
+      expect((await request({ q: invalid })).statusCode).toBe(400);
+    }
+    await expect(
+      new PgRenamePersonalThreadCommand(runtimePool).renamePersonalThread({
+        scope: owner.scope,
+        threadId: owner.thread.id,
+        title: "最新批复",
+      }),
+    ).resolves.toMatchObject({ outcome: "renamed" });
+    expect((await search("最新")).items[0]?.title).toBe("最新批复");
+    expect((await search("检索")).items.map((item) => item.space.kind)).toEqual(["team"]);
+    const directoryBeforeLeaving = await teams.listForUser({ scope: owner.scope });
+    await expect(teams.leave({ scope: ownerInTeam })).resolves.toMatchObject({
+      outcome: "succeeded",
+    });
+    expect((await search("检索")).items).toEqual([]);
+    expect((await search("author-steer-needle")).items).toEqual([]);
+    const staleDirectorySearch = new PgThreadSearchRepository(runtimePool, {
+      listForUser: async () => directoryBeforeLeaving,
+    });
+    await expect(
+      staleDirectorySearch.search(owner.scope, "author-steer-needle", 20),
+    ).resolves.toEqual({
+      items: [],
+      hasMore: false,
+    });
+    await expect(teams.dissolve({ scope: otherInTeam })).resolves.toMatchObject({
+      outcome: "succeeded",
+    });
+    expect((await search("检索同名", undefined, "other")).items).toEqual([]);
   });
 
   it("团队角色变更在真实 PostgreSQL 上拒绝 Admin 越权、最后 Owner 降级，并把已撤销成员视为不存在", async () => {

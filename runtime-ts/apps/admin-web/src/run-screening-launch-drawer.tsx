@@ -42,6 +42,8 @@ export interface RunScreeningLaunchDrawerProps {
 /** 与服务端单批上限一致；预览返回 maximumRuns 时以返回值为准。 */
 const maximumBatchSize = 1000;
 const limitPresets = [50, 100, 500];
+/** 合并连续改动（打开时的预填、逐字输入条数），服务端不会为中途的范围白算一遍。 */
+const previewDelayMs = 250;
 
 function toLocalDateTimeInput(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -105,12 +107,14 @@ export function RunScreeningLaunchDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState<string>();
+  const [previewError, setPreviewError] = useState<string>();
   const attempt = useRef<{ readonly confirmation: string; readonly key: string }>(undefined);
 
   useEffect(() => {
     setAgentSelectOpen(false);
     if (!open) return;
     setError(undefined);
+    setPreviewError(undefined);
     setStale(false);
     setPreviewed(undefined);
     setTenantId(prefill?.tenantId ?? "");
@@ -155,25 +159,28 @@ export function RunScreeningLaunchDrawer({
 
   useEffect(() => {
     if (!open || !scope) return;
-    let active = true;
+    const controller = new AbortController();
     setEstimating(true);
     setError(undefined);
-    void api
-      .previewGroup(scope)
-      .then((estimate) => {
-        if (active) setPreviewed({ scope, estimate });
-      })
-      .catch((caught) => {
-        if (active) {
+    setPreviewError(undefined);
+    const timer = window.setTimeout(() => {
+      void api
+        .previewGroup(scope, controller.signal)
+        .then((estimate) => {
+          if (!controller.signal.aborted) setPreviewed({ scope, estimate });
+        })
+        .catch((caught) => {
+          if (controller.signal.aborted) return;
           setPreviewed(undefined);
-          setError(adminErrorMessage(caught, t));
-        }
-      })
-      .finally(() => {
-        if (active) setEstimating(false);
-      });
+          setPreviewError(adminErrorMessage(caught, t));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setEstimating(false);
+        });
+    }, previewDelayMs);
     return () => {
-      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [api, open, scope, t]);
 
@@ -389,6 +396,25 @@ export function RunScreeningLaunchDrawer({
           <Alert type="warning" showIcon title={t("screeningBatchLimitReason", maximumRuns)} />
         )}
 
+        {previewError && !estimating && !invalidLimit && (
+          <Alert
+            type="error"
+            showIcon
+            title={t("screeningPreviewFailed")}
+            description={
+              <>
+                <div>{previewError}</div>
+                <div>{t("screeningPreviewFailedHint")}</div>
+              </>
+            }
+            action={
+              <Button size="small" onClick={handleRepreview}>
+                {t("retry")}
+              </Button>
+            }
+          />
+        )}
+
         <div className="screening-form-field">
           {estimating ? (
             <p className="screening-form-hint">{t("screeningEstimateLoading")}</p>
@@ -420,6 +446,9 @@ export function RunScreeningLaunchDrawer({
                   </strong>
                 </div>
               </div>
+              {estimate.suspiciousRuns > 0 && (
+                <p className="screening-form-hint">{t("screeningEstimateSignalsHint")}</p>
+              )}
               {fewerThanRequested && estimate.matchedRuns > 0 && (
                 <p className="screening-form-hint" role="status">
                   {t(

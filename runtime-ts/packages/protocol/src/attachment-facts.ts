@@ -9,7 +9,7 @@ export const ATTACHMENT_FACT_HEADING = "用户在本轮提供的文件";
 /** 旧标题只读不写：历史 user turn 仍用它，读取时必须与现行标题一样定位最后一个段。 */
 export const LEGACY_ATTACHMENT_FACT_HEADING = "用户在本轮上传的文件";
 export const ATTACHMENT_FACT_MARKER = `\n\n# ${ATTACHMENT_FACT_HEADING}\n`;
-const LEGACY_ATTACHMENT_FACT_MARKER = `\n\n# ${LEGACY_ATTACHMENT_FACT_HEADING}\n`;
+export const LEGACY_ATTACHMENT_FACT_MARKER = `\n\n# ${LEGACY_ATTACHMENT_FACT_HEADING}\n`;
 
 const FILE_ADDRESS_PATTERN = /^\/resources\/([^/]+)\/([^/]+)\/[^/]+$/u;
 

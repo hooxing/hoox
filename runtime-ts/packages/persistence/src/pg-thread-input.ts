@@ -369,9 +369,9 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
                    tenant_id,thread_id,receipt_id,client_request_id,request_digest,requested_mode,
                    state,disposition,input_sequence,input_text,input_attachments,body_digest,body_size_bytes,
                    expected_run_id,expected_turn_id,fallback_to_follow_up,target_run_id,
-                   target_turn_id,fallback_run_id
+                   target_turn_id,fallback_run_id,steer_author_user_id
                  ) VALUES ($1,$2,$3,$4,$5,$6,'pending','pending_steer',$7,$8,$9::jsonb,$10,$11,
-                           $12,$13,$14,$15,$16,$17)`,
+                           $12,$13,$14,$15,$16,$17,$18)`,
                 [
                   input.scope.tenantId,
                   input.thread.id,
@@ -390,6 +390,7 @@ export class PgThreadInputRouting implements ThreadInputRoutingPort {
                   head.active_run_id,
                   head.active_turn_id,
                   input.mode === "auto" || input.fallbackToFollowUp ? input.fallbackRun.id : null,
+                  input.scope.userId,
                 ],
               );
               await this.insertEvent(client, input, receiptId, 1, "accepted", {

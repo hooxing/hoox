@@ -2356,6 +2356,34 @@ describe("Fastify API 契约", () => {
     }
   });
 
+  it("用户端搜索按当前用户限频并返回 Retry-After", async () => {
+    const base = fixture();
+    const search = vi.fn(async () => ({ items: [], hasMore: false }));
+    const app = createApiApp({ ...base.dependencies, threadSearch: { search } }, { logger: false });
+    openApps.push(base.app, app);
+    const send = (token: string) =>
+      app.inject({
+        method: "POST",
+        url: "/v1/user-app/threads/search",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { q: "  窗口  " },
+      });
+    for (let count = 0; count < 120; count += 1) {
+      expect((await send("token-a")).statusCode).toBe(200);
+    }
+    const limited = await send("token-a");
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["retry-after"]).toMatch(/^\d+$/u);
+    expect(limited.json().error.code).toBe("RATE_LIMITED");
+    expect(search).toHaveBeenCalledTimes(120);
+    expect(search).toHaveBeenLastCalledWith(
+      { tenantId: "tenant_owner_a", userId: "user_owner_a" },
+      "窗口",
+      20,
+    );
+    expect((await send("token-b")).statusCode).toBe(200);
+  });
+
   it("公开品牌不依赖独立功能读取，也不回显功能开关", async () => {
     const readUserAppFeaturePolicy = vi.fn(async () => {
       throw new PersistenceError("UNAVAILABLE", "功能策略暂不可用");

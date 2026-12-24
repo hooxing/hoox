@@ -108,9 +108,14 @@ function applyLocale(next: UiLocale, manual = false) {
   documentRoot.lang = locale;
   for (const update of bindings) update();
   for (const group of switches) {
-    for (const option of group.querySelectorAll("button")) {
-      option.setAttribute("aria-pressed", String(option.lang === locale));
+    const name = locale === "en" ? "English" : "中文";
+    for (const option of group.querySelectorAll('[role="menuitemradio"]')) {
+      option.setAttribute("aria-checked", String(option.getAttribute("lang") === locale));
     }
+    group.querySelector(".landing-language-current")!.textContent = name;
+    group
+      .querySelector(".landing-language-trigger")!
+      .setAttribute("aria-label", `${tr("语言")}${locale === "en" ? ": " : "："}${name}`);
   }
   updateMetadata();
   for (const listener of listeners) listener();
@@ -118,25 +123,52 @@ function applyLocale(next: UiLocale, manual = false) {
 }
 
 for (const group of switches) {
-  const options = [...group.querySelectorAll("button")];
-  options.forEach((button, index) => {
-    button.addEventListener("click", () =>
-      applyLocale(button.lang === "en" ? "en" : "zh-CN", true),
-    );
-    button.addEventListener("keydown", (event) => {
-      const indexByKey: Readonly<Record<string, number>> = {
-        ArrowRight: 1 - index,
-        ArrowDown: 1 - index,
-        ArrowLeft: 1 - index,
-        ArrowUp: 1 - index,
-        Home: 0,
-        End: 1,
-      };
-      const target = indexByKey[event.key];
-      if (target === undefined) return;
+  const trigger = group.querySelector<HTMLButtonElement>(".landing-language-trigger")!;
+  const menu = group.querySelector<HTMLElement>('[role="menu"]')!;
+  const options = [...menu.querySelectorAll("button")];
+  const open = () => {
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    options.find((option) => option.lang === locale)?.focus({ preventScroll: true });
+  };
+  const close = () => {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+  const dismiss = () => {
+    trigger.focus({ preventScroll: true });
+    close();
+  };
+  trigger.addEventListener("click", () => (menu.hidden ? open() : dismiss()));
+  trigger.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    open();
+  });
+  menu.addEventListener("keydown", (event) => {
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    const target = {
+      ArrowDown: (index + 1) % options.length,
+      ArrowUp: (index + options.length - 1) % options.length,
+      Home: 0,
+      End: options.length - 1,
+    }[event.key];
+    if (target !== undefined) {
       event.preventDefault();
       options[target]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+    } else if (event.key === "Tab") dismiss();
+  });
+  for (const option of options) {
+    option.addEventListener("click", () => {
+      dismiss();
+      applyLocale(option.lang === "en" ? "en" : "zh-CN", true);
     });
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (!group.contains(event.target as Node)) close();
   });
 }
 

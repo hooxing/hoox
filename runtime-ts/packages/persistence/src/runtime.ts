@@ -45,6 +45,7 @@ import { PgTeamInvitationMailOutbox } from "./pg-team-invitation-mail-outbox.js"
 import { PgTeamLinkInvitationRepository } from "./pg-team-link-invitations.js";
 import { PgThreadCreation } from "./pg-thread-creation.js";
 import { PgThreadInputRouting } from "./pg-thread-input.js";
+import { PgThreadSearchRepository } from "./pg-thread-search.js";
 import {
   PgTeamRuntimeAccess,
   readUserAppFeatures,
@@ -97,6 +98,7 @@ export interface ApiPersistenceRuntime {
   readonly threadForks: PgThreadForkRepository;
   readonly runDispatchCreation: PgRunDispatchCreation;
   readonly threadInputs: PgThreadInputRouting;
+  readonly threadSearch: PgThreadSearchRepository;
   readonly experience: RunExperienceReadPort;
   readonly modelWireTraces: ModelWireTraceReadPort;
   readonly blobLifecycle: PgBlobLifecycleRepository;
@@ -133,6 +135,14 @@ export function createApiPersistenceRuntime(
   );
   const teamCoordinatorPool =
     options.teamCoordinator === undefined ? undefined : createPostgresPool(options.teamCoordinator);
+  const teamServices =
+    teamCoordinatorPool === undefined
+      ? undefined
+      : {
+          teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool),
+          teamInvitations: new PgTeamLinkInvitationRepository(teamCoordinatorPool),
+          teamInvitationMailOutbox: new PgTeamInvitationMailOutbox(teamCoordinatorPool),
+        };
   return Object.freeze({
     repositories: new PgCoreRepositories(pool),
     teamRuntimeAccess: new PgTeamRuntimeAccess(pool),
@@ -154,14 +164,9 @@ export function createApiPersistenceRuntime(
     archiveThread: new PgArchiveThreadCommand(pool),
     renamePersonalThread: new PgRenamePersonalThreadCommand(pool),
     threadCreation: new PgThreadCreation(pool),
-    ...(teamCoordinatorPool === undefined
-      ? {}
-      : {
-          teamCollaboration: new PgTeamCollaborationRepository(teamCoordinatorPool),
-          teamInvitations: new PgTeamLinkInvitationRepository(teamCoordinatorPool),
-          teamInvitationMailOutbox: new PgTeamInvitationMailOutbox(teamCoordinatorPool),
-        }),
+    ...teamServices,
     threadForks: new PgThreadForkRepository(pool),
+    threadSearch: new PgThreadSearchRepository(pool, teamServices?.teamCollaboration),
     runDispatchCreation: new PgRunDispatchCreation(pool, {
       historyTitleGenerationEnabled: options.historyTitleGenerationEnabled ?? false,
     }),

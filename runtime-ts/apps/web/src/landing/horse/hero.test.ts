@@ -182,7 +182,7 @@ it("够播完才起跑，首帧画好才显示画布，跑完停在画布上并�
   await run(1000);
   expect(film.draw).toHaveBeenCalledTimes(draws);
 
-  query<HTMLButtonElement>('.landing-language button[lang="en"]').click();
+  query<HTMLButtonElement>('.landing-language [role="menu"] button[lang="en"]').click();
   expect(label()).toBe("Play animation");
   expect(query(".horse").getAttribute("aria-label")).toContain("mechanical warhorse");
   button().click();

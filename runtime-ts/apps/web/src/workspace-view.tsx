@@ -1,8 +1,7 @@
-import { publicSiteHref } from "./site-route.js";
-import { zh, type Translate, useWorkspaceCopy, type MessageKey } from "./i18n/copy.js";
-import type { UiLocale } from "@hoox/ui-theme/locale";
 import { filePreviewKind, readFileReferences } from "@hoox/protocol/file-references";
 import { MAX_ATTACHMENTS_PER_INPUT, MAX_RESOURCE_UPLOAD_BYTES } from "@hoox/protocol/upload-limits";
+import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
+import type { UiLocale } from "@hoox/ui-theme/locale";
 import {
   Check,
   ChevronDown,
@@ -51,7 +50,6 @@ import {
   type ThreadContextMessage,
 } from "./api.js";
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
-import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import {
   buildConversationBlocks,
   buildConversationSections,
@@ -62,7 +60,9 @@ import {
 } from "./event-view.js";
 import { MessageFileReferences } from "./file-reference-view.js";
 import { FileTypeIcon } from "./file-type-icon.js";
+import { type MessageKey, type Translate, useWorkspaceCopy, zh } from "./i18n/copy.js";
 import { AssistantMarkdown, AssistantMessage, ReplyAvatar } from "./markdown-view.js";
+import { publicSiteHref } from "./site-route.js";
 
 /** 追加时只折叠新事件；补页、Attempt 切换或已有事件替换时才重建投影。 */
 function useConversationBlocks(events: readonly RunEvent[]) {
@@ -1118,7 +1118,12 @@ function UserRequestMessage({
   loadAttachmentUrl,
   pendingInput,
   mergedIntoTask = false,
+  sequence,
+  marked = false,
 }: {
+  readonly sequence?: number;
+  /** 搜索直达的目标：短暂标出，并展开折叠内容。 */
+  readonly marked?: boolean;
   readonly mergedIntoTask?: boolean;
   readonly text: string;
   readonly attachments?: readonly ThreadContextAttachment[];
@@ -1146,9 +1151,16 @@ function UserRequestMessage({
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (marked) setExpanded(true);
+  }, [marked]);
+
   const collapsed = isOverflowing && !expanded;
   return (
-    <article className={`message user-request${pendingInput === undefined ? "" : " is-pending"}`}>
+    <article
+      className={`message user-request${pendingInput === undefined ? "" : " is-pending"}${marked ? " is-marked" : ""}`}
+      {...(sequence === undefined ? {} : { "data-context-sequence": sequence, tabIndex: -1 })}
+    >
       {attachments.length > 0 && (
         <ul className="user-request-attachments" aria-label={t("messageAttachments")}>
           {attachments.map((attachment) => (
@@ -1207,7 +1219,9 @@ export function ThreadTranscript({
   artifactsByRun = {},
   onPreviewArtifact,
   onDownloadArtifact,
+  markedSequence,
 }: {
+  readonly markedSequence?: number | undefined;
   readonly messages: readonly ThreadContextMessage[];
   readonly pendingInputs?: readonly PendingThreadInputView[];
   readonly currentRun?: Run;
@@ -1272,6 +1286,8 @@ export function ThreadTranscript({
       <UserRequestMessage
         text={item.message.text}
         mergedIntoTask={mergedSequences.has(item.message.sequence)}
+        sequence={item.message.sequence}
+        marked={item.message.sequence === markedSequence}
         {...(item.message.attachments === undefined
           ? {}
           : { attachments: item.message.attachments })}

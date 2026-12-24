@@ -1,12 +1,14 @@
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { legacy, useAdminCopy } from "./i18n/copy.js";
-import { AdminApiError } from "./api.js";
+import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
 import { LanguageSwitch } from "@hoox/ui-theme/locale";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { HOOX_APP_ICON_PATH } from "./brand.js";
-import { useBranding, BrandLogo } from "@hoox/ui-theme/branding";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
+import { useAdminTheme } from "./admin-theme.js";
+import { AdminApiError } from "./api.js";
+import { HOOX_APP_ICON_PATH } from "./brand.js";
+import { legacy, useAdminCopy } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { adminBasePath, publicSiteHref } from "./site-route.js";
+import { ThemeToggle } from "./theme-toggle.js";
 
 type InstallationStatus = { initialized: boolean; setupTokenRequired: boolean };
 
@@ -29,6 +31,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const payload = (await response.json()) as { data: T };
   return payload.data;
+}
+
+// 只在未登录页面挂载：进入后台后主题状态由 App 独自持有。
+function AccessSwitch() {
+  const theme = useAdminTheme();
+  return (
+    <LanguageSwitch
+      leading={<ThemeToggle preference={theme.preference} onChoose={theme.choose} />}
+    />
+  );
 }
 
 export function AdminAccessGate({ children }: { readonly children: ReactNode }) {
@@ -81,7 +93,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
       <main className="installation-page">
         <section className="installation-card" aria-labelledby="installation-title">
           <div className="installation-topbar installation-topbar--end">
-            <LanguageSwitch />
+            <AccessSwitch />
           </div>
           <h1 id="installation-title">
             {error ? t("serviceUnreachableTitle") : t("connectingService")}
@@ -150,7 +162,7 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
             <BrandLogo src={HOOX_APP_ICON_PATH} showName={false} alt="" />
             <span>{branding.productName}</span>
           </a>
-          <LanguageSwitch />
+          <AccessSwitch />
         </div>
         <p className="installation-eyebrow">
           {status.initialized ? t("adminConsole") : t("setupStep1")}

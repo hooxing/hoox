@@ -26,6 +26,7 @@ export * from "./skill.js";
 export * from "./skill-admin.js";
 export * from "./team.js";
 export * from "./team-invitation.js";
+export * from "./thread-search.js";
 export * from "./tool-configuration.js";
 export * from "./user-app.js";
 export * from "./web-tools.js";

@@ -38,6 +38,7 @@ export function createRequestAuthentication(
   >,
 ): {
   authenticate: AuthenticateRequest;
+  authenticateDefaultTenant: AuthenticateRequest;
   identifyHuman: IdentifyHumanRequest;
   authenticateSelectedTenant: AuthenticateSelectedTenant;
   authenticateRunEventPage: AuthenticateRunEventPage;
@@ -57,30 +58,27 @@ export function createRequestAuthentication(
     }
     return auth;
   };
-  const authenticate = async (request: FastifyRequest, requiredScope?: ApiKeyScope) =>
-    enforceCredentialBoundary(
-      await service.authenticate(
-        authorization(request),
-        requestId(request),
-        tenantSelector(request),
-        { endUserId: endUserId(request), requiredScope },
-      ),
-      requiredScope,
-    );
-  const authenticateSelectedTenant = async (
+  const authenticateInTenant = async (
     request: FastifyRequest,
-    selectedTenantId: string,
+    tenant: TenantSelector | undefined,
     requiredScope?: ApiKeyScope,
   ) =>
     enforceCredentialBoundary(
-      await service.authenticate(
-        authorization(request),
-        requestId(request),
-        { kind: "selected", value: selectedTenantId },
-        { endUserId: endUserId(request), requiredScope },
-      ),
+      await service.authenticate(authorization(request), requestId(request), tenant, {
+        endUserId: endUserId(request),
+        requiredScope,
+      }),
       requiredScope,
     );
+  const authenticate: AuthenticateRequest = (request, requiredScope) =>
+    authenticateInTenant(request, tenantSelector(request), requiredScope);
+  const authenticateDefaultTenant: AuthenticateRequest = (request, requiredScope) =>
+    authenticateInTenant(request, undefined, requiredScope);
+  const authenticateSelectedTenant: AuthenticateSelectedTenant = (
+    request,
+    selectedTenantId,
+    requiredScope,
+  ) => authenticateInTenant(request, { kind: "selected", value: selectedTenantId }, requiredScope);
   const identifyHuman: IdentifyHumanRequest = (request) =>
     service.identifyHuman(authorization(request), requestId(request));
   const authenticateRunEventPage: AuthenticateRunEventPage = (request) =>
@@ -100,6 +98,7 @@ export function createRequestAuthentication(
     );
   return {
     authenticate,
+    authenticateDefaultTenant,
     authenticateSelectedTenant,
     authenticateRunEventPage,
     tryAuthenticateExistingRunEventEndUser,

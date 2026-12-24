@@ -28,6 +28,21 @@ function mount(element: React.ReactNode) {
   return { container, root };
 }
 
+// 紧凑形态先打开菜单再选；返回值便于断言勾选状态。
+function openMenu(container: Element) {
+  const trigger = container.querySelector<HTMLButtonElement>(".ui-language-trigger")!;
+  if (trigger.getAttribute("aria-expanded") !== "true") act(() => trigger.click());
+  const item = (lang: UiLocale) =>
+    container.querySelector<HTMLButtonElement>(`[role="menuitemradio"][lang="${lang}"]`)!;
+  return { trigger, zh: item("zh-CN"), en: item("en") };
+}
+
+function press(target: Element, key: string) {
+  act(() => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+}
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.localStorage.clear();
@@ -110,25 +125,21 @@ describe("UiLocaleProvider 系统默认语言与持久化", () => {
       </UiLocaleProvider>,
     );
 
-    const buttons = first.container.querySelectorAll<HTMLButtonElement>(
-      ".ui-language-switch-option",
-    );
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]?.textContent).toBe("中文");
-    expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
-    expect(buttons[1]?.textContent).toBe("EN");
-    expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+    let menu = openMenu(first.container);
+    expect(menu.zh.textContent).toBe("中文");
+    expect(menu.zh.getAttribute("aria-checked")).toBe("false");
+    expect(menu.en.textContent).toBe("English");
+    expect(menu.en.getAttribute("aria-checked")).toBe("true");
 
-    // 点击已选中项不触发写入存储。
-    act(() => buttons[1]?.click());
+    // 选择已选中项不写入存储。
+    act(() => menu.en.click());
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
 
     // 手动切换到中文后写入存储。
-    act(() => buttons[0]?.click());
+    const { zh: zhItem } = openMenu(first.container);
+    act(() => zhItem.click());
     expect(window.localStorage.getItem(STORAGE_KEY)).toBe("zh-CN");
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
-    expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
 
     // 即使系统首选语言仍是英文，重新挂载后也以手动选择为准。
     const second = mount(
@@ -136,11 +147,9 @@ describe("UiLocaleProvider 系统默认语言与持久化", () => {
         <LanguageSwitch />
       </UiLocaleProvider>,
     );
-    const reloadedButtons = second.container.querySelectorAll<HTMLButtonElement>(
-      ".ui-language-switch-option",
-    );
-    expect(reloadedButtons[0]?.getAttribute("aria-pressed")).toBe("true");
-    expect(reloadedButtons[1]?.getAttribute("aria-pressed")).toBe("false");
+    menu = openMenu(second.container);
+    expect(menu.zh.getAttribute("aria-checked")).toBe("true");
+    expect(menu.en.getAttribute("aria-checked")).toBe("false");
   });
 
   it("localStorage 不可用时仍可在当前会话中切换语言", () => {
@@ -157,12 +166,9 @@ describe("UiLocaleProvider 系统默认语言与持久化", () => {
         <LanguageSwitch />
       </UiLocaleProvider>,
     );
-    const enButton = container.querySelector<HTMLButtonElement>(
-      '.ui-language-switch-option[lang="en"]',
-    );
-    expect(enButton?.getAttribute("aria-pressed")).toBe("false");
-    act(() => enButton?.click());
-    expect(enButton?.getAttribute("aria-pressed")).toBe("true");
+    const { en: enItem } = openMenu(container);
+    act(() => enItem.click());
+    expect(openMenu(container).en.getAttribute("aria-checked")).toBe("true");
     expect(document.documentElement.lang).toBe("en");
   });
 });
@@ -208,22 +214,43 @@ describe("LanguageSwitch 共享切换组件", () => {
     expect(zhButton?.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("紧凑形态提供可读分组名称并保持默认零参数用法兼容", () => {
+  it("紧凑形态的按钮名称带当前语言，菜单支持键盘操作并在关闭后归还焦点", () => {
     setNavigatorLanguages(["en-US"], "en-US");
     const { container } = mount(
       <UiLocaleProvider>
-        <LanguageSwitch />
+        <LanguageSwitch leading={<button type="button">theme</button>} />
       </UiLocaleProvider>,
     );
 
-    const group = container.querySelector('[role="group"]');
-    expect(group?.getAttribute("aria-label")).toBe("Language");
-    expect(container.querySelector(".ui-language-switch-label")).toBeNull();
+    const capsule = container.querySelector(".ui-switch-capsule");
+    expect(capsule?.firstElementChild?.textContent).toBe("theme");
+    const trigger = container.querySelector<HTMLButtonElement>(".ui-language-trigger")!;
+    expect(trigger.getAttribute("aria-label")).toBe("Language: English");
+    expect(container.querySelector('[role="menu"]')).toBeNull();
 
-    const zhButton = container.querySelector<HTMLButtonElement>(
-      '.ui-language-switch-option[lang="zh-CN"]',
-    );
-    act(() => zhButton?.click());
-    expect(group?.getAttribute("aria-label")).toBe("语言");
+    press(trigger, "ArrowDown");
+    const { zh, en } = openMenu(container);
+    expect(document.activeElement).toBe(en);
+    press(en, "ArrowDown");
+    expect(document.activeElement).toBe(zh);
+    press(zh, "End");
+    expect(document.activeElement).toBe(en);
+    press(en, "Escape");
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    press(openMenu(container).en, "Tab");
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+
+    openMenu(container);
+    act(() => {
+      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+
+    const { zh: zhItem } = openMenu(container);
+    act(() => zhItem.click());
+    expect(trigger.getAttribute("aria-label")).toBe("语言：中文");
+    expect(document.activeElement).toBe(trigger);
   });
 });

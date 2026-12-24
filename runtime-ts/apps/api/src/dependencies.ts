@@ -3,6 +3,7 @@ import type { InstallationRepository } from "@hoox/identity";
 import type { BlobStore } from "@hoox/persistence/blob";
 import type {
   AgentDefinitionRepositoryPort,
+  ApiPersistenceRuntime,
   CoreRepositories,
   PersonalizationSettingsPort,
   PgApiKeyRepository,
@@ -88,6 +89,7 @@ export interface ApiDependencies {
   readonly blobs?: BlobStore;
   readonly downloadBlobsByHost?: (host: string | undefined) => BlobStore | undefined;
   readonly threadContext?: ThreadContextReadPort;
+  readonly threadSearch?: Pick<ApiPersistenceRuntime["threadSearch"], "search">;
   readonly threadContinuity?: ThreadContinuityReadPort;
   readonly teamCollaboration?: TeamCollaborationPort;
   readonly teamInvitations?: TeamInvitationPort;

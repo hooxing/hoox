@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { chooseTheme } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
 
@@ -334,17 +335,16 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   }
   const create = page.getByRole("button", { name: "新建 Agent" });
   for (const theme of ["dark", "light"]) {
-    await page.getByRole("combobox", { name: "外观" }).selectOption(theme);
+    await chooseTheme(page, theme);
     await expect(create).toHaveCSS("background-color", "rgb(23, 107, 77)");
     await expect(create).toHaveCSS("color", "rgb(255, 255, 255)");
   }
-  const appearance = page.getByRole("combobox", { name: "外观" });
-  await appearance.selectOption("system");
+  await chooseTheme(page, "system");
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
   }
-  await appearance.selectOption("light");
+  await chooseTheme(page, "light");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await saveScreenshot(page, info, "01-list-revoked.png");

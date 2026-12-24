@@ -33,7 +33,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,11 +56,9 @@ import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import {
   type AdminThemeMode,
   adminBrandColors,
-  applyAdminThemeMode,
   buildAntdThemeConfig,
-  readThemePreference,
   type ThemePreference,
-  writeAdminThemeMode,
+  useAdminTheme,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
@@ -104,6 +101,7 @@ import { PlatformBuildInfo } from "./platform-build-info.js";
 import { PlaygroundPage } from "./playground.js";
 import { RunExplorerDetail, RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
+import { writeRunFilterParams } from "./run-explorer-url.js";
 import { defaultRunScreeningApi, type RunScreeningApiContract } from "./run-screening-api.js";
 import { RunScreeningDetailPage, RunScreeningListPage } from "./run-screening-pages.js";
 import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
@@ -116,6 +114,7 @@ import {
   skillMetadataLabels,
 } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
+import { ThemeToggle } from "./theme-toggle.js";
 import {
   createDegradedUserAppSettings,
   type UpdateUserAppSettingsInput,
@@ -1572,15 +1571,35 @@ function RunExplorerListRoute({
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const writtenSearch = useRef(search);
+  const [visit, setVisit] = useState(0);
+  // 网址被别处改动（例如点侧栏回到无条件的列表）时重建页面，让表单与网址一致。
+  useEffect(() => {
+    if (search === writtenSearch.current) return;
+    writtenSearch.current = search;
+    setVisit((current) => current + 1);
+  }, [search]);
   return (
     <RunExplorerList
+      key={visit}
+      initialSearch={search}
+      onFiltersApplied={(filters, range) => {
+        const next = writeRunFilterParams(search, filters, range);
+        writtenSearch.current = next;
+        setSearchParams(new URLSearchParams(next), { replace: true });
+      }}
       api={api}
       agentApi={agentApi}
       screeningApi={screeningApi}
       evaluationApi={evaluationApi}
       {...(tenantApi === undefined ? {} : { tenantApi })}
       onOpen={(run) =>
-        navigate(`/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}`)
+        // 详情网址带着列表条件，返回时原样带回。
+        navigate(
+          `/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}${search}`,
+        )
       }
       onOpenScreening={() => navigate("/evaluations/screening")}
       onOpenGroup={(groupId) =>
@@ -1608,6 +1627,7 @@ function RunExplorerDetailRoute({
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
+  const { search } = useLocation();
   const { tenantId, runId } = useParams();
   if (tenantId === undefined || runId === undefined) return <Navigate to="/runs" replace />;
   return (
@@ -1619,7 +1639,7 @@ function RunExplorerDetailRoute({
       evaluationApi={evaluationApi}
       tenantId={tenantId}
       runId={runId}
-      onBack={() => navigate("/runs")}
+      onBack={() => navigate(`/runs${search}`)}
       onOpenAgent={(definitionId, revisionId) => {
         const query = new URLSearchParams();
         if (revisionId) {
@@ -2115,19 +2135,9 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <div className="platform-language-control">
-              <LanguageSwitch />
-            </div>
-            <select
-              className="platform-theme-toggle"
-              aria-label={t("appearance")}
-              value={themePreference}
-              onChange={(event) => onChooseTheme(event.target.value as ThemePreference)}
-            >
-              <option value="system">{t("themeSystem")}</option>
-              <option value="light">{t("themeLight")}</option>
-              <option value="dark">{t("themeDark")}</option>
-            </select>
+            <LanguageSwitch
+              leading={<ThemeToggle preference={themePreference} onChoose={onChooseTheme} />}
+            />
             {showcase ? (
               showcase.headerActions
             ) : userAppEnabled ? (
@@ -2527,25 +2537,7 @@ export function App({
 }) {
   const { t, locale } = useAdminCopy();
   const { configuration: branding } = useBranding();
-  const [themePreference, setThemePreference] = useState(readThemePreference);
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false,
-  );
-  useEffect(() => {
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!media) return;
-    const update = () => setSystemDark(media.matches);
-    media.addEventListener?.("change", update);
-    update();
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  const themeMode =
-    themePreference === "system" ? (systemDark ? "dark" : "light") : themePreference;
-  useLayoutEffect(() => applyAdminThemeMode(themeMode), [themeMode]);
-  function chooseTheme(choice: ThemePreference) {
-    writeAdminThemeMode(choice);
-    setThemePreference(choice);
-  }
+  const { preference: themePreference, mode: themeMode, choose: chooseTheme } = useAdminTheme();
   useEffect(() => {
     if (!branding.primaryColor) return;
     const colors = adminBrandColors(branding.primaryColor);

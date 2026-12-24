@@ -34,6 +34,7 @@ import { registerRunFeedbackRoutes } from "./routes/run-feedback.js";
 import { registerSkillRoutes } from "./routes/skills.js";
 import { registerTeamInvitationRoutes } from "./routes/team-invitations.js";
 import { registerTeamRoutes } from "./routes/teams.js";
+import { registerThreadSearchRoute } from "./routes/thread-search.js";
 import { registerThreadAndRunRoutes } from "./routes/threads-and-runs.js";
 import { ApiFailure, ApiService } from "./service.js";
 
@@ -148,6 +149,7 @@ export function createApiApp(
   });
   const {
     authenticate,
+    authenticateDefaultTenant,
     authenticateSelectedTenant,
     authenticateRunEventPage,
     tryAuthenticateExistingRunEventEndUser,
@@ -173,6 +175,7 @@ export function createApiApp(
     authenticateSelectedTenant,
   );
   registerTeamRoutes(app, normalizedDependencies, authenticate, identifyHuman);
+  registerThreadSearchRoute(app, normalizedDependencies.threadSearch, authenticateDefaultTenant);
   registerTeamInvitationRoutes(
     app,
     normalizedDependencies.teamInvitations,

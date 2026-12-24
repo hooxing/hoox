@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { chooseLanguage } from "./header-controls.js";
 
 const origin = "http://127.0.0.1:4190";
 const base = `${origin}/admin-demo`;
@@ -156,7 +157,7 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await page.goto(`${base}/settings?lang=zh-CN`);
   await expect(page.locator(".sample-unavailable")).toBeVisible();
 
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await chooseLanguage(page, "English");
   await expect(page).toHaveURL(/lang=en/u);
   await expect(page.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/en/");
   await expectIsolated(page);
@@ -380,6 +381,43 @@ test("版本原因与重复采样使用示例数据", async ({ page }) => {
   await expect(content.getByText("采样通过率 100.0% · 已判定 3/3 次").first()).toBeVisible();
   await expectIsolated(page);
   expect(observed).toEqual({ requests: [], errors: [] });
+});
+
+test("手机尺寸下示例后台保留主题按钮，点击区域不低于 40px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/?lang=zh-CN`);
+  const toggle = page.getByRole("button", { name: "切换主题，当前：跟随系统" });
+  const language = page.getByRole("button", { name: "语言：中文" });
+  for (const button of [toggle, language]) {
+    const box = (await button.boundingBox())!;
+    // 可点区域超出可见按钮：上下各多 3px 处仍应命中按钮本身。
+    for (const y of [box.y - 3, box.y + box.height + 3]) {
+      expect(
+        await button.evaluate(
+          (element, point) => element.contains(document.elementFromPoint(point.x, point.y)),
+          { x: box.x + box.width / 2, y },
+        ),
+      ).toBe(true);
+    }
+  }
+  await language.click();
+  const menu = (await page.locator(".ui-switch-menu").boundingBox())!;
+  expect(menu.x).toBeGreaterThanOrEqual(0);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(390);
+  // 菜单项两端都要能点到，不能被侧栏盖住。
+  for (const item of await page.getByRole("menuitemradio").all()) {
+    expect(
+      await item.evaluate((element) => {
+        const { left, right, top, height } = element.getBoundingClientRect();
+        return [left + 2, right - 2].every((x) =>
+          element.contains(document.elementFromPoint(x, top + height / 2)),
+        );
+      }),
+    ).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await toggle.click();
+  await expect(page.locator(".platform-theme-toggle")).toHaveAttribute("data-preference", "light");
 });
 
 test("手机尺寸下示例后台不横向溢出", async ({ page }) => {

@@ -285,12 +285,16 @@ const sharedCredentialBinding = "run-screening:platform";
 const batchLimitMessage = `单批最多 ${screeningMaximumBatchSize} 条。请缩小时间范围，分几批筛查。`;
 const decisionInitialBackoffMs = 15_000;
 const suspicious = `(run.status='failed' OR feedback.run_id IS NOT NULL OR COALESCE(directory.failed_tool_calls,0)>0 OR COALESCE(directory.error_count,0)>0)`;
+/**
+ * 目录视图带 security_barrier，关联列上的条件推不进视图；必须用 $1 常量限定租户，
+ * 否则每个空间的候选查询都要先算出全部空间的运行目录，耗时随“空间数 × 总运行数”增长。
+ */
 function candidates(cliRunAccess?: CliRunAccess) {
   return `WITH matches AS MATERIALIZED (SELECT run.* ${matchRuns}
     ${cliRunAccessPredicate(cliRunAccess, "run.tenant_id", "run.run_id")})
   SELECT run.run_id, run.created_at, run.agent_definition_id, ${suspicious} AS suspicious FROM matches run
     LEFT JOIN admin_run_screening_negative_feedback feedback USING (tenant_id,run_id)
-    LEFT JOIN admin_run_directory directory USING (tenant_id,run_id)`;
+    LEFT JOIN admin_run_directory directory ON directory.tenant_id=$1 AND directory.run_id=run.run_id`;
 }
 
 const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancelled',

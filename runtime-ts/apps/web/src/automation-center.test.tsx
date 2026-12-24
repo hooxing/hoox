@@ -103,7 +103,7 @@ describe("定时任务中心", () => {
     ).toEqual(["已启用", "运行中", "已完成"]);
   });
 
-  it("同名同时间任务仍可用完整标识区分，选项绑定所选任务", async () => {
+  it("同名同时间任务以序号区分而不显示内部 ID，选项绑定所选任务", async () => {
     await act(async () =>
       root.render(
         <AutomationCenterDialog
@@ -121,10 +121,35 @@ describe("定时任务中心", () => {
     const select = container.querySelector<HTMLSelectElement>("select");
     const options = [...(select?.options ?? [])].slice(1);
     expect(options.map((option) => option.textContent)).toEqual([
-      expect.stringContaining("thread_1"),
-      expect.stringContaining("thread_2"),
+      expect.not.stringContaining("thread_"),
+      expect.stringMatching(/日报任务 \(2\)$/u),
     ]);
     expect(select?.value).toBe("thread_2");
+  });
+
+  it("卡片写明执行对话、带时区的时间，并能打开查看结果", async () => {
+    const onOpenThread = vi.fn();
+    await act(async () =>
+      root.render(
+        <AutomationCenterDialog
+          api={{
+            listScheduledTasks: async () => [{ ...task, nextRunAt: "2026-12-24T02:02:00.000Z" }],
+            createScheduledTask: vi.fn(),
+            updateScheduledTask: vi.fn(),
+          }}
+          threads={[thread]}
+          onClose={vi.fn()}
+          onOpenThread={onOpenThread}
+        />,
+      ),
+    );
+    const card = container.querySelector(".automation-card");
+    expect(card?.textContent).toContain(`执行对话：${thread.title}`);
+    expect(card?.textContent).toMatch(/2026年12月2\d日.*(GMT|UTC|[A-Z]{3})/u);
+    await act(async () =>
+      card?.querySelector<HTMLButtonElement>(".automation-open-thread")?.click(),
+    );
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(thread.id);
   });
 
   it("创建时把本地时间转换为 ISO 并绑定目标 Thread", async () => {

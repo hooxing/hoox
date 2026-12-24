@@ -3438,6 +3438,11 @@ small {
   flex: 1;
   overflow: hidden;
 }
+/* 长文件名不能把整栏撑出视口，否则「下载」「添加」会落到屏幕外。 */
+.cloud-drive-content > * {
+  width: 100%;
+  min-width: 0;
+}
 .cloud-drive-search {
   margin-top: 14px;
 }
@@ -3548,9 +3553,7 @@ small {
 }
 .cloud-task-header strong,
 .cloud-file-meta strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: 13px;
 }
 .cloud-task-header small,
@@ -3577,6 +3580,7 @@ small {
 }
 .cloud-file-action {
   display: inline-flex;
+  flex-shrink: 0;
   min-height: 30px;
   align-items: center;
   justify-content: center;
@@ -4406,7 +4410,14 @@ small {
   align-items: center;
   gap: 9px;
 }
+.automation-card-title h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
 .automation-card-title span {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 2px 7px;
   border-radius: 999px;
   color: #296044;
@@ -4417,6 +4428,22 @@ small {
 .automation-card-title span[data-status="completed"] {
   color: #686862;
   background: #ededeb;
+}
+.automation-card > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.automation-open-thread {
+  margin-inline-start: 8px;
+  padding: 2px 0;
+  border: 0;
+  color: #296044;
+  background: transparent;
+  text-decoration: underline;
+}
+.automation-time-preview {
+  color: #787873;
+  font-weight: 400;
 }
 .automation-card-actions {
   display: flex;

@@ -3,6 +3,7 @@ import type { Link, PhrasingContent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { remarkCjkEmphasis } from "./remark-cjk-emphasis.js";
 
 // GFM autolink literal 只截断空白与部分 ASCII 标点，遇到中文/全角标点时会吞入后续文字。
 const CJK_PUNCTUATION_PATTERN =
@@ -158,7 +159,8 @@ export function remarkTrimCjkAutolinks() {
   };
 }
 
-const grammar = unified().use(remarkParse).use(remarkGfm);
+// CommonMark 的定界规则会让紧贴中文标点的 ** 失效；流式与整段渲染必须用同一套扩展。
+const grammar = unified().use(remarkParse).use(remarkGfm).use(remarkCjkEmphasis);
 export function parseMarkdown(text: string): Root {
   const tree = grammar.parse(text);
   visitAndTrimAutolinks(tree);

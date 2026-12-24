@@ -238,7 +238,6 @@ describe("滚动行文字", () => {
   it.each([
     [decided, "en"],
     ["The user wants a formal notice.", "en"],
-    ["Let me check 市人民政府办公室 format first.", "en"],
     ["需要按党政机关公文格式排版。", "zh-CN"],
     ["我用 Word 导出 PDF。", "zh-CN"],
     ["发文单位写“Municipal Government Office”。", "zh-CN"],
@@ -247,6 +246,38 @@ describe("滚动行文字", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       expect(latestSentence(sentence, locale)).toBe(locale === language ? sentence : undefined);
     }
+  });
+
+  // 取自合成任务里实际进过滚动行的句子。
+  it.each([
+    "Yes, 除夕 2027-02-05.",
+    "The 值班 covers 节假日期间 generally.",
+    "Per rule 5, 缺项一律标【待补充：具体项】并附核对清单.",
+    "Or safer: omit 版头 entirely and note that 版头（发文机关标志、发文字号）待补充.",
+    "发文机关标志 is essential (居中, red, 小标宋, 推荐红色).",
+    "Issuing unit: 市政务服务管理办公室",
+    "Also 待补充.",
+    "Mark 【待补充：报送方式（邮箱/传真/系统）】?",
+    "Let me check 市人民政府办公室 format first.",
+    "Line1: 关于召开2026年度政务服务",
+    "页码 evenAndOddHeaders：",
+    '" — conventionally written as "特此通知。',
+  ])("夹着另一种语言行文的句子两种界面都不显示：%s", (sentence) => {
+    expect(latestSentence(sentence, "zh-CN")).toBeUndefined();
+    expect(latestSentence(sentence, "en")).toBeUndefined();
+  });
+
+  it.each([
+    "二、保留应急窗口，强化节日值班。",
+    "页码用4号半角宋体阿拉伯数字，奇数页右空一字。",
+    "版头字号一般推荐 22pt，间距 15mm。",
+    "已对比 React 和 Vue 两种方案。",
+    "按 GB/T 9704 核对版式。",
+    "正在生成 Word 和 PDF 文件。",
+    "Word 文件已经生成。",
+  ])("缩写、产品名和计量单位不妨碍中文句显示：%s", (sentence) => {
+    expect(latestSentence(sentence, "zh-CN")).toBe(sentence);
+    expect(latestSentence(sentence, "en")).toBeUndefined();
   });
 
   it("正在思考又没有界面语言的句子时显示「正在思考」，不退回更早的步骤", () => {
@@ -269,10 +300,13 @@ describe("滚动行文字", () => {
     expect(line([delta(`${decided}\n`)], "en")).toBe(decided);
     expect(line([delta("需要按公文格式排版。")])).toBe("需要按公文格式排版。");
     expect(line([delta("需要按公文格式排版。")], "en")).toBe("Thinking");
-    // 紧挨着的一两句外文不打断当前句，连续三句后不再停在旧句子上。
+    // 紧挨着的几句外文不打断当前句，连续八句后不再停在旧句子上。
     const chinese = "需要按公文格式排版。\n";
     expect(line([delta(`${chinese}${decided}\n${decided}\n`)])).toBe("需要按公文格式排版。");
-    expect(line([delta(`${chinese}${`${decided}\n`.repeat(3)}`)])).toBe("正在思考");
+    expect(line([delta(`${chinese}${`${decided}\n`.repeat(8)}`)])).toBe("正在思考");
+    // 代码块没写完时不停在它之前的句子上，写完后照常取句子。
+    expect(line([delta(`${chinese}\`\`\`\nprint(1)\n`)])).toBe("正在思考");
+    expect(line([delta(`${chinese}\`\`\`\nprint(1)\n\`\`\`\n`)])).toBe("需要按公文格式排版。");
   });
 
   it("英文的中间说明在中文界面不进滚动行，节点和参数预览不受限制", () => {

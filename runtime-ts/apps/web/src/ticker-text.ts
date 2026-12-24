@@ -32,21 +32,42 @@ export function isSafeDisplayText(text: string): boolean {
 }
 
 // 成对引号和书名号里常是照抄的名称，不代表这句话用什么语言写。
-const quoted = /“[^”]*”|‘[^’]*’|"[^"]*"|「[^」]*」|『[^』]*』|《[^》]*》/gu;
+// 直引号要求内侧不挨空白：断句会把上一句的收尾引号留在句首，不能让它和下一个引号配成对。
+const quoted = /“[^”]*”|‘[^’]*’|"(?!\s)[^"]*(?<!\s)"|「[^」]*」|『[^』]*』|《[^》]*》/gu;
 
-/** 一个英文词大致抵两个汉字：汉字不少于英文词数两倍的算中文，其余含英文词的算英文。 */
+// 计量单位和办公软件名按名称看待，不算英文行文。
+const units = new Set(["mm", "cm", "km", "m", "pt", "px", "dpi", "kg", "g", "ms"]);
+const officeNames = new Set(["Word", "Excel"]);
+// 独立的英文词：带数字的代号（22pt、v2）和扩展名（.docx）不算。
+const englishWord = /(?<![A-Za-z0-9.])[A-Za-z]+(?:['’-][A-Za-z]+)*(?![A-Za-z0-9])/u;
+const lowercaseStart = /^[a-z]/u;
+// 只有首字母大写的词；全大写缩写和混合大小写的名称不算。
+const capitalizedWord = /^(?:[A-Z][a-z]+|[A-Z][a-z]*(?:['’-][a-z]+)+)$/u;
+// 句首不排除带数字的写法，“Line1:”这类标签同样算英文开头。
+const openingToken = /\p{Script=Han}|(?<![A-Za-z0-9.])[A-Za-z]+(?:['’-][A-Za-z]+)*/u;
+
+/** 中文句子里出现小写的英文词，或整句以英文词开头，多半是夹着术语的英文推理。 */
+function readsAsEnglish(text: string): boolean {
+  const words = text.match(new RegExp(englishWord.source, "gu")) ?? [];
+  if (words.some((word) => lowercaseStart.test(word) && !units.has(word))) return true;
+  const opening = openingToken.exec(text)?.[0] ?? "";
+  return capitalizedWord.test(opening) && !officeNames.has(opening);
+}
+
+/** 宁可少显示也不混语言：中文句要过上面的检查且汉字占多数，英文句不能带汉字。 */
 function sentenceLanguage(text: string): UiLocale | undefined {
   const bare = text.replace(quoted, " ");
   const framed = /[\p{Script=Han}A-Za-z]/u.test(bare) ? bare : text;
   const han = framed.match(/\p{Script=Han}/gu)?.length ?? 0;
   const words = framed.match(/[A-Za-z][A-Za-z'’-]*/gu)?.length ?? 0;
-  if (han === 0 && words === 0) return undefined;
-  return han >= words * 2 ? "zh-CN" : "en";
+  if (han === 0) return words === 0 ? undefined : "en";
+  // 一个英文词大致抵两个汉字。
+  return han >= words * 2 && !readsAsEnglish(framed) ? "zh-CN" : undefined;
 }
 
 const SENTENCE_TAIL = 2_000;
 // 连续这么多句都不是界面语言就不再往前找，避免停在很早以前的句子上。
-const LANGUAGE_LOOKBACK = 3;
+const LANGUAGE_LOOKBACK = 8;
 const SENTENCE_LIMIT = 120;
 // 中文句末标点直接断句；英文句点要求后面是空白，避免切开小数和文件扩展名。
 const sentenceBreak = /(?<=[。！？；])|(?<=[.!?])(?=\s)|\n+/u;
@@ -133,6 +154,12 @@ export function tickerText(
     const block = process[index];
     if (block === undefined) continue;
     if (block.type === "thinking" || block.type === "answer") {
+      // 思考里正在写代码块时没有新句子可取，不让代码块之前的话一直挂着。
+      const writingCode =
+        block.type === "thinking" &&
+        block.status === "running" &&
+        block.text.split("```").length % 2 === 0;
+      if (writingCode) return t("thinking");
       const sentence = latestSentence(block.text, locale);
       if (sentence !== undefined) return sentence;
       if (block.type === "thinking" && block.status === "running") return t("thinking");

@@ -158,7 +158,8 @@ export const en: Messages = {
     DOCUMENT_TOO_LARGE: "The configuration file is too large",
   },
   fieldRejected: "The value didn't pass validation",
-  otherFieldsRejected: "Other content didn't pass validation (check the YAML syntax and field names)",
+  otherFieldsRejected:
+    "Other content didn't pass validation (check the YAML syntax and field names)",
   configurationPath: "configuration",
   staleGeneration,
   staleGenerationHint: (serverMessage) =>

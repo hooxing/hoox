@@ -533,6 +533,65 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).toContain("当前内容版本 v9");
   });
 
+  it("用例列表与编辑器标明取反断言，改写取值后保留取反", async () => {
+    const data = evaluationRedesignFixtures.casesVisible.data;
+    const [first] = data.items;
+    if (!first || !("content" in first)) throw new Error("缺少用例夹具");
+    const updateCases = vi.fn<EvaluationRedesignApiContract["updateCases"]>(async () => ({
+      suiteId: "suite_refund",
+      contentVersion: data.contentVersion + 1,
+      changedCaseIds: [first.caseId],
+    }));
+    const listCases = vi.fn(async () => ({
+      ...data,
+      items: [
+        {
+          ...first,
+          content: {
+            ...first.content,
+            assertions: [{ kind: "text_contains" as const, value: "完美", negate: true }],
+          },
+        },
+      ],
+    }));
+    const root = render(
+      <MemoryRouter>
+        <EvaluationSuiteDetailPage
+          api={createRedesignApiFixture({ listCases, updateCases })}
+          agents={createAgentFixture()}
+          suiteId="suite_refund"
+          defaultTab="cases"
+          onBack={vi.fn()}
+          onOpenLaunch={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+
+    expect(root.textContent).toContain("不包含「完美」");
+    act(() => button(root, "编辑断言").click());
+    expect(root.textContent).toContain("回复不包含文本");
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="断言值"]');
+    if (!input) throw new Error("未找到断言值输入框");
+    enter(input, "完美无缺");
+    expect(root.textContent).toContain("不包含「完美无缺」");
+    act(() => button(root, "保存变更").click());
+    await settle();
+
+    expect(updateCases).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({
+        operations: [
+          expect.objectContaining({
+            changes: expect.objectContaining({
+              assertions: [{ kind: "text_contains", value: "完美无缺", negate: true }],
+            }),
+          }),
+        ],
+      }),
+    );
+  });
+
   it("支持 CSV/JSONL 导入校验与含附件导出显式确认", async () => {
     const exportCaseFile = vi
       .fn<EvaluationRedesignApiContract["exportCaseFile"]>()

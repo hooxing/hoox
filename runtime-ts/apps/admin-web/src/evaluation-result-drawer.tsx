@@ -19,7 +19,7 @@ import type {
   EvaluationTrajectoryP2Page,
 } from "./evaluation-redesign-api.js";
 import {
-  assertionKindLabels,
+  assertionKindLabel,
   assertionReasonCodeLabels,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
@@ -156,14 +156,7 @@ function FailedAssertionComparison({
 }) {
   const { t } = useAdminCopy();
   if (assertion.kind === "text_contains" || assertion.kind === "text_regex") {
-    const expectedText =
-      assertion.kind === "text_contains"
-        ? `${assertion.negate ? t("doesNotContain") : t("contains")}「${assertion.value}」`
-        : t(
-            "containsRegex",
-            assertion.negate ? t("doesNotMatch") : t("matches"),
-            assertion.pattern,
-          );
+    const expectedText = summarizeAssertion(assertion, t);
     const actualText = finalReply ?? t("noFinalReply");
     const missNote =
       assertion.kind === "text_contains"
@@ -198,9 +191,7 @@ function FailedAssertionComparison({
   }
 
   if (assertion.kind === "tool_called") {
-    const expectedText = assertion.negate
-      ? t("expectedToolNotCalled", assertion.toolName)
-      : t("expectedToolCalled", assertion.toolName);
+    const expectedText = summarizeAssertion(assertion, t);
     return (
       <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
         <div className="eval-diff-row">
@@ -729,7 +720,7 @@ export function EvaluationResultDrawer({
                             {outcomeLabels(t)[item.outcome]}
                           </Tag>
                           {snapshotAssertion && (
-                            <Tag>{assertionKindLabels(t)[snapshotAssertion.kind]}</Tag>
+                            <Tag>{assertionKindLabel(snapshotAssertion, t)}</Tag>
                           )}
                           {item.score !== undefined && (
                             <span className="eval-mono">{t("scoreN", item.score.toFixed(2))}</span>

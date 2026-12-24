@@ -683,6 +683,7 @@ export const zhCN = {
   searchCount: "已搜索 {1} 次",
   webpageReadCount: "已读取 {1} 个网页",
   toolResultMissing: "工具步骤未记录结果",
+  otherStepIncomplete: "另有步骤未完成",
   thinkingDone: "思考完成",
   thinkingEnded: "思考已结束",
   activity: "执行过程",
@@ -878,4 +879,5 @@ export const zhCN = {
   displayResult: "只看结果",
   displayResultHint: "过程收成一行，完成后直接看回复。",
   saveDisplayDetailError: "展示内容没有保存成功，请稍后重试。",
+  appearanceAndLanguage: "外观与语言",
 } as const;

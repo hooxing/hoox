@@ -740,6 +740,7 @@ export const en = {
   searchCount: { count: 1, one: "Ran {1} search", other: "Ran {1} searches" },
   webpageReadCount: { count: 1, one: "Read {1} web page", other: "Read {1} web pages" },
   toolResultMissing: "No result recorded for this step",
+  otherStepIncomplete: "Another step didn't finish",
   thinkingDone: "Finished thinking",
   thinkingEnded: "Thinking ended",
   activity: "Activity",
@@ -937,4 +938,5 @@ export const en = {
   displayResult: "Result only",
   displayResultHint: "Activity folds into one line; read the reply when it's done.",
   saveDisplayDetailError: "Couldn't save the display setting. Try again later.",
+  appearanceAndLanguage: "Theme & language",
 } satisfies Record<keyof typeof zhCN, MessagePattern>;

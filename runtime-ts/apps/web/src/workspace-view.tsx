@@ -51,7 +51,7 @@ import {
   type ThreadContextAttachment,
   type ThreadContextMessage,
 } from "./api.js";
-import { HOOX_HORIZONTAL_PATH } from "./brand.js";
+import { HOOX_HORIZONTAL_DARK_PATH, HOOX_HORIZONTAL_PATH } from "./brand.js";
 import type { DisplayDetail } from "./display-detail.js";
 import {
   buildConversationBlocks,
@@ -662,6 +662,38 @@ function thinkingActivityLabel(
   return recovering ? t("recovering") : t("thinkingEnded");
 }
 
+/**
+ * 收起行的标题。只要做过工具调用就说最近那一次，避免只剩「思考完成」让人以为步骤丢了；
+ * 更早的未完成步骤另行点明。
+ */
+function settledActivityTitle(
+  items: readonly ConversationBlock[],
+  recovering: boolean,
+  t: Translate,
+): string {
+  const last = items.at(-1);
+  const thinking = last?.type === "thinking" ? last : undefined;
+  const thinkingLabel = thinking && thinkingActivityLabel(thinking, recovering, t);
+  const tool = items.findLast((item) => item.type === "tool");
+  if (tool === undefined || (recovering && thinking?.status === "running"))
+    return thinkingLabel ?? t("activity");
+
+  const webSummary = summarizeCompletedWebTools(items, t);
+  const webIsLatest =
+    (tool.action === "search" || tool.action === "fetch") && tool.status === "completed";
+  const title = toolTitle(tool, t);
+  const toolText = `${settledToolLabel(tool, t)}${title === undefined ? "" : ` · ${title}`}`;
+  let text = toolText;
+  if (webSummary !== undefined && webIsLatest)
+    text = thinkingLabel === undefined ? webSummary : `${webSummary} · ${thinkingLabel}`;
+  else if (webSummary !== undefined && thinking !== undefined) text = `${webSummary} · ${toolText}`;
+
+  const hidesUnfinished = items.some(
+    (item) => item !== tool && item.type === "tool" && item.status !== "completed",
+  );
+  return hidesUnfinished ? `${text} · ${t("otherStepIncomplete")}` : text;
+}
+
 function ActivityGroup({
   runIsLive,
   recovering,
@@ -679,22 +711,8 @@ function ActivityGroup({
     ? [...items].reverse().find((item) => item.status === "running")
     : undefined;
   const completed = runIsLive ? items.filter((item) => item.status !== "running") : items;
-  const lastCompleted = completed.at(-1);
-  const lastTitle = lastCompleted?.type === "tool" ? toolTitle(lastCompleted, t) : undefined;
   const activeTitle = active?.type === "tool" ? toolTitle(active, t) : undefined;
-  const webSummary = summarizeCompletedWebTools(completed, t);
-  const completedSummary =
-    lastCompleted?.type === "thinking"
-      ? webSummary === undefined
-        ? thinkingActivityLabel(lastCompleted, recovering, t)
-        : `${webSummary} · ${thinkingActivityLabel(lastCompleted, recovering, t)}`
-      : lastCompleted?.type === "tool"
-        ? (lastCompleted.action === "search" || lastCompleted.action === "fetch") &&
-          lastCompleted.status === "completed" &&
-          webSummary !== undefined
-          ? webSummary
-          : `${settledToolLabel(lastCompleted, t)}${lastTitle === undefined ? "" : ` · ${lastTitle}`}`
-        : t("activity");
+  const completedSummary = settledActivityTitle(completed, recovering, t);
   const summary =
     active?.type === "thinking"
       ? t("thinking")
@@ -847,7 +865,7 @@ function CompactTurnBody({
   readonly tail: boolean;
   readonly finishedAt: string | undefined;
 }) {
-  const { t } = useWorkspaceCopy();
+  const { t, locale } = useWorkspaceCopy();
   const live = tail && (run.status === "running" || run.status === "queued");
   const runIsLive = tail && run.status === "running" && !recovering;
   const items = buildTimeline(blocks, { level, live });
@@ -864,7 +882,7 @@ function CompactTurnBody({
   const marker = blocks.findLast((block) => block.type === "finalization");
   const view = (row: TimelineRow): TimelineRowView => {
     const rowLive = row === current && row.milestone === undefined;
-    const ticker = rowLive ? tickerText(row.process, t) : undefined;
+    const ticker = rowLive ? tickerText(row.process, t, locale) : undefined;
     return {
       key: row.key,
       live: rowLive,
@@ -2987,7 +3005,12 @@ export function NavigationSidebar({
           aria-label={t("publicSite")}
           title={t("publicSite")}
         >
-          <BrandLogo className="brand-logo" src={HOOX_HORIZONTAL_PATH} alt="Hoox" />
+          <BrandLogo
+            className="brand-logo"
+            src={HOOX_HORIZONTAL_PATH}
+            darkSrc={HOOX_HORIZONTAL_DARK_PATH}
+            alt="Hoox"
+          />
         </a>
         <button
           className="mobile-only icon-button"

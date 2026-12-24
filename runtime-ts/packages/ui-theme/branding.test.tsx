@@ -15,6 +15,7 @@ import {
   moduleVisible,
   useBranding,
 } from "./branding.js";
+import { UiThemeProvider } from "./src/theme.js";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 describe("共享品牌主题", () => {
@@ -113,6 +114,73 @@ describe("共享品牌主题", () => {
       expect(contrast(tokens["--action-primary-link"]!, "#f2f0ed")).toBeGreaterThanOrEqual(4.5);
     },
   );
+  it.each([
+    "#000000",
+    "#0b3d2e",
+    "#1a2b6c",
+    "#4a148c",
+    "#336699",
+    "#808080",
+    "#ff0000",
+    "#ffff00",
+    "#ffffff",
+  ])("夜间模式下自定义主色 %s 自动提亮且满足对比度", (color) => {
+    const tokens = brandingTokens(color, "dark");
+    expect(contrast(tokens["--brand-green"]!, "#23272d")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens["--action-primary-link"]!, "#16181b")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(tokens["--action-primary"]!, "#1e2126")).toBeGreaterThanOrEqual(3);
+    for (const key of ["--action-primary", "--action-primary-hover", "--action-primary-active"])
+      expect(contrast(tokens[key]!, tokens["--action-primary-text"]!)).toBeGreaterThanOrEqual(4.5);
+  });
+  it("夜间模式下默认 Logo 切换为 darkSrc，自定义 Logo 原样保留", async () => {
+    window.localStorage.setItem("hoox.brand-logo-test.v1", "dark");
+    const customLogo =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=";
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <UiThemeProvider storageKey="hoox.brand-logo-test.v1">
+            <BrandingProvider load={false}>
+              <BrandLogo
+                src="/brand/hoox-horizontal-transparent.png"
+                darkSrc="/brand/hoox-horizontal-dark.svg"
+                alt="Hoox"
+              />
+            </BrandingProvider>
+          </UiThemeProvider>,
+        ),
+      );
+      expect(host.querySelector("img")?.getAttribute("src")).toBe(
+        "/brand/hoox-horizontal-dark.svg",
+      );
+
+      await act(async () =>
+        root.render(
+          <UiThemeProvider storageKey="hoox.brand-logo-test.v1">
+            <BrandingProvider
+              key="custom"
+              load={false}
+              initial={{ ...DEFAULT_BRANDING, productName: "清风政务", logoDataUrl: customLogo }}
+            >
+              <BrandLogo
+                src="/brand/hoox-horizontal-transparent.png"
+                darkSrc="/brand/hoox-horizontal-dark.svg"
+                alt="Hoox"
+              />
+            </BrandingProvider>
+          </UiThemeProvider>,
+        ),
+      );
+      expect(host.querySelector("img")?.getAttribute("src")).toBe(customLogo);
+    } finally {
+      await act(async () => root.unmount());
+      window.localStorage.removeItem("hoox.brand-logo-test.v1");
+      document.documentElement.removeAttribute("data-theme");
+      document.documentElement.style.colorScheme = "";
+    }
+  });
   it("公开读取失败回退默认，修改主题和卸载恢复原有标题与 CSS", async () => {
     const fetcher = vi.fn(async () => new Response("unavailable", { status: 503 }));
     vi.stubGlobal("fetch", fetcher);

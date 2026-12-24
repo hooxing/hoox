@@ -12,6 +12,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { type ThemeMode, useUiTheme } from "./src/theme.js";
 
 const BrandContext = createContext({
   configuration: DEFAULT_BRANDING,
@@ -21,11 +22,20 @@ const BrandContext = createContext({
 export const useBranding = () => useContext(BrandContext);
 export function BrandLogo({
   showName = true,
+  darkSrc,
   ...props
-}: ImgHTMLAttributes<HTMLImageElement> & { readonly showName?: boolean }) {
+}: ImgHTMLAttributes<HTMLImageElement> & {
+  readonly showName?: boolean;
+  /** 仅在默认 Hoox 品牌且处于夜间模式时替换展示资源；自定义 Logo 保持原样。 */
+  readonly darkSrc?: string;
+}) {
   const { configuration } = useBranding();
+  const { mode } = useUiTheme();
   const custom = configuration.productName !== "Hoox" || configuration.logoDataUrl !== null;
-  if (!custom) return <img {...props} alt={props.alt ?? ""} />;
+  if (!custom) {
+    const resolvedSrc = mode === "dark" && darkSrc !== undefined ? darkSrc : props.src;
+    return <img {...props} src={resolvedSrc} alt={props.alt ?? ""} />;
+  }
   if (!showName)
     return <img {...props} src={configuration.logoDataUrl ?? props.src} alt={props.alt ?? ""} />;
   return (
@@ -49,6 +59,7 @@ export function BrandingProvider({
   readonly load?: boolean;
   readonly manageTitle?: boolean;
 }) {
+  const { mode } = useUiTheme();
   const [configuration, update] = useState(() => normalizeBranding(initial ?? DEFAULT_BRANDING));
   const [defaultTokens] = useState(() => {
     if (typeof document === "undefined") return {};
@@ -78,7 +89,7 @@ export function BrandingProvider({
   useEffect(() => {
     const root = document.documentElement;
     const originalTitle = document.title;
-    const tokens = brandingTokens(configuration.primaryColor);
+    const tokens = brandingTokens(configuration.primaryColor, mode);
     const previous = Object.keys(tokens).map(
       (key) => [key, root.style.getPropertyValue(key)] as const,
     );
@@ -109,7 +120,7 @@ export function BrandingProvider({
         else icon.setAttribute("type", type);
       }
     };
-  }, [configuration, manageTitle]);
+  }, [configuration, manageTitle, mode]);
   return (
     <BrandContext.Provider value={{ configuration, update, defaultTokens }}>
       {children}
@@ -133,9 +144,41 @@ export function BrandingFooter({ label = "平台链接" }: { readonly label?: st
     </footer>
   );
 }
-export function brandingTokens(color: string | null): Record<string, string> {
+
+const DARK_OVERLAY_SURFACE = "#23272d";
+const DARK_RAISED_SURFACE = "#1e2126";
+const DARK_SOFT_LIGHT_TARGET: readonly [number, number, number] = [232, 236, 234];
+
+export function brandingTokens(
+  color: string | null,
+  mode: ThemeMode = "light",
+): Record<string, string> {
   if (color === null) return {};
   if (!/^#[0-9a-fA-F]{6}$/.test(color)) throw new TypeError("品牌主色必须是六位十六进制颜色");
+  if (mode === "dark") {
+    let action = color;
+    // 暗底下若主色过暗，向柔白提亮直至按钮在抬升表面上达到 3:1 可辨识度。
+    for (let step = 0; step < 32 && contrast(action, DARK_RAISED_SURFACE) < 3; step += 1) {
+      action = mixRgb(action, DARK_SOFT_LIGHT_TARGET, 0.14);
+    }
+    const foreground = brandForeground(action);
+    const hover = mix(action, foreground === "#ffffff" ? 0 : 255, 0.12);
+    const active = mix(action, foreground === "#ffffff" ? 0 : 255, 0.24);
+    let accent = color;
+    for (let step = 0; step < 32 && contrast(accent, DARK_OVERLAY_SURFACE) < 4.5; step += 1) {
+      accent = mixRgb(accent, DARK_SOFT_LIGHT_TARGET, 0.14);
+    }
+    return {
+      "--brand-green": accent,
+      "--action-primary": action,
+      "--action-primary-hover": hover,
+      "--action-primary-active": active,
+      "--action-primary-text": foreground,
+      "--action-primary-link": accent,
+      "--focus-color": accent,
+      "--focus-ring": `${accent}47`,
+    };
+  }
   const foreground = brandForeground(color);
   const hover = mix(color, foreground === "#ffffff" ? 0 : 255, 0.12);
   const active = mix(color, foreground === "#ffffff" ? 0 : 255, 0.24);
@@ -174,9 +217,12 @@ function channels(color: string): number[] {
   return [1, 3, 5].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16));
 }
 function mix(color: string, target: number, weight: number): string {
+  return mixRgb(color, [target, target, target], weight);
+}
+function mixRgb(color: string, target: readonly [number, number, number], weight: number): string {
   return `#${channels(color)
-    .map((channel) =>
-      Math.round(channel * (1 - weight) + target * weight)
+    .map((channel, index) =>
+      Math.round(channel * (1 - weight) + (target[index] ?? 0) * weight)
         .toString(16)
         .padStart(2, "0"),
     )

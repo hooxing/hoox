@@ -1,10 +1,14 @@
+import { createTranslator } from "@hoox/ui-theme/locale";
 import { describe, expect, it } from "vitest";
 import type { RunEvent } from "./api.js";
 import { buildConversationBlocks, createConversationProjector } from "./event-view.js";
 import { zh } from "./i18n/copy.js";
+import { en } from "./i18n/en.js";
+import type { MessageKey } from "./i18n/message.js";
 import { buildTimeline, type TimelineItem } from "./process-view.js";
 import { isSafeDisplayText, latestSentence, tickerText } from "./ticker-text.js";
 
+const english = createTranslator<MessageKey>(en, "en");
 let sequence = 0;
 function event(type: string, payload: Readonly<Record<string, unknown>> = {}): RunEvent {
   sequence += 1;
@@ -211,7 +215,7 @@ describe("滚动行文字", () => {
   );
 
   it("按调用类别给说法：只露文件名，命令只露用途，参数预览显示正在写的句子", () => {
-    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh);
+    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh, "zh-CN");
     const started = (name: string, action: string, title?: string) =>
       event("tool.started", {
         callId: name,
@@ -226,6 +230,60 @@ describe("滚动行文字", () => {
     expect(line([started("web_search", "search")])).toBe("联网查找资料");
     expect(line([event("tool.arguments.preview", { text: "一、会议时间：12月28日。" })])).toBe(
       "正在写：一、会议时间：12月28日。",
+    );
+  });
+
+  const decided = 'I decided "市人民政府办公室".';
+
+  it.each([
+    [decided, "en"],
+    ["The user wants a formal notice.", "en"],
+    ["Let me check 市人民政府办公室 format first.", "en"],
+    ["需要按党政机关公文格式排版。", "zh-CN"],
+    ["我用 Word 导出 PDF。", "zh-CN"],
+    ["发文单位写“Municipal Government Office”。", "zh-CN"],
+    ["先核对 Word 文档里的页码和版记。", "zh-CN"],
+  ] as const)("滚动行只显示界面语言的思考和中间说明：%s", (sentence, language) => {
+    for (const locale of ["zh-CN", "en"] as const) {
+      expect(latestSentence(sentence, locale)).toBe(locale === language ? sentence : undefined);
+    }
+  });
+
+  it("正在思考又没有界面语言的句子时显示「正在思考」，不退回更早的步骤", () => {
+    const earlier = [
+      event("tool.started", {
+        callId: "a",
+        name: "web_search",
+        presentation: { action: "search" },
+      }),
+      event("tool.completed", { callId: "a", name: "web_search", isError: false }),
+      event("thinking.started"),
+    ];
+    const line = (events: readonly RunEvent[], locale: "zh-CN" | "en" = "zh-CN") =>
+      tickerText(blocksOf([...earlier, ...events]), locale === "zh-CN" ? zh : english, locale);
+    const delta = (text: string) => event("thinking.delta", { delta: text });
+
+    // 还没有任何文字。
+    expect(line([])).toBe("正在思考");
+    expect(line([delta(`${decided}\n`)])).toBe("正在思考");
+    expect(line([delta(`${decided}\n`)], "en")).toBe(decided);
+    expect(line([delta("需要按公文格式排版。")])).toBe("需要按公文格式排版。");
+    expect(line([delta("需要按公文格式排版。")], "en")).toBe("Thinking");
+    // 紧挨着的一两句外文不打断当前句，连续三句后不再停在旧句子上。
+    const chinese = "需要按公文格式排版。\n";
+    expect(line([delta(`${chinese}${decided}\n${decided}\n`)])).toBe("需要按公文格式排版。");
+    expect(line([delta(`${chinese}${`${decided}\n`.repeat(3)}`)])).toBe("正在思考");
+  });
+
+  it("英文的中间说明在中文界面不进滚动行，节点和参数预览不受限制", () => {
+    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh, "zh-CN");
+    const thought = [event("thinking.started"), event("thinking.delta", { delta: "先核对日期。" })];
+    expect(line([...thought, event("message.delta", { delta: "Checking the dates now." })])).toBe(
+      "先核对日期。",
+    );
+    expect(line(node("m1", "Dates verified"))).toBe("Dates verified");
+    expect(line([event("tool.arguments.preview", { text: "Meeting notice。" })])).toBe(
+      "正在写：Meeting notice。",
     );
   });
 });

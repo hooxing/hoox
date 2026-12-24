@@ -1,5 +1,5 @@
 import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
-import { LanguageSwitch } from "@hoox/ui-theme/locale";
+import { ThemeLanguageSwitch } from "@hoox/ui-theme/theme";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import { useAdminTheme } from "./admin-theme.js";
@@ -8,7 +8,6 @@ import { HOOX_APP_ICON_PATH } from "./brand.js";
 import { legacy, useAdminCopy } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { adminBasePath, publicSiteHref } from "./site-route.js";
-import { ThemeToggle } from "./theme-toggle.js";
 
 type InstallationStatus = { initialized: boolean; setupTokenRequired: boolean };
 
@@ -37,8 +36,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 function AccessSwitch() {
   const theme = useAdminTheme();
   return (
-    <LanguageSwitch
-      leading={<ThemeToggle preference={theme.preference} onChoose={theme.choose} />}
+    <ThemeLanguageSwitch
+      preference={theme.preference}
+      onChoose={theme.choose}
+      toggleClassName="platform-theme-toggle"
     />
   );
 }

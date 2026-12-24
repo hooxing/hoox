@@ -80,7 +80,9 @@ describe("Hoox 项目身份契约", () => {
     const workspaceView = readText("runtime-ts/apps/web/src/workspace-view.tsx");
     // 白标后工作台名称来自品牌配置，未配置时的默认产品名固定为 Hoox。
     expect(workspaceView).toContain("{configuration.productName}");
-    expect(workspaceView).toContain('src={HOOX_HORIZONTAL_PATH} alt="Hoox"');
+    expect(workspaceView).toContain("src={HOOX_HORIZONTAL_PATH}");
+    expect(workspaceView).toContain("darkSrc={HOOX_HORIZONTAL_DARK_PATH}");
+    expect(workspaceView).toContain('alt="Hoox"');
     expect(readText("runtime-ts/packages/protocol/src/branding.ts")).toContain(
       'productName: "Hoox"',
     );

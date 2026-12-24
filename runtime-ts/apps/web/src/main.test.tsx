@@ -662,8 +662,9 @@ describe("Agent 工作台恢复接入", () => {
     const { container, root } = mountAt(`/app/threads/${active.threadId}`, api, undefined, true);
     await waitForAssertion(() => expect(container.textContent).toContain("不等待附件的文字"));
     act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    act(() => container.querySelector<HTMLButtonElement>(".ui-language-trigger")?.click());
     act(() =>
-      container.querySelector<HTMLButtonElement>('.ui-language-switch-option[lang="en"]')?.click(),
+      container.querySelector<HTMLButtonElement>('.ui-switch-menu button[lang="en"]')?.click(),
     );
     expect(connectionSignal?.aborted).toBe(false);
     expect(api.streamEvents).toHaveBeenCalledOnce();
@@ -1186,8 +1187,9 @@ describe("Agent 工作台恢复接入", () => {
       expect(container.querySelector(".team-sidebar-count")?.textContent).toBe("1"),
     );
     act(() => container.querySelector<HTMLButtonElement>(".account-menu-trigger")?.click());
+    act(() => container.querySelector<HTMLButtonElement>(".ui-language-trigger")?.click());
     act(() =>
-      container.querySelector<HTMLButtonElement>('.ui-language-switch-option[lang="en"]')?.click(),
+      container.querySelector<HTMLButtonElement>('.ui-switch-menu button[lang="en"]')?.click(),
     );
     await settle();
     const teamNav = () => container.querySelector('nav[aria-label="Team conversations"]');

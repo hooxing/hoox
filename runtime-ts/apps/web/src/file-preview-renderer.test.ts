@@ -48,4 +48,12 @@ describe("文件预览渲染", () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
+
+  it("预览模板锁定纸张白底深字与浅色方案，暗色模式下不反色", () => {
+    expect(previewFrameHtml).toContain(
+      "#page{position:relative;background:#ffffff;color:#1c1d1c;color-scheme:light;",
+    );
+    expect(previewFrameHtml).toContain("mark{background:#ffe697;color:#1c1d1c}");
+    expect(previewFrameHtml).not.toMatch(/filter\s*:\s*invert/iu);
+  });
 });

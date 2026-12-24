@@ -54,7 +54,7 @@ import {
   type UserAppFeatures,
 } from "./api.js";
 import { type AutomationCenterApi, AutomationCenterDialog } from "./automation-center.js";
-import { HOOX_HORIZONTAL_PATH } from "./brand.js";
+import { HOOX_HORIZONTAL_DARK_PATH, HOOX_HORIZONTAL_PATH } from "./brand.js";
 import { type CloudDriveApi, CloudDriveDialog } from "./cloud-drive.js";
 import { clearAccountDrafts, useConversationDraft } from "./conversation-draft.js";
 import { type DisplayPreferencesApi, useDisplayDetail } from "./display-detail.js";
@@ -2535,6 +2535,7 @@ export function AuthenticatedWorkspace({
               <BrandLogo
                 className="welcome-logo"
                 src={HOOX_HORIZONTAL_PATH}
+                darkSrc={HOOX_HORIZONTAL_DARK_PATH}
                 alt=""
                 aria-hidden="true"
               />

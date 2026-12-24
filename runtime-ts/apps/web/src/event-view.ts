@@ -72,7 +72,8 @@ export type ConversationBlock =
 export type ConversationSignal = {
   readonly id: string;
   readonly type: "signal";
-  readonly signal: "preparing" | "writing" | "todo" | "todoDone";
+  /** thinking 表示正在思考但还没有任何文字。 */
+  readonly signal: "thinking" | "preparing" | "writing" | "todo" | "todoDone";
   /** preparing 存阶段类别，其余存可直接显示的文字。 */
   readonly text: string;
 };
@@ -477,9 +478,13 @@ export function createConversationProjector() {
         }
       }
 
-      return blocks.filter(
-        (block) => (block.type !== "thinking" && block.type !== "answer") || block.text.length > 0,
-      );
+      return blocks.flatMap((block): ConversationBlock[] => {
+        if ((block.type !== "thinking" && block.type !== "answer") || block.text.length > 0)
+          return [block];
+        return block.type === "thinking" && block.status === "running"
+          ? [{ id: block.id, type: "signal", signal: "thinking", text: "" }]
+          : [];
+      });
     },
   };
 }

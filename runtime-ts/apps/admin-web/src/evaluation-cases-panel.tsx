@@ -28,6 +28,7 @@ import {
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
+  assertionKindLabel,
   assertionKindLabels,
   caseFileIssueCodeLabels,
   evaluationRedesignKey,
@@ -523,13 +524,16 @@ export function EvaluationCasesPanel({
               <div key={fieldKey} className="eval-assertion-editor-row">
                 <Select
                   aria-label={t("assertionType")}
-                  style={{ width: 150 }}
+                  style={{ width: 210 }}
                   value={assertion.kind}
                   options={(
                     Object.keys(assertionKindLabels(t)) as EvaluationRedesignAssertion["kind"][]
                   ).map((kind) => ({
                     value: kind,
-                    label: assertionKindLabels(t)[kind],
+                    label:
+                      kind === assertion.kind
+                        ? assertionKindLabel(assertion, t)
+                        : assertionKindLabels(t)[kind],
                   }))}
                   onChange={(kind) => {
                     setArgsErrors((prev) => {
@@ -557,9 +561,7 @@ export function EvaluationCasesPanel({
                     onChange={(event) =>
                       onChange(
                         assertions.map((entry, entryIdx) =>
-                          entryIdx === idx
-                            ? { kind: "text_contains", value: event.target.value }
-                            : entry,
+                          entryIdx === idx ? { ...assertion, value: event.target.value } : entry,
                         ),
                       )
                     }
@@ -573,9 +575,7 @@ export function EvaluationCasesPanel({
                     onChange={(event) =>
                       onChange(
                         assertions.map((entry, entryIdx) =>
-                          entryIdx === idx
-                            ? { kind: "text_regex", pattern: event.target.value }
-                            : entry,
+                          entryIdx === idx ? { ...assertion, pattern: event.target.value } : entry,
                         ),
                       )
                     }
@@ -589,9 +589,7 @@ export function EvaluationCasesPanel({
                     onChange={(event) =>
                       onChange(
                         assertions.map((entry, entryIdx) =>
-                          entryIdx === idx
-                            ? { kind: "tool_called", toolName: event.target.value }
-                            : entry,
+                          entryIdx === idx ? { ...assertion, toolName: event.target.value } : entry,
                         ),
                       )
                     }

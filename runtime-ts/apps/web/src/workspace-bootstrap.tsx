@@ -1,8 +1,10 @@
 import { showHooxAttribution } from "@hoox/ui-theme/attribution";
-import { createRoot } from "react-dom/client";
-import { SiteRoot } from "./site-root.js";
-import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { BrandingProvider } from "@hoox/ui-theme/branding";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
+import { UiThemeProvider } from "@hoox/ui-theme/theme";
+import { createRoot } from "react-dom/client";
+import { WEB_THEME_STORAGE_KEY } from "./brand.js";
+import { SiteRoot } from "./site-root.js";
 
 showHooxAttribution();
 
@@ -22,9 +24,11 @@ if (robots === null) {
 const rootElement = document.getElementById("root");
 if (rootElement !== null)
   createRoot(rootElement).render(
-    <BrandingProvider manageTitle={false}>
-      <UiLocaleProvider>
-        <SiteRoot />
-      </UiLocaleProvider>
-    </BrandingProvider>,
+    <UiThemeProvider storageKey={WEB_THEME_STORAGE_KEY}>
+      <BrandingProvider manageTitle={false}>
+        <UiLocaleProvider>
+          <SiteRoot />
+        </UiLocaleProvider>
+      </BrandingProvider>
+    </UiThemeProvider>,
   );

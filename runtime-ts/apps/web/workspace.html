@@ -14,6 +14,16 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="robots" content="noindex, nofollow" />
+    <script>
+      (() => {
+        let preference;
+        try { preference = localStorage.getItem("hoox.web-theme.v1"); } catch {}
+        const mode = preference === "dark" || preference === "light" ? preference : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = mode;
+        document.documentElement.style.colorScheme = mode;
+      })();
+    </script>
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#185b43" />
     <title>Hoox</title>
   </head>

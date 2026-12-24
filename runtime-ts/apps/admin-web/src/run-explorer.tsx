@@ -53,9 +53,9 @@ import {
   type RunTrajectoryDto,
   type RunTrajectoryPageDto,
   type RunTrajectoryRecordDto,
-  runOrigins,
   runStatuses,
 } from "./run-explorer-api.js";
+import { readRunFilterParams, type TimePreset } from "./run-explorer-url.js";
 import { RunScreeningAddToSuiteModal } from "./run-screening-add-to-suite-modal.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
@@ -269,8 +269,6 @@ const recordKindLabels = (t: AdminTranslate = zh): Readonly<Record<string, strin
   error: t("error"),
 });
 
-type TimePreset = "all" | "24h" | "7d" | "30d" | "custom";
-
 function formatDate(value: string | undefined, t: AdminTranslate): string {
   if (value === undefined) return "—";
   const date = new Date(value);
@@ -324,6 +322,28 @@ function formatCacheHitRate(rate: number | null): string {
   if (rate === null) return "—";
   const pct = Number((rate * 100).toFixed(1));
   return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(1)}%`;
+}
+
+/** 姓名在前、邮箱作次要文字；没有姓名才只显示邮箱。 */
+function Person({
+  name,
+  email,
+  fallback,
+}: {
+  readonly name: string | undefined;
+  readonly email: string | undefined;
+  readonly fallback?: string;
+}) {
+  const shownName = name?.trim();
+  if (!shownName || shownName === email) {
+    return <span className="run-person">{email ?? shownName ?? fallback}</span>;
+  }
+  return (
+    <span className="run-person">
+      <span>{shownName}</span>
+      {email && <span className="run-person-email">{email}</span>}
+    </span>
+  );
 }
 
 function copyText(text: string) {
@@ -548,8 +568,6 @@ function RunRow({
     t("agentNotRecorded");
   const revisionText =
     run.agentRevisionNumber !== undefined ? t("versionN", run.agentRevisionNumber) : undefined;
-  const userLabel = run.userEmail ?? run.userDisplayName ?? t("unknownUser");
-  const conversationCreator = run.conversationCreatorEmail ?? run.conversationCreatorDisplayName;
   const screening = run.screening;
   const canScreenSingle =
     screeningEnabled &&
@@ -564,14 +582,19 @@ function RunRow({
           <strong title={run.agentDefinitionId ?? undefined}>{agentName}</strong>
           {revisionText && <span className="run-inline-pill">{revisionText}</span>}
         </div>
+        <div className="run-meta-line is-people">
+          <Person name={run.userDisplayName} email={run.userEmail} fallback={t("unknownUser")} />
+        </div>
         <div className="run-meta-line">
-          <span>{userLabel}</span>
-          <span aria-hidden="true">·</span>
           <span>{runOriginLabel(run.origin, t)}</span>
         </div>
-        {conversationCreator && (
-          <div className="run-meta-line" title={t("conversationCreatedBy", conversationCreator)}>
-            <span>{t("conversationCreatedBy", conversationCreator)}</span>
+        {(run.conversationCreatorDisplayName || run.conversationCreatorEmail) && (
+          <div className="run-meta-line is-people">
+            <span>{t("conversationCreator")}</span>
+            <Person
+              name={run.conversationCreatorDisplayName}
+              email={run.conversationCreatorEmail}
+            />
           </div>
         )}
       </td>
@@ -727,6 +750,8 @@ export function RunExplorerList({
   onOpenSuites,
   onOpenSandboxes,
   onOpenSkills,
+  initialSearch = window.location.search,
+  onFiltersApplied,
 }: {
   readonly api: RunExplorerApiContract;
   readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
@@ -740,55 +765,48 @@ export function RunExplorerList({
   readonly onOpenSuites?: (() => void) | undefined;
   readonly onOpenSandboxes?: (() => void) | undefined;
   readonly onOpenSkills?: (() => void) | undefined;
+  /** 进入页面时的网址参数，用于恢复筛选条件。 */
+  readonly initialSearch?: string | undefined;
+  readonly onFiltersApplied?: ((filters: RunListFilters, range: TimePreset) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
-  const [initialFilters] = useState<RunListFilters>(() => {
-    const initialParams = new URLSearchParams(window.location.search);
-    const initialTenantId = initialParams.get("tenantId") ?? "";
-    const initialAgentDefinitionId = initialParams.get("agentDefinitionId") ?? "";
-    const initialAgentRevisionId = initialParams.get("agentRevisionId") ?? "";
-    const rawOrigin = initialParams.get("origin");
-    const initialOrigin = runOrigins.find((value) => value === rawOrigin);
-    const rawStatus = initialParams.get("status");
-    const initialStatus = runStatuses.find((value) => value === rawStatus);
-    const initialFrom = initialParams.get("createdFrom");
-    const initialTo = initialParams.get("createdTo");
+  const [initial] = useState(() => {
+    const { filters: fromUrl, range } = readRunFilterParams(initialSearch);
     return {
-      ...(initialTenantId ? { tenantId: initialTenantId } : {}),
-      ...(initialAgentDefinitionId ? { agentDefinitionId: initialAgentDefinitionId } : {}),
-      ...(initialAgentRevisionId ? { agentRevisionId: initialAgentRevisionId } : {}),
-      ...(initialOrigin ? { origin: initialOrigin } : {}),
-      ...(initialStatus ? { status: initialStatus } : {}),
-      ...(initialFrom ? { createdFrom: initialFrom } : {}),
-      ...(initialTo ? { createdTo: initialTo } : {}),
+      fromUrl,
+      range,
+      filters:
+        range === "all" || range === "custom"
+          ? fromUrl
+          : { ...fromUrl, ...resolveTimeRange(range, "", "") },
     };
   });
-  const initialParams = new URLSearchParams(window.location.search);
-  const initialTenantId = initialParams.get("tenantId") ?? "";
-  const initialAgentDefinitionId = initialParams.get("agentDefinitionId") ?? "";
-  const initialAgentRevisionId = initialParams.get("agentRevisionId") ?? "";
-  const rawOrigin = initialParams.get("origin");
-  const initialOrigin = runOrigins.find((value) => value === rawOrigin);
-  const rawStatus = initialParams.get("status");
-  const initialStatus = runStatuses.find((value) => value === rawStatus);
-  const initialFrom = initialParams.get("createdFrom");
-  const initialTo = initialParams.get("createdTo");
-
-  const [tenantId, setTenantId] = useState(initialTenantId);
-  const [agentDefinitionId, setAgentDefinitionId] = useState(initialAgentDefinitionId);
-  const [agentRevisionId, setAgentRevisionId] = useState(initialAgentRevisionId);
-  const [origin, setOrigin] = useState<RunListFilters["origin"] | "">(initialOrigin ?? "");
-  const [status, setStatus] = useState<RunStatus | "">(initialStatus ?? "");
-  const [timePreset, setTimePreset] = useState<TimePreset>(
-    initialFrom || initialTo ? "custom" : "all",
+  const [tenantId, setTenantId] = useState(initial.fromUrl.tenantId ?? "");
+  // 空间下拉框里输入了但还没有选中的文字。
+  const [tenantQuery, setTenantQuery] = useState("");
+  const [tenantQueryProblem, setTenantQueryProblem] = useState<"none" | "many">();
+  const tenantDropdownOpen = useRef(false);
+  const [agentDefinitionId, setAgentDefinitionId] = useState(
+    initial.fromUrl.agentDefinitionId ?? "",
   );
-  const [createdFrom, setCreatedFrom] = useState(isoToLocalInput(initialFrom));
-  const [createdTo, setCreatedTo] = useState(isoToLocalInput(initialTo));
+  const [agentRevisionId, setAgentRevisionId] = useState(initial.fromUrl.agentRevisionId ?? "");
+  const [origin, setOrigin] = useState<RunListFilters["origin"] | "">(initial.fromUrl.origin ?? "");
+  const [status, setStatus] = useState<RunStatus | "">(initial.fromUrl.status ?? "");
+  const [timePreset, setTimePreset] = useState<TimePreset>(initial.range);
+  const [createdFrom, setCreatedFrom] = useState(
+    isoToLocalInput(initial.fromUrl.createdFrom ?? null),
+  );
+  const [createdTo, setCreatedTo] = useState(isoToLocalInput(initial.fromUrl.createdTo ?? null));
   const [search, setSearch] = useState("");
   const [moreOpen, setMoreOpen] = useState(
-    Boolean(initialTenantId || initialOrigin || initialAgentRevisionId || initialFrom || initialTo),
+    Boolean(
+      initial.fromUrl.tenantId ||
+        initial.fromUrl.origin ||
+        initial.fromUrl.agentRevisionId ||
+        initial.range === "custom",
+    ),
   );
-  const [filters, setFilters] = useState<RunListFilters>(initialFilters);
+  const [filters, setFilters] = useState<RunListFilters>(initial.filters);
   const [page, setPage] = useState<RunPageDto>();
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(true);
@@ -800,13 +818,15 @@ export function RunExplorerList({
   const [tenants, setTenants] = useState<readonly IntegrationTenantDto[]>([]);
   const [screeningCategory, setScreeningCategory] = useState<
     RunListFilters["screeningCategory"] | ""
-  >("");
-  const [screeningLabel, setScreeningLabel] = useState<RunScreeningLabel | "">("");
+  >(initial.fromUrl.screeningCategory ?? "");
+  const [screeningLabel, setScreeningLabel] = useState<RunScreeningLabel | "">(
+    initial.fromUrl.screeningLabel ?? "",
+  );
   const [screeningStatus, setScreeningStatus] = useState<RunListFilters["screeningStatus"] | "">(
-    "",
+    initial.fromUrl.screeningStatus ?? "",
   );
   const [screeningMetric, setScreeningMetric] = useState<RunListFilters["screeningMetric"] | "">(
-    "",
+    initial.fromUrl.screeningMetric ?? "",
   );
   const [screeningNotice, setScreeningNotice] = useState<string>();
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -900,16 +920,50 @@ export function RunExplorerList({
   );
 
   useEffect(() => {
-    void load(initialFilters, false);
-  }, [initialFilters, load]);
+    void load(initial.filters, false);
+  }, [initial, load]);
+
+  const runQuery = (next: RunListFilters) => {
+    setFilters(next);
+    onFiltersApplied?.(next, timePreset);
+    void load(next, false);
+  };
+
+  /**
+   * 查询前确定空间条件。输入的文字只对应一个空间时直接采用；
+   * 否则返回 undefined 并在输入框旁说明，不能沿用旧条件显示别的空间。
+   */
+  const settleTenant = (): string | undefined => {
+    const text = tenantQuery.trim().toLowerCase();
+    if (!text) return tenantId.trim();
+    const options = workspaceOptions(tenants, t);
+    const exact = options.filter((item) => item.label.toLowerCase() === text);
+    const matches =
+      exact.length === 1
+        ? exact
+        : options.filter((item) => item.label.toLowerCase().includes(text));
+    const [match] = matches;
+    if (matches.length !== 1 || !match) {
+      setTenantQueryProblem(matches.length === 0 ? "none" : "many");
+      setMoreOpen(true);
+      return undefined;
+    }
+    setTenantId(match.value);
+    setTenantQuery("");
+    setTenantQueryProblem(undefined);
+    return match.value;
+  };
 
   const buildFilters = useCallback(
-    (overrides?: {
-      readonly screeningCategory?: RunListFilters["screeningCategory"] | "";
-      readonly screeningLabel?: RunScreeningLabel | "";
-      readonly screeningStatus?: RunListFilters["screeningStatus"] | "";
-      readonly screeningMetric?: RunListFilters["screeningMetric"] | "";
-    }): RunListFilters => {
+    (
+      selectedTenant: string,
+      overrides?: {
+        readonly screeningCategory?: RunListFilters["screeningCategory"] | "";
+        readonly screeningLabel?: RunScreeningLabel | "";
+        readonly screeningStatus?: RunListFilters["screeningStatus"] | "";
+        readonly screeningMetric?: RunListFilters["screeningMetric"] | "";
+      },
+    ): RunListFilters => {
       const nextCat =
         overrides?.screeningCategory !== undefined
           ? overrides.screeningCategory
@@ -919,7 +973,6 @@ export function RunExplorerList({
       const nextSt =
         overrides?.screeningStatus !== undefined ? overrides.screeningStatus : screeningStatus;
       const nextMetric = overrides?.screeningMetric ?? screeningMetric;
-      const selectedTenant = tenantId.trim();
       const timeRange = resolveTimeRange(timePreset, createdFrom, createdTo);
       return {
         ...(selectedTenant ? { tenantId: selectedTenant } : {}),
@@ -947,7 +1000,6 @@ export function RunExplorerList({
       screeningMetric,
       search,
       status,
-      tenantId,
       timePreset,
     ],
   );
@@ -961,19 +1013,21 @@ export function RunExplorerList({
     const nextCat = next.category !== undefined ? next.category : screeningCategory;
     const nextLbl = next.label !== undefined ? next.label : screeningLabel;
     const nextSt = next.status !== undefined ? next.status : screeningStatus;
+    const selectedTenant = settleTenant();
+    if (selectedTenant === undefined) return;
     setScreeningNotice(undefined);
     setScreeningCategory(nextCat);
     setScreeningLabel(nextLbl);
     setScreeningStatus(nextSt);
     setScreeningMetric(next.metric ?? screeningMetric);
-    const built = buildFilters({
-      screeningCategory: nextCat,
-      screeningLabel: nextLbl,
-      screeningStatus: nextSt,
-      screeningMetric: next.metric ?? screeningMetric,
-    });
-    setFilters(built);
-    void load(built, false);
+    runQuery(
+      buildFilters(selectedTenant, {
+        screeningCategory: nextCat,
+        screeningLabel: nextLbl,
+        screeningStatus: nextSt,
+        screeningMetric: next.metric ?? screeningMetric,
+      }),
+    );
   };
 
   const handleScreenSingleRun = async (run: RunSummaryDto) => {
@@ -1035,9 +1089,9 @@ export function RunExplorerList({
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const next = buildFilters();
-    setFilters(next);
-    void load(next, false);
+    const selectedTenant = settleTenant();
+    if (selectedTenant === undefined) return;
+    runQuery(buildFilters(selectedTenant));
   };
 
   const resetFilters = () => {
@@ -1050,11 +1104,15 @@ export function RunExplorerList({
     setCreatedTo("");
     setOrigin("");
     setTenantId("");
+    setTenantQuery("");
+    setTenantQueryProblem(undefined);
     setScreeningCategory("");
     setScreeningLabel("");
     setScreeningStatus("");
+    setScreeningMetric("");
     setScreeningNotice(undefined);
     setFilters({});
+    onFiltersApplied?.({}, "all");
     void load({}, false);
   };
 
@@ -1135,6 +1193,10 @@ export function RunExplorerList({
                 }}
               >
                 <option value="">{t("allAgents")}</option>
+                {agentDefinitionId &&
+                  !agentOptions.some((item) => item.id === agentDefinitionId) && (
+                    <option value={agentDefinitionId}>{t("agentNameUnavailable")}</option>
+                  )}
                 {agentOptions.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}
@@ -1222,15 +1284,46 @@ export function RunExplorerList({
                     className="run-filter-workspace"
                     classNames={workspacePopupClassNames}
                     aria-label={t("workspace")}
-                    showSearch={{ optionFilterProp: "label" }}
+                    {...(tenantQueryProblem
+                      ? { status: "error" as const, "aria-describedby": "run-workspace-problem" }
+                      : {})}
+                    showSearch={{
+                      optionFilterProp: "label",
+                      searchValue: tenantQuery,
+                      // 下拉框收起时组件会清空搜索词，那不是用户删除，要保留给查询时判断。
+                      onSearch: (next) => {
+                        if (!next && !tenantDropdownOpen.current) return;
+                        setTenantQuery(next);
+                        setTenantQueryProblem(undefined);
+                      },
+                    }}
+                    onOpenChange={(open) => {
+                      tenantDropdownOpen.current = open;
+                    }}
                     virtual={false}
                     value={tenantId}
                     options={[
                       { value: "", label: t("allWorkspaces") },
                       ...workspaceOptions(tenants, t),
+                      ...(tenantId && !tenants.some((item) => item.tenantId === tenantId)
+                        ? [{ value: tenantId, label: t("unknownWorkspace") }]
+                        : []),
                     ]}
-                    onChange={(next) => setTenantId(next)}
+                    onChange={(next) => {
+                      setTenantId(next);
+                      setTenantQuery("");
+                      setTenantQueryProblem(undefined);
+                    }}
                   />
+                  {tenantQueryProblem && (
+                    <p id="run-workspace-problem" className="run-filter-problem" role="alert">
+                      {t(
+                        tenantQueryProblem === "none"
+                          ? "workspaceQueryNoMatch"
+                          : "workspaceQueryManyMatches",
+                      )}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <label>
@@ -2044,6 +2137,33 @@ export function RunExplorerDetail({
           </div>
         )}
 
+        {!live && run && (
+          // 发起人与对话创建者可能不是同一人，放在首屏，不收进「更多」。
+          <dl className="run-people" title={t("workspaceIdLabel", tenantId)}>
+            <div>
+              <dt>{t("runInitiator")}</dt>
+              <dd>
+                <Person
+                  name={run.userDisplayName}
+                  email={run.userEmail}
+                  fallback={t("unknownUser")}
+                />
+              </dd>
+            </div>
+            {(run.conversationCreatorDisplayName || run.conversationCreatorEmail) && (
+              <div>
+                <dt>{t("conversationCreator")}</dt>
+                <dd>
+                  <Person
+                    name={run.conversationCreatorDisplayName}
+                    email={run.conversationCreatorEmail}
+                  />
+                </dd>
+              </div>
+            )}
+          </dl>
+        )}
+
         {extractedError && (
           <section className="run-error-summary-card" role="alert" aria-label={t("errorSummary")}>
             <div className="run-error-summary-copy">
@@ -2232,20 +2352,6 @@ export function RunExplorerDetail({
                               ? t("revoked")
                               : revisionStatus}
                       </span>
-                    )}
-                  </div>
-                </div>
-                <div className="run-id-cell">
-                  <span className="run-id-label">{t("userAndWorkspace")}</span>
-                  <div className="run-id-val" title={t("workspaceIdLabel", tenantId)}>
-                    <span>{run.userEmail ?? run.userDisplayName ?? t("unknownUser")}</span>
-                    {(run.conversationCreatorEmail ?? run.conversationCreatorDisplayName) && (
-                      <div>
-                        {t(
-                          "conversationCreatedBy",
-                          run.conversationCreatorEmail ?? run.conversationCreatorDisplayName ?? "",
-                        )}
-                      </div>
                     )}
                   </div>
                 </div>

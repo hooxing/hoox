@@ -383,6 +383,11 @@
   width: 100%;
 }
 
+.run-filter-problem {
+  margin: 0;
+  color: var(--status-error-text);
+}
+
 .workspace-options .ant-select-item-option-content {
   overflow-wrap: anywhere;
   white-space: normal;
@@ -577,9 +582,47 @@
   font-size: 12.5px;
 }
 
+.run-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+
+.run-people div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.run-people dt {
+  color: var(--ink-subtle);
+}
+
+.run-people dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink-body);
+}
+
+/* 长邮箱换行显示，窄屏不截断。 */
+.run-person {
+  display: inline-flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.run-person-email {
+  color: var(--ink-subtle);
+}
+
 .run-identity-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin: 0 0 16px;
   padding: 13px 16px;
@@ -1025,6 +1068,18 @@
 .run-meta-line span:first-child {
   flex-shrink: 0;
   max-width: 75%;
+}
+/* 发起人与对话创建者要完整可读：换行，不省略。 */
+.run-meta-line.is-people {
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.run-meta-line.is-people span {
+  flex-shrink: 1;
+  max-width: 100%;
+  overflow: visible;
+  white-space: normal;
 }
 @media (max-width: 720px) {
   .run-timeline-record .run-timeline-summary > :is(small, details, .run-reply) {

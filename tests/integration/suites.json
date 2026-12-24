@@ -122,6 +122,9 @@
           "file": "postgres-cli.integration.test.ts"
         },
         {
+          "file": "postgres-run-screening-scale.integration.test.ts"
+        },
+        {
           "file": "postgres-evaluation-thread-import.integration.test.ts",
           "allowSkipped": ["记录 10000 × 6 历史作业及结果的矩阵计划"]
         },

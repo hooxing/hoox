@@ -1224,6 +1224,7 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
       return data({ id: "u_admin", canAccessAdmin: true, ...user });
     return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
   });
+  let failPreview = false;
   await page.route("**/v1/admin/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const data = (value: unknown) => route.fulfill({ json: envelope(value) });
@@ -1246,6 +1247,7 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
         automatic: { enabled: true, agentDefinitionIds: [], allSpaces: false },
         disclosure: { zh: "", en: "" },
       });
+    if (path.endsWith("/run-screenings/groups/preview") && failPreview) return route.abort();
     if (path.endsWith("/run-screenings/groups/preview"))
       return data({
         matchedRuns: 3200,
@@ -1323,6 +1325,19 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
     await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
     await dialog.getByText("单批最多 1000 条", { exact: false }).scrollIntoViewIfNeeded();
     await saveScreenshot(page, info, `one-key-launch-limit-${width}.png`);
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toBeHidden();
+
+    failPreview = true;
+    await page.getByRole("button", { name: "发起筛查" }).click();
+    await expect(dialog.getByText("预览失败，暂时不能开始筛查")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "重试" }).scrollIntoViewIfNeeded();
+    await saveScreenshot(page, info, `one-key-preview-failed-${width}.png`);
+    failPreview = false;
+    await dialog.getByRole("button", { name: "重试" }).click();
+    await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeEnabled();
+    await expect(dialog.getByText("按运行记录统计，不是筛查结论", { exact: false })).toBeVisible();
     await dialog.getByRole("button", { name: "取消" }).click();
     await expect(dialog).toBeHidden();
 

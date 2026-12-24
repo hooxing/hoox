@@ -3460,7 +3460,7 @@ export const en = {
   },
   screeningTrendScreenedSamples: "{1} screened / {2} eligible",
   screeningTrendScopeNote:
-    "Grouped by UTC run date and the version used at execution. Quality metrics use full assessments. Counts below each rate show its denominator. Screened runs may overrepresent suspected issues.",
+    "Grouped by UTC run date and the version used at execution. Quality metrics use full assessments. Counts below each rate show its denominator. Screened runs may overrepresent runs with failure signals.",
   screeningTrendVersionLimit: "Showing {1} of {2} versions. Filter by agent to narrow the results.",
   screeningTrendDaily: "Daily trend",
   screeningTrendDailyPoint: "{1} · {2} ({3} / {4}) · {5} eligible runs",
@@ -3480,7 +3480,7 @@ export const en = {
   screeningBatchStatusRunning: "Running",
   screeningBatchStatusCompleted: "Completed",
   screeningBatchStatusCancelled: "Cancelled",
-  screeningSelectionSuspect: "Suspect first",
+  screeningSelectionSuspect: "Failures first",
   screeningSelectionRecent: "Most recent",
   screeningSelectionRandom: "Random sample",
   screeningSelectionAll: "Full backfill",
@@ -3550,7 +3550,12 @@ export const en = {
   screeningLimitUnit: "{1} runs",
   screeningEstimateLoading: "Estimating matched runs and cost…",
   screeningEstimateMatched: "Matched runs",
-  screeningEstimateSuspicious: "Suspicious",
+  screeningEstimateSuspicious: "With failure signals",
+  screeningEstimateSignalsHint:
+    "Failure signals are a failed run, a thumbs-down, a failed tool call or an error. They come from run records and are not screening findings.",
+  screeningPreviewFailed: "Preview failed, so screening cannot start yet",
+  screeningPreviewFailedHint:
+    "Select Retry. If it keeps failing, narrow the time window or pick a single workspace.",
   screeningEstimatePlanned: "Planned",
   screeningEstimateTokens: "Est. input tokens",
   screeningEstimateCost: "Est. cost (USD)",

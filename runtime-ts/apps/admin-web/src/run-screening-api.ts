@@ -26,7 +26,10 @@ export interface RunScreeningApiContract {
   getSettings(): Promise<RunScreeningSettings>;
   trends(tenantId: string, query: RunScreeningTrendQuery): Promise<RunScreeningTrend>;
   saveSettings(input: RunScreeningSettingsWrite): Promise<RunScreeningSettings>;
-  previewGroup(scope: RunScreeningGroupScope): Promise<RunScreeningGroupEstimate>;
+  previewGroup(
+    scope: RunScreeningGroupScope,
+    signal?: AbortSignal,
+  ): Promise<RunScreeningGroupEstimate>;
   launchGroup(
     scope: RunScreeningGroupScope,
     confirmation: string,
@@ -106,8 +109,15 @@ export class RunScreeningApi implements RunScreeningApiContract {
     return this.request("/settings", { method: "PUT", body: JSON.stringify(input) });
   }
 
-  previewGroup(scope: RunScreeningGroupScope): Promise<RunScreeningGroupEstimate> {
-    return this.request("/groups/preview", { method: "POST", body: JSON.stringify(scope) });
+  previewGroup(
+    scope: RunScreeningGroupScope,
+    signal?: AbortSignal,
+  ): Promise<RunScreeningGroupEstimate> {
+    return this.request("/groups/preview", {
+      method: "POST",
+      body: JSON.stringify(scope),
+      ...(signal ? { signal } : {}),
+    });
   }
 
   launchGroup(
@@ -194,6 +204,7 @@ export class RunScreeningApi implements RunScreeningApiContract {
       readonly method?: string;
       readonly body?: string;
       readonly headers?: Readonly<Record<string, string>>;
+      readonly signal?: AbortSignal;
     } = {},
   ): Promise<T> {
     const headers = new Headers({ Accept: "application/json" });
@@ -211,6 +222,7 @@ export class RunScreeningApi implements RunScreeningApiContract {
         cache: "no-store",
         headers,
         ...(options.body === undefined ? {} : { body: options.body }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
     } catch {
       throw new AdminApiError(legacy("adminServiceUnreachable"), 0, true);

@@ -1,5 +1,3 @@
-import { message, type Message, type MessageKey } from "./i18n/message.js";
-import { zhCN } from "./i18n/zh-CN.js";
 import type {
   AcceptTeamInvitationResult,
   CreateTeamLinkInvitationResult,
@@ -9,6 +7,7 @@ import type {
   TeamInvitationPreviewDto,
   TeamInvitationProof,
   TeamInviteRole,
+  ThreadSearchResponse,
   UserAppFeatures,
 } from "@hoox/protocol";
 import {
@@ -17,6 +16,8 @@ import {
   isUserAppFeatures,
   THREAD_RESOURCE_MISSING_HEADER,
 } from "@hoox/protocol";
+import { type Message, type MessageKey, message } from "./i18n/message.js";
+import { zhCN } from "./i18n/zh-CN.js";
 import { readServerEvents } from "./server-events.js";
 import {
   PUBLIC_USER_APP_FEATURES_PATH,
@@ -937,8 +938,26 @@ export class RuntimeApi {
       null,
     );
   }
-  getThread(threadId: string): Promise<Thread> {
-    return this.request(`/v1/threads/${encodeURIComponent(threadId)}`);
+  /** tenantId 传 null 表示个人空间，省略表示当前空间。 */
+  getThread(threadId: string, tenantId?: string | null): Promise<Thread> {
+    return this.request(
+      `/v1/threads/${encodeURIComponent(threadId)}`,
+      {},
+      tenantId === undefined ? this.activeTenantId : tenantId,
+    );
+  }
+
+  /** 搜索范围由服务端按个人身份决定，因此不携带当前团队。 */
+  searchThreads(query: string, signal?: AbortSignal): Promise<ThreadSearchResponse> {
+    return this.request(
+      "/v1/user-app/threads/search",
+      {
+        method: "POST",
+        body: JSON.stringify({ q: query, limit: 20 }),
+        ...(signal === undefined ? {} : { signal }),
+      },
+      null,
+    );
   }
 
   async listHistoryFiles(options: HistoryFileListOptions = {}): Promise<HistoryFilePage> {

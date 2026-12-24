@@ -2143,6 +2143,99 @@ describe("工作台展示组件", () => {
     expect(f404Root.querySelector(".tool-activity")).toBeNull();
   });
 
+  it("详细档收起行：做过工具调用就说最近一次，纯思考才显示思考完成", async () => {
+    const run: Run = {
+      id: "run-title",
+      threadId: "t-1",
+      status: "succeeded",
+      createdAt: "",
+      updatedAt: "",
+    };
+    let sequence = 0;
+    const next = (type: string, payload: Record<string, unknown> = {}) =>
+      agentEvent(++sequence, type, payload);
+    const think = (text: string) => [
+      next("thinking.delta", { delta: text }),
+      next("thinking.completed"),
+    ];
+    const tool = (callId: string, name: string, action: string, title: string, isError = false) => [
+      next("tool.started", { name, callId, presentation: { action, title } }),
+      next("tool.completed", { name, callId, isError }),
+    ];
+    const summaryOf = (events: readonly RunEvent[]) => {
+      const host = document.createElement("div");
+      host.innerHTML = renderToStaticMarkup(<RunTranscript run={run} events={events} />);
+      return host.querySelector(".activity-group > summary")?.textContent;
+    };
+
+    expect(summaryOf([...think("先核对。"), ...think("再想想。")])).toBe("思考完成");
+    expect(
+      summaryOf([
+        ...tool("c1", "exec_command", "command", "查阅规范"),
+        ...tool("c2", "exec_command", "command", "核对会议日期"),
+        ...think("日期无误。"),
+      ]),
+    ).toBe("已执行命令 · 核对会议日期");
+    // 搜索之后又执行了命令：联网汇总保留，命令不被思考盖住。
+    expect(
+      summaryOf([
+        ...tool("s1", "web_search", "search", "公文格式"),
+        ...tool("c3", "exec_command", "command", "核对会议日期"),
+        ...think("整理结果。"),
+      ]),
+    ).toBe("已搜索网页 · 公文格式 · 已执行命令 · 核对会议日期");
+
+    // 历史过程保留失败步骤：后面的成功调用和思考不能把它盖住。
+    const failed = [
+      ...tool("c4", "exec_command", "command", "生成文档", true),
+      ...tool("c5", "exec_command", "command", "核对页码"),
+      ...think("改用另一种方式。"),
+    ];
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    act(() =>
+      root.render(
+        <ThreadTranscript
+          messages={[
+            {
+              sequence: 1,
+              runId: "run-title",
+              role: "assistant",
+              text: "过程",
+              phase: "commentary",
+              createdAt: "",
+            },
+            {
+              sequence: 2,
+              runId: "run-title",
+              role: "assistant",
+              text: "完成。",
+              phase: "final_answer",
+              createdAt: "",
+            },
+          ]}
+          loadRunEvents={async () => [
+            ...failed,
+            next("finalization.started", { callId: "fin" }),
+            next("message.delta", { delta: "完成。" }),
+            next("final_answer.committed", { callId: "fin" }),
+          ]}
+        />,
+      ),
+    );
+    await act(async () => {
+      const details = container.querySelector<HTMLDetailsElement>(".final-answer-process");
+      if (details === null) throw new Error("缺少历史过程入口");
+      details.open = true;
+      details.dispatchEvent(new Event("toggle", { bubbles: false }));
+      await Promise.resolve();
+    });
+    expect(container.querySelector(".activity-group > summary")?.textContent).toBe(
+      "已执行命令 · 核对页码 · 另有步骤未完成",
+    );
+    act(() => root.unmount());
+  });
+
   it("超过单个文件上限或数量上限的附件在挂载时就拒绝并说明上限", async () => {
     const container = document.createElement("div");
     const root = createRoot(container);

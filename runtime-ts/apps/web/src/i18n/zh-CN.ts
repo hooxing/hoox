@@ -683,6 +683,7 @@ export const zhCN = {
   searchCount: "已搜索 {1} 次",
   webpageReadCount: "已读取 {1} 个网页",
   toolResultMissing: "工具步骤未记录结果",
+  otherStepIncomplete: "另有步骤未完成",
   thinkingDone: "思考完成",
   thinkingEnded: "思考已结束",
   activity: "执行过程",

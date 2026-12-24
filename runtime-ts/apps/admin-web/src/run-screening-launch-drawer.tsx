@@ -1,15 +1,23 @@
-import type { RunScreeningBatch, RunScreeningEstimate, RunScreeningScope } from "@hoox/protocol";
-import { Alert, Button, Drawer, Radio, Segmented, Select, Space } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import type {
+  RunScreeningGroup,
+  RunScreeningGroupEstimate,
+  RunScreeningGroupScope,
+} from "@hoox/protocol";
+import { Alert, Button, Drawer, Input, Radio, Segmented, Select, Space } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
+import { AdminApiError } from "./api.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
-import type { RunScreeningApiContract } from "./run-screening-api.js";
+import {
+  createScreeningIdempotencyKey,
+  type RunScreeningApiContract,
+} from "./run-screening-api.js";
 import { formatScreeningCostUsd, formatScreeningTokens } from "./run-screening-catalog.js";
 import type { ScreeningAgentOption } from "./run-screening-settings-drawer.js";
 import { workspacePopupClassNames } from "./workspace-label.js";
 
 type LaunchTimePreset = "24h" | "7d" | "30d" | "custom";
-type LaunchSelection = NonNullable<RunScreeningScope["selection"]>;
+type LaunchSelection = NonNullable<RunScreeningGroupScope["selection"]>;
 type LaunchOrigin = "all" | "normal" | "api";
 
 export interface RunScreeningLaunchPrefill {
@@ -21,18 +29,19 @@ export interface RunScreeningLaunchPrefill {
 
 export interface RunScreeningLaunchDrawerProps {
   readonly open: boolean;
-  readonly tenantId: string | undefined;
-  readonly workspaceName?: string | undefined;
-  /** 与 onWorkspaceChange 同时给出时可在抽屉内换空间；可选范围由空间目录接口决定。 */
-  readonly workspaces?: readonly { readonly value: string; readonly label: string }[] | undefined;
-  readonly onWorkspaceChange?: ((tenantId: string) => void) | undefined;
+  /** 可单独选择的空间；默认覆盖全部空间。 */
+  readonly workspaces: readonly { readonly value: string; readonly label: string }[];
   readonly api: RunScreeningApiContract;
   readonly agentOptions: readonly ScreeningAgentOption[];
   readonly prefill?: RunScreeningLaunchPrefill | undefined;
   readonly onClose: () => void;
   readonly onOpenSettings?: () => void;
-  readonly onLaunched: (batch: RunScreeningBatch) => void;
+  readonly onLaunched: (group: RunScreeningGroup) => void;
 }
+
+/** 与服务端单批上限一致；预览返回 maximumRuns 时以返回值为准。 */
+const maximumBatchSize = 1000;
+const limitPresets = [50, 100, 500];
 
 function toLocalDateTimeInput(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -63,10 +72,7 @@ function resolveWindow(
 
 export function RunScreeningLaunchDrawer({
   open,
-  tenantId,
-  workspaceName,
   workspaces,
-  onWorkspaceChange,
   api,
   agentOptions,
   prefill,
@@ -77,6 +83,7 @@ export function RunScreeningLaunchDrawer({
   const { t } = useAdminCopy();
   const locale = localeOf(t);
 
+  const [tenantId, setTenantId] = useState("");
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [agentSelectOpen, setAgentSelectOpen] = useState(false);
   const [timePreset, setTimePreset] = useState<LaunchTimePreset>("7d");
@@ -86,29 +93,46 @@ export function RunScreeningLaunchDrawer({
   const [customTo, setCustomTo] = useState(() => toLocalDateTimeInput(new Date()));
   const [origin, setOrigin] = useState<LaunchOrigin>("all");
   const [selection, setSelection] = useState<LaunchSelection>("suspect");
-  const [limit, setLimit] = useState<number>(100);
+  const [limitText, setLimitText] = useState("100");
 
-  const [estimate, setEstimate] = useState<RunScreeningEstimate>();
+  // 预览与生成它的范围绑在一起，避免用旧确认凭证提交新条件。
+  const [previewed, setPreviewed] = useState<{
+    readonly scope: RunScreeningGroupScope;
+    readonly estimate: RunScreeningGroupEstimate;
+  }>();
+  const [previewRound, setPreviewRound] = useState(0);
   const [estimating, setEstimating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [stale, setStale] = useState(false);
   const [error, setError] = useState<string>();
+  const attempt = useRef<{ readonly confirmation: string; readonly key: string }>(undefined);
 
   useEffect(() => {
     setAgentSelectOpen(false);
     if (!open) return;
     setError(undefined);
+    setStale(false);
+    setPreviewed(undefined);
+    setTenantId(prefill?.tenantId ?? "");
     setAgentIds(prefill?.agentDefinitionId ? [prefill.agentDefinitionId] : []);
     setOrigin(prefill?.origin ?? "all");
     setTimePreset(prefill?.timePreset ?? "7d");
     setSelection("suspect");
-    setLimit(100);
-  }, [open, prefill?.agentDefinitionId, prefill?.origin, prefill?.timePreset]);
+    setLimitText("100");
+  }, [open, prefill?.tenantId, prefill?.agentDefinitionId, prefill?.origin, prefill?.timePreset]);
 
-  const scope = useMemo<RunScreeningScope | undefined>(() => {
-    if (!tenantId) return undefined;
+  const requestedLimit = /^\d+$/u.test(limitText.trim()) ? Number(limitText.trim()) : 0;
+  const invalidLimit = selection !== "all" && !(requestedLimit >= 1);
+  // 超过单批上限时按上限预览：匹配数不超过上限时结果相同，超过时禁止确认。
+  const limit = Math.min(requestedLimit, maximumBatchSize);
+
+  const scope = useMemo<RunScreeningGroupScope | undefined>(() => {
+    if (invalidLimit) return undefined;
+    // previewRound 变化时按当前时间重新计算相对时间范围。
+    void previewRound;
     const range = resolveWindow(timePreset, customFrom, customTo);
     return {
-      tenantId,
+      ...(tenantId ? { tenantId } : {}),
       createdFrom: range.createdFrom,
       createdTo: range.createdTo,
       ...(agentIds.length > 0 ? { agentDefinitionIds: agentIds } : {}),
@@ -116,7 +140,18 @@ export function RunScreeningLaunchDrawer({
       selection,
       ...(selection === "all" ? {} : { limit }),
     };
-  }, [agentIds, customFrom, customTo, limit, origin, selection, tenantId, timePreset]);
+  }, [
+    agentIds,
+    customFrom,
+    customTo,
+    invalidLimit,
+    limit,
+    origin,
+    previewRound,
+    selection,
+    tenantId,
+    timePreset,
+  ]);
 
   useEffect(() => {
     if (!open || !scope) return;
@@ -124,13 +159,13 @@ export function RunScreeningLaunchDrawer({
     setEstimating(true);
     setError(undefined);
     void api
-      .preview(scope)
-      .then((result) => {
-        if (active) setEstimate(result);
+      .previewGroup(scope)
+      .then((estimate) => {
+        if (active) setPreviewed({ scope, estimate });
       })
       .catch((caught) => {
         if (active) {
-          setEstimate(undefined);
+          setPreviewed(undefined);
           setError(adminErrorMessage(caught, t));
         }
       })
@@ -142,23 +177,43 @@ export function RunScreeningLaunchDrawer({
     };
   }, [api, open, scope, t]);
 
-  const exceedsBackfillCap = selection === "all" && (estimate?.matchedRuns ?? 0) > 1000;
-
-  const canSwitchWorkspace = Boolean(onWorkspaceChange && workspaces && workspaces.length > 1);
+  const estimate = previewed && previewed.scope === scope ? previewed.estimate : undefined;
+  const maximumRuns = estimate?.maximumRuns ?? maximumBatchSize;
+  const plannedRuns = estimate
+    ? selection === "all"
+      ? estimate.plannedRuns
+      : Math.min(estimate.matchedRuns, requestedLimit)
+    : 0;
+  const overLimit = plannedRuns > maximumRuns;
+  const fewerThanRequested =
+    selection !== "all" && estimate !== undefined && requestedLimit > estimate.matchedRuns;
 
   async function handleLaunch() {
-    if (!scope) return;
+    if (!scope || !estimate) return;
     setSubmitting(true);
     setError(undefined);
+    // 同一份预览的重试沿用同一个幂等键，不会重复创建批次。
+    if (attempt.current?.confirmation !== estimate.confirmation)
+      attempt.current = {
+        confirmation: estimate.confirmation,
+        key: createScreeningIdempotencyKey(),
+      };
     try {
-      const batch = await api.launch(scope);
-      onLaunched(batch);
+      const group = await api.launchGroup(scope, estimate.confirmation, attempt.current.key);
+      onLaunched(group);
       onClose();
     } catch (caught) {
-      setError(adminErrorMessage(caught, t));
+      if (caught instanceof AdminApiError && caught.status === 409) setStale(true);
+      else setError(adminErrorMessage(caught, t));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleRepreview() {
+    setStale(false);
+    setPreviewed(undefined);
+    setPreviewRound((round) => round + 1);
   }
 
   return (
@@ -175,7 +230,7 @@ export function RunScreeningLaunchDrawer({
             <Button
               type="primary"
               loading={submitting}
-              disabled={!scope || estimating || exceedsBackfillCap || estimate?.plannedRuns === 0}
+              disabled={!estimate || estimating || stale || overLimit || plannedRuns === 0}
               onClick={() => void handleLaunch()}
             >
               {t("screeningLaunchSubmit")}
@@ -188,24 +243,31 @@ export function RunScreeningLaunchDrawer({
         <p className="screening-form-hint">{t("screeningLaunchDesc")}</p>
         {error && <Alert type="error" showIcon title={error} />}
 
-        {(canSwitchWorkspace || workspaceName) && (
-          <div className="screening-form-field">
-            <span className="screening-form-label">{t("screeningWorkspaceLabel")}</span>
-            {canSwitchWorkspace ? (
-              <Select
-                aria-label={t("screeningWorkspaceLabel")}
-                classNames={workspacePopupClassNames}
-                showSearch={{ optionFilterProp: "label" }}
-                virtual={false}
-                value={tenantId}
-                options={[...(workspaces ?? [])]}
-                onChange={(next) => next && onWorkspaceChange?.(next)}
-              />
-            ) : (
-              <span className="screening-workspace-value">{workspaceName}</span>
-            )}
-          </div>
+        {stale && (
+          <Alert
+            type="warning"
+            showIcon
+            title={t("screeningPreviewStale")}
+            action={
+              <Button size="small" onClick={handleRepreview}>
+                {t("screeningRepreview")}
+              </Button>
+            }
+          />
         )}
+
+        <div className="screening-form-field">
+          <span className="screening-form-label">{t("screeningWorkspaceLabel")}</span>
+          <Select
+            aria-label={t("screeningWorkspaceLabel")}
+            classNames={workspacePopupClassNames}
+            showSearch={{ optionFilterProp: "label" }}
+            virtual={false}
+            value={tenantId}
+            options={[{ value: "", label: t("screeningAllWorkspaces") }, ...workspaces]}
+            onChange={setTenantId}
+          />
+        </div>
 
         <div className="screening-form-field">
           <span className="screening-form-label">{t("screeningFieldAgents")}</span>
@@ -291,20 +353,40 @@ export function RunScreeningLaunchDrawer({
 
         {selection !== "all" && (
           <div className="screening-form-field">
-            <span className="screening-form-label">{t("screeningFieldLimit")}</span>
-            <Segmented<number>
-              value={limit}
-              onChange={(val) => setLimit(val)}
-              options={[50, 100, 200, 500, 1000].map((value) => ({
-                value,
-                label: t("screeningLimitUnit", value),
-              }))}
-            />
+            <label className="screening-form-label" htmlFor="screening-limit">
+              {t("screeningFieldLimit")}
+            </label>
+            <div className="screening-limit-row">
+              <Input
+                id="screening-limit"
+                className="screening-limit-input"
+                inputMode="numeric"
+                value={limitText}
+                status={invalidLimit ? "error" : ""}
+                onChange={(event) => setLimitText(event.target.value)}
+              />
+              {limitPresets.map((value) => (
+                <Button
+                  key={value}
+                  size="small"
+                  aria-pressed={requestedLimit === value}
+                  type={requestedLimit === value ? "primary" : "default"}
+                  onClick={() => setLimitText(String(value))}
+                >
+                  {t("screeningLimitUnit", value)}
+                </Button>
+              ))}
+            </div>
+            {invalidLimit && (
+              <p className="screening-form-hint" role="alert">
+                {t("screeningLimitInvalid")}
+              </p>
+            )}
           </div>
         )}
 
-        {exceedsBackfillCap && (
-          <Alert type="warning" showIcon title={t("screeningBackfillLimitHint")} />
+        {overLimit && (
+          <Alert type="warning" showIcon title={t("screeningBatchLimitReason", maximumRuns)} />
         )}
 
         <div className="screening-form-field">
@@ -322,23 +404,41 @@ export function RunScreeningLaunchDrawer({
                   </strong>
                 </div>
                 <div>
+                  <small>{t("screeningEstimateSpaces")}</small>
+                  <strong>{estimate.spaces.length.toLocaleString(locale)}</strong>
+                </div>
+                <div>
                   <small>{t("screeningEstimatePlanned")}</small>
-                  <strong>{estimate.plannedRuns.toLocaleString(locale)}</strong>
+                  <strong>{plannedRuns.toLocaleString(locale)}</strong>
                 </div>
                 <div>
                   <small>{t("screeningEstimateCost")}</small>
                   <strong>
-                    {formatScreeningCostUsd(estimate.estimatedCostUsd)} ·{" "}
-                    {formatScreeningTokens(estimate.estimatedInputTokens, t)}
+                    {overLimit
+                      ? "—"
+                      : `${formatScreeningCostUsd(estimate.estimatedCostUsd)} · ${formatScreeningTokens(estimate.estimatedInputTokens, t)}`}
                   </strong>
                 </div>
               </div>
+              {fewerThanRequested && estimate.matchedRuns > 0 && (
+                <p className="screening-form-hint" role="status">
+                  {t(
+                    "screeningLimitExceedsMatched",
+                    requestedLimit.toLocaleString(locale),
+                    estimate.matchedRuns.toLocaleString(locale),
+                  )}
+                </p>
+              )}
               {estimate.matchedRuns === 0 && (
                 <p className="screening-form-hint" role="status">
-                  {workspaceName
-                    ? t("screeningEstimateZeroHint", workspaceName)
+                  {tenantId
+                    ? t(
+                        "screeningEstimateZeroHint",
+                        workspaces.find((item) => item.value === tenantId)?.label ??
+                          t("unknownWorkspace"),
+                      )
                     : t("screeningEstimateZeroHintGeneric")}
-                  {canSwitchWorkspace && t("screeningEstimateZeroSwitchHint")}
+                  {tenantId ? t("screeningEstimateZeroSwitchHint") : ""}
                 </p>
               )}
             </>

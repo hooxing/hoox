@@ -448,7 +448,7 @@ describe("说明与提示", () => {
     const excludedPayload = JSON.parse(excludedPreview.stdout);
     expect(excludedPayload.hint).toContain("run_pg_demo（试跑）");
     expect(excludedPayload.hint).toContain("run_eval_demo（评测）");
-    expect(excludedPayload.hint).toContain("未配置 Decision API Key");
+    expect(excludedPayload.hint).toContain("没有可用的共用 Decision API 密钥");
 
     const zeroLaunch = await run(
       ["screening", "start", "--input", file, "--json"],

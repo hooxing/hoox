@@ -1,9 +1,9 @@
 import type {
-  RunScreeningEstimate,
+  RunScreeningGroupEstimate,
   RunScreeningProfile,
   RunScreeningSettings,
 } from "@hoox/protocol";
-import { Alert, Button, Drawer, Input, Radio, Select, Space, Spin, Switch } from "antd";
+import { Alert, Button, Drawer, Input, Modal, Radio, Select, Space, Spin, Switch } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
@@ -22,8 +22,6 @@ const defaultContext = {
 
 export interface RunScreeningSettingsDrawerProps {
   readonly open: boolean;
-  readonly tenantId: string | undefined;
-  readonly workspaceName?: string | undefined;
   readonly api: RunScreeningApiContract;
   readonly agentOptions: readonly ScreeningAgentOption[];
   readonly onClose: () => void;
@@ -32,8 +30,6 @@ export interface RunScreeningSettingsDrawerProps {
 
 export function RunScreeningSettingsDrawer({
   open,
-  tenantId,
-  workspaceName,
   api,
   agentOptions,
   onClose,
@@ -55,18 +51,21 @@ export function RunScreeningSettingsDrawer({
     useState<NonNullable<RunScreeningSettings["context"]>>(defaultContext);
   const [contextAgent, setContextAgent] = useState("");
 
-  const [estimate, setEstimate] = useState<RunScreeningEstimate>();
+  const [estimate, setEstimate] = useState<RunScreeningGroupEstimate>();
   const [estimating, setEstimating] = useState(false);
+  const [confirmingScope, setConfirmingScope] = useState(false);
 
   useEffect(() => {
-    if (!open || !tenantId) return;
+    if (!open) return;
     let active = true;
+    setSettings(undefined);
+    setConfirmingScope(false);
     setLoading(true);
     setError(undefined);
     setApiKeyInput("");
     setClearKey(false);
     void api
-      .getSettings(tenantId)
+      .getSettings()
       .then((loaded) => {
         if (!active) return;
         setSettings(loaded);
@@ -85,7 +84,7 @@ export function RunScreeningSettingsDrawer({
     return () => {
       active = false;
     };
-  }, [api, open, t, tenantId]);
+  }, [api, open, t]);
 
   const effectiveAgentIds = useMemo(
     () => (autoScopeMode === "selected" ? selectedAgentIds : []),
@@ -94,14 +93,13 @@ export function RunScreeningSettingsDrawer({
 
   // 开启或查看全量筛查配置时，用近 7 天真实运行量估算每 7 天和每 30 天费用。
   useEffect(() => {
-    if (!open || !tenantId || loading) return;
+    if (!open || loading) return;
     let active = true;
     setEstimating(true);
     const now = new Date();
     const from = new Date(now.getTime() - 7 * 24 * 3_600_000);
     void api
-      .preview({
-        tenantId,
+      .previewGroup({
         createdFrom: from.toISOString(),
         createdTo: now.toISOString(),
         selection: "all",
@@ -119,7 +117,7 @@ export function RunScreeningSettingsDrawer({
     return () => {
       active = false;
     };
-  }, [api, effectiveAgentIds, loading, open, tenantId]);
+  }, [api, effectiveAgentIds, loading, open]);
 
   const trimmedKey = apiKeyInput.trim();
   const willHaveKey = clearKey ? false : Boolean(settings?.credentialConfigured || trimmedKey);
@@ -137,13 +135,27 @@ export function RunScreeningSettingsDrawer({
       });
   }
 
+  const nextAutomaticEnabled = willHaveKey && autoEnabled;
+  const savedAgentIds = settings?.automatic.agentDefinitionIds ?? [];
+  // 与服务端判断一致：开启或改动 Agent 范围即覆盖全部空间。
+  const extendsToAllSpaces =
+    nextAutomaticEnabled &&
+    settings !== undefined &&
+    (!settings.automatic.enabled ||
+      savedAgentIds.length !== effectiveAgentIds.length ||
+      !effectiveAgentIds.every((id) => savedAgentIds.includes(id)));
+
+  function handleSaveClick() {
+    if (extendsToAllSpaces) setConfirmingScope(true);
+    else void handleSave();
+  }
+
   async function handleSave() {
-    if (!tenantId) return;
+    setConfirmingScope(false);
     setSaving(true);
     setError(undefined);
     try {
-      const nextAutomaticEnabled = willHaveKey ? autoEnabled : false;
-      const updated = await api.saveSettings(tenantId, {
+      const updated = await api.saveSettings({
         ...(clearKey ? { apiKey: null } : trimmedKey ? { apiKey: trimmedKey } : {}),
         automatic: {
           enabled: nextAutomaticEnabled,
@@ -176,15 +188,14 @@ export function RunScreeningSettingsDrawer({
       size="large"
       destroyOnHidden
       footer={
-        <div className="screening-drawer-foot">
-          <span className="screening-form-hint">{workspaceName ?? ""}</span>
+        <div className="screening-drawer-foot is-end">
           <Space>
             <Button onClick={onClose}>{t("cancel")}</Button>
             <Button
               type="primary"
               loading={saving}
-              disabled={!tenantId || loading}
-              onClick={() => void handleSave()}
+              disabled={!settings || loading}
+              onClick={handleSaveClick}
             >
               {t("screeningSaveSettingsBtn")}
             </Button>
@@ -214,6 +225,8 @@ export function RunScreeningSettingsDrawer({
                   : t("screeningApiKeyMissing")}
               </span>
             </div>
+
+            <Alert type="warning" showIcon title={t("screeningKeyGoogleNotice")} />
 
             {clearKey ? (
               <div className="screening-drawer-stack">
@@ -346,6 +359,10 @@ export function RunScreeningSettingsDrawer({
               />
             </div>
 
+            {settings?.automatic.enabled && settings.automatic.allSpaces === false && (
+              <Alert type="info" showIcon title={t("screeningAutoLegacyScope")} />
+            )}
+
             {!willHaveKey && <Alert type="info" showIcon title={t("screeningAutoRequiresKey")} />}
 
             {willHaveKey && (
@@ -376,10 +393,12 @@ export function RunScreeningSettingsDrawer({
                       placeholder={t("screeningFieldAgents")}
                       value={selectedAgentIds}
                       onChange={(values) => setSelectedAgentIds(values)}
-                      options={agentOptions.map((item) => ({
-                        value: item.id,
-                        label: item.name,
-                      }))}
+                      options={[
+                        ...agentOptions.map((item) => ({ value: item.id, label: item.name })),
+                        ...selectedAgentIds
+                          .filter((id) => !agentOptions.some((item) => item.id === id))
+                          .map((id) => ({ value: id, label: t("agentNameUnavailable") })),
+                      ]}
                     />
                   </div>
                 )}
@@ -404,6 +423,9 @@ export function RunScreeningSettingsDrawer({
                           <strong>{formatScreeningCostUsd(weeklyCost)} / 7d</strong>
                         </div>
                       </div>
+                      {estimate.plannedRuns > estimate.maximumRuns && (
+                        <p className="screening-form-hint">{t("screeningAutoCostLowerBound")}</p>
+                      )}
                       <p className="screening-form-hint">
                         {t(
                           "screeningAutoCostSummary",
@@ -423,6 +445,16 @@ export function RunScreeningSettingsDrawer({
           </section>
         </div>
       )}
+      <Modal
+        open={confirmingScope}
+        title={t("screeningAutoConfirmTitle")}
+        okText={t("screeningAutoConfirmOk")}
+        cancelText={t("cancel")}
+        onOk={() => void handleSave()}
+        onCancel={() => setConfirmingScope(false)}
+      >
+        <p>{t("screeningAutoConfirmBody")}</p>
+      </Modal>
     </Drawer>
   );
 }

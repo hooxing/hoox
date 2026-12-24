@@ -292,8 +292,22 @@ async function assertReconnectAndSubmit(
 }
 
 describe("后台 Agent 管理", () => {
-  it("导入页先校验 YAML，再确认生成未发布草稿", async () => {
+  it("导入页先校验 YAML，再确认生成未发布草稿，列表随即出现新 Agent", async () => {
     const api = fixture(true);
+    const before = await api.listAgentDefinitions();
+    api.importAgentConfiguration.mockImplementationOnce(async () => {
+      api.listAgentDefinitions.mockResolvedValue({
+        ...before,
+        items: [
+          ...before.items,
+          {
+            definition: { ...definition, id: "agent_imported", status: "draft" },
+            revision: { ...summary(current), displayName: "导入的助手", status: "draft" },
+          },
+        ],
+      });
+      return { definition, revision: current };
+    });
     const view = render(
       <AgentDefinitionsPage
         api={api}
@@ -325,6 +339,7 @@ describe("后台 Agent 管理", () => {
       undefined,
     );
     expect(view.textContent).toContain("已导入新的 Agent 草稿，未发布。");
+    expect(view.querySelector("tbody")?.textContent).toContain("导入的助手");
   });
 
   it("校验期间修改 YAML 后丢弃迟到的校验结果", async () => {

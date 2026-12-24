@@ -740,7 +740,8 @@ function SessionAgentDefinitionsPage({
           onImported={async (message) => {
             setImportOpen(false);
             setImportResult(message);
-            await revalidatePermissions();
+            // 权限复核不重读列表，新建或更新的 Agent 要单独拉取。
+            await Promise.all([revalidatePermissions(), query.refetch()]);
           }}
         />
       )}

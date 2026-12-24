@@ -17,6 +17,8 @@ const byRunIds =
 const screeningScope =
   "tenantId（取自 hoox catalog workspaces）、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
 const screeningFields = `${screeningScope}${byRunIds}`;
+const launchFields =
+  "必填：expectedContentVersion（取自 eval suites 的 contentVersion）、targets（1–6 项，每项含 definitionId 和 revisionId，取自 agent list 与 agent revisions）、maxConcurrency（1–32）。可选：repeats（每题次数，1–5）、caseIds（取自 eval cases，只跑部分用例）。";
 export const userAppStatusGrant =
   "查看绑定也需要 user-app:write，因为状态和 generation 用于申请入口切换。";
 const reviewerConfig =
@@ -169,13 +171,13 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "eval update": {
     summary: "修改评测集名称、说明或评审设置",
-    fields: `expectedContentVersion 取自 eval suites。changes 只传要修改的字段，reviewer 设为 null 可清除评审设置。${reviewerConfig}修改仅用于随后发起的批次。`,
+    fields: `本命令不改用例；增、改、停用用例用 hoox eval save-cases。expectedContentVersion 取自 eval suites。changes 只传要修改的字段，reviewer 设为 null 可清除评审设置。${reviewerConfig}修改仅用于随后发起的批次。`,
     next: "hoox eval preview <suiteId>",
   },
   "eval cases": { summary: "列出评测用例", next: "hoox eval preview <suiteId>" },
   "eval add-cases": {
     summary: "从一个文件批量添加用例",
-    fields: `--input 是 JSON 数组或 JSONL，每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n${assertionFields}`,
+    fields: `--input 接受 JSON 数组（.json）或 JSONL（.jsonl），每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n${assertionFields}`,
     next: "hoox eval preview <suiteId>",
   },
   "eval save-cases": {
@@ -191,14 +193,12 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "eval preview": {
     summary: "预检一次评测运行",
-    fields:
-      "expectedContentVersion 取自 eval suites 的 contentVersion。estimate 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds，否则为 null。",
+    fields: `${launchFields}estimate 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds，否则为 null。`,
     next: "hoox eval start <suiteId>",
   },
   "eval start": {
     summary: "发起评测",
-    fields:
-      "expectedContentVersion 取自 eval suites 的 contentVersion。targets 指定版本；可加 repeats 设每题次数、caseIds（取自 eval cases）只跑部分用例。",
+    fields: launchFields,
     next: "hoox eval status <suiteId> <batchId> --wait",
   },
   "eval status": {
@@ -263,7 +263,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "user-screening preview": {
     summary: "预检用户端运行筛查",
-    fields: `每批只限一个空间、最多 50 条。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。${byRunIds}`,
+    fields: `每批只限一个空间、最多 50 条。tenantId 取自 hoox user-runs list 回执里运行的 tenantId，不是开发者自己的空间。${byRunIds}estimatedCostUsd 按全部重新判定估算；已有可用判定的运行默认复用、不再计费，实际复用条数见 start 回执的 reusedRuns。`,
     next: "hoox user-screening start",
   },
   "user-screening start": {
@@ -281,7 +281,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "screening preview": {
     summary: "预检运行筛查的样本与费用",
-    fields: screeningFields,
+    fields: `${screeningFields}estimatedCostUsd 按全部重新判定估算；已有可用判定的运行默认复用、不再计费，实际复用条数见 start 回执的 reusedRuns。`,
     next: "hoox screening start",
   },
   "screening start": {

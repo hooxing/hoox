@@ -42,7 +42,7 @@ type Command = {
   readonly addCases?: true;
   /** 允许用 --dir 提供文件内容。 */
   readonly directory?: true;
-  /** 输出含终端用户身份，默认隐藏邮箱，支持 --show-email。 */
+  /** 输出含人员身份，默认隐藏邮箱，支持 --show-email。 */
   readonly identity?: IdentityShape;
 };
 
@@ -105,11 +105,20 @@ const table = {
     keyed: true,
     query: [],
   },
-  "agent list": { operation: "listAgentDefinitions" },
-  "agent create": { operation: "createAgent", body: true, keyed: true },
-  "agent revisions": { operation: "listAgentRevisions", paths: ["definitionId"] },
-  "agent revision": { operation: "getAgentRevision", paths: ["definitionId", "revisionId"] },
+  "agent list": { identity: "author", operation: "listAgentDefinitions" },
+  "agent create": { identity: "author", operation: "createAgent", body: true, keyed: true },
+  "agent revisions": {
+    identity: "author",
+    operation: "listAgentRevisions",
+    paths: ["definitionId"],
+  },
+  "agent revision": {
+    identity: "author",
+    operation: "getAgentRevision",
+    paths: ["definitionId", "revisionId"],
+  },
   "agent save": {
+    identity: "author",
     operation: "saveAgentRevision",
     paths: ["definitionId"],
     body: true,
@@ -135,7 +144,12 @@ const table = {
   },
   "agent restore": { operation: "restoreAgent", paths: ["definitionId"], body: true, keyed: true },
   "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
-  "playground status": { operation: "getRun", paths: ["tenantId", "runId"], wait: true },
+  "playground status": {
+    identity: "run",
+    operation: "getRun",
+    paths: ["tenantId", "runId"],
+    wait: true,
+  },
   "eval suites": { operation: "listEvaluationSuites" },
   "eval suite": { operation: "getEvaluationSuite", paths: ["suiteId"] },
   "eval reviewer-models": { operation: "listEvaluationReviewerModels", query: [] },
@@ -280,8 +294,12 @@ const table = {
 export type CommandName = keyof typeof table;
 const commands: Readonly<Record<string, Command>> = table;
 
+function inputOption(command: Command) {
+  return command.addCases ? " --input <cases.jsonl|cases.json>" : " --input <file.json>";
+}
+
 function signature(name: string, command: Command) {
-  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? " --input <file.json>" : ""}${command.trace ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
+  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
 export const adminCommandHelp = Object.entries(commands)
@@ -317,7 +335,7 @@ function helpForCommand(name: string, command: Command) {
   const query = names.length ? ` [--query <字段=值>]\n查询字段：${names.join("、")}` : "";
   const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
   const options = [
-    command.body && " --input <file.json>",
+    command.body && inputOption(command),
     command.directory && " [--dir <目录>]",
     command.trace && " -o <file.json>",
     command.download && " -o <file>",
@@ -335,11 +353,17 @@ function helpForCommand(name: string, command: Command) {
     doc.fields && `要点：${doc.fields}`,
     doc.next && `下一步：${doc.next}`,
     command.identity &&
-      "默认不输出终端用户邮箱（包括用邮箱充当的姓名和空间名），需要时加 --show-email。对话正文保持原文。",
+      "默认不输出邮箱（包括用邮箱充当的姓名和空间名），需要时加 --show-email。对话正文保持原文。",
   ]
     .filter(Boolean)
     .join("\n");
   return `hoox ${name}${params}${options}${query}\n\n${notes}\n\n${example(name, command, names)}`;
+}
+
+/** 续查命令里的路径含空格等字符时加引号，照抄可执行。 */
+function shellWord(value: string) {
+  if (/^[A-Za-z0-9_./:\\~=@-]+$/u.test(value)) return value;
+  return process.platform === "win32" ? `"${value}"` : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function usage(): never {
@@ -437,9 +461,13 @@ export function parseAdminCommand(args: readonly string[]) {
     help: false,
     json,
     command,
+    commandName: name,
     tokenFile: values["token-file"],
     // 轮询中断时给出的续查命令；位置参数已按白名单校验，可直接回显。
-    resume: values.wait === true ? `hoox ${name} ${positionals.join(" ")} --wait` : undefined,
+    resume:
+      values.wait === true
+        ? `hoox ${name} ${positionals.join(" ")} --wait${values["token-file"] === undefined ? "" : ` --token-file ${shellWord(values["token-file"])}`}`
+        : undefined,
     inputFile: values.input,
     output: values.output,
     directory: values.dir,
@@ -451,6 +479,7 @@ export function parseAdminCommand(args: readonly string[]) {
   } as const;
 }
 
+const screeningBatchOperation = /^(launch|get|cancel)\w*Screening(Batch)?$/u;
 type Invocation = Extract<ReturnType<typeof parseAdminCommand>, { help: false }>;
 const active = new Set(["queued", "running", "waiting", "pending", "launching", "processing"]);
 
@@ -582,6 +611,9 @@ export async function runAdminCommand(
         }
       }
       if (options.command.operation === "getEvaluationBatchCase") attachReviewReasons(data);
+      // status、results 的参数名是 batchId，筛查回执只有 id。
+      if (screeningBatchOperation.test(options.command.operation) && typeof data.id === "string")
+        data.batchId = data.id;
       const status =
         data.status ??
         (typeof data.run === "object" && data.run ? record(data.run).status : undefined);
@@ -632,7 +664,7 @@ export async function runAdminCommand(
           : safety === "keyed"
             ? `最多重试 ${gatewayRetryDelays.length} 次后仍失败，写入结果可能未知。后台恢复后用 --idempotency-key ${options.key} 重新执行原命令`
             : options.resume
-              ? `只读请求重试后仍失败。后台可能持续故障，任务本身不受影响；恢复后继续等待：${options.resume}${options.tokenFile === undefined ? "" : "（沿用原来的 --token-file）"}`
+              ? `只读请求重试后仍失败。后台可能持续故障，任务本身不受影响；恢复后继续等待：${options.resume}`
               : "只读请求重试后仍失败。后台可能持续故障，请稍后重新执行原命令";
       throw new CliError("service", details.code, `${error.message}。${advice}`, [], {
         retryable: safety !== "write",
@@ -665,7 +697,11 @@ export async function runAdminCommand(
           details.code,
           `当前登录缺少授权${missing.map((label) => `「${label}」`).join("和")}。${options.command.operation === "getUserAppSettings" ? userAppStatusGrant : ""}请重新运行 hoox login，在授权页勾选后再试。`,
           [],
-          { retryable: false, nextOperation: "hoox login" },
+          {
+            retryable: false,
+            nextOperation: "hoox login",
+            ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+          },
         );
     }
     const stale = details.fields?.find(
@@ -701,6 +737,11 @@ export async function runAdminCommand(
         "validation",
         details.code,
         "找不到交付物。请确认 Run 属于本人个人空间的试跑或评测，并在后台运行详情核对 Run 和文件 ID。",
+        [],
+        {
+          retryable: false,
+          ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+        },
       );
     }
     const nextOperation =
@@ -720,7 +761,10 @@ export async function runAdminCommand(
         ? "后台凭据无效、已过期或已撤销。请重新运行 hoox login，如果使用手动令牌，请提供新令牌。"
         : details.status === 403 && options.command.operation === "getUserAppSettings"
           ? userAppStatusGrant
-          : error.message;
+          : // HTTP_404 是没有错误信封的响应，多半是接口不存在，不能说成对象找不到。
+            details.status === 404 && details.code !== "HTTP_404"
+            ? notFoundMessage(options.commandName, options.command)
+            : error.message;
     throw new CliError(kind, details.code, message, details.fields, {
       retryable: details.retryable,
       ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
@@ -728,6 +772,60 @@ export async function runAdminCommand(
       nextOperation,
     });
   }
+}
+
+const objectNames: Readonly<Record<string, string>> = {
+  definitionId: "Agent",
+  revisionId: "Agent 版本",
+  suiteId: "评测集",
+  caseId: "评测用例",
+  runId: "运行",
+  artifactId: "交付文件",
+  draftId: "工具草稿",
+  submissionId: "Skill 提交",
+  providerKey: "模型供应商",
+  revision: "模型供应商版本",
+};
+
+/** 请求内容里可能引用到的对象。 */
+const referencedObjects: Partial<Record<Operation, string>> = {
+  createAgent: "模型、工具或 Skill",
+  saveAgentRevision: "模型、工具或 Skill",
+  startPlaygroundRun: "Agent 或版本",
+  updateEvaluationCases: "用例（caseId）",
+  previewEvaluationBatch: "Agent、版本或用例（targets、caseIds）",
+  launchEvaluationBatches: "Agent、版本或用例（targets、caseIds）",
+  listRuns: "空间或 Agent",
+  listUserAppRuns: "空间或 Agent",
+  previewScreening: "空间或运行（tenantId、runIds）",
+  launchScreening: "空间或运行（tenantId、runIds）",
+  previewUserAppScreening: "空间或运行（tenantId、runIds）",
+  launchUserAppScreening: "空间或运行（tenantId、runIds）",
+};
+
+// 只按命令自身的参数说明要找的类别，不转述服务端信息，避免透露别的空间里是否存在该对象。
+function notFoundMessage(name: string, command: Command) {
+  const paths = command.paths ?? [];
+  const kinds = paths.flatMap((path) => {
+    if (path === "batchId") return [name.startsWith("eval ") ? "评测批次" : "筛查批次"];
+    return objectNames[path] ?? [];
+  });
+  if (!kinds.length && paths.includes("tenantId")) kinds.push("空间");
+  const target = kinds.length
+    ? `指定的${kinds.length > 1 ? `${kinds.slice(0, -1).join("、")}或${kinds.at(-1)}` : kinds[0]}`
+    : "";
+  // 有路径参数时，只有请求内容确实引用别的对象的命令才一并说明。
+  const inBody = command.body
+    ? (referencedObjects[command.operation] ?? (target ? undefined : "对象"))
+    : undefined;
+  const referenced = inBody ? `请求内容里引用的${inBody}` : "";
+  const subject = [target, referenced].filter(Boolean).join("，或") || "所请求的对象";
+  // 中英文之间留空格。
+  const spaced = subject.replace(
+    /(?<=[\u4e00-\u9fff])(?=Agent|Skill)|(?<=Agent|Skill)(?=[\u4e00-\u9fff])/gu,
+    " ",
+  );
+  return `找不到${spaced}。请核对 ID；当前身份看不到的对象也按找不到处理。`;
 }
 
 function hiddenEmails(options: Invocation, data: unknown) {

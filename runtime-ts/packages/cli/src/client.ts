@@ -106,6 +106,10 @@ export function fieldErrors(value: unknown): FieldError[] {
   return result;
 }
 
+function requestIdOf(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(value) ? value : undefined;
+}
+
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
   return value as Record<string, unknown>;
@@ -165,6 +169,7 @@ export class ControlClient {
         }
         if (response.status >= 500 || retryStatuses.has(response.status)) {
           let detail: Record<string, unknown> | undefined;
+          let requestId: string | undefined;
           const mediaType = response.headers
             .get("content-type")
             ?.split(";", 1)[0]
@@ -172,7 +177,9 @@ export class ControlClient {
             .toLowerCase();
           if (!mediaType || mediaType === "application/json" || mediaType.endsWith("+json")) {
             try {
-              detail = record(record(JSON.parse(await readResponse(response))).error);
+              const failed = record(JSON.parse(await readResponse(response)));
+              requestId = requestIdOf(failed.requestId);
+              detail = record(failed.error);
             } catch {
               // 网关可能没有返回有效信封，保留按 HTTP 状态判断的退路。
             }
@@ -204,7 +211,12 @@ export class ControlClient {
               ? "后台服务未能完成请求"
               : "后台服务暂时不可用",
             [],
-            gateway ? { retryable: detail?.retryable !== false } : undefined,
+            gateway || requestId
+              ? {
+                  retryable: gateway ? detail?.retryable !== false : detail?.retryable === true,
+                  ...(requestId ? { requestId } : {}),
+                }
+              : undefined,
           );
         }
         text = await readResponse(response);
@@ -233,14 +245,25 @@ export class ControlClient {
         return invalidResponse();
       }
       if (!response.ok) {
+        const requestId = requestIdOf(envelope.requestId);
+        const details = requestId ? { retryable: false, requestId } : undefined;
         if ([400, 404, 409, 422].includes(response.status))
           throw new CliError(
             "validation",
             `HTTP_${response.status}`,
-            "配置校验失败、目标不存在或版本冲突",
+            response.status === 404
+              ? "找不到指定的 Agent 或版本。请核对 ID；当前身份看不到的对象也按找不到处理。"
+              : "配置校验失败、目标不存在或版本冲突",
             fieldErrors(envelope.validationErrors),
+            details,
           );
-        throw new CliError("service", `HTTP_${response.status}`, "后台服务未能完成请求");
+        throw new CliError(
+          "service",
+          `HTTP_${response.status}`,
+          "后台服务未能完成请求",
+          [],
+          details,
+        );
       }
       return envelope.data ?? invalidResponse();
     }

@@ -31,6 +31,7 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
     body: `## 试跑并读取 trace
 1. hoox playground start --input run.json（固定草稿 revisionId，输入用合成数据）。
 2. hoox playground status <tenantId> <runId> --wait（退出码 6 表示仍在运行，用原 ID 继续查）。
+   --wait 被 Ctrl+C 或 SIGTERM 中断时任务继续执行，按标准错误里的命令接着查。
    部署重启造成的 502、503、504 会自动退避重试约一分钟。仍报 retryable: true 时稍后重新执行；
    带 idempotencyKey 的写操作用 --idempotency-key 传回原键，避免重复写入。
 3. hoox runs trace <tenantId> <runId> -o trace.json
@@ -42,7 +43,7 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
   eval: {
     title: "建评测集并运行",
     body: `## 建评测集并运行
-1. hoox eval create --input suite.json（见 --help 的完整示例）。模型用 hoox eval reviewer-models 选取，已有套件用 hoox eval update 修改。
+1. hoox eval create --input suite.json（见 --help 的完整示例）。模型用 hoox eval reviewer-models 选取，已有套件的名称、说明和评审设置用 hoox eval update 修改，用例用 hoox eval save-cases 修改。
 2. hoox eval add-cases <suiteId> --input cases.jsonl 或用 hoox eval save-cases 修改。cases.jsonl 示例：
 ${JSON.stringify(evaluationCaseExample)}
 ${assertionFields}
@@ -81,7 +82,7 @@ ${assertionFields}
 2. hoox screening start → screening status --wait → screening results。
    每条结果的 screening.source 是判定方式：decision（Decision API）、rule（规则）、manual（人工）。
 3. 有问题的记录：用结果里的 runId 执行 hoox runs trace <tenantId> <runId> -o trace.json。
-   运行、筛查结果和空间列表默认不输出终端用户邮箱，确实需要时加 --show-email；对话正文保持原文。
+   运行（含试跑状态）、筛查结果、空间列表和 Agent 版本记录默认不输出邮箱，确实需要时加 --show-email；对话正文保持原文。
 4. 改 Agent（见 hoox guide improve），再把这个场景改写成合成用例加入评测集
    （hoox eval add-cases），避免把真实对话原文复制进用例、代码或 issue。`,
   },

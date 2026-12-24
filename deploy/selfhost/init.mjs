@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, readFile, rename, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -123,6 +124,8 @@ export function renderEnvironmentFiles(secrets, options = {}) {
       API_LISTEN_HOST: "127.0.0.1",
       API_LISTEN_PORT: "3001",
       DEV_AUTH_ENABLED: "false",
+      // 决定登录 Cookie 是否带 Secure，以及回调与邀请链接的地址。
+      API_PUBLIC_ORIGIN: appOrigin,
       ...runtime,
       THREAD_CURSOR_ACTIVE_KID: "current",
       THREAD_CURSOR_SIGNING_KEYS: `current:${secrets.threadCursorKey}`,
@@ -253,6 +256,21 @@ async function render(root) {
   console.info("配置已就绪。首次安装令牌用 setup-token 子命令查看。");
 }
 
+/** 恢复前校验备份里的秘密文件；缺少加密根时数据库密文无法解开。 */
+export function assertBackupSecrets(content) {
+  let secrets;
+  try {
+    secrets = JSON.parse(content);
+  } catch {
+    // 解析错误会带出原文片段，不能外抛。
+    throw new Error("备份的秘密文件不是合法 JSON");
+  }
+  for (const name of ["postgresAdminPassword", "modelCredentialKey", "betterAuthSecret"]) {
+    if (typeof secrets?.[name] !== "string" || !secrets[name])
+      throw new Error("备份的秘密文件不完整");
+  }
+}
+
 async function createBucket(root) {
   const require = createRequire(
     new URL("../../runtime-ts/packages/persistence/package.json", import.meta.url),
@@ -283,13 +301,14 @@ async function main() {
   const command = process.argv[2] ?? "render";
   if (command === "render") return render(root);
   if (command === "bucket") return createBucket(root);
+  if (command === "check-secrets") return assertBackupSecrets(await text(process.stdin));
   if (command === "setup-token") {
     const secrets = await readSecrets(join(root, "master", "master.json"));
     if (!secrets.installationSetupToken) throw new Error("尚未初始化，请先启动服务");
     console.log(secrets.installationSetupToken);
     return;
   }
-  throw new Error("用法：init.mjs [render|bucket|setup-token]");
+  throw new Error("用法：init.mjs [render|bucket|setup-token|check-secrets]");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

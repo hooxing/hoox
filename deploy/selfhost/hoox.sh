@@ -42,6 +42,14 @@ restore() {
     read -r answer
     [ "$answer" = "yes" ] || { echo "已取消"; exit 1; }
   fi
+  # 删除现有数据前把备份完整读一遍。--list 只读目录，截断的转储要靠全量读取发现。
+  compose run --rm --no-deps -T -v "$source_dir:/backup:ro" tools '
+    pg_restore --list /backup/database.dump >/dev/null
+    pg_restore -f /dev/null /backup/database.dump
+    tar -tzf /backup/files.tar.gz >/dev/null
+  ' || { echo "备份损坏或不完整，现有数据未改动" >&2; exit 1; }
+  compose run --rm --no-deps -T init node deploy/selfhost/init.mjs check-secrets \
+    < "$source_dir/secrets.json" || { echo "备份的密钥文件无效，现有数据未改动" >&2; exit 1; }
   compose down --volumes --remove-orphans
   # 先由应用镜像建出属主正确的卷，再写回备份中的密钥与文件。
   compose run --rm --no-deps -T init

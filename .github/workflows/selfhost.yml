@@ -13,6 +13,7 @@ on:
       - "deploy/selfhost/**"
       - "deploy/demo/postgres-init.sh"
       - "scripts/demo-static-server.mjs"
+      - "runtime-ts/apps/api/src/process-entry.ts"
       - "package.json"
       - "pnpm-lock.yaml"
       - "runtime-ts/**/package.json"
@@ -75,7 +76,8 @@ jobs:
         run: |
           compose=(docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE")
           test "$("${compose[@]}" exec -T api id -u)" = 1000
-          unpacked="$(docker image inspect hoox:local --format '{{.Size}}')"
+          # 两种架构的 runner 用不同的镜像存储，inspect 的 Size 含义不一致，改为直接量文件系统。
+          unpacked="$(docker run --rm --network none --user 0 hoox:local du -sxb / | cut -f1)"
           compressed="$(docker save hoox:local | gzip -6 | wc -c)"
           {
             echo "## 自托管镜像（${{ matrix.arch }}）"
@@ -83,6 +85,7 @@ jobs:
             echo "- 镜像解压体积：$((unpacked / 1000000)) MB"
             echo "- 镜像压缩体积：$((compressed / 1000000)) MB"
             echo "- 从零构建到全部就绪：${UP_SECONDS} 秒"
+            echo "- Docker Compose：$(docker compose version --short)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 首次安装到收到回复
@@ -96,6 +99,17 @@ jobs:
         run: |
           deploy/selfhost/hoox.sh backup
           backup="$(ls -d "$HOOX_BACKUP_DIR"/* | tail -n 1)"
+          # 损坏的备份必须在删除任何数据之前被拒绝。
+          for file in database.dump files.tar.gz secrets.json; do
+            broken="$HOOX_BACKUP_DIR/../broken-$file"
+            cp -R "$backup" "$broken"
+            truncate -s "$(($(stat -c %s "$broken/$file") / 2))" "$broken/$file"
+            if deploy/selfhost/hoox.sh restore "$broken" --yes; then
+              echo "截断的 $file 不应恢复成功" >&2
+              exit 1
+            fi
+            node deploy/selfhost/ci/verify.mjs existing
+          done
           deploy/selfhost/hoox.sh restore "$backup" --yes
           node deploy/selfhost/ci/verify.mjs existing
 
@@ -103,6 +117,14 @@ jobs:
         run: |
           deploy/selfhost/hoox.sh upgrade
           node deploy/selfhost/ci/verify.mjs existing
+
+      - name: HTTPS 公网地址下会话 Cookie 带 Secure
+        env:
+          HOOX_PUBLIC_URL: https://hoox.example.invalid
+          HOOX_FILES_URL: https://files.example.invalid
+        run: |
+          docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE" up -d --force-recreate --wait
+          node deploy/selfhost/ci/verify.mjs secure-cookie
 
       - name: 输出服务日志
         if: ${{ failure() }}

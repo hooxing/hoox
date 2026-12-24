@@ -165,7 +165,8 @@ async function firstRun() {
     },
   });
   const delivery = await downloadFile(token, resource);
-  if (delivery.allowOrigin !== app) throw new Error("对象下载缺少面向应用 origin 的 CORS 头");
+  if (delivery.allowOrigin !== app)
+    throw new Error(`对象下载的 CORS 头应为 ${app}，实际 ${delivery.allowOrigin}`);
 
   const thread = await call(`${api}/v1/threads`, {
     token,
@@ -190,7 +191,25 @@ async function existing() {
   console.log("恢复核对通过：账号、对话记录与文件都在。");
 }
 
+// HOOX_PUBLIC_URL 为 HTTPS（TLS 在网关之前终止）时，登录 Cookie 必须带 Secure。
+async function secureCookie() {
+  const origin = process.env.HOOX_PUBLIC_URL;
+  if (!origin?.startsWith("https://")) throw new Error("需要 HTTPS 的 HOOX_PUBLIC_URL");
+  const response = await fetch(`${api}/api/auth/sign-up/email`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ ...account, email: "cookie-ci@example.invalid", name: "Cookie CI" }),
+  });
+  if (!response.ok) throw new Error(`注册接口 HTTP ${response.status}`);
+  const cookies = response.headers.getSetCookie();
+  const session = cookies.find((cookie) => cookie.includes("session_token="));
+  if (!session?.startsWith("__Secure-") || !/;\s*Secure(;|$)/i.test(session))
+    throw new Error("HTTPS 部署的会话 Cookie 缺少 Secure");
+  console.log("会话 Cookie 带 __Secure- 前缀和 Secure 属性。");
+}
+
 await checkRouting().catch((error) => {
   if (process.env.HOOX_SKIP_ROUTING !== "true") throw error;
 });
-await (process.argv[2] === "existing" ? existing() : firstRun());
+const modes = { "first-run": firstRun, existing, "secure-cookie": secureCookie };
+await modes[process.argv[2] ?? "first-run"]();

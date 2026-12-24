@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { completeSecrets, renderEnvironmentFiles } from "../deploy/selfhost/init.mjs";
+import {
+  assertBackupSecrets,
+  completeSecrets,
+  renderEnvironmentFiles,
+} from "../deploy/selfhost/init.mjs";
 
 const secrets = completeSecrets({});
 
@@ -19,6 +23,12 @@ describe("自托管首次启动配置", () => {
     expect(completed.modelCredentialKey).toBe("kept-value");
     expect(completeSecrets(completed)).toEqual(completed);
     for (const value of Object.values(secrets)) expect(value).toMatch(/^[\w-]+$/u);
+  });
+
+  it("恢复前拒绝损坏或不完整的秘密文件，且不带出原文", () => {
+    expect(() => assertBackupSecrets(JSON.stringify(secrets))).not.toThrow();
+    for (const content of ["", "{}", "null", '{"modelCredentialKey":"leak-me'])
+      expect(() => assertBackupSecrets(content)).toThrow(/^备份的秘密文件(不是合法 JSON|不完整)$/u);
   });
 
   it("每个秘密只进入需要它的服务", () => {
@@ -54,6 +64,7 @@ describe("自托管首次启动配置", () => {
       publicUrl: "https://hoox.example.invalid",
       filesUrl: "https://files.example.invalid",
     });
+    expect(secure.api.API_PUBLIC_ORIGIN).toBe("https://hoox.example.invalid");
     expect(secure.api.BETTER_AUTH_TRUSTED_ORIGINS).toBe("https://hoox.example.invalid");
     expect(secure.api.S3_PUBLIC_ENDPOINT).toBe("https://files.example.invalid");
     expect(secure.admin.ADMIN_WEB_URL).toBe("https://hoox.example.invalid/admin/");

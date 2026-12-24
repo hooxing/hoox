@@ -34,7 +34,9 @@ deploy/selfhost/hoox.sh setup-token
 
 ### 对外访问
 
-网关只提供 HTTP，纯 HTTP 只用于本机 `localhost`。其他机器访问时，在前面部署终止 TLS 的反向代理，为应用和文件各配一个域名，分别转发到 `8080` 和 `8081`，保留 `Host` 请求头（文件下载地址按它签名），并放开响应缓冲以支持长连接事件流。
+网关只提供 HTTP，纯 HTTP 只用于本机 `localhost`。邮箱注册默认开放，对外之前先在后台「身份与登录」按需关闭「开放注册」。
+
+其他机器访问时，在前面部署终止 TLS 的反向代理，为应用和文件各配一个域名，分别转发到 `8080` 和 `8081`，保留 `Host` 请求头（文件下载地址按它签名），并放开响应缓冲以支持长连接事件流。应用不读取 `X-Forwarded-*`：登录 Cookie 的 `Secure` 属性和回调地址由 `HOOX_PUBLIC_URL` 决定，必须写成浏览器实际访问的 `https://` 地址。
 
 ```sh
 # deploy/selfhost/.env
@@ -50,6 +52,7 @@ deploy/selfhost/hoox.sh restore <备份目录>    # 清空当前数据后恢复
 git pull && deploy/selfhost/hoox.sh upgrade   # 构建新镜像、备份、重启并执行迁移
 ```
 
+- 恢复先完整读取备份的三个文件，任何一个损坏就退出，现有数据不动。
 - 备份和升级期间服务短暂停止。备份包含数据库、文件和**全部密钥**，按秘密保管并另存到本机之外。`HOOX_BACKUP_DIR` 可改备份位置。
 - 迁移只向前执行。回退版本时先检出旧版本并执行 `docker compose -f deploy/selfhost/docker-compose.yml build`，再恢复升级前的备份，备份之后写入的数据会丢失。
 - `docker compose ... down` 保留数据；加 `--volumes` 会永久删除数据库、文件和密钥。

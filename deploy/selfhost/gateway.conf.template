@@ -89,6 +89,12 @@ server {
             deny all;
         }
         proxy_pass http://$object_store;
+        # 对象存储自带 CORS 头，与上面的重复会被浏览器拒绝。
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Methods;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Expose-Headers;
+        proxy_hide_header Access-Control-Allow-Credentials;
         proxy_http_version 1.1;
         # 预签名地址按浏览器使用的 Host 签名。
         proxy_set_header Host $http_host;

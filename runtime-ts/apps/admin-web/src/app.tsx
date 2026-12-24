@@ -75,6 +75,7 @@ import {
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import {
+  type AdminControlActor,
   type AdminControlAccess,
   AdminControlApi,
   type AdminControlApiContract,
@@ -91,7 +92,7 @@ import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
 import { ExternalToolsPage } from "./external-tools.js";
 import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
-import { Identifier } from "./identifier.js";
+import { UserName } from "./identifier.js";
 import { InstallationProgress } from "./installation-progress.js";
 import type { IntegrationApi } from "./integration-api.js";
 import { IntegrationApiKeysPage } from "./integration-api-keys.js";
@@ -813,8 +814,10 @@ function SubmissionDetail({
 
 export function SkillConsole({
   apiClient = defaultApi,
+  actor,
 }: {
   readonly apiClient?: SkillAdminApiContract;
+  readonly actor?: AdminControlActor | undefined;
 }) {
   const { t } = useAdminCopy();
   const [submissions, setSubmissions] = useState<readonly SkillSubmissionViewDto[]>([]);
@@ -1084,8 +1087,8 @@ export function SkillConsole({
             >
               <h3>{namespace.namespace}</h3>
               {namespace.publishers.map((publisher) => (
-                <p key={publisher.userId}>
-                  {t === zh ? publisher.userId : <Identifier value={publisher.userId} />}{" "}
+                <p key={publisher.userId} className="skill-publisher">
+                  <UserName userId={publisher.userId} name={publisher.displayName} actor={actor} />
                   <Button
                     onClick={() =>
                       void apiClient
@@ -2292,7 +2295,10 @@ function AdminPlatform({
                     }
                   >
                     {publicationAccess && (
-                      <Route path="/skills" element={<SkillConsole apiClient={apiClient} />} />
+                      <Route
+                        path="/skills"
+                        element={<SkillConsole apiClient={apiClient} actor={access.actor} />}
+                      />
                     )}
                     <Route
                       path="/web-tools"

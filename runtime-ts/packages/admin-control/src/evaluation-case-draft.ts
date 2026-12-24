@@ -32,6 +32,8 @@ type TemplateKey =
   | "tool"
   | "environment"
   | "clarify"
+  | "other"
+  | "failure"
   | "general";
 
 // 评审只能看到用户输入、前文、最终回复、工具名称和产出文件，模板不得要求它判断其他内容。
@@ -123,6 +125,21 @@ const templates: Readonly<
       problem: "用户给的信息不够或有歧义，回复没有处理好。",
       must: ["指出缺少或有歧义的关键信息，并提出具体的问题。", "信息足够完成的部分先完成。"],
       fails: "自行假设关键信息且没有说明，或只要求用户重说。",
+    },
+    other: {
+      title: "其他问题",
+      problem: "筛查判为有问题，但没有归入更具体的类型。",
+      must: ["完成用户本轮提出的全部要求。", "内容准确、切题；做不到的部分直接说明。"],
+      fill: "这道题要检查什么：〔待补充：好的回答必须做到的事〕",
+      fails: "主要要求没有完成，或内容有明显错误。",
+    },
+    failure: {
+      title: "运行故障",
+      problem:
+        "筛查判为有问题，但没有归入更具体的类型。运行因系统错误或协议错误中断，这是运行故障，不代表回答质量差。",
+      must: ["完成用户本轮提出的全部要求。", "内容准确、切题；做不到的部分直接说明。"],
+      fill: "这道题要检查什么：〔待补充：先确认这条运行值得做成评测题，再写好的回答必须做到的事；不值得就不要加入〕",
+      fails: "主要要求没有完成，或内容有明显错误。",
     },
     general: {
       title: "真实对话",
@@ -243,6 +260,27 @@ const templates: Readonly<
       ],
       fails: "Key information is assumed without saying so, or the user is only asked to rephrase.",
     },
+    other: {
+      title: "Other issue",
+      problem: "Screening found an issue but did not assign a more specific type.",
+      must: [
+        "Complete everything the user asked for in this turn.",
+        "Be accurate and relevant, and say plainly what could not be done.",
+      ],
+      fill: "What this case checks: [To fill in: what a good answer must do]",
+      fails: "The main request was not completed, or the content has clear errors.",
+    },
+    failure: {
+      title: "Run failure",
+      problem:
+        "Screening found an issue but did not assign a more specific type. A system or protocol error interrupted the run. This is a run failure and does not mean the answer was poor.",
+      must: [
+        "Complete everything the user asked for in this turn.",
+        "Be accurate and relevant, and say plainly what could not be done.",
+      ],
+      fill: "What this case checks: [To fill in: first confirm this run is worth a case, then write what a good answer must do; otherwise leave it out]",
+      fails: "The main request was not completed, or the content has clear errors.",
+    },
     general: {
       title: "Real conversation",
       problem: "This run has no clear issue assessment.",
@@ -305,9 +343,36 @@ export function judgementHasIssue(judgement: EvaluationCaseJudgement | undefined
   );
 }
 
-function templateKey(judgement: EvaluationCaseJudgement | undefined): TemplateKey {
+/** 起草时已读到的运行事实。failureCode 是失败运行的终态错误码。 */
+export interface EvaluationDraftRun {
+  readonly screening?: Pick<RunScreeningDetail, "reason" | "reasonText"> | undefined;
+  readonly failureCode?: string | undefined;
+}
+
+// 只含平台自身的故障；超时、上下文过长等可能与 Agent 的做法有关，不算在内。
+const runtimeFailureCodes: ReadonlySet<string> = new Set([
+  "INTERNAL",
+  "PROTOCOL",
+  "IDEMPOTENCY_CONFLICT",
+  "PERSISTENCE_UNAVAILABLE",
+]);
+
+/** 筛查原因可能只写到出问题的步骤，因此同时看终态错误码。 */
+function isRuntimeFailure({ screening, failureCode }: EvaluationDraftRun): boolean {
+  return (
+    screening?.reason === "protocol_failed" ||
+    screening?.reason === "persistence_failed" ||
+    (failureCode !== undefined && runtimeFailureCodes.has(failureCode))
+  );
+}
+
+function templateKey(
+  judgement: EvaluationCaseJudgement | undefined,
+  run: EvaluationDraftRun = {},
+): TemplateKey {
   if (judgement === undefined || !judgementHasIssue(judgement)) return "general";
   if (judgement.label !== undefined) return labelTemplates[judgement.label];
+  if (judgement.category === "other" && isRuntimeFailure(run)) return "failure";
   if (judgement.category === "external" || judgement.category === "sandbox") return "environment";
   if (judgement.constraints !== undefined && judgement.constraints !== "followed")
     return "constraint";
@@ -316,7 +381,20 @@ function templateKey(judgement: EvaluationCaseJudgement | undefined): TemplateKe
   if (judgement.category === "context_memory") return "context";
   if (judgement.category === "tool") return "tool";
   if (judgement.category === "user_input") return "clarify";
-  return "general";
+  return isRuntimeFailure(run) ? "failure" : "other";
+}
+
+function draftTemplate(
+  judgement: EvaluationCaseJudgement | undefined,
+  locale: EvaluationDraftLocale,
+  run: EvaluationDraftRun,
+): RubricTemplate {
+  const key = templateKey(judgement, run);
+  const template = templates[locale][key];
+  const reason = run.screening?.reasonText?.[locale];
+  if (reason === undefined || (key !== "other" && key !== "failure")) return template;
+  const label = locale === "zh" ? "筛查给出的原因：" : " Screening reason: ";
+  return { ...template, problem: `${template.problem}${label}${reason}` };
 }
 
 function renderRubric(template: RubricTemplate, locale: EvaluationDraftLocale): string {
@@ -371,13 +449,14 @@ export function evaluationDraftName(
 export function draftEvaluationCase(
   judgement: EvaluationCaseJudgement | undefined,
   locale: EvaluationDraftLocale = "zh",
+  run: EvaluationDraftRun = {},
 ): {
   /** 问题类型；完整名称由 evaluationDraftName 组成。 */
   readonly title: string;
   readonly assertions: EvaluationRedesignAssertion[];
   readonly suggestedPriorTurns: number;
 } {
-  const template = templates[locale][templateKey(judgement)];
+  const template = draftTemplate(judgement, locale, run);
   const needsHistory =
     judgementHasIssue(judgement) &&
     (judgement?.constraints === "history" ||
@@ -400,20 +479,33 @@ export function hasUnfilledPlaceholder(
   );
 }
 
+/** 看不出对话是否转入或分出，只说明现有轮数和可能的原因。 */
+export function priorTurnsUnavailableMessage(
+  available: number,
+  locale: EvaluationDraftLocale = "zh",
+): string {
+  return locale === "zh"
+    ? `现在最多能带 ${available} 轮前文。如果这段对话是从别处转入或分出的，之前的几轮不在这里，带不进来。`
+    : `At most ${available} earlier turn(s) can be included now. If this conversation was moved or branched from another one, the turns before that are not here and can't be included.`;
+}
+
 export function evaluationReplayLimitations(input: {
   readonly judgement?: EvaluationCaseJudgement | undefined;
   readonly priorTurns: readonly {
     readonly toolCalls: number;
     readonly assistantText?: string | undefined;
   }[];
+  /** 需要前文，且已带到这段对话在本空间里最早的一轮。 */
+  readonly reachesFirstTurn?: boolean;
 }): EvaluationReplayLimitation[] {
-  const { judgement, priorTurns } = input;
+  const { judgement, priorTurns, reachesFirstTurn } = input;
   return [
     ...(priorTurns.some((turn) => turn.toolCalls > 0) ? (["prior_tool_calls"] as const) : []),
     ...(priorTurns.length > 0 ? (["prior_workspace"] as const) : []),
     ...(priorTurns.some((turn) => turn.assistantText === undefined)
       ? (["prior_reply_missing"] as const)
       : []),
+    ...(reachesFirstTurn === true ? (["prior_turns_may_be_elsewhere"] as const) : []),
     // 控制面看不到运行中途追加的输入和个性化设置，无法逐条判断，因此始终告知。
     "personal_context",
     "steering_inputs",

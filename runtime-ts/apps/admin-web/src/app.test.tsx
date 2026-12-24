@@ -324,6 +324,12 @@ describe("技能发布管理界面", () => {
           publishers: [
             {
               userId: "user_publisher",
+              displayName: "欧阳慕容若曦",
+              grantedBy: "user_admin",
+              grantedAt: "2026-11-24T00:00:00.000Z",
+            },
+            {
+              userId: "user_unnamed",
               grantedBy: "user_admin",
               grantedAt: "2026-11-24T00:00:00.000Z",
             },
@@ -338,6 +344,12 @@ describe("技能发布管理界面", () => {
     await settle();
     expect(container.textContent).toContain("命名空间与发布者");
     expect(container.textContent).toContain("team-tools");
+    const publishers = [...container.querySelectorAll(".skill-publisher")];
+    expect(publishers.map((row) => row.querySelector(".audit-identity")?.textContent)).toEqual([
+      "欧阳慕容若曦",
+      "未知用户",
+    ]);
+    expect(container.querySelector(".skill-access")?.textContent).not.toContain("user_");
 
     const nameInput = [...container.querySelectorAll<HTMLInputElement>("input")].find((input) =>
       input.closest("label")?.textContent?.includes("新建命名空间"),

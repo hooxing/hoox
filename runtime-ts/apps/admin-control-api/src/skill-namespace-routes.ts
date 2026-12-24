@@ -32,26 +32,26 @@ const CreateNamespaceBody = Type.Object(
   strict,
 );
 const GrantPublisherBody = Type.Object({ userId: IdSchema }, strict);
-const NamespaceList = Type.Object(
-  {
-    items: Type.Array(
-      Type.Object(
-        {
-          namespace: Type.String(),
-          createdBy: IdSchema,
-          createdAt: Type.String(),
-          publishers: Type.Array(
-            Type.Object(
-              { userId: IdSchema, grantedBy: IdSchema, grantedAt: Type.String() },
-              strict,
-            ),
-          ),
-        },
-        strict,
+const NamespaceList = Type.Array(
+  Type.Object(
+    {
+      namespace: Type.String(),
+      createdBy: IdSchema,
+      createdAt: Type.String(),
+      publishers: Type.Array(
+        Type.Object(
+          {
+            userId: IdSchema,
+            displayName: Type.Optional(Type.String()),
+            grantedBy: IdSchema,
+            grantedAt: Type.String(),
+          },
+          strict,
+        ),
       ),
-    ),
-  },
-  strict,
+    },
+    strict,
+  ),
 );
 
 export function registerSkillNamespaceRoutes(
@@ -66,6 +66,12 @@ export function registerSkillNamespaceRoutes(
       | "grantNamespace"
       | "revokeNamespace"
     >;
+    readonly names?: {
+      resolveDisplayNames?(
+        actorUserId: string,
+        userIds: readonly string[],
+      ): Promise<ReadonlyMap<string, string>>;
+    };
   },
 ): void {
   void app.register(async (routes) => {
@@ -125,8 +131,23 @@ export function registerSkillNamespaceRoutes(
           },
         },
       },
-      async (request) =>
-        wrap(request, await input.publications.listNamespaces(await actor(request, input.auth))),
+      async (request) => {
+        const actorUserId = await actor(request, input.auth);
+        const namespaces = await input.publications.listNamespaces(actorUserId);
+        const names = await input.names?.resolveDisplayNames?.(actorUserId, [
+          ...new Set(namespaces.flatMap((item) => item.publishers.map(({ userId }) => userId))),
+        ]);
+        return wrap(
+          request,
+          namespaces.map((item) => ({
+            ...item,
+            publishers: item.publishers.map((publisher) => {
+              const displayName = names?.get(publisher.userId);
+              return displayName === undefined ? publisher : { ...publisher, displayName };
+            }),
+          })),
+        );
+      },
     );
     routes.post<{ Body: { namespace: string } }>(
       "/v1/admin/control/skill-namespaces",

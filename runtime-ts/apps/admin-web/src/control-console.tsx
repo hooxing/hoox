@@ -1,4 +1,4 @@
-import { CopyIdButton } from "./identifier.js";
+import { CopyIdButton, UserName } from "./identifier.js";
 import { adminNotice, useAdminNotice, apiErrorNotice } from "./i18n/notice.js";
 import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { adminRuntimeTools } from "./runtime-tool-catalog.js";
@@ -115,9 +115,6 @@ function AuditTrail({
       ) : (
         <div className="audit-list">
           {items.map((item) => {
-            const actorName =
-              item.actorName ??
-              (actor?.userId === item.actorUserId ? actor.displayName?.trim() : undefined);
             return (
               <article key={item.auditId}>
                 <span className="audit-change">
@@ -131,12 +128,7 @@ function AuditTrail({
                   </span>
                   {item.reason && <small>{item.reason}</small>}
                 </span>
-                <span className="audit-identity">
-                  <span>
-                    {actorName && actorName !== item.actorUserId ? actorName : t("unknownUser")}
-                  </span>
-                  <CopyIdButton value={item.actorUserId} label={t("copyUserId")} />
-                </span>
+                <UserName userId={item.actorUserId} name={item.actorName} actor={actor} />
                 <span className={`audit-outcome ${item.outcome}`}>
                   {item.outcome === "succeeded" ? t("succeeded") : t("failed")}
                 </span>

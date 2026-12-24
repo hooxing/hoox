@@ -8,6 +8,7 @@ import {
   EvaluationRedesignError,
   ExternalToolAdminError,
   type ExternalToolAdminService,
+  type ControlRevision,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
   RunExplorerError,
@@ -219,6 +220,10 @@ export interface AdminControlApiDependencies {
   readonly controlAccess?: {
     resolveRole(userId: string): Promise<string | undefined>;
     resolveActor?(userId: string): Promise<{ readonly displayName: string } | undefined>;
+    resolveDisplayNames?(
+      actorUserId: string,
+      userIds: readonly string[],
+    ): Promise<ReadonlyMap<string, string>>;
   };
   readonly webTools?: {
     readonly repository: Pick<
@@ -1056,6 +1061,7 @@ export function createAdminControlApiApp(
     registerSkillNamespaceRoutes(app, {
       auth: dependencies.auth,
       publications: dependencies.skillNamespaces,
+      ...(dependencies.controlAccess === undefined ? {} : { names: dependencies.controlAccess }),
     });
   }
   if (dependencies.controlAccess !== undefined) {
@@ -1337,9 +1343,9 @@ function registerProviderActions(
       requireJson(request);
       const principal = await resolvePrincipal(request);
       if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
-      return success(
-        request,
-        await dependencies.control.publish(mutationContext(request, principal.userId), {
+      const published = await dependencies.control.publish(
+        mutationContext(request, principal.userId),
+        {
           kind,
           objectKey: request.params.providerKey,
           revision: request.params.revision,
@@ -1350,7 +1356,14 @@ function registerProviderActions(
                   reason: "切换当前模型配置",
                 }
               : (request.body as PublishControlRevisionRequest),
-        }),
+        },
+      );
+      // 这两条路由只发布供应商配置，返回值不会是运行设置。
+      return success(
+        request,
+        published as
+          | ControlRevision<ModelProviderConfiguration>
+          | ControlRevision<MemoryProviderConfiguration>,
       );
     },
   );

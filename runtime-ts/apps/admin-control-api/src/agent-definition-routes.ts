@@ -359,7 +359,9 @@ export function registerAgentDefinitionRoutes(
           importDefinition: { id: imported.definition.id },
           ...(notes === undefined ? {} : { versionNotes: notes }),
         });
-        return reply.code(201).send(success(request, result));
+        // 导入回执的契约是版本本身；定义代数只随“保存版本”接口返回。
+        const { definitionGeneration: _definitionGeneration, ...revision } = result;
+        return reply.code(201).send(success(request, revision));
       }
       const result = await agents.createDraft({
         actorUserId,
@@ -457,13 +459,15 @@ export function registerAgentDefinitionRoutes(
     async (request, reply) => {
       const context = await command(request);
       try {
+        const restored = await agents.restore({
+          ...context,
+          ...request.params,
+          ...request.body,
+        });
+        // 恢复成功必定写入当前版本，端口的通用返回类型没有表达这一点。
         return success(
           request,
-          await agents.restore({
-            ...context,
-            ...request.params,
-            ...request.body,
-          }),
+          restored as typeof restored & { readonly currentRevisionId: string },
         );
       } catch (error) {
         if (error instanceof AgentDefinitionAccessError) return forbidden();

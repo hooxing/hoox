@@ -29,6 +29,7 @@ import {
   DEFAULT_SKILL_PUBLICATION_COMPATIBILITY,
   isSkillPortOutcomeUnknown,
   type SkillPublicationService,
+  type SkillPublicationSubmission,
   SkillServiceError,
 } from "@hoox/skill";
 import { type Static, Type } from "@sinclair/typebox";
@@ -244,7 +245,7 @@ function registerAction<TBody>(
   execute: (
     request: FastifyRequest<{ Params: SubmissionPath; Body: TBody }>,
     userId: UserId,
-  ) => Promise<unknown>,
+  ) => Promise<SkillPublicationSubmission>,
 ): void {
   app.post<{ Params: SubmissionPath; Body: TBody }>(
     `/v1/admin/skill-submissions/:submissionId/${action}`,

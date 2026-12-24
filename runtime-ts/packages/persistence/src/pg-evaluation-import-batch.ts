@@ -3,6 +3,7 @@ import {
   type CliRunAccess,
   draftEvaluationCase,
   EvaluationRedesignError,
+  evaluationCaseJudgement,
   evaluationDraftName,
   evaluationFieldError,
   evaluationReplayLimitations,
@@ -26,9 +27,10 @@ import {
   importCaseFromRealRun,
   listPriorRunIds,
   loadAuditedTurnForImport,
-  loadImportJudgement,
+  loadImportScreening,
   loadPriorTurnsForImport,
   priorTurnsFit,
+  priorTurnsUnavailable,
   requireActiveEvaluationAdmin,
   toPriorTurn,
 } from "./pg-evaluation-import.js";
@@ -46,9 +48,16 @@ function failed({ tenantId, runId }: SourceRun, reason: EvaluationImportFailure)
   return { tenantId, runId, status: "failed" as const, reason };
 }
 
+function runFailure(source: SourceRun, error: unknown) {
+  const item = failed(source, itemFailure(error));
+  return error instanceof EvaluationImportItemError && error.errors !== undefined
+    ? { ...item, errors: [...error.errors] }
+    : item;
+}
+
 /** 断言问题重试不会成功，要指出具体断言；评测集中途归档时，前面已提交的题仍逐条报告。 */
 function importFailure(source: SourceRun, error: unknown): ImportItem {
-  if (!(error instanceof EvaluationRedesignError)) return failed(source, itemFailure(error));
+  if (!(error instanceof EvaluationRedesignError)) return runFailure(source, error);
   if (error.code === "INVALID_REQUEST" || error.code === "PAYLOAD_TOO_LARGE")
     return {
       ...failed(source, "assertion_invalid"),
@@ -116,9 +125,13 @@ async function draftRunCase(
     includeAssistantReply: true,
   });
   if (turn === undefined) return undefined;
-  const judgement = await loadImportJudgement(client, item.tenantId, item.runId);
-  const draft = draftEvaluationCase(judgement, request.locale);
-  const priorRunIds = await listPriorRunIds(client, {
+  const screening = await loadImportScreening(client, item.tenantId, item.runId);
+  const judgement = evaluationCaseJudgement(screening);
+  const draft = draftEvaluationCase(judgement, request.locale, {
+    screening,
+    failureCode: turn.failureCode,
+  });
+  const { runIds: priorRunIds, reachesFirstTurn } = await listPriorRunIds(client, {
     tenantId: turn.run.tenant_id,
     threadId: turn.run.thread_id,
     runId: turn.run.run_id,
@@ -126,7 +139,7 @@ async function draftRunCase(
   const suggestedPriorTurns = Math.min(draft.suggestedPriorTurns, priorRunIds.length);
   const requested = item.priorTurnCount ?? suggestedPriorTurns;
   if (requested > priorRunIds.length)
-    throw new EvaluationImportItemError("prior_turns_unavailable", "这条运行之前没有这么多轮对话");
+    throw priorTurnsUnavailable(priorRunIds.length, request.locale);
   let prior = await loadPriorTurnsForImport(client, {
     ...scope,
     runIds: priorRunIds.slice(0, requested),
@@ -182,6 +195,10 @@ async function draftRunCase(
         toolCalls,
         assistantText: assistantReply,
       })),
+      reachesFirstTurn:
+        reachesFirstTurn &&
+        (item.priorTurnCount ?? draft.suggestedPriorTurns) > 0 &&
+        prior.length === priorRunIds.length,
     }),
     ...(existingCaseId === undefined ? {} : { existingCaseId }),
   };
@@ -209,7 +226,7 @@ export async function draftRunCases(
       });
       items.push(draft ?? failed(item, "not_found"));
     } catch (error) {
-      items.push(failed(item, itemFailure(error)));
+      items.push(runFailure(item, error));
     }
   }
   return {

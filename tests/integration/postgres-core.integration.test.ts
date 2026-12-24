@@ -6546,6 +6546,26 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         manager.user.id,
       ]),
     );
+    const control = new PgAdminControlRepository(
+      adminControlPool,
+      new ModelProviderCredentialCipher("placeholder-test-key-at-least-32-characters"),
+    );
+    await administrativePool.query(
+      `INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at)
+       VALUES($1,$2,$3,$3,'另一位成员','scrypt-v1',decode(repeat('00',16),'hex'),decode(repeat('00',32),'hex'),now(),now())`,
+      [other.user.id, other.tenant.id, `${other.user.id}@example.invalid`],
+    );
+    const requested = [manager.user.id, other.user.id];
+    await expect(control.resolveDisplayNames(manager.user.id, requested)).resolves.toEqual(
+      new Map([
+        [manager.user.id, "Agent 管理者"],
+        [other.user.id, "另一位成员"],
+      ]),
+    );
+    // 非管理员按账号资料的行级策略读不到他人姓名。
+    await expect(control.resolveDisplayNames(viewer.user.id, requested)).resolves.toEqual(
+      new Map(),
+    );
     const content = {
       displayName: "测试助手",
       description: "测试用途",

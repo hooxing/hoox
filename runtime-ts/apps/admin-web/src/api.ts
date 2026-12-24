@@ -254,6 +254,7 @@ export interface SkillNamespaceDto {
   readonly createdAt: string;
   readonly publishers: readonly {
     readonly userId: string;
+    readonly displayName?: string;
     readonly grantedBy: string;
     readonly grantedAt: string;
   }[];

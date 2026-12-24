@@ -1758,7 +1758,7 @@ export function ThreadTranscript({
       return (indexes.find((value) => value >= delivered) ?? indexes.at(-1) ?? 0) === index;
     });
   };
-  const content = transcriptItems.map((item) =>
+  const content = transcriptItems.map((item, position) =>
     stopShownInTurn &&
     item.kind === "message" &&
     item.message.role === "runtime" &&
@@ -1789,6 +1789,14 @@ export function ThreadTranscript({
         const partial =
           appendedTo(item.runId).some((message) => message.sequence > firstMessage.sequence) &&
           !item.messages.some((message) => message.phase === "final_answer");
+        // 评价针对整次运行，挂在后面的段上；后面没有回复段时仍留在本段。
+        const continued =
+          partial &&
+          ((hasCurrentRunTail && currentRun?.id === item.runId) ||
+            transcriptItems
+              .slice(position + 1)
+              .some((next) => next.kind === "assistant" && next.runId === item.runId));
+        const segmentFeedbackApi = continued ? undefined : feedbackApi;
         if (currentRun !== undefined && item.runId === currentRun.id) {
           const segmentEvents = segmented
             ? eventsInTranscriptInterval(currentRunEvents, item.after, item.before)
@@ -1811,7 +1819,7 @@ export function ThreadTranscript({
               artifacts={artifacts}
               {...(onPreviewArtifact === undefined ? {} : { onPreviewArtifact })}
               {...(onDownloadArtifact === undefined ? {} : { onDownloadArtifact })}
-              {...(feedbackApi === undefined ? {} : { feedbackApi })}
+              {...(segmentFeedbackApi === undefined ? {} : { feedbackApi: segmentFeedbackApi })}
             />
           );
         }
@@ -1823,8 +1831,8 @@ export function ThreadTranscript({
                   eventsInTranscriptInterval(await loadRunEvents(runId), item.after, item.before)
               : loadRunEvents;
         const feedbackControl =
-          feedbackApi !== undefined && threadId !== undefined ? (
-            <RunFeedbackControl api={feedbackApi} threadId={threadId} runId={item.runId} />
+          segmentFeedbackApi !== undefined && threadId !== undefined ? (
+            <RunFeedbackControl api={segmentFeedbackApi} threadId={threadId} runId={item.runId} />
           ) : undefined;
         return (
           <Fragment key={`historical-feedback-${item.runId}-${firstMessage.sequence}`}>

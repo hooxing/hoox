@@ -47,7 +47,10 @@ import type {
 } from "./ports.js";
 
 export interface ApiDependencies {
-  readonly publicUserApp?: { read(): Promise<PublicUserApp | undefined> };
+  readonly publicUserApp?: {
+    read(): Promise<PublicUserApp | undefined>;
+    usesTenantSkills?(): Promise<boolean | undefined>;
+  };
   readonly readUserAppFeaturePolicy?: () => Promise<UserAppFeatures>;
   readonly publicBranding?: { read(): Promise<BrandConfiguration> };
   readonly auth: AuthContextResolver;

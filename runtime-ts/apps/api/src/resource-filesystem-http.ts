@@ -311,33 +311,54 @@ async function resolveAccess(
       };
   const skills = configured.skills;
   const required = scope.agentSkillPackages;
+  const hidden = new Set(scope.hiddenSkillKeys);
+  const visible = (segments: readonly string[]) => !hidden.has(segments[0] ?? "");
   const skillProjection: ResourceFilesystemHttpDependencies["skills"] =
-    skills === undefined || required === undefined
+    skills === undefined || (required === undefined && hidden.size === 0)
       ? skills
-      : {
-          contents: skills.contents,
-          catalog: {
-            listDirectory: async ({ segments }) => {
-              const [key, version] = segments;
-              if (key === undefined)
-                return [...new Set(required.map(([name]) => name))].map((name) => ({
-                  kind: "directory" as const,
-                  name,
-                }));
-              const versions = required.filter(([name]) => name === key).map(([, value]) => value);
-              if (version === undefined)
-                return versions.length
-                  ? versions.map((name) => ({ kind: "directory" as const, name }))
-                  : undefined;
-              if (!versions.includes(version)) return undefined;
-              return skills.catalog.listDirectory({ tenantId, segments });
+      : required === undefined
+        ? {
+            contents: skills.contents,
+            catalog: {
+              listDirectory: async ({ segments }) => {
+                if (!visible(segments)) return undefined;
+                const entries = await skills.catalog.listDirectory({ tenantId, segments });
+                return segments.length === 0
+                  ? entries?.filter(({ name }) => !hidden.has(name))
+                  : entries;
+              },
+              resolveFile: ({ segments }) =>
+                visible(segments)
+                  ? skills.catalog.resolveFile({ tenantId, segments })
+                  : Promise.resolve(undefined),
             },
-            resolveFile: ({ segments }) =>
-              required.some(([key, version]) => segments[0] === key && segments[1] === version)
-                ? skills.catalog.resolveFile({ tenantId, segments })
-                : Promise.resolve(undefined),
-          },
-        };
+          }
+        : {
+            contents: skills.contents,
+            catalog: {
+              listDirectory: async ({ segments }) => {
+                const [key, version] = segments;
+                if (key === undefined)
+                  return [...new Set(required.map(([name]) => name))].map((name) => ({
+                    kind: "directory" as const,
+                    name,
+                  }));
+                const versions = required
+                  .filter(([name]) => name === key)
+                  .map(([, value]) => value);
+                if (version === undefined)
+                  return versions.length
+                    ? versions.map((name) => ({ kind: "directory" as const, name }))
+                    : undefined;
+                if (!versions.includes(version)) return undefined;
+                return skills.catalog.listDirectory({ tenantId, segments });
+              },
+              resolveFile: ({ segments }) =>
+                required.some(([key, version]) => segments[0] === key && segments[1] === version)
+                  ? skills.catalog.resolveFile({ tenantId, segments })
+                  : Promise.resolve(undefined),
+            },
+          };
   const dependencies: ResourceFilesystemHttpDependencies = {
     ...configured,
     catalog,

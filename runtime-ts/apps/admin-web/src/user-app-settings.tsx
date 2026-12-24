@@ -1054,6 +1054,9 @@ export function UserAppSettingsPage({
               }
             }}
             onGoToMailSettings={goToMailSettings}
+            {...(effectiveSettings.agentUsesTenantSkills === false
+              ? { agentIgnoringSkills: effectiveSettings.boundAgentDefinitionId }
+              : {})}
           />
         )}
 

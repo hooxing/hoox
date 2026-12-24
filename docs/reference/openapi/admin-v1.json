@@ -3468,7 +3468,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_52ab6ca3da958805"
+                      "$ref": "#/components/schemas/Schema_885e3c21656231e5"
                     }
                   }
                 }
@@ -10900,7 +10900,7 @@
           }
         }
       },
-      "Schema_52ab6ca3da958805": {
+      "Schema_885e3c21656231e5": {
         "additionalProperties": false,
         "type": "object",
         "required": ["enabled", "agentDefinitionId", "generation"],
@@ -10921,6 +10921,9 @@
           },
           "agent": {
             "$ref": "#/components/schemas/v1.AvailableAgentDto"
+          },
+          "agentUsesTenantSkills": {
+            "type": "boolean"
           }
         }
       },

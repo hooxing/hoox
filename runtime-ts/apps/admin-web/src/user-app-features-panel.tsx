@@ -15,6 +15,7 @@ import {
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { Alert, Button, Input, Spin, Tag } from "antd";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import type { AdminControlApiContract } from "./control-api.js";
 import {
   isFeatureSettingsConflict,
@@ -81,12 +82,15 @@ export function UserAppFeaturesPanel({
   onSaved,
   onReload,
   onGoToMailSettings,
+  agentIgnoringSkills,
 }: {
   readonly controlApi: AdminControlApiContract;
   readonly settings: UserAppFeatureSettingsDto;
   readonly onSaved: (next: UserAppFeatureSettingsDto) => void;
   readonly onReload: () => Promise<void>;
   readonly onGoToMailSettings: () => void;
+  /** 绑定 Agent 不使用空间 Skill 时传它的标识。 */
+  readonly agentIgnoringSkills?: string;
 }) {
   const { t } = useAdminCopy();
   const formId = useId();
@@ -559,6 +563,18 @@ export function UserAppFeaturesPanel({
                   <span aria-hidden="true" />
                 </button>
               </div>
+              {item.key === "skillCenter" && isOn && agentIgnoringSkills !== undefined && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title={t("skillsCenterIgnoredByAgent")}
+                  action={
+                    <Link to={`/agent-definitions/${encodeURIComponent(agentIgnoringSkills)}`}>
+                      {t("editBoundAgent")}
+                    </Link>
+                  }
+                />
+              )}
             </div>
           );
         })}

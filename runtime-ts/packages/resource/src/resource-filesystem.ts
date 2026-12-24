@@ -328,6 +328,8 @@ export interface ScopedResourceVolumeAccess {
   readonly historyEnabled: boolean;
   /** 未定义表示市场开放，否则仅这些 Agent 快照中的精确版本可见。 */
   readonly agentSkillPackages?: readonly (readonly [string, string])[];
+  /** 市场开放时从目录中去掉的 Skill（本空间已停用且 Agent 未自带）。 */
+  readonly hiddenSkillKeys?: readonly string[];
 }
 
 export const SCOPED_RESOURCE_VOLUME_NAME_PATTERN = /^rfs3-[0-9a-f]{64}$/u;

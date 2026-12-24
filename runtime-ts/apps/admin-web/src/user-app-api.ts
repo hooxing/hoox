@@ -51,6 +51,7 @@ export interface UserAppSettingsDto {
   readonly boundAgentDefinitionId: string;
   readonly generation: number;
   readonly agent?: UserAppBoundAgentSummary;
+  readonly agentUsesTenantSkills?: boolean;
   /** 控制面尚未启用 /v1/admin/control/user-app 时用于提示只读降级态。 */
   readonly degraded?: boolean;
 }
@@ -124,6 +125,9 @@ export function normalizeUserAppSettings(raw: unknown): UserAppSettingsDto {
     boundAgentDefinitionId: raw.agentDefinitionId,
     generation: raw.generation,
     ...(raw.agent === undefined ? {} : { agent: raw.agent }),
+    ...(raw.agentUsesTenantSkills === undefined
+      ? {}
+      : { agentUsesTenantSkills: raw.agentUsesTenantSkills }),
   };
 }
 

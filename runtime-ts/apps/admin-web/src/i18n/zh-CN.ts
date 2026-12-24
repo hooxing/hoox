@@ -835,6 +835,9 @@ export const zhCN = {
   suggestedQuestions: "建议问题",
   tools: "工具",
   mergeWorkspaceSkills: "叠加空间 Skill",
+  skillsCenterIgnoredByAgent:
+    "绑定的 Agent 没有开启「叠加空间 Skill」，用户装的技能不会生效，用户端暂不展示技能中心。",
+  editBoundAgent: "去修改 Agent",
   sandboxTemplate: "沙箱模板",
   memory: "记忆",
   notSet: "未设置",

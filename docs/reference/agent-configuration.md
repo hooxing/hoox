@@ -22,7 +22,7 @@
 | `revision.content.model` | `platform_default` 或 `pinned` | 固定模型时使用已保存模型版本引用，不能内嵌凭据。 |
 | `revision.content.tools` | `platform_default` 或 `configured` | 内置工具、已发布 MCP/HTTP 工具版本、客户端工具声明和调用模式。 |
 | `revision.content.skillVersions` | 最多 64 个版本引用 | Agent 自带 Skill 的精确 `skillId` 与版本。 |
-| `revision.content.includeTenantSkills` | 布尔值 | 是否叠加 Tenant 已安装 Skill。 |
+| `revision.content.includeTenantSkills` | 布尔值 | 是否叠加 Tenant 已安装 Skill。为 `false` 时用户端技能中心安装的 Skill 不会进入运行；用户端绑定这样的 Agent 时不展示技能中心。空间里停用的 Skill 也不会出现在运行的 `/resources/skills` 目录，Agent 自带的同名 Skill 除外。 |
 | `revision.content.sandboxTemplateId` | 可选 ID | Sandbox 模板引用。 |
 | `revision.content.sandboxIdleAction` | `pause` 或 `kill` | Sandbox 空闲策略。 |
 | `revision.content.browserEnabled` | 可选布尔值 | 是否启用沙箱浏览器能力（开启时自动挂载内置 `browser` Skill，要求显式工具包含 `exec_command` 和 `skill`，且发布/运行时要求内存 ≥ 2 GiB 的浏览器版沙箱模板如 `hoox-office-browser`）。 |
@@ -65,7 +65,7 @@ revision:
     skillVersions:
       - skillId: skill_example
         version: 1.0.0
-    includeTenantSkills: false
+    includeTenantSkills: true
     sandboxIdleAction: pause
     memory:
       mode: platform_default

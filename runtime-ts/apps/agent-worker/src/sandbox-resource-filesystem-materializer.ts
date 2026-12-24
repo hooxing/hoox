@@ -111,6 +111,8 @@ interface ManagedResourceFilesystemDependencies {
   readonly listAgentSkillPackages: (
     scope: ExecutionScope,
   ) => Promise<readonly (readonly [string, string])[]>;
+  /** 本次运行的市场目录中不展示的 Skill。 */
+  readonly listHiddenSkillKeys: (scope: ExecutionScope) => Promise<readonly string[]>;
   readonly resources: Omit<ResourceFilesystemCatalog, "list"> & {
     list(input: { readonly tenantId: TenantId }): Promise<readonly ResourceFilesystemListEntry[]>;
   };
@@ -760,7 +762,14 @@ rm -f ${quoted.join(" ")}`,
     }
 
     if (access.skillCenter) {
-      await this.collectSkillDirectory(scope.tenantId, [], (file) => add(file, false), signal);
+      const hidden = new Set(await this.dependencies.listHiddenSkillKeys(scope));
+      await this.collectSkillDirectory(
+        scope.tenantId,
+        [],
+        (file) => add(file, false),
+        signal,
+        hidden,
+      );
     }
     for (const file of deferred.values()) {
       if (admitOptional(file)) files.set(file.path, file);
@@ -790,6 +799,7 @@ rm -f ${quoted.join(" ")}`,
     segments: readonly string[],
     add: (file: SnapshotFile) => void,
     signal: AbortSignal,
+    hidden?: ReadonlySet<string>,
   ): Promise<void> {
     if (segments.length > MAX_SKILL_DEPTH) throw new Error("E2B Skill 快照目录深度超过上限");
     assertNotAborted(signal);
@@ -797,6 +807,7 @@ rm -f ${quoted.join(" ")}`,
     if (entries === undefined) return;
     for (const entry of entries) {
       assertNotAborted(signal);
+      if (hidden?.has(entry.name)) continue;
       const next = [...segments, entry.name];
       if (entry.kind === "directory") {
         await this.collectSkillDirectory(tenantId, next, add, signal);

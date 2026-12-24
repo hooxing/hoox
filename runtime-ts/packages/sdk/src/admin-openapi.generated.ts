@@ -285,11 +285,12 @@ type Schema_87b0c34931ac8930 = {
   requestId: string;
   data: { items: Array<Schema_14abc1d7641b7b76> };
 };
-type Schema_52ab6ca3da958805 = {
+type Schema_885e3c21656231e5 = {
   enabled: boolean;
   agentDefinitionId: string;
   generation: number;
   agent?: AvailableAgentDto;
+  agentUsesTenantSkills?: boolean;
 };
 type Schema_228f5e4599acb16d = {
   status: "pending_confirmation";
@@ -1664,7 +1665,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_52ab6ca3da958805 };
+    response: { version: "v1"; requestId: string; data: Schema_885e3c21656231e5 };
   };
   previewUserAppBinding: {
     path: { definitionId: string };

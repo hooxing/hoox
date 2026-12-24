@@ -1452,6 +1452,7 @@ async function assembleWorkerRuntime(
         };
       },
       listAgentSkillPackages: (scope) => skillFilesystem.listAgentPackages(scope),
+      listHiddenSkillKeys: (scope) => skillFilesystem.listHiddenSkillKeys(scope),
       resources: resourceFilesystem,
       history: resourceFilesystem,
       blobs,

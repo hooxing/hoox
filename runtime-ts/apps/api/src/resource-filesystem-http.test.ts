@@ -144,6 +144,33 @@ describe("Resource WebDAV HTTP 边界", () => {
     }
   });
 
+  it("受限卷在市场开放时去掉本空间停用的 Skill", async () => {
+    let hiddenSkillKeys: readonly string[] | undefined;
+    const fixture = await appFixture(undefined, undefined, async () => ({
+      tenantId: tenant,
+      threadId: "thread-history-test",
+      cloudDrive: false,
+      historyEnabled: true,
+      ...(hiddenSkillKeys ? { hiddenSkillKeys } : {}),
+    }));
+    const headers = { authorization: `Bearer ${fixture.scopedToken}`, depth: "1" };
+    const request = (url: string, method: "GET" | "PROPFIND" = "GET") =>
+      fixture.app.inject({
+        method: method as "GET",
+        url: `/v1/resource-filesystem${url}`,
+        headers,
+      });
+    try {
+      const path = "/skills/code-review/1.2.3/SKILL.md";
+      expect((await request(path)).statusCode).toBe(200);
+      hiddenSkillKeys = ["code-review"];
+      expect((await request(path)).statusCode).toBe(404);
+      expect((await request("/skills", "PROPFIND")).body).not.toContain("code-review");
+    } finally {
+      await fixture.app.close();
+    }
+  });
+
   it("旧 Tenant 挂载逐次复核，不能靠直达路径读取停用的云盘或技能", async () => {
     let policy = { cloudDrive: true, skillCenter: true };
     const fixture = await appFixture(undefined, async () => policy);

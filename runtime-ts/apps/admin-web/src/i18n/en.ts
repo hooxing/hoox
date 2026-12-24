@@ -972,6 +972,9 @@ export const en = {
   suggestedQuestions: "Suggested questions",
   tools: "Tools",
   mergeWorkspaceSkills: "Merge workspace skills",
+  skillsCenterIgnoredByAgent:
+    'The bound Agent has "Merge workspace skills" turned off, so installed skills have no effect and the user app hides the skill center.',
+  editBoundAgent: "Edit Agent",
   sandboxTemplate: "Sandbox template",
   memory: "Memory",
   notSet: "Not set",

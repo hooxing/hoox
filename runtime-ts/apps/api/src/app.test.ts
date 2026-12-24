@@ -2332,6 +2332,30 @@ describe("Fastify API 契约", () => {
     }
   });
 
+  it.each([
+    [false, false],
+    [true, true],
+    [undefined, true],
+  ])("绑定 Agent 使用空间 Skill 为 %s 时技能中心开放为 %s", async (uses, expected) => {
+    const { app } = fixture({
+      readUserAppFeaturePolicy: async () => ({
+        teams: false,
+        cloudDrive: false,
+        skillCenter: true,
+        personalization: false,
+        scheduledTasks: false,
+      }),
+      skillCenter: {} as NonNullable<ApiDependencies["skillCenter"]>,
+      publicUserApp: { read: async () => undefined, usesTenantSkills: async () => uses },
+    });
+    try {
+      const response = await app.inject({ url: "/v1/public/user-app/features" });
+      expect(response.json().data.skillCenter).toBe(expected);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("公开品牌不依赖独立功能读取，也不回显功能开关", async () => {
     const readUserAppFeaturePolicy = vi.fn(async () => {
       throw new PersistenceError("UNAVAILABLE", "功能策略暂不可用");

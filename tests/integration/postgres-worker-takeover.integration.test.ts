@@ -1760,6 +1760,56 @@ describe("M4 独立 Worker 进程中断与跨进程接管（真实 PostgreSQL + 
     expect((await worker.stopGracefully()).code).toBe(0);
   }, 45_000);
 
+  it("内部错误按失败次数退避重排，收尾重试同样等待，次数耗尽后才失败", async () => {
+    const env = await createIsolatedWorkerDatabase();
+    const job = await env.enqueueRun("internal_backoff", "内部错误退避");
+    const persistence = new PgExecutionPersistence(env.runtime);
+    const delays: number[] = [];
+    for (let failure = 1; failure <= 5; failure++) {
+      const claim = await persistence.claim({
+        scope: job.scope,
+        workerId: `internal-${failure}`,
+        leaseDurationMs: 30_000,
+      });
+      if (claim.outcome !== "claimed") throw new Error(`第 ${failure} 次领取失败`);
+      const stopped: Omit<RuntimeMutation, "commandDigest"> = {
+        schemaVersion: 1,
+        idempotencyKey: `internal-backoff-${failure}`,
+        fence: claim.fence,
+        expectedAttemptVersion: 0,
+        nextAttemptStatus: "abandoned",
+        releaseFences: true,
+        events: [
+          {
+            schemaVersion: 1,
+            sequence: 0,
+            kind: "attempt_state_changed",
+            payload: { status: "abandoned", stage: "claimed", code: "INTERNAL" },
+          },
+        ],
+        outbox: [],
+      };
+      expect(
+        (await persistence.mutate({ ...stopped, commandDigest: runtimeMutationDigest(stopped) }))
+          .outcome,
+      ).toBe("applied");
+      await withTenantTransaction(env.runtime, { tenantId: env.tenantId }, (c) =>
+        reconcileInterruptedRunHeads(c, env.tenantId, 32),
+      );
+      const saved = (
+        await env.admin.query(
+          "SELECT r.status,extract(epoch from d.next_attempt_at-d.updated_at)::integer AS delay FROM runs r JOIN run_dispatch_outbox d ON d.tenant_id=r.tenant_id AND d.run_id=r.id WHERE r.id=$1",
+          [job.run.id],
+        )
+      ).rows[0];
+      if (saved.status === "failed") break;
+      delays.push(saved.delay);
+    }
+    expect(delays).toEqual([2, 8, 30, 30]);
+    expect(
+      (await env.admin.query("SELECT status FROM runs WHERE id=$1", [job.run.id])).rows,
+    ).toEqual([{ status: "failed" }]);
+  });
   it("队首的初始投影损坏时终结 Run 并在同一事务中激活已排队的后继", async () => {
     const env = await createIsolatedWorkerDatabase();
     const first = await env.enqueueRun("broken_projection", "损坏投影");

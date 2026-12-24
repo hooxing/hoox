@@ -1050,6 +1050,16 @@ export function RunScreeningDetailPage({
             </div>
           </section>
 
+          {batch.reusedFinishedAt && (
+            <Alert
+              type="info"
+              title={t(
+                "screeningReusedResults",
+                batch.reusedRuns ?? 0,
+                new Date(batch.reusedFinishedAt).toLocaleString(locale, { hour12: false }),
+              )}
+            />
+          )}
           {batch.historicalResults === false && (
             <Alert type="info" title={t("screeningHistoricalUnavailable")} />
           )}

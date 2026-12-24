@@ -28,6 +28,8 @@ export type RuntimeAgentEvent =
   | { type: "thinking.started" }
   | { type: "thinking.delta"; delta: string }
   | { type: "thinking.completed" }
+  /** 模型开始组织一次工具调用；只带类别，不含工具名、参数或路径。 */
+  | { type: "activity.preparing"; action: ToolPresentation["action"] }
   | { type: "message.delta"; delta: string }
   | { type: "message.completed"; stopReason: "stop" | "length" | "toolUse" }
   | {

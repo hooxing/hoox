@@ -3250,6 +3250,7 @@ export const zhCN = {
   screeningFileUploadFailed: "上传失败",
   screeningFilePartial: "内容有删减",
   screeningHistoricalUnavailable: "此批次未记录历史快照，显示各运行的最新筛查结果。",
+  screeningReusedResults: "复用已有结果 {1} 条，未重新判定，最近一次判定于 {2}。",
   screeningSnapshot: "批次判别快照",
   screeningSnapshotTokens: "{1} 输入 token，重试 {2} 次",
   screeningSnapshotRedacted: "个人信息脱敏开启",

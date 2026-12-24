@@ -672,6 +672,44 @@ describe("缺少授权与复用结果说明", () => {
     expect(hint).toContain("run_old（判定于 2026-12-20T00:00:00.000Z）");
     expect(hint).not.toContain("run_new");
   });
+
+  it.each(["screening", "user-screening"])(
+    "%s status 写明复用已有结果和结果时间",
+    async (group) => {
+      const result = await run(
+        [group, "status", "tenant_example", "batch_example", "--json"],
+        vi.fn<typeof fetch>(async () =>
+          envelope({
+            status: "completed",
+            reusedRuns: 16,
+            reusedFinishedAt: "2026-12-20T00:00:00.000Z",
+          }),
+        ),
+      );
+      const { hint } = JSON.parse(result.stdout);
+      expect(hint).toContain("16 条复用已有结果");
+      expect(hint).toContain("2026-12-20T00:00:00.000Z");
+    },
+  );
+
+  it("eval case 的模型评分带上理由", async () => {
+    const result = await run(
+      ["eval", "case", "suite_example", "batch_example", "case_example", "--json"],
+      vi.fn<typeof fetch>(async () =>
+        envelope({
+          assertions: [
+            { assertionIndex: 0, outcome: "passed" },
+            { assertionIndex: 1, outcome: "failed", score: 0.5 },
+          ],
+          content: { explanations: [{ assertionIndex: 1, reason: "缺少落款" }] },
+        }),
+      ),
+    );
+    expect(JSON.parse(result.stdout).data.assertions).toEqual([
+      { assertionIndex: 0, outcome: "passed" },
+      { assertionIndex: 1, outcome: "failed", score: 0.5, reason: "缺少落款" },
+    ]);
+  });
 });
 
 describe("eval save-cases 输入", () => {

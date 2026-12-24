@@ -592,8 +592,9 @@ export class PgEvaluationRepository {
         });
 
         await client.query(
-          `INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions)
-           VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)
+          // created_at 默认取事务时间，同批用例会并列；逐条取时钟时间以保持提交顺序。
+          `INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions,created_at)
+           VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,clock_timestamp())
            ON CONFLICT(id) DO UPDATE SET name=$3,input_text=$4,
              attachments=$5::jsonb,assertions=$6::jsonb,updated_at=clock_timestamp()
            WHERE agent_evaluation_cases.suite_id=$2`,

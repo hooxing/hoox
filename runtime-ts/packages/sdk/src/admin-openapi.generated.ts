@@ -516,7 +516,7 @@ type Schema_ab383263a339497b = {
   runIds?: Array<string>;
   refresh?: true;
 };
-type Schema_ddd081aeb41ce9f2 = {
+type Schema_4fc6bc28c875b8f5 = {
   id: string;
   tenantId: string;
   createdAt: string;
@@ -529,6 +529,8 @@ type Schema_ddd081aeb41ce9f2 = {
   cancelled: number;
   inputTokens: number;
   historicalResults?: boolean;
+  reusedRuns?: number;
+  reusedFinishedAt?: string;
   categoryCounts?: Schema_e3d479ab34706f61;
 };
 type Schema_4b820dbf1ae8abdc = {
@@ -1904,14 +1906,14 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: Schema_ab383263a339497b;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
+    response: { version: "v1"; requestId: string; data: Schema_4fc6bc28c875b8f5 };
   };
   getUserAppScreening: {
     path: { tenantId: string; batchId: string };
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
+    response: { version: "v1"; requestId: string; data: Schema_4fc6bc28c875b8f5 };
   };
   listUserAppScreeningResults: {
     path: { tenantId: string; batchId: string };
@@ -1932,14 +1934,14 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: Schema_ab383263a339497b;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
+    response: { version: "v1"; requestId: string; data: Schema_4fc6bc28c875b8f5 };
   };
   getScreeningBatch: {
     path: { tenantId: string; batchId: string };
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
+    response: { version: "v1"; requestId: string; data: Schema_4fc6bc28c875b8f5 };
   };
   listScreeningResults: {
     path: { tenantId: string; batchId: string };
@@ -1953,7 +1955,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_ddd081aeb41ce9f2 };
+    response: { version: "v1"; requestId: string; data: Schema_4fc6bc28c875b8f5 };
   };
   getScreeningTrends: {
     path: { tenantId: string };

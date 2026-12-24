@@ -261,6 +261,7 @@ export type HistoryFileListOptions = {
 };
 
 export type SkillCatalogItem = {
+  readonly builtIn?: true;
   readonly canonicalKey: string;
   readonly displayName: string;
   readonly publisher: string;
@@ -465,6 +466,7 @@ export class RuntimeApi {
   private activeTenantId: string | undefined;
   private accessToken: string | undefined;
   private sessionInvalidationHandler: (() => void) | undefined;
+  private readonly pendingLinkKeys = new Map<string, string>();
 
   constructor(
     private readonly fetcher: typeof fetch = defaultFetcher,
@@ -836,19 +838,46 @@ export class RuntimeApi {
     }
   }
 
-  createTeamLinkInvitation(
+  /**
+   * 结果未知（断网、网关或服务端 5xx）时保留幂等键，重试不会再多出一条有效链接。
+   * 若上次其实已写入，重放结果不含令牌：撤销那条看不到地址的链接后重新生成。
+   */
+  async createTeamLinkInvitation(
     teamId: string,
     role: TeamInviteRole,
-  ): Promise<CreateTeamLinkInvitationResult> {
-    return this.request(
-      `/v1/teams/${encodeURIComponent(teamId)}/invitations`,
-      {
-        method: "POST",
-        cache: "no-store",
-        body: JSON.stringify({ role }),
-      },
-      teamId,
-    );
+  ): Promise<CreateTeamLinkInvitationResult & { readonly replacedInvitationId?: string }> {
+    const slot = JSON.stringify([teamId, role]);
+    const pendingKey = this.pendingLinkKeys.get(slot);
+    const key = pendingKey ?? createKey();
+    this.pendingLinkKeys.set(slot, key);
+    let result: CreateTeamLinkInvitationResult;
+    try {
+      result = await this.request<CreateTeamLinkInvitationResult>(
+        `/v1/teams/${encodeURIComponent(teamId)}/invitations`,
+        {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Idempotency-Key": key },
+          body: JSON.stringify({ role }),
+        },
+        teamId,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        this.pendingLinkKeys.delete(slot);
+      }
+      throw error;
+    }
+    if (pendingKey !== undefined && !result.token) {
+      await this.revokeTeamInvitation(teamId, result.invitation.id);
+      this.pendingLinkKeys.delete(slot);
+      return {
+        ...(await this.createTeamLinkInvitation(teamId, role)),
+        replacedInvitationId: result.invitation.id,
+      };
+    }
+    this.pendingLinkKeys.delete(slot);
+    return result;
   }
 
   listTeamInvitations(

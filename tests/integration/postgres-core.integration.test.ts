@@ -2332,6 +2332,33 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     });
   });
 
+  it("评测集保存后用例保持创建顺序", async () => {
+    const { actor, repo } = await evaluationFixture("case_order", 1);
+    // 标识按字典序倒排，创建时间并列时会暴露为反序。
+    const cases = ["c", "b", "a"].map((key) => ({
+      id: `eval_order_${key}`,
+      name: `用例 ${key}`,
+      inputText: "正文",
+      attachments: [],
+      assertions: [{ kind: "text_contains" as const, value: "完成" }],
+    }));
+    const suite = {
+      id: "eval_order",
+      definitionId: "agent_default",
+      name: "顺序",
+      description: "",
+      cases,
+    };
+    const names = async () =>
+      (await repo.listSuites(actor, "agent_default"))
+        .find((item) => item.id === suite.id)
+        ?.cases.map((item) => item.id);
+    await repo.saveSuite(actor, suite);
+    expect(await names()).toEqual(cases.map((item) => item.id));
+    await repo.saveSuite(actor, suite);
+    expect(await names()).toEqual(cases.map((item) => item.id));
+  });
+
   it("评测身份失效仍可取消和清理，且用例版本固定并校验路径归属", async () => {
     const { actor, repo, command, driver, sql, schema } = await evaluationFixture("revoked", 1);
     const suite = {

@@ -120,4 +120,29 @@ describe("技能中心界面", () => {
     expect(container.textContent).toContain("upload-20261201…");
     expect(container.textContent).not.toContain("upload-20261201102030-99998888");
   });
+
+  it("自带技能标「已内置」，不给安装与停用，以前装过的只能卸载", async () => {
+    const api: SkillCenterApi = {
+      listSkills: vi.fn(async () => ({
+        items: [
+          { ...catalog, builtIn: true as const },
+          { ...catalog, canonicalKey: "deploy", displayName: "部署准备", builtIn: true as const },
+        ],
+      })),
+      listInstalledSkills: vi.fn(async () => [{ ...installed, status: "disabled" as const }]),
+      installSkill: vi.fn(async () => installed),
+      setSkillEnabled: vi.fn(async (value) => value),
+      uninstallSkill: vi.fn(async () => undefined),
+    };
+    await act(async () => {
+      root.render(<SkillCenterDialog api={api} onClose={() => undefined} />);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("已内置，可直接使用");
+    expect(container.textContent).not.toContain("已停用");
+    expect(container.querySelector(".skill-invocation-input")).toBeNull();
+    expect(
+      [...container.querySelectorAll(".skill-card-actions button")].map((item) => item.textContent),
+    ).toEqual(["卸载"]);
+  });
 });

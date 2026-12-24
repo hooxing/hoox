@@ -320,13 +320,12 @@ export function RunTimeline({
       )}
       <div>
         <strong>{disconnected || catchingUp ? summary : (currentTodo?.content ?? summary)}</strong>
-        {progress.todo !== undefined ? (
+        {progress.todo !== undefined && (
           <span>
             {completedTodos}/{progress.todo.todos.length}
           </span>
-        ) : (
-          isRunning && !disconnected && <span>{t("elapsedRunTime", elapsedLabel(elapsed, t))}</span>
         )}
+        {isRunning && !disconnected && <span>{t("elapsedRunTime", elapsedLabel(elapsed, t))}</span>}
       </div>
     </div>
   );

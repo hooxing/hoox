@@ -83,7 +83,7 @@ export interface TeamWorkspaceApi {
   createTeamLinkInvitation?(
     teamId: string,
     role: TeamInviteRole,
-  ): Promise<CreateTeamLinkInvitationResult>;
+  ): Promise<CreateTeamLinkInvitationResult & { readonly replacedInvitationId?: string }>;
   listTeamInvitations?(
     teamId: string,
     options?: { readonly cursor?: string; readonly limit?: number },
@@ -399,7 +399,9 @@ export function TeamInvitePanel({
       setNotice(undefined);
       try {
         const result = await api.createTeamLinkInvitation(team.id, role);
-        const existing = invitations.filter((item) => item.id !== result.invitation.id);
+        const existing = invitations.filter(
+          (item) => item.id !== result.invitation.id && item.id !== result.replacedInvitationId,
+        );
         onInvitationsChange([result.invitation, ...existing]);
         if (result.token) {
           const shareUrl = buildTeamInviteShareUrl(result.token);

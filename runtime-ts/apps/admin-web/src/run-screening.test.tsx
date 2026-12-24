@@ -897,6 +897,18 @@ describe("运行筛查管理后台前端", () => {
     expect(root.textContent).not.toContain("group_dec_peak");
   });
 
+  it("复用已有结果的批次组写明条数和判定时间", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.getGroup).mockResolvedValue({
+      ...sampleGroup,
+      reusedRuns: 16,
+      reusedFinishedAt: "2026-12-20T00:00:00.000Z",
+    });
+    const root = renderApp("/evaluations/screening/groups/group_dec_peak", mocks, "zh-CN");
+    await settle();
+    expect(root.textContent).toContain("复用已有结果 16 条");
+  });
+
   it("发起筛查对话框选完单个 Agent 后立即收起下拉框，接着切最近 24 小时并提交准确范围", async () => {
     const mocks = createMocks();
     const root = renderApp("/evaluations/screening", mocks, "zh-CN");

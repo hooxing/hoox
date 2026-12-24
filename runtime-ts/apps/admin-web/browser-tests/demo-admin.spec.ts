@@ -446,3 +446,19 @@ for (const [lang, tab] of [
     );
   });
 }
+
+for (const lang of ["zh-CN", "en"] as const) {
+  test(`手机尺寸下评测矩阵的批次与基线下拉框不超出卡片（${lang}）`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/evaluations/report-checks?lang=${lang}`);
+    const selects = page.locator(".eval-redesign-toolbar .eval-inline-control .ant-select");
+    await expect(selects).toHaveCount(2);
+    const card = await page.locator(".eval-redesign-toolbar").boundingBox();
+    for (const select of await selects.all()) {
+      const box = await select.boundingBox();
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+        (card?.x ?? 0) + (card?.width ?? 0) + 1,
+      );
+    }
+  });
+}

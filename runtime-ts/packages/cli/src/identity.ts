@@ -1,7 +1,10 @@
-// 命令行默认不输出终端用户邮箱。只处理后台响应里固定位置的身份字段；对话正文、轨迹事件原样保留。
+// 命令行默认不输出邮箱。只处理后台响应里固定位置的身份字段；对话正文、轨迹事件原样保留。
 
-/** `run` 处理运行记录上的用户字段，`workspace` 处理空间名称与所有者字段。 */
-export type IdentityShape = "run" | "workspace";
+/**
+ * `run` 处理运行记录上的用户字段，`author` 处理 Agent 版本的创建者姓名，
+ * `workspace` 处理空间名称与所有者字段。
+ */
+export type IdentityShape = "run" | "author" | "workspace";
 
 // 姓名或空间名里只要含邮箱，就整个替换。
 const emailPattern = /[^\s@]@[^\s@]/u;
@@ -52,30 +55,34 @@ function labeler(realNames: Iterable<string | undefined>) {
   };
 }
 
-// 运行发起人与团队对话创建者，各是一对邮箱和姓名字段。
-const runUserKeys = [
+// 人员字段：邮箱键与姓名键。版本创建者只有姓名，账号没有另设显示名时它可能就是邮箱。
+const personKeys: readonly (readonly [email: string | undefined, name: string])[] = [
   ["userEmail", "userDisplayName"],
   ["conversationCreatorEmail", "conversationCreatorDisplayName"],
-] as const;
+  [undefined, "createdByDisplayName"],
+];
 
-function hideRunUsers(data: Fields): boolean {
+function hidePeople(data: Fields): boolean {
   const items = Array.isArray(data.items) ? data.items.map(fields) : [];
   const records = [
+    data,
     fields(data.run),
+    fields(data.revision),
     fields(fields(data.runTrace)?.run),
     ...items,
     ...items.map((item) => fields(item?.run)),
+    ...items.map((item) => fields(item?.revision)),
   ];
   const assign = labeler(
-    records.flatMap((record) => runUserKeys.map(([, key]) => nameWithoutEmail(record?.[key]))),
+    records.flatMap((record) => personKeys.map(([, key]) => nameWithoutEmail(record?.[key]))),
   );
   // 同一个人沿用同一称呼。
   const labels = new Map<string, string>();
   let hidden = false;
   for (const record of records) {
     if (!record) continue;
-    for (const [emailKey, nameKey] of runUserKeys) {
-      const email = text(record[emailKey]);
+    for (const [emailKey, nameKey] of personKeys) {
+      const email = emailKey === undefined ? undefined : text(record[emailKey]);
       const rawName = text(record[nameKey]);
       const identity = (email ?? rawName)?.toLowerCase();
       if (identity === undefined) continue;
@@ -86,7 +93,7 @@ function hideRunUsers(data: Fields): boolean {
         labels.set(identity, label);
       }
       hidden ||= email !== undefined || emailPattern.test(rawName ?? "");
-      delete record[emailKey];
+      if (emailKey !== undefined) delete record[emailKey];
       record[nameKey] = label;
     }
   }
@@ -131,7 +138,7 @@ export function hideEmails(
   const target = fields(data);
   if (!target) return undefined;
   const hidden =
-    shape === "workspace" ? nameWorkspaces(target, showEmail) : !showEmail && hideRunUsers(target);
+    shape === "workspace" ? nameWorkspaces(target, showEmail) : !showEmail && hidePeople(target);
   return hidden
     ? "邮箱已隐藏，需要时加 --show-email。“用户 N”“个人空间 N”“团队空间 N”这类编号只在本次输出内有效。"
     : undefined;

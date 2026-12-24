@@ -2365,6 +2365,66 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     expect(await names()).toEqual(cases.map((item) => item.id));
   });
 
+  it("逐批添加的用例按提交顺序列出，翻页与结果矩阵一致", async () => {
+    const { actor, repo, adminControlPool } = await evaluationFixture("case_sequence", 1);
+    const revisionId = (
+      await new PgAgentDefinitionRepository(adminControlPool).listRevisions(actor, "agent_default")
+    )?.definition.currentRevisionId;
+    if (!revisionId) throw new Error("缺少已发布版本");
+    const suite = await repo.independent.createSuite(actor, { name: "提交顺序", description: "" });
+    const add = (version: number, names: readonly string[]) =>
+      repo.independent.updateCases(actor, suite.suiteId, {
+        expectedContentVersion: version,
+        operations: names.map((name) => ({
+          op: "add" as const,
+          value: { name, inputText: "合成输入", assertions: [], attachments: [] },
+        })),
+      });
+    const names = Array.from({ length: 9 }, (_, index) => `用例 ${index + 1}`);
+    const first = await add(suite.contentVersion, names.slice(0, 6));
+    const second = await add(first.contentVersion, names.slice(6));
+    const caseIds = [...first.changedCaseIds, ...second.changedCaseIds];
+    // 修改用例不改变它的位置。
+    const updated = await repo.independent.updateCases(actor, suite.suiteId, {
+      expectedContentVersion: second.contentVersion,
+      operations: [{ op: "update", caseId: caseIds[0] ?? "", changes: { inputText: "改过" } }],
+    });
+
+    const listed: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await repo.independent.listCases(actor, suite.suiteId, {
+        limit: 4,
+        ...(cursor ? { cursor } : {}),
+      });
+      listed.push(...page.items.map((item) => item.caseId));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(listed).toEqual(caseIds);
+
+    await repo.launchBatches(
+      actor,
+      suite.suiteId,
+      {
+        expectedContentVersion: updated.contentVersion,
+        targets: [{ definitionId: "agent_default", revisionId }],
+        maxConcurrency: 1,
+      },
+      "case-sequence-launch",
+    );
+    const rows: string[] = [];
+    cursor = undefined;
+    do {
+      const matrix = await repo.getMatrix(actor, suite.suiteId, {
+        limit: 4,
+        ...(cursor ? { cursor } : {}),
+      });
+      rows.push(...matrix.rows.map((row) => row.caseId));
+      cursor = matrix.nextCursor;
+    } while (cursor);
+    expect(rows).toEqual(caseIds);
+  });
+
   it("评测身份失效仍可取消和清理，且用例版本固定并校验路径归属", async () => {
     const { actor, repo, command, driver, sql, schema } = await evaluationFixture("revoked", 1);
     const suite = {

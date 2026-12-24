@@ -448,6 +448,24 @@ export const assertionKindLabels = (
   model_score: t("assertionJudgeScore"),
 });
 
+/** 单条断言的类型名称；取反时必须改用否定说法。 */
+export function assertionKindLabel(
+  assertion: EvaluationRedesignAssertion,
+  t: AdminTranslate = zh,
+): string {
+  if ("negate" in assertion && assertion.negate) {
+    switch (assertion.kind) {
+      case "text_contains":
+        return t("assertionReplyNotContains");
+      case "text_regex":
+        return t("assertionReplyNotMatches");
+      case "tool_called":
+        return t("assertionToolNotCalled");
+    }
+  }
+  return assertionKindLabels(t)[assertion.kind];
+}
+
 export const assertionReasonCodeLabels = (
   t: AdminTranslate = zh,
 ): Readonly<
@@ -531,15 +549,17 @@ export function summarizeAssertion(
 ): string {
   switch (assertion.kind) {
     case "text_contains":
-      return t("containsText", assertion.value);
+      return t(assertion.negate ? "notContainsText" : "containsText", assertion.value);
     case "text_regex":
-      return t("regexLabel", assertion.pattern);
+      return t(assertion.negate ? "notRegexLabel" : "regexLabel", assertion.pattern);
     case "tool_called":
-      return t("toolLabel", assertion.toolName);
+      return t(assertion.negate ? "notToolLabel" : "toolLabel", assertion.toolName);
     case "tool_called_args":
       return t("toolArgsLabel", assertion.toolName, Object.keys(assertion.expectedArgs).join(", "));
     case "artifact_exists":
-      return assertion.name ? `Artifact ${assertion.name}` : t("anyArtifact");
+      return `${assertion.name ? `Artifact ${assertion.name}` : t("anyArtifact")}${
+        assertion.type ? t("typeSuffix", assertion.type) : ""
+      }`;
     case "model_score":
       return t("modelScoreAtLeast", assertion.minimumScore);
   }

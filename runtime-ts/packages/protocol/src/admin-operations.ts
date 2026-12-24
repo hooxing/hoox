@@ -5,7 +5,10 @@ import {
   CliModelDraftRequestSchema,
   ModelProviderControlRevisionRequestSchema,
 } from "./admin-control.js";
-import { evaluationRedesignRoutes } from "./admin-evaluation-redesign.js";
+import {
+  EvaluationBatchLaunchSchema,
+  evaluationRedesignRoutes,
+} from "./admin-evaluation-redesign.js";
 import { evaluationCaseInputErrors } from "./evaluation-case-input.js";
 import {
   AdminExternalToolGenerationSchema,
@@ -222,7 +225,15 @@ const cliInputSchemas = {
   publishMcpToolDraft: AdminExternalToolGenerationSchema,
   createSkillSubmission: CreateSkillSubmissionRequestSchema,
   publishSkillSubmission: PublishSkillSubmissionRequestSchema,
+  previewEvaluationBatch: EvaluationBatchLaunchSchema,
+  launchEvaluationBatches: EvaluationBatchLaunchSchema,
 };
+
+// 取值仍由服务端校验。服务端每次只报第一个缺项，这里只在缺字段时拦下并一次列全。
+const missingFieldsOnly: ReadonlySet<string> = new Set([
+  "previewEvaluationBatch",
+  "launchEvaluationBatches",
+]);
 
 export function validateAdminCliInput(operationId: keyof typeof adminOperations, input: unknown) {
   if (!Object.hasOwn(cliInputSchemas, operationId)) return true;
@@ -254,5 +265,8 @@ export function adminCliInputErrors(operationId: keyof typeof adminOperations, i
     });
     if (fields.size === 30) break;
   }
-  return [...fields.values()];
+  const errors = [...fields.values()];
+  return missingFieldsOnly.has(operationId) && !errors.some((error) => error.code === "REQUIRED")
+    ? []
+    : errors;
 }

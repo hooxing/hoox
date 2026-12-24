@@ -128,6 +128,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 取证投影只替换既有视图定义，沿用原授权。
   [108, "evaluation_permit_free_tools"],
   [109, "evaluation_trace_gaps"],
+  // 干预发送者沿用回执表的 SELECT 和 INSERT 授权。
+  [112, "thread_search_steer_authors"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

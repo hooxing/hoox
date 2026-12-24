@@ -667,6 +667,12 @@ export const zhCN = {
   confirmCliPublication: "确认切换用户端版本",
   confirmCliPublicationDescription:
     "把用户端的「{1}」从第 {2} 版切换到第 {3} 版。确认后，新发起的对话运行会使用此版本。",
+  cliPublicationExpired:
+    "确认链接已超过 15 分钟有效期。可以直接在后台发布第 {1} 版，或从 CLI 重新发起。",
+  cliPublicationChanged:
+    "发起后版本、用户端绑定或命令行授权已经变化，这次请求不能再确认。请核对当前状态后直接在后台发布第 {1} 版，或从 CLI 重新发起。",
+  cliPublicationNotYours:
+    "当前账号下没有这条发布请求。确认链接只能由发起它的管理员确认。可以直接在后台发布需要的版本。",
   cliPublicationUnavailable:
     "发布请求已失效、状态已变化或当前帐号无权确认。请检查后台状态后从 CLI 重新发起。",
   publishVersionN: "发布第 {1} 版",

@@ -167,9 +167,10 @@ export class PgUserAppRepository {
           "SELECT current_revision_id FROM agent_definitions WHERE id=$1 AND status='published'",
           [definitionId],
         );
-        const agent = target && (await readPublishedAgent(client, definitionId));
-        if (!target?.current_revision_id || !agent) throw new UserAppSettingsError("invalid_agent");
-        return { agent, revisionId: target.current_revision_id };
+        const published = target && (await readPublishedAgent(client, definitionId));
+        if (!target?.current_revision_id || !published)
+          throw new UserAppSettingsError("invalid_agent");
+        return { agent: published.agent, revisionId: target.current_revision_id };
       },
       { readOnly: true, isolationLevel: "REPEATABLE READ" },
     ).catch((error: unknown) => {

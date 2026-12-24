@@ -1,4 +1,4 @@
-import { isWriteDiscarded } from "./api.js";
+import { AdminApiError, isWriteDiscarded } from "./api.js";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space } from "antd";
 import { useState } from "react";
@@ -54,6 +54,8 @@ export function AgentCliControls({
     mutationFn: async (requestId: string) => {
       await api.confirmCliAgentPublication?.(id, requestId);
     },
+    // 确认失败多半是弹窗打开期间过期或状态变化，重读以说明原因。
+    onError: () => pending.refetch(),
     onSuccess: async () => {
       publication?.close();
       await onChanged();
@@ -131,6 +133,8 @@ export function AgentCliControls({
           disabled:
             writeLocked ||
             pending.data === undefined ||
+            pending.data.unavailable !== undefined ||
+            pending.isError ||
             api.confirmCliAgentPublication === undefined,
         }}
         confirmLoading={confirm.isPending}
@@ -151,8 +155,22 @@ export function AgentCliControls({
         )}
         {pending.isLoading && <p>{t("loadingAgents")}</p>}
         {pending.data?.reason && <p>{t("agentPublicationReasonNote", pending.data.reason)}</p>}
-        {(pending.isError || (confirm.isError && !isWriteDiscarded(confirm.error))) && (
-          <Alert type="error" title={t("cliPublicationUnavailable")} />
+        {pending.data?.unavailable ? (
+          <Alert
+            type="warning"
+            title={t(
+              pending.data.unavailable === "expired"
+                ? "cliPublicationExpired"
+                : "cliPublicationChanged",
+              pending.data.targetVersion,
+            )}
+          />
+        ) : pending.error instanceof AdminApiError && pending.error.status === 404 ? (
+          <Alert type="warning" title={t("cliPublicationNotYours")} />
+        ) : (
+          (pending.isError || (confirm.isError && !isWriteDiscarded(confirm.error))) && (
+            <Alert type="error" title={t("cliPublicationUnavailable")} />
+          )
         )}
       </Modal>
     </>

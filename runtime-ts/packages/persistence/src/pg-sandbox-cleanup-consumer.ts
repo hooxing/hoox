@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { SandboxProviderKey } from "@hoox/run-contracts";
-import { type Pool, withTenantTransaction } from "./postgres.js";
+import {
+  type Pool,
+  withRetriedSerializableTenantTransaction,
+  withTenantTransaction,
+} from "./postgres.js";
 
 export interface CleanupClaim {
   readonly tenantId: string;
@@ -31,7 +35,9 @@ export class PgSandboxCleanupConsumerStore {
     if (input.workerId.trim() !== input.workerId || !boundedText(input.workerId, 200)) {
       throw new TypeError("cleanup workerId 无效");
     }
-    return withTenantTransaction(
+    // 并发领取者在本事务快照之后提交时，PostgreSQL 会以 40001 回滚落后者。领取全部发生在同一事务内，
+    // 可以完整重放；重放后读到对方的 claim，按“无可领取”返回或领取下一条。
+    return withRetriedSerializableTenantTransaction(
       this.pool,
       { tenantId: input.tenantId },
       async (client) => {
@@ -139,7 +145,6 @@ export class PgSandboxCleanupConsumerStore {
           generation: Number(row.claim_generation) + 1,
         } as CleanupClaim;
       },
-      { isolationLevel: "SERIALIZABLE" },
     );
   }
 

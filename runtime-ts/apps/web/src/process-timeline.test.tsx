@@ -472,6 +472,34 @@ describe("过程时间轴", () => {
     },
   );
 
+  it.each(["succeeded", "history"] as const)(
+    "%s：追加输入的前半段没有点赞点踩，最后一段照常给出",
+    async (state) => {
+      const feedbackApi = {
+        getRunFeedback: async () => ({ feedback: null }),
+        putRunFeedback: vi.fn(),
+        deleteRunFeedback: vi.fn(),
+      };
+      await render(
+        <ThreadTranscript
+          threadId={run.threadId}
+          messages={appendedMessages}
+          {...(state === "history"
+            ? {}
+            : { currentRun: { ...run, status: state }, currentRunEvents: appendedEvents })}
+          feedbackApi={feedbackApi}
+          displayDetail="milestones"
+        />,
+      );
+      const controls = container.querySelectorAll(".run-feedback");
+      expect(controls).toHaveLength(1);
+      const appendedMessage = container.querySelectorAll(".user-request")[1];
+      expect(controls[0] && appendedMessage?.compareDocumentPosition(controls[0])).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    },
+  );
+
   it.each(["milestones", "result"] as const)(
     "%s 档：停止的运行没有最终回复时正文照常显示",
     (displayDetail) => {

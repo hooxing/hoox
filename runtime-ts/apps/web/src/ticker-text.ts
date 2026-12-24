@@ -42,6 +42,21 @@ export function isSafeDisplayText(text: string): boolean {
   return !unsafePatterns.some((pattern) => pattern.test(text));
 }
 
+// 英文为主的思考里常引用中文草稿和表格公式，截出来不成句。
+const cellFormula = /(?<![A-Za-z0-9])\$?[A-Z]{1,3}\$?\d{1,5}\s*=|=\s*[A-Z]{2,}\(/u;
+const openingQuote = /^[（(【[]?\s*["'“‘「『]/u;
+const chineseEnd = /[。！？；][”’"'）)】」』]*$/u;
+// 整句是一段带分句的引文：照抄的条款、正文句子，保留。省略号结尾的是截断的草稿。
+const quotedClause = /^["'“‘「『][^"“”「」『』]*，[^"“”「」『』]*(?<!\.\.|…)["'”’」』][.;]?$/u;
+
+/** 只判断带汉字的句子：公式或赋值，以及去掉引号内容后不剩汉字的引文、文件名和列举。 */
+function isFragment(text: string): boolean {
+  if (!/\p{Script=Han}/u.test(text)) return false;
+  if (cellFormula.test(text) || (text.includes("=") && !chineseEnd.test(text))) return true;
+  if (!openingQuote.test(text) || chineseEnd.test(text) || quotedClause.test(text)) return false;
+  return !/\p{Script=Han}/u.test(text.replace(quoted, " "));
+}
+
 // 成对引号和书名号里常是照抄的名称，不代表这句话用什么语言写。
 // 直引号要求内侧不挨空白：断句会把上一句的收尾引号留在句首，不能让它和下一个引号配成对。
 const quoted = /“[^”]*”|‘[^’]*’|"(?!\s)[^"]*(?<!\s)"|「[^」]*」|『[^』]*』|《[^》]*》/gu;
@@ -103,6 +118,7 @@ export function latestSentence(text: string, locale?: UiLocale): string | undefi
     // 只有最后一段可能还没写完；之前的分段都以标点或换行收住。
     if (index === parts.length - 1 && !endsLine && !completeSentence.test(part)) continue;
     if (!isSafeDisplayText(part) || internalTalk.some((pattern) => pattern.test(part))) continue;
+    if (isFragment(part)) continue;
     if (locale === undefined || sentenceLanguage(part) === locale)
       return part.slice(0, SENTENCE_LIMIT);
     otherLanguage += 1;

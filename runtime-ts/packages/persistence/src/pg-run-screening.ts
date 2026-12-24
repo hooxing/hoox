@@ -438,13 +438,29 @@ export class PgRunScreeningRepository {
 
   private async enterTenant(client: PoolClient, tenantId: string) {
     await client.query("SELECT set_config('app.run_screening_tenant_id',$1,true)", [tenantId]);
+    // 跨空间操作会对每个空间执行一次；命名语句复用计划，避免规划耗时随空间数累积。
     requireRow(
       (
-        await client.query("SELECT 1 FROM admin_integration_tenant_directory WHERE tenant_id=$1", [
-          tenantId,
-        ])
+        await client.query({
+          name: "hoox-screening-enter-tenant",
+          text: "SELECT 1 FROM admin_integration_tenant_directory WHERE tenant_id=$1",
+          values: [tenantId],
+        })
       ).rows[0],
     );
+  }
+
+  /**
+   * 候选查询每次按实际参数规划，对没有任何运行的空间也要付出同样的规划耗时，先探测后跳过。
+   * 探测只按空间过滤：加入时间范围会让通用计划改走时间索引，扫描全部空间的运行。
+   */
+  private async hasTerminalRuns(client: PoolClient, tenantId: string) {
+    const probe = await client.query({
+      name: "hoox-screening-has-terminal-runs",
+      text: "SELECT 1 FROM admin_run_screening_terminal_runs WHERE tenant_id=$1 LIMIT 1",
+      values: [tenantId],
+    });
+    return probe.rows.length > 0;
   }
 
   private scoped<T>(
@@ -1020,6 +1036,7 @@ export class PgRunScreeningRepository {
     let suspicious = 0;
     for (const tenantId of await this.tenantIds(client, scope.tenantId)) {
       await this.enterTenant(client, tenantId);
+      if (!(await this.hasTerminalRuns(client, tenantId))) continue;
       const rows = (
         await client.query<
           Omit<ScreeningCandidate, "tenantId"> & { matched: number; suspicious_total: number }

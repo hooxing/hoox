@@ -27,7 +27,7 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
   }));
   const saveSettings = vi.fn(async () => ({
     credentialConfigured: true,
-    automatic: { enabled: false, agentDefinitionIds: [] },
+    automatic: { enabled: false, agentDefinitionIds: [], allSpaces: false },
     disclosure: { zh: "脱敏文本发送给 Google", en: "Redacted text is sent to Google" },
   }));
   const trends = vi.fn(async () => ({
@@ -54,7 +54,7 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
     const secret = "example-gemini-key";
     const settings = {
       method: "PUT" as const,
-      url: `${adminRunScreeningPath}/tenant_a/settings`,
+      url: `${adminRunScreeningPath}/settings`,
       payload: { apiKey: secret },
     };
     expect((await app.inject(settings)).statusCode).toBe(401);
@@ -186,6 +186,103 @@ it("后台筛查 preview 返回排除的试跑/评测运行，launch 转发 UNSU
         },
       ],
     });
+  } finally {
+    await app.close();
+  }
+});
+
+it("跨空间接口校验条数类型与确认凭证，命令行凭据无法访问平台配置与跨空间批次", async () => {
+  const window = { createdFrom: "2026-11-19T00:00:00Z", createdTo: "2026-11-20T00:00:00Z" };
+  const port = {
+    settings: vi.fn(),
+    saveSettings: vi.fn(),
+    previewGroup: vi.fn(async () => {
+      throw new AdminControlServiceError(
+        "INVALID_INPUT",
+        "单批最多 1000 条。请缩小时间范围，分几批筛查。",
+      );
+    }),
+    launchGroup: vi.fn(),
+    getGroup: vi.fn(),
+    listGroups: vi.fn(),
+    listGroupResults: vi.fn(),
+    cancelGroup: vi.fn(),
+  };
+  const app = createAdminControlApiApp({
+    auth: {
+      resolve: async ({ authorization }: { authorization?: string | undefined }) =>
+        authorization === "Bearer member"
+          ? { userId: userId("user_member") }
+          : {
+              userId: userId("user_member"),
+              adminAccessToken: {
+                id: "00000000-0000-4000-8000-000000000001",
+                workspaceId: "tenant_a",
+                scopes: ["agent-config:write" as const],
+                delegatedScopes: ["user-app-runs:read" as const],
+              },
+            },
+    },
+    controlAccess: { resolveRole: async () => "admin" },
+    runScreening: port as unknown as RunScreeningRoutesPort,
+    control: {} as AdminControlApiDependencies["control"],
+    identity: {} as AdminControlApiDependencies["identity"],
+    modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+    skills: {} as AdminControlApiDependencies["skills"],
+    readiness: { async probe() {} },
+  } as unknown as AdminControlApiDependencies);
+  try {
+    const member = { authorization: "Bearer member", "idempotency-key": "screening-group-001" };
+    const preview = {
+      method: "POST" as const,
+      url: `${adminRunScreeningPath}/groups/preview`,
+      headers: member,
+    };
+    expect((await app.inject({ ...preview, payload: { ...window, limit: 1.5 } })).statusCode).toBe(
+      400,
+    );
+    expect((await app.inject({ ...preview, payload: { ...window, limit: 0 } })).statusCode).toBe(
+      400,
+    );
+    expect(port.previewGroup).not.toHaveBeenCalled();
+    const tooMany = await app.inject({ ...preview, payload: { ...window, limit: 1001 } });
+    expect(tooMany.statusCode).toBe(400);
+    expect(tooMany.json().error.message).toContain("1000");
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${adminRunScreeningPath}/groups`,
+          headers: member,
+          payload: window,
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(port.launchGroup).not.toHaveBeenCalled();
+
+    const cli = { authorization: "Bearer cli", "idempotency-key": "screening-group-002" };
+    const confirmed = { ...window, confirmation: "a".repeat(64) };
+    for (const [method, path, payload] of [
+      ["GET", "/settings", undefined],
+      ["PUT", "/settings", { apiKey: "example-key" }],
+      ["POST", "/groups/preview", window],
+      ["POST", "/groups", confirmed],
+      ["GET", "/groups", undefined],
+      ["GET", "/groups/group_a", undefined],
+      ["GET", "/groups/group_a/results", undefined],
+      ["POST", "/groups/group_a/cancel", undefined],
+    ] as const) {
+      const response = await app.inject({
+        method,
+        url: `${adminRunScreeningPath}${path}`,
+        headers: cli,
+        ...(payload ? { payload } : {}),
+      });
+      expect([method, path, response.statusCode]).toEqual([method, path, 403]);
+    }
+    for (const [name, call] of Object.entries(port))
+      if (name !== "previewGroup") expect(call).not.toHaveBeenCalled();
+    expect(port.previewGroup).toHaveBeenCalledTimes(1);
   } finally {
     await app.close();
   }

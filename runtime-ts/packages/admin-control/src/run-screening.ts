@@ -31,8 +31,8 @@ export const screeningDefaultLimit = 100;
 export const screeningMaximumBatchSize = 1000;
 
 export const screeningDisclosure = Object.freeze({
-  zh: "配置密钥后，Hoox 会将脱敏后的对话文本和必要的运行事件摘要发送给 Google Gemini Decisions API。",
-  en: "After you configure a key, Hoox sends redacted conversation text and relevant run event summaries to the Google Gemini Decisions API.",
+  zh: "配置密钥后，真实对话会发送给 Google Gemini Decisions API，包括所有用户空间的对话；发送内容和脱敏按取证设置决定。",
+  en: "After you configure a key, real conversations are sent to the Google Gemini Decisions API, including conversations from every user space. The evidence settings decide what is sent and redacted.",
 });
 
 const categories = {

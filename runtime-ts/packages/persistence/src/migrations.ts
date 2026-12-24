@@ -130,6 +130,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [109, "evaluation_trace_gaps"],
   // 归属视图沿用既有授权，新策略在迁移内直接绑定 Migrator。
   [110, "admin_run_initiator"],
+  // 新表、视图与策略的授权全部写在迁移 SQL 内。
+  [111, "run_screening_shared_settings"],
   // 干预发送者沿用回执表的 SELECT 和 INSERT 授权。
   [112, "thread_search_steer_authors"],
 ]);

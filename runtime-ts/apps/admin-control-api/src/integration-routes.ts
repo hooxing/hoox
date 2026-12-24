@@ -90,6 +90,8 @@ export function registerIntegrationRoutes(
                         displayName: Type.String(),
                         kind: Type.Union([Type.Literal("personal"), Type.Literal("team")]),
                         isDefault: Type.Boolean(),
+                        ownerName: Type.Optional(Type.String()),
+                        apiUserId: Type.Optional(Type.String()),
                       },
                       { additionalProperties: false },
                     ),

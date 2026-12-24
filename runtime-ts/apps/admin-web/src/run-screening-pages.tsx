@@ -33,21 +33,14 @@ import {
   screeningSubLabel,
 } from "./run-screening-catalog.js";
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
-import { RunScreeningTrendsPanel } from "./run-screening-trends.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import {
   RunScreeningSettingsDrawer,
   type ScreeningAgentOption,
 } from "./run-screening-settings-drawer.js";
+import { RunScreeningTrendsPanel } from "./run-screening-trends.js";
+import { workspaceLabel, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
-
-function readableWorkspaceName(
-  tenant: IntegrationTenantDto | undefined,
-  t: AdminTranslate,
-): string {
-  const name = tenant?.displayName.trim();
-  return name && name !== tenant?.tenantId ? name : t("unknownWorkspace");
-}
 
 function batchSelectionLabel(
   selection: RunScreeningBatch["scope"]["selection"],
@@ -221,8 +214,7 @@ export function RunScreeningListPage({
     }
   }
 
-  const selectedTenant = tenants.find((item) => item.tenantId === tenantId);
-  const selectedWorkspaceName = readableWorkspaceName(selectedTenant, t);
+  const selectedWorkspaceName = workspaceLabel(tenants, tenantId, t) ?? t("unknownWorkspace");
 
   return (
     <div className="admin-page agent-page-wide workspace-page screening-page">
@@ -260,12 +252,11 @@ export function RunScreeningListPage({
               <Select
                 aria-label={t("screeningWorkspaceLabel")}
                 className="screening-workspace-select"
+                classNames={workspacePopupClassNames}
                 value={tenantId}
                 virtual={false}
-                options={tenants.map((item) => ({
-                  value: item.tenantId,
-                  label: readableWorkspaceName(item, t),
-                }))}
+                showSearch={{ optionFilterProp: "label" }}
+                options={workspaceOptions(tenants, t)}
                 onChange={(next) => setTenantId(next)}
               />
             </Space>
@@ -429,10 +420,7 @@ export function RunScreeningListPage({
         open={launchOpen}
         tenantId={tenantId}
         workspaceName={selectedWorkspaceName}
-        workspaces={tenants.map((item) => ({
-          value: item.tenantId,
-          label: readableWorkspaceName(item, t),
-        }))}
+        workspaces={workspaceOptions(tenants, t)}
         onWorkspaceChange={setTenantId}
         api={screeningApi}
         agentOptions={agentOptions}
@@ -535,8 +523,7 @@ export function RunScreeningDetailPage({
           name: revision?.displayName?.trim() || t("agentNameUnavailable"),
         })),
       );
-      const matched = tenantItems.find((item) => item.tenantId === tenantId);
-      setWorkspaceName(matched ? readableWorkspaceName(matched, t) : undefined);
+      setWorkspaceName(workspaceLabel(tenantItems, tenantId, t));
     });
     return () => {
       active = false;
@@ -712,6 +699,7 @@ export function RunScreeningDetailPage({
         description={
           batch ? (
             <>
+              {workspaceName && <span>{t("screeningBatchWorkspace", workspaceName)} · </span>}
               <span>{formatDateRange(batch.scope.createdFrom, batch.scope.createdTo, locale)}</span>
               {" · "}
               <span>{batchSelectionLabel(batch.scope.selection, t)}</span>

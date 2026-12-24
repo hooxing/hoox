@@ -10,20 +10,14 @@ function createFakePool(
 ) {
   const queries: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
   const client = {
-    query: vi.fn(
-      async (query: string | { text: string; values: unknown[] }, values?: unknown[]) => {
-        // 命名语句以配置对象传入，断言仍按 SQL 文本匹配。
-        const sql = typeof query === "string" ? query : query.text;
-        const params = typeof query === "string" ? values : query.values;
-        queries.push({ sql, params });
-        if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
-        if (sql.includes("set_config")) return { rows: [] };
-        if (sql.includes("platform_control_operators")) return { rows: [{ allowed: true }] };
-        if (sql.includes("admin_integration_tenant_directory"))
-          return { rows: [{ "?column?": 1 }] };
-        return handler(sql, params);
-      },
-    ),
+    query: vi.fn(async (sql: string, params?: readonly unknown[]) => {
+      queries.push({ sql, params });
+      if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      if (sql.includes("set_config")) return { rows: [] };
+      if (sql.includes("platform_control_operators")) return { rows: [{ allowed: true }] };
+      if (sql.includes("admin_integration_tenant_directory")) return { rows: [{ "?column?": 1 }] };
+      return handler(sql, params);
+    }),
     release: vi.fn(),
   } as unknown as PoolClient;
   const pool = {

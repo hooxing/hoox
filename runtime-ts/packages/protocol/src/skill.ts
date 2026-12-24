@@ -38,6 +38,7 @@ export const SkillCatalogItemDtoSchema = Type.Object(
     recommendedVersion: SkillVersionSchema,
     compatibility: Type.String({ minLength: 1, maxLength: 500 }),
     securityStatus: Type.Union([Type.Literal("verified"), Type.Literal("restricted")]),
+    builtIn: Type.Optional(Type.Literal(true)),
   },
   { ...strict, $id: "v1.SkillCatalogItemDto" },
 );

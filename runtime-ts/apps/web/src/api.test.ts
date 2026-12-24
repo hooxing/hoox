@@ -1103,4 +1103,33 @@ describe("RuntimeApi", () => {
       "/api/v1/me/team-invitations",
     ]);
   });
+
+  it("邀请链接结果未知时重试沿用幂等键，已写入的旧链接撤销后重新生成", async () => {
+    const data = (value: unknown, status = 201) =>
+      Response.json({ version: "v1", requestId: "req_1", data: value }, { status });
+    const gateway = () => new Response("<html>502</html>", { status: 502 });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(gateway())
+      .mockResolvedValueOnce(data({ invitation: { id: "invite-old" }, token: null }, 200))
+      .mockResolvedValueOnce(data({}, 200))
+      .mockResolvedValueOnce(data({ invitation: { id: "invite-new" }, token: "t" }))
+      .mockResolvedValueOnce(data({ invitation: { id: "invite-next" }, token: "u" }));
+    const api = new RuntimeApi(fetcher, "");
+    await expect(api.createTeamLinkInvitation("team_1", "member")).rejects.toMatchObject({
+      status: 502,
+    });
+    await expect(api.createTeamLinkInvitation("team_1", "member")).resolves.toMatchObject({
+      invitation: { id: "invite-new" },
+      replacedInvitationId: "invite-old",
+    });
+    await api.createTeamLinkInvitation("team_1", "member");
+    const keys = fetcher.mock.calls.map(([, init]) =>
+      new Headers(init?.headers).get("Idempotency-Key"),
+    );
+    expect(keys[1]).toBe(keys[0]);
+    expect(fetcher.mock.calls[2]?.[1]?.method).toBe("DELETE");
+    expect(keys[3]).not.toBe(keys[0]);
+    expect(keys[4]).not.toBe(keys[3]);
+  });
 });

@@ -29,6 +29,7 @@ interface CatalogRow extends QueryResultRow {
   readonly recommended_version: string;
   readonly compatibility: string;
   readonly security_status: "verified" | "restricted";
+  readonly built_in: boolean;
 }
 
 interface InstallationRow extends QueryResultRow {
@@ -90,7 +91,17 @@ export class PgSkillCenterRepository implements SkillCenterPort {
           const result = await client.query<CatalogRow>(
             `SELECT skill.canonical_key, skill.display_name, skill.publisher,
                     version.description, skill.recommended_version,
-                    version.compatibility, version.security_status
+                    version.compatibility, version.security_status,
+                    EXISTS (
+                      SELECT 1 FROM public_user_app_settings binding
+                        JOIN agent_definitions definition
+                          ON definition.id=binding.agent_definition_id AND definition.status='published'
+                        JOIN agent_revisions revision
+                          ON revision.definition_id=definition.id
+                         AND revision.id=definition.current_revision_id AND revision.status='published'
+                       CROSS JOIN LATERAL jsonb_array_elements(revision.content->'skillVersions') bundled
+                       WHERE binding.agent IS NOT NULL AND bundled->>'skillId'=skill.id
+                    ) AS built_in
                FROM skills skill
                JOIN skill_versions version
                  ON version.skill_id=skill.id AND version.version=skill.recommended_version
@@ -554,6 +565,7 @@ function mapCatalogItem(row: CatalogRow): SkillCatalogItem {
     recommendedVersion: row.recommended_version,
     compatibility: row.compatibility,
     securityStatus: row.security_status,
+    ...(row.built_in ? { builtIn: true as const } : {}),
   });
 }
 

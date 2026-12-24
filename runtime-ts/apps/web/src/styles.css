@@ -1612,6 +1612,15 @@ small {
   font-size: 11px;
   font-weight: 650;
 }
+.skill-builtin {
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: #555550;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
 .skill-card p {
   margin: 7px 0;
   color: #555550;
@@ -3569,6 +3578,20 @@ small {
 .cloud-file-meta strong {
   overflow-wrap: anywhere;
   font-size: 13px;
+}
+.cloud-file-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cloud-file-name:hover,
+.cloud-file-name:focus-visible {
+  text-decoration: underline;
 }
 .cloud-task-header small,
 .cloud-file-meta small {

@@ -192,6 +192,7 @@ export function SkillCenterDialog({
                   <div className="skill-card-main">
                     <div className="skill-card-title">
                       <h3>{skill.displayName}</h3>
+                      {skill.builtIn && <span className="skill-builtin">{t("builtInSkill")}</span>}
                       {skill.securityStatus === "verified" && (
                         <span className="skill-verified" title={t("verified")}>
                           <ShieldCheck size={15} />
@@ -205,13 +206,18 @@ export function SkillCenterDialog({
                       {displaySkillVersion(skill.recommendedVersion, skill.versionLabel)} ·{" "}
                       {skill.compatibility}
                     </small>
-                    {installed !== undefined && (
+                    {skill.builtIn && (
+                      <div className="skill-installation-meta">
+                        <Check size={14} /> {t("builtInSkillReady")}
+                      </div>
+                    )}
+                    {installed !== undefined && !skill.builtIn && (
                       <div className="skill-installation-meta">
                         <Check size={14} /> /{installed.invocationName} ·{" "}
                         {installed.status === "enabled" ? t("enabled") : t("disabled")}
                       </div>
                     )}
-                    {installed === undefined && !readOnly && (
+                    {installed === undefined && !readOnly && !skill.builtIn && (
                       <label className="skill-invocation-input">
                         <span>/</span>
                         <input
@@ -229,7 +235,20 @@ export function SkillCenterDialog({
                     )}
                   </div>
                   <div className="skill-card-actions">
-                    {readOnly ? (
+                    {skill.builtIn ? (
+                      // 自带技能不受个人安装与停用影响；以前装过的只保留卸载，用于清理记录。
+                      installed !== undefined &&
+                      !readOnly && (
+                        <button
+                          type="button"
+                          className="danger-text"
+                          disabled={busy}
+                          onClick={() => void uninstall(installed)}
+                        >
+                          {t("uninstall")}
+                        </button>
+                      )
+                    ) : readOnly ? (
                       <span>
                         {installed === undefined ? t("notInstalled") : t("availableToTeam")}
                       </span>

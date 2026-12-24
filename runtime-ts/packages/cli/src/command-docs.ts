@@ -113,7 +113,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   "agent create": {
     summary: "新建 Agent 与首个草稿版本",
     fields:
-      "expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。versionNotes 可选，写这版改了什么，最长 2000 字。",
+      "expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。includeTenantSkills 为 false 时，用户端技能中心装的 Skill 不会进入运行，用户端绑定该 Agent 时也不展示技能中心。versionNotes 可选，写这版改了什么，最长 2000 字。",
     next: "hoox playground start 试跑草稿。",
   },
   "agent revisions": {

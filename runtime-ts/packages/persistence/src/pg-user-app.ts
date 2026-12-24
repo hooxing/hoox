@@ -31,6 +31,25 @@ export class PgPublicUserAppRepository {
       throw mapPersistenceError(error, "读取用户端配置");
     }
   }
+
+  /** 绑定 Agent 的当前版本是否并入空间已安装的 Skill；未启用或不可读时为 undefined。 */
+  async usesTenantSkills(): Promise<boolean | undefined> {
+    try {
+      const {
+        rows: [row],
+      } = await this.pool.query<{ uses: boolean }>(
+        `SELECT r.content->'includeTenantSkills' IS DISTINCT FROM 'false'::jsonb AS uses
+           FROM public_user_app_settings s
+           JOIN agent_definitions d ON d.id=s.agent_definition_id AND d.status='published'
+           JOIN agent_revisions r ON r.id=d.current_revision_id AND r.definition_id=d.id
+            AND r.status='published'
+          WHERE s.enabled`,
+      );
+      return row?.uses;
+    } catch (error) {
+      throw mapPersistenceError(error, "读取用户端配置");
+    }
+  }
 }
 
 export class PgUserAppRepository {
@@ -148,9 +167,10 @@ export class PgUserAppRepository {
           "SELECT current_revision_id FROM agent_definitions WHERE id=$1 AND status='published'",
           [definitionId],
         );
-        const agent = target && (await readPublishedAgent(client, definitionId));
-        if (!target?.current_revision_id || !agent) throw new UserAppSettingsError("invalid_agent");
-        return { agent, revisionId: target.current_revision_id };
+        const published = target && (await readPublishedAgent(client, definitionId));
+        if (!target?.current_revision_id || !published)
+          throw new UserAppSettingsError("invalid_agent");
+        return { agent: published.agent, revisionId: target.current_revision_id };
       },
       { readOnly: true, isolationLevel: "REPEATABLE READ" },
     ).catch((error: unknown) => {
@@ -196,30 +216,33 @@ async function readSettings(client: PoolClient, lock = false): Promise<AdminUser
     `SELECT enabled,agent_definition_id,generation FROM user_app_settings${lock ? " FOR UPDATE" : ""}`,
   );
   if (!settings) throw new PersistenceError("UNAVAILABLE", "用户端配置缺失");
-  const agent = await readPublishedAgent(client, settings.agent_definition_id);
+  const published = await readPublishedAgent(client, settings.agent_definition_id);
   return {
     enabled: settings.enabled,
     agentDefinitionId: settings.agent_definition_id,
     generation: settings.generation,
-    ...(agent ? { agent } : {}),
+    ...(published
+      ? { agent: published.agent, agentUsesTenantSkills: published.usesTenantSkills }
+      : {}),
   };
 }
 
 async function readPublishedAgent(
   client: PoolClient,
   definitionId: string,
-): Promise<AvailableAgentDto | undefined> {
+): Promise<{ agent: AvailableAgentDto; usesTenantSkills: boolean } | undefined> {
   const {
     rows: [row],
-  } = await client.query<{ agent: AvailableAgentDto }>(
+  } = await client.query<{ agent: AvailableAgentDto; usesTenantSkills: boolean }>(
     `SELECT jsonb_strip_nulls(jsonb_build_object(
       'id',d.id,'displayName',r.content->'displayName','description',r.content->'description',
       'avatarRef',r.content->'avatarRef','welcomeMessage',r.content->'welcomeMessage',
-      'suggestedQuestions',r.content->'suggestedQuestions')) AS agent
+      'suggestedQuestions',r.content->'suggestedQuestions')) AS agent,
+      r.content->'includeTenantSkills' IS DISTINCT FROM 'false'::jsonb AS "usesTenantSkills"
     FROM agent_definitions d JOIN agent_revisions r ON r.id=d.current_revision_id AND r.definition_id=d.id
     WHERE d.id=$1 AND d.status='published' AND r.status='published' AND NOT EXISTS
       (SELECT 1 FROM agent_revision_revocations revoked WHERE revoked.revision_id=r.id)`,
     [definitionId],
   );
-  return row?.agent;
+  return row;
 }

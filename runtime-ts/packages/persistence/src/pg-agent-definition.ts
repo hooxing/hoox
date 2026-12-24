@@ -1184,10 +1184,36 @@ export class PgAgentDefinitionRepository
     });
   }
 
+  /** 只返回本人发起的请求；他人的请求受行级隔离，与不存在一样报 NOT_FOUND。 */
   async inspectCliPublication(actor: string, definitionId: string, requestId: string) {
     return admin(this.pool, actor, async (client) => {
-      const proposal = await readCliPublishRequest(client, actor, definitionId, requestId);
+      const workspace = await requireCliAdministratorWorkspace(client, actor);
+      const {
+        rows: [proposal],
+      } = await client.query<CliPublishRow & { expired: boolean; token_active: boolean }>(
+        `SELECT p.*, p.expires_at <= clock_timestamp() AS expired, EXISTS (
+           SELECT 1 FROM admin_access_tokens token
+             JOIN admin_access_token_lifetimes lifetime ON lifetime.id=token.id
+            WHERE token.id=p.token_id AND token.created_by=p.actor_user_id
+              AND token.workspace_id=p.workspace_id AND token.revoked_at IS NULL
+              AND 'agent-config:write'=ANY(token.scopes)
+              AND lifetime.expires_at > statement_timestamp()) AS token_active
+           FROM agent_cli_publish_requests p
+          WHERE p.id=$1 AND p.definition_id=$2 AND p.actor_user_id=$3 AND p.workspace_id=$4`,
+        [requestId, definitionId, actor, workspace],
+      );
+      if (proposal === undefined) throw new EvaluationRedesignError("NOT_FOUND");
       await requireCliAgentWorkspace(client, definitionId, proposal.workspace_id);
+      const definition = await readDefinition(client, definitionId);
+      const unavailable = proposal.expired
+        ? ("expired" as const)
+        : !proposal.token_active ||
+            definition?.current_revision_id !== proposal.current_revision_id ||
+            Number(definition.generation) !== Number(proposal.expected_generation) ||
+            (await readEnabledUserAppGeneration(client, definitionId)) !==
+              proposal.user_app_generation
+          ? ("changed" as const)
+          : undefined;
       const current = await readRevision(client, proposal.current_revision_id);
       const target = await readRevision(client, proposal.target_revision_id);
       if (!current || !target) throw new EvaluationRedesignError("NOT_FOUND");
@@ -1199,6 +1225,7 @@ export class PgAgentDefinitionRepository
         displayName: decodeRevisionContent(target).displayName,
         expiresAt: pgTimestamp(proposal.expires_at),
         ...(proposal.publication_reason ? { reason: proposal.publication_reason } : {}),
+        ...(unavailable ? { unavailable } : {}),
       };
     });
   }

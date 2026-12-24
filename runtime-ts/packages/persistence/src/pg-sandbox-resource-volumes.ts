@@ -6,7 +6,7 @@ import {
 } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { Pool } from "pg";
-import { readRunAgentSkillPackages } from "./pg-skill-filesystem.js";
+import { readRunAgentSkillPackages, readRunHiddenSkillKeys } from "./pg-skill-filesystem.js";
 import {
   lockUserAppFeatures,
   readSandboxResourceAccess,
@@ -23,12 +23,15 @@ export class PgSandboxResourceVolumes {
       await lockUserAppFeatures(client, ["cloudDrive", "skillCenter"], "shared");
       const { generation, skillCenter } = await readSandboxResourceAccess(client);
       const packages = skillCenter ? null : await readRunAgentSkillPackages(client, scope);
+      const hidden = skillCenter ? await readRunHiddenSkillKeys(client, scope) : [];
       const key = digestCanonical([
         scope.tenantId,
         scope.threadId,
         generation,
         historyEnabled,
         packages,
+        // 停用清单变化时换新卷名，避免挂载端沿用旧目录缓存；没有停用项时卷名不变。
+        ...(hidden.length ? [hidden] : []),
       ]);
       const name = `rfs3-${key}`;
       const found = await client.query(
@@ -75,10 +78,12 @@ export class PgSandboxResourceVolumes {
         };
         await client.query("SELECT set_config('app.tenant_id',$1,true)", [scope.tenantId]);
         await requireTeamTenantRuntime(client, scope.tenantId, false);
+        const hiddenSkillKeys = skillCenter ? await readRunHiddenSkillKeys(client, scope) : [];
         return {
           tenantId: scope.tenantId,
           threadId: scope.threadId,
           cloudDrive,
+          ...(hiddenSkillKeys.length ? { hiddenSkillKeys } : {}),
           historyEnabled: row.history_enabled,
           ...(skillCenter
             ? {}

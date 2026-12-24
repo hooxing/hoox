@@ -9,7 +9,7 @@ const agentContent = {
   model: { mode: "platform_default" },
   tools: { mode: "platform_default" },
   skillVersions: [],
-  includeTenantSkills: false,
+  includeTenantSkills: true,
   sandboxIdleAction: "pause",
   memory: { mode: "platform_default" },
 };

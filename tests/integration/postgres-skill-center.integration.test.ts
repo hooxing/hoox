@@ -20,6 +20,7 @@ import {
 import { PgInstallationRepository } from "../../runtime-ts/packages/persistence/src/pg-installation.js";
 import { PgLocalAccountRepository } from "../../runtime-ts/packages/persistence/src/pg-local-account.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
+import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
 import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
 import {
   PgSkillPublicationAuthorization,
@@ -1166,6 +1167,26 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
       readRunSkillSnapshotForExecution(client, scopeB.tenantId, nextRunId),
     );
     expect(next.skills.items.map((item) => item.invocationName)).not.toContain("shared-name");
+    // 运行的市场目录也去掉停用项；其他空间不受影响。
+    const hidden = (tenantId: typeof scopeB.tenantId, runId: string) =>
+      filesystem.listHiddenSkillKeys({ tenantId, runId });
+    expect(await hidden(scopeB.tenantId, nextRunId)).toEqual(["code-review"]);
+    expect(await hidden(scopeB.tenantId, candidateRunId)).toEqual(["code-review"]);
+    const otherRunId = `skill-run-other-space-${unique}`;
+    await withTenantTransaction(runtime, scopeA, (client) =>
+      createRunSkillSnapshot(client, {
+        tenantId: scopeA.tenantId,
+        runId: otherRunId,
+        userId: scopeA.userId,
+      }),
+    );
+    expect(await hidden(scopeA.tenantId, otherRunId)).toEqual([]);
+    // Agent 自带的同名 Skill 不受空间停用影响。
+    await admin.query(
+      `UPDATE "${schema}".run_skill_snapshot_items SET source='agent' WHERE tenant_id=$1 AND run_id=$2`,
+      [scopeB.tenantId, candidateRunId],
+    );
+    expect(await hidden(scopeB.tenantId, candidateRunId)).toEqual([]);
     await expect(
       withTenantTransaction(runtime, scopeB, (client) =>
         createRunSkillSnapshot(client, {
@@ -1217,6 +1238,13 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
     };
     expect(await builtIn("agent_bundle_review")).toEqual(["code-review"]);
     expect(await builtIn("agent_bundle_deploy")).toEqual(["deploy"]);
+    const userApp = new PgPublicUserAppRepository(runtime);
+    expect(await userApp.usesTenantSkills()).toBe(true);
+    await admin.query(
+      `UPDATE "${schema}".agent_revisions SET content=content||'{"includeTenantSkills":false}'::jsonb
+        WHERE id='rev_agent_bundle_deploy'`,
+    );
+    expect(await userApp.usesTenantSkills()).toBe(false);
   });
 
   it("团队 Owner 启用 Skill 后，新 Run 快照包含团队的精确安装版本", async () => {

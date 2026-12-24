@@ -66,6 +66,7 @@ function harness(
     readonly writeAttemptTimeoutMs?: number;
     readonly cloudFiles?: (body: Uint8Array) => readonly ResourceFilesystemListEntry[];
     readonly historyFiles?: (body: Uint8Array) => readonly HistoryFilesystemListEntry[];
+    readonly hiddenSkillKeys?: readonly string[];
     readonly readAccess?: () => Promise<{
       generation: string;
       cloudDrive: boolean;
@@ -93,6 +94,7 @@ function harness(
           }),
       },
       listAgentSkillPackages: async () => [["configured", "2.0.0"]],
+      listHiddenSkillKeys: async () => input.hiddenSkillKeys ?? [],
       resources: {
         list: async () =>
           input.cloudFiles?.(resourceBody) ?? [
@@ -222,6 +224,13 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
     expect(h.writes).toHaveLength(1);
     expect(h.writes[0]?.body.byteLength).toBe(49);
     expect(JSON.stringify({ plan, commands: h.commands })).not.toContain("opaque-e2b-key");
+  });
+
+  it("本空间停用的 Skill 不进入市场目录", async () => {
+    const h = harness({ hiddenSkillKeys: ["demo"] });
+    await materialize(h);
+    const paths = assembly(h.commands).files.map(([path]: [string]) => path);
+    expect(paths.filter((path: string) => path.startsWith("skills/"))).toEqual([]);
   });
 
   it("对话累计附件仍不占可选文件预算，固定 Skill 保持原路径", async () => {

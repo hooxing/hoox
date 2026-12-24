@@ -23,6 +23,7 @@ export const guideTopics: Readonly<Record<string, { title: string; body: string 
    需要 Skill：hoox skill create --input meta.json --dir <Skill 目录> → skill publish。
 4. 起草提示词、推荐问题与配置：hoox agent create --input agent.json（示例见 hoox agent create --help），
    或写 agent.yaml 后 hoox validate agent.yaml --remote → hoox push agent.yaml。
+   includeTenantSkills 保持 true；设为 false 时用户端技能中心装的 Skill 不生效。
 5. 外部服务的密钥只能由开发者在后台填写。不要向开发者索要密钥。`,
   },
   test: {

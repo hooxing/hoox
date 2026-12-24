@@ -21,6 +21,8 @@ export const AdminUserAppSchema = Type.Object(
     agentDefinitionId: IdSchema,
     generation: Type.Integer({ minimum: 0, maximum: 2147483647 }),
     agent: Type.Optional(AvailableAgentDtoSchema),
+    /** false 时用户端技能中心装的 Skill 不会进入运行，用户端据此不展示技能中心。 */
+    agentUsesTenantSkills: Type.Optional(Type.Boolean()),
   },
   strict,
 );

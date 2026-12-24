@@ -181,6 +181,37 @@ function rowFromSavedModel(
   };
 }
 
+function connectionModelSignature(rows: readonly EditableModelRow[]): string {
+  return JSON.stringify(
+    rows.map((row) => [
+      row.id.trim(),
+      row.protocol,
+      row.enabled,
+      row.reasoning,
+      row.supportsImages,
+      row.contextWindow,
+      row.maxTokens,
+    ]),
+  );
+}
+
+// 连接测试只读已保存的版本；这些字段改过后，测试结果说明不了表单里当前填写的内容。
+function hasUnsavedConnectionChanges(
+  draft: ProviderDraft,
+  saved: ModelProviderRevisionDto,
+): boolean {
+  const config = saved.configuration;
+  return (
+    draft.apiKeyInput.trim() !== "" ||
+    draft.protocol !== config.protocol ||
+    !sameModelProviderBaseUrl(config.baseUrl, draft.baseUrl) ||
+    connectionModelSignature(draft.models) !==
+      connectionModelSignature(
+        config.models.map((model) => rowFromSavedModel(model, config.protocol)),
+      )
+  );
+}
+
 function rowFromCatalogModel(
   model: PiModelCatalogModelDto,
   providerProtocol: ModelProviderProtocol,
@@ -2683,6 +2714,10 @@ export function ModelConfigWorkspace({
       !draft.isNew && activeModel?.configuration.providerKey === draft.providerKey;
     const isSaving = savingScope === scope;
     const isTesting = !draft.isNew && testingKeys.has(draft.providerKey);
+    const testNeedsSave =
+      !draft.isNew &&
+      options.savedRevision !== undefined &&
+      hasUnsavedConnectionChanges(draft, options.savedRevision);
 
     const modelMetaText =
       draft.models.length === 0
@@ -3171,7 +3206,9 @@ export function ModelConfigWorkspace({
 
         <div className="mc-editor-foot">
           <div className="mc-editor-foot-left">
-            {!draft.isNew ? (
+            {testNeedsSave ? (
+              <span id={`${scope}-test-hint`}>{t("testNeedsSave")}</span>
+            ) : !draft.isNew ? (
               <span>
                 {isEditingActiveProvider
                   ? t("saveAppliesUpdatesDefault")
@@ -3200,7 +3237,8 @@ export function ModelConfigWorkspace({
               <button
                 type="button"
                 className="mc-btn mc-btn-sm"
-                disabled={isTesting || isSaving}
+                disabled={isTesting || isSaving || testNeedsSave}
+                aria-describedby={testNeedsSave ? `${scope}-test-hint` : undefined}
                 onClick={() => {
                   if (options.savedRevision !== undefined) {
                     void handleTestProvider(options.savedRevision);

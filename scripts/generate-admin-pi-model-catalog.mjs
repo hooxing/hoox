@@ -73,9 +73,37 @@ function selectProviderBaseUrl(provider, models, primaryProtocol) {
   return primaryModelUrl ?? provider.baseUrl ?? uniqueUrls[0];
 }
 
+// 锁定的 Pi 版本仍列出 DeepSeek 已退役的旧模型名。当前名称与规格以官方文档
+// https://api-docs.deepseek.com/quick_start/pricing 为准，单价取高峰时段参考价；
+// Pi 自带新名称后这项修正不再生效。
+const DEEPSEEK_FLASH_MODEL_ID = "deepseek-flash";
+const DEEPSEEK_LEGACY_FLASH_MODEL_ID = "deepseek-v4-flash";
+
+function catalogModels(provider) {
+  const models = provider.getModels();
+  if (provider.id !== "deepseek" || models.some((model) => model.id === DEEPSEEK_FLASH_MODEL_ID)) {
+    return models;
+  }
+  return models.map((model) =>
+    model.id === DEEPSEEK_LEGACY_FLASH_MODEL_ID
+      ? {
+          ...model,
+          id: DEEPSEEK_FLASH_MODEL_ID,
+          name: "DeepSeek V4.1 Flash",
+          input: ["text", "image"],
+          contextWindow: 1_048_576,
+          maxTokens: 393_216,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+        }
+      : model,
+  );
+}
+
 function compatibleProviders() {
   return builtinProviders().flatMap((provider) => {
-    const models = provider.getModels().filter((model) => SUPPORTED_MODEL_API_SET.has(model.api));
+    const models = catalogModels(provider).filter((model) =>
+      SUPPORTED_MODEL_API_SET.has(model.api),
+    );
     if (models.length === 0) return [];
     const { protocol, protocols } = selectProviderProtocols(models);
     const baseUrl = selectProviderBaseUrl(provider, models, protocol);

@@ -37,14 +37,15 @@ describe("Pi 后台模型目录快照", () => {
     );
     expect(catalog.findModels({ providerId: "deepseek", limit: 100 })).toEqual([
       expect.objectContaining({
-        id: "deepseek-v4-flash",
+        id: "deepseek-flash",
         api: "openai-completions",
         reasoning: true,
+        input: ["text", "image"],
         pricing: {
           currency: "USD",
-          inputPerMillion: 0.14,
-          outputPerMillion: 0.28,
-          cacheReadPerMillion: 0.0028,
+          inputPerMillion: 0.3,
+          outputPerMillion: 1.2,
+          cacheReadPerMillion: 0.006,
         },
       }),
       expect.objectContaining({
@@ -98,8 +99,8 @@ describe("Pi 后台模型目录快照", () => {
   });
 
   it("支持跨 Provider 检索并保留空查询边界", () => {
-    expect(catalog.findModels({ query: "  DEEPSEEK-V4-FLASH  ", limit: 1 })).toEqual([
-      expect.objectContaining({ providerId: "deepseek", id: "deepseek-v4-flash" }),
+    expect(catalog.findModels({ query: "  DEEPSEEK-FLASH  ", limit: 1 })).toEqual([
+      expect.objectContaining({ providerId: "deepseek", id: "deepseek-flash" }),
     ]);
     expect(catalog.findModels({ limit: 100 })).toEqual([]);
   });

@@ -37,12 +37,10 @@ describe("前端 Pi 模型目录快照", () => {
       }),
     );
 
-    expect(findLocalPiModelCatalogModels({ query: "DeepSeek V4", limit: 20 })).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ providerId: "deepseek", id: "deepseek-v4-flash" }),
-        expect.objectContaining({ providerId: "deepseek", id: "deepseek-v4-pro" }),
-      ]),
-    );
+    // 内置 DeepSeek 只给出官方当前的模型名，不再带出已退役的旧 Flash 名称。
+    expect(
+      findLocalPiModelCatalogModels({ providerId: "deepseek", limit: 20 }).map((model) => model.id),
+    ).toEqual(["deepseek-flash", "deepseek-v4-pro"]);
   });
 
   it("按 Provider 查询时保留当前 Worker 支持的协议边界", () => {

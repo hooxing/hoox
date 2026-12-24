@@ -2374,7 +2374,7 @@ export const en = {
     "Add at least one model. Select “Fetch available models” at the top right, or “Add model manually” below.",
   addAtLeastOneModel: "Add at least one model.",
   modelLimitPerProvider: "Each provider can save up to {1} models. Remove some before you save.",
-  modelIdRequired: "Enter a model ID (for example, deepseek-v4-flash).",
+  modelIdRequired: "Enter a model ID (for example, deepseek-flash).",
   modelIdTooLong: "The model ID can’t exceed 255 characters.",
   modelIdDuplicate: "The model ID “{1}” is duplicated. Delete or change it.",
   maxOutputExceedsContext: "Max output tokens can’t exceed the context window.",
@@ -2435,7 +2435,7 @@ export const en = {
   keepOneModel: "Keep at least 1 model",
   deleteModel: "Delete model",
   modelIdLabel: "Model ID ",
-  modelIdPlaceholder: "e.g. deepseek-v4-flash",
+  modelIdPlaceholder: "e.g. deepseek-flash",
   optional: "Optional",
   blankUsesModelId: "Leave blank to use the model ID",
   contextWindow: "Context window",
@@ -2516,6 +2516,8 @@ export const en = {
     "Saving applies the change right away and updates the current platform default",
   saveAppliesKeepsDefault:
     "Saving applies the change right away and doesn’t change the current platform default",
+  testNeedsSave:
+    "You have unsaved changes. The connection test only checks the saved setup, so save first.",
   saveAppliesSetsDefault:
     "Saving applies the change right away and sets {1} as the platform default.",
   saveSetsFirstAsDefault: "After you save, the first enabled model becomes the platform default",

@@ -2,6 +2,8 @@ import type { Api, Model, ModelThinkingLevel, ThinkingLevelMap } from "@earendil
 
 /** DeepSeek 官方 Oh My Pi 集成使用的稳定模型 ID。 */
 export const DEEPSEEK_V4_FLASH_MODEL_ID = "deepseek-v4-flash";
+/** 官方当前的 Flash 模型名；旧名仍被接受并指向同一模型，两者须按同一协议处理。 */
+export const DEEPSEEK_FLASH_MODEL_ID = "deepseek-flash";
 export const DEEPSEEK_V4_FLASH_DEFAULT_THINKING_LEVEL = "high" as const;
 
 const reasoningEffortMap = Object.freeze<ThinkingLevelMap>({
@@ -15,7 +17,7 @@ const reasoningEffortMap = Object.freeze<ThinkingLevelMap>({
 });
 
 export function isOfficialDeepSeekV4FlashModel(modelId: string): boolean {
-  return modelId === DEEPSEEK_V4_FLASH_MODEL_ID;
+  return modelId === DEEPSEEK_V4_FLASH_MODEL_ID || modelId === DEEPSEEK_FLASH_MODEL_ID;
 }
 
 export function officialDeepSeekV4FlashModelProtocol(): Readonly<

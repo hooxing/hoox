@@ -4000,6 +4000,26 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
     }
   },
   {
+    "providerId": "deepseek",
+    "providerName": "DeepSeek",
+    "id": "deepseek-flash",
+    "name": "DeepSeek V4.1 Flash",
+    "api": "openai-completions",
+    "reasoning": true,
+    "input": [
+      "text",
+      "image"
+    ],
+    "contextWindow": 1048576,
+    "maxTokens": 393216,
+    "pricing": {
+      "currency": "USD",
+      "inputPerMillion": 0.3,
+      "outputPerMillion": 1.2,
+      "cacheReadPerMillion": 0.006
+    }
+  },
+  {
     "providerId": "qwen-token-plan",
     "providerName": "Qwen Token Plan",
     "id": "deepseek-v3.2",
@@ -4024,25 +4044,6 @@ export const LOCAL_PI_MODEL_CATALOG_MODELS: readonly PiModelCatalogModelDto[] = 
     ],
     "contextWindow": 131072,
     "maxTokens": 65536
-  },
-  {
-    "providerId": "deepseek",
-    "providerName": "DeepSeek",
-    "id": "deepseek-v4-flash",
-    "name": "DeepSeek V4 Flash",
-    "api": "openai-completions",
-    "reasoning": true,
-    "input": [
-      "text"
-    ],
-    "contextWindow": 1000000,
-    "maxTokens": 384000,
-    "pricing": {
-      "currency": "USD",
-      "inputPerMillion": 0.14,
-      "outputPerMillion": 0.28,
-      "cacheReadPerMillion": 0.0028
-    }
   },
   {
     "providerId": "opencode",

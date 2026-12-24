@@ -857,7 +857,7 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator(".ui-language-trigger").click();
     await page.getByRole("menuitemradio", { name: "English", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Welcome back", exact: true })).toBeVisible();
     await saveShot(page, info, "dark-1440-en-login.png");
     await page.setViewportSize({ width: 390, height: 844 });
     await saveShot(page, info, "dark-390-en-login.png");
@@ -946,9 +946,9 @@ test.describe("用户端夜间模式（中性石墨）", () => {
 
     // 团队设置弹窗
     await page.locator(".account-menu-team-settings-btn").click();
-    await expect(page.getByRole("dialog", { name: "团队设置" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "团队设置", exact: true })).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-team-settings.png");
-    await page.getByRole("button", { name: "关闭团队设置" }).click();
+    await page.getByRole("button", { name: "关闭团队设置", exact: true }).click();
 
     // 在账号菜单切换日间拍一张对照图，再切回夜间
     await page.locator(".account-menu-trigger").click();
@@ -963,39 +963,42 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await page.locator(".account-menu-close").click();
 
     // 2. 搜索历史对话
-    await page.getByRole("button", { name: /搜索历史对话/u }).click();
+    await page.getByRole("button", { name: "搜索历史对话", exact: true }).click();
     await page.locator(".thread-search-dialog input").fill("政务服务");
     await expect(page.locator(".thread-search-option mark").first()).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-search.png");
     await page.locator(".thread-search-close").click();
 
     // 3. 个性化弹窗
-    await page.getByRole("button", { name: "个性化" }).click();
+    await page.getByRole("button", { name: "个性化", exact: true }).click();
     await expect(page.locator(".personalization-dialog textarea")).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-personalization.png");
-    await page.getByRole("button", { name: "关闭个性化" }).click();
+    await page.getByRole("button", { name: "关闭个性化", exact: true }).click();
 
     // 4. 技能中心
-    await page.getByRole("button", { name: "技能中心" }).click();
+    await page.getByRole("button", { name: "技能中心", exact: true }).click();
     await expect(page.locator(".skill-card").first()).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-skills.png");
-    await page.getByRole("button", { name: "关闭技能中心" }).click();
+    await page.getByRole("button", { name: "关闭技能中心", exact: true }).click();
 
     // 5. 云盘
-    await page.getByRole("button", { name: "云盘" }).click();
+    await page.getByRole("button", { name: "云盘", exact: true }).click();
     await expect(page.locator(".cloud-task").first()).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-cloud-drive.png");
-    await page.getByRole("button", { name: "关闭云盘" }).click();
+    await page.getByRole("button", { name: "关闭云盘", exact: true }).click();
 
     // 6. 定时任务
-    await page.getByRole("button", { name: "定时任务" }).click();
+    await page.getByRole("button", { name: "定时任务", exact: true }).click();
     await expect(page.locator(".automation-card").first()).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-automations.png");
-    await page.getByRole("button", { name: "关闭定时任务" }).click();
+    await page.getByRole("button", { name: "关闭定时任务", exact: true }).click();
 
     // 7. 文件预览：Word、PDF、图片与 CSV 表格全部白纸黑字不反色
     const artifactRows = page.locator(".inline-artifact-list li");
-    await artifactRows.nth(0).getByRole("button", { name: /预览/u }).click();
+    await artifactRows
+      .nth(0)
+      .getByRole("button", { name: "预览 sample.docx", exact: true })
+      .click();
     const previewPanel = page.locator(".file-preview-panel");
     await expect(previewPanel).toBeVisible();
     const iframe = previewPanel.locator("iframe");
@@ -1019,7 +1022,7 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await saveShot(page, info, "dark-1440-zh-file-preview-docx.png");
 
     // CSV 表格白纸黑字
-    await artifactRows.nth(1).getByRole("button", { name: /预览/u }).click();
+    await artifactRows.nth(1).getByRole("button", { name: "预览 sample.csv", exact: true }).click();
     await expect(previewPanel.locator(".file-table-scroll table")).toBeVisible({ timeout: 30_000 });
     const tableStyles = await previewPanel.locator(".file-table-scroll table").evaluate((table) => {
       const cs = getComputedStyle(table);
@@ -1033,7 +1036,7 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await saveShot(page, info, "dark-1440-zh-file-preview-table.png");
 
     // PDF 白纸黑字
-    await artifactRows.nth(2).getByRole("button", { name: /预览/u }).click();
+    await artifactRows.nth(2).getByRole("button", { name: "预览 sample.pdf", exact: true }).click();
     await expect(iframe).toBeVisible();
     await expect(
       page.frameLocator(".file-preview-panel iframe").locator(".textLayer").first(),
@@ -1054,7 +1057,7 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await saveShot(page, info, "dark-1440-zh-file-preview-pdf.png");
 
     // PNG 图片不反色
-    await artifactRows.nth(3).getByRole("button", { name: /预览/u }).click();
+    await artifactRows.nth(3).getByRole("button", { name: "预览 sample.png", exact: true }).click();
     await expect(iframe).toBeVisible();
     await expect(
       page.frameLocator(".file-preview-panel iframe").locator("img").first(),
@@ -1067,7 +1070,7 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     });
     expect(imgFilter).toBe("none");
     await saveShot(page, info, "dark-1440-zh-file-preview-image.png");
-    await previewPanel.getByRole("button", { name: "关闭文件预览" }).click();
+    await previewPanel.getByRole("button", { name: "关闭文件预览", exact: true }).click();
 
     // 8. 运行中（方案 A 素笺时间轴 + 滚动行）
     await page.goto(`/app/threads/${THREAD_RUN.id}`);
@@ -1079,7 +1082,9 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     // 9. 邀请落地页（/join）
     await page.goto("/join#invite=sample_token_1");
     await expect(page.locator(".invite-landing-card")).toBeVisible();
-    await expect(page.getByText("综合文稿审核组")).toBeVisible();
+    await expect(
+      page.locator(".invite-landing-card").getByText("综合文稿审核组", { exact: true }),
+    ).toBeVisible();
     await saveShot(page, info, "dark-1440-zh-invite.png");
 
     // 10. 390px 手机端关键画面
@@ -1098,7 +1103,10 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await setupWorkspaceMocks(page, { signedIn: true, locale: "en", themePref: "dark" });
     await page.goto(`/app/threads/${THREAD_LONG.id}`);
-    await expect(page.getByRole("button", { name: "New conversation" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New conversation", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: `New conversation in ${TEAM.displayName}`, exact: true }),
+    ).toBeVisible();
     await expect(page.locator(".assistant-markdown table")).toBeVisible();
     await saveShot(page, info, "dark-1440-en-long-chat.png");
     await page.setViewportSize({ width: 390, height: 844 });

@@ -65,7 +65,7 @@ import { MessageFileReferences } from "./file-reference-view.js";
 import { FileTypeIcon } from "./file-type-icon.js";
 import { type MessageKey, type Translate, useWorkspaceCopy, zh } from "./i18n/copy.js";
 import { AssistantMarkdown, AssistantMessage, ReplyAvatar } from "./markdown-view.js";
-import { ProcessTimeline, type TimelineRowView } from "./process-timeline.js";
+import { elapsedLabel, ProcessTimeline, type TimelineRowView } from "./process-timeline.js";
 import { buildTimeline, isSubstantialText, panelBlocks, type TimelineRow } from "./process-view.js";
 import { publicSiteHref } from "./site-route.js";
 import { tickerText } from "./ticker-text.js";
@@ -192,6 +192,7 @@ function CurrentAgentTurn({
           displayDetail={displayDetail}
           tail={tail}
           partial={partial}
+          worked={assistant.some((message) => message.hasProcess)}
           finishedAt={events.at(-1)?.occurredAt || run.updatedAt}
           {...(feedbackControl === undefined ? {} : { footer: feedbackControl })}
         />
@@ -272,12 +273,6 @@ function useElapsedSeconds(run: Run | undefined, recovering = false): number {
   if (run === undefined) return 0;
   const startedAt = Date.parse(run.createdAt);
   return Number.isFinite(startedAt) ? Math.max(0, Math.floor((now - startedAt) / 1_000)) : 0;
-}
-
-function elapsedLabel(seconds: number, t: Translate = zh): string {
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return minutes > 0 ? t("elapsedMinutesAndSeconds", minutes, rest) : t("elapsedSeconds", rest);
 }
 
 export function RunTimeline({
@@ -859,6 +854,7 @@ function CompactTurnBody({
   recovering,
   tail,
   partial,
+  worked,
   finishedAt,
 }: {
   readonly run: Run;
@@ -867,12 +863,13 @@ function CompactTurnBody({
   readonly recovering: boolean;
   readonly tail: boolean;
   readonly partial: boolean;
+  readonly worked: boolean;
   readonly finishedAt: string | undefined;
 }) {
   const { t, locale } = useWorkspaceCopy();
   const live = tail && (run.status === "running" || run.status === "queued");
   const runIsLive = tail && run.status === "running" && !recovering;
-  const items = buildTimeline(blocks, { level, live, partial });
+  const items = buildTimeline(blocks, { level, live, partial, worked });
   const rows = items.flatMap((item) => (item.type === "rows" ? item.rows : []));
   const hasMilestones = rows.some((row) => row.milestone !== undefined);
   const last = items.at(-1);
@@ -886,7 +883,7 @@ function CompactTurnBody({
   const marker = blocks.findLast((block) => block.type === "finalization");
   const view = (row: TimelineRow): TimelineRowView => {
     const rowLive = row === current && row.milestone === undefined;
-    const ticker = rowLive ? tickerText(row.process, t, locale) : undefined;
+    const ticker = rowLive ? tickerText(row.process, t, locale, blocks) : undefined;
     return {
       key: row.key,
       live: rowLive,
@@ -967,6 +964,7 @@ function AgentTurn({
   displayDetail = "detailed",
   tail = true,
   partial = false,
+  worked = false,
   finishedAt,
   collapseProcess = false,
   processAvailable = false,
@@ -981,6 +979,7 @@ function AgentTurn({
   readonly displayDetail?: DisplayDetail;
   readonly tail?: boolean;
   readonly partial?: boolean;
+  readonly worked?: boolean;
   readonly finishedAt?: string;
   /** 只用于详细档的历史回复：过程按需加载，先收起。 */
   readonly collapseProcess?: boolean;
@@ -1002,6 +1001,7 @@ function AgentTurn({
           recovering={recovering}
           tail={tail}
           partial={partial}
+          worked={worked}
           finishedAt={finishedAt}
         />
       </AgentTurnFrame>
@@ -1246,16 +1246,24 @@ function CompactHistoricalTurn({
       return <small className="pt-panel-note">{t("loadingActivity")}</small>;
     // 正文区已经显示的内容不在过程里重复。
     const answers = new Set(shown.map((message) => message.text.trim()));
+    const blocks = process.flatMap((block): ConversationBlock[] => {
+      if (block.type === "milestone") return [];
+      if (block.type !== "answer") return [block];
+      if (answers.has(block.text.trim())) return [];
+      const stripped = withoutNodeLines(block.text);
+      return stripped.length === 0 ? [] : [{ ...block, text: stripped }];
+    });
+    // 重新执行后只读得到最近一次执行的过程，更早的一段退回到已保存的中间说明。
+    const saved = messages.flatMap((message): ConversationBlock[] => {
+      const text = shown.includes(message) ? "" : withoutNodeLines(message.text);
+      return text.length === 0
+        ? []
+        : [{ id: `persisted-${message.sequence}`, type: "answer", text, status: "completed" }];
+    });
     return (
       <ProcessDetails
         run={run}
-        blocks={process.flatMap((block): ConversationBlock[] => {
-          if (block.type === "milestone") return [];
-          if (block.type !== "answer") return [block];
-          if (answers.has(block.text.trim())) return [];
-          const stripped = withoutNodeLines(block.text);
-          return stripped.length === 0 ? [] : [{ ...block, text: stripped }];
-        })}
+        blocks={blocks.length === 0 && key === "history-process" ? saved : blocks}
         runIsLive={false}
         recovering={false}
       />

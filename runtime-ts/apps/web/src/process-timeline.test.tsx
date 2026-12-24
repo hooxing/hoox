@@ -105,6 +105,29 @@ describe("过程时间轴", () => {
     expect(rolling()).not.toContain("password");
   });
 
+  it("思考里没有可显示的句子时给出已用时和上一步，按十秒更新", () => {
+    vi.setSystemTime(new Date("2026-12-23T00:00:02.000Z"));
+    const english = thinking("Let me lay out the totals first.\n");
+    render(
+      transcript(
+        events(
+          command("a", "核对各月合计"),
+          ["tool.completed", { callId: "a", name: "exec_command" }],
+          english,
+        ),
+      ),
+    );
+    expect(rolling()).toBe("正在思考 · 上一步：核对各月合计");
+    act(() => vi.advanceTimersByTime(9_000));
+    expect(rolling()).toBe("正在思考 · 上一步：核对各月合计");
+    act(() => vi.advanceTimersByTime(1_000));
+    act(() => vi.advanceTimersByTime(TICKER_INTERVAL_MS));
+    expect(rolling()).toBe("正在思考 · 10 秒 · 上一步：核对各月合计");
+    act(() => vi.advanceTimersByTime(60_000));
+    act(() => vi.advanceTimersByTime(TICKER_INTERVAL_MS));
+    expect(rolling()).toBe("正在思考 · 1 分 10 秒 · 上一步：核对各月合计");
+  });
+
   it("节点到达时并入当前行，已展开的行保持展开和焦点，并播报节点", () => {
     const before = [thinking("先看规范。"), command("c1", "查阅公文写作规范")] as const;
     render(transcript(events(...before)));
@@ -471,6 +494,46 @@ describe("过程时间轴", () => {
       }
     },
   );
+
+  // 服务重启后任务重新执行，事件接口只返回最近一次执行：前半段没有任何过程事件。
+  it.each(
+    (["milestones", "result"] as const).flatMap((displayDetail) =>
+      (["running", "succeeded", "history"] as const).map((state) => ({ displayDetail, state })),
+    ),
+  )(
+    "$displayDetail 档 $state：重新执行后读不到前半段的事件，中间说明仍收在过程里",
+    async ({ displayDetail, state }) => {
+      const latest = appendedEvents.filter((event) => event.eventId.startsWith("late"));
+      render(
+        <ThreadTranscript
+          messages={state === "running" ? appendedMessages.slice(0, 3) : appendedMessages}
+          {...(state === "history"
+            ? { loadRunEvents: async () => latest }
+            : { currentRun: { ...run, status: state }, currentRunEvents: latest })}
+          displayDetail={displayDetail}
+        />,
+      );
+      const [upper] = container.querySelectorAll(".agent-turn");
+      expect(upper?.querySelector(".agent-answer-block")).toBeNull();
+      expect(upper?.textContent).not.toContain("先确认生成环境");
+      const toggle = upper?.querySelector<HTMLButtonElement>("button.pt-line");
+      expect(toggle?.textContent).toBe("查看过程");
+      await act(async () => toggle?.click());
+      expect(upper?.querySelector(".pt-panel")?.textContent).toContain("先确认生成环境");
+    },
+  );
+
+  it("重新执行后详细档照旧显示前半段的中间说明", () => {
+    render(
+      <ThreadTranscript
+        messages={appendedMessages}
+        currentRun={{ ...run, status: "succeeded" }}
+        currentRunEvents={appendedEvents.filter((event) => event.eventId.startsWith("late"))}
+        displayDetail="detailed"
+      />,
+    );
+    expect(container.querySelector(".agent-turn")?.textContent).toContain("先确认生成环境");
+  });
 
   it.each(["succeeded", "history"] as const)(
     "%s：追加输入的前半段没有点赞点踩，最后一段照常给出",

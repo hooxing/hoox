@@ -573,6 +573,35 @@ for (const locale of ["zh-CN", "en-US"] as const) {
   }
 }
 
+test.describe("思考里没有可显示的句子", () => {
+  for (const width of [390, 1440] as const) {
+    test.describe(`${width}`, () => {
+      test.use({ locale: "zh-CN", ...viewports[width] });
+      test("滚动行给出已用时和已经做过的事，不露英文，也不撑宽页面", async ({ page }, info) => {
+        await open(page, {
+          locale: "zh-CN",
+          level: "milestones",
+          done: false,
+          items: [
+            ...command("c1", "核对各窗口三个月的办件量合计"),
+            ["thinking.started"],
+            ["thinking.delta", { delta: "Let me lay out the sheet structure first.\n" }],
+          ],
+        });
+        const ticker = page.locator(".pt-ticker-line.is-now, .pt-ticker-line").last();
+        await expect(ticker).toHaveText(
+          /^正在思考 · (?:\d 分 )?\d+ 秒 · 上一步：核对各窗口三个月的办件量合计$/u,
+        );
+        await expect(page.locator(".process-timeline")).not.toContainText("Let me");
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        ).toBe(true);
+        await shot(page, info, `waiting-${width}.png`);
+      });
+    });
+  }
+});
+
 /** 多步任务完成后追问：上一轮变成历史回复，模型全程没有调用收起标志。 */
 async function followUp(page: Page, level: Level, team = false) {
   const copy = content["zh-CN"];

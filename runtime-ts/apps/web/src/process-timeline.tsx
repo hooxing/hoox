@@ -1,6 +1,7 @@
 import { Check, ChevronRight } from "lucide-react";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useWorkspaceCopy } from "./i18n/copy.js";
+import { type Translate, useWorkspaceCopy, zh } from "./i18n/copy.js";
+import type { TickerLine } from "./ticker-text.js";
 
 /** 滚动行最快换句间隔；只跳到最新一句，不排队补播。 */
 export const TICKER_INTERVAL_MS = 1_280;
@@ -11,12 +12,21 @@ const MILESTONES_SHOWN = 4;
 /** 超过约两行的节点可以点开看全。 */
 const LONG_MILESTONE_LENGTH = 60;
 
+/** 等待用时按这个粒度更新，不让滚动行每秒跳动。 */
+const WAITING_STEP_SECONDS = 10;
+
+export function elapsedLabel(seconds: number, t: Translate = zh): string {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return minutes > 0 ? t("elapsedMinutesAndSeconds", minutes, rest) : t("elapsedSeconds", rest);
+}
+
 export type TimelineRowView = {
   readonly key: string;
   /** 节点文字；没有时这一行是收着过程的滚动行。 */
   readonly milestone?: string;
   /** 运行中的滚动内容；undefined 表示保留上一句。 */
-  readonly ticker?: string;
+  readonly ticker?: TickerLine;
   /** 结束后滚动行的固定文字。 */
   readonly label?: string;
   readonly live: boolean;
@@ -29,14 +39,36 @@ function prefersReducedMotion(): boolean {
   return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
+/** 把等待阶段的已用时拼进滚动行；没有起始时间的句子原样显示。 */
+function useTickerText(line: TickerLine | undefined): string | undefined {
+  const { t } = useWorkspaceCopy();
+  const since = line?.since === undefined ? Number.NaN : Date.parse(line.since);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (Number.isNaN(since)) return;
+    setNow(Date.now());
+    const interval = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(interval);
+  }, [since]);
+  if (line === undefined) return undefined;
+  const waited =
+    Math.floor((now - since) / 1_000 / WAITING_STEP_SECONDS) * WAITING_STEP_SECONDS || 0;
+  const extras = [
+    ...(waited > 0 ? [elapsedLabel(waited, t)] : []),
+    ...(line.note === undefined ? [] : [line.note]),
+  ];
+  return extras.length === 0 ? line.text : [line.text.replace(/…$/u, ""), ...extras].join(" · ");
+}
+
 /** 单行滚动：旧句上浮消隐，新句从下面浮上来。读屏不播报。 */
 export function RollingLine({
-  text,
+  ticker,
   fallback,
 }: {
-  readonly text: string | undefined;
+  readonly ticker: TickerLine | undefined;
   readonly fallback: string;
 }) {
+  const text = useTickerText(ticker);
   const [line, setLine] = useState<{ seq: number; text: string; previous?: string }>(() => ({
     seq: 0,
     text: text ?? fallback,
@@ -141,7 +173,7 @@ function TimelineRow({
       {node ? (
         <span className="pt-node-text">{row.milestone}</span>
       ) : row.live ? (
-        <RollingLine text={row.ticker} fallback={t("processingEllipsis")} />
+        <RollingLine ticker={row.ticker} fallback={t("processingEllipsis")} />
       ) : (
         <span className="pt-label">{row.label}</span>
       )}

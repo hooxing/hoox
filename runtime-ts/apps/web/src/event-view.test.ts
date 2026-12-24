@@ -65,6 +65,7 @@ describe("用户运行进度投影", () => {
         id: "event-1",
         type: "tool",
         callId: "parent",
+        startedAt: "",
         action: "other",
         title: "编排工具调用",
         titleKey: "orchestrateTools",
@@ -74,6 +75,7 @@ describe("用户运行进度投影", () => {
         id: "event-2",
         type: "tool",
         callId: "read",
+        startedAt: "",
         action: "read",
         title: "需求说明.md",
         status: "completed",
@@ -82,6 +84,7 @@ describe("用户运行进度投影", () => {
         id: "event-4",
         type: "tool",
         callId: "exec",
+        startedAt: "",
         action: "command",
         title: "检查运行环境",
         status: "failed",
@@ -104,7 +107,14 @@ describe("用户运行进度投影", () => {
         event(1, type, { name: "read", callId: "legacy", isError: true, args: raw, output: raw }),
       ]);
       expect(blocks).toEqual([
-        { id: "event-1", type: "tool", callId: "legacy", action: "read", status: "failed" },
+        {
+          id: "event-1",
+          type: "tool",
+          callId: "legacy",
+          startedAt: "",
+          action: "read",
+          status: "failed",
+        },
       ]);
     },
   );
@@ -140,6 +150,7 @@ describe("用户运行进度投影", () => {
         id: "event-1",
         type: "tool",
         callId: "recoverable",
+        startedAt: "",
         action: "read",
         title: "input.md",
         status: "completed",

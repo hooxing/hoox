@@ -36,6 +36,8 @@ const internalTalk: readonly RegExp[] = [
   /系统提示|规则\s*\d|(?:规则|指令|技能)(?:里|中)?说(?!明)/u,
   // 复述节点与开头约定。
   /根据规则[：:，,]|节点行(?:$|[：:。，；！？.!?])|节点不写|节点[：:]\s*写一条|已加载[^，。]{0,6}开头/u,
+  /节点提示|(?:需要|不用|不必|可以|应该|应|再|先)写(?:一?[条个])?(?:进展|重要)?节点/u,
+  /不(?:提|写|说|出现|提及)[^，。]{0,4}(?:工具|脚本)名|第一句直接/u,
 ];
 
 export function isSafeDisplayText(text: string): boolean {
@@ -55,6 +57,36 @@ function isFragment(text: string): boolean {
   if (cellFormula.test(text) || (text.includes("=") && !chineseEnd.test(text))) return true;
   if (!openingQuote.test(text) || chineseEnd.test(text) || quotedClause.test(text)) return false;
   return !/\p{Script=Han}/u.test(text.replace(quoted, " "));
+}
+
+// 数据罗列、算式和推演记号：7/2、d1→d4、A＝B、✓。
+const notation = /[=＝→←⇒×÷✓✔✗✘|｜]|\d\s*\/\s*\d|…|\.\.\./u;
+// 提纲和清单行的编号：第八章、（一）、二、3.、①、10月:。
+const labelled =
+  /^(?:第[一二三四五六七八九十\d]+[章节条]|[（(]?[一二三四五六七八九十\d]{1,3}[）)、.．]|[①-⑳]|[\w-]*\d[\w-]*\s*[月日周号]?\s*[:：])/u;
+
+// 自问和口头语：不是进展，单独看也不成话。
+const aside = /[？?][”’"'）)】」』]*$|^(?:嗯|哦|啊|等等|不对|不行)/u;
+
+/** 引号或括号不配对，说明断句把一段引文切开了。 */
+function isUnbalanced(text: string): boolean {
+  const count = (pattern: RegExp) => text.match(pattern)?.length ?? 0;
+  return (
+    count(/"/gu) % 2 === 1 ||
+    count(/'/gu) % 2 === 1 ||
+    count(/[（(]/gu) !== count(/[）)]/gu) ||
+    count(/[“‘「『《【]/gu) !== count(/[”’」』》】]/gu)
+  );
+}
+
+/** 思考里的中文只认完整陈述句：以句末标点收尾、以汉字为主，不是提纲、数据、算式、自问或半截引文。 */
+function isThoughtSentence(text: string): boolean {
+  if (!chineseEnd.test(text) || isUnbalanced(text)) return false;
+  if ([notation, labelled, aside].some((pattern) => pattern.test(text))) return false;
+  // 标准号、日期和英文名称按一个字计。
+  const visible = text.replace(/[A-Za-z0-9./-]+/gu, "a").replace(/\s/gu, "");
+  const han = visible.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return han >= 4 && han * 2 >= visible.length;
 }
 
 // 成对引号和书名号里常是照抄的名称，不代表这句话用什么语言写。
@@ -92,15 +124,22 @@ function sentenceLanguage(text: string): UiLocale | undefined {
 }
 
 const SENTENCE_TAIL = 2_000;
-// 连续这么多句都不是界面语言就不再往前找，避免停在很早以前的句子上。
-const LANGUAGE_LOOKBACK = 8;
+// 连续这么多句都不能显示就不再往前找，避免停在很早以前的句子上。
+const SENTENCE_LOOKBACK = 8;
 const SENTENCE_LIMIT = 120;
 // 中文句末标点直接断句；英文句点要求后面是空白，避免切开小数和文件扩展名。
 const sentenceBreak = /(?<=[。！？；])|(?<=[.!?])(?=\s)|\n+/u;
 const completeSentence = /[。！？；.!?][”’"'）)】」』]*$/u;
 
-/** 去掉代码块（含尚未闭合的）后取最近一个已经写完且可显示的句子；给了语言就只取该语言的。 */
-export function latestSentence(text: string, locale?: UiLocale): string | undefined {
+/**
+ * 去掉代码块（含尚未闭合的）后取最近一个已经写完且可显示的句子；给了语言就只取该语言的。
+ * 思考（thought）里多是草稿和推演，中文句子另要成句。
+ */
+export function latestSentence(
+  text: string,
+  locale?: UiLocale,
+  thought = false,
+): string | undefined {
   const prose = text
     .split("```")
     .filter((_, index) => index % 2 === 0)
@@ -108,7 +147,7 @@ export function latestSentence(text: string, locale?: UiLocale): string | undefi
   const tail = prose.slice(-SENTENCE_TAIL);
   const endsLine = /\n\s*$/u.test(tail);
   const parts = tail.split(sentenceBreak);
-  let otherLanguage = 0;
+  let skipped = 0;
   for (let index = parts.length - 1; index >= 0; index -= 1) {
     const part = (parts[index] ?? "")
       .replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/u, "")
@@ -118,11 +157,14 @@ export function latestSentence(text: string, locale?: UiLocale): string | undefi
     // 只有最后一段可能还没写完；之前的分段都以标点或换行收住。
     if (index === parts.length - 1 && !endsLine && !completeSentence.test(part)) continue;
     if (!isSafeDisplayText(part) || internalTalk.some((pattern) => pattern.test(part))) continue;
-    if (isFragment(part)) continue;
-    if (locale === undefined || sentenceLanguage(part) === locale)
+    if (
+      !isFragment(part) &&
+      (locale === undefined || sentenceLanguage(part) === locale) &&
+      !(thought && locale === "zh-CN" && !isThoughtSentence(part))
+    )
       return part.slice(0, SENTENCE_LIMIT);
-    otherLanguage += 1;
-    if (otherLanguage === LANGUAGE_LOOKBACK) break;
+    skipped += 1;
+    if (skipped === SENTENCE_LOOKBACK) break;
   }
   return undefined;
 }
@@ -168,15 +210,76 @@ const preparingPhases: Readonly<Record<string, RunPhase>> = {
   command: "processing",
 };
 
+/** 滚动行的一句话。没有新句子可换的等待阶段另带起始时间和正在做的事。 */
+export type TickerLine = {
+  readonly text: string;
+  /** 这个阶段的开始时间，用来显示已用时。 */
+  readonly since?: string;
+  readonly note?: string;
+};
+
+/** 清单里正在做的步骤；它完成后、下一步开始前没有当前步骤。 */
+function currentTodo(turn: readonly ConversationBlock[]): string | undefined {
+  const index = turn.findLastIndex((block) => block.type === "signal" && block.signal === "todo");
+  const todo = turn[index];
+  if (todo?.type !== "signal") return undefined;
+  const done = turn
+    .slice(index + 1)
+    .some(
+      (block) => block.type === "signal" && block.signal === "todoDone" && block.text === todo.text,
+    );
+  return done ? undefined : todo.text;
+}
+
+/** 等待时补充已经发生的事实：清单当前步骤，没有清单时是最近做完的一次操作。 */
+function waitingNote(
+  turn: readonly ConversationBlock[],
+  t: Translate,
+  locale: UiLocale,
+): string | undefined {
+  const showable = (text: string) =>
+    isSafeDisplayText(text) &&
+    !internalTalk.some((pattern) => pattern.test(text)) &&
+    sentenceLanguage(text) === locale;
+  const todo = currentTodo(turn);
+  if (todo !== undefined && showable(todo)) return todo.slice(0, SENTENCE_LIMIT);
+  for (let index = turn.length - 1; index >= 0; index -= 1) {
+    const block = turn[index];
+    if (block?.type !== "tool" || block.status !== "completed") continue;
+    if (block.action === "search" || block.action === "fetch")
+      return t("tickerLastStep", t("tickerWeb"));
+    if (block.titleKey === "loadSkill" || block.titleKey === "loadNamedSkill")
+      return t("tickerLastStep", t("tickerSkill"));
+    if (block.action === "command") {
+      // 没写用途的命令说不出做了什么，继续往前找。
+      if (block.title !== undefined && showable(block.title))
+        return t("tickerLastStep", block.title.slice(0, SENTENCE_LIMIT));
+    } else if (block.action !== "other" && fileName(block.title) !== undefined) {
+      return toolSentence(block, t);
+    }
+  }
+  return undefined;
+}
+
 /**
  * 从最新的过程往回找第一条可显示的话；没有时返回 undefined，滚动行保留上一句。
- * 思考和中间说明的句子只显示界面语言的；正在思考而没有这样的句子时说「正在思考」，不退回更早的步骤。
+ * 思考和中间说明的句子只显示界面语言的；正在思考而没有这样的句子时说「正在思考」，
+ * 并附上 turn（整段回复）里已经发生的事实，不退回更早的句子。
  */
 export function tickerText(
   process: readonly ConversationBlock[],
   t: Translate,
   locale: UiLocale,
-): string | undefined {
+  turn: readonly ConversationBlock[] = process,
+): TickerLine | undefined {
+  const waiting = (text: string, startedAt: string | undefined): TickerLine => {
+    const note = waitingNote(turn, t, locale);
+    return {
+      text,
+      ...(startedAt === undefined ? {} : { since: startedAt }),
+      ...(note === undefined ? {} : { note }),
+    };
+  };
   for (let index = process.length - 1; index >= 0; index -= 1) {
     const block = process[index];
     if (block === undefined) continue;
@@ -186,23 +289,31 @@ export function tickerText(
         block.type === "thinking" &&
         block.status === "running" &&
         block.text.split("```").length % 2 === 0;
-      if (writingCode) return t("thinking");
-      const sentence = latestSentence(block.text, locale);
-      if (sentence !== undefined) return sentence;
-      if (block.type === "thinking" && block.status === "running") return t("thinking");
+      const sentence = writingCode
+        ? undefined
+        : latestSentence(block.text, locale, block.type === "thinking");
+      if (sentence !== undefined) return { text: sentence };
+      if (block.type === "thinking" && block.status === "running")
+        return waiting(t("thinking"), block.startedAt);
     } else if (block.type === "tool") {
       const sentence = toolSentence(block, t);
-      if (sentence !== undefined) return sentence;
+      if (sentence !== undefined)
+        return {
+          text: sentence,
+          ...(block.status === "running" && block.startedAt !== undefined
+            ? { since: block.startedAt }
+            : {}),
+        };
     } else if (block.type === "milestone") {
-      if (isSafeDisplayText(block.milestone.text)) return block.milestone.text;
+      if (isSafeDisplayText(block.milestone.text)) return { text: block.milestone.text };
     } else if (block.type === "signal") {
-      if (block.signal === "thinking") return t("thinking");
+      if (block.signal === "thinking") return waiting(t("thinking"), block.startedAt);
       if (block.signal === "preparing")
-        return runPhaseLabel(preparingPhases[block.text] ?? "working", t);
+        return waiting(runPhaseLabel(preparingPhases[block.text] ?? "working", t), block.startedAt);
       if (!isSafeDisplayText(block.text)) continue;
       if (block.signal === "writing")
-        return t("tickerWritingText", block.text.slice(0, SENTENCE_LIMIT));
-      return block.text;
+        return { text: t("tickerWritingText", block.text.slice(0, SENTENCE_LIMIT)) };
+      return { text: block.text };
     }
   }
   return undefined;

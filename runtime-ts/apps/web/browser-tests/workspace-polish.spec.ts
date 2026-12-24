@@ -109,6 +109,8 @@ async function mockWorkspace(page: Page) {
           email: "tester@example.invalid",
           canAccessAdmin: false,
         });
+      case "GET /api/v1/me/display-preferences":
+        return data({ displayDetail: "milestones" });
       case "GET /api/v1/me/teams":
         return data({ items: [team] });
       case "GET /api/v1/me/team-capabilities":

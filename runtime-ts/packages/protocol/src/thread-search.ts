@@ -1,6 +1,7 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { successEnvelopeSchema } from "./envelopes.js";
 import { IdSchema, IsoTimestampSchema } from "./schemas.js";
+import { maxThreadSearchTerms } from "./thread-search-terms.js";
 
 const strict = { additionalProperties: false } as const;
 const maxResults = 50;
@@ -25,6 +26,12 @@ const HighlightSchema = Type.Object(
   strict,
 );
 
+// 仅多词搜索返回：按位置排序、互不重叠，首项与对应的单个高亮字段相同。
+const HighlightsSchema = Type.Array(HighlightSchema, {
+  minItems: 1,
+  maxItems: maxThreadSearchTerms,
+});
+
 const ThreadSearchResultSchema = Type.Object(
   {
     threadId: IdSchema,
@@ -41,6 +48,7 @@ const ThreadSearchResultSchema = Type.Object(
     ]),
     title: Type.String({ minLength: 1, maxLength: 200 }),
     titleHighlight: Type.Optional(HighlightSchema),
+    titleHighlights: Type.Optional(HighlightsSchema),
     updatedAt: IsoTimestampSchema,
     hasActiveRun: Type.Boolean(),
     // 标题单独命中时省略 message。已落入上下文的消息优先按 sequence 定位。
@@ -49,6 +57,7 @@ const ThreadSearchResultSchema = Type.Object(
         {
           excerpt: Type.String({ minLength: 1, maxLength: 240 }),
           highlight: HighlightSchema,
+          highlights: Type.Optional(HighlightsSchema),
           anchor: Type.Object(
             {
               runId: IdSchema,

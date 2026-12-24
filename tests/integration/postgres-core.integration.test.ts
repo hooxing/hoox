@@ -99,7 +99,6 @@ import {
   PgRunDispatchCreation,
   PgRunDispatchOutbox,
 } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
-import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import {
   PgExecutionPersistence,
   PgRunExecutionSetup,
@@ -121,6 +120,7 @@ import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistenc
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
+import { enqueueThreadFollowUp } from "../../runtime-ts/packages/persistence/src/pg-thread-run-queue.js";
 import { PgThreadSearchRepository } from "../../runtime-ts/packages/persistence/src/pg-thread-search.js";
 import {
   PgPublicUserAppRepository,
@@ -12871,6 +12871,48 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         message?.excerpt.slice(message.highlight.start, message.highlight.end).toUpperCase(),
       ).toBe(q);
     }
+    const marked = (text: string, ranges: readonly { start: number; end: number }[] = []) =>
+      ranges.map((range) => text.slice(range.start, range.end));
+    // 多词：分散在正文、或标题与正文之间都算命中。
+    const inBody = (await search("办法 window")).items[0];
+    expect(inBody?.threadId).toBe(owner.thread.id);
+    expect(inBody?.titleHighlights).toBeUndefined();
+    expect(marked(inBody?.message?.excerpt ?? "", inBody?.message?.highlights)).toEqual([
+      "WinDow",
+      "办法",
+    ]);
+    expect(inBody?.message?.highlight).toEqual(inBody?.message?.highlights?.[0]);
+    const split = await search("window　同名");
+    expect(split.items.map((item) => item.threadId)).toEqual([owner.thread.id]);
+    expect(marked(split.items[0]?.title ?? "", split.items[0]?.titleHighlights)).toEqual(["同名"]);
+    const center = split.items[0]?.message?.highlight;
+    expect(marked(split.items[0]?.message?.excerpt ?? "", center ? [center] : [])).toEqual([
+      "WinDow",
+    ]);
+    const inTitle = await search("通知 检索");
+    expect(inTitle.items.map((item) => item.space.kind)).toEqual(["personal", "team"]);
+    expect(marked("检索同名通知", inTitle.items[0]?.titleHighlights)).toEqual(["检索", "通知"]);
+    expect(inTitle.items[0]?.message).toBeUndefined();
+    // 特殊字符仍按字面匹配；第六个词起忽略，重复词等同单词搜索。
+    expect((await search("% _ \\ 〔2025〕")).items.map((item) => item.threadId)).toEqual([
+      owner.thread.id,
+    ]);
+    expect((await search("window WINDOW")).items).toEqual((await search("window")).items);
+    expect((await search("window 办法 100 plain 标题 缺席词")).items).toHaveLength(1);
+    for (const q of [
+      "window 缺席词",
+      "window '",
+      'window "',
+      "window %%",
+      "同名 attachment-needle",
+      "同名 assistant-needle",
+      "同名 other-personal-needle",
+      "同名 colleague-needle",
+      "window author-steer-needle",
+    ]) {
+      expect((await search(q)).items, q).toEqual([]);
+    }
+    expect((await search("同名 colleague-needle", undefined, "other")).items).toHaveLength(1);
     for (const q of [
       "attachment-needle",
       "selection-needle",
@@ -12901,12 +12943,16 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     ).resolves.toMatchObject({ outcome: "renamed" });
     expect((await search("最新")).items[0]?.title).toBe("最新批复");
     expect((await search("检索")).items.map((item) => item.space.kind)).toEqual(["team"]);
+    expect((await search("同名　author-steer-needle")).items.map((item) => item.threadId)).toEqual([
+      "thread_search_shared",
+    ]);
     const directoryBeforeLeaving = await teams.listForUser({ scope: owner.scope });
     await expect(teams.leave({ scope: ownerInTeam })).resolves.toMatchObject({
       outcome: "succeeded",
     });
     expect((await search("检索")).items).toEqual([]);
     expect((await search("author-steer-needle")).items).toEqual([]);
+    expect((await search("同名 author-steer-needle")).items).toEqual([]);
     const staleDirectorySearch = new PgThreadSearchRepository(runtimePool, {
       listForUser: async () => directoryBeforeLeaving,
     });

@@ -484,6 +484,7 @@ export function AuthenticatedWorkspace({
   const [searchJump, setSearchJump] = useState<{
     readonly threadId: string;
     readonly anchor: ThreadSearchAnchor;
+    readonly title: string;
     readonly query: string;
   }>();
   const [markedSequence, setMarkedSequence] = useState<number>();
@@ -2079,7 +2080,7 @@ export function AuthenticatedWorkspace({
       if (
         sameThread &&
         anchor !== undefined &&
-        locateSearchMessage(state.threadContext ?? [], anchor, query) === undefined
+        locateSearchMessage(state.threadContext ?? [], anchor, query, item.title) === undefined
       )
         freshContext = await apiClient.listThreadContext?.(item.threadId);
     } catch (reason) {
@@ -2098,7 +2099,11 @@ export function AuthenticatedWorkspace({
         dispatch({ type: "threadCreated", thread });
     }
     setMarkedSequence(undefined);
-    setSearchJump(anchor === undefined ? undefined : { threadId: item.threadId, anchor, query });
+    setSearchJump(
+      anchor === undefined
+        ? undefined
+        : { threadId: item.threadId, anchor, query, title: item.title },
+    );
     return "opened";
   };
   useEffect(() => {
@@ -2106,7 +2111,12 @@ export function AuthenticatedWorkspace({
     if (searchJump === undefined || loading || selected?.id !== searchJump.threadId) return;
     if (state.threadContext === undefined) return;
     setMarkedSequence(
-      locateSearchMessage(state.threadContext, searchJump.anchor, searchJump.query),
+      locateSearchMessage(
+        state.threadContext,
+        searchJump.anchor,
+        searchJump.query,
+        searchJump.title,
+      ),
     );
     setSearchJump(undefined);
   }, [loading, searchJump, selected?.id, state.threadContext]);

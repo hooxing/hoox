@@ -68,7 +68,17 @@ export const EvaluationAssertionSchema = Type.Union([
     strict,
   ),
   Type.Object(
-    { kind: Type.Literal("model_score"), minimumScore: Type.Number({ minimum: 0, maximum: 1 }) },
+    {
+      kind: Type.Literal("model_score"),
+      minimumScore: Type.Number({ minimum: 0, maximum: 1 }),
+      rubric: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 8000,
+          description: "只用于本条断言的评分标准；省略时使用评测集的评分标准。",
+        }),
+      ),
+    },
     strict,
   ),
 ]);

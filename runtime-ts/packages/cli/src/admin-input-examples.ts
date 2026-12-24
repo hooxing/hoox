@@ -138,6 +138,27 @@ export const adminInputExamples: Partial<Record<Operation, object>> = {
       },
     ],
   },
+  draftEvaluationImportCases: {
+    items: [{ tenantId: "tenant_example", runId: "run_example" }],
+    suiteId: "suite_example",
+  },
+  importEvaluationRunCases: {
+    items: [
+      {
+        tenantId: "tenant_example",
+        runId: "run_example",
+        name: "未遵守限制",
+        priorTurnCount: 3,
+        assertions: [
+          {
+            kind: "model_score",
+            minimumScore: 0.7,
+            rubric: "只统计运营中的门店得 1 分，把停业门店算进去最高 0.3 分。",
+          },
+        ],
+      },
+    ],
+  },
   previewEvaluationBatch: evaluationLaunch,
   launchEvaluationBatches: evaluationLaunch,
   getEvaluationMatrix: { batchIds: "batch_first,batch_second" },

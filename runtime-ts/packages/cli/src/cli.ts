@@ -22,6 +22,7 @@ import { CliError, exitCodes, platformIssueHint } from "./errors.js";
 import { diagnoseEntryRejection, ResilientAdminClient } from "./gateway.js";
 import { guide, introduction, issueReporting } from "./guide.js";
 import { login } from "./login.js";
+import { runCaseFileMaxBytes } from "./run-cases.js";
 import type { collectTrace } from "./trace.js";
 
 export interface CliDependencies {
@@ -102,7 +103,13 @@ export async function runCli(
         ),
         origin,
         () => diagnoseEntryRejection(origin, token, dependencies.fetcher ?? fetch),
-        (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
+        (path) =>
+          readFile(
+            path,
+            // 草稿文件带有供对照的对话原文，比配置文件大。
+            admin.command.runCases ? runCaseFileMaxBytes : AGENT_CONFIGURATION_MAX_BYTES,
+            read,
+          ),
         sleep,
         (total) => stderr(`计划启动 ${total} 次评测运行。\n`),
       ).finally(release);
@@ -111,7 +118,7 @@ export async function runCli(
           ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
           : undefined;
       if (notice) stderr(`${notice}\n`);
-      if (admin.output !== undefined && result.download !== undefined) {
+      if (admin.output !== undefined && "download" in result && result.download !== undefined) {
         await writeCliBinaryFile(admin.output, result.download.bytes).catch(() => {
           throw outputFailure();
         });
@@ -127,9 +134,13 @@ export async function runCli(
         });
         const summary = {
           output: admin.output,
-          complete: trace.complete,
-          gaps: trace.gaps,
-          ...(trace.hint ? { hint: trace.hint } : {}),
+          ...("summary" in result
+            ? result.summary
+            : {
+                complete: trace.complete,
+                gaps: trace.gaps,
+                ...(trace.hint ? { hint: trace.hint } : {}),
+              }),
         };
         stdout(
           `${redact(JSON.stringify({ ok: true, ...summary, notice }, null, json ? undefined : 2))}\n`,

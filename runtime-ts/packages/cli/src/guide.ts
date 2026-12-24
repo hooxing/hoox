@@ -83,8 +83,10 @@ ${assertionFields}
    每条结果的 screening.source 是判定方式：decision（Decision API）、rule（规则）、manual（人工）。
 3. 有问题的记录：用结果里的 runId 执行 hoox runs trace <tenantId> <runId> -o trace.json。
    运行（含试跑状态）、筛查结果、空间列表和 Agent 版本记录默认不输出邮箱，确实需要时加 --show-email；对话正文保持原文。
-4. 改 Agent（见 hoox guide improve），再把这个场景改写成合成用例加入评测集
-   （hoox eval add-cases），避免把真实对话原文复制进用例、代码或 issue。`,
+4. 把有问题的用户端运行加入评测集：hoox eval draft-cases --input runs.json -o cases.json，
+   补完评分标准后 hoox eval import-runs <suiteId> --input cases.json。
+   导入的用例受正文权限保护并留有审计；不要把真实对话原文复制进普通用例、代码或 issue。
+5. 改 Agent（见 hoox guide improve），用回执的 caseIds 复跑这些用例。`,
   },
   issues: { title: "向平台提 issue", body: issueReporting },
 };
@@ -114,5 +116,6 @@ ${links}
       .join("\n\n")}\n\n${links}\n`;
   return Object.hasOwn(guideTopics, topic) ? `${guideTopics[topic]?.body}\n` : undefined;
 }
+
 import { evaluationCaseExample } from "./admin-input-examples.js";
 import { assertionFields } from "./command-docs.js";

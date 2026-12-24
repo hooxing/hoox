@@ -161,6 +161,31 @@ hoox user-screening results <tenantId> <batchId> --json
 
 个人空间凭据筛查匹配为零时，可放宽时间范围或调整 Agent 筛选。筛查终端用户的对话用 `user-screening`，需要单独授权。
 
+### 从真实运行生成评测用例
+
+用筛查找到有问题的运行后，可把它们加入同一个评测集。运行 `hoox login` 并勾选「查看和筛查所管理 Agent 的终端用户真实对话」后，凭据只能处理 `hoox user-runs list` 能看到的运行。每一轮读到的正文都写入访问审计。
+
+1. 写一个输入文件，`items` 每项含 `tenantId` 和 `runId`，一次最多 50 条。可选 `suiteId` 用于提示哪些运行已在评测集里，`locale` 选 `zh` 或 `en`。
+2. `hoox eval draft-cases --input runs.json -o cases.json` 按筛查判断和固定模板起草名称、评分标准与建议的前文轮数，不调用生成模型。草稿文件含对话原文，以 `0600` 创建，不覆盖已有文件。`reference` 供编辑时对照，导入前会去掉。
+3. 补完回执 `needsInput` 所列草稿中的「〔待补充…〕」，或删掉那一行。
+4. `hoox eval import-runs <suiteId> --input cases.json` 逐条加入。回执列出 `added`、`existing`、`failed` 的条数，`items` 给出每条的结果。已在评测集里的运行会跳过，失败的条目不影响其他条，处理后可用同一文件重新执行。
+5. 用回执的 `contentVersion` 和 `caseIds` 填写 `hoox eval start` 的输入，只跑新加入的用例。
+
+失败原因 `reason` 的取值：
+
+| 取值 | 含义 |
+| --- | --- |
+| `not_found` | 运行不存在、不是用户对话，或凭据无权读取 |
+| `input_unavailable`、`input_too_long` | 没有可用的用户输入，或输入超过长度上限 |
+| `attachments_unavailable`、`too_many_attachments` | 附件已不可用，或本轮与前文的附件合计超过上限。加 `textOnly: true` 可只导入文字 |
+| `prior_turns_unavailable`、`prior_turns_too_long` | 之前没有这么多轮、其中一轮无法读取，或前文超过 64 KiB。减少 `priorTurnCount` |
+| `placeholder_unfilled`、`assertion_invalid` | 评分标准还有待补充的内容，或断言无效 |
+| `unavailable` | 暂时无法处理，稍后重试 |
+
+`priorTurnCount` 最多为 10。运行评测时，前文按当时的原文写成对话历史，只运行并评价最后一轮。草稿的 `reference.limitations` 列出无法重现的条件，例如前文里的工具调用、当时的工作区文件和外部数据。
+
+筛查判断有问题的运行不能用原回复作为通过标准。用例页含当前凭据无权读取的来源时，`eval cases` 整页不返回正文，并在 `hint` 说明。后台的 CSV 和 JSONL 导出不含前文与筛查判断。
+
 ### 评测证据与评审
 
 评测轨迹分别报告缺失的持久事件和未完整留存参数的工具调用。参数只为经过副作用许可和客户端挂起的工具调用留存，每次调用的参数上限为 4 KiB。`skill`、`todo_write`、子 Agent 控制等平台内置工具按规则省略参数，不计为缺口。`partial` 时查看 `gaps` 和具体调用的 `argumentStatus`。超限、未记录、过期或有受限字段时，参数取证可能影响工具参数断言的判定和复核。用例的断言结果会注明因证据不足而无法判定的项。
@@ -169,7 +194,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 评审响应可为 JSON 对象或包住该对象的单个 Markdown 代码围栏。响应必须含 0 到 1 的数值分数与非空理由。格式无效且仍获授权时，评审在用例时限内用同一请求重试一次。仍无法取得有效结果时，断言记录 `unknown` 和原因码。评审用量计入每次响应中可确认的用量。
 
-每个断言都填写 `kind`，其余字段按类型填写。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
+每个断言都填写 `kind`，其余字段按类型填写。`model_score` 可用 `rubric` 写只属于这条断言的评分标准，省略时使用套件的 `reviewer.rubric`。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
 
 | kind | 其他字段 |
 | --- | --- |

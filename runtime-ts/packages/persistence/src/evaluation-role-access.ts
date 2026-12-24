@@ -118,6 +118,14 @@ export async function grantEvaluationAccess(
         [context.schema],
       )
     ).rows[0]?.present === true;
+  const hasReplayContext =
+    (
+      await client.query<{ present: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname=$1 AND tablename='thread_context_entries'
+           AND policyname='evaluation_role_context_entry_insert_guard') AS present`,
+        [context.schema],
+      )
+    ).rows[0]?.present === true;
   const schemaReads = [
     ...reads,
     ...(hasLegacyAvailability ? ["agent_definition_tenants"] : []),
@@ -134,9 +142,11 @@ export async function grantEvaluationAccess(
     : hasApprovedAttachments
       ? ([...schemaReads, "evaluation_approved_attachment_copies"] as const)
       : schemaReads;
-  const activeInserts = hasAttachmentProxy
-    ? ([...inserts, "resources", "resource_versions"] as const)
-    : inserts;
+  const activeInserts: readonly string[] = [
+    ...inserts,
+    ...(hasAttachmentProxy ? ["resources", "resource_versions"] : []),
+    ...(hasReplayContext ? ["thread_context_streams", "thread_context_entries"] : []),
+  ];
   const activeColumnReads: Readonly<Record<string, readonly string[]>> = hasAttachmentProxy
     ? {
         ...columnReads,
@@ -240,8 +250,7 @@ export async function grantEvaluationAccess(
       ((row.privilege === "SELECT" &&
         ((activeReads as readonly string[]).includes(row.table_name) ||
           activeColumnReads[row.table_name]?.includes(row.column_name) === true)) ||
-        (row.privilege === "INSERT" &&
-          (activeInserts as readonly string[]).includes(row.table_name)) ||
+        (row.privilege === "INSERT" && activeInserts.includes(row.table_name)) ||
         (row.privilege === "UPDATE" &&
           activeUpdates[row.table_name]?.includes(row.column_name) === true));
     if (row.allowed !== expected) {

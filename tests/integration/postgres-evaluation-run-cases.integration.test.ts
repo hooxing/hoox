@@ -1,0 +1,919 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  createPersonalTenant,
+  createUser,
+  digestCanonical,
+  isoTimestamp,
+  membershipId,
+  resourceId,
+  resourceVersionId,
+  runId,
+  sha256Digest,
+  tenantId,
+  threadId,
+  userId,
+  workspaceId,
+} from "@hoox/domain";
+import { appendAttachmentsToLatestUserPrompt } from "@hoox/resource";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  bootstrapEvaluationRole,
+  evaluationRoleName,
+  setLocalEvaluationRole,
+} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
+import {
+  loadMigrations,
+  migrateDown,
+  migrateUp,
+} from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
+import { PgCoreRepositories } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import { PgEvaluationRepository } from "../../runtime-ts/packages/persistence/src/pg-evaluation.js";
+import { PgEvaluationCommand } from "../../runtime-ts/packages/persistence/src/pg-evaluation-command.js";
+import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg-evaluation-driver.js";
+import { findFile } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
+import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
+import {
+  createPostgresPool,
+  type Pool,
+  withTenantTransaction,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { PgThreadContextHistoryRepository } from "../../runtime-ts/packages/persistence/src/thread-context.js";
+import type {
+  EvaluationPriorTurn,
+  EvaluationRedesignAssertion,
+} from "../../runtime-ts/packages/protocol/src/admin-evaluation-redesign.js";
+import { createFakeObjectStorage, sha256 } from "./evaluation-object-storage.js";
+
+const bootstrapUrl = process.env.DATABASE_BOOTSTRAP_URL;
+const suffix = `${process.pid}_${Date.now().toString(36)}`;
+const schema = `it_eval_runs_${suffix}`;
+const roles = {
+  runtimeRole: `it_er_rt_${suffix}`,
+  migratorRole: `it_er_mg_${suffix}`,
+  skillPublisherRole: `it_er_sp_${suffix}`,
+  workerCoordinatorRole: `it_er_wc_${suffix}`,
+  teamCoordinatorRole: `it_er_tc_${suffix}`,
+  adminControlRole: `it_er_ac_${suffix}`,
+};
+const evaluationRole = evaluationRoleName(roles.runtimeRole);
+const migrationOptions = { schema, ...roles };
+const passwords = new Map(
+  Object.values(roles).map((role) => [role, randomBytes(24).toString("hex")]),
+);
+
+const adminUser = userId("run_cases_admin");
+const adminTenant = tenantId("tenant_run_cases_admin");
+const customerUser = userId("run_cases_customer");
+const customerTenant = tenantId("tenant_run_cases_customer");
+const definitionId = "agent_default";
+const originalReply = "一共 42 家门店，已经包含停业的门店。";
+const standard: EvaluationRedesignAssertion = {
+  kind: "model_score",
+  minimumScore: 0.7,
+  rubric: "只统计运营中的门店，并写明时间范围。",
+};
+const constraintIssue = {
+  category: "model",
+  label: "constraint_ignored",
+  source: "llm",
+  status: "completed",
+  metrics: { completed: true, constraints: "history" },
+  evidence: { attemptId: "att_constraint", sequence: 2 },
+};
+
+let administrator!: Pool;
+let migrator!: Pool;
+let runtime!: Pool;
+let control!: Pool;
+let storage!: ReturnType<typeof createFakeObjectStorage>;
+let repo!: PgEvaluationRepository;
+let revisionId!: string;
+const createdRoles: string[] = [];
+
+function required<T>(value: T | null | undefined, context: string): T {
+  assert.ok(value !== undefined && value !== null, context);
+  return value;
+}
+
+function rolePool(role: string): Pool {
+  const url = new URL(required(bootstrapUrl, "缺少 DATABASE_BOOTSTRAP_URL"));
+  url.username = role;
+  url.password = required(passwords.get(role), "测试角色没有配置口令");
+  return createPostgresPool({ connectionString: url.toString(), schema });
+}
+
+const query = <Row extends Record<string, unknown>>(sql: string, values: unknown[] = []) =>
+  withTransaction(administrator, async (client) => {
+    await client.query(`SET LOCAL search_path TO "${schema}"`);
+    return (await client.query<Row>(sql, values)).rows;
+  });
+
+/** 直接写入已完成的对话轮次；队列和执行工作区的外键链由各自的集成套件覆盖。 */
+async function seedTurn(input: {
+  readonly run: string;
+  readonly thread: string;
+  readonly minute: number;
+  readonly text: string;
+  readonly reply?: string;
+  readonly toolCalls?: number;
+  readonly tenant?: string;
+  readonly userApp?: boolean;
+  readonly origin?: "normal" | "evaluation";
+  readonly attachments?: readonly { resourceId: string; versionId: string }[];
+  readonly screening?: Record<string, unknown>;
+}) {
+  const tenant = input.tenant ?? customerTenant;
+  const owner = tenant === adminTenant ? adminUser : customerUser;
+  const at = new Date(Date.parse("2026-12-01T01:00:00.000Z") + input.minute * 60_000);
+  await withTransaction(administrator, async (client) => {
+    await client.query(`SET LOCAL search_path TO "${schema}"`);
+    await client.query("SET LOCAL session_replication_role = replica");
+    await client.query(
+      `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,agent_definition_id,created_at,updated_at)
+       VALUES($1,$2,$3,'门店统计','active',$4,$5,$5) ON CONFLICT DO NOTHING`,
+      [tenant, input.thread, owner, definitionId, at],
+    );
+    await client.query(
+      `INSERT INTO runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
+       VALUES($1,$2,$3,'succeeded',$4,$5,$5)`,
+      [tenant, input.run, input.thread, input.origin ?? "normal", at],
+    );
+    await client.query(
+      `INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content,user_app)
+       SELECT $1,$2,$3,d.id,r.id,r.content_digest,r.content,$5
+         FROM agent_definitions d JOIN agent_revisions r ON r.id=d.current_revision_id WHERE d.id=$4`,
+      [tenant, input.run, input.thread, definitionId, input.userApp ?? true],
+    );
+    const attachments: Record<string, Record<string, number>> = {};
+    for (const [index, item] of (input.attachments ?? []).entries())
+      attachments[item.resourceId] = { [item.versionId]: index };
+    await client.query(
+      `INSERT INTO thread_input_receipts(
+         tenant_id,thread_id,receipt_id,client_request_id,request_digest,requested_mode,state,disposition,
+         input_sequence,queue_sequence,input_text,input_attachments,body_digest,body_size_bytes,
+         queued_run_id,created_at,updated_at,consumed_at
+       ) VALUES($1,$2,$3,$3,$4,'auto','consumed','queued',$5,$5,$6,$7::jsonb,$4,octet_length($6),$8,$9,$9,$9)`,
+      [
+        tenant,
+        input.thread,
+        `input-${randomUUID()}`,
+        sha256(Buffer.from(input.text)),
+        input.minute + 1,
+        input.text,
+        JSON.stringify(attachments),
+        input.run,
+        at,
+      ],
+    );
+    await client.query(
+      `INSERT INTO run_execution_inputs(
+         tenant_id,run_id,thread_id,workspace_id,root_run_id,base_revision_id,
+         context_through_sequence,input_text,initial_projection,initial_projection_digest
+       ) VALUES($1,$2,$3,$4,$2,NULL,0,$5,'{}'::jsonb,repeat('c',64))`,
+      [tenant, input.run, input.thread, `ws_${input.thread}`, input.text],
+    );
+    await client.query(
+      `INSERT INTO execution_attempts(
+         tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,created_at,updated_at,finished_at
+       ) VALUES($1,$2,$3,$4,$5,$3,'succeeded','finished',$6,$6,$6)`,
+      [tenant, `att_${input.run}`, input.run, input.thread, `ws_${input.thread}`, at],
+    );
+    const events = [
+      ...Array.from({ length: input.toolCalls ?? 0 }, (_, index) => ({
+        type: "tool.started",
+        name: "lookup",
+        callId: `call_${index}`,
+      })),
+      ...(input.reply === undefined
+        ? []
+        : [
+            { type: "message.delta", delta: input.reply },
+            { type: "message.completed", stopReason: "endTurn" },
+          ]),
+    ];
+    for (const [index, payload] of events.entries())
+      await client.query(
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,occurred_at,payload)
+         VALUES($1,$2,$3,1,'agent_event',$4,$5::jsonb)`,
+        [tenant, `att_${input.run}`, index + 1, at, JSON.stringify(payload)],
+      );
+    if (input.screening)
+      await client.query(
+        `INSERT INTO run_screening_results(tenant_id,run_id,actor_user_id,state,machine)
+         VALUES($1,$2,$3,'done',$4::jsonb)`,
+        [tenant, input.run, adminUser, JSON.stringify(input.screening)],
+      );
+  });
+}
+
+async function createSuite(name: string) {
+  const { suiteId } = await repo.independent.createSuite(adminUser, { name, description: "" });
+  return suiteId;
+}
+
+const audits = (reason: string, suiteId: string) =>
+  query<{ run_id: string }>(
+    `SELECT run_id FROM admin_run_content_access_audits
+      WHERE query_summary->>'reason'=$1 AND query_summary->>'suiteId'=$2
+      GROUP BY run_id ORDER BY run_id`,
+    [reason, suiteId],
+  ).then((rows) => rows.map((row) => row.run_id));
+
+const source = (run: string) => ({ tenantId: customerTenant, runId: run });
+
+describe("批量把真实运行加入评测集", () => {
+  beforeAll(async () => {
+    administrator = createPostgresPool({
+      connectionString: required(bootstrapUrl, "缺少 DATABASE_BOOTSTRAP_URL"),
+    });
+    for (const role of Object.values(roles)) {
+      await administrator.query(
+        `CREATE ROLE "${role}" LOGIN PASSWORD '${passwords.get(role)}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`,
+      );
+      createdRoles.push(role);
+    }
+    const database = new URL(required(bootstrapUrl, "缺少 DATABASE_BOOTSTRAP_URL")).pathname
+      .slice(1)
+      .replaceAll('"', '""');
+    await administrator.query(
+      `GRANT CONNECT ON DATABASE "${database}" TO ${createdRoles.map((role) => `"${role}"`).join(",")}`,
+    );
+    await administrator.query(`CREATE SCHEMA "${schema}" AUTHORIZATION "${roles.migratorRole}"`);
+    await withTransaction(administrator, (client) =>
+      bootstrapEvaluationRole(client, roles.runtimeRole),
+    );
+    migrator = rolePool(roles.migratorRole);
+    runtime = rolePool(roles.runtimeRole);
+    control = rolePool(roles.adminControlRole);
+    await migrateUp(migrator, migrationOptions);
+    storage = createFakeObjectStorage(runtime);
+    repo = new PgEvaluationRepository(control, storage.attachmentProxy);
+
+    const repositories = new PgCoreRepositories(runtime);
+    const now = isoTimestamp("2026-12-01T00:00:00.000Z");
+    for (const [user, tenant] of [
+      [adminUser, adminTenant],
+      [customerUser, customerTenant],
+    ] as const) {
+      const owner = createUser(user, now);
+      const personal = createPersonalTenant({
+        id: tenant,
+        ownerMembershipId: membershipId(`member_${user}`),
+        owner,
+        createdAt: now,
+      });
+      await repositories.tenants.createPersonal({
+        user: owner,
+        tenant: personal.tenant,
+        membership: personal.ownerMembership,
+      });
+      await query(
+        `INSERT INTO user_accounts(
+           user_id,personal_tenant_id,email,normalized_email,display_name,
+           password_algorithm,password_salt,password_hash,status,created_at,updated_at
+         ) VALUES($1,$2,$3,$3,'测试账号','scrypt-v1',decode(repeat('00',16),'hex'),
+           decode(repeat('00',32),'hex'),'active',now(),now())`,
+        [user, tenant, `${user}@example.invalid`],
+      );
+    }
+    await query(
+      "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active')",
+      [adminUser],
+    );
+    await query(
+      "UPDATE agent_definitions SET cli_workspace_id=$1,runtime_public=true WHERE id=$2",
+      [adminTenant, definitionId],
+    );
+    revisionId = required(
+      (
+        await query<{ current_revision_id: string }>(
+          "SELECT current_revision_id FROM agent_definitions WHERE id=$1",
+          [definitionId],
+        )
+      )[0],
+      "缺少默认 Agent",
+    ).current_revision_id;
+
+    await seedTurn({
+      run: "run_turn_1",
+      thread: "thread_stores",
+      minute: 1,
+      text: "以后统计门店只算运营中的。",
+      reply: "好的，只统计运营中的门店。",
+    });
+    await seedTurn({
+      run: "run_turn_2",
+      thread: "thread_stores",
+      minute: 2,
+      text: "先看一下华东有哪些城市。",
+      reply: "华东有 6 个城市。",
+      toolCalls: 1,
+    });
+    await seedTurn({
+      run: "run_turn_3",
+      thread: "thread_stores",
+      minute: 3,
+      text: "现在一共多少家门店？",
+      reply: originalReply,
+      screening: constraintIssue,
+    });
+    await seedTurn({
+      run: "run_plain",
+      thread: "thread_plain",
+      minute: 1,
+      text: "帮我写一段欢迎词。",
+      reply: "欢迎光临。",
+      screening: { category: "no_issue", source: "llm", status: "completed" },
+    });
+    await seedTurn({
+      run: "run_long_1",
+      thread: "thread_long",
+      minute: 1,
+      text: "前".repeat(20_000),
+      reply: "已收到。",
+    });
+    await seedTurn({
+      run: "run_long_2",
+      thread: "thread_long",
+      minute: 2,
+      text: "文".repeat(20_000),
+      reply: "已收到。",
+    });
+    await seedTurn({
+      run: "run_long_3",
+      thread: "thread_long",
+      minute: 3,
+      text: "按前面的要求总结。",
+      screening: {
+        ...constraintIssue,
+        category: "context_memory",
+        label: "lost_conversation_state",
+      },
+    });
+    await seedTurn({
+      run: "run_evaluation_source",
+      thread: "thread_evaluation_source",
+      minute: 1,
+      text: "评测自己的输入",
+      origin: "evaluation",
+    });
+  });
+
+  afterAll(async () => {
+    storage?.attachmentProxy.close?.();
+    await Promise.all([runtime?.end(), control?.end(), migrator?.end()]);
+    if (administrator) {
+      await administrator.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await administrator.query(
+        `DROP OWNED BY "${evaluationRole}"; DROP ROLE IF EXISTS "${evaluationRole}"`,
+      );
+      for (const role of createdRoles.reverse())
+        await administrator.query(`DROP OWNED BY "${role}"; DROP ROLE IF EXISTS "${role}"`);
+      await administrator.end();
+    }
+  });
+
+  it("按筛查判断起草评分标准和前文，草稿不带原回复作标准，每轮正文各写一条审计", async () => {
+    const suiteId = await createSuite("草稿评测集");
+    const { reviewerConfigured, items } = await repo.draftImportCases(adminUser, {
+      suiteId,
+      items: [source("run_turn_3"), source("run_plain"), source("run_missing")],
+    });
+    expect(reviewerConfigured).toBe(false);
+    const [draft, plain, missing] = items;
+    assert.ok(draft?.status === "ready" && plain?.status === "ready", "草稿未生成");
+    expect(draft).toMatchObject({
+      name: "未遵守限制",
+      inputText: "现在一共多少家门店？",
+      originalReply,
+      judgement: { category: "model", label: "constraint_ignored", constraints: "history" },
+      availablePriorTurns: 2,
+      suggestedPriorTurns: 2,
+      priorTurns: [
+        { runId: "run_turn_1", assistantText: "好的，只统计运营中的门店。", attachmentNames: [] },
+        { runId: "run_turn_2" },
+      ],
+    });
+    expect(draft.limitations).toEqual(
+      expect.arrayContaining(["prior_tool_calls", "prior_workspace", "external_data"]),
+    );
+    expect(JSON.stringify(draft.assertions)).not.toContain(originalReply);
+    expect(plain).toMatchObject({ availablePriorTurns: 0, suggestedPriorTurns: 0, priorTurns: [] });
+    expect(missing).toEqual({ ...source("run_missing"), status: "failed", reason: "not_found" });
+    expect(await audits("评测导入", suiteId)).toEqual([
+      "run_plain",
+      "run_turn_1",
+      "run_turn_2",
+      "run_turn_3",
+    ]);
+  });
+
+  it("建议的前文放不下时从最早一轮减少，明确指定的轮数不擅自改动", async () => {
+    const { items } = await repo.draftImportCases(adminUser, {
+      items: [
+        source("run_long_3"),
+        { ...source("run_long_3"), priorTurnCount: 2 },
+        { ...source("run_long_3"), priorTurnCount: 3 },
+      ],
+    });
+    expect(items).toMatchObject([
+      { status: "ready", suggestedPriorTurns: 2, priorTurns: [{ runId: "run_long_2" }] },
+      { status: "failed", reason: "prior_turns_too_long" },
+      { status: "failed", reason: "prior_turns_unavailable" },
+    ]);
+  });
+
+  it("逐条提交并说明原因；重试只补失败的，已加入的跳过", async () => {
+    const suiteId = await createSuite("批量加入");
+    const incomplete = {
+      kind: "model_score" as const,
+      minimumScore: 0.7,
+      rubric: "正确答案：〔待补充：正确的数字〕",
+    };
+    const first = await repo.importRunCases(adminUser, suiteId, {
+      items: [
+        { ...source("run_turn_3"), name: "未遵守限制", assertions: [standard], priorTurnCount: 2 },
+        { ...source("run_plain"), assertions: [incomplete] },
+        { ...source("run_long_3"), assertions: [{ kind: "text_regex", pattern: "(" }] },
+        { ...source("run_evaluation_source"), assertions: [standard] },
+      ],
+    });
+    expect(first).toMatchObject({
+      suiteId,
+      reviewerConfigured: false,
+      items: [
+        { status: "added", caseId: expect.any(String) },
+        { status: "failed", reason: "placeholder_unfilled" },
+        { status: "failed", reason: "assertion_invalid" },
+        { status: "failed", reason: "not_found" },
+      ],
+    });
+    const caseId = first.items[0]?.status === "added" ? first.items[0].caseId : undefined;
+    const second = await repo.importRunCases(adminUser, suiteId, {
+      items: [
+        { ...source("run_turn_3"), assertions: [standard] },
+        { ...source("run_plain"), assertions: [standard] },
+        { ...source("run_plain"), assertions: [standard] },
+      ],
+    });
+    expect(second.items).toMatchObject([
+      { status: "existing", caseId },
+      { status: "added" },
+      { status: "existing" },
+    ]);
+    expect(second.contentVersion).toBeGreaterThan(first.contentVersion);
+
+    const page = await repo.independent.listCases(adminUser, suiteId, {});
+    expect(page).toMatchObject({
+      contentAccess: true,
+      items: [
+        {
+          caseId,
+          name: "未遵守限制",
+          content: {
+            inputText: "现在一共多少家门店？",
+            assertions: [standard],
+            judgement: { label: "constraint_ignored" },
+            priorTurns: [{ runId: "run_turn_1" }, { runId: "run_turn_2" }],
+          },
+        },
+        { content: { judgement: { category: "no_issue" } } },
+      ],
+    });
+    expect(await audits("评测正文读取", suiteId)).toEqual([
+      "run_plain",
+      "run_turn_1",
+      "run_turn_2",
+      "run_turn_3",
+    ]);
+    const { items } = await repo.draftImportCases(adminUser, {
+      suiteId,
+      items: [source("run_turn_3")],
+    });
+    expect(items).toMatchObject([{ status: "ready", existingCaseId: caseId }]);
+    await expect(
+      repo.importRunCases(adminUser, "suite_missing", {
+        items: [{ ...source("run_plain"), assertions: [standard] }],
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("筛查判断有问题的运行，不提供也不接受原回复作通过标准", async () => {
+    const suiteId = await createSuite("原回复");
+    const scope = { ...source("run_turn_3"), includeAssistantReply: true };
+    expect(await repo.previewImportSourceRun(adminUser, scope)).toMatchObject({
+      assistantReply: originalReply,
+      suggestedAssertions: [],
+    });
+    const { contentVersion } = await repo.independent.getSuite(adminUser, suiteId);
+    const body = { ...scope, expectedContentVersion: contentVersion };
+    for (const assertions of [
+      undefined,
+      [{ kind: "text_contains" as const, value: originalReply.slice(0, 8) }],
+    ])
+      await expect(
+        repo.importIndependentCase(adminUser, suiteId, {
+          ...body,
+          ...(assertions === undefined ? {} : { assertions }),
+        }),
+      ).rejects.toMatchObject({
+        validationErrors: [expect.objectContaining({ code: "ORIGINAL_REPLY_NOT_ALLOWED" })],
+      });
+    expect(
+      await repo.previewImportSourceRun(adminUser, {
+        ...source("run_plain"),
+        includeAssistantReply: true,
+      }),
+    ).toMatchObject({ suggestedAssertions: [{ kind: "text_contains", value: "欢迎光临。" }] });
+  });
+
+  it("前文附件随前文复制，每个副本绑定自己那一轮的来源和审计", async () => {
+    const scope = { tenantId: customerTenant, userId: customerUser };
+    const uploaded = await storage.resourceUploads.upload({
+      context: scope,
+      idempotencyKey: `upload_${suffix}`,
+      name: "门店清单.txt",
+      mediaType: "text/plain",
+      body: Buffer.from("门店清单占位", "utf8"),
+    });
+    const file = required(
+      await withTenantTransaction(runtime, scope, (client) =>
+        findFile(client, {
+          tenantId: customerTenant,
+          resourceId: resourceId(uploaded.resourceId),
+          versionId: resourceVersionId(uploaded.versionId),
+        }),
+      ),
+      "缺少上传文件",
+    );
+    await seedTurn({
+      run: "run_file_1",
+      thread: "thread_file",
+      minute: 1,
+      text: appendAttachmentsToLatestUserPrompt("这是门店清单。", [file]),
+      attachments: [uploaded],
+      reply: "已收到清单。",
+    });
+    await seedTurn({
+      run: "run_file_2",
+      thread: "thread_file",
+      minute: 2,
+      text: "清单里有多少家？",
+      reply: "3 家。",
+      screening: constraintIssue,
+    });
+    const suiteId = await createSuite("前文附件");
+    const imported = await repo.importRunCases(adminUser, suiteId, {
+      items: [{ ...source("run_file_2"), assertions: [standard], priorTurnCount: 1 }],
+    });
+    expect(imported.items).toMatchObject([{ status: "added" }]);
+    const page = await repo.independent.listCases(adminUser, suiteId, {});
+    expect(page.items[0]).toMatchObject({
+      content: {
+        attachments: [{ kind: "protected_copy", name: "门店清单.txt" }],
+        priorTurns: [{ userText: "这是门店清单。", attachmentNames: ["门店清单.txt"] }],
+      },
+    });
+    expect(
+      await query(
+        `SELECT copy.source_run_id,audit.run_id AS audited_run_id
+           FROM agent_evaluation_case_attachments copy
+           JOIN admin_run_content_access_audits audit ON audit.audit_id=copy.import_audit_id
+          WHERE copy.suite_id=$1`,
+        [suiteId],
+      ),
+    ).toEqual([{ source_run_id: "run_file_1", audited_run_id: "run_file_1" }]);
+  });
+
+  async function configureReviewer(suiteId: string) {
+    const providerKey = "review_run_cases";
+    const configuration = {
+      providerKey,
+      displayName: "评审测试",
+      protocol: "openai-completions",
+      baseUrl: "https://review.example.invalid/v1",
+      defaultModelId: "review-model",
+      models: [
+        {
+          id: "review-model",
+          name: "测试评审模型",
+          enabled: true,
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 8192,
+          maxTokens: 256,
+        },
+      ],
+      credential: {
+        version: 1,
+        nonce: "A".repeat(16),
+        ciphertext: "placeholder",
+        authTag: "A".repeat(22),
+      },
+    };
+    const digest = digestCanonical(configuration);
+    await query(
+      `INSERT INTO admin_control_config_revisions
+         (object_kind,object_key,revision,configuration,configuration_digest,created_by)
+       VALUES('model_provider',$1,1,$2::jsonb,$3,$4)`,
+      [providerKey, JSON.stringify(configuration), digest, adminUser],
+    );
+    await query(
+      `INSERT INTO admin_control_active_configs
+         (object_kind,object_key,revision,generation,activated_by,reason)
+       VALUES('model_provider',$1,1,1,$2,'评测测试发布')`,
+      [providerKey, adminUser],
+    );
+    await query(
+      `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
+       VALUES($1,$2::jsonb,'评测集的通用标准')`,
+      [
+        suiteId,
+        JSON.stringify({
+          mode: "pinned",
+          providerKey,
+          providerRevision: 1,
+          providerDigest: digest,
+          modelId: "review-model",
+        }),
+      ],
+    );
+  }
+
+  it("重放时前文写成对话历史，只评最后一轮；评测角色不能写其他对话，命令行凭据不能绕过来源", async () => {
+    const suiteId = await createSuite("带前文重放");
+    await configureReviewer(suiteId);
+    const imported = await repo.importRunCases(adminUser, suiteId, {
+      items: [
+        { ...source("run_turn_3"), assertions: [standard], priorTurnCount: 2 },
+        { ...source("run_plain"), assertions: [{ kind: "text_contains", value: "欢迎" }] },
+      ],
+    });
+    expect(imported).toMatchObject({
+      reviewerConfigured: true,
+      items: [{ status: "added" }, { status: "added" }],
+    });
+    const launched = await repo.launchBatches(
+      adminUser,
+      suiteId,
+      {
+        expectedContentVersion: imported.contentVersion,
+        maxConcurrency: 2,
+        targets: [{ definitionId, revisionId }],
+      },
+      `launch-replay-${suffix}`,
+    );
+    const batchId = required(launched.batches[0], "缺少批次").batchId;
+    expect(await audits("评测重放", suiteId)).toEqual([
+      "run_plain",
+      "run_turn_1",
+      "run_turn_2",
+      "run_turn_3",
+    ]);
+    const snapshots = await query<{ planned_run_id: string; replayed: boolean }>(
+      `SELECT planned_run_id,case_snapshot ? 'priorTurns' AS replayed
+         FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1`,
+      [batchId],
+    );
+    expect(snapshots.map((row) => row.replayed).sort()).toEqual([false, true]);
+
+    const command = new PgEvaluationCommand(runtime);
+    const reviews: { rubric: string; priorTurns?: readonly EvaluationPriorTurn[] }[] = [];
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      async () => ({ finalText: "欢迎，共 30 家运营中的门店", toolNames: [], artifacts: [] }),
+      { globalLimit: 2, leaseMs: 30_000, pollMs: 60_000 },
+      async (request) => {
+        reviews.push(request);
+        return async () => ({ score: 1, reason: "符合要求", inputTokens: 20, outputTokens: 8 });
+      },
+    );
+    const leases = [
+      required(await driver.claim(), "缺少第一条租约"),
+      required(await driver.claim(), "缺少第二条租约"),
+    ];
+    const replayed = required(
+      leases.find((lease) =>
+        snapshots.some((row) => row.replayed && row.planned_run_id === lease.plannedRunId),
+      ),
+      "缺少带前文的租约",
+    );
+    const plain = required(
+      leases.find((lease) => lease !== replayed),
+      "缺少不带前文的租约",
+    );
+
+    const seedAs = (lease: typeof replayed, thread: string) =>
+      withTenantTransaction(
+        runtime,
+        { tenantId: tenantId(lease.tenantId), userId: userId(lease.userId) },
+        async (client) => {
+          await setLocalEvaluationRole(client);
+          await client.query(
+            "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.evaluation_token',$2,true),set_config('app.evaluation_generation',$3,true)",
+            [lease.batchId, lease.token, lease.generation],
+          );
+          await client.query(
+            "INSERT INTO thread_context_streams(tenant_id,thread_id,next_sequence) VALUES($1,$2,2)",
+            [lease.tenantId, thread],
+          );
+        },
+      );
+    // 只有本次命令预留且确实带前文的对话可写。
+    await expect(seedAs(replayed, "thread_other")).rejects.toMatchObject({ code: "42501" });
+    await expect(seedAs(plain, plain.plannedRunId)).rejects.toMatchObject({ code: "42501" });
+
+    for (const lease of leases) expect(await command.execute(lease)).toBe("active");
+    expect(
+      await query("SELECT thread_id FROM thread_context_entries WHERE thread_id=$1", [
+        plain.plannedRunId,
+      ]),
+    ).toEqual([]);
+
+    const workspace = required(
+      (
+        await query<{ workspace_id: string }>(
+          "SELECT workspace_id FROM run_dispatch_outbox WHERE run_id=$1",
+          [replayed.plannedRunId],
+        )
+      )[0],
+      "缺少投递记录",
+    ).workspace_id;
+    const executionScope = {
+      tenantId: adminTenant,
+      threadId: threadId(replayed.plannedRunId),
+      runId: runId(replayed.plannedRunId),
+      rootRunId: runId(replayed.plannedRunId),
+      workspaceId: workspaceId(workspace),
+    };
+    const claimed = await new PgExecutionPersistence(runtime).claim({
+      scope: executionScope,
+      workerId: "it_worker_run_cases",
+      leaseDurationMs: 30_000,
+    });
+    assert.ok(claimed.outcome === "claimed", "Worker 未领取评测运行");
+    expect(JSON.stringify(claimed.snapshot)).toContain("现在一共多少家门店？");
+    const read = await new PgThreadContextHistoryRepository(
+      runtime,
+      storage.blobStore,
+    ).readActiveHistory({
+      scope: executionScope,
+      attemptId: claimed.snapshot.attempt.attemptId,
+      throughSequence: required(claimed.snapshot.contextThroughSequence, "领取结果缺少历史游标"),
+      compatibilityDigest: sha256Digest("a".repeat(64)),
+    });
+    assert.ok(read.outcome === "ready", "Worker 不能读取前文");
+    expect(read.history.messages).toMatchObject([
+      { role: "user", text: "以后统计门店只算运营中的。" },
+      { role: "assistant", content: [{ type: "text", text: "好的，只统计运营中的门店。" }] },
+      { role: "user", text: "先看一下华东有哪些城市。" },
+      { role: "assistant", content: [{ type: "text", text: "华东有 6 个城市。" }] },
+    ]);
+
+    await query("UPDATE runs SET status='succeeded' WHERE id=ANY($1)", [
+      leases.map((lease) => lease.plannedRunId),
+    ]);
+    for (const lease of leases) await driver.process(lease);
+    expect(reviews).toMatchObject([
+      { rubric: standard.rubric, priorTurns: [{ runId: "run_turn_1" }, { runId: "run_turn_2" }] },
+    ]);
+
+    const params = { suiteId, batchId, caseId: replayed.caseId };
+    expect(await repo.getBatchCase(adminUser, params)).toMatchObject({
+      content: { priorTurns: [{ runId: "run_turn_1" }, { runId: "run_turn_2" }] },
+    });
+    expect(await audits("评测正文读取", suiteId)).toEqual([
+      "run_turn_1",
+      "run_turn_2",
+      "run_turn_3",
+    ]);
+
+    const token = await createToken(["user-app-runs:read"]);
+    const withoutGrant = await createToken([]);
+    const cli = (tokenId: string) => ({ workspaceId: adminTenant, tokenId });
+    expect(await repo.getBatchCase(adminUser, params, cli(token))).toHaveProperty(
+      "content.priorTurns",
+    );
+    expect(await repo.getBatchCase(adminUser, params, cli(withoutGrant))).not.toHaveProperty(
+      "content",
+    );
+    expect(
+      JSON.stringify(await repo.getCaseTrajectory(adminUser, params, {}, cli(withoutGrant))),
+    ).not.toContain("门店");
+    // 评测运行落在管理员空间，但输入来自他人对话，普通运行权限读不到。
+    expect(
+      await new PgAdminRunExplorerRepository(control).getRun({
+        actorUserId: adminUser,
+        tenantId: adminTenant,
+        runId: replayed.plannedRunId,
+        cliRunAccess: { kind: "workspace" },
+      }),
+    ).toBeUndefined();
+  });
+
+  async function createToken(delegatedScopes: readonly string[]) {
+    const id = randomUUID();
+    await query(
+      `INSERT INTO admin_access_tokens(
+         id,name,scopes,created_by,token_prefix,token_salt,token_hash,expires_at,workspace_id,
+         workflow_proof_hash,delegated_scopes
+       ) VALUES($1::uuid,'测试终端',ARRAY['agent-config:read','agent-config:write'],$2,$3,
+         decode(repeat('00',16),'hex'),decode(repeat('00',32),'hex'),now()+interval '1 hour',$4,
+         sha256(convert_to($1::text,'UTF8')),$5)`,
+      [id, adminUser, id.slice(0, 16), adminTenant, delegatedScopes],
+    );
+    return id;
+  }
+
+  it("命令行只能处理凭据获准查看的运行；页内有不可读来源时整页隐藏正文", async () => {
+    await seedTurn({
+      run: "run_private",
+      thread: "thread_private",
+      minute: 1,
+      text: "不属于用户端的对话",
+      reply: "占位回复",
+      userApp: false,
+    });
+    const granted = await createToken(["user-app-runs:read"]);
+    const ungranted = await createToken([]);
+    const suiteId = await createSuite("命令行");
+    const access = (tokenId: string) => ({ kind: "user-app" as const, tokenId });
+    const request = { items: [source("run_turn_3"), source("run_private")] };
+    expect((await repo.draftImportCases(adminUser, request, access(granted))).items).toMatchObject([
+      { status: "ready" },
+      { status: "failed", reason: "not_found" },
+    ]);
+    expect(
+      (await repo.draftImportCases(adminUser, request, access(ungranted))).items,
+    ).toMatchObject([
+      { status: "failed", reason: "not_found" },
+      { status: "failed", reason: "not_found" },
+    ]);
+    const imported = await repo.importRunCases(
+      adminUser,
+      suiteId,
+      { items: request.items.map((item) => ({ ...item, assertions: [standard] })) },
+      access(granted),
+    );
+    expect(imported.items).toMatchObject([
+      { status: "added" },
+      { status: "failed", reason: "not_found" },
+    ]);
+
+    const list = (tokenId: string) =>
+      repo.independent.listCases(adminUser, suiteId, {}, { workspaceId: adminTenant, tokenId });
+    expect(await list(granted)).toMatchObject({ contentAccess: true });
+    const redacted = await list(ungranted);
+    expect(redacted).toMatchObject({ contentAccess: false });
+    expect(JSON.stringify(redacted)).not.toContain("门店");
+    await repo.importRunCases(adminUser, suiteId, {
+      items: [{ ...source("run_private"), assertions: [standard] }],
+    });
+    const mixed = await list(granted);
+    expect(mixed).toMatchObject({ contentAccess: false });
+    expect(JSON.stringify(mixed)).not.toMatch(/门店|不属于/u);
+    expect(await repo.independent.listCases(adminUser, suiteId, {})).toMatchObject({
+      contentAccess: true,
+    });
+  });
+
+  it("0115 可以回退再重新应用，回退后原有评测仍可读取", async () => {
+    const migrations = await loadMigrations();
+    const replay = required(
+      migrations.find((migration) => migration.name === "evaluation_replay_context"),
+      "缺少前文迁移",
+    );
+    const suiteId = await createSuite("回退");
+    await repo.importRunCases(adminUser, suiteId, {
+      items: [{ ...source("run_turn_3"), assertions: [standard], priorTurnCount: 1 }],
+    });
+    await migrateDown(migrator, {
+      ...migrationOptions,
+      targetVersion: migrations.findLast((row) => row.version < replay.version)?.version ?? 0,
+      allowDestructive: true,
+      environment: "test",
+    });
+    try {
+      const page = await repo.independent.listCases(adminUser, suiteId, {});
+      expect(page).toMatchObject({
+        contentAccess: true,
+        items: [{ content: { inputText: "现在一共多少家门店？" } }],
+      });
+      expect(page.items[0]).not.toHaveProperty("content.priorTurns");
+    } finally {
+      await migrateUp(migrator, migrationOptions);
+    }
+    const again = await createSuite("重新应用");
+    expect(
+      (
+        await repo.importRunCases(adminUser, again, {
+          items: [{ ...source("run_turn_3"), assertions: [standard], priorTurnCount: 1 }],
+        })
+      ).items,
+    ).toMatchObject([{ status: "added" }]);
+  });
+});

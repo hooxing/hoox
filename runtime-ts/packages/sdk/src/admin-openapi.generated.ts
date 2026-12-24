@@ -349,21 +349,21 @@ type Schema_b401802531df6fe6 = {
   description?: string;
   reviewer?: { model: Schema_12adb3e6eeeca451; rubric: string } | null;
 };
-type Schema_235f28baabab2adc = {
+type Schema_27c5d158b607e2df = {
   version: "v1";
   requestId: string;
-  data: Schema_ce5c8796847983ec | Schema_4979512856b2e14f;
+  data: Schema_9ec32b286fb17108 | Schema_4979512856b2e14f;
 };
 type Schema_8d5334e077a8c76b = {
   suiteId: string;
   contentVersion: number;
   changedCaseIds: Array<string>;
 };
-type Schema_55d0f1d244ce1967 = {
+type Schema_147fda1b0a8c68b2 = {
   expectedContentVersion: number;
   operations: Array<
-    | { op: "add"; value: Schema_7314162ce69d5926 }
-    | { op: "update"; caseId: string; changes: Schema_042c90f9869d993e }
+    | { op: "add"; value: Schema_28e5828b1f503750 }
+    | { op: "update"; caseId: string; changes: Schema_1e56b84886ad5188 }
     | { op: "retire"; caseId: string }
   >;
 };
@@ -430,10 +430,10 @@ type Schema_be9cf8384f735d29 = {
   rows: Array<Schema_d6b31871a72a1701 | Schema_3374c4a32897cd95>;
   nextCursor?: string;
 };
-type Schema_0b53f46182bbd617 = {
+type Schema_eed653de90c26011 = {
   version: "v1";
   requestId: string;
-  data: Schema_97e7b6d98f0d06e6 | (Schema_cdab8c9f3c4c3831 | Schema_d5b9b2d26391aff6);
+  data: Schema_7b6a71f0c1fabd9f | (Schema_cdab8c9f3c4c3831 | Schema_d5b9b2d26391aff6);
 };
 type Schema_df673f26b7dd7456 = {
   version: "v1";
@@ -538,6 +538,33 @@ type Schema_4b820dbf1ae8abdc = {
   version: "v1";
   requestId: string;
   data: { items: Array<Schema_de153c83a5d8b018>; nextCursor?: string };
+};
+type Schema_48fcb0e50c4665d5 = {
+  version: "v1";
+  requestId: string;
+  data: {
+    reviewerConfigured?: boolean;
+    items: Array<Schema_5f7428d500bf125e | Schema_cc82b97576b73807>;
+  };
+};
+type Schema_230be7a02b3f4d77 = {
+  items: Array<Schema_6ca48faeb6d569f5>;
+  locale?: "zh" | "en";
+  suiteId?: string;
+};
+type Schema_c56c77dc1e909247 = {
+  suiteId: string;
+  contentVersion: number;
+  reviewerConfigured: boolean;
+  items: Array<Schema_6e000ecdfb2d6157 | Schema_cc82b97576b73807>;
+};
+type Schema_60bcf17683dcb39c = {
+  tenantId: string;
+  runId: string;
+  name?: string;
+  assertions: Array<Schema_2d826b5ce3b8f9c4>;
+  priorTurnCount?: number;
+  textOnly?: boolean;
 };
 type Schema_23da94e2e78c0d9f = {
   from: string;
@@ -742,10 +769,10 @@ type Schema_12adb3e6eeeca451 = {
   providerDigest?: string;
   modelId: string;
 };
-type Schema_ce5c8796847983ec = {
+type Schema_9ec32b286fb17108 = {
   contentAccess: true;
   contentVersion: number;
-  items: Array<Schema_c3f1731386e43083>;
+  items: Array<Schema_1ba8570c218b6bbf>;
   nextCursor?: string;
 };
 type Schema_4979512856b2e14f = {
@@ -757,16 +784,16 @@ type Schema_4979512856b2e14f = {
   >;
   nextCursor?: string;
 };
-type Schema_7314162ce69d5926 = {
+type Schema_28e5828b1f503750 = {
   name: string;
   inputText: string;
-  assertions: Array<Schema_50bdb331da869757>;
+  assertions: Array<Schema_2d826b5ce3b8f9c4>;
   attachments: Array<{ kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed>;
 };
-type Schema_042c90f9869d993e = {
+type Schema_1e56b84886ad5188 = {
   name?: string;
   inputText?: string;
-  assertions?: Array<Schema_50bdb331da869757>;
+  assertions?: Array<Schema_2d826b5ce3b8f9c4>;
   attachments?: Array<
     | { kind: "artifact"; artifactId: string }
     | Schema_4f329bd7d2e628ed
@@ -833,7 +860,7 @@ type Schema_3374c4a32897cd95 = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_97e7b6d98f0d06e6 = {
+type Schema_7b6a71f0c1fabd9f = {
   caseId: string;
   name: string;
   imported: boolean;
@@ -846,7 +873,7 @@ type Schema_97e7b6d98f0d06e6 = {
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
   contentAccess: true;
-  content: Schema_6bda86fb0b6b2a50;
+  content: Schema_3e6a24e5876abd83;
 };
 type Schema_cdab8c9f3c4c3831 = {
   batchId: string;
@@ -1033,6 +1060,53 @@ type Schema_de153c83a5d8b018 = {
   snapshot?: Schema_7f06a424984f4ce4;
   run?: Schema_4acdd9f214af163f;
 };
+type Schema_5f7428d500bf125e = {
+  tenantId: string;
+  runId: string;
+  status: "ready";
+  threadId: string;
+  threadTitle: string | null;
+  runStatus: string;
+  createdAt: string;
+  agentDefinitionId: string | null;
+  agentRevisionId: string | null;
+  name: string;
+  inputText: string;
+  attachments: Array<Schema_66a5e9c97f3b253b>;
+  originalReply?: string;
+  judgement?: Schema_1931dff19e05474d;
+  assertions: Array<Schema_2d826b5ce3b8f9c4>;
+  priorTurns: Array<Schema_dc58f7208ff93c9a>;
+  availablePriorTurns: number;
+  suggestedPriorTurns: number;
+  limitations: Array<Schema_b2b6f8c8f39a7102>;
+  existingCaseId?: string;
+};
+type Schema_cc82b97576b73807 = {
+  tenantId: string;
+  runId: string;
+  status: "failed";
+  reason: Schema_32cb5edf835ca5f9;
+};
+type Schema_6ca48faeb6d569f5 = {
+  tenantId: string;
+  runId: string;
+  priorTurnCount?: number;
+  textOnly?: boolean;
+};
+type Schema_6e000ecdfb2d6157 = {
+  tenantId: string;
+  runId: string;
+  status: "added" | "existing";
+  caseId: string;
+};
+type Schema_2d826b5ce3b8f9c4 =
+  | { kind: "text_contains"; value: string; negate?: boolean }
+  | { kind: "text_regex"; pattern: string; negate?: boolean }
+  | { kind: "tool_called"; toolName: string; negate?: boolean }
+  | { kind: "artifact_exists"; name?: string; type?: string }
+  | { kind: "model_score"; minimumScore: number; rubric?: string }
+  | Schema_d648eb24d2bf59a9;
 type Schema_a29cc16d1e3206ed = {
   agentDefinitionId: string | null;
   agentRevisionId: string | null;
@@ -1062,19 +1136,12 @@ type Schema_8f73d8da45b032a8 = {
   status: "queued" | "running" | "cancelled" | "completed" | "failed";
   passRate: number | null;
 };
-type Schema_c3f1731386e43083 = {
+type Schema_1ba8570c218b6bbf = {
   caseId: string;
   name: string;
   imported: boolean;
-  content: Schema_2bb290bc03d3be93;
+  content: Schema_088c8012a80573b9;
 };
-type Schema_50bdb331da869757 =
-  | { kind: "text_contains"; value: string; negate?: boolean }
-  | { kind: "text_regex"; pattern: string; negate?: boolean }
-  | { kind: "tool_called"; toolName: string; negate?: boolean }
-  | { kind: "artifact_exists"; name?: string; type?: string }
-  | { kind: "model_score"; minimumScore: number }
-  | Schema_d648eb24d2bf59a9;
 type Schema_4f329bd7d2e628ed = { kind: "resource"; resourceId: string; versionId: string };
 type Schema_640122e9947b2ea1 = {
   tokens: { input: number; output: number; cacheRead: number } | null;
@@ -1117,9 +1184,11 @@ type Schema_95d2ee59306b6ffe = {
   attempts: Array<Schema_8c24888e1f651eaf>;
   modelGenerationMs: number | null;
 };
-type Schema_6bda86fb0b6b2a50 = {
+type Schema_3e6a24e5876abd83 = {
+  priorTurns?: Array<Schema_dc58f7208ff93c9a>;
+  judgement?: Schema_1931dff19e05474d;
   inputText: string;
-  assertions: Array<Schema_50bdb331da869757>;
+  assertions: Array<Schema_2d826b5ce3b8f9c4>;
   attachments: Array<
     { kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed | Schema_a0b23ce733359da1
   >;
@@ -1218,6 +1287,55 @@ type Schema_4acdd9f214af163f = {
   origin: string | null;
   createdAt: string;
 };
+type Schema_66a5e9c97f3b253b = {
+  resourceId: string;
+  versionId: string;
+  name: string;
+  mediaType: string;
+  sizeBytes: number;
+};
+type Schema_1931dff19e05474d = {
+  category: Schema_a2a682e1b98e0817;
+  label?: Schema_f7d87fb509cb200d;
+  source?: "decision" | "rule" | "manual";
+  completed?: boolean;
+  completeness?: number;
+  constraints?: "followed" | "history" | "current" | "agent";
+  facts?: "supported" | "unsupported" | "conflict";
+  betterPath?: "replace_tool" | "fewer_steps" | "skill" | "instructions";
+  evidence?: { attemptId: string; sequence: number };
+};
+type Schema_dc58f7208ff93c9a = {
+  runId: string;
+  createdAt: string;
+  userText: string;
+  assistantText?: string;
+  attachmentNames: Array<string>;
+};
+type Schema_b2b6f8c8f39a7102 =
+  | "prior_tool_calls"
+  | "prior_workspace"
+  | "prior_reply_missing"
+  | "personal_context"
+  | "steering_inputs"
+  | "external_data"
+  | "environment_failure";
+type Schema_32cb5edf835ca5f9 =
+  | "not_found"
+  | "input_unavailable"
+  | "input_too_long"
+  | "attachments_unavailable"
+  | "too_many_attachments"
+  | "prior_turns_unavailable"
+  | "prior_turns_too_long"
+  | "assertion_invalid"
+  | "placeholder_unfilled"
+  | "unavailable";
+type Schema_d648eb24d2bf59a9 = {
+  kind: "tool_called_args";
+  toolName: string;
+  expectedArgs: Record<string, never>;
+};
 type Schema_f0c16326e126ccbf = {
   eligible: number;
   screened: number;
@@ -1251,18 +1369,15 @@ type Schema_1fbe28b8e03d7ed8 = {
   inputSchema: { [key: string]: unknown };
   waitTimeoutMs?: number;
 };
-type Schema_2bb290bc03d3be93 = {
+type Schema_088c8012a80573b9 = {
+  priorTurns?: Array<Schema_dc58f7208ff93c9a>;
+  judgement?: Schema_1931dff19e05474d;
   inputText: string;
-  assertions: Array<Schema_50bdb331da869757>;
+  assertions: Array<Schema_2d826b5ce3b8f9c4>;
   attachments: Array<
     { kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed | Schema_a0b23ce733359da1
   >;
   source?: Schema_4d4ee407ef4a80cd;
-};
-type Schema_d648eb24d2bf59a9 = {
-  kind: "tool_called_args";
-  toolName: string;
-  expectedArgs: Record<string, never>;
 };
 type Schema_9da6c1e91ef8a344 =
   | "tool_missing"
@@ -1740,12 +1855,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number; contentVersion?: number };
-    response: Schema_235f28baabab2adc;
+    response: Schema_27c5d158b607e2df;
   };
   updateEvaluationCases: {
     path: { suiteId: string };
     headers: Record<string, never>;
-    body: Schema_55d0f1d244ce1967;
+    body: Schema_147fda1b0a8c68b2;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_8d5334e077a8c76b };
   };
@@ -1817,7 +1932,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_0b53f46182bbd617;
+    response: Schema_eed653de90c26011;
   };
   getEvaluationCaseTrajectory: {
     path: { suiteId: string; batchId: string; caseId: string };
@@ -1923,6 +2038,20 @@ export interface Operations {
     body: never;
     query: { cursor?: string; limit?: number };
     response: Schema_4b820dbf1ae8abdc;
+  };
+  draftEvaluationImportCases: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: Schema_230be7a02b3f4d77;
+    query: Record<string, never>;
+    response: Schema_48fcb0e50c4665d5;
+  };
+  importEvaluationRunCases: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: { items: Array<Schema_60bcf17683dcb39c> };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_c56c77dc1e909247 };
   };
   previewScreening: {
     path: Record<string, never>;
@@ -2408,6 +2537,20 @@ export const routes = {
     accept: "application/json",
     owner: "admin",
     queryFields: ["cursor", "limit"],
+  },
+  draftEvaluationImportCases: {
+    method: "POST",
+    path: "/v1/admin/control/evaluations/import-sources/drafts",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
+  },
+  importEvaluationRunCases: {
+    method: "POST",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/import-cases",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
   },
   previewScreening: {
     method: "POST",

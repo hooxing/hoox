@@ -1,25 +1,33 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   assertEvaluationArguments,
+  type CliRunAccess,
   EvaluationRedesignError,
+  evaluationCaseJudgement,
+  evaluationFieldError,
+  judgementHasIssue,
   validateEvaluationPatterns,
 } from "@hoox/admin-control";
-import type {
-  EvaluationAssertion,
-  EvaluationCase,
-  EvaluationCaseSource,
-  EvaluationCaseSourceOrigin,
-  EvaluationImportAttachmentPreview,
-  EvaluationImportCaseRequest,
-  EvaluationImportCaseResult,
-  EvaluationImportPreview,
-  EvaluationImportSourceRunItem,
-  EvaluationImportSourceRunPage,
-  EvaluationImportSourceRunsQuery,
-  EvaluationImportTurnItem,
-  EvaluationProtectedCopyAttachment,
-  EvaluationRedesignAssertion,
-  EvaluationRedesignRequest,
+import {
+  type EvaluationAssertion,
+  type EvaluationCase,
+  type EvaluationCaseJudgement,
+  type EvaluationCaseSource,
+  type EvaluationCaseSourceOrigin,
+  type EvaluationImportAttachmentPreview,
+  type EvaluationImportCaseRequest,
+  type EvaluationImportCaseResult,
+  type EvaluationImportFailure,
+  type EvaluationImportPreview,
+  type EvaluationImportSourceRunItem,
+  type EvaluationImportSourceRunPage,
+  type EvaluationImportSourceRunsQuery,
+  type EvaluationImportTurnItem,
+  type EvaluationPriorTurn,
+  type EvaluationProtectedCopyAttachment,
+  type EvaluationRedesignAssertion,
+  type EvaluationRedesignRequest,
+  evaluationPriorTurnLimits,
 } from "@hoox/protocol";
 import { readFileReferences } from "@hoox/protocol/file-references";
 import {
@@ -27,9 +35,11 @@ import {
   stripAttachmentsFromUserFacingPrompt,
 } from "@hoox/resource";
 import type { QueryResultRow } from "pg";
+import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { evaluationProtectedCopyObjectKey } from "./evaluation-attachment-store.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
+import { projectRunScreening } from "./pg-run-screening.js";
 import {
   type Pool,
   type PoolClient,
@@ -87,6 +97,8 @@ export interface PreparedProtectedAttachmentCopy {
   readonly mediaType: string;
   readonly sizeBytes: number;
   readonly sha256: string;
+  readonly sourceRunId: string;
+  readonly sourceAuditId: string;
 }
 
 export async function requireActiveEvaluationAdmin(
@@ -119,6 +131,24 @@ export async function resolveEvaluationActorRole(
 }
 
 export class EvaluationImportForbidden extends PersistenceError {}
+
+/** 单条运行无法导入的原因；批量导入逐条返回，单条入口仍按 PersistenceError 处理。 */
+export class EvaluationImportItemError extends PersistenceError {
+  constructor(
+    readonly reason: EvaluationImportFailure,
+    message: string,
+    code: "CONSTRAINT_VIOLATION" | "UNAVAILABLE" = "CONSTRAINT_VIOLATION",
+  ) {
+    super(code, message);
+  }
+}
+
+/** 同一评测集里已有这条运行；不是失败，批量导入据此跳过。 */
+export class EvaluationCaseAlreadyImported extends Error {
+  constructor(readonly caseId: string) {
+    super("evaluation_case_already_imported");
+  }
+}
 
 /** 严格要求平台 admin 与其对应的 user_accounts 均为 active，不再把缺失账号视为有效。 */
 export async function resolveActiveEvaluationContentAccess(
@@ -219,8 +249,8 @@ function assertPromptAttachmentsMatchStructuredFacts(
   );
   for (const ref of promptRefs) {
     if (!available.has(`${ref.resourceId}\0${ref.versionId}`)) {
-      throw new PersistenceError(
-        "CONSTRAINT_VIOLATION",
+      throw new EvaluationImportItemError(
+        "attachments_unavailable",
         `源对话引用的附件 ${ref.resourceId}/${ref.versionId} 缺少服务端结构化记录或已不可用，无法复制`,
       );
     }
@@ -285,6 +315,13 @@ async function writeImportAudit(
     ],
   );
   return auditId;
+}
+
+/** 前文每一轮各是一条真实运行；读取带前文的题目时，每条都要留下审计。 */
+export function evaluationAuditSources<
+  T extends Pick<EvaluationCaseSource, "tenantId" | "runId" | "threadId">,
+>(source: T, priorTurns: readonly Pick<EvaluationPriorTurn, "runId">[] | null | undefined) {
+  return [{ source }, ...(priorTurns ?? []).map(({ runId }) => ({ source: { ...source, runId } }))];
 }
 
 export async function recordEvaluationContentAudit(
@@ -563,9 +600,12 @@ export async function listThreadTurnsForEvaluationImport(
   }
 }
 
-async function loadAuditedTurnForImport(
+export type LoadedImportTurn = NonNullable<Awaited<ReturnType<typeof loadAuditedTurnForImport>>>;
+
+export async function loadAuditedTurnForImport(
   client: PoolClient,
   input: {
+    readonly cliRunAccess?: CliRunAccess | undefined;
     readonly actorUserId: string;
     readonly tenantId: string;
     readonly runId: string;
@@ -583,9 +623,11 @@ async function loadAuditedTurnForImport(
       readonly cleanInputText: string;
       readonly attachments: readonly ImportAttachmentRow[];
       readonly assistantReply?: string;
+      readonly toolCalls: number;
     }
   | undefined
 > {
+  await setCliRunAccess(client, input.cliRunAccess);
   const metadataResult = await client.query<{
     readonly tenant_id: string;
     readonly run_id: string;
@@ -597,11 +639,13 @@ async function loadAuditedTurnForImport(
     readonly agent_revision_id: string | null;
     readonly origin: string | null;
     readonly latest_attempt_id: string | null;
+    readonly tool_calls: string;
   }>(
     `SELECT tenant_id, run_id, thread_id, thread_title, status, created_at,
-            agent_definition_id, agent_revision_id, origin, latest_attempt_id
+            agent_definition_id, agent_revision_id, origin, latest_attempt_id, tool_calls::text
        FROM admin_run_directory
-      WHERE tenant_id = $1 AND run_id = $2`,
+      WHERE tenant_id = $1 AND run_id = $2
+        ${cliRunAccessPredicate(input.cliRunAccess, "admin_run_directory.tenant_id", "admin_run_directory.run_id")}`,
     [input.tenantId, input.runId],
   );
   const metadata = metadataResult.rows[0];
@@ -635,11 +679,14 @@ async function loadAuditedTurnForImport(
   const inputText = contentResult.rows[0]?.input_text;
   const run: RunDirectoryRow = { ...metadata, user_input: inputText ?? null };
   if (inputText === undefined) {
-    throw new PersistenceError("CONSTRAINT_VIOLATION", "该轮对话尚未生成可导入的用户输入正文");
+    throw new EvaluationImportItemError(
+      "input_unavailable",
+      "该轮对话尚未生成可导入的用户输入正文",
+    );
   }
   const cleanInputText = cleanUserInputText(inputText);
   if (cleanInputText.length > 65_536) {
-    throw new PersistenceError("CONSTRAINT_VIOLATION", "导入的对话输入超过评测用例长度上限");
+    throw new EvaluationImportItemError("input_too_long", "导入的对话输入超过评测用例长度上限");
   }
 
   let sortedAttachments: readonly ImportAttachmentRow[] = [];
@@ -656,8 +703,8 @@ async function loadAuditedTurnForImport(
     sortedAttachments = sortStructuredAttachments(rawAttachments.rows);
   }
   if (sortedAttachments.length > maximumImportAttachments) {
-    throw new PersistenceError(
-      "CONSTRAINT_VIOLATION",
+    throw new EvaluationImportItemError(
+      "too_many_attachments",
       `单轮对话附件数量超过评测用例上限（${maximumImportAttachments}）`,
     );
   }
@@ -680,8 +727,112 @@ async function loadAuditedTurnForImport(
     origin,
     cleanInputText,
     attachments: sortedAttachments,
+    toolCalls: Number(metadata.tool_calls),
     ...(assistantReply === undefined ? {} : { assistantReply }),
   };
+}
+
+/** 回退到 0115 之前的结构时列不存在，按没有前文和判断处理，原有评测仍可读取。 */
+export function evaluationReplayColumn(alias: string, column: "prior_turns" | "judgement") {
+  return `NULLIF(to_jsonb(${alias})->'${column}','null'::jsonb)`;
+}
+
+export async function loadImportJudgement(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+): Promise<EvaluationCaseJudgement | undefined> {
+  const available = await client.query<{ readonly present: boolean }>(
+    "SELECT to_regclass('run_screening_results') IS NOT NULL AS present",
+  );
+  if (!available.rows[0]?.present) return undefined;
+  await client.query("SELECT set_config('app.run_screening_tenant_id',$1,true)", [tenantId]);
+  const result = await client.query<NonNullable<Parameters<typeof projectRunScreening>[0]>>(
+    "SELECT state,machine,review FROM run_screening_results WHERE tenant_id=$1 AND run_id=$2",
+    [tenantId, runId],
+  );
+  return evaluationCaseJudgement(projectRunScreening(result.rows[0]));
+}
+
+/** 按时间倒序返回同一对话里更早的运行 ID；只读结构字段，不含正文。 */
+export async function listPriorRunIds(
+  client: PoolClient,
+  run: { readonly tenantId: string; readonly threadId: string; readonly runId: string },
+): Promise<readonly string[]> {
+  const result = await client.query<{ readonly run_id: string }>(
+    `SELECT prior.run_id FROM admin_run_directory prior
+      WHERE prior.tenant_id=$1 AND prior.thread_id=$2 AND prior.origin IN ('normal','api')
+        AND (prior.created_at,prior.run_id)<(SELECT source.created_at,source.run_id
+          FROM admin_run_directory source WHERE source.tenant_id=$1 AND source.run_id=$3)
+      ORDER BY prior.created_at DESC,prior.run_id DESC LIMIT $4`,
+    [run.tenantId, run.threadId, run.runId, evaluationPriorTurnLimits.count],
+  );
+  return result.rows.map((row) => row.run_id);
+}
+
+/** 每一轮各写一条导入审计后才读取正文；返回按时间正序排列的轮次。 */
+export async function loadPriorTurnsForImport(
+  client: PoolClient,
+  input: Omit<Parameters<typeof loadAuditedTurnForImport>[1], "runId" | "includeAssistantReply"> & {
+    readonly runIds: readonly string[];
+  },
+): Promise<readonly LoadedImportTurn[]> {
+  const { runIds, ...scope } = input;
+  const loaded: LoadedImportTurn[] = [];
+  for (const runId of [...runIds].reverse()) {
+    const turn = await loadAuditedTurnForImport(client, {
+      ...scope,
+      runId,
+      includeAssistantReply: true,
+    });
+    // 缺一轮就会改变上下文，不能悄悄跳过。
+    if (turn === undefined)
+      throw new EvaluationImportItemError("prior_turns_unavailable", "前文中有一轮无法读取");
+    loaded.push(turn);
+  }
+  return loaded;
+}
+
+export function toPriorTurn(turn: LoadedImportTurn): EvaluationPriorTurn {
+  return {
+    runId: turn.run.run_id,
+    createdAt: pgTimestamp(turn.run.created_at),
+    userText: turn.cleanInputText,
+    ...(turn.assistantReply === undefined ? {} : { assistantText: turn.assistantReply }),
+    attachmentNames: turn.attachments.map((item) => item.name),
+  };
+}
+
+export function priorTurnsFit(turns: readonly EvaluationPriorTurn[]): boolean {
+  const bytes = turns.reduce(
+    (sum, turn) =>
+      sum + Buffer.byteLength(turn.userText) + Buffer.byteLength(turn.assistantText ?? ""),
+    0,
+  );
+  return bytes <= evaluationPriorTurnLimits.bytes;
+}
+
+export function assertImportAttachmentCount(turns: readonly LoadedImportTurn[]): void {
+  if (turns.reduce((sum, turn) => sum + turn.attachments.length, 0) > maximumImportAttachments)
+    throw new EvaluationImportItemError(
+      "too_many_attachments",
+      `本轮与前文的附件合计超过 ${maximumImportAttachments} 个`,
+    );
+}
+
+export async function findImportedCase(
+  client: PoolClient,
+  suiteId: string,
+  source: { readonly tenantId: string; readonly runId: string },
+): Promise<string | undefined> {
+  const result = await client.query<{ readonly id: string }>(
+    `SELECT p.id FROM admin_evaluation_case_projection p
+       JOIN agent_evaluation_cases c ON c.id=p.id AND c.suite_id=p.suite_id
+      WHERE p.suite_id=$1 AND c.removed_at IS NULL AND p.source_tenant_id=$2 AND p.source_run_id=$3
+      ORDER BY p.created_at,p.id LIMIT 1`,
+    [suiteId, source.tenantId, source.runId],
+  );
+  return result.rows[0]?.id;
 }
 
 function buildSuggestedAssertions(
@@ -721,9 +872,11 @@ export async function previewRunForEvaluationImport(
         mediaType: row.media_type,
         sizeBytes: Number(row.size_bytes),
       }));
-      const suggestedAssertions = input.includeAssistantReply
-        ? buildSuggestedAssertions(loaded.assistantReply)
-        : [];
+      const suggestedAssertions =
+        input.includeAssistantReply &&
+        !judgementHasIssue(await loadImportJudgement(client, input.tenantId, input.runId))
+          ? buildSuggestedAssertions(loaded.assistantReply)
+          : [];
       return {
         auditId: loaded.auditId,
         tenantId: loaded.run.tenant_id,
@@ -744,7 +897,16 @@ export async function previewRunForEvaluationImport(
   }
 }
 
-type IndependentImport = EvaluationRedesignRequest<"importSourceCase">["body"];
+type IndependentImport = Omit<
+  EvaluationRedesignRequest<"importSourceCase">["body"],
+  "expectedContentVersion"
+> & {
+  readonly expectedContentVersion?: number;
+  /** 批量导入：同一评测集里已有这条运行时抛出 EvaluationCaseAlreadyImported。 */
+  readonly skipExisting?: boolean;
+  readonly priorTurnCount?: number;
+  readonly cliRunAccess?: CliRunAccess | undefined;
+};
 type ImportedCase = Omit<EvaluationImportCaseResult, "testCase"> & {
   testCase: Omit<EvaluationCase, "assertions"> & { assertions: EvaluationRedesignAssertion[] };
 };
@@ -773,8 +935,10 @@ export async function importCaseFromRealRun(
   suiteId: string,
   input: EvaluationImportCaseRequest | IndependentImport,
 ): Promise<ImportedCase | undefined> {
-  const legacy = "expectedContentVersion" in input ? undefined : input;
-  const expected = "expectedContentVersion" in input ? input.expectedContentVersion : undefined;
+  const legacy = definitionId === undefined ? undefined : (input as EvaluationImportCaseRequest);
+  const independent = definitionId === undefined ? (input as IndependentImport) : undefined;
+  const expected = independent?.expectedContentVersion;
+  const priorTurnCount = independent?.priorTurnCount ?? 0;
   if (input.assertions) assertEvaluationArguments({ assertions: input.assertions });
   const lookup = async (client: PoolClient, lock: boolean) => {
     if (
@@ -805,7 +969,9 @@ export async function importCaseFromRealRun(
   };
   const includeAssistantReply = input.includeAssistantReply ?? false;
   const caseId = legacy?.caseId ?? `eval_case_${randomUUID()}`;
-  let loaded: Awaited<ReturnType<typeof loadAuditedTurnForImport>> | undefined;
+  let loaded: LoadedImportTurn | undefined;
+  let priorTurns: EvaluationPriorTurn[] = [];
+  let judgement: EvaluationCaseJudgement | undefined;
   let plannedCopies: PreparedProtectedAttachmentCopy[] = [];
   let definitionAndSuiteValid = false;
 
@@ -820,15 +986,19 @@ export async function importCaseFromRealRun(
           loaded: undefined,
           copies: [] as PreparedProtectedAttachmentCopy[],
         };
-      const turn = await loadAuditedTurnForImport(client, {
+      const scope = {
         actorUserId,
         tenantId: input.tenantId,
-        runId: input.runId,
-        includeAssistantReply,
         ...(input.textOnly === undefined ? {} : { textOnly: input.textOnly }),
-        stage: "import",
+        stage: "import" as const,
         ...(definitionId === undefined ? {} : { definitionId }),
         suiteId,
+        cliRunAccess: independent?.cliRunAccess,
+      };
+      const turn = await loadAuditedTurnForImport(client, {
+        ...scope,
+        runId: input.runId,
+        includeAssistantReply,
       });
       if (turn === undefined) {
         return {
@@ -837,13 +1007,57 @@ export async function importCaseFromRealRun(
           copies: [] as PreparedProtectedAttachmentCopy[],
         };
       }
-      if (turn.attachments.length > 0 && attachmentProxy === undefined) {
+      if (independent?.skipExisting) {
+        const existing = await findImportedCase(client, suiteId, input);
+        if (existing !== undefined) throw new EvaluationCaseAlreadyImported(existing);
+      }
+      judgement = await loadImportJudgement(client, input.tenantId, input.runId);
+      if (includeAssistantReply && judgementHasIssue(judgement)) {
+        const reply = turn.assistantReply ?? "";
+        if (
+          input.assertions === undefined ||
+          input.assertions.some(
+            (item) => item.kind === "text_contains" && !item.negate && reply.includes(item.value),
+          )
+        )
+          throw evaluationFieldError(
+            "/assertions",
+            "ORIGINAL_REPLY_NOT_ALLOWED",
+            "筛查判断这条回复有问题，不能把原回复当作通过标准",
+          );
+      }
+      const priorRunIds =
+        priorTurnCount === 0
+          ? []
+          : await listPriorRunIds(client, {
+              tenantId: turn.run.tenant_id,
+              threadId: turn.run.thread_id,
+              runId: turn.run.run_id,
+            });
+      if (priorRunIds.length < priorTurnCount)
+        throw new EvaluationImportItemError(
+          "prior_turns_unavailable",
+          "这条运行之前没有这么多轮对话",
+        );
+      const prior = await loadPriorTurnsForImport(client, {
+        ...scope,
+        runIds: priorRunIds.slice(0, priorTurnCount),
+      });
+      priorTurns = prior.map(toPriorTurn);
+      if (!priorTurnsFit(priorTurns))
+        throw new EvaluationImportItemError("prior_turns_too_long", "所选前文超过长度上限");
+      const turns = [turn, ...prior];
+      assertImportAttachmentCount(turns);
+      if (turns.some((item) => item.attachments.length > 0) && attachmentProxy === undefined) {
         throw new PersistenceError("UNAVAILABLE", "评测受保护附件代理未配置");
       }
 
       // PUT 前先在数据库签发单次命令与确定目标对象键台账并提交审计。
       const prepared: PreparedProtectedAttachmentCopy[] = [];
-      for (const attachment of turn.attachments) {
+      // 每个副本绑定自己那一轮的来源与审计；前文附件不借用本轮的审计。
+      for (const { source, attachment } of turns.flatMap((source) =>
+        source.attachments.map((attachment) => ({ source, attachment })),
+      )) {
         const sizeBytes = Number(attachment.size_bytes);
         const incarnationId = randomUUID();
         const copyId = `eval_copy_${randomUUID()}`;
@@ -870,10 +1084,10 @@ export async function importCaseFromRealRun(
             commandId,
             commandToken,
             actorUserId,
-            turn.auditId,
-            turn.run.tenant_id,
-            turn.run.thread_id,
-            turn.run.run_id,
+            source.auditId,
+            source.run.tenant_id,
+            source.run.thread_id,
+            source.run.run_id,
             attachment.resource_id,
             attachment.resource_version_id,
             copyId,
@@ -897,6 +1111,8 @@ export async function importCaseFromRealRun(
           mediaType: attachment.media_type,
           sizeBytes,
           sha256: attachment.sha256,
+          sourceRunId: source.run.run_id,
+          sourceAuditId: source.auditId,
         });
       }
       return { valid: true as const, loaded: turn, copies: prepared };
@@ -905,7 +1121,8 @@ export async function importCaseFromRealRun(
     loaded = firstPhase.loaded;
     plannedCopies = firstPhase.copies;
   } catch (error) {
-    if (error instanceof EvaluationRedesignError) throw error;
+    if (error instanceof EvaluationRedesignError || error instanceof EvaluationCaseAlreadyImported)
+      throw error;
     throw mapPersistenceError(error, "准备导入真实对话评测用例");
   }
   if (!definitionAndSuiteValid || loaded === undefined) return undefined;
@@ -943,7 +1160,11 @@ export async function importCaseFromRealRun(
       await markAbandonedCopiesForReclaim(pool, actorUserId, plannedCopies).catch(() => undefined);
       await reclaimReleasedEvaluationBlobs(pool, attachmentProxy).catch(() => 0);
       if (error instanceof PersistenceError) throw error;
-      throw new PersistenceError("UNAVAILABLE", "复制评测受保护附件副本失败");
+      throw new EvaluationImportItemError(
+        "attachments_unavailable",
+        "复制评测受保护附件副本失败",
+        "UNAVAILABLE",
+      );
     }
   }
 
@@ -953,6 +1174,11 @@ export async function importCaseFromRealRun(
       const { valid, exists } = await lookup(client, true);
       if (!valid) throw new EvaluationRedesignError("NOT_FOUND");
       await requireActiveEvaluationAdmin(client, actorUserId);
+      // 持有评测集锁后再查一次，并发的重复请求只会留下一道题。
+      if (independent?.skipExisting) {
+        const existing = await findImportedCase(client, suiteId, input);
+        if (existing !== undefined) throw new EvaluationCaseAlreadyImported(existing);
+      }
       if (!exists) {
         const suiteName = legacy?.suiteName?.trim();
         if (!suiteName || definitionId === undefined)
@@ -976,15 +1202,23 @@ export async function importCaseFromRealRun(
         }
       }
 
+      const replayColumns = [
+        ...(priorTurns.length ? [{ column: "prior_turns", value: priorTurns }] : []),
+        ...(judgement === undefined ? [] : [{ column: "judgement", value: judgement }]),
+      ];
       const insertedCase = await client.query<{ readonly created_at: Date | string }>(
         `WITH stamped AS (SELECT clock_timestamp() AS now_ts)
          INSERT INTO agent_evaluation_cases(
            id, suite_id, name, input_text, attachments, assertions,
            source_origin, source_tenant_id, source_thread_id, source_run_id,
-           imported_by_user_id, created_at, updated_at, imported_at, import_audit_id
+           imported_by_user_id, created_at, updated_at, imported_at, import_audit_id${replayColumns
+             .map(({ column }) => `, ${column}`)
+             .join("")}
          )
          SELECT $1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11,
-                stamped.now_ts,stamped.now_ts,stamped.now_ts,$12
+                stamped.now_ts,stamped.now_ts,stamped.now_ts,$12${replayColumns
+                  .map((_column, index) => `,$${13 + index}::jsonb`)
+                  .join("")}
            FROM stamped
          RETURNING created_at`,
         [
@@ -1000,6 +1234,7 @@ export async function importCaseFromRealRun(
           loaded.run.run_id,
           actorUserId,
           loaded.auditId,
+          ...replayColumns.map(({ value }) => JSON.stringify(value)),
         ],
       );
 
@@ -1018,7 +1253,7 @@ export async function importCaseFromRealRun(
             caseId,
             loaded.run.tenant_id,
             loaded.run.thread_id,
-            loaded.run.run_id,
+            item.sourceRunId,
             item.sourceResourceId,
             item.sourceVersionId,
             item.name,
@@ -1028,7 +1263,7 @@ export async function importCaseFromRealRun(
             item.incarnationId,
             item.physicalObjectKey,
             actorUserId,
-            loaded.auditId,
+            item.sourceAuditId,
           ],
         );
       }
@@ -1076,7 +1311,8 @@ export async function importCaseFromRealRun(
     }
     await markAbandonedCopiesForReclaim(pool, actorUserId, plannedCopies).catch(() => undefined);
     await reclaimReleasedEvaluationBlobs(pool, attachmentProxy).catch(() => 0);
-    if (error instanceof EvaluationRedesignError) throw error;
+    if (error instanceof EvaluationRedesignError || error instanceof EvaluationCaseAlreadyImported)
+      throw error;
     throw mapPersistenceError(error, "保存真实对话导入的评测用例");
   }
 }
@@ -1129,7 +1365,7 @@ async function reconcileUnknownImportCommit(
     readonly suiteId: string;
     readonly caseId: string;
     readonly caseName: string;
-    readonly loaded: NonNullable<Awaited<ReturnType<typeof loadAuditedTurnForImport>>>;
+    readonly loaded: LoadedImportTurn;
     readonly caseAttachments: readonly EvaluationProtectedCopyAttachment[];
     readonly assertions: readonly EvaluationRedesignAssertion[];
     readonly includeAssistantReply: boolean;

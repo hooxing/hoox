@@ -4484,7 +4484,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_235f28baabab2adc"
+                  "$ref": "#/components/schemas/Schema_27c5d158b607e2df"
                 }
               }
             }
@@ -4559,7 +4559,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_55d0f1d244ce1967"
+                "$ref": "#/components/schemas/Schema_147fda1b0a8c68b2"
               }
             }
           }
@@ -5506,7 +5506,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_0b53f46182bbd617"
+                  "$ref": "#/components/schemas/Schema_eed653de90c26011"
                 }
               }
             }
@@ -7089,6 +7089,198 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Schema_4b820dbf1ae8abdc"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/evaluations/import-sources/drafts": {
+      "post": {
+        "operationId": "draftEvaluationImportCases",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_230be7a02b3f4d77"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_48fcb0e50c4665d5"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/evaluation-suites/{suiteId}/import-cases": {
+      "post": {
+        "operationId": "importEvaluationRunCases",
+        "x-hoox-permission": "user-app-runs:read",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "suiteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["items"],
+                "properties": {
+                  "items": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Schema_60bcf17683dcb39c"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_c56c77dc1e909247"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
                 }
               }
             }
@@ -11684,6 +11876,260 @@
         },
         "minProperties": 1
       },
+      "Schema_dc58f7208ff93c9a": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["runId", "createdAt", "userText", "attachmentNames"],
+        "properties": {
+          "runId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "createdAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
+          },
+          "userText": {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "assistantText": {
+            "minLength": 1,
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "attachmentNames": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "minLength": 1,
+              "maxLength": 255,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Schema_a2a682e1b98e0817": {
+        "anyOf": [
+          {
+            "const": "model",
+            "type": "string"
+          },
+          {
+            "const": "instructions",
+            "type": "string"
+          },
+          {
+            "const": "skill",
+            "type": "string"
+          },
+          {
+            "const": "tool",
+            "type": "string"
+          },
+          {
+            "const": "sandbox",
+            "type": "string"
+          },
+          {
+            "const": "context_memory",
+            "type": "string"
+          },
+          {
+            "const": "user_input",
+            "type": "string"
+          },
+          {
+            "const": "external",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "type": "string"
+          },
+          {
+            "const": "insufficient_evidence",
+            "type": "string"
+          },
+          {
+            "const": "no_issue",
+            "type": "string"
+          }
+        ]
+      },
+      "Schema_f7d87fb509cb200d": {
+        "anyOf": [
+          {
+            "const": "invalid_tool_parameters",
+            "type": "string"
+          },
+          {
+            "const": "ignored_tool_error",
+            "type": "string"
+          },
+          {
+            "const": "wrong_tool",
+            "type": "string"
+          },
+          {
+            "const": "goal_drift",
+            "type": "string"
+          },
+          {
+            "const": "lost_conversation_state",
+            "type": "string"
+          },
+          {
+            "const": "stale_memory",
+            "type": "string"
+          },
+          {
+            "const": "constraint_ignored",
+            "type": "string"
+          },
+          {
+            "const": "unapproved_write",
+            "type": "string"
+          },
+          {
+            "const": "data_misread",
+            "type": "string"
+          },
+          {
+            "const": "knowledge_gap",
+            "type": "string"
+          },
+          {
+            "const": "incomplete_task",
+            "type": "string"
+          },
+          {
+            "const": "external_service_failure",
+            "type": "string"
+          },
+          {
+            "const": "persistent_external_failure",
+            "type": "string"
+          },
+          {
+            "const": "business_rule_violation",
+            "type": "string"
+          }
+        ]
+      },
+      "Schema_1931dff19e05474d": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["category"],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/Schema_a2a682e1b98e0817"
+          },
+          "label": {
+            "$ref": "#/components/schemas/Schema_f7d87fb509cb200d"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "const": "decision",
+                "type": "string"
+              },
+              {
+                "const": "rule",
+                "type": "string"
+              },
+              {
+                "const": "manual",
+                "type": "string"
+              }
+            ]
+          },
+          "completed": {
+            "type": "boolean"
+          },
+          "completeness": {
+            "minimum": 0,
+            "maximum": 4,
+            "type": "number"
+          },
+          "constraints": {
+            "anyOf": [
+              {
+                "const": "followed",
+                "type": "string"
+              },
+              {
+                "const": "history",
+                "type": "string"
+              },
+              {
+                "const": "current",
+                "type": "string"
+              },
+              {
+                "const": "agent",
+                "type": "string"
+              }
+            ]
+          },
+          "facts": {
+            "anyOf": [
+              {
+                "const": "supported",
+                "type": "string"
+              },
+              {
+                "const": "unsupported",
+                "type": "string"
+              },
+              {
+                "const": "conflict",
+                "type": "string"
+              }
+            ]
+          },
+          "betterPath": {
+            "anyOf": [
+              {
+                "const": "replace_tool",
+                "type": "string"
+              },
+              {
+                "const": "fewer_steps",
+                "type": "string"
+              },
+              {
+                "const": "skill",
+                "type": "string"
+              },
+              {
+                "const": "instructions",
+                "type": "string"
+              }
+            ]
+          },
+          "evidence": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["attemptId", "sequence"],
+            "properties": {
+              "attemptId": {
+                "minLength": 1,
+                "maxLength": 256,
+                "type": "string"
+              },
+              "sequence": {
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
       "Schema_d648eb24d2bf59a9": {
         "additionalProperties": false,
         "type": "object",
@@ -11709,7 +12155,7 @@
           }
         }
       },
-      "Schema_50bdb331da869757": {
+      "Schema_2d826b5ce3b8f9c4": {
         "anyOf": [
           {
             "additionalProperties": false,
@@ -11800,6 +12246,12 @@
                 "minimum": 0,
                 "maximum": 1,
                 "type": "number"
+              },
+              "rubric": {
+                "minLength": 1,
+                "maxLength": 8000,
+                "description": "只用于本条断言的评分标准；省略时使用评测集的评分标准。",
+                "type": "string"
               }
             }
           },
@@ -11925,11 +12377,21 @@
           }
         }
       },
-      "Schema_2bb290bc03d3be93": {
+      "Schema_088c8012a80573b9": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments"],
         "properties": {
+          "priorTurns": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_dc58f7208ff93c9a"
+            }
+          },
+          "judgement": {
+            "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+          },
           "inputText": {
             "maxLength": 65536,
             "type": "string"
@@ -11938,7 +12400,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_50bdb331da869757"
+              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
             }
           },
           "attachments": {
@@ -11977,7 +12439,7 @@
           }
         }
       },
-      "Schema_c3f1731386e43083": {
+      "Schema_1ba8570c218b6bbf": {
         "additionalProperties": false,
         "type": "object",
         "required": ["caseId", "name", "imported", "content"],
@@ -11997,11 +12459,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_2bb290bc03d3be93"
+            "$ref": "#/components/schemas/Schema_088c8012a80573b9"
           }
         }
       },
-      "Schema_ce5c8796847983ec": {
+      "Schema_9ec32b286fb17108": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -12019,7 +12481,7 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_c3f1731386e43083"
+              "$ref": "#/components/schemas/Schema_1ba8570c218b6bbf"
             }
           },
           "nextCursor": {
@@ -12101,7 +12563,7 @@
           }
         }
       },
-      "Schema_235f28baabab2adc": {
+      "Schema_27c5d158b607e2df": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -12119,7 +12581,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_ce5c8796847983ec"
+                "$ref": "#/components/schemas/Schema_9ec32b286fb17108"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"
@@ -12156,7 +12618,7 @@
           }
         }
       },
-      "Schema_7314162ce69d5926": {
+      "Schema_28e5828b1f503750": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "inputText", "assertions", "attachments"],
@@ -12174,7 +12636,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_50bdb331da869757"
+              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
             }
           },
           "attachments": {
@@ -12207,7 +12669,7 @@
           }
         }
       },
-      "Schema_042c90f9869d993e": {
+      "Schema_1e56b84886ad5188": {
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -12224,7 +12686,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_50bdb331da869757"
+              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
             }
           },
           "attachments": {
@@ -12275,7 +12737,7 @@
         },
         "minProperties": 1
       },
-      "Schema_55d0f1d244ce1967": {
+      "Schema_147fda1b0a8c68b2": {
         "additionalProperties": false,
         "type": "object",
         "required": ["expectedContentVersion", "operations"],
@@ -12301,7 +12763,7 @@
                       "type": "string"
                     },
                     "value": {
-                      "$ref": "#/components/schemas/Schema_7314162ce69d5926"
+                      "$ref": "#/components/schemas/Schema_28e5828b1f503750"
                     }
                   }
                 },
@@ -12321,7 +12783,7 @@
                       "type": "string"
                     },
                     "changes": {
-                      "$ref": "#/components/schemas/Schema_042c90f9869d993e"
+                      "$ref": "#/components/schemas/Schema_1e56b84886ad5188"
                     }
                   }
                 },
@@ -13568,11 +14030,21 @@
           }
         }
       },
-      "Schema_6bda86fb0b6b2a50": {
+      "Schema_3e6a24e5876abd83": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
         "properties": {
+          "priorTurns": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_dc58f7208ff93c9a"
+            }
+          },
+          "judgement": {
+            "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+          },
           "inputText": {
             "maxLength": 65536,
             "type": "string"
@@ -13581,7 +14053,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_50bdb331da869757"
+              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
             }
           },
           "attachments": {
@@ -13715,7 +14187,7 @@
           }
         }
       },
-      "Schema_97e7b6d98f0d06e6": {
+      "Schema_7b6a71f0c1fabd9f": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -13837,7 +14309,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_6bda86fb0b6b2a50"
+            "$ref": "#/components/schemas/Schema_3e6a24e5876abd83"
           }
         }
       },
@@ -14086,7 +14558,7 @@
           }
         }
       },
-      "Schema_0b53f46182bbd617": {
+      "Schema_eed653de90c26011": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14104,7 +14576,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_97e7b6d98f0d06e6"
+                "$ref": "#/components/schemas/Schema_7b6a71f0c1fabd9f"
               },
               {
                 "anyOf": [
@@ -14448,114 +14920,6 @@
             "type": "number"
           }
         }
-      },
-      "Schema_a2a682e1b98e0817": {
-        "anyOf": [
-          {
-            "const": "model",
-            "type": "string"
-          },
-          {
-            "const": "instructions",
-            "type": "string"
-          },
-          {
-            "const": "skill",
-            "type": "string"
-          },
-          {
-            "const": "tool",
-            "type": "string"
-          },
-          {
-            "const": "sandbox",
-            "type": "string"
-          },
-          {
-            "const": "context_memory",
-            "type": "string"
-          },
-          {
-            "const": "user_input",
-            "type": "string"
-          },
-          {
-            "const": "external",
-            "type": "string"
-          },
-          {
-            "const": "other",
-            "type": "string"
-          },
-          {
-            "const": "insufficient_evidence",
-            "type": "string"
-          },
-          {
-            "const": "no_issue",
-            "type": "string"
-          }
-        ]
-      },
-      "Schema_f7d87fb509cb200d": {
-        "anyOf": [
-          {
-            "const": "invalid_tool_parameters",
-            "type": "string"
-          },
-          {
-            "const": "ignored_tool_error",
-            "type": "string"
-          },
-          {
-            "const": "wrong_tool",
-            "type": "string"
-          },
-          {
-            "const": "goal_drift",
-            "type": "string"
-          },
-          {
-            "const": "lost_conversation_state",
-            "type": "string"
-          },
-          {
-            "const": "stale_memory",
-            "type": "string"
-          },
-          {
-            "const": "constraint_ignored",
-            "type": "string"
-          },
-          {
-            "const": "unapproved_write",
-            "type": "string"
-          },
-          {
-            "const": "data_misread",
-            "type": "string"
-          },
-          {
-            "const": "knowledge_gap",
-            "type": "string"
-          },
-          {
-            "const": "incomplete_task",
-            "type": "string"
-          },
-          {
-            "const": "external_service_failure",
-            "type": "string"
-          },
-          {
-            "const": "persistent_external_failure",
-            "type": "string"
-          },
-          {
-            "const": "business_rule_violation",
-            "type": "string"
-          }
-        ]
       },
       "Schema_e9bc6901c4c9f791": {
         "additionalProperties": false,
@@ -17051,6 +17415,510 @@
                 "type": "string"
               }
             }
+          }
+        }
+      },
+      "Schema_66a5e9c97f3b253b": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["resourceId", "versionId", "name", "mediaType", "sizeBytes"],
+        "properties": {
+          "resourceId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "versionId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "maxLength": 255,
+            "type": "string"
+          },
+          "mediaType": {
+            "minLength": 1,
+            "maxLength": 255,
+            "type": "string"
+          },
+          "sizeBytes": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        }
+      },
+      "Schema_b2b6f8c8f39a7102": {
+        "anyOf": [
+          {
+            "const": "prior_tool_calls",
+            "type": "string"
+          },
+          {
+            "const": "prior_workspace",
+            "type": "string"
+          },
+          {
+            "const": "prior_reply_missing",
+            "type": "string"
+          },
+          {
+            "const": "personal_context",
+            "type": "string"
+          },
+          {
+            "const": "steering_inputs",
+            "type": "string"
+          },
+          {
+            "const": "external_data",
+            "type": "string"
+          },
+          {
+            "const": "environment_failure",
+            "type": "string"
+          }
+        ]
+      },
+      "Schema_5f7428d500bf125e": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tenantId",
+          "runId",
+          "status",
+          "threadId",
+          "threadTitle",
+          "runStatus",
+          "createdAt",
+          "agentDefinitionId",
+          "agentRevisionId",
+          "name",
+          "inputText",
+          "attachments",
+          "assertions",
+          "priorTurns",
+          "availablePriorTurns",
+          "suggestedPriorTurns",
+          "limitations"
+        ],
+        "properties": {
+          "tenantId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "runId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "status": {
+            "const": "ready",
+            "type": "string"
+          },
+          "threadId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "threadTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runStatus": {
+            "minLength": 1,
+            "maxLength": 64,
+            "type": "string"
+          },
+          "createdAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
+          },
+          "agentDefinitionId": {
+            "anyOf": [
+              {
+                "minLength": 3,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agentRevisionId": {
+            "anyOf": [
+              {
+                "minLength": 3,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "minLength": 1,
+            "maxLength": 200,
+            "type": "string"
+          },
+          "inputText": {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "attachments": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_66a5e9c97f3b253b"
+            }
+          },
+          "originalReply": {
+            "maxLength": 65536,
+            "description": "只供对照，不作为评分依据。",
+            "type": "string"
+          },
+          "judgement": {
+            "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+          },
+          "assertions": {
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+            }
+          },
+          "priorTurns": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_dc58f7208ff93c9a"
+            }
+          },
+          "availablePriorTurns": {
+            "minimum": 0,
+            "maximum": 10,
+            "type": "integer"
+          },
+          "suggestedPriorTurns": {
+            "minimum": 0,
+            "maximum": 10,
+            "type": "integer"
+          },
+          "limitations": {
+            "uniqueItems": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_b2b6f8c8f39a7102"
+            }
+          },
+          "existingCaseId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          }
+        }
+      },
+      "Schema_32cb5edf835ca5f9": {
+        "anyOf": [
+          {
+            "const": "not_found",
+            "type": "string"
+          },
+          {
+            "const": "input_unavailable",
+            "type": "string"
+          },
+          {
+            "const": "input_too_long",
+            "type": "string"
+          },
+          {
+            "const": "attachments_unavailable",
+            "type": "string"
+          },
+          {
+            "const": "too_many_attachments",
+            "type": "string"
+          },
+          {
+            "const": "prior_turns_unavailable",
+            "type": "string"
+          },
+          {
+            "const": "prior_turns_too_long",
+            "type": "string"
+          },
+          {
+            "const": "assertion_invalid",
+            "type": "string"
+          },
+          {
+            "const": "placeholder_unfilled",
+            "type": "string"
+          },
+          {
+            "const": "unavailable",
+            "type": "string"
+          }
+        ]
+      },
+      "Schema_cc82b97576b73807": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["tenantId", "runId", "status", "reason"],
+        "properties": {
+          "tenantId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "runId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "status": {
+            "const": "failed",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Schema_32cb5edf835ca5f9"
+          }
+        }
+      },
+      "Schema_48fcb0e50c4665d5": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["items"],
+            "properties": {
+              "reviewerConfigured": {
+                "type": "boolean"
+              },
+              "items": {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_5f7428d500bf125e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_cc82b97576b73807"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Schema_6ca48faeb6d569f5": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["tenantId", "runId"],
+        "properties": {
+          "tenantId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "runId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "priorTurnCount": {
+            "minimum": 0,
+            "maximum": 10,
+            "description": "带上这条运行之前的几轮对话，按原文重放；只评最后一轮。",
+            "type": "integer"
+          },
+          "textOnly": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Schema_230be7a02b3f4d77": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_6ca48faeb6d569f5"
+            }
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "const": "zh",
+                "type": "string"
+              },
+              {
+                "const": "en",
+                "type": "string"
+              }
+            ]
+          },
+          "suiteId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          }
+        }
+      },
+      "Schema_6e000ecdfb2d6157": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["tenantId", "runId", "status", "caseId"],
+        "properties": {
+          "tenantId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "runId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "added",
+                "type": "string"
+              },
+              {
+                "const": "existing",
+                "type": "string"
+              }
+            ]
+          },
+          "caseId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          }
+        }
+      },
+      "Schema_c56c77dc1e909247": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["suiteId", "contentVersion", "reviewerConfigured", "items"],
+        "properties": {
+          "suiteId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "contentVersion": {
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "reviewerConfigured": {
+            "type": "boolean"
+          },
+          "items": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Schema_6e000ecdfb2d6157"
+                },
+                {
+                  "$ref": "#/components/schemas/Schema_cc82b97576b73807"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Schema_60bcf17683dcb39c": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["tenantId", "runId", "assertions"],
+        "properties": {
+          "tenantId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "runId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "maxLength": 200,
+            "type": "string"
+          },
+          "assertions": {
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+            }
+          },
+          "priorTurnCount": {
+            "minimum": 0,
+            "maximum": 10,
+            "description": "带上这条运行之前的几轮对话，按原文重放；只评最后一轮。",
+            "type": "integer"
+          },
+          "textOnly": {
+            "type": "boolean"
           }
         }
       },

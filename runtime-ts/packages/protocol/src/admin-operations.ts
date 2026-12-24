@@ -8,6 +8,7 @@ import {
 import {
   EvaluationBatchLaunchSchema,
   evaluationRedesignRoutes,
+  EvaluationImportCasesSchema,
 } from "./admin-evaluation-redesign.js";
 import { evaluationCaseInputErrors } from "./evaluation-case-input.js";
 import {
@@ -191,6 +192,8 @@ export const adminOperations = {
     `${control}/user-app-screenings/:tenantId/batches/:batchId/results`,
     "user-app-runs:read",
   ),
+  draftEvaluationImportCases: evaluation("draftImportCases", "user-app-runs:read"),
+  importEvaluationRunCases: evaluation("importSourceCases", "user-app-runs:read"),
   previewScreening: operation("POST", `${adminRunScreeningPath}/preview`, "screening:run"),
   launchScreening: operation("POST", adminRunScreeningPath, "screening:run", {
     ...keyed,
@@ -225,6 +228,8 @@ const cliInputSchemas = {
   publishMcpToolDraft: AdminExternalToolGenerationSchema,
   createSkillSubmission: CreateSkillSubmissionRequestSchema,
   publishSkillSubmission: PublishSkillSubmissionRequestSchema,
+  draftEvaluationImportCases: evaluationRedesignRoutes.draftImportCases.body,
+  importEvaluationRunCases: EvaluationImportCasesSchema,
   previewEvaluationBatch: EvaluationBatchLaunchSchema,
   launchEvaluationBatches: EvaluationBatchLaunchSchema,
 };

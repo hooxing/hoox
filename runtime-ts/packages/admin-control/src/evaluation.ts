@@ -1,6 +1,7 @@
 import type {
   EvaluationAssertion,
   EvaluationCase,
+  EvaluationPriorTurn,
   EvaluationRedesignAssertion,
 } from "@hoox/protocol";
 import { compileEvaluationPattern, EvaluationPatternError } from "./evaluation-regex.js";
@@ -173,6 +174,7 @@ export function evaluationReviewerPrompt(): string {
 
 export interface EvaluationReviewerPort {
   score(input: {
+    readonly rubric: string;
     readonly model: {
       readonly providerKey: string;
       readonly providerRevision: number;
@@ -210,6 +212,29 @@ export interface EvaluationCaseResult {
   }[];
 }
 
+// 前文与回复、工具名和产出共用评审请求的字节预算；前文先让位，避免挤掉被评内容。
+const maximumReviewerPriorTurnBytes = 16 * 1024;
+
+/** 只保留最近的完整轮次，并写明省略了多少轮；没有前文时返回空对象，请求内容保持不变。 */
+export function reviewerPriorTurns(
+  priorTurns: readonly Pick<EvaluationPriorTurn, "userText" | "assistantText">[] | undefined,
+): { readonly priorTurns?: readonly unknown[]; readonly omittedPriorTurns?: number } {
+  if (!priorTurns?.length) return {};
+  const kept: { user: string; assistant?: string }[] = [];
+  let bytes = 0;
+  for (const turn of [...priorTurns].reverse()) {
+    const item = {
+      user: turn.userText,
+      ...(turn.assistantText === undefined ? {} : { assistant: turn.assistantText }),
+    };
+    bytes += Buffer.byteLength(JSON.stringify(item), "utf8");
+    if (bytes > maximumReviewerPriorTurnBytes) break;
+    kept.unshift(item);
+  }
+  const omitted = priorTurns.length - kept.length;
+  return { priorTurns: kept, ...(omitted > 0 ? { omittedPriorTurns: omitted } : {}) };
+}
+
 export async function scoreEvaluationCase(
   reviewer: EvaluationReviewerPort,
   input: {
@@ -228,6 +253,7 @@ export async function scoreEvaluationCase(
   },
 ) {
   return reviewer.score({
+    rubric: input.rubric,
     model: input.model,
     systemPrompt: evaluationReviewerPrompt(),
     assertionIndex: input.assertionIndex,
@@ -312,7 +338,8 @@ export async function evaluateCase(input: {
       }
       continue;
     }
-    if (!input.reviewer || !input.reviewerModel || !input.reviewerRubric) {
+    const rubric = assertion.rubric ?? input.reviewerRubric;
+    if (!input.reviewer || !input.reviewerModel || !rubric) {
       assertionResults.push({
         passed: false,
         outcome: "unknown",
@@ -325,7 +352,7 @@ export async function evaluateCase(input: {
     try {
       const score = await scoreEvaluationCase(input.reviewer, {
         model: input.reviewerModel,
-        rubric: input.reviewerRubric,
+        rubric,
         caseInput: input.testCase.inputText,
         finalText: input.evidence.finalText,
         toolNames: input.evidence.toolNames,

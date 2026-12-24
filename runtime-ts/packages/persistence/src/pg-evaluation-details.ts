@@ -5,6 +5,12 @@ import {
   evaluationRedactedImportedCaseName as redactedName,
 } from "@hoox/protocol";
 import {
+  type CliCaseAccess,
+  cliCaseSourcePredicate,
+  setCliRunAccess,
+} from "./cli-user-app-run-scope.js";
+import {
+  evaluationAuditSources,
   recordEvaluationContentAudit,
   resolveActiveEvaluationContentAccess,
 } from "./pg-evaluation-import.js";
@@ -68,7 +74,23 @@ type Result = {
   }[];
 };
 
-async function bindCell(client: PoolClient, actor: string, p: Path) {
+async function cliMayReadCell(client: PoolClient, row: Case, cli: CliCaseAccess | undefined) {
+  if (cli === undefined || !row.is_imported) return true;
+  if (row.source === null) return false;
+  await setCliRunAccess(client, { kind: "user-app", tokenId: cli.tokenId });
+  const { rows } = await client.query<{ allowed: boolean }>(
+    `SELECT ${cliCaseSourcePredicate("$1", "$2", "$3")} AS allowed`,
+    [cli.workspaceId, row.source.tenantId, row.source.runId],
+  );
+  return rows[0]?.allowed === true;
+}
+
+async function bindCell(
+  client: PoolClient,
+  actor: string,
+  p: Path,
+  cli: CliCaseAccess | undefined,
+) {
   await requireEvaluationRole(client, actor);
   await client.query(
     `SELECT set_config('app.evaluation_cell_suite',$1,true),
@@ -78,7 +100,33 @@ async function bindCell(client: PoolClient, actor: string, p: Path) {
   );
   const row = (await client.query<Case>("SELECT * FROM admin_evaluation_cell")).rows[0];
   if (!row) throw new EvaluationRedesignError("NOT_FOUND");
-  return row;
+  // 凭据不能读来源运行时按没有正文权限处理：不写审计、不解封正文视图，返回既有的脱敏结构。
+  return {
+    ...row,
+    actor_content_access: row.actor_content_access && (await cliMayReadCell(client, row, cli)),
+  };
+}
+
+async function auditSources(
+  client: PoolClient,
+  actor: string,
+  p: Path,
+  cases: Parameters<typeof recordEvaluationContentAudit>[1]["cases"],
+) {
+  const { rows } = await client.query<{ definition_id: string }>(
+    "SELECT definition_id FROM agent_evaluation_runs WHERE id=$1 AND suite_id=$2",
+    [p.batchId, p.suiteId],
+  );
+  if (!rows[0]) throw new EvaluationRedesignError("NOT_FOUND");
+  await recordEvaluationContentAudit(client, {
+    actorUserId: actor,
+    reason: "评测正文读取",
+    cases,
+    definitionId: rows[0].definition_id,
+    suiteId: p.suiteId,
+    evaluationRunId: p.batchId,
+    caseId: p.caseId,
+  });
 }
 
 async function auditCell(
@@ -91,22 +139,7 @@ async function auditCell(
   if (!row.actor_content_access || !(await resolveActiveEvaluationContentAccess(client, actor)))
     return;
   const audit = `eval_audit_${randomUUID()}`;
-  if (row.source) {
-    const { rows } = await client.query<{ definition_id: string }>(
-      "SELECT definition_id FROM agent_evaluation_runs WHERE id=$1 AND suite_id=$2",
-      [p.batchId, p.suiteId],
-    );
-    if (!rows[0]) throw new EvaluationRedesignError("NOT_FOUND");
-    await recordEvaluationContentAudit(client, {
-      actorUserId: actor,
-      reason: "评测正文读取",
-      cases: [{ source: row.source }],
-      definitionId: rows[0].definition_id,
-      suiteId: p.suiteId,
-      evaluationRunId: p.batchId,
-      caseId: p.caseId,
-    });
-  }
+  if (row.source) await auditSources(client, actor, p, [{ source: row.source }]);
   await client.query(
     `INSERT INTO admin_run_content_access_audits
     (audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary,returned_run_count)
@@ -311,9 +344,10 @@ export class PgEvaluationDetails {
     actor: string,
     p: Path,
     metrics: (client: PoolClient) => Promise<Detail["metrics"]>,
+    cli?: CliCaseAccess,
   ): Promise<Detail> {
     return withTransaction(this.pool, async (client) => {
-      const cell = await bindCell(client, actor, p);
+      const cell = await bindCell(client, actor, p, cli);
       const { rows: attempts } = await client.query<Attempt>(
         "SELECT * FROM admin_evaluation_cell_attempts ORDER BY created_at DESC,attempt_id DESC",
       );
@@ -340,7 +374,16 @@ export class PgEvaluationDetails {
             assertions: Content["assertions"];
             attachments: Content["attachments"];
             source: Content["source"] | null;
+            prior_turns: Content["priorTurns"] | null;
           }>("SELECT * FROM admin_evaluation_cell_snapshot");
+          // 前文与正文同一事务读取；补写各轮审计失败时整个响应都不会返回。
+          if (snapshot?.prior_turns?.length && cell.source)
+            await auditSources(
+              client,
+              actor,
+              p,
+              evaluationAuditSources(cell.source, snapshot.prior_turns).slice(1),
+            );
           const explanations = snapshot
             ? (
                 await client.query<{ assertionIndex: number; reason: string }>(
@@ -436,6 +479,7 @@ export class PgEvaluationDetails {
             attachments: snapshot.attachments,
             ...(gaps ? { evidenceGaps: gaps } : {}),
             ...(snapshot.source ? { source: snapshot.source } : {}),
+            ...(snapshot.prior_turns ? { priorTurns: snapshot.prior_turns } : {}),
             ...(evidence.finalReply === undefined ? {} : { finalReply: evidence.finalReply }),
             ...(result && evidence.actualToolCalls !== undefined
               ? { actualToolCalls: evidence.actualToolCalls }
@@ -457,9 +501,10 @@ export class PgEvaluationDetails {
     actor: string,
     p: Path,
     q: EvaluationRedesignRequest<"getCaseTrajectory">["query"],
+    cli?: CliCaseAccess,
   ): Promise<Trajectory> {
     return withTransaction(this.pool, async (client) => {
-      const cell = await bindCell(client, actor, p);
+      const cell = await bindCell(client, actor, p, cli);
       // 未指定 attemptId 时与详情使用同一评分 Attempt，避免同一用例的回复与轨迹来自不同 Attempt。
       const { rows: attempts } = await client.query<Attempt>(
         "SELECT * FROM admin_evaluation_cell_attempts ORDER BY created_at DESC,attempt_id DESC",

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  digestCanonical,
   isoTimestamp,
   resourceId,
   resourceVersionId,
@@ -10,7 +11,7 @@ import {
   type UserId,
   userId,
 } from "@hoox/domain";
-import type { EvaluationCase } from "@hoox/protocol";
+import type { EvaluationCase, EvaluationPriorTurn } from "@hoox/protocol";
 import {
   appendAttachmentsToLatestUserPrompt,
   evaluationUploadBlobKey,
@@ -38,7 +39,8 @@ import {
   enqueueThreadFollowUp,
   lockThreadExecutionHead,
 } from "./pg-thread-run-queue.js";
-import { type Pool, withTenantTransaction } from "./postgres.js";
+import { type Pool, type PoolClient, withTenantTransaction } from "./postgres.js";
+import { FORK_SNAPSHOT_SOURCE } from "./thread-context.js";
 
 export interface EvaluationProtectedAttachmentMaterializer {
   readProtectedCopy(input: {
@@ -281,7 +283,7 @@ export class PgEvaluationCommand {
         planned_run_id: string;
         definition_id: string;
         revision_id: string;
-        case_snapshot: EvaluationCase | null;
+        case_snapshot: (EvaluationCase & { priorTurns?: readonly EvaluationPriorTurn[] }) | null;
         cancel_requested_at: Date | null;
         evaluation_run_id: string;
         member_active: boolean;
@@ -478,6 +480,7 @@ export class PgEvaluationCommand {
         revisionId: job.revision_id,
         origin: "evaluation",
       });
+      await seedPriorTurns(client, scope.tenantId, id, job.case_snapshot.priorTurns ?? []);
       const digest = inputDigest(message);
       await enqueueThreadFollowUp(client, {
         ...scope,
@@ -495,5 +498,47 @@ export class PgEvaluationCommand {
       });
       return { outcome: "active", committedThisAttempt: true };
     });
+  }
+}
+
+/**
+ * 前文按任务分支的快照格式写成评测对话的历史，Worker 沿用同一读取路径；
+ * 历史位于系统提示和工具定义之后，不影响它们的字节稳定。
+ */
+async function seedPriorTurns(
+  client: PoolClient,
+  tenant: TenantId,
+  thread: string,
+  turns: readonly EvaluationPriorTurn[],
+): Promise<void> {
+  const messages = turns.flatMap((turn) => [
+    { kind: "user_message", text: turn.userText, createdAt: turn.createdAt },
+    ...(turn.assistantText === undefined
+      ? []
+      : [{ kind: "assistant_message", text: turn.assistantText, createdAt: turn.createdAt }]),
+  ]);
+  if (messages.length === 0) return;
+  await client.query(
+    "INSERT INTO thread_context_streams(tenant_id,thread_id,next_sequence) VALUES($1,$2,$3)",
+    [tenant, thread, messages.length + 1],
+  );
+  for (const [index, message] of messages.entries()) {
+    const body = { text: message.text, source: FORK_SNAPSHOT_SOURCE };
+    await client.query(
+      `INSERT INTO thread_context_entries(
+         tenant_id,thread_id,sequence,entry_id,kind,body_inline,body_sha256,body_size,occurred_at
+       ) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+      [
+        tenant,
+        thread,
+        index + 1,
+        `fork:${thread}:${index + 1}`,
+        message.kind,
+        JSON.stringify(body),
+        digestCanonical(body),
+        Buffer.byteLength(JSON.stringify(body), "utf8"),
+        message.createdAt,
+      ],
+    );
   }
 }

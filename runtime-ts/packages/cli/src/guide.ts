@@ -75,8 +75,8 @@ ${assertionFields}
    筛查只统计所选空间内用户的真实对话（normal、api 的已结束运行），试跑和评测不计入。
    匹配数为 0 时可放宽时间范围或调整 Agent 筛选；指定的 runIds 含试跑或评测时，
    preview 在 data.excludedRuns 列出因来源不支持而被排除的运行，start 返回 UNSUPPORTED_RUN_ORIGIN 字段错误。
-   credentialConfigured 为 false 表示未配置 Decision API Key，只能做规则筛查；
-   请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。密钥不经过命令行。
+   credentialConfigured 为 false 表示没有可用的共用 Decision API 密钥，只能做规则筛查；
+   请开发者在后台“评测 → 运行筛查 → 筛查配置”填写一次，所有空间共用。密钥不经过命令行。
 2. hoox screening start → screening status --wait → screening results。
    每条结果的 screening.source 是判定方式：decision（Decision API）、rule（规则）、manual（人工）。
 3. 有问题的记录：用结果里的 runId 执行 hoox runs trace <tenantId> <runId> -o trace.json。

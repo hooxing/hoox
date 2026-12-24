@@ -4,7 +4,8 @@ import "./testing/track-query-clients.js";
 import type {
   RunScreeningBatch,
   RunScreeningDetail,
-  RunScreeningEstimate,
+  RunScreeningGroup,
+  RunScreeningGroupEstimate,
   RunScreeningResultPage,
   RunScreeningSettings,
 } from "@hoox/protocol";
@@ -12,7 +13,7 @@ import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SkillAdminApiContract } from "./api.js";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -210,6 +211,26 @@ const sampleBatch: RunScreeningBatch = {
   },
 };
 
+const sampleGroup: RunScreeningGroup = {
+  id: "group_dec_peak",
+  createdAt: sampleBatch.createdAt,
+  status: "completed",
+  scope: {
+    agentDefinitionIds: ["agent_dispatch"],
+    createdFrom: sampleBatch.scope.createdFrom,
+    createdTo: sampleBatch.scope.createdTo,
+    selection: "suspect",
+    limit: 200,
+  },
+  total: 200,
+  processed: 200,
+  issues: 31,
+  failed: 0,
+  cancelled: 0,
+  inputTokens: 1_600_000,
+  spaces: [{ tenantId: "tenant_east_ops", batchId: "batch_dec_peak", total: 200 }],
+};
+
 const sampleBatchResults: RunScreeningResultPage = {
   items: [
     {
@@ -247,15 +268,17 @@ function createMocks() {
       en: "After you configure a key, Hoox sends redacted conversation text and relevant run event summaries to the Google Gemini Decisions API.",
     },
   };
-  const estimate: RunScreeningEstimate = {
+  const groupEstimate: RunScreeningGroupEstimate = {
     matchedRuns: 842,
     suspiciousRuns: 96,
     plannedRuns: 100,
+    maximumRuns: 1000,
+    spaces: [{ tenantId: "tenant_east_ops", matchedRuns: 842, plannedRuns: 100 }],
     credentialConfigured: false,
     estimatedInputTokens: 800_000,
     estimatedCostUsd: 0.08,
     inputUsdPerMillion: 0.1,
-    windowDays: 7,
+    confirmation: "c".repeat(64),
   };
   const screeningApi: RunScreeningApiContract = {
     getSettings: vi.fn(async () => settings),
@@ -266,13 +289,24 @@ function createMocks() {
       questionSetVersion: "full-context-v1" as const,
       versions: [],
     })),
-    saveSettings: vi.fn(async (_tid, input) => ({
+    saveSettings: vi.fn(async (input) => ({
       credentialConfigured:
         input.apiKey === null ? false : Boolean(input.apiKey || settings.credentialConfigured),
       automatic: input.automatic ?? settings.automatic,
       disclosure: settings.disclosure,
     })),
-    preview: vi.fn(async () => estimate),
+    previewGroup: vi.fn(async () => groupEstimate),
+    launchGroup: vi.fn(async () => sampleGroup),
+    listGroups: vi.fn(async () => ({ items: [sampleGroup] })),
+    getGroup: vi.fn(async () => sampleGroup),
+    listGroupResults: vi.fn(async () => ({
+      items: sampleBatchResults.items.map((item) => ({
+        ...item,
+        tenantId: "tenant_east_ops",
+        batchId: "batch_dec_peak",
+      })),
+    })),
+    cancelGroup: vi.fn(async () => ({ ...sampleGroup, status: "cancelled" as const })),
     launch: vi.fn(async () => sampleBatch),
     listBatches: vi.fn(async () => ({ items: [sampleBatch] })),
     getBatch: vi.fn(async () => sampleBatch),
@@ -369,6 +403,28 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
   );
   if (!match) throw new Error(`Button not found: ${label}`);
   return match;
+}
+
+async function openLaunch(root: ParentNode): Promise<HTMLElement> {
+  await act(async () => {
+    findButton(root, "发起筛查").click();
+  });
+  await settle();
+  return document.body.querySelector<HTMLElement>('[role="dialog"]') as HTMLElement;
+}
+
+async function typeLimit(dialog: ParentNode, value: string) {
+  const input = dialog.querySelector<HTMLInputElement>("#screening-limit") as HTMLInputElement;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await settle();
+}
+
+function lastPreview(mocks: ReturnType<typeof createMocks>) {
+  return vi.mocked(mocks.screeningApi.previewGroup).mock.calls.at(-1)?.[0];
 }
 
 beforeEach(() => {
@@ -525,13 +581,12 @@ describe("运行筛查管理后台前端", () => {
     });
     await settle();
     // 展示费用估算（基于 preview）
-    expect(mocks.screeningApi.preview).toHaveBeenCalled();
+    expect(mocks.screeningApi.previewGroup).toHaveBeenCalled();
     await act(async () => {
       findButton(document.body, "保存配置").click();
     });
     await settle();
     expect(mocks.screeningApi.saveSettings).toHaveBeenCalledWith(
-      "tenant_east_ops",
       expect.objectContaining({ apiKey: "AIza-example-key-placeholder" }),
     );
   });
@@ -565,19 +620,21 @@ describe("运行筛查管理后台前端", () => {
   });
 
   it("发起筛查对话框显示可读空间名并在匹配为 0 时以中英文说明原因与下一步", async () => {
-    const zeroEstimate: RunScreeningEstimate = {
+    const zeroEstimate: RunScreeningGroupEstimate = {
       matchedRuns: 0,
       suspiciousRuns: 0,
       plannedRuns: 0,
+      maximumRuns: 1000,
+      spaces: [],
+      confirmation: "0".repeat(64),
       credentialConfigured: true,
       estimatedInputTokens: 0,
       estimatedCostUsd: 0,
       inputUsdPerMillion: 0.1,
-      windowDays: 7,
     };
 
     const zhMocks = createMocks();
-    vi.mocked(zhMocks.screeningApi.preview).mockResolvedValue(zeroEstimate);
+    vi.mocked(zhMocks.screeningApi.previewGroup).mockResolvedValue(zeroEstimate);
     const zhRoot = renderApp("/evaluations/screening", zhMocks, "zh-CN");
     await settle();
     await act(async () => {
@@ -586,7 +643,7 @@ describe("运行筛查管理后台前端", () => {
     await settle();
     const zhDialog = document.body.querySelector('[role="dialog"]');
     expect(zhDialog?.textContent).toContain("所属空间");
-    expect(zhDialog?.textContent).toContain("华东单车运营空间");
+    expect(zhDialog?.textContent).toContain("全部空间");
     expect(zhDialog?.textContent).toContain("用户的真实对话");
     expect(zhDialog?.textContent).toContain("试跑和评测不计入");
     // 只有一个空间时不提示切换。
@@ -601,7 +658,7 @@ describe("运行筛查管理后台前端", () => {
     document.body.innerHTML = "";
 
     const enMocks = createMocks();
-    vi.mocked(enMocks.screeningApi.preview).mockResolvedValue(zeroEstimate);
+    vi.mocked(enMocks.screeningApi.previewGroup).mockResolvedValue(zeroEstimate);
     const enRoot = renderApp("/evaluations/screening", enMocks, "en");
     await settle();
     await act(async () => {
@@ -610,12 +667,12 @@ describe("运行筛查管理后台前端", () => {
     await settle();
     const enDialog = document.body.querySelector('[role="dialog"]');
     expect(enDialog?.textContent).toContain("Workspace");
-    expect(enDialog?.textContent).toContain("华东单车运营空间");
+    expect(enDialog?.textContent).toContain("All workspaces");
     expect(enDialog?.textContent).toContain("playground and evaluation runs are excluded");
     expect(enDialog?.textContent).not.toContain("pick another workspace");
   });
 
-  it("发起筛查抽屉内可换到个人空间，预估与提交按所选空间", async () => {
+  it("默认覆盖全部空间，可搜索选单个空间，预览与发起用同一范围和确认凭证", async () => {
     const mocks = createMocks();
     mocks.tenantApi.listTenants = vi.fn(async () => [
       ...tenants,
@@ -628,12 +685,9 @@ describe("运行筛查管理后台前端", () => {
     ]);
     const root = renderApp("/evaluations/screening", mocks, "zh-CN");
     await settle();
-    await act(async () => {
-      findButton(root, "发起筛查").click();
-    });
-    await settle();
-    const dialog = document.body.querySelector('[role="dialog"]');
-    const workspace = dialog?.querySelector<HTMLElement>(".ant-select");
+    const dialog = await openLaunch(root);
+    expect(lastPreview(mocks)).not.toHaveProperty("tenantId");
+    const workspace = dialog.querySelector<HTMLElement>(".ant-select");
     await act(async () => {
       workspace?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
@@ -645,16 +699,132 @@ describe("运行筛查管理后台前端", () => {
       option?.click();
     });
     await settle();
-    expect(vi.mocked(mocks.screeningApi.preview).mock.calls.at(-1)?.[0].tenantId).toBe(
-      "tenant_personal_lin",
-    );
+    expect(lastPreview(mocks)?.tenantId).toBe("tenant_personal_lin");
     await act(async () => {
-      findButton(dialog as ParentNode, "开始筛查").click();
+      findButton(dialog, "开始筛查").click();
     });
     await settle();
-    expect(vi.mocked(mocks.screeningApi.launch).mock.calls[0]?.[0].tenantId).toBe(
-      "tenant_personal_lin",
+    expect(mocks.screeningApi.launchGroup).toHaveBeenCalledWith(
+      lastPreview(mocks),
+      "c".repeat(64),
+      expect.stringMatching(/^scr-/u),
     );
+  });
+
+  it("条数边界：非整数禁止发起，超过匹配数给出说明，超过单批上限说明原因", async () => {
+    const mocks = createMocks();
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    const dialog = await openLaunch(root);
+    const submit = () => findButton(dialog, "开始筛查");
+
+    await typeLimit(dialog, "1.5");
+    expect(dialog.textContent).toContain("请输入不小于 1 的整数");
+    expect(submit().disabled).toBe(true);
+
+    await typeLimit(dialog, "1");
+    expect(lastPreview(mocks)?.limit).toBe(1);
+    expect(submit().disabled).toBe(false);
+
+    await typeLimit(dialog, "900");
+    expect(dialog.textContent).toContain("超过匹配数，本次按匹配的 842 条计算");
+    expect(submit().disabled).toBe(false);
+
+    // 匹配数不超过单批上限时，填得再大也可以发起。
+    await typeLimit(dialog, "5000");
+    expect(lastPreview(mocks)?.limit).toBe(1000);
+    expect(submit().disabled).toBe(false);
+
+    vi.mocked(mocks.screeningApi.previewGroup).mockResolvedValue({
+      ...(await mocks.screeningApi.previewGroup(lastPreview(mocks) as never)),
+      matchedRuns: 3200,
+    });
+    // 换一个范围触发新的预览。
+    await typeLimit(dialog, "50");
+    await typeLimit(dialog, "1001");
+    expect(dialog.textContent).toContain("单批最多 1000 条");
+    expect(dialog.textContent).toContain("请缩小时间范围，分几批筛查");
+    expect(submit().disabled).toBe(true);
+  });
+
+  it("409 时提示重新预览并保留已填内容，重试沿用幂等键", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.launchGroup)
+      .mockRejectedValueOnce(new AdminApiError("unreachable", 0, true))
+      .mockRejectedValueOnce(new AdminApiError("conflict", 409, false));
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    const dialog = await openLaunch(root);
+    await typeLimit(dialog, "37");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await act(async () => {
+        findButton(dialog, "开始筛查").click();
+      });
+      await settle();
+    }
+    const calls = vi.mocked(mocks.screeningApi.launchGroup).mock.calls;
+    expect(calls[1]?.[2]).toBe(calls[0]?.[2]);
+    expect(dialog.textContent).toContain("请重新预览");
+    expect(findButton(dialog, "开始筛查").disabled).toBe(true);
+    const previews = vi.mocked(mocks.screeningApi.previewGroup).mock.calls.length;
+    await act(async () => {
+      findButton(dialog, "重新预览").click();
+    });
+    await settle();
+    expect(vi.mocked(mocks.screeningApi.previewGroup).mock.calls.length).toBeGreaterThan(previews);
+    expect(dialog.querySelector<HTMLInputElement>("#screening-limit")?.value).toBe("37");
+    expect(findButton(dialog, "开始筛查").disabled).toBe(false);
+  });
+
+  it("升级沿用的自动筛查写明覆盖范围，改动 Agent 范围须确认后才保存", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.getSettings).mockResolvedValue({
+      credentialConfigured: true,
+      automatic: { enabled: true, agentDefinitionIds: ["agent_dispatch"], allSpaces: false },
+      disclosure: { zh: "", en: "" },
+    });
+    const root = renderApp("/evaluations/screening", mocks, "zh-CN");
+    await settle();
+    await act(async () => {
+      findButton(root, "筛查配置").click();
+    });
+    await settle();
+    expect(document.body.textContent).toContain("只覆盖升级前已开启的空间");
+    expect(document.body.textContent).toContain("可能包括所有用户空间的对话");
+
+    const allAgents = Array.from(document.body.querySelectorAll("label")).find(
+      (label) => label.textContent === "全部 Agent",
+    );
+    await act(async () => {
+      allAgents?.click();
+    });
+    await act(async () => {
+      findButton(document.body, "保存配置").click();
+    });
+    await settle();
+    expect(mocks.screeningApi.saveSettings).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("自动筛查将覆盖全部空间");
+    await act(async () => {
+      findButton(document.body, "确认并保存").click();
+    });
+    await settle();
+    expect(mocks.screeningApi.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ automatic: { enabled: true, agentDefinitionIds: [] } }),
+    );
+  });
+
+  it("跨空间批次结果写明每条所属空间，不显示裸 ID", async () => {
+    const mocks = createMocks();
+    const root = renderApp("/evaluations/screening/groups/group_dec_peak", mocks, "zh-CN");
+    await settle();
+    expect(mocks.screeningApi.listGroupResults).toHaveBeenCalledWith("group_dec_peak", {
+      limit: 100,
+    });
+    expect(root.querySelector("tbody .screening-cell-spaces")?.textContent).toBe(
+      "华东单车运营空间",
+    );
+    expect(root.textContent).not.toContain("tenant_east_ops");
+    expect(root.textContent).not.toContain("group_dec_peak");
   });
 
   it("发起筛查对话框选完单个 Agent 后立即收起下拉框，接着切最近 24 小时并提交准确范围", async () => {
@@ -670,7 +840,7 @@ describe("运行筛查管理后台前端", () => {
     // 有匹配时不显示 0 匹配说明
     expect(dialog?.textContent).not.toContain("试跑和评测不计入");
 
-    const selector = dialog?.querySelector<HTMLElement>(".ant-select-selector, .ant-select");
+    const selector = dialog?.querySelectorAll<HTMLElement>(".ant-select")[1];
     expect(selector).not.toBeNull();
     await act(async () => {
       selector?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
@@ -705,8 +875,8 @@ describe("运行筛查管理后台前端", () => {
     });
     await settle();
 
-    expect(mocks.screeningApi.launch).toHaveBeenCalledTimes(1);
-    const launchedScope = vi.mocked(mocks.screeningApi.launch).mock.calls[0]?.[0];
+    expect(mocks.screeningApi.launchGroup).toHaveBeenCalledTimes(1);
+    const launchedScope = vi.mocked(mocks.screeningApi.launchGroup).mock.calls[0]?.[0];
     expect(launchedScope?.agentDefinitionIds).toEqual(["agent_dispatch"]);
     const spanHours =
       (Date.parse(launchedScope?.createdTo ?? "") - Date.parse(launchedScope?.createdFrom ?? "")) /
@@ -740,7 +910,7 @@ describe("运行筛查管理后台前端", () => {
     await settle();
 
     expect(root.querySelector('[aria-label="正在读取…"]')).not.toBeNull();
-    expect(root.textContent).not.toContain("当前空间暂无运行筛查记录");
+    expect(root.textContent).not.toContain("还没有跨空间批次");
 
     await act(async () => {
       resolveTenants([

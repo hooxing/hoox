@@ -42,11 +42,3 @@ export function workspaceOptions(
     };
   });
 }
-
-export function workspaceLabel(
-  tenants: readonly IntegrationTenantDto[],
-  tenantId: string | undefined,
-  t: AdminTranslate,
-): string | undefined {
-  return workspaceOptions(tenants, t).find((item) => item.value === tenantId)?.label;
-}

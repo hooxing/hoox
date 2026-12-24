@@ -38,7 +38,7 @@ describe("PgRunScreeningRepository 排除来源说明与权限边界", () => {
       if (sql.includes("count(*)::int AS matched")) {
         return { rows: [{ matched: 0, suspicious: 0 }] };
       }
-      if (sql.includes("FROM run_screening_settings")) {
+      if (sql.includes("FROM run_screening_shared_settings")) {
         return { rows: [] };
       }
       if (sql.includes("FROM admin_run_directory directory")) {
@@ -78,7 +78,7 @@ describe("PgRunScreeningRepository 排除来源说明与权限边界", () => {
       if (sql.includes("count(*)::int AS matched")) {
         return { rows: [{ matched: 0, suspicious: 0 }] };
       }
-      if (sql.includes("FROM run_screening_settings")) {
+      if (sql.includes("FROM run_screening_shared_settings")) {
         return { rows: [] };
       }
       if (sql.includes("FROM admin_run_directory directory")) {
@@ -105,7 +105,7 @@ describe("PgRunScreeningRepository 排除来源说明与权限边界", () => {
       if (sql.includes("INSERT INTO run_screening_batches")) {
         return { rows: [{ id: "batch_new" }] };
       }
-      if (sql.includes("FROM run_screening_settings")) {
+      if (sql.includes("FROM run_screening_shared_settings")) {
         return { rows: [] };
       }
       if (sql.includes("WITH eligible AS")) {
@@ -143,7 +143,7 @@ describe("PgRunScreeningRepository 排除来源说明与权限边界", () => {
       if (sql.includes("INSERT INTO run_screening_batches")) {
         return { rows: [{ id: "batch_new" }] };
       }
-      if (sql.includes("FROM run_screening_settings")) {
+      if (sql.includes("FROM run_screening_shared_settings")) {
         return { rows: [] };
       }
       if (sql.includes("WITH eligible AS")) {

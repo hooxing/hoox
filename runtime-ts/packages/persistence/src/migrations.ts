@@ -132,6 +132,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [110, "admin_run_initiator"],
   // 新表、视图与策略的授权全部写在迁移 SQL 内。
   [111, "run_screening_shared_settings"],
+  // 干预发送者沿用回执表的 SELECT 和 INSERT 授权。
+  [112, "thread_search_steer_authors"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

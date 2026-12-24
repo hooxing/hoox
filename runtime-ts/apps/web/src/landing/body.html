@@ -38,10 +38,13 @@
           <nav aria-label="主导航">
             <a class="w" href="https://github.com/hooxing/hoox/tree/main/docs"><svg class="ico" aria-hidden="true"><use href="#ico-doc" /></svg>文档</a
             ><a href="https://github.com/hooxing/hoox"><svg class="ico" aria-hidden="true"><use href="#ico-gh" /></svg>GitHub</a>
-            <fieldset class="landing-language" aria-label="语言">
-              <button type="button" lang="zh-CN" title="中文" aria-pressed="true">中文</button
-              ><button type="button" lang="en" title="English" aria-pressed="false">EN</button>
-            </fieldset>
+            <div class="landing-language">
+              <button type="button" class="landing-language-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="语言：中文"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg><span class="landing-language-current">中文</span><svg class="ico landing-language-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <div role="menu" class="landing-language-menu" aria-label="语言" hidden>
+                <button type="button" role="menuitemradio" tabindex="-1" lang="zh-CN" aria-checked="true">中文<svg class="ico landing-language-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button
+                ><button type="button" role="menuitemradio" tabindex="-1" lang="en" aria-checked="false">English<svg class="ico landing-language-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button>
+              </div>
+            </div>
           </nav>
         </header>
       <h1><span><i>通用型、</i><i>更好评测、</i></span><span>能持续迭代的</span><span>云端 Agent 平台</span></h1>
@@ -233,10 +236,13 @@ corepack pnpm quickstart</pre>
       ><span
         ><a href="https://github.com/hooxing/hoox/tree/main/docs"><svg class="ico" aria-hidden="true"><use href="#ico-doc" /></svg>文档</a
         ><a href="https://github.com/hooxing/hoox"><svg class="ico" aria-hidden="true"><use href="#ico-gh" /></svg>GitHub</a><!-- hoox:policies -->
-        <fieldset class="landing-language" aria-label="语言">
-          <button type="button" lang="zh-CN" title="中文" aria-pressed="true">中文</button
-          ><button type="button" lang="en" title="English" aria-pressed="false">EN</button>
-        </fieldset></span
+        <div class="landing-language">
+          <button type="button" class="landing-language-trigger" aria-haspopup="menu" aria-expanded="false" aria-label="语言：中文"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg><span class="landing-language-current">中文</span><svg class="ico landing-language-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div role="menu" class="landing-language-menu" aria-label="语言" hidden>
+            <button type="button" role="menuitemradio" tabindex="-1" lang="zh-CN" aria-checked="true">中文<svg class="ico landing-language-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button
+            ><button type="button" role="menuitemradio" tabindex="-1" lang="en" aria-checked="false">English<svg class="ico landing-language-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></button>
+          </div>
+        </div></span
       >
     </nav>
   </div>

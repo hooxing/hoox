@@ -208,6 +208,7 @@ const productionApiAssembler: ServiceAssemblyFactory<ApiProcessConfiguration> = 
           publicBranding: new PgPublicBrandingRepository(persistence.identityDatabase),
           publicUserApp: new PgPublicUserAppRepository(persistence.identityDatabase),
           readUserAppFeaturePolicy: persistence.userAppFeatures,
+          threadSearch: persistence.threadSearch,
           installation: {
             repository: new PgInstallationRepository(persistence.identityDatabase),
             administratorAccounts: createLocalAccountAuthService({

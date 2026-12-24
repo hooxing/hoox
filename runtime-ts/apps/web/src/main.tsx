@@ -1,4 +1,3 @@
-import { message, zh, useWorkspaceCopy, type Message } from "./i18n/copy.js";
 import {
   CalendarClock,
   Cloud,
@@ -6,6 +5,7 @@ import {
   PanelLeftOpen,
   Puzzle,
   RotateCw,
+  Search,
   SlidersHorizontal,
 } from "lucide-react";
 import {
@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type Message, message, useWorkspaceCopy, zh } from "./i18n/copy.js";
 import "./file-preview.css";
 import {
   appendFileReferences,
@@ -37,10 +38,10 @@ import {
   readAccountSession,
 } from "./account-access.js";
 import {
-  apiErrorCopy,
   ApiError,
   type ArtifactPreview,
   type AvailableAgent,
+  apiErrorCopy,
   type HistoryFile,
   type PendingTeamEmailInvitationDto,
   type RunStatus,
@@ -56,6 +57,8 @@ import { type AutomationCenterApi, AutomationCenterDialog } from "./automation-c
 import { HOOX_HORIZONTAL_PATH } from "./brand.js";
 import { type CloudDriveApi, CloudDriveDialog } from "./cloud-drive.js";
 import { clearAccountDrafts, useConversationDraft } from "./conversation-draft.js";
+import { downloadResolvedUrl } from "./download.js";
+import { buildRunProgress } from "./event-view.js";
 import { FilePreviewPanel, type PreviewTarget } from "./file-preview-panel.js";
 import {
   DraftFileReferences,
@@ -65,9 +68,7 @@ import {
 import { recoverLatestRunForNavigation, WorkspaceNavigation } from "./navigation.js";
 import { type PersonalizationApi, PersonalizationDialog } from "./personalization.js";
 import { CurrentRunPoll, drainEventPages, loadAllRunEvents } from "./polling.js";
-import { downloadResolvedUrl } from "./download.js";
 import { openResolvedUrl, PopupBlockedError } from "./popup.js";
-import { useOnline } from "./use-online.js";
 import { followRunOutput } from "./run-output.js";
 import {
   clearPendingInviteToken,
@@ -78,7 +79,6 @@ import {
 } from "./site-route.js";
 import { type SkillCenterApi, SkillCenterDialog } from "./skill-center.js";
 import { initialWorkspaceState, isRunRecovering, workspaceReducer } from "./state.js";
-import { buildRunProgress } from "./event-view.js";
 import { TeamInvitePage, type TeamInvitePageApi } from "./team-invite-page.js";
 import {
   CreateTeamDialog,
@@ -89,6 +89,16 @@ import {
   type TeamWorkspaceApi,
   writeTeamSidebarExpandPreference,
 } from "./team-workspace.js";
+import {
+  isApplePlatform,
+  isSearchShortcut,
+  locateSearchMessage,
+  type ThreadOpenOutcome,
+  type ThreadSearchAnchor,
+  ThreadSearchDialog,
+  type ThreadSearchItem,
+} from "./thread-search.js";
+import { useOnline } from "./use-online.js";
 import {
   CONSERVATIVE_USER_APP_FEATURES,
   DEFAULT_USER_APP_FEATURES,
@@ -201,6 +211,7 @@ type WorkspaceApi = Pick<
   readonly listThreadContext?: RuntimeApi["listThreadContext"];
   readonly previewHistoryFile?: RuntimeApi["previewHistoryFile"];
   readonly getThread?: RuntimeApi["getThread"];
+  readonly searchThreads?: RuntimeApi["searchThreads"];
   readonly getThreadContinuity?: RuntimeApi["getThreadContinuity"];
   readonly listAvailableAgents?: RuntimeApi["listAvailableAgents"];
 } & Partial<SkillCenterApi & CloudDriveApi & AutomationCenterApi>;
@@ -468,6 +479,14 @@ export function AuthenticatedWorkspace({
   const [automationCenterOpen, setAutomationCenterOpen] = useState(false);
   const [cloudDriveOpen, setCloudDriveOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchReturnFocusRef = useRef<HTMLElement | null>(null);
+  const [searchJump, setSearchJump] = useState<{
+    readonly threadId: string;
+    readonly anchor: ThreadSearchAnchor;
+    readonly query: string;
+  }>();
+  const [markedSequence, setMarkedSequence] = useState<number>();
   const [teams, setTeams] = useState<readonly TeamSummary[]>([]);
   const [teamCapabilities, setTeamCapabilities] = useState<TeamCapabilities>();
   const [pendingInvitations, setPendingInvitations] = useState<
@@ -669,6 +688,8 @@ export function AuthenticatedWorkspace({
     snapshotUploads.current.clear();
     setError(undefined);
     setNavigationOpen(false);
+    setSearchJump(undefined);
+    setMarkedSequence(undefined);
   }, []);
 
   const switchWorkspace = useCallback(
@@ -1981,6 +2002,129 @@ export function AuthenticatedWorkspace({
     }
   };
   const selected = state.threads.find((thread) => thread.id === state.selectedThreadId);
+  const searchThreads = useMemo(() => apiClient.searchThreads?.bind(apiClient), [apiClient]);
+  const openSearch = useCallback(() => {
+    searchReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSearchOpen(true);
+  }, []);
+  const closeSearch = () => {
+    setSearchOpen(false);
+    const previous = searchReturnFocusRef.current;
+    if (previous?.isConnected) previous.focus();
+  };
+  useEffect(() => {
+    if (searchThreads === undefined) return;
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!isSearchShortcut(event)) return;
+      // 面板已打开时只拦下浏览器默认行为；其他弹窗打开时不叠加。
+      const modal = document.querySelector('[aria-modal="true"], dialog[open]');
+      if (modal !== null && !modal.classList.contains("thread-search-dialog")) return;
+      event.preventDefault();
+      if (modal === null) openSearch();
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [openSearch, searchThreads]);
+  const loadRecentThreads = async (): Promise<readonly ThreadSearchItem[]> => {
+    const spaces: readonly (TeamSummary | undefined)[] = [
+      undefined,
+      ...(teamsEnabled ? teams : []),
+    ];
+    const results = await Promise.allSettled(
+      spaces.map(async (team) => {
+        const threads =
+          apiClient.listThreadsForTenant === undefined
+            ? await apiClient.listThreads()
+            : await apiClient.listThreadsForTenant(team?.id);
+        return threads
+          .filter(
+            (thread) =>
+              thread.status === "active" &&
+              !deletedThreadIdsRef.current.get(team?.id)?.has(thread.id),
+          )
+          .map(
+            (thread): ThreadSearchItem => ({
+              threadId: thread.id,
+              space:
+                team === undefined
+                  ? { kind: "personal" }
+                  : { kind: "team", teamId: team.id, displayName: team.displayName },
+              title: thread.title,
+              updatedAt: thread.updatedAt,
+              hasActiveRun: thread.hasActiveRun === true,
+            }),
+          );
+      }),
+    );
+    // 某个团队暂时读不到时仍显示其余对话。
+    const loaded = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+    const failure = results.find((result) => result.status === "rejected");
+    if (loaded.length === 0 && failure?.status === "rejected") throw failure.reason;
+    return loaded.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 8);
+  };
+  const openSearchResult = async (
+    item: ThreadSearchItem,
+    query: string,
+    isCurrent: () => boolean,
+  ): Promise<ThreadOpenOutcome> => {
+    const teamId = item.space.kind === "team" ? item.space.teamId : undefined;
+    const anchor = item.message?.anchor;
+    let thread: Thread | undefined;
+    let freshContext: Awaited<ReturnType<NonNullable<WorkspaceApi["listThreadContext"]>>>;
+    const sameThread = activeTeamId === teamId && state.selectedThreadId === item.threadId;
+    try {
+      thread = await apiClient.getThread?.(item.threadId, teamId ?? null);
+      // 当前对话不会重新选择，命中的消息不在已加载内容里时单独读一次。
+      if (
+        sameThread &&
+        anchor !== undefined &&
+        locateSearchMessage(state.threadContext ?? [], anchor, query) === undefined
+      )
+        freshContext = await apiClient.listThreadContext?.(item.threadId);
+    } catch (reason) {
+      return isUnavailableResource(reason) ? "gone" : "failed";
+    }
+    if (thread !== undefined && thread.status !== "active") return "gone";
+    if (!isCurrent()) return "failed";
+    setSearchOpen(false);
+    if (teamId !== undefined && !teams.some((team) => team.id === teamId)) void refreshTeams();
+    if (sameThread) {
+      setNavigationOpen(false);
+      if (freshContext !== undefined) dispatch({ type: "threadContext", items: freshContext });
+    } else {
+      selectWorkspaceThread(teamId, item.threadId);
+      if (thread !== undefined && activeTeamId === teamId)
+        dispatch({ type: "threadCreated", thread });
+    }
+    setMarkedSequence(undefined);
+    setSearchJump(anchor === undefined ? undefined : { threadId: item.threadId, anchor, query });
+    return "opened";
+  };
+  useEffect(() => {
+    // 等对话和全部历史分页就绪后再定位。
+    if (searchJump === undefined || loading || selected?.id !== searchJump.threadId) return;
+    if (state.threadContext === undefined) return;
+    setMarkedSequence(
+      locateSearchMessage(state.threadContext, searchJump.anchor, searchJump.query),
+    );
+    setSearchJump(undefined);
+  }, [loading, searchJump, selected?.id, state.threadContext]);
+  useEffect(() => {
+    if (markedSequence === undefined) return;
+    const target = runAreaRef.current?.querySelector<HTMLElement>(
+      `[data-context-sequence="${markedSequence}"]`,
+    );
+    if (target) {
+      // 停止跟随最新内容，否则后续刷新会把页面拉回底部。
+      followLatestRef.current = false;
+      followedThreadRef.current = state.selectedThreadId;
+      target.scrollIntoView?.({ block: "center" });
+      target.focus({ preventScroll: true });
+    }
+    const timer = window.setTimeout(() => setMarkedSequence(undefined), 2_600);
+    return () => window.clearTimeout(timer);
+  }, [markedSequence, state.selectedThreadId]);
   const currentRecovery =
     recoveryUi !== undefined &&
     recoveryUi.threadId === state.selectedThreadId &&
@@ -2129,6 +2273,23 @@ export function AuthenticatedWorkspace({
           onClose={() => setNavigationOpen(false)}
         >
           <ThreadCreate actionLoading={actionLoading} onCreate={createConversation} />
+          {searchThreads !== undefined && (
+            <button
+              type="button"
+              className="thread-search-entry"
+              aria-label={t("searchConversations")}
+              aria-keyshortcuts={isApplePlatform() ? "Meta+K" : "Control+K"}
+              onClick={(event) => {
+                // Safari 点击按钮不会聚焦，关闭后要能回到这里。
+                event.currentTarget.focus();
+                openSearch();
+              }}
+            >
+              <Search size={17} aria-hidden="true" />
+              {t("searchConversations")}
+              <kbd>{isApplePlatform() ? "⌘K" : "Ctrl K"}</kbd>
+            </button>
+          )}
           {personalizationEnabled && personalizationApi !== undefined && (
             <button
               type="button"
@@ -2396,6 +2557,7 @@ export function AuthenticatedWorkspace({
                       ? { feedbackApi: runFeedbackApi }
                       : {})}
                     threadId={selected.id}
+                    markedSequence={markedSequence}
                     pendingInputs={visiblePendingInputs}
                     loadRunEvents={(runId) =>
                       loadAllRunEvents((after, limit) =>
@@ -2493,6 +2655,14 @@ export function AuthenticatedWorkspace({
             }}
           />
         </section>
+        {searchOpen && searchThreads !== undefined && (
+          <ThreadSearchDialog
+            search={searchThreads}
+            loadRecent={loadRecentThreads}
+            onOpen={openSearchResult}
+            onClose={closeSearch}
+          />
+        )}
         {filePreview && readPreviewContent && (
           <FilePreviewPanel
             key={`${activeTeamId ?? "personal"}:${filePreview.source.artifactId}:${JSON.stringify(filePreview.selection)}`}

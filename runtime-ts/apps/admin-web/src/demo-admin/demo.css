@@ -32,10 +32,9 @@
 #sample-notice[hidden] {
   display: none;
 }
-/* 窄屏页头放不下全部控件：让出示例身份与主题选择，保留语言、标记和两个出口。 */
+/* 窄屏页头放不下全部控件：让出示例身份，保留主题、语言、标记和两个出口。 */
 @media (max-width: 640px) {
-  .platform-header .platform-operator,
-  .platform-header .platform-theme-toggle {
+  .platform-header .platform-operator {
     display: none;
   }
   .sample-actions {

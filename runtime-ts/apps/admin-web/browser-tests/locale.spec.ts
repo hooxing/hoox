@@ -10,6 +10,7 @@ import type {
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { chooseLanguage } from "./header-controls.js";
 
 const date = "2026-12-09T16:00:00.000Z";
 const actor = {
@@ -714,13 +715,6 @@ async function capture(
     animations: "disabled",
     fullPage,
   });
-}
-
-function chooseLanguage(page: Page, language: "中文" | "EN") {
-  return page
-    .locator(".ui-language-switch")
-    .getByRole("button", { name: language, exact: true })
-    .click();
 }
 
 const mainPages = [
@@ -1476,7 +1470,7 @@ test.describe("Admin language", () => {
     await chooseLanguage(page, "中文");
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page.getByRole("textbox", { name: "管理员邮箱" })).toHaveValue(actor.email);
-    await chooseLanguage(page, "EN");
+    await chooseLanguage(page, "English");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.getByLabel("Password", { exact: true }).fill("fixture-only-password");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -1490,9 +1484,9 @@ test.describe("Admin language", () => {
     await mockApi(page, true, "light");
     const drafts = [];
     const runs = [];
-    for (const language of ["EN", "中文"] as const) {
+    for (const language of ["English", "中文"] as const) {
       await page.goto("/admin/agent-definitions/draft/new");
-      await chooseLanguage(page, "EN");
+      await chooseLanguage(page, "English");
       const editor = page.locator(".agent-config-layout");
       await editor.locator('input[id$="-display-name"]').fill("Incident reviewer");
       await editor.locator('textarea[id$="-description"]').fill("Review operational incidents.");
@@ -1505,7 +1499,7 @@ test.describe("Admin language", () => {
       );
       await page
         .getByRole("button", {
-          name: language === "EN" ? "Save as version 1 draft" : "保存为第 1 版草稿",
+          name: language === "English" ? "Save as version 1 draft" : "保存为第 1 版草稿",
           exact: true,
         })
         .click();
@@ -1515,7 +1509,7 @@ test.describe("Admin language", () => {
       drafts.push(savedDraft);
 
       await page.goto("/admin/playground");
-      await chooseLanguage(page, "EN");
+      await chooseLanguage(page, "English");
       await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption(agent.id);
       await page.getByRole("combobox", { name: "Version", exact: true }).selectOption(revisionId);
       await page.getByRole("textbox", { name: "User message" }).fill(message);
@@ -1524,7 +1518,10 @@ test.describe("Admin language", () => {
         (request) => request.url().endsWith("/playground/runs") && request.method() === "POST",
       );
       await page
-        .getByRole("button", { name: language === "EN" ? "Start run" : "发起运行", exact: true })
+        .getByRole("button", {
+          name: language === "English" ? "Start run" : "发起运行",
+          exact: true,
+        })
         .click();
       runs.push((await runRequest).postDataJSON());
     }
@@ -1544,7 +1541,7 @@ test.describe("Admin language", () => {
     const header = page.locator(".platform-header");
     const appShortcut = header.getByRole("button", { name: "User app is off" });
     await expect(appShortcut).toBeVisible();
-    await expect(header.getByRole("combobox", { name: "Appearance" })).toBeVisible();
+    await expect(header.getByRole("button", { name: /^Switch theme/u })).toBeVisible();
     await expect(header.getByRole("button", { name: "Sign out" })).toBeVisible();
     await appShortcut.click();
     await expect(page).toHaveURL(/\/admin\/user-app$/u);
@@ -1589,7 +1586,7 @@ test.describe("Admin language", () => {
           await expect(page).toHaveTitle(`${title} · Hoox admin console`);
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
           await expect(page.locator("html")).toHaveAttribute("lang", "en");
-          await expect(page.getByRole("combobox", { name: "Appearance" })).toBeVisible();
+          await expect(page.getByRole("button", { name: /^Switch theme/u })).toBeVisible();
           await expect(page).toHaveURL(new RegExp(`/admin/${route.split("?")[0]}`));
           await expect(page.locator(".platform-content").first()).toBeVisible();
           if (width === 390) {
@@ -1619,7 +1616,7 @@ test.describe("Admin language", () => {
                   }),
                 { message: route },
               )
-              .toEqual([true, true, true, true, true]);
+              .toEqual([true, true, true, true]);
           }
           if (route === "evaluations/launch")
             await expect(
@@ -1666,7 +1663,7 @@ test.describe("Admin language", () => {
         await chooseLanguage(page, "中文");
         await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
         await expect(providerName).toHaveValue("OpenRouter international operations");
-        await chooseLanguage(page, "EN");
+        await chooseLanguage(page, "English");
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
         await expect(providerName).toHaveValue("OpenRouter international operations");
         await page.getByRole("button", { name: "Fetch available models" }).click();

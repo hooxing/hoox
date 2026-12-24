@@ -1,5 +1,6 @@
 import { brandForeground, brandingTokens, contrast } from "@hoox/ui-theme/branding";
 import { theme as antdTheme, type ThemeConfig } from "antd";
+import { useEffect, useLayoutEffect, useState } from "react";
 import {
   ADMIN_FONT_BODY,
   ADMIN_FONT_MONO,
@@ -36,6 +37,30 @@ export function applyAdminThemeMode(mode: AdminThemeMode): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.theme = mode;
   document.documentElement.style.colorScheme = mode;
+}
+
+/** 读取、应用并记住主题偏好。同一时刻只应挂载一个使用者，避免旧状态覆盖新选择。 */
+export function useAdminTheme() {
+  const [preference, setPreference] = useState(readThemePreference);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false,
+  );
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!media) return;
+    const update = () => setSystemDark(media.matches);
+    media.addEventListener?.("change", update);
+    update();
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  const mode: AdminThemeMode =
+    preference === "system" ? (systemDark ? "dark" : "light") : preference;
+  useLayoutEffect(() => applyAdminThemeMode(mode), [mode]);
+  function choose(choice: ThemePreference) {
+    writeAdminThemeMode(choice);
+    setPreference(choice);
+  }
+  return { preference, mode, choose };
 }
 
 export function adminBrandColors(color: string) {

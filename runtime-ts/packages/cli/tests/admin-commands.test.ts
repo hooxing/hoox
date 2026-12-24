@@ -441,6 +441,20 @@ describe("终端用户邮箱", () => {
     });
   });
 
+  it("团队对话创建者的邮箱同样隐藏，同一个人沿用同一称呼", async () => {
+    const { output } = await run(["user-runs", "list", "--input", "r.json", "--json"], {
+      items: [
+        { userEmail: "alice@example.com", conversationCreatorEmail: "bob@example.com" },
+        { userEmail: "bob@example.com" },
+      ],
+    });
+    expect(output).not.toContain("@example.com");
+    expect(JSON.parse(output).data.items).toEqual([
+      { userDisplayName: "用户 1", conversationCreatorDisplayName: "用户 2" },
+      { userDisplayName: "用户 2" },
+    ]);
+  });
+
   it("编号称呼避开同一批里的真实姓名", async () => {
     const { output } = await run(["user-runs", "list", "--input", "r.json", "--json"], {
       items: [

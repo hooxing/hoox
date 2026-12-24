@@ -3354,7 +3354,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_36076dbd96a85c18"
+                  "$ref": "#/components/schemas/Schema_87b0c34931ac8930"
                 }
               }
             }
@@ -10796,7 +10796,7 @@
           }
         }
       },
-      "Schema_25304aeca3303c59": {
+      "Schema_14abc1d7641b7b76": {
         "additionalProperties": false,
         "type": "object",
         "required": ["tenantId", "displayName", "kind", "isDefault"],
@@ -10824,10 +10824,16 @@
           },
           "isDefault": {
             "type": "boolean"
+          },
+          "ownerName": {
+            "type": "string"
+          },
+          "apiUserId": {
+            "type": "string"
           }
         }
       },
-      "Schema_36076dbd96a85c18": {
+      "Schema_87b0c34931ac8930": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -10847,7 +10853,7 @@
               "items": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_25304aeca3303c59"
+                  "$ref": "#/components/schemas/Schema_14abc1d7641b7b76"
                 }
               }
             }

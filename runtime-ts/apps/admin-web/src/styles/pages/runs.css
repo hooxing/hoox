@@ -372,6 +372,22 @@
   font-size: 13px;
 }
 
+/* 空间标签带姓名和邮箱，给足宽度；窄屏不超出容器。 */
+.run-filter-field {
+  width: 300px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.run-filter-workspace.ant-select {
+  width: 100%;
+}
+
+.workspace-options .ant-select-item-option-content {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .run-filter-search {
   flex: 1 1 220px;
   min-width: 190px;
@@ -391,7 +407,8 @@
   background: var(--surface-canvas);
 }
 
-.run-filters-extra label {
+.run-filters-extra label,
+.run-filter-field {
   display: flex;
   flex-direction: column;
   gap: 4px;

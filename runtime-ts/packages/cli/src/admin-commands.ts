@@ -134,6 +134,7 @@ const table = {
   "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
   "playground status": { operation: "getRun", paths: ["tenantId", "runId"], wait: true },
   "eval suites": { operation: "listEvaluationSuites" },
+  "eval suite": { operation: "getEvaluationSuite", paths: ["suiteId"] },
   "eval reviewer-models": { operation: "listEvaluationReviewerModels", query: [] },
   "eval create": { operation: "createEvaluationSuite", body: true },
   "eval update": { operation: "updateEvaluationSuite", paths: ["suiteId"], body: true },
@@ -411,6 +412,8 @@ export function parseAdminCommand(args: readonly string[]) {
     json,
     command,
     tokenFile: values["token-file"],
+    // 轮询中断时给出的续查命令；位置参数已按白名单校验，可直接回显。
+    resume: values.wait === true ? `hoox ${name} ${positionals.join(" ")} --wait` : undefined,
     inputFile: values.input,
     output: values.output,
     directory: values.dir,
@@ -593,7 +596,9 @@ export async function runAdminCommand(
           ? "写入结果未知。这个操作没有幂等键，请先核对后台当前状态，不要直接重复执行"
           : safety === "keyed"
             ? `最多重试 ${gatewayRetryDelays.length} 次后仍失败，写入结果可能未知。后台恢复后用 --idempotency-key ${options.key} 重新执行原命令`
-            : "只读请求重试后仍失败。后台可能持续故障，请稍后重新执行原命令";
+            : options.resume
+              ? `只读请求重试后仍失败。后台可能持续故障，任务本身不受影响；恢复后继续等待：${options.resume}${options.tokenFile === undefined ? "" : "（沿用原来的 --token-file）"}`
+              : "只读请求重试后仍失败。后台可能持续故障，请稍后重新执行原命令";
       throw new CliError("service", details.code, `${error.message}。${advice}`, [], {
         retryable: safety !== "write",
         ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
@@ -603,7 +608,7 @@ export async function runAdminCommand(
             ? "核对操作结果"
             : safety === "keyed"
               ? "用原幂等键重新执行原命令"
-              : options.command.operation,
+              : (options.resume ?? options.command.operation),
       });
     }
     const kind =

@@ -151,7 +151,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 评测轨迹分别报告缺失的持久事件和未完整留存参数的工具调用。参数只为经过副作用许可和客户端挂起的工具调用留存，每次调用的参数上限为 4 KiB。`skill`、`todo_write`、子 Agent 控制等平台内置工具按规则省略参数，不计为缺口。`partial` 时查看 `gaps` 和具体调用的 `argumentStatus`。超限、未记录、过期或有受限字段时，参数取证可能影响工具参数断言的判定和复核。用例的断言结果会注明因证据不足而无法判定的项。
 
-`hoox eval reviewer-models --json` 列出当前可用的评审模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`，评分标准写入 `reviewer.rubric`。用 `hoox eval update <suiteId> --input update.json` 修改已有套件，传入 `eval suites` 返回的 `contentVersion` 作为 `expectedContentVersion`，在 `changes.reviewer` 写完整配置或用 `null` 清除。修改应用于随后发起的评测批次。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
+`hoox eval reviewer-models --json` 列出当前可用的评审模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`，评分标准写入 `reviewer.rubric`。用 `hoox eval update <suiteId> --input update.json` 修改已有套件，用 `hoox eval suite <suiteId> --json` 读取当前的 `reviewer` 设置（`null` 表示未配置），传入它返回的 `contentVersion` 作为 `expectedContentVersion`，在 `changes.reviewer` 写完整配置或用 `null` 清除。修改应用于随后发起的评测批次。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
 
 评审响应可为 JSON 对象或包住该对象的单个 Markdown 代码围栏。响应必须含 0 到 1 的数值分数与非空理由。格式无效且仍获授权时，评审在用例时限内用同一请求重试一次。仍无法取得有效结果时，断言记录 `unknown` 和原因码。评审用量计入每次响应中可确认的用量。
 

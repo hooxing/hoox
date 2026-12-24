@@ -26,6 +26,24 @@ describe("hoox 管理工作流", () => {
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining("已按后台权限审计"));
   });
 
+  it("读取单个评测集时原样给出评审设置", async () => {
+    const reviewer = {
+      model: { mode: "pinned", providerKey: "provider_example", modelId: "judge-example" },
+      rubric: "核对时间得 1 分。",
+    };
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ suiteId: "suite_example", reviewer }),
+    );
+    const stdout = vi.fn();
+    expect(
+      await runCli(["eval", "suite", "suite_example", "--json"], { env, fetcher, stdout }),
+    ).toBe(0);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/evaluation-suites/suite_example`,
+    );
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.reviewer).toEqual(reviewer);
+  });
+
   it.each(["publish", "rollback"])("上线后 %s 返回绝对后台确认链接", async (operation) => {
     const fetcher = vi.fn<typeof fetch>(async () =>
       envelope({

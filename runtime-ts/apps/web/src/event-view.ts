@@ -1,6 +1,7 @@
 import type { MessageKey } from "./i18n/copy.js";
 import { type Translate, zh } from "./i18n/copy.js";
 import type { RunEvent } from "./api.js";
+import { currentRunPhase, runPhaseLabel, toolPhase } from "./run-phase.js";
 
 export type UserFacingStep = {
   readonly id: string;
@@ -152,17 +153,7 @@ function todoSnapshot(value: unknown): UserFacingTodo | undefined {
 
 /** 工具名只用于归类，不把调用标识或工具协议直接暴露给用户。 */
 export function toolActionLabel(name: string | undefined, t: Translate = zh): string {
-  const normalized = name?.toLowerCase() ?? "";
-  if (/(fetch|crawl|browse)/u.test(normalized)) return t("fetchingWebpageEllipsis");
-  if (/(search|web)/u.test(normalized)) return t("searchingWebEllipsis");
-  if (/(write|artifact|export|generate.*file|create.*file)/u.test(normalized)) {
-    return t("generatingFileEllipsis");
-  }
-  if (/(shell|command|code|python|node|execute|run)/u.test(normalized)) {
-    return t("executingCodeEllipsis");
-  }
-  if (/(read|list|inspect|open)/u.test(normalized)) return t("readingSourcesEllipsis");
-  return t("processingTaskEllipsis");
+  return runPhaseLabel(toolPhase(name), t);
 }
 
 function toolAction(name: string | undefined): ToolAction {
@@ -357,6 +348,10 @@ export function createConversationProjector() {
           }
           continue;
         }
+        if (event.type === "activity.preparing") {
+          completeActiveThinking();
+          continue;
+        }
         if (!event.type.startsWith("tool.")) continue;
         activeAnswer = undefined;
         completeActiveThinking();
@@ -481,7 +476,6 @@ export function buildRunProgress(events: readonly RunEvent[], t: Translate = zh)
   const thinkingBlocks: string[] = [];
   let activeThinkingBlock = -1;
   let thinkingActive = false;
-  let messageActive = false;
   let waitingQuestion: string | undefined;
   let todo: UserFacingTodo | undefined;
   // 当前状态必须与对话投影共享“最多一个活动思考”的边界。
@@ -520,14 +514,12 @@ export function buildRunProgress(events: readonly RunEvent[], t: Translate = zh)
       // 每个字符串片段（包括独立空格和换行）都是 Markdown 结构的一部分。
       if (typeof delta === "string") {
         messageDeltas.push(delta);
-        messageActive = true;
       }
       continue;
     }
     if (event.type === "message.completed") {
       // 兼容缺少 thinking_end 的 Provider：assistant message 结束即视为本轮思考结束。
       completeThinking();
-      messageActive = false;
       continue;
     }
     if (event.type === "run_waiting") {
@@ -540,7 +532,11 @@ export function buildRunProgress(events: readonly RunEvent[], t: Translate = zh)
       if (snapshot !== undefined) todo = snapshot;
       continue;
     }
-    if (event.type.startsWith("tool.") || event.type === "finalization.started") {
+    if (
+      event.type.startsWith("tool.") ||
+      event.type === "activity.preparing" ||
+      event.type === "finalization.started"
+    ) {
       completeThinking();
     }
     const descriptor = toolDescriptor(event, t);
@@ -575,14 +571,10 @@ export function buildRunProgress(events: readonly RunEvent[], t: Translate = zh)
       compacted.push(step);
     }
   }
-  const active = [...compacted].reverse().find((step) => step.status === "running");
   const finalMessage = messageDeltas.join("");
   const thinkingText = thinkingBlocks.filter((block) => block.length > 0).join("\n\n");
   return {
-    currentAction:
-      thinkingActive === true
-        ? t("thinkingEllipsis")
-        : (active?.label ?? (messageActive ? t("replyingEllipsis") : t("processingEllipsis"))),
+    currentAction: runPhaseLabel(currentRunPhase(events), t),
     steps: compacted,
     todo,
     thinking:

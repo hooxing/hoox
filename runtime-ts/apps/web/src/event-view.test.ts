@@ -163,6 +163,34 @@ describe("用户运行进度投影", () => {
       expect(blocks[0]).toBe(prefix[0]);
     }
   });
+  it("模型组织大段工具参数时改说正在做什么，不泄露工具名与文件名", () => {
+    // Provider 在整段响应结束后才发 thinking.completed，顺序与线上事件一致。
+    const events = [
+      event(1, "thinking.delta", { delta: "先起草。" }),
+      event(2, "message.delta", { delta: "我来生成文档。" }),
+      event(3, "activity.preparing", { action: "write" }),
+      event(4, "thinking.completed", {}),
+      event(5, "message.completed", { stopReason: "toolUse" }),
+    ];
+    expect(buildRunProgress(events).currentAction).toBe("正在编写内容…");
+    expect(buildConversationBlocks(events).map((block) => block.type)).toEqual([
+      "thinking",
+      "answer",
+    ]);
+    const started = [
+      ...events,
+      event(6, "tool.started", { name: "exec_command", callId: "call-1" }),
+    ];
+    expect(buildRunProgress(started).currentAction).toBe("正在处理和核对…");
+    const done = [
+      ...started,
+      event(7, "tool.completed", { name: "exec_command", callId: "call-1" }),
+    ];
+    expect(buildRunProgress(done).currentAction).toBe("正在处理…");
+    expect(
+      buildRunProgress([event(1, "activity.preparing", { action: "deliver" })]).currentAction,
+    ).toBe("正在交付文件…");
+  });
   it("按原始顺序保留多段思考、回答与工具状态", () => {
     const blocks = buildConversationBlocks([
       event(1, "thinking.delta", { delta: "先分析。" }),
@@ -332,7 +360,7 @@ describe("用户运行进度投影", () => {
     ]);
 
     expect(progress.steps).toEqual([
-      { id: "call-private-1", label: "正在搜索网页…", status: "completed", count: 1 },
+      { id: "call-private-1", label: "正在联网查找…", status: "completed", count: 1 },
     ]);
     expect(JSON.stringify(progress)).not.toContain("cleanup_intent_persisted");
     expect(progress.currentAction).toBe("正在处理…");
@@ -349,11 +377,11 @@ describe("用户运行进度投影", () => {
     ]);
 
     expect(progress.steps).toEqual([
-      { id: "call-1", label: "正在生成文件…", status: "completed", count: 2 },
-      { id: "call-3", label: "正在执行代码…", status: "failed", count: 1 },
+      { id: "call-1", label: "正在编写内容…", status: "completed", count: 2 },
+      { id: "call-3", label: "正在处理和核对…", status: "failed", count: 1 },
     ]);
     expect(progress.finalMessage).toBe("已生成报告。");
-    expect(progress.currentAction).toBe("正在回复…");
+    expect(progress.currentAction).toBe("正在撰写答复…");
   });
 
   it("保留流式片段边界的空格与 Markdown 换行", () => {
@@ -382,7 +410,7 @@ describe("用户运行进度投影", () => {
     expect(running.thinking).toEqual({ text: "先检查依赖。", status: "running" });
     expect(running.currentAction).toBe("正在思考…");
     expect(completed.thinking).toEqual({ text: "先检查依赖。", status: "completed" });
-    expect(completed.currentAction).toBe("正在执行代码…");
+    expect(completed.currentAction).toBe("正在处理和核对…");
   });
 
   it("以 message.completed 兼容关闭缺少 thinking_end 的思考流", () => {
@@ -400,14 +428,14 @@ describe("用户运行进度投影", () => {
       event(2, "message.delta", { delta: "开始回复。" }),
     ]);
     expect(replying.thinking).toEqual({ text: "先分析。", status: "completed" });
-    expect(replying.currentAction).toBe("正在回复…");
+    expect(replying.currentAction).toBe("正在撰写答复…");
 
     const tooling = buildRunProgress([
       event(1, "thinking.delta", { delta: "先分析。" }),
       event(2, "tool.started", { name: "exec_command", callId: "call-1" }),
     ]);
     expect(tooling.thinking).toEqual({ text: "先分析。", status: "completed" });
-    expect(tooling.currentAction).toBe("正在执行代码…");
+    expect(tooling.currentAction).toBe("正在处理和核对…");
   });
   it("保留独立空格、空行与代码围栏边界片段", () => {
     const progress = buildRunProgress([
@@ -462,7 +490,7 @@ describe("用户运行进度投影", () => {
   });
 
   it("为未识别工具提供安全的通用动作", () => {
-    expect(toolActionLabel("private_tool")).toBe("正在处理任务…");
+    expect(toolActionLabel("private_tool")).toBe("正在处理…");
   });
 
   it("只使用最新的有效 todo.updated 快照作为运行清单", () => {
@@ -517,9 +545,8 @@ describe("用户运行进度投影", () => {
     ]);
     const progress = buildRunProgress(events);
     expect(progress.steps).toEqual([
-      { id: "c-search", label: "正在搜索网页…", status: "completed", count: 1 },
-      { id: "c-fetch", label: "正在读取网页…", status: "completed", count: 1 },
-      { id: "c-read", label: "正在读取资料…", status: "completed", count: 1 },
+      { id: "c-search", label: "正在联网查找…", status: "completed", count: 2 },
+      { id: "c-read", label: "正在查阅资料…", status: "completed", count: 1 },
     ]);
   });
 });

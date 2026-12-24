@@ -23,8 +23,10 @@
 | `docs/development.md` | `quickstart` 快速上手、手动本地开发、数据库迁移与常用命令 |
 | `docs/project-status.md` | 当前版本成熟度、已实现能力、生产验收缺口与后续方向 |
 | `docs/architecture/overview.md` | 一页架构概览、核心边界、不变量、仓库结构与依赖规则 |
+| `docs/operations/self-hosting.md` | 单机自托管的启动、配置、备份、恢复与升级 |
 | `docs/operations/production-readiness.md` | 自托管部署最小说明、秘密分片、升级回滚边界与生产验收清单 |
 | `docs/reference/` | 环境变量、公开 API v1、OpenAPI、SDK、嵌入组件、Webhook、CLI、YAML 与品牌参考 |
+| `*.en.md` | 英文读者从快速启动到 API 接入的主路径，保持简短；对应中文页的步骤变化时同步 |
 
 ## 修改与验证
 

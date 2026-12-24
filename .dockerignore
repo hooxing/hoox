@@ -7,3 +7,4 @@ coverage
 .tmp
 /exports
 runtime-ts/vendor/cubesandbox-sdk/source
+deploy/selfhost/backups

@@ -256,6 +256,30 @@ describe("Run 列表查询", () => {
     });
   });
 
+  it("归档隐藏提示只在首页判断，条件随审计一起记录", async () => {
+    const hasArchivedRuns = vi.fn(async () => true);
+    const store = { ...repository("admin"), hasArchivedRuns };
+    const service = new RunExplorerService(store, () => "run_list_audit_1");
+
+    const first = await service.listRuns("user_admin", { origin: "formal", excludeArchived: true });
+    expect(first.archivedHidden).toBe(true);
+    expect(store.listRuns.mock.calls[0]?.[0]).toMatchObject({
+      origin: "formal",
+      excludeArchived: true,
+      audit: { querySummary: { origin: "formal", excludeArchived: true } },
+    });
+
+    const cursor = encodeRunExplorerCursor({
+      createdAt: "2026-11-19T00:00:00.000Z",
+      tenantId: "tenant_a",
+      runId: "run_9",
+    });
+    const next = await service.listRuns("user_admin", { excludeArchived: true, cursor });
+    expect(next.archivedHidden).toBeUndefined();
+    expect((await service.listRuns("user_admin")).archivedHidden).toBeUndefined();
+    expect(hasArchivedRuns).toHaveBeenCalledTimes(1);
+  });
+
   it("拒绝无效筛选与游标", async () => {
     const service = new RunExplorerService(repository("admin"), () => "run_content_audit");
     await expect(service.listRuns("u", { limit: 0 })).rejects.toThrow(TypeError);

@@ -16,11 +16,19 @@ import {
   writeCliTextFile,
 } from "@hoox/tool-router/cli-files";
 import { adminCommandHelp, parseAdminCommand, runAdminCommand } from "./admin-commands.js";
-import { help, parseArguments, validId } from "./arguments.js";
-import { ControlClient, controlOrigin, fieldErrors, invalidResponse, record } from "./client.js";
+import { parseArguments, validId } from "./arguments.js";
+import {
+  ControlClient,
+  controlOrigin,
+  fieldErrors,
+  invalidResponse,
+  otherFieldsPath,
+  record,
+} from "./client.js";
 import { CliError, exitCodes, platformIssueHint } from "./errors.js";
 import { diagnoseEntryRejection, ResilientAdminClient } from "./gateway.js";
-import { guide, introduction, issueReporting } from "./guide.js";
+import { guide } from "./guide.js";
+import { messages, resolveLocale, withLocale } from "./i18n/index.js";
 import { login } from "./login.js";
 import { runCaseFileMaxBytes } from "./run-cases.js";
 import type { collectTrace } from "./trace.js";
@@ -41,11 +49,19 @@ export interface CliDependencies {
   readonly stdin?: AsyncIterable<Uint8Array>;
 }
 
-export async function runCli(
+export function runCli(
   args: readonly string[],
   dependencies: CliDependencies = {},
 ): Promise<number> {
   const env = dependencies.env ?? process.env;
+  return withLocale(resolveLocale(env), () => execute(args, dependencies, env));
+}
+
+async function execute(
+  args: readonly string[],
+  dependencies: CliDependencies,
+  env: NonNullable<CliDependencies["env"]>,
+): Promise<number> {
   const credentialDirectory = env.HOOX_CREDENTIAL_DIR || undefined;
   const stdout =
     dependencies.stdout ??
@@ -82,7 +98,7 @@ export async function runCli(
       const rawToken = await credential(admin.tokenFile, origin);
       const token = verifiedToken(rawToken);
       const outputFailure = () =>
-        new CliError("file", "WRITE_FAILED", "请指定可写目录中的新文件名，已有文件不会覆盖。");
+        new CliError("file", "WRITE_FAILED", messages().outputUnavailable);
       if (admin.output !== undefined)
         await assertCliOutputAvailable(admin.output).catch(() => {
           throw outputFailure();
@@ -111,11 +127,11 @@ export async function runCli(
             read,
           ),
         sleep,
-        (total) => stderr(`计划启动 ${total} 次评测运行。\n`),
+        (total) => stderr(`${messages().plannedRuns(total)}\n`),
       ).finally(release);
       const notice =
         admin.command.privateOutput || admin.command.trace
-          ? "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。"
+          ? messages().privateOutputNotice
           : undefined;
       if (notice) stderr(`${notice}\n`);
       if (admin.output !== undefined && "download" in result && result.download !== undefined) {
@@ -156,16 +172,17 @@ export async function runCli(
       const rest = args.slice(1).filter((value) => value !== "--json" && value !== "--help");
       const text = rest.length > 1 ? undefined : guide(rest[0]);
       if (text === undefined)
-        throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox guide 查看主题");
+        throw new CliError("usage", "INVALID_ARGUMENTS", messages().invalidGuideArguments);
       stdout(json ? `${JSON.stringify({ ok: true, guide: text })}\n` : text);
       return 0;
     }
     const options = parseArguments(args);
     json = options.json;
     if (options.command === "help") {
+      const { docs, workflowHeading, queryUsage } = messages();
       const usage =
         options.usage ??
-        `${introduction}\n\n${help}\n管理工作流命令\n${adminCommandHelp}\n使用 --query 字段=值 传递查询参数。支持写入的命令可用 --idempotency-key 指定幂等键。\n\n${issueReporting}\n`;
+        `${docs.introduction}\n\n${docs.help}\n${workflowHeading}\n${adminCommandHelp()}\n${queryUsage}\n\n${docs.issueReporting}\n`;
       stdout(json ? `${JSON.stringify({ ok: true, help: usage })}\n` : usage);
       return 0;
     }
@@ -177,9 +194,9 @@ export async function runCli(
     if (options.command === "use") {
       const origin = controlOrigin(options.target);
       if (!(await savedCredential(origin)))
-        throw new CliError("authentication", "INVALID_TOKEN", "请先登录该后台");
+        throw new CliError("authentication", "INVALID_TOKEN", messages().loginFirst);
       await selectOrigin(origin);
-      emit({ origin: origin.origin }, `已选择后台 ${origin.origin}`);
+      emit({ origin: origin.origin }, messages().originSelected(origin.origin));
       return 0;
     }
     if (options.command === "login") {
@@ -203,12 +220,8 @@ export async function runCli(
       emit(
         { origin: origin.origin, ...result },
         result.expiresAt === undefined
-          ? `已登录 ${origin.origin}`
-          : `已登录 ${origin.origin}，凭据到期时间 ${result.expiresAt}${
-              result.autoRenew === true
-                ? "。成功使用时自动续期，连续 30 天未使用后需重新运行 hoox login。"
-                : "。到期后请重新运行 hoox login。"
-            }`,
+          ? messages().loggedIn(origin.origin)
+          : messages().loggedInUntil(origin.origin, result.expiresAt, result.autoRenew === true),
       );
       return 0;
     }
@@ -229,15 +242,11 @@ export async function runCli(
           "revisionId" in request &&
           "content" in request
         )
-          throw new CliError(
-            "validation",
-            "INVALID_CONFIGURATION",
-            "validate 和 push 接收 Agent 配置 YAML。请求 JSON 请用 hoox agent create --input 或 hoox agent save --input。",
-          );
+          throw new CliError("validation", "INVALID_CONFIGURATION", messages().requestJsonNotYaml);
       }
       if (options.command === "validate" && !options.remote) {
         parseAgentConfiguration(yaml);
-        emit({ valid: true, source: "local" }, "本地结构校验通过（未联网，未校验远程引用）");
+        emit({ valid: true, source: "local" }, messages().localValid);
         return 0;
       }
     }
@@ -271,11 +280,11 @@ export async function runCli(
           throw new CliError(
             "validation",
             "INVALID_CONFIGURATION",
-            "远程配置校验失败",
+            messages().remoteInvalid,
             fieldErrors(data.errors),
           );
         if (data.valid !== true) invalidResponse();
-        emit({ valid: true, source: "remote" }, "远程校验通过，未创建或发布草稿");
+        emit({ valid: true, source: "remote" }, messages().remoteValid);
       } else {
         const definition = options.definition === undefined ? record(data.definition) : undefined;
         const revision = definition === undefined ? data : record(data.revision);
@@ -284,7 +293,7 @@ export async function runCli(
           invalidResponse();
         emit(
           { definitionId, revisionId: revision.id, status: "draft", idempotencyKey: key },
-          `Definition: ${definitionId}\nRevision: ${revision.id}\n状态：草稿（未发布）\nIdempotency-Key: ${key}`,
+          `Definition: ${definitionId}\nRevision: ${revision.id}\n${messages().draftStatus}\nIdempotency-Key: ${key}`,
         );
       }
       return 0;
@@ -294,11 +303,7 @@ export async function runCli(
       const history = record(await client.request(`/${options.target}/revisions`));
       const definition = record(history.definition);
       if (!validId(definition.currentRevisionId))
-        throw new CliError(
-          "validation",
-          "NO_PUBLISHED_REVISION",
-          "该 Definition 没有当前已发布版本，请用 --revision 显式选择草稿",
-        );
+        throw new CliError("validation", "NO_PUBLISHED_REVISION", messages().noPublishedRevision);
       revisionId = definition.currentRevisionId;
     }
     const exported = await client.request(`/${options.target}/revisions/${revisionId}/export`, {
@@ -315,11 +320,11 @@ export async function runCli(
       try {
         await write(options.output, exported);
       } catch {
-        throw new CliError("file", "WRITE_FAILED", "无法写入输出文件；文件已存在时不会覆盖");
+        throw new CliError("file", "WRITE_FAILED", messages().outputWriteFailed);
       }
       emit(
         { definitionId: options.target, revisionId, output: options.output },
-        "YAML 已写入指定文件",
+        messages().yamlWritten,
       );
     } else if (json) {
       emit({ definitionId: options.target, revisionId, yaml: exported }, "");
@@ -335,10 +340,10 @@ export async function runCli(
           ? new CliError(
               "validation",
               "INVALID_CONFIGURATION",
-              "Agent 配置文件校验失败",
+              messages().configurationInvalid,
               fieldErrors(error.errors),
             )
-          : new CliError("service", "INTERNAL_ERROR", "命令执行失败");
+          : new CliError("service", "INTERNAL_ERROR", messages().commandFailed);
     const payload = {
       ok: false,
       error: {
@@ -357,7 +362,7 @@ export async function runCli(
     else {
       const requestId = failure.details?.requestId;
       stderr(
-        `${failure.code}: ${redact(failure.message)}\n${payload.error.errors.map((item) => `${item.path}: ${item.code}: ${item.message}\n`).join("")}${requestId ? `requestId: ${redact(requestId)}\n` : ""}`,
+        `${failure.code}: ${redact(failure.message)}\n${payload.error.errors.map((item) => `${displayPath(item.path)}: ${item.code}: ${item.message}\n`).join("")}${requestId ? `requestId: ${redact(requestId)}\n` : ""}`,
       );
     }
     const issueHint = platformIssueHint(failure);
@@ -375,7 +380,7 @@ export async function runCli(
       dependencies.loadCredential?.(origin.origin) ??
       loadCliCredential(origin.origin, credentialDirectory)
     ).catch(() => {
-      throw new CliError("file", "CREDENTIAL_READ_FAILED", "无法安全读取本地凭据，请重新登录");
+      throw new CliError("file", "CREDENTIAL_READ_FAILED", messages().credentialReadFailed);
     });
   }
 
@@ -384,7 +389,7 @@ export async function runCli(
       target ??
       env.HOOX_URL ??
       (await (dependencies.loadOrigin?.() ?? loadCliOrigin(credentialDirectory)).catch(() => {
-        throw new CliError("file", "ORIGIN_READ_FAILED", "无法安全读取已选择的后台地址");
+        throw new CliError("file", "ORIGIN_READ_FAILED", messages().originReadFailed);
       }));
     return controlOrigin(value);
   }
@@ -394,11 +399,7 @@ export async function runCli(
       await (dependencies.storeOrigin?.(origin.origin) ??
         storeCliOrigin(origin.origin, credentialDirectory));
     } catch {
-      throw new CliError(
-        "file",
-        "ORIGIN_WRITE_FAILED",
-        "无法保存后台地址，请检查帐号的凭据目录权限",
-      );
+      throw new CliError("file", "ORIGIN_WRITE_FAILED", messages().originWriteFailed);
     }
   }
 
@@ -407,29 +408,32 @@ export async function runCli(
     if (rawToken) secrets.add(rawToken);
     if (token) secrets.add(token);
     if (!token || token.length > 8192 || !/^[A-Za-z0-9._~+/-]+=*$/.test(token))
-      throw new CliError(
-        "authentication",
-        "INVALID_TOKEN",
-        "请运行 hoox login，或通过 HOOX_TOKEN 或 --token-file 提供有效的后台凭据",
-      );
+      throw new CliError("authentication", "INVALID_TOKEN", messages().missingToken);
     return token;
   }
 }
 
 /** --wait 被中断时先给出续查命令，再按原信号退出。中断的只是轮询，后台任务继续执行。 */
 function announceInterrupt(resume: string, stderr: (text: string) => void) {
+  // 信号回调不在本次调用的语言上下文里，提示语提前生成。
+  const notice = messages().interrupted(resume);
   const signals = ["SIGINT", "SIGTERM"] as const;
   const release = () => {
     for (const signal of signals) process.off(signal, interrupted);
   };
   const interrupted = (signal: NodeJS.Signals) => {
     release();
-    stderr(`已中断等待，任务不受影响，仍在后台执行。继续查看：${resume}\n`);
+    stderr(`${notice}\n`);
     // 写完提示再重新发出信号，退出状态与未拦截时一致。
     process.stderr.write("", () => process.kill(process.pid, signal));
   };
   for (const signal of signals) process.on(signal, interrupted);
   return release;
+}
+
+/** 客户端补的占位路径只在文本输出里换成当前语言。 */
+function displayPath(path: string) {
+  return path === otherFieldsPath ? messages().configurationPath : path;
 }
 
 async function readStdin(input: AsyncIterable<Uint8Array>): Promise<string> {
@@ -438,7 +442,7 @@ async function readStdin(input: AsyncIterable<Uint8Array>): Promise<string> {
   for await (const chunk of input) {
     bytes += chunk.byteLength;
     if (bytes > 8192)
-      throw new CliError("authentication", "INVALID_TOKEN", "请输入有效的后台访问令牌");
+      throw new CliError("authentication", "INVALID_TOKEN", messages().enterValidToken);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8").trim();
@@ -452,10 +456,6 @@ async function readFile(
   try {
     return await read(path, limit);
   } catch {
-    throw new CliError(
-      "file",
-      "READ_FAILED",
-      "无法读取文件：请确认文件存在、是 UTF-8 普通文件且未超出大小限制",
-    );
+    throw new CliError("file", "READ_FAILED", messages().readFailed);
   }
 }

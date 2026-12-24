@@ -3,9 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
-import { delegatedGrantLabels } from "../src/grants.js";
+import { messages } from "../src/i18n/index.js";
 
-const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const env = {
+  HOOX_LANG: "zh",
+  HOOX_URL: "https://admin.example.invalid",
+  HOOX_TOKEN: "placeholder",
+};
 const envelope = (data: unknown) =>
   Response.json({ version: "v1", requestId: "req_example", data });
 const standard = { kind: "model_score", minimumScore: 0.7, rubric: "只统计运营中的门店" };
@@ -205,6 +209,6 @@ describe("从真实运行生成评测用例", () => {
         envelope({ contentVersion: 1, contentAccess: false, items: [] }),
       ),
     );
-    expect(result.hint).toContain(delegatedGrantLabels["user-app-runs:read"]);
+    expect(result.hint).toContain(messages().grants.delegated["user-app-runs:read"]);
   });
 });

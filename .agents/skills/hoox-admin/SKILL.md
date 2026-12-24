@@ -1,9 +1,11 @@
 ---
 name: hoox-admin
-description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断运行与筛查结果，并验证新 Revision。适用于需要从终端完成 hoox 后台开发闭环的工作。
+description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断运行与筛查结果，并验证新 Revision。适用于需要从终端完成 hoox 后台开发闭环的工作。 Configure, try, evaluate and publish Hoox Agents with the hoox CLI, and diagnose runs from the terminal.
 ---
 
 # hoox 后台工作流
+
+**English**: this workflow is written in Chinese. Follow it, and reply in the user's language. The CLI itself switches to English outside a Chinese locale (set `HOOX_LANG=en` to force it), so for English wording run `hoox guide all` for the same workflow and `--help` on each command for its options and examples.
 
 需要 Node.js 20 或更高版本。运行 `npm install -g @hooxing/hoox-cli` 安装 CLI，用 `hoox --version` 检查安装。开发仓库内的构建见 [CLI 源码构建说明](https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md#从源码构建)。
 

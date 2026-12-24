@@ -409,6 +409,10 @@ export function parseApiProcessEnvironment(
   const trustedOrigins = Object.freeze(
     configuredTrustedOrigins.map((value) => new URL(value).origin),
   );
+  const developmentPublicOrigin =
+    parsed.values.API_PUBLIC_ORIGIN === undefined
+      ? undefined
+      : new URL(parsed.values.API_PUBLIC_ORIGIN).origin;
   return Object.freeze({
     runtimeEnvironment: parsed.runtimeEnvironment,
     databaseUrl: productionDatabase?.connectionString ?? configuredDatabaseUrl,
@@ -429,6 +433,8 @@ export function parseApiProcessEnvironment(
       baseURL:
         production?.publicOrigin ??
         configuredDemoPublicOrigin ??
+        // 经反向代理自托管时，会话 Cookie 的 Secure 属性和回调地址由这里决定，不读转发头。
+        developmentPublicOrigin ??
         `http://${listenHost === "0.0.0.0" || listenHost === "::" ? "127.0.0.1" : listenHost}:${listenPort}`,
       trustedOrigins,
     }),

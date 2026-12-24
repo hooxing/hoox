@@ -207,7 +207,11 @@ describe("运行记录列表", () => {
     });
     await act(async () => button(container, "查询").click());
     await settle();
-    expect(api.listRuns).toHaveBeenLastCalledWith({ search: "导出报告" });
+    expect(api.listRuns).toHaveBeenLastCalledWith({
+      origin: "formal",
+      excludeArchived: true,
+      search: "导出报告",
+    });
 
     const status = container.querySelector<HTMLSelectElement>('select[aria-label="状态"]');
     if (status === null) throw new Error("缺少状态筛选");
@@ -217,11 +221,18 @@ describe("运行记录列表", () => {
     });
     await act(async () => button(container, "查询").click());
     await settle();
-    expect(api.listRuns).toHaveBeenLastCalledWith({ status: "failed", search: "导出报告" });
+    expect(api.listRuns).toHaveBeenLastCalledWith({
+      origin: "formal",
+      excludeArchived: true,
+      status: "failed",
+      search: "导出报告",
+    });
 
     await act(async () => button(container, "加载更多").click());
     await settle();
     expect(api.listRuns).toHaveBeenLastCalledWith({
+      origin: "formal",
+      excludeArchived: true,
       status: "failed",
       search: "导出报告",
       cursor: "cursor-1",

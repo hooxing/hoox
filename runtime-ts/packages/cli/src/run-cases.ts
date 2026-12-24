@@ -7,6 +7,7 @@ import {
 } from "@hoox/protocol";
 import type { HooxAdminClient } from "@hoox/sdk/admin";
 import { CliError } from "./errors.js";
+import { messages } from "./i18n/index.js";
 import { caseBatchLimits } from "./local-inputs.js";
 
 type DraftRequest = EvaluationRedesignRequest<"draftImportCases">["body"];
@@ -33,13 +34,13 @@ function parseItems(text: string) {
   try {
     value = JSON.parse(text);
   } catch {
-    return invalid("输入须为 JSON 对象");
+    return invalid(messages().inputNotJsonObject);
   }
   const input = object(value);
   if (!input || !Array.isArray(input.items) || input.items.length === 0)
-    return invalid("输入须为含非空 items 数组的 JSON 对象");
+    return invalid(messages().runCasesFormat);
   if (input.items.length > maximumRunCases)
-    return invalid(`一次最多处理 ${maximumRunCases} 条运行，请拆成多个文件`);
+    return invalid(messages().runCasesTooMany(maximumRunCases));
   return { input, items: input.items as unknown[] };
 }
 
@@ -76,7 +77,7 @@ function validate<Body extends object>(
     body: { ...input, items: group } as unknown as Body,
   }));
   const fields = groups.flatMap(({ start, body }) =>
-    adminCliInputErrors(operation, body).map((field) => ({
+    adminCliInputErrors(operation, body, messages().fieldWording).map((field) => ({
       ...field,
       path: field.path.replace(
         /^\/items\/(\d+)/u,
@@ -88,7 +89,7 @@ function validate<Body extends object>(
     throw new CliError(
       "validation",
       "INVALID_CONFIGURATION",
-      "输入包含不允许或无效的字段",
+      messages().inputInvalidFields,
       fields.slice(0, 30),
     );
   return groups.map(({ body }) => body);
@@ -151,9 +152,7 @@ export async function draftRunCases(client: HooxAdminClient, text: string) {
         existingCaseId === undefined ? [] : [{ tenantId, runId, caseId: existingCaseId }],
       ),
       ...(reviewerConfigured === undefined ? {} : { reviewerConfigured }),
-      ...(incomplete.length
-        ? { hint: "needsInput 里的草稿还有待补充的内容，补完或删掉那一行后再导入。" }
-        : {}),
+      ...(incomplete.length ? { hint: messages().draftsNeedInput } : {}),
     },
   };
 }
@@ -183,14 +182,8 @@ export async function importRunCases(client: HooxAdminClient, suiteId: string, t
     results.filter((item) => item.status === status).length;
   const failed = count("failed");
   const hints = [
-    ...(failed
-      ? [
-          "失败的条目处理后可以用同一文件重新执行，已加入的会跳过；附件不可用时可加 textOnly: true。",
-        ]
-      : []),
-    ...(latest?.reviewerConfigured === false
-      ? ["评测集还没有评审模型，评分断言无法判定。先用 hoox eval update 设置 reviewer。"]
-      : []),
+    ...(failed ? [messages().runCasesFailed] : []),
+    ...(latest?.reviewerConfigured === false ? [messages().suiteReviewerMissing] : []),
   ];
   return {
     suiteId,
@@ -200,6 +193,6 @@ export async function importRunCases(client: HooxAdminClient, suiteId: string, t
     failed,
     caseIds: results.flatMap((item) => (item.status === "failed" ? [] : [item.caseId])),
     items: results,
-    ...(hints.length ? { hint: hints.join("") } : {}),
+    ...(hints.length ? { hint: hints.join(messages().hintSeparator) } : {}),
   };
 }

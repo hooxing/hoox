@@ -3689,6 +3689,7 @@ async function assertAdminControlBoundary(
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
     "admin_run_artifacts",
+    "admin_run_archived_threads",
     runScreeningGroupsView,
   ])
     if (await tableExists(client, context.schema, view))
@@ -5107,6 +5108,7 @@ async function grantAdminControlAccess(
     "admin_access_token_lifetimes",
     "admin_cli_user_app_runs",
     "admin_user_app_run_origins",
+    "admin_run_archived_threads",
   ])
     if (await tableExists(client, context.schema, view))
       await client.query(`GRANT SELECT ON ${schema}.${view} TO ${control}`);

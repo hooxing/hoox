@@ -1,5 +1,7 @@
 # 快速上手与开发指南
 
+[English: from quick start to a published agent](getting-started.en.md)
+
 本页涵盖两种本地启动方式：**一键 Quickstart**（推荐首次体验）与**手动本地开发**（适合修改源码或连接外部 PostgreSQL），以及常用开发与验证命令。架构约束见[架构概览](architecture/overview.md)，环境变量详解见[配置参考](reference/configuration.md)。
 
 ## 前置环境

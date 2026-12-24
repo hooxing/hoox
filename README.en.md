@@ -36,6 +36,18 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 > [!NOTE]
 > **Status (`v0.1.7`, `0.x`)**: Active development. Core state machines, PostgreSQL RLS multi-tenancy, and CI gates cover key boundaries, but real production validation (external IdP, capacity, DR) is still incomplete and public APIs / DB schemas may change. The live demo is not a production-readiness claim. Issues and PRs are welcome in English or Chinese; detailed docs under `docs/` are primarily in Chinese. See [project status](docs/project-status.md), [deployment & production readiness](docs/operations/production-readiness.md), and [changelog](CHANGELOG.md).
 
+## Self-host with one command
+
+Requires Docker Compose v2. Builds and starts every service on one amd64 or arm64 machine; secrets and database migrations are handled automatically:
+
+```sh
+git clone https://github.com/hooxing/hoox.git && cd hoox
+docker compose -f deploy/selfhost/docker-compose.yml up -d --build --wait
+deploy/selfhost/hoox.sh setup-token
+```
+
+Open `http://localhost:8080/admin/`, create the administrator with that setup token, configure a model and a sandbox, then chat at `http://localhost:8080/app`. Upgrades, backups and remote access: [single-machine self-hosting (ZH)](docs/operations/self-hosting.md).
+
 ## What you get today
 
 | Area | Shipped capabilities | Docs (ZH) |
@@ -59,7 +71,7 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 
 > If you need a **visual drag-and-drop workflow builder or built-in RAG**, Dify or FastGPT is more mature today. Hoox focuses on **standard Apache-2.0 white-label delivery, isolated cloud sandboxes that produce files, PostgreSQL RLS multi-tenancy, and recoverable execution**.
 
-## 3-step quick start
+## Local development: 3-step quick start
 
 **Requirements** include Git, Node.js `24.18.0`, Corepack / pnpm `10.15.1`, and Docker Compose v2. The first build and image downloads typically take **10–30 minutes** (5–15 minutes cached). To try chat, have a model API key and a Sandbox configuration ready ([E2B](https://e2b.dev/), CubeSandbox, or Tencent Cloud AGS).
 
@@ -72,6 +84,8 @@ corepack pnpm quickstart
 1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and follow the prompts to configure a model provider, model, API key and [sandbox](docs/reference/configuration.md#后台沙箱配置).
 2. Open `http://127.0.0.1:4173/app` and chat. A new instance already ships with a published default assistant.
 3. To use your own agent: choose **Agent → New agent → Import YAML** and import `examples/agents/general-work-assistant.yaml` (or start from scratch), publish it under **Publish & deliver**, then select **Set as user app agent** and confirm.
+
+Step-by-step in English: [from quick start to a published agent](docs/getting-started.en.md) (use [`general-work-assistant.en.yaml`](examples/agents/general-work-assistant.en.yaml) for an English agent) → [improve it with the CLI](docs/reference/cli.en.md) → [connect your backend through the API](docs/reference/public-api-integration.en.md).
 
 To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
 
@@ -134,10 +148,13 @@ const client = new HooxClient({ baseUrl: `${location.origin}/hoox` });
 
 Web and API sit in front of PostgreSQL 17 and S3-compatible storage; `agent-worker` drives models and reaches sandboxes/files solely through `tool-router`; `scheduler` handles sandbox cleanup/lifecycle, trace/blob GC, webhook outbox delivery, scheduled tasks, and title generation; `admin-control-api` serves the isolated control plane. See the one-page [architecture overview](docs/architecture/overview.md) (Chinese).
 
-## Documentation (Chinese)
+## Documentation
+
+Pages marked EN are in English; the rest are in Chinese.
 
 | Role | Links |
 | --- | --- |
+| **In English (EN)** | [Getting started](docs/getting-started.en.md) · [CLI loop](docs/reference/cli.en.md) · [Backend integration](docs/reference/public-api-integration.en.md) |
 | **Quick start & local dev** | [Quick start & dev guide](docs/development.md) · [Commands](docs/development.md#常用命令) · [Docs hub](docs/README.md) |
 | **Product integration** | [Public API v1](docs/reference/public-api.md) · [TypeScript SDK](docs/reference/sdk-typescript.md) · [Chat widget](docs/reference/chat-embed.md) · [Webhooks](docs/reference/webhooks.md) · [OpenAPI JSON](docs/reference/openapi/public-v1.json) |
 | **Configuration & branding** | [Configuration reference](docs/reference/configuration.md) · [Agent YAML](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) · [Branding](docs/reference/branding.md) |

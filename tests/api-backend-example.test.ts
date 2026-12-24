@@ -31,7 +31,7 @@ async function runExample(
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [join(cwd, "main.mjs")], {
       cwd,
-      env: { ...process.env, ...env },
+      env: { ...process.env, HOOX_LANG: "zh", ...env },
       timeout: 15_000,
     });
     return { exitCode: 0, stdout, stderr };
@@ -66,6 +66,13 @@ describe("examples/api-backend/main.mjs", () => {
     });
     expect(missingKey.exitCode).toBe(1);
     expect(missingKey.stderr).toContain("请安全注入 HOOX_API_KEY");
+
+    const english = await runExample(standalone.dir, {
+      HOOX_LANG: "en",
+      HOOX_API_KEY: "REPLACE_WITH_KEY",
+    });
+    expect(english.stderr).toContain("Provide HOOX_API_KEY from your secret store");
+    expect(english.stderr).not.toMatch(/\p{Script=Han}/u);
 
     // 2. HooxError 输出 code / message / retryable 且遮蔽密钥与 URL
     const secretKey = "hoox_sk_test_secret_value_never_print";

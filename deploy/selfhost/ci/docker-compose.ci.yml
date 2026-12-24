@@ -1,0 +1,31 @@
+# 仅供 CI：加一个 HTTPS 模型桩和占位沙箱配置。相对路径以 deploy/selfhost/ 为基准。
+services:
+  stub-model:
+    image: hoox:local
+    pull_policy: never
+    network_mode: service:gateway
+    command: ["node", "/ci/stub-model.mjs"]
+    environment:
+      STUB_MODEL_TLS_KEY: /certs/key.pem
+      STUB_MODEL_TLS_CERT: /certs/cert.pem
+    volumes:
+      - ./ci/stub-model.mjs:/ci/stub-model.mjs:ro
+      - ${HOOX_CI_CERTS:?required}:/certs:ro
+
+  admin-control:
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/cert.pem
+    volumes:
+      - ${HOOX_CI_CERTS:?required}:/certs:ro
+
+  # 纯文本回复不会创建沙箱；占位配置只让 Worker 具备领取资格。
+  worker:
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/cert.pem
+      SANDBOX_ENABLED_PROVIDERS: e2b
+      SANDBOX_DEFAULT_PROVIDER: e2b
+      E2B_API_KEY: ci-placeholder-not-a-key
+      E2B_DOMAIN: sandbox.invalid
+      E2B_TEMPLATE_ID: ci-placeholder
+    volumes:
+      - ${HOOX_CI_CERTS:?required}:/certs:ro

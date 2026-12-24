@@ -136,6 +136,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [112, "thread_search_steer_authors"],
   // 展示偏好新表的 RLS 与授权全部写在迁移 SQL 内。
   [113, "user_display_preferences"],
+  // 已归档对话视图的授权写在迁移 SQL 内。
+  [114, "admin_run_archived_threads"],
   // 新列只经既有受限视图读取；评测角色写入前文的授权与限制策略写在迁移 SQL 内。
   [115, "evaluation_replay_context"],
 ]);

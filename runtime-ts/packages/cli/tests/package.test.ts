@@ -23,7 +23,12 @@ describe("hoox 发布产物", () => {
       await writeFile(source, "schemaVersion: 2\n");
       const rejected = await execute(process.execPath, [executable, "validate", source, "--json"], {
         cwd: directory,
-        env: { ...process.env, HOOX_URL: "invalid", HOOX_TOKEN: "placeholder-token-never-print" },
+        env: {
+          ...process.env,
+          HOOX_LANG: "zh",
+          HOOX_URL: "invalid",
+          HOOX_TOKEN: "placeholder-token-never-print",
+        },
       }).catch((error: unknown) => error as { code: number; stdout: string; stderr: string });
       expect(rejected).toMatchObject({ code: 2, stderr: "" });
       expect(JSON.parse(rejected.stdout)).toMatchObject({

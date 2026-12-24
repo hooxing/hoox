@@ -499,7 +499,11 @@ describe("运行筛查管理后台前端", () => {
       findButton(root, "全部有问题").click();
     });
     await settle();
-    expect(mocks.runApi.listRuns).toHaveBeenLastCalledWith({ screeningCategory: "has_issue" });
+    expect(mocks.runApi.listRuns).toHaveBeenLastCalledWith({
+      origin: "formal",
+      excludeArchived: true,
+      screeningCategory: "has_issue",
+    });
 
     // 点击未筛查行的「单条筛查」
     await act(async () => {

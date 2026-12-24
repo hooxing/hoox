@@ -34,7 +34,7 @@ function fixture(overrides: CliDependencies = {}) {
   const readFile = vi.fn(async () => yaml);
   const writeFile = vi.fn(async () => undefined);
   const dependencies: CliDependencies = {
-    env: { HOOX_URL: "https://control.example.invalid", HOOX_TOKEN: token },
+    env: { HOOX_LANG: "zh", HOOX_URL: "https://control.example.invalid", HOOX_TOKEN: token },
     fetcher,
     readFile,
     writeFile,
@@ -61,7 +61,7 @@ function fixture(overrides: CliDependencies = {}) {
 
 describe("hoox 命令行", () => {
   it("validate 使用共享解析器，完全离线且不读取令牌文件或环境配置", async () => {
-    const context = fixture({ env: {} });
+    const context = fixture({ env: { HOOX_LANG: "zh" } });
     expect(await context.run(["validate", "agent.yaml", "--json", "--token-file", "unused"])).toBe(
       0,
     );
@@ -132,7 +132,7 @@ describe("hoox 命令行", () => {
   });
 
   it("帮助不要求文件、URL 或凭据", async () => {
-    const context = fixture({ env: {} });
+    const context = fixture({ env: { HOOX_LANG: "zh" } });
     expect(await context.run(["--help"])).toBe(0);
     expect(context.output.join("")).toContain("hoox push");
     expect(context.fetcher).not.toHaveBeenCalled();
@@ -160,7 +160,7 @@ describe("hoox 命令行", () => {
       },
     },
   ])("$command 的帮助包含单独的用法与可解析的输出示例", async ({ command, example }) => {
-    const context = fixture({ env: {} });
+    const context = fixture({ env: { HOOX_LANG: "zh" } });
     expect(await context.run([command, "--help", "--json"])).toBe(0);
     const helpText = String(context.result().help);
     expect(helpText).toContain(`hoox ${command} `);
@@ -373,7 +373,9 @@ describe("hoox 命令行", () => {
   });
 
   it("缺凭据退出 3；token-file 优先于环境变量且只读取一次", async () => {
-    const missing = fixture({ env: { HOOX_URL: "https://control.example.invalid" } });
+    const missing = fixture({
+      env: { HOOX_LANG: "zh", HOOX_URL: "https://control.example.invalid" },
+    });
     expect(await missing.run(["pull", "agent_example", "--json"])).toBe(3);
     expect(missing.fetcher).not.toHaveBeenCalled();
     const context = fixture({
@@ -408,7 +410,7 @@ describe("hoox 命令行", () => {
     "https://example.invalid?token=secret",
     "invalid",
   ])("拒绝不安全或不明确的后台 origin", async (url) => {
-    const context = fixture({ env: { HOOX_URL: url, HOOX_TOKEN: token } });
+    const context = fixture({ env: { HOOX_LANG: "zh", HOOX_URL: url, HOOX_TOKEN: token } });
     expect(await context.run(["push", "agent.yaml", "--json"])).toBe(1);
     expect(context.fetcher).not.toHaveBeenCalled();
     expect(context.output.join("")).not.toContain(url);

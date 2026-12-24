@@ -10,7 +10,7 @@ import {
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { Alert, Button, Dropdown, Select, Space, Tooltip } from "antd";
+import { Alert, Button, Checkbox, Dropdown, Select, Space, Tooltip } from "antd";
 import {
   createContext,
   type FormEvent,
@@ -55,7 +55,12 @@ import {
   type RunTrajectoryRecordDto,
   runStatuses,
 } from "./run-explorer-api.js";
-import { readRunFilterParams, type TimePreset } from "./run-explorer-url.js";
+import {
+  readRunFilterParams,
+  type RunViewFilters,
+  type TimePreset,
+  toRunListFilters,
+} from "./run-explorer-url.js";
 import { RunScreeningAddToSuiteModal } from "./run-screening-add-to-suite-modal.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
@@ -767,7 +772,7 @@ export function RunExplorerList({
   readonly onOpenSkills?: (() => void) | undefined;
   /** 进入页面时的网址参数，用于恢复筛选条件。 */
   readonly initialSearch?: string | undefined;
-  readonly onFiltersApplied?: ((filters: RunListFilters, range: TimePreset) => void) | undefined;
+  readonly onFiltersApplied?: ((filters: RunViewFilters, range: TimePreset) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
   const [initial] = useState(() => {
@@ -790,7 +795,8 @@ export function RunExplorerList({
     initial.fromUrl.agentDefinitionId ?? "",
   );
   const [agentRevisionId, setAgentRevisionId] = useState(initial.fromUrl.agentRevisionId ?? "");
-  const [origin, setOrigin] = useState<RunListFilters["origin"] | "">(initial.fromUrl.origin ?? "");
+  const [origin, setOrigin] = useState<RunViewFilters["origin"] | "">(initial.fromUrl.origin ?? "");
+  const [showArchived, setShowArchived] = useState(initial.fromUrl.showArchived ?? false);
   const [status, setStatus] = useState<RunStatus | "">(initial.fromUrl.status ?? "");
   const [timePreset, setTimePreset] = useState<TimePreset>(initial.range);
   const [createdFrom, setCreatedFrom] = useState(
@@ -806,7 +812,7 @@ export function RunExplorerList({
         initial.range === "custom",
     ),
   );
-  const [filters, setFilters] = useState<RunListFilters>(initial.filters);
+  const [filters, setFilters] = useState<RunViewFilters>(initial.filters);
   const [page, setPage] = useState<RunPageDto>();
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(true);
@@ -900,14 +906,19 @@ export function RunExplorerList({
   const revisionMap = useMemo(() => buildRevisionLabelMap(revisionOptions), [revisionOptions]);
 
   const load = useCallback(
-    async (next: RunListFilters, append: boolean) => {
+    async (next: RunViewFilters, append: boolean) => {
       setBusy(true);
       setError(undefined);
       try {
-        const result = await api.listRuns(next);
+        const result = await api.listRuns(toRunListFilters(next));
         setPage((current) =>
           append && current !== undefined
-            ? { ...result, items: [...current.items, ...result.items] }
+            ? {
+                ...result,
+                items: [...current.items, ...result.items],
+                // 续页不重复计算，沿用首页结论。
+                ...(current.archivedHidden ? { archivedHidden: true } : {}),
+              }
             : result,
         );
       } catch (reason) {
@@ -923,7 +934,7 @@ export function RunExplorerList({
     void load(initial.filters, false);
   }, [initial, load]);
 
-  const runQuery = (next: RunListFilters) => {
+  const runQuery = (next: RunViewFilters) => {
     setFilters(next);
     onFiltersApplied?.(next, timePreset);
     void load(next, false);
@@ -962,8 +973,9 @@ export function RunExplorerList({
         readonly screeningLabel?: RunScreeningLabel | "";
         readonly screeningStatus?: RunListFilters["screeningStatus"] | "";
         readonly screeningMetric?: RunListFilters["screeningMetric"] | "";
+        readonly showArchived?: boolean;
       },
-    ): RunListFilters => {
+    ): RunViewFilters => {
       const nextCat =
         overrides?.screeningCategory !== undefined
           ? overrides.screeningCategory
@@ -979,6 +991,7 @@ export function RunExplorerList({
         ...(agentDefinitionId.trim() ? { agentDefinitionId: agentDefinitionId.trim() } : {}),
         ...(agentRevisionId.trim() ? { agentRevisionId: agentRevisionId.trim() } : {}),
         ...(origin ? { origin } : {}),
+        ...((overrides?.showArchived ?? showArchived) ? { showArchived: true } : {}),
         ...(status === "" ? {} : { status }),
         ...timeRange,
         ...(search.trim() ? { search: search.trim() } : {}),
@@ -999,6 +1012,7 @@ export function RunExplorerList({
       screeningStatus,
       screeningMetric,
       search,
+      showArchived,
       status,
       timePreset,
     ],
@@ -1028,6 +1042,13 @@ export function RunExplorerList({
         screeningMetric: next.metric ?? screeningMetric,
       }),
     );
+  };
+
+  const applyShowArchived = (next: boolean) => {
+    const selectedTenant = settleTenant();
+    if (selectedTenant === undefined) return;
+    setShowArchived(next);
+    runQuery(buildFilters(selectedTenant, { showArchived: next }));
   };
 
   const handleScreenSingleRun = async (run: RunSummaryDto) => {
@@ -1103,6 +1124,7 @@ export function RunExplorerList({
     setCreatedFrom("");
     setCreatedTo("");
     setOrigin("");
+    setShowArchived(false);
     setTenantId("");
     setTenantQuery("");
     setTenantQueryProblem(undefined);
@@ -1241,6 +1263,14 @@ export function RunExplorerList({
               <option value="custom">{t("customRange")}</option>
             </select>
 
+            <Checkbox
+              checked={showArchived}
+              disabled={busy}
+              onChange={(event) => applyShowArchived(event.target.checked)}
+            >
+              {t("showArchived")}
+            </Checkbox>
+
             <button
               type="button"
               className="text-button run-more-toggle"
@@ -1266,10 +1296,11 @@ export function RunExplorerList({
                   aria-label={t("runSource")}
                   value={origin}
                   onChange={(event) =>
-                    setOrigin(event.target.value as RunListFilters["origin"] | "")
+                    setOrigin(event.target.value as RunViewFilters["origin"] | "")
                   }
                 >
-                  <option value="">{t("allSources")}</option>
+                  <option value="">{t("sourceFormal")}</option>
+                  <option value="all">{t("allSources")}</option>
                   <option value="normal">{t("sourceUserApp")}</option>
                   <option value="evaluation">{t("evaluations")}</option>
                   <option value="playground">Playground</option>
@@ -1513,6 +1544,13 @@ export function RunExplorerList({
           <div className="error-banner" role="alert">
             {error}
           </div>
+        )}
+
+        {page !== undefined && (filters.origin === undefined || page.archivedHidden) && (
+          <p className="screening-form-hint run-scope-hint" role="status">
+            {filters.origin === undefined && <span>{t("formalRunsOnlyHint")}</span>}
+            {page.archivedHidden && <span>{t("archivedRunsHiddenHint")}</span>}
+          </p>
         )}
 
         {page === undefined ? (

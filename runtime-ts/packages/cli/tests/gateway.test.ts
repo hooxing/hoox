@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../src/cli.js";
 
-const env = { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" };
+const env = {
+  HOOX_LANG: "zh",
+  HOOX_URL: "https://admin.example.invalid",
+  HOOX_TOKEN: "placeholder",
+};
 const envelope = (data: unknown) =>
   Response.json({ version: "v1", requestId: "req_example", data });
 const gatewayPage = (status: number) =>

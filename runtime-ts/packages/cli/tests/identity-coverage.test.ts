@@ -186,7 +186,7 @@ function responseWith(paths: readonly string[]) {
 
 /** 从总帮助里取出每条命令及其最小可解析参数。 */
 function commandArguments() {
-  return adminCommandHelp
+  return adminCommandHelp()
     .split("\n")
     .filter((line) => line.startsWith("  hoox "))
     .map((line) => {
@@ -207,7 +207,7 @@ async function output(args: string[], data: unknown) {
     text += chunk;
   };
   const code = await runCli([...args, "--json"], {
-    env: { HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" },
+    env: { HOOX_LANG: "zh", HOOX_URL: "https://admin.example.invalid", HOOX_TOKEN: "placeholder" },
     fetcher: async () => Response.json({ version: "v1", requestId: "req_example", data }),
     readFile: async () => "{}",
     stdout: collect,

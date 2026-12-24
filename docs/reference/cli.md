@@ -1,5 +1,7 @@
 # hoox 命令行
 
+[English](cli.en.md)
+
 本文面向用配置文件管理 Agent 的平台管理员与 CI 调用方，定义 `hoox` 的命令、凭据、输出和失败语义。[Agent 配置文件](agent-configuration.md)拥有 YAML 字段与后台导入导出接口的契约。
 
 ## 安装
@@ -17,6 +19,12 @@ hoox --help
 ```sh
 npx skills@1.12.2 add hooxing/hoox --skill hoox-admin --agent claude-code --agent codex
 ```
+
+### 界面语言
+
+帮助、`guide`、报错、提示和帮助里的示例有中文和英文。`HOOX_LANG` 优先，其次依次取 `LC_ALL`、`LC_MESSAGES`、`LANG`；以 `zh` 开头时用中文，其他值（含 `C`、`POSIX`）用英文。这些变量都没有设置时（常见于 Windows）按运行时的系统区域选择。
+
+语言只影响给人读的文字，包括错误的 `message`、`nextOperation`、`hint`、轨迹缺口说明和隐藏邮箱后的称呼。`--json` 的结构、字段名、错误码、字段 `path` 和退出码与语言无关。后台接口返回的字段说明和正文保持原文。
 
 ### 从源码构建
 

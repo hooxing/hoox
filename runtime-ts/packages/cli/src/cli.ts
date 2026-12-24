@@ -30,6 +30,7 @@ import { diagnoseEntryRejection, ResilientAdminClient } from "./gateway.js";
 import { guide } from "./guide.js";
 import { messages, resolveLocale, withLocale } from "./i18n/index.js";
 import { login } from "./login.js";
+import { runCaseFileMaxBytes } from "./run-cases.js";
 import type { collectTrace } from "./trace.js";
 
 export interface CliDependencies {
@@ -118,7 +119,13 @@ async function execute(
         ),
         origin,
         () => diagnoseEntryRejection(origin, token, dependencies.fetcher ?? fetch),
-        (path) => readFile(path, AGENT_CONFIGURATION_MAX_BYTES, read),
+        (path) =>
+          readFile(
+            path,
+            // 草稿文件带有供对照的对话原文，比配置文件大。
+            admin.command.runCases ? runCaseFileMaxBytes : AGENT_CONFIGURATION_MAX_BYTES,
+            read,
+          ),
         sleep,
         (total) => stderr(`${messages().plannedRuns(total)}\n`),
       ).finally(release);
@@ -127,7 +134,7 @@ async function execute(
           ? messages().privateOutputNotice
           : undefined;
       if (notice) stderr(`${notice}\n`);
-      if (admin.output !== undefined && result.download !== undefined) {
+      if (admin.output !== undefined && "download" in result && result.download !== undefined) {
         await writeCliBinaryFile(admin.output, result.download.bytes).catch(() => {
           throw outputFailure();
         });
@@ -143,9 +150,13 @@ async function execute(
         });
         const summary = {
           output: admin.output,
-          complete: trace.complete,
-          gaps: trace.gaps,
-          ...(trace.hint ? { hint: trace.hint } : {}),
+          ...("summary" in result
+            ? result.summary
+            : {
+                complete: trace.complete,
+                gaps: trace.gaps,
+                ...(trace.hint ? { hint: trace.hint } : {}),
+              }),
         };
         stdout(
           `${redact(JSON.stringify({ ok: true, ...summary, notice }, null, json ? undefined : 2))}\n`,

@@ -4,8 +4,10 @@ import {
   evaluationReviewerPrompt,
   type ModelProviderConfiguration,
   resolveModelProtocol,
+  reviewerPriorTurns,
 } from "@hoox/admin-control";
 import { ambiguousJsonFields, invokeProtocolSingleTurn } from "@hoox/pi-adapter/model-protocol";
+import type { EvaluationPriorTurn } from "@hoox/protocol";
 
 // 所有评审模型统一使用 min(maxTokens, 8192) 作为输出上限，不依赖管理员配置的 reasoning 标志。
 // 强制思考模型的推理 token 计入该上限，2048 会被思考用尽而得不到评分。上限只封顶，不改变短 JSON 的输出量。
@@ -41,6 +43,7 @@ export interface EvaluationReviewerInput {
   readonly rubric: string;
   readonly assertionIndex: number;
   readonly caseInput: string;
+  readonly priorTurns?: readonly EvaluationPriorTurn[];
   readonly evidence: EvaluationEvidence;
   readonly signal: AbortSignal;
 }
@@ -53,6 +56,7 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
   const userTurn = JSON.stringify({
     rubric: input.rubric,
     assertionIndex: input.assertionIndex,
+    ...reviewerPriorTurns(input.priorTurns),
     caseInput: input.caseInput,
     finalReply: input.evidence.finalText,
     toolNames: input.evidence.toolNames,

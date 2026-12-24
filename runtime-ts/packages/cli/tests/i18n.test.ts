@@ -152,6 +152,18 @@ describe("界面语言", () => {
     ],
     ["用例文件格式错误", ["eval", "add-cases", "suite_example", "--input", "a.jsonl"], "x", 1],
     ["输入不是 JSON", ["agent", "create", "--input", "a.json"], "x", 1],
+    [
+      "运行清单格式错误",
+      ["eval", "draft-cases", "--input", "a.json", "-o", "/tmp/hoox-i18n-absent/cases.json"],
+      '{"items":[]}',
+      1,
+    ],
+    [
+      "导入的用例字段无效",
+      ["eval", "import-runs", "suite_example", "--input", "a.json"],
+      '{"items":[{"tenantId":"tenant_example"}]}',
+      2,
+    ],
   ])("%s：英文报错，--json 除消息外与中文一致", async (_, args, file, exit) => {
     const fetcher = vi.fn<typeof fetch>();
     const results = [];

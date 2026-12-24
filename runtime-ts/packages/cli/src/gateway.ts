@@ -8,14 +8,17 @@ export const gatewayStatuses: ReadonlySet<number> = new Set([502, 503, 504]);
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
 
-// 用 POST 传查询条件、不写数据的操作。
-const readOnlyPosts: ReadonlySet<string> = new Set([
+// 重复执行不会多写数据的 POST 操作。
+const repeatablePosts: ReadonlySet<string> = new Set([
   "listRuns",
   "listUserAppRuns",
   "previewScreening",
   "previewUserAppScreening",
   "previewEvaluationBatch",
   "previewUserAppBinding",
+  "draftEvaluationImportCases",
+  // 会写入，但按来源运行去重，重复执行不会多加用例。
+  "importEvaluationRunCases",
 ]);
 
 /** read 可直接重试；keyed 由服务端按幂等键回放；write 重试可能重复写入。 */
@@ -60,7 +63,7 @@ export class ResilientAdminClient extends HooxAdminClient {
     const headers = input.headers as Record<string, string> | undefined;
     const safety: ReplaySafety =
       adminOperations[operation as keyof typeof adminOperations]?.method === "GET" ||
-      readOnlyPosts.has(operation)
+      repeatablePosts.has(operation)
         ? "read"
         : headers?.["idempotency-key"]
           ? "keyed"

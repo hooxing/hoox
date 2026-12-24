@@ -18,6 +18,7 @@ import {
   EvaluationReviewerModelSchema,
   EvaluationRunStatusSchema,
 } from "./admin-evaluation.js";
+import { RunScreeningCategorySchema, RunScreeningLabelSchema } from "./admin-run-screening.js";
 import { AgentDefinitionDtoSchema, CliAgentPublishPendingSchema } from "./agent-definition.js";
 import { ErrorEnvelopeSchema, successEnvelopeSchema } from "./envelopes.js";
 import { IdSchema, IsoTimestampSchema } from "./schemas.js";
@@ -61,8 +62,47 @@ const caseInput = {
 };
 export const EvaluationPortableCaseSchema = Type.Object(caseInput, strict);
 export type EvaluationPortableCase = Static<typeof EvaluationPortableCaseSchema>;
+export const evaluationPriorTurnLimits = { count: 10, bytes: 64 * 1024 } as const;
+export const EvaluationPriorTurnSchema = Type.Object(
+  {
+    runId: IdSchema,
+    createdAt: IsoTimestampSchema,
+    userText: Type.String({ maxLength: 65536 }),
+    // 当时没有产生回复的一轮不补写内容。
+    assistantText: Type.Optional(Type.String({ minLength: 1, maxLength: 65536 })),
+    attachmentNames: Type.Array(Type.String({ minLength: 1, maxLength: 255 }), { maxItems: 20 }),
+  },
+  strict,
+);
+export type EvaluationPriorTurn = Static<typeof EvaluationPriorTurnSchema>;
+const PriorTurns = Type.Array(EvaluationPriorTurnSchema, {
+  maxItems: evaluationPriorTurnLimits.count,
+});
+/** 导入时的筛查判断。只含分类、指标和证据位置，不含对话正文。 */
+export const EvaluationCaseJudgementSchema = Type.Object(
+  {
+    category: RunScreeningCategorySchema,
+    label: Type.Optional(RunScreeningLabelSchema),
+    source: Type.Optional(literals("decision", "rule", "manual")),
+    completed: Type.Optional(Type.Boolean()),
+    completeness: Type.Optional(Type.Number({ minimum: 0, maximum: 4 })),
+    constraints: Type.Optional(literals("followed", "history", "current", "agent")),
+    facts: Type.Optional(literals("supported", "unsupported", "conflict")),
+    betterPath: Type.Optional(literals("replace_tool", "fewer_steps", "skill", "instructions")),
+    evidence: Type.Optional(
+      Type.Object(
+        { attemptId: Type.String({ minLength: 1, maxLength: 256 }), sequence: Count },
+        strict,
+      ),
+    ),
+  },
+  strict,
+);
+export type EvaluationCaseJudgement = Static<typeof EvaluationCaseJudgementSchema>;
 const CaseContent = Type.Object(
   {
+    priorTurns: Type.Optional(PriorTurns),
+    judgement: Type.Optional(EvaluationCaseJudgementSchema),
     inputText: caseInput.inputText,
     assertions: Assertions,
     attachments: EvaluationCaseSchema.properties.attachments,
@@ -393,6 +433,148 @@ const ImportedCase = Type.Object(
     auditId: IdSchema,
     testCase: VisibleCase,
     assistantReplyReference: Type.Optional(caseInput.inputText),
+  },
+  strict,
+);
+
+export const evaluationImportBatchLimit = 20;
+const priorTurnCount = Type.Integer({
+  minimum: 0,
+  maximum: evaluationPriorTurnLimits.count,
+  description: "带上这条运行之前的几轮对话，按原文重放；只评最后一轮。",
+});
+export const EvaluationImportFailureSchema = literals(
+  "not_found",
+  "input_unavailable",
+  "input_too_long",
+  "attachments_unavailable",
+  "too_many_attachments",
+  "prior_turns_unavailable",
+  "prior_turns_too_long",
+  "assertion_invalid",
+  "placeholder_unfilled",
+  "suite_unavailable",
+  "unavailable",
+);
+export type EvaluationImportFailure = Static<typeof EvaluationImportFailureSchema>;
+/** 重放时不会出现或可能不同的内容，逐项告诉使用者。 */
+export const EvaluationReplayLimitationSchema = literals(
+  "prior_tool_calls",
+  "prior_workspace",
+  "prior_reply_missing",
+  "personal_context",
+  "steering_inputs",
+  "external_data",
+  "environment_failure",
+);
+export type EvaluationReplayLimitation = Static<typeof EvaluationReplayLimitationSchema>;
+const sourceRun = { tenantId: IdSchema, runId: IdSchema };
+const ImportDraftRequest = Type.Object(
+  {
+    items: Type.Array(
+      Type.Object(
+        {
+          ...sourceRun,
+          priorTurnCount: Type.Optional(priorTurnCount),
+          textOnly: Type.Optional(Type.Boolean()),
+        },
+        strict,
+      ),
+      { minItems: 1, maxItems: evaluationImportBatchLimit },
+    ),
+    locale: Type.Optional(literals("zh", "en")),
+    timeZone: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 100,
+        description: "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
+      }),
+    ),
+    suiteId: Type.Optional(IdSchema),
+  },
+  strict,
+);
+export const EvaluationCaseDraftSchema = Type.Object(
+  {
+    ...sourceRun,
+    status: Type.Literal("ready"),
+    threadId: IdSchema,
+    threadTitle: nullable(Type.String()),
+    runStatus: EvaluationImportPreviewSchema.properties.status,
+    createdAt: IsoTimestampSchema,
+    agentDefinitionId: nullable(IdSchema),
+    agentRevisionId: nullable(IdSchema),
+    name: caseInput.name,
+    inputText: caseInput.inputText,
+    attachments: EvaluationImportPreviewSchema.properties.attachments,
+    originalReply: Type.Optional(
+      Type.String({ maxLength: 65536, description: "只供对照，不作为评分依据。" }),
+    ),
+    judgement: Type.Optional(EvaluationCaseJudgementSchema),
+    assertions: Assertions,
+    priorTurns: PriorTurns,
+    // 省略 priorTurnCount 时按 suggestedPriorTurns 带入。
+    availablePriorTurns: Type.Integer({ minimum: 0, maximum: evaluationPriorTurnLimits.count }),
+    suggestedPriorTurns: Type.Integer({ minimum: 0, maximum: evaluationPriorTurnLimits.count }),
+    limitations: Type.Array(EvaluationReplayLimitationSchema, { uniqueItems: true }),
+    existingCaseId: Type.Optional(IdSchema),
+  },
+  strict,
+);
+export type EvaluationCaseDraft = Static<typeof EvaluationCaseDraftSchema>;
+const ImportFailed = Type.Object(
+  {
+    ...sourceRun,
+    status: Type.Literal("failed"),
+    reason: EvaluationImportFailureSchema,
+    // assertion_invalid 时指出是哪条断言、为什么不能用。
+    errors: ErrorEnvelopeSchema.properties.validationErrors,
+  },
+  strict,
+);
+const ImportDrafts = Type.Object(
+  {
+    // 只在请求指定评测集时返回；没有评审模型的评测集无法为评分断言打分。
+    reviewerConfigured: Type.Optional(Type.Boolean()),
+    items: Type.Array(Type.Union([EvaluationCaseDraftSchema, ImportFailed]), {
+      maxItems: evaluationImportBatchLimit,
+    }),
+  },
+  strict,
+);
+export const EvaluationImportCasesSchema = Type.Object(
+  {
+    items: Type.Array(
+      Type.Object(
+        {
+          ...sourceRun,
+          name: Type.Optional(caseInput.name),
+          assertions: Assertions,
+          priorTurnCount: Type.Optional(priorTurnCount),
+          textOnly: Type.Optional(Type.Boolean()),
+        },
+        strict,
+      ),
+      { minItems: 1, maxItems: evaluationImportBatchLimit },
+    ),
+  },
+  strict,
+);
+const ImportedCases = Type.Object(
+  {
+    suiteId: IdSchema,
+    contentVersion: Version,
+    reviewerConfigured: Type.Boolean(),
+    items: Type.Array(
+      Type.Union([
+        Type.Object(
+          { ...sourceRun, status: literals("added", "existing"), caseId: IdSchema },
+          strict,
+        ),
+        ImportFailed,
+      ]),
+      { maxItems: evaluationImportBatchLimit },
+    ),
   },
   strict,
 );
@@ -948,6 +1130,21 @@ export const evaluationRedesignRoutes = {
     body: ImportCase,
     status: 201,
     response: response(ImportedCase),
+  },
+  draftImportCases: {
+    method: "POST",
+    path: `${source}/drafts`,
+    body: ImportDraftRequest,
+    status: 200,
+    response: response(ImportDrafts),
+  },
+  importSourceCases: {
+    method: "POST",
+    path: `${suite}/import-cases`,
+    params: SuitePath,
+    body: EvaluationImportCasesSchema,
+    status: 200,
+    response: response(ImportedCases),
   },
   downloadAttachment: {
     method: "GET",

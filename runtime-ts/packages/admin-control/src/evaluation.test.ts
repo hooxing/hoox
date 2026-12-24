@@ -6,6 +6,7 @@ import {
   evaluateAssertion,
   evaluateCase,
   evaluationReviewerPrompt,
+  reviewerPriorTurns,
   scoreEvaluationCase,
 } from "./evaluation.js";
 
@@ -231,6 +232,62 @@ describe("评测确定性断言", () => {
       outcome: "failed",
       score: 0.42,
       assertionResults: [{ passed: false }],
+    });
+  });
+
+  it("断言自带的评分标准优先于评测集标准；两者都没有时无法判定", async () => {
+    const score = vi.fn(async (_input: Parameters<EvaluationReviewerPort["score"]>[0]) => ({
+      score: 1,
+      passed: true,
+      reason: "符合",
+    }));
+    const run = (reviewerRubric?: string) =>
+      evaluateCase({
+        testCase: {
+          id: "case_rubric",
+          name: "评分标准",
+          inputText: "输入",
+          attachments: [],
+          assertions: [
+            { kind: "model_score", minimumScore: 0.7, rubric: "本题标准" },
+            { kind: "model_score", minimumScore: 0.7 },
+          ],
+        },
+        evidence,
+        reviewer: { score },
+        reviewerModel: {
+          providerKey: "provider_test",
+          providerRevision: 1,
+          modelId: "model_test",
+        },
+        ...(reviewerRubric === undefined ? {} : { reviewerRubric }),
+      });
+    expect(await run("评测集标准")).toMatchObject({ outcome: "passed" });
+    expect(score.mock.calls.map(([input]) => input.rubric)).toEqual(["本题标准", "评测集标准"]);
+    expect(await run()).toMatchObject({
+      outcome: "unknown",
+      assertionResults: [{ passed: true }, { outcome: "unknown" }],
+    });
+  });
+
+  it("评审前文只留最近的完整轮次并写明省略数，没有前文时不加字段", () => {
+    expect(reviewerPriorTurns(undefined)).toEqual({});
+    expect(reviewerPriorTurns([])).toEqual({});
+    expect(reviewerPriorTurns([{ userText: "第一轮" }])).toEqual({
+      priorTurns: [{ user: "第一轮" }],
+    });
+    const long = "长".repeat(3_000);
+    const trimmed = reviewerPriorTurns([
+      { userText: "最早一轮", assistantText: long },
+      { userText: "第二轮", assistantText: long },
+      { userText: "最近一轮", assistantText: "好" },
+    ]);
+    expect(trimmed).toEqual({
+      priorTurns: [
+        { user: "第二轮", assistant: long },
+        { user: "最近一轮", assistant: "好" },
+      ],
+      omittedPriorTurns: 1,
     });
   });
 

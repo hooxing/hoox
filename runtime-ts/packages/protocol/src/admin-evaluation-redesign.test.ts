@@ -8,6 +8,8 @@ import {
   EvaluationPortableCaseSchema,
   EvaluationRedesignAssertionSchema,
   EvaluationRedesignErrorEnvelopeSchema,
+  evaluationImportBatchLimit,
+  evaluationPriorTurnLimits,
   evaluationRedesignRoutes as routes,
 } from "./admin-evaluation-redesign.js";
 
@@ -222,5 +224,38 @@ describe("幂等键执行校验与协议 Schema 契约", () => {
         }),
       ).toBe(expected);
     }
+  });
+
+  it("批量加入请求限制条数和前文轮数，用例正文可带前文和判断", () => {
+    const item = {
+      tenantId: "tenant_1",
+      runId: "run_1",
+      assertions: [{ kind: "model_score", minimumScore: 0.7, rubric: "标准" }],
+    };
+    const check = (body: unknown) => Value.Check(routes.importSourceCases.body, body);
+    const repeat = (count: number) => ({ items: Array.from({ length: count }, () => item) });
+    expect(check(repeat(evaluationImportBatchLimit))).toBe(true);
+    expect(check(repeat(evaluationImportBatchLimit + 1))).toBe(false);
+    expect(check(repeat(0))).toBe(false);
+    const { count } = evaluationPriorTurnLimits;
+    expect(check({ items: [{ ...item, priorTurnCount: count }] })).toBe(true);
+    expect(check({ items: [{ ...item, priorTurnCount: count + 1 }] })).toBe(false);
+    expect(check({ items: [{ ...item, reference: {} }] })).toBe(false);
+
+    const page = structuredClone(fixtures.casesVisible) as {
+      data: { items: { content: Record<string, unknown> }[] };
+    };
+    const content = page.data.items[0]?.content;
+    if (!content) throw new Error("夹具缺少用例正文");
+    content.priorTurns = [
+      {
+        runId: "run_0",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        userText: "前文",
+        attachmentNames: [],
+      },
+    ];
+    content.judgement = { category: "model", label: "constraint_ignored" };
+    expect(Value.Check(routes.listCases.response, page)).toBe(true);
   });
 });

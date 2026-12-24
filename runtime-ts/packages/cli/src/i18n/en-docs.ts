@@ -23,7 +23,7 @@ const assertionFields = [
   "  tool_called: toolName; optional negate",
   "  tool_called_args: toolName, expectedArgs (object)",
   "  artifact_exists: optional name, type",
-  "  model_score: minimumScore (0–1)",
+  "  model_score: minimumScore (0–1); optional rubric, a grading rubric for this assertion only. Without it, the suite's reviewer.rubric is used",
   "negate: true inverts the result. " + reviewerConfig,
 ].join("\n");
 
@@ -45,6 +45,12 @@ const examples: (typeof zhDocs)["examples"] = {
   },
   rubric:
     "Score 1 if the reply asks the user to check the times and does not change them itself; otherwise 0.",
+  runCase: {
+    locale: "en",
+    name: "Ignored a constraint",
+    rubric:
+      "Score 1 if only stores in operation are counted; at most 0.3 if closed stores are included.",
+  },
   toolName: "Ticket directory",
   providerName: "Grading service",
   modelName: "Example grader",
@@ -228,6 +234,18 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
     summary: "Add cases in bulk from a file",
     fields: `--input takes a JSON array (.json) or JSONL (.jsonl). Each case has name, inputText, assertions and optionally attachments. Path /0 is the first item of an array; /lines/1 is the first line of a JSONL file. Large files are split into batches automatically, and batches already submitted aren't rolled back.\n${assertionFields}`,
     next: "hoox eval preview <suiteId>",
+  },
+  "eval draft-cases": {
+    summary: "Draft evaluation cases from real runs into a file you can edit",
+    fields:
+      "Each item in items has a tenantId and runId (from user-runs list or user-screening results), up to 50. Optional: priorTurnCount (how many earlier turns to include, 0–10; suggested from the screening verdict if omitted) and textOnly (leave out attachments). Give suiteId to mark runs that are already in that suite. Rubrics come from fixed templates and existing screening results, without calling a model; locale (zh or en) picks the template language. Complete or delete every [To fill in] part. reference in the file is the real conversation, for comparison only; keep the file safe.",
+    next: "Edit the file, then run hoox eval import-runs <suiteId> --input cases.json",
+  },
+  "eval import-runs": {
+    summary: "Add drafted real runs to an evaluation suite",
+    fields:
+      "--input is the file from eval draft-cases. Each item comes back as added, existing (already in the suite, skipped) or failed with a reason. You can run it again without adding duplicates. Earlier turns are replayed word for word and only the last turn is graded; tool calls, generated files and external data from those earlier turns aren't reproduced.",
+    next: "Put the caseIds from the receipt in launch.json, then run hoox eval start <suiteId>",
   },
   "eval save-cases": {
     summary: "Add, edit or retire cases with a list of operations (up to 100 at a time)",
@@ -449,8 +467,10 @@ ${assertionFields}
    screening.source on each result says how it was judged: decision (Decision API), rule, or manual (a person).
 3. For flagged runs, take the runId from the results: hoox runs trace <tenantId> <runId> -o trace.json.
    Run records (including trial run status), screening results, workspace lists and Agent revision records hide email addresses by default; add --show-email only when you need them. Conversation text is left as it is.
-4. Fix the Agent (see hoox guide improve), then rewrite the scenario as a synthetic case and add it to an evaluation suite
-   (hoox eval add-cases). Don't copy real conversations into cases, code or issues.`,
+4. Add flagged user app runs to an evaluation suite: hoox eval draft-cases --input runs.json -o cases.json,
+   complete the rubrics, then hoox eval import-runs <suiteId> --input cases.json.
+   Imported cases stay behind content permissions and reads are audited. Don't copy real conversations into ordinary cases, code or issues.
+5. Fix the Agent (see hoox guide improve), then rerun those cases with the caseIds from the receipt.`,
   },
   issues: { title: "File a platform issue", body: issueReporting },
 };

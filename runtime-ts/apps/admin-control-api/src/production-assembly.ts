@@ -376,6 +376,7 @@ async function assembleRealService(
           rubric,
           assertionIndex,
           caseInput,
+          priorTurns,
           evidence,
           signal,
           deadline,
@@ -393,6 +394,7 @@ async function assembleRealService(
             rubric,
             assertionIndex,
             caseInput,
+            ...(priorTurns === undefined ? {} : { priorTurns }),
             evidence,
             signal,
           });

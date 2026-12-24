@@ -9,6 +9,7 @@ import {
 import type {
   AgentRevisionContentDto,
   EvaluationCaseResult,
+  EvaluationPriorTurn,
   EvaluationRedesignAssertion,
   EvaluationReviewerModel,
 } from "@hoox/protocol";
@@ -20,11 +21,13 @@ import {
   remainingEvaluationMs,
   withEvaluationDeadline,
 } from "./pg-evaluation-deadline.js";
+import { evaluationReplayColumn } from "./pg-evaluation-import.js";
 import { type Pool, TransactionCommitUnknownError, withTransaction } from "./postgres.js";
 
 type Lease = EvaluationCommand & { caseId: string };
 type ReviewSnapshot = {
   input_text: string;
+  prior_turns: EvaluationPriorTurn[] | null;
   assertions: EvaluationRedesignAssertion[];
   revision_content: AgentRevisionContentDto;
   reviewer_model: EvaluationReviewerModel | null;
@@ -122,6 +125,7 @@ export class PgEvaluationDriver {
       readonly model: EvaluationReviewerModel;
       readonly rubric: string;
       readonly caseInput: string;
+      readonly priorTurns?: readonly EvaluationPriorTurn[];
       readonly evidence: EvaluationEvidence;
       readonly signal: AbortSignal;
       readonly deadline: number;
@@ -212,7 +216,7 @@ export class PgEvaluationDriver {
       await bind(client, lease.batchId, lease.userId, lease.tenantId);
       await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
       const result = await client.query<ReviewSnapshot>(
-        `SELECT projection.assertions,projection.input_text,projection.reviewer_model,projection.reviewer_rubric,r.content AS revision_content
+        `SELECT projection.assertions,projection.input_text,${evaluationReplayColumn("projection", "prior_turns")} AS prior_turns,projection.reviewer_model,projection.reviewer_rubric,r.content AS revision_content
            FROM admin_evaluation_review_job projection
            JOIN agent_evaluation_case_jobs job USING(evaluation_run_id,case_id)
            JOIN agent_evaluation_runs b ON b.id=job.evaluation_run_id
@@ -304,9 +308,8 @@ export class PgEvaluationDriver {
         const reviewer: EvaluationReviewerPort | undefined = prepare
           ? {
               score: async (request) => {
-                if (!snapshot.reviewer_rubric || !snapshot.reviewer_model)
-                  throw new Error("review_rubric_missing");
-                const rubric = snapshot.reviewer_rubric,
+                if (!snapshot.reviewer_model) throw new Error("review_rubric_missing");
+                const rubric = request.rubric,
                   model = snapshot.reviewer_model;
                 if (!reviewWindow) {
                   const expires = performance.now() + REVIEW_TIMEOUT_MS;
@@ -325,6 +328,7 @@ export class PgEvaluationDriver {
                     model,
                     rubric,
                     caseInput: snapshot.input_text,
+                    ...(snapshot.prior_turns ? { priorTurns: snapshot.prior_turns } : {}),
                     evidence,
                     signal,
                     deadline: Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS),

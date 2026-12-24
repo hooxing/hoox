@@ -187,6 +187,44 @@ describe("Admin Control 模型评审调用", () => {
     expect(parts(first).user).not.toBe(parts(second).user);
   });
 
+  it("前文只进入最新 user turn，没有前文时请求字节不变", async () => {
+    const requests: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        requests.push(String(init?.body));
+        return response({});
+      }),
+    );
+    await callEvaluationReviewer(input);
+    await callEvaluationReviewer({ ...input, priorTurns: [] });
+    await callEvaluationReviewer({
+      ...input,
+      priorTurns: [
+        {
+          runId: "run_prior",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          userText: "只统计运营中的",
+          assistantText: "好的",
+          attachmentNames: ["清单.txt"],
+        },
+      ],
+    });
+    const [plain, empty, replayed] = requests.map(
+      (body) => JSON.parse(body) as { messages: { role: string; content: string }[] },
+    );
+    expect(requests[1]).toBe(requests[0]);
+    expect(replayed?.messages[0]).toEqual(plain?.messages[0]);
+    expect(empty?.messages).toHaveLength(2);
+    expect(replayed?.messages).toHaveLength(2);
+    const turn = JSON.parse(replayed?.messages[1]?.content ?? "{}");
+    expect(turn).toMatchObject({
+      priorTurns: [{ user: "只统计运营中的", assistant: "好的" }],
+      caseInput: "问题",
+    });
+    expect(JSON.stringify(turn)).not.toContain("run_prior");
+  });
+
   it("按 JSON 序列化后的 UTF-8 总字节数限制证据", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

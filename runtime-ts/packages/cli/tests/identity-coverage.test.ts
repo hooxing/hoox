@@ -54,6 +54,8 @@ const otherKeys = new Set([
   "batchName",
   "agentName",
   "agentDisplayName",
+  "userText",
+  "attachmentNames",
 ]);
 /** `name`、`displayName` 是否指人因接口而异，按完整路径归类。 */
 const objectNames: Readonly<Record<string, readonly string[]>> = {
@@ -82,6 +84,11 @@ const objectNames: Readonly<Record<string, readonly string[]>> = {
     "items[].content.assertions[].name",
     "items[].content.attachments[].name",
     "items[].name",
+  ],
+  draftEvaluationImportCases: [
+    "items[].name",
+    "items[].attachments[].name",
+    "items[].assertions[].name",
   ],
   getEvaluationMatrix: ["rows[].name"],
   getEvaluationBatchCase: [

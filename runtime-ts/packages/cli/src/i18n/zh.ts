@@ -50,6 +50,8 @@ export const zh = {
   caseNotObject: (index: number) => `第 ${index} 条用例须为 JSON 对象`,
   caseTooLarge: (index: number) => `第 ${index} 条用例超过单次请求大小上限，请缩短内容`,
   caseFileInvalid: "用例文件含无效字段",
+  runCasesFormat: "输入须为含非空 items 数组的 JSON 对象",
+  runCasesTooMany: (limit: number) => `一次最多处理 ${limit} 条运行，请拆成多个文件`,
   /** 接在原错误消息后。 */
   casesPartiallyAdded: (added: number, contentVersion: number) =>
     `。前 ${added} 条已添加（用例集版本 ${contentVersion}），请从第 ${added + 1} 条起另存文件后重试`,
@@ -151,6 +153,8 @@ export const zh = {
   readFailedResume: (resume: string) =>
     `只读请求重试后仍失败。后台可能持续故障，任务本身不受影响；恢复后继续等待：${resume}`,
   readFailedRetryLater: "只读请求重试后仍失败。后台可能持续故障，请稍后重新执行原命令",
+  runCasesRetryLater:
+    "重试后仍失败。已加入评测集的运行会自动跳过，后台恢复后可以直接重新执行原命令",
   withAdvice: (message: string, advice: string) => `${message}。${advice}`,
 
   // 下一步
@@ -205,6 +209,8 @@ export const zh = {
     agentContent: "模型、工具或 Skill",
     playground: "Agent 或版本",
     caseIds: "用例（caseId）",
+    suiteId: "评测集（suiteId）",
+    run: "运行",
     evaluationTargets: "Agent、版本或用例（targets、caseIds）",
     runFilter: "空间或 Agent",
     screeningScope: "空间或运行（tenantId、runIds）",
@@ -232,6 +238,15 @@ export const zh = {
   declinedHint: "已记录不发布的决定。用 hoox agent revisions 查看该草稿的 publicationDecision。",
   noEstimateHint:
     "estimate 为空表示没有可推算的历史数据：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds。",
+  caseContentHidden: (grant: string) =>
+    `这一页含有来自终端用户真实对话的用例，当前凭据不能读取正文。需要授权「${grant}」，且运行属于所管理 Agent 的用户端；其他用例可用 --query limit=1 逐条翻页读取。`,
+  draftsNeedInput: "needsInput 里的草稿还有待补充的内容，补完或删掉那一行后再导入。",
+  runCasesFailed:
+    "失败的条目按 reason 和 errors 处理后，可以用同一文件重新执行，已加入的会跳过；附件不可用时可加 textOnly: true。",
+  suiteReviewerMissing:
+    "评测集还没有评审模型，评分断言无法判定。先用 hoox eval update 设置 reviewer。",
+  /** 多条提示拼成一段时的间隔。 */
+  hintSeparator: "",
   excludedRuns: (
     listed: readonly { runId: string; origin: "playground" | "evaluation" }[],
     total: number,

@@ -18,8 +18,14 @@ import {
   type EvaluationSuiteSummary,
   evaluationRedactedImportedCaseName,
 } from "@hoox/protocol";
+import {
+  type CliCaseAccess,
+  cliCaseSourcePredicate,
+  setCliRunAccess,
+} from "./cli-user-app-run-scope.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
 import {
+  evaluationReplayColumn,
   reclaimReleasedEvaluationBlobs,
   resolveActiveEvaluationContentAccess,
   resolveEvaluationActorRole,
@@ -273,7 +279,9 @@ async function selectCases(
   actor: string,
   suiteId: string,
   input: Request<"listCases">["query"] & { caseIds?: string[]; export?: EvaluationCaseFileFormat },
+  cli?: CliCaseAccess,
 ): Promise<CaseSelection> {
+  if (cli) await setCliRunAccess(client, { kind: "user-app", tokenId: cli.tokenId });
   const { cursor, limit = 50, contentVersion, caseIds, export: format } = input;
   const page = evaluationPage(cursor, [suiteId, caseIds ?? null, format ?? null]);
   const result = await client.query<{
@@ -294,30 +302,42 @@ async function selectCases(
            FROM agent_evaluation_cases prior WHERE prior.suite_id=$1 AND prior.id=$4))
        ORDER BY c.created_at,c.id COLLATE "C" LIMIT ($5 + 1)
      ), selected AS MATERIALIZED (
-       SELECT p.* FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
+       SELECT p.*,${evaluationReplayColumn("p", "prior_turns")} AS replay_turns,
+         ${evaluationReplayColumn("p", "judgement")} AS source_judgement FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
        JOIN admin_evaluation_case_projection p ON p.id=ids.id AND p.suite_id=$1
+     ), access AS MATERIALIZED (
+       SELECT scope.allowed${
+         cli
+           ? ` AND NOT EXISTS (SELECT 1 FROM selected p WHERE p.is_imported
+             AND NOT ${cliCaseSourcePredicate("$9", "p.source_tenant_id", "p.source_run_id")})`
+           : ""
+} AS allowed FROM scope
      ), audited AS (
        INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
-       SELECT 'eval_audit_' || gen_random_uuid()::text,$2,p.source_tenant_id,p.source_run_id,
+       SELECT 'eval_audit_' || gen_random_uuid()::text,$2,p.source_tenant_id,replayed.run_id,
            jsonb_build_object('reason',CASE WHEN $7::text IS NULL THEN '评测正文读取' ELSE '评测用例导出' END,
              'suiteId',$1::text,'caseId',p.id,'threadId',p.source_thread_id,'importAuditId',p.import_audit_id),1
-       FROM selected p CROSS JOIN scope WHERE scope.allowed AND p.is_imported AND p.import_audit_id IS NOT NULL
+       FROM selected p CROSS JOIN access CROSS JOIN LATERAL (SELECT p.source_run_id AS run_id UNION ALL
+         SELECT turn->>'runId' FROM jsonb_array_elements(COALESCE(p.replay_turns,'[]'::jsonb)) turn) replayed
+       WHERE access.allowed AND p.is_imported AND p.import_audit_id IS NOT NULL
        RETURNING tenant_id,run_id,query_summary
-     ) SELECT scope.content_version AS version,scope.allowed,(SELECT count(*)>$5 FROM picked) AS has_more,
+     ) SELECT scope.content_version AS version,access.allowed,(SELECT count(*)>$5 FROM picked) AS has_more,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'imported',p.is_imported,
          'name',CASE WHEN disclosed.ok THEN p.name ELSE $8 END,
-         'content',CASE WHEN scope.allowed AND disclosed.ok THEN jsonb_build_object(
+         'content',CASE WHEN access.allowed AND disclosed.ok THEN jsonb_build_object(
            'inputText',p.input_text,'assertions',p.assertions,'attachments',p.attachments
          ) || CASE WHEN p.is_imported THEN jsonb_build_object('source',jsonb_build_object(
            'origin',p.source_origin,'tenantId',p.source_tenant_id,'threadId',p.source_thread_id,'runId',p.source_run_id,
            'importedAt',to_char(p.imported_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
            'importedByUserId',p.imported_by_user_id,'importAuditId',p.import_audit_id
-         )) ELSE '{}'::jsonb END END) ORDER BY p.created_at,p.id COLLATE "C")
+         )) ELSE '{}'::jsonb END
+           || CASE WHEN p.replay_turns IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('priorTurns',p.replay_turns) END
+           || CASE WHEN p.source_judgement IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('judgement',p.source_judgement) END END) ORDER BY p.created_at,p.id COLLATE "C")
        FROM selected p CROSS JOIN LATERAL (SELECT NOT p.is_imported OR EXISTS (
          SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
            AND a.query_summary->>'suiteId'=p.suite_id AND a.query_summary->>'caseId'=p.id
            AND a.query_summary->>'threadId'=p.source_thread_id AND a.query_summary->>'importAuditId'=p.import_audit_id
-       ) AS ok) disclosed),'[]'::jsonb) AS cases FROM scope`,
+       ) AS ok) disclosed),'[]'::jsonb) AS cases FROM scope CROSS JOIN access`,
     [
       suiteId,
       actor,
@@ -327,6 +347,7 @@ async function selectCases(
       caseIds ?? null,
       format ?? null,
       evaluationRedactedImportedCaseName,
+      ...(cli ? [cli.workspaceId] : []),
     ],
   );
   const row = result.rows[0];
@@ -500,10 +521,11 @@ export class PgIndependentEvaluationSuites {
     actor: string,
     suiteId: string,
     query: Request<"listCases">["query"],
+    cli?: CliCaseAccess,
   ): Promise<EvaluationData<"listCases">> {
     return withTransaction(this.pool, async (client) => {
       await requireEvaluationRole(client, actor);
-      const page = await selectCases(client, actor, suiteId, query);
+      const page = await selectCases(client, actor, suiteId, query, cli);
       const fields = {
         contentVersion: page.version,
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),

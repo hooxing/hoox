@@ -2148,6 +2148,8 @@ describe("仅提供独立评测路由", () => {
       listImportThreadTurns: vi.fn(),
       previewImportSourceRun: vi.fn(),
       importIndependentCase: vi.fn(),
+      draftImportCases: vi.fn(),
+      importRunCases: vi.fn(),
       readProtectedAttachmentContent: vi.fn(),
       previewBatch: vi.fn(),
       launchBatches: vi.fn(),

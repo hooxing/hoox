@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentRevisionDto } from "@hoox/protocol";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { chooseLanguage, chooseTheme } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
 
@@ -495,8 +496,8 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await expect(page.getByRole("button", { name: "保存新草稿" })).toHaveCount(1);
   await saveScreenshot(page, info, "admin-trim-1b-edit-zh-light.png");
   await page.locator(".agent-save-dock button").first().click();
-  await page.locator(".ui-language-switch").getByRole("button", { name: "EN" }).click();
-  await page.locator(".platform-theme-toggle").selectOption("dark");
+  await chooseLanguage(page, "English");
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByText("Basics", { exact: true })).toBeVisible();
   await saveScreenshot(page, info, "admin-trim-1a-summary-en-dark.png", false);

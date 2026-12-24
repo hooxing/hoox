@@ -682,8 +682,7 @@
   line-height: 1.55;
 }
 
-html body select:not([multiple]):not([size]),
-html body select.platform-theme-toggle:hover {
+html body select:not([multiple]):not([size]) {
   appearance: none;
   padding-inline-end: 38px;
   background-image: url("./chevron-down.svg");

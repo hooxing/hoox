@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import copy from "./src/landing/copy.json" with { type: "json" };
 import { applySiteOrigin } from "./landing-metadata.mjs";
+import copy from "./src/landing/copy.json" with { type: "json" };
 
 const bodySlot = "<!-- hoox:landing -->";
 
@@ -14,7 +14,14 @@ function escapeHtml(value) {
 }
 
 export function renderLandingBody(locale, { privacyUrl, termsUrl } = {}) {
-  const body = readFileSync(join(import.meta.dirname, "src/landing/body.html"), "utf8");
+  const source = readFileSync(join(import.meta.dirname, "src/landing/body.html"), "utf8");
+  const body =
+    locale === "en"
+      ? source.replaceAll(
+          '<span class="landing-language-current">中文</span>',
+          '<span class="landing-language-current">English</span>',
+        )
+      : source;
   const markup =
     locale === "en"
       ? body.replace(/(<[^>]+>)|([^<]+)/gu, (_match, tag, content) => {
@@ -24,14 +31,9 @@ export function renderLandingBody(locale, { privacyUrl, termsUrl } = {}) {
                 /(aria-label|data-preview-title|title|alt)="([^"]+)"/gu,
                 (_attr, name, value) => `${name}="${escapeHtml(copy[value] ?? value)}"`,
               )
-              .replace(
-                'lang="zh-CN" title="中文" aria-pressed="true"',
-                'lang="zh-CN" title="中文" aria-pressed="false"',
-              )
-              .replace(
-                'lang="en" title="English" aria-pressed="false"',
-                'lang="en" title="English" aria-pressed="true"',
-              );
+              .replace('lang="zh-CN" aria-checked="true"', 'lang="zh-CN" aria-checked="false"')
+              .replace('lang="en" aria-checked="false"', 'lang="en" aria-checked="true"')
+              .replace('aria-label="语言：中文"', 'aria-label="Language: English"');
           }
           const key = content.trim().replace(/\s+/gu, " ");
           return Object.hasOwn(copy, key)

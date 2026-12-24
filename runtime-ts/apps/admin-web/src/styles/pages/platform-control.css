@@ -984,9 +984,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.installation-topbar > .ui-language-switch {
-  flex: 0 0 auto;
-}
 .installation-topbar--end {
   justify-content: flex-end;
   margin-bottom: var(--space-4);

@@ -541,24 +541,25 @@ type Schema_4b820dbf1ae8abdc = {
   requestId: string;
   data: { items: Array<Schema_de153c83a5d8b018>; nextCursor?: string };
 };
-type Schema_48fcb0e50c4665d5 = {
+type Schema_f0293b8714104824 = {
   version: "v1";
   requestId: string;
   data: {
     reviewerConfigured?: boolean;
-    items: Array<Schema_5f7428d500bf125e | Schema_cc82b97576b73807>;
+    items: Array<Schema_5f7428d500bf125e | Schema_67353f68b120e2a6>;
   };
 };
-type Schema_230be7a02b3f4d77 = {
+type Schema_a7f9ba3306365b44 = {
   items: Array<Schema_6ca48faeb6d569f5>;
   locale?: "zh" | "en";
+  timeZone?: string;
   suiteId?: string;
 };
-type Schema_c56c77dc1e909247 = {
+type Schema_f13c2107ec2de7df = {
   suiteId: string;
   contentVersion: number;
   reviewerConfigured: boolean;
-  items: Array<Schema_6e000ecdfb2d6157 | Schema_cc82b97576b73807>;
+  items: Array<Schema_6e000ecdfb2d6157 | Schema_67353f68b120e2a6>;
 };
 type Schema_60bcf17683dcb39c = {
   tenantId: string;
@@ -1084,11 +1085,12 @@ type Schema_5f7428d500bf125e = {
   limitations: Array<Schema_b2b6f8c8f39a7102>;
   existingCaseId?: string;
 };
-type Schema_cc82b97576b73807 = {
+type Schema_67353f68b120e2a6 = {
   tenantId: string;
   runId: string;
   status: "failed";
-  reason: Schema_32cb5edf835ca5f9;
+  reason: Schema_63859defd60a4d22;
+  errors?: Array<{ path: string; code: string; message: string }>;
 };
 type Schema_6ca48faeb6d569f5 = {
   tenantId: string;
@@ -1322,7 +1324,7 @@ type Schema_b2b6f8c8f39a7102 =
   | "steering_inputs"
   | "external_data"
   | "environment_failure";
-type Schema_32cb5edf835ca5f9 =
+type Schema_63859defd60a4d22 =
   | "not_found"
   | "input_unavailable"
   | "input_too_long"
@@ -1332,6 +1334,7 @@ type Schema_32cb5edf835ca5f9 =
   | "prior_turns_too_long"
   | "assertion_invalid"
   | "placeholder_unfilled"
+  | "suite_unavailable"
   | "unavailable";
 type Schema_d648eb24d2bf59a9 = {
   kind: "tool_called_args";
@@ -2044,16 +2047,16 @@ export interface Operations {
   draftEvaluationImportCases: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_230be7a02b3f4d77;
+    body: Schema_a7f9ba3306365b44;
     query: Record<string, never>;
-    response: Schema_48fcb0e50c4665d5;
+    response: Schema_f0293b8714104824;
   };
   importEvaluationRunCases: {
     path: { suiteId: string };
     headers: Record<string, never>;
     body: { items: Array<Schema_60bcf17683dcb39c> };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_c56c77dc1e909247 };
+    response: { version: "v1"; requestId: string; data: Schema_f13c2107ec2de7df };
   };
   previewScreening: {
     path: Record<string, never>;

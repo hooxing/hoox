@@ -453,6 +453,7 @@ export const EvaluationImportFailureSchema = literals(
   "prior_turns_too_long",
   "assertion_invalid",
   "placeholder_unfilled",
+  "suite_unavailable",
   "unavailable",
 );
 export type EvaluationImportFailure = Static<typeof EvaluationImportFailureSchema>;
@@ -482,6 +483,13 @@ const ImportDraftRequest = Type.Object(
       { minItems: 1, maxItems: evaluationImportBatchLimit },
     ),
     locale: Type.Optional(literals("zh", "en")),
+    timeZone: Type.Optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 100,
+        description: "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
+      }),
+    ),
     suiteId: Type.Optional(IdSchema),
   },
   strict,
@@ -515,7 +523,13 @@ export const EvaluationCaseDraftSchema = Type.Object(
 );
 export type EvaluationCaseDraft = Static<typeof EvaluationCaseDraftSchema>;
 const ImportFailed = Type.Object(
-  { ...sourceRun, status: Type.Literal("failed"), reason: EvaluationImportFailureSchema },
+  {
+    ...sourceRun,
+    status: Type.Literal("failed"),
+    reason: EvaluationImportFailureSchema,
+    // assertion_invalid 时指出是哪条断言、为什么不能用。
+    errors: ErrorEnvelopeSchema.properties.validationErrors,
+  },
   strict,
 );
 const ImportDrafts = Type.Object(

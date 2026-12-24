@@ -118,7 +118,13 @@ function editable(draft: EvaluationCaseDraft) {
 
 export async function draftRunCases(client: HooxAdminClient, text: string) {
   const { input, items } = parseItems(text);
-  const bodies = validate<DraftRequest>("draftEvaluationImportCases", input, items);
+  // 名称里的运行时间按本机时区显示，与用户在后台看到的一致。
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const bodies = validate<DraftRequest>(
+    "draftEvaluationImportCases",
+    { timeZone, ...input },
+    items,
+  );
   const results: DraftResult["items"] = [];
   let reviewerConfigured: boolean | undefined;
   for (const body of bodies) {

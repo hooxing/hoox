@@ -618,7 +618,7 @@ export async function loadAuditedTurnForImport(
 ): Promise<
   | {
       readonly auditId: string;
-      readonly run: RunDirectoryRow;
+      readonly run: RunDirectoryRow & { readonly agent_display_name: string | null };
       readonly origin: EvaluationCaseSourceOrigin;
       readonly cleanInputText: string;
       readonly attachments: readonly ImportAttachmentRow[];
@@ -639,10 +639,12 @@ export async function loadAuditedTurnForImport(
     readonly agent_revision_id: string | null;
     readonly origin: string | null;
     readonly latest_attempt_id: string | null;
+    readonly agent_display_name: string | null;
     readonly tool_calls: string;
   }>(
     `SELECT tenant_id, run_id, thread_id, thread_title, status, created_at,
-            agent_definition_id, agent_revision_id, origin, latest_attempt_id, tool_calls::text
+            agent_definition_id, agent_revision_id, origin, latest_attempt_id,
+            agent_display_name, tool_calls::text
        FROM admin_run_directory
       WHERE tenant_id = $1 AND run_id = $2
         ${cliRunAccessPredicate(input.cliRunAccess, "admin_run_directory.tenant_id", "admin_run_directory.run_id")}`,
@@ -677,7 +679,7 @@ export async function loadAuditedTurnForImport(
     [input.tenantId, input.runId],
   );
   const inputText = contentResult.rows[0]?.input_text;
-  const run: RunDirectoryRow = { ...metadata, user_input: inputText ?? null };
+  const run = { ...metadata, user_input: inputText ?? null };
   if (inputText === undefined) {
     throw new EvaluationImportItemError(
       "input_unavailable",
@@ -968,12 +970,18 @@ export async function importCaseFromRealRun(
     return { valid: !!row || !!legacy?.suiteName?.trim(), exists: !!row };
   };
   const includeAssistantReply = input.includeAssistantReply ?? false;
+  // 批量导入不返回原回复，但草稿文件里有；断言可能抄自原回复时仍要读出来核对。
+  const checksReply =
+    includeAssistantReply ||
+    (independent?.skipExisting === true &&
+      (input.assertions?.some((item) => item.kind === "text_contains" && !item.negate) ?? false));
   const caseId = legacy?.caseId ?? `eval_case_${randomUUID()}`;
   let loaded: LoadedImportTurn | undefined;
   let priorTurns: EvaluationPriorTurn[] = [];
   let judgement: EvaluationCaseJudgement | undefined;
   let plannedCopies: PreparedProtectedAttachmentCopy[] = [];
   let definitionAndSuiteValid = false;
+  let rejected: EvaluationRedesignError | undefined;
 
   try {
     const firstPhase = await withTransaction(pool, async (client) => {
@@ -998,7 +1006,7 @@ export async function importCaseFromRealRun(
       const turn = await loadAuditedTurnForImport(client, {
         ...scope,
         runId: input.runId,
-        includeAssistantReply,
+        includeAssistantReply: checksReply,
       });
       if (turn === undefined) {
         return {
@@ -1012,19 +1020,24 @@ export async function importCaseFromRealRun(
         if (existing !== undefined) throw new EvaluationCaseAlreadyImported(existing);
       }
       judgement = await loadImportJudgement(client, input.tenantId, input.runId);
-      if (includeAssistantReply && judgementHasIssue(judgement)) {
+      if (checksReply && judgementHasIssue(judgement)) {
         const reply = turn.assistantReply ?? "";
-        if (
-          input.assertions === undefined ||
-          input.assertions.some(
-            (item) => item.kind === "text_contains" && !item.negate && reply.includes(item.value),
-          )
-        )
-          throw evaluationFieldError(
-            "/assertions",
+        const index = input.assertions?.findIndex(
+          (item) => item.kind === "text_contains" && !item.negate && reply.includes(item.value),
+        );
+        if (index !== -1) {
+          // 拒绝结果取决于原回复，事务须正常提交以保留读取审计，提交后再抛出。
+          rejected = evaluationFieldError(
+            index === undefined ? "/assertions" : `/assertions/${index}`,
             "ORIGINAL_REPLY_NOT_ALLOWED",
             "筛查判断这条回复有问题，不能把原回复当作通过标准",
           );
+          return {
+            valid: true as const,
+            loaded: undefined,
+            copies: [] as PreparedProtectedAttachmentCopy[],
+          };
+        }
       }
       const priorRunIds =
         priorTurnCount === 0
@@ -1125,6 +1138,7 @@ export async function importCaseFromRealRun(
       throw error;
     throw mapPersistenceError(error, "准备导入真实对话评测用例");
   }
+  if (rejected !== undefined) throw rejected;
   if (!definitionAndSuiteValid || loaded === undefined) return undefined;
 
   // 绝不从正文、Thread 标题或源 Run ID 派生默认名称，防止高权限正文字段泄露给低权限角色。

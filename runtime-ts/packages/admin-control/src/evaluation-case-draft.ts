@@ -342,12 +342,38 @@ function renderRubric(template: RubricTemplate, locale: EvaluationDraftLocale): 
   return lines.join("\n");
 }
 
-/** 名称会显示给没有正文权限的人，只能来自固定文字，不得取自对话正文。 */
+/** 名称会显示给没有正文权限的人，只用问题类型、Agent 名和运行时间区分，不得取自对话正文。 */
+export function evaluationDraftName(
+  title: string,
+  run: { readonly agentName?: string | undefined; readonly createdAt: Date },
+  options: { readonly locale: EvaluationDraftLocale; readonly timeZone: string },
+): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: options.timeZone,
+    month: options.locale === "zh" ? "numeric" : "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(run.createdAt);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  const date = [part("month"), part("day")].join(options.locale === "zh" ? "/" : " ");
+  // 按字符截断，避免切开代理对；余下部分远小于名称上限。
+  const agentName = Array.from(run.agentName?.trim() ?? "")
+    .slice(0, 60)
+    .join("");
+  return [title, agentName, `${date} ${part("hour")}:${part("minute")}`]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function draftEvaluationCase(
   judgement: EvaluationCaseJudgement | undefined,
   locale: EvaluationDraftLocale = "zh",
 ): {
-  readonly name: string;
+  /** 问题类型；完整名称由 evaluationDraftName 组成。 */
+  readonly title: string;
   readonly assertions: EvaluationRedesignAssertion[];
   readonly suggestedPriorTurns: number;
 } {
@@ -358,7 +384,7 @@ export function draftEvaluationCase(
       judgement?.category === "context_memory" ||
       judgement?.label === "lost_conversation_state");
   return {
-    name: template.title,
+    title: template.title,
     assertions: [{ kind: "model_score", minimumScore, rubric: renderRubric(template, locale) }],
     suggestedPriorTurns: needsHistory ? suggestedHistoryTurns : 0,
   };

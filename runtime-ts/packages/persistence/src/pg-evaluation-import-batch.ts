@@ -3,6 +3,8 @@ import {
   type CliRunAccess,
   draftEvaluationCase,
   EvaluationRedesignError,
+  evaluationDraftName,
+  evaluationFieldError,
   evaluationReplayLimitations,
   hasUnfilledPlaceholder,
   validateEvaluationPatterns,
@@ -31,15 +33,39 @@ import {
   toPriorTurn,
 } from "./pg-evaluation-import.js";
 import type { EvaluationData } from "./pg-evaluation-suites.js";
+import { DEFAULT_HISTORY_DIRECTORY_TIME_ZONE } from "./pg-personal-history.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 import { pgTimestamp } from "./row-mappers.js";
 
 type DraftRequest = EvaluationRedesignRequest<"draftImportCases">["body"];
 type ImportRequest = EvaluationRedesignRequest<"importSourceCases">["body"];
+type ImportItem = EvaluationData<"importSourceCases">["items"][number];
 type SourceRun = { readonly tenantId: string; readonly runId: string };
 
 function failed({ tenantId, runId }: SourceRun, reason: EvaluationImportFailure) {
   return { tenantId, runId, status: "failed" as const, reason };
+}
+
+/** 断言问题重试不会成功，要指出具体断言；评测集中途归档时，前面已提交的题仍逐条报告。 */
+function importFailure(source: SourceRun, error: unknown): ImportItem {
+  if (!(error instanceof EvaluationRedesignError)) return failed(source, itemFailure(error));
+  if (error.code === "INVALID_REQUEST" || error.code === "PAYLOAD_TOO_LARGE")
+    return {
+      ...failed(source, "assertion_invalid"),
+      ...(error.validationErrors === undefined ? {} : { errors: error.validationErrors }),
+    };
+  if (error.code === "CONFLICT" || error.code === "NOT_FOUND")
+    return failed(source, "suite_unavailable");
+  throw error;
+}
+
+function requireTimeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return timeZone;
+  } catch {
+    throw evaluationFieldError("/timeZone", "INVALID_VALUE", "须为有效的 IANA 时区");
+  }
 }
 
 /** 只把单条运行自身的问题转成逐条结果；撤权和未预期错误仍使整个请求失败。 */
@@ -72,7 +98,7 @@ async function draftRunCase(
   client: PoolClient,
   actorUserId: string,
   item: DraftRequest["items"][number],
-  request: DraftRequest,
+  request: DraftRequest & { readonly timeZone: string },
   cliRunAccess: CliRunAccess | undefined,
 ): Promise<EvaluationCaseDraft | undefined> {
   await requireActiveEvaluationAdmin(client, actorUserId);
@@ -128,7 +154,14 @@ async function draftRunCase(
     createdAt: pgTimestamp(turn.run.created_at),
     agentDefinitionId: turn.run.agent_definition_id,
     agentRevisionId: turn.run.agent_revision_id,
-    name: draft.name,
+    name: evaluationDraftName(
+      draft.title,
+      {
+        agentName: turn.run.agent_display_name ?? undefined,
+        createdAt: new Date(turn.run.created_at),
+      },
+      { locale: request.locale ?? "zh", timeZone: request.timeZone },
+    ),
     inputText: turn.cleanInputText,
     attachments: turn.attachments.map((row) => ({
       resourceId: row.resource_id,
@@ -161,6 +194,7 @@ export async function draftRunCases(
   cliRunAccess?: CliRunAccess,
 ): Promise<EvaluationData<"draftImportCases">> {
   const { suiteId } = request;
+  const timeZone = requireTimeZone(request.timeZone ?? DEFAULT_HISTORY_DIRECTORY_TIME_ZONE);
   const suite =
     suiteId === undefined
       ? undefined
@@ -169,7 +203,7 @@ export async function draftRunCases(
   for (const item of request.items) {
     try {
       const draft = await withTransaction(pool, (client) =>
-        draftRunCase(client, actorUserId, item, request, cliRunAccess),
+        draftRunCase(client, actorUserId, item, { ...request, timeZone }, cliRunAccess),
       ).catch((error: unknown) => {
         throw mapPersistenceError(error, "起草真实对话评测用例");
       });
@@ -191,15 +225,14 @@ async function importRunCase(
   suiteId: string,
   item: ImportRequest["items"][number],
   cliRunAccess: CliRunAccess | undefined,
-): Promise<EvaluationData<"importSourceCases">["items"][number]> {
+): Promise<ImportItem> {
   const { tenantId, runId, name, assertions, priorTurnCount, textOnly } = item;
   if (hasUnfilledPlaceholder(assertions)) return failed(item, "placeholder_unfilled");
   try {
     assertEvaluationArguments({ assertions });
     validateEvaluationPatterns(assertions, "/assertions");
   } catch (error) {
-    if (error instanceof EvaluationRedesignError) return failed(item, "assertion_invalid");
-    throw error;
+    return importFailure(item, error);
   }
   try {
     const imported = await importCaseFromRealRun(pool, proxy, actorUserId, undefined, suiteId, {
@@ -217,9 +250,7 @@ async function importRunCase(
   } catch (error) {
     if (error instanceof EvaluationCaseAlreadyImported)
       return { tenantId, runId, status: "existing", caseId: error.caseId };
-    // 导入途中评测集被归档：前面的题已经提交，逐条报告，不能让整个请求看起来都没成功。
-    if (error instanceof EvaluationRedesignError) return failed(item, "unavailable");
-    return failed(item, itemFailure(error));
+    return importFailure(item, error);
   }
 }
 

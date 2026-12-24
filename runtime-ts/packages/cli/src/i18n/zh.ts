@@ -242,7 +242,7 @@ export const zh = {
     `这一页含有来自终端用户真实对话的用例，当前凭据不能读取正文。需要授权「${grant}」，且运行属于所管理 Agent 的用户端；其他用例可用 --query limit=1 逐条翻页读取。`,
   draftsNeedInput: "needsInput 里的草稿还有待补充的内容，补完或删掉那一行后再导入。",
   runCasesFailed:
-    "失败的条目处理后可以用同一文件重新执行，已加入的会跳过；附件不可用时可加 textOnly: true。",
+    "失败的条目按 reason 和 errors 处理后，可以用同一文件重新执行，已加入的会跳过；附件不可用时可加 textOnly: true。",
   suiteReviewerMissing:
     "评测集还没有评审模型，评分断言无法判定。先用 hoox eval update 设置 reviewer。",
   /** 多条提示拼成一段时的间隔。 */

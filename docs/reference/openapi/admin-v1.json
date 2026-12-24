@@ -7106,7 +7106,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_230be7a02b3f4d77"
+                "$ref": "#/components/schemas/Schema_a7f9ba3306365b44"
               }
             }
           }
@@ -7117,7 +7117,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_48fcb0e50c4665d5"
+                  "$ref": "#/components/schemas/Schema_f0293b8714104824"
                 }
               }
             }
@@ -7232,7 +7232,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_c56c77dc1e909247"
+                      "$ref": "#/components/schemas/Schema_f13c2107ec2de7df"
                     }
                   }
                 }
@@ -17648,7 +17648,7 @@
           }
         }
       },
-      "Schema_32cb5edf835ca5f9": {
+      "Schema_63859defd60a4d22": {
         "anyOf": [
           {
             "const": "not_found",
@@ -17687,12 +17687,16 @@
             "type": "string"
           },
           {
+            "const": "suite_unavailable",
+            "type": "string"
+          },
+          {
             "const": "unavailable",
             "type": "string"
           }
         ]
       },
-      "Schema_cc82b97576b73807": {
+      "Schema_67353f68b120e2a6": {
         "additionalProperties": false,
         "type": "object",
         "required": ["tenantId", "runId", "status", "reason"],
@@ -17714,11 +17718,36 @@
             "type": "string"
           },
           "reason": {
-            "$ref": "#/components/schemas/Schema_32cb5edf835ca5f9"
+            "$ref": "#/components/schemas/Schema_63859defd60a4d22"
+          },
+          "errors": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["path", "code", "message"],
+              "properties": {
+                "path": {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                "code": {
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "message": {
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
-      "Schema_48fcb0e50c4665d5": {
+      "Schema_f0293b8714104824": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -17750,7 +17779,7 @@
                       "$ref": "#/components/schemas/Schema_5f7428d500bf125e"
                     },
                     {
-                      "$ref": "#/components/schemas/Schema_cc82b97576b73807"
+                      "$ref": "#/components/schemas/Schema_67353f68b120e2a6"
                     }
                   ]
                 }
@@ -17787,7 +17816,7 @@
           }
         }
       },
-      "Schema_230be7a02b3f4d77": {
+      "Schema_a7f9ba3306365b44": {
         "additionalProperties": false,
         "type": "object",
         "required": ["items"],
@@ -17811,6 +17840,12 @@
                 "type": "string"
               }
             ]
+          },
+          "timeZone": {
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
+            "type": "string"
           },
           "suiteId": {
             "minLength": 3,
@@ -17857,7 +17892,7 @@
           }
         }
       },
-      "Schema_c56c77dc1e909247": {
+      "Schema_f13c2107ec2de7df": {
         "additionalProperties": false,
         "type": "object",
         "required": ["suiteId", "contentVersion", "reviewerConfigured", "items"],
@@ -17885,7 +17920,7 @@
                   "$ref": "#/components/schemas/Schema_6e000ecdfb2d6157"
                 },
                 {
-                  "$ref": "#/components/schemas/Schema_cc82b97576b73807"
+                  "$ref": "#/components/schemas/Schema_67353f68b120e2a6"
                 }
               ]
             }

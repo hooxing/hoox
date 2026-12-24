@@ -16,7 +16,7 @@ import {
   workspaceId,
 } from "@hoox/domain";
 import { appendAttachmentsToLatestUserPrompt } from "@hoox/resource";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   bootstrapEvaluationRole,
   evaluationRoleName,
@@ -385,8 +385,17 @@ describe("批量把真实运行加入评测集", () => {
     expect(reviewerConfigured).toBe(false);
     const [draft, plain, missing] = items;
     assert.ok(draft?.status === "ready" && plain?.status === "ready", "草稿未生成");
+    const agentName = required(
+      (
+        await query<{ name: string }>(
+          "SELECT content->>'displayName' AS name FROM agent_revisions WHERE id=$1",
+          [revisionId],
+        )
+      )[0],
+      "缺少 Agent 版本",
+    ).name;
     expect(draft).toMatchObject({
-      name: "未遵守限制",
+      name: `未遵守限制 · ${agentName} · 12/1 09:03`,
       inputText: "现在一共多少家门店？",
       originalReply,
       judgement: { category: "model", label: "constraint_ignored", constraints: "history" },
@@ -402,6 +411,18 @@ describe("批量把真实运行加入评测集", () => {
     );
     expect(JSON.stringify(draft.assertions)).not.toContain(originalReply);
     expect(plain).toMatchObject({ availablePriorTurns: 0, suggestedPriorTurns: 0, priorTurns: [] });
+    expect(plain.name).toBe(`真实对话 · ${agentName} · 12/1 09:01`);
+    const localized = await repo.draftImportCases(adminUser, {
+      items: [source("run_turn_3")],
+      locale: "en",
+      timeZone: "UTC",
+    });
+    expect(localized.items).toMatchObject([
+      { name: `Constraint not followed · ${agentName} · Dec 1 01:03` },
+    ]);
+    await expect(
+      repo.draftImportCases(adminUser, { items: [source("run_turn_3")], timeZone: "Nowhere/City" }),
+    ).rejects.toMatchObject({ validationErrors: [{ path: "/timeZone", code: "INVALID_VALUE" }] });
     expect(missing).toEqual({ ...source("run_missing"), status: "failed", reason: "not_found" });
     expect(await audits("评测导入", suiteId)).toEqual([
       "run_plain",
@@ -447,7 +468,11 @@ describe("批量把真实运行加入评测集", () => {
       items: [
         { status: "added", caseId: expect.any(String) },
         { status: "failed", reason: "placeholder_unfilled" },
-        { status: "failed", reason: "assertion_invalid" },
+        {
+          status: "failed",
+          reason: "assertion_invalid",
+          errors: [{ path: expect.stringMatching(/^\/assertions\/0/u) }],
+        },
         { status: "failed", reason: "not_found" },
       ],
     });
@@ -522,6 +547,38 @@ describe("批量把真实运行加入评测集", () => {
       ).rejects.toMatchObject({
         validationErrors: [expect.objectContaining({ code: "ORIGINAL_REPLY_NOT_ALLOWED" })],
       });
+    const contains = (value: string) => ({ kind: "text_contains" as const, value });
+    const batch = await repo.importRunCases(adminUser, suiteId, {
+      items: [
+        { ...source("run_turn_3"), assertions: [standard, contains(originalReply.slice(0, 8))] },
+        { ...source("run_plain"), assertions: [contains("欢迎光临。")] },
+      ],
+    });
+    expect(batch.items).toMatchObject([
+      {
+        status: "failed",
+        reason: "assertion_invalid",
+        errors: [{ path: "/assertions/1", code: "ORIGINAL_REPLY_NOT_ALLOWED" }],
+      },
+      { status: "added" },
+    ]);
+    expect(
+      await query(
+        `SELECT DISTINCT query_summary->'includeAssistantReply' AS reply
+           FROM admin_run_content_access_audits
+          WHERE query_summary->>'suiteId'=$1 AND query_summary->>'stage'='import' AND run_id='run_turn_3'`,
+        [suiteId],
+      ),
+    ).toEqual([{ reply: true }]);
+    const corrected = await repo.importRunCases(adminUser, suiteId, {
+      items: [
+        {
+          ...source("run_turn_3"),
+          assertions: [contains("38 家"), { ...contains("包含停业"), negate: true }],
+        },
+      ],
+    });
+    expect(corrected.items).toMatchObject([{ status: "added" }]);
     expect(
       await repo.previewImportSourceRun(adminUser, {
         ...source("run_plain"),
@@ -586,6 +643,32 @@ describe("批量把真实运行加入评测集", () => {
         [suiteId],
       ),
     ).toEqual([{ source_run_id: "run_file_1", audited_run_id: "run_file_1" }]);
+
+    // 复制附件期间归档：已提交的题照常报告，其余的不提示稍后重试。
+    const archived = await createSuite("途中归档");
+    const copy = storage.attachmentProxy.copyFromSource.bind(storage.attachmentProxy);
+    const spy = vi
+      .spyOn(storage.attachmentProxy, "copyFromSource")
+      .mockImplementationOnce(async (input) => {
+        await query("UPDATE agent_evaluation_suites SET archived_at=now() WHERE id=$1", [archived]);
+        return copy(input);
+      });
+    try {
+      const partial = await repo.importRunCases(adminUser, archived, {
+        items: [
+          { ...source("run_plain"), assertions: [standard] },
+          { ...source("run_file_2"), assertions: [standard], priorTurnCount: 1 },
+          { ...source("run_turn_3"), assertions: [standard] },
+        ],
+      });
+      expect(partial.items).toMatchObject([
+        { status: "added" },
+        { status: "failed", reason: "suite_unavailable" },
+        { status: "failed", reason: "suite_unavailable" },
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   async function configureReviewer(suiteId: string) {

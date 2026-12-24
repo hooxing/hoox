@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   draftEvaluationCase,
   evaluationCaseJudgement,
+  evaluationDraftName,
   evaluationReplayLimitations,
   hasUnfilledPlaceholder,
   judgementHasIssue,
@@ -27,13 +28,11 @@ describe("按筛查判断起草评测用例", () => {
   it("每个细分标签在两种语言下都有可提交的草稿", () => {
     for (const { const: label } of RunScreeningLabelSchema.anyOf)
       for (const locale of ["zh", "en"] as const) {
-        const draft = draftEvaluationCase(issue({ label }), locale);
-        expect(draft.name.length).toBeGreaterThan(0);
+        const { title, assertions } = draftEvaluationCase(issue({ label }), locale);
+        expect(title.length).toBeGreaterThan(0);
         expect(
           Value.Check(EvaluationImportCasesSchema, {
-            items: [
-              { tenantId: "tenant_1", runId: "run_1", ...draft, suggestedPriorTurns: undefined },
-            ].map(({ suggestedPriorTurns: _count, ...item }) => item),
+            items: [{ tenantId: "tenant_1", runId: "run_1", name: title, assertions }],
           }),
           `${label}/${locale}`,
         ).toBe(true);
@@ -52,7 +51,23 @@ describe("按筛查判断起草评测用例", () => {
     [issue({ category: "insufficient_evidence", completed: false }), "真实对话"],
     [undefined, "真实对话"],
   ])("%j 使用「%s」模板", (judgement, name) => {
-    expect(draftEvaluationCase(judgement).name).toBe(name);
+    expect(draftEvaluationCase(judgement).title).toBe(name);
+  });
+
+  it("名称用问题类型、Agent 名和指定时区的运行时间区分，不超过名称上限", () => {
+    const createdAt = new Date("2026-12-10T19:30:00.000Z");
+    const run = { agentName: " 运营复盘助理 ", createdAt };
+    const zh = { locale: "zh", timeZone: "Asia/Shanghai" } as const;
+    expect(evaluationDraftName("未遵守限制", run, zh)).toBe(
+      "未遵守限制 · 运营复盘助理 · 12/11 03:30",
+    );
+    expect(
+      evaluationDraftName("Constraint not followed", run, { locale: "en", timeZone: "UTC" }),
+    ).toBe("Constraint not followed · 运营复盘助理 · Dec 10 19:30");
+    expect(evaluationDraftName("未遵守限制", { createdAt }, zh)).toBe("未遵守限制 · 12/11 03:30");
+    const long = evaluationDraftName("未遵守限制", { agentName: "🚲".repeat(300), createdAt }, zh);
+    expect(long.length).toBeLessThanOrEqual(200);
+    expect(long).toMatch(/🚲 · 12\/11 03:30$/u);
   });
 
   it("只有问题与前文有关时才建议带前文", () => {

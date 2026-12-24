@@ -280,7 +280,7 @@ export const en: Messages = {
   draftsNeedInput:
     "Drafts listed in needsInput still have parts to fill in. Complete or delete those lines before importing.",
   runCasesFailed:
-    "After fixing the failed items, run the command again with the same file; runs already added are skipped. If attachments are unavailable, add textOnly: true.",
+    "Fix the failed items using their reason and errors, then run the command again with the same file; runs already added are skipped. If attachments are unavailable, add textOnly: true.",
   suiteReviewerMissing:
     "The suite has no reviewer model, so scoring assertions can't be judged. Set reviewer with hoox eval update first.",
   hintSeparator: " ",

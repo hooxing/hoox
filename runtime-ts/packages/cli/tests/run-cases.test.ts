@@ -84,10 +84,12 @@ describe("从真实运行生成评测用例", () => {
   it("草稿写入私有文件，终端只给条数和待补充项；同一文件可直接导入", async () => {
     const file = await input({ items: [source(1), { ...source(2), textOnly: true }, source(3)] });
     const output = join(directory, "cases.json");
+    const requests: unknown[] = [];
     const drafted = await run(
       ["eval", "draft-cases", "--input", file, "-o", output],
       vi.fn<typeof fetch>(async (_url, init) => {
         const { items } = body(init);
+        requests.push(body(init));
         return envelope({
           items: items.map((item) =>
             item.runId === "run_3"
@@ -98,6 +100,9 @@ describe("从真实运行生成评测用例", () => {
       }),
     );
     expect(drafted.code).toBe(0);
+    expect(requests[0]).toMatchObject({
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
     expect(drafted.result).toMatchObject({
       drafted: 2,
       failed: [{ runId: "run_3", reason: "not_found" }],
@@ -112,6 +117,9 @@ describe("从真实运行生成评测用例", () => {
       { ...source(2), textOnly: true },
     ]);
 
+    const errors = [
+      { path: "/assertions/0", code: "ORIGINAL_REPLY_NOT_ALLOWED", message: "不能用原回复" },
+    ];
     const fetcher = vi.fn<typeof fetch>(async (_url, init) =>
       envelope({
         suiteId: "suite_1",
@@ -119,7 +127,7 @@ describe("从真实运行生成评测用例", () => {
         reviewerConfigured: false,
         items: body(init).items.map(({ tenantId, runId }) =>
           runId === "run_1"
-            ? { tenantId, runId, status: "failed", reason: "placeholder_unfilled" }
+            ? { tenantId, runId, status: "failed", reason: "assertion_invalid", errors }
             : { tenantId, runId, status: "added", caseId: "case_2" },
         ),
       }),
@@ -136,6 +144,7 @@ describe("从真实运行生成评测用例", () => {
       existing: 0,
       failed: 1,
       caseIds: ["case_2"],
+      items: [{ reason: "assertion_invalid", errors }, { status: "added" }],
     });
     expect(imported.result.data.hint).toMatch(/同一文件重新执行.*评审模型/u);
   });

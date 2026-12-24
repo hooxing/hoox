@@ -859,7 +859,6 @@ export const zhCN = {
   viewProcess: "查看过程",
   hideProcess: "收起过程",
   viewRemainingProcess: "查看其余过程",
-  viewFullProcess: "查看完整过程",
   processInProgress: "进行中",
   processDetails: "过程详情",
   processBeforeMilestone: "得出这条进展前的过程",

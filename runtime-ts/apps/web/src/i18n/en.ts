@@ -918,7 +918,6 @@ export const en = {
   viewProcess: "View activity",
   hideProcess: "Hide activity",
   viewRemainingProcess: "View remaining activity",
-  viewFullProcess: "View all activity",
   processInProgress: "in progress",
   processDetails: "Activity details",
   processBeforeMilestone: "Activity leading to this update",

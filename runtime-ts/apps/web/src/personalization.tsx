@@ -267,7 +267,8 @@ export function PersonalizationDialog({
               <span>{t("customInstructionsHint")}</span>
               <textarea
                 value={content}
-                rows={11}
+                // 上方有展示内容三档时收矮，保存按钮不用滚动就能看到。
+                rows={detail === undefined ? 11 : 4}
                 placeholder={t("customInstructionsPlaceholder")}
                 onChange={(event) => {
                   setContent(event.target.value);

@@ -25,6 +25,15 @@ const unsafePatterns: readonly RegExp[] = [
   /\s--[a-z][\w-]+/u,
   /&&|\|\||\s\|\s/u,
   /https?:\/\/\S*\?\S*=/iu,
+  /【节点】/u,
+];
+
+// 只用于思考和中间说明：技能内部名，以及复述系统指令的话。文件名和节点不受限。
+const internalTalk: readonly RegExp[] = [
+  /(?<![\w.-])[a-z]+(?:-[a-z]+){2,}(?![\w-])/u,
+  /\b(?:operator|harness|system prompt)\b/iu,
+  /\brules?\s*\d|\b(?:rules?|instructions?|skill) (?:says?|states?|requires?)\b/iu,
+  /系统提示|规则\s*\d|(?:规则|指令|技能)(?:里|中)?说(?!明)/u,
 ];
 
 export function isSafeDisplayText(text: string): boolean {
@@ -91,7 +100,7 @@ export function latestSentence(text: string, locale?: UiLocale): string | undefi
     if (part.length < 2) continue;
     // 只有最后一段可能还没写完；之前的分段都以标点或换行收住。
     if (index === parts.length - 1 && !endsLine && !completeSentence.test(part)) continue;
-    if (!isSafeDisplayText(part)) continue;
+    if (!isSafeDisplayText(part) || internalTalk.some((pattern) => pattern.test(part))) continue;
     if (locale === undefined || sentenceLanguage(part) === locale)
       return part.slice(0, SENTENCE_LIMIT);
     otherLanguage += 1;

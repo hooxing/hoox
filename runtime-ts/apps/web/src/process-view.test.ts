@@ -248,6 +248,29 @@ describe("滚动行文字", () => {
     }
   });
 
+  // 节点标记原文、技能内部名和复述指令的话。
+  it.each([
+    "【节点】先核对元旦和春节的星期顺序。",
+    "Operator says Chinese service language.",
+    "Rule 5 in harness: draft in formal style.",
+    'The instructions say "使用简洁、庄重的书面语".',
+    "Load gongwen-format-guide before drafting.",
+    "规则说缺项一律标注待补充。",
+    "系统提示要求使用书面语。",
+  ])("内部内容两种界面都不显示：%s", (sentence) => {
+    expect(latestSentence(sentence, "zh-CN")).toBeUndefined();
+    expect(latestSentence(sentence, "en")).toBeUndefined();
+  });
+
+  it.each([
+    ["按照有关规定，请于节后报送。", "zh-CN"],
+    ["本办法的规则说明见附件。", "zh-CN"],
+    ["技能培训要求全员参加。", "zh-CN"],
+    ["Checking the follow-up plan for a well-known issue.", "en"],
+  ] as const)("普通句子不受内部内容过滤影响：%s", (sentence, locale) => {
+    expect(latestSentence(sentence, locale)).toBe(sentence);
+  });
+
   // 取自合成任务里实际进过滚动行的句子。
   it.each([
     "Yes, 除夕 2027-02-05.",

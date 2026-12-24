@@ -23,6 +23,8 @@ export type TimelineOptions = {
   readonly live: boolean;
   /** 被追加输入切开的前半段：还不是回复，做过事就整段收进过程。 */
   readonly partial?: boolean;
+  /** 持久消息标明这段做过事；重新执行后读不到早先的过程事件，只能靠它判断。 */
+  readonly worked?: boolean;
 };
 
 /** 模型写在中间的长内容直接显示，避免正经内容被收进一行。 */
@@ -50,22 +52,36 @@ function withoutLines(text: string, lines: ReadonlySet<string>): string {
 }
 
 /**
+ * 清单每完成一步补一个节点；这一步里模型自己写过节点时不补。
+ * 只看之前的内容，已经显示的节点不会因为后来的事件消失。
+ */
+function withTodoMilestones(blocks: readonly ConversationBlock[]): readonly ConversationBlock[] {
+  let reported = false;
+  let adding = false;
+  return blocks.map((block, index) => {
+    if (block.type === "milestone") reported = true;
+    if (block.type !== "signal" || block.signal !== "todoDone") return block;
+    const previous = blocks[index - 1];
+    // 同一次清单更新里完成的几步一起判断。
+    if (previous?.type !== "signal" || previous.signal !== "todoDone") {
+      adding = !reported;
+      reported = false;
+    }
+    return adding && isSafeDisplayText(block.text)
+      ? { id: block.id, type: "milestone", milestone: { id: block.id, text: block.text } }
+      : block;
+  });
+}
+
+/**
  * 把按时间排列的对话块收成时间轴。最终回复、长内容与停止说明始终单独列出；
  * 其余过程按节点分段。
  */
 export function buildTimeline(
   blocks: readonly ConversationBlock[],
-  { level, live, partial = false }: TimelineOptions,
+  { level, live, partial = false, worked = false }: TimelineOptions,
 ): readonly TimelineItem[] {
-  let source = blocks;
-  if (level === "milestones" && !live && !source.some((block) => block.type === "milestone")) {
-    // 整个任务一个节点都没写时，用清单里已完成的步骤当节点。
-    source = source.map((block) =>
-      block.type === "signal" && block.signal === "todoDone" && isSafeDisplayText(block.text)
-        ? { id: block.id, type: "milestone", milestone: { id: block.id, text: block.text } }
-        : block,
-    );
-  }
+  const source = level === "milestones" ? withTodoMilestones(blocks) : blocks;
 
   const nodeLines = new Set(
     source.flatMap((block) => (block.type === "milestone" ? [block.milestone.text] : [])),
@@ -83,7 +99,8 @@ export function buildTimeline(
     (block.type === "milestone" && !answer.includes(block.milestone.text));
 
   const folded =
-    partial && source.some((block) => block.type === "tool" || block.type === "milestone");
+    partial &&
+    (worked || source.some((block) => block.type === "tool" || block.type === "milestone"));
   let acted = false;
   const visible = new Set<number>();
   source.forEach((block, index) => {

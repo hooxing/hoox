@@ -70,8 +70,8 @@ corepack pnpm quickstart
 ```
 
 1. Open `http://127.0.0.1:4174/admin/`, create the local administrator (loopback setup needs no installation token), and follow the prompts to configure a model provider, model, API key and [sandbox](docs/reference/configuration.md#后台沙箱配置).
-2. Choose **Agent → New agent → Import YAML** and import `examples/agents/general-work-assistant.yaml`. Review the draft under **Configuration**. Optionally, try it or run evaluations under **Verify**.
-3. In **Publish & deliver**, publish the revision, select **Set as user app agent** and confirm. With the user app enabled, open `http://127.0.0.1:4173/app` to chat.
+2. Open `http://127.0.0.1:4173/app` and chat. A new instance already ships with a published default assistant.
+3. To use your own agent: choose **Agent → New agent → Import YAML** and import `examples/agents/general-work-assistant.yaml` (or start from scratch), publish it under **Publish & deliver**, then select **Set as user app agent** and confirm.
 
 To remove containers and volumes created by this run, execute `corepack pnpm quickstart:clean` (asks for `yes` confirmation and permanently deletes this run's PostgreSQL / MinIO data).
 

@@ -233,6 +233,9 @@ const nullablePlaceholderKeys = new Set([
   "MODEL_API_KEY",
   "MODEL_ID",
   "DEV_ADMIN_CONTROL_TOKEN",
+  // Sidecar 默认关闭，关闭时路径必须留空。
+  "RESOURCEFS_PROXY_TLS_KEY_PATH",
+  "RESOURCEFS_PROXY_TLS_CERT_PATH",
 ]);
 
 function looksLikePlaceholder(key, value) {

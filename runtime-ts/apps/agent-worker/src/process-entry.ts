@@ -2082,6 +2082,27 @@ function createConfiguredSandboxRouter(
  * 开发预检只能读取依赖就绪状态；绝不能复用 assembler，因为后者会启动 polling loop，可能领取
  * 尚在队列中的真实 Run。这里不构造 RunWorker、Dispatch Outbox 或 Sandbox create 调用。
  */
+/** 只携带失败的依赖类别；底层错误仅进入显式诊断模式的脱敏输出。 */
+export class DevelopmentPreflightError extends Error {
+  constructor(
+    readonly stage: string,
+    override readonly cause: unknown,
+  ) {
+    super(`${stage}检查未通过`);
+  }
+}
+
+export async function runDevelopmentPreflightStage(
+  stage: string,
+  probe: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await probe();
+  } catch (error) {
+    throw new DevelopmentPreflightError(stage, error);
+  }
+}
+
 export async function probeDevelopmentWorkerDependencies(
   configuration: WorkerProcessConfiguration,
 ): Promise<void> {
@@ -2134,13 +2155,17 @@ export async function probeDevelopmentWorkerDependencies(
       ),
     );
     await Promise.all([
-      probePostgres(pool, configuration.databaseRuntimeRole),
-      probePostgres(coordinatorPool, configuration.databaseWorkerCoordinatorRole),
-      probeS3BlobStore(s3Config),
-      (async () => {
+      runDevelopmentPreflightStage("数据库（Runtime 角色）", () =>
+        probePostgres(pool, configuration.databaseRuntimeRole),
+      ),
+      runDevelopmentPreflightStage("数据库（Worker Coordinator 角色）", () =>
+        probePostgres(coordinatorPool, configuration.databaseWorkerCoordinatorRole),
+      ),
+      runDevelopmentPreflightStage("对象存储", () => probeS3BlobStore(s3Config)),
+      runDevelopmentPreflightStage("沙箱", async () => {
         if (await sandbox.isConfigured()) await sandbox.probeExecution();
-      })(),
-      (async () => {
+      }),
+      runDevelopmentPreflightStage("模型", async () => {
         const configurations = new PgRuntimeControlConfigurationRepository(
           pool,
           new ModelProviderCredentialCipher(configuration.model.credentialEncryptionKey),
@@ -2151,7 +2176,7 @@ export async function probeDevelopmentWorkerDependencies(
           configurations,
         );
         if (model.apiKey !== "") await probeRuntimeModel(model, "development");
-      })(),
+      }),
     ]);
   } finally {
     await Promise.all([

@@ -36,6 +36,7 @@ export type ConversationBlock =
       readonly type: "thinking";
       readonly text: string;
       readonly status: "running" | "completed";
+      readonly startedAt?: string;
     }
   | {
       readonly id: string;
@@ -54,6 +55,7 @@ export type ConversationBlock =
       readonly failure?: { readonly code: string; readonly message: string };
       readonly status: "running" | "completed" | "failed";
       readonly callId: string;
+      readonly startedAt?: string;
     }
   | {
       readonly id: string;
@@ -76,6 +78,7 @@ export type ConversationSignal = {
   readonly signal: "thinking" | "preparing" | "writing" | "todo" | "todoDone";
   /** preparing 存阶段类别，其余存可直接显示的文字。 */
   readonly text: string;
+  readonly startedAt?: string;
 };
 
 export type ToolAction =
@@ -296,13 +299,19 @@ export function createConversationProjector() {
 
   const milestones = new Set<string>();
   const finishedTodos = new Set<string>();
+  let todoSeen = false;
   // 同类的最新提示原地替换，长时间生成参数时不会堆积成千上万个块。
-  const signal = (id: string, kind: ConversationSignal["signal"], value: string) => {
+  const signal = (
+    id: string,
+    kind: ConversationSignal["signal"],
+    value: string,
+    startedAt: string,
+  ) => {
     const last = blocks.at(-1);
     if (kind !== "todoDone" && last?.type === "signal" && last.signal === kind) {
       blocks[blocks.length - 1] = { ...last, text: value };
     } else {
-      blocks.push({ id, type: "signal", signal: kind, text: value });
+      blocks.push({ id, type: "signal", signal: kind, text: value, startedAt });
     }
   };
 
@@ -321,32 +330,49 @@ export function createConversationProjector() {
         }
         if (event.type === "tool.arguments.preview") {
           const preview = text(payload?.text);
-          if (preview !== undefined) signal(event.eventId, "writing", preview);
+          if (preview !== undefined) signal(event.eventId, "writing", preview, event.occurredAt);
           continue;
         }
         if (event.type === "todo.updated") {
           const snapshot = todoSnapshot(payload?.snapshot);
+          // 从中途开始读（追加输入切开的后半段、重新执行）时，已完成的步骤不是这一段做的。
+          const inherited = !todoSeen && (snapshot?.version ?? 1) > 1;
+          if (snapshot !== undefined) todoSeen = true;
           for (const todo of snapshot?.todos ?? []) {
             if (todo.status !== "completed" || finishedTodos.has(todo.id)) continue;
             finishedTodos.add(todo.id);
-            signal(`${event.eventId}-${todo.id}`, "todoDone", todo.content);
+            if (inherited) continue;
+            signal(`${event.eventId}-${todo.id}`, "todoDone", todo.content, event.occurredAt);
           }
           const current = snapshot?.todos.find((todo) => todo.status === "in_progress");
-          if (current !== undefined) signal(event.eventId, "todo", current.content);
+          if (current !== undefined)
+            signal(event.eventId, "todo", current.content, event.occurredAt);
           continue;
         }
         if (event.type === "thinking.started") {
           activeAnswer = undefined;
           completeActiveThinking();
           activeThinking = blocks.length;
-          blocks.push({ id: event.eventId, type: "thinking", text: "", status: "running" });
+          blocks.push({
+            id: event.eventId,
+            type: "thinking",
+            text: "",
+            status: "running",
+            startedAt: event.occurredAt,
+          });
           continue;
         }
         if (event.type === "thinking.delta") {
           activeAnswer = undefined;
           if (activeThinking === undefined) {
             activeThinking = blocks.length;
-            blocks.push({ id: event.eventId, type: "thinking", text: "", status: "running" });
+            blocks.push({
+              id: event.eventId,
+              type: "thinking",
+              text: "",
+              status: "running",
+              startedAt: event.occurredAt,
+            });
           }
           const block = blocks[activeThinking];
           const delta = payload?.delta;
@@ -430,7 +456,7 @@ export function createConversationProjector() {
         }
         if (event.type === "activity.preparing") {
           completeActiveThinking();
-          signal(event.eventId, "preparing", text(payload?.action) ?? "other");
+          signal(event.eventId, "preparing", text(payload?.action) ?? "other", event.occurredAt);
           continue;
         }
         if (!event.type.startsWith("tool.")) continue;
@@ -459,6 +485,7 @@ export function createConversationProjector() {
             action: toolPresentationAction(payload) ?? toolAction(name),
             status,
             callId,
+            startedAt: event.occurredAt,
             ...(title === undefined ? {} : { title }),
             ...toolTitleCopy(name, title),
             ...(failure === undefined ? {} : { failure }),
@@ -482,7 +509,15 @@ export function createConversationProjector() {
         if ((block.type !== "thinking" && block.type !== "answer") || block.text.length > 0)
           return [block];
         return block.type === "thinking" && block.status === "running"
-          ? [{ id: block.id, type: "signal", signal: "thinking", text: "" }]
+          ? [
+              {
+                id: block.id,
+                type: "signal",
+                signal: "thinking",
+                text: "",
+                ...(block.startedAt === undefined ? {} : { startedAt: block.startedAt }),
+              },
+            ]
           : [];
       });
     },

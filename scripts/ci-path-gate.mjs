@@ -77,6 +77,7 @@ export const QUICKSTART_WORKSPACE_DIRS = Object.freeze([
 const QUICKSTART_EXTRA_FILES = new Set([
   ".env.example",
   "README.md",
+  "docker-compose.dev.yml",
   "docker-compose.quickstart.yml",
   "scripts/assert-quickstart-isolated.mjs",
   "scripts/cleanup-quickstart-ci.mjs",

@@ -857,6 +857,7 @@ export const zhCN = {
   tickerWeb: "联网查找资料",
   tickerSkill: "查阅相关规范",
   tickerProcessing: "正在处理和核对",
+  tickerLastStep: "上一步：{1}",
   viewProcess: "查看过程",
   hideProcess: "收起过程",
   viewRemainingProcess: "查看其余过程",

@@ -916,6 +916,7 @@ export const en = {
   tickerWeb: "Looking things up online",
   tickerSkill: "Checking the relevant guidance",
   tickerProcessing: "Processing and checking",
+  tickerLastStep: "Last step: {1}",
   viewProcess: "View activity",
   hideProcess: "Hide activity",
   viewRemainingProcess: "View remaining activity",

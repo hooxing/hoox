@@ -62,6 +62,17 @@ const task = () => [
   ...say("通知已生成，请核对文号。"),
 ];
 
+type TodoItem = readonly [id: string, content: string, status: string];
+const todoVersion = (version: number, ...items: readonly TodoItem[]) =>
+  event("todo.updated", {
+    snapshot: {
+      schemaVersion: 1,
+      version,
+      todos: items.map(([id, content, status]) => ({ id, content, status })),
+    },
+  });
+const todos = (...items: readonly TodoItem[]) => todoVersion(1, ...items);
+
 describe("时间轴分段", () => {
   it("重要节点档把节点之前的过程并进节点行，正文里的节点句不重复出现", () => {
     expect(shape(buildTimeline(blocksOf(task()), { level: "milestones", live: false }))).toEqual([
@@ -148,33 +159,56 @@ describe("时间轴分段", () => {
     ]);
   });
 
-  it("一个节点都没有时用已完成的清单步骤当节点，有节点时不用", () => {
-    const todo = (status: string) =>
-      event("todo.updated", {
-        snapshot: {
-          schemaVersion: 1,
-          version: 1,
-          todos: [{ id: "draft", content: "起草通知正文", status }],
-        },
-      });
+  it("清单每完成一步补一个节点，运行中就显示，之后有别的节点也不消失", () => {
     const events = [
-      todo("in_progress"),
+      todos(["draft", "起草通知正文", "in_progress"]),
       ...tool("c1", "起草"),
-      todo("completed"),
-      ...say("好了。"),
+      todos(["draft", "起草通知正文", "completed"]),
     ];
-    expect(shape(buildTimeline(blocksOf(events), { level: "milestones", live: false }))).toEqual([
+    expect(shape(buildTimeline(blocksOf(events), { level: "milestones", live: true }))).toEqual([
+      "节点:起草通知正文<signal+tool>",
+    ]);
+    const settled = [...events, ...say("好了。")];
+    expect(shape(buildTimeline(blocksOf(settled), { level: "milestones", live: false }))).toEqual([
       "节点:起草通知正文<signal+tool>",
       "回复:好了。",
     ]);
+    const later = [...events, ...node("m1", "正文已核对")];
+    expect(shape(buildTimeline(blocksOf(later), { level: "milestones", live: true }))).toEqual([
+      "节点:起草通知正文<signal+tool>",
+      "节点:正文已核对<>",
+    ]);
     expect(
-      shape(
-        buildTimeline(blocksOf([...events, ...node("m1", "正文已起草")]), {
-          level: "milestones",
-          live: false,
-        }),
-      ).some((line) => line.startsWith("节点:起草通知正文")),
+      shape(buildTimeline(blocksOf(events), { level: "result", live: true })).some((line) =>
+        line.startsWith("节点:"),
+      ),
     ).toBe(false);
+  });
+
+  it("从清单中途开始的一段不重复补之前已完成的步骤", () => {
+    const events = [
+      todoVersion(3, ["draft", "起草通知正文", "completed"], ["check", "核对日期", "in_progress"]),
+      ...tool("c1", "核对日期"),
+      todoVersion(4, ["draft", "起草通知正文", "completed"], ["check", "核对日期", "completed"]),
+    ];
+    expect(shape(buildTimeline(blocksOf(events), { level: "milestones", live: true }))).toEqual([
+      "节点:核对日期<signal+tool>",
+    ]);
+  });
+
+  it("模型在这一步里写过节点时，清单完成不再补", () => {
+    const events = [
+      todos(["draft", "起草通知正文", "in_progress"], ["check", "核对日期", "pending"]),
+      ...node("m1", "正文已起草，共四个部分"),
+      todos(["draft", "起草通知正文", "completed"], ["check", "核对日期", "in_progress"]),
+      ...tool("c1", "核对日期"),
+      todos(["draft", "起草通知正文", "completed"], ["check", "核对日期", "completed"]),
+    ];
+    expect(
+      shape(buildTimeline(blocksOf(events), { level: "milestones", live: true })).filter((line) =>
+        line.startsWith("节点:"),
+      ),
+    ).toEqual(["节点:正文已起草，共四个部分<signal>", "节点:核对日期<signal+signal+tool>"]);
   });
 
   it("同一节点按标识去重，详细过程的通用投影不含滚动提示", () => {
@@ -215,7 +249,7 @@ describe("滚动行文字", () => {
   );
 
   it("按调用类别给说法：只露文件名，命令只露用途，参数预览显示正在写的句子", () => {
-    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh, "zh-CN");
+    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh, "zh-CN")?.text;
     const started = (name: string, action: string, title?: string) =>
       event("tool.started", {
         callId: name,
@@ -346,7 +380,8 @@ describe("滚动行文字", () => {
       event("thinking.started"),
     ];
     const line = (events: readonly RunEvent[], locale: "zh-CN" | "en" = "zh-CN") =>
-      tickerText(blocksOf([...earlier, ...events]), locale === "zh-CN" ? zh : english, locale);
+      tickerText(blocksOf([...earlier, ...events]), locale === "zh-CN" ? zh : english, locale)
+        ?.text;
     const delta = (text: string) => event("thinking.delta", { delta: text });
 
     // 还没有任何文字。
@@ -364,8 +399,118 @@ describe("滚动行文字", () => {
     expect(line([delta(`${chinese}\`\`\`\nprint(1)\n\`\`\`\n`)])).toBe("需要按公文格式排版。");
   });
 
+  // 各种不成句的形状，内容为虚构。
+  it.each([
+    "d6: 甲早 乙晚",
+    "国庆10月1...",
+    "2031: 5月1日-3日 (Thu-Sat) 3天.",
+    "增幅＝本季÷上季－1。",
+    '增幅: "+0.0%;-0.0%;—"?',
+    "一号窗口: 4月 120/110, 5月 130/121。",
+    "甲组: d2晚, d5早, d20晚 → 1早2晚.",
+    "内容结构：",
+    "第八章 附则",
+    "（二）做好资料归档工作。",
+    "5.坚持分类管理。",
+    '"及时整理会议资料，按期归档保存。',
+    "但用户要求核对数量，应汇报结论）。",
+    "编号占位与标题之间空？",
+    "不行，这个写法不合适。",
+    "节点提示：完成一份可用成果时写一条。",
+    "不需要写节点（这是最终答复）。",
+    "回复不提工具名。",
+  ])("思考里不成句的片段不进滚动行：%s", (sentence) => {
+    expect(latestSentence(`${sentence}\n`, "zh-CN", true)).toBeUndefined();
+  });
+
+  it.each([
+    "先核对两个截止日的星期，再起草文稿。",
+    "“放管服”改革持续推进。",
+    "同级单位之间用顿号（不用逗号）。",
+    "按 GB/T 9704 核对版式。",
+    "接下来起草文稿并生成 Word。",
+  ])("思考里的完整句子照常显示：%s", (sentence) => {
+    expect(latestSentence(sentence, "zh-CN", true)).toBe(sentence);
+  });
+
+  it("思考里连续的片段不会让更早的句子一直挂着", () => {
+    const sentence = "需要按公文格式排版。\n";
+    expect(latestSentence(`${sentence}${"d1: 甲早\n".repeat(7)}`, "zh-CN", true)).toBe(
+      "需要按公文格式排版。",
+    );
+    expect(latestSentence(`${sentence}${"d1: 甲早\n".repeat(8)}`, "zh-CN", true)).toBeUndefined();
+  });
+
+  describe("没有可显示的句子时说已经发生的事", () => {
+    const at = "2026-12-23T00:00:00.000Z";
+    const english = [
+      event("thinking.started"),
+      event("thinking.delta", { delta: "Let me see.\n" }),
+    ];
+    const line = (events: readonly RunEvent[], turn = events) =>
+      tickerText(blocksOf(events), zh, "zh-CN", blocksOf(turn));
+    const done = (name: string, action: string, title?: string) => [
+      event("tool.started", {
+        callId: name,
+        name,
+        presentation: { action, ...(title === undefined ? {} : { title }) },
+      }),
+      event("tool.completed", { callId: name, name, isError: false }),
+    ];
+
+    it("还没做过任何事时只给开始时间", () => {
+      expect(line(english)).toEqual({ text: "正在思考", since: at });
+      expect(line([event("activity.preparing", { action: "write" })])).toEqual({
+        text: "正在编写内容…",
+        since: at,
+      });
+    });
+
+    it.each([
+      [done("exec_command", "command", "核对各月合计"), "上一步：核对各月合计"],
+      [done("read", "read", "材料/预算明细表.xlsx"), "已阅读《预算明细表.xlsx》"],
+      [done("web_search", "search"), "上一步：联网查找资料"],
+    ])("附上最近做完的一次操作：%#", (events, note) => {
+      expect(line([...events, ...english])).toEqual({ text: "正在思考", since: at, note });
+      // 节点之后另起一行，仍能说出节点之前做过的事。
+      expect(line(english, [...events, ...node("m1", "合计相符"), ...english])).toMatchObject({
+        note,
+      });
+    });
+
+    it("没写用途、含脚本名、外文或失败的操作不拿来说", () => {
+      const quiet = [
+        ...done("a", "command"),
+        ...done("b", "command", "运行 gen_notice.py"),
+        ...done("c", "command", "Check the totals"),
+        event("tool.started", {
+          callId: "d",
+          name: "read",
+          presentation: { action: "read", title: "通知.docx" },
+        }),
+        event("tool.failed", { callId: "d", name: "read" }),
+      ];
+      expect(line([...quiet, ...english])).toEqual({ text: "正在思考", since: at });
+    });
+
+    it("有清单时说当前步骤，这一步完成后不再沿用", () => {
+      const step = (status: string) => todos(["draft", "起草通知正文", status]);
+      const before = done("exec_command", "command", "核对各月合计");
+      expect(line([...before, step("in_progress"), ...english])?.note).toBe("起草通知正文");
+      expect(line([...before, step("in_progress"), step("completed"), ...english])?.note).toBe(
+        "上一步：核对各月合计",
+      );
+    });
+
+    it("正在执行的调用给出开始时间，完成后不再计时", () => {
+      const [start, end] = done("exec_command", "command", "核对各月合计") as [RunEvent, RunEvent];
+      expect(line([start])).toEqual({ text: "核对各月合计", since: at });
+      expect(line([start, end])).toEqual({ text: "核对各月合计" });
+    });
+  });
+
   it("英文的中间说明在中文界面不进滚动行，节点和参数预览不受限制", () => {
-    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh, "zh-CN");
+    const line = (events: readonly RunEvent[]) => tickerText(blocksOf(events), zh, "zh-CN")?.text;
     const thought = [event("thinking.started"), event("thinking.delta", { delta: "先核对日期。" })];
     expect(line([...thought, event("message.delta", { delta: "Checking the dates now." })])).toBe(
       "先核对日期。",

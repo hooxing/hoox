@@ -21,7 +21,8 @@ services:
       start_period: 5s
 
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    # MinIO 已撤下官方公开镜像；固定摘要指向公开的上游未修改字节副本（与 quickstart 一致）。
+    image: dappros/minio@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0
     command: server /data --console-address ":9001"
     restart: unless-stopped
     environment:
@@ -40,7 +41,8 @@ services:
       start_period: 5s
 
   minio-init:
-    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    # MinIO Client 上游已归档；使用其最后版的签名重建镜像（与 quickstart 一致）。
+    image: heyvaldemar/minio-client@sha256:738912df80015b817bbd49bb8c6c0323de1b482e680098ab84b156816100954c
     restart: "no"
     depends_on:
       minio:
@@ -49,6 +51,10 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
       S3_BUCKET: ${S3_BUCKET:-agent-runtime-dev}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      SKILL_PUBLISHER_S3_ACCESS_KEY_ID: ${SKILL_PUBLISHER_S3_ACCESS_KEY_ID:-}
+      SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY: ${SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY:-}
     entrypoint:
       - /bin/sh
       - -ec
@@ -56,6 +62,13 @@ services:
         mc alias set runtime http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
         mc mb --ignore-existing "runtime/$${S3_BUCKET}"
         mc anonymous set none "runtime/$${S3_BUCKET}"
+        add_user() {
+          if [ -z "$$1" ] || [ "$$1" = "$${MINIO_ROOT_USER}" ]; then return 0; fi
+          mc admin user add runtime "$$1" "$$2"
+          mc admin policy attach runtime readwrite --user "$$1" || mc admin user info runtime "$$1" | grep -q readwrite
+        }
+        add_user "$${S3_ACCESS_KEY_ID}" "$${S3_SECRET_ACCESS_KEY}"
+        add_user "$${SKILL_PUBLISHER_S3_ACCESS_KEY_ID}" "$${SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY}"
 
 volumes:
   postgres_data:

@@ -70,8 +70,8 @@ corepack pnpm quickstart
 ```
 
 1. 打开 `http://127.0.0.1:4174/admin/`，创建本地管理员（回环访问无需安装令牌），按引导配置模型供应商、模型、API Key 和[沙箱](docs/reference/configuration.md#后台沙箱配置)。
-2. 在「Agent → 新建 Agent → 导入 YAML」导入 `examples/agents/general-work-assistant.yaml`。打开详情，在「配置」检查草稿，可在「验证」试跑或评测。
-3. 在「发布与交付」发布版本，点击「设为用户端 Agent」并确认。用户端开启后，访问 `http://127.0.0.1:4173/app` 对话。
+2. 打开 `http://127.0.0.1:4173/app` 对话。新实例已内置一个发布好的默认助手。
+3. 想换成自己的 Agent：在「Agent → 新建 Agent → 导入 YAML」导入 `examples/agents/general-work-assistant.yaml`（或从零新建），在「发布与交付」发布版本，点击「设为用户端 Agent」并确认。
 
 如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`（核对后输入 `yes` 才删除，会永久删除本次 PostgreSQL / MinIO 数据）。
 

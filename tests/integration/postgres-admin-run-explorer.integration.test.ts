@@ -259,6 +259,7 @@ beforeAll(async () => {
         "run_screening_quota_acl",
         "run_screening_full_context",
         "run_screening_decision_snapshots",
+        "run_screening_shared_settings",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
@@ -291,6 +292,11 @@ afterAll(async () => {
 });
 
 let auditSequence = 0;
+
+const resetSharedSettings = () =>
+  `UPDATE "${schema}".run_screening_shared_settings SET credential=NULL,credential_binding=NULL,
+     rate_scope=NULL,profiles=NULL,enabled_since=NULL,agent_definition_ids='{}',
+     automatic_all_spaces=false,actor_user_id=NULL`;
 
 function service(auditIds: string[] = []) {
   return new RunExplorerService(new PgAdminRunExplorerRepository(control), () => {
@@ -452,11 +458,11 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await administrator.query(
         `UPDATE "${schema}".runs SET origin='normal' WHERE tenant_id='tenant_a' AND id='run_a2'`,
       );
-      expect(await screening.settings("user_admin", "tenant_a")).toMatchObject({
+      expect(await screening.settings("user_admin")).toMatchObject({
         credentialConfigured: false,
         automatic: { enabled: false },
       });
-      await expect(screening.settings("user_viewer", "tenant_a")).rejects.toMatchObject({
+      await expect(screening.settings("user_viewer")).rejects.toMatchObject({
         code: "NOT_AUTHORIZED",
       });
       await expect(
@@ -498,7 +504,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         cancelled: 1,
       });
       expect(await screening.tick()).toBe(false);
-      await screening.saveSettings("user_admin", "tenant_a", {
+      await screening.saveSettings("user_admin", {
         apiKey: "example-test-key",
         automatic: { enabled: true, agentDefinitionIds: [] },
       });
@@ -527,6 +533,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           ],
         }),
         "example-test-key",
+        expect.any(Function),
       );
       const explorer = service(auditIds);
       expect(
@@ -598,7 +605,6 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         },
       );
       const limitedBatch = await screening.launch("user_admin", refresh, "refresh-rate-limit-test");
-      await screening.saveSettings("user_admin", "tenant_b", { apiKey: "example-other-key" });
       const other = await screening.launch(
         "user_admin",
         { ...refresh, tenantId: "tenant_b", runIds: ["run_b1"] },
@@ -628,13 +634,12 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await releaseBudget();
       expect(await limitedRunner.tick()).toBe(true);
       expect(await quotaWaitMs()).toBeGreaterThan(44_000);
-      expect(await runner.tick()).toBe(true);
-      expect(decide).toHaveBeenLastCalledWith(expect.anything(), "example-other-key");
-      expect(limited).toHaveBeenCalledTimes(1);
+      // 两个空间共用一把密钥，一处 429 让另一个空间也等待同一冷却。
       expect(await runner.tick()).toBe(false);
-      expect(await screening.getBatch("user_admin", "tenant_b", other.id)).toMatchObject({
-        processed: 1,
-        status: "completed",
+      expect(decide).toHaveBeenCalledTimes(2);
+      expect(limited).toHaveBeenCalledTimes(1);
+      expect(await screening.cancel("user_admin", "tenant_b", other.id)).toMatchObject({
+        status: "cancelled",
       });
       expect(await screening.getBatch("user_admin", "tenant_a", limitedBatch.id)).toMatchObject({
         total: 1,
@@ -687,7 +692,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         failed: 0,
         inputTokens: 123,
       });
-      await screening.saveSettings("user_admin", "tenant_a", {
+      await screening.saveSettings("user_admin", {
         context: { default: { mode: "full", redact: false, includeFiles: false }, agents: [] },
         automatic: { enabled: false, agentDefinitionIds: [] },
       });
@@ -796,8 +801,11 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       ).rejects.toMatchObject({
         code: "42501",
       });
+      await expect(
+        runtime.query("SELECT * FROM run_screening_shared_settings"),
+      ).rejects.toMatchObject({ code: "42501" });
       const metadata = await administrator.query(
-        `SELECT credential->>'ciphertext' AS ciphertext FROM "${schema}".run_screening_settings WHERE tenant_id='tenant_a'`,
+        `SELECT credential->>'ciphertext' AS ciphertext FROM "${schema}".run_screening_shared_settings`,
       );
       expect(metadata.rows[0]?.ciphertext).toBeTruthy();
       expect(metadata.rows[0]?.ciphertext).not.toBe("example-test-key");
@@ -806,6 +814,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await administrator.query(`DELETE FROM "${schema}".run_screening_batches WHERE tenant_id IN ('tenant_a','tenant_b');
         DELETE FROM "${schema}".run_screening_results WHERE tenant_id IN ('tenant_a','tenant_b');
         DELETE FROM "${schema}".run_screening_settings WHERE tenant_id IN ('tenant_a','tenant_b');
+        ${resetSharedSettings()};
         DELETE FROM "${schema}".run_events WHERE tenant_id='tenant_a' AND attempt_id='run_a1_attempt' AND sequence BETWEEN 20 AND 321;
         UPDATE "${schema}".runs SET origin='normal',updated_at=created_at+interval '30 seconds' WHERE tenant_id='tenant_a' AND id IN ('run_a1','run_a2')`);
       await administrator.query(
@@ -813,6 +822,241 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         WHERE audit_id=ANY($1::text[]) OR query_summary->>'reason'='run_screening'`,
         [auditIds],
       );
+    }
+  });
+
+  it("一把密钥覆盖多个空间：预览确认、按总条数抽样、幂等重放、分页与取消", async () => {
+    const cipher = new ModelProviderCredentialCipher("example-screening-credential-encryption-key");
+    const decide = vi.fn(async () => ({
+      tokens: 7,
+      result: {
+        status: "completed" as const,
+        source: "decision" as const,
+        category: "tool" as const,
+      },
+    }));
+    const screening = new PgRunScreeningRepository(control, cipher, decide);
+    const window = {
+      createdFrom: "2026-11-19T00:00:00Z",
+      createdTo: "2026-11-20T00:00:00Z",
+      selection: "recent" as const,
+    };
+    const release = () =>
+      administrator.query(`UPDATE "${schema}".run_screening_key_rate SET available_at='-infinity'`);
+    try {
+      await administrator.query(
+        `UPDATE "${schema}".runs SET origin='normal' WHERE (tenant_id,id) IN (('tenant_a','run_a1'),('tenant_a','run_a2'),('tenant_b','run_b1'))`,
+      );
+      await screening.saveSettings("user_admin", { apiKey: "example-shared-key" });
+      await expect(screening.previewGroup("user_viewer", window)).rejects.toMatchObject({
+        code: "NOT_AUTHORIZED",
+      });
+
+      // 条数边界：1、超过匹配数、超过单批上限。
+      expect(await screening.previewGroup("user_admin", { ...window, limit: 1 })).toMatchObject({
+        matchedRuns: 3,
+        plannedRuns: 1,
+        maximumRuns: 1000,
+        spaces: [
+          { tenantId: "tenant_a", matchedRuns: 2, plannedRuns: 0 },
+          { tenantId: "tenant_b", matchedRuns: 1, plannedRuns: 1 },
+        ],
+      });
+      expect(await screening.previewGroup("user_admin", { ...window, limit: 999 })).toMatchObject({
+        matchedRuns: 3,
+        plannedRuns: 3,
+      });
+      await expect(
+        screening.previewGroup("user_admin", { ...window, limit: 1001 }),
+      ).rejects.toMatchObject({
+        code: "INVALID_INPUT",
+        detail: expect.stringContaining("同一事务"),
+      });
+      expect(
+        await screening.previewGroup("user_admin", { ...window, tenantId: "tenant_a" }),
+      ).toMatchObject({ matchedRuns: 2, spaces: [{ tenantId: "tenant_a" }] });
+
+      const preview = await screening.previewGroup("user_admin", window);
+      expect(preview).toMatchObject({ plannedRuns: 3, estimatedInputTokens: 9000 });
+      const request = { ...window, confirmation: preview.confirmation };
+      // 预览后配置变化，原确认失效。
+      await screening.saveSettings("user_admin", {
+        context: { default: { mode: "summary", redact: true, includeFiles: false }, agents: [] },
+      });
+      await expect(
+        screening.launchGroup("user_admin", request, "group-stale"),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const confirmed = {
+        ...window,
+        confirmation: (await screening.previewGroup("user_admin", window)).confirmation,
+      };
+      const [first, second] = await Promise.all([
+        screening.launchGroup("user_admin", confirmed, "group-launch-key"),
+        screening.launchGroup("user_admin", confirmed, "group-launch-key"),
+      ]);
+      expect(second.id).toBe(first.id);
+      expect(first).toMatchObject({
+        status: "queued",
+        total: 3,
+        spaces: [
+          { tenantId: "tenant_a", total: 2 },
+          { tenantId: "tenant_b", total: 1 },
+        ],
+      });
+      await expect(
+        screening.launchGroup("user_admin", { ...confirmed, limit: 1 }, "group-launch-key"),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(
+        (
+          await administrator.query(
+            `SELECT count(*)::int AS n FROM "${schema}".run_screening_batches`,
+          )
+        ).rows[0]?.n,
+      ).toBe(2);
+
+      for (let index = 0; index < 3; index += 1) {
+        await release();
+        expect(await screening.tick()).toBe(true);
+      }
+      expect(decide).toHaveBeenCalledTimes(3);
+      for (const call of decide.mock.calls)
+        expect((call as unknown as unknown[])[1]).toBe("example-shared-key");
+
+      const pages: { tenantId: string; runId: string }[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await screening.listGroupResults("user_admin", first.id, {
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        });
+        pages.push(...page.items.map(({ tenantId, runId }) => ({ tenantId, runId })));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(pages).toEqual([
+        { tenantId: "tenant_a", runId: "run_a1" },
+        { tenantId: "tenant_a", runId: "run_a2" },
+        { tenantId: "tenant_b", runId: "run_b1" },
+      ]);
+      expect(await screening.listGroups("user_admin", {})).toMatchObject({
+        items: [{ id: first.id, status: "completed", processed: 3, inputTokens: 21 }],
+      });
+      await expect(screening.getGroup("user_viewer", first.id)).rejects.toMatchObject({
+        code: "NOT_AUTHORIZED",
+      });
+      const audited = await administrator.query(
+        `SELECT DISTINCT tenant_id FROM "${schema}".admin_run_content_access_audits
+          WHERE query_summary->>'reason' IN ('run_screening','run_screening_results') ORDER BY 1`,
+      );
+      expect(audited.rows.map((row) => row.tenant_id)).toEqual(["tenant_a", "tenant_b"]);
+
+      // 取消停止两个空间的领取。
+      const next = { ...window, limit: 3 };
+      await screening.saveSettings("user_admin", {
+        context: { default: { mode: "full", redact: true, includeFiles: false }, agents: [] },
+      });
+      const again = await screening.launchGroup(
+        "user_admin",
+        { ...next, confirmation: (await screening.previewGroup("user_admin", next)).confirmation },
+        "group-cancel-key",
+      );
+      expect(await screening.cancelGroup("user_admin", again.id)).toMatchObject({
+        status: "cancelled",
+        cancelled: 3,
+      });
+      await release();
+      expect(await screening.tick()).toBe(false);
+      expect(decide).toHaveBeenCalledTimes(3);
+    } finally {
+      await administrator.query(`DELETE FROM "${schema}".run_screening_batches;
+        DELETE FROM "${schema}".run_screening_results;
+        DELETE FROM "${schema}".run_screening_settings;
+        ${resetSharedSettings()};
+        DELETE FROM "${schema}".admin_run_content_access_audits
+          WHERE query_summary->>'reason' IN ('run_screening','run_screening_results')`);
+      await release();
+    }
+  });
+
+  it("删除密钥后不再外发，自动筛查按设置覆盖各空间", async () => {
+    const cipher = new ModelProviderCredentialCipher("example-screening-credential-encryption-key");
+    const outbound = vi.fn(async () => new Response("{}", { status: 500 }));
+    vi.stubGlobal("fetch", outbound);
+    // 在取证完成、请求发出之前删除密钥。
+    const screening: PgRunScreeningRepository = new PgRunScreeningRepository(
+      control,
+      cipher,
+      async (_evidence, _key, request = fetch) => {
+        await screening.saveSettings("user_admin", { apiKey: null });
+        await expect(
+          request("https://example.invalid/decide", { method: "POST" }),
+        ).rejects.toThrow();
+        await request("https://example.invalid/files/1", { method: "DELETE" });
+        return { tokens: 5, result: { status: "completed", source: "decision", category: "tool" } };
+      },
+    );
+    const release = () =>
+      administrator.query(`UPDATE "${schema}".run_screening_key_rate SET available_at='-infinity'`);
+    const scope = {
+      tenantId: "tenant_a",
+      createdFrom: "2026-11-19T00:00:00Z",
+      createdTo: "2026-11-20T00:00:00Z",
+      runIds: ["run_a1"],
+    };
+    try {
+      await screening.saveSettings("user_admin", { apiKey: "example-shared-key" });
+      const batch = await screening.launch("user_admin", scope, "revoked-key-test");
+      await release();
+      expect(await screening.tick()).toBe(true);
+      expect(outbound).toHaveBeenCalledTimes(1);
+      expect(outbound).toHaveBeenCalledWith("https://example.invalid/files/1", {
+        method: "DELETE",
+      });
+      expect(await screening.listResults("user_admin", "tenant_a", batch.id, {})).toMatchObject({
+        items: [{ screening: { status: "failed", failure: "configuration_changed" } }],
+      });
+
+      // 开启自动筛查覆盖全部空间；删除密钥即关闭并取消排队。
+      await screening.saveSettings("user_admin", {
+        apiKey: "example-shared-key",
+        automatic: { enabled: true, agentDefinitionIds: [] },
+      });
+      expect(await screening.settings("user_admin")).toMatchObject({
+        automatic: { enabled: true, allSpaces: true },
+      });
+      await administrator.query(
+        `UPDATE "${schema}".runs SET updated_at=clock_timestamp() WHERE (tenant_id,id) IN (('tenant_a','run_a2'),('tenant_b','run_b1'))`,
+      );
+      for (let index = 0; index < 4; index += 1) await screening.discoverAutomatic();
+      expect(
+        (
+          await administrator.query(
+            `SELECT tenant_id,run_id FROM "${schema}".run_screening_results WHERE automatic_since IS NOT NULL ORDER BY 1,2`,
+          )
+        ).rows,
+      ).toEqual([
+        { tenant_id: "tenant_a", run_id: "run_a2" },
+        { tenant_id: "tenant_b", run_id: "run_b1" },
+      ]);
+      await screening.saveSettings("user_admin", { apiKey: null });
+      expect(
+        (
+          await administrator.query(
+            `SELECT DISTINCT state FROM "${schema}".run_screening_results WHERE automatic_since IS NOT NULL`,
+          )
+        ).rows,
+      ).toEqual([{ state: "cancelled" }]);
+      expect(await screening.tick()).toBe(false);
+      expect(outbound).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      await administrator.query(`DELETE FROM "${schema}".run_screening_batches;
+        DELETE FROM "${schema}".run_screening_results;
+        DELETE FROM "${schema}".run_screening_settings;
+        ${resetSharedSettings()};
+        UPDATE "${schema}".runs SET updated_at=created_at+interval '30 seconds';
+        DELETE FROM "${schema}".admin_run_content_access_audits
+          WHERE query_summary->>'reason' IN ('run_screening','run_screening_results')`);
+      await release();
     }
   });
 

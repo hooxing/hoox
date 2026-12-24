@@ -821,6 +821,11 @@
   overflow-wrap: anywhere;
 }
 
+.screening-single-toolbar > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .screening-single-toolbar {
   align-items: flex-start;
   flex-wrap: wrap;
@@ -830,6 +835,20 @@
 .screening-space-picker {
   max-width: 100%;
   min-width: 0;
+}
+
+.screening-space-picker > .ant-space-item {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.screening-space-picker .screening-workspace-select {
+  width: min(360px, 100%);
+}
+
+/* 窄屏横向滚动时范围列仍保留可读宽度。 */
+.screening-scope-cell {
+  min-width: 220px;
 }
 
 .screening-limit-input.ant-input {

@@ -153,7 +153,7 @@ function ScreeningBatchTable({
               batch.processed > 0 ? `${((batch.issues / batch.processed) * 100).toFixed(1)}%` : "—";
             return (
               <tr key={batch.id}>
-                <td>
+                <td className="screening-scope-cell">
                   <div className="screening-cell-title">
                     {describeBatchAgents(batch, agentNameById, t)}
                   </div>

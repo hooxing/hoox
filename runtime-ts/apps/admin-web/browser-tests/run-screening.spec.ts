@@ -331,6 +331,14 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
     ],
   };
 
+  const spaces = [
+    { tenantId: "tenant_east_ops", batchId: "batch_dec_peak", total: 200 },
+    { tenantId: "tenant_pudong_ops", batchId: "batch_dec_pudong", total: 40 },
+  ];
+  const { id: _id, tenantId: _tenant, scope: batchScope, ...batchCounts } = batchSummary;
+  const { tenantId: _scopeTenant, ...groupScope } = batchScope;
+  const groupSummary = { ...batchCounts, id: "group_dec_peak", scope: groupScope, spaces };
+
   await page.route("**/api/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     const data = (value: unknown) =>
@@ -576,7 +584,10 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
         ),
       });
     }
-    if (path === "/v1/admin/control/run-screenings/tenant_east_ops/settings") {
+    if (path === "/v1/admin/control/run-screenings/groups") {
+      return route.fulfill({ json: envelope({ items: [groupSummary] }) });
+    }
+    if (path === "/v1/admin/control/run-screenings/settings") {
       if (method === "PUT") {
         const body = route.request().postDataJSON() as {
           apiKey?: string | null;
@@ -597,7 +608,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
         body: JSON.stringify(envelope(settingsState)),
       });
     }
-    if (path === "/v1/admin/control/run-screenings/preview") {
+    if (path === "/v1/admin/control/run-screenings/groups/preview") {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -606,11 +617,13 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
             matchedRuns: 842,
             suspiciousRuns: 96,
             plannedRuns: 842,
+            maximumRuns: 1000,
+            spaces: [{ tenantId: "tenant_east_ops", matchedRuns: 842, plannedRuns: 842 }],
+            confirmation: "c".repeat(64),
             credentialConfigured: settingsState.credentialConfigured,
             estimatedInputTokens: 6_736_000,
             estimatedCostUsd: 0.67,
             inputUsdPerMillion: 0.1,
-            windowDays: 7,
           }),
         ),
       });
@@ -992,7 +1005,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
         }),
       });
     }
-    if (path.endsWith("/settings")) {
+    if (path === "/v1/admin/control/run-screenings/settings") {
       return route.fulfill({
         json: envelope({
           credentialConfigured: true,
@@ -1004,7 +1017,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
     if (path.endsWith("/batches")) {
       return route.fulfill({ json: envelope({ items: [] }) });
     }
-    if (path === "/v1/admin/control/run-screenings/preview" && method === "POST") {
+    if (path === "/v1/admin/control/run-screenings/groups/preview" && method === "POST") {
       const body = route.request().postDataJSON() as { tenantId?: string };
       const matched = body.tenantId === "tenant_live_data" ? 6 : 0;
       return route.fulfill({
@@ -1012,21 +1025,26 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
           matchedRuns: matched,
           suspiciousRuns: matched > 0 ? 1 : 0,
           plannedRuns: matched,
+          maximumRuns: 1000,
+          spaces:
+            matched > 0
+              ? [{ tenantId: "tenant_live_data", matchedRuns: matched, plannedRuns: matched }]
+              : [],
+          confirmation: "c".repeat(64),
           credentialConfigured: true,
           estimatedInputTokens: matched * 3000,
           estimatedCostUsd: (matched * 3000 * 0.1) / 1_000_000,
           inputUsdPerMillion: 0.1,
-          windowDays: 7,
         }),
       });
     }
-    if (path === "/v1/admin/control/run-screenings" && method === "POST") {
+    if (path === "/v1/admin/control/run-screenings/groups" && method === "POST") {
       launchedScope = route.request().postDataJSON() as Record<string, unknown>;
       return route.fulfill({
         status: 202,
         json: envelope({
-          id: "batch_live_1",
-          tenantId: "tenant_live_data",
+          id: "group_live_1",
+          spaces: [{ tenantId: "tenant_live_data", batchId: "batch_live_1", total: 6 }],
           createdAt: "2026-12-23T17:43:56.000Z",
           status: "queued",
           scope: launchedScope,
@@ -1078,12 +1096,18 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
       .toBeLessThanOrEqual(1);
   }
 
+  async function pickWorkspace(name: string) {
+    await page.getByRole("dialog").locator(".ant-select").first().click();
+    await page.locator(".ant-select-item-option", { hasText: name }).click();
+  }
+
   // 1440px 中文：长空间名 + 0 匹配说明
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/admin/evaluations/screening");
   await page.getByRole("button", { name: "发起筛查" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
+  await expect(dialog.locator(".ant-select").first()).toContainText("全部空间");
+  await pickWorkspace(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
   await expect(dialog.getByRole("status")).toContainText("换一个所属空间");
   await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
@@ -1105,6 +1129,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "EN", exact: true }).click();
   await page.getByRole("button", { name: "Start screening" }).click();
+  await pickWorkspace(longWorkspaceName);
   await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText(
     "playground and evaluation runs are excluded",
@@ -1124,10 +1149,9 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "中文", exact: true }).click();
-  await page.locator(".screening-status-strip .ant-select").click();
-  await page.locator(".ant-select-item-option", { hasText: "lin.zhiyuan@example.com" }).click();
   await page.getByRole("button", { name: "发起筛查" }).click();
-  await expect(dialog.locator(".ant-select").first()).toHaveText("lin.zhiyuan@example.com");
+  await pickWorkspace("lin.zhiyuan@example.com");
+  await expect(dialog.locator(".ant-select").first()).toContainText("lin.zhiyuan@example.com");
 
   await dialog.locator(".ant-select").last().click();
   await page.locator(".ant-select-item-option", { hasText: "公文办公助手" }).click();
@@ -1143,4 +1167,172 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
     3_600_000;
   expect(hours).toBeGreaterThan(23.5);
   expect(hours).toBeLessThan(24.5);
+});
+
+test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async ({ page }, info) => {
+  await page.addInitScript(({ key, value }) => window.localStorage.setItem(key, value), {
+    key: SESSION_KEY,
+    value: JSON.stringify({
+      accessToken: "hoox_session_admin_demo",
+      expiresAt: "2099-12-31T23:59:59.000Z",
+    }),
+  });
+  const teamName = "华东大区政企公文与协同办公自动化测试示范工作空间（第二运营分中心）";
+  const personalName = "alexandra.montgomery-richardson@long-company-domain.example.com";
+  const spaces = [
+    { tenantId: "tenant_team", batchId: "batch_a", total: 40 },
+    { tenantId: "tenant_person", batchId: "batch_b", total: 12 },
+  ];
+  const counts = {
+    createdAt: "2026-12-18T03:40:00.000Z",
+    status: "completed",
+    total: 52,
+    processed: 52,
+    issues: 3,
+    failed: 0,
+    cancelled: 0,
+    inputTokens: 412_000,
+  };
+  const scope = {
+    createdFrom: "2026-12-11T00:00:00.000Z",
+    createdTo: "2026-12-18T00:00:00.000Z",
+    selection: "suspect",
+    limit: 100,
+  };
+  const group = { ...counts, id: "group_long", scope, spaces };
+  await page.route("**/api/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const data = (value: unknown) => route.fulfill({ json: envelope(value) });
+    if (pathname === "/api/v1/installation") return data({ initialized: true });
+    if (pathname === "/api/v1/public/branding")
+      return data({
+        productName: "Hoox",
+        logoDataUrl: null,
+        primaryColor: null,
+        footerLinks: [],
+        hiddenModules: [],
+      });
+    const user = { displayName: "Admin", email: "admin@example.com" };
+    if (pathname === "/api/v1/auth/admin-principal")
+      return data({ userId: "u_admin", role: "admin", ...user });
+    if (pathname === "/api/v1/auth/me")
+      return data({ id: "u_admin", canAccessAdmin: true, ...user });
+    return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+  });
+  await page.route("**/v1/admin/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const data = (value: unknown) => route.fulfill({ json: envelope(value) });
+    if (path === "/v1/admin/control/access")
+      return data({
+        allowed: true,
+        canTransferRuntimeConfig: false,
+        actor: { userId: "u_admin", displayName: "Admin", email: "admin@example.com" },
+      });
+    if (path === "/v1/admin/control/integrations/tenants")
+      return data({
+        items: [
+          { tenantId: "tenant_team", displayName: teamName, kind: "team", isDefault: true },
+          { tenantId: "tenant_person", displayName: personalName, kind: "personal" },
+        ],
+      });
+    if (path.endsWith("/run-screenings/settings"))
+      return data({
+        credentialConfigured: true,
+        automatic: { enabled: true, agentDefinitionIds: [], allSpaces: false },
+        disclosure: { zh: "", en: "" },
+      });
+    if (path.endsWith("/run-screenings/groups/preview"))
+      return data({
+        matchedRuns: 3200,
+        suspiciousRuns: 96,
+        plannedRuns: 100,
+        maximumRuns: 1000,
+        spaces: spaces.map(({ tenantId }) => ({ tenantId, matchedRuns: 1600, plannedRuns: 50 })),
+        credentialConfigured: true,
+        estimatedInputTokens: 800_000,
+        estimatedCostUsd: 0.08,
+        inputUsdPerMillion: 0.1,
+        confirmation: "c".repeat(64),
+      });
+    if (path.endsWith("/run-screenings/groups")) return data({ items: [group] });
+    if (path.endsWith("/groups/group_long")) return data(group);
+    if (path.endsWith("/groups/group_long/results"))
+      return data({
+        items: spaces.map(({ tenantId, batchId }) => ({
+          tenantId,
+          batchId,
+          runId: `run_${batchId}`,
+          screening: { status: "completed", category: "tool", source: "decision" },
+          run: {
+            threadTitle: "导出上个月各片区的租借量",
+            userInput: "导出上个月各片区的租借量，发我一份表格。",
+            agentDefinitionId: null,
+            agentRevisionId: null,
+            status: "succeeded",
+            origin: "normal",
+            createdAt: "2026-12-17T00:42:00.000Z",
+          },
+        })),
+      });
+    if (path.endsWith("/batches"))
+      return data({
+        items: [
+          {
+            ...counts,
+            id: "batch_single",
+            tenantId: "tenant_team",
+            scope: { ...scope, tenantId: "tenant_team" },
+          },
+        ],
+      });
+    return data({ items: [] });
+  });
+
+  async function assertNoPageOverflow() {
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+      .toBeLessThanOrEqual(1);
+  }
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    await page.goto("/admin/evaluations/screening");
+    await expect(page.getByRole("button", { name: "查看结果" }).first()).toBeVisible();
+    await assertNoPageOverflow();
+    await saveScreenshot(page, info, `one-key-list-${width}.png`, true);
+
+    await page.getByRole("button", { name: "发起筛查" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("涉及空间")).toBeVisible();
+    await saveScreenshot(page, info, `one-key-launch-${width}.png`);
+    await dialog.locator("#screening-limit").fill("2000");
+    await expect(dialog.getByText("单批最多 1000 条", { exact: false })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
+    await dialog.getByText("单批最多 1000 条", { exact: false }).scrollIntoViewIfNeeded();
+    await saveScreenshot(page, info, `one-key-launch-limit-${width}.png`);
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toBeHidden();
+
+    await page.getByRole("button", { name: "筛查配置" }).click();
+    await expect(
+      dialog.getByText("所有用户空间的真实对话会发给 Google", { exact: false }),
+    ).toBeVisible();
+    await saveScreenshot(page, info, `one-key-settings-${width}.png`);
+    await dialog.getByText("只覆盖升级前已开启的空间", { exact: false }).scrollIntoViewIfNeeded();
+    await saveScreenshot(page, info, `one-key-settings-auto-${width}.png`);
+
+    await page.goto("/admin/evaluations/screening/groups/group_long");
+    await expect(page.getByText(personalName).first()).toBeVisible();
+    await assertNoPageOverflow();
+    await saveScreenshot(page, info, `one-key-group-${width}.png`, true);
+  }
+
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await page.goto("/admin/evaluations/screening");
+  await expect(page.getByRole("button", { name: "View results" }).first()).toBeVisible();
+  await assertNoPageOverflow();
+  await saveScreenshot(page, info, "one-key-list-en-390.png", true);
+  await page.getByRole("button", { name: "Start screening" }).click();
+  await expect(page.getByRole("dialog").getByText("All workspaces")).toBeVisible();
+  await saveScreenshot(page, info, "one-key-launch-en-390.png");
 });

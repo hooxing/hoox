@@ -267,6 +267,24 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
   };
 }
 
+function missingReason(kind: string) {
+  return kind === "model_score" ? "review_unavailable" : "evidence_unavailable";
+}
+
+/**
+ * 断言没有落库结果时的原因。取消或尚未结束的用例从未进入评分，不能说成评审或取证故障；
+ * 只在读取时推断，旧批次同样适用。
+ */
+export function unsettledReason(
+  status: Detail["outcome"] | "starting" | "completed",
+  kind: string,
+) {
+  if (status === "cancelled") return "case_cancelled";
+  if (status === "failed") return "run_not_succeeded";
+  if (status === "queued" || status === "starting" || status === "running") return undefined;
+  return missingReason(kind);
+}
+
 async function actualArtifacts(client: PoolClient) {
   const { rows } = await client.query<{
     name: string | null;
@@ -364,11 +382,9 @@ export class PgEvaluationDetails {
         const reasonCode =
           entry?.reasonCode ??
           (outcome === "unknown"
-            ? !entry && cell.status === "failed"
-              ? "run_not_succeeded"
-              : kind === "model_score"
-                ? "review_unavailable"
-                : "evidence_unavailable"
+            ? entry
+              ? missingReason(kind)
+              : unsettledReason(cell.status, kind)
             : undefined);
         return {
           assertionIndex,

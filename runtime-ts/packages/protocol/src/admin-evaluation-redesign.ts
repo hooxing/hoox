@@ -621,6 +621,7 @@ const AssertionSummary = Type.Object(
         "review_evidence_too_large",
         "review_unavailable",
         "run_not_succeeded",
+        "case_cancelled",
       ),
     ),
   },

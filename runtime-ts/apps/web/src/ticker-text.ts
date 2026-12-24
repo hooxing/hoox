@@ -34,6 +34,8 @@ const internalTalk: readonly RegExp[] = [
   /\b(?:operator|harness|system prompt)\b/iu,
   /\brules?\s*\d|\b(?:rules?|instructions?|skill) (?:says?|states?|requires?)\b/iu,
   /系统提示|规则\s*\d|(?:规则|指令|技能)(?:里|中)?说(?!明)/u,
+  // 复述节点与开头约定。
+  /根据规则[：:，,]|节点行(?:$|[：:。，；！？.!?])|节点不写|节点[：:]\s*写一条|已加载[^，。]{0,6}开头/u,
 ];
 
 export function isSafeDisplayText(text: string): boolean {

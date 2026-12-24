@@ -549,6 +549,7 @@ function RunRow({
   const revisionText =
     run.agentRevisionNumber !== undefined ? t("versionN", run.agentRevisionNumber) : undefined;
   const userLabel = run.userEmail ?? run.userDisplayName ?? t("unknownUser");
+  const conversationCreator = run.conversationCreatorEmail ?? run.conversationCreatorDisplayName;
   const screening = run.screening;
   const canScreenSingle =
     screeningEnabled &&
@@ -568,6 +569,11 @@ function RunRow({
           <span aria-hidden="true">·</span>
           <span>{runOriginLabel(run.origin, t)}</span>
         </div>
+        {conversationCreator && (
+          <div className="run-meta-line" title={t("conversationCreatedBy", conversationCreator)}>
+            <span>{t("conversationCreatedBy", conversationCreator)}</span>
+          </div>
+        )}
       </td>
       {screeningEnabled && (
         <td className="run-screening-cell">
@@ -2253,6 +2259,14 @@ export function RunExplorerDetail({
                   <span className="run-id-label">{t("userAndWorkspace")}</span>
                   <div className="run-id-val" title={t("workspaceIdLabel", tenantId)}>
                     <span>{run.userEmail ?? run.userDisplayName ?? t("unknownUser")}</span>
+                    {(run.conversationCreatorEmail ?? run.conversationCreatorDisplayName) && (
+                      <div>
+                        {t(
+                          "conversationCreatedBy",
+                          run.conversationCreatorEmail ?? run.conversationCreatorDisplayName ?? "",
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="run-id-cell">

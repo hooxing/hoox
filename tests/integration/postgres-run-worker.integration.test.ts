@@ -4297,6 +4297,162 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
   });
 
+  it("后台运行归属按实际发起人：团队对话、并入任务、旧运行回退与租户隔离", async () => {
+    const label = `initiator-${suffix}`;
+    const f = await serialQueueFixture(label, undefined, "team");
+    const other = await serialQueueFixture(`initiator-other-${suffix}`);
+    const now = isoTimestamp("2099-07-26T00:00:00.000Z");
+    const member = createUser(userId(`serial-user-member-${label}`), now);
+    const personal = createPersonalTenant({
+      id: tenantId(`serial-tenant-member-${label}`),
+      ownerMembershipId: membershipId(`serial-member-own-${label}`),
+      owner: member,
+      createdAt: now,
+    });
+    await repositories.tenants.createPersonal({
+      user: member,
+      tenant: personal.tenant,
+      membership: personal.ownerMembership,
+    });
+    await admin.query(
+      `INSERT INTO "${schema}".memberships(tenant_id,id,user_id,role,status,created_at)
+       VALUES($1,$2,$3,'member','active',$4)`,
+      [f.tenant.id, membershipId(`serial-member-team-${label}`), member.id, now],
+    );
+    for (const [user, tenant, email] of [
+      [f.user.id, `serial-tenant-${label}`, `creator-${suffix}@example.invalid`],
+      [member.id, personal.tenant.id, `member-${suffix}@example.invalid`],
+    ] as const) {
+      await admin.query(
+        `INSERT INTO "${schema}".user_accounts(user_id,personal_tenant_id,email,normalized_email,display_name,password_algorithm,password_salt,password_hash,created_at,updated_at)
+         VALUES($1,$2,$3,$3,'归属用例账号','scrypt-v1',decode(repeat('11',16),'hex'),decode(repeat('22',32),'hex'),now(),now())`,
+        [user, tenant, email],
+      );
+    }
+    await admin.query(
+      `INSERT INTO "${schema}".platform_control_operators(user_id,role,status) VALUES($1,'admin','active')`,
+      [f.user.id],
+    );
+
+    const creation = new PgRunDispatchCreation(runtime);
+    const inputRouting = new PgThreadInputRouting(runtime);
+    const activeRun = createRun({ id: runId(`${label}-active`), thread: f.thread, now });
+    await creation.createQueuedRun({
+      scope: f.tenantScope,
+      run: activeRun,
+      thread: f.thread,
+      inputText: "起草通知",
+      idempotency: { key: `${label}-active`, requestHash: requestDigest("active") },
+    });
+    const memberScope = { tenantId: f.tenant.id, userId: member.id };
+    const submit = (id: string, mode: "auto" | "follow_up", text: string) =>
+      inputRouting.submit({
+        scope: memberScope,
+        thread: f.thread,
+        fallbackRun: createRun({ id: runId(id), thread: f.thread, now }),
+        inputText: text,
+        attachments: [],
+        mode,
+        ...(mode === "auto" ? { expectedRunId: activeRun.id } : {}),
+        fallbackToFollowUp: false,
+        idempotency: { key: id, requestHash: requestDigest(text) },
+      });
+    const dispatch = (
+      await runDispatchOutbox.claim({
+        tenantId: f.tenant.id,
+        dispatcherId: "initiator-dispatcher",
+        limit: 1,
+        leaseMilliseconds: 30_000,
+      })
+    )[0];
+    if (dispatch === undefined) throw new Error("发起人归属用例缺少 dispatch");
+    const claimed = await new PgExecutionPersistence(runtime, {}).claim({
+      scope: dispatch.scope as ExecutionScope,
+      workerId: "initiator-worker",
+      leaseDurationMs: 30_000,
+    });
+    expect(claimed.outcome).toBe("claimed");
+    // 并入进行中任务的消息不产生新运行，归属仍是原发起人。
+    await expect(submit(`${label}-steer`, "auto", "末尾补充一句")).resolves.toMatchObject({
+      outcome: "accepted",
+      receipt: { disposition: "pending_steer", targetRunId: activeRun.id },
+    });
+    const memberRunId = `${label}-member`;
+    await expect(submit(memberRunId, "follow_up", "再改一版")).resolves.toMatchObject({
+      outcome: "accepted",
+      receipt: { disposition: "queued" },
+    });
+
+    const controlUrl = new URL(adminUrl);
+    controlUrl.searchParams.set("options", `-c role=${adminControlRole} -c search_path=${schema}`);
+    const control = createPostgresPool({ connectionString: controlUrl.toString() });
+    try {
+      const explorer = new PgAdminRunExplorerRepository(control);
+      const list = async () =>
+        new Map(
+          (
+            await explorer.listRuns({ actorUserId: f.user.id, tenantId: f.tenant.id, limit: 10 })
+          ).map((run) => [String(run.runId), run]),
+        );
+      const runCounts = () =>
+        withTransaction(control, async (client) => {
+          await client.query("SELECT set_config('app.user_id',$1,true)", [f.user.id]);
+          const { rows } = await client.query<{ user_id: string; run_count: string }>(
+            "SELECT user_id,run_count::text FROM admin_user_directory WHERE user_id=ANY($1)",
+            [[f.user.id, member.id]],
+          );
+          return Object.fromEntries(rows.map((row) => [row.user_id, Number(row.run_count)]));
+        });
+
+      const runs = await list();
+      expect([...runs.keys()].sort()).toEqual([activeRun.id, memberRunId].sort());
+      expect(runs.get(activeRun.id)).toMatchObject({
+        userEmail: `creator-${suffix}@example.invalid`,
+      });
+      expect(runs.get(activeRun.id)).not.toHaveProperty("conversationCreatorEmail");
+      expect(runs.get(memberRunId)).toMatchObject({
+        userEmail: `member-${suffix}@example.invalid`,
+        conversationCreatorEmail: `creator-${suffix}@example.invalid`,
+      });
+      await expect(runCounts()).resolves.toEqual({
+        [f.user.id]: 1,
+        [member.id]: 1,
+      });
+
+      // 控制角色只能经视图得到运行对应的用户，不能直接读快照表。
+      await expect(control.query("SELECT user_id FROM run_skill_snapshots")).rejects.toMatchObject({
+        code: "42501",
+      });
+      // 新策略只作用于视图属主，运行角色即使带着管理员身份也读不到别的租户。
+      await withTransaction(runtime, async (client) => {
+        await client.query(
+          "SELECT set_config('app.tenant_id',$1,true),set_config('app.user_id',$2,true)",
+          [other.tenant.id, f.user.id],
+        );
+        const { rowCount } = await client.query(
+          "SELECT 1 FROM run_skill_snapshots WHERE tenant_id=$1",
+          [f.tenant.id],
+        );
+        expect(rowCount).toBe(0);
+      });
+
+      // 没有快照的旧运行回退到对话创建者。
+      await withTransaction(admin, async (client) => {
+        await client.query("SET LOCAL session_replication_role=replica");
+        await client.query(
+          `DELETE FROM "${schema}".run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
+          [f.tenant.id, memberRunId],
+        );
+      });
+      expect((await list()).get(memberRunId)).toMatchObject({
+        userEmail: `creator-${suffix}@example.invalid`,
+      });
+      await expect(runCounts()).resolves.toMatchObject({ [f.user.id]: 2, [member.id]: 0 });
+    } finally {
+      await control.end();
+    }
+  });
+
   it("阶段 3 在并发 head 写入时重试 auto steer，terminal fallback 保持原 input 顺序", async () => {
     const f = await serialQueueFixture(`input-v2-${suffix}`);
     const creation = new PgRunDispatchCreation(runtime);

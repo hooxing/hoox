@@ -42,6 +42,8 @@ export function PersonalizationDialog({
   const [applyToTeamTasks, setApplyToTeamTasks] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Message>();
+  const [saved, setSaved] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   const size = personalizationSize(content);
   const tooLarge = isPersonalizationTooLarge(size);
@@ -72,10 +74,25 @@ export function PersonalizationDialog({
     };
   }, [api]);
 
+  // 只在用户明确要求时用服务端内容覆盖当前输入。
+  const reload = async () => {
+    try {
+      const value = await api.getPersonalPersonalization();
+      setSetting(value);
+      setContent(value.content);
+      setApplyToTeamTasks(value.applyToTeamTasks);
+      setConflict(false);
+      setError(undefined);
+    } catch (reason) {
+      setError(apiErrorCopy(reason, "loadPersonalizationError"));
+    }
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (setting === undefined || saving || tooLarge) return;
     setSaving(true);
+    setSaved(false);
     try {
       const value = await api.updatePersonalPersonalization({
         content,
@@ -86,9 +103,13 @@ export function PersonalizationDialog({
       setContent(value.content);
       setApplyToTeamTasks(value.applyToTeamTasks);
       setError(undefined);
+      setConflict(false);
+      setSaved(true);
     } catch (reason) {
+      const conflicted = reason instanceof ApiError && reason.status === 409;
+      setConflict(conflicted);
       setError(
-        reason instanceof ApiError && reason.status === 409
+        conflicted
           ? message("personalizationConflict")
           : apiErrorCopy(reason, "savePersonalizationError"),
       );
@@ -146,7 +167,20 @@ export function PersonalizationDialog({
             <X size={18} />
           </button>
         </header>
-        {error !== undefined && <div className="skill-center-error">{text(error)}</div>}
+        {error !== undefined && (
+          <div className="skill-center-error" role="alert">
+            {text(error)}
+            {conflict && (
+              <button
+                type="button"
+                className="personalization-reload"
+                onClick={() => void reload()}
+              >
+                {t("personalizationReload")}
+              </button>
+            )}
+          </div>
+        )}
         {setting === undefined ? (
           <p className="personalization-loading">{t("loadingPersonalization")}</p>
         ) : (
@@ -158,7 +192,10 @@ export function PersonalizationDialog({
                 value={content}
                 rows={11}
                 placeholder={t("customInstructionsPlaceholder")}
-                onChange={(event) => setContent(event.target.value)}
+                onChange={(event) => {
+                  setContent(event.target.value);
+                  setSaved(false);
+                }}
               />
             </label>
             <div className={`personalization-count ${tooLarge ? "invalid" : ""}`}>
@@ -182,13 +219,19 @@ export function PersonalizationDialog({
                     type="checkbox"
                     aria-label={t("applyToTeamTasks")}
                     checked={applyToTeamTasks}
-                    onChange={(event) => setApplyToTeamTasks(event.target.checked)}
+                    onChange={(event) => {
+                      setApplyToTeamTasks(event.target.checked);
+                      setSaved(false);
+                    }}
                   />
                   <span className="personalization-switch-track" aria-hidden="true" />
                 </span>
               </label>
             )}
             <footer>
+              <span className="personalization-saved" role="status">
+                {saved ? t("personalizationSaved") : ""}
+              </span>
               <button type="button" onClick={onClose}>
                 {t("cancel")}
               </button>

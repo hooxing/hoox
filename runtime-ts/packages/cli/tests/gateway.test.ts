@@ -58,7 +58,14 @@ describe("部署期间的短暂网关错误", () => {
     expect(output.code).toBe(4);
     expect(fetcher).toHaveBeenCalledTimes(7);
     expect(output.sleeps).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000]);
-    expect(output.result.error).toMatchObject({ code: "HTTP_502", retryable: true });
+    expect(output.result.error).toMatchObject({
+      code: "HTTP_502",
+      retryable: true,
+      nextOperation: "hoox playground status tenant_example run_example --wait",
+    });
+    expect(output.result.error.message).toContain(
+      "恢复后继续等待：hoox playground status tenant_example run_example --wait",
+    );
   });
 
   it("带幂等键的写操作用同一键和正文重试", async () => {

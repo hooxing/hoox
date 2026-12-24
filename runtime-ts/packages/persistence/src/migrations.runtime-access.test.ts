@@ -39,6 +39,7 @@ const v106 = m(106, "admin_cli_idle_expiration");
 const v107 = m(107, "admin_run_artifacts");
 const v108 = m(108, "evaluation_permit_free_tools");
 const v109 = m(109, "evaluation_trace_gaps");
+const v110 = m(110, "admin_run_initiator");
 const v112 = m(112, "thread_search_steer_authors");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
@@ -107,9 +108,10 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["后台交付视图重复部署只校验 ACL", { migrations: [v106, v107], pending: [] }, "verify"],
     ["取证判定视图沿用既有授权", { migrations: [v107, v108], pending: [v108] }, "verify"],
     ["取证缺口视图沿用既有授权", { migrations: [v108, v109], pending: [v109] }, "verify"],
+    ["运行归属视图沿用既有授权", { migrations: [v109, v110], pending: [v110] }, "verify"],
     ["取证缺口视图重复部署只校验 ACL", { migrations: [v108, v109], pending: [] }, "verify"],
-    ["干预发送者列沿用回执表授权", { migrations: [v109, v112], pending: [v112] }, "verify"],
-    ["干预发送者重复部署只校验 ACL", { migrations: [v109, v112], pending: [] }, "verify"],
+    ["干预发送者列沿用回执表授权", { migrations: [v110, v112], pending: [v112] }, "verify"],
+    ["干预发送者重复部署只校验 ACL", { migrations: [v110, v112], pending: [] }, "verify"],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

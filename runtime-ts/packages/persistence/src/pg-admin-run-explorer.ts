@@ -37,6 +37,8 @@ interface DirectoryRow extends QueryResultRow {
   readonly user_input: string | null;
   readonly user_email: string | null;
   readonly user_display_name: string | null;
+  readonly conversation_creator_email: string | null;
+  readonly conversation_creator_display_name: string | null;
   readonly agent_display_name: string | null;
   readonly status: string;
   readonly created_at: Date | string;
@@ -81,6 +83,7 @@ const directorySource = `(SELECT directory.*,written.cache_write_tokens
 
 const directoryColumns = `tenant_id,run_id,thread_id,status,created_at,updated_at,
   thread_title,user_input,user_email,user_display_name,agent_display_name,
+  conversation_creator_email,conversation_creator_display_name,
   agent_definition_id,agent_revision_id,origin,attempt_count::text,attempts,
   latest_attempt_id,latest_attempt_status,latest_attempt_started_at,latest_attempt_finished_at,
   model_calls::text,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,generation_duration_ms,
@@ -148,6 +151,12 @@ function mapRun(row: DirectoryRow): RunExplorerRunRecord {
     ...(row.user_input === null ? {} : { userInput: row.user_input }),
     ...(row.user_email === null ? {} : { userEmail: row.user_email }),
     ...(row.user_display_name === null ? {} : { userDisplayName: row.user_display_name }),
+    ...(row.conversation_creator_email === null
+      ? {}
+      : { conversationCreatorEmail: row.conversation_creator_email }),
+    ...(row.conversation_creator_display_name === null
+      ? {}
+      : { conversationCreatorDisplayName: row.conversation_creator_display_name }),
     ...(row.agent_display_name === null ? {} : { agentDisplayName: row.agent_display_name }),
     status,
     createdAt,

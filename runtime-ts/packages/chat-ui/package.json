@@ -30,6 +30,7 @@
   "dependencies": {
     "@hoox/sdk": "workspace:*",
     "@hoox/vendor-deepseek-markdown": "workspace:*",
+    "micromark-extension-cjk-friendly": "2.0.3",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",

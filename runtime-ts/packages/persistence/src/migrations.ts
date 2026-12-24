@@ -128,6 +128,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 取证投影只替换既有视图定义，沿用原授权。
   [108, "evaluation_permit_free_tools"],
   [109, "evaluation_trace_gaps"],
+  // 归属视图沿用既有授权，新策略在迁移内直接绑定 Migrator。
+  [110, "admin_run_initiator"],
   // 干预发送者沿用回执表的 SELECT 和 INSERT 授权。
   [112, "thread_search_steer_authors"],
 ]);

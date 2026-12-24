@@ -639,7 +639,6 @@ export type RunScreeningSettingsWrite = Static<typeof RunScreeningSettingsWriteS
 export type RunScreeningReview = Static<typeof RunScreeningReviewSchema>;
 export type RunScreeningBatch = Static<typeof RunScreeningBatchSchema>;
 export type RunScreeningBatchPage = Static<typeof RunScreeningBatchPageSchema>;
-export type RunScreeningEstimate = Static<typeof RunScreeningEstimateSchema>;
 export type RunScreeningResultPage = Static<typeof RunScreeningResultPageSchema>;
 export type RunScreeningSettings = Static<typeof RunScreeningSettingsSchema>;
 export type RunScreeningPageQuery = Static<typeof RunScreeningPageQuerySchema>;

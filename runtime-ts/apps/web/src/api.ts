@@ -338,6 +338,8 @@ export type ThreadContextMessage = {
   readonly phase?: "commentary" | "final_answer";
   /** 按过程时间排序；旧消息与无节点的回复没有该字段。 */
   readonly milestones?: readonly Milestone[];
+  /** 这条回复做过工具调用，有过程可读。 */
+  readonly hasProcess?: boolean;
   readonly createdAt: string;
 };
 

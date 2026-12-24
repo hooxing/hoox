@@ -2673,6 +2673,7 @@ small {
 }
 .agent-turn-blocks {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-top: 5px;
 }
@@ -3654,6 +3655,8 @@ small {
 }
 .artifact-list {
   display: grid;
+  /* 文件名和类型时间行不换行：列宽要受容器限制，否则整行按文字长度撑出屏幕。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding: 0;
   margin: 15px 0 0;

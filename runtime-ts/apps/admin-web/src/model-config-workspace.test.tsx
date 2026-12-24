@@ -514,6 +514,76 @@ describe("ModelConfigWorkspace 改版交互", () => {
     );
   });
 
+  // 回归：表单里换了密钥但没保存时点「测试连接」，实际发出的是库里的旧密钥，供应商报旧密钥 401。
+  it.each([
+    ["内置供应商", "deepseek"],
+    ["自定义供应商", "my-gateway"],
+  ])("编辑%s时，未保存的连接改动不能拿旧配置去测试", async (_label, providerKey) => {
+    const revision: ModelProviderRevisionDto = {
+      ...deepseekRevision,
+      configuration: { ...deepseekRevision.configuration, providerKey },
+    };
+    const { container, onProbeProvider } = mountWorkspace({
+      revisions: [revision],
+      overview: { ...baseOverview, activeModel: revision },
+    });
+    await settle();
+    act(() => findButton(container, "编辑").click());
+    const testButton = () => findButton(requireEl(container.querySelector("form"), "表单"), "测试连接");
+    const input = (field: string) =>
+      requireEl(container.querySelector<HTMLInputElement>(`[data-mc-field="${field}"]`), field);
+    expect(testButton().disabled).toBe(false);
+
+    // 只展开「更换」而不填写时，保存仍沿用旧密钥，可以照常测试。
+    act(() => findButton(container, "更换").click());
+    expect(testButton().disabled).toBe(false);
+
+    act(() => setControlValue(input("apiKey"), "placeholder-replacement-key"));
+    expect(testButton().disabled).toBe(true);
+    expect(container.textContent).toContain("连接测试只检查已保存的配置，请先保存");
+    await act(async () => testButton().click());
+    expect(onProbeProvider).not.toHaveBeenCalled();
+
+    act(() => findButton(container, "保留原密钥").click());
+    expect(testButton().disabled).toBe(false);
+    await act(async () => testButton().click());
+    expect(onProbeProvider).toHaveBeenCalledWith(revision);
+  });
+
+  it("编辑供应商时改地址或模型列表同样需要先保存才能测试", async () => {
+    const { container } = mountWorkspace({
+      revisions: [deepseekRevision],
+      overview: { ...baseOverview, activeModel: deepseekRevision },
+    });
+    await settle();
+    const testButton = () => findButton(requireEl(container.querySelector("form"), "表单"), "测试连接");
+
+    act(() => findButton(container, "编辑").click());
+    act(() => findButton(container, "添加模型").click());
+    expect(testButton().disabled).toBe(true);
+
+    act(() => findButton(container, "取消").click());
+    act(() => findButton(container, "编辑").click());
+    expect(testButton().disabled).toBe(false);
+    act(() => {
+      requireEl(
+        [...container.querySelectorAll("button")].find((button) =>
+          button.textContent?.includes("高级设置"),
+        ),
+        "高级设置",
+      ).click();
+    });
+    const baseUrl = requireEl(
+      container.querySelector<HTMLInputElement>('[data-mc-field="baseUrl"]'),
+      "接口地址",
+    );
+    act(() => setControlValue(baseUrl, "https://gateway.example.invalid/v1"));
+    expect(testButton().disabled).toBe(true);
+    // 仅末尾斜杠不同视为同一地址。
+    act(() => setControlValue(baseUrl, "https://api.deepseek.com/"));
+    expect(testButton().disabled).toBe(false);
+  });
+
   it("自定义接口支持切换四种原生协议、拦截缺失 API Key 并展示发现失败且不阻断手动添加", async () => {
     const api = mockApi();
     const discoverMock = api.discoverModelProviderModels;

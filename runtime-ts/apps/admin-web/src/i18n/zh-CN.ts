@@ -2214,6 +2214,7 @@ export const zhCN = {
   catalogProtocolsColon: "目录包含协议：",
   saveAppliesUpdatesDefault: "保存即生效，将同步更新当前平台默认",
   saveAppliesKeepsDefault: "保存即生效，不影响当前平台默认",
+  testNeedsSave: "有未保存的修改。连接测试只检查已保存的配置，请先保存。",
   saveAppliesSetsDefault: "保存后立即生效，并自动将 {1} 设为平台默认。",
   saveSetsFirstAsDefault: "保存后将首个启用模型设为平台默认",
   testing: "测试中…",

@@ -2516,6 +2516,8 @@ export const en = {
     "Saving applies the change right away and updates the current platform default",
   saveAppliesKeepsDefault:
     "Saving applies the change right away and doesn’t change the current platform default",
+  testNeedsSave:
+    "You have unsaved changes. The connection test only checks the saved setup, so save first.",
   saveAppliesSetsDefault:
     "Saving applies the change right away and sets {1} as the platform default.",
   saveSetsFirstAsDefault: "After you save, the first enabled model becomes the platform default",

@@ -22,8 +22,8 @@ corepack pnpm quickstart
 ```
 
 1. 打开 `http://127.0.0.1:4174/admin/` 创建本地管理员（回环访问无需安装令牌）。按引导在「模型」保存供应商、模型与 API Key，再点「沙箱」[配置沙箱并应用分配](reference/configuration.md#后台沙箱配置)。
-2. 在「Agent → 新建 Agent → 导入 YAML」导入 `examples/agents/general-work-assistant.yaml`，创建新草稿，不修改已有 Agent。打开详情，在「配置」检查草稿，可在「验证」试跑或评测。
-3. 在「发布与交付」发布版本，点击「设为用户端 Agent」并确认。用户端开启后，访问 `http://127.0.0.1:4173/app` 对话。
+2. 打开 `http://127.0.0.1:4173/app` 对话。新实例已内置一个发布好的默认助手。
+3. 想换成自己的 Agent：在「Agent → 新建 Agent → 导入 YAML」导入 `examples/agents/general-work-assistant.yaml`，创建新草稿，不修改已有 Agent。打开详情，在「配置」检查草稿，可在「验证」试跑或评测；然后在「发布与交付」发布版本，点击「设为用户端 Agent」并确认。
 4. 如需清理本次启动的容器与数据卷，执行 `corepack pnpm quickstart:clean`，核对清单后输入 `yes` 确认（**会永久删除本次 PostgreSQL / MinIO 数据**；不含本次所有权标记的资源会保留）。`.env` 需自行备份或删除。
 
 ### Quickstart 隔离与常见问题
@@ -44,9 +44,15 @@ corepack pnpm install --frozen-lockfile
 cp .env.example .env   # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-编辑 `.env`（已被 Git 忽略，**不得提交或粘贴到公开 Issue**），准备 PostgreSQL 各角色连接、MinIO/S3、`MODEL_CREDENTIAL_ENCRYPTION_KEY`、身份签名密钥及本地监听端口。普通本地开发请设 `RESOURCEFS_PROXY_ENABLED=false`；只有需要让 Cubelet 访问资源文件时才开启并填写真实的监听地址与证书路径。模型、沙箱、记忆和标题策略可在启动后的后台配置，无需在 `.env` 预填供应商密钥。
+编辑 `.env`（已被 Git 忽略，**不得提交或粘贴到公开 Issue**），把所有 `replace-` 开头的值换掉（`QUICKSTART_*` 两行只供 Quickstart 使用，可保留）：
 
-### 2. 启动本地 PostgreSQL 与 MinIO
+- 数据库：每个 `*_URL` 里的密码按角色各设一个；`database_admin` 的密码与 `POSTGRES_BOOTSTRAP_PASSWORD` 一致。
+- 密钥：`*_SECRET`、`*_KEY` 各用一段不同的随机值（至少 32 字节，可用 `openssl rand -base64 32`）。`THREAD_CURSOR_SIGNING_KEYS` 写成 `development-current:<随机值>`。
+- 对象存储：Runtime 与 Skill 发布各用一套访问凭据。
+
+`RESOURCEFS_PROXY_ENABLED` 默认关闭；只有需要让 Cubelet 访问资源文件时才开启并填齐监听地址与证书路径。模型、沙箱、记忆和标题策略可在启动后的后台配置，无需在 `.env` 预填供应商密钥。
+
+### 2. 启动本地 PostgreSQL 与对象存储
 
 ```sh
 # 同时启动本地 PostgreSQL 17 与 MinIO（端口仅绑定 127.0.0.1）
@@ -57,22 +63,43 @@ docker compose --profile local-postgres -f docker-compose.dev.yml --env-file .en
 - 启用 `local-postgres` profile 前，必须在 `.env` 设置非空 `POSTGRES_BOOTSTRAP_PASSWORD`（与 `DATABASE_BOOTSTRAP_URL` 密码一致）。
 - 使用外部专用 PostgreSQL 时，省略 `--profile local-postgres`（仅启动 MinIO），并在 `.env` 填入外部连接。
 - 默认 MinIO 入口：S3 API `http://127.0.0.1:19000`、Console `http://127.0.0.1:19001`。
-- 手动启动 MinIO 后，给运行时和 Skill 发布分别配置可访问相应 bucket 的对象存储凭据；两个身份不能复用同一套凭据。
+- `minio-init` 创建 bucket，并按 `.env` 中的两套 S3 访问凭据建立 MinIO 用户；两个身份不能复用同一套凭据。
 - 停止本地容器：`docker compose -f docker-compose.dev.yml --env-file .env down`（除非明确删除开发数据，不要加 `-v`）。
+
+**没有 Docker 时**：自行安装 PostgreSQL 17，创建超级用户 `database_admin` 和数据库 `agent_runtime_dev`。MinIO 官方二进制与镜像已停止发布，对象存储可用 [SeaweedFS](https://github.com/seaweedfs/seaweedfs/releases)（CI 使用 4.53）或任意 S3 兼容服务。SeaweedFS 用 `-s3.config` 指向下面的文件即可建立两套身份（密钥换成 `.env` 中的值）：
+
+```json
+{"identities":[
+  {"name":"runtime","credentials":[{"accessKey":"replace-runtime-key","secretKey":"replace-runtime-secret"}],"actions":["Admin","Read","List","Tagging","Write"]},
+  {"name":"skill","credentials":[{"accessKey":"replace-skill-key","secretKey":"replace-skill-secret"}],"actions":["Admin","Read","List","Tagging","Write"]}
+]}
+```
+
+```sh
+weed server -ip.bind=127.0.0.1 -dir=<数据目录> -s3 -s3.port=19000 -s3.config=<上面的文件>
+echo "s3.bucket.create -name agent-runtime-dev" | weed shell
+```
 
 ### PostgreSQL bootstrap 与迁移
 
-业务迁移不创建集群级登录角色。首次准备专用数据库（包括手动启动的 Compose PostgreSQL）时，先由 Database Admin 撤销 `PUBLIC` 对数据库的 `CONNECT`、`CREATE`、`TEMPORARY` 和对 `public` Schema 的权限。应用使用互不相同且无角色成员关系的 8 个登录角色（Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher、轨迹目录）；只允许需要的角色连接该库，业务 Schema 仅让 Migrator 成为 owner。
+业务迁移不创建集群级登录角色。应用使用互不相同且无角色成员关系的 8 个登录角色（Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher、轨迹目录）；只允许需要的角色连接该库，业务 Schema 仅让 Migrator 成为 owner。
 
-完成一次性数据库与 Schema 准备后，在终端**显式选择开发模式**再执行角色补齐与迁移：
+首次准备专用数据库（包括手动启动的 Compose PostgreSQL）时按顺序执行，SQL 由 Database Admin 在 `agent_runtime_dev` 上运行。角色名与 Schema 名以 `.env` 为准：
 
 ```sh
 export RUNTIME_ENV=development    # Windows PowerShell: $env:RUNTIME_ENV = "development"
-corepack pnpm db:setup
+psql "<DATABASE_BOOTSTRAP_URL>" -c "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE agent_runtime_dev FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC;"
+corepack pnpm db:roles:bootstrap
+psql "<DATABASE_BOOTSTRAP_URL>" -c "CREATE SCHEMA agent_runtime AUTHORIZATION agent_runtime_migrator_local;"
+corepack pnpm db:migrate:up
 ```
 
+没有本机 `psql` 时，Compose PostgreSQL 可用 `docker compose -f docker-compose.dev.yml --env-file .env exec -T postgres psql -U database_admin -d agent_runtime_dev -c "<SQL>"`。
+
+Schema 建好后，升级代码只需执行 `corepack pnpm db:setup`（角色补齐加迁移）。跳过建 Schema 直接运行它，迁移会以「执行向前迁移失败」结束。
+
 - 开发模式下，数据库 CLI 用仓库根 `.env` 填充未注入的配置，不覆盖已有进程环境变量；执行前确认终端无指向其他库的残留变量。
-- 如果业务 Schema 尚未创建，先运行 `corepack pnpm db:roles:bootstrap` 补齐缺失的应用登录角色和派生的 NOLOGIN 评测角色，再由 Database Admin 创建业务 Schema 并指定 Migrator 为 owner，最后运行 `corepack pnpm db:migrate:up`。Schema 已准备好时可直接执行 `corepack pnpm db:setup`；角色补齐可重复执行，不修改已有角色密码、属性或成员授权选项。
+- `db:roles:bootstrap` 补齐缺失的应用登录角色和派生的 NOLOGIN 评测角色，可重复执行，不修改已有角色密码、属性或成员授权选项。
 - 同一 PostgreSQL 集群的开发、预览与生产库应使用不同角色集合；若角色被同集群其他库依赖，补齐事务会失败回滚。
 - **新增与重编号迁移**：使用 `corepack pnpm migration:new <名称>` 创建成对 up/down 文件（名称仅允许小写字母、数字和下划线）。并行分支合并前，先同步 `origin/main`，再执行 `corepack pnpm migration:renumber` 将分支新增且**尚未执行**的迁移顺延到基准之后并更新引用。已合并或已执行的迁移禁止修改或重编号。
 - **迁移基线重置**：若 `pnpm db:setup` 报告旧压缩前迁移 checksum 不一致，须停止全部本地服务后由 Database Admin `DROP SCHEMA <schema> CASCADE` 并以 Migrator 重建 Schema，再重跑 `pnpm db:setup`；禁止手工改写 `runtime_schema_migrations`。
@@ -82,7 +109,7 @@ corepack pnpm db:setup
 ### 3. Worker 预检与启动服务
 
 ```sh
-corepack pnpm dev:worker:check   # 只读探测 PG、S3 与已配置的 Sandbox/模型，不领取 Run
+corepack pnpm dev:worker:check   # 探测 PG、S3 与已配置的 Sandbox/模型（会真实调用），不领取 Run
 corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统一 Admin API 与 Admin Web
 ```
 
@@ -105,6 +132,8 @@ corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统�
 
 ### 手动开发排查
 
+- **预检失败**：终端给出缺失的配置键或失败的依赖类别。经 `dev:up` 启动时还会附带脱敏后的原因；单独运行时加 `HOOX_QUICKSTART_DIAGNOSTICS=true`。
+- **API 未就绪**：查看 `.tmp/development-runtime/api.log`，其中的「启动诊断（脱敏）」给出原因。
 - **API `/live` 正常但 `/ready` 失败**：`/ready` 探测数据库角色与外部依赖，查看对应进程日志（勿打印连接串或密钥）。
 - **Web 可打开但 Run 不执行**：确认 Worker 与 Scheduler 均已运行、`dev:worker:check` 通过，且后台已保存启用模型（或配置完整的部署回退模型）。
 - **Sandbox 无法访问 `/resources`**：确认 Worker 可通过供应商文件 API 写入模板，且模板具备标准文件工具及 root / 无交互 sudo 权限。

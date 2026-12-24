@@ -155,6 +155,21 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
+      - name: 验证手动开发 Compose 可启动
+        run: |
+          env_file="$RUNNER_TEMP/dev-compose.env"
+          printf '%s\n' \
+            POSTGRES_BOOTSTRAP_PASSWORD=ci-placeholder-password \
+            MINIO_ROOT_USER=ci-placeholder-root MINIO_ROOT_PASSWORD=ci-placeholder-root-secret \
+            S3_ACCESS_KEY_ID=ci-placeholder-runtime S3_SECRET_ACCESS_KEY=ci-placeholder-runtime-secret \
+            SKILL_PUBLISHER_S3_ACCESS_KEY_ID=ci-placeholder-skill \
+            SKILL_PUBLISHER_S3_SECRET_ACCESS_KEY=ci-placeholder-skill-secret > "$env_file"
+          compose=(docker compose -p hoox-dev-ci --env-file "$env_file" -f docker-compose.dev.yml --profile local-postgres)
+          trap '"${compose[@]}" down --volumes' EXIT
+          "${compose[@]}" up -d --wait postgres minio
+          "${compose[@]}" run --rm minio-init
+          "${compose[@]}" run --rm minio-init
+
       - name: 确认隔离 Compose project 未被预先使用
         run: node scripts/assert-quickstart-isolated.mjs
 

@@ -847,6 +847,35 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
+  it("审计里其他操作人的记录显示服务端给出的姓名", async () => {
+    const api = fixture();
+    vi.mocked(api.listAudits).mockResolvedValue([
+      {
+        auditId: "audit_two",
+        actorUserId: "user_colleague",
+        actorName: "周雨桐",
+        objectKind: "model_provider",
+        objectKey: "deepseek",
+        revision: 1,
+        action: "probe",
+        reason: "连接测试",
+        outcome: "succeeded",
+        createdAt: "2026-08-25T00:00:00.000Z",
+      },
+    ]);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} />));
+    await settle();
+    await navigateAdmin(container, "审计");
+    await settle();
+    expect(container.textContent).toContain("周雨桐");
+    expect(container.textContent).not.toContain("未知用户");
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("在身份与登录模块分区配置访问策略和第三方身份源", async () => {
     const api = fixture();
     const container = document.createElement("div");

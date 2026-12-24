@@ -69,6 +69,7 @@ const summaryProperties = {
   userInput: Type.Optional(Type.String()),
   userEmail: Type.Optional(Type.String()),
   userDisplayName: Type.Optional(Type.String()),
+  userSource: Type.Optional(Type.Literal("api_mapping")),
   conversationCreatorEmail: Type.Optional(Type.String()),
   conversationCreatorDisplayName: Type.Optional(Type.String()),
   agentDisplayName: Type.Optional(Type.String()),

@@ -16,6 +16,7 @@ import { CopyIdButton } from "./identifier.js";
 import { PlatformDate } from "./platform-page.js";
 import { formatDuration, isoToLocalInput, localInputToIso } from "./run-explorer.js";
 import { adminBasePath } from "./site-route.js";
+import { metricWorkspaceName } from "./workspace-label.js";
 
 function formatDate(value: string | undefined, t: AdminTranslate = zh): string {
   if (value === undefined) return t("noActivityYet");
@@ -371,6 +372,16 @@ type MetricRow = AgentMetricsRowDto & {
   originLabel?: string;
 };
 
+function metricSource(row: MetricRow, t: AdminTranslate): string {
+  const labels: Record<string, string> = {
+    normal: t("sourceUserApp"),
+    api: "API",
+    evaluation: t("evaluations"),
+    playground: "Playground",
+  };
+  return labels[row.origin] ?? row.originLabel ?? row.origin;
+}
+
 const metricFilters = (t: AdminTranslate = zh) =>
   [
     ["agentDefinitionId", "Agent", t("allAgents")],
@@ -384,7 +395,7 @@ function metricLabel(
   t: AdminTranslate = zh,
 ) {
   if (key === "agentDefinitionId") return row.agentName || t("agentNameUnavailable");
-  if (key === "tenantId") return row.tenantName || t("workspaceNameUnavailable");
+  if (key === "tenantId") return metricWorkspaceName(row, t);
   if (row.revisionLabel) return row.revisionLabel;
   return row.revisionNumber != null ? t("versionN", row.revisionNumber) : t("versionUnavailable");
 }
@@ -415,6 +426,8 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
   const [open, setOpen] = useState(false);
   const agentName = metricLabel(item, "agentDefinitionId", t);
   const version = metricLabel(item, "agentRevisionId", t);
+  const workspace = metricLabel(item, "tenantId", t);
+  const source = metricSource(item, t);
   return (
     <>
       <tr>
@@ -432,6 +445,9 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
                   hour12: false,
                 })}
               </time>
+            </small>
+            <small>
+              <span title={workspace}>{workspace}</span> · <span>{source}</span>
             </small>
             <button
               type="button"
@@ -462,19 +478,8 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
             <dl className="metric-row-details">
               {[
                 [t("statsTime"), formatDate(item.windowStart, t)],
-                [t("workspace"), metricLabel(item, "tenantId", t)],
-                [
-                  t("source"),
-                  item.originLabel ??
-                    {
-                      normal: t("sourceUserApp"),
-                      api: "API",
-                      evaluation: t("evaluations"),
-                      playground: "Playground",
-                    }[item.origin] ??
-                    item.origin,
-                ],
-
+                [t("workspace"), workspace],
+                [t("source"), source],
                 [
                   t("failureAndUnknownRate"),
                   [item.failureRate, item.resultUnknownRate]

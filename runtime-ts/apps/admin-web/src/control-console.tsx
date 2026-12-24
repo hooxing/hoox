@@ -116,7 +116,8 @@ function AuditTrail({
         <div className="audit-list">
           {items.map((item) => {
             const actorName =
-              actor?.userId === item.actorUserId ? actor.displayName?.trim() : undefined;
+              item.actorName ??
+              (actor?.userId === item.actorUserId ? actor.displayName?.trim() : undefined);
             return (
               <article key={item.auditId}>
                 <span className="audit-change">

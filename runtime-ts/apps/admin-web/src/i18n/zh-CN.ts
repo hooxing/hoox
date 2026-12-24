@@ -3357,4 +3357,7 @@ export const zhCN = {
   screeningFailSourceUnavailable: "原对话内容不可读取",
   screeningUnnamedRun: "未命名运行记录",
   screeningAllAgentsScope: "全部 Agent",
+  agentOptionUnavailable: "{1}（{2}）",
+  ownedPersonalWorkspace: "{1}的个人空间",
+  removedWorkspace: "已删除的空间",
 } as const;

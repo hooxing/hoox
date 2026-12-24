@@ -31,18 +31,23 @@ function mount({
   canManage = true,
   contentAccess = false,
   accept = () => Promise.resolve(response(receipt)),
+  disabledAgents = [],
 }: {
   canManage?: boolean;
   contentAccess?: boolean;
   accept?: () => Promise<Response>;
+  disabledAgents?: string[];
 } = {}) {
   const fetcher = vi.fn<typeof fetch>(async (path) => {
     if (path === "/v1/admin/control/access") return response({ allowed: true });
     if (path === list)
       return response({
         canManage,
-        items: ["first", "second"].map((name) => ({
-          definition: { id: `agent_${name}` },
+        items: ["first", "second", ...disabledAgents].map((name) => ({
+          definition: {
+            id: `agent_${name}`,
+            status: disabledAgents.includes(name) ? "disabled" : "published",
+          },
           revision: { displayName: name },
         })),
       });
@@ -127,6 +132,15 @@ describe("后台 Playground", () => {
     expect(document.getElementById(helpId ?? "")?.textContent).toContain(
       "Mock 仅覆盖已登记的外部工具与客户端工具；Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
     );
+  });
+
+  it("Agent 下拉不列已停用的 Agent", async () => {
+    const { page } = mount({ disabledAgents: ["retired"] });
+    await settle();
+    const names = [...field<HTMLSelectElement>(page, "Agent").options].map(
+      (option) => option.textContent,
+    );
+    expect(names).toEqual(["选择 Agent", "first", "second"]);
   });
 
   it("原 Playground 链接归入 Agent，只读角色不能选版本或发起运行", async () => {

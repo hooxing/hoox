@@ -42,6 +42,8 @@ const personKeys =
 const otherKeys = new Set([
   "userInput",
   "userId",
+  // 发起人来源的枚举值。
+  "userSource",
   "createdBy",
   "reviewedBy",
   "creatorUserIds",

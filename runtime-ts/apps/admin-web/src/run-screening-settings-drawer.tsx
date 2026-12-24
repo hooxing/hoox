@@ -6,14 +6,10 @@ import type {
 import { Alert, Button, Drawer, Input, Modal, Radio, Select, Space, Spin, Switch } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
+import { type AgentOption, agentOptionLabel, selectableAgentOptions } from "./agent-options.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import { formatScreeningCostUsd, formatScreeningTokens } from "./run-screening-catalog.js";
-
-export interface ScreeningAgentOption {
-  readonly id: string;
-  readonly name: string;
-}
 
 const defaultContext = {
   default: { mode: "summary", redact: true, includeFiles: false },
@@ -23,7 +19,7 @@ const defaultContext = {
 export interface RunScreeningSettingsDrawerProps {
   readonly open: boolean;
   readonly api: RunScreeningApiContract;
-  readonly agentOptions: readonly ScreeningAgentOption[];
+  readonly agentOptions: readonly AgentOption[];
   readonly onClose: () => void;
   readonly onSaved: (settings: RunScreeningSettings) => void;
 }
@@ -277,7 +273,10 @@ export function RunScreeningSettingsDrawer({
               onChange={setContextAgent}
               options={[
                 { value: "", label: t("screeningContextDefault") },
-                ...agentOptions.map(({ id, name }) => ({ value: id, label: name })),
+                ...selectableAgentOptions(agentOptions, [
+                  contextAgent,
+                  ...context.agents.map((entry) => entry.agentDefinitionId),
+                ]).map((item) => ({ value: item.id, label: agentOptionLabel(item, t) })),
               ]}
             />
             {agentProfile && (
@@ -394,7 +393,10 @@ export function RunScreeningSettingsDrawer({
                       value={selectedAgentIds}
                       onChange={(values) => setSelectedAgentIds(values)}
                       options={[
-                        ...agentOptions.map((item) => ({ value: item.id, label: item.name })),
+                        ...selectableAgentOptions(agentOptions, selectedAgentIds).map((item) => ({
+                          value: item.id,
+                          label: agentOptionLabel(item, t),
+                        })),
                         ...selectedAgentIds
                           .filter((id) => !agentOptions.some((item) => item.id === id))
                           .map((id) => ({ value: id, label: t("agentNameUnavailable") })),

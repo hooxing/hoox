@@ -2,6 +2,7 @@
 import "./testing/track-query-clients.js";
 
 import type { InternalTrajectoryEventV1 } from "@hoox/trajectory";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -165,6 +166,43 @@ afterEach(() => {
 });
 
 describe("运行记录列表", () => {
+  it.each([
+    ["zh-CN", "接入用户 crm:42", "旧助手（已停用）"],
+    ["en", "API user crm:42", "旧助手 (Disabled)"],
+  ] as const)(
+    "%s：终端用户显示接入方标识，已停用 Agent 仍可筛选并标注",
+    async (locale, user, old) => {
+      const api = apiFixture(false);
+      const { userEmail: _email, ...run } = summary;
+      api.listRuns.mockResolvedValue({
+        items: [{ ...run, userDisplayName: "crm:42", userSource: "api_mapping" }],
+        contentAccess: false,
+      });
+      const agent = (id: string, status: string, displayName: string) => ({
+        definition: { id, status },
+        revision: { displayName },
+      });
+      const agentApi = {
+        listAgentDefinitions: async () => ({
+          canManage: true,
+          items: [
+            agent("agent_old", "disabled", "旧助手"),
+            agent("agent_reporter", "published", "报表助手"),
+          ],
+        }),
+      } as never;
+      const container = render(
+        <UiLocaleProvider initialLocale={locale}>
+          <RunExplorerList api={api} agentApi={agentApi} onOpen={vi.fn()} />
+        </UiLocaleProvider>,
+      );
+      await settle();
+      expect(container.querySelector("tbody tr")?.textContent).toContain(user);
+      const options = [...container.querySelectorAll("option")].map((option) => option.textContent);
+      expect(options.indexOf(old)).toBeGreaterThan(options.indexOf("报表助手"));
+    },
+  );
+
   it("最新 Attempt 被弃用时，列表仍按 Run 状态显示", async () => {
     const api = apiFixture(false);
     api.listRuns.mockResolvedValue({

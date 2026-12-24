@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
-import { chooseLanguage, chooseTheme } from "./header-controls.js";
+import { chooseLanguage, chooseTheme, clickSelectOption } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
 
@@ -1133,7 +1133,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
 
   async function pickWorkspace(name: string) {
     await page.getByRole("dialog").locator(".ant-select").first().click();
-    await page.locator(".ant-select-item-option", { hasText: name }).click();
+    await clickSelectOption(page, name);
   }
 
   // 1440px 中文：长空间名 + 0 匹配说明
@@ -1191,7 +1191,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await expect(dialog.locator(".ant-select").first()).toContainText("lin.zhiyuan@example.com");
 
   await dialog.locator(".ant-select").last().click();
-  await page.locator(".ant-select-item-option", { hasText: "公文办公助手" }).click();
+  await clickSelectOption(page, "公文办公助手");
   await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   await dialog.getByText("最近 24 小时", { exact: true }).click();
   await dialog.getByRole("button", { name: "开始筛查" }).click();

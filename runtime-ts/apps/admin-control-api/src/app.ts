@@ -1060,19 +1060,25 @@ export function createAdminControlApiApp(
   }
   if (dependencies.controlAccess !== undefined) {
     app.get("/v1/admin/control/access", async (request) => {
-      const userId = await actor(request);
+      const principal = await resolvePrincipal(request);
+      if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
+      const userId = principal.userId;
       const role = await dependencies.controlAccess?.resolveRole(userId);
       const allowed = role !== undefined;
-      const isSession = singleHeader(request, "authorization")?.startsWith("Bearer hoox_session_");
+      // 本人资料和发布 ID 不给委托出去的命令行令牌。不能按请求头前缀判断会话：
+      // 部署代理可能在核实登录后换成自己的后台凭据。
+      const isOperator = principal.adminAccessToken === undefined;
       const actorProfile =
-        allowed && isSession ? await dependencies.controlAccess?.resolveActor?.(userId) : undefined;
+        allowed && isOperator
+          ? await dependencies.controlAccess?.resolveActor?.(userId)
+          : undefined;
       return success(request, {
         allowed,
         ...(role === "admin" && dependencies.runtimeConfig
           ? { canTransferRuntimeConfig: true }
           : {}),
         ...(actorProfile === undefined ? {} : { actor: { userId, ...actorProfile } }),
-        ...(allowed && isSession && dependencies.demoReleaseId !== undefined
+        ...(allowed && isOperator && dependencies.demoReleaseId !== undefined
           ? { demoReleaseId: dependencies.demoReleaseId }
           : {}),
       });

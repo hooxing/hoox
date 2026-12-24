@@ -23,6 +23,12 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { operationDetail } from "./admin-error-message.js";
+import {
+  type AgentOption,
+  agentOptionLabel,
+  historyAgentOptions,
+  toAgentOption,
+} from "./agent-options.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -80,7 +86,7 @@ import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { adminBasePath } from "./site-route.js";
-import { workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
+import { runUserName, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export async function loadTrajectoryPages(
@@ -588,7 +594,7 @@ function RunRow({
           {revisionText && <span className="run-inline-pill">{revisionText}</span>}
         </div>
         <div className="run-meta-line is-people">
-          <Person name={run.userDisplayName} email={run.userEmail} fallback={t("unknownUser")} />
+          <Person name={runUserName(run, t)} email={run.userEmail} fallback={t("unknownUser")} />
         </div>
         <div className="run-meta-line">
           <span>{runOriginLabel(run.origin, t)}</span>
@@ -817,9 +823,7 @@ export function RunExplorerList({
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(true);
 
-  const [agentOptions, setAgentOptions] = useState<
-    readonly { readonly id: string; readonly name: string }[]
-  >([]);
+  const [agentOptions, setAgentOptions] = useState<readonly AgentOption[]>([]);
   const [revisionOptions, setRevisionOptions] = useState<readonly AgentRevisionSummaryItem[]>([]);
   const [tenants, setTenants] = useState<readonly IntegrationTenantDto[]>([]);
   const [screeningCategory, setScreeningCategory] = useState<
@@ -867,10 +871,13 @@ export function RunExplorerList({
       .then((list) => {
         if (!active) return;
         setAgentOptions(
-          list.items.map(({ definition, revision }) => ({
-            id: definition.id,
-            name: revision?.displayName ?? (t === zh ? definition.id : t("agentNameUnavailable")),
-          })),
+          list.items.map((item) =>
+            toAgentOption(
+              item,
+              item.revision?.displayName ??
+                (t === zh ? item.definition.id : t("agentNameUnavailable")),
+            ),
+          ),
         );
       })
       .catch(() => undefined);
@@ -1219,9 +1226,9 @@ export function RunExplorerList({
                   !agentOptions.some((item) => item.id === agentDefinitionId) && (
                     <option value={agentDefinitionId}>{t("agentNameUnavailable")}</option>
                   )}
-                {agentOptions.map((item) => (
+                {historyAgentOptions(agentOptions).map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.name}
+                    {agentOptionLabel(item, t)}
                   </option>
                 ))}
               </select>
@@ -2182,7 +2189,7 @@ export function RunExplorerDetail({
               <dt>{t("runInitiator")}</dt>
               <dd>
                 <Person
-                  name={run.userDisplayName}
+                  name={runUserName(run, t)}
                   email={run.userEmail}
                   fallback={t("unknownUser")}
                 />

@@ -9,6 +9,7 @@ import type {
 import { Alert, Button, Empty, Input, Segmented, Select, Space, Spin } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
+import { type AgentOption, toAgentOption } from "./agent-options.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
@@ -35,12 +36,9 @@ import {
 } from "./run-screening-catalog.js";
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
-import {
-  RunScreeningSettingsDrawer,
-  type ScreeningAgentOption,
-} from "./run-screening-settings-drawer.js";
+import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { RunScreeningTrendsPanel } from "./run-screening-trends.js";
-import { workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
+import { runUserName, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
 function batchSelectionLabel(
@@ -226,7 +224,7 @@ export function RunScreeningListPage({
 
   const [tenants, setTenants] = useState<readonly IntegrationTenantDto[]>([]);
   const [tenantId, setTenantId] = useState<string>();
-  const [agentOptions, setAgentOptions] = useState<readonly ScreeningAgentOption[]>([]);
+  const [agentOptions, setAgentOptions] = useState<readonly AgentOption[]>([]);
   const [settings, setSettings] = useState<RunScreeningSettings>();
   const [groups, setGroups] = useState<readonly RunScreeningGroup[]>([]);
   const [groupCursor, setGroupCursor] = useState<string>();
@@ -254,10 +252,9 @@ export function RunScreeningListPage({
           tenantItems.find((item) => item.isDefault)?.tenantId ?? tenantItems[0]?.tenantId;
         setTenantId((current) => current ?? preferred);
         setAgentOptions(
-          defs.items.map(({ definition, revision }) => ({
-            id: definition.id,
-            name: revision?.displayName?.trim() || t("agentNameUnavailable"),
-          })),
+          defs.items.map((item) =>
+            toAgentOption(item, item.revision?.displayName?.trim() || t("agentNameUnavailable")),
+          ),
         );
       })
       .finally(() => {
@@ -626,7 +623,7 @@ export function RunScreeningDetailPage({
   const [batch, setBatch] = useState<ScreeningSummary>();
   const [results, setResults] = useState<readonly BatchResultItem[]>([]);
   const [nextCursor, setNextCursor] = useState<string>();
-  const [agentOptions, setAgentOptions] = useState<readonly ScreeningAgentOption[]>([]);
+  const [agentOptions, setAgentOptions] = useState<readonly AgentOption[]>([]);
   const [tenants, setTenants] = useState<readonly IntegrationTenantDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -653,10 +650,9 @@ export function RunScreeningDetailPage({
     ]).then(([defs, tenantItems]) => {
       if (!active) return;
       setAgentOptions(
-        defs.items.map(({ definition, revision }) => ({
-          id: definition.id,
-          name: revision?.displayName?.trim() || t("agentNameUnavailable"),
-        })),
+        defs.items.map((item) =>
+          toAgentOption(item, item.revision?.displayName?.trim() || t("agentNameUnavailable")),
+        ),
       );
       setTenants(tenantItems);
     });
@@ -775,7 +771,7 @@ export function RunScreeningDetailPage({
           item.run?.userInput,
           item.run?.threadTitle,
           item.run?.agentDisplayName,
-          item.run?.userDisplayName,
+          runUserName(item.run, t),
           spaceNames.get(item.tenantId),
           screeningReasonTextLocalized(item.screening, t),
         ]
@@ -1118,7 +1114,7 @@ export function RunScreeningDetailPage({
                         (item.run?.agentDefinitionId
                           ? agentNameById.get(item.run.agentDefinitionId)
                           : undefined);
-                      const userName = item.run?.userDisplayName ?? item.run?.userEmail;
+                      const userName = runUserName(item.run, t) ?? item.run?.userEmail;
                       const createdText = item.run?.createdAt
                         ? new Date(item.run.createdAt).toLocaleString(locale, { hour12: false })
                         : undefined;

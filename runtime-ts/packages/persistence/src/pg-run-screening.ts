@@ -44,6 +44,7 @@ import { readFileReferences } from "@hoox/protocol/file-references";
 import { stripAttachmentsFromUserFacingPrompt } from "@hoox/resource";
 import type { Pool, PoolClient } from "pg";
 import type { SkillContentStore } from "@hoox/skill";
+import { apiEndUserJoin } from "./api-end-user-join.js";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
@@ -273,12 +274,21 @@ const batchProjection = `SELECT batch.*,stats.*,cats.category_counts FROM run_sc
   ) grouped
 ) cats`;
 
-const matchRuns = `FROM admin_run_screening_terminal_runs run
-  WHERE run.tenant_id=$1 AND run.created_at >= $2 AND run.created_at <= $3
+const runFilters = `run.created_at >= $2 AND run.created_at <= $3
     AND ($4::text[] IS NULL OR run.agent_definition_id=ANY($4))
     AND ($5::text IS NULL OR run.agent_revision_id=$5)
     AND ($6::text IS NULL OR run.origin=$6)
     AND ($7::text[] IS NULL OR run.run_id=ANY($7))`;
+const matchRuns = `FROM admin_run_screening_terminal_runs run
+  WHERE run.tenant_id=$1 AND ${runFilters}`;
+/**
+ * 一次列出范围内有终态运行的空间，其余空间不必逐个进入：候选查询单是规划就比它的执行贵。
+ * 这里只取租户标识，取数仍逐空间经 app.run_screening_tenant_id 限定的视图。
+ */
+const spacesWithRuns = `SELECT DISTINCT run.tenant_id FROM admin_run_directory run
+  WHERE ($1::text IS NULL OR run.tenant_id=$1)
+    AND run.status IN ('succeeded','failed','cancelled') AND run.origin IN ('normal','api')
+    AND ${runFilters}`;
 const decisionMaxRetries = 3;
 const sharedCredentialBinding = "run-screening:platform";
 /** 单批上限来自一次发起在同一事务内固定全部记录和取证设置；报错文案与后台界面一致。 */
@@ -309,7 +319,8 @@ const cancelUnscheduled = `UPDATE run_screening_results result SET state='cancel
       WHERE item.tenant_id=result.tenant_id AND item.run_id=result.run_id AND batch.cancelled_at IS NULL
         AND COALESCE(item.evaluation_generation,0)=result.evaluation_generation)`;
 
-function scopeParams(scope: RunScreeningScope) {
+/** tenantId 缺省时第一个参数为 NULL，只有跨空间的列空间查询这样用。 */
+function scopeParams(scope: Omit<RunScreeningScope, "tenantId"> & { tenantId?: string }) {
   if (
     (scope.refresh && !scope.runIds?.length) ||
     Date.parse(scope.createdFrom) > Date.parse(scope.createdTo) ||
@@ -883,6 +894,7 @@ export class PgRunScreeningRepository {
           user_input: string | null;
           user_email: string | null;
           user_display_name: string | null;
+          api_external_id: string | null;
           agent_display_name: string | null;
           agent_definition_id: string | null;
           agent_revision_id: string | null;
@@ -896,13 +908,15 @@ export class PgRunScreeningRepository {
                   archived.finished_at AS snapshot_finished_at,archived.input_tokens AS snapshot_input_tokens,
                   archived.retries AS snapshot_retries,archived.reused AS snapshot_reused,
                   directory.thread_title,directory.user_input,directory.user_email,
-                  directory.user_display_name,directory.agent_display_name,
+                  directory.user_display_name,api_user.external_id AS api_external_id,
+                  directory.agent_display_name,
                   directory.agent_definition_id,directory.agent_revision_id,
                   directory.status AS run_status,directory.origin AS run_origin,
                   directory.created_at AS run_created_at
         ${batchResult}
         LEFT JOIN admin_run_directory directory
           ON directory.tenant_id=item.tenant_id AND directory.run_id=item.run_id
+        ${apiEndUserJoin("directory.tenant_id")}
         WHERE item.tenant_id=$1 AND item.batch_id=$2 AND ($3::text IS NULL OR item.run_id>$3)
         ${cliRunAccessPredicate(cliRunAccess, "item.tenant_id", "item.run_id")}
         ORDER BY item.run_id LIMIT $4`,
@@ -954,6 +968,9 @@ export class PgRunScreeningRepository {
                 ...(row.user_input ? { userInput: row.user_input } : {}),
                 ...(row.user_email ? { userEmail: row.user_email } : {}),
                 ...(row.user_display_name ? { userDisplayName: row.user_display_name } : {}),
+                ...(row.api_external_id
+                  ? { userDisplayName: row.api_external_id, userSource: "api_mapping" as const }
+                  : {}),
                 ...(row.agent_display_name ? { agentDisplayName: row.agent_display_name } : {}),
                 agentDefinitionId: row.agent_definition_id,
                 agentRevisionId: row.agent_revision_id,
@@ -1018,7 +1035,13 @@ export class PgRunScreeningRepository {
     const candidatesFound: ScreeningCandidate[] = [];
     const matched = new Map<string, number>();
     let suspicious = 0;
+    const occupied = new Set(
+      (await client.query<{ tenant_id: string }>(spacesWithRuns, scopeParams(criteria))).rows.map(
+        (row) => row.tenant_id,
+      ),
+    );
     for (const tenantId of await this.tenantIds(client, scope.tenantId)) {
+      if (!occupied.has(tenantId)) continue;
       await this.enterTenant(client, tenantId);
       const rows = (
         await client.query<

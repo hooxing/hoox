@@ -1106,6 +1106,31 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
       .toBeLessThanOrEqual(1);
   }
 
+  // 分段选项（时间范围、抽样方式）每一项都要完整落在抽屉内容区内，文字不能被裁掉。
+  async function assertSegmentsVisible() {
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const body = document.querySelector(".ant-drawer-body")?.getBoundingClientRect();
+          const items = [...document.querySelectorAll(".ant-drawer-body .ant-segmented-item")];
+          if (!body || items.length === 0) return ["missing"];
+          return items
+            .filter((item) => {
+              const rect = item.getBoundingClientRect();
+              const label = item.querySelector<HTMLElement>(".ant-segmented-item-label");
+              return (
+                rect.left < body.left - 1 ||
+                rect.right > body.right + 1 ||
+                !label ||
+                label.scrollWidth > label.clientWidth + 1
+              );
+            })
+            .map((item) => item.textContent);
+        }),
+      )
+      .toEqual([]);
+  }
+
   async function pickWorkspace(name: string) {
     await page.getByRole("dialog").locator(".ant-select").first().click();
     await page.locator(".ant-select-item-option", { hasText: name }).click();
@@ -1129,6 +1154,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
   await assertDrawerFitsViewport();
+  await assertSegmentsVisible();
   await saveScreenshot(page, info, "launch-zero-zh-390.png");
   await dialog.getByRole("status").scrollIntoViewIfNeeded();
   await saveScreenshot(page, info, "launch-zero-zh-390-bottom.png");
@@ -1150,6 +1176,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog.getByRole("status")).toContainText("pick another workspace");
   await assertDrawerFitsViewport();
+  await assertSegmentsVisible();
   await saveScreenshot(page, info, "launch-zero-en-390.png");
   await dialog.getByRole("status").scrollIntoViewIfNeeded();
   await saveScreenshot(page, info, "launch-zero-en-390-bottom.png");

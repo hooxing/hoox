@@ -619,11 +619,6 @@
   min-width: 0;
 }
 
-.screening-form-field .ant-segmented {
-  max-width: 100%;
-  overflow-x: auto;
-}
-
 .screening-form-field > label,
 .screening-form-label {
   font-size: var(--text-xs);
@@ -782,6 +777,11 @@
   min-width: 0;
   gap: 6px;
   padding: 16px;
+}
+
+/* 指标选项换行时另起一行，不把标题挤成竖排。 */
+.screening-trend-daily .screening-auto-row {
+  flex-wrap: wrap;
 }
 
 .screening-trend-bars {

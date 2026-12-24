@@ -1030,6 +1030,26 @@ details.eval-launch-card > summary {
   .eval-redesign-toolbar-group :is(.ant-input-affix-wrapper, .ant-select) {
     max-width: 100%;
   }
+  /* 下拉框带内联最小宽度，窄屏要覆盖掉才不会超出卡片。 */
+  .eval-redesign-toolbar-group .eval-inline-control {
+    display: flex;
+  }
+  .eval-redesign-toolbar-group .eval-inline-control .ant-select {
+    width: 100%;
+    min-width: 0 !important;
+  }
+  /* 批次名前半段相同，省略后分不出版本，已选项换行显示全名。 */
+  .eval-redesign-toolbar-group
+    .eval-inline-control
+    .ant-select
+    :is(.ant-select-content, .ant-select-selection-item, .ant-select-selection-item-content) {
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .eval-redesign-toolbar-group .eval-inline-control .ant-select-selection-overflow-item {
+    max-width: 100%;
+  }
 }
 
 .eval-case-transfers summary {

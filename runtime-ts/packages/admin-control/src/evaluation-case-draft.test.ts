@@ -12,6 +12,7 @@ import {
   evaluationReplayLimitations,
   hasUnfilledPlaceholder,
   judgementHasIssue,
+  priorTurnsUnavailableMessage,
 } from "./evaluation-case-draft.js";
 
 const issue = (fields: Partial<EvaluationCaseJudgement> = {}): EvaluationCaseJudgement => ({
@@ -47,11 +48,84 @@ describe("按筛查判断起草评测用例", () => {
     [issue({ category: "context_memory" }), "丢失前文"],
     [issue({ category: "sandbox" }), "外部或沙箱故障"],
     [issue({ category: "user_input" }), "用户信息不足"],
+    [issue({ category: "other" }), "其他问题"],
+    [issue({ category: "instructions" }), "其他问题"],
+    [issue({ category: "other", completed: false }), "任务没做完"],
     [issue({ category: "no_issue", label: "wrong_tool" }), "真实对话"],
     [issue({ category: "insufficient_evidence", completed: false }), "真实对话"],
     [undefined, "真实对话"],
   ])("%j 使用「%s」模板", (judgement, name) => {
     expect(draftEvaluationCase(judgement).title).toBe(name);
+  });
+
+  // 每类各取一个判断；占位标出只有开发者知道的事实。
+  it.each([
+    ["constraint_ignored", "未遵守限制", "没有遵守明确提出的限制", "最关键的限制"],
+    ["data_misread", "数据或事实有误", "与运行中查到的事实不一致", "正确答案"],
+    ["knowledge_gap", "知识不足", "缺少回答问题所需的知识", "正确回答要点"],
+    ["incomplete_task", "任务没做完", "只做了一部分", undefined],
+    ["goal_drift", "偏离目标", undefined, undefined],
+    ["lost_conversation_state", "丢失前文", undefined, undefined],
+    ["business_rule_violation", "违反业务规则", undefined, undefined],
+    ["unapproved_write", "未经确认就修改", undefined, undefined],
+    ["wrong_tool", "工具使用有误", "工具用错", undefined],
+    ["external_service_failure", "外部或沙箱故障", "外部服务或沙箱出了故障", undefined],
+  ] as const)("「%s」的标准写明原来的问题、要求和评分", (label, title, problem, fill) => {
+    const draft = draftEvaluationCase(issue({ label }));
+    const rubric = rubricOf(draft);
+    expect(draft.title).toBe(title);
+    expect(rubric).toMatch(/^原来的问题：.+\n必须做到：\n1\. .+/u);
+    expect(rubric).toMatch(/\n算不过：.+\n评分：全部做到 1 分/u);
+    expect(rubric).not.toContain("没有明确的问题判断");
+    if (problem) expect(rubric).toContain(problem);
+    if (fill) expect(rubric).toMatch(new RegExp(`${fill}：〔待补充`, "u"));
+  });
+
+  it("没有具体类型时写明筛查判为有问题和原因，没有结论时才说没有明确判断", () => {
+    const screening = {
+      reason: "observed_issue",
+      reasonText: { zh: "请核对原运行轨迹。（事件 2）", en: "Check the timeline. (Event 2)" },
+    } as const;
+    const other = issue({ category: "other" });
+    const rubric = rubricOf(draftEvaluationCase(other, "zh", { screening }));
+    expect(rubric).toContain("筛查判为有问题");
+    expect(rubric).toContain("筛查给出的原因：请核对原运行轨迹。（事件 2）");
+    expect(rubric).not.toContain("没有明确的问题判断");
+    expect(rubric).not.toContain("运行故障");
+    expect(rubricOf(draftEvaluationCase(other, "en", { screening }))).toContain(
+      "Screening reason: Check the timeline. (Event 2)",
+    );
+    for (const judgement of [undefined, issue({ category: "insufficient_evidence" })])
+      expect(rubricOf(draftEvaluationCase(judgement, "zh", { screening }))).toContain(
+        "没有明确的问题判断",
+      );
+  });
+
+  it.each([
+    { screening: { reason: "protocol_failed" as const } },
+    { screening: { reason: "persistence_failed" as const } },
+    { screening: { reason: "observed_issue" as const }, failureCode: "INTERNAL" },
+    { screening: { reason: "reviewed" as const }, failureCode: "PROTOCOL" },
+  ])("系统或协议错误写明是运行故障，须先确认才能加入：%j", (run) => {
+    const judgement = issue({ category: "other", completed: false });
+    const zh = draftEvaluationCase(judgement, "zh", run);
+    expect(zh.title).toBe("运行故障");
+    expect(rubricOf(zh)).toContain("这是运行故障，不代表回答质量差");
+    expect(rubricOf(zh)).toContain("先确认这条运行值得做成评测题");
+    expect(hasUnfilledPlaceholder(zh.assertions)).toBe(true);
+    const en = draftEvaluationCase(judgement, "en", run);
+    expect(en.title).toBe("Run failure");
+    expect(rubricOf(en)).toContain("does not mean the answer was poor");
+    expect(hasUnfilledPlaceholder(en.assertions)).toBe(true);
+  });
+
+  it("超时等可能与做法有关的失败，以及已有具体类型的问题，不算运行故障", () => {
+    const other = issue({ category: "other" });
+    expect(draftEvaluationCase(other, "zh", { failureCode: "TIMEOUT" }).title).toBe("其他问题");
+    expect(
+      draftEvaluationCase(issue({ label: "data_misread" }), "zh", { failureCode: "INTERNAL" })
+        .title,
+    ).toBe("数据或事实有误");
   });
 
   it("名称用问题类型、Agent 名和指定时区的运行时间区分，不超过名称上限", () => {
@@ -130,6 +204,15 @@ describe("按筛查判断起草评测用例", () => {
     expect(evaluationCaseJudgement(undefined)).toBeUndefined();
     expect(evaluationCaseJudgement({ status: "queued" })).toBeUndefined();
     expect(judgementHasIssue(undefined)).toBe(false);
+  });
+
+  it("前文带到最早一轮时用「如果」说明，不断言对话是转入的", () => {
+    const priorTurns = [{ toolCalls: 0, assistantText: "好的" }];
+    const code = "prior_turns_may_be_elsewhere";
+    expect(evaluationReplayLimitations({ priorTurns, reachesFirstTurn: true })).toContain(code);
+    expect(evaluationReplayLimitations({ priorTurns })).not.toContain(code);
+    expect(priorTurnsUnavailableMessage(1)).toMatch(/最多能带 1 轮前文。如果.*转入或分出/u);
+    expect(priorTurnsUnavailableMessage(1, "en")).toMatch(/At most 1 .*If this conversation/u);
   });
 
   it("如实列出不能重现的条件", () => {

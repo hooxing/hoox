@@ -75,6 +75,15 @@ const standard: EvaluationRedesignAssertion = {
   minimumScore: 0.7,
   rubric: "只统计运营中的门店，并写明时间范围。",
 };
+const tooMany = (available: number) => [
+  {
+    path: "/priorTurnCount",
+    code: "PRIOR_TURNS_UNAVAILABLE",
+    message: expect.stringMatching(
+      new RegExp(`最多能带 ${available} 轮前文。如果.*转入或分出`, "u"),
+    ),
+  },
+];
 const constraintIssue = {
   category: "model",
   label: "constraint_ignored",
@@ -124,6 +133,8 @@ async function seedTurn(input: {
   readonly origin?: "normal" | "evaluation";
   readonly attachments?: readonly { resourceId: string; versionId: string }[];
   readonly screening?: Record<string, unknown>;
+  /** 给出时运行以失败结束，并记录终态错误码。 */
+  readonly failureCode?: string;
 }) {
   const tenant = input.tenant ?? customerTenant;
   const owner = tenant === adminTenant ? adminUser : customerUser;
@@ -138,8 +149,15 @@ async function seedTurn(input: {
     );
     await client.query(
       `INSERT INTO runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
-       VALUES($1,$2,$3,'succeeded',$4,$5,$5)`,
-      [tenant, input.run, input.thread, input.origin ?? "normal", at],
+       VALUES($1,$2,$3,$6,$4,$5,$5)`,
+      [
+        tenant,
+        input.run,
+        input.thread,
+        input.origin ?? "normal",
+        at,
+        input.failureCode === undefined ? "succeeded" : "failed",
+      ],
     );
     await client.query(
       `INSERT INTO run_agent_snapshots(tenant_id,run_id,thread_id,definition_id,revision_id,revision_digest,content,user_app)
@@ -199,6 +217,18 @@ async function seedTurn(input: {
         `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,occurred_at,payload)
          VALUES($1,$2,$3,1,'agent_event',$4,$5::jsonb)`,
         [tenant, `att_${input.run}`, index + 1, at, JSON.stringify(payload)],
+      );
+    if (input.failureCode !== undefined)
+      await client.query(
+        `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,occurred_at,payload)
+         VALUES($1,$2,$3,1,'attempt_state_changed',$4,$5::jsonb)`,
+        [
+          tenant,
+          `att_${input.run}`,
+          events.length + 1,
+          at,
+          JSON.stringify({ stage: "finished", status: "failed", code: input.failureCode }),
+        ],
       );
     if (input.screening)
       await client.query(
@@ -353,6 +383,28 @@ describe("批量把真实运行加入评测集", () => {
         label: "lost_conversation_state",
       },
     });
+    // 筛查只指到出错的步骤，终态错误码才说明是系统错误。
+    const otherIssue = { category: "other", source: "decision", status: "completed" };
+    await seedTurn({
+      run: "run_other_failed",
+      thread: "thread_other_failed",
+      minute: 1,
+      text: "请重新输出一次。",
+      failureCode: "INTERNAL",
+      screening: {
+        ...otherIssue,
+        reason: "observed_issue",
+        evidence: { attemptId: "att_run_other_failed", sequence: 1 },
+      },
+    });
+    await seedTurn({
+      run: "run_other",
+      thread: "thread_other",
+      minute: 1,
+      text: "请写一份通知。",
+      reply: "通知如下。",
+      screening: { ...otherIssue, reason: "reply_issue" },
+    });
     await seedTurn({
       run: "run_evaluation_source",
       thread: "thread_evaluation_source",
@@ -407,8 +459,14 @@ describe("批量把真实运行加入评测集", () => {
       ],
     });
     expect(draft.limitations).toEqual(
-      expect.arrayContaining(["prior_tool_calls", "prior_workspace", "external_data"]),
+      expect.arrayContaining([
+        "prior_tool_calls",
+        "prior_workspace",
+        "external_data",
+        "prior_turns_may_be_elsewhere",
+      ]),
     );
+    expect(plain.limitations).not.toContain("prior_turns_may_be_elsewhere");
     expect(JSON.stringify(draft.assertions)).not.toContain(originalReply);
     expect(plain).toMatchObject({ availablePriorTurns: 0, suggestedPriorTurns: 0, priorTurns: [] });
     expect(plain.name).toBe(`真实对话 · ${agentName} · 12/1 09:01`);
@@ -443,8 +501,49 @@ describe("批量把真实运行加入评测集", () => {
     expect(items).toMatchObject([
       { status: "ready", suggestedPriorTurns: 2, priorTurns: [{ runId: "run_long_2" }] },
       { status: "failed", reason: "prior_turns_too_long" },
-      { status: "failed", reason: "prior_turns_unavailable" },
+      { status: "failed", reason: "prior_turns_unavailable", errors: tooMany(2) },
     ]);
+    // 因长度减少时，更早的一轮就在这里，不提示转入或分出。
+    expect(items[0]).toHaveProperty(
+      "limitations",
+      expect.not.arrayContaining(["prior_turns_may_be_elsewhere"]),
+    );
+    const partial = await repo.draftImportCases(adminUser, {
+      items: [
+        { ...source("run_turn_3"), priorTurnCount: 1 },
+        { ...source("run_turn_3"), priorTurnCount: 2 },
+      ],
+    });
+    expect(
+      partial.items.map(
+        (item) =>
+          item.status === "ready" && item.limitations.includes("prior_turns_may_be_elsewhere"),
+      ),
+    ).toEqual([false, true]);
+    const suiteId = await createSuite("轮数不够");
+    const imported = await repo.importRunCases(adminUser, suiteId, {
+      items: [{ ...source("run_plain"), assertions: [standard], priorTurnCount: 1 }],
+    });
+    expect(imported.items).toMatchObject([
+      { status: "failed", reason: "prior_turns_unavailable", errors: tooMany(0) },
+    ]);
+  });
+
+  it("判为其他问题时写明筛查原因；系统错误中断的运行标为运行故障", async () => {
+    const { items } = await repo.draftImportCases(adminUser, {
+      items: [source("run_other_failed"), source("run_other")],
+    });
+    const rubrics = items.map((item) => {
+      const [assertion] = item.status === "ready" ? item.assertions : [];
+      return assertion?.kind === "model_score" ? assertion.rubric : undefined;
+    });
+    expect(items).toMatchObject([
+      { name: expect.stringMatching(/^运行故障 · /u), judgement: { category: "other" } },
+      { name: expect.stringMatching(/^其他问题 · /u), judgement: { category: "other" } },
+    ]);
+    expect(rubrics[0]).toMatch(/这是运行故障，不代表回答质量差.*（事件 1）/u);
+    expect(rubrics[1]).toContain("筛查给出的原因：最终回复可能遗漏或违背了本轮要求");
+    expect(rubrics[1]).not.toContain("运行故障");
   });
 
   it("逐条提交并说明原因；重试只补失败的，已加入的跳过", async () => {

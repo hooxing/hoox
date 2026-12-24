@@ -462,6 +462,8 @@ export const EvaluationReplayLimitationSchema = literals(
   "prior_tool_calls",
   "prior_workspace",
   "prior_reply_missing",
+  // 已带到这段对话在本空间里最早的一轮；如果对话是从别处转入或分出的，之前的几轮带不进来。
+  "prior_turns_may_be_elsewhere",
   "personal_context",
   "steering_inputs",
   "external_data",
@@ -527,7 +529,7 @@ const ImportFailed = Type.Object(
     ...sourceRun,
     status: Type.Literal("failed"),
     reason: EvaluationImportFailureSchema,
-    // assertion_invalid 时指出是哪条断言、为什么不能用。
+    // assertion_invalid 时指出是哪条断言、为什么不能用；prior_turns_unavailable 时写明最多能带几轮。
     errors: ErrorEnvelopeSchema.properties.validationErrors,
   },
   strict,

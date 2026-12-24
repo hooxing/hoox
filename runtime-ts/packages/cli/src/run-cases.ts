@@ -143,6 +143,12 @@ export async function draftRunCases(client: HooxAdminClient, text: string) {
   const drafts = results.flatMap((item) => (item.status === "ready" ? [item] : []));
   const failed = results.filter((item) => item.status === "failed");
   const incomplete = drafts.filter(needsInput).map((item) => item.runId);
+  const hints = [
+    ...(incomplete.length ? [messages().draftsNeedInput] : []),
+    ...(drafts.some((item) => item.limitations.includes("prior_turns_may_be_elsewhere"))
+      ? [messages().priorTurnsMayBeElsewhere]
+      : []),
+  ];
   return {
     data: {
       items: drafts.map((draft) => ({
@@ -158,7 +164,7 @@ export async function draftRunCases(client: HooxAdminClient, text: string) {
         existingCaseId === undefined ? [] : [{ tenantId, runId, caseId: existingCaseId }],
       ),
       ...(reviewerConfigured === undefined ? {} : { reviewerConfigured }),
-      ...(incomplete.length ? { hint: messages().draftsNeedInput } : {}),
+      ...(hints.length ? { hint: hints.join(messages().hintSeparator) } : {}),
     },
   };
 }

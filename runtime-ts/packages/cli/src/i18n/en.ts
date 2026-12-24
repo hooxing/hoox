@@ -279,6 +279,8 @@ export const en: Messages = {
     `This page has cases from real end-user conversations, and your credential can't read their content. You need the “${grant}” permission, and the runs must belong to the user app of an Agent you manage. To read the other cases, page through one at a time with --query limit=1.`,
   draftsNeedInput:
     "Drafts listed in needsInput still have parts to fill in. Complete or delete those lines before importing.",
+  priorTurnsMayBeElsewhere:
+    "Drafts with prior_turns_may_be_elsewhere in limitations already reach the first turn of the conversation in this workspace. If the conversation was moved or branched from another one, the turns before that can't be included.",
   runCasesFailed:
     "Fix the failed items using their reason and errors, then run the command again with the same file; runs already added are skipped. If attachments are unavailable, add textOnly: true.",
   suiteReviewerMissing:

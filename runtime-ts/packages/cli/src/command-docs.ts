@@ -153,6 +153,11 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
     next: "hoox runs trace <tenantId> <runId> -o trace.json",
   },
   "eval suites": { summary: "列出评测集", next: "hoox eval cases <suiteId>" },
+  "eval suite": {
+    summary: "读取一个评测集，含评审设置",
+    fields: "data.reviewer 是当前评审设置，null 表示未配置；无正文权限时不返回该字段。",
+    next: "hoox eval update <suiteId>",
+  },
   "eval reviewer-models": {
     summary: "列出可用于模型评分的评审模型",
     next: "把完整对象写进评测集的 reviewer.model。",

@@ -61,6 +61,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
         "帮我看一下上海徐家汇和漕河泾早高峰 7:30-9:00 的车辆缺口，把可用率低于 15% 的地铁口按紧急度排出来，并给华东三组生成调运工单。",
       userDisplayName: "陈明远",
       userEmail: "chen.mingyuan@qingqi.invalid",
+      conversationCreatorEmail: "zhou.yutong@qingqi.invalid",
       agentDisplayName: "华东单车调度助手",
       status: "succeeded",
       createdAt: "2026-12-17T00:42:00.000Z",
@@ -726,6 +727,10 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   // 1. 中文·日间：运行记录页（1440px 与 1280px 均完整展示操作列无截断）
   await page.goto("/admin/runs");
   await expect(page.locator("table").getByText("华东单车调度助手").first()).toBeVisible();
+  // 成员在别人的团队对话里发起时，同时标出对话创建者。
+  await expect(
+    page.locator("table").getByText("对话创建者 zhou.yutong@qingqi.invalid").first(),
+  ).toBeVisible();
   await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
   const screeningRequest = page.waitForRequest(
     (request) =>

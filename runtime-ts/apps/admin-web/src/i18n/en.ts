@@ -2895,6 +2895,7 @@ export const en = {
   attributionAndContext: "Attribution and context",
   ownerAgent: "Agent",
   executedVersion: "Executed version",
+  conversationCreatedBy: "Conversation by {1}",
   userAndWorkspace: "User and workspace",
   workspaceIdLabel: "Workspace ID: {1}",
   failedToolCalls: { count: 1, one: "{1} tool call failed", other: "{1} tool calls failed" },

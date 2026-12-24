@@ -87,6 +87,9 @@ export interface RunExplorerSummary {
   readonly userInput?: string;
   readonly userEmail?: string;
   readonly userDisplayName?: string;
+  /** 仅当运行发起人不是对话创建者时给出。 */
+  readonly conversationCreatorEmail?: string;
+  readonly conversationCreatorDisplayName?: string;
   readonly agentDisplayName?: string;
   readonly status: RunExplorerStatus;
   readonly createdAt: string;

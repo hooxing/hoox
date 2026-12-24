@@ -4777,6 +4777,7 @@ async function rebindRoleScopedPolicies(
       "user_accounts",
       "thread_continuity_metric_observations",
       "user_sessions",
+      "run_skill_snapshots",
     ]) {
       const policyName = `${table}_admin_projection_read`;
       const policyExists = await client.query<{ present: boolean }>(

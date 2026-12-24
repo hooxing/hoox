@@ -259,6 +259,7 @@ beforeAll(async () => {
         "run_screening_quota_acl",
         "run_screening_full_context",
         "run_screening_decision_snapshots",
+        "admin_run_initiator",
         "run_screening_shared_settings",
       ].includes(entry.name),
   )) {

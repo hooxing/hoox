@@ -2546,6 +2546,7 @@ export const zhCN = {
   attributionAndContext: "执行归属与上下文",
   ownerAgent: "所属 Agent",
   executedVersion: "执行版本",
+  conversationCreatedBy: "对话创建者 {1}",
   userAndWorkspace: "发起用户与空间",
   workspaceIdLabel: "空间 ID：{1}",
   failedToolCalls: "失败工具 {1} 次",

@@ -66,6 +66,8 @@ const summaryProperties = {
   userInput: Type.Optional(Type.String()),
   userEmail: Type.Optional(Type.String()),
   userDisplayName: Type.Optional(Type.String()),
+  conversationCreatorEmail: Type.Optional(Type.String()),
+  conversationCreatorDisplayName: Type.Optional(Type.String()),
   agentDisplayName: Type.Optional(Type.String()),
   status: Type.String(),
   createdAt: Type.String(),

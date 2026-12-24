@@ -21,6 +21,7 @@ export interface AutomationCenterDialogProps {
   readonly threads: readonly Thread[];
   readonly initialThreadId?: string;
   readonly onClose: () => void;
+  readonly onOpenThread?: (threadId: string) => void;
 }
 
 function localDateTime(date: Date): string {
@@ -28,11 +29,21 @@ function localDateTime(date: Date): string {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16);
 }
 
+/** 带时区缩写，避免把查看者的本地时间误读成别处的时间。 */
+function zonedDateTime(value: string, locale: UiLocale): string {
+  return new Date(value).toLocaleString(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
 function scheduleText(task: ScheduledTask, t: Translate, locale: UiLocale): string {
   const next =
-    task.nextRunAt === undefined
-      ? t("noUpcomingRuns")
-      : new Date(task.nextRunAt).toLocaleString(locale);
+    task.nextRunAt === undefined ? t("noUpcomingRuns") : zonedDateTime(task.nextRunAt, locale);
   if (task.rrule === undefined) return next;
   const match = /^FREQ=(MINUTELY|HOURLY|DAILY);INTERVAL=(\d+)$/u.exec(task.rrule);
   if (match === null) return `${next} · ${task.rrule}`;
@@ -45,12 +56,31 @@ export function AutomationCenterDialog({
   threads,
   initialThreadId,
   onClose,
+  onOpenThread,
 }: AutomationCenterDialogProps) {
   const { t, text, locale } = useWorkspaceCopy();
   const activeThreads = useMemo(
     () => threads.filter((thread) => thread.status === "active"),
     [threads],
   );
+  // 时间与标题都相同时追加序号区分，不向用户显示内部 ID。
+  const threadOptions = useMemo(() => {
+    const seen = new Map<string, number>();
+    return activeThreads.map((thread) => {
+      const label = t(
+        "scheduledTaskOption",
+        // 日期在前：窄屏下拉框截断的是尾部标题。
+        new Date(thread.createdAt).toLocaleString(locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }),
+        thread.title,
+      );
+      const ordinal = (seen.get(label) ?? 0) + 1;
+      seen.set(label, ordinal);
+      return { id: thread.id, label: ordinal === 1 ? label : `${label} (${ordinal})` };
+    });
+  }, [activeThreads, locale, t]);
   const [tasks, setTasks] = useState<readonly ScheduledTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [mutating, setMutating] = useState<string>();
@@ -162,18 +192,9 @@ export function AutomationCenterDialog({
             {t("targetTask")}
             <select required value={threadId} onChange={(event) => setThreadId(event.target.value)}>
               <option value="">{t("chooseOption")}</option>
-              {activeThreads.map((thread) => (
-                <option key={thread.id} value={thread.id}>
-                  {t(
-                    "scheduledTaskOption",
-                    // 日期在前：窄屏下拉框截断的是尾部标题。
-                    new Date(thread.createdAt).toLocaleString(locale, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
-                    thread.title,
-                    thread.id,
-                  )}
+              {threadOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
                 </option>
               ))}
             </select>
@@ -196,6 +217,10 @@ export function AutomationCenterDialog({
               value={firstRunAt}
               onChange={(event) => setFirstRunAt(event.target.value)}
             />
+            {/* 原生时间控件的格式跟随浏览器而非界面语言，另给一行带时区的回显。 */}
+            {!Number.isNaN(Date.parse(firstRunAt)) && (
+              <small className="automation-time-preview">{zonedDateTime(firstRunAt, locale)}</small>
+            )}
           </label>
           <label>
             {t("repeat")}
@@ -247,6 +272,24 @@ export function AutomationCenterDialog({
                   </div>
                   <p>{task.instruction}</p>
                   <small>{scheduleText(task, t, locale)}</small>
+                  {(() => {
+                    const target = threads.find((thread) => thread.id === task.targetThreadId);
+                    if (target === undefined) return null;
+                    return (
+                      <small>
+                        {t("scheduledTaskTarget", target.title)}
+                        {onOpenThread !== undefined && (
+                          <button
+                            type="button"
+                            className="automation-open-thread"
+                            onClick={() => onOpenThread(target.id)}
+                          >
+                            {t("openScheduledTaskTarget")}
+                          </button>
+                        )}
+                      </small>
+                    );
+                  })()}
                 </div>
                 <div className="automation-card-actions">
                   {task.status === "active" && (

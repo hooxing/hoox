@@ -706,3 +706,24 @@ body .ant-tooltip .ant-tooltip-inner {
 time[datetime] {
   white-space: nowrap;
 }
+
+/* 窄屏下分段选项换行，全部可见；横向滚动会让人看不出右边还有选项。 */
+@media (max-width: 720px) {
+  body .ant-segmented {
+    max-width: 100%;
+  }
+
+  body .ant-segmented .ant-segmented-group {
+    flex-wrap: wrap;
+  }
+
+  body .ant-segmented .ant-segmented-item-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* 滑块只按单行定位，换行后会盖住两行；保留元素让切换动画照常结束。 */
+  body .ant-segmented .ant-segmented-thumb {
+    opacity: 0;
+  }
+}

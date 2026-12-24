@@ -1418,7 +1418,7 @@ export class PgRunScreeningRepository {
       const input = await this.scoped(job.actor_user_id, job.tenant_id, (client) =>
         this.evidence(client, job, reservation.rateScope !== undefined),
       );
-      requestProfile = input?.evidence.profile;
+      // 规则筛查不发送内容，批次固定的取证设置与它无关。
       if (input?.apiKey && reservation.rateScope) {
         const rateScope = reservation.rateScope;
         const projected = await this.includeTrajectories(
@@ -1447,6 +1447,7 @@ export class PgRunScreeningRepository {
           }
           return fetch(target, init);
         };
+        requestProfile = input.evidence.profile;
         if (!revoked) outcome = await this.decide(projected, input.apiKey, guarded);
         if (revoked)
           outcome = { result: { status: "failed", failure: "configuration_changed" }, tokens: 0 };

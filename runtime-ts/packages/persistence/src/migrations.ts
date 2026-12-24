@@ -129,7 +129,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [108, "evaluation_permit_free_tools"],
   [109, "evaluation_trace_gaps"],
   // 新表、视图与策略的授权全部写在迁移 SQL 内。
-  [110, "run_screening_shared_settings"],
+  [111, "run_screening_shared_settings"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

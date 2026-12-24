@@ -31,6 +31,17 @@ describe("DeepSeek V4 Flash 官方协议配置", () => {
     });
   });
 
+  it("官方当前的 Flash 模型名与旧名使用同一协议处理", () => {
+    expect(isOfficialDeepSeekV4FlashModel("deepseek-flash")).toBe(true);
+    expect(defaultModelThinkingLevel({ id: "deepseek-flash", reasoning: false })).toBe("high");
+    expect(
+      normalizeOfficialDeepSeekV4FlashPayload("deepseek-flash", {
+        tool_choice: "auto",
+        messages: [],
+      }),
+    ).toEqual({ thinking: { type: "enabled" }, messages: [] });
+  });
+
   it("任意声明 reasoning 的已发布模型默认启用高等级思考", () => {
     expect(defaultModelThinkingLevel({ id: "GLM-5.3-Flash", reasoning: true })).toBe("high");
     expect(defaultModelThinkingLevel({ id: "custom-chat-model", reasoning: false })).toBe("off");

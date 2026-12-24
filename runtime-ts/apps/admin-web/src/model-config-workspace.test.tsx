@@ -529,7 +529,8 @@ describe("ModelConfigWorkspace 改版交互", () => {
     });
     await settle();
     act(() => findButton(container, "编辑").click());
-    const testButton = () => findButton(requireEl(container.querySelector("form"), "表单"), "测试连接");
+    const testButton = () =>
+      findButton(requireEl(container.querySelector("form"), "表单"), "测试连接");
     const input = (field: string) =>
       requireEl(container.querySelector<HTMLInputElement>(`[data-mc-field="${field}"]`), field);
     expect(testButton().disabled).toBe(false);
@@ -556,7 +557,8 @@ describe("ModelConfigWorkspace 改版交互", () => {
       overview: { ...baseOverview, activeModel: deepseekRevision },
     });
     await settle();
-    const testButton = () => findButton(requireEl(container.querySelector("form"), "表单"), "测试连接");
+    const testButton = () =>
+      findButton(requireEl(container.querySelector("form"), "表单"), "测试连接");
 
     act(() => findButton(container, "编辑").click());
     act(() => findButton(container, "添加模型").click());

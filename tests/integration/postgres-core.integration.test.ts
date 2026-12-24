@@ -13647,6 +13647,85 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
+  it("个性化设置可连续改写与清空，只有过期版本号才冲突", async () => {
+    const target = await createIsolatedMigrationTarget("personalization_versions");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    try {
+      await migrateUp(target.pool, target.context);
+      const fixture = await createFixture("per_versions", new PgCoreRepositories(appPool));
+      const preferences = new PgPersonalizationSettingsRepository(appPool, teamPool);
+      const { scope } = fixture;
+      const save = (content: string, expectedVersion: number, applyToTeamTasks = true) =>
+        preferences.updatePersonal({ scope, content, expectedVersion, applyToTeamTasks });
+
+      // 没有记录时，非 0 版本号不能凭空写入。
+      await expect(save("过期页面", 1)).resolves.toEqual({ outcome: "conflict" });
+      await expect(save("首次保存", 0)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { content: "首次保存", version: 1 },
+      });
+      await expect(save("改过内容", 1)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { content: "改过内容", version: 2 },
+      });
+      await expect(save("", 2)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { content: "", version: 3 },
+      });
+      await expect(save("", 3, false)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { applyToTeamTasks: false, version: 4 },
+      });
+      // 两个窗口都基于版本 4：先到者成功，后到者与仍以为未创建的页面都冲突。
+      await expect(save("窗口甲", 4)).resolves.toMatchObject({ outcome: "succeeded" });
+      await expect(save("窗口乙", 4)).resolves.toEqual({ outcome: "conflict" });
+      await expect(save("窗口丙", 0)).resolves.toEqual({ outcome: "conflict" });
+      await expect(preferences.getPersonal({ scope })).resolves.toMatchObject({
+        content: "窗口甲",
+        version: 5,
+      });
+
+      const teamId = tenantId("team-per-versions");
+      await withTenantTransaction(
+        target.pool,
+        { tenantId: teamId, userId: scope.userId },
+        async (client) => {
+          await client.query(
+            `INSERT INTO tenants(id,kind,display_name,created_by_user_id,created_at,team_creation_name)
+             VALUES ($1,'team','偏好团队',$2,clock_timestamp(),'偏好团队')`,
+            [teamId, scope.userId],
+          );
+          await client.query(
+            `INSERT INTO memberships(tenant_id,id,user_id,role,status,created_at)
+             VALUES ($1,'member-per-versions',$2,'owner','active',clock_timestamp())`,
+            [teamId, scope.userId],
+          );
+        },
+      );
+      const teamScope = { tenantId: teamId, userId: scope.userId };
+      const saveTeam = (content: string, expectedVersion: number) =>
+        preferences.updateTeam({ scope: teamScope, content, expectedVersion });
+      await expect(saveTeam("过期页面", 1)).resolves.toEqual({ outcome: "conflict" });
+      await expect(saveTeam("团队首版", 0)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { version: 1 },
+      });
+      await expect(saveTeam("团队改版", 1)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { content: "团队改版", version: 2 },
+      });
+      await expect(saveTeam("", 2)).resolves.toMatchObject({
+        outcome: "succeeded",
+        value: { content: "", version: 3 },
+      });
+      await expect(saveTeam("另一管理员", 2)).resolves.toEqual({ outcome: "conflict" });
+      await expect(saveTeam("又一页面", 0)).resolves.toEqual({ outcome: "conflict" });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+    }
+  });
+
   it("功能策略迁移保留旧账号、拒绝越权查询，串行处理代数及幂等写入", async () => {
     const target = await createIsolatedMigrationTarget("features", { throughVersion: 78 });
     const targetSchema = target.context.schema;

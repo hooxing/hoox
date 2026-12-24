@@ -387,7 +387,9 @@ export const en = {
   restoringSignIn: "Restoring your session…",
   loadPersonalizationError: "Couldn't load personalization settings.",
   personalizationConflict:
-    "These settings changed in another window. Close and reopen this dialog.",
+    "These settings changed in another window. Your text is still here; copy what you need, then reload.",
+  personalizationReload: "Reload",
+  personalizationSaved: "Saved",
   savePersonalizationError: "Couldn't save personalization settings.",
   personalizationDescription:
     "These preferences apply to future tasks unless you override them in a task.",
@@ -630,7 +632,8 @@ export const en = {
   membersAtCapacity: "Members {1} / {2} (full)",
   membersWithCapacity: "Members {1} / {2}",
   teamPreferencesSaved: "Team preferences saved.",
-  teamPreferencesConflict: "Another admin updated these preferences. Close and reopen this dialog.",
+  teamPreferencesConflict:
+    "These preferences changed elsewhere. Your text is still here; copy what you need, then reload.",
   saveTeamPreferencesError: "Couldn't save team preferences. Try again.",
   teamNameUpdated: "Team name updated.",
   renameTeamError: "Couldn't rename the team. Try again.",

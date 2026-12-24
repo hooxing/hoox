@@ -581,6 +581,7 @@ export async function runAdminCommand(
           if (batchIds.length === 1) data.batchId = batchIds[0];
         }
       }
+      if (options.command.operation === "getEvaluationBatchCase") attachReviewReasons(data);
       const status =
         data.status ??
         (typeof data.run === "object" && data.run ? record(data.run).status : undefined);
@@ -793,6 +794,10 @@ function formatExcludedRunsHint(excluded: readonly ExcludedScreeningRun[], userA
 
 /** 让调用方不必查协议就知道结果是怎么判出来的。 */
 function screeningHint(operation: Operation, data: Record<string, unknown>) {
+  const reusedBatch =
+    typeof data.reusedRuns === "number"
+      ? `本批 ${data.reusedRuns} 条复用已有结果，没有重新判定（其中最近一次判定于 ${String(data.reusedFinishedAt)}，逐条时间见 results 的 items[].snapshot）。需要重新判定时，用 runIds 加 "refresh": true 发起筛查。`
+      : undefined;
   if (/^preview\w*Screening$/u.test(operation)) {
     const userApp = operation === "previewUserAppScreening";
     const hints: string[] = [];
@@ -822,8 +827,9 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
           : `本次批次匹配数为 0。请放宽时间范围或调整 Agent 筛选。筛查终端用户真实对话请用 hoox user-screening start，需要单独授权「${delegatedGrantLabels["user-app-runs:read"]}」。`,
       };
     }
-    return {};
+    return reusedBatch ? { hint: reusedBatch } : {};
   }
+  if (/^get\w*Screening(Batch)?$/u.test(operation)) return reusedBatch ? { hint: reusedBatch } : {};
   if (!/^list\w*ScreeningResults$/u.test(operation) || !Array.isArray(data.items)) return {};
   const methods = { decision: 0, rule: 0, manual: 0 };
   for (const item of data.items) {
@@ -840,6 +846,19 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
   return { methods, ...(hints.length ? { hint: hints.join(" ") } : {}) };
 }
 
+// 评审理由随正文返回在 content.explanations；同时写到对应断言上，读分数时能直接看到。
+function attachReviewReasons(data: Record<string, unknown>) {
+  const { assertions, content } = data;
+  if (!Array.isArray(assertions) || typeof content !== "object" || content === null) return;
+  const { explanations } = record(content);
+  if (!Array.isArray(explanations)) return;
+  for (const explanation of explanations) {
+    const { assertionIndex, reason } = record(explanation);
+    const target = assertions.find((item) => record(item).assertionIndex === assertionIndex);
+    if (target !== undefined) record(target).reason = reason;
+  }
+}
+
 function reusedResultsHint(items: readonly unknown[]): string | undefined {
   const reused = items.flatMap((item) => {
     const { runId, snapshot } = record(item);
@@ -849,7 +868,7 @@ function reusedResultsHint(items: readonly unknown[]): string | undefined {
   });
   if (!reused.length) return undefined;
   const more = reused.length > 5 ? ` 等（逐条见 items[].snapshot）` : "";
-  return `本页 ${reused.length} 条没有重新判定，复用了此前的结果：${reused.slice(0, 5).join("、")}${more}。需要重新判定时，用 runIds 加 "refresh": true 发起筛查。`;
+  return `本页 ${reused.length} 条复用已有结果，没有重新判定：${reused.slice(0, 5).join("、")}${more}。需要重新判定时，用 runIds 加 "refresh": true 发起筛查。`;
 }
 
 function resolveAdminLink(data: Record<string, unknown>, key: string, origin: URL) {

@@ -437,6 +437,8 @@ export const RunScreeningBatchSchema = Type.Object(
     cancelled: count,
     inputTokens: count,
     historicalResults: Type.Optional(Type.Boolean()),
+    reusedRuns: Type.Optional(count),
+    reusedFinishedAt: Type.Optional(IsoTimestampSchema),
     categoryCounts: Type.Optional(RunScreeningCategoryCountsSchema),
   },
   strict,

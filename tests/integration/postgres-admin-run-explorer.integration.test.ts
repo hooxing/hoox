@@ -574,7 +574,8 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       ).toEqual([]);
       const selected = { ...scope, runIds: ["run_a1"] };
       const reused = await screening.launch("user_admin", selected, "reuse-decision-test");
-      expect(reused).toMatchObject({ processed: 1, inputTokens: 123 });
+      expect(reused).toMatchObject({ processed: 1, inputTokens: 123, reusedRuns: 1 });
+      expect(reused.reusedFinishedAt).toBeDefined();
       const { runIds: _runIds, ...window } = selected;
       await expect(
         screening.launch("user_admin", { ...window, refresh: true }, "invalid-refresh-test"),

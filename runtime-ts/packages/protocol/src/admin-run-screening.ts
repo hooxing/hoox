@@ -304,7 +304,19 @@ export const RunScreeningDetailSchema = Type.Object(
 );
 
 const agents = Type.Array(id, { uniqueItems: true, maxItems: 100 });
-const auto = Type.Object({ enabled: Type.Boolean(), agentDefinitionIds: agents }, strict);
+const auto = Type.Object(
+  {
+    enabled: Type.Boolean(),
+    agentDefinitionIds: agents,
+    allSpaces: Type.Optional(
+      Type.Boolean({
+        description:
+          "自动筛查是否覆盖全部空间。升级沿用的自动筛查只覆盖原空间；写入 true，或改变开关与 Agent 范围，即扩展到全部空间。",
+      }),
+    ),
+  },
+  strict,
+);
 const screeningProfile = Type.Object(
   {
     mode: literals("summary", "full"),
@@ -441,31 +453,27 @@ export const RunScreeningBatchSchema = Type.Object(
   },
   strict,
 );
+const resultProperties = {
+  runId: id,
+  screening: RunScreeningDetailSchema,
+  snapshot: Type.Optional(
+    Type.Object(
+      {
+        profile: screeningProfile,
+        inputTokens: count,
+        finishedAt: IsoTimestampSchema,
+        startedAt: Type.Optional(IsoTimestampSchema),
+        retries: count,
+        reused: Type.Boolean(),
+      },
+      strict,
+    ),
+  ),
+  run: Type.Optional(RunScreeningRunContextSchema),
+};
 export const RunScreeningResultPageSchema = Type.Object(
   {
-    items: Type.Array(
-      Type.Object(
-        {
-          runId: id,
-          screening: RunScreeningDetailSchema,
-          snapshot: Type.Optional(
-            Type.Object(
-              {
-                profile: screeningProfile,
-                inputTokens: count,
-                finishedAt: IsoTimestampSchema,
-                startedAt: Type.Optional(IsoTimestampSchema),
-                retries: count,
-                reused: Type.Boolean(),
-              },
-              strict,
-            ),
-          ),
-          run: Type.Optional(RunScreeningRunContextSchema),
-        },
-        strict,
-      ),
-    ),
+    items: Type.Array(Type.Object(resultProperties, strict)),
     nextCursor: Type.Optional(id),
   },
   strict,
@@ -477,6 +485,80 @@ export const RunScreeningBatchPageSchema = Type.Object(
   },
   strict,
 );
+const groupScopeProperties = {
+  tenantId: Type.Optional(id),
+  agentDefinitionIds: Type.Optional(agents),
+  createdFrom: IsoTimestampSchema,
+  createdTo: IsoTimestampSchema,
+  origin: Type.Optional(literals("normal", "api")),
+  selection: Type.Optional(literals("suspect", "recent", "random", "all")),
+  // 上限在服务端校验，使超限错误能说明原因。
+  limit: Type.Optional(Type.Integer({ minimum: 1 })),
+};
+export const RunScreeningGroupScopeSchema = Type.Object(groupScopeProperties, {
+  ...strict,
+  description: "一次筛查覆盖的范围；省略 tenantId 表示全部空间。仅后台浏览器会话可用。",
+});
+export const RunScreeningGroupLaunchSchema = Type.Object(
+  { ...groupScopeProperties, confirmation: Type.String({ pattern: "^[a-f0-9]{64}$" }) },
+  strict,
+);
+export const RunScreeningGroupEstimateSchema = Type.Object(
+  {
+    matchedRuns: count,
+    suspiciousRuns: count,
+    plannedRuns: count,
+    maximumRuns: count,
+    spaces: Type.Array(
+      Type.Object({ tenantId: id, matchedRuns: count, plannedRuns: count }, strict),
+    ),
+    credentialConfigured: Type.Boolean(),
+    estimatedInputTokens: count,
+    estimatedCostUsd: Type.Number({ minimum: 0 }),
+    inputUsdPerMillion: Type.Number({ minimum: 0 }),
+    confirmation: Type.String(),
+  },
+  strict,
+);
+export const RunScreeningGroupSchema = Type.Object(
+  {
+    id,
+    createdAt: IsoTimestampSchema,
+    status: literals("queued", "running", "completed", "cancelled"),
+    scope: RunScreeningGroupScopeSchema,
+    total: count,
+    processed: count,
+    issues: count,
+    failed: count,
+    cancelled: count,
+    inputTokens: count,
+    historicalResults: Type.Optional(Type.Boolean()),
+    categoryCounts: Type.Optional(RunScreeningCategoryCountsSchema),
+    spaces: Type.Array(Type.Object({ tenantId: id, batchId: id, total: count }, strict)),
+  },
+  strict,
+);
+export const RunScreeningGroupPageSchema = Type.Object(
+  { items: Type.Array(RunScreeningGroupSchema), nextCursor: Type.Optional(id) },
+  strict,
+);
+const groupCursor = Type.String({ pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,511}$" });
+export const RunScreeningGroupResultPageSchema = Type.Object(
+  {
+    items: Type.Array(Type.Object({ ...resultProperties, tenantId: id, batchId: id }, strict)),
+    nextCursor: Type.Optional(groupCursor),
+  },
+  strict,
+);
+export const RunScreeningGroupResultQuerySchema = Type.Object(
+  {
+    cursor: Type.Optional(groupCursor),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+  },
+  strict,
+);
+export const RunScreeningGroupPathSchema = Type.Object({ groupId: id }, strict);
+
 export const RunScreeningPageQuerySchema = Type.Object(
   {
     cursor: Type.Optional(id),
@@ -563,3 +645,10 @@ export type RunScreeningSettings = Static<typeof RunScreeningSettingsSchema>;
 export type RunScreeningPageQuery = Static<typeof RunScreeningPageQuerySchema>;
 export type RunScreeningTrendQuery = Static<typeof RunScreeningTrendQuerySchema>;
 export type RunScreeningTrend = Static<typeof RunScreeningTrendSchema>;
+export type RunScreeningGroupScope = Static<typeof RunScreeningGroupScopeSchema>;
+export type RunScreeningGroupLaunch = Static<typeof RunScreeningGroupLaunchSchema>;
+export type RunScreeningGroupEstimate = Static<typeof RunScreeningGroupEstimateSchema>;
+export type RunScreeningGroup = Static<typeof RunScreeningGroupSchema>;
+export type RunScreeningGroupPage = Static<typeof RunScreeningGroupPageSchema>;
+export type RunScreeningGroupResultPage = Static<typeof RunScreeningGroupResultPageSchema>;
+export type RunScreeningGroupResultQuery = Static<typeof RunScreeningGroupResultQuerySchema>;

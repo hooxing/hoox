@@ -1537,6 +1537,8 @@ const runScreeningQuotaTable = "run_screening_decision_quota";
 const runScreeningKeyRateTable = "run_screening_key_rate";
 const runScreeningContextView = "admin_run_screening_context";
 const runScreeningSnapshotsTable = "run_screening_decision_snapshots";
+const runScreeningSharedTable = "run_screening_shared_settings";
+const runScreeningGroupsView = "admin_run_screening_groups";
 const adminCliLoginTable = "admin_cli_login_requests";
 const adminCliPlaygroundView = "admin_cli_playground_principal";
 const adminCliLoginUpdateColumns = [
@@ -1689,6 +1691,8 @@ export async function activeTablePolicy(
     policy.set(runScreeningKeyRateTable, new Set());
   if (await tableExists(client, schema, runScreeningSnapshotsTable))
     policy.set(runScreeningSnapshotsTable, new Set());
+  if (await tableExists(client, schema, runScreeningSharedTable))
+    policy.set(runScreeningSharedTable, new Set());
   if (await tableExists(client, schema, adminCliLoginTable))
     policy.set(adminCliLoginTable, new Set());
   if (await tableExists(client, schema, "sandbox_resource_volumes"))
@@ -3237,6 +3241,8 @@ async function assertAdminControlBoundary(
     (await tableExists(client, context.schema, runScreeningSnapshotsTable))
   )
     allowed.set(runScreeningSnapshotsTable, new Set(["SELECT", "INSERT"]));
+  if (runScreeningEnabled && (await tableExists(client, context.schema, runScreeningSharedTable)))
+    allowed.set(runScreeningSharedTable, new Set(["SELECT", "UPDATE"]));
   if (externalToolsEnabled) {
     allowed.set("external_tool_versions", new Set(["SELECT", "INSERT"]));
     allowed.set("external_tool_credentials", new Set(["INSERT"]));
@@ -3676,6 +3682,7 @@ async function assertAdminControlBoundary(
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
     "admin_run_artifacts",
+    runScreeningGroupsView,
   ])
     if (await tableExists(client, context.schema, view))
       await assertFeatureViewPrivileges(
@@ -4682,6 +4689,12 @@ async function rebindRoleScopedPolicies(
       `ALTER POLICY screening_key_claim ON ${schema}.${runScreeningKeyRateTable} TO ${quoteIdentifier(context.adminControlRole)};
        ALTER POLICY screening_key_dispatch ON ${schema}.${runScreeningKeyRateTable} TO ${quoteIdentifier(context.migratorRole)}`,
     );
+  if (await tableExists(client, context.schema, runScreeningSharedTable))
+    await client.query(
+      `ALTER POLICY screening_shared_actor ON ${schema}.${runScreeningSharedTable} TO ${quoteIdentifier(context.adminControlRole)};
+       ALTER POLICY screening_shared_projection ON ${schema}.${runScreeningSharedTable} TO ${quoteIdentifier(context.migratorRole)};
+       ALTER POLICY screening_auto_tenants ON ${schema}.tenants TO ${quoteIdentifier(context.migratorRole)}`,
+    );
   if (await tableExists(client, context.schema, "web_tools_configuration")) {
     const control = quoteIdentifier(context.adminControlRole);
     const runtime = quoteIdentifier(context.runtimeRole);
@@ -5107,6 +5120,11 @@ async function grantAdminControlAccess(
     await client.query(
       `ALTER POLICY screening_snapshot_actor ON ${schema}.${runScreeningSnapshotsTable} TO ${control};
        GRANT SELECT,INSERT ON TABLE ${schema}.${runScreeningSnapshotsTable} TO ${control}`,
+    );
+  if (await tableExists(client, context.schema, runScreeningSharedTable))
+    await client.query(
+      `GRANT SELECT,UPDATE ON TABLE ${schema}.${runScreeningSharedTable} TO ${control};
+       GRANT SELECT ON TABLE ${schema}.${runScreeningGroupsView} TO ${control}`,
     );
   if (await tableExists(client, context.schema, "web_tools_configuration"))
     await client.query(

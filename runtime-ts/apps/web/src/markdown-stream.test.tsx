@@ -64,6 +64,32 @@ describe("Markdown 增量渲染", () => {
     expect(container.querySelectorAll("table")).toHaveLength(1);
   });
 
+  it.each([false, true])(
+    "紧贴中文标点的粗体正常渲染，代码里的星号保持原样（流式 %s）",
+    async (streaming) => {
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      await act(async () =>
+        root.render(
+          <AssistantMarkdown
+            streaming={streaming}
+            text={
+              "文种宜为**“函”**，经费**【待确认】**元。\n\n行内 `**“码”**`。\n\n```\n**“块”**\n```\n"
+            }
+          />,
+        ),
+      );
+      expect([...container.querySelectorAll("strong")].map((node) => node.textContent)).toEqual([
+        "“函”",
+        "【待确认】",
+      ]);
+      expect(
+        [...container.querySelectorAll("code")].map((node) => node.textContent?.trim()),
+      ).toEqual(["**“码”**", "**“块”**"]);
+      await act(async () => root.unmount());
+    },
+  );
+
   it("跨块引用与脚注走全文语义，替换正文后恢复增量路径", () => {
     const stream = new MarkdownStream();
     expect(stream.update("脚注[^a]\n\n[^a]: 内容", true)).toBeUndefined();

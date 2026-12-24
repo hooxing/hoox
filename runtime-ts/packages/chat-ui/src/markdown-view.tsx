@@ -5,7 +5,9 @@ import remarkGfm from "remark-gfm";
 import { memo, useMemo, useRef, type ReactNode } from "react";
 import type { Root, RootContent } from "mdast";
 import { MarkdownStream, remarkTrimCjkAutolinks } from "./markdown-stream.js";
+import { remarkCjkEmphasis } from "./remark-cjk-emphasis.js";
 export { MarkdownStream, parseMarkdown } from "./markdown-stream.js";
+export { remarkCjkEmphasis } from "./remark-cjk-emphasis.js";
 
 function createMarkdownComponents(locale: ChatLocale): Components {
   const labels = chatCopy[locale];
@@ -133,7 +135,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
       {blocks === undefined ? (
         <ReactMarkdown
           components={markdownComponents[locale]}
-          remarkPlugins={[remarkGfm, remarkTrimCjkAutolinks]}
+          remarkPlugins={[remarkGfm, remarkCjkEmphasis, remarkTrimCjkAutolinks]}
           skipHtml
           urlTransform={defaultUrlTransform}
         >

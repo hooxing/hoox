@@ -1777,6 +1777,10 @@ export function InlineArtifactDelivery({
                 {artifact.sizeBytes === undefined
                   ? ""
                   : ` · ${formatArtifactSize(artifact.sizeBytes, locale)}`}
+                {" · "}
+                <time dateTime={artifact.createdAt}>
+                  {formatDateTime(artifact.createdAt, locale)}
+                </time>
               </small>
             </div>
             {!readOnly && (
@@ -1842,6 +1846,15 @@ export function formatArtifactType(
   }
   const extension = name.includes(".") ? name.split(".").pop()?.trim().toUpperCase() : undefined;
   return extension ? t("fileTypeFromExtension", extension) : t("file");
+}
+
+export function formatDateTime(value: string, locale: UiLocale): string {
+  return new Date(value).toLocaleString(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function formatArtifactSize(sizeBytes: number, locale: UiLocale = "zh-CN"): string {
@@ -2593,6 +2606,7 @@ export function ThreadHeader({
             type="button"
             className="quiet-button"
             aria-label={t("newBranch")}
+            title={t("newBranch")}
             onClick={onFork}
             disabled={actionLoading}
           >
@@ -2605,6 +2619,7 @@ export function ThreadHeader({
             type="button"
             className="quiet-button"
             aria-label={t("publishToTeam")}
+            title={t("publishToTeam")}
             onClick={onPublishToTeam}
             disabled={actionLoading}
           >
@@ -2617,6 +2632,7 @@ export function ThreadHeader({
             type="button"
             className="quiet-button"
             aria-label={t("stopRun")}
+            title={t("stopRun")}
             onClick={onCancel}
             disabled={actionLoading}
           >

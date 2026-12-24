@@ -52,6 +52,12 @@ function labeler(realNames: Iterable<string | undefined>) {
   };
 }
 
+// 运行发起人与团队对话创建者，各是一对邮箱和姓名字段。
+const runUserKeys = [
+  ["userEmail", "userDisplayName"],
+  ["conversationCreatorEmail", "conversationCreatorDisplayName"],
+] as const;
+
 function hideRunUsers(data: Fields): boolean {
   const items = Array.isArray(data.items) ? data.items.map(fields) : [];
   const records = [
@@ -60,25 +66,29 @@ function hideRunUsers(data: Fields): boolean {
     ...items,
     ...items.map((item) => fields(item?.run)),
   ];
-  const assign = labeler(records.map((record) => nameWithoutEmail(record?.userDisplayName)));
+  const assign = labeler(
+    records.flatMap((record) => runUserKeys.map(([, key]) => nameWithoutEmail(record?.[key]))),
+  );
   // 同一个人沿用同一称呼。
   const labels = new Map<string, string>();
   let hidden = false;
   for (const record of records) {
     if (!record) continue;
-    const email = text(record.userEmail);
-    const rawName = text(record.userDisplayName);
-    const identity = (email ?? rawName)?.toLowerCase();
-    if (identity === undefined) continue;
-    const name = nameWithoutEmail(rawName);
-    let label = labels.get(identity);
-    if (label === undefined) {
-      label = name === undefined ? assign.numbered("用户") : assign.named(name);
-      labels.set(identity, label);
+    for (const [emailKey, nameKey] of runUserKeys) {
+      const email = text(record[emailKey]);
+      const rawName = text(record[nameKey]);
+      const identity = (email ?? rawName)?.toLowerCase();
+      if (identity === undefined) continue;
+      const name = nameWithoutEmail(rawName);
+      let label = labels.get(identity);
+      if (label === undefined) {
+        label = name === undefined ? assign.numbered("用户") : assign.named(name);
+        labels.set(identity, label);
+      }
+      hidden ||= email !== undefined || emailPattern.test(rawName ?? "");
+      delete record[emailKey];
+      record[nameKey] = label;
     }
-    hidden ||= email !== undefined || emailPattern.test(rawName ?? "");
-    delete record.userEmail;
-    record.userDisplayName = label;
   }
   return hidden;
 }

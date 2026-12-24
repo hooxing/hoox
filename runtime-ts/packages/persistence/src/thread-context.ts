@@ -22,10 +22,15 @@ import {
   type ThreadHistoryMessageV1,
   threadActiveHistoryDigest,
 } from "@hoox/run-contracts";
+import { MILESTONE_MARKER, milestoneId, scanMilestones } from "@hoox/run-contracts/milestone";
 
 import type { Pool, PoolClient } from "pg";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
-import type { ThreadContextMessageView, ThreadContextReadPort } from "./ports.js";
+import type {
+  ThreadContextMessageView,
+  ThreadContextReadPort,
+  ThreadMilestoneView,
+} from "./ports.js";
 import { withTenantTransaction } from "./postgres.js";
 import { projectAgentHandoffHistory } from "./thread-agent-handoff.js";
 
@@ -750,6 +755,7 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
         );
         const hasMore = result.rows.length > input.limit;
         const items: ThreadContextMessageView[] = [];
+        const seenMilestones = new Set<string>();
         for (const row of result.rows.slice(0, input.limit)) {
           const body = await loadBody(input.scope.tenantId, row, this.blobs);
           const sequence = safeSequence(row.sequence);
@@ -762,7 +768,7 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
           if (row.kind === "user_message") {
             items.push({ ...common, role: "user", text: requiredString(body.text) });
           } else if (row.kind === "assistant_message") {
-            const text = stringValue(body.text);
+            const { text, milestones } = assistantProjection(body, row.run_id, seenMilestones);
             const phase = assistantMessagePhase(body.phase);
             if (text.length > 0) {
               items.push({
@@ -770,6 +776,7 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
                 role: "assistant",
                 text,
                 ...(phase === undefined ? {} : { phase }),
+                ...(milestones.length === 0 ? {} : { milestones }),
               });
             }
           } else if (row.kind === "workspace_unchanged") {
@@ -801,7 +808,7 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
         }
         return {
           outcome: "found",
-          items,
+          items: await withMilestoneProcess(client, input.scope.tenantId, items),
           hasMore,
           hasClientToolHistory: authorized.rows[0]?.has_client_tool_history === true,
         } as const;
@@ -809,6 +816,68 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
       { readOnly: true, isolationLevel: "REPEATABLE READ" },
     );
   }
+}
+
+/**
+ * 历史正文与在线事件用同一套规则去掉节点标记；回传模型读取的是原始条目，不经过这里。
+ * 只有继续调用工具的回复带节点；分支快照沿用复制时保存的节点。
+ */
+function assistantProjection(
+  body: Record<string, unknown>,
+  runId: string | null,
+  seen: Set<string>,
+): { readonly text: string; readonly milestones: readonly ThreadMilestoneView[] } {
+  const raw = stringValue(body.text);
+  if (body.source === FORK_SNAPSHOT_SOURCE) {
+    const copied = Array.isArray(body.milestones) ? (body.milestones as ThreadMilestoneView[]) : [];
+    return { text: raw, milestones: copied };
+  }
+  if (!raw.includes(MILESTONE_MARKER)) return { text: raw, milestones: [] };
+  const scan = scanMilestones(raw);
+  if (body.stopReason !== "toolUse" || runId === null) return { text: scan.text, milestones: [] };
+  const milestones: ThreadMilestoneView[] = [];
+  for (const text of scan.milestones) {
+    const id = milestoneId(runId, text);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    milestones.push({ id, text });
+  }
+  return { text: scan.text, milestones };
+}
+
+/** 过程定位取自当前可读的最新 Attempt 事件；找不到时只保留节点文字。 */
+async function withMilestoneProcess(
+  client: PoolClient,
+  tenantId: string,
+  items: readonly ThreadContextMessageView[],
+): Promise<readonly ThreadContextMessageView[]> {
+  const runIds = [
+    ...new Set(items.flatMap((item) => (item.milestones && item.runId ? [item.runId] : []))),
+  ];
+  if (runIds.length === 0) return items;
+  const events = await client.query<{ payload: ThreadMilestoneView }>(
+    `SELECT event.payload
+       FROM (
+         SELECT DISTINCT ON (run_id) attempt_id FROM execution_attempts
+          WHERE tenant_id=$1 AND run_id=ANY($2::text[])
+          ORDER BY run_id, updated_at DESC, created_at DESC, attempt_id DESC
+       ) latest
+       JOIN run_events event ON event.tenant_id=$1 AND event.attempt_id=latest.attempt_id
+      WHERE event.kind='agent_event' AND event.payload->>'type'='milestone.recorded'`,
+    [tenantId, runIds],
+  );
+  const ranges = new Map(events.rows.map(({ payload }) => [payload.id, payload.process]));
+  return items.map((item) =>
+    item.milestones === undefined
+      ? item
+      : {
+          ...item,
+          milestones: item.milestones.map((milestone) => {
+            const process = ranges.get(milestone.id);
+            return process === undefined ? milestone : { ...milestone, process };
+          }),
+        },
+  );
 }
 
 interface ContextRow {

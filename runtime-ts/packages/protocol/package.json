@@ -20,6 +20,10 @@
       "types": "./src/pi-model-catalog.ts",
       "default": "./dist/pi-model-catalog.js"
     },
+    "./thread-search-terms": {
+      "types": "./src/thread-search-terms.ts",
+      "default": "./dist/thread-search-terms.js"
+    },
     "./upload-limits": {
       "types": "./src/upload-limits.ts",
       "default": "./dist/upload-limits.js"

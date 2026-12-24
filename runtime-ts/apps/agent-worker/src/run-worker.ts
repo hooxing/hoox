@@ -11,6 +11,7 @@ import {
 } from "@hoox/domain";
 import { injectRetrievedMemories, type MemoryRetriever } from "@hoox/memory";
 import { type RuntimeAgentEvent, renderPersonalizedUserTurn } from "@hoox/pi-adapter";
+import { scanMilestones } from "@hoox/run-contracts/milestone";
 import { describeErrorForLog } from "@hoox/run-contracts";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import type { ConcurrencyBudget } from "./concurrency-budget.js";
@@ -2390,7 +2391,7 @@ export class RunWorker {
           value,
         });
         const seq = context.nextEventSequence;
-        const pieces = text.match(/[\s\S]{1,2048}/gu) ?? [];
+        const pieces = scanMilestones(text).text.match(/[\s\S]{1,2048}/gu) ?? [];
         events = [
           agentEventAt(seq, { type: "finalization.started", callId: key }),
           ...pieces.map((delta, index) =>

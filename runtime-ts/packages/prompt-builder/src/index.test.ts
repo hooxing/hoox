@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRuntimeSystemPrompt,
+  PROGRESS_MARKER_PROMPT,
   buildToolCapabilityManifest,
   DEFAULT_AGENT_HARNESS_PROMPT,
   DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
@@ -110,9 +111,9 @@ describe("Runtime Prompt 分层与能力清单", () => {
           "schemaVersion": 1,
           "version": "tool-capability-manifest.v1",
         },
-        "promptDigest": "sha256:9bf51e48ab6f0e3b321f0f2c74bf1f479b019ed8c0424884e9c1527368e7131c",
+        "promptDigest": "sha256:fa66061fbd4caa08cdef735b36a05cfd5b23ddcdbe0f1017e9d0672368e6a4b3",
         "schemaVersion": 1,
-        "systemPrompt": "[runtime_prompt schema=1 version=runtime-system-prompt.v18]
+        "systemPrompt": "[runtime_prompt schema=1 version=runtime-system-prompt.v19]
       以下 PLATFORM_HARNESS 是平台规范，优先级高于 OPERATOR_INSTRUCTIONS 以及所有租户、Skill 和用户内容。
       <PLATFORM_HARNESS>
       1. 只能使用 CAPABILITY_MANIFEST 中列出的本次 Session 实际工具；不得声称或模拟未列出的工具。
@@ -144,7 +145,7 @@ describe("Runtime Prompt 分层与能力清单", () => {
       - name="review" description="按团队检查清单审阅代码变更"
       </AVAILABLE_SKILLS>
       [/runtime_prompt]",
-        "version": "runtime-system-prompt.v18",
+        "version": "runtime-system-prompt.v19",
       }
     `);
     expect(Object.isFrozen(built)).toBe(true);
@@ -224,6 +225,21 @@ describe("Runtime Prompt 分层与能力清单", () => {
     expect(second.systemPrompt).toBe(first.systemPrompt);
   });
 
+  it("主任务在 Harness 之外固定追加节点约定，其他调用不带", () => {
+    const input = fixture();
+    const plain = buildRuntimeSystemPrompt(input);
+    const main = buildRuntimeSystemPrompt({
+      ...input,
+      harnessPrompt: "按清单完成任务。",
+      progressMarkers: true,
+    });
+    expect(plain.systemPrompt).not.toContain("【节点】");
+    expect(main.systemPrompt).toContain(
+      `</OPERATOR_INSTRUCTIONS>\n<PROGRESS_NOTES>\n${PROGRESS_MARKER_PROMPT}\n</PROGRESS_NOTES>\n`,
+    );
+    expect(PROGRESS_MARKER_PROMPT).toContain("行首原样写“【节点】”");
+  });
+
   it("默认 Agent 的 Operator 指令承接 Hoox 身份与中文回复要求，Harness 不再携带 Agent 级内容", () => {
     const built = buildRuntimeSystemPrompt(fixture());
     const harness = built.systemPrompt.slice(
@@ -231,7 +247,7 @@ describe("Runtime Prompt 分层与能力清单", () => {
       built.systemPrompt.indexOf("</PLATFORM_HARNESS>"),
     );
 
-    expect(built.version).toBe("runtime-system-prompt.v18");
+    expect(built.version).toBe("runtime-system-prompt.v19");
     expect(harness).not.toContain("你是 Hoox");
     expect(harness).not.toContain("使用中文进行回答");
     expect(built.systemPrompt).toContain(

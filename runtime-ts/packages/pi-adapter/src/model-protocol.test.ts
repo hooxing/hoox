@@ -986,6 +986,24 @@ describe("多协议 Pi Provider 与流式/工具/推理/图片回归", () => {
     });
   });
 
+  it.each([
+    ["https://api.z.ai/api/paas/v4", "glm-test", true],
+    ["https://open.bigmodel.cn/api/paas/v4", "glm-test", true],
+    ["https://glm.example.com/v1", "glm-test", false],
+    ["https://api.z.ai/api/paas/v4", "other-model", false],
+  ])("只为智谱官方端点的 GLM 打开参数流：%s %s", async (baseUrl, id, enabled) => {
+    const runtime = await createModelPiProvider({
+      protocol: "openai-completions",
+      baseUrl,
+      apiKey: "test-only-key",
+      defaultModelId: id,
+      models: [{ ...baseModel, id }],
+    });
+    expect(
+      (runtime.model.compat as { zaiToolStream?: boolean } | undefined)?.zaiToolStream === true,
+    ).toBe(enabled);
+  });
+
   it("相同 Provider 标识的独立配置不会共享凭据，默认模型未启用时拒绝装配", async () => {
     const [first, second] = await Promise.all(
       ["first", "second"].map((label) =>

@@ -1,6 +1,12 @@
 import { DomainError, normalizePersonalizationContent } from "@hoox/domain";
-import type { PersonalizationSettingsPort } from "@hoox/persistence/postgres";
+import type {
+  DisplayPreferencesPort,
+  PersonalizationSettingsPort,
+} from "@hoox/persistence/postgres";
 import {
+  type DisplayPreferences,
+  DisplayPreferencesSchema,
+  DisplayPreferencesSuccessEnvelopeSchema,
   ErrorEnvelopeSchema,
   PersonalPersonalizationSuccessEnvelopeSchema,
   type TeamPath,
@@ -13,9 +19,48 @@ import {
 } from "@hoox/protocol";
 import type { FastifyInstance } from "fastify";
 import { requireJsonContentType, success } from "../http.js";
-import type { AuthenticateRequest, AuthenticateSelectedTenant } from "../request-auth.js";
+import type {
+  AuthenticateRequest,
+  AuthenticateSelectedTenant,
+  IdentifyHumanRequest,
+} from "../request-auth.js";
 import { requireTeamScope } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
+
+export function registerDisplayPreferencesRoutes(
+  app: FastifyInstance,
+  preferences: DisplayPreferencesPort | undefined,
+  identifyHuman: IdentifyHumanRequest,
+): void {
+  if (preferences === undefined) return;
+  const url = "/v1/me/display-preferences";
+  const response = {
+    200: DisplayPreferencesSuccessEnvelopeSchema,
+    400: ErrorEnvelopeSchema,
+    401: ErrorEnvelopeSchema,
+    403: ErrorEnvelopeSchema,
+    500: ErrorEnvelopeSchema,
+    503: ErrorEnvelopeSchema,
+  };
+  app.get(url, { schema: { response } }, async (request) =>
+    success(request, await preferences.getDisplayPreferences(await identifyHuman(request))),
+  );
+  app.put<{ Body: DisplayPreferences }>(
+    url,
+    {
+      preValidation: async (request) => requireJsonContentType(request),
+      schema: {
+        body: DisplayPreferencesSchema,
+        response: { ...response, 415: ErrorEnvelopeSchema },
+      },
+    },
+    async (request) =>
+      success(
+        request,
+        await preferences.updateDisplayPreferences(await identifyHuman(request), request.body),
+      ),
+  );
+}
 
 export function registerPersonalizationRoutes(
   app: FastifyInstance,

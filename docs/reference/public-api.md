@@ -166,6 +166,8 @@ curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
 | `message.completed` | `agent_event` | `stopReason`（`stop` / `length` / `toolUse`） | 标记当前回复段落结束；后续再收到 `message.delta` 时先分段 |
 | `thinking.started` / `thinking.delta` / `thinking.completed` | `agent_event` | `thinking.delta` 含 `delta` | 模型思维链；默认忽略或单独折叠，不拼入正文 |
 | `activity.preparing` | `agent_event` | `action`：`search`、`read`、`create`、`write`、`edit`、`deliver`、`command` 或 `other` | 模型开始组织工具调用时更新状态提示 |
+| `tool.arguments.preview` | `agent_event` | `text`：模型正在写入文件或命令的一个完整中文句子，已过滤 | 只适合做一行进度提示，不拼入回复正文 |
+| `milestone.recorded` | `agent_event` | `id`、`text`，可选 `process`（`runId`、`attemptId`、`after`、`before`） | 模型自报的进展节点；节点句子同时保留在 `message.delta` 正文中，可忽略此事件 |
 | `tool.started` / `tool.updated` / `tool.completed` | `agent_event` | `callId`、`name`；`started` 可含 `presentation`、`parentCallId`；`completed` 含 `isError`、可选 `failure`（`{ code, message }`） | 展示工具执行状态或进度 |
 | `requires_action` | `run_waiting` | `threadId`、`runId`、`callId`、`toolName`、`arguments`、`deadline`、`question`、`checkpointId` | 客户端工具调用指令；校验授权执行后回传 `/tool-results` |
 | `run_waiting` | `run_waiting` | `question`、`checkpointId` | 普通等待状态，**不是**客户端工具调用指令 |

@@ -199,6 +199,101 @@ describe("个人个性化弹窗", () => {
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
   });
+
+  const personalizationApi = {
+    getPersonalPersonalization: async () => ({
+      content: "",
+      applyToTeamTasks: true,
+      version: 1,
+    }),
+    updatePersonalPersonalization: vi.fn(async () => ({
+      content: "",
+      applyToTeamTasks: true,
+      version: 2,
+    })),
+  };
+  const submit = () =>
+    act(async () => {
+      container
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+  it("展示内容默认重要节点，保存后把服务端返回的档位立即交给页面", async () => {
+    const update = vi.fn(async (input: { readonly displayDetail: string }) => ({
+      displayDetail: input.displayDetail as "result",
+    }));
+    const applied = vi.fn();
+    await act(async () =>
+      root.render(
+        <PersonalizationDialog
+          api={personalizationApi}
+          displayApi={{
+            getDisplayPreferences: async () => ({ displayDetail: "milestones" }),
+            updateDisplayPreferences: update,
+          }}
+          onDisplayDetailSaved={applied}
+          hasTeams={false}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const radios = [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(radios.map((radio) => [radio.value, radio.checked])).toEqual([
+      ["detailed", false],
+      ["milestones", true],
+      ["result", false],
+    ]);
+    // 没改档位时不写账号设置。
+    await submit();
+    expect(update).not.toHaveBeenCalled();
+
+    await act(async () => radios[2]?.click());
+    await submit();
+    expect(update).toHaveBeenCalledExactlyOnceWith({ displayDetail: "result" });
+    expect(applied).toHaveBeenCalledExactlyOnceWith("result");
+  });
+
+  it("展示内容接口不可用时不显示该项，保存失败时保留选择并提示", async () => {
+    await act(async () =>
+      root.render(
+        <PersonalizationDialog
+          api={personalizationApi}
+          displayApi={{
+            getDisplayPreferences: async () => {
+              throw new ApiError("未找到", 404, false);
+            },
+            updateDisplayPreferences: vi.fn(),
+          }}
+          hasTeams={false}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(container.querySelector('input[type="radio"]')).toBeNull();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    await act(async () =>
+      root.render(
+        <PersonalizationDialog
+          api={personalizationApi}
+          displayApi={{
+            getDisplayPreferences: async () => ({ displayDetail: "milestones" }),
+            updateDisplayPreferences: async () => {
+              throw new ApiError("服务暂时不可用", 503, true);
+            },
+          }}
+          hasTeams={false}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const detailed = container.querySelector<HTMLInputElement>('input[value="detailed"]');
+    await act(async () => detailed?.click());
+    await submit();
+    expect(detailed?.checked).toBe(true);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  });
 });
 
 describe("个性化内容上限", () => {

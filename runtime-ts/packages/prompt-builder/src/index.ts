@@ -7,7 +7,7 @@ import {
 } from "@hoox/domain";
 
 export const RUNTIME_PROMPT_SCHEMA_VERSION = 1 as const;
-export const RUNTIME_PROMPT_VERSION = "runtime-system-prompt.v18" as const;
+export const RUNTIME_PROMPT_VERSION = "runtime-system-prompt.v19" as const;
 export const TOOL_CAPABILITY_MANIFEST_VERSION = "tool-capability-manifest.v1" as const;
 
 const MAX_ID_BYTES = 128;
@@ -28,6 +28,17 @@ const RESERVED_PROMPT_MARKERS =
 export const DEFAULT_AGENT_OPERATOR_INSTRUCTIONS = [
   "你是 Hoox，由 Hoox 平台托管的受控 Agent。",
   "使用中文进行回答，除非用户明确要求使用其他语言。",
+].join("\n");
+/**
+ * 主任务固定追加的节点写法约定。独立于可被整段替换的 Harness，且不随用户展示档位变化；
+ * 标记由对外投影识别（见 run-contracts/milestone），改字面值要两处一起改。
+ */
+export const PROGRESS_MARKER_PROMPT = [
+  "做需要调用工具的多步任务时，遇到用户真正关心的进展，在调用工具之前，单独用一行写一条要点，行首原样写“【节点】”；每条要点独占一行，前后不接其他文字。要点写在回复正文里，不要只写在思考里。写完在同一条回复里继续调用工具。",
+  "只在这几种时候写：弄清了要做什么、怎么做；核对出结论或发现问题；完成了一份可用的成果；改变了原来的做法。",
+  "一次任务通常 2～4 条，最多 6 条；简单问答和一步能完成的事不写。",
+  "用办事的人看得懂的话写结果，不超过 40 个字；不写工具名、脚本名、文件路径、命令和软件库名。",
+  "要点只是进展提示；需要用户决定的事项和出错说明必须写进最终回复。只有仍要继续调用工具时才写节点，给出最终答复时不写节点。",
 ].join("\n");
 /** 未配置 Harness 正文时使用；后台默认值预览与运行时共用此文本。 */
 export const DEFAULT_AGENT_HARNESS_PROMPT = [
@@ -83,6 +94,8 @@ export interface RuntimePromptInput {
   readonly operatorInstructions: string;
   /** 来自同一 Revision 的完整 Harness 正文；省略时使用平台默认。 */
   readonly harnessPrompt?: string;
+  /** 主任务为 true；子 Agent 的正文用户看不到，不追加节点约定。 */
+  readonly progressMarkers?: boolean;
   readonly capabilities: readonly PromptCapabilityInput[];
   /** 只允许来自不可变 RunSkillSnapshot；不得直接接收请求正文或用户自报目录。 */
   readonly availableSkills: readonly AvailableSkillPromptInput[];
@@ -149,6 +162,9 @@ export function buildRuntimeSystemPrompt(raw: RuntimePromptInput): BuiltRuntimeP
     "<OPERATOR_INSTRUCTIONS>",
     input.operatorInstructions,
     "</OPERATOR_INSTRUCTIONS>",
+    ...(input.progressMarkers === true
+      ? ["<PROGRESS_NOTES>", PROGRESS_MARKER_PROMPT, "</PROGRESS_NOTES>"]
+      : []),
     `<CAPABILITY_MANIFEST schema=${manifest.schemaVersion} version=${manifest.version}>`,
     ...manifest.capabilities.map((capability) => `- id=${escapeJsonString(capability.id)}`),
     "</CAPABILITY_MANIFEST>",
@@ -227,7 +243,9 @@ function decodeRuntimePromptInput(raw: RuntimePromptInput): RuntimePromptInput {
       "capabilities",
       "availableSkills",
       "untrusted",
-      ...["personalization", "harnessPrompt"].filter((key) => Object.hasOwn(raw, key)),
+      ...["personalization", "harnessPrompt", "progressMarkers"].filter((key) =>
+        Object.hasOwn(raw, key),
+      ),
     ],
     "Prompt 输入",
   );
@@ -238,6 +256,8 @@ function decodeRuntimePromptInput(raw: RuntimePromptInput): RuntimePromptInput {
   const operatorInstructions = decodeOperatorInstructions(raw.operatorInstructions);
   const harnessPrompt = raw.harnessPrompt;
   if (harnessPrompt !== undefined) validateAgentHarnessPrompt(harnessPrompt);
+  if (raw.progressMarkers !== undefined && typeof raw.progressMarkers !== "boolean")
+    throw new Error("progressMarkers 无效");
   const capabilities = decodeCapabilities(raw.capabilities);
   const availableSkills = decodeAvailableSkills(raw.availableSkills);
   const personalization = decodePersonalization(raw.personalization);
@@ -258,6 +278,7 @@ function decodeRuntimePromptInput(raw: RuntimePromptInput): RuntimePromptInput {
     schemaVersion: RUNTIME_PROMPT_SCHEMA_VERSION,
     operatorInstructions,
     ...(harnessPrompt === undefined ? {} : { harnessPrompt }),
+    ...(raw.progressMarkers === true ? { progressMarkers: true } : {}),
     capabilities,
     availableSkills,
     ...(personalization === undefined ? {} : { personalization }),

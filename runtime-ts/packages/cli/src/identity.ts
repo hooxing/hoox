@@ -1,3 +1,5 @@
+import { messages } from "./i18n/index.js";
+
 // 命令行默认不输出邮箱。只处理后台响应里固定位置的身份字段；对话正文、轨迹事件原样保留。
 
 /**
@@ -47,7 +49,7 @@ function labeler(realNames: Iterable<string | undefined>) {
       let label = name;
       if (used.has(label)) {
         let index = 2;
-        do label = `${name}（${index++}）`;
+        do label = messages().identity.duplicate(name, index++);
         while (!free(label));
       }
       return take(label);
@@ -89,7 +91,7 @@ function hidePeople(data: Fields): boolean {
       const name = nameWithoutEmail(rawName);
       let label = labels.get(identity);
       if (label === undefined) {
-        label = name === undefined ? assign.numbered("用户") : assign.named(name);
+        label = name === undefined ? assign.numbered(messages().identity.user) : assign.named(name);
         labels.set(identity, label);
       }
       hidden ||= email !== undefined || emailPattern.test(rawName ?? "");
@@ -114,9 +116,10 @@ function nameWorkspaces(data: Fields, showEmail: boolean): boolean {
     if (!visible(item.displayName)) {
       hidden ||= text(item.displayName) !== undefined;
       const team = item.kind === "team";
-      if (!team && owner) item.displayName = assign.named(`${owner}的个人空间`);
-      else if (!team && apiUser) item.displayName = assign.named(`接入用户 ${apiUser}`);
-      else item.displayName = assign.numbered(team ? "团队空间" : "个人空间");
+      const { ownedSpace, apiUser: apiUserLabel, teamSpace, personalSpace } = messages().identity;
+      if (!team && owner) item.displayName = assign.named(ownedSpace(owner));
+      else if (!team && apiUser) item.displayName = assign.named(apiUserLabel(apiUser));
+      else item.displayName = assign.numbered(team ? teamSpace : personalSpace);
     }
     if (showEmail) continue;
     for (const key of ["ownerName", "apiUserId"]) {
@@ -139,7 +142,5 @@ export function hideEmails(
   if (!target) return undefined;
   const hidden =
     shape === "workspace" ? nameWorkspaces(target, showEmail) : !showEmail && hidePeople(target);
-  return hidden
-    ? "邮箱已隐藏，需要时加 --show-email。“用户 N”“个人空间 N”“团队空间 N”这类编号只在本次输出内有效。"
-    : undefined;
+  return hidden ? messages().identity.hiddenHint : undefined;
 }

@@ -8,9 +8,8 @@ import {
   unknownFieldMessage,
 } from "@hoox/protocol";
 import { adminQueryFields, type HooxAdminClient } from "@hoox/sdk/admin";
-import { adminInputExamples, evaluationCaseExample } from "./admin-input-examples.js";
+import { adminInputExamples } from "./admin-input-examples.js";
 import { controlOrigin, invalidResponse, record } from "./client.js";
-import { commandDocs, userAppStatusGrant } from "./command-docs.js";
 import { CliError, type FieldError } from "./errors.js";
 import {
   type diagnoseEntryRejection,
@@ -19,7 +18,9 @@ import {
   isTransientGatewayError,
   type ResilientAdminClient,
 } from "./gateway.js";
-import { delegatedGrantLabels, missingGrants } from "./grants.js";
+import { missingGrants } from "./grants.js";
+import { messages } from "./i18n/index.js";
+import type { Messages } from "./i18n/zh.js";
 import { hideEmails, type IdentityShape } from "./identity.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { collectTrace, type TraceSource } from "./trace.js";
@@ -302,12 +303,15 @@ function signature(name: string, command: Command) {
   return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
-export const adminCommandHelp = Object.entries(commands)
-  .map(
-    ([name, command]) =>
-      `  ${signature(name, command)}\n      ${commandDocs[name as CommandName].summary}`,
-  )
-  .join("\n");
+export function adminCommandHelp() {
+  const { commandDocs } = messages().docs;
+  return Object.entries(commands)
+    .map(
+      ([name, command]) =>
+        `  ${signature(name, command)}\n      ${commandDocs[name as CommandName].summary}`,
+    )
+    .join("\n");
+}
 
 function requiredPermission(command: Command) {
   if (command.trace === "case") return adminOperations.getEvaluationBatchCase.permission;
@@ -316,10 +320,11 @@ function requiredPermission(command: Command) {
 
 function example(name: string, command: Command, names: readonly string[]) {
   if (command.trace) return "";
+  const text = messages();
   if (command.addCases)
-    return `用例文件示例（JSONL，每行一条）\n${JSON.stringify(evaluationCaseExample)}\n`;
-  const input = adminInputExamples[command.operation];
-  if (command.body) return `请求 JSON 示例\n${JSON.stringify(input ?? {}, null, 2)}\n`;
+    return `${text.caseFileExample}\n${JSON.stringify(text.docs.evaluationCase)}\n`;
+  const input = adminInputExamples()[command.operation];
+  if (command.body) return `${text.requestExample}\n${JSON.stringify(input ?? {}, null, 2)}\n`;
   // 不带 --input 的命令只接受 --query；没有可照抄的参数时不给示例。
   const query = input ?? (names.includes("limit") ? { limit: 20 } : undefined);
   if (query === undefined) return "";
@@ -327,16 +332,17 @@ function example(name: string, command: Command, names: readonly string[]) {
   const flags = Object.entries(query)
     .map(([field, value]) => ` --query ${field}=${String(value)}`)
     .join("");
-  return `查询示例\nhoox ${name}${params}${flags}\n`;
+  return `${text.queryExample}\nhoox ${name}${params}${flags}\n`;
 }
 
 function helpForCommand(name: string, command: Command) {
   const names = command.query ?? adminQueryFields(command.operation);
-  const query = names.length ? ` [--query <字段=值>]\n查询字段：${names.join("、")}` : "";
+  const text = messages();
+  const query = names.length ? text.queryFields(text.list(names)) : "";
   const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
   const options = [
     command.body && inputOption(command),
-    command.directory && " [--dir <目录>]",
+    command.directory && text.directoryOption,
     command.trace && " -o <file.json>",
     command.download && " -o <file>",
     command.keyed && " [--idempotency-key <key>]",
@@ -346,14 +352,13 @@ function helpForCommand(name: string, command: Command) {
   ]
     .filter(Boolean)
     .join("");
-  const doc = commandDocs[name as CommandName];
+  const doc = text.docs.commandDocs[name as CommandName];
   const notes = [
     doc.summary,
-    `所需权限：${requiredPermission(command)}（hoox auth status 查看当前凭据）`,
-    doc.fields && `要点：${doc.fields}`,
-    doc.next && `下一步：${doc.next}`,
-    command.identity &&
-      "默认不输出邮箱（包括用邮箱充当的姓名和空间名），需要时加 --show-email。对话正文保持原文。",
+    text.requiredPermission(requiredPermission(command)),
+    doc.fields && text.fieldsNote(doc.fields),
+    doc.next && text.nextNote(doc.next),
+    command.identity && text.emailNote,
   ]
     .filter(Boolean)
     .join("\n");
@@ -367,7 +372,7 @@ function shellWord(value: string) {
 }
 
 function usage(): never {
-  throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox --help");
+  throw new CliError("usage", "INVALID_ARGUMENTS", messages().invalidArguments);
 }
 
 export function parseAdminCommand(args: readonly string[]) {
@@ -376,14 +381,13 @@ export function parseAdminCommand(args: readonly string[]) {
   if (!command) {
     const group = args[0];
     if (group && args.includes("--help")) {
-      const lines = adminCommandHelp
-        .split("\n")
-        .filter((line) => line.startsWith(`  hoox ${group} `));
+      const allCommands = adminCommandHelp();
+      const lines = allCommands.split("\n").filter((line) => line.startsWith(`  hoox ${group} `));
       if (lines.length)
         return {
           help: true,
           json: args.includes("--json"),
-          usage: `${adminCommandHelp
+          usage: `${allCommands
             .split(/\n(?= {2}hoox )/u)
             .filter((entry) => entry.startsWith(`  hoox ${group} `))
             .join("\n")}\n`,
@@ -447,11 +451,11 @@ export function parseAdminCommand(args: readonly string[]) {
       const field = entry.slice(0, split);
       if (split < 1 || !/^[A-Za-z][A-Za-z0-9]*$/u.test(field)) usage();
       if (command.query !== undefined && !command.query.includes(field))
-        throw new CliError("usage", "INVALID_ARGUMENTS", "参数无效，请运行 hoox --help", [
+        throw new CliError("usage", "INVALID_ARGUMENTS", messages().invalidArguments, [
           {
             path: `/${field}`,
             code: "UNKNOWN_FIELD",
-            message: unknownFieldMessage(field, command.query),
+            message: unknownFieldMessage(field, command.query, messages().fieldWording),
           },
         ]);
       return [field, entry.slice(split + 1)];
@@ -499,11 +503,11 @@ export async function runAdminCommand(
     try {
       body = record(JSON.parse(text));
     } catch {
-      throw new CliError("usage", "INVALID_INPUT_JSON", "输入须为 JSON 对象");
+      throw new CliError("usage", "INVALID_INPUT_JSON", messages().inputNotJsonObject);
     }
     if (options.directory) {
       if ("files" in body)
-        throw new CliError("usage", "INVALID_INPUT_FILE", "使用 --dir 时输入 JSON 须省略 files");
+        throw new CliError("usage", "INVALID_INPUT_FILE", messages().inputHasFiles);
       const directory = await skillDirectoryFiles(options.directory);
       body = { ...body, files: directory.files };
       if (directory.skipped.length) skipped = directory.skipped;
@@ -511,12 +515,13 @@ export async function runAdminCommand(
     const invalid = adminCliInputErrors(
       options.command.operation as Parameters<typeof adminCliInputErrors>[0],
       body,
+      messages().fieldWording,
     );
     if (invalid.length)
       throw new CliError(
         "validation",
         "INVALID_CONFIGURATION",
-        "输入包含不允许或无效的字段",
+        messages().inputInvalidFields,
         invalid,
       );
   }
@@ -648,7 +653,7 @@ export async function runAdminCommand(
     if (details.status === 401 && details.code === "HTTP_401") {
       const verdict =
         options.command.operation === "getAgentAccess" ? "credential" : await diagnose();
-      const rejection = entryRejection[verdict];
+      const rejection = entryRejection(verdict);
       throw new CliError(rejection.kind, rejection.code, rejection.message, [], {
         retryable: verdict === "unknown",
         ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
@@ -658,23 +663,24 @@ export async function runAdminCommand(
     if (isTransientGatewayError(error)) {
       const safety = error.replaySafety;
       // addCases 会在原消息后追加已提交条数，保留它。
+      const text = messages();
       const advice =
         safety === "write"
-          ? "写入结果未知。这个操作没有幂等键，请先核对后台当前状态，不要直接重复执行"
+          ? text.outcomeUnknownWrite
           : safety === "keyed"
-            ? `最多重试 ${gatewayRetryDelays.length} 次后仍失败，写入结果可能未知。后台恢复后用 --idempotency-key ${options.key} 重新执行原命令`
+            ? text.outcomeUnknownKeyed(gatewayRetryDelays.length, String(options.key))
             : options.resume
-              ? `只读请求重试后仍失败。后台可能持续故障，任务本身不受影响；恢复后继续等待：${options.resume}`
-              : "只读请求重试后仍失败。后台可能持续故障，请稍后重新执行原命令";
-      throw new CliError("service", details.code, `${error.message}。${advice}`, [], {
+              ? text.readFailedResume(options.resume)
+              : text.readFailedRetryLater;
+      throw new CliError("service", details.code, text.withAdvice(error.message, advice), [], {
         retryable: safety !== "write",
         ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
         ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
         nextOperation:
           safety === "write"
-            ? "核对操作结果"
+            ? text.next.checkResult
             : safety === "keyed"
-              ? "用原幂等键重新执行原命令"
+              ? text.next.retryWithKey
               : (options.resume ?? options.command.operation),
       });
     }
@@ -695,7 +701,12 @@ export async function runAdminCommand(
         throw new CliError(
           "authentication",
           details.code,
-          `当前登录缺少授权${missing.map((label) => `「${label}」`).join("和")}。${options.command.operation === "getUserAppSettings" ? userAppStatusGrant : ""}请重新运行 hoox login，在授权页勾选后再试。`,
+          messages().missingGrants(
+            missing,
+            options.command.operation === "getUserAppSettings"
+              ? messages().docs.userAppStatusGrant
+              : "",
+          ),
           [],
           {
             retryable: false,
@@ -704,6 +715,7 @@ export async function runAdminCommand(
           },
         );
     }
+    const text = messages();
     const stale = details.fields?.find(
       (field) => field.path === "/expectedGeneration" && field.code === "STALE_GENERATION",
     );
@@ -711,19 +723,21 @@ export async function runAdminCommand(
       const command = options.command.operation;
       const refresh =
         command === "createAgent"
-          ? "新建 Agent 时填 0"
+          ? text.next.newAgentGeneration
           : command === "previewUserAppBinding"
-            ? "用 hoox user-app status 查看 generation"
+            ? text.next.userAppStatusGeneration
             : command === "saveUserAppFeatures"
-              ? "用 hoox user-app features 查看 generation"
+              ? text.next.userAppFeaturesGeneration
               : options.path.draftId
-                ? "用 hoox catalog tools 查看该草稿的 generation"
-                : `用 hoox agent revisions ${options.path.definitionId} 查看 definition.generation`;
+                ? text.next.draftGeneration
+                : text.next.definitionGeneration(options.path.definitionId);
       throw new CliError(
         "validation",
         details.code,
-        `${stale.message}。${refresh}。`,
-        details.fields,
+        text.staleConflict(stale.message, refresh),
+        (details.fields ?? []).map((field) =>
+          field === stale ? { ...field, message: text.staleGeneration(field.message) } : field,
+        ),
         {
           retryable: false,
           nextOperation: refresh,
@@ -733,24 +747,18 @@ export async function runAdminCommand(
       );
     }
     if (artifacts && details.status === 404) {
-      throw new CliError(
-        "validation",
-        details.code,
-        "找不到交付物。请确认 Run 属于本人个人空间的试跑或评测，并在后台运行详情核对 Run 和文件 ID。",
-        [],
-        {
-          retryable: false,
-          ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
-        },
-      );
+      throw new CliError("validation", details.code, text.artifactsNotFound, [], {
+        retryable: false,
+        ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
+      });
     }
     const nextOperation =
       details.code === "AGENT_BOUND_TO_USER_APP"
-        ? "在后台确认用户端入口的版本切换"
+        ? text.next.confirmSwitch
         : details.code === "TRANSACTION_OUTCOME_UNKNOWN" || details.code === "NETWORK_ERROR"
-          ? "核对操作结果和原幂等键"
+          ? text.next.checkResultAndKey
           : details.status === 409
-            ? "重新读取当前对象及版本"
+            ? text.next.reread
             : details.status === 401
               ? "hoox login"
               : details.status === 403
@@ -758,9 +766,9 @@ export async function runAdminCommand(
                 : options.command.operation;
     const message =
       details.status === 401
-        ? "后台凭据无效、已过期或已撤销。请重新运行 hoox login，如果使用手动令牌，请提供新令牌。"
+        ? text.unauthorizedManualToken
         : details.status === 403 && options.command.operation === "getUserAppSettings"
-          ? userAppStatusGrant
+          ? text.docs.userAppStatusGrant
           : // HTTP_404 是没有错误信封的响应，多半是接口不存在，不能说成对象找不到。
             details.status === 404 && details.code !== "HTTP_404"
             ? notFoundMessage(options.commandName, options.command)
@@ -774,58 +782,43 @@ export async function runAdminCommand(
   }
 }
 
-const objectNames: Readonly<Record<string, string>> = {
-  definitionId: "Agent",
-  revisionId: "Agent 版本",
-  suiteId: "评测集",
-  caseId: "评测用例",
-  runId: "运行",
-  artifactId: "交付文件",
-  draftId: "工具草稿",
-  submissionId: "Skill 提交",
-  providerKey: "模型供应商",
-  revision: "模型供应商版本",
-};
-
 /** 请求内容里可能引用到的对象。 */
-const referencedObjects: Partial<Record<Operation, string>> = {
-  createAgent: "模型、工具或 Skill",
-  saveAgentRevision: "模型、工具或 Skill",
-  startPlaygroundRun: "Agent 或版本",
-  updateEvaluationCases: "用例（caseId）",
-  previewEvaluationBatch: "Agent、版本或用例（targets、caseIds）",
-  launchEvaluationBatches: "Agent、版本或用例（targets、caseIds）",
-  listRuns: "空间或 Agent",
-  listUserAppRuns: "空间或 Agent",
-  previewScreening: "空间或运行（tenantId、runIds）",
-  launchScreening: "空间或运行（tenantId、runIds）",
-  previewUserAppScreening: "空间或运行（tenantId、runIds）",
-  launchUserAppScreening: "空间或运行（tenantId、runIds）",
+const referencedObjects: Partial<Record<Operation, keyof Messages["references"]>> = {
+  createAgent: "agentContent",
+  saveAgentRevision: "agentContent",
+  startPlaygroundRun: "playground",
+  updateEvaluationCases: "caseIds",
+  previewEvaluationBatch: "evaluationTargets",
+  launchEvaluationBatches: "evaluationTargets",
+  listRuns: "runFilter",
+  listUserAppRuns: "runFilter",
+  previewScreening: "screeningScope",
+  launchScreening: "screeningScope",
+  previewUserAppScreening: "screeningScope",
+  launchUserAppScreening: "screeningScope",
 };
 
 // 只按命令自身的参数说明要找的类别，不转述服务端信息，避免透露别的空间里是否存在该对象。
 function notFoundMessage(name: string, command: Command) {
+  const { objects, references, notFound } = messages();
+  const names: Readonly<Record<string, string>> = objects;
   const paths = command.paths ?? [];
   const kinds = paths.flatMap((path) => {
-    if (path === "batchId") return [name.startsWith("eval ") ? "评测批次" : "筛查批次"];
-    return objectNames[path] ?? [];
+    if (path === "batchId")
+      return [name.startsWith("eval ") ? objects.evaluationBatch : objects.screeningBatch];
+    return names[path] ?? [];
   });
-  if (!kinds.length && paths.includes("tenantId")) kinds.push("空间");
-  const target = kinds.length
-    ? `指定的${kinds.length > 1 ? `${kinds.slice(0, -1).join("、")}或${kinds.at(-1)}` : kinds[0]}`
-    : "";
+  if (!kinds.length && paths.includes("tenantId")) kinds.push(objects.workspace);
   // 有路径参数时，只有请求内容确实引用别的对象的命令才一并说明。
+  const referenced = referencedObjects[command.operation];
   const inBody = command.body
-    ? (referencedObjects[command.operation] ?? (target ? undefined : "对象"))
+    ? referenced
+      ? references[referenced]
+      : kinds.length
+        ? undefined
+        : references.any
     : undefined;
-  const referenced = inBody ? `请求内容里引用的${inBody}` : "";
-  const subject = [target, referenced].filter(Boolean).join("，或") || "所请求的对象";
-  // 中英文之间留空格。
-  const spaced = subject.replace(
-    /(?<=[\u4e00-\u9fff])(?=Agent|Skill)|(?<=Agent|Skill)(?=[\u4e00-\u9fff])/gu,
-    " ",
-  );
-  return `找不到${spaced}。请核对 ID；当前身份看不到的对象也按找不到处理。`;
+  return notFound(kinds, inBody);
 }
 
 function hiddenEmails(options: Invocation, data: unknown) {
@@ -833,15 +826,10 @@ function hiddenEmails(options: Invocation, data: unknown) {
   return identity ? hideEmails(identity, data, options.showEmail) : undefined;
 }
 
-const userSpaceHint =
-  "终端用户的运行在各自的个人空间里，开发者自己的空间通常查不到。去掉 tenantId 执行 hoox user-runs list，再用回执里的 tenantId 和 runId。";
-
 /** 结果合法但为空时，说明最可能的原因和下一步。 */
 function emptyResultHint(operation: Operation, data: Record<string, unknown>, body?: object) {
   if (operation === "declineAgentRevision" && data.outcome === "not_published")
-    return {
-      hint: "已记录不发布的决定。用 hoox agent revisions 查看该草稿的 publicationDecision。",
-    };
+    return { hint: messages().declinedHint };
   const filtered = body !== undefined && "tenantId" in body;
   if (
     operation === "listUserAppRuns" &&
@@ -849,11 +837,9 @@ function emptyResultHint(operation: Operation, data: Record<string, unknown>, bo
     Array.isArray(data.items) &&
     !data.items.length
   )
-    return { hint: userSpaceHint };
+    return { hint: messages().userSpaceHint };
   if (operation === "previewEvaluationBatch" && data.estimate === null)
-    return {
-      hint: "estimate 为空表示没有可推算的历史数据：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds。",
-    };
+    return { hint: messages().noEstimateHint };
   return {};
 }
 
@@ -877,53 +863,30 @@ function readExcludedScreeningRuns(value: unknown): readonly ExcludedScreeningRu
   return result;
 }
 
-function formatExcludedRunsHint(excluded: readonly ExcludedScreeningRun[], userApp: boolean) {
-  const listed = excluded
-    .slice(0, 5)
-    .map((item) => `${item.runId}（${item.origin === "playground" ? "试跑" : "评测"}）`)
-    .join("、");
-  const suffix =
-    excluded.length > 5 ? ` 等 ${excluded.length} 条（完整清单见 data.excludedRuns）` : "";
-  const next = userApp
-    ? "请用 hoox user-runs list 查出可筛查的真实运行后再试。"
-    : "请移除这些运行，或用 hoox runs list / hoox user-runs list 查出可筛查的真实运行后再试。";
-  return `以下指定运行因来源不支持已被排除（筛查只统计已结束的真实对话 normal 和 api，试跑和评测不计入）：${listed}${suffix}。${next}`;
-}
-
 /** 让调用方不必查协议就知道结果是怎么判出来的。 */
 function screeningHint(operation: Operation, data: Record<string, unknown>) {
+  const text = messages();
+  const grant = text.grants.delegated["user-app-runs:read"];
   const reusedBatch =
     typeof data.reusedRuns === "number"
-      ? `本批 ${data.reusedRuns} 条复用已有结果，没有重新判定（其中最近一次判定于 ${String(data.reusedFinishedAt)}，逐条时间见 results 的 items[].snapshot）。需要重新判定时，用 runIds 加 "refresh": true 发起筛查。`
+      ? text.reusedBatch(data.reusedRuns, String(data.reusedFinishedAt))
       : undefined;
   if (/^preview\w*Screening$/u.test(operation)) {
     const userApp = operation === "previewUserAppScreening";
     const hints: string[] = [];
     const excluded = readExcludedScreeningRuns(data.excludedRuns);
     if (excluded.length > 0) {
-      hints.push(formatExcludedRunsHint(excluded, userApp));
+      hints.push(text.excludedRuns(excluded.slice(0, 5), excluded.length, userApp));
     } else if (data.matchedRuns === 0) {
-      hints.push(
-        userApp
-          ? "当前条件下匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。tenantId 应取自 hoox user-runs list（不带 tenantId 查询）回执里的运行，而不是开发者自己的空间；也可放宽时间范围或调整 Agent 筛选。"
-          : `当前条件下匹配数为 0。请放宽时间范围或调整 Agent 筛选。筛查终端用户真实对话请用 hoox user-screening preview，需要单独授权「${delegatedGrantLabels["user-app-runs:read"]}」。`,
-      );
+      hints.push(userApp ? text.noMatchesUserApp : text.noMatches(grant));
     }
-    if (data.credentialConfigured === false) {
-      hints.push(
-        "没有可用的共用 Decision API 密钥，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写一次，所有空间共用。",
-      );
-    }
+    if (data.credentialConfigured === false) hints.push(text.noDecisionKey);
     return hints.length > 0 ? { hint: hints.join(" ") } : {};
   }
   if (/^launch\w*Screening$/u.test(operation)) {
     if (data.total === 0) {
       const userApp = operation === "launchUserAppScreening";
-      return {
-        hint: userApp
-          ? "本次批次匹配数为 0：筛查只统计所选空间内用户的真实对话（normal 和 api 的已结束运行），试跑和评测不计入。tenantId 应取自 hoox user-runs list（不带 tenantId 查询）回执里的运行，而不是开发者自己的空间；也可放宽时间范围或调整 Agent 筛选。"
-          : `本次批次匹配数为 0。请放宽时间范围或调整 Agent 筛选。筛查终端用户真实对话请用 hoox user-screening start，需要单独授权「${delegatedGrantLabels["user-app-runs:read"]}」。`,
-      };
+      return { hint: userApp ? text.emptyBatchUserApp : text.emptyBatch(grant) };
     }
     return reusedBatch ? { hint: reusedBatch } : {};
   }
@@ -935,10 +898,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
     if (source === "decision" || source === "rule" || source === "manual") methods[source] += 1;
   }
   const hints: string[] = [];
-  if (methods.rule && !methods.decision)
-    hints.push(
-      "本页没有 Decision API 判定。若没有可用的共用密钥，请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
-    );
+  if (methods.rule && !methods.decision) hints.push(text.noDecisionResults);
   const reused = reusedResultsHint(data.items);
   if (reused) hints.push(reused);
   return { methods, ...(hints.length ? { hint: hints.join(" ") } : {}) };
@@ -962,11 +922,10 @@ function reusedResultsHint(items: readonly unknown[]): string | undefined {
     const { runId, snapshot } = record(item);
     if (typeof snapshot !== "object" || snapshot === null) return [];
     const { reused, finishedAt } = record(snapshot);
-    return reused === true ? [`${String(runId)}（判定于 ${String(finishedAt)}）`] : [];
+    return reused === true ? [{ runId: String(runId), finishedAt: String(finishedAt) }] : [];
   });
   if (!reused.length) return undefined;
-  const more = reused.length > 5 ? ` 等（逐条见 items[].snapshot）` : "";
-  return `本页 ${reused.length} 条复用已有结果，没有重新判定：${reused.slice(0, 5).join("、")}${more}。需要重新判定时，用 runIds 加 "refresh": true 发起筛查。`;
+  return messages().reusedResults(reused.slice(0, 5), reused.length);
 }
 
 function resolveAdminLink(data: Record<string, unknown>, key: string, origin: URL) {

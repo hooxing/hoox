@@ -36,6 +36,18 @@ Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**�
 > [!NOTE]
 > **成熟度说明**：当前版本 `v0.1.7`（`0.x` 开发期）。核心状态机、PostgreSQL RLS 多租户与 CI 门禁已覆盖大量边界，但尚未完成真实生产环境的外部身份、容量压测与灾备验收，公共 API 与数据库 Schema 仍可能调整；在线 Demo 不代表生产就绪承诺。详见[项目状态与后续方向](docs/project-status.md)、[部署与生产就绪说明](docs/operations/production-readiness.md)与[变更记录](CHANGELOG.md)。
 
+## 一条命令自托管
+
+需要 Docker Compose v2。在一台 amd64 或 arm64 机器上构建并启动全部服务，密钥和数据库迁移自动完成：
+
+```sh
+git clone https://github.com/hooxing/hoox.git && cd hoox
+docker compose -f deploy/selfhost/docker-compose.yml up -d --build --wait
+deploy/selfhost/hoox.sh setup-token
+```
+
+打开 `http://localhost:8080/admin/`，用安装令牌创建管理员，配置模型与沙箱，然后在 `http://localhost:8080/app` 对话。升级、备份与对外访问见[单机自托管](docs/operations/self-hosting.md)。
+
 ## 你能直接拿到什么
 
 | 阶段 | 已实现能力 | 参考文档 |
@@ -59,7 +71,7 @@ Hoox 面向**要把 AI Agent 交付给团队或外部客户的公司开发者**�
 
 > 只需要**拖拽编排 Workflow 或开箱 RAG 知识库**时，Dify / FastGPT 目前更成熟；如果你需要**标准 Apache-2.0 可白标交付、隔离云端沙箱产出文件、强多租户 RLS 与可恢复执行链路**，Hoox 面向的正是这个场景。
 
-## 3 步快速启动
+## 本地开发：3 步快速启动
 
 **前置条件**：Git、Node.js `24.18.0`、Corepack / pnpm `10.15.1` 和 Docker Compose v2。首次构建与镜像拉取通常需 **10–30 分钟**，已有缓存约 5–15 分钟。体验对话还需模型 API Key 和一个 Sandbox 配置（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）。
 

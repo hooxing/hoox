@@ -1,3 +1,5 @@
+import { messages } from "./i18n/index.js";
+
 export type ErrorKind =
   | "usage"
   | "validation"
@@ -37,5 +39,5 @@ export class CliError extends Error {
 export function platformIssueHint(error: CliError): string | undefined {
   if (error.kind !== "service" || error.code === "NETWORK_ERROR" || /^HTTP_4/u.test(error.code))
     return undefined;
-  return "这可能是 hoox 平台问题。确认不是配置或用法问题后，可按 hoox guide issues 查重并提交 issue。";
+  return messages().platformIssueHint;
 }

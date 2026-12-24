@@ -4,15 +4,30 @@ import { expect, it } from "vitest";
 
 type RunCli = (
   args: string[],
-  dependencies: { env: Record<string, never>; stdout: (text: string) => void },
+  dependencies: { env: { HOOX_LANG: string }; stdout: (text: string) => void },
 ) => Promise<number>;
 const cli = new URL("../../../packages/cli/dist/cli.js", import.meta.url);
-async function readHelp(args: string[]) {
+// 帮助按语言生成；两种语言的示例都要能照抄通过校验。
+const languages = [
+  {
+    language: "zh",
+    workflow: "管理工作流命令\n",
+    query: "查询示例\n",
+    versionNotes: "最长 2000 字",
+  },
+  {
+    language: "en",
+    workflow: "Workflow commands\n",
+    query: "Example query\n",
+    versionNotes: "up to 2000 characters",
+  },
+];
+async function readHelp(args: string[], language: string) {
   const { runCli } = (await import(cli.href)) as { runCli: RunCli };
   let output = "";
   expect(
     await runCli([...args, "--help", "--json"], {
-      env: {},
+      env: { HOOX_LANG: language },
       stdout: (text) => {
         output += text;
       },
@@ -21,152 +36,158 @@ async function readHelp(args: string[]) {
   return JSON.parse(output) as { help: string; operation?: string; guide?: string };
 }
 
-it("各管理子命令的帮助示例通过最新请求和查询 Schema 校验", async () => {
-  const { paths, components } = JSON.parse(
-    await readFile(
-      new URL("../../../../docs/reference/openapi/admin-v1.json", import.meta.url),
-      "utf8",
-    ),
-  ) as {
-    paths: Record<
-      string,
-      Record<
+it.each(languages)(
+  "各管理子命令的帮助示例通过最新请求和查询 Schema 校验（$language）",
+  async ({ language, workflow, query: queryHeading, versionNotes }) => {
+    const { paths, components } = JSON.parse(
+      await readFile(
+        new URL("../../../../docs/reference/openapi/admin-v1.json", import.meta.url),
+        "utf8",
+      ),
+    ) as {
+      paths: Record<
         string,
-        {
-          operationId: string;
-          requestBody?: { content: Record<string, { schema: object }> };
-          parameters?: { name: string; in: string; required?: boolean; schema: object }[];
-        }
-      >
-    >;
-    components: { schemas: Record<string, object> };
-  };
-  const operations = Object.values(paths).flatMap((methods) => Object.values(methods));
-  function inline(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(inline);
-    if (!value || typeof value !== "object") return value;
-    if ("$ref" in value && typeof value.$ref === "string") {
-      const key = value.$ref.split("/").at(-1) ?? "";
-      return inline(components.schemas[key]);
+        Record<
+          string,
+          {
+            operationId: string;
+            requestBody?: { content: Record<string, { schema: object }> };
+            parameters?: { name: string; in: string; required?: boolean; schema: object }[];
+          }
+        >
+      >;
+      components: { schemas: Record<string, object> };
+    };
+    const operations = Object.values(paths).flatMap((methods) => Object.values(methods));
+    function inline(value: unknown): unknown {
+      if (Array.isArray(value)) return value.map(inline);
+      if (!value || typeof value !== "object") return value;
+      if ("$ref" in value && typeof value.$ref === "string") {
+        const key = value.$ref.split("/").at(-1) ?? "";
+        return inline(components.schemas[key]);
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, value]) => [key, inline(value)]));
     }
-    return Object.fromEntries(Object.entries(value).map(([key, value]) => [key, inline(value)]));
-  }
-  const app = Fastify({
-    ajv: {
-      customOptions: {
-        strict: false,
-        formats: { "hoox-iso-utc-timestamp-v1": true },
-        removeAdditional: false,
+    const app = Fastify({
+      ajv: {
+        customOptions: {
+          strict: false,
+          formats: { "hoox-iso-utc-timestamp-v1": true },
+          removeAdditional: false,
+        },
       },
-    },
-  });
-  try {
-    const rootHelp = (await readHelp([])).help;
-    const commands =
-      rootHelp
-        .split("管理工作流命令\n")[1]
-        ?.split("\n")
-        .filter((line) => line.startsWith("  hoox ")) ?? [];
-    expect(commands.length).toBeGreaterThan(40);
-    const requests: {
-      line: string;
-      url: string;
-      method: "GET" | "POST";
-      payload?: object;
-      query?: Record<string, string>;
-    }[] = [];
-    for (const [index, line] of commands.entries()) {
-      const args = line.trim().split(" ").slice(1, 3);
-      const help = await readHelp(args);
-      expect(help.help).toContain(`hoox ${args.join(" ")}`);
-      if (line.includes(" -o ")) continue;
-      // 带 --input 的命令给 JSON；其余给一行可照抄的 --query 写法，没有可传参数时不给示例。
-      const json = help.help.indexOf("\n{");
-      const example = (
-        json >= 0
-          ? JSON.parse(help.help.slice(json))
-          : Object.fromEntries(
-              [...(help.help.split("查询示例\n")[1] ?? "").matchAll(/--query (\w+)=(\S+)/gu)].map(
-                ([, key, value]) => [key, value],
-              ),
-            )
-      ) as object;
-      const operation = operations.find((o) => o.operationId === help.operation);
-      if (!operation) throw new Error(`缺少操作 ${line}`);
-      // 筛查示例须能直接用个人空间凭据提交，Schema 不表达这条上限。
-      if (help.operation === "previewScreening" || help.operation === "launchScreening") {
-        const { selection, limit } = example as { selection?: string; limit?: number };
-        expect(selection, line).not.toBe("all");
-        expect(limit, line).toBeLessThanOrEqual(50);
-      }
-      const body = operation.requestBody?.content["application/json"]?.schema;
-      expect(line.includes("--input"), line).toBe(Boolean(body));
-      const query = operation.parameters?.filter((parameter) => parameter.in === "query") ?? [];
-      const url = `/example/${index}`;
-      if (body) {
-        app.post(url, { schema: { body: inline(body) } }, async () => ({ ok: true }));
-        const payload =
-          args[1] === "add-cases"
-            ? {
-                expectedContentVersion: 1,
-                operations: [{ op: "add", value: { attachments: [], ...example } }],
-              }
-            : example;
-        requests.push({ method: "POST", url, payload, line });
-        continue;
-      }
-      app.get(
-        url,
-        {
-          schema: {
-            querystring: {
-              type: "object",
-              additionalProperties: false,
-              required: query.filter(({ required }) => required).map(({ name }) => name),
-              properties: Object.fromEntries(
-                query.map(({ name, schema }) => [name, inline(schema)]),
-              ),
+    });
+    try {
+      const rootHelp = (await readHelp([], language)).help;
+      const commands =
+        rootHelp
+          .split(workflow)[1]
+          ?.split("\n")
+          .filter((line) => line.startsWith("  hoox ")) ?? [];
+      expect(commands.length).toBeGreaterThan(40);
+      const requests: {
+        line: string;
+        url: string;
+        method: "GET" | "POST";
+        payload?: object;
+        query?: Record<string, string>;
+      }[] = [];
+      for (const [index, line] of commands.entries()) {
+        const args = line.trim().split(" ").slice(1, 3);
+        const help = await readHelp(args, language);
+        expect(help.help).toContain(`hoox ${args.join(" ")}`);
+        if (line.includes(" -o ")) continue;
+        // 带 --input 的命令给 JSON；其余给一行可照抄的 --query 写法，没有可传参数时不给示例。
+        const json = help.help.indexOf("\n{");
+        const example = (
+          json >= 0
+            ? JSON.parse(help.help.slice(json))
+            : Object.fromEntries(
+                [...(help.help.split(queryHeading)[1] ?? "").matchAll(/--query (\w+)=(\S+)/gu)].map(
+                  ([, key, value]) => [key, value],
+                ),
+              )
+        ) as object;
+        const operation = operations.find((o) => o.operationId === help.operation);
+        if (!operation) throw new Error(`缺少操作 ${line}`);
+        // 筛查示例须能直接用个人空间凭据提交，Schema 不表达这条上限。
+        if (help.operation === "previewScreening" || help.operation === "launchScreening") {
+          const { selection, limit } = example as { selection?: string; limit?: number };
+          expect(selection, line).not.toBe("all");
+          expect(limit, line).toBeLessThanOrEqual(50);
+        }
+        const body = operation.requestBody?.content["application/json"]?.schema;
+        expect(line.includes("--input"), line).toBe(Boolean(body));
+        const query = operation.parameters?.filter((parameter) => parameter.in === "query") ?? [];
+        const url = `/example/${index}`;
+        if (body) {
+          app.post(url, { schema: { body: inline(body) } }, async () => ({ ok: true }));
+          const payload =
+            args[1] === "add-cases"
+              ? {
+                  expectedContentVersion: 1,
+                  operations: [{ op: "add", value: { attachments: [], ...example } }],
+                }
+              : example;
+          requests.push({ method: "POST", url, payload, line });
+          continue;
+        }
+        app.get(
+          url,
+          {
+            schema: {
+              querystring: {
+                type: "object",
+                additionalProperties: false,
+                required: query.filter(({ required }) => required).map(({ name }) => name),
+                properties: Object.fromEntries(
+                  query.map(({ name, schema }) => [name, inline(schema)]),
+                ),
+              },
             },
           },
-        },
-        async () => ({ ok: true }),
-      );
-      requests.push({
-        method: "GET",
-        url,
-        line,
-        query: Object.fromEntries(
-          Object.entries(example).map(([key, value]) => [key, String(value)]),
-        ),
+          async () => ({ ok: true }),
+        );
+        requests.push({
+          method: "GET",
+          url,
+          line,
+          query: Object.fromEntries(
+            Object.entries(example).map(([key, value]) => [key, String(value)]),
+          ),
+        });
+      }
+      // Schema 合法但照抄仍会落空的几处，单独约束。
+      const input = async (command: string) => {
+        const text = (await readHelp(command.split(" "), language)).help;
+        return JSON.parse(text.slice(text.indexOf("\n{"))) as Record<string, unknown>;
+      };
+      expect(await input("user-runs list")).not.toHaveProperty("tenantId");
+      expect(await input("skill publish")).toEqual({ expectedVersionToken: 0, recommended: true });
+      for (const command of ["agent create", "agent save"]) {
+        expect(await input(command)).toHaveProperty("versionNotes");
+        expect((await readHelp(command.split(" "), language)).help).toContain(versionNotes);
+      }
+      const preview = await input("eval preview");
+      expect(await input("eval create")).toMatchObject({
+        reviewer: { model: {}, rubric: expect.any(String) },
       });
+      const addCase = await input("eval add-cases");
+      expect((await readHelp(["guide", "eval"], language)).guide).toContain(
+        JSON.stringify(addCase),
+      );
+      expect(preview).not.toHaveProperty("repeats");
+      expect(preview).not.toHaveProperty("caseIds");
+      expect(
+        Date.parse(String((await input("screening preview")).createdTo)),
+      ).toBeGreaterThanOrEqual(Date.now());
+      for (const { line, ...request } of requests) {
+        const response = await app.inject(request);
+        expect(response.statusCode, `${line}\n${response.body}`).toBe(200);
+      }
+    } finally {
+      await app.close();
     }
-    // Schema 合法但照抄仍会落空的几处，单独约束。
-    const input = async (command: string) => {
-      const text = (await readHelp(command.split(" "))).help;
-      return JSON.parse(text.slice(text.indexOf("\n{"))) as Record<string, unknown>;
-    };
-    expect(await input("user-runs list")).not.toHaveProperty("tenantId");
-    expect(await input("skill publish")).toEqual({ expectedVersionToken: 0, recommended: true });
-    for (const command of ["agent create", "agent save"]) {
-      expect(await input(command)).toHaveProperty("versionNotes");
-      expect((await readHelp(command.split(" "))).help).toContain("最长 2000 字");
-    }
-    const preview = await input("eval preview");
-    expect(await input("eval create")).toMatchObject({
-      reviewer: { model: {}, rubric: expect.any(String) },
-    });
-    const addCase = await input("eval add-cases");
-    expect((await readHelp(["guide", "eval"])).guide).toContain(JSON.stringify(addCase));
-    expect(preview).not.toHaveProperty("repeats");
-    expect(preview).not.toHaveProperty("caseIds");
-    expect(Date.parse(String((await input("screening preview")).createdTo))).toBeGreaterThanOrEqual(
-      Date.now(),
-    );
-    for (const { line, ...request } of requests) {
-      const response = await app.inject(request);
-      expect(response.statusCode, `${line}\n${response.body}`).toBe(200);
-    }
-  } finally {
-    await app.close();
-  }
-}, 60_000);
+  },
+  60_000,
+);

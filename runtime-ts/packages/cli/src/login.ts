@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { adminCliLogin } from "@hoox/protocol";
 import { controlOrigin, invalidResponse, record } from "./client.js";
 import { CliError } from "./errors.js";
+import { messages } from "./i18n/index.js";
 
 type LoginOptions = {
   readonly origin: URL;
@@ -26,19 +27,17 @@ async function exchange(options: LoginOptions, action: string, input: object) {
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    throw new CliError("service", "NETWORK_ERROR", "无法连接后台，请检查地址和网络");
+    throw new CliError("service", "NETWORK_ERROR", messages().loginUnreachable);
   }
   if (response.status === 429) return { status: "slow_down" } as Record<string, unknown>;
   if (response.status === 409)
     throw new CliError(
       "service",
       "HTTP_409",
-      action === "redeem"
-        ? "有效令牌已达创建者或平台上限，请在后台撤销不用的令牌后重新运行 hoox login"
-        : "当前待授权请求过多，请稍后重新运行 hoox login",
+      action === "redeem" ? messages().loginTokenLimit : messages().loginPendingLimit,
     );
   if (!response.ok)
-    throw new CliError("service", `HTTP_${response.status}`, "后台无法完成命令行授权");
+    throw new CliError("service", `HTTP_${response.status}`, messages().loginFailed);
   return record(record(await response.json().catch(() => undefined)).data);
 }
 
@@ -64,7 +63,7 @@ export async function login(options: LoginOptions): Promise<{
     )
       return invalidResponse();
     const url = authorizationPage(started.authorizationUrl, started.code, options.origin);
-    options.inform(`浏览器授权链接 ${url.href}\n请确认授权码 ${started.code}`);
+    options.inform(messages().authorizationLink(url.href, started.code));
     if (options.browser) options.openPage(url);
     let interval = started.intervalSeconds * 1_000;
     while (Date.now() < Date.parse(started.expiresAt)) {
@@ -99,11 +98,11 @@ export async function login(options: LoginOptions): Promise<{
       throw new CliError(
         "authentication",
         "AUTHORIZATION_EXPIRED",
-        "授权链接已过期，请重新运行 hoox login",
+        messages().authorizationExpired,
       );
   } else {
     if (!/^hoox_at_[A-Za-z0-9_-]{43}$/u.test(token))
-      throw new CliError("authentication", "INVALID_TOKEN", "请输入有效的后台访问令牌");
+      throw new CliError("authentication", "INVALID_TOKEN", messages().enterValidToken);
     let response: Response;
     try {
       response = await options.fetcher(new URL("/v1/admin/control/agent-access", options.origin), {
@@ -112,25 +111,17 @@ export async function login(options: LoginOptions): Promise<{
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
-      throw new CliError("service", "NETWORK_ERROR", "无法验证后台凭据，请检查地址和网络");
+      throw new CliError("service", "NETWORK_ERROR", messages().loginVerifyUnreachable);
     }
     const data = record(record(await response.json().catch(() => undefined)).data);
     if (!response.ok || data.canRead !== true)
-      throw new CliError(
-        "authentication",
-        "INVALID_TOKEN",
-        "后台访问令牌无效、已过期或已撤销，请在后台创建新令牌后重新运行 hoox login --token-stdin",
-      );
+      throw new CliError("authentication", "INVALID_TOKEN", messages().tokenRejected);
     lifetime = credentialLifetime(data);
   }
   try {
     await options.save(options.origin.origin, token);
   } catch {
-    throw new CliError(
-      "file",
-      "CREDENTIAL_WRITE_FAILED",
-      "无法安全写入本地凭据，请检查帐号的凭据目录权限",
-    );
+    throw new CliError("file", "CREDENTIAL_WRITE_FAILED", messages().credentialWriteFailed);
   }
   return lifetime ?? {};
 }

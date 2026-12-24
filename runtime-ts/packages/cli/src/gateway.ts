@@ -1,5 +1,6 @@
 import { adminOperations } from "@hoox/protocol";
 import { HooxAdminClient } from "@hoox/sdk/admin";
+import { messages } from "./i18n/index.js";
 
 // 部署重启约需一分钟；退避合计 61 秒，用尽后如实报错，持续故障不会被一直等待掩盖。
 export const gatewayRetryDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
@@ -38,7 +39,7 @@ export function isTransientGatewayError(error: unknown): error is GatewayFailure
 
 export function retryNotice(status: number | undefined, attempt: number): string {
   const seconds = (gatewayRetryDelays[attempt] ?? 0) / 1_000;
-  return `后台暂时不可用（HTTP ${status}），${seconds} 秒后重试（第 ${attempt + 1}/${gatewayRetryDelays.length} 次）。`;
+  return messages().retryNotice(status, seconds, attempt + 1, gatewayRetryDelays.length);
 }
 
 export class ResilientAdminClient extends HooxAdminClient {
@@ -72,6 +73,11 @@ export class ResilientAdminClient extends HooxAdminClient {
           (attempt ? { ...input, signal: AbortSignal.timeout(60_000) } : input) as never,
         );
       } catch (error) {
+        // SDK 只生成中文通用消息；所有后台调用都经过这里，在此换成当前语言。
+        if (error instanceof Error && error.name === "HooxError")
+          error.message = messages().sdkMessage(
+            error as Error & { code?: string; status?: number },
+          );
         if (!isTransientGatewayError(error)) throw error;
         error.replaySafety = safety;
         const delay = gatewayRetryDelays[attempt];
@@ -113,25 +119,31 @@ export async function diagnoseEntryRejection(
   }
 }
 
-export const entryRejection = {
-  not_exposed: {
-    kind: "service",
-    code: "ENDPOINT_NOT_EXPOSED",
-    message:
-      "凭据有效，但后台入口没有向命令行开放这个接口。重新登录无法解决，请让部署方检查入口放行规则。",
-    nextOperation: "hoox guide issues",
-  },
-  credential: {
-    kind: "authentication",
-    code: "UNAUTHORIZED",
-    message:
-      "后台凭据无效、已过期或已撤销。请重新运行 hoox login，如果使用手动令牌，请提供新令牌。",
-    nextOperation: "hoox login",
-  },
-  unknown: {
-    kind: "service",
-    code: "ENTRY_REJECTED",
-    message: "后台入口返回了 401，且暂时无法确认是凭据失效还是接口未开放。请稍后重新执行原命令。",
-    nextOperation: "稍后重新执行原命令",
-  },
-} as const;
+export function entryRejection(verdict: EntryVerdict) {
+  const text = messages();
+  return {
+    not_exposed: {
+      kind: "service",
+      code: "ENDPOINT_NOT_EXPOSED",
+      message: text.endpointNotExposed,
+      nextOperation: "hoox guide issues",
+    },
+    credential: {
+      kind: "authentication",
+      code: "UNAUTHORIZED",
+      message: text.unauthorizedManualToken,
+      nextOperation: "hoox login",
+    },
+    unknown: {
+      kind: "service",
+      code: "ENTRY_REJECTED",
+      message: text.entryRejected,
+      nextOperation: text.retryOriginal,
+    },
+  }[verdict] as {
+    readonly kind: "service" | "authentication";
+    readonly code: string;
+    readonly message: string;
+    readonly nextOperation: string;
+  };
+}

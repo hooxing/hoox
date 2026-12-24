@@ -1,0 +1,103 @@
+# 路由与 deploy/demo/nginx-https.conf.template 一致；本网关只提供 HTTP，公网部署须在前面终止 TLS。
+server {
+    listen 8080;
+    server_tokens off;
+    absolute_redirect off;
+    client_max_body_size 17m;
+
+    add_header Content-Security-Policy "frame-ancestors 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Referrer-Policy no-referrer always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # 静态服务信任回环来源的部署配置头，必须清掉客户端自带的同名头。
+    proxy_set_header X-Hoox-Mount "";
+    proxy_set_header X-Hoox-Public-Origin "";
+    proxy_set_header X-Hoox-User-Origin "";
+    proxy_set_header X-Hoox-Admin-Origin "";
+
+    location = / {
+        return 302 /app$is_args$args;
+    }
+
+    location = /admin {
+        return 308 /admin/;
+    }
+
+    location ^~ /admin/ {
+        proxy_pass http://127.0.0.1:4174/;
+    }
+
+    location ^~ /v1/admin/ {
+        proxy_pass http://127.0.0.1:3003;
+        proxy_buffering off;
+        proxy_read_timeout 610s;
+    }
+
+    # API 进程把本网关视为回环来源，内部路由绝不能经网关到达。
+    location = /api/internal {
+        return 404;
+    }
+
+    location ^~ /api/internal/ {
+        return 404;
+    }
+
+    location ^~ /api/auth/callback/ {
+        proxy_pass http://127.0.0.1:3001;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:3001/;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+
+    location /v1/ {
+        return 404;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:4173;
+    }
+}
+
+# 文件下载使用独立 origin，用户内容不与应用页面同源。
+server {
+    listen 8081;
+    server_tokens off;
+    # 对象存储容器重启后地址可能变化（备份时会停启），按请求经 Docker DNS 解析。
+    resolver 127.0.0.11 valid=10s;
+    set $object_store seaweedfs:8333;
+
+    location / {
+        add_header Access-Control-Allow-Origin "${HOOX_PUBLIC_ORIGIN}" always;
+        add_header Access-Control-Allow-Methods "GET, HEAD" always;
+        add_header Access-Control-Allow-Headers "Range" always;
+        add_header Access-Control-Expose-Headers "Content-Length, Content-Range, Content-Disposition" always;
+        add_header X-Content-Type-Options nosniff always;
+
+        if ($request_method = OPTIONS) {
+            return 204;
+        }
+        limit_except GET HEAD OPTIONS {
+            deny all;
+        }
+        proxy_pass http://$object_store;
+        # 对象存储自带 CORS 头，与上面的重复会被浏览器拒绝。
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Methods;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Expose-Headers;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_http_version 1.1;
+        # 预签名地址按浏览器使用的 Host 签名。
+        proxy_set_header Host $http_host;
+        proxy_buffering off;
+    }
+}

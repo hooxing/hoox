@@ -67,6 +67,25 @@ describe("过程时间轴", () => {
     />
   );
 
+  it("只看结果档：思考转成外文后滚动行显示「正在思考」，展开内容不过滤", () => {
+    const english = 'I decided "市人民政府办公室".\n';
+    const result = (items: readonly RunEvent[]) => (
+      <ThreadTranscript
+        messages={[]}
+        currentRun={run}
+        currentRunEvents={items}
+        displayDetail="result"
+      />
+    );
+    render(result(events(command("a", "查阅公文写作规范"))));
+    expect(rolling()).toBe("查阅公文写作规范");
+    render(result(events(command("a", "查阅公文写作规范"), thinking(english))));
+    act(() => vi.advanceTimersByTime(TICKER_INTERVAL_MS));
+    expect(rolling()).toBe("正在思考");
+    act(() => container.querySelector<HTMLButtonElement>("button.pt-line")?.click());
+    expect(container.querySelector(".pt-panel")?.textContent).toContain("I decided");
+  });
+
   it("滚动行按固定节奏换句，只跳到最新一句，读屏不播报", () => {
     render(transcript(events(thinking("先看规范。"))));
     expect(rolling()).toBe("先看规范。");

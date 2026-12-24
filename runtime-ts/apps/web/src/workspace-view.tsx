@@ -847,7 +847,7 @@ function CompactTurnBody({
   readonly tail: boolean;
   readonly finishedAt: string | undefined;
 }) {
-  const { t } = useWorkspaceCopy();
+  const { t, locale } = useWorkspaceCopy();
   const live = tail && (run.status === "running" || run.status === "queued");
   const runIsLive = tail && run.status === "running" && !recovering;
   const items = buildTimeline(blocks, { level, live });
@@ -864,7 +864,7 @@ function CompactTurnBody({
   const marker = blocks.findLast((block) => block.type === "finalization");
   const view = (row: TimelineRow): TimelineRowView => {
     const rowLive = row === current && row.milestone === undefined;
-    const ticker = rowLive ? tickerText(row.process, t) : undefined;
+    const ticker = rowLive ? tickerText(row.process, t, locale) : undefined;
     return {
       key: row.key,
       live: rowLive,

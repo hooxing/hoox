@@ -673,9 +673,7 @@ export function EvaluationCasesPanel({
                     onChange={(value) =>
                       onChange(
                         assertions.map((entry, entryIdx) =>
-                          entryIdx === idx
-                            ? { kind: "model_score", minimumScore: value ?? 0 }
-                            : entry,
+                          entryIdx === idx ? { ...assertion, minimumScore: value ?? 0 } : entry,
                         ),
                       )
                     }

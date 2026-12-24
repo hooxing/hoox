@@ -338,14 +338,26 @@ function createIsolationHarness() {
   };
 
   const updateSuite = vi.fn(async () => evaluationRedesignFixtures.suiteVisible.data);
+  const evaluations = {
+    draftImportCases: vi.fn(async () => ({ items: [] })),
+    importRunCases: vi.fn(async () => ({
+      suiteId: "suite_mine",
+      contentVersion: 2,
+      reviewerConfigured: true,
+      items: [],
+    })),
+    listCases: vi.fn(async () => evaluationRedesignFixtures.casesRedacted.data),
+  };
   const app = createAdminControlApiApp(
     {
       auth,
       runs,
       accessTokens,
-      independentEvaluations: { independent: { updateSuite } } as unknown as NonNullable<
-        AdminControlApiDependencies["independentEvaluations"]
-      >,
+      independentEvaluations: {
+        independent: { updateSuite, listCases: evaluations.listCases },
+        draftImportCases: evaluations.draftImportCases,
+        importRunCases: evaluations.importRunCases,
+      } as unknown as NonNullable<AdminControlApiDependencies["independentEvaluations"]>,
       controlAccess,
       agents: agents as unknown as NonNullable<AdminControlApiDependencies["agents"]>,
       control: control as unknown as AdminControlApiDependencies["control"],
@@ -387,6 +399,7 @@ function createIsolationHarness() {
     fallback,
     agents,
     updateSuite,
+    evaluations,
     allowsWorkflowObjects,
     publications,
     skillNamespaces,
@@ -527,6 +540,99 @@ it("真实用户端 Run 需要单独勾选，原 Run 入口仍限制个人空间
     h.setCreatorRole("operator");
     expect((await list(USER_RUNS_TOKEN, "user-app-runs")).statusCode).toBe(403);
     expect(h.runs.listRuns).toHaveBeenCalledTimes(1);
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("把真实运行加入评测集需要用户端对话授权，且评测集须属于本空间", async () => {
+  const h = createIsolationHarness();
+  const run = { tenantId: "tenant_real_user", runId: "run_1" };
+  const draft = (token: string, suiteId?: string) =>
+    h.app.inject({
+      method: "POST",
+      url: "/v1/admin/control/evaluations/import-sources/drafts",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { items: [run], ...(suiteId === undefined ? {} : { suiteId }) },
+    });
+  const importRuns = (token: string, suiteId: string) =>
+    h.app.inject({
+      method: "POST",
+      url: `/v1/admin/control/evaluation-suites/${suiteId}/import-cases`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        items: [
+          { ...run, assertions: [{ kind: "model_score", minimumScore: 0.7, rubric: "标准" }] },
+        ],
+      },
+    });
+  try {
+    for (const token of [READ_TOKEN, FULL_TOKEN, PUBLISH_TOKEN]) {
+      expect((await draft(token)).statusCode).toBe(403);
+      expect((await importRuns(token, "suite_mine")).statusCode).toBe(403);
+    }
+    expect((await draft(USER_RUNS_TOKEN, "suite_other")).statusCode).toBe(404);
+    expect((await importRuns(USER_RUNS_TOKEN, "suite_other")).statusCode).toBe(404);
+    expect(h.evaluations.draftImportCases).not.toHaveBeenCalled();
+    expect(h.evaluations.importRunCases).not.toHaveBeenCalled();
+
+    const access = { kind: "user-app", tokenId: "tok_user_runs" };
+    expect((await draft(USER_RUNS_TOKEN, "suite_mine")).statusCode).toBe(200);
+    expect(h.evaluations.draftImportCases).toHaveBeenCalledExactlyOnceWith(
+      "user_admin",
+      { items: [run], suiteId: "suite_mine" },
+      access,
+    );
+    expect((await importRuns(USER_RUNS_TOKEN, "suite_mine")).statusCode).toBe(200);
+    expect(h.evaluations.importRunCases).toHaveBeenCalledExactlyOnceWith(
+      "user_admin",
+      "suite_mine",
+      expect.objectContaining({ items: [expect.objectContaining(run)] }),
+      access,
+    );
+    expect(h.finishUse).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "tok_user_runs" }),
+      true,
+    );
+    h.setCreatorRole("operator");
+    expect((await importRuns(USER_RUNS_TOKEN, "suite_mine")).statusCode).toBe(403);
+    expect(h.evaluations.importRunCases).toHaveBeenCalledTimes(1);
+
+    // 浏览器会话不带凭据范围，仍由仓储按管理员身份校验并审计。
+    h.setCreatorRole("admin");
+    expect((await draft("hoox_session_valid")).statusCode).toBe(200);
+    expect(h.evaluations.draftImportCases).toHaveBeenLastCalledWith(
+      "user_session_admin",
+      { items: [run] },
+      undefined,
+    );
+  } finally {
+    await h.app.close();
+  }
+});
+
+it("命令行读取评测用例时把凭据交给仓储判断来源，浏览器会话不受影响", async () => {
+  const h = createIsolationHarness();
+  const list = (token: string) =>
+    h.app.inject({
+      url: "/v1/admin/control/evaluation-suites/suite_mine/cases",
+      headers: { authorization: `Bearer ${token}` },
+    });
+  try {
+    expect((await list(PUBLISH_TOKEN)).statusCode).toBe(200);
+    expect(h.evaluations.listCases).toHaveBeenLastCalledWith(
+      "user_admin",
+      "suite_mine",
+      expect.anything(),
+      { workspaceId: "tenant_personal", tokenId: "tok_publish" },
+    );
+    expect((await list("hoox_session_valid")).statusCode).toBe(200);
+    expect(h.evaluations.listCases).toHaveBeenLastCalledWith(
+      "user_session_admin",
+      "suite_mine",
+      expect.anything(),
+      undefined,
+    );
   } finally {
     await h.app.close();
   }

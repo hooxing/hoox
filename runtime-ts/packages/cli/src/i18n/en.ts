@@ -73,6 +73,9 @@ export const en: Messages = {
   caseNotObject: (index) => `Case ${index} must be a JSON object`,
   caseTooLarge: (index) => `Case ${index} is larger than one request allows; shorten it`,
   caseFileInvalid: "The case file has invalid fields",
+  runCasesFormat: "The input must be a JSON object with a non-empty items array",
+  runCasesTooMany: (limit) =>
+    `At most ${limit} runs can be processed at a time; split them into several files`,
   casesPartiallyAdded: (added, contentVersion) =>
     `. ${added === 1 ? "The first case was" : `The first ${added} cases were`} added (suite version ${contentVersion}); save the cases from number ${added + 1} to a new file and retry`,
 
@@ -192,6 +195,8 @@ export const en: Messages = {
     `The read-only request still failed after retries. The outage may be ongoing; your task isn't affected. Once it recovers, keep waiting with: ${resume}`,
   readFailedRetryLater:
     "The read-only request still failed after retries. The outage may be ongoing; run the command again later",
+  runCasesRetryLater:
+    "It still failed after retries. Runs already in the suite are skipped, so you can run the same command again once the server is back",
   withAdvice: (message, advice) => `${sentence(message)} ${advice}`,
 
   next: {
@@ -246,6 +251,8 @@ export const en: Messages = {
     agentContent: "a model, tool or Skill",
     playground: "an Agent or revision",
     caseIds: "a case (caseId)",
+    suiteId: "an evaluation suite (suiteId)",
+    run: "a run",
     evaluationTargets: "an Agent, revision or case (targets, caseIds)",
     runFilter: "a workspace or Agent",
     screeningScope: "a workspace or run (tenantId, runIds)",
@@ -268,6 +275,15 @@ export const en: Messages = {
     "The decision not to publish was recorded. See the draft's publicationDecision with hoox agent revisions.",
   noEstimateHint:
     "estimate is null because there's no history to project from: every target revision needs one batch that ran all cases on the current suite version, with repeats of 1 and no caseIds.",
+  caseContentHidden: (grant) =>
+    `This page has cases from real end-user conversations, and your credential can't read their content. You need the “${grant}” permission, and the runs must belong to the user app of an Agent you manage. To read the other cases, page through one at a time with --query limit=1.`,
+  draftsNeedInput:
+    "Drafts listed in needsInput still have parts to fill in. Complete or delete those lines before importing.",
+  runCasesFailed:
+    "Fix the failed items using their reason and errors, then run the command again with the same file; runs already added are skipped. If attachments are unavailable, add textOnly: true.",
+  suiteReviewerMissing:
+    "The suite has no reviewer model, so scoring assertions can't be judged. Set reviewer with hoox eval update first.",
+  hintSeparator: " ",
   excludedRuns: (listed, total, userApp) => {
     const items = listed
       .map(

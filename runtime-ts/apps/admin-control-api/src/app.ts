@@ -760,6 +760,10 @@ export function createAdminControlApiApp(
         requireJson,
         cliWorkspace: (request) => tokenPrincipals.get(request)?.adminAccessToken?.workspaceId,
         cliTokenId: (request) => tokenPrincipals.get(request)?.adminAccessToken?.id,
+        cliRunAccess: async (request) =>
+          tokenPrincipals.get(request)?.adminAccessToken === undefined
+            ? undefined
+            : userAppRunAccess(request),
         ...(dependencies.adminWebUrl === undefined
           ? {}
           : { adminWebUrl: dependencies.adminWebUrl }),
@@ -1710,6 +1714,7 @@ async function resolveAdminPrincipal(
             limit?: number;
             runIds?: string[];
             targets?: Array<{ definitionId: string }>;
+            suiteId?: string;
           }
         | undefined;
       if (
@@ -1766,7 +1771,10 @@ async function resolveAdminPrincipal(
           principal.userId,
           workspaceId,
           agentIds,
-          params?.suiteId,
+          params?.suiteId ??
+            (operation === adminOperations.draftEvaluationImportCases
+              ? scopedBody?.suiteId
+              : undefined),
         ))
       )
         throw new AdminControlApiFailure("not_found");

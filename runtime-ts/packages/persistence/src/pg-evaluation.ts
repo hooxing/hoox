@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   AdminControlServiceError,
+  type CliRunAccess,
   EvaluationRedesignError,
   evaluationFieldError,
   validateEvaluationPatterns,
@@ -26,10 +27,12 @@ import type {
   EvaluationSuite,
 } from "@hoox/protocol";
 import { evaluationMaxRepeats } from "@hoox/protocol";
+import type { CliCaseAccess } from "./cli-user-app-run-scope.js";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
 import { PgEvaluationDetails } from "./pg-evaluation-details.js";
 import {
+  evaluationReplayColumn,
   importCaseFromRealRun,
   listThreadTurnsForEvaluationImport,
   previewRunForEvaluationImport,
@@ -41,6 +44,7 @@ import {
   searchFormalRunsForEvaluationImport,
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
+import { draftRunCases, importRunCases } from "./pg-evaluation-import-batch.js";
 import { readEvaluationMatrixRows, readEvaluationSampleRates } from "./pg-evaluation-matrix.js";
 import { approvedReviewerModel, reviewerConfiguration } from "./pg-evaluation-reviewer-config.js";
 import {
@@ -803,11 +807,13 @@ export class PgEvaluationRepository {
     }
     await client.query(
       `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
-       SELECT 'eval_audit_' || gen_random_uuid()::text,$2,p.source_tenant_id,p.source_run_id,
+       SELECT 'eval_audit_' || gen_random_uuid()::text,$2,p.source_tenant_id,p.run_id,
               jsonb_build_object('reason','评测重放','definitionId',$3::text,'suiteId',$1::text,
                 'threadId',p.source_thread_id,'importAuditId',p.import_audit_id,'evaluationRunId',$4::text),1
-       FROM (SELECT DISTINCT p.source_tenant_id,p.source_thread_id,p.source_run_id,p.import_audit_id
+       FROM (SELECT DISTINCT p.source_tenant_id,p.source_thread_id,replayed.run_id,p.import_audit_id
          FROM admin_evaluation_case_projection p JOIN agent_evaluation_cases c USING(suite_id,id)
+         CROSS JOIN LATERAL (SELECT p.source_run_id AS run_id UNION ALL
+           SELECT turn->>'runId' FROM jsonb_array_elements(COALESCE(${evaluationReplayColumn("p", "prior_turns")},'[]'::jsonb)) turn) replayed
          WHERE suite_id=$1 AND c.removed_at IS NULL AND p.import_audit_id IS NOT NULL
            AND ($5::text[] IS NULL OR c.id=ANY($5))) p`,
       [input.suiteId, actorUserId, input.definitionId, input.id, input.caseIds ?? null],
@@ -880,7 +886,9 @@ export class PgEvaluationRepository {
       `INSERT INTO agent_evaluation_case_jobs(
            evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot,is_imported,import_source,reviewer_model,reviewer_rubric
          ) SELECT $1,$2,id,'queued',$3,
-                  jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions),
+                  jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions)
+                    || CASE WHEN ${evaluationReplayColumn("e", "prior_turns")} IS NULL THEN '{}'::jsonb
+                      ELSE jsonb_build_object('priorTurns',to_jsonb(e)->'prior_turns') END,
                   e.name,e.assertions,is_imported,source,$4::jsonb,$5::text
              FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
             WHERE suite_id=$2 AND c.removed_at IS NULL AND ($6::text[] IS NULL OR c.id=ANY($6))`,
@@ -921,6 +929,23 @@ export class PgEvaluationRepository {
     input: EvaluationRedesignRequest<"importSourceCase">["body"],
   ) {
     return importCaseFromRealRun(this.pool, this.attachmentProxy, actor, undefined, suiteId, input);
+  }
+
+  draftImportCases(
+    actor: string,
+    input: EvaluationRedesignRequest<"draftImportCases">["body"],
+    cliRunAccess?: CliRunAccess,
+  ) {
+    return draftRunCases(this.pool, actor, input, cliRunAccess);
+  }
+
+  importRunCases(
+    actor: string,
+    suiteId: string,
+    input: EvaluationRedesignRequest<"importSourceCases">["body"],
+    cliRunAccess?: CliRunAccess,
+  ) {
+    return importRunCases(this.pool, this.attachmentProxy, actor, suiteId, input, cliRunAccess);
   }
 
   async previewBatch(
@@ -1322,8 +1347,12 @@ export class PgEvaluationRepository {
     });
   }
 
-  getBatchCase(actor: string, params: EvaluationRedesignRequest<"getBatchCase">["params"]) {
-    return new PgEvaluationDetails(this.pool).detail(actor, params, async (client) => {
+  getBatchCase(
+    actor: string,
+    params: EvaluationRedesignRequest<"getBatchCase">["params"],
+    cli?: CliCaseAccess,
+  ) {
+    const metrics = async (client: PoolClient) => {
       const { rows } = await client.query<BatchRow>(
         `${batchProjection} WHERE b.suite_id=$1 AND b.id=$2`,
         [params.suiteId, params.batchId],
@@ -1331,15 +1360,17 @@ export class PgEvaluationRepository {
       const [summary] = await summarizeBatches(client, rows, params.caseId);
       if (!summary) throw new EvaluationRedesignError("NOT_FOUND");
       return summary.metrics;
-    });
+    };
+    return new PgEvaluationDetails(this.pool).detail(actor, params, metrics, cli);
   }
 
   getCaseTrajectory(
     actor: string,
     params: EvaluationRedesignRequest<"getCaseTrajectory">["params"],
     query: EvaluationRedesignRequest<"getCaseTrajectory">["query"],
+    cli?: CliCaseAccess,
   ) {
-    return new PgEvaluationDetails(this.pool).trajectory(actor, params, query);
+    return new PgEvaluationDetails(this.pool).trajectory(actor, params, query, cli);
   }
 
   async getBatch(actor: string, suiteId: string, batchId: string) {

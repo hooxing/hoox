@@ -27,6 +27,11 @@ const examples = {
   playgroundMessage: "为计划维护起草一份状态页通知。",
   suite: { name: "维护通知回归", description: "核对维护时段。" },
   rubric: "明确请用户核对时间且不自行修改时间得 1 分，否则得 0 分。",
+  runCase: {
+    locale: "zh",
+    name: "未遵守限制",
+    rubric: "只统计运营中的门店得 1 分，把停业门店算进去最高 0.3 分。",
+  },
   toolName: "工单目录",
   providerName: "评审服务",
   modelName: "示例评审",
@@ -77,7 +82,7 @@ const assertionFields = [
   "  tool_called：toolName；可选 negate",
   "  tool_called_args：toolName、expectedArgs（对象）",
   "  artifact_exists：可选 name、type",
-  "  model_score：minimumScore（0–1）",
+  "  model_score：minimumScore（0–1）；可选 rubric，只用于这条断言的评分标准，省略时用评测集的 reviewer.rubric",
   "negate: true 取反。" + reviewerConfig,
 ].join("\n");
 
@@ -226,6 +231,18 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     summary: "从一个文件批量添加用例",
     fields: `--input 接受 JSON 数组（.json）或 JSONL（.jsonl），每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n${assertionFields}`,
     next: "hoox eval preview <suiteId>",
+  },
+  "eval draft-cases": {
+    summary: "把真实运行起草成评测用例，写入文件供编辑",
+    fields:
+      "items 每项含 tenantId 和 runId（取自 user-runs list 或 user-screening results），最多 50 条；可选 priorTurnCount（带几轮前文，0–10，省略时按筛查判断建议）和 textOnly（不带附件）。给出 suiteId 时标出已在该评测集里的运行。评分标准由固定模板和已有筛查结果生成，不调用模型，locale（zh 或 en）选择模板语言；〔待补充〕需要补完或删掉。文件里的 reference 是供对照的真实对话，请妥善保管。",
+    next: "编辑文件后执行 hoox eval import-runs <suiteId> --input cases.json",
+  },
+  "eval import-runs": {
+    summary: "把起草好的真实运行加入评测集",
+    fields:
+      "--input 用 eval draft-cases 生成的文件。逐条返回 added、existing（已在评测集里，跳过）或 failed 及原因；可以重复执行，不会重复添加。前文按原文重放，只评最后一轮；前文里的工具调用、生成的文件和当时的外部数据不会重现。",
+    next: "用回执的 caseIds 填写 launch.json，执行 hoox eval start <suiteId>",
   },
   "eval save-cases": {
     summary: "按操作列表增、改、停用用例（单次最多 100 项）",
@@ -442,8 +459,10 @@ ${assertionFields}
    每条结果的 screening.source 是判定方式：decision（Decision API）、rule（规则）、manual（人工）。
 3. 有问题的记录：用结果里的 runId 执行 hoox runs trace <tenantId> <runId> -o trace.json。
    运行（含试跑状态）、筛查结果、空间列表和 Agent 版本记录默认不输出邮箱，确实需要时加 --show-email；对话正文保持原文。
-4. 改 Agent（见 hoox guide improve），再把这个场景改写成合成用例加入评测集
-   （hoox eval add-cases），避免把真实对话原文复制进用例、代码或 issue。`,
+4. 把有问题的用户端运行加入评测集：hoox eval draft-cases --input runs.json -o cases.json，
+   补完评分标准后 hoox eval import-runs <suiteId> --input cases.json。
+   导入的用例受正文权限保护并留有审计；不要把真实对话原文复制进普通用例、代码或 issue。
+5. 改 Agent（见 hoox guide improve），用回执的 caseIds 复跑这些用例。`,
   },
   issues: { title: "向平台提 issue", body: issueReporting },
 };

@@ -136,6 +136,22 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
         },
       ],
     },
+    draftEvaluationImportCases: {
+      items: [{ tenantId: "tenant_example", runId: "run_example" }],
+      suiteId: "suite_example",
+      locale: examples.runCase.locale,
+    },
+    importEvaluationRunCases: {
+      items: [
+        {
+          tenantId: "tenant_example",
+          runId: "run_example",
+          name: examples.runCase.name,
+          priorTurnCount: 3,
+          assertions: [{ kind: "model_score", minimumScore: 0.7, rubric: examples.runCase.rubric }],
+        },
+      ],
+    },
     previewEvaluationBatch: evaluationLaunch,
     launchEvaluationBatches: evaluationLaunch,
     getEvaluationMatrix: { batchIds: "batch_first,batch_second" },

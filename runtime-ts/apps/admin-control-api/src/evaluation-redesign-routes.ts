@@ -1,6 +1,7 @@
 import { MIMEType } from "node:util";
 import {
   AdminControlServiceError,
+  type CliRunAccess,
   EvaluationRedesignError,
   parseEvaluationRedesignJson,
 } from "@hoox/admin-control";
@@ -36,6 +37,8 @@ export type IndependentEvaluationAdminPort = Pick<
   | "listImportThreadTurns"
   | "previewImportSourceRun"
   | "importIndependentCase"
+  | "draftImportCases"
+  | "importRunCases"
   | "readProtectedAttachmentContent"
   | "previewBatch"
   | "launchBatches"
@@ -127,6 +130,8 @@ export function registerEvaluationRedesignRoutes(
     requireJson(request: FastifyRequest): void;
     cliWorkspace?(request: FastifyRequest): string | undefined;
     cliTokenId?(request: FastifyRequest): string | undefined;
+    /** 命令行凭据的用户端对话授权；浏览器会话返回 undefined，凭据没有授权时抛出。 */
+    cliRunAccess?(request: FastifyRequest): Promise<CliRunAccess | undefined>;
     adminWebUrl?: string;
   },
 ) {
@@ -298,6 +303,13 @@ export function registerEvaluationRedesignRoutes(
     }
     const repo = ports.evaluations;
     if (!repo) return;
+    const cliCaseAccess = (request: FastifyRequest) => {
+      const workspaceId = helpers.cliWorkspace?.(request);
+      const tokenId = helpers.cliTokenId?.(request);
+      return workspaceId === undefined || tokenId === undefined
+        ? undefined
+        : { workspaceId, tokenId };
+    };
     route("listSuites", (actor, { query }, _reply, request) =>
       repo.independent.listSuites(actor, query, helpers.cliWorkspace?.(request)),
     );
@@ -313,8 +325,8 @@ export function registerEvaluationRedesignRoutes(
       if (!Number.isSafeInteger(expected)) throw new EvaluationRedesignError("INVALID_REQUEST");
       return repo.independent.archiveSuite(actor, params.suiteId, expected);
     });
-    route("listCases", (actor, { params, query }) =>
-      repo.independent.listCases(actor, params.suiteId, query),
+    route("listCases", (actor, { params, query }, _reply, request) =>
+      repo.independent.listCases(actor, params.suiteId, query, cliCaseAccess(request)),
     );
     route("updateCases", (actor, { params, body }) =>
       repo.independent.updateCases(actor, params.suiteId, body),
@@ -369,6 +381,12 @@ export function registerEvaluationRedesignRoutes(
         testCase: { caseId: id, name, imported: true, content },
       };
     });
+    route("draftImportCases", async (actor, { body }, _reply, request) =>
+      repo.draftImportCases(actor, body, await helpers.cliRunAccess?.(request)),
+    );
+    route("importSourceCases", async (actor, { params, body }, _reply, request) =>
+      repo.importRunCases(actor, params.suiteId, body, await helpers.cliRunAccess?.(request)),
+    );
     route("downloadAttachment", async (actor, { params }, reply) => {
       const file = rejectUnless(await repo.readProtectedAttachmentContent(actor, params));
       void reply.type("application/octet-stream").header("content-disposition", "attachment");
@@ -393,9 +411,11 @@ export function registerEvaluationRedesignRoutes(
     );
     route("getMatrix", (actor, { params, query }) => repo.getMatrix(actor, params.suiteId, query));
     route("getBatch", (actor, { params }) => repo.getBatch(actor, params.suiteId, params.batchId));
-    route("getBatchCase", (actor, { params }) => repo.getBatchCase(actor, params));
-    route("getCaseTrajectory", (actor, { params, query }) =>
-      repo.getCaseTrajectory(actor, params, query),
+    route("getBatchCase", (actor, { params }, _reply, request) =>
+      repo.getBatchCase(actor, params, cliCaseAccess(request)),
+    );
+    route("getCaseTrajectory", (actor, { params, query }, _reply, request) =>
+      repo.getCaseTrajectory(actor, params, query, cliCaseAccess(request)),
     );
     route("cancelBatch", (actor, { params }) =>
       repo.cancelIndependentBatch(actor, params.suiteId, params.batchId),

@@ -23,6 +23,7 @@ import { messages } from "./i18n/index.js";
 import type { Messages } from "./i18n/zh.js";
 import { hideEmails, type IdentityShape } from "./identity.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
+import { draftRunCases, importRunCases } from "./run-cases.js";
 import { collectTrace, type TraceSource } from "./trace.js";
 import { readValidationArtifact } from "./validation-artifacts.js";
 
@@ -41,6 +42,8 @@ type Command = {
   readonly download?: true;
   /** 从 --input 读取用例清单并分批提交。 */
   readonly addCases?: true;
+  /** 真实运行与评测用例之间的转换；draft 把含对话正文的草稿写入 -o 指定的文件。 */
+  readonly runCases?: "draft" | "import";
   /** 允许用 --dir 提供文件内容。 */
   readonly directory?: true;
   /** 输出含人员身份，默认隐藏邮箱，支持 --show-email。 */
@@ -163,6 +166,20 @@ const table = {
     body: true,
     query: [],
     addCases: true,
+  },
+  "eval draft-cases": {
+    operation: "draftEvaluationImportCases",
+    body: true,
+    query: [],
+    privateOutput: true,
+    runCases: "draft",
+  },
+  "eval import-runs": {
+    operation: "importEvaluationRunCases",
+    paths: ["suiteId"],
+    body: true,
+    query: [],
+    runCases: "import",
   },
   "eval save-cases": { operation: "updateEvaluationCases", paths: ["suiteId"], body: true },
   "eval preview": { operation: "previewEvaluationBatch", paths: ["suiteId"], body: true },
@@ -299,8 +316,12 @@ function inputOption(command: Command) {
   return command.addCases ? " --input <cases.jsonl|cases.json>" : " --input <file.json>";
 }
 
+function writesFile(command: Command) {
+  return Boolean(command.trace || command.download || command.runCases === "draft");
+}
+
 function signature(name: string, command: Command) {
-  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
+  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace || command.runCases === "draft" ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
 export function adminCommandHelp() {
@@ -343,7 +364,7 @@ function helpForCommand(name: string, command: Command) {
   const options = [
     command.body && inputOption(command),
     command.directory && text.directoryOption,
-    command.trace && " -o <file.json>",
+    (command.trace || command.runCases === "draft") && " -o <file.json>",
     command.download && " -o <file>",
     command.keyed && " [--idempotency-key <key>]",
     command.wait && " [--wait]",
@@ -436,7 +457,7 @@ export function parseAdminCommand(args: readonly string[]) {
     usage();
   if (
     Boolean(values.input) !== Boolean(command.body) ||
-    Boolean(values.output) !== Boolean(command.trace || command.download) ||
+    Boolean(values.output) !== writesFile(command) ||
     (values.dir !== undefined && (!command.directory || !values.dir)) ||
     (values.wait && !command.wait) ||
     (values["show-email"] && !command.identity) ||
@@ -498,7 +519,7 @@ export async function runAdminCommand(
 ) {
   let body: object | undefined;
   let skipped: string[] | undefined;
-  if (options.inputFile && !options.command.addCases) {
+  if (options.inputFile && !options.command.addCases && !options.command.runCases) {
     const text = await read(options.inputFile);
     try {
       body = record(JSON.parse(text));
@@ -557,6 +578,16 @@ export async function runAdminCommand(
     if (options.command.addCases)
       return {
         data: await addCases(
+          client,
+          String(options.path.suiteId),
+          await read(String(options.inputFile)),
+        ),
+      };
+    if (options.command.runCases === "draft")
+      return draftRunCases(client, await read(String(options.inputFile)));
+    if (options.command.runCases === "import")
+      return {
+        data: await importRunCases(
           client,
           String(options.path.suiteId),
           await read(String(options.inputFile)),
@@ -664,8 +695,9 @@ export async function runAdminCommand(
       const safety = error.replaySafety;
       // addCases 会在原消息后追加已提交条数，保留它。
       const text = messages();
-      const advice =
-        safety === "write"
+      const advice = options.command.runCases
+        ? text.runCasesRetryLater
+        : safety === "write"
           ? text.outcomeUnknownWrite
           : safety === "keyed"
             ? text.outcomeUnknownKeyed(gatewayRetryDelays.length, String(options.key))
@@ -788,6 +820,8 @@ const referencedObjects: Partial<Record<Operation, keyof Messages["references"]>
   saveAgentRevision: "agentContent",
   startPlaygroundRun: "playground",
   updateEvaluationCases: "caseIds",
+  draftEvaluationImportCases: "suiteId",
+  importEvaluationRunCases: "run",
   previewEvaluationBatch: "evaluationTargets",
   launchEvaluationBatches: "evaluationTargets",
   listRuns: "runFilter",
@@ -838,6 +872,10 @@ function emptyResultHint(operation: Operation, data: Record<string, unknown>, bo
     !data.items.length
   )
     return { hint: messages().userSpaceHint };
+  if (operation === "listEvaluationCases" && data.contentAccess === false)
+    return {
+      hint: messages().caseContentHidden(messages().grants.delegated["user-app-runs:read"]),
+    };
   if (operation === "previewEvaluationBatch" && data.estimate === null)
     return { hint: messages().noEstimateHint };
   return {};

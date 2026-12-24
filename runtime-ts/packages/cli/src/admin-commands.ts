@@ -20,6 +20,7 @@ import {
   type ResilientAdminClient,
 } from "./gateway.js";
 import { delegatedGrantLabels, missingGrants } from "./grants.js";
+import { hideEmails, type IdentityShape } from "./identity.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { collectTrace, type TraceSource } from "./trace.js";
 import { readValidationArtifact } from "./validation-artifacts.js";
@@ -41,13 +42,15 @@ type Command = {
   readonly addCases?: true;
   /** 允许用 --dir 提供文件内容。 */
   readonly directory?: true;
+  /** 输出含终端用户身份，默认隐藏邮箱，支持 --show-email。 */
+  readonly identity?: IdentityShape;
 };
 
 const table = {
   "auth status": { operation: "getAgentAccess" },
   "catalog models": { operation: "listModelProviders" },
   "catalog tools": { operation: "listExternalTools" },
-  "catalog workspaces": { operation: "listWorkspaces" },
+  "catalog workspaces": { identity: "workspace", operation: "listWorkspaces" },
   "tool create": { operation: "createMcpToolDraft", body: true, keyed: true, query: [] },
   "tool update": {
     operation: "updateMcpToolDraft",
@@ -162,26 +165,34 @@ const table = {
     privateOutput: true,
   },
   "eval trace": {
+    identity: "run",
     operation: "getEvaluationBatchCase",
     paths: ["suiteId", "batchId", "caseId"],
     query: [],
     trace: "case",
   },
   "eval cancel": { operation: "cancelEvaluationBatch", paths: ["suiteId", "batchId"] },
-  "runs list": { operation: "listRuns", body: true, privateOutput: true },
+  "runs list": { identity: "run", operation: "listRuns", body: true, privateOutput: true },
   "runs get": {
+    identity: "run",
     operation: "getRun",
     paths: ["tenantId", "runId"],
     wait: true,
     privateOutput: true,
   },
-  "runs content": { operation: "getRunContent", paths: ["tenantId", "runId"], privateOutput: true },
+  "runs content": {
+    identity: "run",
+    operation: "getRunContent",
+    paths: ["tenantId", "runId"],
+    privateOutput: true,
+  },
   "runs trajectory": {
     operation: "getRunTrajectory",
     paths: ["tenantId", "runId"],
     privateOutput: true,
   },
   "runs trace": {
+    identity: "run",
     operation: "getRunContent",
     paths: ["tenantId", "runId"],
     query: [],
@@ -194,14 +205,21 @@ const table = {
     query: [],
     download: true,
   },
-  "user-runs list": { operation: "listUserAppRuns", body: true, privateOutput: true },
+  "user-runs list": {
+    identity: "run",
+    operation: "listUserAppRuns",
+    body: true,
+    privateOutput: true,
+  },
   "user-runs get": {
+    identity: "run",
     operation: "getUserAppRun",
     paths: ["tenantId", "runId"],
     wait: true,
     privateOutput: true,
   },
   "user-runs content": {
+    identity: "run",
     operation: "getUserAppRunContent",
     paths: ["tenantId", "runId"],
     privateOutput: true,
@@ -212,6 +230,7 @@ const table = {
     privateOutput: true,
   },
   "user-runs trace": {
+    identity: "run",
     operation: "getUserAppRunContent",
     paths: ["tenantId", "runId"],
     query: [],
@@ -235,6 +254,7 @@ const table = {
     privateOutput: true,
   },
   "user-screening results": {
+    identity: "run",
     operation: "listUserAppScreeningResults",
     paths: ["tenantId", "batchId"],
     privateOutput: true,
@@ -247,6 +267,7 @@ const table = {
     wait: true,
   },
   "screening results": {
+    identity: "run",
     operation: "listScreeningResults",
     paths: ["tenantId", "batchId"],
     privateOutput: true,
@@ -301,6 +322,7 @@ function helpForCommand(name: string, command: Command) {
     command.download && " -o <file>",
     command.keyed && " [--idempotency-key <key>]",
     command.wait && " [--wait]",
+    command.identity && " [--show-email]",
     " [--json] [--token-file <file>] [--help]",
   ]
     .filter(Boolean)
@@ -311,6 +333,8 @@ function helpForCommand(name: string, command: Command) {
     `所需权限：${requiredPermission(command)}（hoox auth status 查看当前凭据）`,
     doc.fields && `要点：${doc.fields}`,
     doc.next && `下一步：${doc.next}`,
+    command.identity &&
+      "默认不输出终端用户邮箱（包括用邮箱充当的姓名和空间名），需要时加 --show-email。对话正文保持原文。",
   ]
     .filter(Boolean)
     .join("\n");
@@ -359,6 +383,7 @@ export function parseAdminCommand(args: readonly string[]) {
           "idempotency-key": { type: "string" },
           output: { type: "string", short: "o" },
           dir: { type: "string" },
+          "show-email": { type: "boolean" },
         },
       });
     } catch {
@@ -385,6 +410,7 @@ export function parseAdminCommand(args: readonly string[]) {
     Boolean(values.output) !== Boolean(command.trace || command.download) ||
     (values.dir !== undefined && (!command.directory || !values.dir)) ||
     (values.wait && !command.wait) ||
+    (values["show-email"] && !command.identity) ||
     (values["idempotency-key"] !== undefined &&
       (!command.keyed || !idempotencyKeyPattern.test(values["idempotency-key"]))) ||
     values["token-file"] === ""
@@ -415,6 +441,7 @@ export function parseAdminCommand(args: readonly string[]) {
     output: values.output,
     directory: values.dir,
     wait: values.wait === true,
+    showEmail: values["show-email"] === true,
     path: Object.fromEntries(pathKeys.map((key, index) => [key, positionals[index]])),
     query,
     key: command.keyed ? (values["idempotency-key"] ?? randomUUID()) : undefined,
@@ -481,14 +508,15 @@ export async function runAdminCommand(
       });
       return { download: await readValidationArtifact(response) };
     }
-    if (options.command.trace)
-      return {
-        data: await collectTrace(
-          client,
-          options.command.trace,
-          options.path as Record<string, string>,
-        ),
-      };
+    if (options.command.trace) {
+      const trace = await collectTrace(
+        client,
+        options.command.trace,
+        options.path as Record<string, string>,
+      );
+      const hint = hiddenEmails(options, trace);
+      return { data: { ...trace, ...(hint ? { hint } : {}) } };
+    }
     if (options.command.addCases)
       return {
         data: await addCases(
@@ -554,15 +582,21 @@ export async function runAdminCommand(
         data.status ??
         (typeof data.run === "object" && data.run ? record(data.run).status : undefined);
       const waiting = options.wait && typeof status === "string" && active.has(status);
-      if (!waiting || Date.now() >= deadline)
+      if (!waiting || Date.now() >= deadline) {
+        const hints: { hint?: string } = {
+          ...screeningHint(options.command.operation, data),
+          ...emptyResultHint(options.command.operation, data, body),
+        };
+        const hidden = hiddenEmails(options, data);
+        if (hidden) hints.hint = hints.hint ? `${hints.hint} ${hidden}` : hidden;
         return {
           data,
           ...(skipped ? { skippedFiles: skipped } : {}),
-          ...screeningHint(options.command.operation, data),
-          ...emptyResultHint(options.command.operation, data, body),
+          ...hints,
           ...(waiting ? { waitTimedOut: true } : {}),
           ...(options.key === undefined ? {} : { idempotencyKey: options.key }),
         };
+      }
       await sleep(2500);
     }
   } catch (error) {
@@ -688,6 +722,11 @@ export async function runAdminCommand(
       nextOperation,
     });
   }
+}
+
+function hiddenEmails(options: Invocation, data: unknown) {
+  const { identity } = options.command;
+  return identity && !options.showEmail ? hideEmails(identity, data) : undefined;
 }
 
 const userSpaceHint =

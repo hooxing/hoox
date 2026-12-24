@@ -439,8 +439,8 @@ type Schema_df673f26b7dd7456 = {
   requestId: string;
   data: Schema_c8b777ee478ed0b2 | Schema_e08753920d5e9fdf;
 };
-type Schema_7b49bfe154a2212f = {
-  items: Array<Schema_b2c60b10fb9f1bcf>;
+type Schema_1fba6a805ba76246 = {
+  items: Array<Schema_77dd67772f259425>;
   nextCursor?: string;
   contentAccess: boolean;
   qualityCoverage?: { judged: number; unjudged: number };
@@ -468,15 +468,15 @@ type Schema_c015bee356b165d0 = {
     | "failed";
   screeningMetric?: "incomplete" | "constraint_violation" | "fact_conflict" | "better_path";
 };
-type Schema_3bf490c1e8d9a6ad = {
-  run: Schema_78e7e2e5571cdf43;
+type Schema_1e816db938905ec2 = {
+  run: Schema_b00817dee1f5ce29;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
   auditId?: string;
 };
-type Schema_6266fc1c510292ff = {
-  run: Schema_78e7e2e5571cdf43;
+type Schema_961a3e80411f840b = {
+  run: Schema_b00817dee1f5ce29;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
@@ -888,7 +888,7 @@ type Schema_e08753920d5e9fdf = {
   contentAccess: false;
   events: Array<Schema_0e66f5c797807cb0>;
 };
-type Schema_b2c60b10fb9f1bcf = {
+type Schema_77dd67772f259425 = {
   tenantId: string;
   runId: string;
   threadId: string;
@@ -896,6 +896,8 @@ type Schema_b2c60b10fb9f1bcf = {
   userInput?: string;
   userEmail?: string;
   userDisplayName?: string;
+  conversationCreatorEmail?: string;
+  conversationCreatorDisplayName?: string;
   agentDisplayName?: string;
   status: string;
   createdAt: string;
@@ -943,7 +945,7 @@ type Schema_f7d87fb509cb200d =
   | "external_service_failure"
   | "persistent_external_failure"
   | "business_rule_violation";
-type Schema_78e7e2e5571cdf43 = {
+type Schema_b00817dee1f5ce29 = {
   tenantId: string;
   runId: string;
   threadId: string;
@@ -951,6 +953,8 @@ type Schema_78e7e2e5571cdf43 = {
   userInput?: string;
   userEmail?: string;
   userDisplayName?: string;
+  conversationCreatorEmail?: string;
+  conversationCreatorDisplayName?: string;
   agentDisplayName?: string;
   status: string;
   createdAt: string;
@@ -1823,21 +1827,21 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_c015bee356b165d0;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_7b49bfe154a2212f };
+    response: { version: "v1"; requestId: string; data: Schema_1fba6a805ba76246 };
   };
   getRun: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_3bf490c1e8d9a6ad };
+    response: { version: "v1"; requestId: string; data: Schema_1e816db938905ec2 };
   };
   getRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_6266fc1c510292ff };
+    response: { version: "v1"; requestId: string; data: Schema_961a3e80411f840b };
   };
   getRunTrajectory: {
     path: { tenantId: string; runId: string };
@@ -1865,21 +1869,21 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_c015bee356b165d0;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_7b49bfe154a2212f };
+    response: { version: "v1"; requestId: string; data: Schema_1fba6a805ba76246 };
   };
   getUserAppRun: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_3bf490c1e8d9a6ad };
+    response: { version: "v1"; requestId: string; data: Schema_1e816db938905ec2 };
   };
   getUserAppRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_6266fc1c510292ff };
+    response: { version: "v1"; requestId: string; data: Schema_961a3e80411f840b };
   };
   getUserAppRunTrajectory: {
     path: { tenantId: string; runId: string };

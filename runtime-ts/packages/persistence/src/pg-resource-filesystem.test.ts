@@ -59,6 +59,7 @@ class ScriptedHistoryLibraryClient {
           {
             thread_id: "thread-contract",
             directory_name: "采购合同审查",
+            task_name: "采购合同审查",
             directory_timestamp: "2026-08-07T07:00:00.000Z",
             last_file_at: "2026-08-07T08:00:00.000Z",
             file_count: "2",
@@ -66,6 +67,7 @@ class ScriptedHistoryLibraryClient {
           {
             thread_id: "thread-older",
             directory_name: "旧任务",
+            task_name: "旧任务",
             directory_timestamp: "2026-08-06T07:00:00.000Z",
             last_file_at: "2026-08-06T08:00:00.000Z",
             file_count: "1",
@@ -90,6 +92,7 @@ function historyFileRow(blobPurpose: "resource" | "workspace") {
   return {
     thread_id: "thread-contract",
     directory_name: "采购合同审查",
+    task_name: "采购合同审查",
     directory_entry_name: "采购合同.docx",
     last_attached_at: "2026-08-07T08:00:00.000Z",
     resource_id: "resource-contract",

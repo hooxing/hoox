@@ -14,7 +14,7 @@ import {
 import { apiErrorCopy, type HistoryFile, type HistoryFilePage, type RuntimeApi } from "./api.js";
 import { downloadResolvedUrl } from "./download.js";
 import { MAX_ATTACHMENTS_PER_INPUT } from "@hoox/protocol/upload-limits";
-import { formatArtifactSize, formatArtifactType } from "./workspace-view.js";
+import { formatArtifactSize, formatArtifactType, formatDateTime } from "./workspace-view.js";
 
 export type CloudDriveApi = Pick<RuntimeApi, "listHistoryFiles" | "downloadHistoryFile">;
 
@@ -508,6 +508,10 @@ export function CloudDrivePanel({
                                 <small>
                                   {formatArtifactType(file.mediaType, file.entryName, t)} ·{" "}
                                   {formatArtifactSize(file.sizeBytes, locale)}
+                                  {" · "}
+                                  <time dateTime={file.attachedAt}>
+                                    {formatDateTime(file.attachedAt, locale)}
+                                  </time>
                                 </small>
                               </span>
                               <button
@@ -762,6 +766,10 @@ function CloudDriveSearchResults({
                                 <small>
                                   {formatArtifactType(file.mediaType, file.entryName, t)} ·{" "}
                                   {formatArtifactSize(file.sizeBytes, locale)}
+                                  {" · "}
+                                  <time dateTime={file.attachedAt}>
+                                    {formatDateTime(file.attachedAt, locale)}
+                                  </time>
                                 </small>
                               </span>
                               <button

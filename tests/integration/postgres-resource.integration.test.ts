@@ -542,6 +542,30 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
         fileCount: 1,
       }),
     ]);
+    // 用户改名后云盘展示与搜索跟随新标题，Agent 可见的目录名保持不变。
+    const renamedTitle = `窗口学习材料_${unique}`;
+    await admin.query(
+      `UPDATE "${schema}".threads
+          SET title=$3,title_source='user',title_generated_at=clock_timestamp(),
+              title_generation_version=title_generation_version+1
+        WHERE tenant_id=$1 AND id=$2`,
+      [tenantA.scope.tenantId, tenantA.threadId, renamedTitle],
+    );
+    const page = await filesystem.listTaskPage({
+      tenantId: tenantA.scope.tenantId,
+      query: renamedTitle,
+      limit: 10,
+    });
+    expect(page?.items).toEqual([
+      expect.objectContaining({
+        name: renamedTitle,
+        files: [expect.objectContaining({ taskName: renamedTitle, entryName })],
+      }),
+    ]);
+    await expect(
+      filesystem.listRecentDirectories({ tenantId: tenantA.scope.tenantId }),
+    ).resolves.toEqual([expect.objectContaining({ name: directoryName })]);
+
     const files = await filesystem.listThreadFiles({
       tenantId: tenantA.scope.tenantId,
       threadId: tenantA.threadId,

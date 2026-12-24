@@ -3,6 +3,7 @@ import { Component, type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { remarkCjkEmphasis } from "@hoox/chat-ui/markdown";
 import type { FilePreviewKind } from "@hoox/protocol/file-references";
 import { prepareOfficePreview } from "./file-preview-office.js";
 
@@ -217,7 +218,7 @@ export async function renderPreview(
         reactRoot.render(
           <MarkdownBoundary onError={reject}>
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={[remarkGfm, remarkCjkEmphasis]}
               skipHtml
               components={{
                 img: ({ alt }) => (

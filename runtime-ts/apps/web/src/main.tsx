@@ -2575,6 +2575,10 @@ export function AuthenticatedWorkspace({
               ? {}
               : { initialThreadId: state.selectedThreadId })}
             onClose={() => setAutomationCenterOpen(false)}
+            onOpenThread={(threadId) => {
+              setAutomationCenterOpen(false);
+              selectThread(threadId);
+            }}
           />
         )}
         {personalizationEnabled && personalizationOpen && personalizationApi !== undefined && (

@@ -130,6 +130,8 @@ export const en = {
   scheduledTaskNameExample: "e.g. Daily project summary",
   targetTask: "Task",
   scheduledTaskOption: "{1} · {2}",
+  scheduledTaskTarget: "Runs in: {1}",
+  openScheduledTaskTarget: "Open results",
   scheduledTaskEnabled: "Scheduled",
   chooseOption: "Select an option",
   scheduledTaskInstructions: "Instructions",

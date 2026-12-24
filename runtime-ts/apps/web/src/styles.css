@@ -293,13 +293,13 @@
   --shadow-drawer: 8px 0 28px rgba(0, 0, 0, 0.58);
 
   --border-dialog: var(--border-default);
-  --border-field: var(--border-default);
+  --border-field: var(--border-strong);
   --border-card: var(--border-subtle);
   --border-card-subtle: var(--border-subtle);
   --border-divider-soft: var(--border-subtle);
   --border-control-muted: var(--border-default);
   --border-search-box: var(--border-default);
-  --border-select-soft: var(--border-default);
+  --border-select-soft: var(--border-strong);
   --border-table-cell: var(--border-subtle);
 
   --text-heading: #f2f5f3;
@@ -434,7 +434,7 @@
   --timeline-node-done: var(--text-tertiary);
   --timeline-node-done-hover: var(--text-secondary);
   --timeline-label: var(--text-secondary);
-  --timeline-chevron: var(--text-tertiary);
+  --timeline-chevron: #c8d0da;
   --timeline-ticker-text: var(--text-secondary);
   --timeline-drawer-bg: #1b1f24;
   --timeline-drawer-border: #303640;
@@ -4439,9 +4439,10 @@ small {
 .account-menu-appearance-row {
   display: flex;
   min-height: 40px;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 4px 8px;
 }
 .account-menu-appearance-label {

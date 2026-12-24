@@ -165,6 +165,7 @@ curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
 | `message.delta` | `agent_event` | `delta`（UTF-8 增量文本） | 唯一直接拼装并展示给终端用户的回复正文 |
 | `message.completed` | `agent_event` | `stopReason`（`stop` / `length` / `toolUse`） | 标记当前回复段落结束；后续再收到 `message.delta` 时先分段 |
 | `thinking.started` / `thinking.delta` / `thinking.completed` | `agent_event` | `thinking.delta` 含 `delta` | 模型思维链；默认忽略或单独折叠，不拼入正文 |
+| `activity.preparing` | `agent_event` | `action`：`search`、`read`、`create`、`write`、`edit`、`deliver`、`command` 或 `other` | 模型开始组织工具调用时更新状态提示 |
 | `tool.started` / `tool.updated` / `tool.completed` | `agent_event` | `callId`、`name`；`started` 可含 `presentation`、`parentCallId`；`completed` 含 `isError`、可选 `failure`（`{ code, message }`） | 展示工具执行状态或进度 |
 | `requires_action` | `run_waiting` | `threadId`、`runId`、`callId`、`toolName`、`arguments`、`deadline`、`question`、`checkpointId` | 客户端工具调用指令；校验授权执行后回传 `/tool-results` |
 | `run_waiting` | `run_waiting` | `question`、`checkpointId` | 普通等待状态，**不是**客户端工具调用指令 |

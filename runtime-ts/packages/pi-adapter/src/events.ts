@@ -34,6 +34,12 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
           return { type: "thinking.delta", delta: event.assistantMessageEvent.delta };
         case "thinking_end":
           return { type: "thinking.completed" };
+        case "toolcall_start": {
+          // 大段工具参数生成期间没有其他事件；只提示类别。
+          const block =
+            event.assistantMessageEvent.partial.content[event.assistantMessageEvent.contentIndex];
+          return block?.type === "toolCall" ? preparingEvent(block.name) : undefined;
+        }
         case "text_delta":
           return { type: "message.delta", delta: event.assistantMessageEvent.delta };
         default:
@@ -173,6 +179,17 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
     default:
       return undefined;
   }
+}
+
+function preparingEvent(name: string): RuntimeAgentEvent | undefined {
+  // 折叠过程本身不展示给用户。
+  if (name === "collapse_process_for_final_answer" || name === "begin_final_answer") {
+    return undefined;
+  }
+  const action = name.startsWith("web_")
+    ? "search"
+    : (projectToolPresentation(name, undefined)?.action ?? "other");
+  return { type: "activity.preparing", action };
 }
 
 /** 两种模式共用白名单投影；禁止把程序、命令、消息正文和完整参数放入公开事件。 */

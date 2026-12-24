@@ -107,6 +107,8 @@ type BatchRow = {
   input_tokens: number;
   category_counts: Partial<Record<RunScreeningCategory, number>> | null;
   historical_results: boolean;
+  reused_runs: number;
+  reused_finished_at: Date | null;
   group_request: RunScreeningGroupScope | null;
 };
 
@@ -221,6 +223,12 @@ function batchView(row: BatchRow) {
     cancelled: row.cancelled + (row.cancelled_at ? row.queued : 0),
     inputTokens: row.input_tokens,
     historicalResults: row.historical_results,
+    ...(row.reused_finished_at
+      ? {
+          reusedRuns: row.reused_runs,
+          reusedFinishedAt: row.reused_finished_at.toISOString(),
+        }
+      : {}),
     ...(row.category_counts ? { categoryCounts: row.category_counts } : {}),
   } as const;
 }
@@ -250,7 +258,9 @@ const batchProjection = `SELECT batch.*,stats.*,cats.category_counts FROM run_sc
          count(*) FILTER (WHERE COALESCE(frozen.review->>'category',frozen.machine->>'category') NOT IN ('no_issue','insufficient_evidence'))::int AS issues,
          count(*) FILTER (WHERE frozen.state='done' AND frozen.machine ? 'failure')::int AS failed,
          COALESCE(sum(frozen.input_tokens),0)::float8 AS input_tokens,
-         COALESCE(bool_and(item.request_profile IS NOT NULL),true) AS historical_results
+         COALESCE(bool_and(item.request_profile IS NOT NULL),true) AS historical_results,
+         count(*) FILTER (WHERE archived.reused)::int AS reused_runs,
+         max(archived.finished_at) FILTER (WHERE archived.reused) AS reused_finished_at
     ${batchResult}
    WHERE item.tenant_id=batch.tenant_id AND item.batch_id=batch.id
 ) stats CROSS JOIN LATERAL (

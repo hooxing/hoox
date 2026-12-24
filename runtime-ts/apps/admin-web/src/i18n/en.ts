@@ -3671,6 +3671,8 @@ export const en = {
   screeningFileUnavailable: "File unavailable",
   screeningFileUploadFailed: "Upload failed",
   screeningFilePartial: "Content reduced",
+  screeningReusedResults:
+    "Reused {1} existing results without re-judging. Most recent judgment: {2}.",
   screeningHistoricalUnavailable:
     "This batch predates historical snapshots. Values reflect the latest screening for each run.",
   screeningSnapshot: "Batch assessment snapshot",

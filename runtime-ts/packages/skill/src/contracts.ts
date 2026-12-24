@@ -13,6 +13,8 @@ export interface SkillCatalogItem {
   readonly recommendedVersion: string;
   readonly compatibility: string;
   readonly securityStatus: "verified" | "restricted";
+  /** 用户端当前绑定的 Agent 已自带该技能；只给出标记，不暴露 Agent 信息。 */
+  readonly builtIn?: true;
 }
 
 export interface SkillCatalogPage {

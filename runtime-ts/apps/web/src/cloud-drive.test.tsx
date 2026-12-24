@@ -69,6 +69,9 @@ describe("云盘历史文件面板", () => {
     expect(container.textContent).toContain("2026 年 8 月");
     expect(container.textContent).toContain("采购合同审查");
     expect(container.textContent).toContain("采购合同.docx");
+    // 点文件名与下载按钮一样，不能点了没反应。
+    await act(async () => container.querySelector<HTMLButtonElement>(".cloud-file-name")?.click());
+    expect(api.downloadHistoryFile).toHaveBeenCalledWith(file);
     const add = container.querySelector<HTMLButtonElement>(
       '[aria-label="加入当前输入 采购合同.docx"]',
     );

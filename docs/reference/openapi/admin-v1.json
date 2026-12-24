@@ -6962,7 +6962,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
+                      "$ref": "#/components/schemas/Schema_4fc6bc28c875b8f5"
                     }
                   }
                 }
@@ -7028,7 +7028,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
+                      "$ref": "#/components/schemas/Schema_4fc6bc28c875b8f5"
                     }
                   }
                 }
@@ -7200,7 +7200,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
+                      "$ref": "#/components/schemas/Schema_4fc6bc28c875b8f5"
                     }
                   }
                 }
@@ -7266,7 +7266,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
+                      "$ref": "#/components/schemas/Schema_4fc6bc28c875b8f5"
                     }
                   }
                 }
@@ -7380,7 +7380,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_ddd081aeb41ce9f2"
+                      "$ref": "#/components/schemas/Schema_4fc6bc28c875b8f5"
                     }
                   }
                 }
@@ -16779,7 +16779,7 @@
           }
         }
       },
-      "Schema_ddd081aeb41ce9f2": {
+      "Schema_4fc6bc28c875b8f5": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -16858,6 +16858,15 @@
           },
           "historicalResults": {
             "type": "boolean"
+          },
+          "reusedRuns": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reusedFinishedAt": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$",
+            "format": "hoox-iso-utc-timestamp-v1",
+            "type": "string"
           },
           "categoryCounts": {
             "$ref": "#/components/schemas/Schema_e3d479ab34706f61"

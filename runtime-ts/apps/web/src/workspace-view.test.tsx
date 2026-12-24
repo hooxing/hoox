@@ -1055,7 +1055,7 @@ describe("工作台展示组件", () => {
     ];
     const html = renderToStaticMarkup(<RunTimeline run={running} events={events} />);
 
-    expect(html).toContain("正在搜索网页");
+    expect(html).toContain("正在联网查找");
     expect(html).toContain("已运行");
     expect(html).not.toContain("run-progress-track");
     expect(html).not.toContain("call-private");

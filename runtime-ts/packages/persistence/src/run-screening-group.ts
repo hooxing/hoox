@@ -70,6 +70,10 @@ export function screeningGroupView(
         (categoryCounts[category as RunScreeningCategory] ?? 0) + (value ?? 0);
   const has = (status: RunScreeningBatch["status"]) =>
     batches.some((batch) => batch.status === status);
+  const reusedFinishedAt = batches
+    .flatMap((batch) => batch.reusedFinishedAt ?? [])
+    .sort()
+    .at(-1);
   return {
     id: groupId,
     createdAt: batches.map((batch) => batch.createdAt).sort()[0] as string,
@@ -88,6 +92,9 @@ export function screeningGroupView(
     cancelled: sum((batch) => batch.cancelled),
     inputTokens: sum((batch) => batch.inputTokens),
     historicalResults: batches.every((batch) => batch.historicalResults !== false),
+    ...(reusedFinishedAt
+      ? { reusedRuns: sum((batch) => batch.reusedRuns ?? 0), reusedFinishedAt }
+      : {}),
     categoryCounts,
     spaces: batches.map((batch) => ({
       tenantId: batch.tenantId,

@@ -193,13 +193,13 @@ test("切换会话清除上一会话的文件活动和快速恢复占位", async
   const { unexpected } = await mockWorkspace(page);
   await page.getByRole("button", { name: runningThread.title, exact: true }).click();
   await expect(page).toHaveURL(/\/app\/threads\/thread_running$/u);
-  await expect(page.locator(".run-progress-primary").getByText("正在生成文件")).toBeVisible();
+  await expect(page.locator(".run-progress-primary").getByText("正在编写内容")).toBeVisible();
   await page.getByRole("button", { name: cleanThread.title, exact: true }).click();
   await expect(page).toHaveURL(/\/app\/threads\/thread_clean$/u);
   await expect(page.getByRole("heading", { name: cleanThread.title })).toBeVisible();
   await expect(page.getByText("从一个明确的目标开始")).toHaveCount(0);
   await expect(page.locator(".conversation-empty")).toHaveCount(0);
-  await expect(page.getByText("正在生成文件")).toHaveCount(0);
+  await expect(page.getByText("正在编写内容")).toHaveCount(0);
   await expect(page.getByText("正在恢复最新运行…")).toHaveCount(0);
   await capture(page, "02-switch-thread-clean");
   await page.reload();

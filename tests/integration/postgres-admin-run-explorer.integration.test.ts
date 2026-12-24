@@ -581,7 +581,8 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       ).toEqual([]);
       const selected = { ...scope, runIds: ["run_a1"] };
       const reused = await screening.launch("user_admin", selected, "reuse-decision-test");
-      expect(reused).toMatchObject({ processed: 1, inputTokens: 123 });
+      expect(reused).toMatchObject({ processed: 1, inputTokens: 123, reusedRuns: 1 });
+      expect(reused.reusedFinishedAt).toBeDefined();
       const { runIds: _runIds, ...window } = selected;
       await expect(
         screening.launch("user_admin", { ...window, refresh: true }, "invalid-refresh-test"),
@@ -953,6 +954,23 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           WHERE query_summary->>'reason' IN ('run_screening','run_screening_results') ORDER BY 1`,
       );
       expect(audited.rows.map((row) => row.tenant_id)).toEqual(["tenant_a", "tenant_b"]);
+
+      // 相同范围再次发起全部复用，组视图汇总各空间的条数和时间。
+      expect(
+        await screening.launchGroup(
+          "user_admin",
+          {
+            ...window,
+            confirmation: (await screening.previewGroup("user_admin", window)).confirmation,
+          },
+          "group-reuse-key",
+        ),
+      ).toMatchObject({
+        status: "completed",
+        reusedRuns: 3,
+        reusedFinishedAt: expect.any(String),
+      });
+      expect(decide).toHaveBeenCalledTimes(3);
 
       // 取消停止两个空间的领取。
       const next = { ...window, limit: 3 };

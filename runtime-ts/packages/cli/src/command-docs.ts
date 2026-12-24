@@ -216,6 +216,7 @@ export const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "eval case": {
     summary: "读取一条用例的回复与断言结果",
+    fields: "有正文权限时，模型评分的理由在对应的 data.assertions[].reason。",
     next: "hoox eval trace 取完整轨迹。",
   },
   "eval trace": {

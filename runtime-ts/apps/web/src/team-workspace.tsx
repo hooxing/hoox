@@ -1194,6 +1194,7 @@ export function TeamManagementDialog({
   const [knownLinkUrls, setKnownLinkUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [copiedId, setCopiedId] = useState<string>();
   const [error, setError] = useState<Message>();
+  const [preferenceConflict, setPreferenceConflict] = useState(false);
   const [notice, setNotice] = useState<Message & { readonly role?: TeamMember["role"] }>();
   const [loading, setLoading] = useState(true);
   const [personalization, setPersonalization] = useState<TeamPersonalization>();
@@ -1321,15 +1322,32 @@ export function TeamManagementDialog({
       });
       setPersonalization(value);
       setPersonalizationContent(value.content);
+      setPreferenceConflict(false);
       setNotice(message("teamPreferencesSaved"));
     } catch (reason) {
+      const conflicted = reason instanceof ApiError && reason.status === 409;
+      setPreferenceConflict(conflicted);
       setError(
-        reason instanceof ApiError && reason.status === 409
+        conflicted
           ? message("teamPreferencesConflict")
           : teamErrorMessage(reason, message("saveTeamPreferencesError")),
       );
     } finally {
       setSavingPersonalization(false);
+    }
+  };
+
+  // 只在用户明确要求时用服务端内容覆盖当前输入。
+  const reloadPersonalization = async () => {
+    try {
+      const value = await api.getTeamPersonalization?.(team.id);
+      if (value === undefined) return;
+      setPersonalization(value);
+      setPersonalizationContent(value.content);
+      setPreferenceConflict(false);
+      setError(undefined);
+    } catch (reason) {
+      setError(teamErrorMessage(reason, message("loadTeamDetailsError")));
     }
   };
 
@@ -1802,6 +1820,15 @@ export function TeamManagementDialog({
                       PERSONALIZATION_MAX_CHARACTERS,
                     )}
                   </small>
+                  {preferenceConflict && (
+                    <button
+                      type="button"
+                      className="team-btn"
+                      onClick={() => void reloadPersonalization()}
+                    >
+                      {t("personalizationReload")}
+                    </button>
+                  )}
                   {personalization?.canEdit ? (
                     <button
                       type="button"

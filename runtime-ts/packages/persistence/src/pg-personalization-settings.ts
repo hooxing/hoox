@@ -130,27 +130,31 @@ export class PgPersonalizationSettingsRepository
     try {
       return await withTenantTransaction(this.runtimePool, input.scope, async (client) => {
         await requirePersonalization(client);
+        // 首次写入与改写分开：INSERT…ON CONFLICT 在版本条件不满足插入时不会走到更新分支。
         const result = await client.query<PersonalRow>(
-          `INSERT INTO user_personalization_settings(
-             user_id,content,apply_to_team_tasks,version,updated_at
-           )
-           SELECT $2,$3,$4,1,clock_timestamp()
-             FROM tenants tenant
-            WHERE tenant.id=$1 AND tenant.kind='personal' AND tenant.owner_user_id=$2
-              AND $5::bigint=0
-           ON CONFLICT(user_id) DO UPDATE SET
-             content=EXCLUDED.content,
-             apply_to_team_tasks=EXCLUDED.apply_to_team_tasks,
-             version=user_personalization_settings.version+1,
-             updated_at=clock_timestamp()
-           WHERE user_personalization_settings.version=$5::bigint
-           RETURNING content,apply_to_team_tasks,version::text,updated_at`,
+          input.expectedVersion === 0
+            ? `INSERT INTO user_personalization_settings(
+                 user_id,content,apply_to_team_tasks,version,updated_at
+               )
+               SELECT $2,$3,$4,1,clock_timestamp()
+                 FROM tenants tenant
+                WHERE tenant.id=$1 AND tenant.kind='personal' AND tenant.owner_user_id=$2
+               ON CONFLICT(user_id) DO NOTHING
+               RETURNING content,apply_to_team_tasks,version::text,updated_at`
+            : `UPDATE user_personalization_settings setting SET
+                 content=$3,apply_to_team_tasks=$4,version=setting.version+1,
+                 updated_at=clock_timestamp()
+               FROM tenants tenant
+               WHERE tenant.id=$1 AND tenant.kind='personal' AND tenant.owner_user_id=$2
+                 AND setting.user_id=$2 AND setting.version=$5::bigint
+               RETURNING setting.content,setting.apply_to_team_tasks,setting.version::text,
+                 setting.updated_at`,
           [
             input.scope.tenantId,
             input.scope.userId,
             content,
             input.applyToTeamTasks,
-            input.expectedVersion,
+            ...(input.expectedVersion === 0 ? [] : [input.expectedVersion]),
           ],
         );
         const row = result.rows[0];
@@ -216,17 +220,23 @@ export class PgPersonalizationSettingsRepository
         if (role === undefined) return { outcome: "not_found" } as const;
         if (role === "member") return { outcome: "not_authorized" } as const;
         const result = await client.query<TeamRow>(
-          `INSERT INTO team_personalization_settings(
-             tenant_id,content,version,updated_by_user_id,updated_at
-           ) VALUES ($1,$3,1,$2,clock_timestamp())
-           ON CONFLICT(tenant_id) DO UPDATE SET
-             content=EXCLUDED.content,
-             version=team_personalization_settings.version+1,
-             updated_by_user_id=EXCLUDED.updated_by_user_id,
-             updated_at=clock_timestamp()
-           WHERE team_personalization_settings.version=$4::bigint
-           RETURNING tenant_id,content,version::text,updated_at,$5::text AS role`,
-          [input.scope.tenantId, input.scope.userId, content, input.expectedVersion, role],
+          input.expectedVersion === 0
+            ? `INSERT INTO team_personalization_settings(
+                 tenant_id,content,version,updated_by_user_id,updated_at
+               ) VALUES ($1,$3,1,$2,clock_timestamp())
+               ON CONFLICT(tenant_id) DO NOTHING
+               RETURNING tenant_id,content,version::text,updated_at,$4::text AS role`
+            : `UPDATE team_personalization_settings SET
+                 content=$3,version=version+1,updated_by_user_id=$2,updated_at=clock_timestamp()
+               WHERE tenant_id=$1 AND version=$5::bigint
+               RETURNING tenant_id,content,version::text,updated_at,$4::text AS role`,
+          [
+            input.scope.tenantId,
+            input.scope.userId,
+            content,
+            role,
+            ...(input.expectedVersion === 0 ? [] : [input.expectedVersion]),
+          ],
         );
         const row = result.rows[0];
         return row === undefined

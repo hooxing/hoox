@@ -302,8 +302,8 @@ function SessionAgentDefinitionsPage({
   const [importResult, setImportResult] = useState<string>();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<
-    "all" | keyof ReturnType<typeof agentStatusLabels>
-  >("all");
+    "active" | keyof ReturnType<typeof agentStatusLabels>
+  >("active");
   const [rebindTargetId, setRebindTargetId] = useState<string>();
   const [rebindBusy, setRebindBusy] = useState(false);
   const [rebindError, setRebindError] = useAdminNotice();
@@ -628,7 +628,8 @@ function SessionAgentDefinitionsPage({
   const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
 
   const counts = {
-    all: items.length,
+    // 缺省视图不含已停用的 Agent，它们在“已停用”筛选里查看。
+    active: items.filter((item) => item.definition.status !== "disabled").length,
     published: items.filter((item) => item.definition.status === "published").length,
     draft: items.filter((item) => item.definition.status === "draft").length,
     disabled: items.filter((item) => item.definition.status === "disabled").length,
@@ -636,7 +637,12 @@ function SessionAgentDefinitionsPage({
   };
   const keyword = search.trim().toLocaleLowerCase();
   const filteredItems = items.filter(({ definition, revision }) => {
-    if (statusFilter !== "all" && definition.status !== statusFilter) return false;
+    if (
+      statusFilter === "active"
+        ? definition.status === "disabled"
+        : definition.status !== statusFilter
+    )
+      return false;
     if (keyword) {
       const creatorName = formatAgentCreator(revision, t);
       const haystack =
@@ -760,7 +766,7 @@ function SessionAgentDefinitionsPage({
               <fieldset className="agent-filter-pills" aria-label={t("statusFilter")}>
                 {(
                   [
-                    ["all", t("all")],
+                    ["active", t("notDisabled")],
                     ["published", t("published")],
                     ["draft", t("draft")],
                     ["disabled", t("disabled")],

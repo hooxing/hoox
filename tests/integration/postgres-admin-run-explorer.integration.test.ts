@@ -261,6 +261,7 @@ beforeAll(async () => {
         "run_screening_decision_snapshots",
         "admin_run_initiator",
         "run_screening_shared_settings",
+        "admin_run_archived_threads",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
@@ -2035,6 +2036,56 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       await administrator.query(
         `DELETE FROM "${schema}".api_end_users WHERE external_id='Directory:B'`,
       );
+    }
+  });
+
+  it("正式运行排除评测来源，已归档对话的运行按需隐藏并提示", async () => {
+    const explorer = service();
+    const before = await explorer.listRuns("user_admin");
+    const screeningStatus =
+      before.items.find((run) => run.runId === "run_b1")?.screening?.status ?? "not_screened";
+    const original = await administrator.query<{ origin: string }>(
+      `SELECT origin FROM "${schema}".runs WHERE tenant_id='tenant_a' AND id='run_a1'`,
+    );
+    const setOrigin = (origin: string | undefined) =>
+      administrator.query(
+        `UPDATE "${schema}".runs SET origin=$1 WHERE tenant_id='tenant_a' AND id='run_a1'`,
+        [origin],
+      );
+    const setThread = (status: "active" | "archived") =>
+      administrator.query(
+        `UPDATE "${schema}".threads SET status=$1 WHERE tenant_id='tenant_b' AND id='thread_1'`,
+        [status],
+      );
+    await setOrigin("evaluation");
+    await setThread("archived");
+    try {
+      const ids = (page: Awaited<ReturnType<typeof explorer.listRuns>>) =>
+        page.items.map((run) => run.runId);
+      const hidden = await explorer.listRuns("user_admin", {
+        origin: "formal",
+        excludeArchived: true,
+      });
+      expect(ids(hidden)).toEqual(["run_a2"]);
+      expect(hidden.archivedHidden).toBe(true);
+      expect(ids(await explorer.listRuns("user_admin", { origin: "formal" }))).toEqual([
+        "run_b1",
+        "run_a2",
+      ]);
+      expect(ids(await explorer.listRuns("user_admin"))).toEqual(["run_b1", "run_a2", "run_a1"]);
+      // 其他条件排除掉归档记录时不提示。
+      expect(
+        (await explorer.listRuns("user_admin", { tenantId: "tenant_a", excludeArchived: true }))
+          .archivedHidden,
+      ).toBeUndefined();
+      // 按筛查条件查询时，存在性判断同样需要本次事务的审计范围。
+      expect(
+        (await explorer.listRuns("user_admin", { screeningStatus, excludeArchived: true }))
+          .archivedHidden,
+      ).toBe(true);
+    } finally {
+      await setOrigin(original.rows[0]?.origin);
+      await setThread("active");
     }
   });
 

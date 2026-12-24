@@ -197,7 +197,9 @@ export function listRuns(filters: Record<string, unknown>) {
     .filter(
       (run) =>
         (!filters.status || run.status === filters.status) &&
-        (!filters.origin || run.origin === filters.origin) &&
+        (!filters.origin ||
+          run.origin === filters.origin ||
+          (filters.origin === "formal" && (run.origin === "normal" || run.origin === "api"))) &&
         (!filters.agentDefinitionId || run.agentDefinitionId === filters.agentDefinitionId) &&
         (!filters.agentRevisionId || run.agentRevisionId === filters.agentRevisionId) &&
         (!filters.screeningStatus || run.screening.status === filters.screeningStatus) &&

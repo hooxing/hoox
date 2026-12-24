@@ -402,11 +402,23 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
+    const pill = (label: string) => {
+      const match = [...view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")].find(
+        (item) => item.querySelector("span")?.textContent === label,
+      );
+      if (!match) throw new Error(`缺少筛选按钮：${label}`);
+      return match;
+    };
+    // 缺省不列出已停用的 Agent，切到“已停用”筛选后可见。
+    expect(view.querySelector("tbody")?.textContent).not.toContain("已停用助手");
+    expect(pill("未停用").textContent).toBe("未停用2");
+    act(() => pill("已停用").click());
     const disabledRow = [...view.querySelectorAll("tbody tr")].find((row) =>
       row.textContent?.includes("已停用助手"),
     );
     expect(disabledRow?.textContent).toContain("已停用，无法绑定");
     expect(disabledRow?.textContent).not.toContain("发布后可绑定");
+    act(() => pill("未停用").click());
     expect(view.textContent).toContain("用户端使用");
     expect(view.textContent).toContain("查看详情");
     expect(view.textContent).toContain("新版助手");
@@ -417,19 +429,11 @@ describe("后台 Agent 管理", () => {
     expect(view.textContent).not.toContain("发布门槛状态");
     expect(view.textContent).not.toContain("回复语言");
 
-    const draftPill = Array.from(
-      view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill"),
-    ).find((item) => item.textContent?.includes("草稿"));
-    if (!draftPill) throw new Error("缺少草稿筛选按钮");
-    act(() => draftPill.click());
+    act(() => pill("草稿").click());
     expect(view.textContent).toContain("草稿专员");
     expect(view.textContent).not.toContain("新版助手");
 
-    const allPill = Array.from(view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")).find(
-      (item) => item.textContent?.includes("全部"),
-    );
-    if (!allPill) throw new Error("缺少全部筛选按钮");
-    act(() => allPill.click());
+    act(() => pill("未停用").click());
     const searchInput = view.querySelector<HTMLInputElement>('input[aria-label="搜索 Agent"]');
     if (!searchInput) throw new Error("缺少搜索框");
     enter(searchInput, "新版助手");

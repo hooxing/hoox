@@ -440,20 +440,22 @@ type Schema_df673f26b7dd7456 = {
   requestId: string;
   data: Schema_c8b777ee478ed0b2 | Schema_e08753920d5e9fdf;
 };
-type Schema_1fba6a805ba76246 = {
+type Schema_673ee259445f3423 = {
   items: Array<Schema_77dd67772f259425>;
   nextCursor?: string;
   contentAccess: boolean;
+  archivedHidden?: boolean;
   qualityCoverage?: { judged: number; unjudged: number };
 };
-type Schema_c015bee356b165d0 = {
+type Schema_44ea740aba1b98c6 = {
   tenantId?: string;
   status?: "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
   createdFrom?: string;
   createdTo?: string;
   agentDefinitionId?: string;
   agentRevisionId?: string;
-  origin?: "normal" | "playground" | "evaluation" | "api";
+  origin?: "normal" | "playground" | "evaluation" | "api" | "formal";
+  excludeArchived?: boolean;
   search?: string;
   cursor?: string;
   limit?: number;
@@ -1829,9 +1831,9 @@ export interface Operations {
   listRuns: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_c015bee356b165d0;
+    body: Schema_44ea740aba1b98c6;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_1fba6a805ba76246 };
+    response: { version: "v1"; requestId: string; data: Schema_673ee259445f3423 };
   };
   getRun: {
     path: { tenantId: string; runId: string };
@@ -1871,9 +1873,9 @@ export interface Operations {
   listUserAppRuns: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_c015bee356b165d0;
+    body: Schema_44ea740aba1b98c6;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_1fba6a805ba76246 };
+    response: { version: "v1"; requestId: string; data: Schema_673ee259445f3423 };
   };
   getUserAppRun: {
     path: { tenantId: string; runId: string };

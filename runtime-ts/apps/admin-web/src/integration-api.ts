@@ -132,6 +132,8 @@ export interface IntegrationTenantDto {
   readonly displayName: string;
   readonly kind: "personal" | "team";
   readonly isDefault: boolean;
+  readonly ownerName?: string;
+  readonly apiUserId?: string;
 }
 
 export const integrationApi = new IntegrationApi();

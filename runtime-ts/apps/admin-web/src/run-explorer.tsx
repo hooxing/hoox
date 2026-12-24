@@ -74,6 +74,7 @@ import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
+import { workspaceOptions } from "./workspace-label.js";
 import { adminBasePath } from "./site-route.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
@@ -836,14 +837,6 @@ export function RunExplorerList({
     [tenants],
   );
   const activeTenantId = tenantId.trim() || page?.items[0]?.tenantId || defaultTenantId;
-  // 筛查抽屉里换的空间只作用于筛查与其设置，不改列表的筛选条件。
-  const [pickedScreeningTenantId, setPickedScreeningTenantId] = useState<string>();
-  const screeningTenantId = pickedScreeningTenantId ?? activeTenantId;
-  const screeningWorkspaceName = useMemo(() => {
-    const matched = tenants.find((item) => item.tenantId === screeningTenantId);
-    return matched ? readableTenantLabel(matched, t) : undefined;
-  }, [screeningTenantId, t, tenants]);
-
   useEffect(() => {
     let active = true;
     if (typeof agentApi?.listAgentDefinitions !== "function") return;
@@ -1534,16 +1527,11 @@ export function RunExplorerList({
         <>
           <RunScreeningLaunchDrawer
             open={launchOpen}
-            tenantId={screeningTenantId}
-            workspaceName={screeningWorkspaceName}
-            workspaces={tenants.map((item) => ({
-              value: item.tenantId,
-              label: readableTenantLabel(item, t),
-            }))}
-            onWorkspaceChange={setPickedScreeningTenantId}
+            workspaces={workspaceOptions(tenants, t)}
             api={screeningApi}
             agentOptions={agentOptions}
             prefill={{
+              ...(tenantId.trim() ? { tenantId: tenantId.trim() } : {}),
               ...(agentDefinitionId ? { agentDefinitionId } : {}),
               ...(origin === "normal" || origin === "api" ? { origin } : {}),
               ...(timePreset !== "all" ? { timePreset } : {}),
@@ -1553,17 +1541,15 @@ export function RunExplorerList({
               setLaunchOpen(false);
               setSettingsOpen(true);
             }}
-            onLaunched={(batch) => {
+            onLaunched={(group) => {
               setScreeningNotice(t("screeningLaunchedNotice"));
-              if (onOpenBatch) onOpenBatch(batch.tenantId, batch.id);
+              if (onOpenGroup) onOpenGroup(group.id);
               else void load(filters, false);
             }}
           />
 
           <RunScreeningSettingsDrawer
             open={settingsOpen}
-            tenantId={screeningTenantId}
-            workspaceName={screeningWorkspaceName}
             api={screeningApi}
             agentOptions={agentOptions}
             onClose={() => setSettingsOpen(false)}

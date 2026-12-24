@@ -1152,6 +1152,71 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
       ),
     );
     expect(after).toEqual(before);
+
+    // 停用后的新 Run 不再带上该技能，显式调用也被拒绝。
+    const nextRunId = `skill-run-disabled-${unique}`;
+    await withTenantTransaction(runtime, scopeB, (client) =>
+      createRunSkillSnapshot(client, {
+        tenantId: scopeB.tenantId,
+        runId: nextRunId,
+        userId: scopeB.userId,
+      }),
+    );
+    const next = await withTenantTransaction(runtime, scopeB, (client) =>
+      readRunSkillSnapshotForExecution(client, scopeB.tenantId, nextRunId),
+    );
+    expect(next.skills.items.map((item) => item.invocationName)).not.toContain("shared-name");
+    await expect(
+      withTenantTransaction(runtime, scopeB, (client) =>
+        createRunSkillSnapshot(client, {
+          tenantId: scopeB.tenantId,
+          runId: `skill-run-disabled-explicit-${unique}`,
+          userId: scopeB.userId,
+          explicitInvocation: { invocationName: "shared-name", args: "" },
+        }),
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("目录只标记用户端绑定 Agent 自带的技能，换绑后随之变化", async () => {
+    for (const [agent, skillId] of [
+      ["agent_bundle_review", "skill_review"],
+      ["agent_bundle_deploy", "skill_deploy"],
+    ] as const) {
+      await admin.query(
+        `INSERT INTO "${schema}".agent_definitions(id,status,generation)
+         VALUES($1,'published',1)`,
+        [agent],
+      );
+      await admin.query(
+        `INSERT INTO "${schema}".agent_revisions(id,definition_id,revision,status,content,content_digest,created_by)
+         VALUES($1,$2,1,'published',$3::jsonb,$4,'user_operator')`,
+        [
+          `rev_${agent}`,
+          agent,
+          JSON.stringify({ displayName: agent, skillVersions: [{ skillId, version: "1.0.0" }] }),
+          "a".repeat(64),
+        ],
+      );
+      await admin.query(
+        `UPDATE "${schema}".agent_definitions SET current_revision_id=$1 WHERE id=$2`,
+        [`rev_${agent}`, agent],
+      );
+    }
+    const builtIn = async (agent: string) => {
+      await admin.query(
+        `UPDATE "${schema}".user_app_settings SET enabled=true,agent_definition_id=$1`,
+        [agent],
+      );
+      const page = await repository.listCatalog({
+        context: scopeA,
+        normalizedQuery: "",
+        limit: 100,
+      });
+      return page.items.filter((item) => item.builtIn).map((item) => item.canonicalKey);
+    };
+    expect(await builtIn("agent_bundle_review")).toEqual(["code-review"]);
+    expect(await builtIn("agent_bundle_deploy")).toEqual(["deploy"]);
   });
 
   it("团队 Owner 启用 Skill 后，新 Run 快照包含团队的精确安装版本", async () => {

@@ -407,6 +407,8 @@ export const zhCN = {
   skillInvocationName: "{1}调用名称",
   notInstalled: "未安装",
   availableToTeam: "团队可用",
+  builtInSkill: "已内置",
+  builtInSkillReady: "已内置，可直接使用",
   installing: "安装中",
   install: "安装",
   disable: "停用",

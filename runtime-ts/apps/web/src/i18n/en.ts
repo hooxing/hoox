@@ -437,6 +437,8 @@ export const en = {
   skillInvocationName: "{1} Skill command",
   notInstalled: "Not installed",
   availableToTeam: "Available to the team",
+  builtInSkill: "Built in",
+  builtInSkillReady: "Built in and ready to use",
   installing: "Installing",
   install: "Install",
   disable: "Disable",

@@ -504,7 +504,20 @@ export function CloudDrivePanel({
                             <li key={historyFileKey(file)}>
                               <FileTypeIcon name={file.entryName} mediaType={file.mediaType} />
                               <span className="cloud-file-meta">
-                                <strong title={file.entryName}>{file.entryName}</strong>
+                                <strong>
+                                  <button
+                                    type="button"
+                                    className="cloud-file-name"
+                                    title={t("downloadNamedFile", file.entryName)}
+                                    onClick={() =>
+                                      void downloadResolvedUrl(() =>
+                                        api.downloadHistoryFile(file),
+                                      ).catch(() => setError(message("downloadHistoryFileError")))
+                                    }
+                                  >
+                                    {file.entryName}
+                                  </button>
+                                </strong>
                                 <small>
                                   {formatArtifactType(file.mediaType, file.entryName, t)} ·{" "}
                                   {formatArtifactSize(file.sizeBytes, locale)}
@@ -762,7 +775,24 @@ function CloudDriveSearchResults({
                             <li key={`${source.id}:${historyFileKey(file)}`}>
                               <FileTypeIcon name={file.entryName} mediaType={file.mediaType} />
                               <span className="cloud-file-meta">
-                                <strong title={file.entryName}>{file.entryName}</strong>
+                                <strong>
+                                  <button
+                                    type="button"
+                                    className="cloud-file-name"
+                                    title={t(
+                                      "downloadWorkspaceFile",
+                                      searchSourceName(source, t),
+                                      file.entryName,
+                                    )}
+                                    onClick={() =>
+                                      void downloadResolvedUrl(() =>
+                                        source.api.downloadHistoryFile(file),
+                                      )
+                                    }
+                                  >
+                                    {file.entryName}
+                                  </button>
+                                </strong>
                                 <small>
                                   {formatArtifactType(file.mediaType, file.entryName, t)} ·{" "}
                                   {formatArtifactSize(file.sizeBytes, locale)}

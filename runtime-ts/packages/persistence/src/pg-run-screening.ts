@@ -271,8 +271,8 @@ const matchRuns = `FROM admin_run_screening_terminal_runs run
     AND ($7::text[] IS NULL OR run.run_id=ANY($7))`;
 const decisionMaxRetries = 3;
 const sharedCredentialBinding = "run-screening:platform";
-/** 单批上限来自一次发起在同一事务内固定全部记录和取证设置。 */
-const batchLimitMessage = `单批最多 ${screeningMaximumBatchSize} 条：一次发起要在同一事务内固定全部记录和取证设置`;
+/** 单批上限来自一次发起在同一事务内固定全部记录和取证设置；报错文案与后台界面一致。 */
+const batchLimitMessage = `单批最多 ${screeningMaximumBatchSize} 条。请缩小时间范围，分几批筛查。`;
 const decisionInitialBackoffMs = 15_000;
 const suspicious = `(run.status='failed' OR feedback.run_id IS NOT NULL OR COALESCE(directory.failed_tool_calls,0)>0 OR COALESCE(directory.error_count,0)>0)`;
 function candidates(cliRunAccess?: CliRunAccess) {
@@ -682,7 +682,7 @@ export class PgRunScreeningRepository {
       );
       const ids = selected.rows.map((row) => row.run_id).sort();
       if (ids.length > screeningMaximumBatchSize)
-        throw new AdminControlServiceError("INVALID_INPUT", "请缩小历史回补时间范围");
+        throw new AdminControlServiceError("INVALID_INPUT", batchLimitMessage);
       if (scope.runIds && scope.runIds.some((id) => !ids.includes(id))) {
         const excludedRuns = await findUnsupportedOriginRuns(
           client,

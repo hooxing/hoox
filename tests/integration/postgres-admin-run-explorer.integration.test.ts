@@ -852,7 +852,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         code: "NOT_AUTHORIZED",
       });
 
-      // 条数边界：1、超过匹配数、超过单批上限。
+      // 条数边界：1、超过匹配数、等于单批上限、超过单批上限。
       expect(await screening.previewGroup("user_admin", { ...window, limit: 1 })).toMatchObject({
         matchedRuns: 3,
         plannedRuns: 1,
@@ -866,11 +866,15 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         matchedRuns: 3,
         plannedRuns: 3,
       });
+      expect(await screening.previewGroup("user_admin", { ...window, limit: 1000 })).toMatchObject({
+        matchedRuns: 3,
+        plannedRuns: 3,
+      });
       await expect(
         screening.previewGroup("user_admin", { ...window, limit: 1001 }),
       ).rejects.toMatchObject({
         code: "INVALID_INPUT",
-        detail: expect.stringContaining("同一事务"),
+        detail: "单批最多 1000 条。请缩小时间范围，分几批筛查。",
       });
       expect(
         await screening.previewGroup("user_admin", { ...window, tenantId: "tenant_a" }),

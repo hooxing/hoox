@@ -113,7 +113,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `user-runs list` 默认不带 `tenantId`（如 `{"limit":20}`），返回所管理 Agent 的全部用户端运行。每位终端用户有自己的个人空间，填开发者自己的空间通常查不到结果，这种情况回执的 `hint` 会说明。后续的 `get`、`content`、`trace` 使用回执里每条运行的 `tenantId` 和 `runId`。`user-screening` 每批只限一个空间，`tenantId` 同样取自该列表。
 
-列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用该租户选定的外发与脱敏设置。授权页和命令回执均会提示所读内容来自终端用户。
+列表可按 Agent、版本和时间筛选。用列表回执里的租户和 Run 标识读取单次运行。每个筛查批次限定一个租户和最多 50 条 Run，并沿用后台的共用外发与脱敏设置。命令行不能读写筛查配置和密钥，也不能发起跨空间筛查。授权页和命令回执均会提示所读内容来自终端用户。
 
 令牌在服务端存为不可逆摘要，每次请求复核创建者当前后台权限。既有配置令牌仍可使用 Agent 配置路由。用 `hoox --help` 查看命令，或用 `hoox eval start --help` 等子命令帮助查看参数和示例。请求字段与响应由 [管理 API OpenAPI](openapi/admin-v1.json) 定义，`--input` 接收 JSON 文件，`--query 字段=值` 传递查询参数，`--json` 输出一行结构化结果。输入或查询参数含未声明的字段时，错误的 `errors` 给出字段路径，并提示相近的字段名或可用字段；固定取值的字段列出可用值。
 
@@ -143,7 +143,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox eval add-cases <suiteId> --input <file>` 接受 JSON 数组或 JSONL，按单次 100 条和请求体大小自动分批。错误路径 `/0/assertions/1` 指数组第一条的第二个断言，`/lines/3/assertions/1` 指 JSONL 第三行的第二个断言。中途失败时错误说明已添加的条数和续传位置。
 
-筛查结果回执的 `methods` 按 `decision`、`rule`、`manual` 统计本页判定方式。预检和发起筛查在匹配数为 `0`、指定了试跑或评测运行，或预检发现未配置 Decision API Key 时给出 `hint`；预检还在 `data.excludedRuns` 列出有权读取但因来源不支持被排除的 Run。
+筛查结果回执的 `methods` 按 `decision`、`rule`、`manual` 统计本页判定方式。预检和发起筛查在匹配数为 `0`、指定了试跑或评测运行，或预检发现没有可用的共用 Decision API 密钥时给出 `hint`；预检还在 `data.excludedRuns` 列出有权读取但因来源不支持被排除的 Run。
 
 个人空间凭据筛查匹配为零时，可放宽时间范围或调整 Agent 筛选。筛查终端用户的对话用 `user-screening`，需要单独授权。
 

@@ -47,9 +47,14 @@ interface HistoryDirectoryRow {
   readonly file_count: string;
 }
 
+interface HistoryTaskRow extends HistoryDirectoryRow {
+  readonly task_name: string;
+}
+
 interface HistoryFileRow extends ResourceFileRow {
   readonly thread_id: string;
   readonly directory_name: string;
+  readonly task_name: string;
   readonly directory_entry_name: string;
   readonly last_attached_at: Date | string;
 }
@@ -300,11 +305,14 @@ export class PgResourceFilesystemCatalog
           await requireTeamTenantRuntime(client, input.tenantId, false);
           await requireCloudDrive(client, false);
           if (!(await isHistoryTenant(client, input.tenantId))) return undefined;
-          const rows = await client.query<HistoryDirectoryRow>(
+          const rows = await client.query<HistoryTaskRow>(
             `SELECT directory.thread_id,directory.directory_name,
+                    ${historyTaskName} AS task_name,
                     directory.directory_timestamp,directory.last_file_at,
                     directory.file_count::text
                FROM thread_history_directories directory
+               JOIN threads thread
+                 ON thread.tenant_id=directory.tenant_id AND thread.id=directory.thread_id
               WHERE directory.tenant_id=$1
                 AND EXISTS (
                   SELECT 1 FROM runs source_run
@@ -324,6 +332,7 @@ export class PgResourceFilesystemCatalog
                 AND (
                   $6 = ''
                   OR position(lower($6) in lower(directory.directory_name)) > 0
+                  OR position(lower($6) in lower(${historyTaskName})) > 0
                   OR EXISTS (
                     SELECT 1
                       FROM thread_history_file_entries matched_entry
@@ -362,6 +371,7 @@ export class PgResourceFilesystemCatalog
                   AND (
                     $3 = ''
                     OR position(lower($3) in lower(directory.directory_name)) > 0
+                    OR position(lower($3) in lower(${historyTaskName})) > 0
                     OR position(lower($3) in lower(entry.directory_entry_name)) > 0
                     OR position(lower($3) in lower(resource.name)) > 0
                   )
@@ -381,6 +391,8 @@ export class PgResourceFilesystemCatalog
               `SELECT EXISTS (
                    SELECT 1
                      FROM thread_history_directories directory
+                     JOIN threads thread
+                       ON thread.tenant_id=directory.tenant_id AND thread.id=directory.thread_id
                     WHERE directory.tenant_id=$1
                       AND EXISTS (
                         SELECT 1 FROM runs source_run
@@ -394,6 +406,7 @@ export class PgResourceFilesystemCatalog
                       AND (
                         $3 = ''
                         OR position(lower($3) in lower(directory.directory_name)) > 0
+                        OR position(lower($3) in lower(${historyTaskName})) > 0
                         OR EXISTS (
                           SELECT 1
                             FROM thread_history_file_entries matched_entry
@@ -418,7 +431,7 @@ export class PgResourceFilesystemCatalog
             const directory = mapDirectory(row);
             return Object.freeze({
               threadId: directory.threadId,
-              name: directory.name,
+              name: row.task_name,
               createdAt: directory.createdAt,
               lastFileAt: directory.lastFileAt,
               fileCount: directory.fileCount,
@@ -646,7 +659,11 @@ const resourceSources = `FROM resources resource
                       AND reference.physical_object_key=version.physical_object_key`;
 const baseQuery = `SELECT ${resourceSelectColumns} ${resourceSources}`;
 
+// 云盘展示名跟随用户改名；directory_name 是 Agent 可见的文件路径，改名不能移动它。
+const historyTaskName = `CASE WHEN thread.title_source='user' THEN thread.title ELSE directory.directory_name END`;
+
 const historyFileQuery = `SELECT entry.thread_id,directory.directory_name,
+                                 ${historyTaskName} AS task_name,
                                  entry.directory_entry_name,entry.last_attached_at,
                                  EXTRACT(EPOCH FROM entry.last_attached_at)::double precision AS last_attached_epoch,
                                  resource.id AS resource_id,version.id AS version_id,resource.name,
@@ -656,6 +673,8 @@ const historyFileQuery = `SELECT entry.thread_id,directory.directory_name,
                             JOIN thread_history_directories directory
                               ON directory.tenant_id=entry.tenant_id
                              AND directory.thread_id=entry.thread_id
+                            JOIN threads thread
+                              ON thread.tenant_id=entry.tenant_id AND thread.id=entry.thread_id
                             JOIN resources resource
                               ON resource.tenant_id=entry.tenant_id
                              AND resource.id=entry.resource_id
@@ -754,7 +773,7 @@ function mapDirectory(row: HistoryDirectoryRow): HistoryFilesystemDirectory {
 function mapHistoryLibraryFile(rawTenantId: string, row: HistoryFileRow): HistoryFileLibraryFile {
   return Object.freeze({
     ...mapHistoryFile(rawTenantId, row),
-    taskName: row.directory_name,
+    taskName: row.task_name,
     attachedAt: pgTimestamp(row.last_attached_at),
   });
 }

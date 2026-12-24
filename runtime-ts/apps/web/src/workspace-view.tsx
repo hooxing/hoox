@@ -964,6 +964,7 @@ function AgentTurn({
   tail = true,
   finishedAt,
   collapseProcess = false,
+  processAvailable = false,
   onProcessExpand,
   processLoading = false,
   processLoadFailed = false,
@@ -977,6 +978,8 @@ function AgentTurn({
   readonly finishedAt?: string;
   /** 只用于详细档的历史回复：过程按需加载，先收起。 */
   readonly collapseProcess?: boolean;
+  /** 过程还没读取，但已知有内容，照样给入口。 */
+  readonly processAvailable?: boolean;
   readonly onProcessExpand?: () => void;
   readonly processLoading?: boolean;
   readonly processLoadFailed?: boolean;
@@ -1030,7 +1033,7 @@ function AgentTurn({
     );
   return (
     <AgentTurnFrame footer={footer}>
-      {collapsed && processBlocks.length > 0 && (
+      {collapsed && (processBlocks.length > 0 || processAvailable) && (
         <details
           className="final-answer-process"
           onToggle={(event) => {
@@ -1225,7 +1228,8 @@ function CompactHistoricalTurn({
       return <small className="final-answer-process-error">{t("processLoadError")}</small>;
     if (process === undefined || process === "loading")
       return <small className="pt-panel-note">{t("loadingActivity")}</small>;
-    const answers = new Set(finals.map((message) => message.text));
+    // 正文区已经显示的内容不在过程里重复。
+    const answers = new Set(shown.map((message) => message.text));
     return (
       <ProcessDetails
         run={run}
@@ -1255,11 +1259,15 @@ function CompactHistoricalTurn({
           }),
     };
   });
-  // 没有中间说明、节点或交付文件的回复没做过多步工作，不挂一行空的“查看过程”。
+  // 直接回答没有过程，不挂一行空的“查看过程”。没有最终回复时正文本身不算过程。
   const worked =
-    hasArtifacts ||
-    messages.some((message) => message.phase !== "final_answer" || message.milestones?.length);
-  if (finals.length > 0 && worked && loadRunEvents !== undefined) {
+    messages.some((message) => message.hasProcess) ||
+    (finals.length > 0 &&
+      (hasArtifacts ||
+        messages.some(
+          (message) => message.phase !== "final_answer" || message.milestones?.length,
+        )));
+  if (worked && loadRunEvents !== undefined) {
     rows.push({
       key: "history-process",
       label: milestones.length > 0 ? t("viewRemainingProcess") : t("viewProcess"),
@@ -1325,7 +1333,8 @@ function HistoricalAgentTurn({
   };
   if (
     displayDetail !== "detailed" &&
-    (finalMessages.length > 0 || messages.some((message) => message.milestones?.length))
+    (finalMessages.length > 0 ||
+      messages.some((message) => message.milestones?.length || message.hasProcess))
   ) {
     return (
       <CompactHistoricalTurn
@@ -1339,7 +1348,9 @@ function HistoricalAgentTurn({
       />
     );
   }
-  if (finalMessages.length === 0) {
+  const processAvailable =
+    loadRunEvents !== undefined && messages.some((message) => message.hasProcess);
+  if (finalMessages.length === 0 && !processAvailable) {
     return (
       <>
         <AssistantMessage text={messages.map((message) => message.text).join("\n\n")} />
@@ -1347,34 +1358,45 @@ function HistoricalAgentTurn({
       </>
     );
   }
-  const fallbackBlocks: ConversationBlock[] = [
-    ...messages
-      .filter((message) => message.phase !== "final_answer")
-      .map((message) => ({
-        id: `persisted-process-${message.sequence}`,
-        type: "answer" as const,
-        text: message.text,
-        status: "completed" as const,
-      })),
+  const persisted = (kind: "process" | "final") => (message: AssistantThreadContextMessage) => ({
+    id: `persisted-${kind}-${message.sequence}`,
+    type: "answer" as const,
+    text: message.text,
+    status: "completed" as const,
+  });
+  // 没有最终回复的旧记录（例如已停止），正文全部照常显示。
+  const visible = finalMessages.length > 0 ? finalMessages : messages;
+  const answers: ConversationBlock[] = [
     {
       id: `persisted-finalization-${runId}`,
-      type: "finalization" as const,
+      type: "finalization",
       callId: `persisted-${runId}`,
-      status: "committed" as const,
+      status: "committed",
     },
-    ...finalMessages.map((message) => ({
-      id: `persisted-final-${message.sequence}`,
-      type: "answer" as const,
-      text: message.text,
-      status: "completed" as const,
-    })),
+    ...visible.map(persisted("final")),
   ];
   const projected = loadedEvents === undefined ? undefined : buildConversationBlocks(loadedEvents);
-  const blocks =
-    projected?.some((block) => block.type === "finalization" && block.status === "committed") ===
-    true
-      ? projected
-      : fallbackBlocks;
+  let blocks: readonly ConversationBlock[] = [
+    ...messages.filter((message) => !visible.includes(message)).map(persisted("process")),
+    ...answers,
+  ];
+  if (projected !== undefined) {
+    if (
+      finalMessages.length > 0 &&
+      projected.some((block) => block.type === "finalization" && block.status === "committed")
+    ) {
+      blocks = projected;
+    } else {
+      // 过程里没有收起标志时，正文以外的内容都归进过程。
+      const shownTexts = new Set(visible.map((message) => message.text.trim()));
+      const process = projected.filter(
+        (block) =>
+          block.type !== "finalization" &&
+          !(block.type === "answer" && shownTexts.has(block.text.trim())),
+      );
+      if (process.length > 0) blocks = [...process, ...answers];
+    }
+  }
   const loadProcess = () => {
     if (loadRunEvents === undefined || loadedEvents !== undefined || loadState !== "idle") return;
     setLoadState("loading");
@@ -1391,6 +1413,7 @@ function HistoricalAgentTurn({
       run={run}
       blocks={blocks}
       collapseProcess
+      processAvailable={processAvailable}
       onProcessExpand={loadProcess}
       processLoading={loadState === "loading"}
       processLoadFailed={loadState === "failed"}

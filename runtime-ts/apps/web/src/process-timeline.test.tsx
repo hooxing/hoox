@@ -242,4 +242,79 @@ describe("过程时间轴", () => {
     expect(container.querySelector(".process-timeline")).toBeNull();
     expect(container.textContent).toContain("是星期一。");
   });
+
+  const reply = (extra: Partial<ThreadContextMessage>): ThreadContextMessage => ({
+    sequence: 1,
+    runId: "run-old",
+    role: "assistant",
+    phase: "final_answer",
+    text: "通知已经起草好。",
+    createdAt: run.createdAt,
+    ...extra,
+  });
+  const readProcess = () =>
+    vi.fn(async () =>
+      events(command("c1", "生成文档"), ["message.delta", { delta: "通知已经起草好。" }]),
+    );
+
+  it.each(["milestones", "result"] as const)(
+    "%s 档：只调过工具、没写中间说明的历史回复给查看过程",
+    async (displayDetail) => {
+      const loadRunEvents = readProcess();
+      render(
+        <ThreadTranscript
+          messages={[reply({ hasProcess: true })]}
+          displayDetail={displayDetail}
+          loadRunEvents={loadRunEvents}
+        />,
+      );
+      expect(lines()).toEqual(["查看过程"]);
+      await act(async () => rows()[0]?.querySelector("button")?.click());
+      const panel = rows()[0]?.querySelector(".pt-panel")?.textContent;
+      expect(panel).toContain("生成文档");
+      expect(panel).not.toContain("通知已经起草好");
+    },
+  );
+
+  it.each(["milestones", "result"] as const)(
+    "%s 档：没有最终回复的历史记录，调过工具才给查看过程",
+    (displayDetail) => {
+      const stopped = { phase: "commentary", text: "先读取附件。" } as const;
+      const show = (hasProcess: boolean) =>
+        render(
+          <ThreadTranscript
+            messages={[reply({ ...stopped, ...(hasProcess ? { hasProcess } : {}) })]}
+            displayDetail={displayDetail}
+            loadRunEvents={readProcess()}
+          />,
+        );
+      show(false);
+      expect(container.querySelector(".process-timeline")).toBeNull();
+      show(true);
+      expect(lines()).toEqual(["查看过程"]);
+      expect(container.textContent).toContain("先读取附件。");
+    },
+  );
+
+  it.each([
+    ["有最终回复", "final_answer"],
+    ["没有最终回复", "commentary"],
+  ] as const)("详细档：%s的历史回复调过工具时能读到过程", async (_, phase) => {
+    const loadRunEvents = readProcess();
+    render(
+      <ThreadTranscript
+        messages={[reply({ phase, hasProcess: true })]}
+        loadRunEvents={loadRunEvents}
+      />,
+    );
+    const details = container.querySelector<HTMLDetailsElement>(".final-answer-process");
+    expect(loadRunEvents).not.toHaveBeenCalled();
+    await act(async () => {
+      if (details === null) throw new Error("缺少过程折叠区");
+      details.open = true;
+      details.dispatchEvent(new Event("toggle"));
+    });
+    expect(container.querySelector(".final-answer-process")?.textContent).toContain("生成文档");
+    expect(container.textContent?.split("通知已经起草好。")).toHaveLength(2);
+  });
 });

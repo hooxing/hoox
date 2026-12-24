@@ -14184,6 +14184,85 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
     }
   });
 
+  it("历史回复按追加输入切开的段标明有没有过程，收起标志不算", async () => {
+    const target = await createIsolatedMigrationTarget("history_process");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    try {
+      await migrateUp(target.pool, target.context);
+      const fixture = await createFixture("history_process", new PgCoreRepositories(appPool));
+      const { scope, thread, run } = fixture;
+      const entries = [
+        { kind: "user_message", body: { text: "起草通知" } },
+        { kind: "tool_call", tool: "bash", callId: "call_1", body: {} },
+        { kind: "tool_result", tool: "bash", callId: "call_1", call: 2, body: {} },
+        { kind: "assistant_message", body: { text: "通知已起草。", phase: "final_answer" } },
+        { kind: "user_message", body: { text: "再短一点" } },
+        {
+          kind: "tool_call",
+          tool: "collapse_process_for_final_answer",
+          callId: "call_2",
+          body: {},
+        },
+        {
+          kind: "tool_result",
+          tool: "collapse_process_for_final_answer",
+          callId: "call_2",
+          call: 6,
+          body: {},
+        },
+        { kind: "assistant_message", body: { text: "已经改短。", phase: "final_answer" } },
+        { kind: "user_message", body: { text: "核对日期" } },
+        { kind: "assistant_message", body: { text: "先查日历。", phase: "commentary" } },
+        { kind: "tool_call", tool: "bash", callId: "call_3", body: {} },
+        { kind: "tool_result", tool: "bash", callId: "call_3", call: 11, body: {} },
+      ];
+      await withTenantTransaction(appPool, scope, async (client) => {
+        await client.query(
+          "INSERT INTO thread_context_streams(tenant_id,thread_id,next_sequence) VALUES($1,$2,$3)",
+          [scope.tenantId, thread.id, entries.length + 1],
+        );
+        for (const [index, entry] of entries.entries())
+          await client.query(
+            `INSERT INTO thread_context_entries(tenant_id,thread_id,sequence,entry_id,run_id,kind,
+               tool_call_id,tool_name,tool_call_sequence,body_inline,body_sha256,body_size)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12)`,
+            [
+              scope.tenantId,
+              thread.id,
+              index + 1,
+              `process_entry_${index}`,
+              run.id,
+              entry.kind,
+              entry.callId ?? null,
+              entry.tool ?? null,
+              entry.call ?? null,
+              JSON.stringify(entry.body),
+              digestCanonical(entry.body),
+              Buffer.byteLength(JSON.stringify(entry.body)),
+            ],
+          );
+      });
+      const reader = new PgThreadContextReadRepository(appPool, {} as BlobStore);
+      const replies = async (after: number, limit: number) => {
+        const read = await reader.listMessages({ scope, threadId: thread.id, after, limit });
+        if (read.outcome !== "found") throw new Error("未读到对话");
+        return read.items
+          .filter((item) => item.role === "assistant")
+          .map((item) => [item.text, item.hasProcess ?? false]);
+      };
+      await expect(replies(0, 100)).resolves.toEqual([
+        ["通知已起草。", true],
+        ["已经改短。", false],
+        ["先查日历。", true],
+      ]);
+      // 工具调用落在上一页时，这一页的回复照样标明。
+      await expect(replies(3, 1)).resolves.toEqual([["通知已起草。", true]]);
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
+      await target.close();
+    }
+  });
+
   it("个性化设置可连续改写与清空，只有过期版本号才冲突", async () => {
     const target = await createIsolatedMigrationTarget("personalization_versions");
     const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);

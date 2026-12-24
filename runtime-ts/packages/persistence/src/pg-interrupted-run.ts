@@ -200,7 +200,10 @@ export async function reconcileInterruptedRunHeads(
                 10_000 * 2 ** Math.min(row.failures - 1, 5),
                 45 * 60_000 - elapsedMs,
               )
-            : 0;
+            : row.code === "INTERNAL"
+              ? // 内部错误分不清偶发与确定性；退避让瞬时故障有时间恢复，避免几秒内耗尽次数。
+                Math.min(30_000, 2_000 * 4 ** Math.max(0, row.failures - 1))
+              : 0;
       await prepareExpiredThreadSandboxTermination(client, {
         scope: row,
         attemptId: row.attempt_id,

@@ -813,7 +813,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
     }
     if (data.credentialConfigured === false) {
       hints.push(
-        "未配置 Decision API Key，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+        "没有可用的共用 Decision API 密钥，本次只能做规则筛查。请开发者在后台“评测 → 运行筛查 → 筛查配置”填写一次，所有空间共用。",
       );
     }
     return hints.length > 0 ? { hint: hints.join(" ") } : {};
@@ -839,7 +839,7 @@ function screeningHint(operation: Operation, data: Record<string, unknown>) {
   const hints: string[] = [];
   if (methods.rule && !methods.decision)
     hints.push(
-      "本页没有 Decision API 判定。若未配置密钥，请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
+      "本页没有 Decision API 判定。若没有可用的共用密钥，请开发者在后台“评测 → 运行筛查 → 筛查配置”填写。",
     );
   const reused = reusedResultsHint(data.items);
   if (reused) hints.push(reused);

@@ -5,12 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digestCanonical } from "@hoox/domain";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bootstrapEvaluationRole,
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
-import { loadMigrations, migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import {
+  loadMigrations,
+  migrateDown,
+  migrateUp,
+} from "../../runtime-ts/packages/persistence/src/migrations.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgAdminAccessTokenRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-access-tokens.js";
 import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
@@ -392,12 +396,20 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
     expect(
       (
         await env.admin.query(
-          `SELECT profiles,rate_scope,credential FROM "${env.schema}".run_screening_settings WHERE tenant_id='tenant_legacy'`,
+          `SELECT profiles,rate_scope,credential,credential_binding FROM "${env.schema}".run_screening_shared_settings`,
         )
       ).rows,
-    ).toEqual([{ profiles: null, rate_scope: null, credential: { ciphertext: "opaque-fixture" } }]);
+    ).toEqual([
+      {
+        profiles: null,
+        rate_scope: null,
+        credential: { ciphertext: "opaque-fixture" },
+        credential_binding: "run-screening:tenant_legacy",
+      },
+    ]);
+    // 没有操作者身份的控制面会话看不到共用配置。
     expect(
-      (await control.query("SELECT profiles,rate_scope FROM run_screening_settings")).rows,
+      (await control.query("SELECT profiles,rate_scope FROM run_screening_shared_settings")).rows,
     ).toEqual([]);
     expect((await control.query("SELECT * FROM admin_run_screening_context")).rows).toEqual([]);
     expect((await control.query("SELECT * FROM run_screening_key_rate")).rows).toEqual([]);
@@ -412,6 +424,184 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       code: "42501",
     });
     expect(env.runMigrateCli().stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+  });
+
+  it("从 0109 升级沿用唯一旧密钥，不扩大外发范围，并可回退", async () => {
+    const env = await createLegacyDatabase({ maxVersion: 109 });
+    await seedLegacyAccountsAndControlData(env.admin);
+    const cipher = new ModelProviderCredentialCipher("screening-placeholder-encryption-root");
+    const full = { default: { mode: "full", redact: true, includeFiles: false }, agents: [] };
+    const summary = { mode: "summary", redact: true, includeFiles: false };
+    const enabledSince = "2026-01-01T00:00:00.123456Z";
+    await withTransaction(env.admin, async (client) => {
+      await client.query("SET LOCAL session_replication_role=replica");
+      await client.query(
+        `INSERT INTO run_screening_settings(tenant_id,actor_user_id,credential,enabled_since,profiles)
+          VALUES('tenant_legacy_admin','user_legacy_admin',$1,$2,$3)`,
+        [
+          cipher.encrypt("run-screening:tenant_legacy_admin", "example-legacy-key"),
+          enabledSince,
+          full,
+        ],
+      );
+      // 两个空间各有一条升级前排队的手动记录：只有配过密钥的空间允许交给 Decision API。
+      for (const [tenant, run, profile, queuedAt] of [
+        ["tenant_legacy_member", "run_keyless", summary, "2026-02-01T00:00:00Z"],
+        ["tenant_legacy_admin", "run_keyed", full.default, "2026-02-02T00:00:00Z"],
+      ] as const) {
+        await client.query(
+          `INSERT INTO threads(tenant_id,id,created_by_user_id,title,status,created_at,updated_at)
+            VALUES($1,'thread_legacy','user_legacy_admin','业务办理','active',now(),now())`,
+          [tenant],
+        );
+        await client.query(
+          `INSERT INTO runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
+            VALUES($1,$2,'thread_legacy','succeeded','normal','2025-12-01T00:00:00Z','2025-12-01T00:00:01Z')`,
+          [tenant, run],
+        );
+        await client.query(
+          `INSERT INTO run_execution_inputs(tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,initial_projection,initial_projection_digest)
+            VALUES($1,$2,'thread_legacy','workspace_legacy',$2,'请办理业务','{}'::jsonb,repeat('a',64))`,
+          [tenant, run],
+        );
+        await client.query(
+          `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,finished_at)
+            VALUES($1,$2||'_attempt',$2,'thread_legacy','workspace_legacy',$2,'succeeded','finished',now())`,
+          [tenant, run],
+        );
+        await client.query(
+          `INSERT INTO run_screening_batches(tenant_id,id,actor_user_id,idempotency_key,scope)
+            VALUES($1,'batch_queued','user_legacy_admin','queued-before-upgrade','{"tenantId":"x"}')`,
+          [tenant],
+        );
+        await client.query(
+          `INSERT INTO run_screening_results(tenant_id,run_id,actor_user_id,updated_at)
+            VALUES($1,$2,'user_legacy_admin',$3)`,
+          [tenant, run, queuedAt],
+        );
+        await client.query(
+          `INSERT INTO run_screening_batch_runs(tenant_id,batch_id,run_id,request_profile,evaluation_generation)
+            VALUES($1,'batch_queued',$2,$3,0)`,
+          [tenant, run, profile],
+        );
+      }
+    });
+
+    const upgraded = env.runMigrateCli();
+    expect(upgraded.status, upgraded.stderr).toBe(0);
+    const control = env.openPool(env.roles.adminControlRole);
+    // 滚动部署期间旧版后台读取按空间密钥的语句直接失败，事务回滚，没有可用的旧密钥。
+    await expect(
+      control.query(
+        "SELECT credential,enabled_since,agent_definition_ids,profiles,rate_scope FROM run_screening_settings",
+      ),
+    ).rejects.toMatchObject({ code: "42703" });
+    expect(
+      (
+        await env.admin.query(
+          `SELECT relname FROM pg_class WHERE relnamespace=$1::regnamespace AND relforcerowsecurity
+            AND relname IN ('run_screening_batch_runs','run_screening_settings','run_screening_shared_settings')
+            ORDER BY relname`,
+          [env.schema],
+        )
+      ).rows.map((row) => row.relname),
+    ).toEqual([
+      "run_screening_batch_runs",
+      "run_screening_settings",
+      "run_screening_shared_settings",
+    ]);
+
+    const decide = vi.fn(async () => ({
+      tokens: 3,
+      result: {
+        status: "completed" as const,
+        source: "decision" as const,
+        category: "tool" as const,
+      },
+    }));
+    const screening = new PgRunScreeningRepository(control, cipher, decide);
+    expect(await screening.settings("user_legacy_admin")).toMatchObject({
+      credentialConfigured: true,
+      automatic: { enabled: true, allSpaces: false },
+      context: full,
+    });
+    // 原样保存设置不扩大自动筛查范围。
+    expect(
+      await screening.saveSettings("user_legacy_admin", {
+        automatic: { enabled: true, agentDefinitionIds: [] },
+      }),
+    ).toMatchObject({ automatic: { allSpaces: false } });
+
+    // 升级前排队的记录：无密钥空间只做规则，有密钥空间沿用旧密钥。
+    expect(await screening.tick()).toBe(true);
+    expect(decide).not.toHaveBeenCalled();
+    expect(await screening.tick()).toBe(true);
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect((decide.mock.calls[0] as unknown[])[1]).toBe("example-legacy-key");
+    expect(
+      await screening.listResults("user_legacy_admin", "tenant_legacy_member", "batch_queued", {}),
+    ).toMatchObject({ items: [{ screening: { status: "needs_review", source: "rule" } }] });
+
+    // 自动筛查仍只覆盖原空间。
+    await env.admin.query(
+      "UPDATE runs SET updated_at=clock_timestamp() WHERE id IN ('run_keyless','run_keyed')",
+    );
+    await env.admin.query("DELETE FROM run_screening_batches");
+    await env.admin.query("DELETE FROM run_screening_results");
+    // 之前的轮询刚记过时间，清掉轮询间隔。
+    await env.admin.query("UPDATE run_screening_settings SET polled_at='-infinity'");
+    for (let index = 0; index < 8; index += 1) await screening.discoverAutomatic();
+    expect((await env.admin.query("SELECT tenant_id FROM run_screening_results")).rows).toEqual([
+      { tenant_id: "tenant_legacy_admin" },
+    ]);
+
+    const migrator = env.openPool(env.roles.migratorRole);
+    const security = { ...env.roles, schema: env.schema };
+    const down = {
+      ...security,
+      allowDestructive: true as const,
+      environment: "test" as const,
+      targetVersion: 109,
+    };
+    await migrateDown(migrator, down);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT tenant_id,credential IS NOT NULL AS keyed,enabled_since IS NOT NULL AS automatic FROM run_screening_settings WHERE credential IS NOT NULL OR enabled_since IS NOT NULL",
+        )
+      ).rows,
+    ).toEqual([{ tenant_id: "tenant_legacy_admin", keyed: true, automatic: true }]);
+    await migrateUp(migrator, security);
+    // 升级后重新保存的密钥无法还原到任何空间，回退明确失败且不丢密钥。
+    await screening.saveSettings("user_legacy_admin", { apiKey: "example-new-key" });
+    await expect(migrateDown(migrator, down)).rejects.toThrow();
+    expect(
+      (await env.admin.query("SELECT credential_binding FROM run_screening_shared_settings")).rows,
+    ).toEqual([{ credential_binding: "run-screening:platform" }]);
+  });
+
+  it("多个空间各有密钥时停止升级，保留原数据与强制 RLS", async () => {
+    const env = await createLegacyDatabase({ maxVersion: 109 });
+    await withTransaction(env.admin, async (client) => {
+      await client.query("SET LOCAL session_replication_role=replica");
+      await client.query(
+        `INSERT INTO run_screening_settings(tenant_id,actor_user_id,credential)
+          VALUES('tenant_one','user_one','{"ciphertext":"one"}'),('tenant_two','user_two','{"ciphertext":"two"}')`,
+      );
+    });
+    const upgraded = env.runMigrateCli();
+    expect(upgraded.status).not.toBe(0);
+    expect(
+      (await env.admin.query("SELECT count(credential)::int AS keys FROM run_screening_settings"))
+        .rows,
+    ).toEqual([{ keys: 2 }]);
+    expect(
+      (
+        await env.admin.query(
+          "SELECT to_regclass('run_screening_shared_settings') IS NULL AS absent",
+        )
+      ).rows,
+    ).toEqual([{ absent: true }]);
   });
 
   it("从 0091 用正式迁移 CLI 升级时只为 Admin Control 授予筛查配额表读写权限", async () => {

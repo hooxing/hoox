@@ -3,6 +3,23 @@ import { describe, expect, it } from "vitest";
 import { mapPiEvent, projectToolPresentation } from "./events.js";
 
 describe("Pi 运行事件映射", () => {
+  it("工具调用开始组织时只发类别，不带工具名、参数或路径", () => {
+    const partial = fauxAssistantMessage([
+      fauxToolCall("write", { path: "/workspace/gen_notice.py", content: "正文" }),
+      fauxToolCall("web_fetch", { url: "https://example.invalid" }),
+      fauxToolCall("collapse_process_for_final_answer", {}),
+    ]);
+    const started = (contentIndex: number) =>
+      mapPiEvent({
+        type: "message_update",
+        message: partial,
+        assistantMessageEvent: { type: "toolcall_start", contentIndex, partial },
+      });
+    expect(started(0)).toEqual({ type: "activity.preparing", action: "write" });
+    expect(started(1)).toEqual({ type: "activity.preparing", action: "search" });
+    expect(started(2)).toBeUndefined();
+  });
+
   it("从真实工具参数生成受限的用户可读展示信息", () => {
     expect(
       mapPiEvent({

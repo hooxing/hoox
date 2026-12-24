@@ -2181,7 +2181,7 @@ describe("Agent 工作台恢复接入", () => {
     });
     const { container } = mountAt(`/app/threads/${first.id}`, apiClient);
     await settle();
-    expect(container.textContent).toContain("正在生成文件");
+    expect(container.textContent).toContain("正在编写内容");
     await act(async () => vi.advanceTimersByTimeAsync(1_200));
     expect(getRun).toHaveBeenCalledTimes(2);
     await act(async () =>
@@ -2191,7 +2191,7 @@ describe("Agent 工作台恢复接入", () => {
     );
     await act(async () => late.resolve(live));
     expect(container.querySelector("h1")?.textContent).toBe(second.title);
-    expect(container.textContent).not.toContain("正在生成文件");
+    expect(container.textContent).not.toContain("正在编写内容");
     expect(container.textContent).not.toContain("正在恢复最新运行");
     expect(listArtifacts).toHaveBeenCalledTimes(1);
   });

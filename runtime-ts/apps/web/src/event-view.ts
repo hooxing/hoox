@@ -1,6 +1,6 @@
+import type { Milestone, RunEvent } from "./api.js";
 import type { MessageKey } from "./i18n/copy.js";
 import { type Translate, zh } from "./i18n/copy.js";
-import type { RunEvent } from "./api.js";
 import { currentRunPhase, runPhaseLabel, toolPhase } from "./run-phase.js";
 
 export type UserFacingStep = {
@@ -60,7 +60,22 @@ export type ConversationBlock =
       readonly type: "finalization";
       readonly callId: string;
       readonly status: "started" | "committed" | "cancelled";
-    };
+    }
+  | {
+      readonly id: string;
+      readonly type: "milestone";
+      readonly milestone: Milestone;
+    }
+  | ConversationSignal;
+
+/** 只供滚动行与时间轴使用的提示，详细过程里不出现。 */
+export type ConversationSignal = {
+  readonly id: string;
+  readonly type: "signal";
+  readonly signal: "preparing" | "writing" | "todo" | "todoDone";
+  /** preparing 存阶段类别，其余存可直接显示的文字。 */
+  readonly text: string;
+};
 
 export type ToolAction =
   | "search"
@@ -83,6 +98,33 @@ export type ConversationSection =
         | Extract<ConversationBlock, { type: "tool" }>
       )[];
     };
+
+function processRange(value: unknown): Milestone["process"] {
+  const range = object(value);
+  return typeof range?.runId === "string" &&
+    typeof range.attemptId === "string" &&
+    Number.isSafeInteger(range.after) &&
+    Number.isSafeInteger(range.before)
+    ? {
+        runId: range.runId,
+        attemptId: range.attemptId,
+        after: range.after as number,
+        before: range.before as number,
+      }
+    : undefined;
+}
+
+export function parseMilestone(value: unknown): Milestone | undefined {
+  const item = object(value);
+  if (typeof item?.id !== "string" || item.id.length === 0) return undefined;
+  if (typeof item.text !== "string" || item.text.trim().length === 0) return undefined;
+  const range = processRange(item.process);
+  return {
+    id: item.id,
+    text: item.text.trim(),
+    ...(range === undefined ? {} : { process: range }),
+  };
+}
 
 function object(value: unknown): Readonly<Record<string, unknown>> | undefined {
   return typeof value === "object" && value !== null
@@ -251,10 +293,47 @@ export function createConversationProjector() {
     activeThinking = undefined;
   };
 
+  const milestones = new Set<string>();
+  const finishedTodos = new Set<string>();
+  // 同类的最新提示原地替换，长时间生成参数时不会堆积成千上万个块。
+  const signal = (id: string, kind: ConversationSignal["signal"], value: string) => {
+    const last = blocks.at(-1);
+    if (kind !== "todoDone" && last?.type === "signal" && last.signal === kind) {
+      blocks[blocks.length - 1] = { ...last, text: value };
+    } else {
+      blocks.push({ id, type: "signal", signal: kind, text: value });
+    }
+  };
+
   return {
     append(events: readonly RunEvent[]): readonly ConversationBlock[] {
       for (const event of events) {
         const payload = object(event.payload);
+        if (event.type === "milestone.recorded") {
+          const milestone = parseMilestone(payload);
+          if (milestone === undefined || milestones.has(milestone.id)) continue;
+          milestones.add(milestone.id);
+          completeActiveThinking();
+          activeAnswer = undefined;
+          blocks.push({ id: event.eventId, type: "milestone", milestone });
+          continue;
+        }
+        if (event.type === "tool.arguments.preview") {
+          const preview = text(payload?.text);
+          if (preview !== undefined) signal(event.eventId, "writing", preview);
+          continue;
+        }
+        if (event.type === "todo.updated") {
+          const snapshot = todoSnapshot(payload?.snapshot);
+          for (const todo of snapshot?.todos ?? []) {
+            if (todo.status !== "completed" || finishedTodos.has(todo.id)) continue;
+            finishedTodos.add(todo.id);
+            signal(`${event.eventId}-${todo.id}`, "todoDone", todo.content);
+          }
+          const current = snapshot?.todos.find((todo) => todo.status === "in_progress");
+          if (current !== undefined) signal(event.eventId, "todo", current.content);
+          continue;
+        }
         if (event.type === "thinking.started") {
           activeAnswer = undefined;
           completeActiveThinking();
@@ -350,6 +429,7 @@ export function createConversationProjector() {
         }
         if (event.type === "activity.preparing") {
           completeActiveThinking();
+          signal(event.eventId, "preparing", text(payload?.action) ?? "other");
           continue;
         }
         if (!event.type.startsWith("tool.")) continue;
@@ -398,14 +478,16 @@ export function createConversationProjector() {
       }
 
       return blocks.filter(
-        (block) => block.type === "tool" || block.type === "finalization" || block.text.length > 0,
+        (block) => (block.type !== "thinking" && block.type !== "answer") || block.text.length > 0,
       );
     },
   };
 }
 
 export function buildConversationBlocks(events: readonly RunEvent[]): readonly ConversationBlock[] {
-  return createConversationProjector().append(events);
+  return createConversationProjector()
+    .append(events)
+    .filter((block) => block.type !== "signal");
 }
 
 /**
@@ -429,6 +511,7 @@ export function buildConversationSections(
   };
 
   for (const block of blocks) {
+    if (block.type === "signal" || block.type === "milestone") continue;
     if (block.type === "finalization") {
       flush();
     } else if (block.type === "answer") {

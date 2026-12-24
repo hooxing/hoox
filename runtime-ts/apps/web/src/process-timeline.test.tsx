@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Run, RunEvent, ThreadContextMessage } from "./api.js";
+import { TICKER_INTERVAL_MS } from "./process-timeline.js";
+import { ThreadTranscript } from "./workspace-view.js";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const run: Run = {
+  id: "run-1",
+  threadId: "thread-1",
+  status: "running",
+  createdAt: "2026-12-23T00:00:00.000Z",
+  updatedAt: "2026-12-23T00:00:00.000Z",
+};
+
+function events(
+  ...items: readonly (readonly [string, Readonly<Record<string, unknown>>?])[]
+): readonly RunEvent[] {
+  return items.map(([type, payload], index) => ({
+    eventId: `e${index}`,
+    sequence: index,
+    occurredAt: `2026-12-23T00:00:${String(index).padStart(2, "0")}.000Z`,
+    kind: "agent_event",
+    type,
+    payload: payload ?? {},
+  }));
+}
+
+const thinking = (text: string) => ["thinking.delta", { delta: text }] as const;
+const node = (id: string, text: string) => ["milestone.recorded", { id, text }] as const;
+const command = (callId: string, title: string) =>
+  [
+    "tool.started",
+    { callId, name: "exec_command", presentation: { action: "command", title } },
+  ] as const;
+
+describe("过程时间轴", () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  const render = (element: React.ReactElement) => act(() => root.render(element));
+  const rows = () => [...container.querySelectorAll<HTMLElement>(".pt-row:not([hidden])")];
+  const lines = () => rows().map((row) => row.querySelector(".pt-line")?.textContent);
+  const rolling = () => container.querySelector(".pt-ticker-line:not(.is-leave)")?.textContent;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  const transcript = (items: readonly RunEvent[], status: Run["status"] = "running") => (
+    <ThreadTranscript
+      messages={[]}
+      currentRun={{ ...run, status }}
+      currentRunEvents={items}
+      displayDetail="milestones"
+    />
+  );
+
+  it("滚动行按固定节奏换句，只跳到最新一句，读屏不播报", () => {
+    render(transcript(events(thinking("先看规范。"))));
+    expect(rolling()).toBe("先看规范。");
+    render(transcript(events(thinking("先看规范。"), thinking("再核对日期。"))));
+    render(transcript(events(thinking("先看规范。"), thinking("再核对日期。起草正文。"))));
+    expect(rolling()).toBe("先看规范。");
+    act(() => vi.advanceTimersByTime(TICKER_INTERVAL_MS));
+    expect(rolling()).toBe("起草正文。");
+    expect(container.querySelector(".pt-ticker-line.is-leave")?.textContent).toBe("先看规范。");
+    expect(container.querySelector(".pt-ticker")?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelector("button.pt-line")?.getAttribute("aria-label")).toBe(
+      "查看过程, 进行中",
+    );
+    // 新句子不可显示时保留上一句。
+    render(transcript(events(thinking("先看规范。"), thinking("起草正文。password=abc。"))));
+    act(() => vi.advanceTimersByTime(TICKER_INTERVAL_MS));
+    expect(rolling()).not.toContain("password");
+  });
+
+  it("节点到达时并入当前行，已展开的行保持展开和焦点，并播报节点", () => {
+    const before = [thinking("先看规范。"), command("c1", "查阅公文写作规范")] as const;
+    render(transcript(events(...before)));
+    const button = container.querySelector<HTMLButtonElement>("button.pt-line");
+    button?.focus();
+    act(() => button?.click());
+    expect(button?.getAttribute("aria-expanded")).toBe("true");
+    render(transcript(events(...before, node("m1", "先按公文格式起草"))));
+    const after = container.querySelector<HTMLButtonElement>("button.pt-line");
+    expect(after).toBe(button);
+    expect(document.activeElement).toBe(after);
+    expect(after?.getAttribute("aria-expanded")).toBe("true");
+    expect(after?.textContent).toBe("先按公文格式起草");
+    expect(container.querySelector(".pt-panel .pt-caption")?.textContent).toBe(
+      "得出这条进展前的过程",
+    );
+    expect(container.querySelector(".pt-panel")?.textContent).toContain("查阅公文写作规范");
+    expect(container.querySelector("[aria-live]")?.textContent).toBe("先按公文格式起草");
+
+    act(() => {
+      after?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector(".pt-panel")).toBeNull();
+    expect(document.activeElement).toBe(after);
+  });
+
+  it("超过五个节点只露最近四个，更早的可展开；文字里不出现步数", () => {
+    const items = Array.from({ length: 6 }, (_, index) => [
+      command(`c${index}`, "核对材料"),
+      node(`m${index}`, `第${index + 1}项材料已核对`),
+    ]).flat();
+    render(transcript(events(...items), "succeeded"));
+    expect(lines()).toEqual([
+      "查看更早的进展",
+      "第3项材料已核对",
+      "第4项材料已核对",
+      "第5项材料已核对",
+      "第6项材料已核对",
+    ]);
+    act(() => rows()[0]?.querySelector("button")?.click());
+    expect(lines()).toHaveLength(7);
+    expect(container.textContent).not.toMatch(/\d+\s*步/u);
+  });
+
+  it("完成后给出用时和查看过程，回复直接显示", () => {
+    render(
+      transcript(
+        events(
+          command("c1", "查阅规范"),
+          ["tool.completed", { callId: "c1", name: "exec_command" }],
+          ["message.delta", { delta: "通知已经起草好。" }],
+          ["message.completed", {}],
+        ),
+        "succeeded",
+      ),
+    );
+    expect(lines()).toEqual(["已完成 · 用时 3 秒 · 查看过程"]);
+    expect(container.querySelector(".agent-answer-block")?.textContent).toBe("通知已经起草好。");
+  });
+
+  it("历史回复的节点和其余过程都在点开时才读取", async () => {
+    const messages: readonly ThreadContextMessage[] = [
+      {
+        sequence: 1,
+        runId: "run-old",
+        role: "assistant",
+        phase: "commentary",
+        text: "日期已经核对",
+        milestones: [
+          {
+            id: "m1",
+            text: "日期已经核对",
+            process: { runId: "run-old", attemptId: "a1", after: -1, before: 2 },
+          },
+        ],
+        createdAt: run.createdAt,
+      },
+      {
+        sequence: 2,
+        runId: "run-old",
+        role: "assistant",
+        phase: "final_answer",
+        text: "通知已经起草好。",
+        createdAt: run.updatedAt,
+      },
+    ];
+    const loadProcessRange = vi.fn(async () => events(command("c1", "核对星期")));
+    const loadRunEvents = vi.fn(async () =>
+      events(command("c1", "核对星期"), node("m1", "日期已经核对"), command("c2", "生成文档"), [
+        "message.delta",
+        { delta: "通知已经起草好。" },
+      ]),
+    );
+    render(
+      <ThreadTranscript
+        messages={messages}
+        displayDetail="milestones"
+        loadRunEvents={loadRunEvents}
+        loadProcessRange={loadProcessRange}
+      />,
+    );
+    expect(lines()).toEqual(["日期已经核对", "查看其余过程"]);
+    expect(container.textContent).toContain("通知已经起草好。");
+    expect(loadProcessRange).not.toHaveBeenCalled();
+    expect(loadRunEvents).not.toHaveBeenCalled();
+
+    await act(async () => rows()[0]?.querySelector("button")?.click());
+    expect(loadProcessRange).toHaveBeenCalledExactlyOnceWith(messages[0]?.milestones?.[0]?.process);
+    expect(rows()[0]?.querySelector(".pt-panel")?.textContent).toContain("核对星期");
+
+    await act(async () => rows()[1]?.querySelector("button")?.click());
+    const rest = rows()[1]?.querySelector(".pt-panel")?.textContent;
+    expect(rest).toContain("生成文档");
+    expect(rest).not.toContain("核对星期");
+    expect(rest).not.toContain("通知已经起草好");
+  });
+
+  it("没做过多步工作的历史回答不挂查看过程", () => {
+    render(
+      <ThreadTranscript
+        messages={[
+          {
+            sequence: 1,
+            runId: "run-old",
+            role: "assistant",
+            phase: "final_answer",
+            text: "是星期一。",
+            createdAt: run.createdAt,
+          },
+        ]}
+        displayDetail="result"
+        loadRunEvents={vi.fn(async () => [])}
+      />,
+    );
+    expect(container.querySelector(".process-timeline")).toBeNull();
+    expect(container.textContent).toContain("是星期一。");
+  });
+});

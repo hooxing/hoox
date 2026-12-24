@@ -4,6 +4,7 @@ import {
   CurrentRunPoll,
   drainEventPages,
   loadAllRunEvents,
+  loadRunEventRange,
   MAX_EVENT_PAGES_PER_POLL,
 } from "./polling.js";
 
@@ -115,5 +116,26 @@ describe("loadAllRunEvents", () => {
 
     await expect(loadAllRunEvents(listPage)).resolves.toHaveLength(MAX_EVENT_PAGES_PER_POLL + 1);
     expect(listPage).toHaveBeenCalledTimes(MAX_EVENT_PAGES_PER_POLL + 1);
+  });
+});
+
+describe("loadRunEventRange", () => {
+  const range = { runId: "run-1", attemptId: "a1", after: 1, before: 5 };
+
+  it("分页读到上界为止，两个边界都不包含", async () => {
+    const listPage = vi.fn(async (after: number) => ({
+      attemptId: "a1",
+      items: [event(after + 1), event(after + 2)],
+      hasMore: true,
+    }));
+    const items = await loadRunEventRange(listPage, range);
+    expect(items.map((item) => item.sequence)).toEqual([2, 3, 4]);
+    expect(listPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("Attempt 已变时按读取失败处理", async () => {
+    await expect(
+      loadRunEventRange(async () => ({ attemptId: "a2", items: [], hasMore: false }), range),
+    ).rejects.toThrow();
   });
 });

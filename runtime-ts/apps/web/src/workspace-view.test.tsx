@@ -652,48 +652,51 @@ describe("工作台展示组件", () => {
     expect(html.match(/模型出错，请联系开发者/gu)).toHaveLength(1);
   });
 
-  it("最终答复提交后默认折叠过程，并保持最终消息为普通正文", () => {
+  it("详细档不因最终答复提交而收起过程；重要节点档把过程收成一行，最终消息仍是正文", () => {
     const completed: Run = { ...running, status: "succeeded" };
-    const html = renderToStaticMarkup(
-      <RunTranscript
-        run={completed}
-        events={[
-          agentEvent(1, "message.delta", { delta: "过程说明" }),
-          agentEvent(2, "message.completed", { stopReason: "stop" }),
-          agentEvent(3, "finalization.started", { callId: "call-final" }),
-          agentEvent(4, "message.delta", { delta: "清晰的最终答复" }),
-          agentEvent(5, "message.completed", { stopReason: "stop" }),
-          agentEvent(6, "final_answer.committed", { callId: "call-final" }),
-        ]}
-      />,
-    );
-    const container = document.createElement("div");
-    container.innerHTML = html;
+    const events = [
+      agentEvent(1, "message.delta", { delta: "过程说明。" }),
+      agentEvent(2, "message.completed", { stopReason: "stop" }),
+      agentEvent(3, "finalization.started", { callId: "call-final" }),
+      agentEvent(4, "message.delta", { delta: "清晰的最终答复" }),
+      agentEvent(5, "message.completed", { stopReason: "stop" }),
+      agentEvent(6, "final_answer.committed", { callId: "call-final" }),
+    ];
+    const detailed = document.createElement("div");
+    detailed.innerHTML = renderToStaticMarkup(<RunTranscript run={completed} events={events} />);
+    expect(detailed.querySelector(".final-answer-process")).toBeNull();
+    expect(
+      [...detailed.querySelectorAll(".agent-answer-block")].map((node) => node.textContent),
+    ).toEqual(["过程说明。", "清晰的最终答复"]);
 
-    const process = container.querySelector(".final-answer-process");
-    expect(process).not.toBeNull();
-    expect(process?.hasAttribute("open")).toBe(false);
-    expect(process?.textContent).toContain("过程说明");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    act(() =>
+      root.render(<RunTranscript run={completed} events={events} displayDetail="milestones" />),
+    );
+    expect(container.textContent).not.toContain("过程说明");
     expect(container.querySelector(".agent-turn-blocks > .agent-answer-block")?.textContent).toBe(
       "清晰的最终答复",
     );
+    act(() => container.querySelector<HTMLButtonElement>(".process-timeline button")?.click());
+    expect(container.querySelector(".pt-panel")?.textContent).toContain("过程说明");
+    act(() => root.unmount());
   });
 
-  it("阶段尚未提交时显示整理状态，异常终止后恢复展开全部过程", () => {
+  it("阶段尚未提交时显示整理状态，异常终止后不再显示", () => {
     const phaseEvents = [
       agentEvent(1, "message.delta", { delta: "尚未完成的过程" }),
       agentEvent(2, "message.completed", { stopReason: "stop" }),
       agentEvent(3, "finalization.started", { callId: "call-pending" }),
     ];
     const live = renderToStaticMarkup(<RunTranscript run={running} events={phaseEvents} />);
-    expect(live).toContain("查看执行过程");
+    expect(live).toContain("尚未完成的过程");
     expect(live).toContain("正在整理最终答复…");
 
     const failed = renderToStaticMarkup(
       <RunTranscript run={{ ...running, status: "failed" }} events={phaseEvents} />,
     );
     expect(failed).toContain("尚未完成的过程");
-    expect(failed).not.toContain("final-answer-process");
     expect(failed).not.toContain("正在整理最终答复…");
   });
 
@@ -1980,7 +1983,7 @@ describe("工作台展示组件", () => {
     container.remove();
   });
 
-  it("区分 web_fetch 与 web_search 文案，并在折叠摘要与思考区中保留成功网页调用与干净 URL", () => {
+  it("区分 web_fetch 与 web_search 文案，并在折叠摘要与思考区中保留成功网页调用与干净 URL", async () => {
     const failedFetchHtml = renderToStaticMarkup(
       <RunTranscript
         run={{
@@ -2071,33 +2074,55 @@ describe("工作台展示组件", () => {
       "已读取 2 个网页 · 思考完成",
     );
 
-    const finalizedHtml = renderToStaticMarkup(
-      <RunTranscript
-        run={{
-          id: "run-final",
-          threadId: "t-1",
-          status: "succeeded",
-          createdAt: "",
-          updatedAt: "",
-        }}
-        events={[
-          agentEvent(1, "tool.started", {
-            name: "web_search",
-            callId: "s-1",
-            presentation: { action: "search", title: "DeepSeek 新闻" },
-          }),
-          agentEvent(2, "tool.completed", { name: "web_search", callId: "s-1" }),
-          agentEvent(3, "finalization.started", { callId: "fin-1" }),
-          agentEvent(4, "message.delta", { delta: "最终回复。" }),
-          agentEvent(5, "final_answer.committed", { callId: "fin-1" }),
-        ]}
-      />,
-    );
+    const historyEvents = [
+      agentEvent(1, "tool.started", {
+        name: "web_search",
+        callId: "s-1",
+        presentation: { action: "search", title: "DeepSeek 新闻" },
+      }),
+      agentEvent(2, "tool.completed", { name: "web_search", callId: "s-1" }),
+      agentEvent(3, "finalization.started", { callId: "fin-1" }),
+      agentEvent(4, "message.delta", { delta: "最终回复。" }),
+      agentEvent(5, "final_answer.committed", { callId: "fin-1" }),
+    ];
     const finalRoot = document.createElement("div");
-    finalRoot.innerHTML = finalizedHtml;
+    const historyRoot = createRoot(finalRoot);
+    act(() =>
+      historyRoot.render(
+        <ThreadTranscript
+          messages={[
+            {
+              sequence: 1,
+              runId: "run-final",
+              role: "assistant",
+              text: "过程",
+              phase: "commentary",
+              createdAt: "",
+            },
+            {
+              sequence: 2,
+              runId: "run-final",
+              role: "assistant",
+              text: "最终回复。",
+              phase: "final_answer",
+              createdAt: "",
+            },
+          ]}
+          loadRunEvents={async () => historyEvents}
+        />,
+      ),
+    );
+    await act(async () => {
+      const details = finalRoot.querySelector<HTMLDetailsElement>(".final-answer-process");
+      if (details === null) return;
+      details.open = true;
+      details.dispatchEvent(new Event("toggle", { bubbles: false }));
+      await Promise.resolve();
+    });
     expect(finalRoot.querySelector(".final-answer-process > summary")?.textContent).toBe(
       "查看执行过程 · 已搜索网页 · DeepSeek 新闻",
     );
+    act(() => historyRoot.unmount());
 
     // 失败的网页读取后紧跟思考时，不得误报「已读取网页」。
     const failedThenThinkHtml = renderToStaticMarkup(

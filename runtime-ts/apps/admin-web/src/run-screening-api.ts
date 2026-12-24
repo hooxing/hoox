@@ -134,9 +134,7 @@ export class RunScreeningApi implements RunScreeningApiContract {
     groupId: string,
     query?: RunScreeningGroupResultQuery,
   ): Promise<RunScreeningGroupResultPage> {
-    return this.request(
-      `/groups/${encodeURIComponent(groupId)}/results${pageQueryString(query)}`,
-    );
+    return this.request(`/groups/${encodeURIComponent(groupId)}/results${pageQueryString(query)}`);
   }
 
   cancelGroup(groupId: string): Promise<RunScreeningGroup> {

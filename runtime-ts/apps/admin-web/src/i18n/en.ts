@@ -2273,6 +2273,10 @@ export const en = {
   copyManually: "Copy manually",
   workspacesLoadError: "Couldn’t load workspaces. Confirm you’re a platform admin and try again.",
   workspace: "Workspace",
+  workspaceOwnerWithEmail: "{1} ({2})",
+  apiUserWorkspace: "API user {1}",
+  unnamedPersonalWorkspace: "Unnamed personal workspace {1}",
+  screeningBatchWorkspace: "Workspace: {1}",
   selectWorkspace: "Select workspace",
   loadingWorkspaces: "Loading workspaces…",
   selectWorkspacePrompt: "Select a workspace",
@@ -3401,7 +3405,33 @@ export const en = {
   screeningAutoOn: "Full auto-screening: On",
   screeningAutoOff: "Full auto-screening: Off",
   screeningAutoAgentsCount: { count: 1, one: "{1} agent selected", other: "{1} agents selected" },
-  screeningAutoAllAgents: "Covers all agents in workspace",
+  screeningAutoAllAgents: "Covers all agents",
+  screeningAllWorkspaces: "All workspaces",
+  screeningPreviewStale:
+    "Runs or settings changed after the preview, so nothing was started. Your input is kept; preview again.",
+  screeningRepreview: "Preview again",
+  screeningLimitInvalid: "Enter a whole number of 1 or more.",
+  screeningBatchLimitReason:
+    "A batch is limited to {1} runs because starting it pins every run and its evidence settings in one transaction. Narrow the time window and screen in several batches.",
+  screeningEstimateSpaces: "Workspaces",
+  screeningLimitExceedsMatched:
+    "You asked for {1}, more than the {2} matching runs, so only those are counted.",
+  screeningKeyGoogleNotice:
+    "This key is shared by every workspace. With screening on, real conversations from all user workspaces are sent to Google.",
+  screeningAutoLegacyScope:
+    "Automatic screening currently covers only the workspaces where it was on before the upgrade. Changing the switch or agent scope extends it to all workspaces.",
+  screeningAutoLegacyPill: "Previously enabled workspaces only",
+  screeningAutoConfirmTitle: "Automatic screening will cover all workspaces",
+  screeningAutoConfirmBody:
+    "After saving, newly completed live runs in every user workspace are screened automatically and their conversations are sent to Google.",
+  screeningAutoConfirmOk: "Confirm and save",
+  screeningAutoCostLowerBound:
+    "Run volume exceeds the batch limit, so this cost is a lower bound based on summary mode.",
+  screeningSpacesSummary: "{1} workspaces: {2}",
+  screeningSingleSpaceHeading: "Single-workspace batches",
+  screeningSingleSpaceHint:
+    "Single-run screenings, batches started from the CLI, and batches from before the upgrade.",
+  screeningNoSingleBatches: "No single-workspace batches here",
   screeningWorkspaceLabel: "Workspace",
   screeningBatchesHeading: "Screening batches",
   screeningTrendTab: "Quality trends",
@@ -3437,8 +3467,7 @@ export const en = {
   screeningTrendNoAssessments: "The selected version has no full-context assessments yet.",
   screeningTrendCompletionHelp:
     "Completion uses delivery tasks with a verdict. Abstention covers full assessments where delivery was expected or the expected outcome was unclear. It excludes conversational acknowledgments, clarification, refusal, reporting, and cancellation.",
-  screeningNoBatches:
-    "No screening batches yet for this workspace. Start a screening to scan historical runs.",
+  screeningNoBatches: "No cross-workspace batches yet. Start a screening to scan historical runs.",
   screeningColScope: "Scope",
   screeningColMode: "Selection",
   screeningColProgress: "Progress",
@@ -3527,22 +3556,20 @@ export const en = {
   screeningEstimateZeroHint:
     "Screening only counts completed live conversations (User app and API) in “{1}”; playground and evaluation runs are excluded. Widen the time window or clear the agent filter and try again.",
   screeningEstimateZeroHintGeneric:
-    "Screening only counts completed live conversations (User app and API) in the selected workspace; playground and evaluation runs are excluded. Widen the time window or clear the agent filter and try again.",
+    "Screening only counts completed live conversations (User app and API); playground and evaluation runs are excluded. Widen the time window or clear the agent filter and try again.",
   screeningEstimateZeroSwitchHint: " You can also pick another workspace above.",
   screeningRuleOnlyHint:
-    "No Gemini Decision API key is configured for this workspace. This batch will use built-in rules without sending data externally. Configure a key in Screening settings to enable semantic classification.",
-  screeningBackfillLimitHint:
-    "Full backfill supports up to 1,000 runs per batch. Narrow the time window when matched runs exceed 1,000.",
+    "No Gemini Decision API key is configured. This batch will use built-in rules without sending data externally. Add a key in Screening settings to enable semantic classification.",
   screeningLaunchSubmit: "Start screening",
   screeningLaunchedNotice: "Screening batch started in the background",
   screeningSettingsTitle: "Run screening settings",
   screeningSettingsDesc:
-    "Manage the workspace Gemini Decision API key and automatic full-screening policy.",
+    "All user workspaces share one Gemini Decision API key and one screening configuration.",
   screeningDisclosureTitle: "External data disclosure",
   screeningContextTitle: "Context sent to Google",
   screeningContextScope: "Agent for this setting",
-  screeningContextDefault: "Workspace defaults",
-  screeningContextReset: "Use workspace defaults",
+  screeningContextDefault: "Defaults",
+  screeningContextReset: "Use defaults",
   screeningContextSummary: "Summary",
   screeningContextFull: "Full context",
   screeningContextRedact: "Redact user content",
@@ -3679,7 +3706,7 @@ export const en = {
     "Automatically screen every newly completed production run with Gemini Decision API",
   screeningAutoRequiresKey: "Configure a Gemini Decision API key before enabling full screening.",
   screeningAutoScopeLabel: "Agent scope",
-  screeningAutoScopeAll: "All agents in workspace",
+  screeningAutoScopeAll: "All agents",
   screeningAutoScopeSelected: "Selected agents only",
   screeningAutoCostTitle: "Cost estimate (based on last 7 days)",
   screeningAutoCostSummary:
@@ -3747,7 +3774,7 @@ export const en = {
   screeningFailProviderRateLimited:
     "Decision API quota reached after automatic retries. Re-run screening after the quota resets.",
   screeningFailProviderRequestRejected:
-    "Decision API rejected the request. Check the workspace configuration and provider status.",
+    "Decision API rejected the request. Check the screening settings and provider status.",
   screeningFailProviderTimeout: "Decision API timed out while screening this run",
   screeningFailInvalidResponse: "Unexpected Decision API response format",
   screeningFailInterrupted: "Screening interrupted",

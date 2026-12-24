@@ -1,10 +1,3 @@
-import { adminBasePath, adminSignInPath } from "./site-route.js";
-import { Identifier } from "./identifier.js";
-import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { LanguageSwitch } from "@hoox/ui-theme/locale";
-import { default as enUS } from "antd/es/locale/en_US.js";
-import { default as zhCN } from "antd/es/locale/zh_CN.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   AppstoreAddOutlined,
   BarChartOutlined,
@@ -26,10 +19,13 @@ import {
 } from "@ant-design/icons";
 import type { SkillPlatformRole, SkillPublicationStatus } from "@hoox/protocol";
 import { BrandLogo, useBranding } from "@hoox/ui-theme/branding";
+import { LanguageSwitch } from "@hoox/ui-theme/locale";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MenuProps, ConfigProviderProps } from "antd";
+import type { ConfigProviderProps, MenuProps } from "antd";
 import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
+import { default as enUS } from "antd/es/locale/en_US.js";
+import { default as zhCN } from "antd/es/locale/zh_CN.js";
 import {
   createContext,
   type FormEvent,
@@ -44,9 +40,9 @@ import {
 } from "react";
 import {
   BrowserRouter,
-  NavLink,
   MemoryRouter,
   Navigate,
+  NavLink,
   Outlet,
   Route,
   Routes,
@@ -60,8 +56,8 @@ import { ADMIN_OPERATION_FAILED_MESSAGE, adminErrorMessage } from "./admin-error
 import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import {
   type AdminThemeMode,
-  applyAdminThemeMode,
   adminBrandColors,
+  applyAdminThemeMode,
   buildAntdThemeConfig,
   readThemePreference,
   type ThemePreference,
@@ -69,17 +65,16 @@ import {
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
-import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import {
   AdminApiError,
   type CreateSkillSubmissionInput,
   filesToRequests,
+  isWriteDiscarded,
   resolvePackagePath,
   SkillAdminApi,
   type SkillAdminApiContract,
   type SkillNamespaceDto,
   type SkillSubmissionViewDto,
-  isWriteDiscarded,
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import {
@@ -98,21 +93,26 @@ import {
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
 import { ExternalToolsPage } from "./external-tools.js";
+import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { Identifier } from "./identifier.js";
 import { InstallationProgress } from "./installation-progress.js";
+import type { IntegrationApi } from "./integration-api.js";
 import { IntegrationApiKeysPage } from "./integration-api-keys.js";
 import { IntegrationWebhooksPage } from "./integration-webhooks.js";
+import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import { PlatformBuildInfo } from "./platform-build-info.js";
 import { PlaygroundPage } from "./playground.js";
 import { RunExplorerDetail, RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
 import { defaultRunScreeningApi, type RunScreeningApiContract } from "./run-screening-api.js";
 import { RunScreeningDetailPage, RunScreeningListPage } from "./run-screening-pages.js";
-import type { IntegrationApi } from "./integration-api.js";
+import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
+import { adminBasePath, adminSignInPath } from "./site-route.js";
 import {
   extractSkillMetadataPrefill,
-  safeSourceUrl,
   SkillMetadataError,
+  safeSourceUrl,
   skillMetadataLabels,
 } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
@@ -123,8 +123,8 @@ import {
   userAppHref,
 } from "./user-app-api.js";
 import { UserAppSettingsPage, type UserAppSettingsTab } from "./user-app-settings.js";
-import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
 import { WebToolsWorkspace } from "./web-tools-workspace.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const defaultApi = new SkillAdminApi();
 const defaultRunApi = new RunExplorerApi();
@@ -1503,6 +1503,9 @@ function RunScreeningListRoute({
           `/evaluations/screening/${encodeURIComponent(tenantId)}/${encodeURIComponent(batchId)}`,
         )
       }
+      onOpenGroup={(groupId) =>
+        navigate(`/evaluations/screening/groups/${encodeURIComponent(groupId)}`)
+      }
     />
   );
 }
@@ -1523,15 +1526,19 @@ function RunScreeningDetailRoute({
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
-  const { tenantId, batchId } = useParams();
-  if (tenantId === undefined || batchId === undefined) {
-    return <Navigate to="/evaluations/screening" replace />;
-  }
+  const { tenantId, batchId, groupId } = useParams();
+  const target =
+    groupId !== undefined
+      ? { groupId }
+      : tenantId !== undefined && batchId !== undefined
+        ? { tenantId, batchId }
+        : undefined;
+  if (target === undefined) return <Navigate to="/evaluations/screening" replace />;
   return (
     <RunScreeningDetailPage
-      key={`${tenantId}/${batchId}`}
-      tenantId={tenantId}
-      batchId={batchId}
+      key={groupId ?? `${tenantId}/${batchId}`}
+      {...target}
+      onOpenGroup={(next) => navigate(`/evaluations/screening/groups/${encodeURIComponent(next)}`)}
       screeningApi={screeningApi}
       runApi={runApi}
       agentApi={agentApi}
@@ -1576,10 +1583,8 @@ function RunExplorerListRoute({
         navigate(`/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}`)
       }
       onOpenScreening={() => navigate("/evaluations/screening")}
-      onOpenBatch={(tenantId, batchId) =>
-        navigate(
-          `/evaluations/screening/${encodeURIComponent(tenantId)}/${encodeURIComponent(batchId)}`,
-        )
+      onOpenGroup={(groupId) =>
+        navigate(`/evaluations/screening/groups/${encodeURIComponent(groupId)}`)
       }
       onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
       onOpenSuites={() => navigate("/evaluations")}
@@ -2362,6 +2367,19 @@ function AdminPlatform({
                           screeningApi={runScreeningApi}
                           agentApi={agentApi}
                           tenantApi={tenantApi}
+                        />
+                      }
+                    />
+                    <Route
+                      path="/evaluations/screening/groups/:groupId"
+                      element={
+                        <RunScreeningDetailRoute
+                          screeningApi={runScreeningApi}
+                          runApi={runApi}
+                          agentApi={agentApi}
+                          evaluationApi={evaluationRedesignApi}
+                          tenantApi={tenantApi}
+                          canPublishSkills={publicationAccess}
                         />
                       }
                     />

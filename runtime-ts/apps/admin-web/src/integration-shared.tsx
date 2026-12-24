@@ -1,22 +1,14 @@
 import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Select, Space, Typography } from "antd";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { CopyIdButton } from "./identifier.js";
-import {
-  type IntegrationApi,
-  type IntegrationTenantDto,
-  integrationApi,
-} from "./integration-api.js";
+import { type IntegrationApi, integrationApi } from "./integration-api.js";
 import { PageActionTarget } from "./platform-page.js";
 
 import { resolvePublicApiOrigin } from "./site-route.js";
-
-function workspaceName(workspace: IntegrationTenantDto | undefined, t: AdminTranslate): string {
-  const name = workspace?.displayName.trim();
-  return name && name !== workspace?.tenantId ? name : t("unknownWorkspace");
-}
+import { workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 
 export function IntegrationTenant({
   kind,
@@ -73,8 +65,9 @@ export function IntegrationTenant({
       active = false;
     };
   }, [api]);
-  const selected = tenants.find((item) => item.tenantId === tenant);
-  const selectedName = workspaceName(selected, t);
+  const options = workspaceOptions(tenants, t);
+  const selectedName =
+    options.find((item) => item.value === tenant)?.label ?? t("unknownWorkspace");
   const toolbar = (
     <div className="integration-toolbar">
       {tenantError && <Alert type="error" title={t("workspacesLoadError")} />}
@@ -83,6 +76,7 @@ export function IntegrationTenant({
         <div className="integration-tenant-choice">
           <Select
             id={selectId}
+            classNames={workspacePopupClassNames}
             aria-label={t("selectWorkspace")}
             showSearch={{ optionFilterProp: "label" }}
             value={tenant || null}
@@ -95,9 +89,9 @@ export function IntegrationTenant({
                   ? t("selectWorkspacePrompt")
                   : t("noManageableWorkspaces")
             }
-            options={tenants.map((item) => ({
-              value: item.tenantId,
-              label: `${workspaceName(item, t)}${t === zh ? "" : " "}${item.isDefault ? t("initialAdminWorkspaceParen") : item.kind === "personal" ? t("personalWorkspaceParen") : t("teamWorkspaceParen")}`,
+            options={options.map(({ value, label, tenant: item }) => ({
+              value,
+              label: `${label}${t === zh ? "" : " "}${item.isDefault ? t("initialAdminWorkspaceParen") : item.kind === "personal" ? t("personalWorkspaceParen") : t("teamWorkspaceParen")}`,
             }))}
             labelRender={() => selectedName}
             onChange={(space) => {

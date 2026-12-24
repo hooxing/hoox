@@ -815,3 +815,23 @@
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
 }
+
+/* 空间名可能很长，换行显示，不撑破表格。 */
+.screening-cell-spaces {
+  overflow-wrap: anywhere;
+}
+
+.screening-single-toolbar {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.screening-space-picker {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.screening-limit-input.ant-input {
+  width: 120px;
+}

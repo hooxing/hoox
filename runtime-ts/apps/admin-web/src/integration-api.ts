@@ -1,4 +1,3 @@
-import { legacy } from "./i18n/message.js";
 import type {
   ApiKeyDto,
   CreateApiKeyRequest,
@@ -7,6 +6,7 @@ import type {
 } from "@hoox/protocol";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import { AdminApiError, throwIfWriteDiscarded } from "./api.js";
+import { legacy } from "./i18n/message.js";
 
 export class IntegrationApi {
   constructor(

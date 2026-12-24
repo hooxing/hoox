@@ -105,8 +105,11 @@ export const routes: readonly Route[] = [
     runs.runDetail(runId!) ? { items: [] } : undefined,
   ),
 
-  query("/run-screenings/preview", () => runs.screeningEstimate),
-  get(`/run-screenings/${segment}/settings`, () => runs.screeningSettings),
+  query("/run-screenings/groups/preview", () => runs.screeningEstimate),
+  get("/run-screenings/settings", () => runs.screeningSettings),
+  get("/run-screenings/groups", () => runs.screeningGroups),
+  get(`/run-screenings/groups/${segment}`, (_, id) => runs.screeningGroup(id!)),
+  get(`/run-screenings/groups/${segment}/results`, () => runs.screeningGroupResults),
   get(`/run-screenings/${segment}/trends`, () => runs.screeningTrend()),
   get(`/run-screenings/${segment}/batches`, () => runs.screeningBatches),
   get(`/run-screenings/${segment}/batches/${segment}`, (_, _tenant, id) =>

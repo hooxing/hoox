@@ -675,7 +675,11 @@ export class PgThreadForkRepository implements ThreadForkPort {
           [input.scope.tenantId, input.childThreadId, input.messages.length + 1],
         );
         for (const [index, message] of input.messages.entries()) {
-          const body = Object.freeze({ text: message.text, source: FORK_SNAPSHOT_SOURCE });
+          const body = Object.freeze({
+            text: message.text,
+            source: FORK_SNAPSHOT_SOURCE,
+            ...(message.milestones === undefined ? {} : { milestones: message.milestones }),
+          });
           await client.query(
             `INSERT INTO thread_context_entries(
                  tenant_id,thread_id,sequence,entry_id,kind,body_inline,body_sha256,body_size,occurred_at

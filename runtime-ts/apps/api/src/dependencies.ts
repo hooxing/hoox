@@ -5,6 +5,7 @@ import type {
   AgentDefinitionRepositoryPort,
   ApiPersistenceRuntime,
   CoreRepositories,
+  DisplayPreferencesPort,
   PersonalizationSettingsPort,
   PgApiKeyRepository,
   PgClientToolResults,
@@ -96,6 +97,7 @@ export interface ApiDependencies {
   }>;
   readonly teamRuntimeAccess?: { requireEnabled(tenantId: string): Promise<void> };
   readonly personalizations?: PersonalizationSettingsPort;
+  readonly displayPreferences?: DisplayPreferencesPort;
   readonly scheduledTasks?: ScheduledTaskManagementPort;
   readonly threadForks?: ThreadForkPort;
   readonly resourceUploads?: ResourceUploadPort;

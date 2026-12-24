@@ -12,6 +12,7 @@ import type {
 import type { ExecutionContext } from "./run-worker-context.js";
 import { agentEvent, agentEventAt } from "./run-worker-events.js";
 import {
+  annotateMilestones,
   applyFinalizationTransition,
   classifyFinalizationTurn,
   closeEventAcceptance,
@@ -156,7 +157,10 @@ export class RunEventPipeline {
       try {
         if (!context.eventAcceptanceOpen) return;
         const firstSequence = context.nextEventSequence;
-        const encoded = events.map((event, index) => agentEventAt(firstSequence + index, event));
+        const encoded = annotateMilestones(context, events, firstSequence).map((event, index) =>
+          agentEventAt(firstSequence + index, event),
+        );
+        if (encoded.length === 0) return;
         const started = events[0];
         const persisted = await operations.applyMutation({
           idempotencyKey: `${context.attemptId}/event/${firstSequence}`,
@@ -202,6 +206,7 @@ export class RunEventPipeline {
         if (!context.eventAcceptanceOpen) {
           throw new Error("SubAgent 工具事件入口已关闭");
         }
+        if (event.type === "tool.started") context.milestones.hasProcess = true;
         const encoded = agentEvent(context, event);
         const persisted = await operations.applyMutation({
           idempotencyKey: `${context.attemptId}/subagent/tool/${event.callId}/${event.type}`,

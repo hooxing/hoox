@@ -82,6 +82,7 @@ import {
 } from "./deepseek-v4-tokenizer.js";
 import { subscribeBufferedRuntimeEvents } from "./event-buffer.js";
 import { mapPiEvent, type PiAgentEvent, type RuntimeAgentEvent } from "./events.js";
+import { createLiveProjection } from "./live-projection.js";
 import { projectFileReferencePrompt } from "./file-reference-prompt.js";
 import { createPtcTool, type PtcToolEvent, type ToolCallingMode } from "./ptc-tools.js";
 
@@ -333,11 +334,7 @@ class PiSessionControllerImpl implements PiSessionController {
 
   subscribe(listener: (event: RuntimeAgentEvent) => void): () => void {
     const stop = subscribeBufferedRuntimeEvents(
-      (emit) =>
-        this.subscribeInternal((event) => {
-          const mapped = mapPiEvent(event);
-          if (mapped !== undefined) emit(mapped);
-        }),
+      (emit) => this.subscribeInternal(createLiveProjection(emit)),
       listener,
     );
     const unsubscribe = () => {
@@ -465,6 +462,8 @@ export interface CreateSafePiSessionOptions {
   operatorInstructions: string;
   /** 只从固定的 Agent Revision 读取，不接收请求级覆盖。 */
   harnessPrompt?: string;
+  /** 主任务追加节点写法约定。 */
+  progressMarkers?: boolean;
   /** 只进入审计与恢复摘要，不进入模型可见前缀。 */
   agentRevisionDigest?: string;
   /** Tenant/Skill/User 只能进入低信任数据分区，不能直接替换系统 Harness。 */
@@ -1083,6 +1082,7 @@ function buildSafeSessionMaterial(options: CreateSafePiSessionOptions) {
     schemaVersion: 1,
     operatorInstructions: options.operatorInstructions,
     ...(options.harnessPrompt === undefined ? {} : { harnessPrompt: options.harnessPrompt }),
+    ...(options.progressMarkers === true ? { progressMarkers: true } : {}),
     capabilities: customTools.map((tool) => ({
       id: tool.name,
       description: tool.description,

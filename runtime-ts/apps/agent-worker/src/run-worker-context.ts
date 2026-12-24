@@ -60,6 +60,8 @@ export interface ExecutionContext {
   eventAcceptanceOpen: boolean;
   adapterRejected: boolean;
   contextTurnOrdinal: number;
+  /** 上一个节点的事件序号、其后是否出现过可展开的过程、本运行已发过的节点。 */
+  readonly milestones: { after: number; hasProcess: boolean; readonly seen: Set<string> };
   finalization?: { readonly callId: string };
   abortPromise?: Promise<void>;
   abortSession?: () => Promise<void>;
@@ -125,5 +127,6 @@ export function createExecutionContext(
     eventAcceptanceOpen: true,
     adapterRejected: false,
     contextTurnOrdinal: 0,
+    milestones: { after: -1, hasProcess: false, seen: new Set() },
   };
 }

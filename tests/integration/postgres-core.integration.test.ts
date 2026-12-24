@@ -42,6 +42,7 @@ import type {
 } from "@hoox/persistence/postgres";
 import { PgRuntimeWebToolsConfigurationRepository } from "@hoox/persistence/run-execution";
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
+import { milestoneId } from "@hoox/run-contracts/milestone";
 import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AdminControlApiDependencies } from "../../runtime-ts/apps/admin-control-api/src/app.js";
@@ -116,9 +117,14 @@ import {
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { PgSkillFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-skill-filesystem.js";
 import { readRunSkillSnapshotForExecution } from "../../runtime-ts/packages/persistence/src/pg-skill-runtime.js";
-import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
+import {
+  PgTeamCollaborationRepository,
+  PgThreadForkRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgTeamInvitationMailOutbox } from "../../runtime-ts/packages/persistence/src/pg-team-invitation-mail-outbox.js";
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
+import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
+import { PgThreadContextReadRepository } from "../../runtime-ts/packages/persistence/src/thread-context.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import { PgThreadSearchRepository } from "../../runtime-ts/packages/persistence/src/pg-thread-search.js";
@@ -13887,6 +13893,187 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
       await teamPool.end();
       await dispatcher.end();
       await appPool.end();
+      await target.close();
+    }
+  });
+
+  it("展示档位按账号默认重要节点，只能读写自己的，个性化关停时拒绝", async () => {
+    const target = await createIsolatedMigrationTarget("display_preferences");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    const operatorUrl = new URL(target.connectionString);
+    operatorUrl.username = target.context.adminControlRole;
+    const operatorPool = createPostgresPool({
+      connectionString: operatorUrl.toString(),
+      schema: target.context.schema,
+    });
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const first = await createFixture("display_first", core);
+      const second = await createFixture("display_second", core);
+      const preferences = new PgPersonalizationSettingsRepository(appPool, teamPool);
+
+      await expect(preferences.getDisplayPreferences(first.user.id)).resolves.toEqual({
+        displayDetail: "milestones",
+      });
+      await preferences.updateDisplayPreferences(first.user.id, { displayDetail: "result" });
+      await expect(
+        preferences.updateDisplayPreferences(first.user.id, { displayDetail: "detailed" }),
+      ).resolves.toEqual({ displayDetail: "detailed" });
+      await expect(preferences.getDisplayPreferences(first.user.id)).resolves.toEqual({
+        displayDetail: "detailed",
+      });
+      await expect(preferences.getDisplayPreferences(second.user.id)).resolves.toEqual({
+        displayDetail: "milestones",
+      });
+      // 即使查询不带用户条件，运行时角色也只能看到和改到自己的行。
+      await withTransaction(appPool, async (client) => {
+        await client.query("SELECT set_config('app.user_id',$1,true)", [second.user.id]);
+        await expect(client.query("SELECT 1 FROM user_display_preferences")).resolves.toMatchObject(
+          { rowCount: 0 },
+        );
+        await expect(
+          client.query("UPDATE user_display_preferences SET display_detail='result'"),
+        ).resolves.toMatchObject({ rowCount: 0 });
+      });
+
+      await target.pool.query(
+        "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+        [first.user.id],
+      );
+      const settings = new PgUserAppFeatureSettingsRepository(operatorPool);
+      const initial = await settings.read(first.user.id);
+      await settings.save(first.user.id, {
+        requestId: "disable_personalization",
+        expectedGeneration: 0,
+        team: initial.team,
+        features: { ...initial.features, personalization: false },
+      });
+      await expect(preferences.getDisplayPreferences(first.user.id)).rejects.toMatchObject({
+        feature: "personalization",
+      });
+      await expect(
+        preferences.updateDisplayPreferences(first.user.id, { displayDetail: "result" }),
+      ).rejects.toMatchObject({ feature: "personalization" });
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end(), operatorPool.end()]);
+      await target.close();
+    }
+  });
+
+  it("历史消息去掉节点标记并带回节点与过程定位，分支副本只保留节点文字", async () => {
+    const target = await createIsolatedMigrationTarget("history_milestones");
+    const { runtime: appPool, team: teamPool, dispatcher } = await webhookIsolatedPools(target);
+    try {
+      await migrateUp(target.pool, target.context);
+      const core = new PgCoreRepositories(appPool);
+      const fixture = await createFixture("milestones", core);
+      const { scope, thread, run, workspace } = fixture;
+      const raw = "好的。【节点】任务已明确。【节点】日期核验无误。";
+      const answer = "【节点】通知已经拟好。";
+      const nodeId = milestoneId(run.id, "任务已明确。");
+      const process = { runId: run.id, attemptId: "attempt_milestones", after: -1, before: 3 };
+      await withTenantTransaction(appPool, scope, async (client) => {
+        await client.query(
+          `INSERT INTO run_execution_inputs(tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,initial_projection,initial_projection_digest)
+           VALUES($1,$2,$3,$4,$2,'示例输入','{"items":[],"schemaVersion":2,"checkpointId":"initial"}',repeat('a',64))`,
+          [scope.tenantId, run.id, thread.id, workspace.id],
+        );
+        await client.query(
+          `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage)
+           VALUES($1,'attempt_milestones',$2,$3,$4,$2,'running','model_execution_started')`,
+          [scope.tenantId, run.id, thread.id, workspace.id],
+        );
+        await client.query(
+          `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload)
+           VALUES($1,'attempt_milestones',3,1,'agent_event',$2::jsonb)`,
+          [
+            scope.tenantId,
+            JSON.stringify({
+              type: "milestone.recorded",
+              id: nodeId,
+              text: "任务已明确。",
+              process,
+            }),
+          ],
+        );
+        await client.query(
+          "INSERT INTO thread_context_streams(tenant_id,thread_id,next_sequence) VALUES($1,$2,3)",
+          [scope.tenantId, thread.id],
+        );
+        for (const [index, body] of [
+          { text: raw, stopReason: "toolUse" },
+          { text: answer, stopReason: "stop", phase: "final_answer" },
+        ].entries())
+          await client.query(
+            `INSERT INTO thread_context_entries(tenant_id,thread_id,sequence,entry_id,run_id,kind,body_inline,body_sha256,body_size)
+             VALUES($1,$2,$3,$4,$5,'assistant_message',$6::jsonb,$7,$8)`,
+            [
+              scope.tenantId,
+              thread.id,
+              index + 1,
+              `milestone_entry_${index}`,
+              run.id,
+              JSON.stringify(body),
+              digestCanonical(body),
+              Buffer.byteLength(JSON.stringify(body)),
+            ],
+          );
+      });
+      const reader = new PgThreadContextReadRepository(appPool, {} as BlobStore);
+      const read = (threadIdValue: typeof thread.id) =>
+        reader.listMessages({ scope, threadId: threadIdValue, after: 0, limit: 100 });
+      await expect(read(thread.id)).resolves.toMatchObject({
+        items: [
+          {
+            text: "好的。\n任务已明确。\n日期核验无误。",
+            milestones: [
+              { id: nodeId, text: "任务已明确。", process },
+              { id: milestoneId(run.id, "日期核验无误。"), text: "日期核验无误。" },
+            ],
+          },
+          { text: "通知已经拟好。", phase: "final_answer" },
+        ],
+      });
+      const source = await read(thread.id);
+      if (source.outcome !== "found") throw new Error("未读到源对话");
+      expect(source.items[1]).not.toHaveProperty("milestones");
+
+      const child = createThread({
+        id: threadId("thread_milestones_child"),
+        tenant: fixture.tenant,
+        user: fixture.user,
+        membership: fixture.membership,
+        title: "分支",
+        now: timestamp(5),
+      });
+      await core.threads.create(scope, child);
+      await expect(
+        new PgThreadForkRepository(appPool).seed({
+          scope,
+          childThreadId: child.id,
+          sourceTenantId: scope.tenantId,
+          sourceThreadId: thread.id,
+          kind: "branch",
+          hasClientToolHistory: false,
+          messages: source.items.map((item) => ({
+            role: "assistant" as const,
+            text: item.text,
+            createdAt: item.createdAt,
+            ...(item.milestones
+              ? { milestones: item.milestones.map(({ id, text }) => ({ id, text })) }
+              : {}),
+          })),
+        }),
+      ).resolves.toBe("seeded");
+      const copied = await read(child.id);
+      if (copied.outcome !== "found") throw new Error("未读到分支");
+      expect(copied.items[0]?.milestones).toEqual([
+        { id: nodeId, text: "任务已明确。" },
+        { id: milestoneId(run.id, "日期核验无误。"), text: "日期核验无误。" },
+      ]);
+    } finally {
+      await Promise.all([appPool.end(), teamPool.end(), dispatcher.end()]);
       await target.close();
     }
   });

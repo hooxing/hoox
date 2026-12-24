@@ -22,7 +22,10 @@ import { registerAutomationRoutes } from "./routes/automations.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerHistoryFileRoutes } from "./routes/history-files.js";
 import { registerModelWireTraceRoutes } from "./routes/model-wire-traces.js";
-import { registerPersonalizationRoutes } from "./routes/personalization.js";
+import {
+  registerDisplayPreferencesRoutes,
+  registerPersonalizationRoutes,
+} from "./routes/personalization.js";
 import {
   registerEvaluationAttachmentCommandRoute,
   registerEvaluationCommandRoute,
@@ -167,6 +170,7 @@ export function createApiApp(
     authenticate,
     authenticateSelectedTenant,
   );
+  registerDisplayPreferencesRoutes(app, normalizedDependencies.displayPreferences, identifyHuman);
   registerTeamRoutes(app, normalizedDependencies, authenticate, identifyHuman);
   registerThreadSearchRoute(app, normalizedDependencies.threadSearch, authenticateDefaultTenant);
   registerTeamInvitationRoutes(

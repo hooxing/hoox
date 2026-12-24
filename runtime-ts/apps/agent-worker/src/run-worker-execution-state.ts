@@ -1,7 +1,49 @@
 // 模型事件驱动的执行状态迁移：终答收口、工具开始门与本地停止信号。
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
+import { milestoneId } from "@hoox/run-contracts/milestone";
 import type { RuntimeMutationResult } from "./ports.js";
 import type { ExecutionContext, ToolStartedGate } from "./run-worker-context.js";
+
+/**
+ * 落盘前为节点补齐标识与过程定位，丢弃本次执行里文字重复的节点。
+ * 返回的事件按顺序占用从 firstSequence 起的连续序号。
+ */
+export function annotateMilestones(
+  context: ExecutionContext,
+  events: readonly RuntimeAgentEvent[],
+  firstSequence: number,
+): RuntimeAgentEvent[] {
+  const state = context.milestones;
+  const annotated: RuntimeAgentEvent[] = [];
+  for (const event of events) {
+    if (event.type === "thinking.started" || event.type === "tool.started") state.hasProcess = true;
+    if (event.type !== "milestone.recorded") {
+      annotated.push(event);
+      continue;
+    }
+    const id = milestoneId(context.scope.runId, event.text);
+    if (state.seen.has(id)) continue;
+    state.seen.add(id);
+    const sequence = firstSequence + annotated.length;
+    annotated.push({
+      ...event,
+      id,
+      ...(state.hasProcess
+        ? {
+            process: {
+              runId: context.scope.runId,
+              attemptId: context.attemptId,
+              after: state.after,
+              before: sequence,
+            },
+          }
+        : {}),
+    });
+    state.after = sequence;
+    state.hasProcess = false;
+  }
+  return annotated;
+}
 
 export function updateAgentState(context: ExecutionContext, event: RuntimeAgentEvent): void {
   if (event.type === "message.completed") {

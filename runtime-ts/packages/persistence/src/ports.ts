@@ -79,6 +79,8 @@ export interface ThreadContextMessageView {
   readonly text: string;
   readonly phase?: "commentary" | "final_answer";
   readonly milestones?: readonly ThreadMilestoneView[];
+  /** 这条回复所在的一段做过工具调用，有过程可读。 */
+  readonly hasProcess?: boolean;
   readonly createdAt: string;
 }
 

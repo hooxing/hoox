@@ -151,9 +151,17 @@ type Scenario = {
   readonly done: boolean;
   /** 覆盖默认任务事件。 */
   readonly items?: readonly Item[];
+  /** 回复带交付文件和反馈入口。 */
+  readonly delivered?: boolean;
   /** 追加一轮已经结束的旧对话，节点与过程按需读取。 */
   readonly history?: boolean;
+  /** 旧对话的最终回复；同时作为一条没有运行记录的回复（团队副本）再出现一次。 */
+  readonly historyReply?: string;
 };
+
+function finalText(items: readonly Item[] | undefined) {
+  return items?.findLast(([type]) => type === "message.delta")?.[1]?.delta as string | undefined;
+}
 
 async function open(page: Page, scenario: Scenario) {
   const copy = content[scenario.locale];
@@ -202,9 +210,20 @@ async function open(page: Page, scenario: Scenario) {
             sequence: 3,
             role: "assistant",
             phase: "final_answer",
-            text: copy.says[1],
+            text: scenario.historyReply ?? copy.says[1],
             createdAt: at(-700),
             runId: "run_old",
+          },
+        ]
+      : []),
+    ...(scenario.historyReply
+      ? [
+          {
+            sequence: 100,
+            role: "assistant",
+            phase: "final_answer",
+            text: scenario.historyReply,
+            createdAt: at(-600),
           },
         ]
       : []),
@@ -215,7 +234,7 @@ async function open(page: Page, scenario: Scenario) {
             sequence: 5,
             role: "assistant",
             phase: "final_answer",
-            text: copy.final,
+            text: finalText(scenario.items) ?? copy.final,
             createdAt: at(356),
             runId: run.id,
           },
@@ -269,7 +288,8 @@ async function open(page: Page, scenario: Scenario) {
       [`${base}/runs/${run.id}`]: run,
       [`${base}/context`]: { items: context, hasMore: false },
       [`${base}/continuity`]: { queueDepth: 0, contextSequence: 1, compactionWindow: 0 },
-      [`${base}/runs/${run.id}/artifacts`]: { items: [] },
+      [`${base}/runs/${run.id}/artifacts`]: { items: scenario.delivered ? [delivered] : [] },
+      [`${base}/runs/${run.id}/feedback`]: { feedback: null },
       [`${base}/runs/run_old/artifacts`]: { items: [] },
     };
     if (pathname in fixed) return data(fixed[pathname]);
@@ -304,6 +324,67 @@ async function open(page: Page, scenario: Scenario) {
     return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
   });
   await page.goto(`/app/threads/${thread.id}`);
+}
+
+const delivered = {
+  id: "artifact_notice",
+  runId: "run_detail",
+  name: "政务服务“高效办成一件事”推进工作座谈会通知.docx",
+  mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  sizeBytes: 38_912,
+  status: "published",
+  createdAt: "2026-12-23T08:34:00.000Z",
+};
+
+/** 长文件名、长链接、代码块和表格，都是容易把版面撑宽的内容。 */
+function longItems(locale: Locale, done: boolean): Item[] {
+  const extra = [
+    "https://www.example.invalid/notices/2026/12/public-service-symposium-attachment-list",
+    "| 责任单位 | 完成时限 | 报送材料 | 联系方式 | 备注 |\n| --- | --- | --- | --- | --- |\n| 市政务服务管理局办公室 | 2027年1月31日 | 工作总结与问题清单 | 0000-0000000 | 电子版同步报送 |",
+    "```\n市政办函〔2026〕118号 政务服务“高效办成一件事”推进工作座谈会参会回执（单位、姓名、职务、联系电话）\n```",
+  ].join("\n\n");
+  const items = taskItems(locale, done);
+  const longCommand = command(
+    "long",
+    `${content[locale].purposes[1]}-政务服务高效办成一件事推进工作座谈会参会单位与人员名单汇总表`,
+  );
+  if (!done) {
+    // 放在参数预览之前，让滚动行仍停在长句上。
+    const preview = items.findIndex(([type]) => type === "activity.preparing");
+    return [...items.slice(0, preview), ...longCommand, ...items.slice(preview)];
+  }
+  return [
+    ...items.slice(0, -2),
+    ...longCommand,
+    ["message.delta", { delta: `${content[locale].final}\n\n${extra}` }],
+    ["message.completed", { stopReason: "stop" }],
+  ];
+}
+
+const wideTable = [
+  "改动说明如下。",
+  "| 原文 | 改后 | 改动理由 |\n| --- | --- | --- |\n| 大家 | 各位值班人员 | 口语泛称改为明确受文对象，避免责任主体不清、执行时互相推诿 |\n| 交上来 | 报送 | 口语动词改为公文规范用语，与前句动词保持用词一致 |",
+  "以上两处请结合实际情况确认后再印发，如另有固定表述以本单位惯例为准。",
+].join("\n\n");
+
+/** 超出屏幕的元素；代码块和表格自己的横向滚动区内的内容除外。 */
+function overflowing(page: Page) {
+  return page.locator(".assistant-transcript").evaluate((root) => {
+    const limit = document.documentElement.clientWidth + 0.5;
+    const scrollsItself = (element: Element) => {
+      const block = element.parentElement?.closest("pre, table");
+      return !!block && /auto|scroll/u.test(getComputedStyle(block).overflowX);
+    };
+    return [root, ...root.querySelectorAll("*")]
+      .filter((element) => {
+        const box = element.getBoundingClientRect();
+        return box.width > 1 && box.right > limit && !scrollsItself(element);
+      })
+      .map(
+        (element) =>
+          `${element.tagName.toLowerCase()}.${element.getAttribute("class") ?? ""} ${Math.round(element.getBoundingClientRect().width)}px→${Math.round(element.getBoundingClientRect().right)}`,
+      );
+  });
 }
 
 async function shot(page: Page, info: TestInfo, name: string) {
@@ -432,6 +513,56 @@ for (const locale of ["zh-CN", "en-US"] as const) {
         await expect(current.locator('.pt-row[data-kind="node"]:not([hidden])')).toHaveCount(4);
         await shot(page, info, name("history-many"));
       });
+    });
+  }
+}
+
+for (const locale of ["zh-CN", "en-US"] as const) {
+  for (const width of [360, 390]) {
+    test.describe(`消息区不超出屏幕 ${locale} ${width}`, () => {
+      test.use({ locale, viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+
+      for (const level of ["detailed", "milestones", "result"] as const) {
+        test(`${level} 历史回复里的宽表格自己横向滑动`, async ({ page }) => {
+          await open(page, { locale, level, done: true, history: true, historyReply: wideTable });
+          const tables = page.locator(".assistant-markdown table");
+          await expect(tables).toHaveCount(2);
+          expect(await overflowing(page)).toEqual([]);
+          for (const table of await tables.all()) {
+            expect(
+              await table.evaluate((element) => element.scrollWidth > element.clientWidth),
+            ).toBe(true);
+          }
+        });
+
+        for (const done of [false, true]) {
+          test(`${level} ${done ? "完成后" : "运行中"}`, async ({ page }, info) => {
+            await open(page, {
+              locale,
+              level,
+              done,
+              delivered: done,
+              items: longItems(locale, done),
+            });
+            await expect(page.locator(".agent-turn")).toBeVisible();
+            if (done) await expect(page.locator(".inline-artifact-delivery")).toBeVisible();
+            expect(await overflowing(page)).toEqual([]);
+            await shot(page, info, `${width}-${level}-${done ? "done" : "running"}-${locale}.png`);
+            // 展开过程面板和里面的每一层，同样不能撑宽。
+            const toggle = page.locator(".agent-turn button.pt-line[aria-expanded]").first();
+            if ((await toggle.count()) > 0) {
+              await toggle.click();
+              await expect(page.locator(".pt-panel")).toBeVisible();
+            }
+            for (let depth = 0; depth < 2; depth += 1) {
+              await page.locator(".agent-turn details").evaluateAll((all) => {
+                for (const element of all) (element as HTMLDetailsElement).open = true;
+              });
+            }
+            expect(await overflowing(page)).toEqual([]);
+          });
+        }
+      }
     });
   }
 }

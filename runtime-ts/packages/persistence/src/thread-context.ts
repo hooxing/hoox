@@ -808,7 +808,12 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
         }
         return {
           outcome: "found",
-          items: await withMilestoneProcess(client, input.scope.tenantId, items),
+          items: await withProcessFlag(
+            client,
+            input.scope.tenantId,
+            input.threadId,
+            await withMilestoneProcess(client, input.scope.tenantId, items),
+          ),
           hasMore,
           hasClientToolHistory: authorized.rows[0]?.has_client_tool_history === true,
         } as const;
@@ -878,6 +883,45 @@ async function withMilestoneProcess(
           }),
         },
   );
+}
+
+/** 收起过程的标志调用不算过程。 */
+const PROCESS_MARKER_TOOLS = ["collapse_process_for_final_answer", "begin_final_answer"];
+
+/** 追加输入把一次运行切成几段，每段只看自己的工具调用；一段只有正文时没有过程。 */
+async function withProcessFlag(
+  client: PoolClient,
+  tenantId: string,
+  threadId: string,
+  items: readonly ThreadContextMessageView[],
+): Promise<readonly ThreadContextMessageView[]> {
+  const replies = items.filter((item) => item.role === "assistant" && item.runId !== undefined);
+  if (replies.length === 0) return items;
+  const worked = await client.query<{ sequence: string }>(
+    `SELECT reply.sequence::text
+       FROM unnest($3::text[], $4::bigint[]) AS reply(run_id, sequence)
+      WHERE EXISTS (
+        SELECT 1 FROM thread_context_entries result
+         WHERE result.tenant_id=$1 AND result.thread_id=$2 AND result.run_id=reply.run_id
+           AND result.kind='tool_result' AND result.tool_name <> ALL($5::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM thread_context_entries input
+              WHERE input.tenant_id=$1 AND input.thread_id=$2 AND input.run_id=reply.run_id
+                AND input.kind='user_message'
+                AND input.sequence BETWEEN LEAST(result.sequence, reply.sequence)
+                                       AND GREATEST(result.sequence, reply.sequence)
+           )
+      )`,
+    [
+      tenantId,
+      threadId,
+      replies.map((item) => item.runId),
+      replies.map((item) => item.sequence),
+      PROCESS_MARKER_TOOLS,
+    ],
+  );
+  const sequences = new Set(worked.rows.map((row) => safeSequence(row.sequence)));
+  return items.map((item) => (sequences.has(item.sequence) ? { ...item, hasProcess: true } : item));
 }
 
 interface ContextRow {

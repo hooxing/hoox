@@ -1097,7 +1097,7 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     await expect(page.locator(".account-menu-popover")).toBeVisible();
     await saveShot(page, info, "dark-390-zh-account-menu.png");
 
-    // 11. 英文 1440 / 390 长回复对话
+    // 11. 英文 1440 / 390 长回复对话与账号菜单胶囊边界
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("about:blank");
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -1109,8 +1109,48 @@ test.describe("用户端夜间模式（中性石墨）", () => {
     ).toBeVisible();
     await expect(page.locator(".assistant-markdown table")).toBeVisible();
     await saveShot(page, info, "dark-1440-en-long-chat.png");
+
+    // 英文 1440 夜间 & 浅色账号菜单：主题语言胶囊完整落于菜单右缘内，不被裁切
+    const assertCapsuleInsideMenu = async () => {
+      const bounds = await page.evaluate(() => {
+        const popover = document.querySelector(".account-menu-popover");
+        const capsule = document.querySelector(".account-menu .ui-switch-capsule");
+        if (!popover || !capsule) return null;
+        return {
+          popoverRight: popover.getBoundingClientRect().right,
+          capsuleRight: capsule.getBoundingClientRect().right,
+          popoverLeft: popover.getBoundingClientRect().left,
+          capsuleLeft: capsule.getBoundingClientRect().left,
+        };
+      });
+      expect(bounds).not.toBeNull();
+      expect(bounds!.capsuleRight).toBeLessThanOrEqual(bounds!.popoverRight);
+      expect(bounds!.capsuleLeft).toBeGreaterThanOrEqual(bounds!.popoverLeft);
+    };
+
+    await page.locator(".account-menu-trigger").click();
+    await expect(page.locator(".account-menu-popover")).toBeVisible();
+    await assertCapsuleInsideMenu();
+    await saveShot(page, info, "dark-1440-en-account-menu.png");
+
+    await page.locator(".account-menu .ui-theme-toggle").click(); // dark -> system (still dark)
+    await page.locator(".account-menu .ui-theme-toggle").click(); // system -> light
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.mouse.move(10, 10);
+    await assertCapsuleInsideMenu();
+    await saveShot(page, info, "light-1440-en-account-menu.png");
+
+    await page.locator(".account-menu .ui-theme-toggle").click(); // light -> dark
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.locator(".account-menu-close").click();
+
     await page.setViewportSize({ width: 390, height: 844 });
     await saveShot(page, info, "dark-390-en-long-chat.png");
+    await page.locator(".mobile-nav-toggle").click();
+    await page.locator(".account-menu-trigger").click();
+    await expect(page.locator(".account-menu-popover")).toBeVisible();
+    await assertCapsuleInsideMenu();
+    await saveShot(page, info, "dark-390-en-account-menu.png");
 
     expect(errors).toEqual([]);
   });

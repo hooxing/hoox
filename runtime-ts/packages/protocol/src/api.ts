@@ -288,6 +288,7 @@ export const ThreadContextMessageDtoSchema = Type.Object(
     attachments: Type.Optional(Type.Array(ThreadContextAttachmentDtoSchema, { maxItems: 20 })),
     phase: Type.Optional(Type.Union([Type.Literal("commentary"), Type.Literal("final_answer")])),
     milestones: Type.Optional(Type.Array(ThreadMilestoneDtoSchema, { maxItems: 100 })),
+    hasProcess: Type.Optional(Type.Boolean()),
     createdAt: IsoTimestampSchema,
   },
   { ...strict, $id: "v1.ThreadContextMessageDto" },

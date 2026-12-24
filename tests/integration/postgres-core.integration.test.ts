@@ -2523,6 +2523,16 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const final = await repo.readRun(actor, "agent_default", "eval_revoked_batch");
     expect(final?.run).toMatchObject({ status: "cancelled", cancelledCases: 1 });
     expect(final?.results[0]?.outcome).toBe("cancelled");
+    await expect(
+      repo.getBatchCase(actor, {
+        suiteId: suite.id,
+        batchId: "eval_revoked_batch",
+        caseId: "eval_revoked_case",
+      }),
+    ).resolves.toMatchObject({
+      outcome: "cancelled",
+      assertions: [{ outcome: "unknown", reasonCode: "case_cancelled" }],
+    });
     expect(
       (await sql.query(`SELECT status FROM "${schema}".runs WHERE id=$1`, [lease.plannedRunId]))
         .rows,

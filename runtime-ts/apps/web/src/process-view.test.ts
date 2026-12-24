@@ -257,6 +257,12 @@ describe("滚动行文字", () => {
     "Load gongwen-format-guide before drafting.",
     "规则说缺项一律标注待补充。",
     "系统提示要求使用书面语。",
+    "根据规则：",
+    "注意：节点不写工具名。",
+    "节点行：",
+    "接下来继续调用工具，可以写节点行。",
+    "第一句直接进入内容，不以“已加载……”开头。",
+    "节点：写一条“日期星期核验完成”。",
   ])("内部内容两种界面都不显示：%s", (sentence) => {
     expect(latestSentence(sentence, "zh-CN")).toBeUndefined();
     expect(latestSentence(sentence, "en")).toBeUndefined();
@@ -266,6 +272,10 @@ describe("滚动行文字", () => {
     ["按照有关规定，请于节后报送。", "zh-CN"],
     ["本办法的规则说明见附件。", "zh-CN"],
     ["技能培训要求全员参加。", "zh-CN"],
+    ["重要节点：时间节点核对完成。", "zh-CN"],
+    ["根据有关规定，请于节后报送。", "zh-CN"],
+    ["各节点行政审批时限已经核对。", "zh-CN"],
+    ["系统已加载完毕后开始核对。", "zh-CN"],
     ["Checking the follow-up plan for a well-known issue.", "en"],
   ] as const)("普通句子不受内部内容过滤影响：%s", (sentence, locale) => {
     expect(latestSentence(sentence, locale)).toBe(sentence);

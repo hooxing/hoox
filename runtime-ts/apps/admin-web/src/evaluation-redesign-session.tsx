@@ -481,7 +481,8 @@ export const assertionReasonCodeLabels = (
     | "review_deadline"
     | "review_evidence_too_large"
     | "review_unavailable"
-    | "run_not_succeeded",
+    | "run_not_succeeded"
+    | "case_cancelled",
     string
   >
 > => ({
@@ -497,6 +498,7 @@ export const assertionReasonCodeLabels = (
   review_evidence_too_large: t("reasonJudgeEvidenceOverBudget"),
   review_unavailable: t("reasonJudgeUnavailable"),
   run_not_succeeded: t("reasonRunNotSuccessful"),
+  case_cancelled: t("canceled"),
 });
 
 export const evidenceStatusInfo = (

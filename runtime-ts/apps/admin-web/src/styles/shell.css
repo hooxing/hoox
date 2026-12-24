@@ -390,7 +390,6 @@
   gap: 10px;
 }
 
-.platform-theme-toggle,
 .platform-workbench-link,
 .installation-logout {
   display: inline-flex;
@@ -414,7 +413,6 @@
     color var(--motion-fast) ease;
 }
 
-.platform-theme-toggle:hover,
 .platform-workbench-link:hover,
 .installation-logout:hover {
   border-color: var(--ink-primary);
@@ -703,7 +701,6 @@
     gap: 6px;
   }
 
-  .platform-theme-toggle,
   .platform-workbench-link,
   .installation-logout {
     padding-inline: 10px;
@@ -757,7 +754,6 @@
     gap: 4px;
   }
 
-  .platform-theme-toggle,
   .platform-workbench-link,
   .platform-header-actions .installation-logout {
     padding-inline: 7px;
@@ -789,8 +785,35 @@
   }
 }
 
-.platform-language-control {
-  flex: none;
+.ui-switch-capsule {
+  --switch-bg: var(--surface-card);
+  --switch-border: var(--border-control);
+  --switch-text: var(--ink-primary);
+  --switch-menu: var(--surface-card);
+  --switch-hover: var(--surface-hover);
+}
+
+.platform-theme-switch {
+  display: inline-flex;
+  position: relative;
+}
+
+.ui-switch-tip {
+  visibility: hidden;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--ink-primary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.platform-theme-switch:hover .ui-switch-tip,
+.platform-theme-toggle:focus-visible + .ui-switch-tip {
+  visibility: visible;
+}
+
+.platform-theme-switch .ui-switch-tip[data-dismissed] {
+  visibility: hidden;
 }
 
 @media (575px < width <= 680px) {

@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { chooseLanguage, chooseTheme } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
 
@@ -777,7 +778,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
 
   // 切换英文：检查 1440px、1280px 与 1024px 窄屏均无操作列截断
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await chooseLanguage(page, "English");
   await expect(page.locator("table").getByText("Invalid tool parameters").first()).toBeVisible();
   await assertActionsNotClipped(page);
   await saveScreenshot(page, info, "01c-runs-en-1440.png", false);
@@ -790,7 +791,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await assertActionsNotClipped(page);
 
   await page.setViewportSize({ width: 1440, height: 960 });
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await chooseLanguage(page, "中文");
   await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
 
   // 2. 中文·日间：打开证据与人工改类抽屉
@@ -819,7 +820,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
 
   // 4. 切换为英文·日间：筛查配置抽屉（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
   await page.goto("/admin/evaluations/screening");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await chooseLanguage(page, "English");
   await expect(page.getByRole("heading", { name: "Run screening" })).toBeVisible();
   await page.getByRole("button", { name: "Screening settings" }).click();
   await expect(page.getByText("External data disclosure")).toBeVisible();
@@ -849,14 +850,14 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await page.getByText("Factual conflict rate", { exact: true }).last().click();
   await expect(page.getByText(/25% \(1 \/ 4\) · 12 eligible runs/)).toBeVisible();
   await saveScreenshot(page, info, "admin-en-run-screening-trends.png", true);
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await chooseLanguage(page, "中文");
   await expect(page.getByRole("columnheader", { name: "回复质量分布" })).toBeVisible();
   await expect(page.getByRole("button", { name: /版本 6/ })).toBeVisible();
   await saveScreenshot(page, info, "admin-zh-CN-run-screening-trends.png", true);
 
   // 5. 英文·夜间（Neutral Graphite）：运行筛查批次结果页
-  await page.getByRole("button", { name: "EN", exact: true }).click();
-  await page.locator("select.platform-theme-toggle").selectOption("dark");
+  await chooseLanguage(page, "English");
+  await chooseTheme(page, "dark");
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
   await expect(page.getByText("Category breakdown")).toBeVisible();
   await expect(page.getByText("Workspace: 华东单车运营空间")).toBeVisible();
@@ -1136,7 +1137,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await page.setViewportSize({ width: 1440, height: 900 });
   await dialog.getByRole("button", { name: "取消" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await chooseLanguage(page, "English");
   await page.getByRole("button", { name: "Start screening" }).click();
   await pickWorkspace(longWorkspaceName);
   await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
@@ -1157,7 +1158,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await page.setViewportSize({ width: 1440, height: 900 });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await chooseLanguage(page, "中文");
   await page.getByRole("button", { name: "发起筛查" }).click();
   await pickWorkspace("lin.zhiyuan@example.com");
   await expect(dialog.locator(".ant-select").first()).toContainText("lin.zhiyuan@example.com");
@@ -1357,7 +1358,7 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
     await saveScreenshot(page, info, `one-key-group-${width}.png`, true);
   }
 
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await chooseLanguage(page, "English");
   await page.goto("/admin/evaluations/screening");
   await expect(page.getByRole("button", { name: "View results" }).first()).toBeVisible();
   await assertNoPageOverflow();

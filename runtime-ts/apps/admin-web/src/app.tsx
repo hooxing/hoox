@@ -33,7 +33,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,11 +56,9 @@ import { readAdminAccessToken, storeAdminSession } from "./admin-session.js";
 import {
   type AdminThemeMode,
   adminBrandColors,
-  applyAdminThemeMode,
   buildAntdThemeConfig,
-  readThemePreference,
   type ThemePreference,
-  writeAdminThemeMode,
+  useAdminTheme,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
@@ -117,6 +114,7 @@ import {
   skillMetadataLabels,
 } from "./skill-metadata.js";
 import { resolveSkillSubmissionVersionLabel } from "./skill-version-format.js";
+import { ThemeToggle } from "./theme-toggle.js";
 import {
   createDegradedUserAppSettings,
   type UpdateUserAppSettingsInput,
@@ -2137,19 +2135,9 @@ function AdminPlatform({
             </div>
           </div>
           <div className="platform-header-actions">
-            <div className="platform-language-control">
-              <LanguageSwitch />
-            </div>
-            <select
-              className="platform-theme-toggle"
-              aria-label={t("appearance")}
-              value={themePreference}
-              onChange={(event) => onChooseTheme(event.target.value as ThemePreference)}
-            >
-              <option value="system">{t("themeSystem")}</option>
-              <option value="light">{t("themeLight")}</option>
-              <option value="dark">{t("themeDark")}</option>
-            </select>
+            <LanguageSwitch
+              leading={<ThemeToggle preference={themePreference} onChoose={onChooseTheme} />}
+            />
             {showcase ? (
               showcase.headerActions
             ) : userAppEnabled ? (
@@ -2549,25 +2537,7 @@ export function App({
 }) {
   const { t, locale } = useAdminCopy();
   const { configuration: branding } = useBranding();
-  const [themePreference, setThemePreference] = useState(readThemePreference);
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? false,
-  );
-  useEffect(() => {
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!media) return;
-    const update = () => setSystemDark(media.matches);
-    media.addEventListener?.("change", update);
-    update();
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  const themeMode =
-    themePreference === "system" ? (systemDark ? "dark" : "light") : themePreference;
-  useLayoutEffect(() => applyAdminThemeMode(themeMode), [themeMode]);
-  function chooseTheme(choice: ThemePreference) {
-    writeAdminThemeMode(choice);
-    setThemePreference(choice);
-  }
+  const { preference: themePreference, mode: themeMode, choose: chooseTheme } = useAdminTheme();
   useEffect(() => {
     if (!branding.primaryColor) return;
     const colors = adminBrandColors(branding.primaryColor);

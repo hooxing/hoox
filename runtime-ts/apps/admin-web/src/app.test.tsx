@@ -2,15 +2,15 @@
 import "./testing/track-query-clients.js";
 
 import type { SkillPublicationStatus, SkillSubmissionDto } from "@hoox/protocol";
+import { DEFAULT_BRANDING } from "@hoox/protocol";
+import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SkillAdminApiContract, SkillSubmissionViewDto } from "./api.js";
 import { AdminApiError } from "./api.js";
-import type { AdminControlAccess, AdminControlApiContract } from "./control-api.js";
 import { App, browserRouterBasename } from "./app.js";
-import { DEFAULT_BRANDING } from "@hoox/protocol";
-import { BrandingProvider } from "@hoox/ui-theme/branding";
+import type { AdminControlAccess, AdminControlApiContract } from "./control-api.js";
 import { prefillFromSkillMarkdown } from "./skill-metadata.js";
 import { settle } from "./testing/query-client-registry.js";
 import { waitForAssertion } from "./testing/wait-for-assertion.js";
@@ -172,9 +172,7 @@ describe("技能发布管理界面", () => {
       expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#336699");
       expect(document.documentElement.style.getPropertyValue("--color-on-primary")).toBe("#ffffff");
       await act(async () => {
-        const menu = host.querySelector<HTMLSelectElement>(".platform-theme-toggle")!;
-        menu.value = i ? "light" : "dark";
-        menu.dispatchEvent(new Event("change", { bubbles: true }));
+        host.querySelector<HTMLButtonElement>(".platform-theme-toggle")!.click();
       });
     }
     expect(document.documentElement.style.getPropertyValue("--action-primary")).toBe("#336699");
@@ -185,14 +183,16 @@ describe("技能发布管理界面", () => {
     const container = mount(apiFixture(submission()));
     await settle();
 
-    const menu = container.querySelector<HTMLSelectElement>(".platform-theme-toggle")!;
-    expect(menu.value).toBe("system");
-    for (const preference of ["dark", "light", "system"]) {
-      await act(async () => {
-        menu.value = preference;
-        menu.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+    const toggle = container.querySelector<HTMLButtonElement>(".platform-theme-toggle")!;
+    expect(toggle.getAttribute("aria-label")).toBe("切换主题，当前：跟随系统");
+    for (const [preference, name] of [
+      ["light", "日间"],
+      ["dark", "夜间"],
+      ["system", "跟随系统"],
+    ] as const) {
+      await act(async () => toggle.click());
       expect(localStorage.getItem("hoox.admin-theme.v1")).toBe(preference);
+      expect(toggle.getAttribute("aria-label")).toBe(`切换主题，当前：${name}`);
       expect(document.documentElement.dataset.theme).toBe(preference === "dark" ? "dark" : "light");
     }
   });

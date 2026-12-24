@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { chooseTheme } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
 const upstreamOpenRouterModels = createPiModelCatalog().findModels({
@@ -673,11 +674,11 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   ).toBeVisible();
   const lightLogoColor = await openaiMark.evaluate((mark) => getComputedStyle(mark).color);
   await saveScreenshot(page, info, "provider-icons-light.png");
-  await page.getByRole("combobox", { name: "外观" }).selectOption("dark");
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(openaiMark).not.toHaveCSS("color", lightLogoColor);
   await saveScreenshot(page, info, "provider-icons-dark.png");
-  await page.getByRole("combobox", { name: "外观" }).selectOption("light");
+  await chooseTheme(page, "light");
   await page.getByRole("button", { name: "关闭添加卡片" }).click();
 
   // 窄屏：多供应商列表
@@ -745,13 +746,13 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   await saveScreenshot(page, info, "model-discovery-mobile.png", false);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Escape");
-  await page.getByRole("combobox", { name: "外观" }).selectOption("dark");
+  await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "获取可用模型" }).click();
   await expect(upstreamPicker).toBeVisible();
   await saveScreenshot(page, info, "model-discovery-dark.png", false);
   await page.keyboard.press("Escape");
-  await page.getByRole("combobox", { name: "外观" }).selectOption("light");
+  await chooseTheme(page, "light");
 
   // 5. 桌面端：自定义接口 + 获取可用模型弹窗
   await page.getByRole("button", { name: "添加模型供应商" }).click();

@@ -26,7 +26,7 @@ it.each([
     "https://hoox.example.org/terms?ref=home&lang=en",
   );
   expect(
-    document.querySelector(".landing-language [aria-pressed=true]")?.getAttribute("lang"),
+    document.querySelector(".landing-language [aria-checked=true]")?.getAttribute("lang"),
   ).toBe(locale);
   expect(document.querySelector("iframe")).toBeNull();
 });

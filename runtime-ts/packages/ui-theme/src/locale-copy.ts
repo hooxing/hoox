@@ -1,8 +1,3 @@
-export const localeShortNames = {
-  "zh-CN": "中文",
-  en: "EN",
-} as const;
-
 export const localeNames = {
   "zh-CN": "中文",
   en: "English",

@@ -1,0 +1,246 @@
+# Hoox 单机自托管。用法与边界见 docs/operations/self-hosting.md。
+# 应用进程与网关共用一个网络命名空间，彼此经回环通信，与 deploy/demo 的拓扑一致。
+name: hoox
+
+x-image: &image
+  image: ${HOOX_IMAGE:-hoox:local}
+
+# 复用同一镜像的服务不自行拉取，由 init 构建；改用已发布镜像时设 HOOX_PULL_POLICY=missing。
+x-reuse: &reuse
+  <<: *image
+  pull_policy: ${HOOX_PULL_POLICY:-never}
+
+x-app: &app
+  <<: *reuse
+  network_mode: service:gateway
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-after-setup: &after-setup
+  gateway:
+    condition: service_started
+  migrate:
+    condition: service_completed_successfully
+  bucket:
+    condition: service_completed_successfully
+
+services:
+  init:
+    <<: *image
+    build:
+      context: ../..
+      args:
+        HOOX_BUILD_SHA: ${HOOX_BUILD_SHA:-}
+        HOOX_BUILD_TIME: ${HOOX_BUILD_TIME:-}
+    restart: "no"
+    network_mode: none
+    command: ["node", "deploy/selfhost/init.mjs"]
+    environment:
+      HOOX_PUBLIC_URL: ${HOOX_PUBLIC_URL:-http://localhost:${HOOX_PORT:-8080}}
+      HOOX_FILES_URL: ${HOOX_FILES_URL:-http://localhost:${HOOX_FILES_PORT:-8081}}
+    volumes:
+      - env_master:/run/hoox-secrets/master
+      - env_infra:/run/hoox-secrets/infra
+      - env_migration:/run/hoox-secrets/migration
+      - env_api:/run/hoox-secrets/api
+      - env_worker:/run/hoox-secrets/worker
+      - env_scheduler:/run/hoox-secrets/scheduler
+      - env_admin:/run/hoox-secrets/admin
+      - env_s3:/run/hoox-secrets/s3
+
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -ec
+      - set -a; . /run/hoox/infra.env; set +a; exec docker-entrypoint.sh postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - env_infra:/run/hoox:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-d", "hoox"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  # 角色与 Schema 复用 Demo 的幂等脚本；每次启动都执行，升级新增的角色随之补齐。
+  db-prepare:
+    image: postgres:17.12-alpine
+    restart: "no"
+    entrypoint:
+      - sh
+      - -ec
+      - >-
+        set -a; . /run/hoox/infra.env; set +a;
+        PGHOST=postgres PGPASSWORD="$$POSTGRES_PASSWORD" exec sh /opt/postgres-init.sh
+    volumes:
+      - env_infra:/run/hoox:ro
+      - ../demo/postgres-init.sh:/opt/postgres-init.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  migrate:
+    <<: *reuse
+    restart: "no"
+    command:
+      - node
+      - --env-file=/run/hoox/migration.env
+      - runtime-ts/packages/persistence/dist/cli.js
+      - up
+    volumes:
+      - env_migration:/run/hoox:ro
+    depends_on:
+      db-prepare:
+        condition: service_completed_successfully
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    restart: unless-stopped
+    command:
+      - server
+      - -dir=/data
+      - -master.volumeSizeLimitMB=1024
+      - -volume.max=0
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/hoox-s3/s3.json
+    volumes:
+      - files_data:/data
+      - env_s3:/etc/hoox-s3:ro
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  bucket:
+    <<: *reuse
+    restart: "no"
+    command: ["node", "deploy/selfhost/init.mjs", "bucket"]
+    volumes:
+      - env_master:/run/hoox-secrets/master:ro
+    depends_on:
+      seaweedfs:
+        condition: service_started
+
+  gateway:
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    restart: unless-stopped
+    ports:
+      - ${HOOX_BIND:-127.0.0.1}:${HOOX_PORT:-8080}:8080
+      - ${HOOX_BIND:-127.0.0.1}:${HOOX_FILES_PORT:-8081}:8081
+    environment:
+      HOOX_PUBLIC_ORIGIN: ${HOOX_PUBLIC_URL:-http://localhost:${HOOX_PORT:-8080}}
+      NGINX_ENVSUBST_FILTER: HOOX_
+    volumes:
+      - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      seaweedfs:
+        condition: service_started
+
+  api:
+    <<: *app
+    command:
+      - node
+      - --env-file=/run/hoox/api.env
+      - runtime-ts/apps/api/dist/development-main.js
+    volumes:
+      - env_api:/run/hoox:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch("http://127.0.0.1:3001/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    depends_on: *after-setup
+
+  admin-control:
+    <<: *app
+    command:
+      - node
+      - --env-file=/run/hoox/admin.env
+      - runtime-ts/apps/admin-control-api/dist/development-main.js
+    volumes:
+      - env_admin:/run/hoox:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch("http://127.0.0.1:3003/live").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    depends_on: *after-setup
+
+  scheduler:
+    <<: *app
+    command:
+      - node
+      - --env-file=/run/hoox/scheduler.env
+      - runtime-ts/apps/scheduler/dist/development-main.js
+    volumes:
+      - env_scheduler:/run/hoox:ro
+    depends_on: *after-setup
+
+  worker:
+    <<: *app
+    command:
+      - node
+      - --env-file=/run/hoox/worker.env
+      - runtime-ts/apps/agent-worker/dist/development-main.js
+    volumes:
+      - env_worker:/run/hoox:ro
+    depends_on: *after-setup
+
+  web:
+    <<: *app
+    environment:
+      STATIC_LISTEN_HOST: 127.0.0.1
+      STATIC_LISTEN_PORT: "4173"
+    command: ["node", "scripts/demo-static-server.mjs"]
+    depends_on: *after-setup
+
+  admin-web:
+    <<: *app
+    environment:
+      STATIC_ROOT: /opt/hoox/runtime-ts/apps/admin-web/dist
+      STATIC_LISTEN_HOST: 127.0.0.1
+      STATIC_LISTEN_PORT: "4174"
+    command: ["node", "scripts/demo-static-server.mjs"]
+    depends_on: *after-setup
+
+  # 只供 hoox.sh 备份与恢复使用。
+  tools:
+    profiles: ["ops"]
+    image: postgres:17.12-alpine
+    restart: "no"
+    entrypoint: ["sh", "-ec"]
+    volumes:
+      - env_master:/run/hoox-master
+      - env_infra:/run/hoox:ro
+      - files_data:/data
+
+volumes:
+  postgres_data:
+  files_data:
+  env_master:
+  env_infra:
+  env_migration:
+  env_api:
+  env_worker:
+  env_scheduler:
+  env_admin:
+  env_s3:

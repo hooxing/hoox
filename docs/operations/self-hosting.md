@@ -1,0 +1,61 @@
+# 单机自托管
+
+[`deploy/selfhost/`](../../deploy/selfhost/) 用一份 Compose 在一台机器上启动 Hoox 全部服务：PostgreSQL、SeaweedFS 对象存储、网关和六个应用进程。镜像从当前源码构建，支持 amd64 与 arm64。
+
+## 启动
+
+需要 Git、Docker Engine 与 Docker Compose v2。执行对话还需要一个模型 API（OpenAI 兼容，HTTPS 地址）和一个 Sandbox（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）。
+
+```sh
+git clone https://github.com/hooxing/hoox.git && cd hoox
+docker compose -f deploy/selfhost/docker-compose.yml up -d --build --wait
+deploy/selfhost/hoox.sh setup-token
+```
+
+首次启动自动生成全部密钥和数据库密码、创建角色并执行迁移。密钥保存在 Docker 卷内，不打印到日志。
+
+1. 打开 `http://localhost:8080/admin/`，用上面输出的安装令牌创建管理员。
+2. 在「模型」保存供应商、模型与 API Key，在「沙箱」[配置沙箱并应用分配](../reference/configuration.md#后台沙箱配置)。两项都可用后任务才开始执行。
+3. 打开 `http://localhost:8080/app` 对话。内置一个发布好的默认助手。换成自己的 Agent 时，在「Agent → 新建 Agent → 导入 YAML」导入后发布版本，再点「设为用户端 Agent」。
+
+## 配置
+
+启动参数写在 `deploy/selfhost/.env`（不纳入 Git），全部可省略：
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `HOOX_PORT` | `8080` | 应用与后台端口 |
+| `HOOX_FILES_PORT` | `8081` | 文件下载端口 |
+| `HOOX_PUBLIC_URL` | `http://localhost:<HOOX_PORT>` | 浏览器访问应用的地址 |
+| `HOOX_FILES_URL` | `http://localhost:<HOOX_FILES_PORT>` | 浏览器下载文件的地址，须与应用地址不同源 |
+| `HOOX_BIND` | `127.0.0.1` | 端口绑定的网卡 |
+
+改动后执行 `docker compose -f deploy/selfhost/docker-compose.yml up -d --force-recreate --wait`。
+
+### 对外访问
+
+网关只提供 HTTP，纯 HTTP 只用于本机 `localhost`。其他机器访问时，在前面部署终止 TLS 的反向代理，为应用和文件各配一个域名，分别转发到 `8080` 和 `8081`，保留 `Host` 请求头（文件下载地址按它签名），并放开响应缓冲以支持长连接事件流。
+
+```sh
+# deploy/selfhost/.env
+HOOX_PUBLIC_URL=https://hoox.example.invalid
+HOOX_FILES_URL=https://files.example.invalid
+```
+
+## 备份、恢复与升级
+
+```sh
+deploy/selfhost/hoox.sh backup                # 备份到 deploy/selfhost/backups/<UTC 时间>/
+deploy/selfhost/hoox.sh restore <备份目录>    # 清空当前数据后恢复
+git pull && deploy/selfhost/hoox.sh upgrade   # 构建新镜像、备份、重启并执行迁移
+```
+
+- 备份和升级期间服务短暂停止。备份包含数据库、文件和**全部密钥**，按秘密保管并另存到本机之外。`HOOX_BACKUP_DIR` 可改备份位置。
+- 迁移只向前执行。回退版本时先检出旧版本并执行 `docker compose -f deploy/selfhost/docker-compose.yml build`，再恢复升级前的备份，备份之后写入的数据会丢失。
+- `docker compose ... down` 保留数据；加 `--volumes` 会永久删除数据库、文件和密钥。
+
+## 适用边界
+
+- 单机、单副本，没有高可用和自动回滚。
+- 应用进程以 development 运行模式装配，与 [Demo 部署](../../deploy/demo/)一致。它不提供 production 模式要求的依赖端 TLS 等校验，上线要求见[部署与生产就绪说明](production-readiness.md)。
+- 邮件投递、第三方登录和 OpenTelemetry 未接线。仓库内置的办公 Skills 不会自动发布。

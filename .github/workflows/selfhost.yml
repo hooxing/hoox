@@ -1,0 +1,115 @@
+name: 自托管镜像与 Compose E2E
+
+# 构建运行镜像并用它走完「首次安装、发布 Agent、收到回复、备份、恢复、升级」。不推送任何镜像。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 4 * * *"
+  pull_request:
+    paths:
+      - ".github/workflows/selfhost.yml"
+      - ".dockerignore"
+      - "Dockerfile"
+      - "deploy/selfhost/**"
+      - "deploy/demo/postgres-init.sh"
+      - "scripts/demo-static-server.mjs"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "runtime-ts/**/package.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfhost-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compose-e2e:
+    name: 自托管 Compose E2E（${{ matrix.arch }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      HOOX_COMPOSE_OVERRIDE: ${{ github.workspace }}/deploy/selfhost/ci/docker-compose.ci.yml
+      HOOX_CI_CERTS: ${{ github.workspace }}/.tmp/selfhost-certs
+      HOOX_BACKUP_DIR: ${{ github.workspace }}/.tmp/selfhost-backups
+      HOOX_VERIFY_STATE: ${{ github.workspace }}/.tmp/selfhost-state.json
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 Node.js
+        # actions/setup-node v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+
+      - name: 生成模型桩证书
+        run: |
+          mkdir -p "$HOOX_CI_CERTS"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -keyout "$HOOX_CI_CERTS/key.pem" -out "$HOOX_CI_CERTS/cert.pem" \
+            -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          # 一次性测试证书，容器内的非 root 账号需要可读。
+          chmod 644 "$HOOX_CI_CERTS"/*.pem
+
+      - name: 一条命令构建并启动全部服务
+        id: up
+        run: |
+          started="$(date +%s)"
+          docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE" up -d --build --wait
+          echo "seconds=$(($(date +%s) - started))" >> "$GITHUB_OUTPUT"
+
+      - name: 记录镜像体积与运行账号
+        env:
+          UP_SECONDS: ${{ steps.up.outputs.seconds }}
+        run: |
+          compose=(docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE")
+          test "$("${compose[@]}" exec -T api id -u)" = 1000
+          unpacked="$(docker image inspect hoox:local --format '{{.Size}}')"
+          compressed="$(docker save hoox:local | gzip -6 | wc -c)"
+          {
+            echo "## 自托管镜像（${{ matrix.arch }}）"
+            echo
+            echo "- 镜像解压体积：$((unpacked / 1000000)) MB"
+            echo "- 镜像压缩体积：$((compressed / 1000000)) MB"
+            echo "- 从零构建到全部就绪：${UP_SECONDS} 秒"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 首次安装到收到回复
+        run: |
+          HOOX_SETUP_TOKEN="$(deploy/selfhost/hoox.sh setup-token)"
+          export HOOX_SETUP_TOKEN
+          echo "::add-mask::$HOOX_SETUP_TOKEN"
+          node deploy/selfhost/ci/verify.mjs
+
+      - name: 备份、清空后恢复并核对数据
+        run: |
+          deploy/selfhost/hoox.sh backup
+          backup="$(ls -d "$HOOX_BACKUP_DIR"/* | tail -n 1)"
+          deploy/selfhost/hoox.sh restore "$backup" --yes
+          node deploy/selfhost/ci/verify.mjs existing
+
+      - name: 原地升级后核对数据
+        run: |
+          deploy/selfhost/hoox.sh upgrade
+          node deploy/selfhost/ci/verify.mjs existing
+
+      - name: 输出服务日志
+        if: ${{ failure() }}
+        run: |
+          docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE" ps -a
+          docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE" logs --no-color --tail 80
+
+      - name: 清理
+        if: ${{ always() }}
+        run: docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE" down --volumes

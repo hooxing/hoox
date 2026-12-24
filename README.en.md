@@ -36,6 +36,18 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 > [!NOTE]
 > **Status (`v0.1.7`, `0.x`)**: Active development. Core state machines, PostgreSQL RLS multi-tenancy, and CI gates cover key boundaries, but real production validation (external IdP, capacity, DR) is still incomplete and public APIs / DB schemas may change. The live demo is not a production-readiness claim. Issues and PRs are welcome in English or Chinese; detailed docs under `docs/` are primarily in Chinese. See [project status](docs/project-status.md), [deployment & production readiness](docs/operations/production-readiness.md), and [changelog](CHANGELOG.md).
 
+## Self-host with one command
+
+Requires Docker Compose v2. Builds and starts every service on one amd64 or arm64 machine; secrets and database migrations are handled automatically:
+
+```sh
+git clone https://github.com/hooxing/hoox.git && cd hoox
+docker compose -f deploy/selfhost/docker-compose.yml up -d --build --wait
+deploy/selfhost/hoox.sh setup-token
+```
+
+Open `http://localhost:8080/admin/`, create the administrator with that setup token, configure a model and a sandbox, then chat at `http://localhost:8080/app`. Upgrades, backups and remote access: [single-machine self-hosting (ZH)](docs/operations/self-hosting.md).
+
 ## What you get today
 
 | Area | Shipped capabilities | Docs (ZH) |
@@ -59,7 +71,7 @@ Hoox is built for **developers shipping AI agents to teams or external customers
 
 > If you need a **visual drag-and-drop workflow builder or built-in RAG**, Dify or FastGPT is more mature today. Hoox focuses on **standard Apache-2.0 white-label delivery, isolated cloud sandboxes that produce files, PostgreSQL RLS multi-tenancy, and recoverable execution**.
 
-## 3-step quick start
+## Local development: 3-step quick start
 
 **Requirements** include Git, Node.js `24.18.0`, Corepack / pnpm `10.15.1`, and Docker Compose v2. The first build and image downloads typically take **10–30 minutes** (5–15 minutes cached). To try chat, have a model API key and a Sandbox configuration ready ([E2B](https://e2b.dev/), CubeSandbox, or Tencent Cloud AGS).
 

@@ -3,7 +3,12 @@ import {
   type RunScreeningBatch,
   type RunScreeningBatchPage,
   type RunScreeningDetail,
-  type RunScreeningEstimate,
+  type RunScreeningGroup,
+  type RunScreeningGroupEstimate,
+  type RunScreeningGroupPage,
+  type RunScreeningGroupResultPage,
+  type RunScreeningGroupResultQuery,
+  type RunScreeningGroupScope,
   type RunScreeningPageQuery,
   type RunScreeningResultPage,
   type RunScreeningReview,
@@ -18,10 +23,22 @@ import { AdminApiError } from "./api.js";
 import { legacy } from "./i18n/message.js";
 
 export interface RunScreeningApiContract {
-  getSettings(tenantId: string): Promise<RunScreeningSettings>;
+  getSettings(): Promise<RunScreeningSettings>;
   trends(tenantId: string, query: RunScreeningTrendQuery): Promise<RunScreeningTrend>;
-  saveSettings(tenantId: string, input: RunScreeningSettingsWrite): Promise<RunScreeningSettings>;
-  preview(scope: RunScreeningScope): Promise<RunScreeningEstimate>;
+  saveSettings(input: RunScreeningSettingsWrite): Promise<RunScreeningSettings>;
+  previewGroup(scope: RunScreeningGroupScope): Promise<RunScreeningGroupEstimate>;
+  launchGroup(
+    scope: RunScreeningGroupScope,
+    confirmation: string,
+    idempotencyKey: string,
+  ): Promise<RunScreeningGroup>;
+  listGroups(query?: RunScreeningPageQuery): Promise<RunScreeningGroupPage>;
+  getGroup(groupId: string): Promise<RunScreeningGroup>;
+  listGroupResults(
+    groupId: string,
+    query?: RunScreeningGroupResultQuery,
+  ): Promise<RunScreeningGroupResultPage>;
+  cancelGroup(groupId: string): Promise<RunScreeningGroup>;
   launch(scope: RunScreeningScope, idempotencyKey?: string): Promise<RunScreeningBatch>;
   listBatches(tenantId: string, query?: RunScreeningPageQuery): Promise<RunScreeningBatchPage>;
   getBatch(tenantId: string, batchId: string): Promise<RunScreeningBatch>;
@@ -38,7 +55,7 @@ export interface RunScreeningApiContract {
   ): Promise<RunScreeningDetail>;
 }
 
-function createIdempotencyKey(): string {
+export function createScreeningIdempotencyKey(): string {
   const raw =
     typeof globalThis.crypto?.randomUUID === "function"
       ? globalThis.crypto.randomUUID()
@@ -72,8 +89,8 @@ export class RunScreeningApi implements RunScreeningApiContract {
     private readonly authorizationHeader: () => string | undefined = adminAuthorizationHeader,
   ) {}
 
-  getSettings(tenantId: string): Promise<RunScreeningSettings> {
-    return this.request(`/${encodeURIComponent(tenantId)}/settings`);
+  getSettings(): Promise<RunScreeningSettings> {
+    return this.request("/settings");
   }
 
   trends(tenantId: string, query: RunScreeningTrendQuery): Promise<RunScreeningTrend> {
@@ -85,23 +102,48 @@ export class RunScreeningApi implements RunScreeningApiContract {
     return this.request(`/${encodeURIComponent(tenantId)}/trends?${params}`);
   }
 
-  saveSettings(tenantId: string, input: RunScreeningSettingsWrite): Promise<RunScreeningSettings> {
-    return this.request(`/${encodeURIComponent(tenantId)}/settings`, {
-      method: "PUT",
-      body: JSON.stringify(input),
+  saveSettings(input: RunScreeningSettingsWrite): Promise<RunScreeningSettings> {
+    return this.request("/settings", { method: "PUT", body: JSON.stringify(input) });
+  }
+
+  previewGroup(scope: RunScreeningGroupScope): Promise<RunScreeningGroupEstimate> {
+    return this.request("/groups/preview", { method: "POST", body: JSON.stringify(scope) });
+  }
+
+  launchGroup(
+    scope: RunScreeningGroupScope,
+    confirmation: string,
+    idempotencyKey: string,
+  ): Promise<RunScreeningGroup> {
+    return this.request("/groups", {
+      method: "POST",
+      body: JSON.stringify({ ...scope, confirmation }),
+      headers: { "Idempotency-Key": idempotencyKey },
     });
   }
 
-  preview(scope: RunScreeningScope): Promise<RunScreeningEstimate> {
-    return this.request("/preview", {
-      method: "POST",
-      body: JSON.stringify(scope),
-    });
+  listGroups(query?: RunScreeningPageQuery): Promise<RunScreeningGroupPage> {
+    return this.request(`/groups${pageQueryString(query)}`);
+  }
+
+  getGroup(groupId: string): Promise<RunScreeningGroup> {
+    return this.request(`/groups/${encodeURIComponent(groupId)}`);
+  }
+
+  listGroupResults(
+    groupId: string,
+    query?: RunScreeningGroupResultQuery,
+  ): Promise<RunScreeningGroupResultPage> {
+    return this.request(`/groups/${encodeURIComponent(groupId)}/results${pageQueryString(query)}`);
+  }
+
+  cancelGroup(groupId: string): Promise<RunScreeningGroup> {
+    return this.request(`/groups/${encodeURIComponent(groupId)}/cancel`, { method: "POST" });
   }
 
   launch(
     scope: RunScreeningScope,
-    idempotencyKey = createIdempotencyKey(),
+    idempotencyKey = createScreeningIdempotencyKey(),
   ): Promise<RunScreeningBatch> {
     return this.request("", {
       method: "POST",

@@ -1997,6 +1997,26 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       kind: "team",
       isDefault: false,
     });
+
+    // 搜索用的姓名、接入方用户标识；两者都没有时返回空名称，由界面生成叫法。
+    expect(tenants.find((item) => item.isDefault)).toMatchObject({ ownerName: "平台管理员" });
+    expect(tenants.find((item) => item.tenantId === "tenant_a")?.displayName).toBe("");
+    await administrator.query(
+      `BEGIN;
+       SET LOCAL session_replication_role=replica;
+       INSERT INTO "${schema}".api_end_users(integration_tenant_id,created_by_api_key_id,created_by_integration_user_id,external_id,user_id,personal_tenant_id,created_at)
+       VALUES('tenant_team','key_directory','user_admin','Directory:B','user_owner_b','tenant_b',now());
+       COMMIT`,
+    );
+    try {
+      expect(
+        (await integrations.listTenants("user_admin")).find((item) => item.tenantId === "tenant_b"),
+      ).toMatchObject({ apiUserId: "Directory:B" });
+    } finally {
+      await administrator.query(
+        `DELETE FROM "${schema}".api_end_users WHERE external_id='Directory:B'`,
+      );
+    }
   });
 
   it("Playground 来源受管理员个人空间约束，普通 Run 不能关联 Mock", async () => {

@@ -10,7 +10,7 @@ import {
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { Alert, Button, Dropdown, Space, Tooltip } from "antd";
+import { Alert, Button, Dropdown, Select, Space, Tooltip } from "antd";
 import {
   createContext,
   type FormEvent,
@@ -75,6 +75,7 @@ import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningMetricsPanel } from "./run-screening-metrics.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { adminBasePath } from "./site-route.js";
+import { workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export async function loadTrajectoryPages(
@@ -520,11 +521,6 @@ function extractRunError(
   return undefined;
 }
 
-function readableTenantLabel(tenant: IntegrationTenantDto | undefined, t: AdminTranslate): string {
-  const name = tenant?.displayName.trim();
-  return name && name !== tenant?.tenantId ? name : t("unknownWorkspace");
-}
-
 function RunRow({
   run,
   agentNameById,
@@ -720,7 +716,7 @@ export function RunExplorerList({
   tenantApi,
   onOpen,
   onOpenScreening,
-  onOpenBatch,
+  onOpenGroup,
   onOpenAgent,
   onOpenSuites,
   onOpenSandboxes,
@@ -733,7 +729,7 @@ export function RunExplorerList({
   readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
   readonly onOpen: (run: RunSummaryDto) => void;
   readonly onOpenScreening?: (() => void) | undefined;
-  readonly onOpenBatch?: ((tenantId: string, batchId: string) => void) | undefined;
+  readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly onOpenAgent?: ((definitionId: string) => void) | undefined;
   readonly onOpenSuites?: (() => void) | undefined;
   readonly onOpenSandboxes?: (() => void) | undefined;
@@ -830,19 +826,6 @@ export function RunExplorerList({
       active = false;
     };
   }, [screeningApi, tenantApi]);
-
-  const defaultTenantId = useMemo(
-    () => tenants.find((item) => item.isDefault)?.tenantId ?? tenants[0]?.tenantId,
-    [tenants],
-  );
-  const activeTenantId = tenantId.trim() || page?.items[0]?.tenantId || defaultTenantId;
-  // 筛查抽屉里换的空间只作用于筛查与其设置，不改列表的筛选条件。
-  const [pickedScreeningTenantId, setPickedScreeningTenantId] = useState<string>();
-  const screeningTenantId = pickedScreeningTenantId ?? activeTenantId;
-  const screeningWorkspaceName = useMemo(() => {
-    const matched = tenants.find((item) => item.tenantId === screeningTenantId);
-    return matched ? readableTenantLabel(matched, t) : undefined;
-  }, [screeningTenantId, t, tenants]);
 
   useEffect(() => {
     let active = true;
@@ -1095,9 +1078,7 @@ export function RunExplorerList({
             {canScreenRuns && (
               <>
                 <Button
-                  disabled={!activeTenantId}
                   onClick={() => {
-                    setPickedScreeningTenantId(undefined);
                     setSettingsOpen(true);
                   }}
                 >
@@ -1105,9 +1086,7 @@ export function RunExplorerList({
                 </Button>
                 <Button
                   type="primary"
-                  disabled={!activeTenantId}
                   onClick={() => {
-                    setPickedScreeningTenantId(undefined);
                     setLaunchOpen(true);
                   }}
                 >
@@ -1231,21 +1210,22 @@ export function RunExplorerList({
               </label>
 
               {tenants.length > 0 ? (
-                <label>
-                  {t("workspace")}
-                  <select
+                <div className="run-filter-field">
+                  <span>{t("workspace")}</span>
+                  <Select
+                    className="run-filter-workspace"
+                    classNames={workspacePopupClassNames}
                     aria-label={t("workspace")}
+                    showSearch={{ optionFilterProp: "label" }}
+                    virtual={false}
                     value={tenantId}
-                    onChange={(event) => setTenantId(event.target.value)}
-                  >
-                    <option value="">{t("allWorkspaces")}</option>
-                    {tenants.map((item) => (
-                      <option key={item.tenantId} value={item.tenantId}>
-                        {readableTenantLabel(item, t)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={[
+                      { value: "", label: t("allWorkspaces") },
+                      ...workspaceOptions(tenants, t),
+                    ]}
+                    onChange={(next) => setTenantId(next)}
+                  />
+                </div>
               ) : (
                 <label>
                   {t("workspace")}
@@ -1534,16 +1514,11 @@ export function RunExplorerList({
         <>
           <RunScreeningLaunchDrawer
             open={launchOpen}
-            tenantId={screeningTenantId}
-            workspaceName={screeningWorkspaceName}
-            workspaces={tenants.map((item) => ({
-              value: item.tenantId,
-              label: readableTenantLabel(item, t),
-            }))}
-            onWorkspaceChange={setPickedScreeningTenantId}
+            workspaces={workspaceOptions(tenants, t)}
             api={screeningApi}
             agentOptions={agentOptions}
             prefill={{
+              ...(tenantId.trim() ? { tenantId: tenantId.trim() } : {}),
               ...(agentDefinitionId ? { agentDefinitionId } : {}),
               ...(origin === "normal" || origin === "api" ? { origin } : {}),
               ...(timePreset !== "all" ? { timePreset } : {}),
@@ -1553,17 +1528,15 @@ export function RunExplorerList({
               setLaunchOpen(false);
               setSettingsOpen(true);
             }}
-            onLaunched={(batch) => {
+            onLaunched={(group) => {
               setScreeningNotice(t("screeningLaunchedNotice"));
-              if (onOpenBatch) onOpenBatch(batch.tenantId, batch.id);
+              if (onOpenGroup) onOpenGroup(group.id);
               else void load(filters, false);
             }}
           />
 
           <RunScreeningSettingsDrawer
             open={settingsOpen}
-            tenantId={screeningTenantId}
-            workspaceName={screeningWorkspaceName}
             api={screeningApi}
             agentOptions={agentOptions}
             onClose={() => setSettingsOpen(false)}

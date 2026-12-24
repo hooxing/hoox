@@ -351,7 +351,7 @@ export const screeningResults = {
 
 export const screeningSettings = {
   credentialConfigured: true,
-  automatic: { enabled: true, agentDefinitionIds: [agentId] },
+  automatic: { enabled: true, agentDefinitionIds: [agentId], allSpaces: true },
   disclosure: {
     zh: "Hoox 会将脱敏后的对话文本和必要的运行事件摘要发送给所配置的筛查模型。",
     en: "Hoox sends redacted conversation text and relevant run event summaries to the configured screening model.",
@@ -362,11 +362,27 @@ export const screeningEstimate = {
   matchedRuns: 42,
   suspiciousRuns: 6,
   plannedRuns: 6,
+  maximumRuns: 1000,
+  spaces: [{ tenantId, matchedRuns: 42, plannedRuns: 6 }],
   credentialConfigured: true,
   estimatedInputTokens: 24_780,
   estimatedCostUsd: 0.01,
   inputUsdPerMillion: 0.3,
-  windowDays: 7,
+  confirmation: "0".repeat(64),
+};
+
+const { id: _batchId, tenantId: _batchTenant, scope: batchScope, ...batchCounts } = batch;
+const { tenantId: _scopeTenant, ...groupScope } = batchScope;
+const group = {
+  ...batchCounts,
+  id: "screening-group-week-49",
+  scope: groupScope,
+  spaces: [{ tenantId, batchId: batch.id, total: batch.total }],
+};
+export const screeningGroups = { items: [group] };
+export const screeningGroup = (id: string) => (id === group.id ? group : undefined);
+export const screeningGroupResults = {
+  items: screeningResults.items.map((item) => ({ ...item, tenantId, batchId: batch.id })),
 };
 
 export function screeningTrend() {

@@ -815,3 +815,65 @@
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
 }
+
+/* 空间名可能很长，换行显示，不撑破表格。 */
+.screening-cell-spaces {
+  overflow-wrap: anywhere;
+}
+
+.screening-single-toolbar > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.screening-single-toolbar {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.screening-space-picker {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.screening-space-picker > .ant-space-item {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.screening-space-picker .screening-workspace-select {
+  width: min(360px, 100%);
+}
+
+/* 窄屏横向滚动时范围列仍保留可读宽度。 */
+.screening-scope-cell {
+  min-width: 220px;
+}
+
+.screening-limit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.screening-limit-input.ant-input {
+  width: 120px;
+}
+
+/* 窄屏时输入框与快捷条数等分一行，不让最后一个单独换行。 */
+@media (max-width: 640px) {
+  .screening-limit-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .screening-limit-row .screening-limit-input.ant-input {
+    width: 100%;
+  }
+
+  .screening-limit-row .ant-btn {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+}

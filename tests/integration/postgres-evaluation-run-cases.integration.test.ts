@@ -546,6 +546,39 @@ describe("批量把真实运行加入评测集", () => {
     expect(rubrics[1]).not.toContain("运行故障");
   });
 
+  it("不要待补充内容的草稿可以直接加入；只列出已配置评审模型的评测集", async () => {
+    const suiteId = await createSuite("直接加入");
+    const plainSuiteId = await createSuite("没有评审模型");
+    await query(
+      `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
+       VALUES($1,'{"providerKey":"example","modelId":"example","providerRevision":1}'::jsonb,'通用标准')`,
+      [suiteId],
+    );
+    const all = await repo.independent.listSuites(adminUser, {});
+    expect(all.items.map((item) => item.suiteId)).toEqual(
+      expect.arrayContaining([suiteId, plainSuiteId]),
+    );
+    const usable = await repo.independent.listSuites(adminUser, { reviewerConfigured: true });
+    expect(usable.items.map((item) => item.suiteId)).toEqual([suiteId]);
+
+    const { items } = await repo.draftImportCases(adminUser, {
+      items: [source("run_other_failed"), source("run_other"), source("run_turn_3")],
+      omitPlaceholders: true,
+    });
+    const imported = await repo.importRunCases(adminUser, suiteId, {
+      items: items.map((item) => {
+        assert.ok(item.status === "ready", "草稿未生成");
+        const { tenantId, runId, name, assertions, priorTurns } = item;
+        return { tenantId, runId, name, assertions, priorTurnCount: priorTurns.length };
+      }),
+    });
+    expect(imported.items).toMatchObject([
+      { status: "added" },
+      { status: "added" },
+      { status: "added" },
+    ]);
+  });
+
   it("逐条提交并说明原因；重试只补失败的，已加入的跳过", async () => {
     const suiteId = await createSuite("批量加入");
     const incomplete = {

@@ -4148,6 +4148,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "reviewerConfigured",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "为 true 时只列出已配置评审模型的评测集。",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -7135,7 +7144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_a7f9ba3306365b44"
+                "$ref": "#/components/schemas/Schema_7035472565f66617"
               }
             }
           }
@@ -17948,7 +17957,7 @@
           }
         }
       },
-      "Schema_a7f9ba3306365b44": {
+      "Schema_7035472565f66617": {
         "additionalProperties": false,
         "type": "object",
         "required": ["items"],
@@ -17978,6 +17987,10 @@
             "maxLength": 100,
             "description": "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
             "type": "string"
+          },
+          "omitPlaceholders": {
+            "description": "为 true 时评分标准不含待补充的内容；缺了这些内容就不成立的标准改用通用标准。",
+            "type": "boolean"
           },
           "suiteId": {
             "minLength": 3,

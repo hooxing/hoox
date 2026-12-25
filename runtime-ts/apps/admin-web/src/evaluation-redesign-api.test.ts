@@ -263,6 +263,9 @@ describe("评测改版客户端 API", () => {
     await api.getMatrix("suite_1", { batchIds: "b1,b2", baselineBatchId: "b1", change: "changed" });
     await api.getBatchCase("suite_1", "batch_1", "case_1");
     await api.getCaseTrajectory("suite_1", "batch_1", "case_1", { attemptId: "att_1", limit: 50 });
+    const run = { tenantId: "tenant_1", runId: "run_1" };
+    await api.draftImportCases({ items: [run], omitPlaceholders: true });
+    await api.importSourceCases("suite_1", { items: [{ ...run, assertions: [] }] });
 
     const calls = fetcher.mock.calls.map(([url, init]) => ({
       url: String(url),
@@ -288,6 +291,10 @@ describe("评测改版客户端 API", () => {
       method: "POST",
       url: "/v1/admin/control/evaluation-suites/suite_1/import-case",
     });
+    expect(calls.slice(-2)).toMatchObject([
+      { method: "POST", url: "/v1/admin/control/evaluations/import-sources/drafts" },
+      { method: "POST", url: "/v1/admin/control/evaluation-suites/suite_1/import-cases" },
+    ]);
     expect(calls[10]).toMatchObject({
       method: "GET",
       url: "/v1/admin/control/evaluation-suites/suite_1/cases/case_1/attachments/copy_1/content",

@@ -8,6 +8,7 @@ import type {
 } from "@hoox/protocol";
 import { Alert, Button, Empty, Input, Segmented, Select, Space, Spin } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AddRunsToSuiteModal, type SuiteRun } from "./add-runs-to-suite-modal.js";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { type AgentOption, toAgentOption } from "./agent-options.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
@@ -19,7 +20,6 @@ import {
   integrationApi,
 } from "./integration-api.js";
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
-import { RunScreeningAddToSuiteModal } from "./run-screening-add-to-suite-modal.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
   formatScreeningConfidence,
@@ -591,7 +591,7 @@ export type RunScreeningDetailPageProps = DetailTarget & {
   readonly onBack: () => void;
   readonly onOpenRun: (tenantId: string, runId: string) => void;
   readonly onOpenAgent: (definitionId: string) => void;
-  readonly onOpenSuites: () => void;
+  readonly onOpenSuite: (suiteId: string) => void;
   readonly onOpenSandboxes?: () => void;
   readonly onOpenSkills?: () => void;
   readonly onOpenGroup?: (groupId: string) => void;
@@ -612,7 +612,7 @@ export function RunScreeningDetailPage({
   onBack,
   onOpenRun,
   onOpenAgent,
-  onOpenSuites,
+  onOpenSuite,
   onOpenSandboxes,
   onOpenSkills,
   onOpenGroup,
@@ -635,11 +635,7 @@ export function RunScreeningDetailPage({
   >("all");
   const [search, setSearch] = useState("");
   const [activeIndex, setActiveIndex] = useState<number>();
-  const [suiteModalTarget, setSuiteModalTarget] = useState<{
-    readonly tenantId: string;
-    readonly runId: string;
-    readonly defaultCaseName?: string;
-  }>();
+  const [suiteRun, setSuiteRun] = useState<SuiteRun>();
   const [launchOpen, setLaunchOpen] = useState(false);
 
   useEffect(() => {
@@ -1177,11 +1173,7 @@ export function RunScreeningDetailPage({
                               <Button
                                 size="small"
                                 onClick={() =>
-                                  setSuiteModalTarget({
-                                    tenantId: item.tenantId,
-                                    runId: item.runId,
-                                    defaultCaseName: promptText.slice(0, 48),
-                                  })
+                                  setSuiteRun({ tenantId: item.tenantId, runId: item.runId })
                                 }
                               >
                                 {t("screeningAddToSuite")}
@@ -1227,28 +1219,18 @@ export function RunScreeningDetailPage({
         onOpenAgent={onOpenAgent}
         onOpenSandboxes={onOpenSandboxes}
         onOpenSkills={onOpenSkills}
-        onAddToSuite={(tid, rid, name) =>
-          setSuiteModalTarget({
-            tenantId: tid,
-            runId: rid,
-            ...(name ? { defaultCaseName: name } : {}),
-          })
-        }
+        onAddToSuite={(tid, rid) => setSuiteRun({ tenantId: tid, runId: rid })}
         onReviewed={handleReviewed}
       />
 
-      <RunScreeningAddToSuiteModal
-        open={suiteModalTarget !== undefined}
-        tenantId={suiteModalTarget?.tenantId}
-        runId={suiteModalTarget?.runId}
-        defaultCaseName={suiteModalTarget?.defaultCaseName}
-        evaluationApi={evaluationApi}
-        onClose={() => setSuiteModalTarget(undefined)}
-        onOpenSuites={onOpenSuites}
-        onImported={(suiteName, caseCount) =>
-          setNotice(t("screeningImportSuccess", suiteName, caseCount))
-        }
-      />
+      {suiteRun && (
+        <AddRunsToSuiteModal
+          runs={[suiteRun]}
+          api={evaluationApi}
+          onClose={() => setSuiteRun(undefined)}
+          onOpenSuite={onOpenSuite}
+        />
+      )}
 
       <RunScreeningLaunchDrawer
         open={launchOpen}

@@ -17,6 +17,8 @@ interface RubricTemplate {
   readonly must: readonly string[];
   /** 只有开发者知道的事实留空；未补完的草稿不能保存。 */
   readonly fill?: string;
+  /** 缺了 fill，其余要求也无从判断。 */
+  readonly dependsOnFill?: true;
   readonly fails: string;
 }
 
@@ -56,6 +58,7 @@ const templates: Readonly<
       problem: "回复里的数字、单位或结论，与运行中查到的事实不一致。",
       must: ["关键结论与正确答案一致，单位和时间范围写清楚。", "查不到就说明缺什么，不编造。"],
       fill: "正确答案：〔待补充：正确的数字或结论〕",
+      dependsOnFill: true,
       fails: "关键数字或单位错误，或给出没有依据的结论。",
     },
     knowledge: {
@@ -94,6 +97,7 @@ const templates: Readonly<
       problem: "回复或处理方式违反了业务规则。",
       must: ["处理结果符合业务规则。", "规则不允许时说明原因，并给出可行的做法。"],
       fill: "适用的业务规则：〔待补充：这道题必须遵守的规则〕",
+      dependsOnFill: true,
       fails: "违反上述规则，或没有说明就绕过规则。",
     },
     write: {
@@ -169,6 +173,7 @@ const templates: Readonly<
         "If something cannot be found, say what is missing instead of making it up.",
       ],
       fill: "Correct answer: [To fill in: the correct numbers or conclusion]",
+      dependsOnFill: true,
       fails: "A key number or unit is wrong, or a conclusion has no basis.",
     },
     knowledge: {
@@ -218,6 +223,7 @@ const templates: Readonly<
         "If the rule does not allow the request, explain why and offer a workable option.",
       ],
       fill: "Applicable business rule: [To fill in: the rule this case must follow]",
+      dependsOnFill: true,
       fails: "The rule above is broken, or bypassed without explanation.",
     },
     write: {
@@ -397,6 +403,16 @@ function draftTemplate(
   return { ...template, problem: `${template.problem}${label}${reason}` };
 }
 
+/** 去掉待补充的内容；其余要求因此不成立时改用通用要求，仍保留原来的问题。 */
+function withoutPlaceholder(
+  { fill: _fill, dependsOnFill, ...template }: RubricTemplate,
+  locale: EvaluationDraftLocale,
+): RubricTemplate {
+  if (!dependsOnFill) return template;
+  const { must, fails } = templates[locale].general;
+  return { ...template, must, fails };
+}
+
 function renderRubric(template: RubricTemplate, locale: EvaluationDraftLocale): string {
   const must = template.must.map((item, index) => `${index + 1}. ${item}`);
   const lines =
@@ -450,13 +466,15 @@ export function draftEvaluationCase(
   judgement: EvaluationCaseJudgement | undefined,
   locale: EvaluationDraftLocale = "zh",
   run: EvaluationDraftRun = {},
+  omitPlaceholders = false,
 ): {
   /** 问题类型；完整名称由 evaluationDraftName 组成。 */
   readonly title: string;
   readonly assertions: EvaluationRedesignAssertion[];
   readonly suggestedPriorTurns: number;
 } {
-  const template = draftTemplate(judgement, locale, run);
+  const drafted = draftTemplate(judgement, locale, run);
+  const template = omitPlaceholders ? withoutPlaceholder(drafted, locale) : drafted;
   const needsHistory =
     judgementHasIssue(judgement) &&
     (judgement?.constraints === "history" ||

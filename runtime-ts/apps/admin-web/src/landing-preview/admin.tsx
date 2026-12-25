@@ -142,7 +142,7 @@ function ScreeningPane() {
       onBack={() => {}}
       onOpenRun={() => {}}
       onOpenAgent={() => {}}
-      onOpenSuites={() => {}}
+      onOpenSuite={() => {}}
     />
   );
 }

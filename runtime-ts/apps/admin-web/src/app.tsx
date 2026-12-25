@@ -1550,7 +1550,7 @@ function RunScreeningDetailRoute({
         navigate(`/runs/${encodeURIComponent(tid)}/${encodeURIComponent(rid)}`)
       }
       onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
-      onOpenSuites={() => navigate("/evaluations")}
+      onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/cases`)}
       onOpenSandboxes={() => navigate("/sandboxes")}
       {...(canPublishSkills ? { onOpenSkills: () => navigate("/skills") } : {})}
     />
@@ -1608,7 +1608,7 @@ function RunExplorerListRoute({
         navigate(`/evaluations/screening/groups/${encodeURIComponent(groupId)}`)
       }
       onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
-      onOpenSuites={() => navigate("/evaluations")}
+      onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/cases`)}
       onOpenSandboxes={() => navigate("/sandboxes")}
       {...(canPublishSkills ? { onOpenSkills: () => navigate("/skills") } : {})}
     />
@@ -1653,7 +1653,7 @@ function RunExplorerDetailRoute({
           `/agent-definitions/${encodeURIComponent(definitionId)}${suffix ? `?${suffix}` : ""}`,
         );
       }}
-      onOpenSuites={() => navigate("/evaluations")}
+      onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/cases`)}
       onOpenSandboxes={() => navigate("/sandboxes")}
       {...(canPublishSkills ? { onOpenSkills: () => navigate("/skills") } : {})}
     />

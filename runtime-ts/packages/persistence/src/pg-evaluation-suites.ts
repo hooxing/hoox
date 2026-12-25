@@ -414,11 +414,19 @@ export class PgIndependentEvaluationSuites {
   ): Promise<EvaluationData<"listSuites">> {
     return withTransaction(this.pool, async (client) => {
       await requireEvaluationRole(client, actor);
-      const { cursor, limit = 50, search, definitionId, includeArchived } = query;
+      const {
+        cursor,
+        limit = 50,
+        search,
+        definitionId,
+        includeArchived,
+        reviewerConfigured,
+      } = query;
       const page = evaluationPage(cursor, [
         search ?? null,
         definitionId ?? null,
         includeArchived ?? false,
+        ...(reviewerConfigured ? ["reviewer"] : []),
         ...(cliWorkspaceId ? [cliWorkspaceId] : []),
       ]);
       const rows = (
@@ -428,6 +436,7 @@ export class PgIndependentEvaluationSuites {
           AND ($2 OR suite.archived_at IS NULL)
           AND ($3::text IS NULL OR strpos(lower(suite.name),lower($3))>0 OR strpos(lower(suite.description),lower($3))>0)
           AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$4))
+          ${reviewerConfigured ? "AND EXISTS(SELECT 1 FROM agent_evaluation_review_configs c WHERE c.suite_id=suite.id)" : ""}
           ${cliWorkspaceId === undefined ? "" : "AND suite.cli_workspace_id=$6"}
         ORDER BY suite.created_at DESC,suite.id DESC LIMIT $5`,
           [

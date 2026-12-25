@@ -4,13 +4,12 @@ import {
   InfoCircleOutlined,
   LoadingOutlined,
   MessageOutlined,
-  MoreOutlined,
   ToolOutlined,
 } from "@ant-design/icons";
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { Alert, Button, Checkbox, Dropdown, Select, Space, Tooltip } from "antd";
+import { Alert, Button, Checkbox, Select, Space, Tooltip } from "antd";
 import {
   createContext,
   type FormEvent,
@@ -22,6 +21,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { AddRunsToSuiteModal, type SuiteRun } from "./add-runs-to-suite-modal.js";
 import { operationDetail } from "./admin-error-message.js";
 import {
   type AgentOption,
@@ -68,7 +68,6 @@ import {
   type TimePreset,
   toRunListFilters,
 } from "./run-explorer-url.js";
-import { RunScreeningAddToSuiteModal } from "./run-screening-add-to-suite-modal.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
   formatScreeningConfidence,
@@ -579,7 +578,8 @@ function RunRow({
   screeningEnabled = false,
   onInspectEvidence,
   onScreenSingle,
-  onAddToSuite,
+  selected = false,
+  onSelect,
 }: {
   readonly run: RunSummaryDto;
   readonly agentNameById: ReadonlyMap<string, string>;
@@ -587,7 +587,8 @@ function RunRow({
   readonly screeningEnabled?: boolean;
   readonly onInspectEvidence?: ((run: RunSummaryDto) => void) | undefined;
   readonly onScreenSingle?: ((run: RunSummaryDto) => void) | undefined;
-  readonly onAddToSuite?: ((run: RunSummaryDto) => void) | undefined;
+  readonly selected?: boolean;
+  readonly onSelect?: ((run: RunSummaryDto, selected: boolean) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
   const status = run.status;
@@ -600,13 +601,28 @@ function RunRow({
   const revisionText =
     run.agentRevisionNumber !== undefined ? t("versionN", run.agentRevisionNumber) : undefined;
   const screening = run.screening;
-  const canScreenSingle =
-    screeningEnabled &&
-    !screening &&
+  const finishedConversation =
     ["succeeded", "failed", "cancelled"].includes(run.status) &&
     (run.origin === "normal" || run.origin === "api");
+  const canScreenSingle = screeningEnabled && !screening && finishedConversation;
   return (
-    <tr className="run-row-clickable" onClick={() => onOpen(run)}>
+    <tr
+      className="run-row-clickable"
+      onClick={(event) => {
+        if (!(event.target as Element).closest(".run-select-cell")) onOpen(run);
+      }}
+    >
+      {onSelect && (
+        <td className="run-select-cell">
+          {finishedConversation && (
+            <Checkbox
+              aria-label={t("selectRun", run.userInput ?? run.runId)}
+              checked={selected}
+              onChange={(event) => onSelect(run, event.target.checked)}
+            />
+          )}
+        </td>
+      )}
       <td className="run-primary-cell" title={run.userInput ?? t("noUserInputRecorded")}>
         <div className="run-question">{run.userInput ?? t("noUserInputRecorded")}</div>
         <div className="run-agent-row">
@@ -733,37 +749,14 @@ function RunRow({
           >
             <CopyOutlined />
           </button>
-          {screeningEnabled && onAddToSuite && (
-            <Dropdown
-              trigger={["click"]}
-              menu={{
-                items: [
-                  {
-                    key: "add-to-suite",
-                    label: t("screeningAddToSuite"),
-                    onClick: (info) => {
-                      info.domEvent.stopPropagation();
-                      onAddToSuite(run);
-                    },
-                  },
-                ],
-              }}
-            >
-              <button
-                type="button"
-                className="run-action-more-btn"
-                aria-label={t("screeningMoreActions")}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <MoreOutlined />
-              </button>
-            </Dropdown>
-          )}
         </div>
       </td>
     </tr>
   );
 }
+
+const sameRun = (left: SuiteRun, right: SuiteRun) =>
+  left.tenantId === right.tenantId && left.runId === right.runId;
 
 /**
  * 运行记录列表。按 Agent 名称、Run 状态与时间快捷预设筛选。
@@ -778,7 +771,7 @@ export function RunExplorerList({
   onOpenScreening,
   onOpenGroup,
   onOpenAgent,
-  onOpenSuites,
+  onOpenSuite,
   onOpenSandboxes,
   onOpenSkills,
   initialSearch = window.location.search,
@@ -793,7 +786,7 @@ export function RunExplorerList({
   readonly onOpenScreening?: (() => void) | undefined;
   readonly onOpenGroup?: ((groupId: string) => void) | undefined;
   readonly onOpenAgent?: ((definitionId: string) => void) | undefined;
-  readonly onOpenSuites?: (() => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenSandboxes?: (() => void) | undefined;
   readonly onOpenSkills?: (() => void) | undefined;
   /** 进入页面时的网址参数，用于恢复筛选条件。 */
@@ -862,11 +855,8 @@ export function RunExplorerList({
   const [launchOpen, setLaunchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [evidenceIndex, setEvidenceIndex] = useState<number>();
-  const [suiteTarget, setSuiteTarget] = useState<{
-    readonly tenantId: string;
-    readonly runId: string;
-    readonly defaultCaseName?: string;
-  }>();
+  const [selected, setSelected] = useState<readonly SuiteRun[]>([]);
+  const [suiteRuns, setSuiteRuns] = useState<readonly SuiteRun[]>();
 
   useEffect(() => {
     if (!screeningApi) return;
@@ -938,6 +928,7 @@ export function RunExplorerList({
       setError(undefined);
       try {
         const result = await api.listRuns(toRunListFilters(next));
+        if (!append) setSelected([]);
         setPage((current) =>
           append && current !== undefined
             ? {
@@ -1168,6 +1159,11 @@ export function RunExplorerList({
   const visibleItems = page?.items ?? [];
   const activeEvidenceRun = evidenceIndex !== undefined ? visibleItems[evidenceIndex] : undefined;
   const canScreenRuns = Boolean(screeningApi && page?.contentAccess);
+  const canAddToSuite = Boolean(evaluationApi && page?.contentAccess);
+  const toggleSelected = (run: SuiteRun, checked: boolean) =>
+    setSelected((current) =>
+      checked ? [...current, run] : current.filter((item) => !sameRun(item, run)),
+    );
 
   return (
     <section
@@ -1601,6 +1597,7 @@ export function RunExplorerList({
               <table className="admin-table run-table">
                 <thead>
                   <tr>
+                    {canAddToSuite && <th className="run-select-cell" />}
                     <th>{t("questionAgent")}</th>
                     {canScreenRuns && <th>{t("screeningFilterCategoryLabel")}</th>}
                     <th>{t("status")}</th>
@@ -1640,18 +1637,8 @@ export function RunExplorerList({
                       onScreenSingle={
                         canScreenRuns ? (item) => void handleScreenSingleRun(item) : undefined
                       }
-                      onAddToSuite={
-                        canScreenRuns && evaluationApi
-                          ? (item) =>
-                              setSuiteTarget({
-                                tenantId: item.tenantId,
-                                runId: item.runId,
-                                ...(item.userInput
-                                  ? { defaultCaseName: item.userInput.slice(0, 48) }
-                                  : {}),
-                              })
-                          : undefined
-                      }
+                      selected={selected.some((item) => sameRun(item, run))}
+                      onSelect={canAddToSuite ? toggleSelected : undefined}
                     />
                   ))}
                 </tbody>
@@ -1672,7 +1659,25 @@ export function RunExplorerList({
             {t("loadMore")}
           </button>
         )}
+        {selected.length > 0 && (
+          <div className="run-selection-bar">
+            <span>{t("runsSelected", selected.length)}</span>
+            <Button type="primary" onClick={() => setSuiteRuns(selected)}>
+              {t("screeningAddToSuite")}
+            </Button>
+          </div>
+        )}
       </div>
+
+      {evaluationApi && suiteRuns && (
+        <AddRunsToSuiteModal
+          runs={suiteRuns}
+          api={evaluationApi}
+          onClose={() => setSuiteRuns(undefined)}
+          onAdded={() => setSelected([])}
+          onOpenSuite={onOpenSuite}
+        />
+      )}
 
       {canScreenRuns && screeningApi && (
         <>
@@ -1733,31 +1738,12 @@ export function RunExplorerList({
             {...(onOpenSkills ? { onOpenSkills } : {})}
             {...(evaluationApi
               ? {
-                  onAddToSuite: (tid: string, rid: string, name?: string) =>
-                    setSuiteTarget({
-                      tenantId: tid,
-                      runId: rid,
-                      ...(name ? { defaultCaseName: name } : {}),
-                    }),
+                  onAddToSuite: (tid: string, rid: string) =>
+                    setSuiteRuns([{ tenantId: tid, runId: rid }]),
                 }
               : {})}
             onReviewed={handleReviewedRun}
           />
-
-          {evaluationApi && (
-            <RunScreeningAddToSuiteModal
-              open={suiteTarget !== undefined}
-              tenantId={suiteTarget?.tenantId}
-              runId={suiteTarget?.runId}
-              defaultCaseName={suiteTarget?.defaultCaseName}
-              evaluationApi={evaluationApi}
-              onClose={() => setSuiteTarget(undefined)}
-              onOpenSuites={onOpenSuites}
-              onImported={(suiteName, caseCount) =>
-                setScreeningNotice(t("screeningImportSuccess", suiteName, caseCount))
-              }
-            />
-          )}
         </>
       )}
     </section>
@@ -1877,7 +1863,7 @@ export function RunExplorerDetail({
   runId,
   onBack,
   onOpenAgent,
-  onOpenSuites,
+  onOpenSuite,
   onOpenSandboxes,
   onOpenSkills,
   live = false,
@@ -1890,7 +1876,7 @@ export function RunExplorerDetail({
   readonly runId: string;
   readonly onBack?: () => void;
   readonly onOpenAgent?: ((definitionId: string, revisionId?: string) => void) | undefined;
-  readonly onOpenSuites?: (() => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenSandboxes?: (() => void) | undefined;
   readonly onOpenSkills?: (() => void) | undefined;
   readonly live?: boolean;
@@ -2478,18 +2464,12 @@ export function RunExplorerDetail({
         />
       )}
 
-      {!live && evaluationApi && (
-        <RunScreeningAddToSuiteModal
-          open={suiteModalOpen}
-          tenantId={tenantId}
-          runId={runId}
-          defaultCaseName={(run?.userInput || run?.threadTitle || "").slice(0, 48) || undefined}
-          evaluationApi={evaluationApi}
+      {!live && evaluationApi && suiteModalOpen && (
+        <AddRunsToSuiteModal
+          runs={[{ tenantId, runId }]}
+          api={evaluationApi}
           onClose={() => setSuiteModalOpen(false)}
-          onOpenSuites={onOpenSuites}
-          onImported={(suiteName, caseCount) =>
-            setScreeningBannerNotice(t("screeningImportSuccess", suiteName, caseCount))
-          }
+          onOpenSuite={onOpenSuite}
         />
       )}
     </section>

@@ -81,6 +81,28 @@ describe("按筛查判断起草评测用例", () => {
     if (fill) expect(rubric).toMatch(new RegExp(`${fill}：〔待补充`, "u"));
   });
 
+  it("不要待补充内容时直接去掉那一行；其余要求因此不成立的改用通用要求", () => {
+    const complete = (fields: Partial<EvaluationCaseJudgement>, locale: "zh" | "en" = "zh") =>
+      draftEvaluationCase(issue(fields), locale, {}, true);
+    for (const { const: label } of RunScreeningLabelSchema.anyOf)
+      for (const locale of ["zh", "en"] as const)
+        expect(hasUnfilledPlaceholder(complete({ label }, locale).assertions), label).toBe(false);
+    const constraint = { label: "constraint_ignored" } as const;
+    expect(rubricOf(complete(constraint))).toBe(
+      rubricOf(draftEvaluationCase(issue(constraint))).replace(/最关键的限制：.+\n/u, ""),
+    );
+    for (const [label, title, unsupported] of [
+      ["data_misread", "数据或事实有误", "与正确答案一致"],
+      ["business_rule_violation", "违反业务规则", "上述规则"],
+    ] as const) {
+      const draft = complete({ label });
+      expect(draft.title).toBe(title);
+      expect(rubricOf(draft)).not.toContain(unsupported);
+      expect(rubricOf(draft)).toContain("1. 完成用户本轮提出的全部要求。");
+      expect(rubricOf(draft)).not.toContain("没有明确的问题判断");
+    }
+  });
+
   it("没有具体类型时写明筛查判为有问题和原因，没有结论时才说没有明确判断", () => {
     const screening = {
       reason: "observed_issue",

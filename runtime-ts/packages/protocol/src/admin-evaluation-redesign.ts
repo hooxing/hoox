@@ -246,6 +246,9 @@ const SuiteListQuery = Type.Object(
     search: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     definitionId: Type.Optional(IdSchema),
     includeArchived: Type.Optional(Type.Boolean()),
+    reviewerConfigured: Type.Optional(
+      Type.Boolean({ description: "为 true 时只列出已配置评审模型的评测集。" }),
+    ),
   },
   strict,
 );
@@ -490,6 +493,11 @@ const ImportDraftRequest = Type.Object(
         minLength: 1,
         maxLength: 100,
         description: "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
+      }),
+    ),
+    omitPlaceholders: Type.Optional(
+      Type.Boolean({
+        description: "为 true 时评分标准不含待补充的内容；缺了这些内容就不成立的标准改用通用标准。",
       }),
     ),
     suiteId: Type.Optional(IdSchema),

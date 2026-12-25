@@ -32,6 +32,8 @@ import {
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { verifyRuntimeAccessOnClient } from "../../runtime-ts/packages/persistence/src/role-bootstrap.js";
+import { PgIdentityConfigurationRepository } from "../../runtime-ts/packages/persistence/src/pg-identity-configuration.js";
+import { createEmbeddedIdentityAuthService } from "../../runtime-ts/apps/api/src/embedded-identity-auth.js";
 
 const migrationsDir = fileURLToPath(
   new URL("../../runtime-ts/packages/persistence/migrations/", import.meta.url),
@@ -1529,5 +1531,105 @@ describe("旧数据卷真实原位升级与 Admin Control ACL 兼容", () => {
       "agent_v011_bound",
     );
     expect(historyAfter?.items[0]?.createdByDisplayName).toBe("历史运营");
+  });
+});
+
+describe("开放注册默认值（0117）", () => {
+  async function signUp(db: UpgradeDatabaseHarness, email: string): Promise<number> {
+    const runtime = db.openPool(db.roles.runtimeRole);
+    const service = createEmbeddedIdentityAuthService({
+      database: runtime,
+      configurations: new PgIdentityConfigurationRepository(runtime),
+      localAccounts: {} as never,
+      baseURL: "https://hoox.example.invalid",
+      secret: "test-better-auth-secret-at-least-thirty-two-bytes",
+    });
+    const response = await service.handle({
+      method: "POST",
+      path: "/api/auth/sign-up/email",
+      headers: new Headers({
+        "content-type": "application/json",
+        origin: "https://hoox.example.invalid",
+      }),
+      body: JSON.stringify({ name: "新同事", email, password: "legacy-upgrade-password" }),
+    });
+    return response.status;
+  }
+
+  const defaultFor = (db: UpgradeDatabaseHarness, role: string) =>
+    new PgIdentityConfigurationRepository(db.openPool(role)).registrationEnabledByDefault();
+
+  const oldDeployments: ReadonlyArray<readonly [string, (admin: Pool) => Promise<unknown>]> = [
+    [
+      "已有网页账号",
+      (admin) =>
+        admin.query(
+          `INSERT INTO better_auth_users(id,name,email,email_verified,created_at,updated_at)
+           VALUES('legacy_web_user','历史成员','legacy-web@example.invalid',true,now(),now())`,
+        ),
+    ],
+    [
+      "只有个人空间",
+      (admin) =>
+        admin.query(
+          `INSERT INTO app_users(id,created_at) VALUES('legacy_space_user',now());
+           INSERT INTO tenants(id,kind,owner_user_id,created_at)
+           VALUES('legacy_space','personal','legacy_space_user',now())`,
+        ),
+    ],
+    [
+      "只完成过首次设置",
+      (admin) =>
+        admin.query(
+          `INSERT INTO app_users(id,created_at) VALUES('legacy_setup_user',now());
+           UPDATE installation_state
+              SET administrator_user_id='legacy_setup_user',initialized_at=now() WHERE singleton`,
+        ),
+    ],
+  ];
+
+  it.each(oldDeployments)("%s的部署没保存过身份设置，升级后仍能注册", async (_name, seed) => {
+    const db = await createLegacyDatabase({ maxVersion: 116 });
+    await seed(db.admin);
+    db.runPostgresInit();
+    expect(db.runMigrateCli()).toMatchObject({ status: 0 });
+    expect(await defaultFor(db, db.roles.runtimeRole)).toBe(true);
+    expect(await defaultFor(db, db.roles.adminControlRole)).toBe(true);
+    expect(await signUp(db, "after-upgrade@example.invalid")).toBe(200);
+
+    const again = db.runMigrateCli();
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain("HOOX_MIGRATIONS_APPLIED=0");
+    expect(await defaultFor(db, db.roles.runtimeRole)).toBe(true);
+    // 控制面角色只拿到这一个布尔值，原表仍不可读。
+    await expect(
+      db.openPool(db.roles.adminControlRole).query("SELECT * FROM installation_state"),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it.each([
+    ["从空库一次建到最新", 117],
+    ["升级前从未有过账号", 116],
+  ])("全新安装默认拒绝注册：%s", async (_name, maxVersion) => {
+    const db = await createLegacyDatabase({ maxVersion });
+    db.runPostgresInit();
+    expect(db.runMigrateCli()).toMatchObject({ status: 0 });
+    expect(await defaultFor(db, db.roles.runtimeRole)).toBe(false);
+    expect(await signUp(db, "stranger@example.invalid")).toBe(400);
+    expect(
+      (await db.admin.query("SELECT count(*)::int AS total FROM better_auth_users")).rows[0],
+    ).toEqual({ total: 0 });
+
+    const migrator = db.openPool(db.roles.migratorRole);
+    const security = { ...db.roles, schema: db.schema };
+    await migrateDown(migrator, {
+      ...security,
+      targetVersion: 116,
+      allowDestructive: true,
+      environment: "test",
+    });
+    await expect(defaultFor(db, db.roles.runtimeRole)).rejects.toThrow();
+    await migrateUp(migrator, security);
+    expect(await defaultFor(db, db.roles.runtimeRole)).toBe(false);
   });
 });

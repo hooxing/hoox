@@ -13,14 +13,14 @@ vi.mock("@hoox/identity", () => ({
     api: { getSession: authState.getSession },
     $context: authState.getProviders().then((socialProviders) => ({ socialProviders })),
   })),
-  emptyIdentityConfiguration: () => ({
+  emptyIdentityConfiguration: (registrationEnabled: boolean) => ({
     versionToken: 0,
     emailPasswordEnabled: true,
     emailVerificationEnabled: false,
     smtpPort: 465,
     smtpSecure: true,
     smtpPasswordConfigured: false,
-    registrationEnabled: true,
+    registrationEnabled,
     phoneEnabled: false,
     smsWebhookSecretConfigured: false,
     providers: {
@@ -82,6 +82,7 @@ function fixture(
         secrets: { providerSecrets: {}, smtpPassword: "smtp-password" },
       })),
       save: vi.fn(),
+      registrationEnabledByDefault: vi.fn(async () => true),
     },
     localAccounts: localAccounts as never,
     baseURL: "https://hoox.example.com",
@@ -190,6 +191,23 @@ describe("内嵌邮箱验证码边界", () => {
     const rateLimitCall = database.query.mock.calls[0];
     expect(String(rateLimitCall?.[0])).toContain("better_auth_rate_limits");
     expect(rateLimitCall?.[1]?.[0]).not.toContain("user@example.com");
+  });
+
+  it.each([false, true])("没有保存过设置时按部署默认值决定开放注册：%s", async (open) => {
+    const service = createEmbeddedIdentityAuthService({
+      database: {} as never,
+      configurations: {
+        read: vi.fn(async () => undefined),
+        save: vi.fn(),
+        registrationEnabledByDefault: vi.fn(async () => open),
+      },
+      localAccounts: {} as never,
+      baseURL: "https://hoox.example.com",
+      secret: "test-better-auth-secret-at-least-thirty-two-bytes",
+    });
+    await expect(service.publicConfiguration()).resolves.toMatchObject({
+      registrationEnabled: open,
+    });
   });
 
   it("拒绝为未验证的邮箱密码身份交换 Hoox 会话", async () => {
@@ -364,7 +382,7 @@ describe("自定义 OIDC 发现重试与配置版本并发", () => {
     }));
     const service = createEmbeddedIdentityAuthService({
       database: { query: vi.fn() } as never,
-      configurations: { read, save: vi.fn() },
+      configurations: { read, save: vi.fn(), registrationEnabledByDefault: vi.fn() },
       localAccounts: { exchangeBetterAuthIdentity: vi.fn() } as never,
       baseURL: "https://hoox.example.com",
       secret: "test-better-auth-secret-at-least-thirty-two-bytes",
@@ -499,6 +517,7 @@ describe("自定义 OIDC 发现重试与配置版本并发", () => {
             secrets: { providerSecrets: {} },
           })),
           save: vi.fn(),
+          registrationEnabledByDefault: vi.fn(async () => true),
         },
         localAccounts: { exchangeBetterAuthIdentity: vi.fn() } as never,
         baseURL: "https://hoox.example.com",
@@ -622,7 +641,7 @@ describe("自定义 OIDC 发现重试与配置版本并发", () => {
 
       const service = createEmbeddedIdentityAuthService({
         database: { query: vi.fn() } as never,
-        configurations: { read, save: vi.fn() },
+        configurations: { read, save: vi.fn(), registrationEnabledByDefault: vi.fn() },
         localAccounts: { exchangeBetterAuthIdentity: vi.fn() } as never,
         baseURL: "https://hoox.example.com",
         secret: "test-better-auth-secret-at-least-thirty-two-bytes",

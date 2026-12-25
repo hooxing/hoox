@@ -146,6 +146,10 @@ vi.mock("@hoox/persistence/admin", () => ({
       return Promise.resolve(undefined);
     }
 
+    registrationEnabledByDefault() {
+      return Promise.resolve(false);
+    }
+
     save() {
       return Promise.resolve("saved");
     }

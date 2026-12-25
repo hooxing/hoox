@@ -254,7 +254,7 @@ async function publishAgent(
 
 function buildOidcConfig(versionToken: number, label: string): IdentityConfiguration {
   return {
-    ...emptyIdentityConfiguration(),
+    ...emptyIdentityConfiguration(true),
     versionToken,
     customOidc: {
       enabled: true,

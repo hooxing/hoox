@@ -14,7 +14,11 @@ describe("直接保存登录设置", () => {
       return "saved";
     });
     const service = createIdentityAdminService({
-      repository: { read: async () => persisted, save },
+      repository: {
+        read: async () => persisted,
+        save,
+        registrationEnabledByDefault: async () => false,
+      },
       roles: { resolveRole: async () => "admin" },
       secret: "unit-identity-encryption-secret-at-least-32-bytes",
     });
@@ -24,7 +28,7 @@ describe("直接保存登录设置", () => {
       requestDigest: "a".repeat(64),
     };
     const result = await service.update(context, {
-      ...emptyIdentityConfiguration(),
+      ...emptyIdentityConfiguration(true),
       expectedVersionToken: 0,
       registrationEnabled: false,
     });
@@ -42,7 +46,11 @@ describe("直接保存登录设置", () => {
     const save = vi.fn<IdentityConfigurationRepository["save"]>();
     const roles = { resolveRole: vi.fn(async () => "operator") };
     const service = createIdentityAdminService({
-      repository: { read: async () => undefined, save },
+      repository: {
+        read: async () => undefined,
+        save,
+        registrationEnabledByDefault: async () => false,
+      },
       roles,
       secret: "unit-identity-encryption-secret-at-least-32-bytes",
     });
@@ -52,7 +60,7 @@ describe("直接保存登录设置", () => {
       requestDigest: "a".repeat(64),
     };
     const command = {
-      ...emptyIdentityConfiguration(),
+      ...emptyIdentityConfiguration(true),
       expectedVersionToken: 0,
       emailVerificationEnabled: true,
     };
@@ -60,5 +68,18 @@ describe("直接保存登录设置", () => {
     roles.resolveRole.mockResolvedValue("admin");
     await expect(service.update(context, command)).rejects.toThrow();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("没有保存过设置时按部署默认值显示开放注册：%s", async (open) => {
+    const service = createIdentityAdminService({
+      repository: {
+        read: async () => undefined,
+        save: vi.fn(),
+        registrationEnabledByDefault: async () => open,
+      },
+      roles: { resolveRole: async () => "admin" },
+      secret: "unit-identity-encryption-secret-at-least-32-bytes",
+    });
+    await expect(service.read("admin")).resolves.toMatchObject({ registrationEnabled: open });
   });
 });

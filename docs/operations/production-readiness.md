@@ -57,7 +57,7 @@
 
 主域名和四个子域名使用 `/etc/letsencrypt/live/hooxing.cv/` 的 `fullchain.pem` 和 `privkey.pem`。备用域名使用 `/etc/letsencrypt/live/hoox.aisay.cc/` 的同名文件。证书续期后重载 Nginx。已启用第三方登录时，在供应商侧登记各登录域名的 `/api/auth/callback/<provider>` 回调。
 
-发布工作流设置 `HOOX_DEMO_DOMAIN=hooxing.cv`。在 `/opt/hoox-demo/shared` 的配置文件中设置以下字段。API 使用用户端 origin 生成邮件中的 `/join` 链接。后台使用同一 origin 判断邮件邀请是否就绪，缺省时报告邮件邀请未就绪，后台其它功能仍可使用。
+发布工作流设置 `HOOX_DEMO_DOMAIN=hooxing.cv`。在 `/opt/hoox-demo/shared` 的配置文件中设置以下字段。API 使用用户端 origin 生成邮件中的 `/join` 链接。后台使用同一 origin 判断邮件邀请是否就绪，缺省时报告邮件邀请未就绪，后台其它功能仍可使用。还没有账号的受邀人需要后台「身份与登录」已打开「开放注册」才能注册并接受邀请。
 
 | 文件 | 变量 | 值 |
 | --- | --- | --- |

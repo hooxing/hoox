@@ -95,6 +95,15 @@ async function firstRun() {
   });
   const token = session.accessToken;
 
+  // 全新安装默认不开放注册：公开配置关闭，直接调注册接口也被拒绝。
+  const identity = await call(`${api}/v1/auth/config`);
+  if (identity.registrationEnabled !== false) throw new Error("全新安装应默认关闭开放注册");
+  await call(`${api}/api/auth/sign-up/email`, {
+    headers: { origin: app },
+    body: { name: "Stranger", email: "stranger@example.invalid", password: account.password },
+    expect: 400,
+  });
+
   await call(`${admin}/v1/admin/control/model-providers/current`, {
     method: "PUT",
     token,

@@ -24,7 +24,7 @@ Hoox 当前版本为 **`v0.1.8`**，处于 `0.x` 活跃开发阶段。本页说�
 - 完整跨 Tenant 越权矩阵、配额、限流、审计访问和运营权限模型。
 - 对象存储 / CDN 的真实 CORS、`nosniff`、CSP、缓存与专用下载 origin 验收。
 - 容量基线、错误率/故障阈值、监控告警、备份恢复与多副本 Scheduler/Worker 滚动发布演练。
-- 仓库目前不提供通用生产容器镜像、SBOM 或破坏性迁移自动回滚；生产使用前须完成[部署与生产就绪说明](operations/production-readiness.md)中的验收项。
+- v0.1.8 起公开发布的[运行镜像](operations/self-hosting.md#拉取已发布的镜像)以 development 运行模式运行，不是通用生产镜像；仓库目前也不提供破坏性迁移自动回滚。生产使用前须完成[部署与生产就绪说明](operations/production-readiness.md)中的验收项。
 
 ## 兼容性约定
 

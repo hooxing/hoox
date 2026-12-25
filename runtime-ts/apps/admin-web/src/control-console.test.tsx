@@ -813,6 +813,41 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
+  it.each([
+    ["有记录时写明次数最多的一类", 1_240, 1_180, "失败 1,240 次，其中余额或额度不足 1,180 次"],
+    ["没有记录时不写原因", 3, undefined, undefined],
+    ["没有失败时不写原因", 0, 2, undefined],
+  ])("24 小时成功率卡片：%s", async (_name, failed24h, count, line) => {
+    const api = fixture();
+    vi.mocked(api.overview).mockResolvedValue({
+      ...overview,
+      statistics: {
+        ...overview.statistics,
+        runs: {
+          ...overview.statistics.runs,
+          failed24h,
+          ...(count === undefined
+            ? {}
+            : { topModelFailure24h: { category: "quota_exhausted" as const, count } }),
+        },
+      },
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() => root.render(<App controlApi={api} initialPath="/overview" />));
+    await settle();
+    const card = [...container.querySelectorAll(".platform-statistics article")].find((node) =>
+      node.textContent?.includes("24 小时成功率"),
+    );
+    expect([...(card?.querySelectorAll("small") ?? [])].map((node) => node.textContent)).toEqual([
+      `8 次成功 · ${failed24h.toLocaleString("zh-CN")} 次失败`,
+      ...(line === undefined ? [] : [line]),
+    ]);
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("审计显示操作者与操作结果，不展示内部版本", async () => {
     const api = fixture();
     vi.mocked(api.listAudits).mockResolvedValue([

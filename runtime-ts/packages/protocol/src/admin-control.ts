@@ -341,6 +341,26 @@ export const RuntimeStatisticsDtoSchema = Type.Object(
         succeeded24h: Type.Integer({ minimum: 0 }),
         failed24h: Type.Integer({ minimum: 0 }),
         cancelled24h: Type.Integer({ minimum: 0 }),
+        topModelFailure24h: Type.Optional(
+          Type.Object(
+            {
+              category: Type.Union([
+                Type.Literal("quota_exhausted"),
+                Type.Literal("invalid_credentials"),
+                Type.Literal("rate_limited"),
+                Type.Literal("provider_unavailable"),
+                Type.Literal("timeout"),
+                Type.Literal("request_rejected"),
+              ]),
+              count: Type.Integer({ minimum: 1 }),
+            },
+            {
+              ...strict,
+              description:
+                "failed24h 中次数最多的一类模型调用失败。每个运行按最后一次 Attempt 计一次，没有记录的失败不归入任何类别；全部没有记录时缺省。",
+            },
+          ),
+        ),
       },
       strict,
     ),

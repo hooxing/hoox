@@ -33,6 +33,7 @@ import {
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import { sameModelProviderBaseUrl } from "@hoox/protocol";
+import type { ModelCallFailureCategory } from "@hoox/run-contracts";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import {
@@ -1308,12 +1309,14 @@ export class PgAdminControlRepository
   }
 
   async read(userId: string): Promise<RuntimeStatistics> {
-    return await this.readAs(userId, async (client) => {
+    // 失败原因与失败总数读同一快照，避免期间新增的失败让原因次数超过总数。
+    const collect = async (client: PoolClient): Promise<RuntimeStatistics> => {
       const result = await client.query<StatisticsRow>("SELECT * FROM admin_runtime_statistics");
       const row = result.rows[0];
       if (row === undefined) throw new Error("运行统计投影缺失");
       const count = (value: string) => safeInteger(value, "运行统计");
       const modelUsage24h = await this.queryModelUsage(client, undefined);
+      const topModelFailure24h = await this.queryTopModelFailure(client);
       return Object.freeze({
         generatedAt: pgTimestamp(row.generated_at),
         users: Object.freeze({
@@ -1335,6 +1338,7 @@ export class PgAdminControlRepository
           succeeded24h: count(row.runs_succeeded_24h),
           failed24h: count(row.runs_failed_24h),
           cancelled24h: count(row.runs_cancelled_24h),
+          ...(topModelFailure24h === undefined ? {} : { topModelFailure24h }),
         }),
         dispatch: Object.freeze({
           pending: count(row.dispatch_pending),
@@ -1359,7 +1363,8 @@ export class PgAdminControlRepository
         }),
         modelUsage24h,
       });
-    });
+    };
+    return await this.readAs(userId, collect, "REPEATABLE READ");
   }
 
   async readModelUsage(userId: string, modelId?: string): Promise<ModelUsage24h> {
@@ -1408,13 +1413,43 @@ export class PgAdminControlRepository
     );
   }
 
+  /**
+   * 运行范围须与 admin_runtime_statistics 的 failed24h 一致。时间下界取本语句时刻，
+   * 晚于统计语句，因此结果只会是 failed24h 的子集。
+   */
+  private async queryTopModelFailure(
+    client: PoolClient,
+  ): Promise<RuntimeStatistics["runs"]["topModelFailure24h"]> {
+    const result = await client.query<{
+      readonly category: ModelCallFailureCategory;
+      readonly total: string;
+    }>(
+      `SELECT failure.category,count(*) AS total
+         FROM admin_run_directory run
+         JOIN admin_run_model_call_failures failure
+           ON failure.tenant_id=run.tenant_id AND failure.run_id=run.run_id
+          AND failure.attempt_id=run.latest_attempt_id
+        WHERE run.status='failed' AND run.origin<>'playground'
+          AND run.updated_at>=statement_timestamp()-interval '24 hours'
+        GROUP BY failure.category
+        ORDER BY total DESC,failure.category
+        LIMIT 1`,
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? undefined
+      : Object.freeze({ category: row.category, count: safeInteger(row.total, "运行统计") });
+  }
+
   private async readAs<T>(
     userId: string,
     operation: (client: PoolClient) => Promise<T>,
+    isolationLevel?: "REPEATABLE READ",
   ): Promise<T> {
     try {
       return await withControlTransaction(this.db, userId, operation, {
         readOnly: true,
+        ...(isolationLevel === undefined ? {} : { isolationLevel }),
       });
     } catch (error) {
       throw mapPersistenceError(error, "读取后台控制面");

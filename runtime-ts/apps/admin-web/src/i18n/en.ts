@@ -3068,6 +3068,7 @@ export const en = {
   open: "Open",
   defaultModel: "Default model",
   succeededFailedCounts: "{1} succeeded · {2} ended with errors",
+  topModelFailureCounts: "{2}: {3} of {1} ended with errors",
   userAppSettingsUnrecognized:
     "The admin control service returned user app settings that couldn’t be read.",
   agentUsedByUserAppSwitch:

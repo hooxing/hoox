@@ -11,6 +11,7 @@ import {
   sameModelProviderBaseUrl,
 } from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
+import type { ModelCallFailureCategory } from "@hoox/run-contracts";
 
 export * from "./agent-definition.js";
 export * from "./branding.js";
@@ -156,6 +157,14 @@ export interface RuntimeStatistics {
     readonly succeeded24h: number;
     readonly failed24h: number;
     readonly cancelled24h: number;
+    /**
+     * failed24h 中次数最多的一类模型调用失败。每个运行只按最后一次 Attempt 计一次，
+     * 没有记录的失败不归入任何类别；全部没有记录时缺省。
+     */
+    readonly topModelFailure24h?: Readonly<{
+      readonly category: ModelCallFailureCategory;
+      readonly count: number;
+    }>;
   }>;
   readonly dispatch: Readonly<{ readonly pending: number; readonly claimed: number }>;
   readonly sandboxes: Readonly<{

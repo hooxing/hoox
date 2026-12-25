@@ -611,7 +611,22 @@
   font-weight: 600;
 }
 .skill-access > section {
-  padding-top: 16px;
+  padding-top: 24px;
+}
+.skill-access .create-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px 0 0;
+}
+.skill-access .create-form label {
+  display: grid;
+  flex: 0 1 320px;
+}
+.skill-access .create-form .ant-btn {
+  min-height: var(--control-h);
 }
 .skill-publisher {
   display: flex;

@@ -369,7 +369,8 @@ const commandDocs: Record<CommandName, CommandDoc> = {
 const builtinDocs: Readonly<Record<string, string>> = {
   login: "登录后台，浏览器里确认授权范围",
   use: "在已登录的后台之间切换",
-  logout: "撤销 login 保存的凭据并从本机删除",
+  logout:
+    "撤销 login 保存的凭据并从本机删除。用 login --token-stdin 保存的令牌可能是在后台手动创建、别处也在用的，logout 会连它一起撤销。",
   validate: "校验 Agent YAML；--remote 需要 agent-config:read",
   push: "把 Agent YAML 上传为草稿（不发布）；需要 agent-config:write。下一步 hoox playground start",
   pull: "导出 Agent 为 YAML；需要 agent-config:read",

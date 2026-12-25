@@ -195,6 +195,13 @@ describe("hoox logout", () => {
     expect(help.text).toContain("hoox logout");
   });
 
+  it.each(["zh", "en"])("%s 帮助写明 --token-stdin 保存的令牌也会被撤销", async (lang) => {
+    const f = fixture({ env: { HOOX_LANG: lang } });
+    const help = await f.run("--help");
+    expect(help.code).toBe(0);
+    expect(help.text).toContain("--token-stdin");
+  });
+
   it("默认实现只删除凭据目录里当前地址的文件", async () => {
     const directory = await mkdtemp(join(tmpdir(), "hoox-logout-"));
     try {

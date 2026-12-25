@@ -377,7 +377,8 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
 const builtinDocs: (typeof zhDocs)["builtinDocs"] = {
   login: "Sign in to a console and confirm the permissions in your browser",
   use: "Switch between consoles you've signed in to",
-  logout: "Revoke the credential saved by login and delete it from this machine",
+  logout:
+    "Revoke the credential saved by login and delete it from this machine. A token saved with login --token-stdin may have been created by hand in the console and be in use elsewhere; logout revokes it too.",
   validate: "Validate Agent YAML; --remote needs agent-config:read",
   push: "Upload Agent YAML as a draft (doesn't publish); needs agent-config:write. Next: hoox playground start",
   pull: "Export an Agent as YAML; needs agent-config:read",

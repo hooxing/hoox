@@ -6,46 +6,46 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RunExplorerService } from "../../runtime-ts/packages/admin-control/src/index.js";
 import type { ScreeningDecisionOutcome } from "../../runtime-ts/packages/admin-control/src/run-screening.js";
+import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
+import {
+  bootstrapEvaluationRole,
+  evaluationRoleName,
+} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import {
   loadMigrations,
   migrateDown,
   migrateUp,
 } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
+import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
+import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
+import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
+import { PgModelCallFailures } from "../../runtime-ts/packages/persistence/src/pg-model-call-failures.js";
+import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
+import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
 import {
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
 } from "../../runtime-ts/packages/persistence/src/pg-webhooks.js";
-import { PgModelCallFailures } from "../../runtime-ts/packages/persistence/src/pg-model-call-failures.js";
-import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
-import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
-import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
-import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
-import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
-import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
-import { PgThreadContinuityMetrics } from "../../runtime-ts/packages/persistence/src/thread-continuity.js";
+import {
+  createPostgresPool,
+  type Pool,
+  withTenantTransaction,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
 import {
   listRunTrajectoryCleanupTenants,
   PgRunTrajectoryStore,
 } from "../../runtime-ts/packages/persistence/src/run-trajectory-store.js";
-import type { BlobStore } from "../../runtime-ts/packages/persistence/src/blob-store.js";
-import { PgBlobLifecycleRepository } from "../../runtime-ts/packages/persistence/src/pg-blob-lifecycle.js";
+import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
 import {
   S3BlobStore,
   type S3ObjectClient,
   type S3PutObjectInput,
 } from "../../runtime-ts/packages/persistence/src/s3-blob-store.js";
+import { PgThreadContinuityMetrics } from "../../runtime-ts/packages/persistence/src/thread-continuity.js";
 import { DurableTraceBlobPersistenceAdapter } from "../../runtime-ts/packages/persistence/src/trace-blob-persistence-adapter.js";
-import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
-import {
-  createPostgresPool,
-  type Pool,
-  withTenantTransaction,
-} from "../../runtime-ts/packages/persistence/src/postgres.js";
-import {
-  bootstrapEvaluationRole,
-  evaluationRoleName,
-} from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
-import { withTransaction } from "../../runtime-ts/packages/persistence/src/postgres.js";
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
@@ -2452,6 +2452,11 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         code: "NOT_FOUND",
       });
 
+      await administrator.query(
+        `INSERT INTO "${schema}".memberships(tenant_id,id,user_id,role,status,created_at)
+         VALUES('tenant_a','member_model_failure','user_owner_a','owner','active',now())
+         ON CONFLICT DO NOTHING`,
+      );
       const page = await new PgRunExperienceReadRepository(runtime).listEvents({
         scope: { tenantId: "tenant_a", userId: "user_owner_a" } as never,
         runId: "run_a2" as never,
@@ -2465,6 +2470,9 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         `DELETE FROM "${schema}".admin_run_content_access_audits WHERE actor_user_id='user_admin'`,
       );
       await administrator.query(`DELETE FROM "${schema}".run_model_call_failures`);
+      await administrator.query(
+        `DELETE FROM "${schema}".memberships WHERE id='member_model_failure'`,
+      );
     }
   });
 
@@ -2473,12 +2481,22 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     try {
       await client.query("BEGIN");
       await client.query(`SET LOCAL search_path TO "${schema}"`);
+      // 另建一个没有轨迹等引用的 Attempt；外键与级联在恢复 origin 后照常生效。
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        `INSERT INTO execution_attempts(
+           tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,finished_at
+         ) VALUES('tenant_b','failure_cascade_attempt','run_b1','thread_1','workspace_1','run_b1',
+           'failed','finished',now())`,
+      );
+      await client.query("SET LOCAL session_replication_role = origin");
       await client.query(
         `INSERT INTO run_model_call_failures(tenant_id,run_id,attempt_id,category)
-         VALUES('tenant_b','run_b1','run_b1_attempt','timeout')`,
+         VALUES('tenant_b','run_b1','failure_cascade_attempt','timeout')`,
       );
+      expect((await client.query("SELECT 1 FROM run_model_call_failures")).rows).toHaveLength(1);
       await client.query(
-        "DELETE FROM execution_attempts WHERE tenant_id='tenant_b' AND attempt_id='run_b1_attempt'",
+        "DELETE FROM execution_attempts WHERE tenant_id='tenant_b' AND attempt_id='failure_cascade_attempt'",
       );
       expect((await client.query("SELECT 1 FROM run_model_call_failures")).rows).toEqual([]);
     } finally {

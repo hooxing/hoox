@@ -1,4 +1,3 @@
-import { Identifier } from "./identifier.js";
 import { adminNotice, useAdminNotice, errorNotice } from "./i18n/notice.js";
 import { displayError } from "./admin-error-message.js";
 import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
@@ -146,6 +145,7 @@ export interface EvaluationCasesPanelProps {
   readonly hadContentAccess: boolean;
   readonly onAccessRevoked: () => void;
   readonly onSuiteMutated: () => Promise<void>;
+  readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }
 
 export function EvaluationCasesPanel({
@@ -156,6 +156,7 @@ export function EvaluationCasesPanel({
   hadContentAccess,
   onAccessRevoked,
   onSuiteMutated,
+  onOpenRun,
 }: EvaluationCasesPanelProps) {
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
@@ -851,7 +852,7 @@ export function EvaluationCasesPanel({
             <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
-                  <th style={{ width: 220 }}>{t("caseName")}</th>
+                  <th style={{ minWidth: 220 }}>{t("caseName")}</th>
                   <th style={{ minWidth: 260 }}>{t("userInput")}</th>
                   <th style={{ width: 200 }}>{t("attachmentsAndSource")}</th>
                   <th style={{ minWidth: 220 }}>{t("assertions")}</th>
@@ -967,9 +968,6 @@ export function EvaluationCasesPanel({
                       <tr key={item.caseId}>
                         <td>
                           <strong>{item.name}</strong>
-                          <div className="eval-redesign-muted-line eval-mono">
-                            <Identifier value={item.caseId} />
-                          </div>
                         </td>
                         <td colSpan={3}>
                           <Typography.Text type="secondary">
@@ -986,6 +984,7 @@ export function EvaluationCasesPanel({
                   const draft = getEditableRow(item);
                   const isExpanded = expandedRowId === item.caseId;
                   const isModified = draftUpdates[item.caseId] !== undefined;
+                  const { source } = item.content;
 
                   return (
                     <Fragment key={item.caseId}>
@@ -996,37 +995,30 @@ export function EvaluationCasesPanel({
                       >
                         <td>
                           {canEdit && !isRetired ? (
-                            <Input
-                              aria-label={t("caseNameN", item.caseId)}
+                            <Input.TextArea
+                              aria-label={t("caseNameN", item.name)}
+                              autoSize
                               value={draft.name}
                               onChange={(event) =>
                                 updateExistingCase(item, (prev) => ({
                                   ...prev,
-                                  name: event.target.value,
+                                  name: event.target.value.replace(/\s*\n\s*/gu, " "),
                                 }))
                               }
                             />
                           ) : (
                             <strong>{draft.name}</strong>
                           )}
-                          <div className="eval-redesign-muted-line eval-mono">
-                            <Identifier value={item.caseId} />
-                            {isRetired && (
-                              <Tag color="error" style={{ marginLeft: 6 }}>
-                                {t("toBeRemoved")}
-                              </Tag>
-                            )}
-                            {!isRetired && isModified && (
-                              <Tag color="warning" style={{ marginLeft: 6 }}>
-                                {t("modified")}
-                              </Tag>
-                            )}
-                          </div>
+                          {(isRetired || isModified) && (
+                            <Tag color={isRetired ? "error" : "warning"} style={{ marginTop: 4 }}>
+                              {t(isRetired ? "toBeRemoved" : "modified")}
+                            </Tag>
+                          )}
                         </td>
                         <td>
                           {canEdit && !isRetired ? (
                             <Input.TextArea
-                              aria-label={t("userInputN", item.caseId)}
+                              aria-label={t("userInputN", item.name)}
                               autoSize={{ minRows: 2, maxRows: 4 }}
                               value={draft.inputText}
                               onChange={(event) =>
@@ -1044,14 +1036,21 @@ export function EvaluationCasesPanel({
                         </td>
                         <td>
                           <Space orientation="vertical" size={4}>
-                            {item.content.source && (
-                              <Tag>
-                                {t(
-                                  "sourceLabel",
-                                  item.content.source.origin,
-                                  item.content.source.runId,
-                                )}
-                              </Tag>
+                            {source &&
+                              (onOpenRun ? (
+                                <Button
+                                  type="link"
+                                  size="small"
+                                  className="eval-case-source"
+                                  onClick={() => onOpenRun(source.tenantId, source.runId)}
+                                >
+                                  {t("fromRealConversation")}
+                                </Button>
+                              ) : (
+                                <span>{t("fromRealConversation")}</span>
+                              ))}
+                            {item.content.priorTurns && item.content.priorTurns.length > 0 && (
+                              <span>{t("includesPriorTurns", item.content.priorTurns.length)}</span>
                             )}
                             {draft.attachments.length === 0 ? (
                               <Typography.Text type="secondary">
@@ -1073,9 +1072,7 @@ export function EvaluationCasesPanel({
                                   <Tag>
                                     {att.kind === "protected_copy"
                                       ? t("protectedCopySize", att.name, att.sizeBytes)
-                                      : att.kind === "resource"
-                                        ? `Resource ${att.resourceId}`
-                                        : `Artifact ${att.artifactId}`}
+                                      : t("caseAttachment")}
                                   </Tag>
                                   {att.kind === "protected_copy" && (
                                     <Button

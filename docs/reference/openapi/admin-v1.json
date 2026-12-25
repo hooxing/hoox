@@ -7155,7 +7155,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_93d02b09a37ce43e"
+                  "$ref": "#/components/schemas/Schema_930deb1150804222"
                 }
               }
             }
@@ -17599,7 +17599,7 @@
           }
         }
       },
-      "Schema_5ad9b10b913f289b": {
+      "Schema_2ae25871e82d114c": {
         "anyOf": [
           {
             "const": "prior_tool_calls",
@@ -17611,6 +17611,10 @@
           },
           {
             "const": "prior_reply_missing",
+            "type": "string"
+          },
+          {
+            "const": "prior_turns_omitted",
             "type": "string"
           },
           {
@@ -17635,7 +17639,7 @@
           }
         ]
       },
-      "Schema_e2977bc8bf3c6fbd": {
+      "Schema_7f5be45001a2d9ef": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -17778,7 +17782,7 @@
             "uniqueItems": true,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_5ad9b10b913f289b"
+              "$ref": "#/components/schemas/Schema_2ae25871e82d114c"
             }
           },
           "existingCaseId": {
@@ -17888,7 +17892,7 @@
           }
         }
       },
-      "Schema_93d02b09a37ce43e": {
+      "Schema_930deb1150804222": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -17917,7 +17921,7 @@
                 "items": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/Schema_e2977bc8bf3c6fbd"
+                      "$ref": "#/components/schemas/Schema_7f5be45001a2d9ef"
                     },
                     {
                       "$ref": "#/components/schemas/Schema_67353f68b120e2a6"

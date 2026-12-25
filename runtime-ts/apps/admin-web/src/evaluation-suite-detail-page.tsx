@@ -364,6 +364,7 @@ function SessionSuiteDetail({
                     queryKey: evaluationRedesignKey(session, "suite", suiteId),
                   });
                 }}
+                onOpenRun={onOpenRun}
               />
             ),
           },

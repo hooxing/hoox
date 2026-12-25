@@ -490,6 +490,94 @@ describe("批量把真实运行加入评测集", () => {
     ]);
   });
 
+  it("只要之前还有轮次就默认带最近三轮，与筛查结论无关；明确指定 0 时不带", async () => {
+    for (const [index, run] of ["first", "second", "third", "fourth", "follow_up"].entries())
+      await seedTurn({
+        run: `run_follow_${run}`,
+        thread: "thread_follow_up",
+        minute: index,
+        text: `第 ${index + 1} 轮`,
+        reply: `第 ${index + 1} 轮的回复`,
+        ...(run === "fourth" ? { screening: { category: "no_issue", status: "completed" } } : {}),
+      });
+    const { items } = await repo.draftImportCases(adminUser, {
+      items: [
+        source("run_follow_follow_up"),
+        source("run_follow_fourth"),
+        source("run_follow_second"),
+        source("run_follow_first"),
+        { ...source("run_follow_follow_up"), priorTurnCount: 0 },
+      ],
+    });
+    expect(
+      items.map((item) =>
+        item.status === "ready"
+          ? [item.suggestedPriorTurns, item.priorTurns.map((turn) => turn.runId.slice(11))]
+          : item,
+      ),
+    ).toEqual([
+      [3, ["second", "third", "fourth"]],
+      [3, ["first", "second", "third"]],
+      [1, ["first"]],
+      [0, []],
+      [3, []],
+    ]);
+    for (const item of items)
+      expect(item).toHaveProperty(
+        "limitations",
+        expect.not.arrayContaining(["prior_turns_omitted", "prior_turns_may_be_elsewhere"]),
+      );
+  });
+
+  it("自动带的前文读不到或附件太多时减少并说明，不让整条失败；明确指定时报错", async () => {
+    const uploads = [];
+    for (let index = 0; index < 11; index += 1)
+      uploads.push(
+        await storage.resourceUploads.upload({
+          context: { tenantId: customerTenant, userId: customerUser },
+          idempotencyKey: `upload_many_${index}_${suffix}`,
+          name: `清单 ${index}.txt`,
+          mediaType: "text/plain",
+          body: Buffer.from(`占位 ${index}`, "utf8"),
+        }),
+      );
+    const tooLong = "长".repeat(70_000);
+    for (const [thread, turns] of Object.entries({
+      unreadable: [{ text: tooLong }, { text: "先看华东。" }, { text: "那华南呢？" }],
+      nearest: [{ text: "先看华东。" }, { text: tooLong }, { text: "那华南呢？" }],
+      files: [
+        { text: "第一批清单。", attachments: uploads },
+        { text: "第二批清单。", attachments: uploads },
+        { text: "一共多少家？" },
+      ],
+    }))
+      for (const [index, turn] of turns.entries())
+        await seedTurn({
+          run: `run_${thread}_${index}`,
+          thread: `thread_${thread}`,
+          minute: index,
+          reply: "好的。",
+          ...turn,
+        });
+    const runs = ["run_unreadable_2", "run_nearest_2", "run_files_2"].map(source);
+    const automatic = await repo.draftImportCases(adminUser, { items: runs });
+    expect(automatic.items).toMatchObject([
+      { status: "ready", suggestedPriorTurns: 2, priorTurns: [{ runId: "run_unreadable_1" }] },
+      { status: "ready", suggestedPriorTurns: 2, priorTurns: [] },
+      { status: "ready", suggestedPriorTurns: 2, priorTurns: [{ runId: "run_files_1" }] },
+    ]);
+    for (const item of automatic.items)
+      expect(item).toHaveProperty("limitations", expect.arrayContaining(["prior_turns_omitted"]));
+    const explicit = await repo.draftImportCases(adminUser, {
+      items: runs.map((run) => ({ ...run, priorTurnCount: 2 })),
+    });
+    expect(explicit.items).toMatchObject([
+      { status: "failed", reason: "input_too_long" },
+      { status: "failed", reason: "input_too_long" },
+      { status: "failed", reason: "too_many_attachments" },
+    ]);
+  });
+
   it("建议的前文放不下时从最早一轮减少，明确指定的轮数不擅自改动", async () => {
     const { items } = await repo.draftImportCases(adminUser, {
       items: [

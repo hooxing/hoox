@@ -2471,7 +2471,11 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       );
       await administrator.query(`DELETE FROM "${schema}".run_model_call_failures`);
       await administrator.query(
-        `DELETE FROM "${schema}".memberships WHERE id='member_model_failure'`,
+        // 种子 Thread 跳过外键写入，删除成员关系时同样跳过，恢复原状。
+        `BEGIN;
+         SET LOCAL session_replication_role=replica;
+         DELETE FROM "${schema}".memberships WHERE id='member_model_failure';
+         COMMIT`,
       );
     }
   });

@@ -9,6 +9,7 @@ RUN corepack enable
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.base.json .pnpmfile.cjs ./
 COPY runtime-ts ./runtime-ts
+COPY scripts/collect-web-licenses.mjs ./scripts/
 RUN pnpm fetch --frozen-lockfile
 
 ARG HOOX_BUILD_SHA
@@ -16,13 +17,14 @@ ARG HOOX_BUILD_TIME
 RUN --network=none pnpm install --offline --frozen-lockfile \
  && HOOX_BUILD_SHA="$HOOX_BUILD_SHA" HOOX_BUILD_TIME="$HOOX_BUILD_TIME" \
     pnpm --filter "@hoox/api..." --filter "@hoox/agent-worker..." --filter "@hoox/scheduler..." \
-         --filter "@hoox/admin-control-api..." --filter "@hoox/web..." --filter "@hoox/admin-web..." build
+         --filter "@hoox/admin-control-api..." --filter "@hoox/web..." --filter "@hoox/admin-web..." build \
+ && node scripts/collect-web-licenses.mjs licenses/web-dependencies
 
-# 去掉构建依赖、源码与测试，只为四个后端进程重装生产依赖；两个 Web 已打包成静态文件。
+# 去掉构建依赖、源码与测试（含编译出的测试文件），只为四个后端进程重装生产依赖；两个 Web 已打包成静态文件。
 RUN find . -name node_modules -type d -prune -exec rm -rf {} + \
  && rm -rf runtime-ts/apps/trajectory-web runtime-ts/apps/*/browser-tests \
- && find runtime-ts/apps runtime-ts/packages -mindepth 2 -maxdepth 2 -name src -exec rm -rf {} + \
- && find runtime-ts -name "*.map" -delete \
+ && find runtime-ts/apps runtime-ts/packages -mindepth 2 -maxdepth 2 \( -name src -o -name tests \) -exec rm -rf {} + \
+ && find runtime-ts \( -name "*.map" -o -name "*.test.js" -o -name "*.test.d.ts" -o -name "*.test.ts" -o -name "*.test.tsx" \) -delete \
  && pnpm install --offline --prod --frozen-lockfile --ignore-scripts \
     --filter "@hoox/api..." --filter "@hoox/agent-worker..." --filter "@hoox/scheduler..." \
     --filter "@hoox/admin-control-api..." \
@@ -39,6 +41,7 @@ LABEL org.opencontainers.image.source="https://github.com/hooxing/hoox" \
 COPY --from=build /opt/hoox/package.json ./
 COPY --from=build /opt/hoox/node_modules ./node_modules
 COPY --from=build /opt/hoox/runtime-ts ./runtime-ts
+COPY --from=build /opt/hoox/licenses ./licenses
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY third_party/pi ./licenses/third-party/pi
 COPY scripts/demo-static-server.mjs ./scripts/demo-static-server.mjs

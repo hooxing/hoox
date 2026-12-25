@@ -1,0 +1,8 @@
+# 扫描运行镜像内的第一方文件时使用；只放行两类确认过的误报。
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "分词器文件的内容哈希与浏览器本地存储键名"
+regexTarget = "line"
+regexes = ['''TOKENIZER_(JSON|CONFIG)_SHA256 =''', '''storageKey="hoox\.''']

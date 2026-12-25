@@ -1,6 +1,6 @@
 # 单机自托管
 
-[`deploy/selfhost/`](../../deploy/selfhost/) 用一份 Compose 在一台机器上启动 Hoox 全部服务：PostgreSQL、SeaweedFS 对象存储、网关和六个应用进程。镜像从当前源码构建，支持 amd64 与 arm64。
+[`deploy/selfhost/`](../../deploy/selfhost/) 用一份 Compose 在一台机器上启动 Hoox 全部服务：PostgreSQL、SeaweedFS 对象存储、网关和六个应用进程。镜像默认从当前源码构建，支持 amd64 与 arm64；v0.1.8 起也可以[拉取已发布的镜像](#拉取已发布的镜像)。
 
 ## 启动
 
@@ -17,6 +17,19 @@ deploy/selfhost/hoox.sh setup-token
 1. 打开 `http://localhost:8080/admin/`，用上面输出的安装令牌创建管理员。
 2. 在「模型」保存供应商、模型与 API Key，在「沙箱」[配置沙箱并应用分配](../reference/configuration.md#后台沙箱配置)。两项都可用后任务才开始执行。
 3. 打开 `http://localhost:8080/app` 对话。内置一个发布好的默认助手。换成自己的 Agent 时，在「Agent → 新建 Agent → 导入 YAML」导入后发布版本，再点「设为用户端 Agent」。
+
+### 拉取已发布的镜像
+
+从 v0.1.8 起，版本镜像发布在 `ghcr.io/hooxing/hoox`（amd64、arm64），可以跳过本机构建。以 [Releases](https://github.com/hooxing/hoox/releases) 中列出的版本为准，需要的版本还没列出时按上面的方式从源码构建。代码检出与镜像相同的版本标签，让 Compose 文件与镜像一致。
+
+```sh
+git clone --branch v0.1.8 https://github.com/hooxing/hoox.git && cd hoox
+printf 'HOOX_IMAGE=ghcr.io/hooxing/hoox:v0.1.8\nHOOX_PULL_POLICY=missing\n' >> deploy/selfhost/.env
+docker compose -f deploy/selfhost/docker-compose.yml up -d --no-build --wait
+deploy/selfhost/hoox.sh setup-token
+```
+
+拉取提示 `denied` 或 `not found` 时说明该版本的镜像尚未发布：从 `deploy/selfhost/.env` 删掉这两行，改用 `up -d --build --wait`。之后的步骤与从源码构建相同。
 
 ## 账号与注册
 
@@ -59,6 +72,7 @@ deploy/selfhost/hoox.sh restore <备份目录>    # 清空当前数据后恢复
 git pull && deploy/selfhost/hoox.sh upgrade   # 构建新镜像、备份、重启并执行迁移
 ```
 
+- 使用已发布镜像时，先把 `deploy/selfhost/.env` 的 `HOOX_IMAGE` 改成新版本，检出同一版本标签（`git fetch --tags && git checkout v<版本>`），再执行 `hoox.sh upgrade`；此时它拉取镜像而不构建。回退时把两处改回旧版本，不需要本机构建。
 - 恢复先完整读取备份的三个文件，任何一个损坏就退出，现有数据不动。
 - 备份和升级期间服务短暂停止。备份包含数据库、文件和**全部密钥**，按秘密保管并另存到本机之外。`HOOX_BACKUP_DIR` 可改备份位置。
 - 迁移只向前执行。回退版本时先检出旧版本并执行 `docker compose -f deploy/selfhost/docker-compose.yml build`，再恢复升级前的备份，备份之后写入的数据会丢失。

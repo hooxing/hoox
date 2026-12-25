@@ -1,6 +1,6 @@
 # 项目状态与后续方向
 
-Hoox 当前版本为 **`v0.1.7`**，处于 `0.x` 活跃开发阶段。本页说明仓库当前能够证明的能力、尚未完成的生产验收缺口与后续方向；版本变更记录见 [`CHANGELOG.md`](../CHANGELOG.md)，架构约束见[架构概览](architecture/overview.md)。
+Hoox 当前版本为 **`v0.1.8`**，处于 `0.x` 活跃开发阶段。本页说明仓库当前能够证明的能力、尚未完成的生产验收缺口与后续方向；版本变更记录见 [`CHANGELOG.md`](../CHANGELOG.md)，架构约束见[架构概览](architecture/overview.md)。
 
 ## 已实现的核心能力
 
@@ -24,11 +24,11 @@ Hoox 当前版本为 **`v0.1.7`**，处于 `0.x` 活跃开发阶段。本页说�
 - 完整跨 Tenant 越权矩阵、配额、限流、审计访问和运营权限模型。
 - 对象存储 / CDN 的真实 CORS、`nosniff`、CSP、缓存与专用下载 origin 验收。
 - 容量基线、错误率/故障阈值、监控告警、备份恢复与多副本 Scheduler/Worker 滚动发布演练。
-- 仓库目前不提供通用生产容器镜像、SBOM 或破坏性迁移自动回滚；生产使用前须完成[部署与生产就绪说明](operations/production-readiness.md)中的验收项。
+- v0.1.8 起公开发布的[运行镜像](operations/self-hosting.md#拉取已发布的镜像)以 development 运行模式运行，不是通用生产镜像；仓库目前也不提供破坏性迁移自动回滚。生产使用前须完成[部署与生产就绪说明](operations/production-readiness.md)中的验收项。
 
 ## 兼容性约定
 
-- 当前工作区版本为 `0.1.7`（`0.x` 阶段），公共 API、数据库 Schema 和部署契约仍可能调整。
+- 当前工作区版本为 `0.1.8`（`0.x` 阶段），公共 API、数据库 Schema 和部署契约仍可能调整。
 - development 身份、回环网络限制、固定测试租户和本地账号端点不属于 production 契约。
 - `@hoox/sdk` 与 `@hoox/chat-ui` 当前随仓库源码构建，尚未发布至 npm。CLI 安装方式见 [hoox 命令行](reference/cli.md#安装)。
 - vendored 源码适用各自许可证，见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。

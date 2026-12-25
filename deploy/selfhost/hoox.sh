@@ -75,8 +75,10 @@ case "${1:-}" in
   backup) backup ;;
   restore) shift; restore "$@" ;;
   upgrade)
-    # 先构建，构建失败时现网不动；迁移只向前，换版本前必须留备份。
-    compose build
+    # 先备好新镜像，失败时现网不动；迁移只向前，换版本前必须留备份。
+    # 与 Compose 一致：环境变量优先于 .env。设为拉取时说明 HOOX_IMAGE 指向已发布镜像。
+    policy=${HOOX_PULL_POLICY:-$(sed -n 's/^HOOX_PULL_POLICY=//p' "$here/.env" 2>/dev/null | tail -n 1)}
+    if [ "${policy:-never}" = never ]; then compose build; else compose pull init; fi
     backup
     compose up -d --wait
     ;;

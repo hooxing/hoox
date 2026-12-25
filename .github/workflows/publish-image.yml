@@ -2,6 +2,7 @@ name: 发布运行镜像（默认停用）
 
 # 打版本标签时向 GHCR 发布多架构镜像。只有仓库变量 HOOX_PUBLISH_IMAGE=true 时才执行，
 # 未设置时所有作业跳过。是否公开发布由仓库所有者决定。
+# 构建参数与清单合并步骤由 publish-image-check.yml 在 PR 里用本地仓库演练，改这里时同步改那里。
 on:
   push:
     tags: ["v*"]
@@ -61,8 +62,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
     steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
       - name: 登录 GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
         with:
@@ -73,6 +79,4 @@ jobs:
       - name: 生成版本清单
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          docker buildx imagetools create --tag "$IMAGE_NAME:$TAG" \
-            "$IMAGE_NAME:$TAG-amd64" "$IMAGE_NAME:$TAG-arm64"
+        run: scripts/merge-image-manifest.sh "$IMAGE_NAME" "$TAG"

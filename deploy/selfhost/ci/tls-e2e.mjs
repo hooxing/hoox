@@ -104,11 +104,18 @@ async function userApp(browser) {
       .first()
       .setInputFiles({ name, mimeType: "text/plain", buffer: content });
     await composer.fill("请读一下这个附件");
-    const uploaded = page.waitForResponse((response) =>
-      response.url().startsWith(`${app}/api/v1/resources/uploads`),
-    );
-    await page.getByRole("button", { name: "发送任务" }).click();
-    assert((await uploaded).ok(), "网页上传附件失败");
+    // 文件随消息一起进云盘，上传成功后还要等消息提交完成。
+    const [uploaded, submitted] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.url().startsWith(`${app}/api/v1/resources/uploads`),
+      ),
+      page.waitForResponse(
+        (response) => response.request().method() === "POST" && response.url().endsWith("/inputs"),
+      ),
+      page.getByRole("button", { name: "发送任务" }).click(),
+    ]);
+    assert(uploaded.ok(), "网页上传附件失败");
+    assert(submitted.ok(), "带附件的消息没有发出");
 
     await page.locator(".cloud-drive-entry").click();
     const [download] = await Promise.all([

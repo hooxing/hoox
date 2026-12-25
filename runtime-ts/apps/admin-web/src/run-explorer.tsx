@@ -552,6 +552,34 @@ function extractRunError(
   return undefined;
 }
 
+const MODEL_FAILURE_LABELS = {
+  quota_exhausted: "modelFailureQuota",
+  invalid_credentials: "modelFailureCredentials",
+  rate_limited: "modelFailureRateLimited",
+  provider_unavailable: "modelFailureProvider",
+  timeout: "modelFailureTimeout",
+  request_rejected: "modelFailureRejected",
+} as const;
+
+/** 历史运行没有这份记录，此时不显示，不写“未知原因”。 */
+function modelFailureText(detail: RunDetailDto | undefined, t: AdminTranslate): string | undefined {
+  const failure = detail?.run.attempts.find(
+    (attempt) => attempt.attemptId === detail.attemptId,
+  )?.modelFailure;
+  if (failure === undefined) return undefined;
+  return t(
+    "modelFailureReason",
+    [
+      t(MODEL_FAILURE_LABELS[failure.category]),
+      failure.httpStatus === undefined ? undefined : `HTTP ${failure.httpStatus}`,
+      failure.providerCode,
+      failure.providerMessage,
+    ]
+      .filter((part) => part !== undefined)
+      .join(" · "),
+  );
+}
+
 function RunRow({
   run,
   agentNameById,
@@ -1970,6 +1998,7 @@ export function RunExplorerDetail({
     () => extractRunError(detail, trajectorySnapshot, t),
     [detail, trajectorySnapshot, t],
   );
+  const modelFailure = modelFailureText(detail, t);
   const agentName =
     run?.agentDisplayName ?? resolvedAgentName ?? run?.agentDefinitionId ?? t("notRecorded");
   const revisionNumber = run?.agentRevisionNumber ?? resolvedRevision?.revision;
@@ -2234,6 +2263,9 @@ export function RunExplorerDetail({
                   ? t("trajectoryUnknownError")
                   : operationDetail(extractedError.message, extractedError.code, t)}
               </div>
+              {modelFailure !== undefined && (
+                <div className="run-error-summary-message">{modelFailure}</div>
+              )}
               {extractedError.location && (
                 <div className="run-error-summary-loc">{extractedError.location}</div>
               )}

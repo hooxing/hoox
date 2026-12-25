@@ -951,6 +951,12 @@ describe("运行详情", () => {
             stage: "finished",
             createdAt: "2026-11-29T18:00:01.000Z",
             finishedAt: "2026-11-29T18:00:05.000Z",
+            modelFailure: {
+              category: "quota_exhausted",
+              httpStatus: 429,
+              providerCode: "1113",
+              providerMessage: "Insufficient balance",
+            },
           },
         ],
       },
@@ -1049,6 +1055,9 @@ describe("运行详情", () => {
     expect(errorCard?.textContent).toContain("TOOL_EXECUTION_TIMEOUT");
     expect(errorCard?.textContent).toContain("外部退款接口在 30 秒内未返回响应");
     expect(errorCard?.textContent).toContain("定位到轨迹错误行");
+    expect(errorCard?.textContent).toContain(
+      "模型调用失败：余额或额度不足 · HTTP 429 · 1113 · Insufficient balance",
+    );
 
     // 轨迹错误行默认高亮并自动展开
     const errorRow = container.querySelector<HTMLElement>(".trajectory-entry.is-error");
@@ -1068,6 +1077,30 @@ describe("运行详情", () => {
     expect(onOpenAgent).toHaveBeenCalledWith("agent_refund");
     act(() => button(container, "第 4 版").click());
     expect(onOpenAgent).toHaveBeenCalledWith("agent_refund", "rev_refund_4");
+
+    // 历史运行没有这份记录：错误卡片照常显示，不多出失败原因一行。
+    const legacy = render(
+      <RunExplorerDetail
+        api={{
+          ...api,
+          getRun: vi.fn(async () => ({
+            ...failedDetail,
+            run: {
+              ...failedDetail.run,
+              attempts: failedDetail.run.attempts.map(
+                ({ modelFailure: _omitted, ...attempt }) => attempt,
+              ),
+            },
+          })),
+        }}
+        tenantId="tenant_a"
+        runId="run_1"
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    expect(legacy.querySelector(".run-error-summary-card")).not.toBeNull();
+    expect(legacy.textContent).not.toContain("模型调用失败");
   });
 
   it("运行记录列表加载中显示加载状态，不显示「已显示 0 条记录」或空状态", async () => {

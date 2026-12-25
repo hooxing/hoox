@@ -21,6 +21,7 @@ import type {
 import type { RunSkillSnapshot } from "@hoox/skill";
 import type { WorkspaceManifest } from "@hoox/workspace";
 import type { ExternalToolSnapshotError } from "./external-tool.js";
+import type { ModelCallFailure } from "./model-call-failure.js";
 import type { ControlledRolloutProjection } from "./rollout-projection.js";
 import type { RunAgentSnapshot, RunAgentStopCode } from "./run-agent-snapshot.js";
 import type { RuntimeAgentEvent } from "./runtime-agent-event.js";
@@ -1162,6 +1163,8 @@ export interface WorkerAgentSessionPort {
    * 队列；它必须在同一次活跃 prompt 的下一次 Provider 采样前被消费。
    */
   steer(input: AgentUserInput): Promise<void>;
+  /** 最近一次 prompt 因模型调用失败而结束时的原因；只供诊断记录，不得进入公开事件。 */
+  modelCallFailure?(): ModelCallFailure | undefined;
   abort(): Promise<void>;
   /** durable 工具拒绝回执在 abort 前完成；未声明能力的 Session 不得延迟拒绝中止。 */
   drainRejectedToolReceipts?(): Promise<void>;

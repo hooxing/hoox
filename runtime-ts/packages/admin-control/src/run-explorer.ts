@@ -1,4 +1,6 @@
-import type { RuntimeEventV1 } from "@hoox/run-contracts";
+import type { ModelCallFailureCategory, RuntimeEventV1 } from "@hoox/run-contracts";
+
+export { MODEL_CALL_FAILURE_CATEGORIES } from "@hoox/run-contracts";
 import type { RunFeedbackDto } from "@hoox/protocol";
 import type { RunScreeningDetail, RunScreeningFilters, RunScreeningSummary } from "@hoox/protocol";
 import {
@@ -71,6 +73,16 @@ export interface RunExplorerAttempt {
   readonly stage: string;
   readonly createdAt: string;
   readonly finishedAt?: string;
+  /** 让本次 Attempt 停下的模型调用失败；没有记录时缺省，不代表原因未知。 */
+  readonly modelFailure?: RunExplorerModelFailure;
+}
+
+export interface RunExplorerModelFailure {
+  readonly category: ModelCallFailureCategory;
+  readonly httpStatus?: number;
+  /** 错误码与说明只对有正文权限的角色返回；说明已脱敏限长。 */
+  readonly providerCode?: string;
+  readonly providerMessage?: string;
 }
 
 export interface RunExplorerUsage {

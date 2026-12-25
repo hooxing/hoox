@@ -44,6 +44,7 @@ const v111 = m(111, "run_screening_shared_settings");
 const v112 = m(112, "thread_search_steer_authors");
 const v113 = m(113, "user_display_preferences");
 const v115 = m(115, "evaluation_replay_context");
+const v116 = m(116, "run_model_call_failures");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -122,6 +123,8 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["干预发送者重复部署只校验 ACL", { migrations: [v111, v112], pending: [] }, "verify"],
     ["评测前文升级不重绑既有 ACL", { migrations: [v113, v115], pending: [v115] }, "verify"],
     ["评测前文重复部署只校验 ACL", { migrations: [v113, v115], pending: [] }, "verify"],
+    ["失败原因表升级不重绑既有 ACL", { migrations: [v115, v116], pending: [v116] }, "verify"],
+    ["失败原因表重复部署只校验 ACL", { migrations: [v115, v116], pending: [] }, "verify"],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

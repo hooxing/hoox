@@ -26,5 +26,6 @@ export {
   type TrustedPiModelContextCapability,
 } from "./pi-session.js";
 export type { ToolCallingMode } from "./ptc-tools.js";
+export { describeProviderFailure } from "./provider-failure.js";
 export * from "./rollout-recovery.js";
 export * from "./runtime-compaction.js";

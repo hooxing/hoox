@@ -471,15 +471,15 @@ type Schema_44ea740aba1b98c6 = {
     | "failed";
   screeningMetric?: "incomplete" | "constraint_violation" | "fact_conflict" | "better_path";
 };
-type Schema_9da6fb886353399b = {
-  run: Schema_17f9e94357c9416e;
+type Schema_e9a2b56fe582fc7e = {
+  run: Schema_113a54ca4f094ee9;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
   auditId?: string;
 };
-type Schema_5226f20e31cb7d68 = {
-  run: Schema_17f9e94357c9416e;
+type Schema_83570085c0d45616 = {
+  run: Schema_113a54ca4f094ee9;
   attemptId?: string;
   timeline: { records: Array<Schema_b12268890b047066>; stats: Schema_185de4a2ac798a22 };
   contentAccess: boolean;
@@ -979,7 +979,7 @@ type Schema_f7d87fb509cb200d =
   | "external_service_failure"
   | "persistent_external_failure"
   | "business_rule_violation";
-type Schema_17f9e94357c9416e = {
+type Schema_113a54ca4f094ee9 = {
   tenantId: string;
   runId: string;
   threadId: string;
@@ -1008,13 +1008,7 @@ type Schema_17f9e94357c9416e = {
   failedToolCalls: number;
   errorCount: number;
   usage: Schema_ceab36c9fda89f76;
-  attempts: Array<{
-    attemptId: string;
-    status: string;
-    stage: string;
-    createdAt: string;
-    finishedAt?: string;
-  }>;
+  attempts: Array<Schema_568a6b63954d7682>;
   feedback?: Array<Schema_7e727b614e7bd3f4>;
   screening?: Schema_d30527c656bae644;
 };
@@ -1242,6 +1236,14 @@ type Schema_e9bc6901c4c9f791 = {
   source?: "decision" | "rule" | "manual";
   confidence?: number;
 };
+type Schema_568a6b63954d7682 = {
+  attemptId: string;
+  status: string;
+  stage: string;
+  createdAt: string;
+  finishedAt?: string;
+  modelFailure?: Schema_ded4b97386fcdeb8;
+};
 type Schema_7e727b614e7bd3f4 = {
   runId: string;
   revisionId: string;
@@ -1431,6 +1433,18 @@ type Schema_963b34066fe8613e = {
   argumentStatus?: "available" | "partial" | "limit" | "not_recorded" | "not_retained";
   result?: unknown;
   fields?: { [key: string]: unknown };
+};
+type Schema_ded4b97386fcdeb8 = {
+  category:
+    | "quota_exhausted"
+    | "invalid_credentials"
+    | "rate_limited"
+    | "provider_unavailable"
+    | "timeout"
+    | "request_rejected";
+  httpStatus?: number;
+  providerCode?: string;
+  providerMessage?: string;
 };
 type Schema_dbdf14f1c010f4af =
   | "run_failed"
@@ -1962,14 +1976,14 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_9da6fb886353399b };
+    response: { version: "v1"; requestId: string; data: Schema_e9a2b56fe582fc7e };
   };
   getRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_5226f20e31cb7d68 };
+    response: { version: "v1"; requestId: string; data: Schema_83570085c0d45616 };
   };
   getRunTrajectory: {
     path: { tenantId: string; runId: string };
@@ -2004,14 +2018,14 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_9da6fb886353399b };
+    response: { version: "v1"; requestId: string; data: Schema_e9a2b56fe582fc7e };
   };
   getUserAppRunContent: {
     path: { tenantId: string; runId: string };
     headers: Record<string, never>;
     body: never;
     query: { attemptId?: string };
-    response: { version: "v1"; requestId: string; data: Schema_5226f20e31cb7d68 };
+    response: { version: "v1"; requestId: string; data: Schema_83570085c0d45616 };
   };
   getUserAppRunTrajectory: {
     path: { tenantId: string; runId: string };

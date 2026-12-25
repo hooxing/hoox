@@ -15,6 +15,8 @@ import {
   enqueueRunStatusWebhook,
   enqueueWebhookEvent,
 } from "../../runtime-ts/packages/persistence/src/pg-webhooks.js";
+import { PgModelCallFailures } from "../../runtime-ts/packages/persistence/src/pg-model-call-failures.js";
+import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
 import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
 import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
 import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
@@ -262,6 +264,7 @@ beforeAll(async () => {
         "admin_run_initiator",
         "run_screening_shared_settings",
         "admin_run_archived_threads",
+        "run_model_call_failures",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
@@ -2376,6 +2379,112 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       detail: { failureCode: "NOT_FOUND", action: "read" },
     });
     expect(await auditRows()).toEqual([]);
+  });
+
+  it("模型调用失败原因按空间隔离、按角色裁剪，且不进入公开事件", async () => {
+    const failures = new PgModelCallFailures(runtime);
+    const target = { tenantId: "tenant_a", runId: "run_a2", attemptId: "run_a2_attempt" };
+    const failure = {
+      category: "quota_exhausted",
+      retryable: false,
+      httpStatus: 429,
+      providerCode: "1113",
+      providerMessage: "Insufficient balance",
+    } as const;
+    try {
+      await failures.record({ ...target, failure });
+      // 同一 Attempt 只保留第一行。
+      await failures.record({
+        ...target,
+        failure: { category: "timeout", retryable: true, httpStatus: 504 },
+      });
+      // 指向别的空间的 Attempt 写不进去。
+      await expect(
+        failures.record({ ...target, tenantId: "tenant_b", failure }),
+      ).rejects.toBeDefined();
+      await expect(
+        withTenantTransaction(runtime, { tenantId: "tenant_b" }, (client) =>
+          client.query(
+            `INSERT INTO run_model_call_failures(tenant_id,run_id,attempt_id,category)
+             VALUES('tenant_a','run_a1','run_a1_attempt','timeout')`,
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "42501" });
+      // 可能回显请求内容的类别不能保存供应商说明。
+      await expect(
+        failures.record({
+          tenantId: "tenant_a",
+          runId: "run_a1",
+          attemptId: "run_a1_attempt",
+          failure: { category: "request_rejected", retryable: false, providerMessage: secret },
+        }),
+      ).rejects.toMatchObject({ code: "23514" });
+
+      // 公开 API 使用 Runtime 角色：任何空间都读不到表和后台视图。
+      for (const tenantId of ["tenant_a", "tenant_b"])
+        for (const relation of ["run_model_call_failures", "admin_run_model_call_failures"])
+          await expect(
+            withTenantTransaction(runtime, { tenantId }, (client) =>
+              client.query(`SELECT * FROM ${relation}`),
+            ),
+          ).rejects.toMatchObject({ code: "42501" });
+      await expect(control.query("SELECT * FROM run_model_call_failures")).rejects.toMatchObject({
+        code: "42501",
+      });
+      // 没有控制面身份时视图为空。
+      expect((await control.query("SELECT * FROM admin_run_model_call_failures")).rows).toEqual([]);
+
+      const modelFailure = async (actor: string, tenantId: string, runId: string) =>
+        (await service().getRunDetail(actor, tenantId, runId)).run.attempts[0]?.modelFailure;
+      expect(await modelFailure("user_admin", "tenant_a", "run_a2")).toEqual({
+        category: "quota_exhausted",
+        httpStatus: 429,
+        providerCode: "1113",
+        providerMessage: "Insufficient balance",
+      });
+      expect(await modelFailure("user_viewer", "tenant_a", "run_a2")).toEqual({
+        category: "quota_exhausted",
+        httpStatus: 429,
+      });
+      // 没有记录的运行不带该字段；别的空间查不到这个运行。
+      expect(await modelFailure("user_admin", "tenant_b", "run_b1")).toBeUndefined();
+      await expect(modelFailure("user_admin", "tenant_b", "run_a2")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+
+      const page = await new PgRunExperienceReadRepository(runtime).listEvents({
+        scope: { tenantId: "tenant_a", userId: "user_owner_a" } as never,
+        runId: "run_a2" as never,
+        after: -1,
+        limit: 100,
+      });
+      expect(page.outcome).toBe("found");
+      expect(JSON.stringify(page)).not.toMatch(/modelFailure|quota_exhausted|Insufficient|1113/u);
+    } finally {
+      await administrator.query(
+        `DELETE FROM "${schema}".admin_run_content_access_audits WHERE actor_user_id='user_admin'`,
+      );
+      await administrator.query(`DELETE FROM "${schema}".run_model_call_failures`);
+    }
+  });
+
+  it("失败原因随 Attempt 一起删除", async () => {
+    const client = await administrator.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(
+        `INSERT INTO run_model_call_failures(tenant_id,run_id,attempt_id,category)
+         VALUES('tenant_b','run_b1','run_b1_attempt','timeout')`,
+      );
+      await client.query(
+        "DELETE FROM execution_attempts WHERE tenant_id='tenant_b' AND attempt_id='run_b1_attempt'",
+      );
+      expect((await client.query("SELECT 1 FROM run_model_call_failures")).rows).toEqual([]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 
   it("没有正文权限时服务端拒绝，数据库也拒绝写审计并隐藏正文", async () => {

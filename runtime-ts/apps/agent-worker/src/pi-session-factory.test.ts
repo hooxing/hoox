@@ -228,6 +228,95 @@ describe("PiWorkerSessionFactory 持久操作门控", () => {
     },
   );
 
+  it.each([
+    {
+      label: "中文余额不足不重试",
+      errorMessage: '429: {"code":"1113","message":"余额不足或无可用资源包,请充值。"}',
+      outcome: { outcome: "failed" },
+      failure: {
+        category: "quota_exhausted",
+        retryable: false,
+        httpStatus: 429,
+        providerCode: "1113",
+        providerMessage: "余额不足或无可用资源包,请充值。",
+      },
+    },
+    {
+      label: "422 不重试",
+      errorMessage: '422: {"code":"bad_field","message":"私密请求正文"}',
+      outcome: { outcome: "failed" },
+      failure: {
+        category: "request_rejected",
+        retryable: false,
+        httpStatus: 422,
+        providerCode: "bad_field",
+      },
+    },
+    {
+      label: "限流说明含 400 仍重试",
+      errorMessage: '429: {"code":"rate_limit_exceeded","message":"Limit 400 requests per minute"}',
+      outcome: { outcome: "interrupted", code: "PROVIDER" },
+      failure: {
+        category: "rate_limited",
+        retryable: true,
+        httpStatus: 429,
+        providerCode: "rate_limit_exceeded",
+        providerMessage: "Limit 400 requests per minute",
+      },
+    },
+  ])("模型调用失败：$label，原因只进后台诊断", async ({ errorMessage, outcome, failure }) => {
+    const persistence = new FakeExecutionPersistence();
+    const scope = persistence.addSeed(fakeSeed("pi-model-call-failure"));
+    const providerId = `faux-model-call-failure-${failure.category}`;
+    const faux = fauxProvider({ api: providerId, provider: providerId });
+    faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage })]);
+    const credentials = new InMemoryCredentialStore();
+    await credentials.modify(faux.provider.id, async () => ({
+      type: "api_key",
+      key: "test-only-key",
+    }));
+    const modelRuntime = createModels({ credentials });
+    modelRuntime.setProvider(faux.provider);
+    const sandboxes = new FakeSandboxRegistry();
+    const commands: unknown[] = [];
+    persistence.afterMutation = (command) => commands.push(command);
+    // 写入永不完成也不得拖住收尾。
+    const record = vi.fn(() => new Promise<void>(() => undefined));
+    const worker = new RunWorker(
+      {
+        threadContextBodies: new FakeThreadContextBodies(),
+        persistence,
+        revisions: new FakeRevisionVerifier(),
+        sandboxes,
+        orphanSandboxes: sandboxes,
+        sessions: new PiWorkerSessionFactory(faux.getModel(), modelRuntime, () => ({
+          recordStarted: async () => "recorded" as const,
+          record: async () => ({
+            outcome: "recorded" as const,
+            observation: "",
+            isTruncated: false,
+          }),
+        })),
+        cancellation: new FakeCancellationPort(),
+        clock: new FakeClock(),
+        metrics: new FakeRecoveryMetrics(),
+        modelCallFailures: { record },
+      },
+      { workerId: "pi-model-call-failure-worker", runTimeoutMs: 60_000 },
+    );
+
+    await expect(worker.execute(scope)).resolves.toEqual(outcome);
+    await vi.waitFor(() => expect(record).toHaveBeenCalledOnce());
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: scope.tenantId, runId: scope.runId, failure }),
+    );
+    // 公开事件与 Thread Context 都来自这些持久命令。
+    const durable = JSON.stringify([commands, persistence.record(scope).events]);
+    expect(durable).toContain('"PROVIDER"');
+    for (const hidden of ["httpStatus", failure.category, "余额不足", "Limit 400", "私密请求"])
+      expect(durable).not.toContain(hidden);
+  });
+
   it("同一安全点的多条 durable steer 进入下一次 Provider request body", async () => {
     const persistence = new FakeExecutionPersistence();
     const agentSnapshot = fakeAgentSnapshot({

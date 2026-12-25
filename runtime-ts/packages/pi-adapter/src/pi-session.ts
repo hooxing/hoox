@@ -44,6 +44,7 @@ import {
   RUNTIME_TOOL_NAMES,
   type RuntimeToolName,
 } from "@hoox/protocol";
+import type { ModelCallFailure } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/run-contracts/sandbox-port";
 import {
   assertThreadActiveHistory,
@@ -85,6 +86,7 @@ import { mapPiEvent, type PiAgentEvent, type RuntimeAgentEvent } from "./events.
 import { createLiveProjection } from "./live-projection.js";
 import { projectFileReferencePrompt } from "./file-reference-prompt.js";
 import { createPtcTool, type PtcToolEvent, type ToolCallingMode } from "./ptc-tools.js";
+import { describeProviderFailure } from "./provider-failure.js";
 
 export interface PiContextBudgetDiagnostics {
   readonly outcome: ContextBudgetDecision["outcome"];
@@ -541,6 +543,8 @@ export interface CreateSafePiSessionOptions {
   ) => Promise<ThreadActiveHistoryV1 | undefined>;
   /** 每次真实 Provider stream 创建前进入；适配器不依赖具体诊断实现。 */
   withProviderInvocation?<T>(operation: () => T): T;
+  /** 每次真实 Provider 调用收尾时同步通知；undefined 表示没有失败。中止与 Runtime 自身的错误不在此列。 */
+  onProviderSettled?: (failure: ModelCallFailure | undefined) => void;
 }
 
 const LOGICAL_WORKSPACE = "/workspace" as const;
@@ -1332,8 +1336,25 @@ function providerGatedStream(
         const invoke = () => {
           assertInternalModelRequestAllowed();
           options.assertModelRequestAllowed?.();
-          const stream = () =>
-            binding.streamSimple.call(binding.provider, binding.model, context, preparedOptions);
+          const stream = () => {
+            const response = binding.streamSimple.call(
+              binding.provider,
+              binding.model,
+              context,
+              preparedOptions,
+            );
+            if (options.onProviderSettled !== undefined)
+              void response
+                .result()
+                .then((message) =>
+                  options.onProviderSettled?.(
+                    message.stopReason === "error"
+                      ? describeProviderFailure(message.errorMessage ?? "", binding.auth.apiKey)
+                      : undefined,
+                  ),
+                );
+            return response;
+          };
           return options.withProviderInvocation === undefined
             ? stream()
             : options.withProviderInvocation(stream);

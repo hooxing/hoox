@@ -17,6 +17,7 @@ import type {
   ConsumedExternalEffectAuthorization,
   DelegableAgentToolName,
   WorkerAgentSessionPort,
+  ModelCallFailure,
 } from "./ports.js";
 import { DELEGABLE_AGENT_TOOL_NAMES } from "./ports.js";
 
@@ -51,7 +52,7 @@ interface AgentSupervisorDependencies {
   readonly allowedExternalToolVersionIds?: readonly string[];
   readonly checkProviderFeaturePolicy?: () => Promise<void>;
   readonly onExternalToolResultUnknown?: () => Promise<void>;
-  readonly onTransientProviderFailure?: () => void;
+  readonly onTransientProviderFailure?: (failure: ModelCallFailure | undefined) => void;
   readonly now?: () => number;
   readonly createSession: (input: {
     readonly identity: AgentExecutionIdentity;
@@ -547,7 +548,7 @@ export class AgentSupervisor implements AgentControlPort {
           return;
         }
         if (outcome.kind === "interrupted" && outcome.code === "PROVIDER")
-          this.dependencies.onTransientProviderFailure?.();
+          this.dependencies.onTransientProviderFailure?.(session.modelCallFailure?.());
         while (pendingToolEvents.size > 0) await Promise.all([...pendingToolEvents]);
         if (toolFailure !== undefined) throw toolFailure;
         // Pi 在工具取消后仍可能以 completed 收敛；主动中断优先于模型流终态，禁止发布部分答案。

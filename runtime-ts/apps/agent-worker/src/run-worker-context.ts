@@ -16,6 +16,7 @@ import type {
   ExecutionScope,
   ExecutionStage,
   RuntimeMutationResult,
+  ModelCallFailure,
   StableWorkerErrorCode,
   ThreadSandboxLeaseRefV1,
 } from "./ports.js";
@@ -54,6 +55,8 @@ export interface ExecutionContext {
     | "unavailable"
     | "scope_mismatch";
   agentFailure?: StableWorkerErrorCode;
+  /** 让本次 Attempt 停下的模型调用失败；只在收尾后写入后台诊断。 */
+  modelCallFailure?: ModelCallFailure;
   externalToolRecovery?: Promise<RuntimeMutationResult>;
   modelCompleted: boolean;
   modelStopReason?: "stop" | "length" | "toolUse";

@@ -4,6 +4,7 @@ import type {
   ThreadContextCompactionCommitPort,
   ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
+import { modelCallFailureOf } from "@hoox/run-contracts";
 import {
   type ThreadActiveHistoryV1,
   threadActiveHistoryDigest,
@@ -689,6 +690,57 @@ describe("RuntimeCompactionCoordinator", () => {
         availableHistoryTokens: 2_000,
       }),
     ).rejects.toThrow("硬窗口准入前生成失败");
+  });
+
+  it.each([
+    { errorMessage: '429: {"message":"余额不足"}', calls: 1, retryable: false },
+    { errorMessage: '429: {"message":"Rate limit reached"}', calls: 2, retryable: true },
+  ])("压缩请求失败时带回供应商原因：$errorMessage", async ({ errorMessage, calls, retryable }) => {
+    const stream = vi.fn(() => ({
+      async *[Symbol.asyncIterator]() {},
+      result: async () => ({ content: [], stopReason: "error", errorMessage }),
+    }));
+    const coordinator = new RuntimeCompactionCoordinator(
+      {
+        enabled: true,
+        path: "local",
+        softLimitPercent: 20,
+        targetPercent: 10,
+        recentUserTokens: 1,
+        maxOutputTokens: 100,
+        timeoutMs: 1_000,
+      },
+      model,
+      { stream, getAuth: async () => undefined } as never,
+      modelContext,
+      { commit: vi.fn() },
+    );
+    const error = await coordinator
+      .prepare({
+        fence,
+        attemptId: "attempt-provider-failure",
+        compatibilityDigest: "2".repeat(64),
+        history: active(
+          [
+            { sequence: 1, role: "user", text: "目标", timestamp: 1 },
+            {
+              sequence: 2,
+              role: "assistant",
+              content: [{ type: "text", text: "x".repeat(2_500) }],
+              api: "openai-completions",
+              provider: "test",
+              model: "test-model",
+              stopReason: "stop",
+              timestamp: 2,
+            },
+          ],
+          2,
+        ),
+        availableHistoryTokens: 2_000,
+      })
+      .catch((reason: unknown) => reason);
+    expect(modelCallFailureOf(error)).toMatchObject({ httpStatus: 429, retryable });
+    expect(stream).toHaveBeenCalledTimes(calls);
   });
 
   it("关闭软压缩时，旧 Agent 交接达到新模型硬窗口仍提交摘要", async () => {

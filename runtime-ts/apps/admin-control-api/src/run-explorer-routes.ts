@@ -1,5 +1,6 @@
 import {
   type CliRunAccess,
+  MODEL_CALL_FAILURE_CATEGORIES,
   RUN_EXPLORER_ORIGINS,
   RUN_EXPLORER_STATUSES,
   type RunExplorerOrigin,
@@ -102,6 +103,23 @@ const AttemptSchema = Type.Object(
     stage: Type.String(),
     createdAt: Type.String(),
     finishedAt: Type.Optional(Type.String()),
+    modelFailure: Type.Optional(
+      Type.Object(
+        {
+          category: Type.Union(
+            MODEL_CALL_FAILURE_CATEGORIES.map((category) => Type.Literal(category)),
+          ),
+          httpStatus: Type.Optional(Type.Integer()),
+          providerCode: Type.Optional(Type.String()),
+          providerMessage: Type.Optional(Type.String()),
+        },
+        {
+          ...strict,
+          description:
+            "让本次 Attempt 停下的模型调用失败。没有记录时缺省；providerCode 与 providerMessage 仅对可读正文的管理员返回，说明已脱敏限长。",
+        },
+      ),
+    ),
   },
   strict,
 );

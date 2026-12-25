@@ -71,6 +71,20 @@ export interface RunAttemptDto {
   readonly stage: string;
   readonly createdAt: string;
   readonly finishedAt?: string;
+  readonly modelFailure?: RunModelFailureDto;
+}
+
+export interface RunModelFailureDto {
+  readonly category:
+    | "quota_exhausted"
+    | "invalid_credentials"
+    | "rate_limited"
+    | "provider_unavailable"
+    | "timeout"
+    | "request_rejected";
+  readonly httpStatus?: number;
+  readonly providerCode?: string;
+  readonly providerMessage?: string;
 }
 
 export interface RunTimelineRecordDto {

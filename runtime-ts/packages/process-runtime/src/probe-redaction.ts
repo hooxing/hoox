@@ -52,3 +52,18 @@ export function redactProbeMessage(text: string, secret?: string, maxCodePoints 
     .trim();
   return truncateCodePoints(cleaned, maxCodePoints);
 }
+
+/** 隐藏网址、IP、主机名、文件路径和邮箱；须在密钥脱敏之后调用，避免把密钥切断而漏掉。 */
+export function redactNetworkLocations(text: string): string {
+  return text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>，。；）]+/giu, "[已隐藏]")
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gu, "[已隐藏]")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b/gu, "[已隐藏]")
+    .replace(
+      /(?<![\w:])\[?(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\]?(?::\d{1,5})?(?![\w:])/giu,
+      "[已隐藏]",
+    )
+    .replace(/\b(?:[a-z0-9_-]+\.)+[a-z]{2,}(?::\d{1,5})?\b/giu, "[已隐藏]")
+    .replace(/\b(?:localhost|[a-z0-9]+(?:-[a-z0-9]+)+):\d{2,5}\b/giu, "[已隐藏]")
+    .replace(/(?<![\w/])(?:\/[\w.@-]+){2,}\/?/gu, "[已隐藏]");
+}

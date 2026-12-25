@@ -1548,7 +1548,7 @@ function extractSanitizedErrorSnippet(raw: string, apiKey: string): string | und
   return sanitized === "" ? undefined : sanitized;
 }
 
-function extractUpstreamErrorMessage(payload: unknown): string | undefined {
+export function extractUpstreamErrorMessage(payload: unknown): string | undefined {
   if (Array.isArray(payload) && payload.length > 0) {
     return extractUpstreamErrorMessage(payload[0]);
   }

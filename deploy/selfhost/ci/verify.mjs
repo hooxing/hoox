@@ -2,7 +2,9 @@
 // `verify.mjs` 用于全新安装；`verify.mjs existing` 在恢复备份后核对同一批数据。
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { STUB_REPLY } from "./stub-model.mjs";
 
 const app = process.env.HOOX_APP_URL ?? "http://localhost:8080";
@@ -10,7 +12,7 @@ const api = process.env.HOOX_API_URL ?? `${app}/api`;
 const admin = process.env.HOOX_ADMIN_URL ?? app;
 const modelUrl = process.env.HOOX_MODEL_URL ?? "https://127.0.0.1:8443/v1";
 const statePath = process.env.HOOX_VERIFY_STATE ?? "selfhost-verify-state.json";
-const account = {
+export const account = {
   email: "selfhost-ci@example.invalid",
   password: "CI-only-placeholder-passphrase-2026",
 };
@@ -191,25 +193,10 @@ async function existing() {
   console.log("恢复核对通过：账号、对话记录与文件都在。");
 }
 
-// HOOX_PUBLIC_URL 为 HTTPS（TLS 在网关之前终止）时，登录 Cookie 必须带 Secure。
-async function secureCookie() {
-  const origin = process.env.HOOX_PUBLIC_URL;
-  if (!origin?.startsWith("https://")) throw new Error("需要 HTTPS 的 HOOX_PUBLIC_URL");
-  const response = await fetch(`${api}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({ ...account, email: "cookie-ci@example.invalid", name: "Cookie CI" }),
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await checkRouting().catch((error) => {
+    if (process.env.HOOX_SKIP_ROUTING !== "true") throw error;
   });
-  if (!response.ok) throw new Error(`注册接口 HTTP ${response.status}`);
-  const cookies = response.headers.getSetCookie();
-  const session = cookies.find((cookie) => cookie.includes("session_token="));
-  if (!session?.startsWith("__Secure-") || !/;\s*Secure(;|$)/i.test(session))
-    throw new Error("HTTPS 部署的会话 Cookie 缺少 Secure");
-  console.log("会话 Cookie 带 __Secure- 前缀和 Secure 属性。");
+  const modes = { "first-run": firstRun, existing };
+  await modes[process.argv[2] ?? "first-run"]();
 }
-
-await checkRouting().catch((error) => {
-  if (process.env.HOOX_SKIP_ROUTING !== "true") throw error;
-});
-const modes = { "first-run": firstRun, existing, "secure-cookie": secureCookie };
-await modes[process.argv[2] ?? "first-run"]();

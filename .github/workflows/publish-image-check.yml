@@ -1,0 +1,98 @@
+name: 发布镜像演练
+
+# 打标签的发布流程无法在 PR 里真的执行，这里用同样的构建参数和同一个清单合并脚本走一遍，
+# 产物只推到任务内的临时仓库。本工作流没有写入任何外部仓库的权限。
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/publish-image.yml"
+      - ".github/workflows/publish-image-check.yml"
+      - "scripts/merge-image-manifest.sh"
+      - "Dockerfile"
+      - ".dockerignore"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-image-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 按发布参数构建（${{ matrix.arch }}）
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 初始化 Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+
+      - name: 构建单架构镜像到文件
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=oci,dest=${{ runner.temp }}/hoox-${{ matrix.arch }}.tar
+          build-args: |
+            HOOX_BUILD_SHA=${{ github.sha }}
+          provenance: true
+          sbom: true
+
+      - name: 交给清单合并任务
+        # actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: image-check-${{ matrix.arch }}
+          path: ${{ runner.temp }}/hoox-${{ matrix.arch }}.tar
+          compression-level: 0
+          retention-days: 1
+
+  manifest:
+    name: 合并清单并拉取运行
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE_NAME: localhost:5000/hoox
+      TAG: v0.0.0-check
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 下载两种架构的镜像
+        # actions/download-artifact v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: image-check-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+
+      - name: 推到任务内的临时仓库
+        run: |
+          docker run -d -p 127.0.0.1:5000:5000 \
+            registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          for arch in amd64 arm64; do
+            skopeo copy --all --dest-tls-verify=false \
+              "oci-archive:$RUNNER_TEMP/images/hoox-$arch.tar" "docker://$IMAGE_NAME:$TAG-$arch"
+          done
+
+      - name: 按发布脚本合并清单
+        run: scripts/merge-image-manifest.sh "$IMAGE_NAME" "$TAG"
+
+      - name: 按版本号拉取并运行
+        run: |
+          docker pull "$IMAGE_NAME:$TAG"
+          docker run --rm --network none "$IMAGE_NAME:$TAG" node -e 'console.log(process.arch)'

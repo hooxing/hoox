@@ -1,9 +1,10 @@
 .git
 .env*
 !.env.example
-node_modules
-dist
-coverage
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/coverage
 .tmp
 /exports
 runtime-ts/vendor/cubesandbox-sdk/source

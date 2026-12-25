@@ -36,7 +36,7 @@ deploy/selfhost/hoox.sh setup-token
 
 网关只提供 HTTP，纯 HTTP 只用于本机 `localhost`。邮箱注册默认开放，对外之前先在后台「身份与登录」按需关闭「开放注册」。
 
-其他机器访问时，在前面部署终止 TLS 的反向代理，为应用和文件各配一个域名，分别转发到 `8080` 和 `8081`，保留 `Host` 请求头（文件下载地址按它签名），并放开响应缓冲以支持长连接事件流。应用不读取 `X-Forwarded-*`：登录 Cookie 的 `Secure` 属性和回调地址由 `HOOX_PUBLIC_URL` 决定，必须写成浏览器实际访问的 `https://` 地址。
+其他机器访问时，在前面部署终止 TLS 的反向代理，为应用和文件各配一个域名，分别转发到 `8080` 和 `8081`，保留 `Host` 请求头（文件下载地址按它签名），放开响应缓冲以支持长连接事件流，请求体上限不低于 17 MB（nginx 默认只有 1 MB）。应用不读取 `X-Forwarded-*`：登录 Cookie 的 `Secure` 属性和回调地址由 `HOOX_PUBLIC_URL` 决定，必须写成浏览器实际访问的 `https://` 地址。
 
 ```sh
 # deploy/selfhost/.env

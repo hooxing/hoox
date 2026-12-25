@@ -24,8 +24,11 @@ export interface ModelCallFailure {
 
 /** 主对话之外的模型调用（如压缩历史）用它把失败原因带回 Run 收尾；正文保持固定。 */
 export class ModelCallFailedError extends Error {
-  constructor(readonly failure: ModelCallFailure) {
+  readonly failure: ModelCallFailure;
+
+  constructor(failure: ModelCallFailure) {
     super("MODEL_CALL_FAILED");
+    this.failure = failure;
     this.name = "ModelCallFailedError";
   }
 }

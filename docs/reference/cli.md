@@ -60,6 +60,12 @@ printf '%s' "$HOOX_PASTED_TOKEN" | hoox login https://control.example.invalid --
 unset HOOX_PASTED_TOKEN
 ```
 
+`hoox logout [<后台地址>]` 撤销当前后台地址上 `login` 保存的凭据，再删除本机副本。省略地址时与 `login` 一样取 `HOOX_URL` 或已保存的地址，其他地址的登录不受影响。凭据只能撤销它自己，撤销记入该凭据所属管理员名下的审计。
+
+- 服务端确认已撤销，或确认凭据此前已失效，退出码为 `0`；本机没有该地址的凭据时同样为 `0`。
+- 无法确认时（网络不通、入口拒绝、服务端错误）本机凭据仍会删除，命令以 `REVOKE_UNCONFIRMED`、退出码 `4` 结束。服务端授权可能仍然有效，需到后台「后台访问令牌」页面撤销。
+- `--token-file` 和 `HOOX_TOKEN` 传入的令牌不会被撤销。用 `--token-stdin` 保存的手动令牌属于 `login` 保存的凭据，会被撤销，共用它的其他终端或 CI 随即失效。
+
 写入权限包含读取。授权时选择个人空间工作流，可在该空间创建 Agent、发布和回滚、试运行、评测，以及读取受审计的运行原文、轨迹与筛查结果。通过工作流创建的 Agent 在发布后仅可从该空间的 API 使用。将它绑定到用户端入口需要在后台确认。创建手动令牌时也可选择该权限。CLI 读取原文时会提示这可能是终端用户的真实对话。
 
 个人空间工作流凭据可用 `hoox screening preview` 和 `hoox screening start` 预览和发起本空间的筛查，并查询状态、结果与趋势。每次最多 50 条，须填写不超过 50 的 `limit` 或提供不超过 50 个 `runIds`。`selection` 可省略或设为 `suspect`、`recent`、`random`。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`），试跑和评测记录不可筛查。指定 `runIds` 含当前凭据有权读取的试跑或评测运行时，`preview` 在 `data.excludedRuns` 列出因 `unsupported_origin` 被排除的运行并附带 `hint`，`start` 返回 `400` 及 `UNSUPPORTED_RUN_ORIGIN` 字段错误；当前凭据无权读取的运行按不存在处理。

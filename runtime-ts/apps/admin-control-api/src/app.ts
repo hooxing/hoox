@@ -310,6 +310,8 @@ export function createAdminControlApiApp(
   });
   app.addHook("preHandler", async (request) => {
     if (!singleHeader(request, "authorization")?.startsWith("Bearer hoox_at_")) return;
+    // 撤销自己不需要任何操作权限，由该路由只按出示的令牌处理。
+    if (request.routeOptions.url === adminOperations.revokeCliLogin.path) return;
     const principal = await resolveAdminPrincipal(request, dependencies);
     if (principal === undefined) throw new AdminControlApiFailure("unauthorized");
     tokenPrincipals.set(request, principal);

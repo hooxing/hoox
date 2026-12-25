@@ -56,6 +56,13 @@ export const adminCliLogin = {
     strict,
   ),
   approved: successEnvelopeSchema(Type.Object({ authorized: Type.Literal(true) }, strict)),
+  // 凭据只通过 Authorization 头出示，接口没有可指定其他凭据的参数。
+  revoked: successEnvelopeSchema(
+    Type.Object(
+      { status: Type.Union([Type.Literal("revoked"), Type.Literal("inactive")]) },
+      strict,
+    ),
+  ),
   redeem: Type.Object({ token: Type.String({ pattern: "^hoox_at_[A-Za-z0-9_-]{43}$" }) }, strict),
   redeemed: successEnvelopeSchema(
     Type.Union([

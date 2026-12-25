@@ -461,19 +461,7 @@ export class PgAdminAccessTokenRepository {
   ): Promise<AdminAccessTokenCredential | undefined> {
     if (!tokenPattern.test(token)) return undefined;
     return withTransaction(this.pool, async (client) => {
-      const result = await client.query<
-        TokenRow & { readonly token_salt: Buffer; readonly token_hash: Buffer }
-      >(
-        `SELECT id,scopes,created_by,lifetime.expires_at,revoked_at,auto_renew,workspace_id,
-                delegated_scopes,token_salt,token_hash
-           FROM admin_access_tokens
-           JOIN admin_access_token_lifetimes lifetime USING (id)
-          WHERE token_prefix=$1`,
-        [token.slice(0, 16)],
-      );
-      const row = result.rows.find((candidate) =>
-        bytesEqualConstantTime(candidate.token_hash, hashToken(candidate.token_salt, token)),
-      );
+      const row = await this.findByToken(client, token);
       if (!row) return undefined;
       const now = this.now();
       const usable = row.revoked_at === null && new Date(row.expires_at) > now;
@@ -504,6 +492,56 @@ export class PgAdminAccessTokenRepository {
         ...(row.workspace_id ? { workspaceId: row.workspace_id } : {}),
         route: route.slice(0, 512),
       };
+    });
+  }
+
+  private async findByToken(client: PoolClient, token: string) {
+    const result = await client.query<
+      TokenRow & { readonly token_salt: Buffer; readonly token_hash: Buffer }
+    >(
+      `SELECT id,scopes,created_by,lifetime.expires_at,revoked_at,auto_renew,workspace_id,
+              delegated_scopes,token_salt,token_hash
+         FROM admin_access_tokens
+         JOIN admin_access_token_lifetimes lifetime USING (id)
+        WHERE token_prefix=$1`,
+      [token.slice(0, 16)],
+    );
+    return result.rows.find((candidate) =>
+      bytesEqualConstantTime(candidate.token_hash, hashToken(candidate.token_salt, token)),
+    );
+  }
+
+  /**
+   * 凭据撤销自己。目标只由出示的令牌决定；不检查作用域和创建者角色，因为撤销只会收窄权限。
+   * 审计记在凭据所属的管理员名下，本来就失效的凭据不改写状态。
+   */
+  async revokeSelf(token: string, route: string): Promise<"revoked" | "inactive"> {
+    if (!tokenPattern.test(token)) return "inactive";
+    return withTransaction(this.pool, async (client) => {
+      const row = await this.findByToken(client, token);
+      if (!row) return "inactive";
+      const now = this.now();
+      const usable = row.revoked_at === null && new Date(row.expires_at) > now;
+      const revoked =
+        usable &&
+        (
+          await client.query(
+            "UPDATE admin_access_tokens SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL",
+            [row.id, now],
+          )
+        ).rowCount === 1;
+      await client.query(
+        `INSERT INTO admin_access_token_audits(audit_id,token_id,creator_user_id,route,result)
+          VALUES($1,$2,$3,$4,$5)`,
+        [
+          randomUUID(),
+          row.id,
+          row.created_by,
+          route.slice(0, 512),
+          revoked ? "scope_allowed" : "credential_rejected",
+        ],
+      );
+      return revoked ? "revoked" : "inactive";
     });
   }
 

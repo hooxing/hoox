@@ -41,6 +41,11 @@ type Schema_60fefa0026be26eb = {
     | { status: "expired" }
     | { status: "authorized"; expiresAt: string; autoRenew?: boolean };
 };
+type Schema_f96f516df540efa2 = {
+  version: "v1";
+  requestId: string;
+  data: { status: "revoked" | "inactive" };
+};
 type Schema_96d0a790a4f592b4 = {
   canRead: boolean;
   canWrite: boolean;
@@ -1627,6 +1632,13 @@ export interface Operations {
     query: Record<string, never>;
     response: Schema_60fefa0026be26eb;
   };
+  revokeCliLogin: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: Record<string, never>;
+    response: Schema_f96f516df540efa2;
+  };
   getAgentAccess: {
     path: Record<string, never>;
     headers: Record<string, never>;
@@ -2154,6 +2166,13 @@ export const routes = {
     owner: "admin",
     queryFields: [],
     anonymous: true,
+  },
+  revokeCliLogin: {
+    method: "POST",
+    path: "/v1/admin/control/cli-login/revoke",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
   },
   getAgentAccess: {
     method: "GET",

@@ -13,7 +13,7 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 
 可用 `HOOX_CREDENTIAL_DIR` 将本次工作使用的登录凭据和后台地址保存在指定私有目录。流程说明与文档链接见 `hoox guide`，命令参数和 JSON 示例见对应子命令的 `--help`。
 
-1. 运行 `hoox login <后台 API 地址>`，由开发者在浏览器核对授权码和授权范围。再次使用已登录的其他部署时，运行 `hoox use <后台 API 地址>`。确认当前终端的 `HOOX_URL` 覆盖值与目标一致。运行 `hoox auth status --json` 查看当前权限。
+1. 运行 `hoox login <后台 API 地址>`，由开发者在浏览器核对授权码和授权范围。再次使用已登录的其他部署时，运行 `hoox use <后台 API 地址>`。确认当前终端的 `HOOX_URL` 覆盖值与目标一致。运行 `hoox auth status --json` 查看当前权限。开发者要求退出时运行 `hoox logout`，它撤销并删除当前后台的登录凭据；返回 `REVOKE_UNCONFIRMED` 时，让开发者到后台「后台访问令牌」页面撤销。
 2. 先读取 `hoox agent list --json` 和目录信息。决定要新建 Definition 还是在现有 Definition 上追加 Revision。按目标编写 `agent.yaml`，选择已批准的模型、工具和 Skill 版本。用 `hoox validate agent.yaml --remote` 校验，再用 `hoox push agent.yaml --json` 创建草稿。
 3. 在 Playground 固定草稿 Revision，用合成输入和获准的 mock 验证。记录 `tenantId`、`runId`、`attemptId` 与 Revision。用评测集固定用例，使用模型评分时先通过 `hoox eval reviewer-models` 查可用引用，把标准写入 `reviewer.rubric`。已有套件可用 `eval update` 修改评审设置。运行 `hoox eval start <suiteId> --input launch.json --json`，保存 `data.batchId` 或 `data.batchIds`，逐个等待用例结算后比较矩阵。等待返回退出码 `6` 时，保留原 ID 继续查询。
 4. 在已授权的验证环境发布明确的 Revision。先读取当前 `generation` 和旧版 ID，保存回滚回执。切换已有终端用户在用的入口时，由开发者在后台确认一次。

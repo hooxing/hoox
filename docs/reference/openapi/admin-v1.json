@@ -210,6 +210,35 @@
         }
       }
     },
+    "/v1/admin/control/cli-login/revoke": {
+      "post": {
+        "operationId": "revokeCliLogin",
+        "x-hoox-permission": "credential:self",
+        "x-hoox-route-owner": "admin",
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_f96f516df540efa2"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/control/agent-access": {
       "get": {
         "operationId": "getAgentAccess",
@@ -8084,6 +8113,42 @@
                 }
               }
             ]
+          }
+        }
+      },
+      "Schema_f96f516df540efa2": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["status"],
+            "properties": {
+              "status": {
+                "anyOf": [
+                  {
+                    "const": "revoked",
+                    "type": "string"
+                  },
+                  {
+                    "const": "inactive",
+                    "type": "string"
+                  }
+                ]
+              }
+            }
           }
         }
       },

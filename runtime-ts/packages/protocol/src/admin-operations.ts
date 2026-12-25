@@ -80,6 +80,7 @@ export const adminOperations = {
   inspectCliLogin: operation("POST", `${adminCliLogin.base}/inspect`, "administrator:session"),
   approveCliLogin: operation("POST", `${adminCliLogin.base}/approve`, "administrator:session"),
   redeemCliLogin: operation("POST", `${adminCliLogin.base}/redeem`, "", { anonymous: true }),
+  revokeCliLogin: operation("POST", `${adminCliLogin.base}/revoke`, "credential:self"),
   getAgentAccess: operation("GET", `${control}/agent-access`, "agent-config:read"),
   listAgentDefinitions: operation("GET", agents, "agent-config:read"),
   listAgentRevisions: operation("GET", `${agent}/revisions`, "agent-config:read"),

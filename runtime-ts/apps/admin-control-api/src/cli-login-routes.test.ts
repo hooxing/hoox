@@ -20,6 +20,7 @@ it.each([
       readCliLogin: async () => undefined,
       approveCliLogin: async () => false,
       redeemCliLogin: async () => ({ status: "pending" }),
+      revokeSelf: async () => "inactive",
       personalWorkspace: async () => undefined,
     },
     async () => "user_admin",

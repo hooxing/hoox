@@ -10,6 +10,7 @@ import {
   loadCliCredential,
   loadCliOrigin,
   readCliTextFile,
+  removeCliCredential,
   storeCliCredential,
   storeCliOrigin,
   writeCliBinaryFile,
@@ -30,6 +31,7 @@ import { diagnoseEntryRejection, ResilientAdminClient } from "./gateway.js";
 import { guide } from "./guide.js";
 import { messages, resolveLocale, withLocale } from "./i18n/index.js";
 import { login } from "./login.js";
+import { logout } from "./logout.js";
 import { runCaseFileMaxBytes } from "./run-cases.js";
 import type { collectTrace } from "./trace.js";
 
@@ -44,6 +46,7 @@ export interface CliDependencies {
   readonly openLoginPage?: typeof openCliLoginPage;
   readonly loadCredential?: typeof loadCliCredential;
   readonly storeCredential?: typeof storeCliCredential;
+  readonly removeCredential?: typeof removeCliCredential;
   readonly loadOrigin?: typeof loadCliOrigin;
   readonly storeOrigin?: typeof storeCliOrigin;
   readonly stdin?: AsyncIterable<Uint8Array>;
@@ -197,6 +200,41 @@ async function execute(
         throw new CliError("authentication", "INVALID_TOKEN", messages().loginFirst);
       await selectOrigin(origin);
       emit({ origin: origin.origin }, messages().originSelected(origin.origin));
+      return 0;
+    }
+    if (options.command === "logout") {
+      const origin = await selectedOrigin(options.target);
+      // --token-file 与 HOOX_TOKEN 的令牌不是 login 保存的，不读取也不撤销。
+      const external = [
+        ...(options.tokenFile === undefined ? [] : ["--token-file"]),
+        ...(env.HOOX_TOKEN ? ["HOOX_TOKEN"] : []),
+      ];
+      const notice = external.length ? messages().externalTokenKept(external) : undefined;
+      const status = await logout({
+        origin,
+        fetcher: dependencies.fetcher ?? fetch,
+        sleep,
+        load: async () => {
+          const token = await savedCredential(origin);
+          if (token) secrets.add(token.trim());
+          return token;
+        },
+        remove: () =>
+          dependencies.removeCredential?.(origin.origin) ??
+          removeCliCredential(origin.origin, credentialDirectory),
+        inform: (message) => stderr(`${message}\n`),
+      }).catch((error) => {
+        if (notice) stderr(`${notice}\n`);
+        throw error;
+      });
+      const message =
+        status === "not_logged_in"
+          ? messages().notLoggedIn(origin.origin)
+          : messages().loggedOut(origin.origin, status === "revoked");
+      emit(
+        { origin: origin.origin, status, ...(notice ? { notice } : {}) },
+        notice ? `${message}\n${notice}` : message,
+      );
       return 0;
     }
     if (options.command === "login") {

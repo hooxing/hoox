@@ -369,6 +369,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
 const builtinDocs: Readonly<Record<string, string>> = {
   login: "登录后台，浏览器里确认授权范围",
   use: "在已登录的后台之间切换",
+  logout: "撤销 login 保存的凭据并从本机删除",
   validate: "校验 Agent YAML；--remote 需要 agent-config:read",
   push: "把 Agent YAML 上传为草稿（不发布）；需要 agent-config:write。下一步 hoox playground start",
   pull: "导出 Agent 为 YAML；需要 agent-config:read",
@@ -393,7 +394,7 @@ const guideTopics: Readonly<Record<GuideTopic, GuideText>> = {
   create: {
     title: "从想法到第一版 Agent",
     body: `## 从想法到第一版 Agent
-1. hoox login <后台 API 地址>，由开发者在浏览器确认；hoox auth status 查看权限。
+1. hoox login <后台 API 地址>，由开发者在浏览器确认；hoox auth status 查看权限。开发者要求退出时用 hoox logout。
 2. 看可用资源：hoox catalog models、hoox catalog tools、hoox skill list。
 3. 需要外部工具：hoox tool create → tool probe → tool publish。
    需要 Skill：hoox skill create --input meta.json --dir <Skill 目录> → skill publish。
@@ -481,6 +482,8 @@ const help = `用法：
       登录后台，浏览器里确认授权范围
   hoox use <后台 API 地址>
       在已登录的后台之间切换
+  hoox logout [<后台 API 地址>]
+      撤销 login 保存的凭据并从本机删除
   hoox validate <file.yaml> [--remote] [--definition <id> --expected-generation <n>]
       校验 Agent YAML
   hoox push <file.yaml> [--definition <id>] [--expected-generation <n>] [--dry-run]

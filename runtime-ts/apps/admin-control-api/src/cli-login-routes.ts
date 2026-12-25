@@ -1,5 +1,6 @@
 import {
   AdminAccessTokenQuotaError,
+  isAdminAccessToken,
   type PgAdminAccessTokenRepository,
 } from "@hoox/persistence/admin";
 import {
@@ -16,13 +17,18 @@ export function registerCliLoginRoutes(
   app: FastifyInstance,
   repository: Pick<
     PgAdminAccessTokenRepository,
-    "startCliLogin" | "readCliLogin" | "approveCliLogin" | "redeemCliLogin" | "personalWorkspace"
+    | "startCliLogin"
+    | "readCliLogin"
+    | "approveCliLogin"
+    | "redeemCliLogin"
+    | "revokeSelf"
+    | "personalWorkspace"
   >,
   requireAdministrator: (request: FastifyRequest) => Promise<string>,
   requireJson: (request: FastifyRequest) => void,
   adminWebUrl = "/admin/",
 ) {
-  const { base, start, started, inspect, inspected, approve, approved, redeem, redeemed } =
+  const { base, start, started, inspect, inspected, approve, approved, redeem, redeemed, revoked } =
     adminCliLogin;
   const wrap = (request: FastifyRequest, data: unknown) =>
     createSuccessEnvelope(String(request.id), data);
@@ -101,6 +107,21 @@ export function registerCliLoginRoutes(
     },
     async (request) => {
       return wrap(request, await repository.redeemCliLogin(request.body.token));
+    },
+  );
+  app.post(
+    `${base}/revoke`,
+    {
+      bodyLimit: 1024,
+      schema: { response: { 200: revoked, 401: ErrorEnvelopeSchema } },
+    },
+    async (request) => {
+      const token = /^Bearer (\S+)$/u.exec(request.headers.authorization ?? "")?.[1];
+      if (token === undefined || !isAdminAccessToken(token))
+        throw new AdminControlApiFailure("unauthorized");
+      return wrap(request, {
+        status: await repository.revokeSelf(token, `POST ${base}/revoke`),
+      });
     },
   );
 }

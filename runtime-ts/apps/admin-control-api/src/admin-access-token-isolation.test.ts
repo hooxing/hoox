@@ -197,6 +197,7 @@ function createIsolationHarness() {
     },
   }));
   const revokeToken = vi.fn(async () => true);
+  const revokeSelf = vi.fn(async (_token: string, _route: string) => "revoked" as const);
 
   const allowsWorkflowObjects = vi.fn(
     async (_actor: string, _workspace: string, _agents: string[], suiteId?: string) =>
@@ -209,6 +210,7 @@ function createIsolationHarness() {
     list: listTokens,
     create: createToken,
     revoke: revokeToken,
+    revokeSelf,
     allowsWorkflowObjects,
   } as unknown as PgAdminAccessTokenRepository;
 
@@ -396,6 +398,7 @@ function createIsolationHarness() {
     listTokens,
     createToken,
     revokeToken,
+    revokeSelf,
     fallback,
     agents,
     updateSuite,
@@ -1423,5 +1426,67 @@ describe("统一管理 API 同进程 listener 的管理令牌职责隔离", () =
         "acme",
       );
     }
+  });
+});
+
+describe("命令行凭据撤销自己", () => {
+  const harness = createIsolationHarness();
+  const url = "/v1/admin/control/cli-login/revoke";
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+  beforeAll(async () => {
+    await harness.app.ready();
+  });
+  beforeEach(() => harness.reset());
+  afterAll(async () => {
+    await harness.app.close();
+  });
+
+  it.each([
+    ["只读", READ_TOKEN],
+    ["带委托权限", MODEL_TOKEN],
+  ])("%s凭据可以撤销自己，且只撤销出示的这一个", async (_name, token) => {
+    const response = await harness.app.inject({
+      method: "POST",
+      url: `${url}?tokenId=tok_full`,
+      headers: bearer(token),
+      payload: { tokenId: "tok_full", token: FULL_TOKEN },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toEqual({ status: "revoked" });
+    expect(harness.revokeSelf.mock.calls).toEqual([[token, `POST ${url}`]]);
+    expect(harness.revokeToken).not.toHaveBeenCalled();
+  });
+
+  it("创建者失去后台角色后仍可撤销自己的凭据", async () => {
+    harness.setCreatorRole(undefined);
+    const response = await harness.app.inject({ method: "POST", url, headers: bearer(READ_TOKEN) });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it.each([
+    ["没有凭据", {}],
+    ["后台会话凭据", bearer("hoox_session_valid")],
+    ["格式错误的令牌", bearer("hoox_at_short")],
+  ])("%s不能调用", async (_name, headers) => {
+    const response = await harness.app.inject({ method: "POST", url, headers });
+    expect(response.statusCode).toBe(401);
+    expect(harness.revokeSelf).not.toHaveBeenCalled();
+  });
+
+  it("不能借命令行凭据撤销或列出其他凭据", async () => {
+    for (const [method, path] of [
+      ["GET", "/v1/admin/control/access-tokens"],
+      ["DELETE", "/v1/admin/control/access-tokens/00000000-0000-4000-8000-000000000001"],
+    ] as const) {
+      const response = await harness.app.inject({
+        method,
+        url: path,
+        headers: bearer(FULL_TOKEN),
+      });
+      expect(response.statusCode, `${method} ${path}`).toBe(403);
+    }
+    expect(harness.listTokens).not.toHaveBeenCalled();
+    expect(harness.revokeToken).not.toHaveBeenCalled();
   });
 });

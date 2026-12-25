@@ -75,6 +75,19 @@ export const zh = {
   invalidUrl: "请用 hoox login <后台地址> 选择后台 HTTPS origin（本机可用 HTTP），或设置 HOOX_URL",
   loginFirst: "请先登录该后台",
   originSelected: (origin: string) => `已选择后台 ${origin}`,
+  loggedOut: (origin: string, revoked: boolean) =>
+    revoked
+      ? `已退出 ${origin}：服务端授权已撤销，本机凭据已删除。`
+      : `已退出 ${origin}：凭据此前已失效，本机凭据已删除。`,
+  notLoggedIn: (origin: string) => `本机没有 ${origin} 的登录凭据，无需退出。`,
+  externalTokenKept: (sources: readonly string[]) =>
+    `${sources.join("、")} 中的令牌不是 login 保存的，logout 没有撤销它。不再使用时请停止传入，并到后台「后台访问令牌」页面撤销。`,
+  revokeUnconfirmed: (reason: string) =>
+    `本机凭据已删除，但没能确认服务端授权已撤销（${reason}），它可能仍然有效。请登录后台，在「后台访问令牌」页面撤销。`,
+  credentialDeleteFailed: (revoked: boolean): string =>
+    revoked
+      ? "服务端授权已失效，但无法删除本机凭据文件，请检查凭据目录权限"
+      : "没能确认服务端授权已撤销，也无法删除本机凭据文件。请到后台「后台访问令牌」页面撤销，并检查凭据目录权限",
   loggedIn: (origin: string) => `已登录 ${origin}`,
   loggedInUntil: (origin: string, expiresAt: string, autoRenew: boolean) =>
     `已登录 ${origin}，凭据到期时间 ${expiresAt}${

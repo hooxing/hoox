@@ -558,6 +558,78 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     expect(records.rows.filter((row) => row.result === "scope_denied")).toHaveLength(5);
   });
 
+  it("hoox logout 只撤销自己的凭据，按所属管理员审计，重复退出仍成功", async () => {
+    const issue = (actor: string, name: string) =>
+      accessTokens.create(actor, { name, scopes: ["agent-config:read"] });
+    const mine = await issue("cli_admin", "退出登录的终端");
+    const sibling = await issue("cli_admin", "同一管理员的另一终端");
+    const colleague = await issue("cli_admin2", "其他管理员的终端");
+    const logout = async (token: string) => {
+      const output: string[] = [];
+      let removed = false;
+      const code = await runCli(["logout", "--json"], {
+        env: { HOOX_LANG: "zh", HOOX_URL: origin },
+        stdout: (text) => {
+          output.push(text);
+        },
+        loadCredential: async () => token,
+        removeCredential: async () => {
+          removed = true;
+        },
+      });
+      return { code, removed, data: JSON.parse(output.join("")) as Record<string, unknown> };
+    };
+    const call = (token: string, method: "GET" | "DELETE", url: string) =>
+      app.inject({ method, url, headers: { authorization: `Bearer ${token}` } });
+    const tokens = "/v1/admin/control/access-tokens";
+    for (const other of [sibling, colleague])
+      expect(
+        (await call(mine.token, "DELETE", `${tokens}/${other.accessToken.id}`)).statusCode,
+      ).toBe(403);
+    expect((await call(mine.token, "GET", tokens)).statusCode).toBe(403);
+
+    expect(await logout(mine.token)).toMatchObject({
+      code: 0,
+      removed: true,
+      data: { status: "revoked" },
+    });
+    const access = "/v1/admin/control/agent-access";
+    expect((await call(mine.token, "GET", access)).statusCode).toBe(401);
+    expect((await call(sibling.token, "GET", access)).statusCode).toBe(200);
+    expect((await call(colleague.token, "GET", access)).statusCode).toBe(200);
+    expect(await logout(mine.token)).toMatchObject({ code: 0, data: { status: "inactive" } });
+
+    const route = "POST /v1/admin/control/cli-login/revoke";
+    const audits = await administrator.query<{ creator_user_id: string; result: string }>(
+      `SELECT creator_user_id,result FROM "${schema}".admin_access_token_audits
+        WHERE token_id=$1 AND route=$2 ORDER BY result DESC`,
+      [mine.accessToken.id, route],
+    );
+    expect(audits.rows).toEqual([
+      { creator_user_id: "cli_admin", result: "scope_allowed" },
+      { creator_user_id: "cli_admin", result: "credential_rejected" },
+    ]);
+    const others = await administrator.query(
+      `SELECT 1 FROM "${schema}".admin_access_token_audits
+        WHERE token_id=ANY($1::uuid[]) AND route=$2`,
+      [[sibling.accessToken.id, colleague.accessToken.id], route],
+    );
+    expect(others.rowCount).toBe(0);
+
+    // 过期凭据本来就失效：不改写为已撤销。
+    tokenClock = Date.now() + 40 * 86_400_000;
+    try {
+      expect(await logout(sibling.token)).toMatchObject({ code: 0, data: { status: "inactive" } });
+    } finally {
+      tokenClock = undefined;
+    }
+    const untouched = await administrator.query<{ revoked_at: Date | null }>(
+      `SELECT revoked_at FROM "${schema}".admin_access_tokens WHERE id=$1`,
+      [sibling.accessToken.id],
+    );
+    expect(untouched.rows[0]?.revoked_at).toBeNull();
+  });
+
   it("令牌认证对路由变体默认拒绝", async () => {
     const created = await accessTokens.create("cli_admin", {
       name: "CI 路由变体令牌",

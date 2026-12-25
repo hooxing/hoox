@@ -10,6 +10,7 @@ type Operation = Parameters<HooxAdminClient["request"]>[0];
 
 // 重复执行不会多写数据的 POST 操作。
 const repeatablePosts: ReadonlySet<string> = new Set([
+  "revokeCliLogin",
   "listRuns",
   "listUserAppRuns",
   "previewScreening",

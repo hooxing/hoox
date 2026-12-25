@@ -6,6 +6,7 @@ const common = ["json", "token-file", "help"];
 const allowed: Record<string, readonly string[]> = {
   login: ["json", "help", "name", "no-browser", "token-stdin"],
   use: ["json", "help"],
+  logout: ["json", "help", "token-file"],
   validate: [...common, "remote", "definition", "expected-generation"],
   push: [...common, "definition", "expected-generation", "dry-run"],
   pull: [...common, "revision", "output"],
@@ -75,6 +76,7 @@ export function parseArguments(args: readonly string[]) {
     const agent = { definitionId: "agent_example", revisionId: "revision_example" };
     const examples: Record<string, object> = {
       use: { origin: "https://control.example.invalid" },
+      logout: { origin: "https://control.example.invalid", status: "revoked" },
       login: { origin: "https://control.example.invalid", expiresAt: "2026-12-23T20:00:00.000Z" },
       validate: { valid: true, source: "local" },
       push: { ...agent, status: "draft", idempotencyKey: "5cb9f86e-b0af-4ceb-b3bc-cbb33e6be36e" },
@@ -95,6 +97,21 @@ export function parseArguments(args: readonly string[]) {
     )
       usage();
     return { command, target, json: values.json === true } as const;
+  }
+  if (command === "logout") {
+    if (
+      positionals.length > 2 ||
+      target === "" ||
+      values["token-file"] === "" ||
+      [...seen].some((option) => !allowed.logout?.includes(option))
+    )
+      usage();
+    return {
+      command,
+      target,
+      tokenFile: values["token-file"],
+      json: values.json === true,
+    } as const;
   }
   if (command === "login") {
     const name = values.name?.trim() ?? "hoox CLI";

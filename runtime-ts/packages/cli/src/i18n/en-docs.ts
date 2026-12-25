@@ -377,6 +377,8 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
 const builtinDocs: (typeof zhDocs)["builtinDocs"] = {
   login: "Sign in to a console and confirm the permissions in your browser",
   use: "Switch between consoles you've signed in to",
+  logout:
+    "Revoke the credential saved by login and delete it from this machine. A token saved with login --token-stdin may have been created by hand in the console and be in use elsewhere; logout revokes it too.",
   validate: "Validate Agent YAML; --remote needs agent-config:read",
   push: "Upload Agent YAML as a draft (doesn't publish); needs agent-config:write. Next: hoox playground start",
   pull: "Export an Agent as YAML; needs agent-config:read",
@@ -401,7 +403,7 @@ const guideTopics: (typeof zhDocs)["guideTopics"] = {
   create: {
     title: "From an idea to a first Agent",
     body: `## From an idea to a first Agent
-1. hoox login <Admin API URL>, and the developer confirms in the browser; check permissions with hoox auth status.
+1. hoox login <Admin API URL>, and the developer confirms in the browser; check permissions with hoox auth status. Use hoox logout when the developer asks to sign out.
 2. See what's available: hoox catalog models, hoox catalog tools, hoox skill list.
 3. Need an external tool: hoox tool create → tool probe → tool publish.
    Need a Skill: hoox skill create --input meta.json --dir <skill directory> → skill publish.
@@ -489,6 +491,8 @@ const help = `Usage:
       Sign in to a console and confirm the permissions in your browser
   hoox use <Admin API URL>
       Switch between consoles you've signed in to
+  hoox logout [<Admin API URL>]
+      Revoke the credential saved by login and delete it from this machine
   hoox validate <file.yaml> [--remote] [--definition <id> --expected-generation <n>]
       Validate Agent YAML
   hoox push <file.yaml> [--definition <id>] [--expected-generation <n>] [--dry-run]

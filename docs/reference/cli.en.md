@@ -17,6 +17,8 @@ hoox guide
 
 Your browser shows an authorization page. Check the code, and select **Manage agent versions, trial runs, evaluations, screening, and real run content in your personal workspace** to run the loop below. Remote consoles must use HTTPS. In CI, pass a token with `HOOX_URL` and `HOOX_TOKEN`.
 
+`hoox logout [<Admin API URL>]` revokes the credential that `login` saved for that console and deletes the local copy; other consoles stay signed in. It exits `0` once the server confirms the credential is revoked or already invalid. If it can't confirm that, for example when the network is down, it still deletes the local copy, exits `4` with `REVOKE_UNCONFIRMED`, and you should revoke it on the **Admin access tokens** page. Tokens passed with `HOOX_TOKEN` or `--token-file` are never revoked. A token saved with `hoox login --token-stdin` may have been created by hand in the console and be in use elsewhere; `logout` revokes it too, so anything sharing it stops working.
+
 Help, guides and errors follow `HOOX_LANG` (`en` or `zh`), then `LC_ALL`, `LC_MESSAGES` and `LANG`. Some messages written by the server are still in Chinese.
 
 To let Claude Code or Codex run this loop for you, install the `hoox-admin` skill in your project:

@@ -357,6 +357,7 @@ describe("Demo 持续部署契约", () => {
       ["GET", `${base}/agent_example/revisions/revision_123/export?format=yaml`],
       ["POST", `${base}/import`],
       ["POST", `${base}/agent_example/import`],
+      ["POST", "/v1/admin/control/cli-login/revoke"],
       ["POST", `${base}/agent_example/revisions`],
       ["POST", `${base}/agent_example/revisions/revision_123/publish`],
       ["PATCH", "/v1/admin/control/evaluation-suites/eval_suite_example/cases"],
@@ -381,6 +382,8 @@ describe("Demo 持续部署契约", () => {
       ["POST", "/v1/admin/control/runs/tenant_example/run_example/artifacts"],
       ["GET", "/v1/admin/control/user-app-runs/tenant_example/run_example/artifacts"],
       ["POST", "/v1/admin/control/cli-login/approve"],
+      ["GET", "/v1/admin/control/cli-login/revoke"],
+      ["POST", "/v1/admin/control/cli-login/revoke/other"],
       ["PUT", `${base}/agent_example/revisions?x=1`],
       [
         "GET",

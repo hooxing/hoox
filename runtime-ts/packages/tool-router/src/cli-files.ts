@@ -153,6 +153,12 @@ export function storeCliCredential(origin: string, credential: string, directory
   return writePrivateCliFile(credentialName(origin), credential, directory);
 }
 
+export async function removeCliCredential(origin: string, directory?: string): Promise<void> {
+  await unlink(join(cliDirectory(directory), credentialName(origin))).catch((error) => {
+    if (error?.code !== "ENOENT") throw error;
+  });
+}
+
 export function loadCliOrigin(directory?: string) {
   return readPrivateCliFile("active-origin", 512, directory);
 }

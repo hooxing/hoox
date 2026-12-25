@@ -99,6 +99,19 @@ export const en: Messages = {
     "Choose a console with hoox login <console URL> (an HTTPS origin; HTTP is fine on localhost), or set HOOX_URL",
   loginFirst: "Sign in to this console first",
   originSelected: (origin) => `Now using ${origin}`,
+  loggedOut: (origin, revoked) =>
+    revoked
+      ? `Signed out of ${origin}: the authorization was revoked and the local credential deleted.`
+      : `Signed out of ${origin}: the credential was already invalid and has been deleted locally.`,
+  notLoggedIn: (origin) => `No saved credential for ${origin}; nothing to sign out of.`,
+  externalTokenKept: (sources) =>
+    `The token from ${sources.join(" and ")} was not saved by login, so logout did not revoke it. When you no longer need it, stop passing it and revoke it on the Admin access tokens page.`,
+  revokeUnconfirmed: (reason) =>
+    `The local credential was deleted, but revocation could not be confirmed (${reason}); it may still be valid. Sign in to the console and revoke it on the Admin access tokens page.`,
+  credentialDeleteFailed: (revoked) =>
+    revoked
+      ? "The authorization is no longer valid, but the local credential file couldn't be deleted. Check the credential directory permissions."
+      : "Revocation could not be confirmed and the local credential file couldn't be deleted. Revoke it on the Admin access tokens page and check the credential directory permissions.",
   loggedIn: (origin) => `Signed in to ${origin}`,
   loggedInUntil: (origin, expiresAt, autoRenew) =>
     `Signed in to ${origin}. The credential expires at ${expiresAt}${

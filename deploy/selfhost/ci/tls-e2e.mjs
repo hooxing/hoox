@@ -172,7 +172,6 @@ async function adminAndCli(browser) {
   const context = await browser.newContext({ locale: "zh-CN", ignoreHTTPSErrors: true });
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);
-  page.on("dialog", (dialog) => void dialog.accept());
   let login;
   try {
     await page.goto(`${app}/admin/`);
@@ -225,17 +224,22 @@ async function adminAndCli(browser) {
       .first()
       .waitFor();
 
-    // 命令行没有 logout 子命令：在后台撤销这次授权，再退出后台。
-    await page.goto(`${app}/admin/access-tokens`);
-    const token = page.getByRole("row", { name: /CI terminal/u });
-    await token.getByRole("button", { name: /撤\s*销/u }).click();
-    // 列表缺省只显示有效令牌，撤销后这一行消失。
-    await token.waitFor({ state: "detached" });
-    const revoked = await hoox("auth", "status");
-    assert.equal(revoked.code, 3, `撤销后命令行仍可访问，退出码 ${revoked.code}`);
+    // 留一份令牌副本，证明退出后服务端也拒绝它，而不只是本机删掉了文件。
+    const saved = await readFile(join(work, "cli", Buffer.from(app).toString("base64url")), "utf8");
+    const logout = await hoox("logout");
+    assert(logout.code === 0 && logout.status === "revoked", `hoox logout 失败：${logout.code}`);
+    const rejected = await fetch(`${app}/v1/admin/control/agent-access`, {
+      headers: { authorization: `Bearer ${saved.trim()}` },
+    });
+    assert.equal(rejected.status, 401, `退出后旧凭据仍可访问，HTTP ${rejected.status}`);
+    assert.equal((await hoox("auth", "status")).code, 3, "退出后命令行仍能访问");
+    const again = await hoox("logout");
+    assert(again.code === 0 && again.status === "not_logged_in", "重复退出应当成功");
     await page.getByRole("button", { name: /退出登录/u }).click();
     await page.getByLabel("管理员邮箱").waitFor();
-    console.log("后台与命令行通过：导入即时可见、浏览器授权、只读与写操作、撤销与退出。");
+    console.log(
+      "后台与命令行通过：导入即时可见、浏览器授权、只读与写操作、hoox logout 与后台退出。",
+    );
   } catch (error) {
     await page.screenshot({ path: join(work, "admin.png") });
     throw error;

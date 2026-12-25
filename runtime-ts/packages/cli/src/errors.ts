@@ -37,7 +37,13 @@ export class CliError extends Error {
 
 /** 只在服务端 5xx、无效响应或内部错误时提示；用法、权限和网络问题不提示。 */
 export function platformIssueHint(error: CliError): string | undefined {
-  if (error.kind !== "service" || error.code === "NETWORK_ERROR" || /^HTTP_4/u.test(error.code))
+  if (
+    error.kind !== "service" ||
+    error.code === "NETWORK_ERROR" ||
+    // 退出登录没能确认撤销，原因多在网络或入口；处理办法已写在消息里。
+    error.code === "REVOKE_UNCONFIRMED" ||
+    /^HTTP_4/u.test(error.code)
+  )
     return undefined;
   return messages().platformIssueHint;
 }

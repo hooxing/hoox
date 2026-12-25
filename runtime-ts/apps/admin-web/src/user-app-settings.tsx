@@ -418,6 +418,7 @@ function CustomOidcSettingsPanel({
                     <code>/admin</code>
                     {t("developerLoginOnlyDescTail")}
                   </p>
+                  <p>{t("customOidcSignUpNote")}</p>
                 </div>
                 <button
                   type="button"

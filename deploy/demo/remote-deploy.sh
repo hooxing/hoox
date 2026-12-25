@@ -660,6 +660,7 @@ if [[ "$demo_account_exists" == "false" ]]; then
   --cookie-jar "$cookie_jar" --data "$account_payload")"
   if [[ "$signup_status" != "200" && "$signup_status" != "201" && "$signup_status" != "409" && "$signup_status" != "422" ]]; then
     echo "Demo 账号注册失败：HTTP $signup_status" >&2
+    echo "空库重建时开放注册默认关闭，需先在后台「身份与登录」打开后重新部署。" >&2
     exit 1
   fi
 fi

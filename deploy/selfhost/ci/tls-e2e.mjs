@@ -68,12 +68,40 @@ async function checkStreaming(token) {
   console.log(`流式回复未被攒住：经代理两段相隔 ${lead} ms，缓冲对照组 ${control} ms。`);
 }
 
-async function userApp(browser) {
+/** 全新安装默认不开放注册，管理员打开后网页注册才可用。 */
+async function openRegistration(token) {
+  const headers = { authorization: `Bearer ${token}` };
+  const url = `${app}/v1/admin/control/identity`;
+  const current = (await (await fetch(url, { headers })).json()).data;
+  assert.equal(current.registrationEnabled, false, "全新安装应默认关闭开放注册");
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: { ...headers, "content-type": "application/json", "idempotency-key": randomUUID() },
+    body: JSON.stringify({
+      expectedVersionToken: current.versionToken,
+      emailPasswordEnabled: current.emailPasswordEnabled,
+      emailVerificationEnabled: current.emailVerificationEnabled,
+      smtpPort: current.smtpPort,
+      smtpSecure: current.smtpSecure,
+      registrationEnabled: true,
+      phoneEnabled: current.phoneEnabled,
+      providers: current.providers.map(({ key }) => ({ key, enabled: false, clientId: "" })),
+      reason: "TLS E2E opens sign-up",
+    }),
+  });
+  assert(response.ok, `打开开放注册 HTTP ${response.status}`);
+}
+
+async function userApp(browser, adminToken) {
   const context = await browser.newContext({ locale: "zh-CN", ignoreHTTPSErrors: true });
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);
   try {
     await page.goto(`${app}/app`);
+    await page.getByRole("tab", { name: "登录" }).waitFor();
+    await page.getByRole("tab", { name: "注册" }).waitFor({ state: "detached" });
+    await openRegistration(adminToken);
+    await page.reload();
     // 内置本地账号用 Bearer 令牌，不发 Cookie；用网页注册的账号覆盖 Cookie 会话。
     await page.getByRole("tab", { name: "注册" }).click();
     await page.getByLabel("用户名").fill("Browser CI");
@@ -124,7 +152,9 @@ async function userApp(browser) {
     ]);
     assert.equal(new URL(download.url()).origin, files, "下载应走文件域名");
     assert((await readFile(await download.path())).equals(content), "下载内容与上传不一致");
-    console.log("用户端通过：注册登录、Secure Cookie、逐段回复、网页上传下载。");
+    console.log(
+      "用户端通过：默认无注册入口、打开后注册登录、Secure Cookie、逐段回复、网页上传下载。",
+    );
   } catch (error) {
     await page.screenshot({ path: join(work, "user-app.png") });
     throw error;
@@ -256,7 +286,7 @@ const browser = await chromium.launch({
   args: ["--host-resolver-rules=MAP *.test 127.0.0.1"],
 });
 try {
-  await userApp(browser);
+  await userApp(browser, accessToken);
   await adminAndCli(browser);
 } finally {
   await browser.close();

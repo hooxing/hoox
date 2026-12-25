@@ -89,3 +89,7 @@ SOFTWARE.
 ## 内置网页抓取
 
 静态网页解析与转换使用 `@mozilla/readability`（Apache-2.0）、`jsdom`、`turndown` 和 `ipaddr.js`（MIT）；精确版本由 `pnpm-lock.yaml` 固定，许可证随依赖包分发。
+
+## 运行镜像
+
+根目录 `Dockerfile` 构建的镜像包含本文件、`LICENSE` 与 `NOTICE`。后端依赖的许可证随 `node_modules` 分发；两个 Web 打包成静态文件，它们依赖的许可证汇总在镜像内 `/opt/hoox/licenses/web-dependencies/`（`INDEX.txt` 列出名称、版本和许可证）；仓库内 `runtime-ts/vendor/` 各目录保留自己的 `LICENSE`。基础镜像中的系统软件包沿用其发行版附带的版权文件。

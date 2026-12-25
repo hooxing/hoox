@@ -2608,6 +2608,45 @@ describe("Fastify API 契约", () => {
       (await disabled.app.inject({ method: "POST", url: "/v1/auth/register" })).statusCode,
     ).toBe(404);
   });
+
+  it.each([
+    ["关闭开放注册", { registrationEnabled: false }],
+    [
+      "停用内置登录",
+      { registrationEnabled: true, customOidc: { enabled: true, disableBuiltinLogin: true } },
+    ],
+  ])("%s时开发注册接口也拒绝建号", async (_name, configuration) => {
+    const localAccounts = {
+      register: vi.fn(),
+      login: vi.fn(),
+      exchangeBetterAuthIdentity: vi.fn(),
+      resolve: vi.fn(async () => undefined),
+      getProfile: vi.fn(async () => undefined),
+      logout: vi.fn(async () => undefined),
+    } satisfies NonNullable<ApiDependencies["localAccounts"]>;
+    const base = fixture({ localAccounts });
+    const app = createApiApp(
+      {
+        ...base.dependencies,
+        localAccountPasswordRoutes: true,
+        embeddedIdentity: {
+          handle: vi.fn(),
+          publicConfiguration: vi.fn(async () => configuration as never),
+          exchange: vi.fn(),
+        },
+      },
+      { logger: false },
+    );
+    openApps.push(base.app, app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/auth/register",
+      headers: { "content-type": "application/json" },
+      payload: { displayName: "陌生人", email: "stranger@example.com", password: "secret12" },
+    });
+    expect(response.statusCode).toBe(403);
+    expect(localAccounts.register).not.toHaveBeenCalled();
+  });
   it("/v1/auth/me 仅根据服务端控制面权限返回管理员能力", async () => {
     const localAccounts = {
       register: vi.fn(),

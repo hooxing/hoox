@@ -25,6 +25,10 @@ if (!setupResponse.ok) throw new Error(`First administrator setup HTTP ${setupRe
 const session = (await setupResponse.json()).data;
 if (typeof session.accessToken !== "string")
   throw new Error("First setup did not return an administrator session");
+const identityResponse = await fetch(`${base}:3001/v1/auth/config`);
+if (!identityResponse.ok) throw new Error(`Identity configuration HTTP ${identityResponse.status}`);
+if ((await identityResponse.json()).data.registrationEnabled !== false)
+  throw new Error("Open sign-up must be off on a fresh installation");
 const yaml = await readFile("examples/agents/general-work-assistant.yaml", "utf8");
 const importResponse = await fetch(`${base}:3003/v1/admin/control/agent-definitions/import`, {
   method: "POST",

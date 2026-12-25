@@ -1,6 +1,6 @@
 # 部署与生产就绪说明
 
-本页提供自托管部署的最小拓扑说明、配置安全边界，以及正式上线前必须在目标环境完成的验收清单。Hoox 当前处于 `0.x` 阶段（`v0.1.7`），仓库维护[单机自托管 Compose](self-hosting.md) 和 [`deploy/demo/`](../../deploy/demo/) 演示部署两条单机路径，均以 development 运行模式装配，**不提供 production 模式的部署编排或自动回滚保障**，也未公开发布容器镜像。
+本页提供自托管部署的最小拓扑说明、配置安全边界，以及正式上线前必须在目标环境完成的验收清单。Hoox 当前处于 `0.x` 阶段（`v0.1.8`），仓库维护[单机自托管 Compose](self-hosting.md) 和 [`deploy/demo/`](../../deploy/demo/) 演示部署两条单机路径，均以 development 运行模式装配，**不提供 production 模式的部署编排或自动回滚保障**。v0.1.8 起公开发布运行镜像（同样以 development 运行模式运行），用法见[拉取已发布的镜像](self-hosting.md#拉取已发布的镜像)。
 
 ## 仓库已证明 vs 仍需目标环境验收
 
@@ -57,7 +57,7 @@
 
 主域名和四个子域名使用 `/etc/letsencrypt/live/hooxing.cv/` 的 `fullchain.pem` 和 `privkey.pem`。备用域名使用 `/etc/letsencrypt/live/hoox.aisay.cc/` 的同名文件。证书续期后重载 Nginx。已启用第三方登录时，在供应商侧登记各登录域名的 `/api/auth/callback/<provider>` 回调。
 
-发布工作流设置 `HOOX_DEMO_DOMAIN=hooxing.cv`。在 `/opt/hoox-demo/shared` 的配置文件中设置以下字段。API 使用用户端 origin 生成邮件中的 `/join` 链接。后台使用同一 origin 判断邮件邀请是否就绪，缺省时报告邮件邀请未就绪，后台其它功能仍可使用。
+发布工作流设置 `HOOX_DEMO_DOMAIN=hooxing.cv`。在 `/opt/hoox-demo/shared` 的配置文件中设置以下字段。API 使用用户端 origin 生成邮件中的 `/join` 链接。后台使用同一 origin 判断邮件邀请是否就绪，缺省时报告邮件邀请未就绪，后台其它功能仍可使用。还没有账号的受邀人需要后台「身份与登录」已打开「开放注册」才能注册并接受邀请。
 
 | 文件 | 变量 | 值 |
 | --- | --- | --- |

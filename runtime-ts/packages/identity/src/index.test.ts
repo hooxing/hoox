@@ -31,7 +31,7 @@ beforeEach(() => {
 
 describe("身份配置", () => {
   it("默认仅启用邮箱密码且不启用外部身份源", () => {
-    expect(emptyIdentityConfiguration()).toMatchObject({
+    expect(emptyIdentityConfiguration(true)).toMatchObject({
       versionToken: 0,
       emailPasswordEnabled: true,
       emailVerificationEnabled: false,
@@ -56,7 +56,7 @@ describe("身份配置", () => {
         registrationEnabled: true,
         phoneEnabled: false,
         smsWebhookSecretConfigured: false,
-        providers: emptyIdentityConfiguration().providers,
+        providers: emptyIdentityConfiguration(true).providers,
       }),
     ).toMatchObject({
       versionToken: 3,
@@ -228,7 +228,7 @@ describe("身份配置", () => {
       database: {} as never,
       baseURL: "http://127.0.0.1:3001",
       secret,
-      configuration: emptyIdentityConfiguration(),
+      configuration: emptyIdentityConfiguration(true),
       secrets: { providerSecrets: {} },
     });
     await expect(
@@ -243,7 +243,7 @@ describe("身份配置", () => {
       baseURL: "https://app.example.invalid",
       secret,
       configuration: {
-        ...emptyIdentityConfiguration(),
+        ...emptyIdentityConfiguration(true),
         emailVerificationEnabled: true,
         emailFromAddress: "no-reply@example.invalid",
         smtpHost: "smtp.example.invalid",
@@ -327,7 +327,7 @@ describe("身份配置", () => {
     smtpSecure: true,
     registrationEnabled: true,
     phoneEnabled: false,
-    providers: emptyIdentityConfiguration().providers,
+    providers: emptyIdentityConfiguration(true).providers,
   };
 
   it("自定义 OIDC 使用发现文档、PKCE 和已验证 ID Token；密钥只进入加密配置", async () => {
@@ -490,11 +490,11 @@ describe("身份配置", () => {
       secrets,
     });
     expect(options.emailAndPassword?.disableSignUp).toBe(true);
-    expect(options.socialProviders?.google).toMatchObject({ disableImplicitSignUp: true });
+    expect(options.socialProviders?.google).toMatchObject({ disableSignUp: true });
     const plugins = options.plugins as unknown as readonly {
       readonly id: string;
       readonly options?: {
-        readonly config?: readonly { readonly disableImplicitSignUp?: boolean }[];
+        readonly config?: readonly { readonly disableSignUp?: boolean }[];
         readonly signUpOnVerification?: unknown;
         readonly sendOTP?: (input: {
           readonly phoneNumber: string;
@@ -504,7 +504,7 @@ describe("身份配置", () => {
     }[];
     expect(plugins.find((plugin) => plugin.id === "generic-oauth")?.options?.config).toEqual([
       expect.objectContaining({ providerId: "custom", disableSignUp: true }),
-      expect.objectContaining({ providerId: "qq", disableImplicitSignUp: true }),
+      expect.objectContaining({ providerId: "qq", disableSignUp: true }),
     ]);
     const phone = plugins.find((plugin) => plugin.id === "phone-number");
     expect(phone?.options?.signUpOnVerification).toBeUndefined();

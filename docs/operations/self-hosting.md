@@ -1,6 +1,6 @@
 # 单机自托管
 
-[`deploy/selfhost/`](../../deploy/selfhost/) 用一份 Compose 在一台机器上启动 Hoox 全部服务：PostgreSQL、SeaweedFS 对象存储、网关和六个应用进程。镜像从当前源码构建，支持 amd64 与 arm64。
+[`deploy/selfhost/`](../../deploy/selfhost/) 用一份 Compose 在一台机器上启动 Hoox 全部服务：PostgreSQL、SeaweedFS 对象存储、网关和六个应用进程。镜像默认从当前源码构建，支持 amd64 与 arm64；v0.1.8 起也可以[拉取已发布的镜像](#拉取已发布的镜像)。
 
 ## 启动
 
@@ -18,6 +18,26 @@ deploy/selfhost/hoox.sh setup-token
 2. 在「模型」保存供应商、模型与 API Key，在「沙箱」[配置沙箱并应用分配](../reference/configuration.md#后台沙箱配置)。两项都可用后任务才开始执行。
 3. 打开 `http://localhost:8080/app` 对话。内置一个发布好的默认助手。换成自己的 Agent 时，在「Agent → 新建 Agent → 导入 YAML」导入后发布版本，再点「设为用户端 Agent」。
 
+### 拉取已发布的镜像
+
+从 v0.1.8 起，版本镜像发布在 `ghcr.io/hooxing/hoox`（amd64、arm64），可以跳过本机构建。以 [Releases](https://github.com/hooxing/hoox/releases) 中列出的版本为准，需要的版本还没列出时按上面的方式从源码构建。代码检出与镜像相同的版本标签，让 Compose 文件与镜像一致。
+
+```sh
+git clone --branch v0.1.8 https://github.com/hooxing/hoox.git && cd hoox
+printf 'HOOX_IMAGE=ghcr.io/hooxing/hoox:v0.1.8\nHOOX_PULL_POLICY=missing\n' >> deploy/selfhost/.env
+docker compose -f deploy/selfhost/docker-compose.yml up -d --no-build --wait
+deploy/selfhost/hoox.sh setup-token
+```
+
+拉取提示 `denied` 或 `not found` 时说明该版本的镜像尚未发布：从 `deploy/selfhost/.env` 删掉这两行，改用 `up -d --build --wait`。之后的步骤与从源码构建相同。
+
+## 账号与注册
+
+全新安装默认关闭「开放注册」，首次设置完成后只有管理员一个账号。需要别人自行注册时，在后台「身份与登录」打开「开放注册」。邮箱注册在开启「邮箱验证码」之前不核实邮箱归属。升级已在使用的部署不改变原有行为，包括从未在后台保存过身份设置的部署。
+
+- 团队邮件邀请：收到邀请的人还没有账号时，要先打开开放注册，才能注册并接受邀请。已有账号的人不受影响。
+- 单点登录：新员工首次用公司账号登录需要打开开放注册。启用自定义 OIDC / OAuth 2.0 时「停用内置登录」默认开启，此时打开开放注册只放开公司账号，邮箱、手机号和第三方注册仍不可用。
+
 ## 配置
 
 启动参数写在 `deploy/selfhost/.env`（不纳入 Git），全部可省略：
@@ -34,7 +54,7 @@ deploy/selfhost/hoox.sh setup-token
 
 ### 对外访问
 
-网关只提供 HTTP，纯 HTTP 只用于本机 `localhost`。邮箱注册默认开放，对外之前先在后台「身份与登录」按需关闭「开放注册」。
+网关只提供 HTTP，纯 HTTP 只用于本机 `localhost`。对外之前先确认后台「身份与登录」的「开放注册」符合预期（[账号与注册](#账号与注册)）。
 
 其他机器访问时，在前面部署终止 TLS 的反向代理，为应用和文件各配一个域名，分别转发到 `8080` 和 `8081`，保留 `Host` 请求头（文件下载地址按它签名），放开响应缓冲以支持长连接事件流，请求体上限不低于 17 MB（nginx 默认只有 1 MB）。应用不读取 `X-Forwarded-*`：登录 Cookie 的 `Secure` 属性和回调地址由 `HOOX_PUBLIC_URL` 决定，必须写成浏览器实际访问的 `https://` 地址。
 
@@ -52,6 +72,7 @@ deploy/selfhost/hoox.sh restore <备份目录>    # 清空当前数据后恢复
 git pull && deploy/selfhost/hoox.sh upgrade   # 构建新镜像、备份、重启并执行迁移
 ```
 
+- 使用已发布镜像时，先把 `deploy/selfhost/.env` 的 `HOOX_IMAGE` 改成新版本，检出同一版本标签（`git fetch --tags && git checkout v<版本>`），再执行 `hoox.sh upgrade`；此时它拉取镜像而不构建。回退时把两处改回旧版本，不需要本机构建。
 - 恢复先完整读取备份的三个文件，任何一个损坏就退出，现有数据不动。
 - 备份和升级期间服务短暂停止。备份包含数据库、文件和**全部密钥**，按秘密保管并另存到本机之外。`HOOX_BACKUP_DIR` 可改备份位置。
 - 迁移只向前执行。回退版本时先检出旧版本并执行 `docker compose -f deploy/selfhost/docker-compose.yml build`，再恢复升级前的备份，备份之后写入的数据会丢失。

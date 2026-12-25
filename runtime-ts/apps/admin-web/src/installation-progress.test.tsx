@@ -38,6 +38,10 @@ describe("首次运行配置进度", () => {
       );
       await waitForAssertion(() => expect(container.textContent).toContain("模型待配置"));
       expect(container.textContent).toContain("沙箱待配置");
+      // 全新安装默认不开放注册，首次设置的提示里要能直接找到开关。
+      expect(container.querySelector('a[href="/identity?setup=1"]')?.textContent).toContain(
+        "开放注册默认关闭",
+      );
       expect(container.querySelector('a[href="/sandboxes?setup=1"]')).not.toBeNull();
       configured = true;
       act(() => container.querySelector("button")?.click());

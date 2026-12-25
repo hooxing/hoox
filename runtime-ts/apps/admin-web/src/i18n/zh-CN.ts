@@ -1961,6 +1961,9 @@ export const zhCN = {
   publisherRequired: "发布者（必填）",
   publisherPlaceholder: "例如：平台研发效能团队",
   firstRunProgressAria: "首次运行配置进度",
+  signUpClosedByDefault: "开放注册默认关闭，需要同事自行注册时到「身份与登录」打开。",
+  customOidcSignUpNote:
+    "新员工首次用公司账号登录需要打开开放注册（在「身份与登录」）；停用内置登录时打开它不会放开邮箱注册。",
   firstRunConnect: "首次运行：连接模型与沙箱",
   adminCreatedFinishSetup: "管理员已创建。完成模型与沙箱配置后即可开始使用，其他功能可稍后设置。",
   setupSteps: "初始化步骤",

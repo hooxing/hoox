@@ -92,6 +92,27 @@ jobs:
             echo "- Docker Compose：$(docker compose version --short)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: 核对镜像内容、许可证与密钥
+        run: |
+          docker run --rm --network none --user 0 --entrypoint node \
+            -v "$PWD/deploy/selfhost/ci/check-image.mjs:/check-image.mjs:ro" hoox:local /check-image.mjs
+          if docker image inspect hoox:local --format '{{range .Config.Env}}{{println .}}{{end}}' |
+            grep -Ei '(key|token|secret|password)'; then
+            echo "镜像环境变量里不应有凭据" >&2
+            exit 1
+          fi
+          # 第一方文件再过一遍密钥扫描；第三方依赖里的示例占位值不在此列。
+          scan="$RUNNER_TEMP/image-scan"
+          mkdir -p "$scan"
+          container="$(docker create hoox:local)"
+          docker export "$container" | tar -x -C "$scan" opt/hoox
+          docker rm "$container"
+          find "$scan" -name node_modules -type d -prune -exec rm -rf {} +
+          docker run --rm --network none -v "$scan:/scan:ro" \
+            -v "$PWD/deploy/selfhost/ci/gitleaks.toml:/gitleaks.toml:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir /scan --redact --no-banner --config /gitleaks.toml
+
       - name: 首次安装到收到回复
         run: |
           HOOX_SETUP_TOKEN="$(deploy/selfhost/hoox.sh setup-token)"
@@ -120,6 +141,22 @@ jobs:
       - name: 原地升级后核对数据
         run: |
           deploy/selfhost/hoox.sh upgrade
+          node deploy/selfhost/ci/verify.mjs existing
+
+      - name: 改用拉取镜像的方式升级
+        env:
+          # 用任务内的临时仓库走一遍文档里「拉取已发布镜像」的配置。
+          HOOX_IMAGE: localhost:5000/hoox:v0.0.0-check
+          HOOX_PULL_POLICY: missing
+        run: |
+          docker run -d -p 127.0.0.1:5000:5000 \
+            registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          docker tag hoox:local "$HOOX_IMAGE"
+          docker push --quiet "$HOOX_IMAGE"
+          docker rmi "$HOOX_IMAGE"
+          deploy/selfhost/hoox.sh upgrade
+          compose=(docker compose -f deploy/selfhost/docker-compose.yml -f "$HOOX_COMPOSE_OVERRIDE")
+          test "$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" ps -q api)")" = "$HOOX_IMAGE"
           node deploy/selfhost/ci/verify.mjs existing
 
       - name: 输出服务日志

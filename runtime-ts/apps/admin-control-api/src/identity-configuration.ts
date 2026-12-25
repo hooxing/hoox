@@ -39,7 +39,10 @@ export function createIdentityAdminService(input: {
   return Object.freeze({
     async read(actorUserId: string) {
       requireAdmin(await input.roles.resolveRole(actorUserId));
-      return (await readPersisted(actorUserId))?.configuration ?? emptyIdentityConfiguration();
+      return (
+        (await readPersisted(actorUserId))?.configuration ??
+        emptyIdentityConfiguration(await input.repository.registrationEnabledByDefault())
+      );
     },
     async update(
       context: IdentityAdminMutationContext,

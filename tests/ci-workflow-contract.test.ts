@@ -361,4 +361,28 @@ describe("CI 工作流效率契约", () => {
       "cancel-in-progress: $" + "{{ github.event_name == 'pull_request' }}",
     );
   });
+
+  it("发布镜像演练与打标签发布使用同一组构建参数和清单合并脚本，且不写外部仓库", () => {
+    const buildInputs = (path: string) => {
+      const job = ciJob("build", path);
+      const inputs =
+        /uses: docker\/build-push-action@(\S+)\n {8}with:\n([\s\S]*?)(?=\n {6}- |$)/u.exec(job);
+      expect(inputs, path).not.toBeNull();
+      const kept = (inputs?.[2] ?? "")
+        .split("\n")
+        .filter((line) => !/^ {10}(?:push|tags|outputs):/u.test(line))
+        .join("\n")
+        .trim();
+      return `${inputs?.[1]}\n${kept}`;
+    };
+    const release = ".github/workflows/publish-image.yml";
+    const check = ".github/workflows/publish-image-check.yml";
+
+    expect(buildInputs(check)).toBe(buildInputs(release));
+    for (const path of [release, check])
+      expect(ciJob("manifest", path)).toContain(
+        'run: scripts/merge-image-manifest.sh "$IMAGE_NAME" "$TAG"',
+      );
+    expect(source(check)).not.toMatch(/packages: write|docker\/login-action|ghcr\.io/u);
+  });
 });

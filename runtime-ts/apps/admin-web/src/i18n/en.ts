@@ -2228,6 +2228,10 @@ export const en = {
   publisherRequired: "Publisher (required)",
   publisherPlaceholder: "e.g. Platform engineering productivity team",
   firstRunProgressAria: "First-run setup progress",
+  signUpClosedByDefault:
+    "Sign-up is closed by default. Turn it on under Identity and sign-in to let colleagues register.",
+  customOidcSignUpNote:
+    "New employees need open sign-up (under Identity and sign-in) for their first company sign-in. While built-in sign-in is off, turning it on does not open email sign-up.",
   firstRunConnect: "First run: connect a model and sandbox",
   adminCreatedFinishSetup:
     "Admin created. Finish setting up a model and sandbox to start using the console. You can set up everything else later.",

@@ -16,7 +16,7 @@ import { createTeamInvitationMailSender, normalizeTeamInvitationEmail } from "./
 
 const config = {
   configuration: {
-    ...emptyIdentityConfiguration(),
+    ...emptyIdentityConfiguration(true),
     smtpHost: "smtp.example.invalid",
     smtpPort: 587,
     smtpSecure: false,

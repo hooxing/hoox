@@ -142,6 +142,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [115, "evaluation_replay_context"],
   // 失败原因表与视图的策略和授权全部写在迁移 SQL 内。
   [116, "run_model_call_failures"],
+  // 默认值列与只读视图的授权写在迁移 SQL 内。
+  [117, "registration_default"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

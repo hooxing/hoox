@@ -465,6 +465,8 @@ export const EvaluationReplayLimitationSchema = literals(
   "prior_tool_calls",
   "prior_workspace",
   "prior_reply_missing",
+  // 自动带的前文读不到或超过上限，少带或没有带。
+  "prior_turns_omitted",
   // 已带到这段对话在本空间里最早的一轮；如果对话是从别处转入或分出的，之前的几轮带不进来。
   "prior_turns_may_be_elsewhere",
   "personal_context",
@@ -523,7 +525,7 @@ export const EvaluationCaseDraftSchema = Type.Object(
     judgement: Type.Optional(EvaluationCaseJudgementSchema),
     assertions: Assertions,
     priorTurns: PriorTurns,
-    // 省略 priorTurnCount 时按 suggestedPriorTurns 带入。
+    // 省略 priorTurnCount 时按 suggestedPriorTurns 带入；读不到或超过上限时少带。
     availablePriorTurns: Type.Integer({ minimum: 0, maximum: evaluationPriorTurnLimits.count }),
     suggestedPriorTurns: Type.Integer({ minimum: 0, maximum: evaluationPriorTurnLimits.count }),
     limitations: Type.Array(EvaluationReplayLimitationSchema, { uniqueItems: true }),

@@ -103,7 +103,7 @@ describe("按筛查判断起草评测用例", () => {
     }
   });
 
-  it("没有具体类型时写明筛查判为有问题和原因，没有结论时才说没有明确判断", () => {
+  it("没有具体类型时写明筛查判为有问题和原因", () => {
     const screening = {
       reason: "observed_issue",
       reasonText: { zh: "请核对原运行轨迹。（事件 2）", en: "Check the timeline. (Event 2)" },
@@ -117,10 +117,19 @@ describe("按筛查判断起草评测用例", () => {
     expect(rubricOf(draftEvaluationCase(other, "en", { screening }))).toContain(
       "Screening reason: Check the timeline. (Event 2)",
     );
-    for (const judgement of [undefined, issue({ category: "insufficient_evidence" })])
-      expect(rubricOf(draftEvaluationCase(judgement, "zh", { screening }))).toContain(
-        "没有明确的问题判断",
-      );
+  });
+
+  it("没有问题判断时用通用标准，不提原来的问题", () => {
+    for (const judgement of [undefined, issue({ category: "insufficient_evidence" })]) {
+      const zh = rubricOf(draftEvaluationCase(judgement, "zh"));
+      expect(zh).toMatch(/^必须做到：/u);
+      expect(zh).toContain("内容有明显错误，最高 0.3 分");
+      expect(zh).not.toMatch(/原来的问题|问题判断/u);
+      const en = rubricOf(draftEvaluationCase(judgement, "en"));
+      expect(en).toMatch(/^Must do:/u);
+      expect(en).toContain("at most 0.3 if the content has clear errors");
+      expect(en).not.toMatch(/original problem|issue assessment/iu);
+    }
   });
 
   it.each([
@@ -166,14 +175,13 @@ describe("按筛查判断起草评测用例", () => {
     expect(long).toMatch(/🚲 · 12\/11 03:30$/u);
   });
 
-  it("只有问题与前文有关时才建议带前文", () => {
-    expect(draftEvaluationCase(issue({ constraints: "history" })).suggestedPriorTurns).toBe(3);
-    expect(draftEvaluationCase(issue({ category: "context_memory" })).suggestedPriorTurns).toBe(3);
-    expect(draftEvaluationCase(issue({ label: "data_misread" })).suggestedPriorTurns).toBe(0);
+  it("只有筛查认为问题与前文有关时才标为需要前文", () => {
+    expect(draftEvaluationCase(issue({ constraints: "history" })).needsHistory).toBe(true);
+    expect(draftEvaluationCase(issue({ category: "context_memory" })).needsHistory).toBe(true);
+    expect(draftEvaluationCase(issue({ label: "data_misread" })).needsHistory).toBe(false);
     expect(
-      draftEvaluationCase(issue({ category: "no_issue", constraints: "history" }))
-        .suggestedPriorTurns,
-    ).toBe(0);
+      draftEvaluationCase(issue({ category: "no_issue", constraints: "history" })).needsHistory,
+    ).toBe(false);
   });
 
   it("需要开发者补充的事实留下占位，补完后才算可用", () => {
@@ -235,6 +243,14 @@ describe("按筛查判断起草评测用例", () => {
     expect(evaluationReplayLimitations({ priorTurns })).not.toContain(code);
     expect(priorTurnsUnavailableMessage(1)).toMatch(/最多能带 1 轮前文。如果.*转入或分出/u);
     expect(priorTurnsUnavailableMessage(1, "en")).toMatch(/At most 1 .*If this conversation/u);
+  });
+
+  it("自动带的前文少带时如实说明", () => {
+    const code = "prior_turns_omitted";
+    expect(evaluationReplayLimitations({ priorTurns: [], priorTurnsOmitted: true })).toContain(
+      code,
+    );
+    expect(evaluationReplayLimitations({ priorTurns: [] })).not.toContain(code);
   });
 
   it("如实列出不能重现的条件", () => {

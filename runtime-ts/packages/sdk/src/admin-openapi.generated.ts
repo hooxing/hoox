@@ -546,12 +546,12 @@ type Schema_ef76df7d5cb24f85 = {
   requestId: string;
   data: { items: Array<Schema_21fd2be0624a3dec>; nextCursor?: string };
 };
-type Schema_93d02b09a37ce43e = {
+type Schema_930deb1150804222 = {
   version: "v1";
   requestId: string;
   data: {
     reviewerConfigured?: boolean;
-    items: Array<Schema_e2977bc8bf3c6fbd | Schema_67353f68b120e2a6>;
+    items: Array<Schema_7f5be45001a2d9ef | Schema_67353f68b120e2a6>;
   };
 };
 type Schema_7035472565f66617 = {
@@ -1065,7 +1065,7 @@ type Schema_21fd2be0624a3dec = {
   snapshot?: Schema_7f06a424984f4ce4;
   run?: Schema_6afaafc6f327647c;
 };
-type Schema_e2977bc8bf3c6fbd = {
+type Schema_7f5be45001a2d9ef = {
   tenantId: string;
   runId: string;
   status: "ready";
@@ -1084,7 +1084,7 @@ type Schema_e2977bc8bf3c6fbd = {
   priorTurns: Array<Schema_dc58f7208ff93c9a>;
   availablePriorTurns: number;
   suggestedPriorTurns: number;
-  limitations: Array<Schema_5ad9b10b913f289b>;
+  limitations: Array<Schema_2ae25871e82d114c>;
   existingCaseId?: string;
 };
 type Schema_67353f68b120e2a6 = {
@@ -1327,10 +1327,11 @@ type Schema_dc58f7208ff93c9a = {
   assistantText?: string;
   attachmentNames: Array<string>;
 };
-type Schema_5ad9b10b913f289b =
+type Schema_2ae25871e82d114c =
   | "prior_tool_calls"
   | "prior_workspace"
   | "prior_reply_missing"
+  | "prior_turns_omitted"
   | "prior_turns_may_be_elsewhere"
   | "personal_context"
   | "steering_inputs"
@@ -2081,7 +2082,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: Schema_7035472565f66617;
     query: Record<string, never>;
-    response: Schema_93d02b09a37ce43e;
+    response: Schema_930deb1150804222;
   };
   importEvaluationRunCases: {
     path: { suiteId: string };

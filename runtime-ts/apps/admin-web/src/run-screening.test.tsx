@@ -359,6 +359,7 @@ function createMocks() {
             name: `草稿 ${item.runId}`,
             assertions: draftAssertions,
             priorTurns: [{ runId: "run_before" }],
+            limitations: [],
           })),
         }) as unknown as Awaited<ReturnType<EvaluationRedesignApiContract["draftImportCases"]>>,
     ),
@@ -629,13 +630,13 @@ describe("运行筛查管理后台前端", () => {
     });
     expect(findButton(suiteModal(), "加入").disabled).toBe(true);
     await chooseSuite("早晚高峰调度核心用例");
-    vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValueOnce({
+    vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValue({
       suiteId: "suite_peak_dispatch",
       contentVersion: 4,
       reviewerConfigured: true,
       items: [
         { ...runKey(runFlagged), status: "existing", caseId: "case_1" },
-        { ...runKey(runUnscreened), status: "failed", reason: "attachments_unavailable" },
+        { ...runKey(runUnscreened), status: "failed", reason: "input_unavailable" },
       ],
     });
     await confirmAdd();
@@ -659,6 +660,33 @@ describe("运行筛查管理后台前端", () => {
     );
     expect(root.querySelector(".run-selection-bar")).toBeNull();
     expect(findButton(suiteModal(), "打开评测集")).toBeTruthy();
+  });
+
+  it("自动带的前文导致导入失败时去掉前文再加入，并说明没有带全", async () => {
+    const mocks = createMocks();
+    const root = renderApp("/runs", mocks);
+    await settle();
+    await selectAllRuns(root);
+    await act(async () => findButton(root, "加入评测集").click());
+    await settle();
+    await chooseSuite("早晚高峰调度核心用例");
+    vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValueOnce({
+      suiteId: "suite_peak_dispatch",
+      contentVersion: 4,
+      reviewerConfigured: true,
+      items: [
+        { ...runKey(runFlagged), status: "added", caseId: "case_1" },
+        { ...runKey(runUnscreened), status: "failed", reason: "attachments_unavailable" },
+      ],
+    });
+    await confirmAdd();
+    expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledTimes(2);
+    expect(mocks.evaluationApi.importSourceCases).toHaveBeenLastCalledWith("suite_peak_dispatch", {
+      items: [expect.objectContaining({ ...runKey(runUnscreened), priorTurnCount: 0 })],
+    });
+    expect(suiteModal().querySelector('[role="status"]')?.textContent).toBe(
+      "已加入 2 条；1 条的前文没有带全",
+    );
   });
 
   it("填名字新建评测集并带上评审模型；导入失败后重试不再重复新建", async () => {

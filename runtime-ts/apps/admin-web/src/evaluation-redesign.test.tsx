@@ -496,7 +496,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    const nameInput = root.querySelector<HTMLInputElement>('[aria-label="用例名称 case_refund"]');
+    const nameInput = root.querySelector<HTMLTextAreaElement>(
+      '[aria-label="用例名称 测试退款请求"]',
+    );
     if (!nameInput) throw new Error("未找到用例名称输入框");
     enter(nameInput, "已修改的退款用例");
     act(() => button(root, "保存变更").click());
@@ -504,17 +506,17 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
 
     // 遇到 409 版本冲突：提示 v8 且保留本地未提交输入
     expect(root.textContent).toContain("版本冲突：评测集已更新至 v8");
-    expect(root.querySelector<HTMLInputElement>('[aria-label="用例名称 case_refund"]')?.value).toBe(
-      "已修改的退款用例",
-    );
+    expect(
+      root.querySelector<HTMLTextAreaElement>('[aria-label="用例名称 测试退款请求"]')?.value,
+    ).toBe("已修改的退款用例");
 
     // 拉取最新版本后重试保存，携带 expectedContentVersion = 8
     currentVersion = 8;
     act(() => button(root, "拉取最新版本并保留草稿").click());
     await settle();
-    expect(root.querySelector<HTMLInputElement>('[aria-label="用例名称 case_refund"]')?.value).toBe(
-      "已修改的退款用例",
-    );
+    expect(
+      root.querySelector<HTMLTextAreaElement>('[aria-label="用例名称 测试退款请求"]')?.value,
+    ).toBe("已修改的退款用例");
 
     act(() => button(root, "保存变更").click());
     await settle();
@@ -533,6 +535,57 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       }),
     );
     expect(root.textContent).toContain("当前内容版本 v9");
+  });
+
+  it("用例名称能看全，来源可点开运行并写明含几轮前文，不露编号", async () => {
+    const data = evaluationRedesignFixtures.casesVisible.data;
+    const [first] = data.items;
+    if (!first || !("content" in first)) throw new Error("缺少用例夹具");
+    const name = "真实对话 · 门店助手 · 12/11 03:30";
+    const priorTurns = ["run_a", "run_b"].map((runId) => ({
+      runId,
+      createdAt: "2026-12-10T19:30:00.000Z",
+      userText: "上一句",
+      attachmentNames: [],
+    }));
+    const onOpenRun = vi.fn();
+    const root = render(
+      <MemoryRouter>
+        <EvaluationSuiteDetailPage
+          api={createRedesignApiFixture({
+            listCases: vi.fn(async () => ({
+              ...data,
+              items: [
+                {
+                  ...first,
+                  name,
+                  content: {
+                    ...first.content,
+                    priorTurns,
+                    attachments: [
+                      { kind: "resource" as const, resourceId: "res_1", versionId: "ver_1" },
+                    ],
+                  },
+                },
+              ],
+            })),
+          })}
+          agents={createAgentFixture()}
+          suiteId="suite_refund"
+          defaultTab="cases"
+          onBack={vi.fn()}
+          onOpenLaunch={vi.fn()}
+          onOpenRun={onOpenRun}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    const row = root.querySelector(`[aria-label="用例名称 ${name}"]`)?.closest("tr");
+    expect(row?.querySelector("textarea")?.value).toBe(name);
+    expect(row?.textContent).toContain("含前文 2 轮");
+    expect(row?.innerHTML).not.toMatch(/case_refund|run_source|res_1/u);
+    act(() => button(root, "来自真实对话").click());
+    expect(onOpenRun).toHaveBeenCalledWith("tenant_fixture", "run_source");
   });
 
   it("用例列表与编辑器标明取反断言，改写取值后保留取反", async () => {

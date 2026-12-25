@@ -842,6 +842,34 @@ export async function loadPriorTurnsForImport(
   return loaded;
 }
 
+/**
+ * 自动带前文：从最近一轮往前读，遇到读不到或放不下的一轮就停。
+ * 保留的轮次总是连续的，前文的问题不影响本轮加入。
+ */
+export async function loadSuggestedPriorTurns(
+  client: PoolClient,
+  source: LoadedImportTurn,
+  input: Parameters<typeof loadPriorTurnsForImport>[1],
+): Promise<readonly LoadedImportTurn[]> {
+  const { runIds, ...scope } = input;
+  let kept: readonly LoadedImportTurn[] = [];
+  for (const runId of runIds) {
+    const turn = await loadAuditedTurnForImport(client, {
+      ...scope,
+      runId,
+      includeAssistantReply: true,
+    }).catch((error: unknown) => {
+      if (error instanceof EvaluationImportItemError) return undefined;
+      throw error;
+    });
+    if (turn === undefined) break;
+    const next = [turn, ...kept];
+    if (!priorTurnsFit(next.map(toPriorTurn)) || !importAttachmentsFit([source, ...next])) break;
+    kept = next;
+  }
+  return kept;
+}
+
 export function toPriorTurn(turn: LoadedImportTurn): EvaluationPriorTurn {
   return {
     runId: turn.run.run_id,
@@ -861,8 +889,12 @@ export function priorTurnsFit(turns: readonly EvaluationPriorTurn[]): boolean {
   return bytes <= evaluationPriorTurnLimits.bytes;
 }
 
+function importAttachmentsFit(turns: readonly LoadedImportTurn[]): boolean {
+  return turns.reduce((sum, turn) => sum + turn.attachments.length, 0) <= maximumImportAttachments;
+}
+
 export function assertImportAttachmentCount(turns: readonly LoadedImportTurn[]): void {
-  if (turns.reduce((sum, turn) => sum + turn.attachments.length, 0) > maximumImportAttachments)
+  if (!importAttachmentsFit(turns))
     throw new EvaluationImportItemError(
       "too_many_attachments",
       `本轮与前文的附件合计超过 ${maximumImportAttachments} 个`,

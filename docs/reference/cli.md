@@ -180,7 +180,7 @@ hoox user-screening results <tenantId> <batchId> --json
 用筛查找到有问题的运行后，可把它们加入同一个评测集。运行 `hoox login` 并勾选「查看和筛查所管理 Agent 的终端用户真实对话」后，凭据只能处理 `hoox user-runs list` 能看到的运行。每一轮读到的正文都写入访问审计。
 
 1. 写一个输入文件，`items` 每项含 `tenantId` 和 `runId`，一次最多 50 条。可选 `suiteId` 用于提示哪些运行已在评测集里，`locale` 选 `zh` 或 `en`，`timeZone` 是名称中运行时间的 IANA 时区，省略时用本机时区。
-2. `hoox eval draft-cases --input runs.json -o cases.json` 按筛查判断和固定模板起草评分标准与建议的前文轮数，不调用生成模型。名称由问题类型、Agent 名和运行时间组成，例如「未遵守限制 · 门店助手 · 12/11 03:30」。筛查判为有问题但没有具体类型的运行，标准里写明筛查给出的原因。因系统错误或协议错误中断的运行标为「运行故障」，这不代表回答质量差，先确认是否值得做成评测题。没有正文权限的人也能看到名称，修改时不要写入对话内容。草稿文件含对话原文，以 `0600` 创建，不覆盖已有文件。`reference` 供编辑时对照，导入前会去掉。
+2. `hoox eval draft-cases --input runs.json -o cases.json` 按筛查判断和固定模板起草评分标准，并默认带上最近的前文，不调用生成模型。名称由问题类型、Agent 名和运行时间组成，例如「未遵守限制 · 门店助手 · 12/11 03:30」。筛查判为有问题但没有具体类型的运行，标准里写明筛查给出的原因。因系统错误或协议错误中断的运行标为「运行故障」，这不代表回答质量差，先确认是否值得做成评测题。没有正文权限的人也能看到名称，修改时不要写入对话内容。草稿文件含对话原文，以 `0600` 创建，不覆盖已有文件。`reference` 供编辑时对照，导入前会去掉。
 3. 补完回执 `needsInput` 所列草稿中的「〔待补充…〕」，或删掉那一行。
 4. `hoox eval import-runs <suiteId> --input cases.json` 逐条加入。回执列出 `added`、`existing`、`failed` 的条数，`items` 给出每条的结果。已在评测集里的运行会跳过，失败的条目不影响其他条，处理后可用同一文件重新执行。
 5. 用回执的 `contentVersion` 和 `caseIds` 填写 `hoox eval start` 的输入，只跑新加入的用例。
@@ -197,6 +197,8 @@ hoox user-screening results <tenantId> <batchId> --json
 | `assertion_invalid` | 断言无效，修改后再加入。`errors` 指出具体断言和原因，其中 `ORIGINAL_REPLY_NOT_ALLOWED` 表示 `text_contains` 的内容出自被判有问题的原回复，不能作为通过标准 |
 | `suite_unavailable` | 处理途中评测集被归档。改用其他评测集 |
 | `unavailable` | 暂时无法处理，稍后重试 |
+
+`draft-cases` 的条目省略 `priorTurnCount` 时，默认带上之前最近的轮次，最多 3 轮；读不到或超过长度、附件上限时少带或不带，`limitations` 含 `prior_turns_omitted`。明确指定时（含 `0`）按指定的轮数带，带不了则该条失败。`import-runs` 按文件中的 `priorTurnCount` 导入，省略时不带前文。
 
 `priorTurnCount` 最多为 10。运行评测时，前文按当时的原文写成对话历史，只运行并评价最后一轮。草稿的 `reference.limitations` 列出无法重现的条件，例如前文里的工具调用、当时的工作区文件和外部数据。如果这段对话是从别处转入或分出的，之前的几轮不在这里，带不进来。前文已带到对话在本空间里最早的一轮时，`limitations` 含 `prior_turns_may_be_elsewhere`。
 

@@ -29,12 +29,20 @@ const failureCopy = {
   placeholder_unfilled: "addRunsUnavailable",
   unavailable: "addRunsUnavailable",
 } as const satisfies Record<EvaluationImportFailure, string>;
+/** 可能由自动带的前文引起的失败；去掉前文后再试一次。 */
+const historyFailures: ReadonlySet<EvaluationImportFailure> = new Set([
+  "attachments_unavailable",
+  "too_many_attachments",
+  "prior_turns_unavailable",
+  "prior_turns_too_long",
+]);
 type FailureCopy = (typeof failureCopy)[EvaluationImportFailure];
 
 interface AddResult {
   readonly suiteId?: string | undefined;
   readonly added: number;
   readonly existing: number;
+  readonly partialHistory: number;
   readonly failures: readonly FailureCopy[];
 }
 
@@ -106,6 +114,7 @@ export function AddRunsToSuiteModal({
       let suiteId = choice === newSuite ? undefined : choice;
       const statuses: string[] = [];
       const failures: FailureCopy[] = [];
+      let partialHistory = 0;
       for (let start = 0; start < runs.length; start += evaluationImportBatchLimit) {
         const drafts = await api.draftImportCases({
           items: runs
@@ -115,9 +124,11 @@ export function AddRunsToSuiteModal({
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           omitPlaceholders: true,
         });
+        const omitted = new Set<string>();
         const items = drafts.items.flatMap((item) => {
           if (item.status === "ready") {
             const { tenantId, runId, name: caseName, assertions, priorTurns } = item;
+            if (item.limitations.includes("prior_turns_omitted")) omitted.add(runId);
             return [
               { tenantId, runId, name: caseName, assertions, priorTurnCount: priorTurns.length },
             ];
@@ -127,13 +138,30 @@ export function AddRunsToSuiteModal({
         });
         if (items.length === 0) continue;
         suiteId ??= await createSuite();
-        for (const item of (await api.importSourceCases(suiteId, { items })).items) {
+        const imported = (await api.importSourceCases(suiteId, { items })).items;
+        const retries = items.filter((item, index) => {
+          const outcome = imported[index];
+          return (
+            item.priorTurnCount > 0 &&
+            outcome?.status === "failed" &&
+            historyFailures.has(outcome.reason)
+          );
+        });
+        const retried = new Set(retries.map((item) => item.runId));
+        const outcomes = imported.filter((item) => !retried.has(item.runId));
+        if (retries.length > 0) {
+          const withoutHistory = retries.map((item) => ({ ...item, priorTurnCount: 0 }));
+          outcomes.push(...(await api.importSourceCases(suiteId, { items: withoutHistory })).items);
+        }
+        for (const item of outcomes) {
           if (item.status === "failed") failures.push(failureCopy[item.reason]);
           else statuses.push(item.status);
+          if (item.status === "added" && (omitted.has(item.runId) || retried.has(item.runId)))
+            partialHistory += 1;
         }
       }
       const added = statuses.filter((status) => status === "added").length;
-      setResult({ suiteId, added, existing: statuses.length - added, failures });
+      setResult({ suiteId, added, existing: statuses.length - added, partialHistory, failures });
       onAdded?.();
     } catch (caught) {
       setError(adminErrorMessage(caught, t));
@@ -180,6 +208,7 @@ export function AddRunsToSuiteModal({
           <p role="status">
             {[
               t("addRunsAdded", result.added),
+              ...(result.partialHistory ? [t("addRunsPartialHistory", result.partialHistory)] : []),
               ...(result.existing ? [t("addRunsExisting", result.existing)] : []),
               ...(reason ? [t("addRunsFailed", result.failures.length, t(reason))] : []),
             ].join(t("addRunsSeparator"))}

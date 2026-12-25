@@ -91,7 +91,8 @@
   min-width: 200px;
 }
 
-.eval-suite-agent-link.ant-btn {
+.eval-suite-agent-link.ant-btn,
+.eval-case-source.ant-btn {
   height: auto;
   padding: 0;
   text-align: start;

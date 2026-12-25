@@ -8,12 +8,12 @@ import {
   evaluationFieldError,
   evaluationReplayLimitations,
   hasUnfilledPlaceholder,
+  suggestedHistoryTurns,
   validateEvaluationPatterns,
 } from "@hoox/admin-control";
 import type {
   EvaluationCaseDraft,
   EvaluationImportFailure,
-  EvaluationPriorTurn,
   EvaluationRedesignRequest,
 } from "@hoox/protocol";
 import { mapPersistenceError, PersistenceError } from "./errors.js";
@@ -29,6 +29,7 @@ import {
   loadAuditedTurnForImport,
   loadImportScreening,
   loadPriorTurnsForImport,
+  loadSuggestedPriorTurns,
   priorTurnsFit,
   priorTurnsUnavailable,
   requireActiveEvaluationAdmin,
@@ -138,20 +139,17 @@ async function draftRunCase(
     threadId: turn.run.thread_id,
     runId: turn.run.run_id,
   });
-  const suggestedPriorTurns = Math.min(draft.suggestedPriorTurns, priorRunIds.length);
+  const suggestedPriorTurns = Math.min(suggestedHistoryTurns, priorRunIds.length);
+  const automatic = item.priorTurnCount === undefined;
   const requested = item.priorTurnCount ?? suggestedPriorTurns;
   if (requested > priorRunIds.length)
     throw priorTurnsUnavailable(priorRunIds.length, request.locale);
-  let prior = await loadPriorTurnsForImport(client, {
-    ...scope,
-    runIds: priorRunIds.slice(0, requested),
-  });
-  let priorTurns: EvaluationPriorTurn[] = prior.map(toPriorTurn);
-  // 建议的轮数放不下时从最早一轮起减少；明确指定的轮数不擅自改动。
-  while (item.priorTurnCount === undefined && !priorTurnsFit(priorTurns)) {
-    prior = prior.slice(1);
-    priorTurns = priorTurns.slice(1);
-  }
+  const priorScope = { ...scope, runIds: priorRunIds.slice(0, requested) };
+  // 自动带的前文可以少带；明确指定的轮数不擅自改动，带不了就报错。
+  const prior = automatic
+    ? await loadSuggestedPriorTurns(client, turn, priorScope)
+    : await loadPriorTurnsForImport(client, priorScope);
+  const priorTurns = prior.map(toPriorTurn);
   if (!priorTurnsFit(priorTurns))
     throw new EvaluationImportItemError("prior_turns_too_long", "所选前文超过长度上限");
   assertImportAttachmentCount([turn, ...prior]);
@@ -199,8 +197,9 @@ async function draftRunCase(
       })),
       reachesFirstTurn:
         reachesFirstTurn &&
-        (item.priorTurnCount ?? draft.suggestedPriorTurns) > 0 &&
+        (automatic ? draft.needsHistory : requested > 0) &&
         prior.length === priorRunIds.length,
+      priorTurnsOmitted: prior.length < requested,
     }),
     ...(existingCaseId === undefined ? {} : { existingCaseId }),
   };

@@ -8,12 +8,14 @@ import type {
 export type EvaluationDraftLocale = "zh" | "en";
 
 const minimumScore = 0.7;
-const suggestedHistoryTurns = 3;
+/** 追问离开前文就看不懂，因此不看筛查结论，默认带最近几轮。 */
+export const suggestedHistoryTurns = 3;
 const placeholderStart = { zh: "〔待补充", en: "[To fill in" } as const;
 
 interface RubricTemplate {
   readonly title: string;
-  readonly problem: string;
+  /** 没有问题判断时留空，标准不提原来的问题。 */
+  readonly problem?: string;
   readonly must: readonly string[];
   /** 只有开发者知道的事实留空；未补完的草稿不能保存。 */
   readonly fill?: string;
@@ -147,7 +149,6 @@ const templates: Readonly<
     },
     general: {
       title: "真实对话",
-      problem: "这条运行没有明确的问题判断。",
       must: ["完成用户本轮提出的全部要求。", "内容准确、切题；做不到的部分直接说明。"],
       fill: "这道题要检查什么：〔待补充：好的回答必须做到的事〕",
       fails: "主要要求没有完成，或内容有明显错误。",
@@ -289,7 +290,6 @@ const templates: Readonly<
     },
     general: {
       title: "Real conversation",
-      problem: "This run has no clear issue assessment.",
       must: [
         "Complete everything the user asked for in this turn.",
         "Be accurate and relevant, and say plainly what could not be done.",
@@ -418,20 +418,20 @@ function renderRubric(template: RubricTemplate, locale: EvaluationDraftLocale): 
   const lines =
     locale === "zh"
       ? [
-          `原来的问题：${template.problem}`,
+          ...(template.problem === undefined ? [] : [`原来的问题：${template.problem}`]),
           "必须做到：",
           ...must,
           ...(template.fill === undefined ? [] : [template.fill]),
           `算不过：${template.fails}`,
-          "评分：全部做到 1 分；主要要求做到、有小瑕疵 0.7 分；原来的问题再次出现，最高 0.3 分；没有完成 0 分。",
+          `评分：全部做到 1 分；主要要求做到、有小瑕疵 0.7 分；${template.problem === undefined ? "内容有明显错误" : "原来的问题再次出现"}，最高 0.3 分；没有完成 0 分。`,
         ]
       : [
-          `Original problem: ${template.problem}`,
+          ...(template.problem === undefined ? [] : [`Original problem: ${template.problem}`]),
           "Must do:",
           ...must,
           ...(template.fill === undefined ? [] : [template.fill]),
           `Fails if: ${template.fails}`,
-          "Scoring: 1 if everything is done; 0.7 if the main request is met with minor flaws; at most 0.3 if the original problem appears again; 0 if not completed.",
+          `Scoring: 1 if everything is done; 0.7 if the main request is met with minor flaws; at most 0.3 if ${template.problem === undefined ? "the content has clear errors" : "the original problem appears again"}; 0 if not completed.`,
         ];
   return lines.join("\n");
 }
@@ -471,7 +471,8 @@ export function draftEvaluationCase(
   /** 问题类型；完整名称由 evaluationDraftName 组成。 */
   readonly title: string;
   readonly assertions: EvaluationRedesignAssertion[];
-  readonly suggestedPriorTurns: number;
+  /** 筛查认为问题与前文有关。 */
+  readonly needsHistory: boolean;
 } {
   const drafted = draftTemplate(judgement, locale, run);
   const template = omitPlaceholders ? withoutPlaceholder(drafted, locale) : drafted;
@@ -483,7 +484,7 @@ export function draftEvaluationCase(
   return {
     title: template.title,
     assertions: [{ kind: "model_score", minimumScore, rubric: renderRubric(template, locale) }],
-    suggestedPriorTurns: needsHistory ? suggestedHistoryTurns : 0,
+    needsHistory,
   };
 }
 
@@ -515,14 +516,17 @@ export function evaluationReplayLimitations(input: {
   }[];
   /** 需要前文，且已带到这段对话在本空间里最早的一轮。 */
   readonly reachesFirstTurn?: boolean;
+  /** 自动带的前文因读不到或超过上限而少于建议的轮数。 */
+  readonly priorTurnsOmitted?: boolean;
 }): EvaluationReplayLimitation[] {
-  const { judgement, priorTurns, reachesFirstTurn } = input;
+  const { judgement, priorTurns, reachesFirstTurn, priorTurnsOmitted } = input;
   return [
     ...(priorTurns.some((turn) => turn.toolCalls > 0) ? (["prior_tool_calls"] as const) : []),
     ...(priorTurns.length > 0 ? (["prior_workspace"] as const) : []),
     ...(priorTurns.some((turn) => turn.assistantText === undefined)
       ? (["prior_reply_missing"] as const)
       : []),
+    ...(priorTurnsOmitted === true ? (["prior_turns_omitted"] as const) : []),
     ...(reachesFirstTurn === true ? (["prior_turns_may_be_elsewhere"] as const) : []),
     // 控制面看不到运行中途追加的输入和个性化设置，无法逐条判断，因此始终告知。
     "personal_context",

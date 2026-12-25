@@ -550,8 +550,8 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       );
       await flush(10);
 
-      const nameInputBefore = page.querySelector<HTMLInputElement>(
-        '[aria-label="用例名称 case_refund"]',
+      const nameInputBefore = page.querySelector<HTMLTextAreaElement>(
+        '[aria-label="用例名称 测试退款请求"]',
       );
       if (!nameInputBefore) throw new Error("未挂载用例输入框");
       expect(button(page, "从真实对话导入").disabled).toBe(false);
@@ -564,7 +564,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       expect(getImportSourceAccess).toHaveBeenCalledTimes(2);
 
       // 后台重拉在途期间，DOM 节点保持同一实例，绝不闪烁卸载
-      expect(page.querySelector<HTMLInputElement>('[aria-label="用例名称 case_refund"]')).toBe(
+      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="用例名称 测试退款请求"]')).toBe(
         nameInputBefore,
       );
       expect(button(page, "从真实对话导入").disabled).toBe(false);
@@ -576,7 +576,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       pendingCases.resolve(evaluationRedesignFixtures.casesVisible.data);
       pendingImportAccess.resolve({ contentAccess: true });
       await flush(10);
-      expect(page.querySelector<HTMLInputElement>('[aria-label="用例名称 case_refund"]')).toBe(
+      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="用例名称 测试退款请求"]')).toBe(
         nameInputBefore,
       );
 

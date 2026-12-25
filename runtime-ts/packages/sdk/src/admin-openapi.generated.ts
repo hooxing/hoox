@@ -554,10 +554,11 @@ type Schema_93d02b09a37ce43e = {
     items: Array<Schema_e2977bc8bf3c6fbd | Schema_67353f68b120e2a6>;
   };
 };
-type Schema_a7f9ba3306365b44 = {
+type Schema_7035472565f66617 = {
   items: Array<Schema_6ca48faeb6d569f5>;
   locale?: "zh" | "en";
   timeZone?: string;
+  omitPlaceholders?: boolean;
   suiteId?: string;
 };
 type Schema_f13c2107ec2de7df = {
@@ -1861,6 +1862,7 @@ export interface Operations {
       search?: string;
       definitionId?: string;
       includeArchived?: boolean;
+      reviewerConfigured?: boolean;
     };
     response: Schema_df709178db491dae;
   };
@@ -2077,7 +2079,7 @@ export interface Operations {
   draftEvaluationImportCases: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_a7f9ba3306365b44;
+    body: Schema_7035472565f66617;
     query: Record<string, never>;
     response: Schema_93d02b09a37ce43e;
   };
@@ -2382,7 +2384,14 @@ export const routes = {
     path: "/v1/admin/control/evaluation-suites",
     accept: "application/json",
     owner: "admin",
-    queryFields: ["cursor", "limit", "search", "definitionId", "includeArchived"],
+    queryFields: [
+      "cursor",
+      "limit",
+      "search",
+      "definitionId",
+      "includeArchived",
+      "reviewerConfigured",
+    ],
   },
   createEvaluationSuite: {
     method: "POST",

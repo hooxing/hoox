@@ -135,6 +135,8 @@ function baseApi(
       suggestedAssertions: [],
     })),
     importSourceCase: vi.fn(),
+    draftImportCases: vi.fn(),
+    importSourceCases: vi.fn(),
     downloadAttachment: vi.fn(async () => new Blob(["secret"])),
     previewBatch: vi.fn(),
     launchBatches: vi.fn(),

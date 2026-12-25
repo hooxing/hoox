@@ -115,6 +115,13 @@ export interface EvaluationRedesignApiContract {
     suiteId: string,
     body: EvaluationRedesignRequest<"importSourceCase">["body"],
   ): Promise<EvaluationRedesignResponse<"importSourceCase">["data"]>;
+  draftImportCases(
+    body: EvaluationRedesignRequest<"draftImportCases">["body"],
+  ): Promise<EvaluationRedesignResponse<"draftImportCases">["data"]>;
+  importSourceCases(
+    suiteId: string,
+    body: EvaluationRedesignRequest<"importSourceCases">["body"],
+  ): Promise<EvaluationRedesignResponse<"importSourceCases">["data"]>;
   downloadAttachment(
     suiteId: string,
     caseId: string,
@@ -534,6 +541,20 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
   importSourceCase(suiteId: string, body: EvaluationRedesignRequest<"importSourceCase">["body"]) {
     return this.requestJson<EvaluationRedesignResponse<"importSourceCase">["data"]>(
       `/evaluation-suites/${encodeURIComponent(suiteId)}/import-case`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+
+  draftImportCases(body: EvaluationRedesignRequest<"draftImportCases">["body"]) {
+    return this.requestJson<EvaluationRedesignResponse<"draftImportCases">["data"]>(
+      "/evaluations/import-sources/drafts",
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+
+  importSourceCases(suiteId: string, body: EvaluationRedesignRequest<"importSourceCases">["body"]) {
+    return this.requestJson<EvaluationRedesignResponse<"importSourceCases">["data"]>(
+      `/evaluation-suites/${encodeURIComponent(suiteId)}/import-cases`,
       { method: "POST", body: JSON.stringify(body) },
     );
   }

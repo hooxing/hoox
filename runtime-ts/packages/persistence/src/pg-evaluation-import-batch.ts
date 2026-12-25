@@ -127,10 +127,12 @@ async function draftRunCase(
   if (turn === undefined) return undefined;
   const screening = await loadImportScreening(client, item.tenantId, item.runId);
   const judgement = evaluationCaseJudgement(screening);
-  const draft = draftEvaluationCase(judgement, request.locale, {
-    screening,
-    failureCode: turn.failureCode,
-  });
+  const draft = draftEvaluationCase(
+    judgement,
+    request.locale,
+    { screening, failureCode: turn.failureCode },
+    request.omitPlaceholders,
+  );
   const { runIds: priorRunIds, reachesFirstTurn } = await listPriorRunIds(client, {
     tenantId: turn.run.tenant_id,
     threadId: turn.run.thread_id,

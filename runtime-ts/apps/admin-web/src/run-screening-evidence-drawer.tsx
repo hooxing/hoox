@@ -47,9 +47,7 @@ export interface RunScreeningEvidenceDrawerProps {
   readonly onOpenAgent?: ((definitionId: string) => void) | undefined;
   readonly onOpenSandboxes?: (() => void) | undefined;
   readonly onOpenSkills?: (() => void) | undefined;
-  readonly onAddToSuite?:
-    | ((tenantId: string, runId: string, defaultName?: string) => void)
-    | undefined;
+  readonly onAddToSuite?: ((tenantId: string, runId: string) => void) | undefined;
   readonly onReviewed?:
     | ((tenantId: string, runId: string, detail: RunScreeningDetail) => void)
     | undefined;
@@ -267,8 +265,6 @@ export function RunScreeningEvidenceDrawer({
     return undefined;
   })();
 
-  const defaultCaseName = (run?.userInput || run?.threadTitle || "").trim().slice(0, 48);
-
   return (
     <Drawer
       open={open}
@@ -300,10 +296,7 @@ export function RunScreeningEvidenceDrawer({
           <Space wrap>
             {fixAction && <Button onClick={fixAction.onClick}>{fixAction.label} ↗</Button>}
             {tenantId && runId && onAddToSuite && (
-              <Button
-                type="primary"
-                onClick={() => onAddToSuite(tenantId, runId, defaultCaseName || undefined)}
-              >
+              <Button type="primary" onClick={() => onAddToSuite(tenantId, runId)}>
                 {t("screeningAddToSuite")}
               </Button>
             )}

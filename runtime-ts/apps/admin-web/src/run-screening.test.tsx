@@ -24,6 +24,9 @@ import { settle } from "./testing/query-client-registry.js";
 
 const roots: Root[] = [];
 
+const reviewerModel = { providerKey: "example", modelId: "judge", providerRevision: 1 };
+const draftAssertions = [{ kind: "model_score" as const, minimumScore: 0.7, rubric: "完成要求。" }];
+
 const tenants: readonly IntegrationTenantDto[] = [
   {
     tenantId: "tenant_east_ops",
@@ -345,17 +348,33 @@ function createMocks() {
       ],
       canCreate: true,
     })),
-    previewImportSource: vi.fn(async () => ({
-      tenantId: "tenant_east_ops",
-      runId: "run_xujiahui_peak",
-      suggestedAssertions: [],
-    })),
-    importSourceCase: vi.fn(async () => ({
-      testCase: {
-        name: "徐家汇早高峰调运",
-        content: { inputText: runFlagged.userInput, assertions: [] },
-      },
-    })),
+    listReviewerModels: vi.fn(async () => ({ contentAccess: true, models: [reviewerModel] })),
+    createSuite: vi.fn(async () => ({ suiteId: "suite_new", name: "高峰问题", status: "active" })),
+    draftImportCases: vi.fn<EvaluationRedesignApiContract["draftImportCases"]>(
+      async ({ items }) =>
+        ({
+          items: items.map((item) => ({
+            ...item,
+            status: "ready",
+            name: `草稿 ${item.runId}`,
+            assertions: draftAssertions,
+            priorTurns: [{ runId: "run_before" }],
+          })),
+        }) as unknown as Awaited<ReturnType<EvaluationRedesignApiContract["draftImportCases"]>>,
+    ),
+    importSourceCases: vi.fn<EvaluationRedesignApiContract["importSourceCases"]>(
+      async (suiteId, { items }) => ({
+        suiteId,
+        contentVersion: 4,
+        reviewerConfigured: true,
+        items: items.map(({ tenantId, runId }) => ({
+          tenantId,
+          runId,
+          status: "added" as const,
+          caseId: `case_${runId}`,
+        })),
+      }),
+    ),
   } as unknown as EvaluationRedesignApiContract;
   const controlApi = {
     getControlAccess: vi.fn(async () => ({ allowed: true, actor: { displayName: "林致远" } })),
@@ -403,6 +422,35 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
   );
   if (!match) throw new Error(`Button not found: ${label}`);
   return match;
+}
+
+const runKey = ({ tenantId, runId }: RunSummaryDto) => ({ tenantId, runId });
+
+const suiteModal = () => document.body.querySelector(".ant-modal") as HTMLElement;
+
+async function selectAllRuns(root: ParentNode) {
+  for (const box of root.querySelectorAll<HTMLInputElement>(".run-select-cell input"))
+    await act(async () => box.click());
+}
+
+async function chooseSuite(name: string) {
+  await act(async () => {
+    suiteModal()
+      .querySelector(".ant-select")
+      ?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  });
+  await act(async () => {
+    Array.from(document.body.querySelectorAll<HTMLElement>(".ant-select-item-option"))
+      .find((option) => option.textContent === name)
+      ?.click();
+  });
+}
+
+async function confirmAdd() {
+  await act(async () =>
+    findButton(suiteModal().querySelector(".ant-modal-footer") as Element, "加").click(),
+  );
+  await settle();
 }
 
 /** 预览在范围停止变化后才发出：先越过防抖，再等结果落到界面。 */
@@ -540,26 +588,176 @@ describe("运行筛查管理后台前端", () => {
       expect.objectContaining({ category: "tool", label: "invalid_tool_parameters" }),
     );
 
-    // 点击「加入评测集」打开导入弹窗并走现有 importSourceCase 接口
+    // 证据抽屉里的「加入评测集」打开同一个小弹窗
     await act(async () => {
-      const buttons = Array.from(document.body.querySelectorAll("button")).filter((b) =>
-        b.textContent?.trim().includes("加入评测集"),
-      );
-      buttons[buttons.length - 1]?.click();
+      findButton(document.body.querySelector(".ant-drawer") as Element, "加入评测集").click();
     });
     await settle();
-    expect(document.body.textContent).toContain("早晚高峰调度核心用例");
-    await act(async () => {
-      findButton(document.body, "确认导入评测集").click();
+    await chooseSuite("早晚高峰调度核心用例");
+    await confirmAdd();
+    expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
+      items: [expect.objectContaining({ runId: "run_xujiahui_peak" })],
     });
+    expect(suiteModal().textContent).toContain("已加入 1 条");
+  });
+
+  it("没有正文权限时看不到勾选", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.runApi.listRuns).mockResolvedValue({
+      items: [runFlagged],
+      contentAccess: false,
+    });
+    const root = renderApp("/runs", mocks);
     await settle();
-    expect(mocks.evaluationApi.importSourceCase).toHaveBeenCalledWith(
-      "suite_peak_dispatch",
+    expect(root.querySelector(".run-table tbody tr")).not.toBeNull();
+    expect(root.querySelector(".run-select-cell")).toBeNull();
+  });
+
+  it("勾选多条加入已有评测集：只列有评审模型的，自动带标准和前文，一句话说明结果", async () => {
+    const mocks = createMocks();
+    const root = renderApp("/runs", mocks);
+    await settle();
+    expect(root.querySelector(".run-selection-bar")).toBeNull();
+    await selectAllRuns(root);
+    expect(root.querySelector(".run-selection-bar")?.textContent).toBe("已选 2 条加入评测集");
+    expect(mocks.runApi.getRun).not.toHaveBeenCalled();
+    await act(async () => findButton(root, "加入评测集").click());
+    await settle();
+    expect(mocks.evaluationApi.listSuites).toHaveBeenLastCalledWith({
+      limit: 100,
+      reviewerConfigured: true,
+    });
+    expect(findButton(suiteModal(), "加入").disabled).toBe(true);
+    await chooseSuite("早晚高峰调度核心用例");
+    vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValueOnce({
+      suiteId: "suite_peak_dispatch",
+      contentVersion: 4,
+      reviewerConfigured: true,
+      items: [
+        { ...runKey(runFlagged), status: "existing", caseId: "case_1" },
+        { ...runKey(runUnscreened), status: "failed", reason: "attachments_unavailable" },
+      ],
+    });
+    await confirmAdd();
+    expect(mocks.evaluationApi.draftImportCases).toHaveBeenCalledWith(
       expect.objectContaining({
-        tenantId: "tenant_east_ops",
-        runId: "run_xujiahui_peak",
+        items: [runKey(runFlagged), runKey(runUnscreened)],
+        locale: "zh",
+        omitPlaceholders: true,
       }),
     );
+    expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
+      items: [runFlagged, runUnscreened].map((run) => ({
+        ...runKey(run),
+        name: `草稿 ${run.runId}`,
+        assertions: draftAssertions,
+        priorTurnCount: 1,
+      })),
+    });
+    expect(suiteModal().textContent).toContain(
+      "已加入 0 条；1 条之前已在里面，已跳过；1 条没有加入，主要原因：原来的消息或附件已经读不到",
+    );
+    expect(root.querySelector(".run-selection-bar")).toBeNull();
+    expect(findButton(suiteModal(), "打开评测集")).toBeTruthy();
+  });
+
+  it("填名字新建评测集并带上评审模型；导入失败后重试不再重复新建", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.evaluationApi.listSuites).mockResolvedValue({ items: [], canCreate: true });
+    const root = renderApp("/runs", mocks);
+    await settle();
+    await selectAllRuns(root);
+    await act(async () => findButton(root, "加入评测集").click());
+    await settle();
+    const input = suiteModal().querySelector<HTMLInputElement>('input[aria-label="评测集名称"]');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, " 高峰问题 ");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.mocked(mocks.evaluationApi.importSourceCases).mockRejectedValueOnce(
+      new AdminApiError("暂时不可用", 503, true),
+    );
+    await confirmAdd();
+    expect(suiteModal().querySelector(".ant-alert-error")).not.toBeNull();
+    await confirmAdd();
+    expect(mocks.evaluationApi.createSuite).toHaveBeenCalledTimes(1);
+    expect(mocks.evaluationApi.createSuite).toHaveBeenCalledWith({
+      name: "高峰问题",
+      description: "",
+      reviewer: { model: reviewerModel, rubric: expect.stringContaining("完成用户本轮") },
+    });
+    expect(mocks.evaluationApi.importSourceCases).toHaveBeenLastCalledWith(
+      "suite_new",
+      expect.anything(),
+    );
+    expect(suiteModal().textContent).toContain("已加入 2 条");
+  });
+
+  it.each([
+    ["运行详情", "/runs/tenant_east_ops/run_xujiahui_peak"],
+    ["筛查结果", "/evaluations/screening/tenant_east_ops/batch_dec_peak"],
+  ])("%s的「加入评测集」用同一个小弹窗，加入后可打开评测集", async (_name, path) => {
+    const mocks = createMocks();
+    const root = renderApp(path, mocks);
+    await settle();
+    await act(async () => findButton(root, "加入评测集").click());
+    await settle();
+    await chooseSuite("早晚高峰调度核心用例");
+    await confirmAdd();
+    expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
+      items: [expect.objectContaining(runKey(runFlagged))],
+    });
+    expect(suiteModal().textContent).toContain("已加入 1 条");
+    expect(findButton(suiteModal(), "打开评测集")).toBeTruthy();
+  });
+
+  it("超过单次上限时分批；全部起草失败时不新建评测集", async () => {
+    const mocks = createMocks();
+    const runs = Array.from({ length: 25 }, (_, index) => ({
+      ...runFlagged,
+      runId: `run_many_${index}`,
+    }));
+    vi.mocked(mocks.runApi.listRuns).mockResolvedValue({ items: runs, contentAccess: true });
+    const root = renderApp("/runs", mocks);
+    await settle();
+    await selectAllRuns(root);
+    await act(async () => findButton(root, "加入评测集").click());
+    await settle();
+    await chooseSuite("早晚高峰调度核心用例");
+    await confirmAdd();
+    expect(
+      vi
+        .mocked(mocks.evaluationApi.importSourceCases)
+        .mock.calls.map(([, body]) => body.items.length),
+    ).toEqual([20, 5]);
+    expect(suiteModal().textContent).toContain("已加入 25 条");
+
+    const failing = createMocks();
+    vi.mocked(failing.evaluationApi.listSuites).mockResolvedValue({ items: [], canCreate: true });
+    vi.mocked(failing.evaluationApi.draftImportCases).mockImplementation(async ({ items }) => ({
+      items: items.map((item) => ({
+        ...item,
+        status: "failed" as const,
+        reason: "not_found" as const,
+      })),
+    }));
+    document.body.innerHTML = "";
+    const other = renderApp("/runs", failing);
+    await settle();
+    await selectAllRuns(other);
+    await act(async () => findButton(other, "加入评测集").click());
+    await settle();
+    await act(async () => {
+      const input = suiteModal().querySelector<HTMLInputElement>('input[aria-label="评测集名称"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "空的");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await confirmAdd();
+    expect(failing.evaluationApi.createSuite).not.toHaveBeenCalled();
+    expect(suiteModal().textContent).toContain("2 条没有加入，主要原因：找不到这次运行");
+    expect(suiteModal().textContent).not.toContain("打开评测集");
   });
 
   it("评测→运行筛查页展示配置外发提示、全量筛查费用估算，以及批次分类分布与明细", async () => {

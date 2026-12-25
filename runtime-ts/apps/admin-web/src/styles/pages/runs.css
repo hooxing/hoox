@@ -539,24 +539,6 @@
   background: var(--surface-hover);
 }
 
-.run-action-more-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--btn-h-sm);
-  height: var(--btn-h-sm);
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-pill);
-  background: var(--surface-card);
-  color: var(--ink-secondary);
-  cursor: pointer;
-}
-
-.run-action-more-btn:hover {
-  background: var(--surface-hover);
-  color: var(--ink-primary);
-}
-
 @media (max-width: 1360px) {
   .run-table th:last-child,
   .run-table td.run-table-actions {
@@ -893,6 +875,22 @@
 .run-list-card {
   min-width: 0;
 }
+.run-table .run-select-cell {
+  width: 40px;
+  padding-right: 0;
+}
+.run-selection-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 26px;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--surface-card);
+}
 @media (max-width: 700px) {
   .run-list-card {
     padding: 16px;
@@ -900,6 +898,11 @@
   .run-filters-main > :is(input, select) {
     width: 100%;
     min-width: 0;
+  }
+  .run-table th:last-child,
+  .run-table td.run-table-actions {
+    position: static;
+    box-shadow: none;
   }
 }
 

@@ -222,6 +222,8 @@ function createRedesignApiFixture(
       auditId: "audit_import",
       testCase: firstCase,
     })),
+    draftImportCases: vi.fn(),
+    importSourceCases: vi.fn(),
     downloadAttachment: vi.fn(async () => new Blob(["receipt"])),
     previewBatch: vi.fn(async () => ({
       suiteId: "suite_refund",

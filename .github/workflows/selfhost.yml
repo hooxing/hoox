@@ -17,6 +17,7 @@ on:
       - "runtime-ts/apps/api/src/process-entry.ts"
       - "runtime-ts/apps/admin-control-api/src/cli-login-routes.ts"
       - "runtime-ts/packages/cli/src/login.ts"
+      - "runtime-ts/packages/cli/src/logout.ts"
       - "package.json"
       - "pnpm-lock.yaml"
       - "runtime-ts/**/package.json"

@@ -35,6 +35,7 @@ const teamLinkViews = ["team_link_invitation_join_proof", "team_link_inviter_dis
 
 const teamLinkScopeViews = ["team_link_scope_proof", "team_link_member_totals"] as const;
 
+const registrationDefaultView = "identity_registration_default";
 const runtimePublicReadOnlyViews = [
   ["platform_branding", "public_branding"],
   ["user_app_settings", "public_user_app_settings"],
@@ -4229,6 +4230,11 @@ async function assertActiveRuntimeWhitelist(
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
   }
+  if (await tableExists(client, context.schema, registrationDefaultView))
+    await assertFeatureViewPrivileges(client, context, registrationDefaultView, [
+      context.runtimeRole,
+      context.adminControlRole,
+    ]);
   if (await tableExists(client, context.schema, adminCliPlaygroundView)) {
     await assertFeatureViewPrivileges(client, context, adminCliPlaygroundView, [
       context.runtimeRole,
@@ -5114,6 +5120,7 @@ async function grantAdminControlAccess(
     "admin_user_app_run_origins",
     "admin_run_archived_threads",
     "admin_run_model_call_failures",
+    registrationDefaultView,
   ])
     if (await tableExists(client, context.schema, view))
       await client.query(`GRANT SELECT ON ${schema}.${view} TO ${control}`);
@@ -5222,6 +5229,9 @@ async function grantAdminControlAccess(
         ALTER POLICY platform_skill_operators_initialize_policy ON ${schema}.platform_skill_operators TO ${runtime};
         GRANT SELECT,INSERT ON ${schema}.platform_skill_operators TO ${runtime}`);
     }
+    if (await tableExists(client, context.schema, registrationDefaultView))
+      await client.query(`ALTER VIEW ${schema}.${registrationDefaultView} OWNER TO ${quoteIdentifier(context.migratorRole)};
+        GRANT SELECT ON ${schema}.${registrationDefaultView} TO ${runtime}`);
     const namespaceState = await client.query<{ present: boolean }>(
       `SELECT EXISTS (
          SELECT 1 FROM pg_policies

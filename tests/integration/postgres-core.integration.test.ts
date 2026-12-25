@@ -11970,7 +11970,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         baseURL: "https://workspace.example.invalid",
         secret: "synthetic-better-auth-secret-for-mailbox-test",
         configuration: {
-          ...emptyIdentityConfiguration(),
+          ...emptyIdentityConfiguration(true),
           emailVerificationEnabled: true,
           emailFromAddress: "no-reply@example.invalid",
           smtpHost: "smtp.example.invalid",
@@ -12085,7 +12085,7 @@ describe("PostgreSQL Runtime 模型与模式快照", () => {
         baseURL: origin,
         secret: "synthetic-better-auth-oidc-mailbox-secret",
         configuration: {
-          ...emptyIdentityConfiguration(),
+          ...emptyIdentityConfiguration(true),
           registrationEnabled: true,
           emailVerificationEnabled: false,
           customOidc: {

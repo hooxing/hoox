@@ -398,6 +398,8 @@ describe("P3 后台用户端设置与导航收敛", () => {
     expect(container.querySelector('input[placeholder="填写身份源 Client ID"]')).not.toBeNull();
     act(() => showSettings?.click());
     act(() => enableToggle?.click());
+    await settle();
+    expect(container.textContent).toContain("新员工首次用公司账号登录需要打开开放注册");
 
     const issuerInput = container.querySelector<HTMLInputElement>(
       'input[placeholder="https://sso.company.cn"]',

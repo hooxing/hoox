@@ -31,6 +31,8 @@ export interface PersistedIdentityConfiguration {
 
 export interface IdentityConfigurationRepository {
   read(secret: string, actorUserId?: string): Promise<PersistedIdentityConfiguration | undefined>;
+  /** 后台从未保存过身份设置时「开放注册」是否开启：全新安装为否，升级前已在使用的部署为是。 */
+  registrationEnabledByDefault(): Promise<boolean>;
   save(input: {
     readonly actorUserId: string;
     readonly expectedVersionToken: number;
@@ -97,6 +99,19 @@ export class PgIdentityConfigurationRepository implements IdentityConfigurationR
       );
     } catch (error) {
       throw mapPersistenceError(error, "读取身份配置");
+    }
+  }
+
+  async registrationEnabledByDefault(): Promise<boolean> {
+    try {
+      const result = await this.pool.query<{ readonly registration_default_enabled: boolean }>(
+        "SELECT registration_default_enabled FROM identity_registration_default",
+      );
+      const row = result.rows[0];
+      if (row === undefined) throw new Error("INSTALLATION_STATE_MISSING");
+      return row.registration_default_enabled;
+    } catch (error) {
+      throw mapPersistenceError(error, "读取开放注册默认值");
     }
   }
 

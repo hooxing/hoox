@@ -108,7 +108,11 @@ const phonePattern = /^\+[1-9][0-9]{7,14}$/u;
 const encryptionSalt = Buffer.from("hoox-identity-config-v1", "utf8");
 const encryptionInfo = Buffer.from("provider-secrets", "utf8");
 
-export function emptyIdentityConfiguration(): IdentityConfiguration {
+/**
+ * 没有保存过身份设置时使用的配置。
+ * @param registrationEnabled 由部署决定：全新安装关闭，升级前已在使用的部署保持开放。
+ */
+export function emptyIdentityConfiguration(registrationEnabled: boolean): IdentityConfiguration {
   return Object.freeze({
     versionToken: 0,
     emailPasswordEnabled: true,
@@ -116,7 +120,7 @@ export function emptyIdentityConfiguration(): IdentityConfiguration {
     smtpPort: 465,
     smtpSecure: true,
     smtpPasswordConfigured: false,
-    registrationEnabled: true,
+    registrationEnabled,
     phoneEnabled: false,
     smsWebhookSecretConfigured: false,
     providers: Object.freeze({
@@ -131,7 +135,8 @@ export function emptyIdentityConfiguration(): IdentityConfiguration {
 export function hydrateIdentityConfiguration(
   stored: Partial<Omit<IdentityConfiguration, "updatedAt" | "updatedBy">>,
 ): Omit<IdentityConfiguration, "updatedAt" | "updatedBy"> {
-  const defaults = emptyIdentityConfiguration();
+  // 已保存的设置总带该字段；缺省只来自早期记录，沿用当时的开放默认。
+  const defaults = emptyIdentityConfiguration(true);
   return Object.freeze({
     ...defaults,
     ...stored,
@@ -667,14 +672,14 @@ export function createEmbeddedBetterAuthOptions(input: {
     socialProviders.google = {
       clientId: configuration.providers.google.clientId,
       clientSecret: googleSecret,
-      disableImplicitSignUp: !configuration.registrationEnabled,
+      disableSignUp: !configuration.registrationEnabled,
     };
   }
   if (githubSecret !== undefined) {
     socialProviders.github = {
       clientId: configuration.providers.github.clientId,
       clientSecret: githubSecret,
-      disableImplicitSignUp: !configuration.registrationEnabled,
+      disableSignUp: !configuration.registrationEnabled,
     };
   }
   if (wechatSecret !== undefined) {
@@ -683,7 +688,7 @@ export function createEmbeddedBetterAuthOptions(input: {
       clientSecret: wechatSecret,
       platformType: "WebsiteApp",
       lang: "cn",
-      disableImplicitSignUp: !configuration.registrationEnabled,
+      disableSignUp: !configuration.registrationEnabled,
     };
   }
   const plugins: BetterAuthPlugin[] = [];
@@ -697,6 +702,7 @@ export function createEmbeddedBetterAuthOptions(input: {
     plugins.push(
       emailOTP({
         sendVerificationOTP,
+        disableSignUp: !configuration.registrationEnabled,
         overrideDefaultEmailVerification: true,
         otpLength: 6,
         expiresIn: 600,
@@ -717,7 +723,7 @@ export function createEmbeddedBetterAuthOptions(input: {
       tokenUrl: "https://graph.qq.com/oauth2.0/token",
       scopes: ["get_user_info"],
       pkce: false,
-      disableImplicitSignUp: !configuration.registrationEnabled,
+      disableSignUp: !configuration.registrationEnabled,
       getToken: ({ code, redirectURI }) =>
         qqToken({ clientId, clientSecret: qqSecret, code, redirectURI }),
       getUserInfo: (tokens) => qqUserInfo(clientId, tokens),

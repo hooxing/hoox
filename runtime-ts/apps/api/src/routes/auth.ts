@@ -133,7 +133,16 @@ export function registerAuthRoutes(
           preValidation: async (request) => requireJsonContentType(request),
           schema: { body: RegisterAccountRequestSchema, response: accountSessionResponses },
         },
-        async (request) => success(request, await localAccounts.register(request.body)),
+        async (request) => {
+          // 这条接口与网页注册遵守同一开关：关闭开放注册或停用内置登录时都不能建号。
+          const configuration = await dependencies.embeddedIdentity?.publicConfiguration();
+          if (
+            configuration !== undefined &&
+            (!configuration.registrationEnabled || builtinLoginDisabled(configuration))
+          )
+            throw new ApiFailure("forbidden");
+          return success(request, await localAccounts.register(request.body));
+        },
       );
 
       app.post<{ Body: LoginAccountRequest }>(

@@ -31,6 +31,9 @@ export function InstallationProgress({
       <div>
         <strong>{t("firstRunConnect")}</strong>
         <p>{t("adminCreatedFinishSetup")}</p>
+        <p>
+          <Link to="/identity?setup=1">{t("signUpClosedByDefault")}</Link>
+        </p>
         <nav aria-label={t("setupSteps")}>
           <span>{t("stepAdminCreated")}</span>
           {" · "}

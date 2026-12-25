@@ -88,26 +88,25 @@ export function describeProviderFailure(errorMessage: string, apiKey?: string): 
 
 function categorize({ status, codes, text }: ParsedProviderError): ModelCallFailureCategory {
   const has = (known: ReadonlySet<string>) => codes.some((code) => known.has(code.toLowerCase()));
+  // 网关可能用 5xx 或 429 包装上游的明确拒绝，这些错误码优先于状态码。
   if (has(QUOTA_CODES) || status === 402) return "quota_exhausted";
+  if (has(CONTENT_CODES)) return "request_rejected";
+  if (codes.some((code) => code.toLowerCase() === "invalid_api_key")) return "invalid_credentials";
   if (status === 401) return "invalid_credentials";
   if (status === 403) {
     if (BALANCE_TEXT.test(text)) return "quota_exhausted";
-    return has(CONTENT_CODES) || MODERATION_TEXT.test(text)
-      ? "request_rejected"
-      : "invalid_credentials";
+    return MODERATION_TEXT.test(text) ? "request_rejected" : "invalid_credentials";
   }
   if (status === 429) {
     return BALANCE_TEXT.test(text) || (QUOTA_TEXT.test(text) && !TRANSIENT_TEXT.test(text))
       ? "quota_exhausted"
       : "rate_limited";
   }
-  if (status === 408 || status === 504 || status === 524) return "timeout";
-  if (status !== undefined && REJECTED_STATUSES.has(status)) {
-    if (ACCOUNT_TEMPLATE_TEXT.test(text)) return "quota_exhausted";
-    return has(CREDENTIAL_CODES) ? "invalid_credentials" : "request_rejected";
-  }
-  if (status !== undefined) return "provider_unavailable";
   if (ACCOUNT_TEMPLATE_TEXT.test(text)) return "quota_exhausted";
+  if (status === 408 || status === 504 || status === 524) return "timeout";
+  if (status !== undefined && REJECTED_STATUSES.has(status))
+    return has(CREDENTIAL_CODES) ? "invalid_credentials" : "request_rejected";
+  if (status !== undefined) return "provider_unavailable";
   if (has(CREDENTIAL_CODES)) return "invalid_credentials";
   if (has(REJECTED_CODES)) return "request_rejected";
   if (codes.some((code) => /^(?:rate_limit|too_many_requests|resource_exhausted)/iu.test(code)))

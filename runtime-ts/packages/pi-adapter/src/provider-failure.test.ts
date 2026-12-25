@@ -47,6 +47,13 @@ describe("模型供应商失败归类", () => {
     ],
     ["内容过滤", "Provider finish_reason: content_filter", "request_rejected"],
     ["403 审核", body(403, { message: "Your input was flagged" }), "request_rejected"],
+    [
+      "503 包装的密钥无效",
+      body(503, { code: "invalid_api_key", message: "Invalid API key" }),
+      "invalid_credentials",
+    ],
+    ["500 包装的余额不足", body(500, { message: "Insufficient balance" }), "quota_exhausted"],
+    ["502 包装的内容过滤", body(502, { code: "content_filter", message: "x" }), "request_rejected"],
   ])("%s 不重试", (_name, message, category) => {
     expect(describeProviderFailure(message)).toMatchObject({ category, retryable: false });
   });
@@ -66,6 +73,11 @@ describe("模型供应商失败归类", () => {
     ["每分钟额度", body(429, { message: "每分钟额度已用完，请稍后再试" }), "rate_limited"],
     ["过载", '{"type":"error","error":{"type":"overloaded_error"}}', "provider_unavailable"],
     ["5xx 正文含 401", body(500, { message: "upstream returned 401" }), "provider_unavailable"],
+    [
+      "503 服务不可用",
+      body(503, { code: "service_unavailable", message: "Temporarily unavailable" }),
+      "provider_unavailable",
+    ],
     ["未知 4xx", "418 status code (no body)", "provider_unavailable"],
     ["连接错误", "Connection error.", "provider_unavailable"],
     ["流中断", "Stream ended without finish_reason", "provider_unavailable"],

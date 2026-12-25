@@ -2698,6 +2698,7 @@ export const zhCN = {
   open: "打开",
   defaultModel: "默认模型",
   succeededFailedCounts: "{1} 次成功 · {2} 次失败",
+  topModelFailureCounts: "失败 {1} 次，其中{2} {3} 次",
   userAppSettingsUnrecognized: "后台控制服务返回了无法识别的用户端设置。",
   agentUsedByUserAppSwitch:
     "该 Agent 正被自带用户端使用，请先在「用户端设置」更换绑定或关闭用户端。",

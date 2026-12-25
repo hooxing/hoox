@@ -22,6 +22,7 @@ import {
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import { isSecretLikeProviderKey } from "./model-config-helpers.js";
 import { ModelConfigWorkspace } from "./model-config-workspace.js";
+import { MODEL_FAILURE_LABELS } from "./model-failure-labels.js";
 import {
   AgentMetricsDashboard,
   ControlDataUnavailable,
@@ -160,10 +161,10 @@ function Overview({
     style: "percent",
     maximumFractionDigits: 1,
   });
-  const { succeeded24h, failed24h } = stats.runs;
+  const { succeeded24h, failed24h, topModelFailure24h } = stats.runs;
   const completed24h = succeeded24h + failed24h;
   const { inputTokens, outputTokens } = stats.modelUsage24h;
-  const cards = [
+  const cards: readonly (readonly [string, string, string, (string | undefined)?])[] = [
     [
       t("totalUsers"),
       numberFormat.format(stats.users.total),
@@ -178,6 +179,14 @@ function Overview({
       t("successRate24h"),
       completed24h > 0 ? percentFormat.format(succeeded24h / completed24h) : "—",
       t("succeededFailedCounts", numberFormat.format(succeeded24h), numberFormat.format(failed24h)),
+      failed24h > 0 && topModelFailure24h !== undefined
+        ? t(
+            "topModelFailureCounts",
+            numberFormat.format(failed24h),
+            t(MODEL_FAILURE_LABELS[topModelFailure24h.category]),
+            numberFormat.format(topModelFailure24h.count),
+          )
+        : undefined,
     ],
     [
       t("totalTokens24h"),
@@ -203,11 +212,12 @@ function Overview({
   return (
     <>
       <section className="statistics-grid platform-statistics" aria-label={t("runStatistics")}>
-        {cards.map(([label, count, note]) => (
+        {cards.map(([label, count, note, detail]) => (
           <article key={label}>
             <span>{label}</span>
             <strong>{count}</strong>
             <small>{note}</small>
+            {detail === undefined ? null : <small>{detail}</small>}
           </article>
         ))}
       </section>

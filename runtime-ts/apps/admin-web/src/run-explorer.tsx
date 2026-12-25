@@ -45,6 +45,7 @@ import {
   type IntegrationTenantDto,
   integrationApi,
 } from "./integration-api.js";
+import { MODEL_FAILURE_LABELS } from "./model-failure-labels.js";
 import { PlatformDate } from "./platform-page.js";
 import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import {
@@ -551,15 +552,6 @@ function extractRunError(
 
   return undefined;
 }
-
-const MODEL_FAILURE_LABELS = {
-  quota_exhausted: "modelFailureQuota",
-  invalid_credentials: "modelFailureCredentials",
-  rate_limited: "modelFailureRateLimited",
-  provider_unavailable: "modelFailureProvider",
-  timeout: "modelFailureTimeout",
-  request_rejected: "modelFailureRejected",
-} as const;
 
 /** 历史运行没有这份记录，此时不显示，不写“未知原因”。 */
 function modelFailureText(detail: RunDetailDto | undefined, t: AdminTranslate): string | undefined {

@@ -6,6 +6,10 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const STUB_REPLY = "Hoox self-host check: the model reply reached the user app.";
+// 用户消息带此标记时分两段回复，中间停顿，用来判断代理是否攒住了流式事件。
+export const STREAM_MARKER = "stream-check";
+export const STREAM_PARTS = ["第一段：流式回复已经开始。", "第二段：流式回复到此结束。"];
+export const STREAM_PAUSE_MS = 8_000;
 
 const port = Number.parseInt(process.env.STUB_MODEL_PORT ?? "8443", 10);
 const usage = { prompt_tokens: 16, completion_tokens: 12, total_tokens: 28 };
@@ -60,9 +64,18 @@ function start() {
           return;
         }
         response.writeHead(200, { "Content-Type": "text/event-stream" });
-        response.write(chunk(model, { role: "assistant", content: STUB_REPLY }));
-        response.write(chunk(model, {}, "stop", { usage }));
-        response.end("data: [DONE]\n\n");
+        const finish = (content) => {
+          response.write(chunk(model, content));
+          response.write(chunk(model, {}, "stop", { usage }));
+          response.end("data: [DONE]\n\n");
+        };
+        const prompt = body.messages?.findLast((message) => message.role === "user");
+        if (!JSON.stringify(prompt ?? "").includes(STREAM_MARKER)) {
+          finish({ role: "assistant", content: STUB_REPLY });
+          return;
+        }
+        response.write(chunk(model, { role: "assistant", content: STREAM_PARTS[0] }));
+        setTimeout(() => finish({ content: STREAM_PARTS[1] }), STREAM_PAUSE_MS);
       });
     },
   );

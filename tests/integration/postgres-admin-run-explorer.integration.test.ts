@@ -2480,6 +2480,74 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     }
   });
 
+  it("运营指标只给出 24 小时失败运行里次数最多的有记录原因，按最后一次 Attempt 计一次", async () => {
+    const statistics = new PgAdminControlRepository(control, {} as never, "unused");
+    // [运行, 状态, 距今, 来源, 各次 Attempt 记录的原因（null 为没有记录，按先后顺序）]
+    const cases = [
+      ["quota_1", "failed", "1 hour", "normal", ["timeout", "quota_exhausted"]],
+      ["quota_2", "failed", "2 hours", "api", ["quota_exhausted"]],
+      ["limited", "failed", "1 hour", "normal", ["rate_limited"]],
+      // 更早的 Attempt 有记录、最后一次没有：不算任何一类。
+      ["stale_1", "failed", "1 hour", "normal", ["timeout", null]],
+      ["stale_2", "failed", "1 hour", "normal", ["timeout", null]],
+      ["stale_3", "failed", "1 hour", "normal", ["timeout", null]],
+      ["recovered", "succeeded", "1 hour", "normal", ["timeout", null]],
+      ["expired", "failed", "25 hours", "normal", ["timeout"]],
+      ["trial", "failed", "1 hour", "playground", ["timeout"]],
+    ] as const;
+    const client = await administrator.connect();
+    try {
+      expect((await statistics.read("user_viewer")).runs).not.toHaveProperty("topModelFailure24h");
+      await client.query("BEGIN");
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query("SET LOCAL session_replication_role = replica");
+      for (const [name, status, age, origin, categories] of cases) {
+        const runId = `top_failure_${name}`;
+        await client.query(
+          `INSERT INTO runs(tenant_id,id,thread_id,status,origin,created_at,updated_at)
+           VALUES('tenant_a',$1,'thread_1',$2,$3,now()-$4::interval,now()-$4::interval)`,
+          [runId, status, origin, age],
+        );
+        for (const [index, category] of categories.entries()) {
+          const attemptId = `${runId}_${index}`;
+          await client.query(
+            `INSERT INTO execution_attempts(
+               tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,
+               created_at,updated_at,finished_at
+             ) VALUES('tenant_a',$1,$2,'thread_1','workspace_1',$2,'failed','finished',
+               now()-$3::interval+make_interval(secs => $4::integer),now(),now())`,
+            [attemptId, runId, age, index],
+          );
+          if (category !== null)
+            await client.query(
+              `INSERT INTO run_model_call_failures(tenant_id,run_id,attempt_id,category)
+               VALUES('tenant_a',$1,$2,$3)`,
+              [runId, attemptId, category],
+            );
+        }
+      }
+      await client.query("COMMIT");
+
+      // 只有类别和次数，各角色相同；没有记录的失败仍计入失败总数。
+      for (const actor of ["user_viewer", "user_admin"]) {
+        const { runs } = await statistics.read(actor);
+        expect(runs.failed24h).toBe(6);
+        expect(runs.topModelFailure24h).toEqual({ category: "quota_exhausted", count: 2 });
+      }
+    } finally {
+      await client.query("ROLLBACK");
+      for (const table of ["run_model_call_failures", "execution_attempts", "runs"])
+        await client.query(
+          `BEGIN;
+           SET LOCAL session_replication_role=replica;
+           DELETE FROM "${schema}".${table}
+            WHERE ${table === "runs" ? "id" : "run_id"} LIKE 'top\\_failure\\_%';
+           COMMIT`,
+        );
+      client.release();
+    }
+  });
+
   it("失败原因随 Attempt 一起删除", async () => {
     const client = await administrator.connect();
     try {

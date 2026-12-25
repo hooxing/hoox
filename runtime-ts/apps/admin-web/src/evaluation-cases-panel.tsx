@@ -1040,7 +1040,6 @@ export function EvaluationCasesPanel({
                               (onOpenRun ? (
                                 <Button
                                   type="link"
-                                  size="small"
                                   className="eval-case-source"
                                   onClick={() => onOpenRun(source.tenantId, source.runId)}
                                 >

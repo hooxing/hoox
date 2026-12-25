@@ -928,6 +928,86 @@ for (const locale of ["zh-CN", "en"] as const) {
     await capture(page, info, "evaluation-sample-matrix", true, locale);
   });
 
+  for (const theme of ["light", "dark"] as const)
+    test(`${locale}: evaluation cases stay readable with long names in ${theme}`, async ({
+      page,
+    }, info) => {
+      const { data } = await mockApi(page, true, theme);
+      const zh = locale === "zh-CN";
+      await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+      const [fixture] = evaluationRedesignFixtures.casesVisible.data.items;
+      if (!fixture || !("content" in fixture)) throw new Error("缺少用例夹具");
+      const names = zh
+        ? [
+            "真实对话 · 华东区门店运营与调度复盘助理 · 12/11 03:30",
+            "真实对话 · 门店助手 · 12/11 09:05",
+          ]
+        : [
+            "Real conversation · Regional store operations and dispatch review assistant · Dec 11 03:30",
+            "Real conversation · Store assistant · Dec 11 09:05",
+          ];
+      const inputs = zh
+        ? [
+            "请把上周各门店的客诉按原因归类，写明每类的数量、负责人和下一步，".repeat(6),
+            "第二家呢？",
+          ]
+        : [
+            "Group last week's store complaints by cause, with counts, owners and next steps. ".repeat(
+              6,
+            ),
+            "What about the second one?",
+          ];
+      const priorTurns = ["run_before_1", "run_before_2", "run_before_3"].map((runId) => ({
+        runId,
+        createdAt: "2026-12-10T19:00:00.000Z",
+        userText: "…",
+        attachmentNames: [],
+      }));
+      data["/v1/admin/control/evaluation-suites/suite_locale/cases"] = {
+        contentAccess: true,
+        contentVersion: 7,
+        items: names.map((name, index) => ({
+          ...fixture,
+          caseId: `eval_case_989e7c6a-ed2e-4d95-acf4-3c6b206bb20${index}`,
+          name,
+          content: {
+            ...fixture.content,
+            inputText: inputs[index],
+            attachments: [],
+            ...(index === 1 ? { priorTurns } : {}),
+          },
+        })),
+      };
+      await page.goto("/admin/evaluations/suite_locale/cases");
+      const fields = page.locator(
+        ".eval-redesign-table tbody tr td:first-child textarea, .eval-redesign-table tbody tr td:first-child input",
+      );
+      await expect(fields).toHaveCount(2);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        // 侧栏收起有动画，等布局稳定再检查溢出。
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+          .toBeLessThanOrEqual(width);
+        await capture(page, info, `evaluation-cases-${theme}-${width}`, false, locale);
+      }
+      for (const field of await fields.all())
+        expect(
+          await field.evaluate(
+            (element) =>
+              element.scrollWidth <= element.clientWidth + 1 &&
+              element.scrollHeight <= element.clientHeight + 1,
+          ),
+        ).toBe(true);
+      await expect(page.locator(".platform-content")).not.toContainText(/eval_case_|run_/);
+      await expect(page.getByText(zh ? "含前文 3 轮" : "Earlier turns included: 3")).toBeVisible();
+      await page
+        .getByRole("button", { name: zh ? "来自真实对话" : "From a real conversation" })
+        .first()
+        .click();
+      await expect(page).toHaveURL(/\/runs\/tenant_fixture\/run_source$/);
+    });
+
   test(`${locale}: evaluation preflight explains a missing reviewer`, async ({ page }, info) => {
     await mockApi(page, true, "light");
     await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
@@ -1628,7 +1708,7 @@ test.describe("Admin language", () => {
             await expect(page.getByRole("heading", { name: suiteName })).toBeVisible();
           if (route === "evaluations/suite_locale/cases")
             await expect(
-              page.getByRole("textbox", { name: "Test case name case_locale" }),
+              page.getByRole("textbox", { name: `Test case name ${caseName}` }),
             ).toHaveValue(caseName);
           if (route === "runs/tenant_locale/run_locale") {
             await expect(page.getByText("模型服务不可用，内部诊断。", { exact: true })).toHaveCount(

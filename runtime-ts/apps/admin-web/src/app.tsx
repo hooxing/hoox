@@ -1056,7 +1056,7 @@ export function SkillConsole({
         <details className="skill-access admin-card" aria-label={t("skillNamespaceAndPublishers")}>
           <summary>{t("namespaceAndPublishers")}</summary>
           <form
-            className="create-form"
+            className="control-form create-form"
             onSubmit={(event) => {
               event.preventDefault();
               void apiClient
@@ -1102,7 +1102,7 @@ export function SkillConsole({
                 </p>
               ))}
               <form
-                className="create-form"
+                className="control-form create-form"
                 onSubmit={(event) => {
                   event.preventDefault();
                   void apiClient

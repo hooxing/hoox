@@ -54,6 +54,7 @@ import {
   PgExecutionPersistence,
   PgExternalToolSnapshotReader,
   PgMemoryIngestionStore,
+  PgModelCallFailures,
   PgModelWireTraceRepository,
   PgRecoveryMetrics,
   PgRunCancellationReader,
@@ -1425,6 +1426,7 @@ async function assembleWorkerRuntime(
     telemetry?.instrumentModelRuntime(modelRuntime, model);
     const modelContext = await createRuntimeModelContextCapability(modelRuntime, model);
     const threadContinuityMetrics = new PgThreadContinuityMetrics(pool);
+    const modelCallFailures = new PgModelCallFailures(pool);
     const runtimeCompaction = new RuntimeCompactionCoordinator(
       {
         ...configuration.threadContext.compaction,
@@ -1809,6 +1811,7 @@ async function assembleWorkerRuntime(
           ),
         }),
         continuityMetrics: threadContinuityMetrics,
+        modelCallFailures,
         ...(runEventDiagnostics === undefined ? {} : { runEventDiagnostics }),
         ...(startupTimingMirror === undefined && workerTelemetry === undefined
           ? {}
@@ -1934,7 +1937,7 @@ async function assembleWorkerRuntime(
         heartbeatBatcher.flushAll();
         await Promise.all([retentionGate?.close(), dispatchWakeListener.close()]);
         await loop.drain();
-        await internalTrajectoryDiagnostics.drain();
+        await Promise.all([internalTrajectoryDiagnostics.drain(), modelCallFailures.drain()]);
         await titleConsumer.close();
       },
       resources: Object.freeze([

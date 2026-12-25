@@ -140,6 +140,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [114, "admin_run_archived_threads"],
   // 新列只经既有受限视图读取；评测角色写入前文的授权与限制策略写在迁移 SQL 内。
   [115, "evaluation_replay_context"],
+  // 失败原因表与视图的策略和授权全部写在迁移 SQL 内。
+  [116, "run_model_call_failures"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

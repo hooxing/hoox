@@ -45,8 +45,9 @@ import type {
   ExternalToolRuntimeSnapshot,
   ExternalToolSnapshotReader,
   ExternalToolTransport,
+  ModelCallFailure,
 } from "@hoox/run-contracts";
-import { ExternalToolSnapshotError } from "@hoox/run-contracts";
+import { ExternalToolSnapshotError, modelCallFailureOf } from "@hoox/run-contracts";
 import type { ThreadActiveHistoryV1 } from "@hoox/run-contracts/thread-history";
 import {
   assertRunSkillSnapshot,
@@ -426,6 +427,10 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       }
       return Object.freeze({ text: userInput.text, images: Object.freeze([...images]) });
     };
+    // 本次 prompt 的终态错误；三者共同决定失败原因与能否重试，成功的模型调用会清除旧值。
+    let assistantError: string | undefined;
+    let providerFailure: ModelCallFailure | undefined;
+    let compactionFailure: ModelCallFailure | undefined;
     const runRuntimeCompaction = async (
       targetInput: Parameters<AgentSessionFactoryPort["create"]>[0],
       compatibility: ReturnType<typeof deriveSafePiSessionCompatibility>,
@@ -444,11 +449,16 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           additionalVisibleTokens,
         );
       };
-      const result =
-        attemptWireTraces === undefined
-          ? await invoke()
-          : await attemptWireTraces.run(wireTraceContext, invoke);
-      return result ?? history;
+      try {
+        const result =
+          attemptWireTraces === undefined
+            ? await invoke()
+            : await attemptWireTraces.run(wireTraceContext, invoke);
+        return result ?? history;
+      } catch (error) {
+        compactionFailure = modelCallFailureOf(error);
+        throw error;
+      }
     };
     const startedToolCalls = new Map<string, string>();
     const ptcParents = new Map<string, string>();
@@ -1191,6 +1201,9 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           throw new ModelContinuationRejectedError("tool_effect_rejected");
         }
       },
+      onProviderSettled: (failure: ModelCallFailure | undefined) => {
+        providerFailure = failure;
+      },
       ...(attemptWireTraces === undefined
         ? {}
         : {
@@ -1464,16 +1477,20 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
       }
       startedToolCalls.set(event.callId, event.name);
     });
-    let providerUnavailable = false;
     const unsubscribeProvider = controller.subscribeInternal((event) => {
       if (event.type !== "message_end" || event.message.role !== "assistant") return;
-      const message = event.message;
-      providerUnavailable =
-        message.stopReason === "error" &&
-        !/(?:^|\b)(?:(?:400|401|402|403|404)\b|invalid_api_key|insufficient_quota|insufficient[_ ]balance|content_filter|content_policy_violation|CONTEXT_TOO_LARGE|MODEL_CONTINUATION_REJECTED|PROVIDER_BINDING_DRIFT|THREAD_CONTEXT_)/iu.test(
-          message.errorMessage ?? "",
-        );
+      assistantError =
+        event.message.stopReason === "error" ? (event.message.errorMessage ?? "") : undefined;
     });
+    const modelCallFailure = () =>
+      assistantError === undefined ? undefined : (compactionFailure ?? providerFailure);
+    const providerUnavailable = () =>
+      assistantError !== undefined &&
+      (modelCallFailure()?.retryable ??
+        // 没有模型调用失败时，错误来自 Runtime 安全点；协议与预算类错误重试不会恢复。
+        !/(?:CONTEXT_TOO_LARGE|MODEL_CONTINUATION_REJECTED|PROVIDER_BINDING_DRIFT|THREAD_CONTEXT_)/u.test(
+          assistantError,
+        ));
     const lastPreference = initialThreadHistory?.messages.findLast(
       (message) =>
         message.role === "user" &&
@@ -1556,7 +1573,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
             return { kind: "interrupted", code: observationRecoveryCode };
           }
           if (historyRebuildFailed) return { kind: "interrupted", code: "INTERNAL" };
-          if (providerUnavailable) return { kind: "interrupted", code: "PROVIDER" };
+          if (providerUnavailable()) return { kind: "interrupted", code: "PROVIDER" };
           if (error instanceof ContextBudgetAdmissionError)
             return { kind: "context_too_large", action: "rebuild_context" };
           throw error;
@@ -1566,7 +1583,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           return { kind: "interrupted", code: observationRecoveryCode };
         }
         if (historyRebuildFailed) return { kind: "interrupted", code: "INTERNAL" };
-        if (providerUnavailable) return { kind: "interrupted", code: "PROVIDER" };
+        if (providerUnavailable()) return { kind: "interrupted", code: "PROVIDER" };
         if (pendingClientTools.length > 0) {
           // 未启用 Thread 历史的 Run 也要带走本 Attempt 最新的 durable 回执，不能只存 Session 启动前的投影。
           const tail =
@@ -1601,6 +1618,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         });
         await controller.steer(prepared.text, prepared.images);
       },
+      modelCallFailure,
       abort: () => controller.abort(),
       drainRejectedToolReceipts: async () => {
         while (rejectedToolReceipts.size > 0) {

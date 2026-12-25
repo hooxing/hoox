@@ -6,6 +6,7 @@ export * from "../pg-agent-control.js";
 export { PgClientToolCallHistoryReader } from "../pg-client-tool-calls.js";
 export * from "../pg-external-tool-snapshot-reader.js";
 export * from "../pg-memory-ingestion.js";
+export * from "../pg-model-call-failures.js";
 export * from "../pg-model-wire-trace.js";
 export * from "../pg-recovery-metrics.js";
 export * from "../pg-run-cancellation.js";

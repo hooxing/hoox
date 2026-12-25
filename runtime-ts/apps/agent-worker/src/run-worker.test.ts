@@ -36,6 +36,7 @@ import type {
   SandboxSessionRef,
   ThreadContinuityMetricsPort,
 } from "./ports.js";
+import { ModelCallFailedError } from "./ports.js";
 import type { RunEventDiagnosticsPort } from "./run-event-diagnostics.js";
 import type { RunPhaseTimingDiagnosticsPort } from "./run-phase-diagnostics.js";
 import type { RunStartupTimingDiagnosticsPort } from "./run-startup-diagnostics.js";
@@ -3211,6 +3212,27 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
       }),
     );
   });
+
+  it.each([
+    { retryable: false, outcome: { outcome: "failed" } },
+    { retryable: true, outcome: { outcome: "interrupted", code: "INTERNAL" } },
+  ])(
+    "建立 Session 时压缩历史失败：retryable=$retryable 决定是否直接失败",
+    async ({ retryable, outcome }) => {
+      const h = harness([new ScriptedAgentSession([])]);
+      vi.spyOn(h.factory, "create").mockRejectedValue(
+        new Error("压缩失败", {
+          cause: new ModelCallFailedError({
+            category: retryable ? "rate_limited" : "quota_exhausted",
+            retryable,
+            httpStatus: 429,
+          }),
+        }),
+      );
+      await expect(h.worker.execute(h.scope)).resolves.toEqual(outcome);
+      expect(h.persistence.record(h.scope).run.status).toBe(retryable ? "running" : "failed");
+    },
+  );
 
   it("waiting 原子提交 checkpoint 与 RolloutProjection，回答后新 Session 用 prompt 启动模型", async () => {
     const projection = {

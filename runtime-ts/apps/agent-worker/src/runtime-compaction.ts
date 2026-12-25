@@ -6,14 +6,17 @@ import { digestCanonical } from "@hoox/domain";
 import {
   buildRuntimeCompactionReplacement,
   decideRuntimeCompaction,
+  describeProviderFailure,
   providerVisibleThreadHistoryTokens,
   serializeRuntimeCompactionSource,
   type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
-import type {
-  ExecutionFence,
-  ThreadContextCompactionCommitPort,
-  ThreadContinuityMetricsPort,
+import {
+  type ExecutionFence,
+  ModelCallFailedError,
+  modelCallFailureOf,
+  type ThreadContextCompactionCommitPort,
+  type ThreadContinuityMetricsPort,
 } from "@hoox/run-contracts";
 import {
   type ThreadActiveHistoryV1,
@@ -435,6 +438,12 @@ export class RuntimeCompactionCoordinator {
           // drain 全部 stream 后只读取最终 assistant 终态。
         }
         const result = await stream.result();
+        if (result.stopReason === "error") {
+          const resolution = await this.modelRuntime.getAuth(this.model).catch(() => undefined);
+          throw new ModelCallFailedError(
+            describeProviderFailure(result.errorMessage ?? "", resolution?.auth.apiKey),
+          );
+        }
         const text = compactionResultText(result.content);
         if (result.stopReason === "stop") return text;
         if (result.stopReason === "length") {
@@ -447,6 +456,8 @@ export class RuntimeCompactionCoordinator {
         throw new Error(`Runtime compactor 未正常停止：${result.stopReason}`);
       } catch (error) {
         if (error instanceof CompactionRequestRejected) throw error;
+        // 余额不足等失败再试也不会成功，不发第二次请求。
+        if (modelCallFailureOf(error)?.retryable === false) throw error;
         lastError = error;
       }
     }

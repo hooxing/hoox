@@ -2894,6 +2894,13 @@ export const en = {
   runExecutionError: "The run didn’t complete",
   executionError: "Execution error",
   copyErrorCode: "Copy error code",
+  modelFailureReason: "Model call failed: {1}",
+  modelFailureQuota: "Out of balance or quota",
+  modelFailureCredentials: "Invalid key or no permission",
+  modelFailureRateLimited: "Rate limited by the provider",
+  modelFailureProvider: "Provider error",
+  modelFailureTimeout: "Provider timed out",
+  modelFailureRejected: "Request rejected by the provider",
   jumpToTraceError: "Jump to the error in the trace ↓",
   fullRunRecord: "Full run record",
   runMetricsPending:

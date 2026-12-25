@@ -16,6 +16,7 @@ import {
   type RunExplorerSummary,
 } from "@hoox/admin-control";
 import type { RunScreeningSummary } from "@hoox/protocol";
+import type { ModelCallFailureCategory } from "@hoox/run-contracts";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { readAttemptEventPayload, readAttemptStatus } from "./attempt-read-status.js";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
@@ -132,6 +133,44 @@ function mapAttempts(value: unknown): readonly RunExplorerAttempt[] {
       });
     }),
   );
+}
+
+interface ModelFailureRow {
+  readonly attempt_id: string;
+  readonly category: ModelCallFailureCategory;
+  readonly http_status: number | null;
+  readonly provider_code: string | null;
+  readonly provider_message: string | null;
+}
+
+/** 调用方须已在同一事务内确认该 Run 对当前操作者可见；错误码与说明由视图按角色裁剪。 */
+async function withModelFailures(
+  client: PoolClient,
+  run: RunExplorerRunRecord,
+): Promise<RunExplorerRunRecord> {
+  const { rows } = await client.query<ModelFailureRow>(
+    `SELECT attempt_id,category,http_status,provider_code,provider_message
+       FROM admin_run_model_call_failures WHERE tenant_id=$1 AND run_id=$2`,
+    [run.tenantId, run.runId],
+  );
+  if (rows.length === 0) return run;
+  const failures = new Map(rows.map((row) => [row.attempt_id, row]));
+  return {
+    ...run,
+    attempts: run.attempts.map((attempt) => {
+      const row = failures.get(attempt.attemptId);
+      if (row === undefined) return attempt;
+      return {
+        ...attempt,
+        modelFailure: {
+          category: row.category,
+          ...(row.http_status === null ? {} : { httpStatus: row.http_status }),
+          ...(row.provider_code === null ? {} : { providerCode: row.provider_code }),
+          ...(row.provider_message === null ? {} : { providerMessage: row.provider_message }),
+        },
+      };
+    }),
+  };
 }
 
 function mapRun(row: DirectoryRow): RunExplorerRunRecord {
@@ -463,7 +502,9 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           [input.tenantId, input.runId],
         );
         const row = result.rows[0];
-        if (row !== undefined && input.inputAuditId !== undefined) {
+        if (row === undefined) return undefined;
+        const run = await withModelFailures(client, mapRun(row));
+        if (input.inputAuditId !== undefined) {
           await client.query(
             `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary,returned_run_count)
              VALUES($1,$2,$3,$4,NULL,'{"type":"run_detail_input"}'::jsonb,1)`,
@@ -477,9 +518,9 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
              FROM admin_run_feedback_content WHERE tenant_id=$1 AND run_id=$2 ORDER BY created_at,user_id`,
             [input.tenantId, input.runId],
           );
-          return { ...mapRun(row), feedback: feedback.rows.map(mapRunFeedback) };
+          return { ...run, feedback: feedback.rows.map(mapRunFeedback) };
         }
-        return row === undefined ? undefined : mapRun(row);
+        return run;
       });
     } catch (error) {
       throw mapPersistenceError(error, "读取 Run 摘要");

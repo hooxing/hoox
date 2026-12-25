@@ -12,7 +12,7 @@ import {
 import { injectRetrievedMemories, type MemoryRetriever } from "@hoox/memory";
 import { type RuntimeAgentEvent, renderPersonalizedUserTurn } from "@hoox/pi-adapter";
 import { scanMilestones } from "@hoox/run-contracts/milestone";
-import { describeErrorForLog } from "@hoox/run-contracts";
+import { describeErrorForLog, modelCallFailureOf } from "@hoox/run-contracts";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import type { ConcurrencyBudget } from "./concurrency-budget.js";
 import { DurableOperationLane } from "./durable-operation-lane.js";
@@ -41,6 +41,8 @@ import type {
   RuntimeOutboxV1,
   SandboxSessionRef,
   SandboxSessionRegistryPort,
+  ModelCallFailure,
+  ModelCallFailurePort,
   StableWorkerErrorCode,
   ThreadContextAppendCommandV1,
   ThreadContextBodyPersistencePort,
@@ -183,6 +185,8 @@ interface WorkerDependencies {
   readonly threadContextBodies: ThreadContextBodyPersistencePort;
   readonly threadSandboxes?: ThreadSandboxSessionLifecyclePort;
   readonly continuityMetrics?: ThreadContinuityMetricsPort;
+  /** 失败原因只给开发者看；写入失败或变慢都不得影响 Run 收尾。 */
+  readonly modelCallFailures?: ModelCallFailurePort;
   /** development 敏感诊断镜像；失败不得改变 durable Run 语义。 */
   readonly runEventDiagnostics?: RunEventDiagnosticsPort;
   /** development 首模前分段耗时诊断；失败不得阻塞模型请求或改变 Run 语义。 */
@@ -325,8 +329,10 @@ export class RunWorker {
       }),
     };
 
+    let attemptResult: RunWorkerResult | undefined;
     try {
-      return await this.#runAttempt(run);
+      attemptResult = await this.#runAttempt(run);
+      return attemptResult;
     } catch (error) {
       // 对外只给稳定错误码；本地停止信号引发的抛出属于预期收口，不记录。
       if (!context.stopped)
@@ -341,8 +347,16 @@ export class RunWorker {
             ...describeErrorForLog(error),
           }),
         );
-      return await this.#failAttempt(run, error instanceof PinnedRunModelUnavailableError);
+      const modelCallFailure = modelCallFailureOf(error);
+      if (modelCallFailure !== undefined) context.modelCallFailure = modelCallFailure;
+      attemptResult = await this.#failAttempt(
+        run,
+        error instanceof PinnedRunModelUnavailableError,
+        modelCallFailure,
+      );
+      return attemptResult;
     } finally {
+      this.#recordModelCallFailure(context, attemptResult);
       for (const release of context.activeToolPermits.values()) release();
       context.activeToolPermits.clear();
       timings.startup?.publish();
@@ -922,8 +936,9 @@ export class RunWorker {
           : [],
       ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
       onExternalToolResultUnknown: () => this.#requireExternalToolReconciliation(run),
-      onTransientProviderFailure: () => {
+      onTransientProviderFailure: (failure) => {
         context.agentFailure = "PROVIDER";
+        if (failure !== undefined) context.modelCallFailure = failure;
         context.adapterRejected = true;
         void run.requestAbort().catch(() => undefined);
       },
@@ -1098,6 +1113,14 @@ export class RunWorker {
       if (postModel) {
         return result(await this.finishStopped(context, postModel, run.sandboxes?.current));
       }
+      const modelCallFailure = session.modelCallFailure?.();
+      if (
+        modelCallFailure !== undefined &&
+        (turn.kind === "interrupted"
+          ? turn.code === "PROVIDER"
+          : context.agentFailure === "PROVIDER")
+      )
+        context.modelCallFailure = modelCallFailure;
       const failed = await this.#settleFailedTurn(run, turn);
       if (failed !== undefined) return result(failed);
       if (
@@ -1421,7 +1444,11 @@ export class RunWorker {
    * 任意阶段抛出后的统一收敛。优先级：外部工具待对账事实 > Sandbox 准备已得出的终态 > 本地停止原因 >
    * Agent 失败码 > 固定模型不可用 > INTERNAL；有 Sandbox 时必须走带清理的恢复路径。
    */
-  async #failAttempt(run: ActiveRun, pinnedModelUnavailable: boolean): Promise<RunWorkerResult> {
+  async #failAttempt(
+    run: ActiveRun,
+    pinnedModelUnavailable: boolean,
+    modelCallFailure?: ModelCallFailure,
+  ): Promise<RunWorkerResult> {
     const { context, cancellation } = run;
     closeEventAcceptance(context);
     await run.events.drained.catch(() => undefined);
@@ -1444,6 +1471,9 @@ export class RunWorker {
         ? await this.interruptAttempt(context, context.agentFailure, [])
         : await this.recoverWithCleanup(context, sandbox, context.agentFailure, cancellation);
     }
+    if (modelCallFailure?.retryable === false) {
+      return await this.finalizeWithCleanup(context, sandbox, "failed", "PROVIDER", cancellation);
+    }
     if (pinnedModelUnavailable) {
       return sandbox === undefined
         ? await this.finalizeWithoutRevision(context, "failed", "PROVIDER")
@@ -1452,6 +1482,38 @@ export class RunWorker {
     return sandbox
       ? await this.recoverWithCleanup(context, sandbox, "INTERNAL", cancellation)
       : await this.interruptAttempt(context, "INTERNAL", []);
+  }
+
+  /** Run 已收尾后才开始写，且不等待：不与收尾事务争锁，也不占用执行槽位。 */
+  #recordModelCallFailure(context: ExecutionContext, result: RunWorkerResult | undefined): void {
+    const failure = context.modelCallFailure;
+    if (
+      failure === undefined ||
+      !(
+        result?.outcome === "failed" ||
+        (result?.outcome === "interrupted" &&
+          (result.code === "PROVIDER" || result.code === "INTERNAL"))
+      )
+    )
+      return;
+    const { tenantId, runId } = context.scope;
+    const { attemptId } = context;
+    console.warn(
+      JSON.stringify({
+        event: "run.model_call_failed",
+        tenantId,
+        runId,
+        attemptId,
+        category: failure.category,
+        retryable: failure.retryable,
+        ...(failure.httpStatus === undefined ? {} : { httpStatus: failure.httpStatus }),
+      }),
+    );
+    void Promise.resolve()
+      .then(() =>
+        this.dependencies.modelCallFailures?.record({ tenantId, runId, attemptId, failure }),
+      )
+      .catch(() => undefined);
   }
 
   private async recordWorkspaceMaterialization(

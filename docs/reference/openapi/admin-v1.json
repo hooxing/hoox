@@ -5846,7 +5846,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9da6fb886353399b"
+                      "$ref": "#/components/schemas/Schema_e9a2b56fe582fc7e"
                     }
                   }
                 }
@@ -5968,7 +5968,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_5226f20e31cb7d68"
+                      "$ref": "#/components/schemas/Schema_83570085c0d45616"
                     }
                   }
                 }
@@ -6548,7 +6548,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_9da6fb886353399b"
+                      "$ref": "#/components/schemas/Schema_e9a2b56fe582fc7e"
                     }
                   }
                 }
@@ -6670,7 +6670,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_5226f20e31cb7d68"
+                      "$ref": "#/components/schemas/Schema_83570085c0d45616"
                     }
                   }
                 }
@@ -15328,6 +15328,76 @@
           }
         }
       },
+      "Schema_ded4b97386fcdeb8": {
+        "additionalProperties": false,
+        "description": "让本次 Attempt 停下的模型调用失败。没有记录时缺省；providerCode 与 providerMessage 仅对可读正文的管理员返回，说明已脱敏限长。",
+        "type": "object",
+        "required": ["category"],
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "const": "quota_exhausted",
+                "type": "string"
+              },
+              {
+                "const": "invalid_credentials",
+                "type": "string"
+              },
+              {
+                "const": "rate_limited",
+                "type": "string"
+              },
+              {
+                "const": "provider_unavailable",
+                "type": "string"
+              },
+              {
+                "const": "timeout",
+                "type": "string"
+              },
+              {
+                "const": "request_rejected",
+                "type": "string"
+              }
+            ]
+          },
+          "httpStatus": {
+            "type": "integer"
+          },
+          "providerCode": {
+            "type": "string"
+          },
+          "providerMessage": {
+            "type": "string"
+          }
+        }
+      },
+      "Schema_568a6b63954d7682": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["attemptId", "status", "stage", "createdAt"],
+        "properties": {
+          "attemptId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "modelFailure": {
+            "$ref": "#/components/schemas/Schema_ded4b97386fcdeb8"
+          }
+        }
+      },
       "Schema_7e727b614e7bd3f4": {
         "additionalProperties": false,
         "type": "object",
@@ -16546,7 +16616,7 @@
           }
         }
       },
-      "Schema_17f9e94357c9416e": {
+      "Schema_113a54ca4f094ee9": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -16684,26 +16754,7 @@
           "attempts": {
             "type": "array",
             "items": {
-              "additionalProperties": false,
-              "type": "object",
-              "required": ["attemptId", "status", "stage", "createdAt"],
-              "properties": {
-                "attemptId": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string"
-                },
-                "stage": {
-                  "type": "string"
-                },
-                "createdAt": {
-                  "type": "string"
-                },
-                "finishedAt": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/Schema_568a6b63954d7682"
             }
           },
           "feedback": {
@@ -16814,13 +16865,13 @@
           }
         }
       },
-      "Schema_9da6fb886353399b": {
+      "Schema_e9a2b56fe582fc7e": {
         "additionalProperties": false,
         "type": "object",
         "required": ["run", "timeline", "contentAccess"],
         "properties": {
           "run": {
-            "$ref": "#/components/schemas/Schema_17f9e94357c9416e"
+            "$ref": "#/components/schemas/Schema_113a54ca4f094ee9"
           },
           "attemptId": {
             "type": "string"
@@ -16849,13 +16900,13 @@
           }
         }
       },
-      "Schema_5226f20e31cb7d68": {
+      "Schema_83570085c0d45616": {
         "additionalProperties": false,
         "type": "object",
         "required": ["run", "timeline", "contentAccess", "auditId"],
         "properties": {
           "run": {
-            "$ref": "#/components/schemas/Schema_17f9e94357c9416e"
+            "$ref": "#/components/schemas/Schema_113a54ca4f094ee9"
           },
           "attemptId": {
             "type": "string"

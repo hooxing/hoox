@@ -1,4 +1,5 @@
 export { describeErrorForLog } from "./error-diagnostic.js";
+export * from "./model-call-failure.js";
 export * from "./ports.js";
 export type { ControlledRolloutProjection } from "./rollout-projection.js";
 export type * from "./runtime-agent-event.js";

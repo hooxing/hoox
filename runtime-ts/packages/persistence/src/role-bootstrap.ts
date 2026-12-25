@@ -1681,6 +1681,8 @@ export async function activeTablePolicy(
   const policy = new Map(runtimeTablePolicy);
   if (await tableExists(client, schema, "user_display_preferences"))
     policy.set("user_display_preferences", new Set(["SELECT", "INSERT"]));
+  if (await tableExists(client, schema, "run_model_call_failures"))
+    policy.set("run_model_call_failures", new Set(["INSERT"]));
   if (await tableExists(client, schema, "scheduler_retention_heartbeats"))
     policy.set("scheduler_retention_heartbeats", new Set(["SELECT"]));
   if (await tableExists(client, schema, "web_tools_configuration"))
@@ -2905,6 +2907,7 @@ async function activeTeamCoordinatorTablePolicy(
     policy.set("scheduler_retention_heartbeats", new Set());
   if (policy.has("web_tools_configuration")) policy.set("web_tools_configuration", new Set());
   policy.delete("better_auth_mailbox_proofs");
+  policy.delete("run_model_call_failures");
   // 展示偏好只归账号本人，协调者不读写。
   policy.delete("user_display_preferences");
   policy.set("team_member_directory", new Set(["SELECT", "INSERT"]));
@@ -3690,6 +3693,7 @@ async function assertAdminControlBoundary(
     "admin_evaluation_settlement_attempt",
     "admin_run_artifacts",
     "admin_run_archived_threads",
+    "admin_run_model_call_failures",
     runScreeningGroupsView,
   ])
     if (await tableExists(client, context.schema, view))
@@ -5109,6 +5113,7 @@ async function grantAdminControlAccess(
     "admin_cli_user_app_runs",
     "admin_user_app_run_origins",
     "admin_run_archived_threads",
+    "admin_run_model_call_failures",
   ])
     if (await tableExists(client, context.schema, view))
       await client.query(`GRANT SELECT ON ${schema}.${view} TO ${control}`);
@@ -6033,6 +6038,8 @@ export async function bootstrapRuntimeAccessOnClient(
          ON TABLE ${schema}.user_personalization_settings TO ${role}`,
     );
   }
+  if (await tableExists(client, context.schema, "run_model_call_failures"))
+    await client.query(`GRANT INSERT ON TABLE ${schema}.run_model_call_failures TO ${role}`);
   if (await tableExists(client, context.schema, "user_display_preferences")) {
     await client.query(
       `GRANT SELECT,INSERT,UPDATE(display_detail) ON TABLE ${schema}.user_display_preferences TO ${role}`,

@@ -2820,7 +2820,7 @@ describe("Fastify API 契约", () => {
     openApps.push(app);
     const url = "/api/auth/get-session";
     for (const method of ["TRACE", "QUERY"] as const) {
-      const response = await app.inject({ method, url });
+      const response = await app.inject({ method: method as "GET", url });
       expect(response.statusCode, method).toBe(404);
     }
     expect(handle).not.toHaveBeenCalled();

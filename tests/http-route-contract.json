@@ -12,79 +12,20 @@
     },
     "runtime-ts/apps/api/src/app.test.ts": {
       "首次管理员入口校验部署令牌，初始化后关闭且普通注册不能提权": [
-        "API GET /v1/auth/admin-principal",
         "API GET /v1/installation",
         "API POST /v1/installation/administrator",
         "API POST /v1/installation/login"
       ],
       "代理 Better Auth 路由并公开启用状态，再交换为 Hoox 会话": ["API GET /v1/auth/config"],
-      "Demo 后台访问探针只接受配置管理员的有效 Hoox 会话": ["API GET /v1/auth/demo-admin-access"],
-      "历史文件云盘默认查询最近六个月，并只为当前个人空间签发下载地址": [
-        "API GET /v1/me/history-files",
-        "API GET /v1/me/history-files/:resourceId/versions/:versionId/download",
-        "API GET /v1/me/history-files/:resourceId/versions/:versionId/preview"
-      ],
-      "只允许显式声明且具备作用域的路由，并拒绝访问 Key 管理接口": [
-        "API GET /v1/threads/:threadId/context",
-        "API GET /v1/threads/:threadId/continuity",
-        "API GET /v1/threads/:threadId/inputs/:receiptId"
-      ],
-      "跨租户、跨 Thread/Run 与猜测 Attempt 均统一为 404": [
-        "API GET /v1/threads/:threadId/runs/:runId/model-wire-traces",
-        "API GET /v1/threads/:threadId/runs/:runId/model-wire-traces/:attemptId/:modelTurn/:transportAttempt/:part/body"
-      ],
-      "内部受保护附件命令端点严格校验证书/UUID 令牌并返回二进制或清理计数": [
-        "API POST /internal/evaluation-attachment-command"
-      ],
-      "内部评测命令拒绝普通会话与过期租约，只返回 Run 状态": [
-        "API POST /internal/evaluation-command"
-      ],
-      "%s时开发注册接口也拒绝建号": ["API POST /v1/auth/register"],
-      "团队文件先复制为个人快照；退出后旧副本保留但不能再次读取团队源文件": [
-        "API POST /v1/me/team-files/import"
-      ],
-      "不是 Agent 管理员时不确认受理；不能切换 Tenant 或使用集成 Key": [
-        "API POST /v1/playground/runs"
-      ],
-      "任务分支复制可见消息并保留约定标题 ($kind, $title)": [
-        "API POST /v1/threads/:threadId/forks"
-      ],
-      "选区引用校验原文件版本并将原文件加入模型附件，客户端文件名不能覆盖权威名称": [
-        "API POST /v1/threads/:threadId/inputs"
-      ],
       "嵌入认证对不支持的方法返回 404": ["API QUERY /api/auth/*", "API TRACE /api/auth/*"]
     },
-    "tests/integration/postgres-core.integration.test.ts": {
-      "历史对话搜索按当前 Membership 隔离标题和本人正文，并返回可定位的字面命中": [
-        "API POST /v1/user-app/threads/search"
-      ],
-      "独立评测 API 拒绝失效账号读取正文、允许操作员取消且校验套件归属": [
-        "Admin DELETE /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId"
-      ],
-      "后台接入只允许平台管理员，跨 Tenant 管理与审计原子提交": [
-        "Admin DELETE /v1/admin/control/integrations/:tenantId/api-keys/:keyId",
-        "Admin DELETE /v1/admin/control/integrations/:tenantId/webhooks/:webhookId",
-        "Admin GET /v1/admin/control/integrations/:tenantId/api-keys",
-        "Admin GET /v1/admin/control/integrations/:tenantId/webhooks",
-        "Admin POST /v1/admin/control/integrations/:tenantId/webhooks/:webhookId/disable"
-      ]
-    },
     "tests/integration/sdk-public-api.integration.test.ts": {
-      "终端用户的对话列表、运行与反馈按个人空间保存": [
-        "API GET /v1/agents",
-        "API POST /v1/threads"
-      ],
       "公开读取 %s 只返回约定的展示字段": [
         "API GET /live",
         "API GET /ready",
         "API GET /v1/public/branding",
         "API GET /v1/public/user-app",
         "API GET /v1/public/user-app/features"
-      ],
-      "个人上传与对话附件返回同一版本的交付信息": [
-        "API GET /v1/resources/:resourceId/versions/:versionId/download",
-        "API GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview"
       ],
       "客户端工具回执校验运行和请求体里的调用归属": [
         "API POST /v1/threads/:threadId/runs/:runId/tool-results"
@@ -97,10 +38,6 @@
         "API GET /v1/threads/:threadId/runs/:runId/artifacts/:artifactId/preview",
         "API POST /v1/threads/:threadId/runs"
       ],
-      "Web 读取真实独立公开开关和绑定，并按实际分页、SSE 信封消费事件": [
-        "API GET /v1/threads/:threadId/runs/:runId/events"
-      ],
-      "SSE 在 %s 撤销后停止投递": ["API GET /v1/threads/:threadId/runs/:runId/events/stream"],
       "文件系统根目录仅列出凭据所属卷的资源，文件只能由所属卷读取": [
         "API POST /v1/resources/uploads",
         "API GET /v1/resource-filesystem",
@@ -112,6 +49,11 @@
       ]
     },
     "tests/integration/postgres-tenant-api.integration.test.ts": {
+      "注册开关保护账号写入，后台身份探针只接受有权限的有效会话": [
+        "API GET /v1/auth/admin-principal",
+        "API GET /v1/auth/demo-admin-access",
+        "API POST /v1/auth/register"
+      ],
       "定时任务列表只含本空间，并拒绝在请求体中引用外空间对话": [
         "API GET /v1/automations",
         "API POST /v1/automations"
@@ -187,200 +129,57 @@
         "API POST /v1/auth/exchange"
       ]
     },
-    "runtime-ts/apps/api/src/routes/team-invitations.test.ts": {
-      "缺配置不排队但仍可访问个人待办，团队关停使用稳定错误": [
-        "API GET /v1/me/team-invitations",
-        "API POST /v1/team-invitations/ignore"
+    "tests/integration/postgres-tenant-api-commands.integration.test.ts": {
+      "Agent 目录隔离各空间发布的私有定义": ["API GET /v1/agents"],
+      "试跑只允许后台操作者在自己的个人空间受理": ["API POST /v1/playground/runs"],
+      "内部评测命令只接受与空间、身份和计划运行匹配的租约": [
+        "API POST /internal/evaluation-command"
       ],
-      "登录后按令牌预览与接受，不使用选中的团队，不回显证明或混淆不存在与过期": [
+      "内部附件命令绑定单独的短期凭据，拒绝时不消费命令": [
+        "API POST /internal/evaluation-attachment-command"
+      ]
+    },
+    "tests/integration/postgres-tenant-api-resources.integration.test.ts": {
+      "个人历史列表和文件交付绑定当前空间，附件预览还绑定所属对话": [
+        "API GET /v1/me/history-files",
+        "API GET /v1/me/history-files/:resourceId/versions/:versionId/download",
+        "API GET /v1/me/history-files/:resourceId/versions/:versionId/preview",
+        "API GET /v1/resources/:resourceId/versions/:versionId/download",
+        "API GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview"
+      ],
+      "团队文件只可由有效成员导入个人空间，拒绝时不新增资源或 Blob": [
+        "API POST /v1/me/team-files/import"
+      ],
+      "邮件邀请只在收件人的待办中出现，预览、接受与忽略均校验收件人": [
+        "API GET /v1/me/team-invitations",
         "API POST /v1/team-invitations/accept",
+        "API POST /v1/team-invitations/ignore",
         "API POST /v1/team-invitations/preview"
       ]
     },
-    "runtime-ts/apps/admin-control-api/src/admin-access-token-isolation.test.ts": {
-      "不能借命令行凭据撤销或列出其他凭据": [
-        "Admin DELETE /v1/admin/control/access-tokens/:tokenId"
+    "tests/integration/postgres-tenant-api-threads.integration.test.ts": {
+      "连续性与上下文只对有权访问对话的身份可见": [
+        "API GET /v1/threads/:threadId/context",
+        "API GET /v1/threads/:threadId/continuity"
       ],
-      "评测设置更新只委托给管理员本人空间内的套件": [
-        "Admin DELETE /v1/admin/control/evaluation-suites/:suiteId",
-        "Admin PATCH /v1/admin/control/evaluation-suites/:suiteId"
+      "提交输入与读取回执：他人被拒且回执表不变，回执标识换成他方同样被拒": [
+        "API POST /v1/threads/:threadId/inputs",
+        "API GET /v1/threads/:threadId/inputs/:receiptId"
       ],
-      "拒绝满权限管理令牌访问同一 listener 上的 Skill 命名空间路由且不回退会话": [
-        "Admin DELETE /v1/admin/control/skill-namespaces/:namespace/publishers/:userId",
-        "Admin GET /v1/admin/control/skill-namespaces",
-        "Admin GET /v1/admin/control/skill-publication-access",
-        "Admin POST /v1/admin/control/skill-namespaces",
-        "Admin POST /v1/admin/control/skill-namespaces/:namespace/publishers"
+      "复制对话：本人可复制，他人被拒，目标团队换成他方被拒且对话与分支记录不变": [
+        "API POST /v1/threads/:threadId/forks"
       ],
-      "拒绝满权限管理令牌访问非白名单控制面与 Agent 生命周期变更路由": [
-        "Admin GET /v1/admin/control/access-tokens",
-        "Admin GET /v1/admin/control/branding",
-        "Admin GET /v1/admin/control/identity",
-        "Admin GET /v1/admin/control/model-providers",
-        "Admin GET /v1/admin/control/runtime-settings",
-        "Admin GET /v1/admin/control/user-app",
-        "Admin POST /v1/admin/control/access-tokens",
-        "Admin POST /v1/admin/control/agent-definitions/:definitionId/deactivate",
-        "Admin POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/revoke",
-        "Admin PUT /v1/admin/control/user-app"
+      "创建对话受空间成员关系和 Key 权限约束": ["API POST /v1/threads"],
+      "检索仅返回本人能访问的对话": ["API POST /v1/user-app/threads/search"],
+      "读取运行事件：本人成功，其它身份得到 404；游标与标识不能跨对话": [
+        "API GET /v1/threads/:threadId/runs/:runId/events"
       ],
-      "允许的 Agent 配置读写按 scope 与创建者角色放行并记录 scope_allowed / scope_denied": [
-        "Admin POST /v1/admin/control/agent-definitions/:definitionId/import"
+      "订阅事件流：本人收到事件，其它身份在流开始前被拒": [
+        "API GET /v1/threads/:threadId/runs/:runId/events/stream"
       ],
-      "现有 CLI 委托不可下载后台验证交付文件": [
-        "Admin GET /v1/admin/control/runs/:tenantId/:runId/artifacts",
-        "Admin GET /v1/admin/control/runs/:tenantId/:runId/artifacts/:artifactId/download"
-      ],
-      "单独授权后允许发布 Skill，每次请求复核角色并记录令牌审计": [
-        "Admin GET /v1/admin/skill-submissions",
-        "Admin POST /v1/admin/control/integrations/:tenantId/api-keys",
-        "Admin POST /v1/admin/control/integrations/:tenantId/api-keys/:keyId/rotate",
-        "Admin POST /v1/admin/control/integrations/:tenantId/webhooks",
-        "Admin POST /v1/admin/control/integrations/:tenantId/webhooks/:webhookId/rotate-secret"
-      ],
-      "拒绝满权限管理令牌访问同一 listener 上的 Skill 发布路由且不回退会话": [
-        "Admin GET /v1/admin/skill-submissions/:submissionId",
-        "Admin POST /v1/admin/skill-submissions",
-        "Admin POST /v1/admin/skill-submissions/:submissionId/publish",
-        "Admin POST /v1/admin/skill-submissions/:submissionId/review",
-        "Admin POST /v1/admin/skill-submissions/:submissionId/revoke",
-        "Admin POST /v1/admin/skill-submissions/:submissionId/submit"
-      ],
-      "CLI 可请求上线发布，后台会话才能确认或变更归属": [
-        "Admin PUT /v1/admin/control/agent-definitions/:definitionId/cli-ownership"
-      ],
-      "%s不能调用": ["Admin POST /v1/admin/control/cli-login/revoke"],
-      "把真实运行加入评测集需要用户端对话授权，且评测集须属于本空间": [
-        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/import-cases",
-        "Admin POST /v1/admin/control/evaluations/import-sources/drafts"
-      ],
-      "模型委托凭据只能创建无密钥草稿，旧凭据无新增权限": [
-        "Admin POST /v1/admin/control/model-providers/cli-drafts",
-        "Admin PUT /v1/admin/control/model-providers/current"
-      ]
-    },
-    "tests/integration/postgres-cli.integration.test.ts": {
-      "后台探针 %s 只返回服务状态和时间": ["Admin GET /live", "Admin GET /ready"],
-      "只读令牌不能 push，不能访问其他后台接口，创建者失权后立即拒绝": [
-        "Admin GET /v1/admin/control/access",
-        "Admin GET /v1/admin/control/agent-definitions"
-      ],
-      "既有后台授权实时复核：viewer 不可写，禁用和失去角色的创建者不可读写": [
-        "Admin GET /v1/admin/control/agent-definitions/:definitionId/revisions"
-      ],
-      "审计明确表示作用域通过，不把领域授权拒绝记作请求获准": [
-        "Admin GET /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/export"
-      ],
-      "错误 audience、过期 JWT 和公开 API Key 不能用作后台凭据": [
-        "Admin POST /v1/admin/control/agent-definitions/import"
-      ],
-      "真实停用用户入口撤销其令牌并立即使账号身份失效": [
-        "Admin POST /v1/admin/control/users/:userId/status"
-      ]
-    },
-    "runtime-ts/apps/admin-control-api/src/app.test.ts": {
-      "指标路由需要后台身份并转发窗口与来源筛选": ["Admin GET /v1/admin/control/agent-metrics"],
-      "审计读取受认证保护并限制返回条数": ["Admin GET /v1/admin/control/audits"],
-      "配置专用 Admin Access Token 不得读取独立评测或取消批次": [
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/cases/:caseId/attachments/:copyId/content",
-        "Admin GET /v1/admin/control/evaluations/import-sources/access",
-        "Admin GET /v1/admin/control/evaluations/import-sources/threads/:tenantId/:threadId/turns",
-        "Admin POST /v1/admin/control/evaluations/import-sources/preview"
-      ],
-      "受认证保护地返回 Pi Provider，并支持自定义 Provider 按模型名查询": [
-        "Admin GET /v1/admin/control/model-catalog/models",
-        "Admin GET /v1/admin/control/model-catalog/providers",
-        "Admin POST /v1/admin/control/model-providers/discover"
-      ],
-      "模型用量路由需要后台身份，转发模型筛选并返回缓存读写": [
-        "Admin GET /v1/admin/control/model-usage"
-      ],
-      "控制面总览遇到 PostgreSQL 语句超时返回可重试的 503": [
-        "Admin GET /v1/admin/control/overview"
-      ],
-      "拒绝非管理员及限定 Agent 作用域的令牌，角色 %s": [
-        "Admin GET /v1/admin/control/runtime-config/export",
-        "Admin POST /v1/admin/control/runtime-config/import",
-        "Admin POST /v1/admin/control/runtime-config/preview"
-      ],
-      "沙箱接口保护身份、严格校验策略且不回显写入密钥": [
-        "Admin GET /v1/admin/control/sandbox",
-        "Admin POST /v1/admin/control/sandbox/profiles/:providerKey/:revision/probe",
-        "Admin PUT /v1/admin/control/sandbox/profiles",
-        "Admin PUT /v1/admin/control/sandbox/routing"
-      ],
-      "用户端功能设置对操作员开放，保存验证代数、完整开关和仅布尔的发信状态": [
-        "Admin GET /v1/admin/control/user-app/features",
-        "Admin PUT /v1/admin/control/user-app/features"
-      ],
-      "团队创建者搜索验证参数、禁止 Agent 令牌并返回专用账号投影": [
-        "Admin GET /v1/admin/control/user-app/features/team-creators"
-      ],
-      "用户目录和状态治理只使用认证管理员身份且不返回凭据材料": [
-        "Admin GET /v1/admin/control/users"
-      ],
-      "网页配置仅管理员可读写，连接测试返回脱敏真实上游错误且不保存密钥": [
-        "Admin GET /v1/admin/control/web-tools",
-        "Admin POST /v1/admin/control/web-tools/test",
-        "Admin PUT /v1/admin/control/web-tools"
-      ],
-      "提交导入文件必须带合法幂等键，缺失或非法时在缓冲前返回 400 且不写入": [
-        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/cases/import"
-      ],
-      "独立来源搜索未认证返回 401，无效查询返回 400": [
-        "Admin POST /v1/admin/control/evaluations/import-sources/runs"
-      ],
-      "品牌配置要求管理身份，严格校验字段并转发保存；拒绝权限与冲突映射": [
-        "Admin PUT /v1/admin/control/branding"
-      ],
-      "读取和更新身份配置时不回显 Provider 与 SMTP Secret": [
-        "Admin PUT /v1/admin/control/identity"
-      ],
-      "记忆保存直接返回当前配置且不调用探测，托管凭据=%s": [
-        "Admin PUT /v1/admin/control/memory-providers/current"
-      ],
-      "PTC 保存仍拒绝%s": ["Admin PUT /v1/admin/control/runtime-settings/current"]
-    },
-    "tests/integration/postgres-evaluation-thread-import.integration.test.ts": {
-      "审计固定列表与历史名称的读取集合；降权拒绝重放快照和助手回复": [
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/matrix"
-      ]
-    },
-    "runtime-ts/apps/admin-control-api/src/external-tool-routes.test.ts": {
-      "拒绝未认证、缺少幂等键和不严格的凭据写入，映射领域失败而不回显原始错误": [
-        "Admin GET /v1/admin/control/external-tools"
-      ],
-      "页面的八个端点使用原有方法、路径与响应信封，凭据只写": [
-        "Admin POST /v1/admin/control/external-tools/batches/:batchId/revoke",
-        "Admin POST /v1/admin/control/external-tools/http/preview",
-        "Admin POST /v1/admin/control/external-tools/mcp-drafts/:draftId/probe",
-        "Admin POST /v1/admin/control/external-tools/mcp-drafts/:draftId/publish",
-        "Admin PUT /v1/admin/control/external-tools/mcp-drafts/:draftId",
-        "Admin PUT /v1/admin/control/external-tools/mcp-drafts/:draftId/credential"
-      ],
-      "命令行只创建无凭据草稿并返回后台填写地址": [
-        "Admin POST /v1/admin/control/external-tools/mcp-drafts"
-      ]
-    },
-    "runtime-ts/apps/admin-control-api/src/integration-routes.test.ts": {
-      "管理员可以读取空间目录，未认证请求不触达仓储": [
-        "Admin GET /v1/admin/control/integrations/tenants"
-      ]
-    },
-    "runtime-ts/apps/admin-control-api/src/run-screening-routes.test.ts": {
-      "后台筛查校验会话、幂等键，设置响应只返回凭据配置状态": [
-        "Admin GET /v1/admin/control/run-screenings/:tenantId/trends",
-        "Admin PUT /v1/admin/control/run-screenings/settings"
-      ],
-      "跨空间接口校验条数类型与确认凭证，命令行凭据无法访问平台配置与跨空间批次": [
-        "Admin GET /v1/admin/control/run-screenings/groups",
-        "Admin GET /v1/admin/control/run-screenings/groups/:groupId",
-        "Admin GET /v1/admin/control/run-screenings/groups/:groupId/results",
-        "Admin GET /v1/admin/control/run-screenings/settings",
-        "Admin POST /v1/admin/control/run-screenings/groups",
-        "Admin POST /v1/admin/control/run-screenings/groups/:groupId/cancel",
-        "Admin POST /v1/admin/control/run-screenings/groups/preview"
+      "模型诊断索引与正文仅对所属运行的授权身份可见": [
+        "API GET /v1/threads/:threadId/runs/:runId/model-wire-traces",
+        "API GET /v1/threads/:threadId/runs/:runId/model-wire-traces/:attemptId/:modelTurn/:transportAttempt/:part/body"
       ]
     },
     "tests/integration/postgres-tenant-admin.integration.test.ts": {
@@ -438,7 +237,12 @@
         "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batch-preview",
         "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches",
         "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batches",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/trajectory"
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/trajectory",
+        "Admin PATCH /v1/admin/control/evaluation-suites/:suiteId",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/matrix",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId",
+        "Admin DELETE /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId"
       ],
       "评测导入校验源运行所属空间和内容权限": [
         "Admin GET /v1/admin/control/evaluations/reviewer-models",
@@ -456,6 +260,131 @@
         "Admin POST /v1/admin/control/memory-providers/:providerKey/revisions/:revision/publish",
         "Admin POST /v1/admin/control/model-providers/:providerKey/revisions/:revision/probe",
         "Admin POST /v1/admin/control/model-providers/:providerKey/revisions/:revision/publish"
+      ],
+      "Agent 目录、修订与 YAML 导入导出遵守工作流归属，浏览器管理操作须有后台权限": [
+        "Admin PUT /v1/admin/control/agent-definitions/:definitionId/cli-ownership",
+        "Admin GET /v1/admin/control/agent-definitions",
+        "Admin GET /v1/admin/control/agent-definitions/:definitionId/revisions",
+        "Admin GET /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/export",
+        "Admin POST /v1/admin/control/agent-definitions/import",
+        "Admin POST /v1/admin/control/agent-definitions/:definitionId/import",
+        "Admin POST /v1/admin/control/agent-definitions/:definitionId/deactivate",
+        "Admin POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/revoke"
+      ],
+      "评测文件导入和归档要求内容权限，拒绝时保留评测集及用例": [
+        "Admin DELETE /v1/admin/control/evaluation-suites/:suiteId",
+        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/cases/import"
+      ],
+      "评测来源和附件读取校验运行、对话、评测集与副本的标识组合": [
+        "Admin GET /v1/admin/control/evaluations/import-sources/access",
+        "Admin POST /v1/admin/control/evaluations/import-sources/runs",
+        "Admin GET /v1/admin/control/evaluations/import-sources/threads/:tenantId/:threadId/turns",
+        "Admin POST /v1/admin/control/evaluations/import-sources/preview",
+        "Admin POST /v1/admin/control/evaluations/import-sources/drafts",
+        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/import-cases",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/cases/:caseId/attachments/:copyId/content"
+      ],
+      "验证运行产物按委托空间及运行授权，下载拒绝时不读取对象": [
+        "Admin GET /v1/admin/control/runs/:tenantId/:runId/artifacts",
+        "Admin GET /v1/admin/control/runs/:tenantId/:runId/artifacts/:artifactId/download"
+      ],
+      "平台筛查按目标空间建立批次，工作流不能访问平台分组或借用另一空间的趋势": [
+        "Admin POST /v1/admin/control/run-screenings/groups/preview",
+        "Admin POST /v1/admin/control/run-screenings/groups",
+        "Admin GET /v1/admin/control/run-screenings/groups",
+        "Admin GET /v1/admin/control/run-screenings/groups/:groupId",
+        "Admin GET /v1/admin/control/run-screenings/groups/:groupId/results",
+        "Admin POST /v1/admin/control/run-screenings/groups/:groupId/cancel",
+        "Admin GET /v1/admin/control/run-screenings/settings",
+        "Admin GET /v1/admin/control/run-screenings/:tenantId/trends",
+        "Admin PUT /v1/admin/control/run-screenings/settings"
+      ]
+    },
+    "tests/integration/postgres-tenant-admin-platform.integration.test.ts": {
+      "平台配置按后台权限读写，未授权请求不落库且不触发探测": [
+        "Admin GET /v1/admin/control/agent-metrics",
+        "Admin GET /v1/admin/control/web-tools",
+        "Admin PUT /v1/admin/control/web-tools",
+        "Admin POST /v1/admin/control/web-tools/test",
+        "Admin GET /v1/admin/control/identity",
+        "Admin PUT /v1/admin/control/identity",
+        "Admin GET /v1/admin/control/overview",
+        "Admin GET /v1/admin/control/model-usage",
+        "Admin GET /v1/admin/control/model-providers",
+        "Admin GET /v1/admin/control/model-catalog/providers",
+        "Admin GET /v1/admin/control/model-catalog/models",
+        "Admin POST /v1/admin/control/model-providers/discover",
+        "Admin POST /v1/admin/control/model-providers/cli-drafts",
+        "Admin PUT /v1/admin/control/model-providers/current",
+        "Admin PUT /v1/admin/control/memory-providers/current",
+        "Admin GET /v1/admin/control/user-app",
+        "Admin PUT /v1/admin/control/user-app",
+        "Admin GET /v1/admin/control/user-app/features",
+        "Admin PUT /v1/admin/control/user-app/features",
+        "Admin GET /v1/admin/control/user-app/features/team-creators",
+        "Admin GET /v1/admin/control/branding",
+        "Admin PUT /v1/admin/control/branding",
+        "Admin GET /v1/admin/control/runtime-settings",
+        "Admin GET /v1/admin/control/audits",
+        "Admin GET /v1/admin/control/users",
+        "Admin PUT /v1/admin/control/runtime-settings/current",
+        "Admin POST /v1/admin/control/users/:userId/status"
+      ],
+      "健康探针公开返回运行状态，后台身份探针只向当前操作者返回身份": [
+        "Admin GET /live",
+        "Admin GET /ready",
+        "Admin GET /v1/admin/control/access"
+      ],
+      "外部工具配置须经平台授权，未授权请求不落库且不探测远端": [
+        "Admin GET /v1/admin/control/external-tools",
+        "Admin POST /v1/admin/control/external-tools/mcp-drafts",
+        "Admin PUT /v1/admin/control/external-tools/mcp-drafts/:draftId",
+        "Admin PUT /v1/admin/control/external-tools/mcp-drafts/:draftId/credential",
+        "Admin POST /v1/admin/control/external-tools/mcp-drafts/:draftId/probe",
+        "Admin POST /v1/admin/control/external-tools/mcp-drafts/:draftId/publish",
+        "Admin POST /v1/admin/control/external-tools/batches/:batchId/revoke",
+        "Admin POST /v1/admin/control/external-tools/http/preview"
+      ],
+      "技能命名空间、审核和发布按当前角色授权，撤销发布者资格立即生效": [
+        "Admin GET /v1/admin/skill-submissions",
+        "Admin GET /v1/admin/skill-submissions/:submissionId",
+        "Admin POST /v1/admin/skill-submissions",
+        "Admin POST /v1/admin/skill-submissions/:submissionId/submit",
+        "Admin POST /v1/admin/skill-submissions/:submissionId/review",
+        "Admin POST /v1/admin/skill-submissions/:submissionId/publish",
+        "Admin POST /v1/admin/skill-submissions/:submissionId/revoke",
+        "Admin GET /v1/admin/control/skill-publication-access",
+        "Admin GET /v1/admin/control/skill-namespaces",
+        "Admin POST /v1/admin/control/skill-namespaces",
+        "Admin POST /v1/admin/control/skill-namespaces/:namespace/publishers",
+        "Admin DELETE /v1/admin/control/skill-namespaces/:namespace/publishers/:userId"
+      ],
+      "沙箱设置和运行配置导入导出仅平台管理员可用": [
+        "Admin GET /v1/admin/control/sandbox",
+        "Admin PUT /v1/admin/control/sandbox/profiles",
+        "Admin PUT /v1/admin/control/sandbox/routing",
+        "Admin POST /v1/admin/control/sandbox/profiles/:providerKey/:revision/probe",
+        "Admin GET /v1/admin/control/runtime-config/export",
+        "Admin POST /v1/admin/control/runtime-config/preview",
+        "Admin POST /v1/admin/control/runtime-config/import"
+      ],
+      "命令行凭据只能撤销自身，留存其它可用凭据": ["Admin POST /v1/admin/control/cli-login/revoke"],
+      "访问令牌管理只有平台管理员可变更，撤销立即收回授权": [
+        "Admin GET /v1/admin/control/access-tokens",
+        "Admin POST /v1/admin/control/access-tokens",
+        "Admin DELETE /v1/admin/control/access-tokens/:tokenId"
+      ],
+      "接入凭据和回调的路径资源绑定目标空间，拒绝时保留数据和审计": [
+        "Admin GET /v1/admin/control/integrations/tenants",
+        "Admin GET /v1/admin/control/integrations/:tenantId/api-keys",
+        "Admin POST /v1/admin/control/integrations/:tenantId/api-keys",
+        "Admin POST /v1/admin/control/integrations/:tenantId/api-keys/:keyId/rotate",
+        "Admin DELETE /v1/admin/control/integrations/:tenantId/api-keys/:keyId",
+        "Admin GET /v1/admin/control/integrations/:tenantId/webhooks",
+        "Admin POST /v1/admin/control/integrations/:tenantId/webhooks",
+        "Admin POST /v1/admin/control/integrations/:tenantId/webhooks/:webhookId/rotate-secret",
+        "Admin POST /v1/admin/control/integrations/:tenantId/webhooks/:webhookId/disable",
+        "Admin DELETE /v1/admin/control/integrations/:tenantId/webhooks/:webhookId"
       ]
     }
   },

@@ -1,6 +1,6 @@
 # 嵌入聊天示例
 
-示例把静态页面、React 聊天组件与最小 Node 同源代理放在一个本地服务中。需要 Node 20+、已安装仓库依赖，并先构建组件依赖：
+这是仓库内的同源代理示例，把静态页面、React 聊天组件与最小 Node 代理放在一个本地服务中。在新项目用 npm 安装组件见[聊天组件接入指南](../../docs/reference/chat-embed.md)。本示例使用仓库固定的 Node 与依赖，并先构建工作区包：
 
 ```sh
 cp examples/chat-embed/.env.example examples/chat-embed/.env

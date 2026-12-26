@@ -16,8 +16,8 @@ async function prepareStandaloneExample(): Promise<{ dir: string; cleanup: () =>
   const dir = await mkdtemp(join(tmpdir(), "hoox-api-backend-example-"));
   await cp(join(exampleDir, "main.mjs"), join(dir, "main.mjs"));
   await cp(join(exampleDir, "sales.csv"), join(dir, "sales.csv"));
-  await mkdir(join(dir, "node_modules", "@hoox"), { recursive: true });
-  await symlink(sdkDir, join(dir, "node_modules", "@hoox", "sdk"), "dir");
+  await mkdir(join(dir, "node_modules", "@hooxing"), { recursive: true });
+  await symlink(sdkDir, join(dir, "node_modules", "@hooxing", "sdk"), "dir");
   return {
     dir,
     cleanup: () => rm(dir, { recursive: true, force: true }),

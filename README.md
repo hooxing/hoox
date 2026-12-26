@@ -56,7 +56,7 @@ deploy/selfhost/hoox.sh setup-token
 | **工具与沙箱** | 远程 MCP（Streamable HTTP）发布与版本固定；HTTP 工具运行时 HMAC 签名；任意 OpenAI 兼容模型；E2B / CubeSandbox / 腾讯云 AGS 可插拔沙箱；原生调用 + 实验性 QuickJS WASM 程序化编排（PTC） | [架构概览](docs/architecture/overview.md#工具调用模式与-sandbox) · [配置参考](docs/reference/configuration.md#后台沙箱配置) |
 | **验证与观测** | 在 Agent 详情的「验证」试跑草稿（可模拟工具）或运行评测。共享评测集支持规则和工具参数断言、真实对话导入（含受保护附件副本）、模型评分和多版本对比。可查看指标、成本、反馈与轨迹，按需导出 OpenTelemetry 数据（OTLP/HTTP） | [OTel 配置](docs/reference/configuration.md#worker-opentelemetry-配置) · [项目状态](docs/project-status.md) |
 | **交付：工作台** | 单 Agent 绑定与启停、**白标品牌定制**（产品名/Logo/主色/页脚）、后台五项功能开关（个性化/云盘/定时任务/技能中心/团队）、个人↔团队分支协作与邀请链接/邮件、Better Auth + 自定义 OIDC | [品牌设置](docs/reference/branding.md) · [架构概览](docs/architecture/overview.md#协作与-skill-边界) |
-| **交付：嵌入产品** | 公开 API v1（`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具）、无依赖 TypeScript SDK、React/原生聊天组件 `@hoox/chat-ui`、签名 Webhook（`@hoox/sdk/verify`） | [公开 API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [嵌入组件](docs/reference/chat-embed.md) · [Webhook](docs/reference/webhooks.md) |
+| **交付：嵌入产品** | 公开 API v1（`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具）、无依赖 TypeScript SDK、React/原生聊天组件 `@hooxing/chat-ui`、签名 Webhook（`@hooxing/sdk/verify`） | [公开 API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [嵌入组件](docs/reference/chat-embed.md) · [Webhook](docs/reference/webhooks.md) |
 | **可靠性与隔离** | Run / ExecutionAttempt 分层与租约恢复、幂等键与提交未知语义（`TRANSACTION_OUTCOME_UNKNOWN`）、Workspace / Resource / Artifact 三类文件分离、PostgreSQL `FORCE RLS` 多租户、统一 `tool-router` 边界 | [架构概览](docs/architecture/overview.md#run-执行与恢复) |
 
 ## 与常见方案的定位差异
@@ -99,47 +99,18 @@ corepack pnpm quickstart
 
 ## 最小集成示例
 
-> 注：`@hoox/sdk` 与 `@hoox/chat-ui` 当前随仓库源码构建（暂未发布至 npm）。运行示例前先执行 `corepack pnpm --filter @hoox/chat-ui... build`（会按拓扑一并构建 `@hoox/sdk`）。管理 Agent 配置参见 [hoox 命令行](docs/reference/cli.md)。
+维护者首次发布到 npm 后，按需安装 SDK 或聊天组件；发布前可[从仓库构建 tarball](docs/reference/sdk-typescript.md#构建与发布-npm-包)，装到独立项目试用。
 
-**后端调用（Node.js 20+ / `@hoox/sdk`，完整文件示例见[用自己的后端接入 Hoox](docs/reference/public-api-integration.md)）**：
+**后端调用**：用 Node.js LTS 运行[最小 SDK 示例](examples/npm-consumer/run.mjs)，创建 Run 并流式收取回复。安装、权限和文件示例见[后端接入指南](docs/reference/public-api-integration.md)。
 
-```ts
-import { randomUUID } from "node:crypto";
-import { HooxClient } from "@hoox/sdk";
-
-const client = new HooxClient({
-  baseUrl: process.env.HOOX_API_ORIGIN ?? "http://127.0.0.1:3001",
-  apiKey: process.env.HOOX_API_KEY, // 仅保存在服务端，严禁暴露到浏览器
-  endUser: "Customer:42",
-});
-
-const thread = await client.createThread(
-  { title: "供应商调研", agentDefinitionId: process.env.HOOX_AGENT_ID },
-  { idempotencyKey: `thread-${randomUUID()}` },
-);
-const run = await client.createRun(
-  thread.id,
-  { input: "对比这三个方案并生成 Markdown 备忘录" },
-  { idempotencyKey: `run-${randomUUID()}` },
-);
+```sh
+npm install @hooxing/sdk
 ```
 
-**嵌入业务前端（`@hoox/chat-ui` 通过同源后端代理认证，完整示例见 [`examples/chat-embed/`](examples/chat-embed/README.md)）**：
+**嵌入业务前端**：用 [React 示例](examples/npm-consumer/main.tsx) 挂载聊天组件。API Key 只放在后端，按[嵌入指南](docs/reference/chat-embed.md)设置同源代理。
 
-```tsx
-import { HooxClient } from "@hoox/sdk";
-import { ChatWidget } from "@hoox/chat-ui";
-import "@hoox/ui-theme/theme.css";
-import "@hoox/chat-ui/styles.css";
-
-const client = new HooxClient({ baseUrl: `${location.origin}/hoox` });
-
-<ChatWidget
-  client={client}
-  agentDefinitionId="agent_REPLACE_WITH_PUBLISHED_ID"
-  locale="zh-CN"
-  theme={{ accentColor: "#177654", borderRadius: "12px" }}
-/>;
+```sh
+npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
 ```
 
 ## 架构速览

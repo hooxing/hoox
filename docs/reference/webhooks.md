@@ -65,7 +65,7 @@ function verify(rawBody: Buffer, eventId: string, timestamp: string, header: str
 | 正文 | `{"id":"evt_example","type":"run.succeeded","createdAt":"2026-01-01T00:00:00.000Z","data":{"runId":"run_example","status":"succeeded"}}` |
 | 签名 | `v1=bf1039d0e4342e38fd922a4d47d065da575799b5a320e474727743c6e1e6dff1` |
 
-`@hoox/sdk/verify` 导出的 `verifyWebhookSignature` 与上面的示例算法相同，接收端可直接使用，无需复制实现（说明见 [TypeScript SDK](sdk-typescript.md#接收方验签)）。
+`@hooxing/sdk/verify` 导出的 `verifyWebhookSignature` 与上面的示例算法相同，接收端可直接使用，无需复制实现（说明见 [TypeScript SDK](sdk-typescript.md#接收方验签)）。
 
 ## 投递语义
 

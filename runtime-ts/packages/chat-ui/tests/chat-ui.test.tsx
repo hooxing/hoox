@@ -789,7 +789,79 @@ describe("ChatWidget 交付物、流式分段、附件与错误提示", () => {
     expect(host.textContent).toContain("备注.txt");
   });
 
-  it("对 401/413/422/服务故障给出区分化提示文案，且建立会话后清掉旧报错", async () => {
+  it("清错后保留已有消息、草稿和 Thread，并可继续发送", async () => {
+    const createThread = vi.fn(async () => ({ id: "thread_embed" }));
+    const createRun = vi
+      .fn<(...args: Parameters<HooxClient["createRun"]>) => Promise<{ id: string }>>()
+      .mockResolvedValueOnce({ id: "run_embed" })
+      .mockRejectedValueOnce(new HooxError("未认证", "UNAUTHORIZED", 401))
+      .mockResolvedValueOnce({ id: "run_embed" });
+    const client = {
+      createThread,
+      createRun,
+      streamRunEvents: vi.fn(async function* () {
+        yield runEvent("succeeded", [
+          {
+            eventId: "attempt-1",
+            sequence: 1,
+            kind: "agent_event",
+            type: "message.delta",
+            payload: { delta: "已收到消息" },
+            occurredAt: "",
+          },
+        ]);
+      }),
+      listArtifacts: vi.fn(async () => ({ items: [] })),
+    } as unknown as HooxClient;
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    hosts.push(container);
+    let handle: ReturnType<typeof mountWidget> | undefined;
+    act(() => {
+      handle = mountWidget(container, { client, agentDefinitionId: "agent_demo" });
+    });
+    if (!handle) throw new Error("聊天组件未挂载");
+    const widget = handle;
+    try {
+      await submitMessage(container, "第一条消息");
+      await submitMessage(container, "第二条消息");
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("未认证");
+      const messages = container.querySelector(".hoox-chat-messages");
+      const composer = container.querySelector("form");
+      const draft = container.querySelector("textarea");
+      draft?.focus();
+
+      await act(async () => widget.clearError());
+
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.querySelector(".hoox-chat-messages")).toBe(messages);
+      expect(container.querySelector("form")).toBe(composer);
+      expect(document.activeElement).toBe(draft);
+      expect(messages?.textContent).toContain("第一条消息");
+      expect(messages?.textContent).toContain("已收到消息");
+      expect(draft?.value).toBe("第二条消息");
+
+      await act(async () => {
+        composer?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(createThread).toHaveBeenCalledOnce();
+      expect(createRun).toHaveBeenNthCalledWith(
+        3,
+        "thread_embed",
+        { input: "第二条消息" },
+        expect.any(Object),
+      );
+      expect(createRun.mock.calls[2]?.[2].idempotencyKey).toBe(
+        createRun.mock.calls[1]?.[2].idempotencyKey,
+      );
+      expect(messages?.textContent).toContain("第二条消息");
+    } finally {
+      act(() => widget.unmount());
+    }
+  });
+
+  it("对 401/413/422/服务故障给出区分化提示文案", async () => {
     const previewArtifact = vi
       .fn<HooxClient["previewArtifact"]>()
       .mockRejectedValueOnce(new HooxError("不可预览", "INVALID_STATE", 422));
@@ -840,12 +912,6 @@ describe("ChatWidget 交付物、流式分段、附件与错误提示", () => {
       await submitMessage(container, "未登录发送");
       const msg401 = container.querySelector('[role="alert"]')?.textContent ?? "";
       expect(msg401).toContain("未认证");
-
-      // 成功建立会话后清掉旧报错
-      await act(async () => {
-        handle.clearError();
-      });
-      expect(container.querySelector('[role="alert"]')).toBeNull();
 
       await submitMessage(container, "上传超大文件");
       const msg413 = container.querySelector('[role="alert"]')?.textContent ?? "";

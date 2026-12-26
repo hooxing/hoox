@@ -14,6 +14,7 @@ describe("工具链版本契约", () => {
         "ci.yml",
         "custom-oidc-e2e.yml",
         "nightly-integration.yml",
+        "npm-pack.yml",
       ]),
     );
     expect(input.composeFiles.map((compose) => compose.name)).toEqual(
@@ -159,6 +160,31 @@ describe("工具链版本契约", () => {
         "custom-oidc-e2e.yml 中所有 setup-node 步骤都必须读取 .node-version",
         "custom-oidc-e2e.yml 的 pnpm/action-setup 不得重复硬编码 pnpm 版本",
         "cd-demo.yml 的 pnpm 版本不一致",
+      ]),
+    );
+  });
+
+  it("只有 npm 消费者验证可以在固定工具链之外使用当前 Node.js LTS", () => {
+    const input = readToolchainVersionInputs();
+    const workflows = input.workflows.map((workflow) => {
+      if (workflow.name === "npm-pack.yml") {
+        return { ...workflow, content: workflow.content.replace("lts/*", "current") };
+      }
+      if (workflow.name === "ci.yml") {
+        return {
+          ...workflow,
+          content: workflow.content.replace(
+            "node-version-file: .node-version",
+            "node-version: lts/*",
+          ),
+        };
+      }
+      return workflow;
+    });
+    expect(validateToolchainVersions({ ...input, workflows })).toEqual(
+      expect.arrayContaining([
+        "npm-pack.yml 必须有且只有一个面向 npm 消费者的 Node.js LTS 步骤",
+        "ci.yml 不得重复硬编码 Node.js 版本",
       ]),
     );
   });

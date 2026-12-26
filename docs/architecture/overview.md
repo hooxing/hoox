@@ -179,6 +179,8 @@ tests/               跨包契约、集成与黑盒测试（清单见 tests/inte
 | 基础设施 | `persistence`（PostgreSQL / 迁移 / Outbox / S3 Blob）、`process-runtime`（配置解析 / TLS / 优雅停机）、`identity` |
 | 管理与客户端 | `admin-control`、`sdk`（`@hoox/sdk`）、`chat-ui`（`@hoox/chat-ui`）、`ui-theme`、`cli`（`@hoox/cli`） |
 
+`@hoox` 是工作区内部命名。独立 npm 产物使用 `@hooxing/sdk`、`@hooxing/chat-ui` 和 `@hooxing/hoox-cli`，不依赖私有工作区包。SDK 的浏览器根入口不加载 Node 专用的 `/verify`；浏览器仍经业务同源代理接入公开 API。
+
 ### 强制依赖规则（由 `pnpm deps:check` 与 `pnpm unused-exports:check` 校验）
 
 - 应用只负责装配并依赖共享包；共享包不得依赖应用；应用间禁止互依（唯一例外：`admin-control-api` 装配 `skill-admin-api` 路由模块）。

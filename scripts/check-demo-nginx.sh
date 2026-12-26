@@ -19,7 +19,7 @@ printf -v host_map '%s $host; ' "${hosts[@]}" "$backup"
     "$templates/nginx.conf.template"
   printf '}\n'
 } >"$work/nginx.conf"
-sed -e "s/@@BUCKET@@/agent-runtime-demo/g" -e "s/@@DOMAIN@@/$primary/g" \
+sed -e "s/@@DOMAIN@@/$primary/g" \
   "$templates/nginx-https.conf.template" >"$work/hoox-demo-https.conf"
 printf 'proxy_set_header Authorization "Bearer ci-placeholder";\n' >"$work/hoox-demo-admin-token.conf"
 if grep -Hn '@@' "$work"/*.conf; then

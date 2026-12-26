@@ -64,7 +64,7 @@
 | `api.env`、`admin-control.env` | `DEMO_PUBLIC_ORIGIN` | `https://app.hooxing.cv` |
 | `api.env` | `BETTER_AUTH_TRUSTED_ORIGINS` | `https://hooxing.cv,https://www.hooxing.cv,https://hoox.hooxing.cv,https://app.hooxing.cv,https://admin.hooxing.cv,https://hoox.aisay.cc` |
 
-使用本机 path-style MinIO 时，`S3_PUBLIC_ENDPOINT` 可以使用任一已列出的 Demo HTTPS origin，下载按访问域名签名。使用外部 S3 或 OSS 时，沿用对象存储提供的 `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`、`S3_FORCE_PATH_STYLE` 和桶配置，外部下载地址按配置的对象存储域名签名。
+Demo 使用外部 S3 或 OSS 对象存储，不再运行本机 MinIO 或经 Nginx 转发对象桶路径。各进程沿用对象存储提供的 `S3_ENDPOINT`、`S3_PUBLIC_ENDPOINT`、`S3_FORCE_PATH_STYLE` 和桶配置，下载地址按配置的对象存储域名签名。
 
 切换前，将候选版本的 `deploy/demo/` 放入 `/opt/hoox-demo/releases/domain-preflight/`，将线上 `shared/*.env` 复制到受限的暂存目录，核对上表。使用发布账号运行以下预检。若暂存值有调整，预检通过后备份并更新对应 env 文件。发布工作流安装 Nginx 配置，应用根挂载无需新增环境变量或手工修改 Nginx。
 
@@ -118,7 +118,7 @@ RELEASE_ID=domain-preflight HOOX_DEMO_DOMAIN=hooxing.cv \
 
 - **先迁移再发布**：先执行向前兼容迁移，再灰度基于绿色 CI 提交构建的不可变镜像 digest；禁止在目标主机现场重建镜像。
 - **前向修复优先**：应用涉及敏感列撤权或表结构变更的迁移后，**不得**自动回滚到旧镜像，也不要在生产直接执行破坏性 `db:migrate:down` 或修改 `runtime_schema_migrations`；应保留数据库并发布修复版本。
-- **Demo Worker 交接**：重建 PostgreSQL 和 MinIO 前，先向旧 Worker 发送停止信号，最多等待 20 秒。Worker 停止领取，尝试中断在途执行并释放租约。交接未提交时，新 Worker 等待租约到期后接手。
+- **Demo Worker 交接**：重建 PostgreSQL 前，先向旧 Worker 发送停止信号，最多等待 20 秒。Worker 停止领取，尝试中断在途执行并释放租约。交接未提交时，新 Worker 等待租约到期后接手。
 - **用户端功能开关升级**：升级涉及用户端功能策略时，先阻断后台设置写入，确认旧 API、Scheduler、Worker 已停止接收/领取任务且在途执行已排空或移交新版恢复后，再放行写口；确保 API 与后台的 `API_PUBLIC_ORIGIN`（Demo 为 `DEMO_PUBLIC_ORIGIN`）指向同一可信 HTTPS origin。
 - **评测应用回滚**：回滚前先停止新批次并排空在途调用；若已有模型评审配置或评分事实，保留新数据库 Schema，勿删除事实或关闭 RLS。
 

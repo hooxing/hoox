@@ -12,15 +12,6 @@
 
     client_max_body_size 17m;
 
-    location ^~ /@@BUCKET@@/ {
-        proxy_pass http://127.0.0.1:19000;
-        proxy_set_header Host $hoox_demo_host;
-        proxy_set_header X-Forwarded-Host "";
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_request_buffering off;
-        proxy_buffering off;
-    }
-
     location = /admin {
         if ($hoox_demo_admin_redirect != "") { return 308 $hoox_demo_admin_redirect; }
         if ($hoox_demo_mount != "") { return 404; }

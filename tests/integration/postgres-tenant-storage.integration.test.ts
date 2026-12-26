@@ -11,6 +11,7 @@ import {
   threadId,
   workspaceId,
 } from "@hoox/domain";
+import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
@@ -18,6 +19,7 @@ import { PgRunCompactionSettingsRepository } from "../../runtime-ts/packages/per
 import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
 import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
+import { PgRuntimeRolloutRepository } from "../../runtime-ts/packages/persistence/src/pg-runtime-rollout.js";
 import {
   PgScheduledTaskDueConsumer,
   PgScheduledTaskRepository,
@@ -153,7 +155,8 @@ async function seedQueuedRun(side: typeof tenants.a) {
       idempotency: idempotency(),
     }),
   ).resolves.toMatchObject({ outcome: "created" });
-  const claim = await new PgExecutionPersistence(database.runtime).claim({
+  const execution = new PgExecutionPersistence(database.runtime);
+  const claim = await execution.claim({
     scope: {
       tenantId: scope.tenantId,
       threadId: thread.id,
@@ -165,7 +168,59 @@ async function seedQueuedRun(side: typeof tenants.a) {
     leaseDurationMs: 30_000,
   });
   if (claim.outcome !== "claimed") throw new Error(`未领取运行夹具（${claim.outcome}）`);
-  claimedRuns.set(scope.tenantId, { runId: run.id, attemptId: claim.snapshot.attempt.attemptId });
+  const attempt = claim.snapshot.attempt;
+  claimedRuns.set(scope.tenantId, { runId: run.id, attemptId: attempt.attemptId });
+  const running = {
+    schemaVersion: 1,
+    idempotencyKey: randomUUID(),
+    fence: claim.fence,
+    expectedAttemptVersion: attempt.version,
+    nextAttemptStatus: "running",
+    events: [
+      {
+        schemaVersion: 1,
+        kind: "attempt_state_changed",
+        sequence: attempt.nextEventSequence,
+        payload: { status: "running", stage: "claimed" },
+      },
+    ],
+    outbox: [],
+  } as const;
+  await expect(
+    execution.mutate({ ...running, commandDigest: runtimeMutationDigest(running) }),
+  ).resolves.toMatchObject({ outcome: "applied" });
+  const rollout = new PgRuntimeRolloutRepository(database.runtime);
+  const stream = await rollout.openRootStreamFromClaim({
+    fence: claim.fence,
+    attemptId: attempt.attemptId,
+    compatibility: {
+      modelId: "fixture/runtime",
+      modelCompatibilityHash: sha256Digest("1".repeat(64)),
+      promptPolicyHash: sha256Digest("2".repeat(64)),
+      toolSchemaHash: sha256Digest("3".repeat(64)),
+      skillManifestHash: sha256Digest("4".repeat(64)),
+    },
+  });
+  if (stream.outcome !== "ready") throw new Error(`未打开运行记录夹具（${stream.outcome}）`);
+  const checkpointId = randomUUID();
+  const appended = await rollout.append({
+    context: stream.context,
+    idempotencyKey: randomUUID(),
+    entries: [{ kind: "waiting", body: { checkpointId } }],
+  });
+  const sequence = appended.outcome === "created" ? appended.value[0]?.sequence : undefined;
+  if (sequence === undefined) throw new Error("缺少运行记录夹具的序号");
+  await expect(
+    rollout.writeCheckpoint({
+      context: stream.context,
+      idempotencyKey: randomUUID(),
+      checkpointId,
+      windowStartSequence: sequence,
+      throughSequence: sequence,
+      projection: { turns: [] },
+      replacementHistory: [],
+    }),
+  ).resolves.toMatchObject({ outcome: "created" });
   await new PgRunCompactionSettingsRepository(database.runtime).resolveForRun({
     tenantId: scope.tenantId,
     runId: run.id,
@@ -309,14 +364,22 @@ it.each([
   { table: "execution_attempts", column: "updated_at" },
   { table: "execution_workspace_fences" },
   { table: "memberships", column: "lock_marker" },
+  { table: "mutation_receipts" },
   { table: "run_agent_snapshots" },
   { table: "run_claims", column: "expires_at" },
   { table: "run_compaction_settings_snapshots" },
   { table: "run_dispatch_outbox", column: "next_attempt_at" },
+  { table: "run_events" },
   { table: "run_execution_inputs", column: "answer_text" },
   { table: "run_feedback", column: "rating", deleteGranted: true },
   { table: "run_skill_snapshots" },
   { table: "runs", column: "updated_at" },
+  { table: "runtime_agent_threads" },
+  { table: "runtime_rollout_append_commands" },
+  { table: "runtime_rollout_checkpoint_commands" },
+  { table: "runtime_rollout_checkpoints" },
+  { table: "runtime_rollout_entries" },
+  { table: "runtime_rollout_streams" },
   { table: "scheduled_task_commands" },
   { table: "scheduled_task_occurrences", column: "next_attempt_at" },
   { table: "scheduled_task_revisions" },

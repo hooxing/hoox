@@ -223,6 +223,8 @@ function isAlwaysForbiddenAddress(address: string): boolean {
   if (n === undefined) return true;
   const prefix = (bits: bigint, length: number) => n >> BigInt(128 - length) === bits;
   if (
+    n === 0n ||
+    n === 1n ||
     prefix(0x3fan, 10) ||
     prefix(0x3fbn, 10) ||
     prefix(0x20010000n, 32) ||
@@ -230,18 +232,15 @@ function isAlwaysForbiddenAddress(address: string): boolean {
     n === ipv6Value("fd00:ec2::254")
   )
     return true;
-  if (prefix(0x64ff9b0000000000000000n, 96)) {
-    const embedded = Number(n & 0xffffffffn);
-    const [a, b, c, d] = [
-      embedded >>> 24,
-      (embedded >>> 16) & 255,
-      (embedded >>> 8) & 255,
-      embedded & 255,
-    ];
-    return isHardForbiddenIpv4(a, b, c, d);
-  }
-  if (n >> 32n === 0xffffn) {
-    const embedded = Number(n & 0xffffffffn);
+  // 6to4 的 IPv4 目标紧跟前缀，兼容地址、映射地址与标准 NAT64 则使用末 32 位。
+  const sixToFour = prefix(0x2002n, 16);
+  if (
+    sixToFour ||
+    n >> 32n === 0n ||
+    n >> 32n === 0xffffn ||
+    prefix(0x64ff9b0000000000000000n, 96)
+  ) {
+    const embedded = Number((sixToFour ? n >> 80n : n) & 0xffffffffn);
     return isHardForbiddenIpv4(
       embedded >>> 24,
       (embedded >>> 16) & 255,
@@ -399,7 +398,12 @@ export function createExternalToolAgentTool(
         ) {
           await ports.recordReceipt({ callId, receipt: receipt("failed") });
           return {
-            content: [{ type: "text", text: "此前相同的外部调用可能已执行，请先核实实际状态。" }],
+            content: [
+              {
+                type: "text",
+                text: "上次写入的结果未知，本次任务不会再次发送这笔写入。请先用只读工具核实。若无法核实，请在最终回复中如实说明哪一笔需要用户到业务系统确认。请继续完成其余部分。",
+              },
+            ],
             details: { error: "EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT" },
           };
         }

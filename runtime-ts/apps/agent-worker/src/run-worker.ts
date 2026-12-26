@@ -308,7 +308,7 @@ export class RunWorker {
       ...(interruptedCalls.size
         ? {
             warnInterruptedExternalCall: (version: string, digest: string) =>
-              interruptedCalls.delete(`${version}:${digest}`),
+              interruptedCalls.has(`${version}:${digest}`),
           }
         : {}),
       scope,

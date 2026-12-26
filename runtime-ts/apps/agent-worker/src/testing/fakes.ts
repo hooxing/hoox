@@ -24,7 +24,11 @@ import {
   workspaceRevisionId,
 } from "@hoox/domain";
 import type { ControlledRolloutProjection, RuntimeAgentEvent } from "@hoox/pi-adapter";
-import type { RunAgentSnapshot, RunAgentStopCode } from "@hoox/run-contracts";
+import type {
+  ClaimedExecutionSnapshot,
+  RunAgentSnapshot,
+  RunAgentStopCode,
+} from "@hoox/run-contracts";
 import { FakeSandboxHandle } from "@hoox/sandbox/testing";
 import type { RunSkillSnapshot } from "@hoox/skill";
 import { createWorkspaceManifest } from "@hoox/workspace";
@@ -76,6 +80,7 @@ import type {
 import { fakeAgentSnapshot } from "./agent-snapshot.js";
 
 interface FakeRecord {
+  recovery?: ClaimedExecutionSnapshot["recovery"];
   readonly scope: ExecutionScope;
   readonly tenantKind: "personal" | "team";
   readonly memorySubjectUserId: string;
@@ -261,6 +266,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
     return {
       outcome: "claimed",
       snapshot: {
+        ...(record.recovery && { recovery: record.recovery }),
         agent: record.agent ?? "AGENT_SNAPSHOT_INVALID",
         run: record.run,
         origin: record.origin,

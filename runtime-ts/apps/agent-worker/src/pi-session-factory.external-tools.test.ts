@@ -16,7 +16,7 @@ import {
   type Context,
 } from "@earendil-works/pi-ai";
 import { encodeControlledToolReceipt } from "@hoox/context-policy";
-import { normalizeExternalToolSchema, runId } from "@hoox/domain";
+import { digestCanonical, normalizeExternalToolSchema, runId } from "@hoox/domain";
 import { ExternalToolSnapshotError } from "@hoox/run-contracts";
 import { deriveHttpToolSigningKey, signHttpToolRequest } from "@hoox/tool-router";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -590,6 +590,38 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
       expect(receipts.filter((call) => call.callId === predecessor?.toolCallId)).toHaveLength(1);
     },
   );
+  it.each(["mcp", "http"] as const)("PTC 接手后重复调用 %s 写入仅发送其他参数", async (source) => {
+    const base = version(source, origin);
+    const snapshot = { ...base, tool: { ...base.tool, sideEffect: "write" as const } };
+    const persistence = new FakeExecutionPersistence();
+    const scope = persistence.addSeed(seed("ptc-recovery", [snapshot], [], undefined, "ptc"));
+    persistence.record(scope).recovery = {
+      modelWasStarted: true,
+      continueHistory: false,
+      completedRound: false,
+      externalCalls: [`${snapshot.tool.toolVersionId}:${digestCanonical({ runId: "first" })}`],
+    };
+    const { faux, sessions, receipts } = await pi(reader([snapshot]), "ptc");
+    faux.setResponses([
+      toolCall(
+        "run_code",
+        {
+          code: `for (const runId of ["first", "first", "next"]) await tools.${snapshot.tool.modelToolName}({runId});`,
+        },
+        "program",
+      ),
+      fauxAssistantMessage("完成"),
+    ]);
+    expect(await worker(persistence, sessions).execute(scope)).toEqual({ outcome: "succeeded" });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body.toString()).toContain('"runId":"next"');
+    expect(
+      receipts.filter(
+        ({ receipt }) =>
+          receipt === encodeControlledToolReceipt(snapshot.tool.modelToolName, "failed"),
+      ),
+    ).toHaveLength(2);
+  });
   it("根 Agent 断连后立即撤销仍持久保留 UNKNOWN，且不再发起副作用", async () => {
     disconnect = true;
     let revoked = false;

@@ -11,7 +11,7 @@
 // 8. 模拟回退回未触碰的 MinIO 数据卷，验证全部原始对象与多域名签名下载立即可用。
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -84,7 +84,7 @@ function runCommand(cmd, args, options = {}) {
   return result;
 }
 
-async function waitForHttp(url, expectedCheck, label, attempts = 60) {
+async function waitForHttp(url, expectedCheck, label, attempts = 60, onTimeout) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
@@ -95,6 +95,7 @@ async function waitForHttp(url, expectedCheck, label, attempts = 60) {
     }
     await delay(1_000);
   }
+  onTimeout?.();
   throw new Error(`${label} 未在期限内就绪（${url}）`);
 }
 
@@ -215,6 +216,8 @@ async function runDrill() {
 
   const runSuffix = randomUUID().slice(0, 8);
   const workDir = await mkdtemp(join(tmpdir(), `hoox-s3-drill-${runSuffix}-`));
+  // 容器内非 root 账号（如 SeaweedFS）需要遍历挂载目录读取只读配置文件。
+  await chmod(workDir, 0o755);
   const networkName = `hoox-s3-drill-net-${runSuffix}`;
   const minioVolume = `hoox-s3-drill-minio-${runSuffix}`;
   const seaweedVolume = `hoox-s3-drill-seaweed-${runSuffix}`;
@@ -306,6 +309,7 @@ http {
       }),
       { mode: 0o644 },
     );
+    await chmod(s3JsonPath, 0o644);
 
     console.log("== 2. 启动 MinIO（等价旧镜像）并用 mc 初始化私密桶与两套用户 ==");
     runDocker([
@@ -722,16 +726,25 @@ http {
     }
     startSeaweedContainer(SEAWEED_TEMP_PORT);
     const seaweedTempEndpoint = `http://127.0.0.1:${SEAWEED_TEMP_PORT}`;
-    await waitForHttp(`${seaweedTempEndpoint}/`, (s) => s > 0, "SeaweedFS");
+    await waitForHttp(
+      `${seaweedTempEndpoint}/`,
+      (s) => s > 0,
+      "SeaweedFS",
+      60,
+      () => {
+        runDocker(["ps", "-a", "--filter", `name=${seaweedName}`], { allowFailure: true });
+        runDocker(["logs", "--tail", "80", seaweedName], { allowFailure: true });
+      },
+    );
 
-    // 实测 SeaweedFS 镜像内可用探针命令（为正式 Compose healthcheck 提供实测证据）。
+    // 实测 SeaweedFS 镜像运行账号与可用探针命令（为正式 Compose healthcheck 提供实测证据）。
     const probeCheck = runDocker(
       [
         "exec",
         seaweedName,
         "sh",
         "-c",
-        "for b in curl wget nc weed; do command -v $b >/dev/null 2>&1 && echo $b; done; wget -q -O /dev/null --server-response http://127.0.0.1:8333/status 2>&1 | head -n 2 || true",
+        'id; for b in curl wget nc weed; do command -v $b >/dev/null 2>&1 && echo "bin:$b"; done; wget -q -O /dev/null --server-response http://127.0.0.1:8333/status 2>&1 | head -n 2 || true',
       ],
       { capture: true },
     );

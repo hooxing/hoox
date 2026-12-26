@@ -399,7 +399,12 @@ export function createExternalToolAgentTool(
         ) {
           await ports.recordReceipt({ callId, receipt: receipt("failed") });
           return {
-            content: [{ type: "text", text: "此前相同的外部调用可能已执行，请先核实实际状态。" }],
+            content: [
+              {
+                type: "text",
+                text: "上次写入的结果未知，本次任务不会再次发送这笔写入。请先用只读工具核实。若无法核实，请在最终回复中如实说明哪一笔需要用户到业务系统确认。请继续完成其余部分。",
+              },
+            ],
             details: { error: "EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT" },
           };
         }

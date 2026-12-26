@@ -216,32 +216,35 @@ describe("外部工具运行骨架", () => {
       }),
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
   });
-  it("不确定外部写入的同一参数只提示一次，第二次显式调用照常重新授权", async () => {
+  it("未确认的外部写入返回静态核实提示，仍允许只读核对", async () => {
     const invoke = vi.fn(async () => ({
       body: new TextEncoder().encode("ok"),
       contentType: "text/plain",
     }));
     const authorizeAndConsume = vi.fn(consumePermit);
-    const warnInterruptedExternalCall = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-    const tool = createExternalToolAgentTool(
-      { ...toolVersion, sideEffect: "write" },
-      {
-        getCallContext: () => ({ tenantId: "test", runId: "test", threadId: "test" }),
-        persistStarted: async () => {},
-        recordReceipt: async () => {},
-        requireRecovery: async () => {},
-        authorizeAndConsume,
-        warnInterruptedExternalCall,
-        transport: { invoke },
-      },
-    );
+    const warnInterruptedExternalCall = vi.fn(() => true);
+    const ports = {
+      getCallContext: () => ({ tenantId: "test", runId: "test", threadId: "test" }),
+      persistStarted: async () => {},
+      recordReceipt: async () => {},
+      requireRecovery: async () => {},
+      authorizeAndConsume,
+      warnInterruptedExternalCall,
+      transport: { invoke },
+    };
+    const tool = createExternalToolAgentTool({ ...toolVersion, sideEffect: "write" }, ports);
     const first = await tool.execute("first", { value: "x" });
     expect(first.content).toEqual([
-      { type: "text", text: "此前相同的外部调用可能已执行，请先核实实际状态。" },
+      {
+        type: "text",
+        text: "上次写入的结果未知，本次任务不会再次发送这笔写入。请先用只读工具核实。若无法核实，请在最终回复中如实说明哪一笔需要用户到业务系统确认。请继续完成其余部分。",
+      },
     ]);
     expect(authorizeAndConsume).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
-    await tool.execute("second", { value: "x" });
+    const readOnly = createExternalToolAgentTool(toolVersion, ports);
+    await readOnly.execute("verify", { value: "x" });
+    expect(warnInterruptedExternalCall).toHaveBeenCalledOnce();
     expect(authorizeAndConsume).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledOnce();
   });

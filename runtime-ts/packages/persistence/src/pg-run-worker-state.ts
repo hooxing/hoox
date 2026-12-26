@@ -1009,9 +1009,20 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             digest: string;
             feature_pause_reason: string | null;
             interruption_retry: boolean;
+            external_calls: string[];
             attempt_id: string;
           }>(
+            // 接手后再因功能策略或等待输入而暂停，也要保留截至最近一次中断的未决调用。
             `SELECT projection.version::text,projection.projection,projection.digest,prior.feature_pause_reason,prior.attempt_id,
+                ARRAY(SELECT DISTINCT p.tool_version_id||':'||p.args_digest FROM external_effect_permits p
+                  JOIN execution_attempts a USING(tenant_id,attempt_id)
+                  WHERE p.tenant_id=$1 AND a.run_id=$2 AND p.tool_version_id IS NOT NULL
+                    AND p.run_claim_epoch <= (
+                      SELECT max(c.claim_epoch) FROM run_claims c JOIN execution_attempts interrupted USING(tenant_id,attempt_id)
+                        WHERE interrupted.tenant_id=$1 AND interrupted.run_id=$2
+                          AND interrupted.status IN ('abandoned','recovery_required') AND interrupted.feature_pause_reason IS NULL)
+                    AND p.consumed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM thread_context_entries e
+                      WHERE e.tenant_id=p.tenant_id AND e.attempt_id=p.attempt_id AND e.kind='tool_result' AND e.tool_call_id=p.call_id)) AS external_calls,
                     (prior.status IN ('abandoned','recovery_required') AND prior.feature_pause_reason IS NULL) AS interruption_retry
                FROM rollout_projections projection
                JOIN execution_attempts prior ON prior.tenant_id=projection.tenant_id AND prior.attempt_id=projection.attempt_id
@@ -1147,7 +1158,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             const facts = await client.query<{
               cursor: string | null;
               tools: string[];
-              external_calls: string[];
               completed_round: boolean;
               final_code: StableWorkerErrorCode | null;
               model_was_started: boolean;
@@ -1187,11 +1197,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                   WHERE stream.tenant_id=$1 AND stream.run_id=$2 AND stream.agent_kind='root' AND owner.model_execution_started
                   ORDER BY stream.created_at LIMIT 1) AS compatibility,
                 EXISTS(SELECT 1 FROM runtime_agent_turns WHERE tenant_id=$1 AND attempt_id=$3 AND (status IN ('queued','running') OR error_code='WORKER_SHUTDOWN')) AS child_lost,
-                ARRAY(SELECT DISTINCT p.tool_version_id||':'||p.args_digest FROM external_effect_permits p
-                  JOIN execution_attempts a USING(tenant_id,attempt_id)
-                  WHERE p.tenant_id=$1 AND a.run_id=$2 AND p.tool_version_id IS NOT NULL
-                    AND p.consumed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM thread_context_entries e
-                      WHERE e.tenant_id=p.tenant_id AND e.attempt_id=p.attempt_id AND e.kind='tool_result' AND e.tool_call_id=p.call_id)) AS external_calls,
                 (SELECT body_inline FROM thread_context_entries
                   WHERE tenant_id=$1 AND run_id=$2 AND kind='run_started'
                     AND entry_id=(SELECT latest.attempt_id||'/input-snapshot' FROM thread_context_entries latest WHERE latest.tenant_id=$1 AND latest.run_id=$2 AND latest.entry_id=latest.attempt_id||'/user-message' ORDER BY latest.sequence DESC LIMIT 1)) AS snapshot`,
@@ -1254,11 +1259,18 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               contextThroughSequence = threadHead.context_through_sequence;
             recovery = {
               continueHistory: fact.cursor !== null || notice.length > 0,
-              externalCalls: fact.external_calls,
+              externalCalls: previousProjection.rows[0].external_calls,
               completedRound: fact.completed_round,
               modelWasStarted: fact.model_was_started,
               ...(fact.user_attempt ? { userAttemptId: fact.user_attempt } : {}),
               ...(fact.compatibility ? { compatibility: fact.compatibility } : {}),
+            };
+          } else if (previousProjection.rows[0]?.external_calls.length) {
+            recovery = {
+              continueHistory: false,
+              modelWasStarted: false,
+              completedRound: false,
+              externalCalls: previousProjection.rows[0].external_calls,
             };
           }
           if (clientResume)

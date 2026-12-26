@@ -5,7 +5,8 @@
     "types": ["node", "vitest/globals"],
     "baseUrl": ".",
     "paths": {
-      "@hoox/context-policy": ["runtime-ts/packages/context-policy/src/index.ts"]
+      "@hoox/context-policy": ["runtime-ts/packages/context-policy/src/index.ts"],
+      "@hoox/skill": ["runtime-ts/packages/skill/dist/index.d.ts"]
     }
   },
   "include": [

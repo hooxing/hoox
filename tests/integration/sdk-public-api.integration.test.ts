@@ -58,6 +58,7 @@ import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/p
 import {
   createPostgresPool,
   type Pool,
+  withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
@@ -88,6 +89,7 @@ let origin: string;
 let apiKey: string;
 let otherTenantKey: string;
 let filesystem: PgResourceFilesystemCatalog;
+const filesystemCapabilities = createResourceFilesystemCapabilityCodec({ secret: randomBytes(32) });
 const objectBodies = new Map<string, Uint8Array>();
 const deliveryUrl = "https://objects.example.invalid/test-delivery";
 const unusedBlobOperation = async () => {
@@ -244,7 +246,7 @@ beforeAll(async () => {
         catalog: filesystem,
         threadAttachments: filesystem,
         resolveCloudDownload: (input) => filesystem.resolveCloudDownload(input),
-        capabilities: createResourceFilesystemCapabilityCodec({ secret: randomBytes(32) }),
+        capabilities: filesystemCapabilities,
       },
       createCapability: createApiCreateCapability({
         threadCreation: new PgThreadCreation(runtime),
@@ -506,6 +508,122 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
     }
   });
 
+  it("文件系统根目录仅列出凭据所属卷的资源，文件只能由所属卷读取", async () => {
+    async function upload(key: string, name: string) {
+      const endUser = "Filesystem:Fixture";
+      const client = new HooxClient({ baseUrl: origin, apiKey: key, endUser });
+      const thread = await client.createThread(
+        { title: "文件系统夹具" },
+        { idempotencyKey: randomUUID() },
+      );
+      const bytes = Buffer.from(`合成文件 ${name}`, "utf8");
+      const { resourceId: id, versionId: version } = await client.uploadResource(
+        { name, mediaType: "text/plain", bytes },
+        { idempotencyKey: randomUUID() },
+      );
+      const url = `/v1/resource-filesystem/${id}/${version}/${name}`;
+      const token = filesystemCapabilities.issueHostVolume({ tenantId: tenantId(thread.tenantId) });
+      return { bytes, id, url, token, tenantId: thread.tenantId };
+    }
+    const a = await upload(apiKey, "a.txt");
+    const b = await upload(otherTenantKey, "b.txt");
+    const root = "/v1/resource-filesystem";
+    const call = (token: string, method: string, path: string, depth?: string) =>
+      fetch(origin + path, {
+        method,
+        headers: { authorization: `Bearer ${token}`, ...(depth === undefined ? {} : { depth }) },
+      });
+    for (const [own, foreign] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const list = await call(own.token, "PROPFIND", root, "1");
+      expect(list.status).toBe(207);
+      const xml = await list.text();
+      expect(xml).toContain(own.id);
+      expect(xml).not.toContain(foreign.id);
+      const file = await call(own.token, "GET", own.url);
+      expect(file.status).toBe(200);
+      expect(Buffer.from(await file.arrayBuffer())).toEqual(own.bytes);
+      expect((await call(foreign.token, "GET", own.url)).status).toBe(404);
+      expect((await call(foreign.token, "PROPFIND", own.url, "0")).status).toBe(404);
+      expect((await call(own.token, "PROPFIND", own.url, "0")).status).toBe(207);
+    }
+    expect((await call(a.token, "GET", root)).status).toBe(405);
+    expect((await call(apiKey, "GET", root)).status).toBe(401);
+    expect((await call(apiKey, "PROPFIND", root, "1")).status).toBe(401);
+    for (const path of [root, a.url]) {
+      const options = await call(a.token, "OPTIONS", path);
+      expect(options.status).toBe(204);
+      expect(options.headers.get("allow")).toContain("PROPFIND");
+      expect((await call(apiKey, "OPTIONS", path)).status).toBe(401);
+    }
+
+    const fileTables = [
+      "blob_commits",
+      "blob_incarnations",
+      "blob_lifecycles",
+      "blob_references",
+      "resource_versions",
+      "resources",
+      "thread_attachment_uploads",
+    ] as const;
+    const uploadState = () =>
+      Promise.all(
+        fileTables.map(async (table) => {
+          const { rows } = await admin.query(
+            `SELECT encode(sha256(convert_to(to_jsonb(entry)::text,'UTF8')),'hex') AS digest
+             FROM ${table} AS entry ORDER BY digest`,
+          );
+          return rows;
+        }),
+      );
+    const beforeUpload = await uploadState();
+    const deniedUpload = await fetch(`${origin}/v1/resources/uploads`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${otherTenantKey}`,
+        "hoox-end-user": "Filesystem:Fixture",
+        "x-tenant-id": a.tenantId,
+        "idempotency-key": randomUUID(),
+        "content-type": "application/octet-stream",
+        "x-file-name": "other.txt",
+        "x-file-media-type": "text/plain",
+      },
+      body: "隔离上传回归",
+    });
+    expect(deniedUpload.status).toBe(404);
+    expect((await deniedUpload.json()).error.code).toBe("NOT_FOUND");
+    expect(await uploadState()).toEqual(beforeUpload);
+
+    for (const table of fileTables) {
+      const read = `SELECT tenant_id FROM ${table} WHERE tenant_id=$1`;
+      const own = await withTenantTransaction(runtime, { tenantId: a.tenantId }, (client) =>
+        client.query(read, [a.tenantId]),
+      );
+      expect(own.rowCount, table).toBeGreaterThan(0);
+      await withTenantTransaction(runtime, { tenantId: b.tenantId }, async (client) => {
+        expect((await client.query(read, [b.tenantId])).rowCount, table).toBeGreaterThan(0);
+        expect((await client.query(read, [a.tenantId])).rowCount, table).toBe(0);
+      });
+    }
+    const readResource = () =>
+      admin.query(
+        "SELECT visibility,latest_version_id,updated_at FROM resources WHERE tenant_id=$1 AND id=$2",
+        [a.tenantId, a.id],
+      );
+    const before = (await readResource()).rows;
+    expect(before).toMatchObject([{ visibility: "searchable" }]);
+    const deniedUpdate = await withTenantTransaction(runtime, { tenantId: b.tenantId }, (client) =>
+      client.query(
+        "UPDATE resources SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2",
+        [a.tenantId, a.id],
+      ),
+    );
+    expect(deniedUpdate.rowCount).toBe(0);
+    expect((await readResource()).rows).toEqual(before);
+  });
+
   it("Web 读取真实独立公开开关和绑定，并按实际分页、SSE 信封消费事件", async () => {
     const endUser = "Customer:Web";
     const client = new HooxClient({ baseUrl: origin, apiKey, endUser });
@@ -648,6 +766,69 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
     }
   });
 
+  it("客户端工具回执校验运行和请求体里的调用归属", async () => {
+    async function waitingTool(key: string) {
+      const client = new HooxClient({ baseUrl: origin, apiKey: key, endUser: "Tools:Fixture" });
+      const thread = await client.createThread(
+        { title: "客户端工具回执" },
+        { idempotencyKey: randomUUID() },
+      );
+      const run = await client.createRun(
+        thread.id,
+        { input: "查询工具结果" },
+        { idempotencyKey: randomUUID() },
+      );
+      return { client, thread, run, ...(await waitingRun(thread, run, 0)) };
+    }
+    const a = await waitingTool(apiKey);
+    const b = await waitingTool(otherTenantKey);
+    const snapshots = async () =>
+      (
+        await admin.query(
+          `SELECT tenant_id,call_id,outcome,response_text FROM client_tool_calls
+           WHERE call_id=ANY($1) ORDER BY tenant_id,call_id`,
+          [[a.callId, b.callId]],
+        )
+      ).rows;
+    const result = { callId: a.callId, outcome: "succeeded", result: "工具回执通过" } as const;
+    const before = await snapshots();
+    expect(before).toHaveLength(2);
+    for (const target of [a, b]) {
+      await expect(
+        b.client.submitToolResult(target.thread.id, target.run.id, result),
+      ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+    }
+    expect(await snapshots()).toEqual(before);
+    await expect(a.client.submitToolResult(a.thread.id, a.run.id, result)).resolves.toMatchObject({
+      callId: a.callId,
+      accepted: true,
+    });
+    const after = await snapshots();
+    expect(after).toContainEqual({
+      tenant_id: a.thread.tenantId,
+      call_id: a.callId,
+      outcome: "succeeded",
+      response_text: result.result,
+    });
+    expect(after.find(({ call_id }) => call_id === b.callId)).toEqual(
+      before.find(({ call_id }) => call_id === b.callId),
+    );
+
+    for (const table of ["client_tool_calls", "effect_invocations"] as const) {
+      for (const own of [a, b]) {
+        const { rows } = await withTenantTransaction(
+          runtime,
+          { tenantId: own.thread.tenantId },
+          (client) =>
+            client.query(`SELECT tenant_id,call_id FROM ${table} WHERE call_id=ANY($1)`, [
+              [a.callId, b.callId],
+            ]),
+        );
+        expect(rows, table).toEqual([{ tenant_id: own.thread.tenantId, call_id: own.callId }]);
+      }
+    }
+  });
+
   it.each([false, true])(
     "创建 Thread → 流式 Run → 工具回传 → 完成（断线=%s）",
     async (disconnect) => {
@@ -766,13 +947,32 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
     ).rejects.toMatchObject({ status: 400 });
     for (const outsider of [otherUser, otherTenant]) {
       const ownThread = await newThread(outsider);
+      const readRunState = async () =>
+        (
+          await admin.query(
+            `WITH state AS (
+               SELECT 'run' AS kind,to_jsonb(run) AS body FROM runs run WHERE thread_id=ANY($1)
+               UNION ALL
+               SELECT 'receipt',to_jsonb(receipt) FROM thread_input_receipts receipt WHERE thread_id=ANY($1)
+             )
+             SELECT kind,encode(sha256(convert_to(body::text,'UTF8')),'hex') AS digest
+             FROM state ORDER BY kind,digest`,
+            [[thread.id, ownThread.id]],
+          )
+        ).rows;
+      const before = await readRunState();
+      await expect(outsider.createRun(thread.id, payload, request)).rejects.toMatchObject({
+        status: 404,
+        code: "NOT_FOUND",
+      });
       await expect(outsider.createRun(ownThread.id, payload, request)).rejects.toMatchObject({
         status: 404,
         code: "NOT_FOUND",
       });
+      expect(await readRunState()).toEqual(before);
       expect((await outsider.listThreadRuns(ownThread.id)).items).toEqual([]);
       await expect(outsider.downloadThreadAttachment(thread.id, id, version)).rejects.toMatchObject(
-        { status: 404 },
+        { status: 404, code: "NOT_FOUND" },
       );
     }
     const competingThread = await newThread(client);
@@ -880,12 +1080,24 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
       new TextDecoder().decode(await client.readArtifactContent(thread.id, run.id, artifactId)),
     ).toBe("销量：2");
     for (const outsider of [otherUser, otherTenant]) {
-      await expect(outsider.listArtifacts(thread.id, run.id)).rejects.toMatchObject({
-        status: 404,
-      });
-      await expect(outsider.downloadArtifact(thread.id, run.id, artifactId)).rejects.toMatchObject({
-        status: 404,
-      });
+      for (const read of [
+        () => outsider.listArtifacts(thread.id, run.id),
+        () => outsider.downloadArtifact(thread.id, run.id, artifactId),
+        () => outsider.previewArtifact(thread.id, run.id, artifactId),
+        () => outsider.readArtifactContent(thread.id, run.id, artifactId),
+      ]) {
+        await expect(read()).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+      }
+      const ownThread = await newThread(outsider);
+      const ownRun = await outsider.createRun(
+        ownThread.id,
+        { input: "我的运行" },
+        { idempotencyKey: randomUUID() },
+      );
+      await expect(outsider.listArtifacts(ownThread.id, ownRun.id)).resolves.toEqual({ items: [] });
+      await expect(
+        outsider.previewArtifact(ownThread.id, ownRun.id, artifactId),
+      ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
     }
   } finally {
     await admin.query("UPDATE user_app_feature_settings SET cloud_drive=true");

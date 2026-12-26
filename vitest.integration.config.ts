@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
+      "@hoox/admin-control": fileURLToPath(
+        new URL("./runtime-ts/packages/admin-control/src/index.ts", import.meta.url),
+      ),
       "@hoox/protocol/attachment-facts": fileURLToPath(
         new URL("./runtime-ts/packages/protocol/src/attachment-facts.ts", import.meta.url),
       ),

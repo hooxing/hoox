@@ -179,6 +179,13 @@
       "个人对话改名和归档只写入本人空间": [
         "API PATCH /v1/threads/:threadId",
         "API DELETE /v1/threads/:threadId"
+      ],
+      "嵌入认证的会话读取只识别当前 Cookie，其他 HTTP 方法不会变更会话": [
+        "API DELETE /api/auth/*",
+        "API GET /api/auth/*",
+        "API OPTIONS /api/auth/*",
+        "API PATCH /api/auth/*",
+        "API PUT /api/auth/*"
       ]
     },
     "runtime-ts/apps/api/src/routes/team-invitations.test.ts": {
@@ -328,9 +335,6 @@
       "独立来源搜索未认证返回 401，无效查询返回 400": [
         "Admin POST /v1/admin/control/evaluations/import-sources/runs"
       ],
-      "探测路由只传递已读取 revision，不接受客户端伪造配置": [
-        "Admin POST /v1/admin/control/model-providers/:providerKey/revisions/:revision/probe"
-      ],
       "品牌配置要求管理身份，严格校验字段并转发保存；拒绝权限与冲突映射": [
         "Admin PUT /v1/admin/control/branding"
       ],
@@ -450,24 +454,20 @@
         "Admin GET /v1/admin/control/agent-definitions/:definitionId/cli-publications/:requestId",
         "Admin POST /v1/admin/control/agent-definitions/:definitionId/cli-publications/:requestId",
         "Admin POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/publish"
+      ],
+      "平台模型和记忆配置只允许具备后台权限的账号查询及发布": [
+        "Admin GET /v1/admin/control/memory-providers",
+        "Admin POST /v1/admin/control/memory-providers/:providerKey/revisions/:revision/probe",
+        "Admin POST /v1/admin/control/memory-providers/:providerKey/revisions/:revision/publish",
+        "Admin POST /v1/admin/control/model-providers/:providerKey/revisions/:revision/probe",
+        "Admin POST /v1/admin/control/model-providers/:providerKey/revisions/:revision/publish"
       ]
     }
   },
   "exceptions": {
     "嵌入身份插件统一接管通配符，子操作由 embedded-identity-auth.test.ts 核对": [
-      "API DELETE /api/auth/*",
-      "API GET /api/auth/*",
-      "API OPTIONS /api/auth/*",
-      "API PATCH /api/auth/*",
-      "API PUT /api/auth/*",
       "API QUERY /api/auth/*",
       "API TRACE /api/auth/*"
-    ],
-    "模型与记忆供应商沿用 Admin 应用的配置流程回归": [
-      "Admin GET /v1/admin/control/memory-providers",
-      "Admin POST /v1/admin/control/memory-providers/:providerKey/revisions/:revision/probe",
-      "Admin POST /v1/admin/control/memory-providers/:providerKey/revisions/:revision/publish",
-      "Admin POST /v1/admin/control/model-providers/:providerKey/revisions/:revision/publish"
     ]
   }
 }

@@ -4,6 +4,7 @@ import { SkillCenterService } from "@hoox/skill";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
+import { createEmbeddedIdentityAuthService } from "../../runtime-ts/apps/api/src/embedded-identity-auth.js";
 import { createLocalAccountAuthService } from "../../runtime-ts/apps/api/src/local-account-auth.js";
 import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
@@ -11,6 +12,7 @@ import {
   PgArchiveThreadCommand,
   PgRenamePersonalThreadCommand,
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
+import { PgIdentityConfigurationRepository } from "../../runtime-ts/packages/persistence/src/pg-identity-configuration.js";
 import { PgLocalAccountRepository } from "../../runtime-ts/packages/persistence/src/pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
@@ -38,6 +40,13 @@ beforeAll(async () => {
     repository: new PgLocalAccountRepository(runtime),
     clock: { now: currentTime },
   });
+  const embeddedIdentity = createEmbeddedIdentityAuthService({
+    database: runtime,
+    configurations: new PgIdentityConfigurationRepository(runtime),
+    localAccounts: accounts,
+    baseURL: "http://localhost:3000",
+    secret: randomBytes(32).toString("hex"),
+  });
   app = createApiApp(
     {
       auth: {
@@ -46,6 +55,7 @@ beforeAll(async () => {
       },
       localAccounts: accounts,
       localAccountPasswordRoutes: true,
+      embeddedIdentity,
       repositories: tenants.core,
       apiKeys: new PgApiKeyRepository(runtime),
       runFeedback: new PgRunFeedbackRepository(runtime),
@@ -431,6 +441,49 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
     denied(await request(tokenB, "GET", "/v1/auth/me"), 401);
     expect(success(await request(tokenA, "POST", path))).toEqual({ loggedOut: true });
     denied(await request(tokenA, "GET", "/v1/auth/me"), 401);
+  });
+
+  it("嵌入认证的会话读取只识别当前 Cookie，其他 HTTP 方法不会变更会话", async () => {
+    await database.admin.query(
+      "UPDATE installation_state SET registration_default_enabled=true WHERE singleton",
+    );
+    const origin = "http://localhost:3000";
+    async function signUp(label: string) {
+      const result = await app.inject({
+        method: "POST",
+        url: "/api/auth/sign-up/email",
+        headers: { origin },
+        payload: {
+          email: `${label}@example.invalid`,
+          name: label,
+          password: randomBytes(24).toString("hex"),
+        },
+      });
+      expect(result.statusCode).toBe(200);
+      const cookies = result.cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
+      if (!cookies) throw new Error("嵌入认证缺少会话 Cookie");
+      return { cookie: cookies, id: result.json<{ user: { id: string } }>().user.id };
+    }
+    const a = await signUp("auth-fixture-a");
+    const b = await signUp("auth-fixture-b");
+    const url = "/api/auth/get-session";
+    for (const actor of [a, b]) {
+      const response = await app.inject({ method: "GET", url, headers: { cookie: actor.cookie } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json<{ user: { id: string } }>().user.id).toBe(actor.id);
+    }
+    const anonymous = await app.inject({ method: "GET", url });
+    expect(anonymous.statusCode).toBe(200);
+    expect(anonymous.json()).toBeNull();
+    const sessions = async () =>
+      (await database.admin.query("SELECT id,user_id FROM better_auth_sessions ORDER BY id")).rows;
+    const before = await sessions();
+    expect(before).toHaveLength(2);
+    for (const method of ["DELETE", "OPTIONS", "PATCH", "PUT"] as const) {
+      const response = await app.inject({ method, url, headers: { cookie: b.cookie, origin } });
+      expect(response.statusCode, method).toBe(404);
+    }
+    expect(await sessions()).toEqual(before);
   });
 
   it("展示偏好按认证用户分别读写，集成凭据不可读写", async () => {

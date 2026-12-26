@@ -41,6 +41,7 @@ let accessTokens: PgAdminAccessTokenRepository;
 let workspaces: { a: Workspace; b: Workspace };
 let agents: PgAgentDefinitionRepository;
 let evaluations: PgEvaluationRepository;
+let controlService: AdminControlService;
 
 type Side = typeof tenants.a;
 type RunFixture = Pick<Side, "run" | "thread" | "workspace">;
@@ -98,16 +99,23 @@ beforeAll(async () => {
   const b = await seedWorkspaceAccess(tenants.b);
   workspaces = { a, b };
   const runRepository = new PgAdminRunExplorerRepository(control);
-  const controlRepository = new PgAdminControlRepository(control, {} as never);
-  const screening = new PgRunScreeningRepository(
-    control,
-    new ModelProviderCredentialCipher(randomBytes(32).toString("hex")),
+  const cipher = new ModelProviderCredentialCipher(randomBytes(32).toString("hex"));
+  const controlRepository = new PgAdminControlRepository(control, cipher);
+  controlService = new AdminControlService(
+    controlRepository,
+    controlRepository,
+    {
+      probeModel: async () => undefined,
+      probeMemory: async () => undefined,
+    },
+    [],
   );
+  const screening = new PgRunScreeningRepository(control, cipher);
   app = createAdminControlApiApp({
     auth: createAdminAccessTokenAuthResolver(accessTokens, {
       resolve: async ({ authorization }) => tenants.identities.get(authorization ?? ""),
     }),
-    control: new AdminControlService(controlRepository, {} as never, {} as never, []),
+    control: controlService,
     controlAccess: controlRepository,
     agents,
     independentEvaluations: evaluations,
@@ -802,4 +810,93 @@ it("只有 Agent 配置读取权限的 CLI 凭据无法读取运行，撤销后�
   denied(await request(cli, "GET", runUrl(tenants.a)), 403);
   await expect(accessTokens.revoke(accessToken.id)).resolves.toBe(true);
   denied(await request(cli, "GET", probe), 401);
+});
+
+it("平台模型和记忆配置只允许具备后台权限的账号查询及发布", async () => {
+  const admin = tenants.platformAdmin;
+  const outsider = tenants.b.owner;
+  const unprivileged = tenants.b.member;
+  const context = () => ({
+    actorUserId: admin.user.id,
+    idempotencyKey: randomUUID(),
+    requestDigest: randomBytes(32).toString("hex"),
+  });
+  const memory = await controlService.createMemoryDraft(context(), {
+    providerKey: "fixture_memory",
+    displayName: "测试记忆",
+    providerKind: "mem0",
+    baseUrl: "https://memory.example.invalid/v1",
+    apiSecretRef: "deployment:memory-api",
+    scopeSecretRef: "deployment:memory-scope",
+    requestTimeoutMs: 1000,
+    enabled: true,
+  });
+  const model = await controlService.createModelDraft(context(), {
+    providerKey: "fixture_model",
+    displayName: "测试模型",
+    baseUrl: "https://model.example.invalid/v1",
+    protocol: "openai-completions",
+    defaultModelId: "fixture-model",
+    apiKey: randomBytes(24).toString("hex"),
+    models: [
+      {
+        id: "fixture-model",
+        name: "测试模型",
+        enabled: true,
+        reasoning: false,
+        input: ["text"],
+        contextWindow: 16_384,
+        maxTokens: 2048,
+      },
+    ],
+  });
+  const memoryRoot = "/v1/admin/control/memory-providers";
+  const modelRoot = "/v1/admin/control/model-providers";
+  expect(data(await request(admin, "GET", memoryRoot))).toMatchObject({
+    items: [{ configuration: { providerKey: memory.configuration.providerKey } }],
+  });
+  denied(await request(unprivileged, "GET", memoryRoot), 401);
+
+  const snapshot = async () => {
+    const { rows } = await database.admin.query(
+      `WITH state AS (
+         SELECT 'probe' AS kind,to_jsonb(probe) AS row FROM admin_control_provider_probes probe
+         UNION ALL SELECT 'active',to_jsonb(active) FROM admin_control_active_configs active
+         UNION ALL SELECT 'revision',to_jsonb(revision) FROM admin_control_config_revisions revision
+         UNION ALL SELECT 'command',to_jsonb(command) FROM admin_control_commands command
+         UNION ALL SELECT 'audit',to_jsonb(audit) FROM admin_control_audits audit
+       )
+       SELECT kind,encode(sha256(convert_to(row::text,'UTF8')),'hex') AS digest
+       FROM state ORDER BY kind,digest`,
+    );
+    return rows;
+  };
+  const memoryPath = `${memoryRoot}/${memory.configuration.providerKey}/revisions/${memory.revision}`;
+  const modelPath = `${modelRoot}/${model.configuration.providerKey}/revisions/${model.revision}`;
+  for (const [path, versionToken] of [
+    [memoryPath, memory.versionToken],
+    [modelPath, model.versionToken],
+  ] as const) {
+    const probe = `${path}/probe`;
+    const publish = `${path}/publish`;
+    const probeBody = { expectedVersionToken: versionToken };
+    const beforeProbe = await snapshot();
+    denied(await request(unprivileged, "POST", probe, probeBody), 401);
+    denied(await request(workspaces.b, "POST", probe, probeBody), 403);
+    expect(await snapshot()).toEqual(beforeProbe);
+    const probed = data<{ versionToken: number }>(await request(admin, "POST", probe, probeBody));
+    expect(probed).toMatchObject({ probeStatus: "healthy" });
+
+    const publishBody = { expectedVersionToken: probed.versionToken };
+    const beforePublish = await snapshot();
+    denied(await request(unprivileged, "POST", publish, publishBody), 401);
+    denied(await request(workspaces.b, "POST", publish, publishBody), 403);
+    expect(await snapshot()).toEqual(beforePublish);
+    expect(data(await request(admin, "POST", publish, publishBody))).toMatchObject({
+      status: "active",
+    });
+  }
+  expect(data(await request(outsider, "GET", memoryRoot))).toMatchObject({
+    items: [{ configuration: { providerKey: memory.configuration.providerKey } }],
+  });
 });

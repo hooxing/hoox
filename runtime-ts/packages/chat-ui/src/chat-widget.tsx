@@ -201,6 +201,7 @@ function ChatWidgetView({
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<readonly { readonly id: string; readonly file: File }[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingKeys = useRef<{ thread: string; run: string; uploads: string[] } | undefined>(
     undefined,
   );
@@ -218,6 +219,21 @@ function ChatWidgetView({
   const artifactController = useRef<AbortController | undefined>(undefined);
   const artifactRequest = useRef(0);
   const previousSessionKey = useRef(sessionKey);
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    if (draft.length === 0) {
+      element.style.height = "";
+      return;
+    }
+    element.style.height = "auto";
+    if (element.scrollHeight > 0) {
+      element.style.height = `${element.scrollHeight}px`;
+    } else {
+      element.style.height = "";
+    }
+  }, [draft]);
 
   useEffect(() => {
     if (previousSessionKey.current !== sessionKey) {
@@ -604,6 +620,7 @@ function ChatWidgetView({
       )}
       <form className="hoox-chat-composer" onSubmit={(event) => void submit(event)}>
         <textarea
+          ref={textareaRef}
           value={draft}
           onChange={(event) => {
             setDraft(event.target.value);
@@ -688,6 +705,7 @@ function ChatWidgetView({
           </div>
           <button
             type="submit"
+            className="hoox-chat-send-button"
             disabled={busy || files.length > 20 || (!draft.trim() && files.length === 0)}
           >
             {labels.send}

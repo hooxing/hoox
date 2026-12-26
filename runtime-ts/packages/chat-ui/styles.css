@@ -86,14 +86,20 @@
   border-color: var(--hoox-chat-accent);
 }
 .hoox-chat-composer textarea {
+  display: block;
+  box-sizing: border-box;
   width: 100%;
   min-height: 3.25rem;
-  resize: vertical;
+  max-height: 12rem;
+  overflow-y: auto;
+  resize: none;
+  padding: 0;
   border: 0;
   outline: none;
   color: inherit;
   background: transparent;
   font: inherit;
+  line-height: 1.5;
 }
 .hoox-chat-pending-files {
   display: flex;
@@ -191,12 +197,27 @@
   cursor: pointer;
   transition:
     opacity var(--motion-fast) ease,
+    color var(--motion-fast) ease,
     background-color var(--motion-fast) ease,
     border-color var(--motion-fast) ease;
 }
 .hoox-chat button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+/* 禁用态发送按钮改用中性低饱和底色与足够对比度的文字，保证浅色、深色与自定义主题色下都清晰且可辨识为禁用。 */
+.hoox-chat .hoox-chat-send-button:disabled {
+  opacity: 1;
+  border-color: var(--border-default);
+  background: var(--action-disabled);
+  color: var(--text-secondary);
+}
+@supports (color: color-mix(in srgb, black 50%, white)) {
+  .hoox-chat .hoox-chat-send-button:disabled {
+    border-color: color-mix(in srgb, var(--hoox-chat-text) 22%, var(--hoox-chat-background));
+    background: color-mix(in srgb, var(--hoox-chat-text) 10%, var(--hoox-chat-background));
+    color: color-mix(in srgb, var(--hoox-chat-text) 68%, var(--hoox-chat-background));
+  }
 }
 .hoox-chat .hoox-chat-button-secondary {
   border-color: var(--border-default);

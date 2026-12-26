@@ -9,7 +9,7 @@ Use Node.js LTS. In a new directory, after publication to npm:
 ```sh
 npm init -y
 npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
-npm install -D vite@7.1.7 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
+npm install -D vite@7.3.8 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
 ```
 
 The widget supports React 18.3 and React 19 from 19.1.1 onward. Use the same version of `react` and `react-dom`, with type declarations for that major. To try the example with React 18.3, use `18.3.1` for both runtime packages, `@types/react@18.3.12` and `@types/react-dom@18.3.1`.

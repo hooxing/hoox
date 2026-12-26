@@ -137,11 +137,28 @@ Run 快照只用 `status` 表示任务状态。旧版 `attempt_state_changed` �
 
 ## SSE 事件续连
 
-流响应使用 `text/event-stream`。每个 `run-events` 批次都有 SSE `id`，有事件时格式为 `{attemptId}-{sequence}`，序号取自最后一条事件。连接建立或 Run 快照变化时也可能收到 `items: []`；它复用当前游标，若尚无事件则使用 `{attemptId}-start`（未分配 Attempt 时为 `pending-start`）。`-start` 表示从序号 0 开始读取，不计为已消费的事件。空闲时服务端发送注释心跳，不改变游标。
+流响应使用 `text/event-stream`。每个 `run-events` 批次都有 SSE `id`，有事件时格式为 `{attemptId}-{sequence}`，序号取自最后一条事件。连接建立或 Run 快照变化时也可能收到 `items: []`；它复用当前游标，若尚无事件则使用 `{attemptId}-start`（未分配 Attempt 时为 `pending-start`）。`-start` 表示从序号 0 开始读取，不计为已消费的事件。空闲时服务端发送注释心跳（`: heartbeat`），不改变游标。
 
-断线重连时将最近处理完的批次 ID 放入 `Last-Event-ID`；也可用 `after` 与 `attemptId` 查询参数显式指定游标，两者同时提供时以请求头为准。Attempt 变化时服务端从新 Attempt 起点补读。流会在 Run 结束、等待外部动作或达到单次连接时限时发送不带 `id` 的 `end` 事件；`reason: renew` 表示客户端可带最后游标重新连接。
+断线重连时将最近处理完的批次 ID 放入 `Last-Event-ID`；也可用 `after` 与 `attemptId` 查询参数显式指定游标，两者同时提供时以请求头为准。Attempt 变化时服务端从新 Attempt 起点补读。
+
+流结束时发送不带 `id` 的 `end` 事件，`end.reason` 只有两个值，不存在 `waiting` 等其他取值：
+
+- `settled`：Run 已到达终态（`succeeded`、`failed`、`cancelled`），或进入 `waiting`（含等待客户端工具回传）且当前事件已全部下发。等待客户端工具时收到的也是 `reason: "settled"`；回传 `/tool-results` 后，带最后游标续连同一 Run。
+- `renew`：达到单次连接时限且 Run 仍为 `queued` 或 `running`，客户端应带最后游标重新连接。
 
 当前 Attempt 发出 `attempt_state_changed` 且 `payload.status` 为 `abandoned` 时，如果 Run 仍为 `running` 或 `queued`，客户端可显示“正在恢复”。订阅继续接收后续状态；出现新 `attemptId` 或 Run 到达终态后清除该提示。
+
+一帧 `run-events` 与一帧 `end` 的完整原始 SSE 文本（`data` 实际为单行 JSON）：
+
+```text
+id: attempt_example-12
+event: run-events
+data: {"run":{"id":"run_example","tenantId":"tenant_example","threadId":"thread_example","status":"succeeded","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:05.000Z"},"page":{"attemptId":"attempt_example","items":[{"eventId":"attempt_example-12","sequence":12,"kind":"agent_event","type":"message.delta","payload":{"type":"message.delta","delta":"已完成汇总。"},"occurredAt":"2026-01-01T00:00:04.500Z"}],"hasMore":false}}
+
+event: end
+data: {"reason":"settled"}
+
+```
 
 ```sh
 # 首次订阅
@@ -158,7 +175,32 @@ curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
 
 ## Run 事件类型参考
 
-分页事件（`/events`）与 SSE `run-events` 批次中的 `items[]` 统一返回 `{ eventId, sequence, type, kind, payload, occurredAt }`。**面向终端用户时只直接展示 `message.delta`；`thinking.delta` 应默认忽略或折叠展示，不得混入回复正文；多轮工具调用会在每段正文结束发出 `message.completed`，在下一段 `message.delta` 前插入段落分隔（如 `\n\n`）。**
+分页事件（`/events`）与 SSE `run-events` 批次中的 `items[]` 统一返回 `{ eventId, sequence, type, kind, payload, occurredAt }`。**面向终端用户时只直接展示 `message.delta`；`thinking.delta` 应默认忽略或折叠展示，不得混入回复正文。**模型在调用工具前输出的进度句子也会通过 `message.delta` 下发（`milestone.recorded` 只是同一句子的结构化提取，不要再拼入正文）。每段回复结束后会发出 `message.completed`；不要在收到 `message.completed` 时立即追加 `\n\n`，而是标记待分段，等到下一段非空 `message.delta` 到来时按已有换行补足到 `\n\n`，避免末尾多出空行或段间出现连续空行：
+
+```ts
+let reply = "";
+let needsParagraphBreak = false;
+
+for (const item of page.items) {
+  if (
+    item.type === "message.delta" &&
+    typeof item.payload.delta === "string" &&
+    item.payload.delta.length > 0
+  ) {
+    const delta = item.payload.delta;
+    if (needsParagraphBreak && reply.length > 0) {
+      const existing =
+        (reply.endsWith("\n\n") ? 2 : reply.endsWith("\n") ? 1 : 0) +
+        (delta.startsWith("\n\n") ? 2 : delta.startsWith("\n") ? 1 : 0);
+      if (existing < 2) reply += "\n".repeat(2 - existing);
+      needsParagraphBreak = false;
+    }
+    reply += delta;
+  } else if (item.type === "message.completed" && reply.length > 0) {
+    needsParagraphBreak = true;
+  }
+}
+```
 
 | `type` | `kind` | `payload` 核心字段 | 消费建议 |
 | --- | --- | --- | --- |
@@ -178,6 +220,11 @@ curl -N "$HOOX_API_ORIGIN/v1/threads/$thread_id/runs/$run_id/events/stream" \
 其余辅助生命周期事件（`agent.started`、`agent.settled`、`finalization.started`、`finalization.cancelled`、`final_answer.committed`、`todo.updated`、`queue.updated`、`compaction.forbidden`）及未来新增的未知 `type`，消费方均可按前向兼容原则安全忽略。
 
 ## 执行客户端工具并回传
+
+客户端工具必须先由平台管理员在管理后台的目标 Agent Revision 中声明（工具名、参数 JSON Schema 与等待时限）并发布。仅凭公开 API Key 无法通过 `GET /v1/agents` 查看已声明的客户端工具，也不能新增或修改。
+
+- **接入前向管理员确认**：目标 Agent ID、已发布工具名、参数 Schema、等待时限（`deadline`）、Agent 是否使用 `native` 工具调用模式（未启用 PTC），以及 API Key 是否已授予 `tool-results:submit`（使用用户映射时还需 `end-users:represent`）。
+- **本地先验证**：尚未拿到配置好客户端工具的线上 Agent 时，可在本地起一个模拟 HTTP 服务（或在 SDK 中注入自定义 `fetch`），返回含 `requires_action`（`run.status: "waiting"`）的 `run-events` 帧和 `event: end`（`data: {"reason":"settled"}`），再校验 `/tool-results` 回传与续连；也可按 [Node 示例](../../examples/sdk-node/README.md) 在本地自建实例上配置测试 Agent 实测。
 
 在 SSE 的 `run-events` 批次中查找 `page.items[].type === "requires_action"`，或订阅 [Webhook](webhooks.md) 的 `run.requires_action`。每条调用给出 `threadId`、`runId`、`callId`、`toolName`、`arguments` 和 UTC `deadline`（SSE 位于 `payload`，Webhook 位于 `data`）。普通 `run_waiting` 不是执行指令。调用方按 `runId + callId` 去重并自行授权、执行操作；不要把模型提供的参数当成身份或授权，也不要在日志中记录参数正文。
 

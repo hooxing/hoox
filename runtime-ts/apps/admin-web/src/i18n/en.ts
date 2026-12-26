@@ -2267,6 +2267,22 @@ export const en = {
   revokedPrefix: "Revoked · ",
   rotate: "Rotate",
   revokeKey: "Revoke",
+  confirmRotate: "Rotate",
+  confirmRevokeKey: "Revoke",
+  confirmDelete: "Delete",
+  confirmRotateApiKeyTitle: "Rotate API key “{1}”?",
+  confirmRotateApiKeyBody: "The old key stops working immediately and a new key will be generated.",
+  confirmRevokeApiKeyTitle: "Revoke API key “{1}”?",
+  confirmRevokeApiKeyBody: "Services using this key will stop immediately. This can’t be undone.",
+  confirmRotateWebhookTitle: "Rotate secret for webhook “{1}”?",
+  confirmRotateWebhookBody:
+    "Future deliveries immediately use the new signing secret, and the old secret stops working.",
+  confirmDisableWebhookTitle: "Disable webhook “{1}”?",
+  confirmDisableWebhookBody:
+    "Deliveries stop immediately. This can’t be undone; delete and register again to resume.",
+  confirmDeleteWebhookTitle: "Delete webhook “{1}”?",
+  confirmDeleteWebhookBody:
+    "Deliveries stop immediately and the subscription and signing secret are removed. This can’t be undone.",
   moreActionsOf: " more actions",
   rotateRevokeNote:
     "Rotating invalidates the old key immediately. Revoking also removes this identity’s workspace membership.",

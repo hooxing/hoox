@@ -5,7 +5,12 @@ import type { WebhookEventType } from "@hoox/protocol";
 import { Alert, Button, Dropdown, Input } from "antd";
 import { useCallback, useId, useState } from "react";
 import { integrationApi, type IntegrationApi } from "./integration-api.js";
-import { IntegrationSecret, IntegrationTenant, useIntegrationItems } from "./integration-shared.js";
+import {
+  IntegrationConfirmModal,
+  IntegrationSecret,
+  IntegrationTenant,
+  useIntegrationItems,
+} from "./integration-shared.js";
 
 const events: readonly WebhookEventType[] = [
   "run.waiting",
@@ -50,6 +55,33 @@ function WebhookEditor({
   const [name, setName] = useState("");
   const [endpointUrl, setEndpointUrl] = useState("");
   const [selected, setSelected] = useState<WebhookEventType[]>(["run.succeeded", "run.failed"]);
+  const [pendingAction, setPendingAction] = useState<{
+    readonly kind: "rotate" | "disable" | "remove";
+    readonly webhookId: string;
+    readonly webhookName: string;
+  }>();
+  const openConfirm = (
+    kind: "rotate" | "disable" | "remove",
+    webhookId: string,
+    webhookName: string,
+  ) => {
+    state.clearConfirmError();
+    setPendingAction({ kind, webhookId, webhookName });
+  };
+  const closeConfirm = () => {
+    state.clearConfirmError();
+    setPendingAction(undefined);
+  };
+  const submitPending = () => {
+    if (!pendingAction) return;
+    const { kind, webhookId } = pendingAction;
+    void state.runConfirmed(async () => {
+      if (kind === "rotate") return (await api.rotateWebhook(tenant, webhookId)).secret;
+      if (kind === "disable") await api.disableWebhook(tenant, webhookId);
+      else await api.removeWebhook(tenant, webhookId);
+      return undefined;
+    }, closeConfirm);
+  };
   return (
     <div className="integration-editor">
       {state.error && <Alert type="error" title={state.error} />}
@@ -165,10 +197,7 @@ function WebhookEditor({
                             key: "rotate",
                             label: t("rotateSecret"),
                             disabled: state.busy,
-                            onClick: () =>
-                              void state.run(
-                                async () => (await api.rotateWebhook(tenant, webhook.id)).secret,
-                              ),
+                            onClick: () => openConfirm("rotate", webhook.id, webhook.name),
                           },
                           ...(!webhook.disabledAt
                             ? [
@@ -177,11 +206,7 @@ function WebhookEditor({
                                   label: t("disable"),
                                   danger: true,
                                   disabled: state.busy,
-                                  onClick: () =>
-                                    void state.run(async () => {
-                                      await api.disableWebhook(tenant, webhook.id);
-                                      return undefined;
-                                    }),
+                                  onClick: () => openConfirm("disable", webhook.id, webhook.name),
                                 },
                               ]
                             : []),
@@ -190,11 +215,7 @@ function WebhookEditor({
                             label: t("delete"),
                             danger: true,
                             disabled: state.busy,
-                            onClick: () =>
-                              void state.run(async () => {
-                                await api.removeWebhook(tenant, webhook.id);
-                                return undefined;
-                              }),
+                            onClick: () => openConfirm("remove", webhook.id, webhook.name),
                           },
                         ],
                       }}
@@ -214,6 +235,47 @@ function WebhookEditor({
           <p role="status">{state.busy ? t("loadingEllipsis2") : t("noWebhooks")}</p>
         )}
       </section>
+      <IntegrationConfirmModal
+        open={pendingAction !== undefined}
+        title={
+          pendingAction === undefined
+            ? ""
+            : t(
+                pendingAction.kind === "rotate"
+                  ? "confirmRotateWebhookTitle"
+                  : pendingAction.kind === "disable"
+                    ? "confirmDisableWebhookTitle"
+                    : "confirmDeleteWebhookTitle",
+                pendingAction.webhookName,
+              )
+        }
+        description={
+          pendingAction === undefined
+            ? ""
+            : t(
+                pendingAction.kind === "rotate"
+                  ? "confirmRotateWebhookBody"
+                  : pendingAction.kind === "disable"
+                    ? "confirmDisableWebhookBody"
+                    : "confirmDeleteWebhookBody",
+              )
+        }
+        confirmLabel={
+          pendingAction === undefined
+            ? ""
+            : t(
+                pendingAction.kind === "rotate"
+                  ? "confirmRotate"
+                  : pendingAction.kind === "disable"
+                    ? "confirmDisable"
+                    : "confirmDelete",
+              )
+        }
+        submitting={state.confirming}
+        error={state.confirmError}
+        onConfirm={submitPending}
+        onCancel={closeConfirm}
+      />
     </div>
   );
 }

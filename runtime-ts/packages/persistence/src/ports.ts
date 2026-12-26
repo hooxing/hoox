@@ -8,6 +8,7 @@ import type {
   ThreadId,
   User,
   UserId,
+  UserTurnRequestTime,
   Workspace,
   WorkspaceId,
   WorkspaceRevisionCommitPort,
@@ -83,6 +84,8 @@ export interface ThreadContextMessageView {
   readonly hasProcess?: boolean;
   /** 没有收起标志时按工具调用顺序推断出的最终回复；同一段有 `final_answer` 时以后者为准。 */
   readonly finalReply?: boolean;
+  /** 仅在内部显式请求（如分支快照复制）时投影，绝不经公开接口返回。 */
+  readonly requestTime?: UserTurnRequestTime;
   readonly createdAt: string;
 }
 
@@ -92,6 +95,7 @@ export interface ThreadContextReadPort {
     readonly threadId: ThreadId;
     readonly after: number;
     readonly limit: number;
+    readonly includeRequestTime?: true;
   }): Promise<
     | {
         readonly outcome: "found";
@@ -481,6 +485,7 @@ export interface ForkedThreadMessage {
   readonly text: string;
   /** 过程定位只对源对话有效，副本只带标识和文字。 */
   readonly milestones?: readonly { readonly id: string; readonly text: string }[];
+  readonly requestTime?: UserTurnRequestTime;
   readonly createdAt: string;
 }
 

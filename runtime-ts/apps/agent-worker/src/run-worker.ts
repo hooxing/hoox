@@ -10,7 +10,11 @@ import {
   userId,
 } from "@hoox/domain";
 import { injectRetrievedMemories, type MemoryRetriever } from "@hoox/memory";
-import { type RuntimeAgentEvent, renderPersonalizedUserTurn } from "@hoox/pi-adapter";
+import {
+  type RuntimeAgentEvent,
+  renderPersonalizedUserTurn,
+  renderRequestTimeUserTurn,
+} from "@hoox/pi-adapter";
 import { scanMilestones } from "@hoox/run-contracts/milestone";
 import { describeErrorForLog, modelCallFailureOf } from "@hoox/run-contracts";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
@@ -691,7 +695,10 @@ export class RunWorker {
           : this.withRetrievedMemory(snapshot, scope, initialUserText),
       );
       promptInput = {
-        text: renderPersonalizedUserTurn(memoryText, personalizationSnapshot),
+        text: renderPersonalizedUserTurn(
+          renderRequestTimeUserTurn(memoryText, snapshot.requestTime),
+          personalizationSnapshot,
+        ),
         attachments:
           !recovery?.continueHistory && snapshot.answer === undefined
             ? (snapshot.attachments ?? [])
@@ -740,7 +747,10 @@ export class RunWorker {
         .join("\n");
       promptInput = {
         ...promptInput,
-        text: renderPersonalizedUserTurn(userText, injectedPreference),
+        text: renderPersonalizedUserTurn(
+          renderRequestTimeUserTurn(userText, snapshot.requestTime),
+          injectedPreference,
+        ),
       };
       run.session = session;
       context.abortSession = async () => {
@@ -1259,7 +1269,10 @@ export class RunWorker {
         kind: "steer",
         receiptId: item.receiptId,
         promptInput: {
-          text: await this.withRetrievedMemory(run.snapshot, run.scope, item.inputText),
+          text: renderRequestTimeUserTurn(
+            await this.withRetrievedMemory(run.snapshot, run.scope, item.inputText),
+            applied.receipt.threadSteer?.requestTime,
+          ),
           attachments: item.attachments ?? [],
         },
       };

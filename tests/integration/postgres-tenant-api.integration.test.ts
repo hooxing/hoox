@@ -7,12 +7,14 @@ import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js
 import { createEmbeddedIdentityAuthService } from "../../runtime-ts/apps/api/src/embedded-identity-auth.js";
 import { createLocalAccountAuthService } from "../../runtime-ts/apps/api/src/local-account-auth.js";
 import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
+import { emptyIdentityConfiguration } from "../../runtime-ts/packages/identity/src/index.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
 import {
   PgArchiveThreadCommand,
   PgRenamePersonalThreadCommand,
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { PgIdentityConfigurationRepository } from "../../runtime-ts/packages/persistence/src/pg-identity-configuration.js";
+import { PgInstallationRepository } from "../../runtime-ts/packages/persistence/src/pg-installation.js";
 import { PgLocalAccountRepository } from "../../runtime-ts/packages/persistence/src/pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
@@ -33,6 +35,8 @@ let database: Awaited<ReturnType<typeof createIsolationDatabase>>;
 let tenants: Awaited<ReturnType<typeof seedIsolationTenants>>;
 let app: ReturnType<typeof createApiApp>;
 let accounts: ReturnType<typeof createLocalAccountAuthService>;
+let configuredProbeAccount: Awaited<ReturnType<typeof accounts.register>>;
+const embeddedSecret = randomBytes(32).toString("hex");
 
 beforeAll(async () => {
   database = await createIsolationDatabase();
@@ -43,12 +47,21 @@ beforeAll(async () => {
     repository: new PgLocalAccountRepository(runtime),
     clock: { now: currentTime },
   });
+  configuredProbeAccount = await accounts.register({
+    email: "admin-probe@example.invalid",
+    password: randomBytes(24).toString("hex"),
+    displayName: "探针夹具管理员",
+  });
+  await database.admin.query(
+    "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active')",
+    [configuredProbeAccount.profile.id],
+  );
   const embeddedIdentity = createEmbeddedIdentityAuthService({
     database: runtime,
     configurations: new PgIdentityConfigurationRepository(runtime),
     localAccounts: accounts,
     baseURL: "http://localhost:3000",
-    secret: randomBytes(32).toString("hex"),
+    secret: embeddedSecret,
   });
   app = createApiApp(
     {
@@ -59,6 +72,16 @@ beforeAll(async () => {
       localAccounts: accounts,
       localAccountPasswordRoutes: true,
       embeddedIdentity,
+      demoAdminUserId: configuredProbeAccount.profile.id,
+      installation: {
+        repository: new PgInstallationRepository(runtime),
+        administratorAccounts: createLocalAccountAuthService({
+          repository: new PgLocalAccountRepository(runtime),
+          clock: { now: currentTime },
+          initialAdministrator: true,
+        }),
+        runtimeEnvironment: "production",
+      },
       repositories: tenants.core,
       apiKeys: new PgApiKeyRepository(runtime),
       runFeedback: new PgRunFeedbackRepository(runtime),
@@ -132,6 +155,7 @@ function denied(response: Response, status = 404) {
 }
 
 type SnapshotTable =
+  | "user_accounts"
   | "memberships"
   | "tenants"
   | "team_member_directory"
@@ -526,6 +550,86 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
     const beforeExchange = await snapshot(["user_sessions"]);
     denied(await app.inject({ method: "POST", url: exchangeUrl, headers: { origin } }), 401);
     expect(await snapshot(["user_sessions"])).toBe(beforeExchange);
+  });
+
+  it("注册开关保护账号写入，后台身份探针只接受有权限的有效会话", async () => {
+    const registration = "/v1/auth/register";
+    const accountsTables = ["user_accounts", "user_sessions", "memberships", "tenants"] as const;
+    const anonymous = { authorization: "" };
+    const registered = [];
+    const configuration = new PgIdentityConfigurationRepository(database.control);
+    const changeRegistration = async (enabled: boolean, expectedVersionToken: number) => {
+      await expect(
+        configuration.save({
+          actorUserId: configuredProbeAccount.profile.id,
+          configuration: {
+            ...emptyIdentityConfiguration(enabled),
+            versionToken: expectedVersionToken + 1,
+          },
+          secrets: { providerSecrets: {} },
+          expectedVersionToken,
+          idempotencyKey: randomUUID(),
+          requestDigest: digestCanonical([enabled, expectedVersionToken]),
+          reason: "验证注册权限",
+          secret: embeddedSecret,
+        }),
+      ).resolves.toBe("saved");
+    };
+    await changeRegistration(true, 0);
+    try {
+      for (const label of ["alpha", "beta"]) {
+        const input = {
+          email: `registration-${label}@example.invalid`,
+          password: randomBytes(24).toString("hex"),
+          displayName: "普通注册账号",
+        };
+        const session = success<{ accessToken: string; profile: { id: string } }>(
+          await request(anonymous, "POST", registration, input),
+        );
+        registered.push(session);
+        const before = await snapshot(accountsTables);
+        expect(
+          (
+            await request(anonymous, "POST", registration, {
+              ...input,
+              password: randomBytes(24).toString("hex"),
+            })
+          ).statusCode,
+        ).toBe(409);
+        expect(await snapshot(accountsTables)).toEqual(before);
+      }
+      expect(new Set(registered.map(({ profile }) => profile.id)).size).toBe(2);
+      await changeRegistration(false, 1);
+      await rejectWithoutChanges(
+        accountsTables,
+        () =>
+          request(anonymous, "POST", registration, {
+            email: "registration-closed@example.invalid",
+            password: randomBytes(24).toString("hex"),
+            displayName: "关闭注册夹具",
+          }),
+        403,
+      );
+    } finally {
+      const current = await configuration.read(embeddedSecret, configuredProbeAccount.profile.id);
+      if (current?.configuration.registrationEnabled === false)
+        await changeRegistration(true, current.configuration.versionToken);
+    }
+    const adminActor = { authorization: `Bearer ${configuredProbeAccount.accessToken}` };
+    const adminPath = "/v1/auth/admin-principal";
+    const previewPath = "/v1/auth/demo-admin-access";
+    expect(success(await request(adminActor, "GET", adminPath))).toEqual({
+      userId: configuredProbeAccount.profile.id,
+    });
+    expect((await request(adminActor, "GET", previewPath)).statusCode).toBe(204);
+    for (const session of registered) {
+      const actor = { authorization: `Bearer ${session.accessToken}` };
+      denied(await request(actor, "GET", adminPath), 401);
+      denied(await request(actor, "GET", previewPath), 401);
+    }
+    await accounts.logout(adminActor.authorization);
+    denied(await request(adminActor, "GET", adminPath), 401);
+    denied(await request(adminActor, "GET", previewPath), 401);
   });
 
   it("展示偏好按认证用户分别读写，集成凭据不可读写", async () => {

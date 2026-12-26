@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   apiKeyScope,
   createPersonalTenant,
@@ -105,6 +105,7 @@ export async function createIsolationDatabase() {
       team: connect(roles.teamCoordinatorRole),
       control: connect(roles.adminControlRole),
       roles: { ...roles, evaluationRole: evaluationRoleName(roles.runtimeRole) },
+      skillPublisher: connect(roles.skillPublisherRole),
       schema,
       close,
     };
@@ -115,6 +116,66 @@ export async function createIsolationDatabase() {
 }
 
 type IsolationDatabase = Awaited<ReturnType<typeof createIsolationDatabase>>;
+
+export async function seedStableBlob<Purpose extends "resource" | "trace">(
+  admin: Pool,
+  input: { tenantId: string; sha256: string; mediaType: string; body: Uint8Array },
+  purpose: Purpose,
+) {
+  const { tenantId, sha256, mediaType, body } = input;
+  const referenceId = randomUUID();
+  const incarnationId = randomUUID();
+  const physicalObjectKey = `isolation/stable/${tenantId}/${purpose}/sha256/${sha256}/incarnations/${incarnationId}`;
+  const operationId =
+    purpose === "resource"
+      ? referenceId
+      : `trace-${createHash("sha256").update(referenceId).digest("hex")}`;
+  const size = body.byteLength;
+  await withTransaction(admin, async (client) => {
+    await client.query(
+      `INSERT INTO blob_lifecycles(tenant_id,lifecycle_id,purpose,sha256,size,state,current_incarnation_id)
+       VALUES($1,$2,$3,$4,$5,'active',$6)`,
+      [tenantId, referenceId, purpose, sha256, size, incarnationId],
+    );
+    await client.query(
+      `INSERT INTO blob_incarnations(tenant_id,lifecycle_id,purpose,sha256,size,incarnation_id,physical_object_key,state)
+       VALUES($1,$2,$3,$4,$5,$6,$7,'active')`,
+      [tenantId, referenceId, purpose, sha256, size, incarnationId, physicalObjectKey],
+    );
+    await client.query(
+      `INSERT INTO blob_commits(tenant_id,operation_id,status,version,snapshot)
+       VALUES($1,$2,'completed',1,'{}'::jsonb)`,
+      [tenantId, operationId],
+    );
+    await client.query(
+      `INSERT INTO blob_references(tenant_id,reference_id,operation_id,state,purpose,sha256,size,media_type,
+            staging_upload_id,lifecycle_id,incarnation_id,physical_object_key)
+       VALUES($1,$2,$3,'stable',$4,$5,$6,$7,$2,$2::text::uuid,$8,$9)`,
+      [
+        tenantId,
+        referenceId,
+        operationId,
+        purpose,
+        sha256,
+        size,
+        mediaType,
+        incarnationId,
+        physicalObjectKey,
+      ],
+    );
+  });
+  const object = {
+    kind: "stable" as const,
+    tenantId,
+    purpose,
+    sha256,
+    size,
+    mediaType,
+    incarnationId,
+    physicalObjectKey,
+  };
+  return { referenceId, object };
+}
 
 export async function seedIsolationTenants(database: IsolationDatabase) {
   const core = new PgCoreRepositories(database.runtime);
@@ -277,5 +338,5 @@ export async function seedIsolationTenants(database: IsolationDatabase) {
     b.removed,
   ];
   const identities = new Map(actors.map((actor) => [actor.authorization, actor.scope]));
-  return { a, b, core, teams, invitations, identities, platformAdmin };
+  return { a, b, core, teams, invitations, identities, platformAdmin, createConversation };
 }

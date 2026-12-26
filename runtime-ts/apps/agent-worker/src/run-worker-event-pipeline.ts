@@ -275,6 +275,9 @@ export class RunEventPipeline {
           receiptId: item.receiptId,
           inputText: item.inputText,
           ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
+          ...(steered.receipt.threadSteer?.requestTime === undefined
+            ? {}
+            : { requestTime: steered.receipt.threadSteer.requestTime }),
         });
       }
       return { throughSequence, steers };

@@ -3,6 +3,7 @@ import { appendFileReferences } from "@hoox/protocol/file-references";
 import {
   buildToolCapabilityManifest,
   DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+  renderRequestTimeUserTurn,
 } from "@hoox/prompt-builder";
 import { SandboxRuntimeError } from "@hoox/sandbox";
 import { FakeSandboxHandle } from "@hoox/sandbox/testing";
@@ -1610,6 +1611,280 @@ describe("Pi 安全适配", () => {
     const unknownMetadata = { type: "string" };
     Object.defineProperty(unknownMetadata, "~unknown", { value: true });
     expect(() => digestCanonicalToolInputSchema(unknownMetadata)).toThrow(/非枚举/u);
+  });
+
+  it("无沙箱 Agent 跨日两轮对话的 KV 缓存前缀逐字节相同，历史轮次不刷新日期", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return new Response(
+        'data: {"choices":[{"index":0,"delta":{"content":"收到"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const createNoSandboxSession = async (threadActiveHistory?: ThreadActiveHistoryV1) => {
+      const { model, modelRuntime } = await createModelPiProvider({
+        protocol: "openai-completions",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "model-key-placeholder",
+        defaultModelId: "fixture",
+        models: [
+          {
+            id: "fixture",
+            name: "Fixture",
+            enabled: true,
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 32768,
+            maxTokens: 256,
+          },
+        ],
+      });
+      const controller = await createSafePiSession({
+        model,
+        modelRuntime,
+        modelContext: bindTestingPiModelContextCapability(modelRuntime, model, {
+          identity: "kv-date-test",
+          countTokens: (value) => value.length,
+        }),
+        operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+        enabledTools: [],
+        promptCacheScope: { tenantId: "tenant-kv", threadId: "thread-kv" },
+        sandbox: new FakeSandboxHandle("pi-no-sandbox"),
+        authorizeToolEffect: async () => immediateAuthorization(),
+        createToolObservationRecorder: fakeObservationRecorder,
+        ...(threadActiveHistory === undefined ? {} : { threadActiveHistory }),
+      });
+      disposers.push(() => controller.dispose());
+      return controller;
+    };
+
+    const day1Time = {
+      date: "2026-12-26",
+      weekday: "Saturday" as const,
+      timeZone: "Asia/Shanghai",
+    };
+    const day2Time = {
+      date: "2026-12-27",
+      weekday: "Sunday" as const,
+      timeZone: "Asia/Shanghai",
+    };
+
+    const turn1 = await createNoSandboxSession();
+    await turn1.prompt(renderRequestTimeUserTurn("今天几号？", day1Time));
+
+    const unsignedHistory = {
+      schemaVersion: 1 as const,
+      projectionSchemaVersion: 1 as const,
+      throughSequence: 2,
+      messages: [
+        {
+          sequence: 1,
+          role: "user" as const,
+          text: "今天几号？",
+          requestTime: day1Time,
+          timestamp: Date.parse("2026-12-26T02:00:00Z"),
+        },
+        {
+          sequence: 2,
+          role: "assistant" as const,
+          content: [{ type: "text" as const, text: "收到" }],
+          api: "openai-completions",
+          provider: "openai-completions",
+          model: "fixture",
+          stopReason: "stop" as const,
+          timestamp: Date.parse("2026-12-26T02:00:01Z"),
+        },
+      ],
+    };
+    const turn2 = await createNoSandboxSession({
+      ...unsignedHistory,
+      digest: threadActiveHistoryDigest(unsignedHistory),
+    });
+    await turn2.prompt(renderRequestTimeUserTurn("明天星期几？", day2Time));
+
+    expect(requests).toHaveLength(2);
+    const req1 = requests[0];
+    const req2 = requests[1];
+    if (req1 === undefined || req2 === undefined) throw new Error("缺少模型请求");
+    const messages1 = req1.messages as Array<Record<string, unknown>>;
+    const messages2 = req2.messages as Array<Record<string, unknown>>;
+    // 系统提示词与工具定义逐字节不变，且不携带请求日期。
+    expect(JSON.stringify(req2.tools)).toBe(JSON.stringify(req1.tools));
+    expect(JSON.stringify(messages2[0])).toBe(JSON.stringify(messages1[0]));
+    expect(JSON.stringify(messages1[0])).not.toContain("2026-12-26");
+    expect(JSON.stringify(req1.tools)).not.toContain("2026-12-26");
+    // 跨日后第一轮用户消息前缀逐字节一致（仍为 2026-12-26），第二轮携带 2026-12-27。
+    expect(JSON.stringify(messages2[1])).toBe(JSON.stringify(messages1[1]));
+    expect(JSON.stringify(messages1[1])).toContain("2026-12-26");
+    expect(JSON.stringify(messages1[1])).toContain("Saturday");
+    expect(JSON.stringify(messages1[1])).toContain("Asia/Shanghai");
+    expect(JSON.stringify(messages2[3])).toContain("2026-12-27");
+    expect(JSON.stringify(messages2[3])).toContain("Sunday");
+    expect(JSON.stringify(messages2[3])).not.toContain("2026-12-26");
+  });
+
+  it("升级前未保存 requestTime 的历史消息保持原样不破坏已有前缀缓存", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return new Response(
+        'data: {"choices":[{"index":0,"delta":{"content":"好的"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const { model, modelRuntime } = await createModelPiProvider({
+      protocol: "openai-completions",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "model-key-placeholder",
+      defaultModelId: "fixture",
+      models: [
+        {
+          id: "fixture",
+          name: "Fixture",
+          enabled: true,
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 32768,
+          maxTokens: 256,
+        },
+      ],
+    });
+    const unsignedHistory = {
+      schemaVersion: 1 as const,
+      projectionSchemaVersion: 1 as const,
+      throughSequence: 2,
+      messages: [
+        { sequence: 1, role: "user" as const, text: "旧轮次原文", timestamp: 1 },
+        {
+          sequence: 2,
+          role: "assistant" as const,
+          content: [{ type: "text" as const, text: "旧回复" }],
+          api: "openai-completions",
+          provider: "openai-completions",
+          model: "fixture",
+          stopReason: "stop" as const,
+          timestamp: 2,
+        },
+      ],
+    };
+    const controller = await createSafePiSession({
+      model,
+      modelRuntime,
+      modelContext: bindTestingPiModelContextCapability(modelRuntime, model, {
+        identity: "legacy-kv-test",
+        countTokens: (value) => value.length,
+      }),
+      operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+      enabledTools: [],
+      sandbox: new FakeSandboxHandle("pi-legacy-kv"),
+      authorizeToolEffect: async () => immediateAuthorization(),
+      createToolObservationRecorder: fakeObservationRecorder,
+      threadActiveHistory: {
+        ...unsignedHistory,
+        digest: threadActiveHistoryDigest(unsignedHistory),
+      },
+    });
+    disposers.push(() => controller.dispose());
+    await controller.prompt(
+      renderRequestTimeUserTurn("今天几号？", {
+        date: "2026-12-26",
+        weekday: "Saturday",
+        timeZone: "UTC",
+      }),
+    );
+    const messages = (requests[0]?.messages ?? []) as Array<Record<string, unknown>>;
+    expect(messages[1]).toEqual({
+      role: "user",
+      content: [{ type: "text", text: "旧轮次原文" }],
+    });
+    expect(JSON.stringify(messages[3])).toContain("2026-12-26");
+  });
+
+  it("压缩后的保留用户轮次继续发送给模型时仍携带原发送日期与时区", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      return new Response(
+        'data: {"choices":[{"index":0,"delta":{"content":"已核对"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const { model, modelRuntime } = await createModelPiProvider({
+      protocol: "openai-completions",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "model-key-placeholder",
+      defaultModelId: "fixture",
+      models: [
+        {
+          id: "fixture",
+          name: "Fixture",
+          enabled: true,
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 32768,
+          maxTokens: 256,
+        },
+      ],
+    });
+    const compactedUnsigned = {
+      schemaVersion: 1 as const,
+      projectionSchemaVersion: 1 as const,
+      throughSequence: 3,
+      messages: [
+        {
+          sequence: 2,
+          role: "compactionHandoff" as const,
+          checkpointId: "cp-1",
+          sourceFromSequence: 1,
+          sourceThroughSequence: 2,
+          text: "较早轮次摘要",
+          timestamp: Date.parse("2026-12-26T00:00:00Z"),
+        },
+        {
+          sequence: 3,
+          role: "user" as const,
+          text: "核对周二截止日期",
+          requestTime: {
+            date: "2026-12-22",
+            weekday: "Tuesday" as const,
+            timeZone: "America/New_York",
+          },
+          timestamp: Date.parse("2026-12-22T15:00:00Z"),
+        },
+      ],
+    };
+    const controller = await createSafePiSession({
+      model,
+      modelRuntime,
+      modelContext: bindTestingPiModelContextCapability(modelRuntime, model, {
+        identity: "compacted-date-test",
+        countTokens: (value) => value.length,
+      }),
+      operatorInstructions: DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
+      enabledTools: [],
+      sandbox: new FakeSandboxHandle("pi-compacted-date"),
+      authorizeToolEffect: async () => immediateAuthorization(),
+      createToolObservationRecorder: fakeObservationRecorder,
+      threadActiveHistory: {
+        ...compactedUnsigned,
+        digest: threadActiveHistoryDigest(compactedUnsigned),
+      },
+    });
+    disposers.push(() => controller.dispose());
+    await controller.prompt(
+      renderRequestTimeUserTurn("继续", {
+        date: "2026-12-26",
+        weekday: "Saturday",
+        timeZone: "America/New_York",
+      }),
+    );
+    const messages = (requests[0]?.messages ?? []) as Array<Record<string, unknown>>;
+    expect(JSON.stringify(messages[2])).toContain("2026-12-22");
+    expect(JSON.stringify(messages[2])).toContain("Tuesday");
+    expect(JSON.stringify(messages[2])).toContain("America/New_York");
+    expect(JSON.stringify(messages[2])).not.toContain("2026-12-26");
+    expect(JSON.stringify(messages[3])).toContain("2026-12-26");
   });
 });
 

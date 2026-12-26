@@ -104,6 +104,7 @@ export async function createIsolationDatabase() {
       runtime: connect(roles.runtimeRole),
       team: connect(roles.teamCoordinatorRole),
       control: connect(roles.adminControlRole),
+      roles: { ...roles, evaluationRole: evaluationRoleName(roles.runtimeRole) },
       schema,
       close,
     };

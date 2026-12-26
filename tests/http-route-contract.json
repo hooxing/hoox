@@ -21,11 +21,7 @@
         "API POST /v1/installation/administrator",
         "API POST /v1/installation/login"
       ],
-      "代理 Better Auth 路由并公开启用状态，再交换为 Hoox 会话": [
-        "API GET /v1/auth/config",
-        "API POST /api/auth/*",
-        "API POST /v1/auth/exchange"
-      ],
+      "代理 Better Auth 路由并公开启用状态，再交换为 Hoox 会话": ["API GET /v1/auth/config"],
       "Demo 后台访问探针只接受配置管理员的有效 Hoox 会话": ["API GET /v1/auth/demo-admin-access"],
       "历史文件云盘默认查询最近六个月，并只为当前个人空间签发下载地址": [
         "API GET /v1/me/history-files",
@@ -128,6 +124,8 @@
       "团队邀请列表及分页游标限定在当前团队": ["API GET /v1/teams/:teamId/invitations"],
       "团队邀请的$operation限于本空间": [
         "API DELETE /v1/teams/:teamId/invitations/:inviteId",
+        "API POST /v1/teams/:teamId/invitations",
+        "API POST /v1/teams/:teamId/email-invitations",
         "API POST /v1/teams/:teamId/email-invitations/:inviteId/resend"
       ],
       "团队个性化仅本空间管理员可写，降级在下一次请求生效": [
@@ -185,7 +183,9 @@
         "API GET /api/auth/*",
         "API OPTIONS /api/auth/*",
         "API PATCH /api/auth/*",
-        "API PUT /api/auth/*"
+        "API POST /api/auth/*",
+        "API PUT /api/auth/*",
+        "API POST /v1/auth/exchange"
       ]
     },
     "runtime-ts/apps/api/src/routes/team-invitations.test.ts": {
@@ -193,14 +193,10 @@
         "API GET /v1/me/team-invitations",
         "API POST /v1/team-invitations/ignore"
       ],
-      "首次生成返回 201 与令牌，幂等重放返回 200，列表和缓存不暴露令牌": [
-        "API POST /v1/teams/:teamId/invitations"
-      ],
       "登录后按令牌预览与接受，不使用选中的团队，不回显证明或混淆不存在与过期": [
         "API POST /v1/team-invitations/accept",
         "API POST /v1/team-invitations/preview"
-      ],
-      "统一接收发送请求但不回传完整邮箱或令牌": ["API POST /v1/teams/:teamId/email-invitations"]
+      ]
     },
     "runtime-ts/apps/admin-control-api/src/admin-access-token-isolation.test.ts": {
       "不能借命令行凭据撤销或列出其他凭据": [

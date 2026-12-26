@@ -19,7 +19,10 @@ import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/s
 import { PgScheduledTaskRepository } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { PgTeamRuntimeAccess } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
-import { withTransaction } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import {
+  withTenantTransaction,
+  withTransaction,
+} from "../../runtime-ts/packages/persistence/src/postgres.js";
 import {
   createIsolationDatabase,
   currentTime,
@@ -268,20 +271,21 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
     { operation: "重发邮箱邀请", method: "POST", path: "email-invitations", status: 202 },
   ] as const)("团队邀请的$operation限于本空间", async ({ method, path, status }) => {
     const { a, b } = tenants;
-    const prefix = `/v1/teams/${a.teamId}`;
+    const createUrl = `/v1/teams/${a.teamId}/${path}`;
+    const createBody =
+      method === "DELETE"
+        ? { role: "member" }
+        : { email: "recipient@example.invalid", role: "member" };
+    await rejectWithoutChanges(invitationTables, () =>
+      request(b.owner, "POST", createUrl, createBody),
+    );
     const inviteId =
       method === "DELETE"
         ? success<{ invitation: { id: string } }>(
-            await request(a.owner, "POST", `${prefix}/invitations`, { role: "member" }),
+            await request(a.owner, "POST", createUrl, createBody),
             201,
           ).invitation.id
-        : success<{ id: string }>(
-            await request(a.owner, "POST", `${prefix}/email-invitations`, {
-              email: "recipient@example.invalid",
-              role: "member",
-            }),
-            202,
-          ).id;
+        : success<{ id: string }>(await request(a.owner, "POST", createUrl, createBody), 202).id;
     const url = (side: Side) =>
       `/v1/teams/${side.teamId}/${path}/${inviteId}${method === "POST" ? "/resend" : ""}`;
     await rejectWithoutChanges(invitationTables, () => request(b.owner, method, url(a)));
@@ -449,12 +453,13 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
     );
     const origin = "http://localhost:3000";
     async function signUp(label: string) {
+      const email = `${label}@example.invalid`;
       const result = await app.inject({
         method: "POST",
         url: "/api/auth/sign-up/email",
         headers: { origin },
         payload: {
-          email: `${label}@example.invalid`,
+          email,
           name: label,
           password: randomBytes(24).toString("hex"),
         },
@@ -462,7 +467,7 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
       expect(result.statusCode).toBe(200);
       const cookies = result.cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
       if (!cookies) throw new Error("嵌入认证缺少会话 Cookie");
-      return { cookie: cookies, id: result.json<{ user: { id: string } }>().user.id };
+      return { cookie: cookies, id: result.json<{ user: { id: string } }>().user.id, email };
     }
     const a = await signUp("auth-fixture-a");
     const b = await signUp("auth-fixture-b");
@@ -484,6 +489,29 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
       expect(response.statusCode, method).toBe(404);
     }
     expect(await sessions()).toEqual(before);
+
+    const exchangeUrl = "/v1/auth/exchange";
+    const userIds = new Set<string>();
+    for (const actor of [a, b]) {
+      const response = await app.inject({
+        method: "POST",
+        url: exchangeUrl,
+        headers: { cookie: actor.cookie, origin },
+      });
+      const { profile, accessToken } = success<{
+        profile: { id: string; email: string };
+        accessToken: string;
+      }>(response);
+      expect(profile.email).toBe(actor.email);
+      userIds.add(profile.id);
+      expect(
+        success(await request({ authorization: `Bearer ${accessToken}` }, "GET", "/v1/auth/me")),
+      ).toMatchObject({ id: profile.id });
+    }
+    expect(userIds.size).toBe(2);
+    const beforeExchange = await snapshot(["user_sessions"]);
+    denied(await app.inject({ method: "POST", url: exchangeUrl, headers: { origin } }), 401);
+    expect(await snapshot(["user_sessions"])).toBe(beforeExchange);
   });
 
   it("展示偏好按认证用户分别读写，集成凭据不可读写", async () => {
@@ -548,6 +576,24 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
       expect(list.items.map(({ canonicalKey }) => canonicalKey)).toEqual([key]);
     }
     const foreign = a.owner.scope.tenantId;
+    const before = await snapshot(tableNames);
+    for (const [own, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      await withTenantTransaction(database.runtime, own.owner.scope, async (client) => {
+        for (const table of tableNames) {
+          const { rows } = await client.query(`SELECT tenant_id FROM ${table}`);
+          expect(rows, table).toEqual([{ tenant_id: own.owner.scope.tenantId }]);
+        }
+        const result = await client.query(
+          "UPDATE tenant_skill_installations SET status='disabled' WHERE tenant_id=$1",
+          [other.owner.scope.tenantId],
+        );
+        expect(result.rowCount).toBe(0);
+      });
+    }
+    expect(await snapshot(tableNames)).toBe(before);
     denied(await request(b.owner, "GET", root, undefined, foreign));
     await rejectWithoutChanges(tableNames, () =>
       request(b.owner, "PUT", `${root}/${keyA}`, installBody(keyA), foreign),

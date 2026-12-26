@@ -15,12 +15,19 @@ import {
   type RegisterAccountRequest,
   RegisterAccountRequestSchema,
 } from "@hoox/protocol";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ApiDependencies } from "../dependencies.js";
 import { requestId, requireJsonContentType, success } from "../http.js";
 import { authorization } from "../request-auth.js";
 import { ApiFailure } from "../service.js";
 import { registerInstallationRoutes } from "./installation.js";
+
+async function rejectUnsupportedAuthMethod(request: FastifyRequest): Promise<void> {
+  // 在 Fastify 检查 QUERY 正文前结束请求。
+  if (request.method === "TRACE" || request.method === "QUERY") {
+    throw new ApiFailure("not_found");
+  }
+}
 
 export function registerAuthRoutes(
   app: FastifyInstance,
@@ -35,7 +42,7 @@ export function registerAuthRoutes(
 ): void {
   if (dependencies.embeddedIdentity !== undefined) {
     const identity = dependencies.embeddedIdentity;
-    app.all("/api/auth/*", async (request, reply) => {
+    app.all("/api/auth/*", { onRequest: rejectUnsupportedAuthMethod }, async (request, reply) => {
       const headers = new Headers();
       for (let index = 0; index + 1 < request.raw.rawHeaders.length; index += 2) {
         const name = request.raw.rawHeaders[index];

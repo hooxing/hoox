@@ -2810,6 +2810,30 @@ describe("Fastify API 契约", () => {
     expect(exchange.json().data).toEqual(session);
   });
 
+  it("嵌入认证对不支持的方法返回 404", async () => {
+    const handle = vi.fn(async () => Response.json({ ok: true }));
+    const { dependencies } = fixture();
+    const app = createApiApp(
+      {
+        ...dependencies,
+        embeddedIdentity: { handle, publicConfiguration: vi.fn(), exchange: vi.fn() },
+      },
+      { logger: false },
+    );
+    openApps.push(app);
+    const url = "/api/auth/get-session";
+    for (const method of ["TRACE", "QUERY"] as const) {
+      const response = await app.inject({ method: method as "GET", url });
+      expect(response.statusCode, method).toBe(404);
+    }
+    expect(handle).not.toHaveBeenCalled();
+    for (const method of ["GET", "HEAD", "POST"] as const) {
+      const response = await app.inject({ method, url });
+      expect(response.statusCode, method).toBe(200);
+      expect(handle).toHaveBeenLastCalledWith(expect.objectContaining({ method, path: url }));
+    }
+  });
+
   it("用户端个性化关闭时已认证请求获得稳定拒绝，未登录仍返回 401", async () => {
     const disabled = async () => {
       throw new UserAppFeatureDisabledError("personalization");

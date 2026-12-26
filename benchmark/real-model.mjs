@@ -116,13 +116,17 @@ export function summarizeUsage(calls, pricing) {
   };
 }
 
+const REQUEST_TIME_PREFIX =
+  /^\[RUNTIME_REQUEST_TIME schema=1\]\n[^\n]+\n\[\/RUNTIME_REQUEST_TIME\]\n/u;
+
 export function userText(message) {
-  return Array.isArray(message?.content)
+  const raw = Array.isArray(message?.content)
     ? message.content
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("")
     : message?.content;
+  return typeof raw === "string" ? raw.replace(REQUEST_TIME_PREFIX, "") : raw;
 }
 
 export function requestDigests({ messages, tools }) {

@@ -5,7 +5,7 @@ interface RevisionProof {
   tree: string;
 }
 interface Proof extends RevisionProof {
-  missing: Record<"quickstart" | "macos_process" | "browser", boolean>;
+  missing: Record<"quickstart" | "browser", boolean>;
 }
 export declare function mainPushProof(
   env: Record<string, string>,

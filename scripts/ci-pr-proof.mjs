@@ -5,9 +5,9 @@ import { pathToFileURL } from "node:url";
 const shaPattern = /^[a-f0-9]{40}$/u;
 const optionals = {
   quickstart: "开发者快速上手（Compose E2E）",
-  macos_process: "进程骨架（macos-latest）",
   browser: "Chromium 文件预览浏览器测试",
 };
+const ciSkippable = [...Object.values(optionals), "macOS", "macOS / 进程骨架（macos-latest）"];
 const mandatory = [
   "变更路径分类",
   "工程构建与测试",
@@ -66,7 +66,7 @@ async function verifiedPullRequest({ repository, sha, before, get, workflow, rev
   );
   if (jobs.length !== count || new Set(jobs.map((job) => job.name)).size !== count) return;
   const byName = new Map(jobs.map((job) => [job.name, job]));
-  const optionalNames = workflow === "ci.yml" ? Object.values(optionals) : [];
+  const optionalNames = workflow === "ci.yml" ? ciSkippable : [];
   if (
     byName.get(revisionJob)?.conclusion !== "success" ||
     jobs.some(

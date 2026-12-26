@@ -14,9 +14,14 @@ env:
   IMAGE_NAME: ghcr.io/hooxing/hoox
 
 jobs:
+  process-portability-macos:
+    name: macOS
+    if: vars.HOOX_PUBLISH_IMAGE == 'true' && github.repository == 'hooxing/hoox'
+    uses: ./.github/workflows/process-portability-macos.yml
+
   build:
     name: 构建并推送（${{ matrix.arch }}）
-    if: vars.HOOX_PUBLISH_IMAGE == 'true' && github.repository == 'hooxing/hoox'
+    needs: [process-portability-macos]
     strategy:
       matrix:
         include:

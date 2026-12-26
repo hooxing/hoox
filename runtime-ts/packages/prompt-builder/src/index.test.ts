@@ -6,6 +6,8 @@ import {
   DEFAULT_AGENT_HARNESS_PROMPT,
   DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
   MAX_OPERATOR_INSTRUCTIONS_BYTES,
+  renderPersonalizedUserTurn,
+  renderRequestTimeUserTurn,
 } from "./index.js";
 
 function fixture() {
@@ -561,5 +563,28 @@ describe("Runtime Prompt 分层与能力清单", () => {
         },
       }),
     ).toThrow(/普通对象/u);
+  });
+
+  it("请求时间只进入用户轮次结构化块，缺省时原样返回且不影响 system prompt", () => {
+    expect(renderRequestTimeUserTurn("今天几号？", undefined)).toBe("今天几号？");
+    const rendered = renderRequestTimeUserTurn("今天几号？", {
+      date: "2026-12-26",
+      weekday: "星期六",
+      timeZone: "Asia/Shanghai",
+    });
+    expect(rendered).toBe(
+      [
+        "[RUNTIME_REQUEST_TIME schema=1]",
+        '{"date":"2026-12-26","weekday":"星期六","timeZone":"Asia/Shanghai"}',
+        "[/RUNTIME_REQUEST_TIME]",
+        "今天几号？",
+      ].join("\n"),
+    );
+    const withPersonalization = renderPersonalizedUserTurn(rendered, {
+      user: { version: 1, content: "回答简短" },
+    });
+    expect(withPersonalization.indexOf("[RUNTIME_PERSONALIZATION_CONTEXT")).toBe(0);
+    expect(withPersonalization.indexOf("[RUNTIME_REQUEST_TIME schema=1]")).toBeGreaterThan(0);
+    expect(buildRuntimeSystemPrompt(fixture()).systemPrompt).not.toContain("RUNTIME_REQUEST_TIME");
   });
 });

@@ -592,6 +592,7 @@ async function readForkMessages(
     text: string;
     createdAt: string;
     milestones?: { id: string; text: string }[];
+    requestTime?: import("@hoox/domain").UserTurnRequestTime;
   }> = [];
   let after = 0;
   let hasClientToolHistory = false;
@@ -601,6 +602,7 @@ async function readForkMessages(
       threadId: sourceThreadId,
       after,
       limit: 500,
+      includeRequestTime: true,
     });
     if (result.outcome === "not_found") throw new ApiFailure("not_found");
     // 读取器未提供持久敏感标记时按敏感处理，避免兼容路径放开诊断。
@@ -615,6 +617,9 @@ async function readForkMessages(
         ...(item.milestones === undefined
           ? {}
           : { milestones: item.milestones.map(({ id, text }) => ({ id, text })) }),
+        ...(item.role === "user" && item.requestTime !== undefined
+          ? { requestTime: item.requestTime }
+          : {}),
       });
     }
     const tail = result.items.at(-1);

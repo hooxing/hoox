@@ -32,6 +32,7 @@ import {
   ModelContinuationRejectedError,
   type PiSessionController,
   providerVisibleUserInputTokens,
+  renderRequestTimeUserTurn,
   type ToolCallingMode,
   type TrustedPiModelContextCapability,
 } from "@hoox/pi-adapter";
@@ -1333,7 +1334,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                             (tokens, steer) =>
                               tokens +
                               providerVisibleUserInputTokens(
-                                steer.inputText,
+                                renderRequestTimeUserTurn(steer.inputText, steer.requestTime),
                                 this.modelContext.tokenizer,
                               ),
                             0,
@@ -1346,7 +1347,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                   // 按 input_sequence 依次进入 Pi 原生队列，由下一次 Provider 请求一起读取。
                   for (const steer of persisted.steers ?? []) {
                     const preparedSteer = await prepareInput({
-                      text: steer.inputText,
+                      text: renderRequestTimeUserTurn(steer.inputText, steer.requestTime),
                       attachments: steer.attachments ?? [],
                     });
                     await controller.steer(preparedSteer.text, preparedSteer.images);

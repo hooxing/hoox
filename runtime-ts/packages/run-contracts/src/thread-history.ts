@@ -1,4 +1,9 @@
-import { digestCanonical, type RunPersonalizationSnapshot } from "@hoox/domain";
+import {
+  assertUserTurnRequestTime,
+  digestCanonical,
+  type RunPersonalizationSnapshot,
+  type UserTurnRequestTime,
+} from "@hoox/domain";
 
 export interface ThreadActiveHistoryV1 {
   readonly schemaVersion: 1;
@@ -15,6 +20,7 @@ export type ThreadHistoryMessageV1 =
       readonly role: "user";
       readonly personalization?: RunPersonalizationSnapshot;
       readonly preferenceCleared?: true;
+      readonly requestTime?: UserTurnRequestTime;
       readonly text: string;
       readonly timestamp: number;
     }
@@ -122,6 +128,9 @@ export function assertThreadActiveHistory(history: ThreadActiveHistoryV1): void 
     }
     if (message.role === "user" || message.role === "runtimeNotice") {
       assertText(message.text);
+      if (message.role === "user" && message.requestTime !== undefined) {
+        assertUserTurnRequestTime(message.requestTime);
+      }
       continue;
     }
     if (message.role === "compactionHandoff") {

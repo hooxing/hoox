@@ -14,6 +14,7 @@ import type {
   ThreadId,
   TodoSnapshot,
   TodoWriteCommand,
+  UserTurnRequestTime,
   Workspace,
   WorkspaceId,
   WorkspaceRevisionId,
@@ -311,6 +312,7 @@ export interface ClaimedExecutionSnapshot {
   readonly attachments?: readonly UserInputAttachmentReference[];
   readonly answer?: string;
   readonly clientToolResume?: true;
+  readonly requestTime?: UserTurnRequestTime;
   readonly inputSnapshot?: {
     readonly memoryPrefix: string;
     readonly explicitSkillText?: string;
@@ -706,6 +708,7 @@ export interface RuntimeMutationReceiptV1 {
     readonly targetTurnId: string;
     readonly appliedContextSequence: number;
     readonly bodyDigest: Sha256Digest;
+    readonly requestTime?: UserTurnRequestTime;
   };
   readonly threadSandbox?: ThreadSandboxTerminalReceiptV1;
 }
@@ -1263,6 +1266,7 @@ export interface AgentSessionFactoryPort {
         readonly receiptId: string;
         readonly inputText: string;
         readonly attachments?: readonly UserInputAttachmentReference[];
+        readonly requestTime?: UserTurnRequestTime;
       }[];
     }>;
     readonly checkProviderFeaturePolicy?: () => Promise<void>;

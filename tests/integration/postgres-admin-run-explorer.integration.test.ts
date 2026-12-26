@@ -1,4 +1,6 @@
+import { fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +36,7 @@ import {
   withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { RunTrajectoryCipher } from "../../runtime-ts/packages/persistence/src/run-trajectory-cipher.js";
 import {
   listRunTrajectoryCleanupTenants,
   PgRunTrajectoryStore,
@@ -41,6 +44,7 @@ import {
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
 import {
   S3BlobStore,
+  S3StableBlobGarbageCollector,
   type S3ObjectClient,
   type S3PutObjectInput,
 } from "../../runtime-ts/packages/persistence/src/s3-blob-store.js";
@@ -265,6 +269,7 @@ beforeAll(async () => {
         "run_screening_shared_settings",
         "admin_run_archived_threads",
         "run_model_call_failures",
+        "run_trajectory_inline",
       ].includes(entry.name),
   )) {
     const prefix = String(migration.version).padStart(4, "0");
@@ -1952,7 +1957,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       monotonicOffsetMs: 1,
       source: "pi" as const,
       type: "message",
-      event: {},
+      event: { text: "x".repeat(65536) },
     };
     await expect(
       store.persist({ context, event }, { signal: controller.signal }),
@@ -1967,14 +1972,9 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       new PgBlobLifecycleRepository(runtime),
       blobs as BlobStore,
     );
-    const restarted = new PgRunTrajectoryStore(
-      runtime,
-      blobs as BlobStore,
-      undefined,
-      30,
-      undefined,
-      recovery,
-    );
+    const restarted = new PgRunTrajectoryStore(runtime, blobs as BlobStore, undefined, {
+      retentionRecovery: recovery,
+    });
     await expect(restarted.cleanupExpired("tenant_a", 1)).resolves.toBe(1);
     expect(staging.size).toBe(0);
     await expect(restarted.cleanupExpired("tenant_a", 1)).resolves.toBe(0);
@@ -2016,14 +2016,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       expect(result.rows).toEqual([{ persistence_status: "stored", state: "released" }]);
       return "deleted" as const;
     });
-    const store = new PgRunTrajectoryStore(
-      runtime,
-      {} as BlobStore,
-      undefined,
-      30,
-      { collectIfUnreachable: gc },
-      { recoverForRetention: async () => "completed" },
-    );
+    const store = new PgRunTrajectoryStore(runtime, {} as BlobStore, undefined, {
+      gc: { collectIfUnreachable: gc },
+      retentionRecovery: { recoverForRetention: async () => "completed" },
+    });
     await expect(store.cleanupExpired("tenant_a", 1)).resolves.toBe(1);
     expect(gc).toHaveBeenCalledTimes(1);
     await expect(store.cleanupExpired("tenant_a", 1)).resolves.toBe(0);
@@ -2035,11 +2031,13 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
        SELECT 'tenant_b','thread_1','run_b1','run_b1_attempt',n,'pi','test',now(),0,repeat('e',64),1,'pending',
               'trace-'||lpad(n::text,64,'0'),now()-interval '1 day',now()-interval '2 days' FROM generate_series(23,24) n`);
     const tried: number[] = [];
-    const store = new PgRunTrajectoryStore(runtime, {} as BlobStore, undefined, 30, undefined, {
-      recoverForRetention: async ({ operationId }) => {
-        const n = Number(operationId.slice(-2));
-        tried.push(n);
-        return n === 23 ? "deferred" : "abandoned";
+    const store = new PgRunTrajectoryStore(runtime, {} as BlobStore, undefined, {
+      retentionRecovery: {
+        recoverForRetention: async ({ operationId }) => {
+          const n = Number(operationId.slice(-2));
+          tried.push(n);
+          return n === 23 ? "deferred" : "abandoned";
+        },
       },
     });
     await expect(store.cleanupExpired("tenant_b", 1)).resolves.toBe(0);
@@ -2723,7 +2721,75 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     expect(await auditRows()).toHaveLength(auditCountBefore + 1);
   });
 
-  it("真实 Runtime 写入的轨迹在受审计的 Tenant 事务内可由后台读取", async () => {
+  it.each([
+    "INSERT INTO run_trajectory_entries",
+    "INSERT INTO run_trajectory_inline_bodies",
+    "COMMIT",
+  ])(
+    "在 %s 后强杀写入进程，重启后原键重放不会留下半条或重复正文",
+    async (killAfter) => {
+      const key = randomBytes(32).toString("hex");
+      const record = {
+        context: {
+          tenantId: "tenant_a",
+          threadId: "thread_1",
+          runId: "run_a2",
+          attemptId: "run_a2_attempt",
+        },
+        event: {
+          schemaVersion: 1 as const,
+          sequence: 91,
+          occurredAt: new Date().toISOString(),
+          monotonicOffsetMs: 1,
+          source: "runtime" as const,
+          type: "session_created",
+          event: { text: secret },
+        },
+      };
+      const child = fork(new URL("./trajectory-crash-writer.mjs", import.meta.url), [], {
+        execArgv: ["--import", "tsx"],
+        env: {},
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        timeout: 10000,
+      });
+      const exited = once(child, "exit");
+      child.send({ connectionString: roleUrl(roles.runtimeRole), schema, key, record, killAfter });
+      expect(await exited).toEqual([null, "SIGKILL"]);
+      const stored = async () =>
+        (
+          await administrator.query(
+            `SELECT e.sequence::int AS entry,b.sequence::int AS body FROM "${schema}".run_trajectory_entries e
+        FULL JOIN "${schema}".run_trajectory_inline_bodies b USING (tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence)
+        WHERE attempt_id='run_a2_attempt' AND sequence=91`,
+          )
+        ).rows;
+      const committed = [{ entry: 91, body: 91 }];
+      expect(await stored()).toEqual(killAfter === "COMMIT" ? committed : []);
+      const cipher = new RunTrajectoryCipher(key);
+      const restarted = new PgRunTrajectoryStore(runtime, {} as never, undefined, { cipher });
+      await Promise.all([restarted.persist(record), restarted.persist(record)]);
+      await expect(
+        restarted.persist({ ...record, event: { ...record.event, event: { text: "changed" } } }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await stored()).toEqual(committed);
+      const reader = new PgRunTrajectoryStore(control, {} as never, undefined, { cipher });
+      await expect(
+        reader.readPage({
+          ...record.context,
+          actorUserId: "user_admin",
+          auditId: randomUUID(),
+          limit: 5,
+        }),
+      ).resolves.toMatchObject({ records: [record.event] });
+      await administrator.query(
+        `DELETE FROM "${schema}".run_trajectory_entries WHERE attempt_id='run_a2_attempt' AND sequence=91`,
+      );
+      expect(await stored()).toEqual([]);
+    },
+    15000,
+  );
+
+  it("混合轨迹只允许同事务审计读取，跨存储分页及到期回收保持一致", async () => {
     const objects = new Map<string, S3PutObjectInput>();
     const storage: S3ObjectClient = {
       async put(input) {
@@ -2759,12 +2825,14 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       bucket: "test-trajectory",
       maxBlobSizeBytes: 1024 * 1024,
     });
+    const cipher = new RunTrajectoryCipher(randomBytes(32).toString("hex"));
     const writer = new PgRunTrajectoryStore(
       runtime,
       blobs,
       new DurableTraceBlobPersistenceAdapter(repository, blobs),
+      { cipher },
     );
-    const reader = new PgRunTrajectoryStore(control, blobs, undefined);
+    const reader = new PgRunTrajectoryStore(control, blobs, undefined, { cipher });
     const trajectories = await Promise.all(
       [
         { tenantId: "tenant_a", runId: "run_a1" },
@@ -2784,11 +2852,19 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         return { context, event };
       }),
     );
+    await expect(
+      migrateDown(migrator, {
+        ...migrationOptions(),
+        targetVersion: 117,
+        allowDestructive: true,
+        environment: "test",
+      }),
+    ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION", cause: { code: "23514" } });
     for (const { context, event } of trajectories) {
       const directoryWithoutAudit = await withTenantTransaction(
         control,
         { tenantId: context.tenantId, userId: "user_admin" },
-        (client) => client.query("SELECT attempt_id FROM admin_run_trajectory_directory"),
+        (client) => client.query("SELECT attempt_id FROM admin_run_trajectory_content"),
       );
       expect(directoryWithoutAudit.rows).toEqual([]);
       const scopedDirectory = await withTenantTransaction(
@@ -2803,7 +2879,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           );
           await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [auditId]);
           return client.query(
-            "SELECT tenant_id,run_id,attempt_id FROM admin_run_trajectory_directory",
+            "SELECT tenant_id,run_id,attempt_id FROM admin_run_trajectory_content",
           );
         },
       );
@@ -2820,7 +2896,75 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         { ...event, agentThreadId: "", agentTurnId: "", storedAt: event.occurredAt },
       ]);
       expect(page.hasMore).toBe(false);
+      const large = {
+        ...event,
+        sequence: 2,
+        type: "message_end",
+        event: { text: "文".repeat(22000) },
+      };
+      const last = { ...event, sequence: 3, type: "session_finished" };
+      await writer.persist({ context, event: large });
+      await writer.persist({ context, event: last });
+      await writer.persist({ context, event: large });
+      const read = (afterCursor?: Parameters<typeof reader.readPage>[0]["afterCursor"]) =>
+        reader.readPage({
+          ...context,
+          actorUserId: "user_admin",
+          auditId: randomUUID(),
+          limit: 2,
+          ...(afterCursor ? { afterCursor } : {}),
+        });
+      const first = await read();
+      expect(first.records).toMatchObject([event, large]);
+      expect(first.bytes).toBe(
+        Buffer.byteLength(JSON.stringify(event)) + Buffer.byteLength(JSON.stringify(large)),
+      );
+      if (!first.nextCursor) throw new Error("缺少混合轨迹游标");
+      const next = await read(JSON.parse(Buffer.from(first.nextCursor, "base64url").toString()));
+      expect(next).toMatchObject({ records: [last], hasMore: false });
+      const previousAudit = await withTenantTransaction(
+        control,
+        { tenantId: context.tenantId, userId: "user_admin" },
+        async (client) => {
+          await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [
+            `trajectory_view_${context.tenantId}_${unique}`,
+          ]);
+          return client.query("SELECT * FROM admin_run_trajectory_content");
+        },
+      );
+      expect(previousAudit.rows).toEqual([]);
+      await expect(
+        reader.readPage({
+          ...context,
+          actorUserId: "user_viewer",
+          auditId: randomUUID(),
+          limit: 3,
+        }),
+      ).rejects.toBeDefined();
+      await administrator.query(
+        `UPDATE "${schema}".run_trajectory_entries SET expires_at=now()-interval '1 minute'
+        WHERE attempt_id=$1 AND sequence BETWEEN 1 AND 3 AND agent_thread_id=''`,
+        [context.attemptId],
+      );
+      expect((await read()).records).toEqual([]);
+      const gc = new S3StableBlobGarbageCollector(
+        storage,
+        repository,
+        "agent-runtime",
+        1024 * 1024,
+      );
+      const cleaner = new PgRunTrajectoryStore(runtime, blobs, undefined, { gc });
+      expect(await cleaner.cleanupExpired(context.tenantId)).toBe(3);
+      expect(
+        (
+          await administrator.query(
+            `SELECT 1 FROM "${schema}".run_trajectory_inline_bodies WHERE attempt_id=$1`,
+            [context.attemptId],
+          )
+        ).rows,
+      ).toEqual([]);
     }
+    expect(objects.size).toBe(0);
   });
 
   it("Agent 指标迁移可安全回退并重新应用", async () => {

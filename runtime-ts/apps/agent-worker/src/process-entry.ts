@@ -87,7 +87,7 @@ import {
   PgThreadTitleGenerationStore,
   readSandboxResourceAccess,
 } from "@hoox/persistence/thread";
-import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
+import { PgRunTrajectoryStore, RunTrajectoryCipher } from "@hoox/persistence/trajectory";
 import {
   bindTrustedPiModelContextCapability,
   createModelPiProvider,
@@ -1396,7 +1396,10 @@ async function assembleWorkerRuntime(
       pool,
       blobs,
       new DurableTraceBlobPersistenceAdapter(blobRepository, blobs),
-      configuration.model.trajectoryRetentionDays,
+      {
+        retentionDays: configuration.model.trajectoryRetentionDays,
+        cipher: new RunTrajectoryCipher(configuration.model.credentialEncryptionKey),
+      },
     );
     const internalTrajectoryDiagnostics = createInternalTrajectoryDiagnosticsPort({
       authoritative: trajectoryStore,

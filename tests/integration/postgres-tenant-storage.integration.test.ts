@@ -786,6 +786,71 @@ it("运行角色只能在本空间插入对话行", async () => {
   expect((await lookup()).rows).toEqual([{ tenant_id: a.owner.scope.tenantId }]);
 });
 
+it("轨迹正文强制行级隔离，运行角色仅可插入本租户正文，删除索引才级联清理", async () => {
+  const { a, b } = tenants;
+  const own = a.owner.scope;
+  const claimed = claimedRuns.get(own.tenantId);
+  if (!claimed) throw new Error("缺少轨迹 Attempt 夹具");
+  const table = "run_trajectory_inline_bodies";
+  const flags = await database.admin.query(
+    "SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=$1::regclass",
+    [table],
+  );
+  expect(flags.rows).toEqual([{ relrowsecurity: true, relforcerowsecurity: true }]);
+  const args = [own.tenantId, claimed.attemptId];
+  const entry = await database.admin.query(
+    `INSERT INTO run_trajectory_entries(tenant_id,thread_id,run_id,attempt_id,sequence,source,event_type,occurred_at,
+      monotonic_offset_ms,sha256,size,persistence_status,blob_operation_id,expires_at)
+      SELECT tenant_id,thread_id,run_id,attempt_id,79,'runtime','audit_fixture',now(),0,repeat('f',64),1,
+        'stored','trace-'||repeat('f',64),now()+interval '1 day' FROM execution_attempts WHERE tenant_id=$1 AND attempt_id=$2
+      RETURNING thread_id`,
+    args,
+  );
+  expect(entry.rowCount).toBe(1);
+  const insert = (scope: typeof own) =>
+    withTenantTransaction(database.runtime, scope, (client) =>
+      client.query(`INSERT INTO run_trajectory_inline_bodies VALUES ($1,$2,'','',79,$3)`, [
+        ...args,
+        randomBytes(29),
+      ]),
+    );
+  await expect(insert(b.owner.scope)).rejects.toMatchObject({ code: "42501" });
+  expect((await insert(own)).rowCount).toBe(1);
+  for (const pool of [database.runtime, database.control]) {
+    await withTenantTransaction(pool, own, async (client) => {
+      for (const sql of [
+        "SELECT * FROM run_trajectory_inline_bodies",
+        "DELETE FROM run_trajectory_inline_bodies",
+        "UPDATE run_trajectory_inline_bodies SET sequence=80",
+      ]) {
+        await expectMissingPrivilege(client, sql, table);
+      }
+    });
+  }
+  for (const [name, id] of [
+    ["runs", claimed.runId],
+    ["threads", entry.rows[0].thread_id],
+    ["tenants", own.tenantId],
+  ]) {
+    await expect(
+      database.admin.query(`DELETE FROM ${name} WHERE id=$1`, [id]),
+    ).rejects.toMatchObject({ code: "23503" });
+  }
+  const bodies = () =>
+    database.admin.query(
+      "SELECT 1 FROM run_trajectory_inline_bodies WHERE tenant_id=$1 AND attempt_id=$2 AND sequence=79",
+      args,
+    );
+  expect((await bodies()).rowCount).toBe(1);
+  await withTenantTransaction(database.runtime, own, (client) =>
+    client.query(
+      "DELETE FROM run_trajectory_entries WHERE tenant_id=$1 AND attempt_id=$2 AND sequence=79",
+      args,
+    ),
+  );
+  expect((await bodies()).rowCount).toBe(0);
+});
+
 it("运行角色只能写入本空间的模型调用失败，读取经后台视图", async () => {
   const { a, b, platformAdmin } = tenants;
   const own = a.owner.scope;

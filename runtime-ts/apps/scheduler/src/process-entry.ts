@@ -554,14 +554,11 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
       } as const;
       const blobs = createS3BlobStore(s3Config, blobRepository);
       const gc = createS3StableBlobGarbageCollector(s3Config, blobRepository);
-      const trajectoryStore = new PgRunTrajectoryStore(
-        pool,
-        blobs,
-        undefined,
-        configuration.trajectoryRetentionDays,
+      const trajectoryStore = new PgRunTrajectoryStore(pool, blobs, undefined, {
+        retentionDays: configuration.trajectoryRetentionDays,
         gc,
-        new DurableTraceBlobPersistenceAdapter(blobRepository, blobs),
-      );
+        retentionRecovery: new DurableTraceBlobPersistenceAdapter(blobRepository, blobs),
+      });
       const runTrajectoryCleanup = async () => {
         if (trajectoryCleanupInFlight !== undefined) return trajectoryCleanupInFlight;
         trajectoryCleanupInFlight = runRunTrajectoryRetentionPass(

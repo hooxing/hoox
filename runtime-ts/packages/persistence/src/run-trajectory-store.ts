@@ -1,15 +1,34 @@
-import type { CliRunAccess } from "@hoox/admin-control";
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { CliRunAccess } from "@hoox/admin-control";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
 import { digestCanonical } from "@hoox/domain";
 import type { Pool } from "pg";
-import type { BlobStore, StableBlobGcPort, StableBlobRef } from "./blob-store.js";
+import type { BlobStore, StableBlobGcPort } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
-import { PersistenceError } from "./errors.js";
+import { coercedPgErrorCode, mapPersistenceError, PersistenceError } from "./errors.js";
 import { withTenantTransaction } from "./postgres.js";
+import type { RunTrajectoryCipher } from "./run-trajectory-cipher.js";
+import { traceBlobOperationId } from "./trace-blob-persistence-adapter.js";
 
 export const RUN_TRAJECTORY_PAGE_BYTE_BUDGET = 2 * 1024 * 1024;
 const RUN_TRAJECTORY_READ_CONCURRENCY = 4;
+const inlineLimit = 64 * 1024;
+const retryDelays = [25, 100, 400] as const;
+
+function contentIdentity(
+  tenantId: string,
+  runId: string,
+  attemptId: string,
+  agentThreadId: string,
+  agentTurnId: string,
+  sequence: number,
+  sha256: string,
+) {
+  return Buffer.from(
+    JSON.stringify([tenantId, runId, attemptId, agentThreadId, agentTurnId, sequence, sha256]),
+  );
+}
 
 export interface RunTrajectoryEventInput {
   readonly context: {
@@ -136,17 +155,29 @@ interface ExpiredTrajectoryRow {
 }
 
 export class PgRunTrajectoryStore {
+  private readonly retentionDays: number;
   constructor(
     private readonly pool: Pool,
     private readonly blobs: BlobStore,
     private readonly traceBlobs: CancellableTraceBlobPersistencePort | undefined,
-    private readonly retentionDays = 30,
-    private readonly gc?: StableBlobGcPort,
-    private readonly retentionRecovery?: RunTrajectoryRetentionRecoveryPort,
+    private readonly options: {
+      readonly retentionDays?: number;
+      readonly cipher?: RunTrajectoryCipher;
+      readonly gc?: StableBlobGcPort;
+      readonly retentionRecovery?: RunTrajectoryRetentionRecoveryPort;
+    } = {},
   ) {
+    const { retentionDays = 30 } = options;
+    this.retentionDays = retentionDays;
     if (!Number.isSafeInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
       throw new TypeError("运行轨迹保留天数无效");
     }
+  }
+
+  private get cipher() {
+    if (!this.options.cipher)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹正文密钥未装配");
+    return this.options.cipher;
   }
 
   async persist(
@@ -154,12 +185,44 @@ export class PgRunTrajectoryStore {
     options?: { readonly signal?: AbortSignal },
   ): Promise<void> {
     if (options?.signal?.aborted) return;
-    const { context, event } = input;
-    const body = Buffer.from(JSON.stringify(event), "utf8");
-    // Blob 摘要供读回校验，覆盖实际存储的轨迹字节。
+    let body: Buffer;
+    try {
+      body = Buffer.from(JSON.stringify(input.event), "utf8");
+    } catch {
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹正文无法序列化");
+    }
     const sha256 = createHash("sha256").update(body).digest("hex");
-    if (this.traceBlobs === undefined)
-      throw new PersistenceError("UNAVAILABLE", "轨迹写入端口未装配");
+    // 只有这条路径用唯一键和摘要核验已提交结果，允许在 COMMIT 回包丢失后再试。
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.persistOnce(input, body, sha256, options?.signal);
+      } catch (error) {
+        const mapped = mapPersistenceError(error, "运行轨迹写入");
+        const delay = retryDelays[attempt];
+        const state = coercedPgErrorCode(error);
+        if (
+          delay === undefined ||
+          options?.signal?.aborted ||
+          (mapped.code !== "UNAVAILABLE" &&
+            mapped.code !== "OUTCOME_UNKNOWN" &&
+            state !== "40001" &&
+            state !== "40P01")
+        )
+          throw mapped;
+        await sleep(delay, undefined, { signal: options?.signal }).catch(() => undefined);
+        if (options?.signal?.aborted) throw mapped;
+      }
+    }
+  }
+
+  private async persistOnce(
+    input: RunTrajectoryEventInput,
+    body: Buffer,
+    sha256: string,
+    signal?: AbortSignal,
+  ) {
+    const { context, event } = input;
+
     if ((context.agentThreadId === undefined) !== (context.agentTurnId === undefined)) {
       throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹子 Agent Session 身份不完整");
     }
@@ -172,60 +235,107 @@ export class PgRunTrajectoryStore {
       event.sequence,
     ]);
     const idempotencyKey = `run-trajectory:${sessionEventDigest}`;
-    const blobOperationId = `trace-${createHash("sha256").update(idempotencyKey).digest("hex")}`;
-    await withTenantTransaction(this.pool, { tenantId: context.tenantId }, async (client) => {
-      const inserted = await client.query(
-        `INSERT INTO run_trajectory_entries(
+    const blobOperationId = traceBlobOperationId(idempotencyKey);
+    const inline = body.length <= inlineLimit;
+    const needsBlob = await withTenantTransaction(
+      this.pool,
+      { tenantId: context.tenantId },
+      async (client) => {
+        const inserted = await client.query(
+          `INSERT INTO run_trajectory_entries(
            tenant_id,thread_id,run_id,attempt_id,agent_thread_id,agent_turn_id,sequence,source,event_type,occurred_at,
            monotonic_offset_ms,sha256,size,persistence_status,blob_operation_id,expires_at
-         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'pending',$14,
-           clock_timestamp()+make_interval(days=>$15::integer))
-         ON CONFLICT(tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence) DO UPDATE
-           SET persistence_status='pending',updated_at=clock_timestamp()
-         WHERE run_trajectory_entries.sha256=EXCLUDED.sha256
-           AND run_trajectory_entries.persistence_status <> 'stored'`,
-        [
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
+           clock_timestamp()+make_interval(days=>$16::integer))
+         ON CONFLICT(tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence) DO NOTHING`,
+          [
+            context.tenantId,
+            context.threadId,
+            context.runId,
+            context.attemptId,
+            agentThreadId,
+            agentTurnId,
+            event.sequence,
+            event.source,
+            event.type,
+            event.occurredAt,
+            event.monotonicOffsetMs,
+            sha256,
+            body.byteLength,
+            inline ? "stored" : "pending",
+            blobOperationId,
+            this.retentionDays,
+          ],
+        );
+        if (inserted.rowCount !== 1) {
+          // COMMIT 响应丢失时按原键查证；旧版本登记的 pending 仍须沿原对象协议收敛。
+          const existing = await client.query<{
+            readonly sha256: string;
+            readonly persistence_status: string;
+          }>(
+            `SELECT sha256,persistence_status FROM run_trajectory_entries
+            WHERE tenant_id=$1 AND attempt_id=$2 AND agent_thread_id=$3 AND agent_turn_id=$4 AND sequence=$5
+              AND run_id=$6 AND thread_id=$7`,
+            [
+              context.tenantId,
+              context.attemptId,
+              agentThreadId,
+              agentTurnId,
+              event.sequence,
+              context.runId,
+              context.threadId,
+            ],
+          );
+          if (existing.rows[0]?.sha256 !== sha256) {
+            throw new PersistenceError("CONFLICT", "运行轨迹事件幂等键冲突");
+          }
+          return existing.rows[0].persistence_status !== "stored";
+        }
+        if (!inline) return true;
+        const identity = contentIdentity(
           context.tenantId,
-          context.threadId,
           context.runId,
           context.attemptId,
           agentThreadId,
           agentTurnId,
           event.sequence,
-          event.source,
-          event.type,
-          event.occurredAt,
-          event.monotonicOffsetMs,
           sha256,
-          body.byteLength,
-          blobOperationId,
-          this.retentionDays,
-        ],
-      );
-      if (inserted.rowCount !== 1) {
-        const existing = await client.query<{ readonly sha256: string }>(
-          `SELECT sha256 FROM run_trajectory_entries
-            WHERE tenant_id=$1 AND attempt_id=$2 AND agent_thread_id=$3 AND agent_turn_id=$4 AND sequence=$5`,
-          [context.tenantId, context.attemptId, agentThreadId, agentTurnId, event.sequence],
         );
-        if (existing.rows[0]?.sha256 !== sha256) {
-          throw new PersistenceError("CONFLICT", "运行轨迹事件幂等键冲突");
-        }
-      }
-    });
+        await client.query(
+          `INSERT INTO run_trajectory_inline_bodies(tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence,ciphertext)
+          VALUES($1,$2,$3,$4,$5,$6)`,
+          [
+            context.tenantId,
+            context.attemptId,
+            agentThreadId,
+            agentTurnId,
+            event.sequence,
+            this.cipher.encrypt(body, identity),
+          ],
+        );
+        return false;
+      },
+    );
+    if (!needsBlob) return;
 
+    if (this.traceBlobs === undefined)
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "轨迹写入端口未装配");
     const traceInput = {
       tenantId: context.tenantId,
       idempotencyKey,
       body,
       sha256,
-      ...(options?.signal === undefined ? {} : { signal: options.signal }),
+      ...(signal === undefined ? {} : { signal }),
     };
     const result =
       this.traceBlobs.persistTraceCancellable === undefined
         ? await this.traceBlobs.persistTrace(traceInput)
         : await this.traceBlobs.persistTraceCancellable(traceInput);
     if (result.outcome !== "persisted" && result.outcome !== "replayed") {
+      if (result.outcome === "conflict")
+        throw new PersistenceError("CONFLICT", "运行轨迹对象身份冲突");
+      if ("retryable" in result && result.retryable === false)
+        throw new PersistenceError("UNEXPECTED", "运行轨迹对象写入被拒绝");
       // 端口失败（含取消）并不证明 Blob 已终结；只有恢复端能决定是否可以删除锚点。
       throw new PersistenceError("UNAVAILABLE", "运行轨迹对象写入失败");
     }
@@ -276,8 +386,8 @@ export class PgRunTrajectoryStore {
         ]);
         const result = await client.query(
           `SELECT sequence,agent_thread_id,agent_turn_id,source,event_type,occurred_at,monotonic_offset_ms,sha256,size,blob_media_type,
-                  blob_reference_id,blob_purpose,blob_state,lifecycle_id,incarnation_id,physical_object_key
-             FROM admin_run_trajectory_directory
+                  blob_reference_id,blob_purpose,blob_state,lifecycle_id,incarnation_id,physical_object_key,ciphertext
+             FROM admin_run_trajectory_content
             WHERE tenant_id=$1 AND run_id=$2 AND attempt_id=$3
               ${cliRunAccessPredicate(input.cliRunAccess, "$1", "$2")}
               AND ($9::text[] IS NULL OR event_type=ANY($9))
@@ -341,20 +451,44 @@ export class PgRunTrajectoryStore {
               truncated: true,
             });
           }
-          const blob: StableBlobRef = {
-            kind: "stable",
-            tenantId: input.tenantId,
-            purpose: "trace",
-            sha256: String(row.sha256),
-            size: Number(row.size),
-            mediaType: String(row.blob_media_type),
-            incarnationId: String(row.incarnation_id),
-            physicalObjectKey: String(row.physical_object_key),
-          };
-          const body = await this.blobs.getBytes({ tenantId: input.tenantId }, blob);
-          const event = parseTrajectoryEvent(
-            JSON.parse(Buffer.from(body).toString("utf8")) as unknown,
-          );
+          const body =
+            row.ciphertext == null
+              ? await this.blobs.getBytes(
+                  { tenantId: input.tenantId },
+                  {
+                    kind: "stable",
+                    tenantId: input.tenantId,
+                    purpose: "trace",
+                    sha256: String(row.sha256),
+                    size: Number(row.size),
+                    mediaType: String(row.blob_media_type),
+                    incarnationId: String(row.incarnation_id),
+                    physicalObjectKey: String(row.physical_object_key),
+                  },
+                )
+              : this.cipher.decrypt(
+                  row.ciphertext,
+                  contentIdentity(
+                    input.tenantId,
+                    input.runId,
+                    input.attemptId,
+                    row.agent_thread_id,
+                    row.agent_turn_id,
+                    Number(row.sequence),
+                    row.sha256,
+                  ),
+                );
+          if (
+            body.byteLength !== Number(row.size) ||
+            createHash("sha256").update(body).digest("hex") !== row.sha256
+          )
+            throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹正文摘要不匹配");
+          let event: StoredTrajectoryEvent;
+          try {
+            event = parseTrajectoryEvent(JSON.parse(Buffer.from(body).toString("utf8")) as unknown);
+          } catch {
+            throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹正文格式无效");
+          }
           return Object.freeze({
             ...event,
             agentThreadId: String(row.agent_thread_id),
@@ -451,8 +585,8 @@ export class PgRunTrajectoryStore {
     >;
     let reference: Reference = row;
     if (row.persistence_status !== "stored") {
-      if (this.retentionRecovery === undefined) return 0;
-      const recovered = await this.retentionRecovery.recoverForRetention({
+      if (this.options.retentionRecovery === undefined) return 0;
+      const recovered = await this.options.retentionRecovery.recoverForRetention({
         tenantId,
         operationId: row.blob_operation_id,
         sha256: row.sha256,
@@ -483,7 +617,7 @@ export class PgRunTrajectoryStore {
     }
     if (reference.blob_reference_id !== null) {
       if (
-        this.gc === undefined ||
+        this.options.gc === undefined ||
         reference.blob_media_type === null ||
         reference.incarnation_id === null ||
         reference.physical_object_key === null
@@ -497,7 +631,7 @@ export class PgRunTrajectoryStore {
           [tenantId, reference.blob_reference_id],
         );
       });
-      const outcome = await this.gc.collectIfUnreachable(
+      const outcome = await this.options.gc.collectIfUnreachable(
         { tenantId },
         {
           kind: "stable",

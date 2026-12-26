@@ -32,6 +32,7 @@ import {
   withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { RunTrajectoryCipher } from "../../runtime-ts/packages/persistence/src/run-trajectory-cipher.js";
 import { PgRunTrajectoryStore } from "../../runtime-ts/packages/persistence/src/run-trajectory-store.js";
 import { serializeAgentConfiguration } from "../../runtime-ts/packages/protocol/src/agent-configuration.js";
 import {
@@ -49,6 +50,7 @@ let workspaces: { a: Workspace; b: Workspace };
 let agents: PgAgentDefinitionRepository;
 let evaluations: PgEvaluationRepository;
 let controlService: AdminControlService;
+const trajectoryCipher = new RunTrajectoryCipher(randomBytes(32).toString("hex"));
 const artifactBodies = new Map<string, Uint8Array>();
 const evaluationBodies = new Map<string, Uint8Array>();
 const readEvaluationAttachment = vi.fn<EvaluationAttachmentProxyPort["readProtectedCopy"]>(
@@ -156,7 +158,7 @@ beforeAll(async () => {
     runs: new RunExplorerService(
       runRepository,
       randomUUID,
-      new PgRunTrajectoryStore(control, {} as never, undefined),
+      new PgRunTrajectoryStore(control, {} as never, undefined, { cipher: trajectoryCipher }),
     ),
     runScreening: screening,
     userApp: new PgUserAppRepository(control),
@@ -527,14 +529,38 @@ it("运行角色的试跑凭据视图只返回证明绑定的空间身份", asyn
   }
 });
 
+async function seedTrajectory({ side, attemptId }: Pick<Workspace, "side" | "attemptId">) {
+  const writer = new PgRunTrajectoryStore(database.runtime, {} as never, undefined, {
+    cipher: trajectoryCipher,
+  });
+  await writer.persist({
+    context: {
+      tenantId: side.thread.tenantId,
+      threadId: side.thread.id,
+      runId: side.run.id,
+      attemptId,
+    },
+    event: {
+      schemaVersion: 1,
+      sequence: 1,
+      occurredAt: new Date().toISOString(),
+      monotonicOffsetMs: 0,
+      source: "runtime",
+      type: "session_created",
+      event: { model: side.run.id },
+    },
+  });
+}
+
 it.each(["", "/content", "/trajectory"])("后台运行读取 %s 校验空间和 Attempt", async (suffix) => {
   const { a, b } = workspaces;
   const path = (workspace: Workspace, attemptId = workspace.attemptId) =>
     `${runUrl(workspace.side)}${suffix}?attemptId=${attemptId}`;
+  if (suffix === "/trajectory") await seedTrajectory(a);
   const own = data(await request(a, "GET", path(a)));
   expect(own).toMatchObject(
     suffix === "/trajectory"
-      ? { events: [], hasMore: false }
+      ? { events: [{ event: { model: a.side.run.id } }], hasMore: false }
       : { run: { runId: a.side.run.id }, attemptId: a.attemptId },
   );
   expect((await request(b, "GET", path(b))).statusCode).toBe(200);
@@ -718,9 +744,13 @@ it("用户端运行和筛查授权仅覆盖本工作区拥有的 Agent", async (
   ] as const) {
     const page = data<{ items: { runId: string }[] }>(await request(owner, "POST", runRoot, {}));
     expect(page.items.map(({ runId }) => runId)).toEqual([owner.side.run.id]);
+    await seedTrajectory(owner);
     for (const suffix of ["", "/content", "/trajectory"]) {
       const url = `${runUrl(owner.side, runRoot)}${suffix}?attemptId=${owner.attemptId}`;
-      expect((await request(owner, "GET", url)).statusCode).toBe(200);
+      const response = await request(owner, "GET", url);
+      expect(response.statusCode).toBe(200);
+      if (suffix === "/trajectory")
+        expect(data(response)).toMatchObject({ events: [{ event: { model: owner.side.run.id } }] });
       denied(await request(other, "GET", url), 404);
       const mismatched = `${runUrl(owner.side, runRoot)}${suffix}?attemptId=${other.attemptId}`;
       denied(await request(owner, "GET", mismatched), 404);

@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import type { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
+import { RunTrajectoryCipher } from "./run-trajectory-cipher.js";
 import {
   PgRunTrajectoryStore,
   RUN_TRAJECTORY_PAGE_BYTE_BUDGET,
@@ -37,7 +39,134 @@ const event: RunTrajectoryEventInput = {
   },
 };
 
+const cipher = new RunTrajectoryCipher(randomBytes(32).toString("hex"));
+const large = { ...event, event: { ...event.event, event: "x".repeat(65536) } };
+
 describe("PgRunTrajectoryStore", () => {
+  it("按序列化后的 UTF-8 字节分流，64 KiB 含边界与索引一同提交，绑定参数不含明文", async () => {
+    const marker = "仅限轨迹正文";
+    const base = { ...event.event, event: marker };
+    const text = marker + "a".repeat(65536 - Buffer.byteLength(JSON.stringify(base)));
+    const { pool, client } = poolFixture(async () => ({ rowCount: 1, rows: [] }));
+    const persistTrace = vi.fn().mockResolvedValue({ outcome: "conflict" });
+    const store = new PgRunTrajectoryStore(pool, {} as never, { persistTrace }, { cipher });
+    await store.persist({ ...event, event: { ...base, event: text } });
+    expect(persistTrace).not.toHaveBeenCalled();
+    const calls = client.query.mock.calls;
+    expect(calls.map(([sql]) => sql.split(" ")[0])).toEqual([
+      "BEGIN",
+      "SELECT",
+      "INSERT",
+      "INSERT",
+      "COMMIT",
+    ]);
+    expect(JSON.stringify(calls)).not.toContain(marker);
+    const ciphertext = calls[3]?.[1]?.[5];
+    expect(
+      Buffer.isBuffer(ciphertext) &&
+        ciphertext.length === 65536 + 28 &&
+        !ciphertext.includes(marker),
+    ).toBe(true);
+    await expect(
+      store.persist({ ...event, event: { ...base, event: text + "x" } }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(persistTrace).toHaveBeenCalledOnce();
+    expect(persistTrace.mock.calls[0]?.[0].body.byteLength).toBe(65537);
+  });
+
+  it("序列化失败只返回固定分类", async () => {
+    const { pool } = poolFixture(vi.fn());
+    const value = {
+      toJSON() {
+        throw new Error("正文片段");
+      },
+    };
+    await expect(
+      new PgRunTrajectoryStore(pool, {} as never, undefined, { cipher }).persist({
+        ...event,
+        event: { ...event.event, event: value },
+      }),
+    ).rejects.toThrow(/^运行轨迹正文无法序列化$/);
+  });
+
+  it("明文、错误密钥和错位密文均不能通过认证，错误不含正文", () => {
+    const plain = Buffer.from("仅限诊断");
+    const id = Buffer.from("attempt-1");
+    const encrypted = cipher.encrypt(plain, id);
+    expect(cipher.decrypt(encrypted, id)).toEqual(plain);
+    expect(() => cipher.decrypt(encrypted, Buffer.from("attempt-2"))).toThrow(
+      /^运行轨迹正文认证失败$/,
+    );
+    expect(() =>
+      new RunTrajectoryCipher(randomBytes(32).toString("hex")).decrypt(encrypted, id),
+    ).toThrow(/^运行轨迹正文认证失败$/);
+    expect(() => cipher.decrypt(plain, id)).toThrow(/^运行轨迹正文认证失败$/);
+    encrypted.writeUInt8(encrypted.readUInt8(12) ^ 1, 12);
+    expect(() => cipher.decrypt(encrypted, id)).toThrow(/^运行轨迹正文认证失败$/);
+  });
+
+  it.each(["40001", "40P01", "ECONNRESET"])("暂时错误 %s 回滚后复用相同键和摘要", async (code) => {
+    const keys: unknown[] = [];
+    const { pool } = poolFixture(async (sql, values) => {
+      if (sql.startsWith("INSERT INTO run_trajectory_entries")) {
+        keys.push(values);
+        if (keys.length === 1) throw Object.assign(new Error("driver"), { code });
+      }
+      return { rowCount: 1, rows: [] };
+    });
+    await new PgRunTrajectoryStore(pool, {} as never, undefined, { cipher }).persist(event);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toEqual(keys[0]);
+  });
+
+  it.each(["42501", "28000", "23505"])("权限或冲突 %s 不重试，不输出驱动详情", async (code) => {
+    const fail = vi.fn().mockRejectedValue(Object.assign(new Error("仅限诊断"), { code }));
+    const { pool } = poolFixture(fail);
+    await expect(
+      new PgRunTrajectoryStore(pool, {} as never, undefined, { cipher }).persist(event),
+    ).rejects.toThrow(/^运行轨迹写入(失败|发生并发冲突)$/);
+    expect(fail).toHaveBeenCalledOnce();
+  });
+
+  it("取消后停止退避，遭拒绝的对象写入也不重试", async () => {
+    const { pool } = poolFixture(async () => ({ rowCount: 1, rows: [] }));
+    const controller = new AbortController();
+    const persistTrace = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        return { outcome: "unknown" };
+      })
+      .mockResolvedValue({ outcome: "unavailable", retryable: false });
+    const store = new PgRunTrajectoryStore(pool, {} as never, { persistTrace });
+    await expect(store.persist(large, { signal: controller.signal })).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+    });
+    await expect(store.persist(large)).rejects.toMatchObject({ code: "UNEXPECTED" });
+    expect(persistTrace).toHaveBeenCalledTimes(2);
+  });
+
+  it("旧的小对象已提交则直接返回，pending 仍恢复同一个对象", async () => {
+    let status = "stored";
+    let sha256: unknown;
+    const { pool } = poolFixture(async (sql, values) => {
+      if (sql.startsWith("INSERT INTO run_trajectory_entries")) {
+        sha256 = values?.[11];
+        return { rowCount: 0, rows: [] };
+      }
+      if (sql.startsWith("SELECT sha256"))
+        return { rowCount: 1, rows: [{ sha256, persistence_status: status }] };
+      throw new Error("不应插入内联正文");
+    });
+    const persistTrace = vi.fn().mockResolvedValue({ outcome: "conflict" });
+    const store = new PgRunTrajectoryStore(pool, {} as never, { persistTrace }, { cipher });
+    await store.persist(event);
+    expect(persistTrace).not.toHaveBeenCalled();
+    status = "pending";
+    await expect(store.persist(event)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(persistTrace).toHaveBeenCalledOnce();
+  });
+
   it("对象不可用时保留未终结的恢复锚点，不抛出正文或凭据", async () => {
     const queries: string[] = [];
     const { pool } = poolFixture(async (sql) => {
@@ -46,8 +175,8 @@ describe("PgRunTrajectoryStore", () => {
     });
     const traceBlobs = { persistTrace: vi.fn(async () => ({ outcome: "unavailable" as const })) };
     const store = new PgRunTrajectoryStore(pool, {} as never, traceBlobs);
-    await expect(store.persist(event)).rejects.toMatchObject({ code: "UNAVAILABLE" });
-    expect(traceBlobs.persistTrace).toHaveBeenCalledTimes(1);
+    await expect(store.persist(large)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(traceBlobs.persistTrace).toHaveBeenCalledTimes(4);
     expect(queries.some((sql) => sql.includes("persistence_status='unavailable'"))).toBe(false);
   });
 
@@ -59,7 +188,7 @@ describe("PgRunTrajectoryStore", () => {
     });
     const traceBlobs = { persistTrace: vi.fn(async () => ({ outcome: "unknown" as const })) };
     const store = new PgRunTrajectoryStore(pool, {} as never, traceBlobs);
-    await expect(store.persist(event)).rejects.toMatchObject({ code: "UNAVAILABLE" });
+    await expect(store.persist(large)).rejects.toMatchObject({ code: "UNAVAILABLE" });
     expect(queries.some((sql) => sql.includes("persistence_status='unavailable'"))).toBe(false);
   });
 
@@ -82,7 +211,7 @@ describe("PgRunTrajectoryStore", () => {
     const store = new PgRunTrajectoryStore(pool, {} as never, traceBlobs as never);
     for (const agentTurnId of ["turn-first", "turn-follow-up"]) {
       await store.persist({
-        ...event,
+        ...large,
         context: { ...event.context, agentThreadId: "child-a", agentTurnId },
       });
     }
@@ -122,7 +251,7 @@ describe("PgRunTrajectoryStore", () => {
       return { rowCount: 1, rows: [] };
     });
     const gc = { collectIfUnreachable: vi.fn(async () => "deleted" as const) };
-    const store = new PgRunTrajectoryStore(pool, {} as never, undefined, 30, gc);
+    const store = new PgRunTrajectoryStore(pool, {} as never, undefined, { gc });
     await expect(store.cleanupExpired("tenant_a")).resolves.toBe(1);
     expect(gc.collectIfUnreachable).toHaveBeenCalledWith(
       { tenantId: "tenant_a" },
@@ -163,7 +292,7 @@ describe("PgRunTrajectoryStore", () => {
         .mockRejectedValueOnce(new Error("object delete failed"))
         .mockResolvedValue("deleted"),
     };
-    const store = new PgRunTrajectoryStore(pool, {} as never, undefined, 30, gc);
+    const store = new PgRunTrajectoryStore(pool, {} as never, undefined, { gc });
     await expect(store.cleanupExpired("tenant_a")).rejects.toThrow("object delete failed");
     expect(
       client.query.mock.calls.some(([sql]) =>
@@ -219,24 +348,20 @@ describe("PgRunTrajectoryStore", () => {
         operations.push(sql.startsWith("UPDATE blob_references") ? "release" : "delete");
         return { rowCount: 1, rows: [] };
       });
-      const store = new PgRunTrajectoryStore(
-        pool,
-        {} as never,
-        undefined,
-        30,
-        {
+      const store = new PgRunTrajectoryStore(pool, {} as never, undefined, {
+        gc: {
           collectIfUnreachable: async () => {
             operations.push("gc");
             return "deleted";
           },
         },
-        {
+        retentionRecovery: {
           recoverForRetention: async () => {
             operations.push("recover");
             return "completed";
           },
         },
-      );
+      });
       await expect(store.cleanupExpired("tenant_a", 1)).resolves.toBe(matches ? 1 : 0);
       expect(operations).toEqual([
         "select",

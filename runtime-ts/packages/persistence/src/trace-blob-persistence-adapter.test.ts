@@ -10,6 +10,21 @@ const input = {
 };
 
 describe("轨迹对象登记", () => {
+  it.each([
+    { code: "42501" },
+    { cause: { code: "28000" } },
+    { cause: { $metadata: { httpStatusCode: 403 } } },
+  ])("登记遭拒后不再重试或读回", async (reason) => {
+    const createTraceCommit = vi.fn().mockRejectedValue(reason);
+    const load = vi.fn();
+    const adapter = new DurableTraceBlobPersistenceAdapter(
+      { createTraceCommit, load } as never,
+      {} as never,
+    );
+    expect(await adapter.persistTrace(input)).toEqual({ outcome: "unavailable", retryable: false });
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("登记成功直接使用数据库返回的快照，上传前不再单独读取", async () => {
     const load = vi.fn();
     const createTraceCommit = vi.fn(async (initial: BlobCommitSnapshot) => initial);

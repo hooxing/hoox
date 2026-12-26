@@ -93,4 +93,56 @@ describe("Thread Active History 黄金摘要", () => {
       "40d407d299f4ee902031684dcfb260a137be130f0a4748e9b69b343e4dec9045",
     );
   });
+
+  it("用户消息的 requestTime 参与校验与摘要，缺失时保持兼容", () => {
+    const firstMessage = {
+      sequence: 1,
+      role: "user" as const,
+      text: "今天几号？",
+      requestTime: {
+        date: "2026-12-26",
+        weekday: "Saturday" as const,
+        timeZone: "Asia/Shanghai",
+      },
+      timestamp: 100,
+    };
+    const base = {
+      schemaVersion: 1 as const,
+      projectionSchemaVersion: 1 as const,
+      throughSequence: 1,
+      messages: [firstMessage],
+    };
+    const valid: ThreadActiveHistoryV1 = { ...base, digest: threadActiveHistoryDigest(base) };
+    expect(() => assertThreadActiveHistory(valid)).not.toThrow();
+    const otherDay = {
+      ...base,
+      messages: [
+        {
+          ...firstMessage,
+          requestTime: {
+            date: "2026-12-27",
+            weekday: "Sunday" as const,
+            timeZone: "Asia/Shanghai",
+          },
+        },
+      ],
+    };
+    expect(threadActiveHistoryDigest(otherDay)).not.toBe(valid.digest);
+    const invalid = {
+      ...base,
+      messages: [
+        {
+          ...firstMessage,
+          requestTime: {
+            date: "2026-02-30",
+            weekday: "Monday" as const,
+            timeZone: "Asia/Shanghai",
+          },
+        },
+      ],
+    };
+    expect(() =>
+      assertThreadActiveHistory({ ...invalid, digest: threadActiveHistoryDigest(invalid) }),
+    ).toThrow(/日期/);
+  });
 });

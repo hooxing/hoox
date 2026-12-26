@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
 import {
   assertRunPersonalizationSnapshot,
+  assertUserTurnRequestTime,
   digestCanonical,
   type RunPersonalizationSnapshot,
   sha256Digest,
@@ -766,7 +767,16 @@ export class PgThreadContextReadRepository implements ThreadContextReadPort {
             createdAt,
           };
           if (row.kind === "user_message") {
-            items.push({ ...common, role: "user", text: requiredString(body.text) });
+            const requestTime =
+              input.includeRequestTime && body.requestTime !== undefined
+                ? assertUserTurnRequestTime(body.requestTime)
+                : undefined;
+            items.push({
+              ...common,
+              role: "user",
+              text: requiredString(body.text),
+              ...(requestTime === undefined ? {} : { requestTime }),
+            });
           } else if (row.kind === "assistant_message") {
             const { text, milestones } = assistantProjection(body, row.run_id, seenMilestones);
             const phase = assistantMessagePhase(body.phase);
@@ -1345,6 +1355,8 @@ async function projectRows(
       });
       activeAssistant = undefined;
     } else if (row.kind === "user_message") {
+      const requestTime =
+        body.requestTime === undefined ? undefined : assertUserTurnRequestTime(body.requestTime);
       messages.push({
         sequence,
         role: "user",
@@ -1359,6 +1371,7 @@ async function projectRows(
         ...(row.derived_input?.personalization
           ? { personalization: assertRunPersonalizationSnapshot(row.derived_input.personalization) }
           : {}),
+        ...(requestTime === undefined ? {} : { requestTime }),
         timestamp: occurred,
       });
       activeAssistant = undefined;

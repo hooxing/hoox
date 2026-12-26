@@ -1,5 +1,6 @@
 import { PinnedRunModelUnavailableError } from "@hoox/admin-control";
 import {
+  isoTimestamp,
   type RunPersonalizationSnapshot,
   resourceId,
   resourceVersionId,
@@ -4096,4 +4097,82 @@ it("personal 历史固定入口准备失败时不启动模型并失败关闭", a
   });
 
   expect(session.prompts).toEqual([]);
+});
+
+it("首轮与恢复重试保持同一条用户消息的原发送日期与时区，跨日不刷新", async () => {
+  const originalRequestTime = {
+    date: "2026-12-26",
+    weekday: "Saturday" as const,
+    timeZone: "America/Los_Angeles",
+  };
+  const firstSession = new ScriptedAgentSession(successfulEvents);
+  const seed = {
+    ...fakeSeed("request-time-retry"),
+    input: "今天星期几？",
+    requestTime: originalRequestTime,
+  };
+  const first = harness([firstSession], seed);
+  await expect(first.worker.execute(first.scope)).resolves.toEqual({ outcome: "succeeded" });
+
+  const retrySession = new ScriptedAgentSession(successfulEvents);
+  const retry = harness([retrySession], seed);
+  const claim = retry.persistence.claim.bind(retry.persistence);
+  vi.spyOn(retry.persistence, "claim").mockImplementation(async (input) => {
+    const result = await claim(input);
+    if (result.outcome !== "claimed") return result;
+    return {
+      ...result,
+      // 模拟次日接手重试：数据库时钟已推进到次日，但快照仍携带持久化原值。
+      databaseNow: isoTimestamp("2026-12-27T18:00:00.000Z"),
+      snapshot: {
+        ...result.snapshot,
+        recovery: {
+          modelWasStarted: true,
+          continueHistory: false,
+          completedRound: false,
+          externalCalls: [],
+        },
+      },
+    };
+  });
+  await expect(retry.worker.execute(retry.scope)).resolves.toEqual({ outcome: "succeeded" });
+
+  expect(firstSession.prompts[0]).toContain("[RUNTIME_REQUEST_TIME schema=1]");
+  expect(firstSession.prompts[0]).toContain(
+    '{"date":"2026-12-26","weekday":"Saturday","timeZone":"America/Los_Angeles"}',
+  );
+  expect(firstSession.prompts[0]).toContain("今天星期几？");
+  expect(retrySession.prompts[0]).toBe(firstSession.prompts[0]);
+});
+
+it("settled steer 携带自身的发送日期与时区，不复用首轮日期", async () => {
+  const session = new ScriptedAgentSession(successfulEvents);
+  const seed = {
+    ...fakeSeed("request-time-steer"),
+    input: "第一句",
+    requestTime: {
+      date: "2026-12-26",
+      weekday: "Saturday" as const,
+      timeZone: "Asia/Shanghai",
+    },
+  };
+  const h = harness([session], seed);
+  const steerText = "补充今天安排";
+  h.persistence.pendingThreadSteers.push({
+    scope: h.scope,
+    receiptId: "receipt-steer-date",
+    targetTurnId: "turn-1",
+    inputText: steerText,
+    bodyDigest: sha256Digest("a".repeat(64)),
+    requestTime: {
+      date: "2026-12-27",
+      weekday: "Sunday" as const,
+      timeZone: "Asia/Shanghai",
+    },
+  });
+  await expect(h.worker.execute(h.scope)).resolves.toEqual({ outcome: "succeeded" });
+  expect(session.prompts).toHaveLength(2);
+  expect(session.prompts[0]).toContain('"date":"2026-12-26"');
+  expect(session.prompts[1]).toContain('"date":"2026-12-27"');
+  expect(session.prompts[1]).toContain("补充今天安排");
 });

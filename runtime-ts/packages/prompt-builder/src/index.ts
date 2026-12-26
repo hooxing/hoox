@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { types } from "node:util";
 import {
+  assertUserTurnRequestTime,
   digestCanonical,
   type RunPersonalizationSnapshot,
+  type UserTurnRequestTime,
   validateAgentHarnessPrompt,
 } from "@hoox/domain";
 
@@ -349,6 +351,22 @@ export function renderPersonalizedUserTurn(
       : {}),
   });
   return [...entries.map((entry) => entry.content), text].join("\n");
+}
+
+/** 将该条用户消息发送时持久化的日期、星期与时区渲染到本轮 user turn，保持系统提示与历史不变。 */
+export function renderRequestTimeUserTurn(text: string, requestTime?: UserTurnRequestTime): string {
+  if (requestTime === undefined) return text;
+  const normalized = assertUserTurnRequestTime(requestTime);
+  return [
+    "[RUNTIME_REQUEST_TIME schema=1]",
+    JSON.stringify({
+      date: normalized.date,
+      weekday: normalized.weekday,
+      timeZone: normalized.timeZone,
+    }),
+    "[/RUNTIME_REQUEST_TIME]",
+    text,
+  ].join("\n");
 }
 
 function renderPersonalizationContextEntries(

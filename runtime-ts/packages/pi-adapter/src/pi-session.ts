@@ -1,4 +1,4 @@
-import { renderPersonalizedUserTurn } from "@hoox/prompt-builder";
+import { renderPersonalizedUserTurn, renderRequestTimeUserTurn } from "@hoox/prompt-builder";
 import type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
 
 export type { ControlledRolloutProjection } from "@hoox/run-contracts/rollout-projection";
@@ -820,7 +820,15 @@ export function assessSafePiSessionContext(
               providerVisibleThreadHistoryMessages(options.threadActiveHistory.messages).map(
                 (message) =>
                   message.role === "user"
-                    ? { ...message, text: projectFileReferencePrompt(message.text) }
+                    ? {
+                        ...message,
+                        text: projectFileReferencePrompt(
+                          renderPersonalizedUserTurn(
+                            renderRequestTimeUserTurn(message.text, message.requestTime),
+                            message.personalization,
+                          ),
+                        ),
+                      }
                     : message,
               ),
             ),
@@ -850,7 +858,10 @@ function toPiHistoryMessage(
         {
           type: "text",
           text: projectFileReferencePrompt(
-            renderPersonalizedUserTurn(message.text, message.personalization),
+            renderPersonalizedUserTurn(
+              renderRequestTimeUserTurn(message.text, message.requestTime),
+              message.personalization,
+            ),
           ),
         },
       ],

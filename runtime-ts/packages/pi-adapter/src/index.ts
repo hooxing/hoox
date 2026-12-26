@@ -2,6 +2,7 @@
 export {
   DEFAULT_AGENT_OPERATOR_INSTRUCTIONS,
   renderPersonalizedUserTurn,
+  renderRequestTimeUserTurn,
 } from "@hoox/prompt-builder";
 export { threadActiveHistoryDigest } from "@hoox/run-contracts/thread-history";
 export * from "./deepseek-v4-model.js";

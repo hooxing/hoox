@@ -1,5 +1,5 @@
 import type { TokenizerPort } from "@hoox/context-policy";
-import { renderPersonalizedUserTurn } from "@hoox/prompt-builder";
+import { renderPersonalizedUserTurn, renderRequestTimeUserTurn } from "@hoox/prompt-builder";
 import {
   assertThreadActiveHistory,
   providerVisibleThreadHistoryMessages,
@@ -232,7 +232,10 @@ export function serializeRuntimeCompactionSource(source: RuntimeCompactionSource
         ? {
             ...message,
             text: projectFileReferencePrompt(
-              renderPersonalizedUserTurn(message.text, message.personalization),
+              renderPersonalizedUserTurn(
+                renderRequestTimeUserTurn(message.text, message.requestTime),
+                message.personalization,
+              ),
             ),
           }
         : message,
@@ -248,7 +251,10 @@ function providerVisibleHistoryMessage(message: ThreadHistoryMessageV1): unknown
         {
           type: "text",
           text: projectFileReferencePrompt(
-            renderPersonalizedUserTurn(message.text, message.personalization),
+            renderPersonalizedUserTurn(
+              renderRequestTimeUserTurn(message.text, message.requestTime),
+              message.personalization,
+            ),
           ),
         },
       ],

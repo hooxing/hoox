@@ -8,11 +8,31 @@ import {
   requestHistoryExtends,
   startRealOpenAi,
   summarizeUsage,
+  userText,
 } from "./real-model.mjs";
 import { cases, caseInput, evaluationRunCount } from "./real-suite.mjs";
 import { createRecoveryModel, recoverySteps } from "./recovery-suite.mjs";
 
 const pricing = { currency: "USD", input: 1, output: 2, cacheRead: 0.25, cacheWrite: 3 };
+
+it("userText 提取用户正文时剥离运行时请求时间块，不影响完整前缀字节比较", () => {
+  const timedMessage = {
+    role: "user",
+    content: [
+      {
+        type: "text",
+        text: [
+          "[RUNTIME_REQUEST_TIME schema=1]",
+          '{"date":"2026-12-26","weekday":"Saturday","timeZone":"Asia/Shanghai"}',
+          "[/RUNTIME_REQUEST_TIME]",
+          "[hoox-benchmark/case-1] 发布文件",
+        ].join("\n"),
+      },
+    ],
+  };
+  expect(userText(timedMessage)).toBe("[hoox-benchmark/case-1] 发布文件");
+  expect(userText({ role: "user", content: "普通输入" })).toBe("普通输入");
+});
 
 it("模型前缀摘要保留工具 Schema 的传输顺序", () => {
   const messages = [{ role: "system", content: "固定系统提示词" }];

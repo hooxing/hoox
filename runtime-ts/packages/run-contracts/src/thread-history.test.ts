@@ -101,7 +101,7 @@ describe("Thread Active History 黄金摘要", () => {
       text: "今天几号？",
       requestTime: {
         date: "2026-12-26",
-        weekday: "星期六" as const,
+        weekday: "Saturday" as const,
         timeZone: "Asia/Shanghai",
       },
       timestamp: 100,
@@ -121,7 +121,7 @@ describe("Thread Active History 黄金摘要", () => {
           ...firstMessage,
           requestTime: {
             date: "2026-12-27",
-            weekday: "星期日" as const,
+            weekday: "Sunday" as const,
             timeZone: "Asia/Shanghai",
           },
         },
@@ -135,7 +135,7 @@ describe("Thread Active History 黄金摘要", () => {
           ...firstMessage,
           requestTime: {
             date: "2026-02-30",
-            weekday: "星期一" as const,
+            weekday: "Monday" as const,
             timeZone: "Asia/Shanghai",
           },
         },

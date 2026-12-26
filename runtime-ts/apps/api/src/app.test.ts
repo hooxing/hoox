@@ -3197,7 +3197,7 @@ describe("Fastify API 契约", () => {
   it("分支对话复制原用户轮次的 requestTime，而公开上下文接口不泄漏时间块", async () => {
     const originalTime = {
       date: "2026-12-20",
-      weekday: "星期日" as const,
+      weekday: "Sunday" as const,
       timeZone: "America/Los_Angeles",
     };
     const seeded: Array<Parameters<NonNullable<ApiDependencies["threadForks"]>["seed"]>[0]> = [];

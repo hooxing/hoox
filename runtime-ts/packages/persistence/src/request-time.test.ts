@@ -25,7 +25,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
     const userBody = {
       role: "user",
       text: "今天几号？",
-      requestTime: { date: "2026-12-26", weekday: "星期六", timeZone: "Asia/Shanghai" },
+      requestTime: { date: "2026-12-26", weekday: "Saturday", timeZone: "Asia/Shanghai" },
     };
     const pool = {
       connect: async () => ({
@@ -99,7 +99,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
     expect(forkRead.items[0]).toMatchObject({
       role: "user",
       text: "今天几号？",
-      requestTime: { date: "2026-12-26", weekday: "星期六", timeZone: "Asia/Shanghai" },
+      requestTime: { date: "2026-12-26", weekday: "Saturday", timeZone: "Asia/Shanghai" },
     });
   });
 
@@ -108,7 +108,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
     const datedBody = {
       role: "user",
       text: "升级后消息",
-      requestTime: { date: "2026-12-26", weekday: "星期六", timeZone: "UTC" },
+      requestTime: { date: "2026-12-26", weekday: "Saturday", timeZone: "UTC" },
     };
     const pool = {
       connect: async () => ({
@@ -198,7 +198,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
       sequence: 2,
       role: "user",
       text: "升级后消息",
-      requestTime: { date: "2026-12-26", weekday: "星期六", timeZone: "UTC" },
+      requestTime: { date: "2026-12-26", weekday: "Saturday", timeZone: "UTC" },
       timestamp: Date.parse("2026-12-26T02:00:00.000Z"),
     });
   });
@@ -228,7 +228,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
     const repo = new PgThreadForkRepository(pool);
     const originalTime = {
       date: "2026-12-20",
-      weekday: "星期日" as const,
+      weekday: "Sunday" as const,
       timeZone: "America/New_York",
     };
     const outcome = await repo.seed({
@@ -267,7 +267,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
       userTaskTimeZone: "Europe/London",
       deploymentTimeZone: "Asia/Shanghai",
       runCreatedAt: "2026-12-27T01:30:00.000Z",
-      expected: { date: "2026-12-26", weekday: "星期六", timeZone: "America/New_York" },
+      expected: { date: "2026-12-26", weekday: "Saturday", timeZone: "America/New_York" },
     },
     {
       name: "普通对话优先使用发起人定时任务时区",
@@ -276,7 +276,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
       userTaskTimeZone: "America/Los_Angeles",
       deploymentTimeZone: "Asia/Shanghai",
       runCreatedAt: "2026-12-27T01:30:00.000Z",
-      expected: { date: "2026-12-26", weekday: "星期六", timeZone: "America/Los_Angeles" },
+      expected: { date: "2026-12-26", weekday: "Saturday", timeZone: "America/Los_Angeles" },
     },
     {
       name: "无用户时区时回退部署默认时区",
@@ -285,7 +285,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
       userTaskTimeZone: undefined,
       deploymentTimeZone: "Asia/Tokyo",
       runCreatedAt: "2026-12-26T16:30:00.000Z",
-      expected: { date: "2026-12-27", weekday: "星期日", timeZone: "Asia/Tokyo" },
+      expected: { date: "2026-12-27", weekday: "Sunday", timeZone: "Asia/Tokyo" },
     },
     {
       name: "评测运行固定使用部署默认时区，不受管理员个人定时任务影响",
@@ -294,7 +294,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
       userTaskTimeZone: "America/Los_Angeles",
       deploymentTimeZone: "Asia/Shanghai",
       runCreatedAt: "2026-12-26T16:30:00.000Z",
-      expected: { date: "2026-12-27", weekday: "星期日", timeZone: "Asia/Shanghai" },
+      expected: { date: "2026-12-27", weekday: "Sunday", timeZone: "Asia/Shanghai" },
     },
   ])("claim 时区解析：$name", async (scenario) => {
     const { pool, insertedUserBodies } = createClaimMockPool({
@@ -333,7 +333,7 @@ describe("用户轮次请求时间持久化与边界隔离", () => {
   it("claim 恢复重试直接读回已持久化的 requestTime，跨日不刷新也不重复写 user_message", async () => {
     const persisted = {
       date: "2026-12-20",
-      weekday: "星期日" as const,
+      weekday: "Sunday" as const,
       timeZone: "America/Los_Angeles",
     };
     const { pool, insertedUserBodies } = createClaimMockPool({

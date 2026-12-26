@@ -569,13 +569,13 @@ describe("Runtime Prompt 分层与能力清单", () => {
     expect(renderRequestTimeUserTurn("今天几号？", undefined)).toBe("今天几号？");
     const rendered = renderRequestTimeUserTurn("今天几号？", {
       date: "2026-12-26",
-      weekday: "星期六",
+      weekday: "Saturday",
       timeZone: "Asia/Shanghai",
     });
     expect(rendered).toBe(
       [
         "[RUNTIME_REQUEST_TIME schema=1]",
-        '{"date":"2026-12-26","weekday":"星期六","timeZone":"Asia/Shanghai"}',
+        '{"date":"2026-12-26","weekday":"Saturday","timeZone":"Asia/Shanghai"}',
         "[/RUNTIME_REQUEST_TIME]",
         "今天几号？",
       ].join("\n"),
@@ -586,5 +586,15 @@ describe("Runtime Prompt 分层与能力清单", () => {
     expect(withPersonalization.indexOf("[RUNTIME_PERSONALIZATION_CONTEXT")).toBe(0);
     expect(withPersonalization.indexOf("[RUNTIME_REQUEST_TIME schema=1]")).toBeGreaterThan(0);
     expect(buildRuntimeSystemPrompt(fixture()).systemPrompt).not.toContain("RUNTIME_REQUEST_TIME");
+  });
+
+  it("英文用户消息渲染请求时间后，附加内容中不含中文字符", () => {
+    const rendered = renderRequestTimeUserTurn("What day is it today?", {
+      date: "2026-12-26",
+      weekday: "Saturday",
+      timeZone: "America/Los_Angeles",
+    });
+    expect(rendered).toContain('"weekday":"Saturday"');
+    expect(/\p{Script=Han}/u.test(rendered)).toBe(false);
   });
 });

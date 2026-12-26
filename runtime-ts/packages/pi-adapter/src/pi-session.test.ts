@@ -1661,12 +1661,12 @@ describe("Pi 安全适配", () => {
 
     const day1Time = {
       date: "2026-12-26",
-      weekday: "星期六" as const,
+      weekday: "Saturday" as const,
       timeZone: "Asia/Shanghai",
     };
     const day2Time = {
       date: "2026-12-27",
-      weekday: "星期日" as const,
+      weekday: "Sunday" as const,
       timeZone: "Asia/Shanghai",
     };
 
@@ -1717,10 +1717,10 @@ describe("Pi 安全适配", () => {
     // 跨日后第一轮用户消息前缀逐字节一致（仍为 2026-12-26），第二轮携带 2026-12-27。
     expect(JSON.stringify(messages2[1])).toBe(JSON.stringify(messages1[1]));
     expect(JSON.stringify(messages1[1])).toContain("2026-12-26");
-    expect(JSON.stringify(messages1[1])).toContain("星期六");
+    expect(JSON.stringify(messages1[1])).toContain("Saturday");
     expect(JSON.stringify(messages1[1])).toContain("Asia/Shanghai");
     expect(JSON.stringify(messages2[3])).toContain("2026-12-27");
-    expect(JSON.stringify(messages2[3])).toContain("星期日");
+    expect(JSON.stringify(messages2[3])).toContain("Sunday");
     expect(JSON.stringify(messages2[3])).not.toContain("2026-12-26");
   });
 
@@ -1789,7 +1789,7 @@ describe("Pi 安全适配", () => {
     await controller.prompt(
       renderRequestTimeUserTurn("今天几号？", {
         date: "2026-12-26",
-        weekday: "星期六",
+        weekday: "Saturday",
         timeZone: "UTC",
       }),
     );
@@ -1847,7 +1847,7 @@ describe("Pi 安全适配", () => {
           text: "核对周二截止日期",
           requestTime: {
             date: "2026-12-22",
-            weekday: "星期二" as const,
+            weekday: "Tuesday" as const,
             timeZone: "America/New_York",
           },
           timestamp: Date.parse("2026-12-22T15:00:00Z"),
@@ -1875,13 +1875,13 @@ describe("Pi 安全适配", () => {
     await controller.prompt(
       renderRequestTimeUserTurn("继续", {
         date: "2026-12-26",
-        weekday: "星期六",
+        weekday: "Saturday",
         timeZone: "America/New_York",
       }),
     );
     const messages = (requests[0]?.messages ?? []) as Array<Record<string, unknown>>;
     expect(JSON.stringify(messages[2])).toContain("2026-12-22");
-    expect(JSON.stringify(messages[2])).toContain("星期二");
+    expect(JSON.stringify(messages[2])).toContain("Tuesday");
     expect(JSON.stringify(messages[2])).toContain("America/New_York");
     expect(JSON.stringify(messages[2])).not.toContain("2026-12-26");
     expect(JSON.stringify(messages[3])).toContain("2026-12-26");

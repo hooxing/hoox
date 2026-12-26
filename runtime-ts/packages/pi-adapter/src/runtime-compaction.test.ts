@@ -246,12 +246,12 @@ describe("Runtime compaction 纯策略", () => {
   it("压缩后保留的历史用户消息维持原发送日期与时区，不刷新为压缩时间", () => {
     const oldTime = {
       date: "2026-12-20",
-      weekday: "星期日" as const,
+      weekday: "Sunday" as const,
       timeZone: "America/New_York",
     };
     const recentTime = {
       date: "2026-12-22",
-      weekday: "星期二" as const,
+      weekday: "Tuesday" as const,
       timeZone: "America/New_York",
     };
     const source = history([

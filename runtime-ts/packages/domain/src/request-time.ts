@@ -1,29 +1,27 @@
 import { domainInvariant } from "./errors.js";
 
-const WEEKDAY_MAP: Readonly<Record<string, UserTurnWeekday>> = Object.freeze({
-  Sunday: "星期日",
-  Monday: "星期一",
-  Tuesday: "星期二",
-  Wednesday: "星期三",
-  Thursday: "星期四",
-  Friday: "星期五",
-  Saturday: "星期六",
-});
-
-const VALID_WEEKDAYS = new Set<string>(Object.values(WEEKDAY_MAP));
+const VALID_WEEKDAYS = new Set<string>([
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+]);
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/u;
 const FORBIDDEN_TIME_ZONE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 const MAX_FORMATTER_CACHE = 64;
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
 export type UserTurnWeekday =
-  | "星期日"
-  | "星期一"
-  | "星期二"
-  | "星期三"
-  | "星期四"
-  | "星期五"
-  | "星期六";
+  | "Sunday"
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday"
+  | "Saturday";
 
 /** 单条用户消息发送时的结构化日期事实；写入后冻结，重放、恢复与压缩时保持原值。 */
 export interface UserTurnRequestTime {
@@ -80,7 +78,7 @@ function assertIsoCalendarDate(value: unknown): string {
   return value;
 }
 
-/** 按指定 IANA 时区将请求时刻换算为不可变的日期、星期与时区结构。 */
+/** 按指定 IANA 时区将请求时刻换算为不可变的日期、英文星期全称与时区结构。 */
 export function buildUserTurnRequestTime(
   instant: string | Date,
   timeZone: string,
@@ -94,15 +92,18 @@ export function buildUserTurnRequestTime(
   const month = parts.find((part) => part.type === "month")?.value;
   const day = parts.find((part) => part.type === "day")?.value;
   const rawWeekday = parts.find((part) => part.type === "weekday")?.value;
-  const weekday = rawWeekday === undefined ? undefined : WEEKDAY_MAP[rawWeekday];
   domainInvariant(
-    year !== undefined && month !== undefined && day !== undefined && weekday !== undefined,
+    year !== undefined &&
+      month !== undefined &&
+      day !== undefined &&
+      rawWeekday !== undefined &&
+      VALID_WEEKDAYS.has(rawWeekday),
     "INVALID_ARGUMENT",
     "请求时间换算失败",
   );
   return Object.freeze({
     date: assertIsoCalendarDate(`${year}-${month}-${day}`),
-    weekday,
+    weekday: rawWeekday as UserTurnWeekday,
     timeZone: normalizedTimeZone,
   });
 }

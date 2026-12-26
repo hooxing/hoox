@@ -23,7 +23,7 @@ it("userText 提取用户正文时剥离运行时请求时间块，不影响完�
         type: "text",
         text: [
           "[RUNTIME_REQUEST_TIME schema=1]",
-          '{"date":"2026-12-26","weekday":"星期六","timeZone":"Asia/Shanghai"}',
+          '{"date":"2026-12-26","weekday":"Saturday","timeZone":"Asia/Shanghai"}',
           "[/RUNTIME_REQUEST_TIME]",
           "[hoox-benchmark/case-1] 发布文件",
         ].join("\n"),

@@ -11857,7 +11857,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     if (claimed.outcome !== "claimed") return;
     expect(claimed.snapshot.requestTime).toEqual({
       date: "2025-12-26",
-      weekday: "星期五",
+      weekday: "Friday",
       timeZone: "America/Los_Angeles",
     });
 
@@ -11954,7 +11954,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       text: "今天几号？",
       requestTime: {
         date: "2025-12-26",
-        weekday: "星期五",
+        weekday: "Friday",
         timeZone: "America/Los_Angeles",
       },
     });

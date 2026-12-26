@@ -31,7 +31,7 @@
   <a href="https://github.com/hooxing/hoox/discussions">Discussions</a>
 </p>
 
-Hoox is built for **developers shipping AI agents to teams or external customers**. Configure instructions, connect remote MCP tools, publish Skills, evaluate revisions, and ship via a **white-label workbench**, an **embeddable chat widget** (`@hoox/chat-ui`), or **Public API v1 / TypeScript SDK** (`@hoox/sdk`). Agents read files, run code, and deliver downloadable artifacts inside isolated server-side sandboxes (E2B, CubeSandbox, or Tencent Cloud AGS)—never touching end users' local machines.
+Hoox is built for **developers shipping AI agents to teams or external customers**. Configure instructions, connect remote MCP tools, publish Skills, evaluate revisions, and ship via a **white-label workbench**, an **embeddable chat widget** (`@hooxing/chat-ui`), or **Public API v1 / TypeScript SDK** (`@hooxing/sdk`). Agents read files, run code, and deliver downloadable artifacts inside isolated server-side sandboxes (E2B, CubeSandbox, or Tencent Cloud AGS)—never touching end users' local machines.
 
 > [!NOTE]
 > **Status (`v0.1.8`, `0.x`)**: Active development. Core state machines, PostgreSQL RLS multi-tenancy, and CI gates cover key boundaries, but real production validation (external IdP, capacity, DR) is still incomplete and public APIs / DB schemas may change. The live demo is not a production-readiness claim. Issues and PRs are welcome in English or Chinese; detailed docs under `docs/` are primarily in Chinese. See [project status](docs/project-status.md), [deployment & production readiness](docs/operations/production-readiness.md), and [changelog](CHANGELOG.md).
@@ -56,7 +56,7 @@ Open `http://localhost:8080/admin/`, create the administrator with that setup to
 | **Tools & sandboxes** | Remote MCP (Streamable HTTP) publishing with pinned versions; runtime HMAC signing for HTTP tools; any OpenAI-compatible model; pluggable E2B / CubeSandbox / Tencent Cloud AGS sandboxes; native tool calling + experimental QuickJS WASM programmatic orchestration (PTC) | [Architecture](docs/architecture/overview.md#工具调用模式与-sandbox) · [Configuration](docs/reference/configuration.md#后台沙箱配置) |
 | **Verify & observe** | Under **Verify**, try drafts in **Playground** with optional tool mocks or run evaluations. Shared evaluation sets support rule and tool argument assertions, real thread imports with protected attachment copies, model scoring and revision comparisons. View metrics, costs, feedback and traces. Optional OpenTelemetry export via OTLP/HTTP. | [OTel config](docs/reference/configuration.md#worker-opentelemetry-配置) · [Project status](docs/project-status.md) |
 | **Ship: Workbench** | Single-Agent binding, **white-label branding** (name, logo, accent color, footer), 5 per-feature toggles (personalization, cloud drive, scheduled tasks, skill center, teams), personal-to-team conversation branching & invite links/email, Better Auth + custom OIDC | [Branding](docs/reference/branding.md) · [Architecture](docs/architecture/overview.md#协作与-skill-边界) |
-| **Ship: Embed & API** | Public API v1 (`Hoox-End-User` mapping, resumable SSE, client-side tools), zero-dependency TypeScript SDK, React / vanilla `@hoox/chat-ui` widget, signed Webhooks (`@hoox/sdk/verify`) | [Public API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [Chat embed](docs/reference/chat-embed.md) · [Webhooks](docs/reference/webhooks.md) |
+| **Ship: Embed & API** | Public API v1 (`Hoox-End-User` mapping, resumable SSE, client-side tools), zero-dependency TypeScript SDK, React / vanilla `@hooxing/chat-ui` widget, signed Webhooks (`@hooxing/sdk/verify`) | [Public API](docs/reference/public-api.md) · [TS SDK](docs/reference/sdk-typescript.md) · [Chat embed](docs/reference/chat-embed.en.md) · [Webhooks](docs/reference/webhooks.md) |
 | **Reliability & isolation** | Run / ExecutionAttempt layering with lease recovery, idempotency keys & `TRANSACTION_OUTCOME_UNKNOWN` (`retryable: false`), separated Workspace / Resource / Artifact storage, PostgreSQL `FORCE RLS` multi-tenancy, unified `tool-router` boundary | [Architecture](docs/architecture/overview.md#run-执行与恢复) |
 
 ## How Hoox differs
@@ -99,49 +99,20 @@ To remove containers and volumes created by this run, execute `corepack pnpm qui
 
 </details>
 
-## Minimal integration snippets
+## Minimal integration examples
 
-> Note: `@hoox/sdk` and `@hoox/chat-ui` are built from source in this repository (not yet published to npm). Run `corepack pnpm --filter @hoox/chat-ui... build` first to build `@hoox/sdk` and `@hoox/chat-ui`. To manage Agent configuration, see the [hoox CLI reference](docs/reference/cli.md).
+Use these install commands once the packages are published to npm. Before publication, you can [build tarballs](docs/reference/sdk-typescript.md#构建与发布-npm-包) and install them in your own project.
 
-**Server-side SDK (Node.js 20+, end-to-end file example in the [integration guide](docs/reference/public-api-integration.md)):**
+**Server-side SDK**: Use Node.js LTS to run the [minimal SDK example](examples/npm-consumer/run.mjs), which starts a run and streams its reply. See the [backend integration guide](docs/reference/public-api-integration.en.md) for setup, scopes and the file example.
 
-```ts
-import { randomUUID } from "node:crypto";
-import { HooxClient } from "@hoox/sdk";
-
-const client = new HooxClient({
-  baseUrl: process.env.HOOX_API_ORIGIN ?? "http://127.0.0.1:3001",
-  apiKey: process.env.HOOX_API_KEY, // Keep server-side only; never expose to browsers
-  endUser: "Customer:42",
-});
-
-const thread = await client.createThread(
-  { title: "Vendor research", agentDefinitionId: process.env.HOOX_AGENT_ID },
-  { idempotencyKey: `thread-${randomUUID()}` },
-);
-const run = await client.createRun(
-  thread.id,
-  { input: "Compare these three options and write a Markdown memo" },
-  { idempotencyKey: `run-${randomUUID()}` },
-);
+```sh
+npm install @hooxing/sdk
 ```
 
-**Embeddable chat widget (`@hoox/chat-ui` via same-origin backend proxy, full example in [`examples/chat-embed/`](examples/chat-embed/README.md)):**
+**Embeddable chat widget**: Start with the [React example](examples/npm-consumer/main.tsx). Keep your API key server-side and set up a same-origin backend proxy using the [chat embed guide](docs/reference/chat-embed.en.md).
 
-```tsx
-import { HooxClient } from "@hoox/sdk";
-import { ChatWidget } from "@hoox/chat-ui";
-import "@hoox/ui-theme/theme.css";
-import "@hoox/chat-ui/styles.css";
-
-const client = new HooxClient({ baseUrl: `${location.origin}/hoox` });
-
-<ChatWidget
-  client={client}
-  agentDefinitionId="agent_REPLACE_WITH_PUBLISHED_ID"
-  locale="en"
-  theme={{ accentColor: "#177654", borderRadius: "12px" }}
-/>;
+```sh
+npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
 ```
 
 ## Architecture in brief
@@ -154,7 +125,7 @@ Pages marked EN are in English; the rest are in Chinese.
 
 | Role | Links |
 | --- | --- |
-| **In English (EN)** | [Getting started](docs/getting-started.en.md) · [CLI loop](docs/reference/cli.en.md) · [Backend integration](docs/reference/public-api-integration.en.md) |
+| **In English (EN)** | [Getting started](docs/getting-started.en.md) · [CLI loop](docs/reference/cli.en.md) · [Backend integration](docs/reference/public-api-integration.en.md) · [Chat embed](docs/reference/chat-embed.en.md) |
 | **Quick start & local dev** | [Quick start & dev guide](docs/development.md) · [Commands](docs/development.md#常用命令) · [Docs hub](docs/README.md) |
 | **Product integration** | [Public API v1](docs/reference/public-api.md) · [TypeScript SDK](docs/reference/sdk-typescript.md) · [Chat widget](docs/reference/chat-embed.md) · [Webhooks](docs/reference/webhooks.md) · [OpenAPI JSON](docs/reference/openapi/public-v1.json) |
 | **Configuration & branding** | [Configuration reference](docs/reference/configuration.md) · [Agent YAML](docs/reference/agent-configuration.md) · [`hoox` CLI](docs/reference/cli.md) · [Branding](docs/reference/branding.md) |

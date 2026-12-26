@@ -1,11 +1,10 @@
 {
   "name": "@hoox/chat-ui",
   "version": "0.1.8",
+  "private": true,
+  "description": "Embeddable chat widget for Hoox Agents · Hoox Agent 嵌入式聊天组件",
+  "license": "Apache-2.0",
   "type": "module",
-  "files": [
-    "dist",
-    "styles.css"
-  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -45,7 +44,7 @@
     "react-dom": "19.1.1"
   },
   "peerDependencies": {
-    "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react": "^18.3.0 || ^19.1.1",
+    "react-dom": "^18.3.0 || ^19.1.1"
   }
 }

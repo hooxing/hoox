@@ -1,15 +1,15 @@
 # TypeScript SDK
 
-本文面向通过业务后端或浏览器代理接入 Hoox 的开发者，说明 `@hoox/sdk` 的调用方式、SSE 恢复及客户端工具边界。可嵌入聊天组件见[聊天组件参考](chat-embed.md)。服务端协议、权限与结果大小限制以[公开 API v1](public-api.md)为准。
+本文面向通过业务后端或浏览器代理接入 Hoox 的开发者，说明 `@hooxing/sdk` 的调用方式、SSE 恢复及客户端工具边界。安装与完整示例见[接入教程](public-api-integration.md) · [English quickstart](public-api-integration.en.md)。可嵌入聊天组件见[聊天组件参考](chat-embed.md)。服务端协议、权限与结果大小限制以[公开 API v1](public-api.md)为准。
 
 ## 环境与凭据
 
-SDK 使用标准 `fetch`、Web Streams、`AbortController`，无运行时依赖，以纯 ESM（`"type": "module"`）发布，可用于 Node 20+ 与支持这些标准的现代浏览器；在 Node 20 项目中使用时请采用 `.mjs` 文件或在宿主 `package.json` 中设置 `"type": "module"`。仓库构建使用根 `package.json` 固定的工具链。仓库内使用前运行 `corepack pnpm --filter @hoox/sdk build`。独立安装及完整文件示例见[接入教程](public-api-integration.md)。
+SDK 使用标准 `fetch`、Web Streams、`AbortController`，无运行时依赖。根入口适用于 Node 20+（建议使用受维护的 Node LTS）与现代浏览器；`/verify` 仅适用于 Node。SDK 与聊天组件均只提供 ESM 和 TypeScript 声明，和现代前端构建工具使用同一套产物，不另维护 CommonJS 构建。Node.js 项目用 `.mjs` 或 `"type": "module"`，CommonJS 调用方可改用动态 `import()`。
 
 API Key 只能保存在业务后端。**不得把 API Key 放入浏览器代码、公开构建变量或前端存储。** 浏览器实例不传 `apiKey`，将 `baseUrl` 指向同源业务代理的绝对地址，例如 `https://app.example.invalid/hoox`。代理在服务端认证用户、决定 `Hoox-End-User`、注入 API Key、转发 SDK 追加的 `/v1/...` 路径，并保持 SSE 流式响应与 `Last-Event-ID`。不得把浏览器传来的身份声明直接当作授权事实。
 
 ```ts
-import { HooxClient } from "@hoox/sdk";
+import { HooxClient } from "@hooxing/sdk";
 
 const client = new HooxClient({
   baseUrl: "http://127.0.0.1:3001",
@@ -69,7 +69,7 @@ for await (const event of client.streamRunEvents(thread.id, run.id, {
 ## 客户端工具
 
 ```ts
-import { ClientTools } from "@hoox/sdk";
+import { ClientTools } from "@hooxing/sdk";
 
 const tools = new ClientTools().register("lookup_weather", async (args, context) => {
   if (context.signal.aborted) throw new Error("操作已取消");
@@ -90,10 +90,10 @@ Agent 必须已声明同名客户端工具。辅助器只执行活跃 Run 的 `r
 
 ## 接收方验签
 
-`@hoox/sdk/verify` 提供与 Hoox 发送端签名逐字节一致的验签函数，用于接收 Webhook 与 HTTP 外部工具请求。它依赖 `node:crypto`，只能在 Node 环境使用，因此不从根入口导出；浏览器客户端不会因此引入 Node 依赖。
+`@hooxing/sdk/verify` 提供与 Hoox 发送端签名逐字节一致的验签函数，用于接收 Webhook 与 HTTP 外部工具请求。它依赖 `node:crypto`，只能在 Node 环境使用，因此不从根入口导出；浏览器客户端不会因此引入 Node 依赖。
 
 ```ts
-import { verifyHttpToolSignature, verifyWebhookSignature } from "@hoox/sdk/verify";
+import { verifyHttpToolSignature, verifyWebhookSignature } from "@hooxing/sdk/verify";
 
 // Webhook：body 为未经解析的原始字节；signature 为 X-Hoox-Signature 的完整值。
 const webhookOk = verifyWebhookSignature({ secret, timestamp, eventId, body, signature });
@@ -125,18 +125,24 @@ corepack pnpm --filter @hoox/sdk test
 
 SDK 单元测试包含以 OpenAPI 为输入的生成一致性检查。`tests/integration/sdk-public-api.integration.test.ts` 使用隔离 PostgreSQL Schema 和本地监听的真实 API，验证终端用户隔离、工具回传、断线游标；测试以受控持久事件代替真实模型执行。运行前按仓库集成测试要求准备数据库；连接本地 `agent_runtime_ci` 时必须持有 `/tmp/hoox-m4.lock`。
 
-## 发布 npm 包
+## 管理入口
 
-`@hoox/sdk` 独立使用 `runtime-ts/packages/sdk/package.json` 中的版本。更新版本、对应的 `CHANGELOG.md` 和公开协议生成物，并确保变更已合入 `main`。从仓库根执行 `corepack pnpm install --frozen-lockfile` 后，可在 `runtime-ts/packages/sdk` 执行 `npm pack`，在另一个目录安装 `.tgz` 试用。此操作不发布。
+`@hooxing/sdk/admin` 主要供 hoox CLI 和管理自动化使用，调用[管理 API](openapi/admin-v1.json)时需要后台管理凭据。该入口及其管理契约在 0.x 期间可能变化，不属于公开 API v1 的兼容承诺。公开 API Key 不能用于管理端。
 
-### 首次设置
+## 构建与发布 npm 包
 
-1. 在 GitHub 创建 `npm-sdk` Environment，仅允许 `main` 部署，配置必须由主人确认的审批规则；禁止发布发起人自行审批。如果平台不能提供该门禁，先不要运行发布工作流。
-2. npm 端需有权在 `@hoox` scope 发布公开包的管理员账号，并启用 2FA。首次包名未注册时，在 `npm-sdk` Environment 设置短时效、仅允许目标 scope 暂存所需权限的 npm granular access token，命名为 `NPM_BOOTSTRAP_TOKEN`；不要启用绕过 2FA。首次暂存会在 npm 注册无实际 SDK 内容的 `0.0.0-stage` 占位版本。
-3. 包名注册后，在 npm 包的 Settings 配置 Trusted Publishing：组织填 `hooxing`，仓库填 `hoox`，Workflow 填 `publish-sdk.yml`，Environment 填 `npm-sdk`，仅允许 `npm stage publish`。删除 GitHub 的 `NPM_BOOTSTRAP_TOKEN` 并吊销该 token。后续使用 `id-token: write` 获取短时 OIDC 身份，不需要配置 `NPM_TOKEN` 或其他长期发布凭据。工作流用 GitHub 托管 runner 和公开仓库、公开包生成 provenance。
+从仓库根目录运行：
 
-### 发布一个版本
+```sh
+corepack pnpm install --frozen-lockfile
+corepack pnpm npm:pack
+corepack pnpm exec playwright install --only-shell chromium
+corepack pnpm npm:smoke .tmp/npm-tarballs 18
+corepack pnpm npm:smoke .tmp/npm-tarballs 19
+```
 
-在 **Actions → 发布 TypeScript SDK → Run workflow** 选择 `main`，输入 `package.json` 中的精确版本。仅在尚未注册包名时勾选 `first_release`。`pack` 任务测试并验证独立安装；检查 tarball、版本和运行提交，确认后才批准 `npm-sdk` 部署。
+产物在 `.tmp/npm-tarballs/`；打包和验证命令也接受同一个自定义输出目录。React 18 和 19 各在一个全新的临时项目中安装两份 tarball。GitHub Actions 的「npm 消费者验证」使用当期 Node.js LTS 验证，手动运行还会提供 tarball 下载。它不登录、暂存或发布到 npm。
 
-工作流生成 provenance 并将同一个 tarball 暂存到公共 npm，不会发布该 SDK 版本。主人在 npm 的 Staged Packages 页面核对包、版本和构建提交，通过 2FA 确认发布。发布后检查 `npm view @hoox/sdk@<版本>` 和 npm 包页面上的构建来源。PR、合并、推送版本标签均不自动暂存或发布。
+与 CLI 一样，工作区继续使用 `@hoox`，只有打包清单使用 `@hooxing`。两份 tarball 分别读取各自工作区清单的版本：SDK 已独立使用 `0.2.0`，聊天组件目前随产品使用 `0.1.8`。聊天组件依赖所声明的精确 SDK 版本；更新 SDK 版本时，若要让聊天组件使用新版 SDK，也要更新并校验聊天组件的发布版本。
+
+只有维护者发布：从合入 `main` 的版本重新打包、验证、核对包名与版本，然后对两个 `.tgz` 分别运行 `npm publish <包路径> --access public --dry-run`。最终发布时去掉 `--dry-run`，先发 SDK，再发聊天组件。PR、合并和标签不触发 npm 发布。

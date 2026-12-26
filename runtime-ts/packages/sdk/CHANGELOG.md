@@ -1,4 +1,4 @@
-# @hoox/sdk 更新记录
+# @hooxing/sdk 更新记录
 
 ## 0.2.0
 

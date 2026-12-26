@@ -200,6 +200,19 @@ export function validateToolchainVersions(input) {
 
   let totalSetupNodeCount = 0;
   for (const workflow of input.workflows) {
+    const setupNode = /^\s*(?:-\s*)?uses:\s*["']?actions\/setup-node@/mu;
+    const ltsVersion = /^\s*node-version:\s*lts\/\*[ \t]*$/mu;
+    const consumerLtsSteps =
+      workflow.name === "npm-pack.yml"
+        ? collectWorkflowStepBlocks(workflow.content).filter(
+            (step) => setupNode.test(step) && ltsVersion.test(step),
+          )
+        : [];
+    if (workflow.name === "npm-pack.yml" && consumerLtsSteps.length !== 1) {
+      issues.push("npm-pack.yml 必须有且只有一个面向 npm 消费者的 Node.js LTS 步骤");
+    }
+    const pinnedContent =
+      consumerLtsSteps.length === 1 ? workflow.content.replace(ltsVersion, "") : workflow.content;
     const setupNodeCount = [
       ...workflow.content.matchAll(/^\s*(?:-\s*)?uses:\s*["']?actions\/setup-node@/gmu),
     ].length;
@@ -209,10 +222,10 @@ export function validateToolchainVersions(input) {
       ),
     ].length;
     totalSetupNodeCount += setupNodeCount;
-    if (nodeVersionFileCount !== setupNodeCount) {
+    if (nodeVersionFileCount + Number(consumerLtsSteps.length === 1) !== setupNodeCount) {
       issues.push(`${workflow.name} 中所有 setup-node 步骤都必须读取 .node-version`);
     }
-    if (/^\s*node-version:\s*/mu.test(workflow.content)) {
+    if (/^\s*node-version:\s*/mu.test(pinnedContent)) {
       issues.push(`${workflow.name} 不得重复硬编码 Node.js 版本`);
     }
     if (hasHardcodedPnpmActionVersion(workflow.content)) {

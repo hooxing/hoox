@@ -53,7 +53,7 @@ jobs:
   verify:
     name: 工程基线校验
     if: ${{ always() }}
-    needs: [path-gates, engineering-checks, postgres-integration, browser-file-preview]
+    needs: [path-gates, engineering-checks, postgres-integration, browser-file-preview, npm-consumer]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -61,6 +61,7 @@ jobs:
         env:
           PATH_GATES_RESULT: ${{ needs.path-gates.result }}
           ENGINEERING_RESULT: ${{ needs.engineering-checks.result }}
+          NPM_CONSUMER_RESULT: ${{ needs.npm-consumer.result }}
           REUSE: ${{ needs.path-gates.outputs.reuse }}
           POSTGRES_INTEGRATION_RESULT: ${{ needs.postgres-integration.result }}
           BROWSER_SHOULD_RUN: ${{ needs.path-gates.outputs.browser }}
@@ -69,6 +70,7 @@ jobs:
         run: |
           test "$PATH_GATES_RESULT" = success
           test "$ENGINEERING_RESULT" = success
+          test "$NPM_CONSUMER_RESULT" = success
           if [ "$REUSE" = true ]; then
             test "$POSTGRES_INTEGRATION_RESULT" = skipped
           else
@@ -79,6 +81,10 @@ jobs:
           else
             test "$BROWSER_RESULT" = success
           fi
+
+  npm-consumer:
+    name: npm 消费者验证
+    uses: ./.github/workflows/npm-pack.yml
 
   engineering-checks:
     name: 工程构建与测试

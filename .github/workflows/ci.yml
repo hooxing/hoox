@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -29,7 +29,7 @@ jobs:
     outputs:
       reuse: ${{ steps.proof.outputs.reuse }}
       quickstart: ${{ steps.proof.outputs.quickstart || steps.classify.outputs.quickstart }}
-      macos_process: ${{ steps.proof.outputs.macos_process || steps.classify.outputs.macos_process }}
+      macos_process: ${{ steps.classify.outputs.macos_process }}
       browser: ${{ steps.proof.outputs.browser || steps.classify.outputs.browser }}
       benchmark_smoke: ${{ steps.classify.outputs.benchmark_smoke }}
     steps:
@@ -244,34 +244,10 @@ jobs:
         run: pnpm test:process-runtime:clean
 
   process-portability-macos:
-    name: 进程骨架（macos-latest）
+    name: macOS
     needs: [path-gates]
-    if: ${{ needs.path-gates.outputs.macos_process == 'true' }}
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - name: 检出代码
-        # actions/checkout v4.2.2
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-
-      - name: 安装 pnpm
-        # pnpm/action-setup v4.1.0
-        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
-        with:
-          run_install: false
-
-      - name: 安装 Node.js
-        # actions/setup-node v4.4.0
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - name: 冻结安装依赖
-        run: pnpm install --frozen-lockfile
-
-      - name: 运行进程生命周期与入口测试
-        run: pnpm test:process-runtime:clean
+    if: ${{ github.event_name != 'push' && needs.path-gates.outputs.macos_process == 'true' }}
+    uses: ./.github/workflows/process-portability-macos.yml
 
   m4-development-blackbox:
     name: M4 PostgreSQL（${{ matrix.shard }}）

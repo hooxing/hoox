@@ -64,6 +64,12 @@ corepack pnpm check:clean-workspace
 
 真实外部服务测试的适用范围见[常用命令](docs/development.md#常用命令)。测试不得打印秘密值；集成测试必须使用隔离资源并在 `finally` 中清理。
 
+### 持续集成与镜像发布
+
+PR 与定时、手工运行的[持续集成](.github/workflows/ci.yml)共用 macOS 进程测试。PR 按变更路径决定是否运行，定时和手工运行执行完整检查。每次 `main` 推送单独验证 macOS，[Demo 发布](docs/operations/demo-cd.md)使用主 CI 的结果。
+
+官方仓库启用 `HOOX_PUBLISH_IMAGE=true` 后，[版本镜像发布](.github/workflows/publish-image.yml)在 `v*` 标签指向的提交通过同一 macOS 测试后才构建并推送多架构镜像。检查失败或取消后，可在对应的标签工作流中重跑。
+
 ## 架构文档
 
 改动影响架构边界（行为、数据、安全、协议或兼容边界）时，在同一 PR 中更新[架构概览](docs/architecture/overview.md)及对应的 `docs/reference/` 文档：

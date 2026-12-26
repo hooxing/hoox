@@ -208,7 +208,7 @@ describe("CI 工作流效率契约", () => {
     expect(nightly.match(/pnpm --filter .* build/gu)).toHaveLength(1);
   });
 
-  it("Quickstart、macOS 进程骨架与浏览器 Job 接入路径门禁，并保留定时完整冷启动", () => {
+  it("Quickstart 与浏览器 Job 接入路径门禁，并保留定时完整冷启动", () => {
     const workflow = source(".github/workflows/ci.yml");
     expect(workflow).toContain("schedule:");
     expect(ciJob("path-gates")).toContain("run: node scripts/ci-path-gate.mjs");
@@ -216,12 +216,42 @@ describe("CI 工作流效率契约", () => {
       "if: $" + "{{ needs.path-gates.outputs.quickstart == 'true' }}",
     );
     expect(ciJob("process-portability")).toContain("os: [ubuntu-latest, windows-latest]");
-    expect(ciJob("process-portability-macos")).toContain(
-      "if: $" + "{{ needs.path-gates.outputs.macos_process == 'true' }}",
-    );
     expect(ciJob("browser-file-preview")).toContain(
       "if: $" + "{{ needs.path-gates.outputs.browser == 'true' }}",
     );
+  });
+
+  it("main push 的 CI 与 Demo 独立于 macOS runner，PR 和定时冷启动复用同一测试", () => {
+    const ci = source(".github/workflows/ci.yml");
+    const macosPath = ".github/workflows/process-portability-macos.yml";
+    const macos = source(macosPath);
+    expect(ci).toContain("name: 持续集成");
+    expect(ci).toContain("push:\n    branches: [main]");
+    expect(ci).toContain(
+      "group: ci-$" +
+        "{{ github.workflow }}-$" +
+        "{{ github.event_name }}-$" +
+        "{{ github.event.pull_request.number || github.ref }}",
+    );
+    expect(ci).not.toMatch(/needs: [^\n]*process-portability-macos|runs-on: macos-latest/u);
+    const caller = ciJob("process-portability-macos");
+    expect(caller).toContain("needs: [path-gates]");
+    expect(caller).toContain(
+      "if: $" +
+        "{{ github.event_name != 'push' && needs.path-gates.outputs.macos_process == 'true' }}",
+    );
+    expect(caller).toContain(`uses: ./${macosPath}`);
+    expect(ciJob("path-gates")).toContain(
+      "macos_process: $" + "{{ steps.classify.outputs.macos_process }}",
+    );
+    expect(macos).toMatch(/^on:\n  push:\n    branches: \[main\]\n  workflow_call:\n\n/mu);
+    expect(macos).not.toMatch(/^concurrency:|^    if:|continue-on-error:/mu);
+    const job = ciJob("process-portability-macos", macosPath);
+    expect(job).toContain("runs-on: macos-latest");
+    expect(job).toContain(
+      'test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"',
+    );
+    expect(job).toContain("pnpm test:process-runtime:clean");
   });
 
   it("Benchmark 冒烟在 M4 Worker 分片复用 PostgreSQL 和对象存储并上传四份报告", () => {
@@ -396,5 +426,21 @@ describe("CI 工作流效率契约", () => {
         'run: scripts/merge-image-manifest.sh "$IMAGE_NAME" "$TAG"',
       );
     expect(source(check)).not.toMatch(/packages: write|docker\/login-action|ghcr\.io/u);
+  });
+
+  it("标签镜像发布在构建和写入 GHCR 前要求该标签提交通过 macOS 测试", () => {
+    const release = ".github/workflows/publish-image.yml";
+    expect(source(release)).toContain('tags: ["v*"]');
+    const macos = ciJob("process-portability-macos", release);
+    expect(macos).toContain(
+      "vars.HOOX_PUBLISH_IMAGE == 'true' && github.repository == 'hooxing/hoox'",
+    );
+    expect(macos).toContain("uses: ./.github/workflows/process-portability-macos.yml");
+    expect(macos).not.toMatch(/packages: write|continue-on-error:/u);
+    expect(ciJob("build", release)).toContain("needs: [process-portability-macos]");
+    expect(ciJob("manifest", release)).toContain("needs: [build]");
+    for (const job of ["build", "manifest"]) {
+      expect(ciJob(job, release)).not.toMatch(/^ {4}if:|continue-on-error:/mu);
+    }
   });
 });

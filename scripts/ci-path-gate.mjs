@@ -99,6 +99,7 @@ const BROWSER_EXTRA_FILES = new Set([
 ]);
 
 const MACOS_PROCESS_EXTRA_FILES = new Set([
+  ".github/workflows/process-portability-macos.yml",
   "scripts/remove-workspace-dist.mjs",
   "scripts/start-development.mjs",
   "scripts/start-development.ps1",

@@ -56,7 +56,8 @@
       ],
       "选区引用校验原文件版本并将原文件加入模型附件，客户端文件名不能覆盖权威名称": [
         "API POST /v1/threads/:threadId/inputs"
-      ]
+      ],
+      "嵌入认证对不支持的方法返回 404": ["API QUERY /api/auth/*", "API TRACE /api/auth/*"]
     },
     "tests/integration/postgres-core.integration.test.ts": {
       "历史对话搜索按当前 Membership 隔离标题和本人正文，并返回可定位的字面命中": [
@@ -460,10 +461,5 @@
       ]
     }
   },
-  "exceptions": {
-    "嵌入身份插件统一接管通配符，子操作由 embedded-identity-auth.test.ts 核对": [
-      "API QUERY /api/auth/*",
-      "API TRACE /api/auth/*"
-    ]
-  }
+  "exceptions": {}
 }

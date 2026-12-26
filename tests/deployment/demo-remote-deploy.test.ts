@@ -35,17 +35,20 @@ const publicOrigins = [
   "hoox.aisay.cc",
 ].map((host) => `https://${host}`);
 const demoPublicOrigin = "DEMO_PUBLIC_ORIGIN=https://app.hooxing.cv\n";
+const externalS3Endpoint = "https://s3.example.invalid";
+const externalS3PublicEndpoint = "https://downloads.example.invalid";
 const s3Configuration = [
-  "S3_ENDPOINT=http://127.0.0.1:19000",
-  "S3_BUCKET=agent-runtime-demo",
+  `S3_ENDPOINT=${externalS3Endpoint}`,
+  "S3_BUCKET=demo-fixture-bucket",
   "S3_REGION=us-east-1",
   "S3_ACCESS_KEY_ID=s3-access-placeholder",
   "S3_SECRET_ACCESS_KEY=s3-secret-placeholder",
-  "S3_FORCE_PATH_STYLE=true",
+  "S3_FORCE_PATH_STYLE=false",
   "",
 ].join("\n");
+const workerS3Env = `S3_ENDPOINT=${externalS3Endpoint}\n`;
 const applicationServices = ["api", "web", "admin-control", "admin-web", "scheduler", "worker"];
-const baseServices = ["postgres", "minio", ...applicationServices];
+const baseServices = ["postgres", ...applicationServices];
 
 function composeFixture(services: readonly string[]): string {
   return [`services:`, ...services.map((service) => `  ${service}: {}`), ""].join("\n");
@@ -57,9 +60,9 @@ const webhookFiles = {
     "DATABASE_WEBHOOK_DISPATCHER_ROLE=hoox_demo_webhook_dispatcher\nDATABASE_TRAJECTORY_DIRECTORY_ROLE=trajectory_directory\n",
   api: [
     demoPublicOrigin.trimEnd(),
-    "S3_ENDPOINT=http://127.0.0.1:19000",
-    "S3_PUBLIC_ENDPOINT=https://hooxing.cv",
-    "S3_FORCE_PATH_STYLE=true",
+    `S3_ENDPOINT=${externalS3Endpoint}`,
+    `S3_PUBLIC_ENDPOINT=${externalS3PublicEndpoint}`,
+    "S3_FORCE_PATH_STYLE=false",
     `BETTER_AUTH_TRUSTED_ORIGINS=${publicOrigins.join(",")}`,
     `WEBHOOK_SECRET_ENCRYPTION_KEY=${webhookKey}`,
     "",
@@ -125,9 +128,9 @@ function baseSharedEnvFiles(): Record<string, string> {
     "infra.env": `POSTGRES_USER=test_user\nPOSTGRES_DB=test_db\nDATABASE_SCHEMA=test_schema\n${webhookFiles.infra}`,
     "migration.env": webhookFiles.migration,
     "api.env": webhookFiles.api,
-    "admin-control.env": `${s3Configuration}${demoPublicOrigin}DEV_ADMIN_CONTROL_TOKEN=test-placeholder-token-with-at-least-32-characters\n`,
+    "admin-control.env": `${s3Configuration}SKILL_PUBLISHER_S3_ENDPOINT=${externalS3Endpoint}\n${demoPublicOrigin}DEV_ADMIN_CONTROL_TOKEN=test-placeholder-token-with-at-least-32-characters\n`,
     "scheduler.env": webhookFiles.scheduler,
-    "worker.env": "",
+    "worker.env": workerS3Env,
     "demo-account.env": "DEMO_ACCOUNT_EMAIL=demo@example.invalid\n",
   };
 }
@@ -269,8 +272,9 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
   it.each([
     ["api.env", "DEMO_PUBLIC_ORIGIN", "https://hoox.aisay.cc"],
     ["admin-control.env", "DEMO_PUBLIC_ORIGIN", "https://hooxing.cv"],
-    ["api.env", "S3_PUBLIC_ENDPOINT", "https://other.example.invalid"],
-    ["api.env", "S3_PUBLIC_ENDPOINT", "https://hooxing.cv,https://www.hooxing.cv"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "https://hooxing.cv"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "https://hoox.aisay.cc"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "http://127.0.0.1:19000"],
     ["api.env", "BETTER_AUTH_TRUSTED_ORIGINS", publicOrigins.slice(0, -1).join(",")],
     ["api.env", "BETTER_AUTH_TRUSTED_ORIGINS", `${publicOrigins.join(",")},https://*.hooxing.cv`],
     [
@@ -288,26 +292,98 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
   });
 
-  it("同源 MinIO 公开入口允许使用任一 Demo 域名", () => {
-    const apiEnv = webhookFiles.api.replace(
-      "S3_PUBLIC_ENDPOINT=https://hooxing.cv",
-      "S3_PUBLIC_ENDPOINT=https://hoox.aisay.cc",
-    );
-    const result = deploy("success", undefined, { "api.env": apiEnv });
-    expect(result.status, result.stderr).toBe(0);
-  });
-
-  it("外部 OSS 的 virtual-hosted 配置通过部署预检并原样交给 API", () => {
+  it("外部云对象存储的 virtual-hosted 配置通过部署预检并原样交给 API", () => {
     const ossEndpoint = "https://s3.oss-ap-northeast-2.aliyuncs.com";
     const apiEnv = webhookFiles.api
-      .replace("S3_ENDPOINT=http://127.0.0.1:19000", `S3_ENDPOINT=${ossEndpoint}`)
-      .replace("S3_PUBLIC_ENDPOINT=https://hooxing.cv", `S3_PUBLIC_ENDPOINT=${ossEndpoint}`)
-      .replace("S3_FORCE_PATH_STYLE=true", "S3_FORCE_PATH_STYLE=false");
+      .replace(`S3_ENDPOINT=${externalS3Endpoint}`, `S3_ENDPOINT=${ossEndpoint}`)
+      .replace(
+        `S3_PUBLIC_ENDPOINT=${externalS3PublicEndpoint}`,
+        `S3_PUBLIC_ENDPOINT=${ossEndpoint}`,
+      );
     const configuration = `${apiEnv}S3_BUCKET=demo-fixture\n`;
     const result = deploy("success", undefined, { "api.env": configuration });
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(result.root, "shared/api.env"), "utf8")).toBe(configuration);
   });
+
+  it.each([
+    ["api.env", "S3_ENDPOINT", "missing"],
+    ["worker.env", "S3_ENDPOINT", "missing"],
+    ["scheduler.env", "S3_ENDPOINT", "missing"],
+    ["admin-control.env", "S3_ENDPOINT", "missing"],
+    ["admin-control.env", "SKILL_PUBLISHER_S3_ENDPOINT", "missing"],
+    ["api.env", "S3_PUBLIC_ENDPOINT", "missing"],
+    ["api.env", "S3_ENDPOINT", "http://127.0.0.1:19000"],
+    ["worker.env", "S3_ENDPOINT", "http://127.0.0.1:19000/"],
+    ["scheduler.env", "S3_ENDPOINT", "http://localhost:19000"],
+    ["admin-control.env", "S3_ENDPOINT", "http://[::1]:19000"],
+    ["admin-control.env", "SKILL_PUBLISHER_S3_ENDPOINT", "http://minio:9000"],
+    ["api.env", "S3_ENDPOINT", "HTTP://MINIO:9000/"],
+  ])("%s 的 %s 为 %s 时在停服务前明确报错", (file, key, badValue) => {
+    const base = baseSharedEnvFiles()[file] as string;
+    const updated =
+      badValue === "missing"
+        ? base.replace(new RegExp(`^${key}=.*\\n?`, "mu"), "")
+        : base.replace(new RegExp(`^${key}=.*$`, "mu"), `${key}=${badValue}`);
+    const result = deploy("success", undefined, { [file]: updated });
+    expect(result.status, result.stderr).toBe(2);
+    expect(result.stderr).toContain(file);
+    expect(result.stderr).toContain(key);
+    expect(result.log).toBe("");
+    expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
+    expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
+  });
+
+  it("服务器保留旧 infra.env 中的 MINIO_* 变量时正常部署，并停掉旧 MinIO 孤儿容器而不删卷", () => {
+    const legacyInfra = `${baseSharedEnvFiles()["infra.env"]}MINIO_ROOT_USER=legacy-root\nMINIO_ROOT_PASSWORD=legacy-secret\nS3_ACCESS_KEY_ID=legacy-s3\nS3_SECRET_ACCESS_KEY=legacy-s3-secret\nSKILL_PUBLISHER_S3_ACCESS_KEY_ID=legacy-skill\nSKILL_PUBLISHER_S3_SECRET_ACCESS_KEY=legacy-skill-secret\nS3_BUCKET=legacy-bucket\n`;
+    const result = deploy(
+      "success",
+      (root) => {
+        writeFileSync(join(root, "minio.running"), "legacy-minio-container");
+      },
+      { "infra.env": legacyInfra },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toContain("orphan removed minio\n");
+    expect(result.log).not.toMatch(/down\s+(?:-v|--volumes)|volume rm|prune/u);
+    expect(existsSync(join(result.root, "minio.running"))).toBe(false);
+  });
+
+  it.each(["pre-migration-failure", "scheduler-startup-failure"])(
+    "新版本部署失败（%s）时自动退回上一个仍带 MinIO 的版本，且退回时不拉取旧镜像",
+    (mode) => {
+      const result = deploy(mode, (root) => {
+        writeFileSync(
+          join(root, "releases/previous/docker-compose.yml"),
+          composeFixture(["postgres", "minio", ...applicationServices]),
+        );
+        writeFileSync(join(root, "minio.running"), "legacy-minio-container");
+      });
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain("已尝试恢复上一应用版本");
+      // 回滚阶段绝不能调用 compose pull，且 up 必须显式带 --pull never。
+      const rollbackStart = result.log.indexOf(
+        `-f ${realpathSync(join(result.root, "releases/previous/docker-compose.yml"))}`,
+      );
+      expect(rollbackStart, result.log).toBeGreaterThan(0);
+      const rollbackLog = result.log.slice(rollbackStart);
+      expect(rollbackLog).not.toContain(" pull ");
+      expect(rollbackLog).toContain(
+        "up -d --pull never --force-recreate postgres api web scheduler worker admin-control admin-web",
+      );
+      expect(rollbackLog).toContain("restored cached minio without pull\n");
+      expect(rollbackLog).not.toContain("rejected pull-allowed rollback minio");
+      expect(existsSync(join(result.root, "minio.running"))).toBe(true);
+      for (const service of applicationServices) {
+        expect(readFileSync(join(result.root, `${service}.image`), "utf8")).toContain(
+          "test/previous@sha256:previous",
+        );
+      }
+      expect(realpathSync(join(result.root, "current"))).toBe(
+        realpathSync(join(result.root, "releases/previous")),
+      );
+    },
+  );
 
   it("可以在更新线上共享配置前仅预检暂存文件", () => {
     const result = deploy(
@@ -363,7 +439,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       }
     }
     expect(routes).toContain("proxy_set_header X-Hoox-Public-Origin https://hooxing.cv;");
-    expect(routes).toContain("location ^~ /agent-runtime-demo/");
+    expect(routes).not.toContain("127.0.0.1:19000");
     expect(site + routes).not.toContain("@@");
   });
 
@@ -379,18 +455,16 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
     expect(readFileSync(join(result.root, "nginx-https"), "utf8")).toBe("old shared routes\n");
   });
-  it.each([
-    { name: "域名注入", environment: { HOOX_DEMO_DOMAIN: "demo.invalid;return" } },
-    { name: "桶名保留路由", environment: { HOOX_DEMO_BUCKET: "admin" } },
-    { name: "桶名注入", environment: { HOOX_DEMO_BUCKET: "bucket/@@DOMAIN@@" } },
-  ])("$name 在发布动作前被拒绝", ({ environment }) => {
-    const result = deploy("success", undefined, {}, environment);
-    expect(result.status, result.stderr).toBe(2);
-    expect(result.stderr).not.toContain("demo.invalid;return");
-    expect(result.stderr).not.toContain("bucket/@@DOMAIN@@");
-    expect(result.log).toBe("");
-    expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
-  });
+  it.each([{ name: "域名注入", environment: { HOOX_DEMO_DOMAIN: "demo.invalid;return" } }])(
+    "$name 在发布动作前被拒绝",
+    ({ environment }) => {
+      const result = deploy("success", undefined, {}, environment);
+      expect(result.status, result.stderr).toBe(2);
+      expect(result.stderr).not.toContain("demo.invalid;return");
+      expect(result.log).toBe("");
+      expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
+    },
+  );
 
   it.each(
     ["scheduler.env", "admin-control.env"].flatMap((file) =>
@@ -428,7 +502,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       writeFileSync(
         path,
         readFileSync(path, "utf8").replace(
-          "S3_FORCE_PATH_STYLE=true",
+          "S3_FORCE_PATH_STYLE=false",
           "S3_FORCE_PATH_STYLE=invalid-placeholder",
         ),
       );
@@ -443,23 +517,23 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     "%s 只接受不加引号的单行 S3 值，其他写法在发布前拒绝",
     (file) => {
       for (const replacement of [
-        'S3_BUCKET="agent-runtime-demo"',
-        "S3_BUCKET='agent-runtime-demo'",
-        "S3_BUCKET=agent-runtime-demo # bucket",
-        "S3_BUCKET=agent-runtime-demo\r",
-        "S3_BUCKET=agent-runtime-demo\nS3_BUCKET=agent-runtime-demo",
-        " S3_BUCKET=agent-runtime-demo",
+        'S3_BUCKET="demo-fixture-bucket"',
+        "S3_BUCKET='demo-fixture-bucket'",
+        "S3_BUCKET=demo-fixture-bucket # bucket",
+        "S3_BUCKET=demo-fixture-bucket\r",
+        "S3_BUCKET=demo-fixture-bucket\nS3_BUCKET=demo-fixture-bucket",
+        " S3_BUCKET=demo-fixture-bucket",
       ]) {
         const result = deploy("success", (root) => {
           const path = join(root, "shared", file);
           writeFileSync(
             path,
-            readFileSync(path, "utf8").replace("S3_BUCKET=agent-runtime-demo", replacement),
+            readFileSync(path, "utf8").replace("S3_BUCKET=demo-fixture-bucket", replacement),
           );
         });
         expect(result.status, replacement).toBe(2);
         expect(result.stderr).toContain("S3_BUCKET");
-        expect(result.stderr).not.toContain("agent-runtime-demo");
+        expect(result.stderr).not.toContain("demo-fixture-bucket");
         expect(result.log).toBe("");
       }
     },
@@ -488,14 +562,14 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     "%s 拒绝 S3 字符串首尾空白与未闭合/尾随垃圾引号",
     (file) => {
       for (const [replacement, key] of [
-        ['S3_BUCKET=" agent-runtime-demo "', "S3_BUCKET"],
-        ['S3_BUCKET="agent-runtime-demo"suffix', "S3_BUCKET"],
+        ['S3_BUCKET=" demo-fixture-bucket "', "S3_BUCKET"],
+        ['S3_BUCKET="demo-fixture-bucket"suffix', "S3_BUCKET"],
       ] as const) {
         const result = deploy("success", (root) => {
           const path = join(root, "shared", file);
           writeFileSync(
             path,
-            readFileSync(path, "utf8").replace("S3_BUCKET=agent-runtime-demo", replacement),
+            readFileSync(path, "utf8").replace("S3_BUCKET=demo-fixture-bucket", replacement),
           );
         });
         expect(result.status, result.stderr).toBe(2);
@@ -802,7 +876,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.log).not.toMatch(/ stop | up |nginx (install|reload|restore)|run --rm migrate/u);
     expect(result.stderr).not.toContain("没有可用的已验收版本记录");
     expect(result.composeEnv).toBe(oldCompose);
-    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe("");
+    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe(workerS3Env);
     expect(readFileSync(join(result.root, "api.image"), "utf8")).toBe(
       "test/previous@sha256:previous",
     );
@@ -816,7 +890,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     const result = deploy("explicit-failure");
     expect(result.status).toBe(1);
     expect(result.log).toMatch(
-      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*stop --timeout 20 worker[\s\S]*up -d --force-recreate postgres minio[\s\S]*stop api admin-control scheduler[\s\S]*run --rm migrate[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
+      /nginx install[\s\S]*nginx reload[\s\S]*nginx probe[\s\S]*stop --timeout 20 worker[\s\S]*up -d --force-recreate postgres[\s\S]*stop api admin-control scheduler[\s\S]*run --rm migrate[\s\S]*up -d api web[\s\S]*stop admin-control admin-web[\s\S]*stop api web scheduler worker[\s\S]*nginx restore[\s\S]*nginx reload[\s\S]*up image=test\/previous/u,
     );
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
   });
@@ -836,7 +910,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.log).not.toMatch(/ stop | up | exec |run --rm migrate/u);
     expect(result.stderr).toContain(diagnostic);
     expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
-    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe("");
+    expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe(workerS3Env);
     expect(result.composeEnv).toBe("HOOX_DEMO_IMAGE=test/previous@sha256:previous\n");
     expect(readFileSync(join(result.root, "api.image"), "utf8")).toBe(
       "test/previous@sha256:previous",
@@ -883,7 +957,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     const result = deploy("sandbox-key-persist");
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(join(result.root, "shared/worker.env"), "utf8")).toBe(
-      "MODEL_CREDENTIAL_ENCRYPTION_KEY=test-placeholder\n",
+      `${workerS3Env}MODEL_CREDENTIAL_ENCRYPTION_KEY=test-placeholder\n`,
     );
   });
 
@@ -1017,7 +1091,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       ),
     });
     expect(result.status, result.stderr).toBe(0);
-    const started = result.log.indexOf("up -d --force-recreate postgres minio");
+    const started = result.log.indexOf("up -d --force-recreate postgres");
     const ready = result.log.indexOf("exec -T postgres sh -c pg_isready");
     const provisioned = result.log.indexOf(
       "exec -T postgres sh /docker-entrypoint-initdb.d/10-hoox-demo.sh",
@@ -1052,7 +1126,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
       if (rollsBack) {
         expect(result.stderr.match(/已尝试恢复上一应用版本/gu)).toHaveLength(1);
         expect(result.log).toContain(
-          "up -d --force-recreate postgres minio api web scheduler worker admin-control admin-web",
+          "up -d --pull never --force-recreate postgres api web scheduler worker admin-control admin-web",
         );
         expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/previous@sha256:previous");
       } else {
@@ -1060,7 +1134,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
         expect(result.stderr).toContain("前向修复");
         expect(result.stderr).not.toContain("已尝试恢复上一应用版本");
         expect(result.log).not.toContain(
-          "up -d --force-recreate postgres minio api web scheduler worker admin-control admin-web",
+          "up -d --pull never --force-recreate postgres api web scheduler worker admin-control admin-web",
         );
         expect(result.composeEnv).toContain("HOOX_DEMO_IMAGE=test/candidate@sha256:candidate");
       }

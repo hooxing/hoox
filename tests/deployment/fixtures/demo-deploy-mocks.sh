@@ -70,15 +70,30 @@ docker() {
     fi
     if [[ "$*" == *' up '* ]]; then
       printf 'up image=%s\n' "$resolved_image" >>"$MOCK_LOG"
+      if [[ "$*" == *' --remove-orphans '* && $'\n'"$declared_services"$'\n' != *$'\n'minio$'\n'* ]]; then
+        command rm -f "$FIXTURE_ROOT/minio.running"
+        printf 'orphan removed minio\n' >>"$MOCK_LOG"
+      fi
+      # 模拟带已下架 MinIO 依赖的旧版本 Compose：未传 --pull never 时禁止启动，验证退回绝不触发拉取。
+      if [[ $'\n'"$declared_services"$'\n' == *$'\n'minio$'\n'* ]]; then
+        if [[ "$*" != *' --pull never '* ]]; then
+          printf 'rejected pull-allowed rollback minio compose=%s\n' "$compose_file" >>"$MOCK_LOG"
+          return 1
+        fi
+        printf 'cached-local-minio' >"$FIXTURE_ROOT/minio.running"
+        printf 'restored cached minio without pull\n' >>"$MOCK_LOG"
+      fi
       for service in "$@"; do
         case "$service" in
-          api|web|admin-control|admin-web|scheduler|worker)
+          postgres|api|web|admin-control|admin-web|scheduler|worker)
             # pipefail 下不把 printf 管道给 grep -q：bash stdout 按行缓冲，grep -q 提前退出会向 printf 发送 SIGPIPE(141)，导致已声明服务偶发被误判缺失。
             if [[ $'\n'"$declared_services"$'\n' != *$'\n'"$service"$'\n'* ]]; then
               printf 'rejected missing service=%s compose=%s\n' "$service" "$compose_file" >>"$MOCK_LOG"
               return 1
             fi
-            printf '%s' "$resolved_image|$resolved_directory|$resolved_release|$resolved_tenant|$resolved_admin" >"$FIXTURE_ROOT/$service.image"
+            if [[ "$service" != postgres ]]; then
+              printf '%s' "$resolved_image|$resolved_directory|$resolved_release|$resolved_tenant|$resolved_admin" >"$FIXTURE_ROOT/$service.image"
+            fi
             ;;
         esac
       done
@@ -102,7 +117,7 @@ docker() {
   if [[ "$*" == *' pull '* && "$MOCK_MODE" == command-failure ]]; then
     return 37
   fi
-  if [[ "$*" == *' run --rm minio-init'* && "$MOCK_MODE" == *pre-migration-failure ]]; then
+  if [[ "$*" == *'/docker-entrypoint-initdb.d/10-hoox-demo.sh'* && "$MOCK_MODE" == *pre-migration-failure ]]; then
     return 1
   fi
   if [[ "$*" == *' run --rm migrate'* ]]; then

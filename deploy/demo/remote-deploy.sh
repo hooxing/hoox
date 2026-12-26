@@ -15,7 +15,6 @@ case "$#:${1:-}" in
   *) echo "用法：remote-deploy.sh [--preflight-only [共享配置目录]]" >&2; exit 2 ;;
 esac
 domain="${HOOX_DEMO_DOMAIN:-hooxing.cv}"
-bucket="${HOOX_DEMO_BUCKET:-agent-runtime-demo}"
 certificate_hosts=(hooxing.cv www.hooxing.cv hoox.hooxing.cv app.hooxing.cv admin.hooxing.cv)
 backup_domain=hoox.aisay.cc
 LC_ALL=C
@@ -32,17 +31,6 @@ if [[ "$domain" != "${certificate_hosts[0]}" ]]; then
   backup_domain="$domain"
 fi
 hosts=("${certificate_hosts[@]}" "$backup_domain")
-if (( ${#bucket} < 3 || ${#bucket} > 63 )) ||
-  [[ ! "$bucket" =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ || "$bucket" == *..* || "$bucket" == *.-* || "$bucket" == *-. || "$bucket" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Demo 对象桶名称格式无效" >&2
-  exit 2
-fi
-case "$bucket" in
-  api|v1|app|admin|admin-demo|threads|join|assets|brand|licenses|trajectory)
-    echo "Demo 对象桶名称与保留路由冲突" >&2
-    exit 2
-    ;;
-esac
 release_dir="$root/releases/$release_id"
 compose_file="$release_dir/docker-compose.yml"
 compose_env="$shared_dir/compose.env"
@@ -97,7 +85,7 @@ shared_value() {
 }
 
 verify_public_configuration() {
-  local file origin trusted host s3_endpoint public_endpoint
+  local file origin trusted host
   for file in api.env admin-control.env; do
     if [[ "$(shared_value "$file" DEMO_PUBLIC_ORIGIN)" != https://app.hooxing.cv ]]; then
       echo "Demo $file 的 DEMO_PUBLIC_ORIGIN 必须为 https://app.hooxing.cv" >&2
@@ -119,16 +107,6 @@ verify_public_configuration() {
       return 1
     fi
   done
-  # 只有接入 Nginx 本机对象桶路由的 MinIO 需要使用 Demo 域名。
-  s3_endpoint="$(shared_value api.env S3_ENDPOINT)"
-  if [[ "${s3_endpoint%/}" == http://127.0.0.1:19000 && "$(shared_value api.env S3_FORCE_PATH_STYLE)" == true ]]; then
-    public_endpoint="$(shared_value api.env S3_PUBLIC_ENDPOINT)"
-    origin="${public_endpoint%/}"
-    if [[ ! "$origin" =~ ^https://[a-z0-9.-]+$ || ",$trusted," != *",$origin,"* ]]; then
-      echo "Demo api.env 的本机 MinIO S3_PUBLIC_ENDPOINT 必须使用已配置的 Demo HTTPS origin" >&2
-      return 1
-    fi
-  fi
 }
 if ! verify_public_configuration; then
   exit 2
@@ -187,6 +165,37 @@ if ! verify_scheduler_configuration; then
   exit 2
 fi
 
+verify_external_s3_endpoint() {
+  local file="$1" key="$2" simple_value="$3" lines value normalized trusted
+  lines="$(grep -c "^[[:space:]]*$key[[:space:]]*=" "$shared_dir/$file" || true)"
+  if [[ "$lines" == 0 ]]; then
+    echo "Demo $file 缺少环境变量：${key}" >&2
+    return 1
+  fi
+  value="$(sed -n "s/^$key=//p" "$shared_dir/$file")"
+  if [[ "$lines" != 1 || ! "$value" =~ $simple_value ]]; then
+    echo "Demo $file 环境变量格式无效：${key}（须为不加引号、无空白和注释的单行 $key=值）" >&2
+    return 1
+  fi
+  normalized="$(printf '%s' "${value%/}" | tr '[:upper:]' '[:lower:]')"
+  if [[ ! "$normalized" =~ ^https?://[^/]+(/.*)?$ ]]; then
+    echo "Demo $file 的 ${key} 必须为有效的 HTTP(S) 对象存储地址" >&2
+    return 1
+  fi
+  if [[ "$normalized" =~ ^https?://(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):1900[01](/|$) ]] ||
+    [[ "$normalized" =~ ^https?://minio(:900[01])?(/|$) ]]; then
+    echo "Demo $file 的 ${key} 不能指向已移除的本机 MinIO，请配置外部对象存储" >&2
+    return 1
+  fi
+  if [[ "$file" == api.env && "$key" == S3_PUBLIC_ENDPOINT ]]; then
+    trusted="$(shared_value api.env BETTER_AUTH_TRUSTED_ORIGINS)"
+    if [[ ",$trusted," == *",$normalized,"* ]]; then
+      echo "Demo api.env 的 S3_PUBLIC_ENDPOINT 不能指向 Demo 站点域名（Nginx 不再转发对象存储）" >&2
+      return 1
+    fi
+  fi
+}
+
 verify_object_storage_configuration() {
   # 只接受“KEY=值”的最简单行：不加引号、无注释、无空白、无 CR、无 $ 插值，且每个键恰好一行。
   # 预检不实现 dotenv/Compose 的完整语法，避免与运行时解析产生偏差；不满足时要求改写为该形式。
@@ -210,6 +219,11 @@ verify_object_storage_configuration() {
       fi
     done
   done
+  for file in api.env worker.env scheduler.env admin-control.env; do
+    verify_external_s3_endpoint "$file" S3_ENDPOINT "$simple_value" || return 1
+  done
+  verify_external_s3_endpoint api.env S3_PUBLIC_ENDPOINT "$simple_value" || return 1
+  verify_external_s3_endpoint admin-control.env SKILL_PUBLISHER_S3_ENDPOINT "$simple_value" || return 1
 }
 if ! verify_object_storage_configuration; then
   exit 2
@@ -402,8 +416,9 @@ rollback() {
   fi
   if copy_atomically "$accepted_env" "$compose_env"; then
     compose_file="$previous_release/docker-compose.yml"
-    local -a restore_services=(postgres minio api web scheduler worker admin-control admin-web)
-    compose up -d --force-recreate "${restore_services[@]}" || true
+    local -a restore_services=(postgres api web scheduler worker admin-control admin-web)
+    # 退回上一版本（包括仍含已下架 MinIO 依赖的旧版本）时禁止拉取，只使用本机缓存镜像。
+    compose up -d --pull never --force-recreate "${restore_services[@]}" || true
     ln -sfn "$previous_release" "$root/current"
   else
     echo "Demo 无法写入已验收的 Compose 配置，请人工排查" >&2
@@ -436,7 +451,7 @@ sed -e "s/@@DOMAIN@@/$domain/g" -e "s/@@CERT_HOSTS@@/${certificate_hosts[*]}/g" 
   "$release_dir/nginx.conf.template" >"$nginx_candidate"
 sed -e '/^    app\.hooxing\.cv workspace;$/d' -e '/^    admin\.hooxing\.cv admin;$/d' \
   "$nginx_candidate" >"$nginx_compatibility_candidate"
-sed -e "s/@@BUCKET@@/$bucket/g" -e "s/@@DOMAIN@@/$domain/g" \
+sed -e "s/@@DOMAIN@@/$domain/g" \
   "$release_dir/nginx-https.conf.template" >"$nginx_https_candidate"
 printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
   >"$admin_token_candidate"
@@ -546,9 +561,9 @@ for i in "${!sandbox_env_files[@]}"; do
     mv -f -- "${sandbox_env_copies[i]}" "$file"
   fi
 done
-# 关闭时 Worker 需要 PostgreSQL 和对象存储来收尾并释放租约。容器宽限覆盖进程的关闭期限。
+# 关闭时 Worker 需要 PostgreSQL 来收尾并释放租约。容器宽限覆盖进程的关闭期限。
 compose stop --timeout 20 worker
-compose up -d --force-recreate postgres minio
+compose up -d --force-recreate postgres
 # 只经 TCP 判定就绪：首次初始化期间的临时服务器只监听 Unix socket，避免与初始化脚本并发。
 postgres_ready=false
 for ((attempt = 1; attempt <= 60; attempt += 1)); do
@@ -586,7 +601,6 @@ compose --profile ops run --rm --no-deps --entrypoint node scheduler --input-typ
     }
   }
 '
-compose --profile ops run --rm minio-init
 # 业务迁移可能更新持久化契约；其余旧写入者也不得跨越迁移提交。
 compose stop api admin-control scheduler
 # 旧写入者已停止；拒绝在遗留 Run 未取消时切换到唯一的 V2 执行路径。
@@ -732,6 +746,7 @@ printf '%s\n' \
       --set=demo_user_id="$admin_user_id" \
       --quiet
 write_compose_env "$image" "$tenant_id" "$admin_user_id"
+# --remove-orphans 会停掉并移除已从 Compose 删除的旧容器（如旧 MinIO），不删除任何数据卷。
 compose up -d --remove-orphans --force-recreate api admin-control admin-web scheduler worker
 wait_http "http://127.0.0.1:3003/live"
 wait_http "http://127.0.0.1:4174/"

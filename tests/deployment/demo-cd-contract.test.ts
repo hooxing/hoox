@@ -32,25 +32,19 @@ describe("Demo 持续部署契约", () => {
     );
   });
 
-  it("Nginx 模板渲染前校验域名与桶名，并拒绝保留路由桶名", () => {
+  it("Nginx 模板渲染前校验域名", () => {
     const script = source("deploy/demo/remote-deploy.sh");
     const domainValidation = script.indexOf('[[ ! "$domain" =~');
-    const bucketValidation = script.indexOf('[[ ! "$bucket" =~');
-    const reservedValidation = script.indexOf(
-      "api|v1|app|admin|admin-demo|threads|join|assets|brand|licenses|trajectory",
-    );
     const render = script.indexOf('sed -e "s/@@DOMAIN@@/$domain/g"');
     expect(domainValidation).toBeGreaterThan(0);
-    expect(bucketValidation).toBeGreaterThan(domainValidation);
-    expect(reservedValidation).toBeGreaterThan(bucketValidation);
-    expect(render).toBeGreaterThan(reservedValidation);
+    expect(render).toBeGreaterThan(domainValidation);
     expect(script).toContain('"Demo 域名格式无效"');
-    expect(script).toContain('"Demo 对象桶名称格式无效"');
-    expect(script).toContain('"Demo 对象桶名称与保留路由冲突"');
+    expect(script).not.toContain("HOOX_DEMO_BUCKET");
+    expect(script).not.toContain("@@BUCKET@@");
   });
 
   it.each(["scheduler", "admin-control"])(
-    "%s 轨迹对象存储必填项完整，且不混用 Skill 发布凭据",
+    "%s 轨迹对象存储必填项完整，使用外部对象存储且不混用 Skill 发布凭据",
     (service) => {
       const example = source(`deploy/demo/${service}.env.example`);
       for (const key of [
@@ -63,13 +57,15 @@ describe("Demo 持续部署契约", () => {
       ]) {
         expect(example, key).toMatch(new RegExp(`^${key}=\\S+$`, "mu"));
       }
-      expect(example).toContain("S3_ENDPOINT=http://127.0.0.1:19000");
-      expect(example).toContain("S3_BUCKET=agent-runtime-demo");
-      expect(example).toContain("S3_FORCE_PATH_STYLE=true");
+      expect(example).toContain("S3_ENDPOINT=https://s3.example.invalid");
+      expect(example).toContain("S3_BUCKET=replace-with-demo-bucket");
+      expect(example).toContain("S3_FORCE_PATH_STYLE=false");
+      expect(example).not.toContain("127.0.0.1:19000");
       for (const key of ["S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"]) {
         expect(example).toMatch(new RegExp(`^${key}=replace-`, "mu"));
       }
       if (service === "admin-control") {
+        expect(example).toContain("SKILL_PUBLISHER_S3_ENDPOINT=https://s3.example.invalid");
         const runtimeKey = example.match(/^S3_ACCESS_KEY_ID=(.*)$/mu)?.[1];
         const publisherKey = example.match(/^SKILL_PUBLISHER_S3_ACCESS_KEY_ID=(.*)$/mu)?.[1];
         expect(runtimeKey).not.toBe(publisherKey);
@@ -232,11 +228,12 @@ describe("Demo 持续部署契约", () => {
     );
   });
 
-  it("数据库和对象存储只绑定回环，Demo 不再运行独立轨迹容器", () => {
+  it("数据库只绑定回环，Demo 不再运行本机 MinIO 或独立轨迹容器", () => {
     const compose = source("deploy/demo/docker-compose.yml");
     expect(compose).toContain('"127.0.0.1:15432:5432"');
-    expect(compose).toContain('"127.0.0.1:19000:9000"');
-    expect(compose).toContain('"127.0.0.1:19001:9001"');
+    expect(compose).not.toContain("minio");
+    expect(compose).not.toContain("127.0.0.1:19000");
+    expect(compose).not.toContain("127.0.0.1:19001");
     expect(compose).toContain("admin-control:");
     expect(compose).toContain("admin-web:");
     expect(compose).not.toContain("trajectory:");
@@ -251,14 +248,10 @@ describe("Demo 持续部署契约", () => {
     expect(compose).toMatch(/cap_drop:\s*\n\s+- ALL/u);
     expect(compose).not.toContain("privileged: true");
     expect(source("deploy/demo/postgres-init.sh")).toContain("LOGIN NOINHERIT PASSWORD");
-    expect(compose).toContain('mc admin user add runtime "$${S3_ACCESS_KEY_ID}"');
-    expect(compose).toContain('mc admin user add runtime "$${SKILL_PUBLISHER_S3_ACCESS_KEY_ID}"');
-    expect(compose).toContain("mc admin policy attach runtime readwrite");
     expect(compose).toContain("name: hoox-demo-postgres-data-20261120");
-    expect(compose).toContain("name: hoox-demo-minio-data-20261120");
     expect(compose).not.toContain("trajectory_data:");
     expect(compose).not.toContain("name: hoox-demo-trajectory-${HOOX_DEMO_RELEASE_ID");
-    expect(compose).not.toMatch(/^\s*name: hoox-demo-(?:postgres|minio)-data\s*$/gmu);
+    expect(compose).not.toMatch(/^\s*name: hoox-demo-postgres-data\s*$/gmu);
   });
 
   it("发布初始化后台管理员，仅在应用新迁移或迁移状态不确定时跳过旧镜像回滚并提示前向修复", () => {
@@ -285,9 +278,13 @@ describe("Demo 持续部署契约", () => {
       "UPDATE :\\\"runtime_schema\\\".installation_state SET administrator_user_id=:'demo_user_id' WHERE singleton=true;",
     );
     expect(deploy).toContain(
-      "restore_services=(postgres minio api web scheduler worker admin-control admin-web)",
+      "restore_services=(postgres api web scheduler worker admin-control admin-web)",
     );
-    expect(deploy).toContain('up -d --force-recreate "' + "$" + '{restore_services[@]}"');
+    expect(deploy).toContain(
+      'up -d --pull never --force-recreate "' + "$" + '{restore_services[@]}"',
+    );
+    expect(deploy).not.toContain("minio-init");
+    expect(deploy).not.toMatch(/down\s+(?:-v|--volumes)|volume rm|system prune/u);
     expect(deploy).not.toContain("config --services");
     expect(deploy).not.toContain("previous_services");
     expect(deploy).not.toContain("restore_services+=(admin-control admin-web)");
@@ -309,7 +306,7 @@ describe("Demo 持续部署契约", () => {
     expect(deploy).toContain('admin_overview="/v1/admin/control/overview"');
     expect(deploy).toContain("admin_access_token");
     expect(deploy).toContain("--force-recreate api admin-control admin-web scheduler worker");
-    expect(deploy).toContain("compose up -d --force-recreate postgres minio");
+    expect(deploy).toContain("compose up -d --force-recreate postgres\n");
     expect(deploy).toContain(
       "compose up -d --remove-orphans --force-recreate api admin-control admin-web scheduler worker",
     );
@@ -427,7 +424,7 @@ describe("Demo 持续部署契约", () => {
     expect(nginx.slice(tlsDefaults?.length)).not.toContain("add_header ");
   });
 
-  it("同一 HTTPS 域名明确隔离用户 API、后台入口和 Demo 对象桶", () => {
+  it("同一 HTTPS 域名明确隔离用户 API 与后台入口，不再转发本机对象桶", () => {
     const nginx = source("deploy/demo/nginx-https.conf.template");
     const apiExample = source("deploy/demo/api.env.example");
     const adminExample = source("deploy/demo/admin-control.env.example");
@@ -455,9 +452,8 @@ describe("Demo 持续部署契约", () => {
     expect(upload).toContain("proxy_set_header Host $hoox_demo_host;");
     expect(nginx).not.toMatch(/proxy_set_header Host (?:\$http_host|\$host|@@DOMAIN@@);/u);
     expect(nginx).toContain("return 308 https://$hoox_demo_host/admin/;");
-    const bucket = nginx.split("location ^~ /@@BUCKET@@/ {")[1]?.split("\n    }")[0];
-    expect(bucket).toContain("proxy_set_header Host $hoox_demo_host;");
-    expect(nginx).toContain("location ^~ /@@BUCKET@@/");
+    expect(nginx).not.toContain("@@BUCKET@@");
+    expect(nginx).not.toContain("127.0.0.1:19000");
     expect(nginx).toContain("location ^~ /admin/");
     expect(nginx).toContain("location ^~ /v1/admin/");
     expect(nginx).toContain("location = /trajectory");
@@ -472,11 +468,12 @@ describe("Demo 持续部署契约", () => {
     expect(nginx).toContain("proxy_pass http://127.0.0.1:3003");
     expect(nginx).toContain("proxy_pass http://127.0.0.1:4174/");
     expect(nginx).not.toContain("127.0.0.1:4188");
-    expect(nginx).toContain("proxy_pass http://127.0.0.1:19000");
     expect(nginx).not.toContain("DEV_ADMIN_CONTROL_TOKEN");
     expect(apiExample).toContain("DEMO_PUBLIC_ORIGIN=https://app.hooxing.cv");
     expect(adminExample).toContain("DEMO_PUBLIC_ORIGIN=https://app.hooxing.cv");
-    expect(apiExample).toContain("S3_PUBLIC_ENDPOINT=https://hooxing.cv");
+    expect(apiExample).toContain("S3_ENDPOINT=https://s3.example.invalid");
+    expect(apiExample).toContain("S3_PUBLIC_ENDPOINT=https://downloads.example.invalid");
+    expect(apiExample).toContain("S3_FORCE_PATH_STYLE=false");
     expect(apiExample).toContain(
       "BETTER_AUTH_TRUSTED_ORIGINS=https://hooxing.cv,https://www.hooxing.cv,https://hoox.hooxing.cv,https://app.hooxing.cv,https://admin.hooxing.cv,https://hoox.aisay.cc",
     );
@@ -485,6 +482,9 @@ describe("Demo 持续部署契约", () => {
     expect(adminExample).toContain("ADMIN_CONTROL_DATABASE_URL=");
     expect(adminExample).toContain("SKILL_PUBLISHER_DATABASE_URL=");
     expect(adminExample).toContain("DEV_ADMIN_CONTROL_TOKEN=");
-    expect(source("deploy/demo/infra.env.example")).toContain("SKILL_PUBLISHER_S3_ACCESS_KEY_ID=");
+    expect(source("deploy/demo/worker.env.example")).toContain(
+      "S3_ENDPOINT=https://s3.example.invalid",
+    );
+    expect(source("deploy/demo/infra.env.example")).not.toContain("MINIO_ROOT_USER=");
   });
 });

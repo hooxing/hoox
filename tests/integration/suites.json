@@ -143,7 +143,19 @@
           "file": "postgres-tenant-api.integration.test.ts"
         },
         {
+          "file": "postgres-tenant-api-commands.integration.test.ts"
+        },
+        {
+          "file": "postgres-tenant-api-resources.integration.test.ts"
+        },
+        {
+          "file": "postgres-tenant-api-threads.integration.test.ts"
+        },
+        {
           "file": "postgres-tenant-admin.integration.test.ts"
+        },
+        {
+          "file": "postgres-tenant-admin-platform.integration.test.ts"
         },
         {
           "file": "postgres-tenant-storage.integration.test.ts"

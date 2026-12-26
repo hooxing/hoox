@@ -2765,41 +2765,62 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       new DurableTraceBlobPersistenceAdapter(repository, blobs),
     );
     const reader = new PgRunTrajectoryStore(control, blobs, undefined);
-    const context = {
-      tenantId: "tenant_b",
-      runId: "run_b1",
-      attemptId: "run_b1_attempt",
-      threadId: "thread_1",
-    };
-    const event = {
-      schemaVersion: 1 as const,
-      sequence: 1,
-      occurredAt: new Date().toISOString(),
-      monotonicOffsetMs: 2,
-      source: "runtime" as const,
-      type: "session_created",
-      event: { model: "test-model" },
-    };
-    await writer.persist({ context, event });
-    const directoryWithoutAudit = await withTenantTransaction(
-      control,
-      {
-        tenantId: context.tenantId,
-        userId: "user_admin",
-      },
-      (client) => client.query("SELECT attempt_id FROM admin_run_trajectory_directory"),
+    const trajectories = await Promise.all(
+      [
+        { tenantId: "tenant_a", runId: "run_a1" },
+        { tenantId: "tenant_b", runId: "run_b1" },
+      ].map(async ({ tenantId, runId }) => {
+        const context = { tenantId, runId, attemptId: `${runId}_attempt`, threadId: "thread_1" };
+        const event = {
+          schemaVersion: 1 as const,
+          sequence: 1,
+          occurredAt: new Date().toISOString(),
+          monotonicOffsetMs: 2,
+          source: "runtime" as const,
+          type: "session_created",
+          event: { model: `test-model-${tenantId}` },
+        };
+        await writer.persist({ context, event });
+        return { context, event };
+      }),
     );
-    expect(directoryWithoutAudit.rows).toEqual([]);
-    const page = await reader.readPage({
-      ...context,
-      auditId: `trajectory_${unique}`,
-      actorUserId: "user_admin",
-      limit: 1,
-    });
-    expect(page.records).toEqual([
-      { ...event, agentThreadId: "", agentTurnId: "", storedAt: event.occurredAt },
-    ]);
-    expect(page.hasMore).toBe(false);
+    for (const { context, event } of trajectories) {
+      const directoryWithoutAudit = await withTenantTransaction(
+        control,
+        { tenantId: context.tenantId, userId: "user_admin" },
+        (client) => client.query("SELECT attempt_id FROM admin_run_trajectory_directory"),
+      );
+      expect(directoryWithoutAudit.rows).toEqual([]);
+      const scopedDirectory = await withTenantTransaction(
+        control,
+        { tenantId: context.tenantId, userId: "user_admin" },
+        async (client) => {
+          const auditId = `trajectory_view_${context.tenantId}_${unique}`;
+          await client.query(
+            `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary)
+             VALUES ($1,'user_admin',$2,$3,$4,'{"type":"run_trajectory_page"}')`,
+            [auditId, context.tenantId, context.runId, context.attemptId],
+          );
+          await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [auditId]);
+          return client.query(
+            "SELECT tenant_id,run_id,attempt_id FROM admin_run_trajectory_directory",
+          );
+        },
+      );
+      expect(scopedDirectory.rows).toEqual([
+        { tenant_id: context.tenantId, run_id: context.runId, attempt_id: context.attemptId },
+      ]);
+      const page = await reader.readPage({
+        ...context,
+        auditId: `trajectory_${context.tenantId}_${unique}`,
+        actorUserId: "user_admin",
+        limit: 2,
+      });
+      expect(page.records).toEqual([
+        { ...event, agentThreadId: "", agentTurnId: "", storedAt: event.occurredAt },
+      ]);
+      expect(page.hasMore).toBe(false);
+    }
   });
 
   it("Agent 指标迁移可安全回退并重新应用", async () => {

@@ -503,6 +503,113 @@ describe("SDK SSE 续连", () => {
     expect(auth).toHaveBeenCalledTimes(1);
   });
 
+  it("非法 SSE 报错指明字段与允许值，且不回显原始内容", async () => {
+    const secret = "SENSITIVE_USER_CONTENT_9421";
+    const cases: readonly [string, () => Response, RegExp][] = [
+      [
+        "非 SSE Content-Type",
+        () => new Response(secret, { headers: { "content-type": `text/plain; ${secret}` } }),
+        /Content-Type.*text\/event-stream/u,
+      ],
+      ["非法 JSON", () => sseResponse(`event: run-events\ndata: {${secret}}\n\n`), /data.*JSON/u],
+      ["end 非对象", () => sseResponse(`event: end\ndata: "${secret}"\n\n`), /data.*JSON 对象/u],
+      [
+        "end.reason 非法",
+        () => sseResponse(`event: end\ndata: {"reason":"waiting","detail":"${secret}"}\n\n`),
+        /reason.*settled.*renew/u,
+      ],
+      [
+        "end.reason 为数组",
+        () => sseResponse(`event: end\ndata: {"reason":["settled"],"detail":"${secret}"}\n\n`),
+        /reason.*settled.*renew/u,
+      ],
+      [
+        "run.status 非法",
+        () =>
+          sseResponse(
+            `event: run-events\ndata: ${JSON.stringify({
+              run: { id: "run_sdk", threadId: "thread_sdk", status: secret },
+              page: { attemptId: "attempt_sdk", items: [], hasMore: false },
+            })}\n\n`,
+          ),
+        /run\.status.*queued.*running.*waiting.*succeeded.*failed.*cancelled/u,
+      ],
+      [
+        "run.id 不匹配",
+        () =>
+          sseResponse(
+            `event: run-events\ndata: ${JSON.stringify({
+              run: { id: secret, threadId: "thread_sdk", status: "running" },
+              page: { attemptId: "attempt_sdk", items: [], hasMore: false },
+            })}\n\n`,
+          ),
+        /run\.id/u,
+      ],
+      [
+        "page.items 非数组",
+        () =>
+          sseResponse(
+            `event: run-events\ndata: ${JSON.stringify({
+              run: { id: "run_sdk", threadId: "thread_sdk", status: "running" },
+              page: { attemptId: "attempt_sdk", items: secret, hasMore: false },
+            })}\n\n`,
+          ),
+        /page\.items.*数组/u,
+      ],
+      [
+        "page.hasMore 非布尔值",
+        () =>
+          sseResponse(
+            `event: run-events\ndata: ${JSON.stringify({
+              run: { id: "run_sdk", threadId: "thread_sdk", status: "running" },
+              page: { attemptId: "attempt_sdk", items: [], hasMore: secret },
+            })}\n\n`,
+          ),
+        /page\.hasMore.*布尔值/u,
+      ],
+      [
+        "page.items[0].sequence 非整数",
+        () =>
+          sseResponse(
+            `event: run-events\ndata: ${JSON.stringify({
+              run: { id: "run_sdk", threadId: "thread_sdk", status: "running" },
+              page: {
+                attemptId: "attempt_sdk",
+                items: [
+                  {
+                    eventId: "attempt_sdk-0",
+                    sequence: secret,
+                    type: "message.delta",
+                    payload: {},
+                  },
+                ],
+                hasMore: false,
+              },
+            })}\n\n`,
+          ),
+        /page\.items\[0\]\.sequence.*安全整数/u,
+      ],
+    ];
+    for (const [label, respond, pattern] of cases) {
+      const client = new HooxClient({
+        baseUrl: "https://api.example.invalid",
+        fetch: async () => respond(),
+      });
+      let caught: unknown;
+      try {
+        await client.streamRunEvents("thread_sdk", "run_sdk").next();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, label).toBeInstanceOf(HooxError);
+      const error = caught as HooxError;
+      expect(error.code, label).toBe("INVALID_STREAM");
+      expect(error.retryable, label).toBe(false);
+      expect(error.message, label).toMatch(pattern);
+      expect(error.message, label).not.toContain(secret);
+    }
+  });
+
   it("非法 SSE 不重试；取消退避和提前退出均释放连接", async () => {
     const invalid = new HooxClient({
       baseUrl: "https://api.example.invalid",

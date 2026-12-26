@@ -11,7 +11,7 @@
 ```sh
 npm init -y
 npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
-npm install -D vite@7.1.7 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
+npm install -D vite@7.3.8 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
 ```
 
 已有项目可以继续使用 React 18.3，也可以使用 React 19.1.1 及以上的 19.x。让 `react` 和 `react-dom` 使用同一版本，并安装对应主版本的类型声明。用 React 18.3 从头运行示例时，前两包可固定为 `18.3.1`，类型用 `@types/react@18.3.12` 和 `@types/react-dom@18.3.1`。
@@ -28,7 +28,7 @@ npm install -D vite@7.1.7 typescript@5.9.3 @types/react@19.1.13 @types/react-dom
 
 回复经 SDK SSE 增量更新，SDK 在连接中断后按事件游标自动续连。消息使用工作台相同的增量 Markdown 解析与净化规则：跳过原始 HTML、阻断危险 URL、将图片语法显示为文字并隔离新窗口外链。Run 完成后加载 Artifact；文本预览与短时下载交付由 SDK 公开 API 方法读取。
 
-宿主可通过 `tools` 按工具名注册处理函数。Agent Revision 必须声明同名客户端工具；SDK 仅在有效 `requires_action` 时运行处理器并按 `callId` 回传结果。处理器必须自行执行业务授权，不得把 Agent 参数视为身份事实，也应尊重提供的 `AbortSignal`。
+宿主可通过 `tools` 按工具名注册处理函数。Agent Revision 必须先由管理员在管理后台声明并发布同名客户端工具；仅凭公开 API Key 无法查看或新增工具声明，接入前请先向管理员确认工具名与参数 Schema（详见[公开 API v1](public-api.md#执行客户端工具并回传)）。SDK 仅在有效 `requires_action` 时运行处理器并按 `callId` 回传结果。处理器必须自行执行业务授权，不得把 Agent 参数视为身份事实，也应尊重提供的 `AbortSignal`。
 
 ## 认证与代理
 

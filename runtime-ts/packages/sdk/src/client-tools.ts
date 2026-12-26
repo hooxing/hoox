@@ -11,16 +11,26 @@ import type {
 } from "./types.js";
 
 function actionOf(value: Record<string, unknown>): ClientToolAction {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new HooxError("客户端工具调用无效：payload 必须是对象", "INVALID_STREAM");
+  }
+  for (const key of ["threadId", "runId", "callId", "toolName", "deadline"] as const) {
+    if (typeof value[key] !== "string" || value[key] === "") {
+      throw new HooxError(`客户端工具调用无效：payload.${key} 必须是非空字符串`, "INVALID_STREAM");
+    }
+  }
+  if (!Number.isFinite(Date.parse(String(value.deadline)))) {
+    throw new HooxError(
+      "客户端工具调用无效：payload.deadline 必须是有效的 ISO 时间字符串",
+      "INVALID_STREAM",
+    );
+  }
   if (
-    !["threadId", "runId", "callId", "toolName", "deadline"].every(
-      (key) => typeof value[key] === "string" && value[key] !== "",
-    ) ||
     typeof value.arguments !== "object" ||
     value.arguments === null ||
-    Array.isArray(value.arguments) ||
-    !Number.isFinite(Date.parse(String(value.deadline)))
+    Array.isArray(value.arguments)
   ) {
-    throw new HooxError("客户端工具调用格式无效", "INVALID_STREAM");
+    throw new HooxError("客户端工具调用无效：payload.arguments 必须是 JSON 对象", "INVALID_STREAM");
   }
   return value as ClientToolAction;
 }
@@ -154,8 +164,19 @@ export class ClientTools {
             const actions = event.data.page.items
               .filter((item) => active && item.type === "requires_action")
               .map((item) => actionOf(item.payload));
-            if (actions.some((action) => action.threadId !== threadId || action.runId !== runId)) {
-              throw new HooxError("客户端工具调用不属于当前 Run", "INVALID_STREAM");
+            for (const action of actions) {
+              if (action.threadId !== threadId) {
+                throw new HooxError(
+                  "客户端工具调用无效：payload.threadId 与当前 Thread 不匹配",
+                  "INVALID_STREAM",
+                );
+              }
+              if (action.runId !== runId) {
+                throw new HooxError(
+                  "客户端工具调用无效：payload.runId 与当前 Run 不匹配",
+                  "INVALID_STREAM",
+                );
+              }
             }
             const batch = actions.map((action) =>
               this.handleScoped(client, action, scopedOptions, scope.signal),

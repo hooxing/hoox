@@ -34,26 +34,80 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function batch(value: unknown): value is Extract<RunStreamEvent, { event: "run-events" }>["data"] {
-  if (!record(value) || !record(value.run) || !record(value.page)) return false;
+const RUN_STATUSES = ["queued", "running", "waiting", "succeeded", "failed", "cancelled"] as const;
+
+function validateRunEventsBatch(
+  value: unknown,
+  threadId: string,
+  runId: string,
+): Extract<RunStreamEvent, { event: "run-events" }>["data"] {
+  if (!record(value)) {
+    throw new HooxError("SSE Run 事件无效：data 必须是 JSON 对象", "INVALID_STREAM");
+  }
+  if (!record(value.run)) {
+    throw new HooxError("SSE Run 事件无效：run 必须是对象", "INVALID_STREAM");
+  }
   const { run, page } = value;
-  return (
-    typeof run.id === "string" &&
-    typeof run.threadId === "string" &&
-    ["queued", "running", "waiting", "succeeded", "failed", "cancelled"].includes(
-      String(run.status),
-    ) &&
-    (page.attemptId === undefined || typeof page.attemptId === "string") &&
-    Array.isArray(page.items) &&
-    page.items.every(
-      (item) =>
-        record(item) &&
-        typeof item.eventId === "string" &&
-        Number.isSafeInteger(item.sequence) &&
-        typeof item.type === "string" &&
-        record(item.payload),
-    )
-  );
+  if (typeof run.id !== "string") {
+    throw new HooxError("SSE Run 事件无效：run.id 必须是字符串", "INVALID_STREAM");
+  }
+  if (typeof run.threadId !== "string") {
+    throw new HooxError("SSE Run 事件无效：run.threadId 必须是字符串", "INVALID_STREAM");
+  }
+  if (typeof run.status !== "string" || !(RUN_STATUSES as readonly string[]).includes(run.status)) {
+    throw new HooxError(
+      "SSE Run 事件无效：run.status 必须是 queued、running、waiting、succeeded、failed 或 cancelled",
+      "INVALID_STREAM",
+    );
+  }
+  if (run.id !== runId) {
+    throw new HooxError("SSE Run 事件无效：run.id 与当前 Run 不匹配", "INVALID_STREAM");
+  }
+  if (run.threadId !== threadId) {
+    throw new HooxError("SSE Run 事件无效：run.threadId 与当前 Thread 不匹配", "INVALID_STREAM");
+  }
+  if (!record(page)) {
+    throw new HooxError("SSE Run 事件无效：page 必须是对象", "INVALID_STREAM");
+  }
+  if (page.attemptId !== undefined && typeof page.attemptId !== "string") {
+    throw new HooxError("SSE Run 事件无效：page.attemptId 必须是字符串或省略", "INVALID_STREAM");
+  }
+  if (page.hasMore !== undefined && typeof page.hasMore !== "boolean") {
+    throw new HooxError("SSE Run 事件无效：page.hasMore 必须是布尔值或省略", "INVALID_STREAM");
+  }
+  if (!Array.isArray(page.items)) {
+    throw new HooxError("SSE Run 事件无效：page.items 必须是数组", "INVALID_STREAM");
+  }
+  for (const [index, item] of page.items.entries()) {
+    if (!record(item)) {
+      throw new HooxError(`SSE Run 事件无效：page.items[${index}] 必须是对象`, "INVALID_STREAM");
+    }
+    if (typeof item.eventId !== "string") {
+      throw new HooxError(
+        `SSE Run 事件无效：page.items[${index}].eventId 必须是字符串`,
+        "INVALID_STREAM",
+      );
+    }
+    if (!Number.isSafeInteger(item.sequence)) {
+      throw new HooxError(
+        `SSE Run 事件无效：page.items[${index}].sequence 必须是安全整数`,
+        "INVALID_STREAM",
+      );
+    }
+    if (typeof item.type !== "string") {
+      throw new HooxError(
+        `SSE Run 事件无效：page.items[${index}].type 必须是字符串`,
+        "INVALID_STREAM",
+      );
+    }
+    if (!record(item.payload)) {
+      throw new HooxError(
+        `SSE Run 事件无效：page.items[${index}].payload 必须是对象`,
+        "INVALID_STREAM",
+      );
+    }
+  }
+  return value as Extract<RunStreamEvent, { event: "run-events" }>["data"];
 }
 
 export class HooxClient {
@@ -321,12 +375,16 @@ export class HooxClient {
           connection.signal,
           cursor,
         );
-        if (
-          !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream") ||
-          !response.body
-        ) {
+        if (!response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) {
           await response.body?.cancel();
-          throw new HooxError("响应不是 SSE 事件流", "INVALID_STREAM", response.status);
+          throw new HooxError(
+            "响应不是 SSE 事件流：Content-Type 必须是 text/event-stream",
+            "INVALID_STREAM",
+            response.status,
+          );
+        }
+        if (!response.body) {
+          throw new HooxError("响应不是 SSE 事件流：缺少响应体", "INVALID_STREAM", response.status);
         }
         for await (const frame of parseSse(response.body)) {
           let data: unknown;
@@ -334,11 +392,17 @@ export class HooxClient {
           try {
             data = JSON.parse(frame.data);
           } catch {
-            throw new HooxError("SSE 事件不是有效 JSON", "INVALID_STREAM");
+            throw new HooxError("SSE 事件无效：data 必须是有效 JSON", "INVALID_STREAM");
           }
           if (frame.event === "end") {
-            if (!record(data) || !["settled", "renew"].includes(String(data.reason))) {
-              throw new HooxError("SSE 结束事件无效", "INVALID_STREAM");
+            if (!record(data)) {
+              throw new HooxError("SSE 结束事件无效：data 必须是 JSON 对象", "INVALID_STREAM");
+            }
+            if (data.reason !== "settled" && data.reason !== "renew") {
+              throw new HooxError(
+                "SSE 结束事件无效：reason 必须是 settled 或 renew",
+                "INVALID_STREAM",
+              );
             }
             if (data.reason === "settled") {
               yield { event: "end", data: { reason: "settled" } };
@@ -347,11 +411,9 @@ export class HooxClient {
             renew = true;
             break;
           }
-          if (!batch(data) || data.run.id !== runId || data.run.threadId !== threadId) {
-            throw new HooxError("SSE Run 事件无效", "INVALID_STREAM");
-          }
-          const attempt = data.page.attemptId ?? "pending";
-          const items = data.page.items.filter((item) => {
+          const verified = validateRunEventsBatch(data, threadId, runId);
+          const attempt = verified.page.attemptId ?? "pending";
+          const items = verified.page.items.filter((item) => {
             if (item.sequence <= (seen.get(attempt) ?? -1)) return false;
             seen.set(attempt, item.sequence);
             return true;
@@ -369,11 +431,11 @@ export class HooxClient {
           yield {
             event: "run-events",
             ...(cursor === undefined ? {} : { id: cursor }),
-            data: { run: data.run, page: { ...data.page, items } },
+            data: { run: verified.run, page: { ...verified.page, items } },
           };
           if (
-            !data.page.hasMore &&
-            ["succeeded", "failed", "cancelled"].includes(data.run.status)
+            !verified.page.hasMore &&
+            ["succeeded", "failed", "cancelled"].includes(verified.run.status)
           ) {
             yield { event: "end", data: { reason: "settled" } };
             return;

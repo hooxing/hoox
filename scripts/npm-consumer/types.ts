@@ -1,4 +1,10 @@
-import { AssistantMessage, ChatWidget, type ChatWidgetProps, mount } from "@hooxing/chat-ui";
+import {
+  AssistantMessage,
+  ChatWidget,
+  type ChatWidgetHandle,
+  type ChatWidgetProps,
+  mount,
+} from "@hooxing/chat-ui";
 import { AssistantMessage as Message } from "@hooxing/chat-ui/assistant-message";
 import { AssistantMarkdown, MarkdownStream, parseMarkdown } from "@hooxing/chat-ui/markdown";
 import { HooxClient, HooxError, type RunStreamEvent } from "@hooxing/sdk";
@@ -12,7 +18,7 @@ const events: AsyncIterable<RunStreamEvent> = client.streamRunEvents("thread_tes
 const admin = new HooxAdminClient({ baseUrl: "http://localhost", token: "unused-placeholder" });
 const parsed = parseMarkdown("hello");
 const blocks = new MarkdownStream().update("hello", true);
-const handle = mount(document.createElement("div"), props);
+const handle: ChatWidgetHandle & { unmount(): void } = mount(document.createElement("div"), props);
 
 export {
   admin,

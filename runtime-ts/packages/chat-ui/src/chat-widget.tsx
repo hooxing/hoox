@@ -5,7 +5,17 @@ import {
   type ClientToolHandler,
   type HooxClient,
 } from "@hoox/sdk";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type ForwardedRef,
+} from "react";
 import { AssistantMarkdown } from "./markdown-view.js";
 
 import { attachmentOnlyThreadTitle, chatCopy, type ChatLocale } from "./chat-copy.js";
@@ -35,6 +45,8 @@ export type ChatWidgetProps = {
   readonly sessionKey?: string | number;
   readonly className?: string;
 };
+
+export type ChatWidgetHandle = { clearError: () => void };
 
 type ChatErrorKind =
   | "unauthorized"
@@ -169,7 +181,7 @@ function triggerDirectDownload(url: string, filename: string): void {
   anchor.remove();
 }
 
-export function ChatWidget({
+function ChatWidgetView({
   client,
   agentDefinitionId,
   threadId: initialThreadId,
@@ -179,7 +191,8 @@ export function ChatWidget({
   tools = {},
   sessionKey,
   className,
-}: ChatWidgetProps) {
+  controlsRef,
+}: ChatWidgetProps & { controlsRef: ForwardedRef<ChatWidgetHandle> }) {
   const labels = chatCopy[locale];
   const [threadId, setThreadId] = useState(initialThreadId);
   const [messages, setMessages] = useState<readonly DisplayedMessage[]>(() =>
@@ -194,6 +207,7 @@ export function ChatWidget({
   const [busy, setBusy] = useState(false);
   const [toolBusy, setToolBusy] = useState(false);
   const [errorKind, setErrorKind] = useState<ChatErrorKind>();
+  useImperativeHandle(controlsRef, () => ({ clearError: () => setErrorKind(undefined) }), []);
 
   const [artifacts, setArtifacts] = useState<readonly ArtifactDto[]>([]);
   const [preview, setPreview] = useState<
@@ -688,3 +702,7 @@ export function ChatWidget({
     </section>
   );
 }
+
+export const ChatWidget = forwardRef<ChatWidgetHandle, ChatWidgetProps>((props, ref) => (
+  <ChatWidgetView {...props} controlsRef={ref} />
+));

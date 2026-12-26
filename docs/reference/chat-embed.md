@@ -14,13 +14,17 @@ npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
 npm install -D vite@7.1.7 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
 ```
 
+已有项目可以继续使用 React 18.3，也可以使用 React 19.1.1 及以上的 19.x。让 `react` 和 `react-dom` 使用同一版本，并安装对应主版本的类型声明。用 React 18.3 从头运行示例时，前两包可固定为 `18.3.1`，类型用 `@types/react@18.3.12` 和 `@types/react-dom@18.3.1`。
+
 正式发布前，可[构建 tarball](sdk-typescript.md#构建与发布-npm-包)。将安装命令里的两个 `@hooxing` 包替换成相应的 `.tgz`，在同一次 `npm install` 中安装。
 
 将示例 [`index.html`](../../examples/npm-consumer/index.html)、[`main.tsx`](../../examples/npm-consumer/main.tsx) 和 [`tsconfig.json`](../../examples/npm-consumer/tsconfig.json) 下载到安装目录。在 `main.tsx` 中把 Agent ID 换成已发布的 ID；设置 `locale="zh-CN"` 可切换到中文。示例从 `@hooxing/chat-ui/styles.css` 加载组件与默认主题样式，无需另装主题包。包仅提供 ESM，React 与 React DOM 由宿主提供。
 
 运行 `npm pkg set type=module` 和 `npx vite build`。将 `dist/` 放到提供下文 `/hoox` 代理的业务站点。可用 `npx vite` 本地预览界面；要真正发送消息，页面同源必须有已认证的 `/hoox` 代理（本地也可以用 Vite 的 `server.proxy` 转给自己的业务后端）。不要让代理直连上游而绕过业务鉴权。
 
-普通 JavaScript 宿主可用 `mount(element, options)`，返回对象的 `unmount()` 负责卸载 React root。可选 `threadId` 恢复既有 Thread，`initialMessages` 指定初始显示内容；组件在未指定 Thread 时于首条消息时创建 Thread。`locale` 支持 `zh-CN` 与 `en`，默认使用 `zh-CN`。React 宿主可以在组件保持挂载时更新该属性，草稿和正在进行的请求会保留。该属性只控制展示文案，不进入发往模型的请求。主题覆盖项为 `accentColor`、`backgroundColor`、`textColor`、`fontFamily` 和 `borderRadius`，其他尺寸与语义色回退到共享 Token。
+普通 JavaScript 宿主可用 `mount(element, options)`。调用返回对象的 `clearError()` 可清除请求错误提示，例如登录恢复后清除认证错误。当前 Thread、消息、草稿和正在进行的请求都会保留。React 宿主可通过 `ref` 上的 `ChatWidgetHandle.clearError()` 完成同一操作。需要从头开始对话时，调用 `unmount()` 后重新挂载，或给 React 组件换一个 `key`；重新挂载时省略 `threadId` 和 `initialMessages`，组件会在发送首条消息时创建新 Thread。
+
+可选 `threadId` 恢复既有 Thread，`initialMessages` 指定初始显示内容。`locale` 支持 `zh-CN` 与 `en`，默认使用 `zh-CN`。React 宿主可以在组件保持挂载时更新该属性，草稿和正在进行的请求会保留。该属性只控制展示文案，不进入发往模型的请求。主题覆盖项为 `accentColor`、`backgroundColor`、`textColor`、`fontFamily` 和 `borderRadius`，其他尺寸与语义色回退到共享 Token。
 
 回复经 SDK SSE 增量更新，SDK 在连接中断后按事件游标自动续连。消息使用工作台相同的增量 Markdown 解析与净化规则：跳过原始 HTML、阻断危险 URL、将图片语法显示为文字并隔离新窗口外链。Run 完成后加载 Artifact；文本预览与短时下载交付由 SDK 公开 API 方法读取。
 

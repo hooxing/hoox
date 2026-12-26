@@ -66,8 +66,7 @@ try {
       dependencies = { ...rest, "@types/mdast": source.devDependencies["@types/mdast"] };
       peerDependencies = {
         "@hooxing/sdk": sdk.version,
-        react: `^${source.peerDependencies.react}`,
-        "react-dom": `^${source.peerDependencies["react-dom"]}`,
+        ...source.peerDependencies,
       };
       for (const suffix of [".js", ".d.ts"]) {
         const path = `dist/incremental${suffix}`;

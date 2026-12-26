@@ -185,7 +185,9 @@ describe("CI 工作流效率契约", () => {
     expect(ciJob("npm-consumer")).toContain(`uses: ./${workflowPath}`);
     const pack = ciJob("pack", workflowPath);
     expect(pack).toContain('pnpm npm:pack "$RUNNER_TEMP/hoox-npm"');
-    expect(pack).toContain('node scripts/smoke-npm.mjs "$RUNNER_TEMP/hoox-npm"');
+    for (const reactMajor of [18, 19]) {
+      expect(pack).toContain(`node scripts/smoke-npm.mjs "$RUNNER_TEMP/hoox-npm" ${reactMajor}`);
+    }
     expect(source(workflowPath)).not.toMatch(/id-token:|\bnpm\s+(?:stage\s+)?publish\b/u);
   });
 

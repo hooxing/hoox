@@ -15,6 +15,22 @@ const sdk = await json("runtime-ts/packages/sdk/package.json");
 const ui = await json("runtime-ts/packages/chat-ui/package.json");
 const tools = (await json("package.json")).devDependencies;
 const webTools = (await json("runtime-ts/apps/web/package.json")).devDependencies;
+const reactMajor = process.argv[3] ?? "19";
+assert.ok(["18", "19"].includes(reactMajor), "React 版本参数应为 18 或 19");
+const react =
+  reactMajor === "18"
+    ? {
+        react: "18.3.1",
+        "react-dom": "18.3.1",
+        "@types/react": "18.3.12",
+        "@types/react-dom": "18.3.1",
+      }
+    : Object.fromEntries(
+        ["react", "react-dom", "@types/react", "@types/react-dom"].map((name) => [
+          name,
+          ui.devDependencies[name],
+        ]),
+      );
 const cwd = await mkdtemp(join(tmpdir(), "hoox-npm-consumer-"));
 const command = promisify(execFile);
 
@@ -36,10 +52,7 @@ try {
       "--save-exact",
       join(tarballs, `hooxing-sdk-${sdk.version}.tgz`),
       join(tarballs, `hooxing-chat-ui-${ui.version}.tgz`),
-      `react@${ui.devDependencies.react}`,
-      `react-dom@${ui.devDependencies["react-dom"]}`,
-      `@types/react@${ui.devDependencies["@types/react"]}`,
-      `@types/react-dom@${ui.devDependencies["@types/react-dom"]}`,
+      ...Object.entries(react).map(([name, version]) => `${name}@${version}`),
       `@types/node@${tools["@types/node"]}`,
       `typescript@${tools.typescript}`,
       `vite@${webTools.vite}`,
@@ -58,7 +71,9 @@ try {
     cwd,
   });
   assert.doesNotMatch(build.stderr, /externalized for browser compatibility/u);
-  console.log(`Node ${process.version}：独立 npm 安装、严格类型检查和 Vite 生产构建通过`);
+  console.log(
+    `Node ${process.version} / React ${react.react}：独立 npm 安装、严格类型检查和 Vite 生产构建通过`,
+  );
 
   const fixture = await serveConsumer(join(cwd, "dist"));
   try {

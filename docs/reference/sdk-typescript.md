@@ -125,7 +125,9 @@ corepack pnpm --filter @hoox/sdk test
 
 SDK 单元测试包含以 OpenAPI 为输入的生成一致性检查。`tests/integration/sdk-public-api.integration.test.ts` 使用隔离 PostgreSQL Schema 和本地监听的真实 API，验证终端用户隔离、工具回传、断线游标；测试以受控持久事件代替真实模型执行。运行前按仓库集成测试要求准备数据库；连接本地 `agent_runtime_ci` 时必须持有 `/tmp/hoox-m4.lock`。
 
-`@hooxing/sdk/admin` 是面向管理端的单独入口，使用[管理 API 契约](openapi/admin-v1.json)和管理凭据，不是公开 API v1，也不能用公开 API Key 调用。
+## 管理入口
+
+`@hooxing/sdk/admin` 主要供 hoox CLI 和管理自动化使用，调用[管理 API](openapi/admin-v1.json)时需要后台管理凭据。该入口及其管理契约在 0.x 期间可能变化，不属于公开 API v1 的兼容承诺。公开 API Key 不能用于管理端。
 
 ## 构建与发布 npm 包
 
@@ -135,10 +137,11 @@ SDK 单元测试包含以 OpenAPI 为输入的生成一致性检查。`tests/int
 corepack pnpm install --frozen-lockfile
 corepack pnpm npm:pack
 corepack pnpm exec playwright install --only-shell chromium
-corepack pnpm npm:smoke
+corepack pnpm npm:smoke .tmp/npm-tarballs 18
+corepack pnpm npm:smoke .tmp/npm-tarballs 19
 ```
 
-产物在 `.tmp/npm-tarballs/`；打包和验证命令也接受同一个自定义输出目录。验证在仓库外的临时项目中安装两份 tarball。GitHub Actions 的「npm 消费者验证」使用当期 Node.js LTS 验证，手动运行还会提供 tarball 下载。它不登录、暂存或发布到 npm。
+产物在 `.tmp/npm-tarballs/`；打包和验证命令也接受同一个自定义输出目录。React 18 和 19 各在一个全新的临时项目中安装两份 tarball。GitHub Actions 的「npm 消费者验证」使用当期 Node.js LTS 验证，手动运行还会提供 tarball 下载。它不登录、暂存或发布到 npm。
 
 与 CLI 一样，工作区继续使用 `@hoox`，只有打包清单使用 `@hooxing`。两份 tarball 分别读取各自工作区清单的版本：SDK 已独立使用 `0.2.0`，聊天组件目前随产品使用 `0.1.8`。聊天组件依赖所声明的精确 SDK 版本；更新 SDK 版本时，若要让聊天组件使用新版 SDK，也要更新并校验聊天组件的发布版本。
 

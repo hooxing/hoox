@@ -1,8 +1,8 @@
 # @hooxing/chat-ui
 
-Hoox Agent 的 React 19 聊天组件，也可以通过 `mount(element, options)` 挂载到普通 JavaScript 页面。组件只提供 ESM；请从 `@hooxing/chat-ui/styles.css` 导入带有默认主题的样式，无需另装主题包。
+Hoox Agent 聊天组件支持 React 18.3 和 React 19.1.1 至 19.x，也可以通过 `mount(element, options)` 挂载到普通 JavaScript 页面。组件只提供 ESM；请从 `@hooxing/chat-ui/styles.css` 导入带有默认主题的样式。
 
-The Hoox Agent chat widget for React 19. For a plain JavaScript host, use `mount(element, options)` instead. This is an ESM-only package; import `@hooxing/chat-ui/styles.css` for the widget and its default theme.
+The Hoox Agent chat widget supports React 18.3 and React 19.1.1 or later within 19.x. For a plain JavaScript host, use `mount(element, options)`. This is an ESM-only package; import `@hooxing/chat-ui/styles.css` for the widget and its default theme.
 
 ```sh
 npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1

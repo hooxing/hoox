@@ -27,7 +27,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: lts/*
-      - run: node scripts/smoke-npm.mjs "$RUNNER_TEMP/hoox-npm"
+      - name: 验证 React 18.3 消费者
+        run: node scripts/smoke-npm.mjs "$RUNNER_TEMP/hoox-npm" 18
+      - name: 验证 React 19 消费者
+        run: node scripts/smoke-npm.mjs "$RUNNER_TEMP/hoox-npm" 19
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'workflow_dispatch'
         with:

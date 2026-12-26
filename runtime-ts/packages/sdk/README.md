@@ -12,6 +12,10 @@ API Key 只放在业务后端。后端必须从已验证的登录态派生 `endU
 
 Keep your API key on the backend and derive the end-user identity from an authenticated session. A browser must use a same-origin proxy, without passing `apiKey` or `endUser`.
 
+`@hooxing/sdk/admin` 主要供 CLI 和管理自动化使用，需要后台管理凭据。该入口在 0.x 期间可能变化，不属于公开 API v1 的兼容承诺。
+
+`@hooxing/sdk/admin` is primarily for the CLI and administrative automation. It requires Admin Console credentials, can change during 0.x and is outside the Public API v1 compatibility commitment.
+
 - [中文接入教程](https://github.com/hooxing/hoox/blob/main/docs/reference/public-api-integration.md)
 - [English quickstart](https://github.com/hooxing/hoox/blob/main/docs/reference/public-api-integration.en.md)
 - [Minimal Node.js example](https://github.com/hooxing/hoox/blob/main/examples/npm-consumer/run.mjs)

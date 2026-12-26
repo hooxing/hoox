@@ -14,8 +14,10 @@ CREATE TABLE run_trajectory_inline_bodies (
   agent_thread_id text NOT NULL,
   agent_turn_id text NOT NULL,
   sequence bigint NOT NULL,
-  -- 12 字节随机数与 16 字节认证标签不计入原文大小。
-  ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) BETWEEN 29 AND 65564),
+  -- 格式字节、12 字节随机数与 16 字节认证标签共占 29 字节。
+  ciphertext bytea NOT NULL CHECK (
+    octet_length(ciphertext) BETWEEN 30 AND 65565 AND get_byte(ciphertext,0) IN (0,1)
+  ),
   PRIMARY KEY (tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence),
   FOREIGN KEY (tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence)
     REFERENCES run_trajectory_entries ON DELETE CASCADE
@@ -37,7 +39,11 @@ DO $$ BEGIN
            AND e.agent_turn_id=run_trajectory_inline_bodies.agent_turn_id
            AND e.sequence=run_trajectory_inline_bodies.sequence
            AND e.persistence_status='stored' AND e.blob_reference_id IS NULL
-           AND e.size=octet_length(ciphertext)-28
+           AND e.size BETWEEN 1 AND 65536
+           AND (
+             (get_byte(ciphertext,0)=0 AND e.size=octet_length(ciphertext)-29)
+             OR (get_byte(ciphertext,0)=1 AND e.size>octet_length(ciphertext)-29)
+           )
       )
     )
   $policy$,current_setting('app.runtime_role'));

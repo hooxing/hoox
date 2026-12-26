@@ -2846,7 +2846,10 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
           monotonicOffsetMs: 2,
           source: "runtime" as const,
           type: "session_created",
-          event: { model: `test-model-${tenantId}` },
+          event: {
+            model: `test-model-${tenantId}`,
+            output: tenantId === "tenant_b" ? "命令输出".repeat(500) : "短正文",
+          },
         };
         await writer.persist({ context, event });
         return { context, event };
@@ -2860,6 +2863,16 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         environment: "test",
       }),
     ).rejects.toMatchObject({ code: "CONSTRAINT_VIOLATION", cause: { code: "23514" } });
+    expect(
+      (
+        await administrator.query(
+          `SELECT tenant_id,get_byte(ciphertext,0) AS format FROM "${schema}".run_trajectory_inline_bodies ORDER BY tenant_id`,
+        )
+      ).rows,
+    ).toEqual([
+      { tenant_id: "tenant_a", format: 0 },
+      { tenant_id: "tenant_b", format: 1 },
+    ]);
     for (const { context, event } of trajectories) {
       const directoryWithoutAudit = await withTenantTransaction(
         control,

@@ -807,14 +807,17 @@ it("轨迹正文强制行级隔离，运行角色仅可插入本租户正文，�
     args,
   );
   expect(entry.rowCount).toBe(1);
-  const insert = (scope: typeof own) =>
+  const insert = (scope: typeof own, format = 0, length = 29) =>
     withTenantTransaction(database.runtime, scope, (client) =>
       client.query(`INSERT INTO run_trajectory_inline_bodies VALUES ($1,$2,'','',79,$3)`, [
         ...args,
-        randomBytes(29),
+        Buffer.concat([Buffer.from([format]), randomBytes(length)]),
       ]),
     );
   await expect(insert(b.owner.scope)).rejects.toMatchObject({ code: "42501" });
+  await expect(insert(own, 0, 30)).rejects.toMatchObject({ code: "42501" });
+  await expect(insert(own, 1)).rejects.toMatchObject({ code: "42501" });
+  await expect(insert(own, 2)).rejects.toMatchObject({ code: "42501" });
   expect((await insert(own)).rowCount).toBe(1);
   for (const pool of [database.runtime, database.control]) {
     await withTenantTransaction(pool, own, async (client) => {

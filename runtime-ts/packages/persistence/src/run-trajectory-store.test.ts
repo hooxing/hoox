@@ -64,7 +64,8 @@ describe("PgRunTrajectoryStore", () => {
     const ciphertext = calls[3]?.[1]?.[5];
     expect(
       Buffer.isBuffer(ciphertext) &&
-        ciphertext.length === 65536 + 28 &&
+        ciphertext[0] === 1 &&
+        ciphertext.length < 65536 + 29 &&
         !ciphertext.includes(marker),
     ).toBe(true);
     await expect(
@@ -89,20 +90,49 @@ describe("PgRunTrajectoryStore", () => {
     ).rejects.toThrow(/^运行轨迹正文无法序列化$/);
   });
 
+  it("短正文和不可压缩正文原样加密，达到阈值才尝试压缩", () => {
+    const id = Buffer.from("attempt-1");
+    for (const body of [Buffer.alloc(2047), randomBytes(65536)]) {
+      const sealed = cipher.encrypt(body, id);
+      expect(sealed[0]).toBe(0);
+      expect(sealed.length).toBe(body.length + 29);
+      expect(cipher.decrypt(sealed, id, body.length).equals(body)).toBe(true);
+      expect(() => cipher.decrypt(sealed, id, body.length + 1)).toThrow(/^运行轨迹正文认证失败$/);
+    }
+    expect(cipher.encrypt(Buffer.alloc(2048), id)[0]).toBe(1);
+    expect(() => cipher.encrypt(Buffer.alloc(65537), id)).toThrow(/^运行轨迹正文长度无效$/);
+  });
+
+  it("压缩正文绑定格式标记，输出以索引大小和 64 KiB 为上限，长度不符即拒绝", () => {
+    const id = Buffer.from("attempt-1");
+    const body = Buffer.alloc(65536, 65);
+    const sealed = cipher.encrypt(body, id);
+    expect(sealed[0]).toBe(1);
+    expect(cipher.decrypt(sealed, id, body.length).equals(body)).toBe(true);
+    for (const size of [0, NaN, 65535, 65537, 1.5]) {
+      expect(() => cipher.decrypt(sealed, id, size)).toThrow(/^运行轨迹正文认证失败$/);
+    }
+    const shorter = cipher.encrypt(body.subarray(0, 4096), id);
+    expect(() => cipher.decrypt(shorter, id, 4097)).toThrow(/^运行轨迹正文认证失败$/);
+    // 伪装成未压缩正文并同步修改登记长度，单靠长度检查无法发现。
+    sealed[0] = 0;
+    expect(() => cipher.decrypt(sealed, id, sealed.length - 29)).toThrow(/^运行轨迹正文认证失败$/);
+  });
+
   it("明文、错误密钥和错位密文均不能通过认证，错误不含正文", () => {
     const plain = Buffer.from("仅限诊断");
     const id = Buffer.from("attempt-1");
     const encrypted = cipher.encrypt(plain, id);
-    expect(cipher.decrypt(encrypted, id)).toEqual(plain);
-    expect(() => cipher.decrypt(encrypted, Buffer.from("attempt-2"))).toThrow(
+    expect(cipher.decrypt(encrypted, id, plain.length)).toEqual(plain);
+    expect(() => cipher.decrypt(encrypted, Buffer.from("attempt-2"), plain.length)).toThrow(
       /^运行轨迹正文认证失败$/,
     );
     expect(() =>
-      new RunTrajectoryCipher(randomBytes(32).toString("hex")).decrypt(encrypted, id),
+      new RunTrajectoryCipher(randomBytes(32).toString("hex")).decrypt(encrypted, id, plain.length),
     ).toThrow(/^运行轨迹正文认证失败$/);
-    expect(() => cipher.decrypt(plain, id)).toThrow(/^运行轨迹正文认证失败$/);
-    encrypted.writeUInt8(encrypted.readUInt8(12) ^ 1, 12);
-    expect(() => cipher.decrypt(encrypted, id)).toThrow(/^运行轨迹正文认证失败$/);
+    expect(() => cipher.decrypt(plain, id, plain.length)).toThrow(/^运行轨迹正文认证失败$/);
+    encrypted.writeUInt8(encrypted.readUInt8(13) ^ 1, 13);
+    expect(() => cipher.decrypt(encrypted, id, plain.length)).toThrow(/^运行轨迹正文认证失败$/);
   });
 
   it.each(["40001", "40P01", "ECONNRESET"])("暂时错误 %s 回滚后复用相同键和摘要", async (code) => {

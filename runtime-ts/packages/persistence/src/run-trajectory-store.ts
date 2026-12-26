@@ -8,12 +8,11 @@ import type { BlobStore, StableBlobGcPort } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
 import { coercedPgErrorCode, mapPersistenceError, PersistenceError } from "./errors.js";
 import { withTenantTransaction } from "./postgres.js";
-import type { RunTrajectoryCipher } from "./run-trajectory-cipher.js";
+import { MAX_INLINE_TRAJECTORY_BYTES, type RunTrajectoryCipher } from "./run-trajectory-cipher.js";
 import { traceBlobOperationId } from "./trace-blob-persistence-adapter.js";
 
 export const RUN_TRAJECTORY_PAGE_BYTE_BUDGET = 2 * 1024 * 1024;
 const RUN_TRAJECTORY_READ_CONCURRENCY = 4;
-const inlineLimit = 64 * 1024;
 const retryDelays = [25, 100, 400] as const;
 
 function contentIdentity(
@@ -236,7 +235,7 @@ export class PgRunTrajectoryStore {
     ]);
     const idempotencyKey = `run-trajectory:${sessionEventDigest}`;
     const blobOperationId = traceBlobOperationId(idempotencyKey);
-    const inline = body.length <= inlineLimit;
+    const inline = body.length <= MAX_INLINE_TRAJECTORY_BYTES;
     const needsBlob = await withTenantTransaction(
       this.pool,
       { tenantId: context.tenantId },
@@ -477,6 +476,7 @@ export class PgRunTrajectoryStore {
                     Number(row.sequence),
                     row.sha256,
                   ),
+                  Number(row.size),
                 );
           if (
             body.byteLength !== Number(row.size) ||

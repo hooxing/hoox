@@ -947,13 +947,32 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
     ).rejects.toMatchObject({ status: 400 });
     for (const outsider of [otherUser, otherTenant]) {
       const ownThread = await newThread(outsider);
+      const readRunState = async () =>
+        (
+          await admin.query(
+            `WITH state AS (
+               SELECT 'run' AS kind,to_jsonb(run) AS body FROM runs run WHERE thread_id=ANY($1)
+               UNION ALL
+               SELECT 'receipt',to_jsonb(receipt) FROM thread_input_receipts receipt WHERE thread_id=ANY($1)
+             )
+             SELECT kind,encode(sha256(convert_to(body::text,'UTF8')),'hex') AS digest
+             FROM state ORDER BY kind,digest`,
+            [[thread.id, ownThread.id]],
+          )
+        ).rows;
+      const before = await readRunState();
+      await expect(outsider.createRun(thread.id, payload, request)).rejects.toMatchObject({
+        status: 404,
+        code: "NOT_FOUND",
+      });
       await expect(outsider.createRun(ownThread.id, payload, request)).rejects.toMatchObject({
         status: 404,
         code: "NOT_FOUND",
       });
+      expect(await readRunState()).toEqual(before);
       expect((await outsider.listThreadRuns(ownThread.id)).items).toEqual([]);
       await expect(outsider.downloadThreadAttachment(thread.id, id, version)).rejects.toMatchObject(
-        { status: 404 },
+        { status: 404, code: "NOT_FOUND" },
       );
     }
     const competingThread = await newThread(client);
@@ -1061,12 +1080,24 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
       new TextDecoder().decode(await client.readArtifactContent(thread.id, run.id, artifactId)),
     ).toBe("销量：2");
     for (const outsider of [otherUser, otherTenant]) {
-      await expect(outsider.listArtifacts(thread.id, run.id)).rejects.toMatchObject({
-        status: 404,
-      });
-      await expect(outsider.downloadArtifact(thread.id, run.id, artifactId)).rejects.toMatchObject({
-        status: 404,
-      });
+      for (const read of [
+        () => outsider.listArtifacts(thread.id, run.id),
+        () => outsider.downloadArtifact(thread.id, run.id, artifactId),
+        () => outsider.previewArtifact(thread.id, run.id, artifactId),
+        () => outsider.readArtifactContent(thread.id, run.id, artifactId),
+      ]) {
+        await expect(read()).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+      }
+      const ownThread = await newThread(outsider);
+      const ownRun = await outsider.createRun(
+        ownThread.id,
+        { input: "我的运行" },
+        { idempotencyKey: randomUUID() },
+      );
+      await expect(outsider.listArtifacts(ownThread.id, ownRun.id)).resolves.toEqual({ items: [] });
+      await expect(
+        outsider.previewArtifact(ownThread.id, ownRun.id, artifactId),
+      ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
     }
   } finally {
     await admin.query("UPDATE user_app_feature_settings SET cloud_drive=true");

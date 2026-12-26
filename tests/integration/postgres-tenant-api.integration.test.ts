@@ -359,6 +359,14 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
       removed: true,
     });
     denied(await request(a.member, "GET", url(a), undefined, a.teamId));
+    const leave = `/v1/teams/${a.teamId}/leave`;
+    await rejectWithoutChanges(membershipTables, () =>
+      request(b.admin, "POST", leave, undefined, a.teamId),
+    );
+    expect(success(await request(a.admin, "POST", leave, undefined, a.teamId))).toEqual({
+      left: true,
+    });
+    denied(await request(a.admin, "GET", url(a), undefined, a.teamId));
   });
 
   it("团队目录只列自己的团队，外部身份不能创建、改名或解散目标空间", async () => {
@@ -567,6 +575,14 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
         );
       }
     });
+    const catalog = "/v1/skills?q=fixture-";
+    for (const side of [a, b]) {
+      const { items } = success<{ items: { canonicalKey: string }[] }>(
+        await request(side.owner, "GET", catalog),
+      );
+      expect(items.map(({ canonicalKey }) => canonicalKey)).toEqual([keyA, keyB]);
+    }
+    denied(await request(b.owner, "GET", catalog, undefined, a.owner.scope.tenantId));
     const installBody = (key: string) => ({ version: "recommended", invocationName: key });
     const installationA = success<{ versionToken: number }>(
       await request(a.owner, "PUT", `${root}/${keyA}`, installBody(keyA)),

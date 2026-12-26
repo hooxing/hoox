@@ -11,7 +11,6 @@
       ]
     },
     "runtime-ts/apps/api/src/app.test.ts": {
-      "旧直加返回 404，团队目录、成员读取与管理路由仍可用": ["API POST /v1/teams/:teamId/leave"],
       "首次管理员入口校验部署令牌，初始化后关闭且普通注册不能提权": [
         "API GET /v1/auth/admin-principal",
         "API GET /v1/installation",
@@ -25,7 +24,6 @@
         "API GET /v1/me/history-files/:resourceId/versions/:versionId/download",
         "API GET /v1/me/history-files/:resourceId/versions/:versionId/preview"
       ],
-      "技能中心按当前 Tenant 隔离安装，并以同一幂等键稳定回放": ["API GET /v1/skills"],
       "只允许显式声明且具备作用域的路由，并拒绝访问 Key 管理接口": [
         "API GET /v1/threads/:threadId/context",
         "API GET /v1/threads/:threadId/continuity",
@@ -133,7 +131,8 @@
       ],
       "团队成员列表限定在本空间，移除在下一次请求生效": [
         "API GET /v1/teams/:teamId/members",
-        "API DELETE /v1/teams/:teamId/members/:userId"
+        "API DELETE /v1/teams/:teamId/members/:userId",
+        "API POST /v1/teams/:teamId/leave"
       ],
       "展示偏好按认证用户分别读写，集成凭据不可读写": [
         "API GET /v1/me/display-preferences",
@@ -141,6 +140,7 @@
       ],
       "API Key 仅可读取本空间的对话，吊销在下一次请求生效": ["API GET /v1/threads/:threadId"],
       "技能安装列表、配置及卸载按当前空间隔离": [
+        "API GET /v1/skills",
         "API GET /v1/me/skills",
         "API PUT /v1/me/skills/:canonicalKey",
         "API PATCH /v1/me/skills/:canonicalKey",

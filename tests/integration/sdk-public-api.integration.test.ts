@@ -88,6 +88,7 @@ let origin: string;
 let apiKey: string;
 let otherTenantKey: string;
 let filesystem: PgResourceFilesystemCatalog;
+const filesystemCapabilities = createResourceFilesystemCapabilityCodec({ secret: randomBytes(32) });
 const objectBodies = new Map<string, Uint8Array>();
 const deliveryUrl = "https://objects.example.invalid/test-delivery";
 const unusedBlobOperation = async () => {
@@ -244,7 +245,7 @@ beforeAll(async () => {
         catalog: filesystem,
         threadAttachments: filesystem,
         resolveCloudDownload: (input) => filesystem.resolveCloudDownload(input),
-        capabilities: createResourceFilesystemCapabilityCodec({ secret: randomBytes(32) }),
+        capabilities: filesystemCapabilities,
       },
       createCapability: createApiCreateCapability({
         threadCreation: new PgThreadCreation(runtime),
@@ -503,6 +504,58 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
         sizeBytes: bytes.length,
         url: deliveryUrl,
       });
+    }
+  });
+
+  it("文件系统根目录仅列出凭据所属卷的资源，文件只能由所属卷读取", async () => {
+    async function upload(key: string, name: string) {
+      const endUser = "Filesystem:Fixture";
+      const client = new HooxClient({ baseUrl: origin, apiKey: key, endUser });
+      const thread = await client.createThread(
+        { title: "文件系统夹具" },
+        { idempotencyKey: randomUUID() },
+      );
+      const bytes = Buffer.from(`合成文件 ${name}`, "utf8");
+      const { resourceId: id, versionId: version } = await client.uploadResource(
+        { name, mediaType: "text/plain", bytes },
+        { idempotencyKey: randomUUID() },
+      );
+      const url = `/v1/resource-filesystem/${id}/${version}/${name}`;
+      const token = filesystemCapabilities.issueHostVolume({ tenantId: tenantId(thread.tenantId) });
+      return { bytes, id, url, token };
+    }
+    const a = await upload(apiKey, "a.txt");
+    const b = await upload(otherTenantKey, "b.txt");
+    const root = "/v1/resource-filesystem";
+    const call = (token: string, method: string, path: string, depth?: string) =>
+      fetch(origin + path, {
+        method,
+        headers: { authorization: `Bearer ${token}`, ...(depth === undefined ? {} : { depth }) },
+      });
+    for (const [own, foreign] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const list = await call(own.token, "PROPFIND", root, "1");
+      expect(list.status).toBe(207);
+      const xml = await list.text();
+      expect(xml).toContain(own.id);
+      expect(xml).not.toContain(foreign.id);
+      const file = await call(own.token, "GET", own.url);
+      expect(file.status).toBe(200);
+      expect(Buffer.from(await file.arrayBuffer())).toEqual(own.bytes);
+      expect((await call(foreign.token, "GET", own.url)).status).toBe(404);
+      expect((await call(foreign.token, "PROPFIND", own.url, "0")).status).toBe(404);
+      expect((await call(own.token, "PROPFIND", own.url, "0")).status).toBe(207);
+    }
+    expect((await call(a.token, "GET", root)).status).toBe(405);
+    expect((await call(apiKey, "GET", root)).status).toBe(401);
+    expect((await call(apiKey, "PROPFIND", root, "1")).status).toBe(401);
+    for (const path of [root, a.url]) {
+      const options = await call(a.token, "OPTIONS", path);
+      expect(options.status).toBe(204);
+      expect(options.headers.get("allow")).toContain("PROPFIND");
+      expect((await call(apiKey, "OPTIONS", path)).status).toBe(401);
     }
   });
 

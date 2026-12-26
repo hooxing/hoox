@@ -1,0 +1,639 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  createRun,
+  createThread,
+  createWorkspace,
+  rehydrateThread,
+  runId,
+  threadId,
+  workspaceId,
+} from "@hoox/domain";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import {
+  createAdminControlApiApp,
+  type AdminControlApiDependencies,
+} from "../../runtime-ts/apps/admin-control-api/src/app.js";
+import { createAdminAccessTokenAuthResolver } from "../../runtime-ts/apps/admin-control-api/src/session-auth.js";
+import {
+  AdminControlService,
+  RunExplorerService,
+} from "../../runtime-ts/packages/admin-control/src/index.js";
+import { ModelProviderCredentialCipher } from "../../runtime-ts/packages/persistence/src/model-provider-credential.js";
+import { PgAdminAccessTokenRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-access-tokens.js";
+import { PgAdminControlRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-control.js";
+import { PgAdminRunExplorerRepository } from "../../runtime-ts/packages/persistence/src/pg-admin-run-explorer.js";
+import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
+import { PgEvaluationRepository } from "../../runtime-ts/packages/persistence/src/pg-evaluation.js";
+import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
+import { PgUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import { PgRunTrajectoryStore } from "../../runtime-ts/packages/persistence/src/run-trajectory-store.js";
+import {
+  createIsolationDatabase,
+  currentTime,
+  seedIsolationTenants,
+} from "./tenant-isolation-fixture.js";
+
+let database: Awaited<ReturnType<typeof createIsolationDatabase>>;
+let tenants: Awaited<ReturnType<typeof seedIsolationTenants>>;
+let app: ReturnType<typeof createAdminControlApiApp>;
+let accessTokens: PgAdminAccessTokenRepository;
+let workspaces: { a: Workspace; b: Workspace };
+let agents: PgAgentDefinitionRepository;
+let evaluations: PgEvaluationRepository;
+
+type Side = typeof tenants.a;
+type RunFixture = Pick<Side, "run" | "thread" | "workspace">;
+
+async function seedWorkspaceAccess(side: Side) {
+  const { scope } = side.owner;
+  await database.admin.query(
+    "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'admin','active')",
+    [scope.userId],
+  );
+  const { token } = await accessTokens.create(scope.userId, {
+    name: `工作区 ${scope.tenantId}`,
+    scopes: ["agent-config:write"],
+    workspaceId: scope.tenantId,
+  });
+
+  const attemptId = await completeRun(side);
+  return { authorization: `Bearer ${token}`, attemptId, side };
+}
+
+async function completeRun({ thread, run, workspace }: RunFixture) {
+  const attemptId = `attempt_${run.id}`;
+  await database.admin.query("UPDATE runs SET status='succeeded' WHERE tenant_id=$1 AND id=$2", [
+    thread.tenantId,
+    run.id,
+  ]);
+  await database.admin.query(
+    `INSERT INTO run_execution_inputs(tenant_id,run_id,thread_id,workspace_id,root_run_id,input_text,initial_projection,initial_projection_digest)
+     VALUES($1,$2,$3,$4,$2,'测试输入','{}'::jsonb,repeat('0',64))`,
+    [thread.tenantId, run.id, thread.id, workspace.id],
+  );
+  await database.admin.query(
+    `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,finished_at)
+     VALUES($1,$2,$3,$4,$5,$3,'succeeded','finished',clock_timestamp())`,
+    [thread.tenantId, attemptId, run.id, thread.id, workspace.id],
+  );
+  return attemptId;
+}
+
+beforeAll(async () => {
+  database = await createIsolationDatabase();
+  tenants = await seedIsolationTenants(database);
+  const { control } = database;
+  accessTokens = new PgAdminAccessTokenRepository(control);
+  agents = new PgAgentDefinitionRepository(control);
+  evaluations = new PgEvaluationRepository(control);
+  const a = await seedWorkspaceAccess(tenants.a);
+  const b = await seedWorkspaceAccess(tenants.b);
+  workspaces = { a, b };
+  const runRepository = new PgAdminRunExplorerRepository(control);
+  const controlRepository = new PgAdminControlRepository(control, {} as never);
+  const screening = new PgRunScreeningRepository(
+    control,
+    new ModelProviderCredentialCipher(randomBytes(32).toString("hex")),
+  );
+  app = createAdminControlApiApp({
+    auth: createAdminAccessTokenAuthResolver(accessTokens, {
+      resolve: async ({ authorization }) => tenants.identities.get(authorization ?? ""),
+    }),
+    control: new AdminControlService(controlRepository, {} as never, {} as never, []),
+    controlAccess: controlRepository,
+    agents,
+    independentEvaluations: evaluations,
+    runs: new RunExplorerService(
+      runRepository,
+      randomUUID,
+      new PgRunTrajectoryStore(control, {} as never, undefined),
+    ),
+    runScreening: screening,
+    accessTokens,
+    identity: {} as AdminControlApiDependencies["identity"],
+    modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
+    skills: {} as AdminControlApiDependencies["skills"],
+    readiness: { probe: async () => undefined },
+  });
+}, 60_000);
+
+afterAll(async () => {
+  try {
+    await app?.close();
+  } finally {
+    await database?.close();
+  }
+});
+
+type Workspace = Awaited<ReturnType<typeof seedWorkspaceAccess>>;
+type Method = "GET" | "PATCH" | "POST";
+
+function request(actor: { authorization: string }, method: Method, url: string, payload?: object) {
+  return app.inject({
+    method,
+    url,
+    headers: { authorization: actor.authorization, "idempotency-key": randomUUID() },
+    ...(payload === undefined ? {} : { payload }),
+  });
+}
+
+type Response = Awaited<ReturnType<typeof request>>;
+
+function data<T>(response: Response, status = 200) {
+  expect(response.statusCode).toBe(status);
+  return response.json<{ data: T }>().data;
+}
+
+function denied(response: Response, status: 401 | 403 | 404) {
+  expect(response.statusCode).toBe(status);
+  expect(response.json<{ error: { code: string } }>().error.code).toBe(
+    { 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND" }[status],
+  );
+}
+
+const runBase = "/v1/admin/control/runs";
+const screeningBase = "/v1/admin/control/run-screenings";
+const agentBase = "/v1/admin/control/agent-definitions";
+
+function runUrl(side: Side, base = runBase) {
+  return `${base}/${side.owner.scope.tenantId}/${side.run.id}`;
+}
+
+function screeningScope({ side }: Workspace) {
+  return {
+    tenantId: side.owner.scope.tenantId,
+    runIds: [side.run.id],
+    createdFrom: new Date(Date.now() - 86_400_000).toISOString(),
+    createdTo: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+}
+
+async function screeningRows() {
+  const result = await database.admin.query(
+    `SELECT 'batch' AS kind,to_jsonb(batch) AS row FROM run_screening_batches batch
+     UNION ALL SELECT 'item',to_jsonb(item) FROM run_screening_batch_runs item
+     UNION ALL SELECT 'result',to_jsonb(result) FROM run_screening_results result
+     ORDER BY kind,row`,
+  );
+  return result.rows;
+}
+
+async function createAgent(workspace: Workspace, tag: string) {
+  const { side } = workspace;
+  const { tenantId, userId } = side.owner.scope;
+  const source = await agents.readAdminRevision(
+    userId,
+    "agent_default",
+    "agent_default_revision_1",
+  );
+  if (!source) throw new Error("缺少内置 Agent 夹具");
+  const definitionId = `agent_${tag}_${tenantId}`;
+  const revisionId = `${definitionId}_revision`;
+  const input = { actorUserId: userId, revisionId, expectedGeneration: 0 };
+  const created = await request(workspace, "POST", agentBase, {
+    id: definitionId,
+    revisionId,
+    expectedGeneration: 0,
+    content: { ...source.content, displayName: definitionId },
+  });
+  expect(data(created, 201)).toMatchObject({
+    definition: { id: definitionId },
+    revision: { id: revisionId },
+  });
+  await agents.publish({ ...input, definitionId, idempotencyKey: randomUUID() });
+  return { definitionId, revisionId };
+}
+
+async function createUserAppRun(workspaceAccess: Workspace) {
+  const { side } = workspaceAccess;
+  const { owner } = side;
+  const { tenantId, userId } = owner.scope;
+  const { definitionId } = await createAgent(workspaceAccess, "user_app");
+  const userApp = new PgUserAppRepository(database.control);
+  const settings = await userApp.read(userId);
+  await userApp.save(userId, {
+    requestId: randomUUID(),
+    expectedGeneration: settings.generation,
+    agentDefinitionId: definitionId,
+    enabled: true,
+  });
+  const now = currentTime();
+  const thread = rehydrateThread(
+    {
+      ...createThread({
+        id: threadId(`thread_user_app_${tenantId}`),
+        tenant: owner.personal.tenant,
+        membership: owner.personal.ownerMembership,
+        user: owner.user,
+        title: "用户端对话",
+        now,
+      }),
+      agentDefinitionId: definitionId,
+    },
+    owner.personal.tenant,
+    owner.user,
+    owner.personal.ownerMembership,
+  );
+  const run = createRun({ id: runId(`run_user_app_${tenantId}`), thread, now });
+  const workspace = createWorkspace({
+    id: workspaceId(`workspace_user_app_${tenantId}`),
+    thread,
+    now,
+  });
+  await expect(tenants.core.threads.create(owner.scope, thread)).resolves.toMatchObject({
+    outcome: "created",
+  });
+  await expect(tenants.core.runs.create(owner.scope, run)).resolves.toMatchObject({
+    outcome: "created",
+  });
+  await expect(tenants.core.workspaces.create(owner.scope, workspace)).resolves.toMatchObject({
+    outcome: "created",
+  });
+  const attemptId = await completeRun({ thread, run, workspace });
+  // 绑定投影保留提交 Run 当时的入口，当前的用户端配置可能已切换 Agent。
+  const snapshot = await database.admin.query(
+    "UPDATE run_agent_snapshots SET user_app=true WHERE tenant_id=$1 AND run_id=$2 RETURNING definition_id",
+    [tenantId, run.id],
+  );
+  expect(snapshot.rows).toEqual([{ definition_id: definitionId }]);
+
+  const token = `hoox_at_${randomBytes(32).toString("base64url")}`;
+  const proof = createHash("sha256").update(token).digest("hex");
+  const cliLogin = "/v1/admin/control/cli-login";
+  const anonymous = { authorization: "" };
+  const { code } = data<{ code: string }>(
+    await request(anonymous, "POST", `${cliLogin}/start`, {
+      name: "用户端运行授权",
+      proofHash: proof,
+    }),
+  );
+  expect(data(await request(owner, "POST", `${cliLogin}/inspect`, { code }))).toMatchObject({
+    workspaceId: tenantId,
+  });
+  denied(await request(side.member, "POST", `${cliLogin}/inspect`, { code }), 403);
+  const forbiddenScope =
+    side === tenants.a ? tenants.b.owner.scope.tenantId : tenants.a.owner.scope.tenantId;
+  const grant = { code, writeAccess: true, delegatedScopes: ["user-app-runs:read"] };
+  denied(
+    await request(owner, "POST", `${cliLogin}/approve`, { ...grant, workspaceId: forbiddenScope }),
+    404,
+  );
+  expect(
+    data(await request(owner, "POST", `${cliLogin}/approve`, { ...grant, workspaceId: tenantId })),
+  ).toEqual({ authorized: true });
+  const unrelated = `hoox_at_${randomBytes(32).toString("base64url")}`;
+  expect(
+    data(await request(anonymous, "POST", `${cliLogin}/redeem`, { token: unrelated })),
+  ).toEqual({ status: "expired" });
+  expect(data(await request(anonymous, "POST", `${cliLogin}/redeem`, { token }))).toMatchObject({
+    status: "authorized",
+  });
+  return { side: { ...side, thread, run, workspace }, attemptId, authorization: `Bearer ${token}` };
+}
+
+it("后台运行列表按工作流凭据绑定的空间过滤", async () => {
+  const { a, b } = workspaces;
+  for (const workspace of [a, b]) {
+    const { tenantId } = workspace.side.owner.scope;
+    const page = data<{ items: { runId: string; tenantId: string }[] }>(
+      await request(workspace, "POST", runBase, { tenantId }),
+    );
+    expect(page.items.map((run) => [run.runId, run.tenantId])).toEqual([
+      [workspace.side.run.id, tenantId],
+    ]);
+  }
+  denied(await request(b, "POST", runBase, { tenantId: a.side.owner.scope.tenantId }), 404);
+  const all = data<{ items: { runId: string }[] }>(
+    await request(tenants.platformAdmin, "POST", runBase, {}),
+  );
+  expect(all.items.map(({ runId }) => runId).sort()).toEqual([a.side.run.id, b.side.run.id].sort());
+});
+
+it.each(["", "/content", "/trajectory"])("后台运行读取 %s 校验空间和 Attempt", async (suffix) => {
+  const { a, b } = workspaces;
+  const path = (workspace: Workspace, attemptId = workspace.attemptId) =>
+    `${runUrl(workspace.side)}${suffix}?attemptId=${attemptId}`;
+  const own = data(await request(a, "GET", path(a)));
+  expect(own).toMatchObject(
+    suffix === "/trajectory"
+      ? { events: [], hasMore: false }
+      : { run: { runId: a.side.run.id }, attemptId: a.attemptId },
+  );
+  expect((await request(b, "GET", path(b))).statusCode).toBe(200);
+  denied(await request(b, "GET", path(a)), 404);
+  denied(await request(b, "GET", path(b, a.attemptId)), 404);
+  denied(await request(a.side.member, "GET", path(a)), 401);
+});
+
+it("筛查批次和结果限定在所属空间，列表和预览按筛选范围返回", async () => {
+  const { a, b } = workspaces;
+  const batchA = data<{ id: string }>(
+    await request(a, "POST", screeningBase, screeningScope(a)),
+    202,
+  );
+  const batchB = data<{ id: string }>(
+    await request(b, "POST", screeningBase, screeningScope(b)),
+    202,
+  );
+  for (const [workspace, batch, other] of [
+    [a, batchA, b],
+    [b, batchB, a],
+  ] as const) {
+    const scope = screeningScope(workspace);
+    expect(data(await request(workspace, "POST", `${screeningBase}/preview`, scope))).toMatchObject(
+      { matchedRuns: 1, plannedRuns: 1 },
+    );
+    const path = `${screeningBase}/${scope.tenantId}/batches`;
+    const { items } = data<{ items: { id: string }[] }>(
+      await request(tenants.platformAdmin, "GET", path),
+    );
+    expect(items.map(({ id }) => id)).toEqual([batch.id]);
+    expect(data(await request(workspace, "GET", `${path}/${batch.id}`))).toMatchObject({
+      id: batch.id,
+      tenantId: scope.tenantId,
+    });
+    const results = data<{ items: { runId: string }[] }>(
+      await request(workspace, "GET", `${path}/${batch.id}/results`),
+    );
+    expect(results.items.map(({ runId }) => runId)).toEqual([workspace.side.run.id]);
+    denied(await request(other, "GET", `${path}/${batch.id}`), 404);
+    denied(await request(other, "GET", `${path}/${batch.id}/results`), 404);
+    denied(await request(other.side.member, "GET", path), 401);
+    denied(await request(other, "POST", `${screeningBase}/preview`, scope), 404);
+  }
+  const before = await screeningRows();
+  denied(await request(b, "POST", screeningBase, screeningScope(a)), 404);
+  denied(
+    await request(b, "POST", screeningBase, { ...screeningScope(b), runIds: [a.side.run.id] }),
+    404,
+  );
+  const foreignRun = { ...screeningScope(b), runIds: [a.side.run.id] };
+  expect(data(await request(b, "POST", `${screeningBase}/preview`, foreignRun))).toMatchObject({
+    matchedRuns: 0,
+    plannedRuns: 0,
+  });
+  expect(await screeningRows()).toEqual(before);
+});
+
+it("筛查取消限定所属空间，拒绝时批次和批次条目保持原样", async () => {
+  const { a, b } = workspaces;
+  const scope = screeningScope(a);
+  const batch = data<{ id: string }>(await request(a, "POST", screeningBase, scope), 202);
+  const path = `${screeningBase}/${scope.tenantId}/batches/${batch.id}`;
+  const before = await screeningRows();
+  denied(await request(b, "POST", `${path}/cancel`), 404);
+  denied(
+    await request(
+      b,
+      "POST",
+      `${screeningBase}/${b.side.owner.scope.tenantId}/batches/${batch.id}/cancel`,
+    ),
+    404,
+  );
+  expect(await screeningRows()).toEqual(before);
+  expect(data(await request(a, "POST", `${path}/cancel`))).toMatchObject({
+    id: batch.id,
+    status: "cancelled",
+  });
+});
+
+it("运行筛查的人工复核校验运行归属及后台角色", async () => {
+  const { a, b } = workspaces;
+  const path = `${screeningBase}/${a.side.owner.scope.tenantId}/runs/${a.side.run.id}`;
+  const body = { category: "no_issue" };
+  expect(data(await request(tenants.platformAdmin, "PATCH", path, body))).toMatchObject({
+    category: "no_issue",
+  });
+  const before = await screeningRows();
+  denied(await request(b.side.member, "PATCH", path, body), 401);
+  const mismatched = `${screeningBase}/${b.side.owner.scope.tenantId}/runs/${a.side.run.id}`;
+  denied(await request(tenants.platformAdmin, "PATCH", mismatched, body), 404);
+  expect(await screeningRows()).toEqual(before);
+});
+
+it("用户端运行和筛查授权仅覆盖本工作区拥有的 Agent", async () => {
+  const a = await createUserAppRun(workspaces.a);
+  const b = await createUserAppRun(workspaces.b);
+  const runRoot = "/v1/admin/control/user-app-runs";
+  const screeningRoot = "/v1/admin/control/user-app-screenings";
+  const scopeA = screeningScope(a);
+  const scopeB = screeningScope(b);
+  for (const [owner, other, scope] of [
+    [a, b, scopeA],
+    [b, a, scopeB],
+  ] as const) {
+    const page = data<{ items: { runId: string }[] }>(await request(owner, "POST", runRoot, {}));
+    expect(page.items.map(({ runId }) => runId)).toEqual([owner.side.run.id]);
+    for (const suffix of ["", "/content", "/trajectory"]) {
+      const url = `${runUrl(owner.side, runRoot)}${suffix}?attemptId=${owner.attemptId}`;
+      expect((await request(owner, "GET", url)).statusCode).toBe(200);
+      denied(await request(other, "GET", url), 404);
+      const mismatched = `${runUrl(owner.side, runRoot)}${suffix}?attemptId=${other.attemptId}`;
+      denied(await request(owner, "GET", mismatched), 404);
+    }
+    expect(data(await request(owner, "POST", `${screeningRoot}/preview`, scope))).toMatchObject({
+      matchedRuns: 1,
+      plannedRuns: 1,
+    });
+    expect(data(await request(other, "POST", `${screeningRoot}/preview`, scope))).toMatchObject({
+      matchedRuns: 0,
+      plannedRuns: 0,
+    });
+    const batch = data<{ id: string }>(await request(owner, "POST", screeningRoot, scope), 202);
+    const batchUrl = `${screeningRoot}/${scope.tenantId}/batches/${batch.id}`;
+    expect(data(await request(owner, "GET", batchUrl))).toMatchObject({ id: batch.id });
+    const results = data<{ items: { runId: string }[] }>(
+      await request(owner, "GET", `${batchUrl}/results`),
+    );
+    expect(results.items.map(({ runId }) => runId)).toEqual([owner.side.run.id]);
+    denied(await request(other, "GET", batchUrl), 404);
+    denied(await request(other, "GET", `${batchUrl}/results`), 404);
+    const before = await screeningRows();
+    denied(await request(other, "POST", screeningRoot, scope), 404);
+    expect(await screeningRows()).toEqual(before);
+  }
+});
+
+it("评测集、用例和批次仅对所属工作流凭据可见", async () => {
+  const { a, b } = workspaces;
+  const suites = "/v1/admin/control/evaluation-suites";
+  const agentA = await createAgent(a, "evaluation");
+  const agentB = await createAgent(b, "evaluation");
+  async function seed(workspace: Workspace, target: typeof agentA) {
+    const suite = data<{ suiteId: string; contentVersion: number }>(
+      await request(workspace, "POST", suites, {
+        name: `评测集 ${target.definitionId}`,
+        description: "隔离检查",
+      }),
+      201,
+    );
+    const path = `${suites}/${suite.suiteId}`;
+    const edited = data<{ contentVersion: number; changedCaseIds: string[] }>(
+      await request(workspace, "PATCH", `${path}/cases`, {
+        expectedContentVersion: suite.contentVersion,
+        operations: [
+          {
+            op: "add",
+            value: {
+              name: "所属空间用例",
+              inputText: `评测输入 ${target.definitionId}`,
+              assertions: [],
+              attachments: [],
+            },
+          },
+        ],
+      }),
+    );
+    const body = {
+      expectedContentVersion: edited.contentVersion,
+      maxConcurrency: 1,
+      targets: [target],
+    };
+    const launched = data<{ batches: { batchId: string }[] }>(
+      await request(workspace, "POST", `${path}/batches`, body),
+      201,
+    );
+    return { ...suite, path, body, caseId: edited.changedCaseIds[0], batches: launched.batches };
+  }
+  const suiteA = await seed(a, agentA);
+  const suiteB = await seed(b, agentB);
+  for (const [workspace, suite, other] of [
+    [a, suiteA, b],
+    [b, suiteB, a],
+  ] as const) {
+    const list = data<{ items: { suiteId: string }[] }>(await request(workspace, "GET", suites));
+    expect(list.items.map(({ suiteId }) => suiteId)).toEqual([suite.suiteId]);
+    expect(data(await request(workspace, "GET", suite.path))).toMatchObject({
+      suiteId: suite.suiteId,
+    });
+    expect(data(await request(workspace, "GET", `${suite.path}/batches`))).toMatchObject({
+      items: suite.batches.map(({ batchId }) => ({ batchId })),
+    });
+    expect(
+      data(await request(workspace, "POST", `${suite.path}/batch-preview`, suite.body)),
+    ).toMatchObject({ suiteId: suite.suiteId, totalCases: 1 });
+    const exportPath = `/cases/export?format=jsonl&contentVersion=${suite.body.expectedContentVersion}`;
+    for (const suffix of ["", "/cases", "/batches"])
+      denied(await request(other, "GET", `${suite.path}${suffix}`), 404);
+    denied(await request(workspace, "GET", `${suite.path}${exportPath}`), 403);
+    const exported = await request(tenants.platformAdmin, "GET", `${suite.path}${exportPath}`);
+    expect(exported.statusCode).toBe(200);
+    expect(exported.body).toContain("所属空间用例");
+    denied(await request(other, "POST", `${suite.path}/batch-preview`, suite.body), 404);
+  }
+  denied(
+    await request(b, "POST", `${suiteB.path}/batch-preview`, { ...suiteB.body, targets: [agentA] }),
+    404,
+  );
+  const read = () =>
+    database.admin.query(
+      "SELECT suite_id,id,name,removed_at FROM agent_evaluation_cases ORDER BY suite_id,id",
+    );
+  const before = (await read()).rows;
+  const edit = { operations: [{ op: "retire", caseId: suiteA.caseId }] };
+  denied(
+    await request(b, "PATCH", `${suiteA.path}/cases`, {
+      ...edit,
+      expectedContentVersion: suiteA.body.expectedContentVersion,
+    }),
+    404,
+  );
+  denied(
+    await request(b, "PATCH", `${suiteB.path}/cases`, {
+      ...edit,
+      expectedContentVersion: suiteB.body.expectedContentVersion,
+    }),
+    404,
+  );
+  expect((await read()).rows).toEqual(before);
+});
+
+it("Agent 草稿、修订决策和恢复受工作流空间约束", async () => {
+  const { a, b } = workspaces;
+  const agentA = await createAgent(a, "maintenance");
+  const agentB = await createAgent(b, "maintenance");
+  const path = `${agentBase}/${agentA.definitionId}`;
+  expect(data(await request(a.side.owner, "GET", `${path}/cli-ownership`))).toEqual({
+    access: "mine",
+  });
+  expect(data(await request(b.side.owner, "GET", `${path}/cli-ownership`))).toEqual({
+    access: "another",
+  });
+  denied(await request(b.side.member, "GET", `${path}/cli-ownership`), 403);
+  const source = await agents.readAdminRevision(
+    a.side.owner.user.id,
+    agentA.definitionId,
+    agentA.revisionId,
+  );
+  if (!source) throw new Error("缺少 Agent 修订夹具");
+  const draft = {
+    revisionId: `${agentA.definitionId}_next`,
+    content: source.content,
+    expectedGeneration: 1,
+  };
+  const state = () =>
+    database.admin.query(
+      `SELECT 'definitions' AS kind,id AS key,to_jsonb(definition) AS state FROM agent_definitions definition
+     UNION ALL SELECT 'revisions',id,to_jsonb(revision) FROM agent_revisions revision
+     UNION ALL SELECT 'audits',audit_id::text,to_jsonb(audit) FROM agent_definition_audits audit
+     ORDER BY kind,key`,
+    );
+  async function rejectWrite(url: string, body: object, actor = b, status: 401 | 403 | 404 = 404) {
+    const before = (await state()).rows;
+    denied(await request(actor, "POST", url, body), status);
+    expect((await state()).rows).toEqual(before);
+  }
+  await rejectWrite(
+    agentBase,
+    { id: "agent_member_denied", ...draft },
+    { ...b, authorization: b.side.member.authorization },
+    401,
+  );
+  await rejectWrite(`${path}/revisions`, draft);
+  const next = data<{ id: string; definitionGeneration: number }>(
+    await request(a, "POST", `${path}/revisions`, draft),
+    201,
+  );
+  expect(next.id).toBe(draft.revisionId);
+  expect(next.definitionGeneration).toBe(draft.expectedGeneration + 1);
+  const declineUrl = `${path}/revisions/${next.id}/decline`;
+  const decline = { expectedGeneration: next.definitionGeneration, reason: "另行核对" };
+  await rejectWrite(declineUrl, decline);
+  expect(data(await request(a, "POST", declineUrl, decline))).toMatchObject({
+    outcome: "not_published",
+  });
+  denied(await request(b, "GET", `${path}/revisions/${next.id}`), 404);
+  expect(
+    data(
+      await request(b, "GET", `${agentBase}/${agentB.definitionId}/revisions/${agentB.revisionId}`),
+    ),
+  ).toMatchObject({ id: agentB.revisionId });
+
+  const revoked = await agents.revoke({
+    ...agentA,
+    actorUserId: a.side.owner.user.id,
+    expectedGeneration: next.definitionGeneration,
+    idempotencyKey: randomUUID(),
+    reason: "准备恢复检查",
+  });
+  const restore = { revisionId: next.id, expectedGeneration: revoked.generation };
+  await rejectWrite(`${path}/restore`, restore);
+  expect(data(await request(a, "POST", `${path}/restore`, restore))).toMatchObject({
+    id: agentA.definitionId,
+    status: "published",
+    currentRevisionId: next.id,
+  });
+});
+
+it("只有 Agent 配置读取权限的 CLI 凭据无法读取运行，撤销后也不能读取权限状态", async () => {
+  const { token, accessToken } = await accessTokens.create(tenants.platformAdmin.user.id, {
+    name: "仅配置读取",
+    scopes: ["agent-config:read"],
+  });
+  const cli = { authorization: `Bearer ${token}` };
+  const probe = "/v1/admin/control/agent-access";
+  expect((await request(cli, "GET", probe)).statusCode).toBe(200);
+  denied(await request(cli, "GET", runUrl(tenants.a)), 403);
+  await expect(accessTokens.revoke(accessToken.id)).resolves.toBe(true);
+  denied(await request(cli, "GET", probe), 401);
+});

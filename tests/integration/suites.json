@@ -135,6 +135,15 @@
         },
         {
           "file": "sdk-public-api.integration.test.ts"
+        },
+        {
+          "file": "postgres-tenant-api.integration.test.ts"
+        },
+        {
+          "file": "postgres-tenant-admin.integration.test.ts"
+        },
+        {
+          "file": "postgres-tenant-storage.integration.test.ts"
         }
       ]
     },

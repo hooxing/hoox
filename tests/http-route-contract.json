@@ -33,6 +33,7 @@
         "API POST /api/auth/*",
         "API POST /v1/auth/exchange"
       ],
+      "嵌入认证对不支持的方法返回 404": ["API QUERY /api/auth/*", "API TRACE /api/auth/*"],
       "Demo 后台访问探针只接受配置管理员的有效 Hoox 会话": ["API GET /v1/auth/demo-admin-access"],
       "/v1/auth/me 仅根据服务端控制面权限返回管理员能力": ["API GET /v1/auth/me"],
       "定时任务 API 列表与创建共享 Tenant 身份和幂等命令": [
@@ -398,9 +399,7 @@
       "API GET /api/auth/*",
       "API OPTIONS /api/auth/*",
       "API PATCH /api/auth/*",
-      "API PUT /api/auth/*",
-      "API QUERY /api/auth/*",
-      "API TRACE /api/auth/*"
+      "API PUT /api/auth/*"
     ],
     "个人技能配置沿用 API 的技能中心流程回归": [
       "API DELETE /v1/me/skills/:canonicalKey",

@@ -413,9 +413,28 @@ it.each([
   const before = await snapshot();
   expect(before.count).toBeGreaterThan(0);
   const read = `SELECT tenant_id FROM ${table} WHERE tenant_id=$1`;
+  // 重放已有业务行时由 PostgreSQL 重算生成列；同租户命中唯一约束，跨租户应先被行策略拒绝。
+  const {
+    rows: [sample],
+  } = team
+    ? { rows: [] }
+    : await database.admin.query<{ body: string; columns: string }>(
+        `SELECT to_jsonb(t)::text AS body,
+                (SELECT string_agg(quote_ident(attname),',' ORDER BY attnum)
+                   FROM pg_attribute WHERE attrelid=$2::regclass AND attnum>0
+                    AND NOT attisdropped AND attgenerated='' AND attidentity='') AS columns
+           FROM ${table} t WHERE tenant_id=$1 LIMIT 1`,
+        [scopeA.tenantId, table],
+      );
+  if (!team && !sample) throw new Error(`缺少插入对照数据（${table}）`);
+  const replay = sample
+    ? `INSERT INTO ${table} (${sample.columns}) SELECT ${sample.columns}
+         FROM jsonb_populate_record(NULL::${table},$1::jsonb) ON CONFLICT DO NOTHING`
+    : undefined;
   await withTenantTransaction(database.runtime, scopeA, async (client) => {
     const own = await client.query(read, [scopeA.tenantId]);
     expect(own.rowCount).toBe(before.count);
+    if (sample && replay) expect((await client.query(replay, [sample.body])).rowCount).toBe(0);
     if (column) {
       const permitted = await client.query(
         `UPDATE ${table} SET ${column}=${column} WHERE tenant_id=$1`,
@@ -441,6 +460,13 @@ it.each([
       expect(foreign.rowCount).toBe(0);
     }
   });
+  if (sample && replay) {
+    await expect(
+      withTenantTransaction(database.runtime, scopeB, (client) =>
+        client.query(replay, [sample.body]),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+  }
   expect(await snapshot()).toEqual(before);
 });
 

@@ -766,6 +766,69 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
     }
   });
 
+  it("客户端工具回执校验运行和请求体里的调用归属", async () => {
+    async function waitingTool(key: string) {
+      const client = new HooxClient({ baseUrl: origin, apiKey: key, endUser: "Tools:Fixture" });
+      const thread = await client.createThread(
+        { title: "客户端工具回执" },
+        { idempotencyKey: randomUUID() },
+      );
+      const run = await client.createRun(
+        thread.id,
+        { input: "查询工具结果" },
+        { idempotencyKey: randomUUID() },
+      );
+      return { client, thread, run, ...(await waitingRun(thread, run, 0)) };
+    }
+    const a = await waitingTool(apiKey);
+    const b = await waitingTool(otherTenantKey);
+    const snapshots = async () =>
+      (
+        await admin.query(
+          `SELECT tenant_id,call_id,outcome,response_text FROM client_tool_calls
+           WHERE call_id=ANY($1) ORDER BY tenant_id,call_id`,
+          [[a.callId, b.callId]],
+        )
+      ).rows;
+    const result = { callId: a.callId, outcome: "succeeded", result: "工具回执通过" } as const;
+    const before = await snapshots();
+    expect(before).toHaveLength(2);
+    for (const target of [a, b]) {
+      await expect(
+        b.client.submitToolResult(target.thread.id, target.run.id, result),
+      ).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+    }
+    expect(await snapshots()).toEqual(before);
+    await expect(a.client.submitToolResult(a.thread.id, a.run.id, result)).resolves.toMatchObject({
+      callId: a.callId,
+      accepted: true,
+    });
+    const after = await snapshots();
+    expect(after).toContainEqual({
+      tenant_id: a.thread.tenantId,
+      call_id: a.callId,
+      outcome: "succeeded",
+      response_text: result.result,
+    });
+    expect(after.find(({ call_id }) => call_id === b.callId)).toEqual(
+      before.find(({ call_id }) => call_id === b.callId),
+    );
+
+    for (const table of ["client_tool_calls", "effect_invocations"] as const) {
+      for (const own of [a, b]) {
+        const { rows } = await withTenantTransaction(
+          runtime,
+          { tenantId: own.thread.tenantId },
+          (client) =>
+            client.query(`SELECT tenant_id,call_id FROM ${table} WHERE call_id=ANY($1)`, [
+              [a.callId, b.callId],
+            ]),
+        );
+        expect(rows, table).toEqual([{ tenant_id: own.thread.tenantId, call_id: own.callId }]);
+      }
+    }
+  });
+
   it.each([false, true])(
     "创建 Thread → 流式 Run → 工具回传 → 完成（断线=%s）",
     async (disconnect) => {

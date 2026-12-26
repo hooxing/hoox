@@ -88,7 +88,7 @@
         "API GET /v1/resources/:resourceId/versions/:versionId/download",
         "API GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview"
       ],
-      "创建 Thread → 流式 Run → 工具回传 → 完成（断线=%s）": [
+      "客户端工具回执校验运行和请求体里的调用归属": [
         "API POST /v1/threads/:threadId/runs/:runId/tool-results"
       ],
       "公开 API 上传、附件入轮和交付下载遵守身份边界及关闭云盘后的 Thread 范围": [

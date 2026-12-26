@@ -42,9 +42,6 @@
         "API GET /v1/threads/:threadId/runs/:runId/model-wire-traces",
         "API GET /v1/threads/:threadId/runs/:runId/model-wire-traces/:attemptId/:modelTurn/:transportAttempt/:part/body"
       ],
-      "个人任务可以改名，空标题、团队任务和已归档任务统一失败关闭": [
-        "API PATCH /v1/threads/:threadId"
-      ],
       "内部受保护附件命令端点严格校验证书/UUID 令牌并返回二进制或清理计数": [
         "API POST /internal/evaluation-attachment-command"
       ],
@@ -66,9 +63,6 @@
       ]
     },
     "tests/integration/postgres-core.integration.test.ts": {
-      "HTTP API 经真实 PostgreSQL RLS 隔离 Thread/Run 并完成取消": [
-        "API DELETE /v1/threads/:threadId"
-      ],
       "历史对话搜索按当前 Membership 隔离标题和本人正文，并返回可定位的字面命中": [
         "API POST /v1/user-app/threads/search"
       ],
@@ -86,12 +80,8 @@
     },
     "tests/integration/sdk-public-api.integration.test.ts": {
       "终端用户的对话列表、运行与反馈按个人空间保存": [
-        "API DELETE /v1/threads/:threadId/runs/:runId",
-        "API DELETE /v1/threads/:threadId/runs/:runId/feedback",
         "API GET /v1/agents",
-        "API GET /v1/threads/:threadId/runs/:runId/feedback",
-        "API POST /v1/threads",
-        "API PUT /v1/threads/:threadId/runs/:runId/feedback"
+        "API POST /v1/threads"
       ],
       "公开读取 %s 只返回约定的展示字段": [
         "API GET /live",
@@ -179,6 +169,16 @@
         "API GET /v1/threads",
         "API GET /v1/threads/:threadId/runs",
         "API GET /v1/threads/:threadId/runs/:runId"
+      ],
+      "运行反馈与取消只修改请求身份所属的运行": [
+        "API GET /v1/threads/:threadId/runs/:runId/feedback",
+        "API PUT /v1/threads/:threadId/runs/:runId/feedback",
+        "API DELETE /v1/threads/:threadId/runs/:runId/feedback",
+        "API DELETE /v1/threads/:threadId/runs/:runId"
+      ],
+      "个人对话改名和归档只写入本人空间": [
+        "API PATCH /v1/threads/:threadId",
+        "API DELETE /v1/threads/:threadId"
       ]
     },
     "runtime-ts/apps/api/src/routes/team-invitations.test.ts": {

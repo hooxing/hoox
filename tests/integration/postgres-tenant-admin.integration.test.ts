@@ -26,6 +26,7 @@ import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persisten
 import { PgEvaluationRepository } from "../../runtime-ts/packages/persistence/src/pg-evaluation.js";
 import { PgRunScreeningRepository } from "../../runtime-ts/packages/persistence/src/pg-run-screening.js";
 import { PgUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
+import { withTenantTransaction } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { PgRunTrajectoryStore } from "../../runtime-ts/packages/persistence/src/run-trajectory-store.js";
 import {
   createIsolationDatabase,
@@ -50,14 +51,21 @@ async function seedWorkspaceAccess(side: Side) {
     "INSERT INTO platform_control_operators(user_id,role,status) VALUES ($1,'admin','active')",
     [scope.userId],
   );
-  const { token } = await accessTokens.create(scope.userId, {
+  const { token, accessToken } = await accessTokens.create(scope.userId, {
     name: `工作区 ${scope.tenantId}`,
     scopes: ["agent-config:write"],
     workspaceId: scope.tenantId,
   });
 
   const attemptId = await completeRun(side);
-  return { authorization: `Bearer ${token}`, attemptId, side };
+  const playgroundProof = createHash("sha256").update(token).digest("hex");
+  return {
+    authorization: `Bearer ${token}`,
+    attemptId,
+    side,
+    playgroundProof,
+    accessTokenId: accessToken.id,
+  };
 }
 
 async function completeRun({ thread, run, workspace }: RunFixture) {
@@ -160,7 +168,7 @@ function runUrl(side: Side, base = runBase) {
   return `${base}/${side.owner.scope.tenantId}/${side.run.id}`;
 }
 
-function screeningScope({ side }: Workspace) {
+function screeningScope({ side }: Pick<Workspace, "side">) {
   return {
     tenantId: side.owner.scope.tenantId,
     runIds: [side.run.id],
@@ -323,6 +331,25 @@ it("后台运行列表按工作流凭据绑定的空间过滤", async () => {
     side.endUser.run.id,
   ]);
   expect(all.items.map(({ runId }) => runId).sort()).toEqual(allRuns.sort());
+});
+
+it("运行角色的试跑凭据视图只返回证明绑定的空间身份", async () => {
+  const { a, b } = workspaces;
+  const read = (workspace: Workspace, proof: string) =>
+    withTenantTransaction(database.runtime, workspace.side.owner.scope, async (client) => {
+      await client.query("SELECT set_config('app.cli_playground_proof',$1,true)", [proof]);
+      const result = await client.query(
+        "SELECT token_id,user_id,tenant_id FROM admin_cli_playground_principal",
+      );
+      return result.rows;
+    });
+  for (const workspace of [a, b]) {
+    const { userId, tenantId } = workspace.side.owner.scope;
+    await expect(read(workspace, workspace.playgroundProof)).resolves.toEqual([
+      { token_id: workspace.accessTokenId, user_id: userId, tenant_id: tenantId },
+    ]);
+    await expect(read(workspace, "")).resolves.toEqual([]);
+  }
 });
 
 it.each(["", "/content", "/trajectory"])("后台运行读取 %s 校验空间和 Attempt", async (suffix) => {

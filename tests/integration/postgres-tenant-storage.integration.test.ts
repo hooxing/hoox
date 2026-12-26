@@ -1,19 +1,45 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { digestCanonical } from "@hoox/domain";
+import {
+  createRun,
+  createThread,
+  createWorkspace,
+  digestCanonical,
+  normalizeExternalToolSchema,
+  rehydrateThread,
+  runId,
+  sha256Digest,
+  threadId,
+  workspaceId,
+} from "@hoox/domain";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
+import { PgRunCompactionSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-run-compaction-settings.js";
+import { PgRunDispatchCreation } from "../../runtime-ts/packages/persistence/src/pg-run-dispatch.js";
 import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
-import { PgScheduledTaskRepository } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgExecutionPersistence } from "../../runtime-ts/packages/persistence/src/pg-run-worker-state.js";
+import {
+  PgScheduledTaskDueConsumer,
+  PgScheduledTaskRepository,
+} from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
+import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgWebhookRepository } from "../../runtime-ts/packages/persistence/src/pg-webhooks.js";
 import {
   type PoolClient,
   withTenantTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { WebhookSecretCipher } from "../../runtime-ts/packages/persistence/src/webhook-crypto.js";
-import { createIsolationDatabase, seedIsolationTenants } from "./tenant-isolation-fixture.js";
+import {
+  createIsolationDatabase,
+  currentTime,
+  seedIsolationTenants,
+} from "./tenant-isolation-fixture.js";
 
 let database: Awaited<ReturnType<typeof createIsolationDatabase>>;
 let tenants: Awaited<ReturnType<typeof seedIsolationTenants>>;
+const claimedRuns = new Map<string, { runId: string; attemptId: string }>();
+const scheduledRuns = new Map<string, string>();
+const toolVersions = new Map<string, string>();
 
 const platformViews = [
   "identity_registration_default",
@@ -30,6 +56,128 @@ const platformViews = [
   "user_app_skill_center_write_gate",
   "user_app_teams_runtime_gate",
 ] as const;
+
+async function seedQueuedRun(side: typeof tenants.a) {
+  const { scope, user, personal } = side.owner;
+  const now = currentTime();
+  const platform = tenants.platformAdmin.user.id;
+  const versionId = `tool_lifecycle_${scope.tenantId}`;
+  const input = normalizeExternalToolSchema({ type: "object", additionalProperties: false });
+  await database.admin.query(
+    `INSERT INTO external_tool_versions(tool_version_id,source,http_method,endpoint,model_tool_name,
+       description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,published_by)
+     VALUES($1,'http','GET','https://tool.example.invalid/fixture',$2,'测试查询',$3,$4,1000,1024,'read_only',true,$5)`,
+    [versionId, `http__lookup_${scope.tenantId}`, input.schema, input.digest, platform],
+  );
+  await database.admin.query(
+    `WITH draft AS (
+       INSERT INTO external_tool_registration_drafts(draft_id,source,display_name,server_name,endpoint,
+         timeout_ms,max_response_bytes,side_effect,idempotent,created_by,updated_by)
+       VALUES($1,'mcp','测试工具','fixture','https://tool.example.invalid/fixture',1000,1024,'read_only',true,$2,$2)
+       RETURNING draft_id,display_name,server_name,endpoint
+     ), batch AS (
+       INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by)
+       SELECT $3,draft_id,1,0,display_name,'http',server_name,endpoint,$2 FROM draft RETURNING batch_id
+     ) INSERT INTO external_tool_publish_batch_versions(batch_id,tool_version_id) SELECT batch_id,$4 FROM batch`,
+    [`${versionId}_draft`, platform, `${versionId}_batch`, versionId],
+  );
+  toolVersions.set(scope.tenantId, versionId);
+  const agents = new PgAgentDefinitionRepository(database.control);
+  const source = await agents.readAdminRevision(
+    platform,
+    "agent_default",
+    "agent_default_revision_1",
+  );
+  if (!source) throw new Error("缺少工具视图的 Agent 夹具");
+  const definitionId = `agent_lifecycle_${scope.tenantId}`;
+  const revisionId = `${definitionId}_revision`;
+  const revision = { actorUserId: platform, revisionId, expectedGeneration: 0 };
+  await agents.createDraft({
+    ...revision,
+    id: definitionId,
+    idempotencyKey: randomUUID(),
+    content: {
+      ...source.content,
+      tools: {
+        mode: "configured",
+        builtinTools: [],
+        externalTools: [{ kind: "http", versionId }],
+        clientTools: [],
+        toolCallingMode: "native",
+      },
+    },
+  });
+  await agents.publish({ ...revision, definitionId, idempotencyKey: randomUUID() });
+  const thread = rehydrateThread(
+    {
+      ...createThread({
+        id: threadId(`thread_lifecycle_${scope.tenantId}`),
+        tenant: personal.tenant,
+        membership: personal.ownerMembership,
+        user,
+        title: "运行生命周期",
+        now,
+      }),
+      agentDefinitionId: definitionId,
+    },
+    personal.tenant,
+    user,
+    personal.ownerMembership,
+  );
+  const workspace = createWorkspace({
+    id: workspaceId(`workspace_lifecycle_${scope.tenantId}`),
+    thread,
+    now,
+  });
+  const run = createRun({ id: runId(`run_lifecycle_${scope.tenantId}`), thread, now });
+  const idempotency = () => ({ key: randomUUID(), requestHash: sha256Digest("0".repeat(64)) });
+  await expect(
+    new PgThreadCreation(database.runtime).createThread({
+      scope,
+      tenant: personal.tenant,
+      membership: personal.ownerMembership,
+      user,
+      thread,
+      workspace,
+      idempotency: idempotency(),
+    }),
+  ).resolves.toMatchObject({ outcome: "created" });
+  await expect(
+    new PgRunDispatchCreation(database.runtime, {
+      historyTitleGenerationEnabled: true,
+    }).createQueuedRun({
+      scope,
+      thread,
+      run,
+      inputText: "测试运行调度",
+      idempotency: idempotency(),
+    }),
+  ).resolves.toMatchObject({ outcome: "created" });
+  const claim = await new PgExecutionPersistence(database.runtime).claim({
+    scope: {
+      tenantId: scope.tenantId,
+      threadId: thread.id,
+      runId: run.id,
+      rootRunId: run.id,
+      workspaceId: workspace.id,
+    },
+    workerId: "fixture-worker",
+    leaseDurationMs: 30_000,
+  });
+  if (claim.outcome !== "claimed") throw new Error(`未领取运行夹具（${claim.outcome}）`);
+  claimedRuns.set(scope.tenantId, { runId: run.id, attemptId: claim.snapshot.attempt.attemptId });
+  await new PgRunCompactionSettingsRepository(database.runtime).resolveForRun({
+    tenantId: scope.tenantId,
+    runId: run.id,
+    deploymentSettings: {
+      softLimitPercent: 80,
+      targetPercent: 55,
+      recentUserTokens: 4096,
+      maxOutputTokens: 2048,
+      timeoutMs: 30_000,
+    },
+  });
+}
 
 beforeAll(async () => {
   database = await createIsolationDatabase();
@@ -57,7 +205,7 @@ beforeAll(async () => {
       targetThreadId: side.thread.id,
       name: "定时整理",
       instruction: "整理测试记录",
-      firstRunAt: new Date(Date.now() + 86_400_000).toISOString(),
+      firstRunAt: new Date(Date.now() - 60_000).toISOString(),
       timezone: "UTC",
     } as const;
     await expect(
@@ -68,6 +216,17 @@ beforeAll(async () => {
         requestDigest: digestCanonical(mutation),
       }),
     ).resolves.toMatchObject({ outcome: "applied" });
+    await expect(
+      new PgScheduledTaskDueConsumer(database.runtime).drainTenant(scope.tenantId),
+    ).resolves.toBe(1);
+    const {
+      rows: [dispatch],
+    } = await database.admin.query<{ run_id: string }>(
+      "SELECT run_id FROM scheduled_task_occurrences WHERE tenant_id=$1 AND state='enqueued'",
+      [scope.tenantId],
+    );
+    if (!dispatch) throw new Error("缺少已受理的定时运行夹具");
+    scheduledRuns.set(scope.tenantId, dispatch.run_id);
     await expect(
       personalization.updateTeam({
         scope: side.teamScope,
@@ -84,6 +243,7 @@ beforeAll(async () => {
       eventTypes: ["run.succeeded"],
       secret: cipher.encrypt(scope.tenantId, webhookId, randomBytes(32).toString("hex")),
     });
+    await seedQueuedRun(side);
   }
 }, 60_000);
 
@@ -143,18 +303,33 @@ it.each([
 });
 
 it.each([
+  { table: "api_idempotency_records" },
   { table: "api_keys", column: "last_used_at" },
+  { table: "api_thread_idempotency_records" },
+  { table: "execution_attempts", column: "updated_at" },
+  { table: "execution_workspace_fences" },
   { table: "memberships", column: "lock_marker" },
   { table: "run_agent_snapshots" },
+  { table: "run_claims", column: "expires_at" },
+  { table: "run_compaction_settings_snapshots" },
+  { table: "run_dispatch_outbox", column: "next_attempt_at" },
+  { table: "run_execution_inputs", column: "answer_text" },
   { table: "run_feedback", column: "rating", deleteGranted: true },
   { table: "run_skill_snapshots" },
   { table: "runs", column: "updated_at" },
   { table: "scheduled_task_commands" },
+  { table: "scheduled_task_occurrences", column: "next_attempt_at" },
   { table: "scheduled_task_revisions" },
   { table: "scheduled_tasks", column: "name" },
   { table: "team_personalization_settings", team: true },
   { table: "tenant_webhooks", column: "disabled_at", deleteGranted: true },
+  { table: "thread_execution_heads" },
+  { table: "thread_continuity_metric_observations" },
+  { table: "thread_follow_up_queue" },
+  { table: "thread_input_receipts" },
+  { table: "thread_title_generation_outbox" },
   { table: "threads", column: "title" },
+  { table: "workspace_write_leases", column: "expires_at", deleteGranted: true },
   { table: "workspaces", column: "updated_at" },
 ])("运行角色按空间隔离 $table 的行", async ({ table, column, team, deleteGranted }) => {
   const { a, b } = tenants;
@@ -224,6 +399,43 @@ it("运行角色只能在本空间插入对话行", async () => {
   expect((await lookup()).rows).toEqual([{ tenant_id: a.owner.scope.tenantId }]);
 });
 
+it("运行角色只能写入本空间的模型调用失败，读取经后台视图", async () => {
+  const { a, b, platformAdmin } = tenants;
+  const own = a.owner.scope;
+  const claimed = claimedRuns.get(own.tenantId);
+  if (!claimed) throw new Error("缺少模型失败所需的 Attempt 夹具");
+  const insert = (scope: typeof own) =>
+    withTenantTransaction(database.runtime, scope, (client) =>
+      client.query(
+        "INSERT INTO run_model_call_failures(tenant_id,run_id,attempt_id,category,http_status) VALUES($1,$2,$3,'rate_limited',429)",
+        [own.tenantId, claimed.runId, claimed.attemptId],
+      ),
+    );
+  const select = () =>
+    database.admin.query(
+      "SELECT category,http_status FROM run_model_call_failures WHERE tenant_id=$1",
+      [own.tenantId],
+    );
+  await expect(insert(b.owner.scope)).rejects.toMatchObject({ code: "42501" });
+  expect((await select()).rows).toEqual([]);
+  expect((await insert(own)).rowCount).toBe(1);
+  await withTenantTransaction(database.runtime, b.owner.scope, (client) =>
+    expectMissingPrivilege(
+      client,
+      "SELECT tenant_id FROM run_model_call_failures",
+      "run_model_call_failures",
+    ),
+  );
+  const projected = (userId: string) =>
+    withTenantTransaction(database.control, { ...b.owner.scope, userId }, (client) =>
+      client.query("SELECT tenant_id,run_id,category FROM admin_run_model_call_failures"),
+    );
+  expect((await projected(platformAdmin.user.id)).rows).toEqual([
+    { tenant_id: own.tenantId, run_id: claimed.runId, category: "rate_limited" },
+  ]);
+  expect((await projected(b.owner.user.id)).rows).toEqual([]);
+});
+
 it("运行角色的受限视图仅有明确授权，其他视图拒绝读取", async () => {
   const { rows } = await database.runtime.query<{ name: string; granted: boolean }>(
     `SELECT relname AS name, has_any_column_privilege(oid, 'SELECT') AS granted
@@ -280,8 +492,85 @@ it("试跑受理视图只识别有后台资格的本人空间", async () => {
   await expect(read(b.owner.scope)).resolves.toEqual([]);
 });
 
+it("已挂起的定时运行输入视图按空间过滤读写", async () => {
+  const { a, b } = tenants;
+  for (const side of [a, b]) {
+    const { tenantId } = side.owner.scope;
+    const run = scheduledRuns.get(tenantId);
+    if (!run) throw new Error("缺少定时运行夹具");
+    // 挂起后的持久状态保留 execution input，并释放尚未领取的队首。
+    await withTenantTransaction(database.admin, side.owner.scope, async (client) => {
+      expect(
+        (
+          await client.query(
+            "UPDATE thread_follow_up_queue SET state='queued',activated_at=NULL WHERE tenant_id=$1 AND run_id=$2 AND state='active' AND claim_epoch=0",
+            [tenantId, run],
+          )
+        ).rowCount,
+      ).toBe(1);
+      expect(
+        (
+          await client.query(
+            "UPDATE thread_execution_heads SET active_run_id=NULL,active_turn_id=NULL WHERE tenant_id=$1 AND active_run_id=$2",
+            [tenantId, run],
+          )
+        ).rowCount,
+      ).toBe(1);
+    });
+  }
+  const runA = scheduledRuns.get(a.owner.scope.tenantId);
+  const runB = scheduledRuns.get(b.owner.scope.tenantId);
+  for (const [side, run] of [
+    [a, runA],
+    [b, runB],
+  ] as const) {
+    await withTenantTransaction(database.runtime, side.owner.scope, async (client) => {
+      const { rows } = await client.query(
+        "SELECT tenant_id,run_id FROM parked_scheduled_run_input",
+      );
+      expect(rows).toEqual([{ tenant_id: side.owner.scope.tenantId, run_id: run }]);
+    });
+  }
+  const query =
+    "UPDATE parked_scheduled_run_input SET context_through_sequence=0 WHERE tenant_id=$1 AND run_id=$2";
+  const write = (side: typeof a) =>
+    withTenantTransaction(database.runtime, side.owner.scope, (client) =>
+      client.query(query, [a.owner.scope.tenantId, runA]),
+    );
+  const read = () =>
+    database.admin.query(
+      "SELECT context_through_sequence FROM run_execution_inputs WHERE tenant_id=$1 AND run_id=$2",
+      [a.owner.scope.tenantId, runA],
+    );
+  expect((await read()).rows).toEqual([{ context_through_sequence: null }]);
+  expect((await write(b)).rowCount).toBe(0);
+  expect((await read()).rows).toEqual([{ context_through_sequence: null }]);
+  expect((await write(a)).rowCount).toBe(1);
+  expect((await read()).rows).toEqual([{ context_through_sequence: "0" }]);
+});
+
+it("运行角色的工具许可视图只读取本空间已绑定的工具", async () => {
+  for (const side of [tenants.a, tenants.b]) {
+    const { scope } = side.owner;
+    const rows = await withTenantTransaction(database.runtime, scope, async (client) => {
+      const result = await client.query(
+        "SELECT tenant_id,run_id,tool_version_id,revoked FROM runtime_external_tool_permit_gate",
+      );
+      return result.rows;
+    });
+    expect(rows).toEqual([
+      {
+        tenant_id: scope.tenantId,
+        run_id: claimedRuns.get(scope.tenantId)?.runId,
+        tool_version_id: toolVersions.get(scope.tenantId),
+        revoked: false,
+      },
+    ]);
+  }
+});
+
 it("控制角色经过后台授权可跨空间读取运行目录", async () => {
-  const { a, b, platformAdmin } = tenants;
+  const { b, platformAdmin } = tenants;
   const read = (userId: string) =>
     withTenantTransaction(database.control, { ...b.owner.scope, userId }, async (client) => {
       const { rows } = await client.query<{ tenant_id: string; run_id: string }>(
@@ -289,10 +578,10 @@ it("控制角色经过后台授权可跨空间读取运行目录", async () => {
       );
       return rows;
     });
-  const all = [a, b]
-    .flatMap((side) => [side.run, side.teamConversation.run, side.endUser.run])
-    .map((run) => ({ tenant_id: run.tenantId, run_id: run.id }))
-    .sort((left, right) => left.tenant_id.localeCompare(right.tenant_id));
+  const all = (
+    await database.admin.query("SELECT tenant_id,id AS run_id FROM runs ORDER BY tenant_id,id")
+  ).rows;
+  expect(all).toHaveLength(10);
   await expect(read(platformAdmin.user.id)).resolves.toEqual(all);
   await expect(read(b.owner.user.id)).resolves.toEqual([]);
 });

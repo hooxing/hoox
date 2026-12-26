@@ -13,6 +13,7 @@ import {
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { PgLocalAccountRepository } from "../../runtime-ts/packages/persistence/src/pg-local-account.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
+import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
 import { PgScheduledTaskRepository } from "../../runtime-ts/packages/persistence/src/pg-scheduled-tasks.js";
 import { PgSkillCenterRepository } from "../../runtime-ts/packages/persistence/src/pg-skill-center.js";
 import { PgTeamRuntimeAccess } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
@@ -47,6 +48,7 @@ beforeAll(async () => {
       localAccountPasswordRoutes: true,
       repositories: tenants.core,
       apiKeys: new PgApiKeyRepository(runtime),
+      runFeedback: new PgRunFeedbackRepository(runtime),
       archiveThread: new PgArchiveThreadCommand(runtime),
       renamePersonalThread: new PgRenamePersonalThreadCommand(runtime),
       teamCollaboration: tenants.teams,
@@ -128,6 +130,10 @@ type SnapshotTable =
   | "user_personalization_settings"
   | "user_display_preferences"
   | "user_sessions"
+  | "runs"
+  | "threads"
+  | "run_feedback"
+  | "run_dispatch_outbox"
   | "scheduled_tasks"
   | "scheduled_task_commands"
   | "scheduled_task_revisions"
@@ -569,5 +575,51 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
         denied(await request(outsider, "GET", runPath, undefined, otherScope));
       }
     }
+  });
+
+  it("运行反馈与取消只修改请求身份所属的运行", async () => {
+    const { a, b } = tenants;
+    const runUrl = (side: Side) => `/v1/threads/${side.thread.id}/runs/${side.run.id}`;
+    const url = (side: Side) => `${runUrl(side)}/feedback`;
+    for (const [side, rating] of [
+      [a, "up"],
+      [b, "down"],
+    ] as const) {
+      expect(success(await request(side.owner, "PUT", url(side), { rating }))).toMatchObject({
+        feedback: { runId: side.run.id, rating },
+      });
+      expect(success(await request(side.owner, "GET", url(side)))).toMatchObject({
+        feedback: { runId: side.run.id, rating },
+      });
+    }
+    denied(await request(b.owner, "GET", url(a)));
+    await rejectWithoutChanges(["run_feedback"], () =>
+      request(b.owner, "PUT", url(a), { rating: "down" }),
+    );
+    await rejectWithoutChanges(["run_feedback"], () => request(b.owner, "DELETE", url(a)));
+    expect(success(await request(a.owner, "DELETE", url(a)))).toEqual({ feedback: null });
+    await rejectWithoutChanges(["runs", "run_dispatch_outbox"], () =>
+      request(b.owner, "DELETE", runUrl(a)),
+    );
+    expect(success(await request(a.owner, "DELETE", runUrl(a)))).toMatchObject({
+      id: a.run.id,
+      status: "cancelled",
+    });
+  });
+
+  it("个人对话改名和归档只写入本人空间", async () => {
+    const { a, b } = tenants;
+    const url = `/v1/threads/${a.thread.id}`;
+    const body = { title: "新的对话名称" };
+    await rejectWithoutChanges(["threads"], () => request(b.owner, "PATCH", url, body));
+    expect(success(await request(a.owner, "PATCH", url, body))).toMatchObject({
+      id: a.thread.id,
+      title: body.title,
+    });
+    await rejectWithoutChanges(["threads", "runs"], () => request(b.owner, "DELETE", url));
+    expect(success(await request(a.owner, "DELETE", url))).toMatchObject({
+      id: a.thread.id,
+      status: "archived",
+    });
   });
 });

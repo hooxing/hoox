@@ -235,7 +235,22 @@ export class PgRunTrajectoryStore {
     ]);
     const idempotencyKey = `run-trajectory:${sessionEventDigest}`;
     const blobOperationId = traceBlobOperationId(idempotencyKey);
-    const inline = body.length <= MAX_INLINE_TRAJECTORY_BYTES;
+    // 在借连接前完成压缩和加密，避免在持有 Attempt 外键锁时执行同步编码。
+    const ciphertext =
+      body.length <= MAX_INLINE_TRAJECTORY_BYTES
+        ? this.cipher.encrypt(
+            body,
+            contentIdentity(
+              context.tenantId,
+              context.runId,
+              context.attemptId,
+              agentThreadId,
+              agentTurnId,
+              event.sequence,
+              sha256,
+            ),
+          )
+        : undefined;
     const needsBlob = await withTenantTransaction(
       this.pool,
       { tenantId: context.tenantId },
@@ -261,7 +276,7 @@ export class PgRunTrajectoryStore {
             event.monotonicOffsetMs,
             sha256,
             body.byteLength,
-            inline ? "stored" : "pending",
+            ciphertext === undefined ? "pending" : "stored",
             blobOperationId,
             this.retentionDays,
           ],
@@ -290,16 +305,7 @@ export class PgRunTrajectoryStore {
           }
           return existing.rows[0].persistence_status !== "stored";
         }
-        if (!inline) return true;
-        const identity = contentIdentity(
-          context.tenantId,
-          context.runId,
-          context.attemptId,
-          agentThreadId,
-          agentTurnId,
-          event.sequence,
-          sha256,
-        );
+        if (ciphertext === undefined) return true;
         await client.query(
           `INSERT INTO run_trajectory_inline_bodies(tenant_id,attempt_id,agent_thread_id,agent_turn_id,sequence,ciphertext)
           VALUES($1,$2,$3,$4,$5,$6)`,
@@ -309,7 +315,7 @@ export class PgRunTrajectoryStore {
             agentThreadId,
             agentTurnId,
             event.sequence,
-            this.cipher.encrypt(body, identity),
+            ciphertext,
           ],
         );
         return false;

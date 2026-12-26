@@ -75,6 +75,18 @@ describe("PgRunTrajectoryStore", () => {
     expect(persistTrace.mock.calls[0]?.[0].body.byteLength).toBe(65537);
   });
 
+  it("压缩加密失败时未借用数据库连接，也不泄露底层错误", async () => {
+    const { pool } = poolFixture(async () => ({ rowCount: 1, rows: [] }));
+    const connect = vi.spyOn(pool, "connect");
+    const failing = new RunTrajectoryCipher(randomBytes(32).toString("hex"));
+    vi.spyOn(failing, "encrypt").mockImplementation(() => {
+      throw new Error("仅限诊断");
+    });
+    const store = new PgRunTrajectoryStore(pool, {} as never, undefined, { cipher: failing });
+    await expect(store.persist(event)).rejects.toThrow(/^运行轨迹写入失败$/);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
   it("序列化失败只返回固定分类", async () => {
     const { pool } = poolFixture(vi.fn());
     const value = {

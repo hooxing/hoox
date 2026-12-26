@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillAdminApiContract } from "./api.js";
@@ -36,6 +37,20 @@ async function rowAction(root: ParentNode, label: string) {
   );
   if (!item) throw new Error(`未找到行操作：${label}`);
   act(() => item.click());
+  await settle();
+}
+function activeDialog() {
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(
+    (dialog) =>
+      dialog.closest(".ant-modal-wrap")?.getAttribute("style")?.includes("display: none") !== true,
+  );
+  const dialog = dialogs.at(-1);
+  if (!dialog) throw new Error("未找到确认对话框");
+  return dialog;
+}
+async function confirmDialog(label: string) {
+  const dialog = activeDialog();
+  act(() => button(dialog, label).click());
   await settle();
 }
 const tenantItems = [
@@ -164,8 +179,12 @@ describe("后台接入页面", () => {
     await click(root, "刷新");
     expect(root.textContent?.includes(token)).toBe(false);
     await rowAction(root, "轮换");
+    expect(root.textContent?.includes(rotated)).toBe(false);
+    await confirmDialog("确认轮换");
     expect(root.textContent?.includes(rotated)).toBe(true);
     await rowAction(root, "吊销");
+    expect(root.textContent).not.toContain("已吊销");
+    await confirmDialog("确认吊销");
     expect(root.textContent).toContain("已吊销");
     expect(root.textContent?.includes(rotated)).toBe(false);
     expect(
@@ -220,10 +239,16 @@ describe("后台接入页面", () => {
     await click(root, "刷新");
     expect(root.textContent?.includes(secret)).toBe(false);
     await rowAction(root, "轮换密钥");
+    expect(root.textContent).not.toContain("webhook-rotated-placeholder");
+    await confirmDialog("确认轮换");
     expect(root.textContent).toContain("webhook-rotated-placeholder");
     await rowAction(root, "停用");
+    expect(root.textContent).not.toContain("disabled_by_owner");
+    await confirmDialog("确认停用");
     expect(root.textContent).toContain("disabled_by_owner");
     await rowAction(root, "删除");
+    expect(root.textContent).not.toContain("暂无 Webhook");
+    await confirmDialog("确认删除");
     expect(root.textContent).toContain("暂无 Webhook");
     expect(
       fetcher.mock.calls.every(
@@ -328,5 +353,156 @@ describe("后台接入页面", () => {
     ]) {
       expect(root.textContent).toContain(explanation);
     }
+  });
+
+  it("API Key 轮换与吊销先弹确认框：默认焦点在取消、提交防连点、失败可重试且支持中英文", async () => {
+    let items: object[] = [key];
+    let rotateCalls = 0;
+    let revokeCalls = 0;
+    let finishRotate: ((response: Response) => void) | undefined;
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/integrations/tenants")) return ok({ items: tenantItems });
+      if (init?.method === "GET") return ok({ items });
+      if (path.endsWith("/rotate")) {
+        rotateCalls += 1;
+        if (rotateCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            finishRotate = resolve;
+          });
+        }
+        return ok({ key, token: "hoox_sk_retried-placeholder" });
+      }
+      if (init?.method === "DELETE") {
+        revokeCalls += 1;
+        items = [{ ...key, revokedAt: "2026-11-21T02:00:00.000Z" }];
+        return ok(items[0]);
+      }
+      throw new Error(`未预期请求：${path}`);
+    });
+
+    const root = render(<IntegrationApiKeysPage api={new IntegrationApi(fetcher)} />);
+    await settle();
+
+    // 1. 轮换确认框：展示名称和后果、默认焦点在取消、点击取消不发请求
+    await rowAction(root, "轮换");
+    let dialog = activeDialog();
+    expect(dialog.textContent).toContain("轮换 API Key「业务系统」？");
+    expect(dialog.textContent).toContain("轮换后旧密钥立即失效");
+    const cancelBtn = button(dialog, "取消");
+    expect(document.activeElement).toBe(cancelBtn);
+    act(() => cancelBtn.click());
+    await settle();
+    expect(rotateCalls).toBe(0);
+
+    // 2. 再次打开并提交：提交中禁用按钮并忽略重复点击；失败后留在弹窗内提示并支持重试
+    await rowAction(root, "轮换");
+    dialog = activeDialog();
+    const confirmRotateBtn = button(dialog, "确认轮换");
+    act(() => {
+      confirmRotateBtn.click();
+      confirmRotateBtn.click();
+    });
+    expect(rotateCalls).toBe(1);
+    expect(confirmRotateBtn.disabled).toBe(true);
+    expect(button(dialog, "取消").disabled).toBe(true);
+
+    await act(async () => {
+      finishRotate?.(
+        Response.json({ error: { message: "secret-should-not-leak" } }, { status: 500 }),
+      );
+    });
+    await settle();
+    dialog = activeDialog();
+    expect(dialog.textContent).toContain("无法确认操作结果");
+    expect(dialog.textContent).not.toContain("secret-should-not-leak");
+    expect(button(dialog, "确认轮换").disabled).toBe(false);
+    expect(button(dialog, "取消").disabled).toBe(false);
+
+    // 3. 重试成功：关闭弹窗并展示新一次性凭据
+    await confirmDialog("确认轮换");
+    expect(rotateCalls).toBe(2);
+    expect(root.textContent).toContain("hoox_sk_retried-placeholder");
+
+    // 4. 吊销确认框：展示名称和后果，按 Esc 关闭不发请求，确认后生效
+    await rowAction(root, "吊销");
+    dialog = activeDialog();
+    expect(dialog.textContent).toContain("吊销 API Key「业务系统」？");
+    expect(dialog.textContent).toContain("吊销后使用它的服务会立即停止，且不能恢复");
+    expect(document.activeElement).toBe(button(dialog, "取消"));
+    act(() => {
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await settle();
+    expect(revokeCalls).toBe(0);
+
+    await rowAction(root, "吊销");
+    await confirmDialog("确认吊销");
+    expect(revokeCalls).toBe(1);
+    expect(root.textContent).toContain("已吊销");
+
+    // 5. 英文确认框文案与默认焦点
+    const enRoot = render(
+      <UiLocaleProvider initialLocale="en">
+        <IntegrationApiKeysPage
+          api={
+            new IntegrationApi(async (url, init) =>
+              String(url).endsWith("/integrations/tenants")
+                ? ok({ items: tenantItems })
+                : init?.method === "GET"
+                  ? ok({ items: [key] })
+                  : ok({ key }),
+            )
+          }
+        />
+      </UiLocaleProvider>,
+    );
+    await settle();
+    await rowAction(enRoot, "Revoke");
+    const enDialog = activeDialog();
+    expect(enDialog.textContent).toContain("Revoke API key “业务系统”?");
+    expect(enDialog.textContent).toContain("Services using this key will stop immediately");
+    expect(enDialog.textContent).toContain("can’t be undone");
+    expect(document.activeElement).toBe(button(enDialog, "Cancel"));
+  });
+
+  it("Webhook 轮换密钥、停用与删除均先弹确认框，取消不发请求，失败留在弹窗可重试", async () => {
+    let rotateCalls = 0;
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/integrations/tenants")) return ok({ items: tenantItems });
+      if (init?.method === "GET") return ok({ items: [webhook] });
+      if (path.endsWith("/rotate-secret")) {
+        rotateCalls += 1;
+        if (rotateCalls === 1) return Response.json({}, { status: 503 });
+        return ok({ secret: "whsec_retried-placeholder" });
+      }
+      throw new Error(`未预期请求：${path}`);
+    });
+    const root = render(<IntegrationWebhooksPage api={new IntegrationApi(fetcher)} />);
+    await settle();
+
+    // 取消删除不发请求
+    await rowAction(root, "删除");
+    let dialog = activeDialog();
+    expect(dialog.textContent).toContain("删除 Webhook「业务回调」？");
+    expect(dialog.textContent).toContain("不能恢复");
+    expect(document.activeElement).toBe(button(dialog, "取消"));
+    act(() => button(dialog, "取消").click());
+    await settle();
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
+
+    // 轮换密钥失败后重试成功
+    await rowAction(root, "轮换密钥");
+    dialog = activeDialog();
+    expect(dialog.textContent).toContain("轮换 Webhook「业务回调」密钥？");
+    expect(dialog.textContent).toContain("旧密钥将失效");
+    await confirmDialog("确认轮换");
+    expect(rotateCalls).toBe(1);
+    expect(activeDialog().textContent).toContain("无法确认操作结果");
+
+    await confirmDialog("确认轮换");
+    expect(rotateCalls).toBe(2);
+    expect(root.textContent).toContain("whsec_retried-placeholder");
   });
 });

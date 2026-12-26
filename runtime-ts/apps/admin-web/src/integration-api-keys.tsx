@@ -5,7 +5,12 @@ import type { CreateApiKeyRequest } from "@hoox/protocol";
 import { Alert, Button, Dropdown, Checkbox, Input, Tag } from "antd";
 import { useCallback, useId, useState } from "react";
 import { integrationApi, type IntegrationApi } from "./integration-api.js";
-import { IntegrationSecret, IntegrationTenant, useIntegrationItems } from "./integration-shared.js";
+import {
+  IntegrationConfirmModal,
+  IntegrationSecret,
+  IntegrationTenant,
+  useIntegrationItems,
+} from "./integration-shared.js";
 
 const scopeOptions = (
   t: AdminTranslate = zh,
@@ -59,6 +64,28 @@ function KeyEditor({
     "threads:read",
     "runs:read",
   ]);
+  const [pendingAction, setPendingAction] = useState<{
+    readonly kind: "rotate" | "revoke";
+    readonly keyId: string;
+    readonly keyName: string;
+  }>();
+  const openConfirm = (kind: "rotate" | "revoke", keyId: string, keyName: string) => {
+    state.clearConfirmError();
+    setPendingAction({ kind, keyId, keyName });
+  };
+  const closeConfirm = () => {
+    state.clearConfirmError();
+    setPendingAction(undefined);
+  };
+  const submitPending = () => {
+    if (!pendingAction) return;
+    const { kind, keyId } = pendingAction;
+    void state.runConfirmed(async () => {
+      if (kind === "rotate") return (await api.rotateKey(tenant, keyId)).token;
+      await api.revokeKey(tenant, keyId);
+      return undefined;
+    }, closeConfirm);
+  };
   return (
     <div className="integration-editor">
       {state.error && <Alert type="error" title={state.error} />}
@@ -213,21 +240,14 @@ function KeyEditor({
                                 state.busy ||
                                 (key.expiresAt !== undefined &&
                                   Date.parse(key.expiresAt) <= Date.now()),
-                              onClick: () =>
-                                void state.run(
-                                  async () => (await api.rotateKey(tenant, key.id)).token,
-                                ),
+                              onClick: () => openConfirm("rotate", key.id, key.name),
                             },
                             {
                               key: "revoke",
                               label: t("revokeKey"),
                               danger: true,
                               disabled: state.busy,
-                              onClick: () =>
-                                void state.run(async () => {
-                                  await api.revokeKey(tenant, key.id);
-                                  return undefined;
-                                }),
+                              onClick: () => openConfirm("revoke", key.id, key.name),
                             },
                           ],
                         }}
@@ -248,6 +268,37 @@ function KeyEditor({
           <p role="status">{state.busy ? t("loadingEllipsis2") : t("noApiKeys")}</p>
         )}
       </section>
+      <IntegrationConfirmModal
+        open={pendingAction !== undefined}
+        title={
+          pendingAction === undefined
+            ? ""
+            : t(
+                pendingAction.kind === "rotate"
+                  ? "confirmRotateApiKeyTitle"
+                  : "confirmRevokeApiKeyTitle",
+                pendingAction.keyName,
+              )
+        }
+        description={
+          pendingAction === undefined
+            ? ""
+            : t(
+                pendingAction.kind === "rotate"
+                  ? "confirmRotateApiKeyBody"
+                  : "confirmRevokeApiKeyBody",
+              )
+        }
+        confirmLabel={
+          pendingAction === undefined
+            ? ""
+            : t(pendingAction.kind === "rotate" ? "confirmRotate" : "confirmRevokeKey")
+        }
+        submitting={state.confirming}
+        error={state.confirmError}
+        onConfirm={submitPending}
+        onCancel={closeConfirm}
+      />
     </div>
   );
 }

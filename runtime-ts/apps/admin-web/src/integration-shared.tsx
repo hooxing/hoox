@@ -1,5 +1,5 @@
 import { CheckOutlined, CopyOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Select, Space, Typography } from "antd";
+import { Alert, Button, Card, Modal, Select, Space, Typography } from "antd";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
@@ -204,7 +204,10 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
   const [items, setItems] = useState<readonly T[]>([]);
   const [secret, setSecret] = useState<string>();
   const [error, setError] = useAdminNotice();
+  const [confirmError, setConfirmError] = useAdminNotice();
   const [busy, setBusy] = useState(true);
+  const [confirming, setConfirming] = useState(false);
+  const confirmInFlight = useRef(false);
   const active = useRef({ current: false });
   const refresh = useCallback(async () => {
     const scope = active.current;
@@ -243,7 +246,117 @@ export function useIntegrationItems<T>(load: () => Promise<readonly T[]>) {
       if (scope.current) setBusy(false);
     }
   }
-  return { items, secret, error, busy, refresh, run, dismissSecret: () => setSecret(undefined) };
+  async function runConfirmed(
+    action: () => Promise<string | undefined>,
+    onSuccess?: () => void,
+  ): Promise<boolean> {
+    if (confirmInFlight.current) return false;
+    const scope = active.current;
+    confirmInFlight.current = true;
+    setConfirming(true);
+    setBusy(true);
+    setConfirmError(undefined);
+    setSecret(undefined);
+    let value: string | undefined;
+    try {
+      value = await action();
+    } catch (reason) {
+      confirmInFlight.current = false;
+      if (scope.current) {
+        setConfirmError(errorNotice(reason, adminNotice("outcomeUnconfirmed")));
+        setConfirming(false);
+        setBusy(false);
+      }
+      return false;
+    }
+    confirmInFlight.current = false;
+    if (!scope.current) return false;
+    setConfirming(false);
+    setSecret(value);
+    onSuccess?.();
+    await refresh();
+    return true;
+  }
+  return {
+    items,
+    secret,
+    error,
+    confirmError,
+    busy,
+    confirming,
+    refresh,
+    run,
+    runConfirmed,
+    clearConfirmError: () => setConfirmError(undefined),
+    dismissSecret: () => setSecret(undefined),
+  };
+}
+
+export function IntegrationConfirmModal({
+  open,
+  title,
+  description,
+  confirmLabel,
+  submitting,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  readonly open: boolean;
+  readonly title: string;
+  readonly description: string;
+  readonly confirmLabel: string;
+  readonly submitting: boolean;
+  readonly error?: string | undefined;
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}) {
+  const { t } = useAdminCopy();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    // 默认把焦点放在「取消」，避免打开后误按回车直接触发高风险操作。
+    cancelRef.current?.focus();
+    const frame = window.requestAnimationFrame(() => cancelRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+  const close = () => {
+    if (!submitting) onCancel();
+  };
+  return (
+    <Modal
+      open={open}
+      destroyOnHidden
+      title={title}
+      closable={!submitting}
+      mask={{ closable: !submitting }}
+      keyboard={!submitting}
+      onCancel={close}
+      afterOpenChange={(visible) => {
+        if (visible) cancelRef.current?.focus();
+      }}
+      footer={[
+        <Button key="cancel" ref={cancelRef} autoFocus disabled={submitting} onClick={close}>
+          {t("cancel")}
+        </Button>,
+        <Button
+          key="confirm"
+          type="primary"
+          danger
+          loading={submitting}
+          disabled={submitting}
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </Button>,
+      ]}
+    >
+      <div className="user-app-modal-body">
+        <p>{description}</p>
+        {error && <Alert type="error" showIcon title={error} />}
+      </div>
+    </Modal>
+  );
 }
 
 export function IntegrationSecret({

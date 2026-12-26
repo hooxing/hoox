@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { HooxClient, HooxError } from "@hoox/sdk";
+import { HooxClient, HooxError } from "@hooxing/sdk";
 
 function sanitizeFileName(name) {
   const cleaned = name

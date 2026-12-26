@@ -166,7 +166,7 @@ describe("CI 工作流效率契约", () => {
     expect(gate).toContain("name: 工程基线校验");
     expect(gate).toContain("if: $" + "{{ always() }}");
     expect(gate).toContain(
-      "needs: [path-gates, engineering-checks, postgres-integration, browser-file-preview]",
+      "needs: [path-gates, engineering-checks, postgres-integration, browser-file-preview, npm-consumer]",
     );
     expect(gate).not.toContain("continue-on-error:");
     expect(gate).toContain("PATH_GATES_RESULT: $" + "{{ needs.path-gates.result }}");
@@ -174,9 +174,19 @@ describe("CI 工作流效率契约", () => {
     expect(gate).toContain("BROWSER_SHOULD_RUN: $" + "{{ needs.path-gates.outputs.browser }}");
     expect(gate).toContain('test "$PATH_GATES_RESULT" = success');
     expect(gate).toContain('test "$ENGINEERING_RESULT" = success');
+    expect(gate).toContain('test "$NPM_CONSUMER_RESULT" = success');
     expect(gate).toContain('test "$POSTGRES_INTEGRATION_RESULT" = success');
     expect(gate).toContain('if [ "$BROWSER_SHOULD_RUN" = "false" ]; then');
     expect(gate).toContain('test "$BROWSER_RESULT" = success');
+  });
+
+  it("npm 消费者门禁使用打包产物验证，不获取发布权限", () => {
+    const workflowPath = ".github/workflows/npm-pack.yml";
+    expect(ciJob("npm-consumer")).toContain(`uses: ./${workflowPath}`);
+    const pack = ciJob("pack", workflowPath);
+    expect(pack).toContain('pnpm npm:pack "$RUNNER_TEMP/hoox-npm"');
+    expect(pack).toContain('node scripts/smoke-npm.mjs "$RUNNER_TEMP/hoox-npm"');
+    expect(source(workflowPath)).not.toMatch(/id-token:|\bnpm\s+(?:stage\s+)?publish\b/u);
   });
 
   it("M4、PostgreSQL 集成、浏览器与夜间 Job 在同一 Job 内合并为单次拓扑构建", () => {

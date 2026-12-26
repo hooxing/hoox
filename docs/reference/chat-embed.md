@@ -1,28 +1,24 @@
 # 可嵌入聊天组件
 
-本文面向将 Hoox Agent 嵌入业务网站的前端与后端开发者，说明 `@hoox/chat-ui` 的浏览器入口、可定制项和认证边界。SDK 请求、SSE 与客户端工具契约见 [TypeScript SDK](sdk-typescript.md)，共享颜色、字体与圆角基础 Token 来自 `@hoox/ui-theme`。
+[English](chat-embed.en.md)
+
+本文面向将 Hoox Agent 嵌入业务网站的前端与后端开发者。SDK 请求、SSE 与客户端工具契约见 [TypeScript SDK](sdk-typescript.md)。
 
 ## 安装与挂载
 
-> **当前发布状态**：`@hoox/chat-ui` 与 `@hoox/ui-theme` 尚未发布到 npm，且 `@hoox/chat-ui` 当前依赖仓库内 `workspace:*` 包，暂不支持直接 `npm install`。在仓库外项目试用时，请先在 Hoox 仓库执行 `corepack pnpm install --frozen-lockfile && corepack pnpm --filter @hoox/chat-ui... build`，再在宿主构建工具（如 Vite `resolve.alias`）中指向 `runtime-ts/packages/chat-ui/dist/index.js`、`runtime-ts/packages/chat-ui/styles.css`、`runtime-ts/packages/ui-theme/theme.css` 与 `runtime-ts/packages/sdk/dist/index.js`（参考 [`examples/chat-embed/server.mjs`](../../examples/chat-embed/server.mjs)），或直接在仓库内运行 [`examples/chat-embed`](../../examples/chat-embed/README.md)。
+使用 Node.js LTS，在新目录中安装。npm 正式发布后运行：
 
-`@hoox/chat-ui` 导出 React 组件 `ChatWidget` 和框架无关的 `mount(element, options)`。组件使用 `@hoox/sdk`，并消费 `@hoox/ui-theme` Token；页面需加载主题和组件样式：
-
-```tsx
-import { HooxClient } from "@hoox/sdk";
-import { ChatWidget } from "@hoox/chat-ui";
-import "@hoox/ui-theme/theme.css";
-import "@hoox/chat-ui/styles.css";
-
-const client = new HooxClient({ baseUrl: `${location.origin}/hoox` });
-
-<ChatWidget
-  client={client}
-  agentDefinitionId="agent_REPLACE_WITH_PUBLISHED_ID"
-  locale="zh-CN"
-  theme={{ accentColor: "#315d51", fontFamily: "system-ui", borderRadius: "12px" }}
-/>;
+```sh
+npm init -y
+npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
+npm install -D vite@7.1.7 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
 ```
+
+正式发布前，可[构建 tarball](sdk-typescript.md#构建与发布-npm-包)。将安装命令里的两个 `@hooxing` 包替换成相应的 `.tgz`，在同一次 `npm install` 中安装。
+
+将示例 [`index.html`](../../examples/npm-consumer/index.html)、[`main.tsx`](../../examples/npm-consumer/main.tsx) 和 [`tsconfig.json`](../../examples/npm-consumer/tsconfig.json) 下载到安装目录。在 `main.tsx` 中把 Agent ID 换成已发布的 ID；设置 `locale="zh-CN"` 可切换到中文。示例从 `@hooxing/chat-ui/styles.css` 加载组件与默认主题样式，无需另装主题包。包仅提供 ESM，React 与 React DOM 由宿主提供。
+
+运行 `npm pkg set type=module` 和 `npx vite build`。将 `dist/` 放到提供下文 `/hoox` 代理的业务站点。可用 `npx vite` 本地预览界面；要真正发送消息，页面同源必须有已认证的 `/hoox` 代理（本地也可以用 Vite 的 `server.proxy` 转给自己的业务后端）。不要让代理直连上游而绕过业务鉴权。
 
 普通 JavaScript 宿主可用 `mount(element, options)`，返回对象的 `unmount()` 负责卸载 React root。可选 `threadId` 恢复既有 Thread，`initialMessages` 指定初始显示内容；组件在未指定 Thread 时于首条消息时创建 Thread。`locale` 支持 `zh-CN` 与 `en`，默认使用 `zh-CN`。React 宿主可以在组件保持挂载时更新该属性，草稿和正在进行的请求会保留。该属性只控制展示文案，不进入发往模型的请求。主题覆盖项为 `accentColor`、`backgroundColor`、`textColor`、`fontFamily` 和 `borderRadius`，其他尺寸与语义色回退到共享 Token。
 

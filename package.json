@@ -25,6 +25,8 @@
     "node": "24.18.0"
   },
   "scripts": {
+    "npm:pack": "node scripts/pack-npm.mjs",
+    "npm:smoke": "node scripts/smoke-npm.mjs",
     "test:web:file-preview": "playwright test --config playwright.file-preview.config.ts",
     "test:admin-web:browser": "playwright test --config playwright.admin-web.config.ts",
     "build": "corepack pnpm --recursive --sort --if-present build",

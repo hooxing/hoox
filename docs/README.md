@@ -33,7 +33,7 @@ docs/
     ├── public-api.md                    # 公开 API v1 参考
     ├── openapi/public-v1.json           # OpenAPI 3.1（自动生成）
     ├── sdk-typescript.md                # TypeScript SDK 与验签参考
-    ├── chat-embed.md                    # @hoox/chat-ui 可嵌入聊天组件
+    ├── chat-embed.md                    # @hooxing/chat-ui 可嵌入聊天组件
     ├── webhooks.md                      # Webhook 事件与验签参考
     ├── cli.md                           # hoox 命令行参考
     ├── agent-configuration.md           # Agent YAML 配置参考

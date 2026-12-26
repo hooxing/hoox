@@ -19,7 +19,7 @@ import {
   type ResourceUploadBlobWriter,
   ResourceUploadService,
 } from "@hoox/resource";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, type RunnerTask } from "vitest";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
@@ -64,6 +64,7 @@ import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persist
 import { DEFAULT_BRANDING } from "../../runtime-ts/packages/protocol/src/branding.js";
 import { isPublicUserApp } from "../../runtime-ts/packages/protocol/src/user-app.js";
 import { ClientTools, HooxClient } from "../../runtime-ts/packages/sdk/src/index.js";
+import { routes } from "../../runtime-ts/packages/sdk/src/openapi.generated.js";
 
 const suffix = `${process.pid}_${randomBytes(5).toString("hex")}`;
 const schema = `it_sdk_${suffix}`;
@@ -82,6 +83,7 @@ let runtime: Pool;
 let eventWake: PgRunEventWakeListener | undefined;
 let schemaCreated = false;
 let app: ReturnType<typeof createApiApp> | undefined;
+const successfulRoutes = new Set<string>();
 let origin: string;
 let apiKey: string;
 let otherTenantKey: string;
@@ -272,8 +274,26 @@ beforeAll(async () => {
     },
     { logger: false },
   );
+  app.addHook("onResponse", async (request, reply) => {
+    if (reply.statusCode >= 200 && reply.statusCode < 300 && request.routeOptions.url) {
+      successfulRoutes.add(`${request.method} ${request.routeOptions.url}`);
+    }
+  });
   origin = await app.listen({ host: "127.0.0.1", port: 0 });
 }, 60_000);
+
+afterEach(({ task }) => {
+  function completed(candidate: RunnerTask): boolean {
+    return candidate.type === "suite"
+      ? candidate.tasks.every(completed)
+      : candidate === task || candidate.result?.state === "pass";
+  }
+  if (!task.file.tasks.every(completed)) return;
+  const expected = Object.values(routes).map(
+    ({ method, path }) => `${method} ${path.replace(/\{(\w+)\}/gu, ":$1")}`,
+  );
+  expect(expected.filter((route) => !successfulRoutes.has(route))).toEqual([]);
+});
 
 afterAll(async () => {
   await app?.close();
@@ -338,6 +358,27 @@ async function waitingRun(
 }
 
 describe("SDK 与本地公开 API / PostgreSQL", () => {
+  it("运行角色对带租户字段的业务表应用行级策略", async () => {
+    const { rows } = await runtime.query<{
+      name: string;
+      active: boolean;
+      forced: boolean;
+    }>(
+      `SELECT relname AS name, row_security_active(oid) AS active, relforcerowsecurity AS forced
+       FROM pg_class
+       WHERE relnamespace = $1::regnamespace AND relkind IN ('r', 'p')
+         AND EXISTS (SELECT FROM pg_attribute
+                     WHERE attrelid = pg_class.oid AND attname = 'tenant_id' AND NOT attisdropped)
+       ORDER BY relname`,
+      [schema],
+    );
+    expect(rows).toContainEqual({ name: "threads", active: true, forced: true });
+    expect(rows.filter((table) => !table.active)).toEqual([]);
+    expect(rows.filter((table) => !table.forced).map((table) => table.name)).toEqual([
+      "evaluation_tool_argument_evidence",
+    ]);
+  });
+
   it.each([
     "/live",
     "/ready",

@@ -568,6 +568,34 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
       "resources",
       "thread_attachment_uploads",
     ] as const;
+    const uploadState = () =>
+      Promise.all(
+        fileTables.map(async (table) => {
+          const { rows } = await admin.query(
+            `SELECT encode(sha256(convert_to(to_jsonb(entry)::text,'UTF8')),'hex') AS digest
+             FROM ${table} AS entry ORDER BY digest`,
+          );
+          return rows;
+        }),
+      );
+    const beforeUpload = await uploadState();
+    const deniedUpload = await fetch(`${origin}/v1/resources/uploads`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${otherTenantKey}`,
+        "hoox-end-user": "Filesystem:Fixture",
+        "x-tenant-id": a.tenantId,
+        "idempotency-key": randomUUID(),
+        "content-type": "application/octet-stream",
+        "x-file-name": "other.txt",
+        "x-file-media-type": "text/plain",
+      },
+      body: "隔离上传回归",
+    });
+    expect(deniedUpload.status).toBe(404);
+    expect((await deniedUpload.json()).error.code).toBe("NOT_FOUND");
+    expect(await uploadState()).toEqual(beforeUpload);
+
     for (const table of fileTables) {
       const read = `SELECT tenant_id FROM ${table} WHERE tenant_id=$1`;
       const own = await withTenantTransaction(runtime, { tenantId: a.tenantId }, (client) =>

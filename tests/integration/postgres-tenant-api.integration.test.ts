@@ -365,10 +365,16 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
     const { a, b } = tenants;
     const tables = ["tenants", ...membershipTables] as const;
     const list = (side: Side) => request(side.owner, "GET", "/v1/me/teams");
+    const capabilities = "/v1/me/team-capabilities";
     for (const side of [a, b]) {
       const { items } = success<{ items: { id: string }[] }>(await list(side));
       expect(items.map(({ id }) => id)).toEqual([side.teamId]);
+      expect(success(await request(side.owner, "GET", capabilities))).toMatchObject({
+        limits: { maxMembersPerTeam: 8 },
+        emailInvitesAvailable: true,
+      });
     }
+    denied(await request({ authorization: `Bearer ${b.key}` }, "GET", capabilities), 403);
     denied(await request(b.owner, "GET", "/v1/me/teams", undefined, a.owner.scope.tenantId));
     const body = { displayName: "用于管理回归的团队" };
     await rejectWithoutChanges(tables, () =>
@@ -447,7 +453,7 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
     denied(await request(tokenA, "GET", "/v1/auth/me"), 401);
   });
 
-  it("嵌入认证的会话读取只识别当前 Cookie，其他 HTTP 方法不会变更会话", async () => {
+  it("嵌入认证的会话读取与兑换绑定当前 Cookie", async () => {
     await database.admin.query(
       "UPDATE installation_state SET registration_default_enabled=true WHERE singleton",
     );

@@ -11,10 +11,7 @@
       ]
     },
     "runtime-ts/apps/api/src/app.test.ts": {
-      "旧直加返回 404，团队目录、成员读取与管理路由仍可用": [
-        "API GET /v1/me/team-capabilities",
-        "API POST /v1/teams/:teamId/leave"
-      ],
+      "旧直加返回 404，团队目录、成员读取与管理路由仍可用": ["API POST /v1/teams/:teamId/leave"],
       "首次管理员入口校验部署令牌，初始化后关闭且普通注册不能提权": [
         "API GET /v1/auth/admin-principal",
         "API GET /v1/installation",
@@ -89,8 +86,7 @@
       ],
       "个人上传与对话附件返回同一版本的交付信息": [
         "API GET /v1/resources/:resourceId/versions/:versionId/download",
-        "API GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview",
-        "API POST /v1/resources/uploads"
+        "API GET /v1/threads/:threadId/attachments/:resourceId/versions/:versionId/preview"
       ],
       "创建 Thread → 流式 Run → 工具回传 → 完成（断线=%s）": [
         "API POST /v1/threads/:threadId/runs/:runId/tool-results"
@@ -108,6 +104,7 @@
       ],
       "SSE 在 %s 撤销后停止投递": ["API GET /v1/threads/:threadId/runs/:runId/events/stream"],
       "文件系统根目录仅列出凭据所属卷的资源，文件只能由所属卷读取": [
+        "API POST /v1/resources/uploads",
         "API GET /v1/resource-filesystem",
         "API GET /v1/resource-filesystem/*",
         "API OPTIONS /v1/resource-filesystem",
@@ -150,6 +147,7 @@
         "API DELETE /v1/me/skills/:canonicalKey"
       ],
       "团队目录只列自己的团队，外部身份不能创建、改名或解散目标空间": [
+        "API GET /v1/me/team-capabilities",
         "API GET /v1/me/teams",
         "API POST /v1/teams",
         "API PATCH /v1/teams/:teamId",
@@ -179,7 +177,7 @@
         "API PATCH /v1/threads/:threadId",
         "API DELETE /v1/threads/:threadId"
       ],
-      "嵌入认证的会话读取只识别当前 Cookie，其他 HTTP 方法不会变更会话": [
+      "嵌入认证的会话读取与兑换绑定当前 Cookie": [
         "API DELETE /api/auth/*",
         "API GET /api/auth/*",
         "API OPTIONS /api/auth/*",

@@ -1,0 +1,54 @@
+name: 对象存储迁移演练（MinIO → SeaweedFS）
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/s3-migration-drill.yml"
+      - "scripts/s3-migrate.mjs"
+      - "scripts/s3-migrate.d.mts"
+      - "scripts/s3-migration-drill.mjs"
+      - "tests/s3-migrate.test.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-migration-drill-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  drill:
+    name: MinIO → SeaweedFS 迁移、中断续传与回退演练（${{ matrix.arch }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 安装依赖并构建持久化与交付依赖
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter "@hoox/persistence..." --filter "@hoox/api..." build
+
+      - name: 运行对象存储迁移、中断续传与回退演练
+        run: node scripts/s3-migration-drill.mjs

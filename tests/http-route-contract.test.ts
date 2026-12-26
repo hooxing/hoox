@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { expect, it } from "vitest";
 import {
   type AdminControlApiDependencies,
@@ -102,6 +103,33 @@ interface Registry {
   exceptions: Record<string, string[]>;
 }
 
+function testTitles(file: string) {
+  const source = ts.createSourceFile(
+    file,
+    readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
+    ts.ScriptTarget.Latest,
+  );
+  const titles = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node)) {
+      const callee = ts.isCallExpression(node.expression)
+        ? node.expression.expression
+        : node.expression;
+      const title = node.arguments[0];
+      if (
+        title &&
+        ts.isStringLiteral(title) &&
+        /^(?:(?:it|test)(?:\.each)?|itWithSqlStateDiagnostic)$/u.test(callee.getText(source))
+      ) {
+        titles.add(title.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return titles;
+}
+
 function registeredTests() {
   const registry: Registry = JSON.parse(
     readFileSync(new URL("./http-route-contract.json", import.meta.url), "utf8"),
@@ -109,10 +137,10 @@ function registeredTests() {
   const entries: string[] = [];
   for (const [file, cases] of Object.entries(registry.tests)) {
     expect(file).toMatch(/\.test\.ts$/u);
-    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const titles = testTitles(file);
     for (const [title, routes] of Object.entries(cases)) {
       expect(title.trim()).not.toBe("");
-      expect(source.includes(JSON.stringify(title)), `${file} 缺少用例「${title}」`).toBe(true);
+      expect(titles.has(title), `${file} 缺少用例「${title}」`).toBe(true);
       entries.push(...routes);
     }
   }

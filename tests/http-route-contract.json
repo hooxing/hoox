@@ -1,5 +1,15 @@
 {
   "tests": {
+    "tests/trajectory-http.test.ts": {
+      "本地轨迹查看器从指定目录提供页面、列表、详情和请求文件": [
+        "Trajectory GET /",
+        "Trajectory GET /api/files",
+        "Trajectory GET /api/runs",
+        "Trajectory GET /api/runs/*",
+        "Trajectory GET /api/threads",
+        "Trajectory GET /api/threads/*"
+      ]
+    },
     "runtime-ts/apps/api/src/app.test.ts": {
       "旧直加返回 404，团队目录、成员读取与管理路由仍可用": [
         "API DELETE /v1/teams/:teamId",
@@ -462,14 +472,6 @@
     "委托登录沿用 cli-login-routes 和 postgres-cli 的凭据生命周期回归": [
       "Admin POST /v1/admin/control/cli-login/inspect",
       "Admin POST /v1/admin/control/cli-login/redeem"
-    ],
-    "本机轨迹查看器仅服务于指定诊断目录，目录契约由 trajectory-web 的 server.test.ts 核对": [
-      "Trajectory GET /",
-      "Trajectory GET /api/files",
-      "Trajectory GET /api/runs",
-      "Trajectory GET /api/runs/*",
-      "Trajectory GET /api/threads",
-      "Trajectory GET /api/threads/*"
     ]
   }
 }

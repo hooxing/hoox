@@ -291,6 +291,19 @@ describe("PostgreSQL hoox CLI 与既有后台 JWT", () => {
     }
   });
 
+  it.each(["/live", "/ready"])("后台探针 %s 只返回服务状态和时间", async (url) => {
+    const response = await app.inject({ method: "GET", url });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      version: "v1",
+      requestId: expect.any(String),
+      data: { status: "ok", checkedAt: expect.any(String) },
+    });
+    const head = await app.inject({ method: "HEAD", url });
+    expect(head.statusCode).toBe(200);
+    expect(head.body).toBe("");
+  });
+
   it("真实 JWT push → pull 草稿字节一致，默认只导出发布版本，导入导出均以调用者审计", async () => {
     expect((await cli(["validate", source, "--remote"])).code).toBe(0);
     const pushed = await cli(["push", source]);

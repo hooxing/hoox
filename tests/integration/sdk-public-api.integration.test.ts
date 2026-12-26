@@ -19,7 +19,7 @@ import {
   type ResourceUploadBlobWriter,
   ResourceUploadService,
 } from "@hoox/resource";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, type RunnerTask } from "vitest";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createApiCreateCapability } from "../../runtime-ts/apps/api/src/capabilities.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
@@ -31,6 +31,7 @@ import {
   evaluationRoleName,
 } from "../../runtime-ts/packages/persistence/src/evaluation-role.js";
 import { migrateUp } from "../../runtime-ts/packages/persistence/src/migrations.js";
+import { PgAgentDefinitionRepository } from "../../runtime-ts/packages/persistence/src/pg-agent-definition.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
 import { PgPublicBrandingRepository } from "../../runtime-ts/packages/persistence/src/pg-branding.js";
 import { PgClientToolResults } from "../../runtime-ts/packages/persistence/src/pg-client-tool-calls.js";
@@ -48,6 +49,7 @@ import {
   RUN_EVENT_WAKE_CHANNEL,
   runEventWakeKey,
 } from "../../runtime-ts/packages/persistence/src/pg-run-event-wake.js";
+import { PgRunFeedbackRepository } from "../../runtime-ts/packages/persistence/src/pg-run-feedback.js";
 import { PgThreadCreation } from "../../runtime-ts/packages/persistence/src/pg-thread-creation.js";
 import { PgThreadInputRouting } from "../../runtime-ts/packages/persistence/src/pg-thread-input.js";
 import { PgPublicUserAppRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app.js";
@@ -59,7 +61,10 @@ import {
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
+import { DEFAULT_BRANDING } from "../../runtime-ts/packages/protocol/src/branding.js";
+import { isPublicUserApp } from "../../runtime-ts/packages/protocol/src/user-app.js";
 import { ClientTools, HooxClient } from "../../runtime-ts/packages/sdk/src/index.js";
+import { routes } from "../../runtime-ts/packages/sdk/src/openapi.generated.js";
 
 const suffix = `${process.pid}_${randomBytes(5).toString("hex")}`;
 const schema = `it_sdk_${suffix}`;
@@ -78,6 +83,7 @@ let runtime: Pool;
 let eventWake: PgRunEventWakeListener | undefined;
 let schemaCreated = false;
 let app: ReturnType<typeof createApiApp> | undefined;
+const successfulRoutes = new Set<string>();
 let origin: string;
 let apiKey: string;
 let otherTenantKey: string;
@@ -220,6 +226,8 @@ beforeAll(async () => {
     {
       auth: { resolve: async () => undefined },
       repositories,
+      agentDefinitions: new PgAgentDefinitionRepository(runtime),
+      runFeedback: new PgRunFeedbackRepository(runtime),
       publicUserApp: new PgPublicUserAppRepository(runtime),
       publicBranding: new PgPublicBrandingRepository(runtime),
       readUserAppFeaturePolicy: () => readUserAppFeatures(runtime),
@@ -235,6 +243,7 @@ beforeAll(async () => {
       resourceFilesystem: {
         catalog: filesystem,
         threadAttachments: filesystem,
+        resolveCloudDownload: (input) => filesystem.resolveCloudDownload(input),
         capabilities: createResourceFilesystemCapabilityCodec({ secret: randomBytes(32) }),
       },
       createCapability: createApiCreateCapability({
@@ -265,8 +274,26 @@ beforeAll(async () => {
     },
     { logger: false },
   );
+  app.addHook("onResponse", async (request, reply) => {
+    if (reply.statusCode >= 200 && reply.statusCode < 300 && request.routeOptions.url) {
+      successfulRoutes.add(`${request.method} ${request.routeOptions.url}`);
+    }
+  });
   origin = await app.listen({ host: "127.0.0.1", port: 0 });
 }, 60_000);
+
+afterEach(({ task }) => {
+  function completed(candidate: RunnerTask): boolean {
+    return candidate.type === "suite"
+      ? candidate.tasks.every(completed)
+      : candidate === task || candidate.result?.state === "pass";
+  }
+  if (!task.file.tasks.every(completed)) return;
+  const expected = Object.values(routes).map(
+    ({ method, path }) => `${method} ${path.replace(/\{(\w+)\}/gu, ":$1")}`,
+  );
+  expect(expected.filter((route) => !successfulRoutes.has(route))).toEqual([]);
+});
 
 afterAll(async () => {
   await app?.close();
@@ -331,6 +358,154 @@ async function waitingRun(
 }
 
 describe("SDK 与本地公开 API / PostgreSQL", () => {
+  it("运行角色对带租户字段的业务表应用行级策略", async () => {
+    const { rows } = await runtime.query<{
+      name: string;
+      active: boolean;
+      forced: boolean;
+    }>(
+      `SELECT relname AS name, row_security_active(oid) AS active, relforcerowsecurity AS forced
+       FROM pg_class
+       WHERE relnamespace = $1::regnamespace AND relkind IN ('r', 'p')
+         AND EXISTS (SELECT FROM pg_attribute
+                     WHERE attrelid = pg_class.oid AND attname = 'tenant_id' AND NOT attisdropped)
+       ORDER BY relname`,
+      [schema],
+    );
+    expect(rows).toContainEqual({ name: "threads", active: true, forced: true });
+    expect(rows.filter((table) => !table.active)).toEqual([]);
+    expect(rows.filter((table) => !table.forced).map((table) => table.name)).toEqual([
+      "evaluation_tool_argument_evidence",
+    ]);
+  });
+
+  it.each([
+    "/live",
+    "/ready",
+    "/v1/public/branding",
+    "/v1/public/user-app",
+    "/v1/public/user-app/features",
+  ])("公开读取 %s 只返回约定的展示字段", async (path) => {
+    const response = await fetch(origin + path);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(["data", "requestId", "version"]);
+    if (path === "/v1/public/branding") expect(body.data).toEqual(DEFAULT_BRANDING);
+    else if (path === "/v1/public/user-app") expect(isPublicUserApp(body.data)).toBe(true);
+    else if (path === "/v1/public/user-app/features")
+      expect(body.data).toEqual({
+        teams: false,
+        personalization: false,
+        cloudDrive: false,
+        scheduledTasks: false,
+        skillCenter: false,
+      });
+    else expect(body.data).toEqual({ status: "ok", checkedAt: expect.any(String) });
+    const head = await fetch(origin + path, { method: "HEAD" });
+    expect(head.status).toBe(response.status);
+    expect(await head.text()).toBe("");
+  });
+
+  it("终端用户的对话列表、运行与反馈按个人空间保存", async () => {
+    const customers = [
+      { apiKey, endUser: "Lists:First" },
+      { apiKey, endUser: "Lists:Second" },
+      { apiKey: otherTenantKey, endUser: "Lists:First" },
+    ];
+    const seeded = await Promise.all(
+      customers.map(async (customer) => {
+        const client = new HooxClient({ baseUrl: origin, ...customer });
+        const thread = await client.createThread(
+          { title: "个人记录" },
+          { idempotencyKey: randomUUID() },
+        );
+        const run = await client.createRun(
+          thread.id,
+          { input: "记录" },
+          { idempotencyKey: randomUUID() },
+        );
+        return { client, thread, run };
+      }),
+    );
+    expect(new Set(seeded.map(({ thread }) => thread.tenantId)).size).toBe(customers.length);
+    for (const { client, thread, run } of seeded) {
+      const agents = await client.listAgents();
+      expect(agents.items.map((agent) => agent.id)).toContain("agent_default");
+      const page = await client.listThreads({ limit: 10 });
+      expect(page.items.map((item) => item.id)).toEqual([thread.id]);
+      expect(page.nextCursor).toBeUndefined();
+      const identity = {
+        id: thread.id,
+        tenantId: thread.tenantId,
+        createdByUserId: thread.createdByUserId,
+      };
+      expect(page.items[0]).toMatchObject(identity);
+      expect(await client.getThread(thread.id)).toMatchObject(identity);
+      const runs = await client.listThreadRuns(thread.id);
+      expect(runs.items).toEqual([run]);
+      expect(await client.getRun(thread.id, run.id)).toEqual(run);
+      expect(await client.getRunFeedback(thread.id, run.id)).toEqual({ feedback: null });
+      const saved = await client.putRunFeedback(thread.id, run.id, { rating: "up" });
+      expect(saved.feedback).toMatchObject({
+        runId: run.id,
+        userId: thread.createdByUserId,
+        rating: "up",
+      });
+      expect(await client.getRunFeedback(thread.id, run.id)).toEqual(saved);
+    }
+    const feedbackCount = async () =>
+      (await admin.query("SELECT count(*)::int AS total FROM run_feedback")).rows[0]?.total;
+    expect(await feedbackCount()).toBe(customers.length);
+    for (const [index, { client, thread, run }] of seeded.entries()) {
+      expect((await client.getRunFeedback(thread.id, run.id)).feedback?.rating).toBe("up");
+      expect(await client.deleteRunFeedback(thread.id, run.id)).toEqual({ feedback: null });
+      expect(await feedbackCount()).toBe(customers.length - index - 1);
+      expect(await client.getRunFeedback(thread.id, run.id)).toEqual({ feedback: null });
+      await expect(client.cancelRun(thread.id, run.id)).resolves.toMatchObject({
+        id: run.id,
+        tenantId: thread.tenantId,
+        status: "cancelled",
+      });
+      expect((await client.getRun(thread.id, run.id)).status).toBe("cancelled");
+    }
+  });
+
+  it("个人上传与对话附件返回同一版本的交付信息", async () => {
+    const endUser = "Files:Preview";
+    const client = new HooxClient({ baseUrl: origin, apiKey, endUser });
+    const thread = await client.createThread({ title: "图片" }, { idempotencyKey: randomUUID() });
+    const bytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const uploaded = await client.uploadResource(
+      { name: "pixel.png", mediaType: "image/png", bytes },
+      { idempotencyKey: randomUUID() },
+    );
+    const attachment = { resourceId: uploaded.resourceId, versionId: uploaded.versionId };
+    await client.createRun(
+      thread.id,
+      { input: "", attachments: [attachment] },
+      { idempotencyKey: randomUUID() },
+    );
+    const version = `${uploaded.resourceId}/versions/${uploaded.versionId}`;
+    for (const path of [
+      `/v1/resources/${version}/download`,
+      `/v1/threads/${thread.id}/attachments/${version}/preview`,
+    ]) {
+      const response = await fetch(origin + path, {
+        headers: { Authorization: `Bearer ${apiKey}`, "Hoox-End-User": endUser },
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toMatchObject({
+        ...attachment,
+        mediaType: "image/png",
+        sizeBytes: bytes.length,
+        url: deliveryUrl,
+      });
+    }
+  });
+
   it("Web 读取真实独立公开开关和绑定，并按实际分页、SSE 信封消费事件", async () => {
     const endUser = "Customer:Web";
     const client = new HooxClient({ baseUrl: origin, apiKey, endUser });
@@ -595,6 +770,7 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
         status: 404,
         code: "NOT_FOUND",
       });
+      expect((await outsider.listThreadRuns(ownThread.id)).items).toEqual([]);
       await expect(outsider.downloadThreadAttachment(thread.id, id, version)).rejects.toMatchObject(
         { status: 404 },
       );
@@ -696,6 +872,9 @@ it("公开 API 上传、附件入轮和交付下载遵守身份边界及关闭�
     });
     await expect(client.downloadArtifact(thread.id, run.id, artifactId)).resolves.toMatchObject({
       url: deliveryUrl,
+    });
+    await expect(client.previewArtifact(thread.id, run.id, artifactId)).resolves.toMatchObject({
+      text: "销量：2",
     });
     expect(
       new TextDecoder().decode(await client.readArtifactContent(thread.id, run.id, artifactId)),

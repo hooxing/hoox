@@ -3,6 +3,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { encodeControlledToolReceipt } from "@hoox/context-policy";
 import {
   archiveThread,
   createPersonalTenant,
@@ -94,6 +95,7 @@ import { PgEvaluationDriver } from "../../runtime-ts/packages/persistence/src/pg
 import { PgExternalToolAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-external-tool-admin.js";
 import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
 import { PgIntegrationAdminRepository } from "../../runtime-ts/packages/persistence/src/pg-integration-admin.js";
+import { reconcileInterruptedRunHeads } from "../../runtime-ts/packages/persistence/src/pg-interrupted-run.js";
 import { PgPersonalizationSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-personalization-settings.js";
 import { readRunAgentSnapshot } from "../../runtime-ts/packages/persistence/src/pg-run-agent-snapshot.js";
 import {
@@ -9110,6 +9112,122 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       await expect(reader.read({ fence, toolVersionIds: [versionId] })).rejects.toMatchObject({
         code: "EXTERNAL_TOOL_SNAPSHOT_INVALID",
       });
+    },
+  );
+
+  it.each(["unknown", "paired", "unused"])(
+    "接手 Run 时仅保留已消费且未配对的外部工具许可（%s）",
+    async (state) => {
+      const { worker, fence, issue, toolName, versionId } = await createExternalToolFixture(
+        `recover_${state}`,
+      );
+      const { scope } = fence;
+      const permit = await issue();
+      if (state !== "unused") {
+        await expect(
+          worker.consumeExternalEffectPermit({ fence, expectedAttemptVersion: 1, permit }),
+        ).resolves.toMatchObject({ outcome: "consumed" });
+      }
+      const recordResult = async (
+        owner: ExecutionFence,
+        version: number,
+        toolCallId: string,
+        outcome: "failed" | "succeeded",
+      ) => {
+        const key = `${toolCallId}/result`;
+        const command = {
+          schemaVersion: 1 as const,
+          idempotencyKey: key,
+          fence: owner,
+          expectedAttemptVersion: version,
+          nextAttemptStatus: "running" as const,
+          events: [],
+          outbox: [],
+          threadContextAppend: {
+            schemaVersion: 1 as const,
+            idempotencyKey: key,
+            entries: (["tool_call", "tool_result"] as const).map((kind) => {
+              const value =
+                kind === "tool_call"
+                  ? { name: toolName, arguments: {}, timestamp: 1 }
+                  : {
+                      name: toolName,
+                      text: encodeControlledToolReceipt(toolName, outcome),
+                      isError: outcome === "failed",
+                      timestamp: 2,
+                    };
+              return {
+                kind,
+                toolName,
+                toolCallId,
+                entryId: `${toolCallId}/${kind}`,
+                body: {
+                  storage: "inline" as const,
+                  value,
+                  sha256: digestCanonical(value),
+                  size: Buffer.byteLength(JSON.stringify(value)),
+                },
+              };
+            }),
+          },
+        };
+        expect(
+          await worker.mutate({ ...command, commandDigest: runtimeMutationDigest(command) }),
+        ).toMatchObject({ outcome: "applied" });
+      };
+      const takeOver = async () => {
+        await withTenantTransaction(migratorPool, scope, (client) =>
+          client.query(
+            `UPDATE run_claims SET acquired_at=clock_timestamp()-interval '2 seconds',
+              expires_at=clock_timestamp()-interval '1 second'
+              WHERE tenant_id=$1 AND run_id=$2 AND released_at IS NULL`,
+            [scope.tenantId, scope.runId],
+          ),
+        );
+        expect(await worker.recoverExpiredAttempt({ scope, decision: "abandon" })).toBe(
+          "recovered",
+        );
+        await withTenantTransaction(runtimePool, scope, (client) =>
+          reconcileInterruptedRunHeads(client, scope.tenantId, 32),
+        );
+        const result = await worker.claim({ scope, workerId: "recovery", leaseDurationMs: 30_000 });
+        if (result.outcome !== "claimed") throw new Error(`接手失败：${result.outcome}`);
+        expect(result.snapshot.recovery?.externalCalls).toEqual(
+          state === "unknown" ? [`${versionId}:${permit.argsDigest}`] : [],
+        );
+        return result.fence;
+      };
+      if (state === "paired") await recordResult(fence, 1, permit.callId, "succeeded");
+      const resumed = await takeOver();
+      if (state === "unknown") {
+        await recordResult(resumed, 0, "blocked-call", "failed");
+        const next = await takeOver();
+        const pause = {
+          schemaVersion: 1 as const,
+          idempotencyKey: "recovery/pause",
+          fence: next,
+          expectedAttemptVersion: 0,
+          pauseForFeaturePolicy: true as const,
+          nextRunStatus: "queued" as const,
+          nextAttemptStatus: "abandoned" as const,
+          nextStage: "finished" as const,
+          releaseFences: true,
+          events: [],
+          outbox: [],
+        };
+        expect(
+          await worker.mutate({ ...pause, commandDigest: runtimeMutationDigest(pause) }),
+        ).toMatchObject({ outcome: "applied" });
+        const resumedAfterPause = await worker.claim({
+          scope,
+          workerId: "resume",
+          leaseDurationMs: 30_000,
+        });
+        if (resumedAfterPause.outcome !== "claimed") throw new Error("暂停后未能重新领取");
+        expect(resumedAfterPause.snapshot.recovery?.externalCalls).toEqual([
+          `${versionId}:${permit.argsDigest}`,
+        ]);
+      }
     },
   );
 

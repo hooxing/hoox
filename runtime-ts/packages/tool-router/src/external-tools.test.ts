@@ -195,53 +195,77 @@ describe("外部工具运行骨架", () => {
       ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
     }
   });
-  it("私网开关仍拒绝链路本地和已知云元数据地址", async () => {
-    for (const address of ["169.254.1.2", "169.254.169.254", "100.100.100.200"]) {
-      await expect(
-        validateExternalHttpsTarget(`https://${address}`, { allowPrivate: true }),
-      ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
-    }
-    for (const address of ["fe80::1", "fd00:ec2::254"]) {
-      await expect(
-        validateExternalHttpsTarget(`https://[${address}]`, { allowPrivate: true }),
-      ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
-    }
+  it.each([
+    "127.0.0.1",
+    "::",
+    "::1",
+    "0:0:0:0:0:0:0:1",
+    "::ffff:127.0.0.1",
+    "::ffff:7f00:2",
+    "::127.0.0.1",
+    "169.254.1.2",
+    "fe80::1",
+    "febf::1",
+    "169.254.169.254",
+    "100.100.100.200",
+    "fd00:ec2::254",
+    "::ffff:169.254.169.254",
+    "::ffff:100.100.100.200",
+    "64:ff9b::7f00:1",
+    "64:ff9b::a9fe:a9fe",
+    "2002:7f00:1::",
+    "2002:a9fe:a9fe::",
+  ])("允许私网时仍拒绝受限地址 %s 及包含它的 DNS 答案", async (address) => {
+    const host = address.includes(":") ? `[${address}]` : address;
     await expect(
-      validateExternalHttpsTarget("https://100.100.100.200", { allowPrivate: true }),
+      validateExternalHttpsTarget(`https://${host}`, { allowPrivate: true }),
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
     await expect(
-      validateExternalHttpsTarget("https://metadata.example", {
+      validateExternalHttpsTarget("https://tools.example", {
         allowPrivate: true,
-        resolve: async () => ["169.254.169.254"],
+        resolve: async () => ["10.0.0.4", address],
       }),
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
   });
-  it("不确定外部写入的同一参数只提示一次，第二次显式调用照常重新授权", async () => {
+
+  it("允许私网时保留私网 IPv4 和 IPv6 ULA 服务", async () => {
+    const addresses = ["10.0.0.4", "fd00::1", "::ffff:192.168.1.2"];
+    await expect(
+      validateExternalHttpsTarget("https://tools.example", {
+        allowPrivate: true,
+        resolve: async () => addresses,
+      }),
+    ).resolves.toHaveProperty("addresses", addresses);
+  });
+  it("未确认的外部写入返回静态核实提示，仍允许只读核对", async () => {
     const invoke = vi.fn(async () => ({
       body: new TextEncoder().encode("ok"),
       contentType: "text/plain",
     }));
     const authorizeAndConsume = vi.fn(consumePermit);
-    const warnInterruptedExternalCall = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
-    const tool = createExternalToolAgentTool(
-      { ...toolVersion, sideEffect: "write" },
-      {
-        getCallContext: () => ({ tenantId: "test", runId: "test", threadId: "test" }),
-        persistStarted: async () => {},
-        recordReceipt: async () => {},
-        requireRecovery: async () => {},
-        authorizeAndConsume,
-        warnInterruptedExternalCall,
-        transport: { invoke },
-      },
-    );
+    const warnInterruptedExternalCall = vi.fn(() => true);
+    const ports = {
+      getCallContext: () => ({ tenantId: "test", runId: "test", threadId: "test" }),
+      persistStarted: async () => {},
+      recordReceipt: async () => {},
+      requireRecovery: async () => {},
+      authorizeAndConsume,
+      warnInterruptedExternalCall,
+      transport: { invoke },
+    };
+    const tool = createExternalToolAgentTool({ ...toolVersion, sideEffect: "write" }, ports);
     const first = await tool.execute("first", { value: "x" });
     expect(first.content).toEqual([
-      { type: "text", text: "此前相同的外部调用可能已执行，请先核实实际状态。" },
+      {
+        type: "text",
+        text: "上次写入的结果未知，本次任务不会再次发送这笔写入。请先用只读工具核实。若无法核实，请在最终回复中如实说明哪一笔需要用户到业务系统确认。请继续完成其余部分。",
+      },
     ]);
     expect(authorizeAndConsume).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
-    await tool.execute("second", { value: "x" });
+    const readOnly = createExternalToolAgentTool(toolVersion, ports);
+    await readOnly.execute("verify", { value: "x" });
+    expect(warnInterruptedExternalCall).toHaveBeenCalledOnce();
     expect(authorizeAndConsume).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledOnce();
   });

@@ -1,5 +1,6 @@
-import { sha256Digest } from "@hoox/domain";
+import { digestCanonical, normalizeExternalToolSchema, sha256Digest } from "@hoox/domain";
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
+import { createExternalToolAgentTool } from "@hoox/tool-router";
 import { describe, expect, it, vi } from "vitest";
 import type {
   AgentControlPersistencePort,
@@ -179,6 +180,92 @@ async function expectAuthorizationClosed(execution: ReturnType<typeof harness>):
   await expect(authorize(toolCall)).rejects.toThrow("EXTERNAL_EFFECT_NOT_AUTHORIZED");
   expect(execution.persistence.permits).toHaveLength(permitsBefore);
 }
+
+describe("接手后未确认的外部写入", () => {
+  const schema = normalizeExternalToolSchema({
+    type: "object",
+    properties: { id: { type: "string" }, note: { type: "string" } },
+    required: ["id", "note"],
+    additionalProperties: false,
+  });
+  const args = { id: "1", note: "原备注" };
+
+  it.each([
+    ["mcp", "write"],
+    ["mcp", "destructive"],
+    ["http", "write"],
+    ["http", "destructive"],
+  ] as const)("%s %s 主子会话交错与并发调用均按版本和规范参数拦截", async (source, sideEffect) => {
+    const execution = concurrentHarness();
+    execution.persistence.record(execution.scope).recovery = {
+      modelWasStarted: true,
+      continueHistory: false,
+      completedRound: false,
+      externalCalls: [`tv1:${digestCanonical(args)}`],
+    };
+    const running = execution.worker.execute(execution.scope);
+    try {
+      await execution.start();
+      const resolveAddresses = vi.fn(async () => ["8.8.8.8"]);
+      const authorizeAndConsume = vi.fn(async () => ({ permit: { toolVersionId: "tv1" } }));
+      const invoke = vi.fn(async () => ({ body: Buffer.from("ok"), contentType: "text/plain" }));
+      const recordReceipt = vi.fn(async () => {});
+      const createTool = (session: number) => {
+        const warnInterruptedExternalCall = execution.inputs[session]?.warnInterruptedExternalCall;
+        if (!warnInterruptedExternalCall) throw new Error("Session 缺少恢复检查");
+        return createExternalToolAgentTool(
+          {
+            toolVersionId: "tv1",
+            source,
+            ...(source === "mcp"
+              ? { modelToolName: "mcp__catalog__update", remoteToolName: "update" }
+              : { modelToolName: "http__update", httpMethod: "POST" }),
+            endpoint: "https://tools.example.invalid/update",
+            description: "更新记录",
+            inputSchema: schema.schema,
+            inputSchemaDigest: schema.digest,
+            timeoutMs: 1000,
+            maxResponseBytes: 1024,
+            sideEffect,
+            idempotent: false,
+            credentialRef: null,
+          },
+          {
+            warnInterruptedExternalCall,
+            resolveAddresses,
+            authorizeAndConsume,
+            transport: { invoke },
+            getCallContext: () => execution.scope,
+            persistStarted: async () => {},
+            recordReceipt,
+            requireRecovery: async () => {},
+          },
+        );
+      };
+      const root = createTool(0);
+      const child = createTool(1);
+      const blocked = [
+        await root.execute("a", args),
+        await child.execute("b", { note: args.note, id: args.id }),
+        await root.execute("c", args),
+        ...(await Promise.all([root.execute("d", args), child.execute("e", args)])),
+      ];
+      for (const result of blocked)
+        expect(result.details).toEqual({ error: "EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT" });
+      expect(recordReceipt).toHaveBeenCalledTimes(blocked.length);
+      expect(resolveAddresses).not.toHaveBeenCalled();
+      expect(authorizeAndConsume).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalled();
+      await root.execute("next", { ...args, id: "2" });
+      await child.execute("changed", { ...args, note: "不同备注" });
+      expect(invoke).toHaveBeenCalledTimes(2);
+    } finally {
+      execution.triggerUnknown.resolve(false);
+      execution.root.complete();
+      await within(running);
+    }
+  });
+});
 
 describe("外部工具 UNKNOWN 的根恢复交错", () => {
   it("流式持久化失败正等待子 Session abort 时，UNKNOWN 回调仍完成并持久化根恢复", async () => {

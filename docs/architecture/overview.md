@@ -91,7 +91,7 @@ sequenceDiagram
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
 - **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 将在途硬上限、PG 领取批量与租户维护并行度解耦，按恢复优先与租户轮转顺序、以每租户首轮公平预算加空闲额度借用（work-conserving）的方式并行领取不同 Tenant，后台维护并行度默认上限为 4。过期租约与待恢复的中断任务优先于普通新请求被重领；同一用户在该 Tenant 内有等待中的后台试跑时，其排队不足 10 分钟的评测排到试跑之后，空出的名额先给试跑；超过 10 分钟的评测按就绪时间排序，不会被连续试跑饿死；同 Tenant 的占槽事务仍串行复核 Thread 队首和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
 - **Run 事件流**：SSE 每页重新验证当前凭据和代表关系。Run 状态、最新 Attempt 与事件页在同一租户快照读取，并复核 Thread 归属和成员资格。空闲流由通知驱动，仅按有界抖动间隔兜底补读，事件以持久序号续传。
-- **PostgreSQL FORCE RLS 与最小权限角色**：业务底表全部启用 `FORCE RLS`；Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
+- **PostgreSQL 行级安全与最小权限角色**：带 `tenant_id` 的业务表启用 RLS，默认对表所有者也强制执行（`FORCE ROW LEVEL SECURITY`）。评测工具参数证据表 `evaluation_tool_argument_evidence` 仅启用 RLS，表所有者不受行策略约束。Runtime 对该表的读取限于当前租户的租户标识、执行尝试标识和参数字节数，写入须满足评测运行与调用的关联策略。后台通过受限视图读取评测投影、清理过期证据。Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。
 - **CLI 会话**：控制 API 使用部署配置生成后台授权链接，审批要求管理员浏览器会话。CLI 将审批签发的受限凭据按控制 API origin 保存，可独立于后台 Web 的域名或端口使用。新签发的 CLI 凭据由通过身份和作用域校验的审计记录计算 30 天空闲到期时间。续期沿用原凭据和授权范围，请求仍复核签发者的当前权限，过期或撤销后立即拒绝。[代理路由](../operations/production-readiness.md#cli-登录与代理)

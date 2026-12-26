@@ -195,26 +195,47 @@ describe("外部工具运行骨架", () => {
       ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
     }
   });
-  it("私网开关仍拒绝链路本地和已知云元数据地址", async () => {
-    for (const address of ["169.254.1.2", "169.254.169.254", "100.100.100.200"]) {
-      await expect(
-        validateExternalHttpsTarget(`https://${address}`, { allowPrivate: true }),
-      ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
-    }
-    for (const address of ["fe80::1", "fd00:ec2::254"]) {
-      await expect(
-        validateExternalHttpsTarget(`https://[${address}]`, { allowPrivate: true }),
-      ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
-    }
+  it.each([
+    "127.0.0.1",
+    "::",
+    "::1",
+    "0:0:0:0:0:0:0:1",
+    "::ffff:127.0.0.1",
+    "::ffff:7f00:2",
+    "::127.0.0.1",
+    "169.254.1.2",
+    "fe80::1",
+    "febf::1",
+    "169.254.169.254",
+    "100.100.100.200",
+    "fd00:ec2::254",
+    "::ffff:169.254.169.254",
+    "::ffff:100.100.100.200",
+    "64:ff9b::7f00:1",
+    "64:ff9b::a9fe:a9fe",
+    "2002:7f00:1::",
+    "2002:a9fe:a9fe::",
+  ])("允许私网时仍拒绝受限地址 %s 及包含它的 DNS 答案", async (address) => {
+    const host = address.includes(":") ? `[${address}]` : address;
     await expect(
-      validateExternalHttpsTarget("https://100.100.100.200", { allowPrivate: true }),
+      validateExternalHttpsTarget(`https://${host}`, { allowPrivate: true }),
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
     await expect(
-      validateExternalHttpsTarget("https://metadata.example", {
+      validateExternalHttpsTarget("https://tools.example", {
         allowPrivate: true,
-        resolve: async () => ["169.254.169.254"],
+        resolve: async () => ["10.0.0.4", address],
       }),
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
+  });
+
+  it("允许私网时保留私网 IPv4 和 IPv6 ULA 服务", async () => {
+    const addresses = ["10.0.0.4", "fd00::1", "::ffff:192.168.1.2"];
+    await expect(
+      validateExternalHttpsTarget("https://tools.example", {
+        allowPrivate: true,
+        resolve: async () => addresses,
+      }),
+    ).resolves.toHaveProperty("addresses", addresses);
   });
   it("未确认的外部写入返回静态核实提示，仍允许只读核对", async () => {
     const invoke = vi.fn(async () => ({

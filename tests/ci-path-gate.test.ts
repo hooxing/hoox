@@ -163,6 +163,15 @@ describe("CI 路径门禁分类器", () => {
     }
   });
 
+  it("单独修改 macOS 工作流时仍在 PR 中运行 macOS 专项", () => {
+    expect(classifyChangedPaths([".github/workflows/process-portability-macos.yml"])).toEqual({
+      quickstart: false,
+      macosProcess: true,
+      browser: false,
+      benchmarkSmoke: false,
+    });
+  });
+
   it("Benchmark 冒烟按工作区、Benchmark 与测试存储配置的变更触发", () => {
     for (const file of [
       "runtime-ts/managed-skills/example/SKILL.md",

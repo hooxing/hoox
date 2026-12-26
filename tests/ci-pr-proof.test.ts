@@ -83,9 +83,24 @@ describe("main 合并提交的 PR 检查证明", () => {
       pull: 42,
       tested,
       tree,
-      missing: { quickstart: false, browser: true, macos_process: true },
+      missing: { quickstart: false, browser: true },
     });
   });
+  it.each(["macOS", "macOS / 进程骨架（macos-latest）"])(
+    "PR 路径门禁跳过 %s 时仍可复用其他通过的检查",
+    async (name) => {
+      const d = data();
+      const jobs = [...d.jobs, { name, status: "completed", conclusion: "skipped" }];
+      d.responses["actions/runs/91/attempts/1/jobs?per_page=100"] = {
+        jobs,
+        total_count: jobs.length,
+      };
+      expect((await mainPushProof(env, d.get))?.missing).toEqual({
+        quickstart: false,
+        browser: true,
+      });
+    },
+  );
   const invalid: Array<[string, (d: ReturnType<typeof data>) => void]> = [
     [
       "代码树不同",

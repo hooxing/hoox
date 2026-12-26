@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { type HooxClient, HooxError, type RunStreamEvent } from "@hoox/sdk";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -937,5 +939,39 @@ describe("ChatWidget 交付物、流式分段、附件与错误提示", () => {
     } finally {
       act(() => handle.unmount());
     }
+  });
+
+  it("输入框禁掉拖拽手柄并随内容增高，禁用态发送按钮使用独立高对比样式类", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+    expect(css).toMatch(/\.hoox-chat-composer textarea\s*\{[^}]*resize:\s*none;/u);
+    expect(css).toMatch(/\.hoox-chat-composer textarea\s*\{[^}]*overflow-y:\s*auto;/u);
+    expect(css).toMatch(/\.hoox-chat \.hoox-chat-send-button:disabled\s*\{[^}]*opacity:\s*1;/u);
+
+    const host = mount(<ChatWidget client={{} as HooxClient} agentDefinitionId="agent_demo" />);
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea");
+    const sendButton = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!textarea || !sendButton) throw new Error("缺少输入框或发送按钮");
+
+    expect(sendButton.classList.contains("hoox-chat-send-button")).toBe(true);
+    expect(sendButton.disabled).toBe(true);
+
+    Object.defineProperty(textarea, "scrollHeight", { value: 120, configurable: true });
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    act(() => {
+      valueSetter?.call(textarea, "第一行\n第二行\n第三行");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(textarea.style.height).toBe("120px");
+    expect(sendButton.disabled).toBe(false);
+
+    act(() => {
+      valueSetter?.call(textarea, "");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(textarea.style.height).toBe("");
+    expect(sendButton.disabled).toBe(true);
   });
 });

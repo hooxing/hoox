@@ -99,6 +99,7 @@ describe("SDK 客户端工具", () => {
     });
     await expect(tools.stream(foreign, "thread_sdk", "run_sdk").next()).rejects.toMatchObject({
       code: "INVALID_STREAM",
+      message: expect.stringMatching(/payload\.runId/u),
     });
     const handler = vi.fn(() => "ok");
     const normal = new ClientTools().register("lookup", handler);
@@ -323,5 +324,32 @@ describe("SDK 客户端工具", () => {
       "attempt_sdk-0",
     );
     expect(fetcher.mock.calls.every(([url]) => String(url).includes("/runs/run_sdk/"))).toBe(true);
+  });
+
+  it("客户端工具调用字段非法时指明字段且不回显原始内容", async () => {
+    const secret = "SECRET_TOOL_ARG_7712";
+    const client = new HooxClient({
+      baseUrl: "https://api.example.invalid",
+      fetch: async () => ok({ accepted: true }),
+    });
+    const tools = new ClientTools().register("lookup", () => "ok");
+    const invalidPayloads: readonly [string, Record<string, unknown>, RegExp][] = [
+      ["缺少 toolName", { ...action(), toolName: "", secret }, /payload\.toolName/u],
+      ["非法 deadline", { ...action(), deadline: secret }, /payload\.deadline.*ISO/u],
+      ["非对象 arguments", { ...action(), arguments: [secret] }, /payload\.arguments.*JSON 对象/u],
+    ];
+    for (const [label, payload, pattern] of invalidPayloads) {
+      let caught: unknown;
+      try {
+        await tools.handle(client, payload as unknown as ClientToolAction);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, label).toMatchObject({
+        code: "INVALID_STREAM",
+        message: expect.stringMatching(pattern),
+      });
+      expect((caught as Error).message, label).not.toContain(secret);
+    }
   });
 });

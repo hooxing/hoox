@@ -18,6 +18,7 @@ import {
   threadId,
   transitionRun,
   userId,
+  type UserTurnRequestTime,
   type Workspace,
   type WorkspaceRevisionId,
   workspaceId,
@@ -91,6 +92,7 @@ interface FakeRecord {
   readonly input: string;
   readonly attachments: readonly UserInputAttachmentReference[];
   answer?: string;
+  requestTime?: UserTurnRequestTime;
   rolloutProjection: ControlledRolloutProjection;
   readonly agent?: RunAgentSnapshot | RunAgentStopCode;
   readonly skills?: RunSkillSnapshot;
@@ -161,6 +163,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
     readonly inputText: string;
     readonly attachments?: readonly UserInputAttachmentReference[];
     readonly bodyDigest: Sha256Digest;
+    readonly requestTime?: UserTurnRequestTime;
   }> = [];
 
   cancelRunExternally(scope: ExecutionScope): void {
@@ -200,6 +203,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       input: seed.input,
       attachments: seed.attachments ?? [],
       ...(seed.answer === undefined ? {} : { answer: seed.answer }),
+      ...(seed.requestTime === undefined ? {} : { requestTime: seed.requestTime }),
       rolloutProjection: seed.rolloutProjection,
       agent: seed.agent ?? fakeAgentSnapshot(),
       ...(seed.skills === undefined ? {} : { skills: seed.skills }),
@@ -279,6 +283,7 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
         input: record.input,
         ...(record.attachments.length === 0 ? {} : { attachments: record.attachments }),
         ...(record.answer === undefined ? {} : { answer: record.answer }),
+        ...(record.requestTime === undefined ? {} : { requestTime: record.requestTime }),
         rolloutProjection: record.rolloutProjection,
         ...(record.skills === undefined ? {} : { skills: record.skills }),
       },
@@ -784,12 +789,22 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       ...(command.threadSteer === undefined
         ? {}
         : {
-            threadSteer: {
-              receiptId: command.threadSteer.receiptId,
-              targetTurnId: command.threadSteer.targetTurnId,
-              appliedContextSequence: record.contextNextSequence,
-              bodyDigest: command.threadSteer.bodyDigest,
-            },
+            threadSteer: (() => {
+              const matchedSteer = this.pendingThreadSteers.find(
+                (candidate) =>
+                  scopeKey(candidate.scope) === scopeKey(command.fence.scope) &&
+                  candidate.receiptId === command.threadSteer?.receiptId,
+              );
+              return {
+                receiptId: command.threadSteer.receiptId,
+                targetTurnId: command.threadSteer.targetTurnId,
+                appliedContextSequence: record.contextNextSequence,
+                bodyDigest: command.threadSteer.bodyDigest,
+                ...(matchedSteer?.requestTime === undefined
+                  ? {}
+                  : { requestTime: matchedSteer.requestTime }),
+              };
+            })(),
           }),
       ...(command.threadSandboxTerminal === undefined
         ? {}
@@ -1466,6 +1481,7 @@ export interface FakeSeed {
   readonly input: string;
   readonly attachments?: readonly UserInputAttachmentReference[];
   readonly answer?: string;
+  readonly requestTime?: UserTurnRequestTime;
   readonly rolloutProjection: ControlledRolloutProjection;
   readonly agent?: RunAgentSnapshot | RunAgentStopCode;
   readonly skills?: RunSkillSnapshot;

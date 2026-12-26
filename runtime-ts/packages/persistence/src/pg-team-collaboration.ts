@@ -1,4 +1,4 @@
-import { digestCanonical } from "@hoox/domain";
+import { assertUserTurnRequestTime, digestCanonical } from "@hoox/domain";
 
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import {
@@ -675,10 +675,15 @@ export class PgThreadForkRepository implements ThreadForkPort {
           [input.scope.tenantId, input.childThreadId, input.messages.length + 1],
         );
         for (const [index, message] of input.messages.entries()) {
+          const requestTime =
+            message.role === "user" && message.requestTime !== undefined
+              ? assertUserTurnRequestTime(message.requestTime)
+              : undefined;
           const body = Object.freeze({
             text: message.text,
             source: FORK_SNAPSHOT_SOURCE,
             ...(message.milestones === undefined ? {} : { milestones: message.milestones }),
+            ...(requestTime === undefined ? {} : { requestTime }),
           });
           await client.query(
             `INSERT INTO thread_context_entries(

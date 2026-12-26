@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import {
   assertRunPersonalizationSnapshot,
+  assertUserTurnRequestTime,
+  buildUserTurnRequestTime,
   digestCanonical,
   isoTimestamp,
   type Run,
   resourceId,
   resourceVersionId,
   type Sha256Digest,
+  type UserTurnRequestTime,
   type Workspace,
   workspaceRevisionId,
 } from "@hoox/domain";
@@ -54,6 +57,7 @@ import {
   prepareExpiredThreadSandboxTermination,
 } from "./pg-interrupted-run.js";
 import { enqueueMemoryIngestion } from "./pg-memory-ingestion.js";
+import { DEFAULT_HISTORY_DIRECTORY_TIME_ZONE } from "./pg-personal-history.js";
 import { isRunAgentRevoked, readRunAgentSnapshot } from "./pg-run-agent-snapshot.js";
 import { RUN_EVENT_WAKE_CHANNEL, runEventWakeKey } from "./pg-run-event-wake.js";
 import { lockRunFeatureGate, runFeatureGateRejects } from "./pg-run-feature-policy.js";
@@ -1291,13 +1295,51 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           }
           // 分支快照在建任务时写入，不推进 head；首个 Run（含它的接手 Attempt）仍须读到。
           contextThroughSequence ??= await forkSnapshotCursor(client, input.scope);
+          const runOrigin: "normal" | "playground" | "evaluation" | "api" = row.run_origin;
+          const requestUser = await client.query<{ readonly user_id: string }>(
+            `SELECT user_id FROM run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
+            [input.scope.tenantId, input.scope.runId],
+          );
+          const requestedByUserId = String(
+            requestUser.rows[0]?.user_id ?? row.owner_user_id ?? row.thread_created_by_user_id,
+          );
+          let requestTime: UserTurnRequestTime | undefined;
+          if (resumedInput) {
+            const persistedTime = await client.query<{ readonly request_time: unknown }>(
+              `SELECT body_inline->'requestTime' AS request_time
+                 FROM thread_context_entries
+                WHERE tenant_id=$1 AND run_id=$2 AND kind='user_message'
+                  AND entry_id=attempt_id||'/user-message'
+                ORDER BY sequence DESC LIMIT 1`,
+              [input.scope.tenantId, input.scope.runId],
+            );
+            const rawRequestTime = persistedTime.rows[0]?.request_time;
+            if (rawRequestTime !== null && rawRequestTime !== undefined) {
+              requestTime = assertUserTurnRequestTime(rawRequestTime);
+            }
+          } else {
+            const resolvedTimeZone = await this.resolveUserTurnTimeZone(client, {
+              tenantId: input.scope.tenantId,
+              runId: input.scope.runId,
+              userId: requestedByUserId,
+              runOrigin,
+            });
+            requestTime = buildUserTurnRequestTime(
+              row.answer_text === null ? dbTimestamp(row.run_created_at) : databaseNow,
+              resolvedTimeZone,
+            );
+          }
           const userText = String(row.answer_text ?? row.input_text);
           const startedBody = {
             attemptId,
             runId: input.scope.runId,
             baseRevisionId: input.scope.baseRevisionId ?? null,
           };
-          const userBody = { role: "user", text: userText };
+          const userBody = {
+            role: "user",
+            text: userText,
+            ...(requestTime === undefined ? {} : { requestTime }),
+          };
           await appendThreadContext(
             client,
             { scope: input.scope, attemptId },
@@ -1356,7 +1398,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             input.scope.runId,
           );
           const agent = await readRunAgentSnapshot(client, input.scope);
-          const runOrigin: "normal" | "playground" | "evaluation" | "api" = row.run_origin;
           const playgroundMocks =
             runOrigin === "playground"
               ? ((
@@ -1375,10 +1416,6 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             featureGate?.tenantSkills,
             agent?.content.browserEnabled === true ? [BUILTIN_BROWSER_SKILL_NAME] : undefined,
           );
-          const requestUser = await client.query<{ readonly user_id: string }>(
-            `SELECT user_id FROM run_skill_snapshots WHERE tenant_id=$1 AND run_id=$2`,
-            [input.scope.tenantId, input.scope.runId],
-          );
           const fence: ExecutionFence = {
             scope: input.scope,
             runClaim: { token: claimToken, epoch: claimEpoch, expiresAt },
@@ -1393,14 +1430,13 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               playgroundMocks,
               tenantKind: row.tenant_kind === "personal" ? "personal" : "team",
               memorySubjectUserId: String(row.owner_user_id ?? row.thread_created_by_user_id),
-              requestedByUserId: String(
-                requestUser.rows[0]?.user_id ?? row.owner_user_id ?? row.thread_created_by_user_id,
-              ),
+              requestedByUserId,
               workspace: state.workspace,
               attempt: state.attempt,
               input: String(row.input_text),
               ...(attachments.length === 0 ? {} : { attachments }),
               ...(row.answer_text === null ? {} : { answer: String(row.answer_text) }),
+              ...(requestTime === undefined ? {} : { requestTime }),
               ...(finalReplyCode ? { finalReplyCode } : {}),
               ...(recovery ? { recovery } : {}),
               ...(inputSnapshot ? { inputSnapshot } : {}),
@@ -2652,6 +2688,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           readonly target_turn_id: string;
           readonly input_text: string;
           readonly body_digest: Sha256Digest;
+          readonly created_at: Date | string;
+          readonly steer_author_user_id: string | null;
         }
       | undefined;
     if (command.threadSteer !== undefined) {
@@ -2663,7 +2701,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         return { outcome: "conflict" };
       }
       const receipt = await client.query<NonNullable<typeof pendingSteer>>(
-        `SELECT receipt_id,target_turn_id,input_text,body_digest
+        `SELECT receipt_id,target_turn_id,input_text,body_digest,created_at,steer_author_user_id
            FROM thread_input_receipts
           WHERE tenant_id=$1 AND thread_id=$2 AND receipt_id=$3
             AND target_run_id=$4 AND target_turn_id=$5
@@ -2916,7 +2954,22 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     let threadContextReceipt: RuntimeMutationReceiptV1["threadContext"];
     let threadSteerReceipt: RuntimeMutationReceiptV1["threadSteer"];
     if (pendingSteer !== undefined && command.threadSteer !== undefined) {
-      const userBody = { role: "user", text: pendingSteer.input_text };
+      const steerTimeZone = await this.resolveUserTurnTimeZone(client, {
+        tenantId: command.fence.scope.tenantId,
+        ...(pendingSteer.steer_author_user_id === null
+          ? {}
+          : { userId: pendingSteer.steer_author_user_id }),
+        runOrigin: String(row.run_origin),
+      });
+      const steerRequestTime = buildUserTurnRequestTime(
+        dbTimestamp(pendingSteer.created_at),
+        steerTimeZone,
+      );
+      const userBody = {
+        role: "user",
+        text: pendingSteer.input_text,
+        requestTime: steerRequestTime,
+      };
       threadContextReceipt = await appendThreadContext(
         client,
         { scope: command.fence.scope, attemptId: String(row.attempt_id) },
@@ -2990,6 +3043,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         targetTurnId: pendingSteer.target_turn_id,
         appliedContextSequence: threadContextReceipt.firstSequence,
         bodyDigest: pendingSteer.body_digest,
+        requestTime: steerRequestTime,
       };
     } else if (command.threadContextAppend !== undefined) {
       threadContextReceipt = await appendThreadContext(
@@ -3596,6 +3650,53 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       payloadDigest,
       state: item.state,
     };
+  }
+
+  private async resolveUserTurnTimeZone(
+    client: PoolClient,
+    input: Readonly<{
+      tenantId: string;
+      runId?: string;
+      userId?: string;
+      runOrigin: string;
+    }>,
+  ): Promise<string> {
+    const fallback = this.options.historyDirectoryTimeZone ?? DEFAULT_HISTORY_DIRECTORY_TIME_ZONE;
+    if (input.runOrigin === "evaluation") return fallback;
+    let candidate: string | undefined;
+    if (input.runId !== undefined) {
+      const occurrence = await client.query<{ readonly timezone: string }>(
+        `SELECT revision.timezone
+           FROM scheduled_task_occurrences occurrence
+           JOIN scheduled_task_revisions revision
+             ON revision.tenant_id=occurrence.tenant_id
+            AND revision.task_id=occurrence.task_id
+            AND revision.revision=occurrence.task_revision
+          WHERE occurrence.tenant_id=$1 AND occurrence.run_id=$2
+          ORDER BY occurrence.scheduled_for DESC LIMIT 1`,
+        [input.tenantId, input.runId],
+      );
+      candidate = occurrence.rows[0]?.timezone;
+    }
+    if (candidate === undefined && input.userId !== undefined) {
+      const task = await client.query<{ readonly timezone: string }>(
+        `SELECT timezone
+           FROM scheduled_tasks
+          WHERE tenant_id=$1 AND owner_user_id=$2 AND status<>'deleted'
+          ORDER BY updated_at DESC, id DESC LIMIT 1`,
+        [input.tenantId, input.userId],
+      );
+      candidate = task.rows[0]?.timezone;
+    }
+    if (candidate !== undefined) {
+      try {
+        buildUserTurnRequestTime(new Date(0), candidate);
+        return candidate.trim();
+      } catch {
+        // 定时任务时区异常时回退部署默认时区，避免阻塞执行。
+      }
+    }
+    return fallback;
   }
 
   private async lockFenceState(

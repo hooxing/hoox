@@ -819,6 +819,7 @@ function fixture(
     readonly modelWireTraceListFailure?: Error | (() => Promise<never>);
     readonly modelWireTracePaginated?: boolean;
     readonly enableThreadContext?: boolean;
+    readonly threadContext?: ApiDependencies["threadContext"];
     readonly threadContextUserText?: string;
     readonly threadContextHasClientToolHistory?: boolean;
     readonly enableThreadContinuity?: boolean;
@@ -1005,39 +1006,41 @@ function fixture(
       ? {}
       : { teamRuntimeAccess: options.teamRuntimeAccess }),
     ...(options.threadForks === undefined ? {} : { threadForks: options.threadForks }),
-    ...(options.enableThreadContext === true
-      ? {
-          threadContext: {
-            listMessages: async ({ scope, threadId }) =>
-              scope.tenantId === "tenant_owner_a" && threadId === "thread_1"
-                ? {
-                    outcome: "found" as const,
-                    items: [
-                      {
-                        sequence: 1,
-                        runId: "run_1",
-                        role: "user" as const,
-                        text: options.threadContextUserText ?? "Run A",
-                        createdAt: baseTime,
-                      },
-                      {
-                        sequence: 2,
-                        runId: "run_1",
-                        role: "assistant" as const,
-                        text: "Run A 回复",
-                        phase: "final_answer" as const,
-                        createdAt: baseTime,
-                      },
-                    ],
-                    hasMore: false,
-                    ...(options.threadContextHasClientToolHistory === undefined
-                      ? {}
-                      : { hasClientToolHistory: options.threadContextHasClientToolHistory }),
-                  }
-                : { outcome: "not_found" as const },
-          },
-        }
-      : {}),
+    ...(options.threadContext !== undefined
+      ? { threadContext: options.threadContext }
+      : options.enableThreadContext === true
+        ? {
+            threadContext: {
+              listMessages: async ({ scope, threadId }) =>
+                scope.tenantId === "tenant_owner_a" && threadId === "thread_1"
+                  ? {
+                      outcome: "found" as const,
+                      items: [
+                        {
+                          sequence: 1,
+                          runId: "run_1",
+                          role: "user" as const,
+                          text: options.threadContextUserText ?? "Run A",
+                          createdAt: baseTime,
+                        },
+                        {
+                          sequence: 2,
+                          runId: "run_1",
+                          role: "assistant" as const,
+                          text: "Run A 回复",
+                          phase: "final_answer" as const,
+                          createdAt: baseTime,
+                        },
+                      ],
+                      hasMore: false,
+                      ...(options.threadContextHasClientToolHistory === undefined
+                        ? {}
+                        : { hasClientToolHistory: options.threadContextHasClientToolHistory }),
+                    }
+                  : { outcome: "not_found" as const },
+            },
+          }
+        : {}),
     ...(options.enableThreadContinuity === true
       ? {
           threadContinuity: {
@@ -3215,6 +3218,88 @@ describe("Fastify API 契约", () => {
     });
   });
 
+  it("分支对话复制原用户轮次的 requestTime，而公开上下文接口不泄漏时间块", async () => {
+    const originalTime = {
+      date: "2026-12-20",
+      weekday: "Sunday" as const,
+      timeZone: "America/Los_Angeles",
+    };
+    const seeded: Array<Parameters<NonNullable<ApiDependencies["threadForks"]>["seed"]>[0]> = [];
+    const seenIncludeFlags: Array<boolean | undefined> = [];
+    const { app } = fixture({
+      threadContext: {
+        listMessages: async ({ includeRequestTime }) => {
+          seenIncludeFlags.push(includeRequestTime);
+          return {
+            outcome: "found",
+            items: [
+              {
+                sequence: 1,
+                runId: "run_1",
+                role: "user",
+                text: "今天几号？",
+                ...(includeRequestTime ? { requestTime: originalTime } : {}),
+                createdAt: baseTime,
+              },
+              {
+                sequence: 2,
+                runId: "run_1",
+                role: "assistant",
+                text: "今天是 2026-12-20。",
+                createdAt: baseTime,
+              },
+            ],
+            hasMore: false,
+            hasClientToolHistory: false,
+          };
+        },
+      },
+      threadForks: {
+        seed: async (input) => {
+          seeded.push(input);
+          return "seeded";
+        },
+      },
+    });
+    openApps.push(app);
+    await app.inject({
+      method: "POST",
+      url: "/v1/threads",
+      headers: { authorization: "Bearer token-a", "idempotency-key": "fork-date-source" },
+      payload: { title: "日期对话" },
+    });
+    const publicContext = await app.inject({
+      method: "GET",
+      url: "/v1/threads/thread_1/context",
+      headers: { authorization: "Bearer token-a" },
+    });
+    expect(publicContext.statusCode).toBe(200);
+    expect(seenIncludeFlags[0]).toBeUndefined();
+    expect(publicContext.json().data.items[0]).toEqual({
+      sequence: 1,
+      runId: "run_1",
+      role: "user",
+      text: "今天几号？",
+      createdAt: baseTime,
+    });
+    expect(JSON.stringify(publicContext.json())).not.toContain("RUNTIME_REQUEST_TIME");
+
+    const forked = await app.inject({
+      method: "POST",
+      url: "/v1/threads/thread_1/forks",
+      headers: { authorization: "Bearer token-a", "idempotency-key": "fork-date-child" },
+      payload: {},
+    });
+    expect(forked.statusCode).toBe(200);
+    expect(seenIncludeFlags[1]).toBe(true);
+    expect(JSON.stringify(forked.json())).not.toContain("requestTime");
+    expect(seeded[0]?.messages[0]).toMatchObject({
+      role: "user",
+      text: "今天几号？",
+      requestTime: originalTime,
+    });
+  });
+
   it.each([
     { enabled: false, status: 403, code: "FEATURE_DISABLED" },
     { enabled: true, status: 500, code: "TRANSACTION_OUTCOME_UNKNOWN" },
@@ -4411,6 +4496,8 @@ describe("Fastify API 契约", () => {
     ]);
     expect(response.json().data.items[1]).toMatchObject({ phase: "final_answer" });
     expect(response.json().data.items[0].attachments).toBeUndefined();
+    expect(response.json().data.items[0]).not.toHaveProperty("requestTime");
+    expect(JSON.stringify(response.json().data.items)).not.toContain("RUNTIME_REQUEST_TIME");
     const crossTenant = await enabled.app.inject({
       method: "GET",
       url: "/v1/threads/thread_1/context",

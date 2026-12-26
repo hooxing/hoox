@@ -11790,4 +11790,173 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     expect(claimedTenants[0]?.recovered).toBe(true);
     expect(claimedTenants[1]?.recovered).toBeUndefined();
   });
+
+  it("用户轮次请求时间按定时任务时区持久化，对公开列表隐藏并在分支对话中保持原值", async () => {
+    const source = await serialQueueFixture(`request-time-source-${suffix}`);
+    const target = await serialQueueFixture(`request-time-fork-${suffix}`);
+    const taskRepo = new PgScheduledTaskRepository(runtime);
+    const mutation = {
+      action: "create",
+      sourceThreadId: source.thread.id,
+      targetThreadId: source.thread.id,
+      name: "美西早报",
+      instruction: "整理早报",
+      timezone: "America/Los_Angeles",
+      firstRunAt: "2099-12-27T17:00:00.000Z",
+    } as const;
+    await expect(
+      taskRepo.mutate({
+        scope: source.tenantScope,
+        commandId: `request-time-tz-${suffix}`,
+        requestDigest: digestCanonical(mutation),
+        mutation,
+      }),
+    ).resolves.toMatchObject({ outcome: "applied" });
+
+    const createdAt = isoTimestamp("2025-12-27T01:30:00.000Z");
+    const run = createRun({
+      id: runId(`request-time-run-${suffix}`),
+      thread: source.thread,
+      now: source.thread.createdAt,
+    });
+    await expect(
+      runDispatchCreation.createQueuedRun({
+        scope: source.tenantScope,
+        thread: source.thread,
+        run,
+        inputText: "今天几号？",
+        idempotency: {
+          key: `request-time-run-${suffix}`,
+          requestHash: requestDigest(`request-time-run-${suffix}`),
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+    await withTransaction(admin, async (client) => {
+      await client.query(`UPDATE "${schema}".runs SET created_at=$3 WHERE tenant_id=$1 AND id=$2`, [
+        source.tenant.id,
+        run.id,
+        createdAt,
+      ]);
+    });
+
+    const scope: ExecutionScope = {
+      tenantId: source.tenant.id,
+      threadId: source.thread.id,
+      runId: run.id,
+      rootRunId: run.id,
+      workspaceId: source.workspace.id,
+    };
+    const claimed = await new PgExecutionPersistence(runtime, {
+      historyDirectoryTimeZone: "Asia/Shanghai",
+    }).claim({
+      scope,
+      workerId: `worker-request-time-${suffix}`,
+      leaseDurationMs: 30_000,
+    });
+    expect(claimed.outcome).toBe("claimed");
+    if (claimed.outcome !== "claimed") return;
+    expect(claimed.snapshot.requestTime).toEqual({
+      date: "2025-12-26",
+      weekday: "Friday",
+      timeZone: "America/Los_Angeles",
+    });
+
+    const blobs = {} as BlobStore;
+    const reader = new PgThreadContextReadRepository(runtime, blobs);
+    const publicMessages = await reader.listMessages({
+      scope: source.tenantScope,
+      threadId: source.thread.id,
+      after: 0,
+      limit: 20,
+    });
+    expect(publicMessages.outcome).toBe("found");
+    if (publicMessages.outcome !== "found") return;
+    const firstPublicMessage = publicMessages.items[0];
+    expect(firstPublicMessage).toMatchObject({ role: "user", text: "今天几号？" });
+    expect(firstPublicMessage && "requestTime" in firstPublicMessage).toBe(false);
+
+    const forkSource = await reader.listMessages({
+      scope: source.tenantScope,
+      threadId: source.thread.id,
+      after: 0,
+      limit: 20,
+      includeRequestTime: true,
+    });
+    expect(forkSource.outcome).toBe("found");
+    if (forkSource.outcome !== "found") return;
+    await expect(
+      new PgThreadForkRepository(runtime).seed({
+        scope: target.tenantScope,
+        childThreadId: target.thread.id,
+        sourceTenantId: source.tenant.id,
+        sourceThreadId: source.thread.id,
+        kind: "branch",
+        hasClientToolHistory: false,
+        messages: forkSource.items
+          .filter(
+            (item): item is typeof item & { role: "user" | "assistant" } => item.role !== "runtime",
+          )
+          .map((item) => ({
+            role: item.role,
+            text: item.text,
+            createdAt: item.createdAt,
+            ...(item.requestTime === undefined ? {} : { requestTime: item.requestTime }),
+          })),
+      }),
+    ).resolves.toBe("seeded");
+
+    const forkRun = createRun({
+      id: runId(`request-time-fork-run-${suffix}`),
+      thread: target.thread,
+      now: target.thread.createdAt,
+    });
+    await expect(
+      runDispatchCreation.createQueuedRun({
+        scope: target.tenantScope,
+        thread: target.thread,
+        run: forkRun,
+        inputText: "明天几号？",
+        idempotency: {
+          key: `request-time-fork-run-${suffix}`,
+          requestHash: requestDigest(`request-time-fork-run-${suffix}`),
+        },
+      }),
+    ).resolves.toMatchObject({ outcome: "created" });
+    const forkScope: ExecutionScope = {
+      tenantId: target.tenant.id,
+      threadId: target.thread.id,
+      runId: forkRun.id,
+      rootRunId: forkRun.id,
+      workspaceId: target.workspace.id,
+    };
+    const claimedFork = await new PgExecutionPersistence(runtime, {
+      historyDirectoryTimeZone: "Asia/Shanghai",
+    }).claim({
+      scope: forkScope,
+      workerId: `worker-request-time-fork-${suffix}`,
+      leaseDurationMs: 30_000,
+    });
+    expect(claimedFork.outcome).toBe("claimed");
+    if (claimedFork.outcome !== "claimed") return;
+    const historyRead = await new PgThreadContextHistoryRepository(
+      runtime,
+      blobs,
+    ).readActiveHistory({
+      scope: forkScope,
+      attemptId: claimedFork.snapshot.attempt.attemptId,
+      throughSequence: claimedFork.snapshot.contextThroughSequence ?? 0,
+      compatibilityDigest: sha256Digest("0".repeat(64)),
+    });
+    expect(historyRead.outcome).toBe("ready");
+    if (historyRead.outcome !== "ready") return;
+    expect(historyRead.history.messages[0]).toMatchObject({
+      role: "user",
+      text: "今天几号？",
+      requestTime: {
+        date: "2025-12-26",
+        weekday: "Friday",
+        timeZone: "America/Los_Angeles",
+      },
+    });
+  });
 });

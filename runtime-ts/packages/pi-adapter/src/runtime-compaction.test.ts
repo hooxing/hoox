@@ -242,4 +242,77 @@ describe("Runtime compaction 纯策略", () => {
       built.tokensAfter,
     );
   });
+
+  it("压缩后保留的历史用户消息维持原发送日期与时区，不刷新为压缩时间", () => {
+    const oldTime = {
+      date: "2026-12-20",
+      weekday: "Sunday" as const,
+      timeZone: "America/New_York",
+    };
+    const recentTime = {
+      date: "2026-12-22",
+      weekday: "Tuesday" as const,
+      timeZone: "America/New_York",
+    };
+    const source = history([
+      {
+        sequence: 1,
+        role: "user",
+        text: "旧任务".repeat(120),
+        requestTime: oldTime,
+        timestamp: Date.parse("2026-12-20T15:00:00Z"),
+      },
+      {
+        sequence: 2,
+        role: "assistant",
+        content: [{ type: "text", text: "已完成旧任务" }],
+        api: "openai-completions",
+        provider: "test",
+        model: "m",
+        stopReason: "stop",
+        timestamp: Date.parse("2026-12-20T15:01:00Z"),
+      },
+      {
+        sequence: 3,
+        role: "user",
+        text: "核对周二截止日期",
+        requestTime: recentTime,
+        timestamp: Date.parse("2026-12-22T15:00:00Z"),
+      },
+    ]);
+    const buildPolicy = {
+      schemaVersion: 1 as const,
+      softLimitTokens: 3_000,
+      targetTokens: 2_000,
+      recentUserTokens: 1,
+    };
+    const decision = decideRuntimeCompaction(
+      source,
+      { ...buildPolicy, softLimitTokens: 10, targetTokens: 9 },
+      tokenizer,
+    );
+    expect(decision.outcome).toBe("compact");
+    if (decision.outcome !== "compact") return;
+    // 传给压缩模型的旧轮次也保留原日期事实。
+    expect(serializeRuntimeCompactionSource(decision.source)).toContain("2026-12-20");
+    expect(serializeRuntimeCompactionSource(decision.source)).toContain("America/New_York");
+    const built = buildRuntimeCompactionReplacement({
+      previousHistory: source,
+      source: decision.source,
+      checkpointId: "checkpoint-date",
+      summary: "旧任务摘要",
+      timestamp: Date.parse("2026-12-26T15:00:00Z"),
+      policy: buildPolicy,
+      tokenizer,
+    });
+    expect(built.outcome).toBe("ready");
+    if (built.outcome !== "ready") return;
+    expect(built.history.messages[1]).toEqual({
+      sequence: 3,
+      role: "user",
+      text: "核对周二截止日期",
+      requestTime: recentTime,
+      timestamp: Date.parse("2026-12-22T15:00:00Z"),
+    });
+  });
 });

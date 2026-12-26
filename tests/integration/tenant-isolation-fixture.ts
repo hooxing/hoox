@@ -26,6 +26,7 @@ import { PgCoreRepositories } from "../../runtime-ts/packages/persistence/src/pg
 import { PgTeamCollaborationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-collaboration.js";
 import { PgTeamLinkInvitationRepository } from "../../runtime-ts/packages/persistence/src/pg-team-link-invitations.js";
 import { PgUserAppFeatureSettingsRepository } from "../../runtime-ts/packages/persistence/src/pg-user-app-features.js";
+import type { TenantScope } from "../../runtime-ts/packages/persistence/src/ports.js";
 import {
   createPostgresPool,
   type Pool,
@@ -119,6 +120,26 @@ export async function seedIsolationTenants(database: IsolationDatabase) {
   const teams = new PgTeamCollaborationRepository(database.team);
   const invitations = new PgTeamLinkInvitationRepository(database.team);
 
+  async function createConversation(scope: TenantScope, label: string) {
+    const bundle = await core.tenants.get(scope);
+    if (!bundle) throw new Error("缺少对话夹具的有效成员关系");
+    const now = currentTime();
+    const thread = createThread({
+      ...bundle,
+      id: threadId(`thread_${label}`),
+      title: `对话 ${label}`,
+      now,
+    });
+    const run = createRun({ id: runId(`run_${label}`), thread, now });
+    const workspace = createWorkspace({ id: workspaceId(`workspace_${label}`), thread, now });
+    await expect(core.threads.create(scope, thread)).resolves.toMatchObject({ outcome: "created" });
+    await expect(core.runs.create(scope, run)).resolves.toMatchObject({ outcome: "created" });
+    await expect(core.workspaces.create(scope, workspace)).resolves.toMatchObject({
+      outcome: "created",
+    });
+    return { thread, run, workspace };
+  }
+
   async function createActor(label: string) {
     const now = currentTime();
     const user = createUser(userId(`user_${label}`), now);
@@ -206,24 +227,6 @@ export async function seedIsolationTenants(database: IsolationDatabase) {
     });
 
     const now = currentTime();
-    const thread = createThread({
-      id: threadId(`thread_${label}`),
-      tenant: owner.personal.tenant,
-      user: owner.user,
-      membership: owner.personal.ownerMembership,
-      title: `对话 ${label}`,
-      now,
-    });
-    const run = createRun({ id: runId(`run_${label}`), thread, now });
-    const workspace = createWorkspace({ id: workspaceId(`workspace_${label}`), thread, now });
-    await expect(core.threads.create(owner.scope, thread)).resolves.toMatchObject({
-      outcome: "created",
-    });
-    await expect(core.runs.create(owner.scope, run)).resolves.toMatchObject({ outcome: "created" });
-    await expect(core.workspaces.create(owner.scope, workspace)).resolves.toMatchObject({
-      outcome: "created",
-    });
-
     const key = createApiKeyToken();
     const apiKey = await new PgApiKeyRepository(database.admin).create({
       scope: owner.scope,
@@ -234,6 +237,12 @@ export async function seedIsolationTenants(database: IsolationDatabase) {
       scopes: ["threads:read", "runs:read", "end-users:represent"].map(apiKeyScope),
       now,
     });
+    const apiKeys = new PgApiKeyRepository(database.runtime);
+    const principal = await apiKeys.authenticateKey({ token: key, now });
+    if (!principal) throw new Error("缺少已生效的 API Key 夹具");
+    const externalId = "Fixture:EndUser";
+    const mapped = await apiKeys.mapEndUser({ principal, externalId, now });
+    if (!mapped || mapped === "disabled") throw new Error("未能造出终端用户夹具");
     return {
       owner,
       admin,
@@ -241,9 +250,13 @@ export async function seedIsolationTenants(database: IsolationDatabase) {
       removed,
       teamId,
       teamScope,
-      thread,
-      run,
-      workspace,
+      ...(await createConversation(owner.scope, label)),
+      teamConversation: await createConversation(teamScope, `team_${label}`),
+      endUser: {
+        externalId,
+        ...mapped,
+        ...(await createConversation(mapped, `end_user_${label}`)),
+      },
       key,
       apiKey,
     };

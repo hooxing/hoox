@@ -1,10 +1,11 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { runId, threadId, workspaceId } from "@hoox/domain";
+import { randomBytes, randomUUID } from "node:crypto";
+import { apiKeyScope, digestCanonical, runId, threadId, workspaceId } from "@hoox/domain";
 import { SkillCenterService } from "@hoox/skill";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
 import { createThreadCursorCodec } from "../../runtime-ts/apps/api/src/cursor.js";
 import { createLocalAccountAuthService } from "../../runtime-ts/apps/api/src/local-account-auth.js";
+import { createApiKeyToken, hashApiKey } from "../../runtime-ts/packages/identity/src/api-key.js";
 import { PgApiKeyRepository } from "../../runtime-ts/packages/persistence/src/pg-api-keys.js";
 import {
   PgArchiveThreadCommand,
@@ -84,7 +85,7 @@ afterAll(async () => {
 });
 
 type Side = typeof tenants.a;
-type Actor = Pick<Side["owner"], "authorization">;
+type Actor = Pick<Side["owner"], "authorization"> & { endUser?: string };
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 function request(actor: Actor, method: Method, url: string, payload?: object, tenantId?: string) {
@@ -93,6 +94,7 @@ function request(actor: Actor, method: Method, url: string, payload?: object, te
     url,
     headers: {
       authorization: actor.authorization,
+      ...(actor.endUser === undefined ? {} : { "hoox-end-user": actor.endUser }),
       "idempotency-key": randomUUID(),
       ...(tenantId === undefined ? {} : { "x-tenant-id": tenantId }),
     },
@@ -135,14 +137,14 @@ type SnapshotTable =
   | "tenant_skill_installation_audits";
 
 async function snapshot(tables: readonly SnapshotTable[]) {
-  const hash = createHash("sha256");
+  const snapshotRows: string[][] = [];
   for (const table of tables) {
     const { rows } = await database.admin.query<{ value: string }>(
       `SELECT to_jsonb(row)::text AS value FROM ${table} AS row ORDER BY value`,
     );
-    hash.update(JSON.stringify(rows));
+    snapshotRows.push(rows.map(({ value }) => value));
   }
-  return hash.digest("hex");
+  return digestCanonical(snapshotRows);
 }
 
 async function rejectWithoutChanges(
@@ -511,15 +513,61 @@ describe("HTTP 租户隔离 / PostgreSQL", () => {
 
   it("API Key 仅可读取本空间的对话，吊销在下一次请求生效", async () => {
     const { a, b } = tenants;
-    const credential = (side: Side) => ({ authorization: `Bearer ${side.key}` });
-    const url = (side: Side) => `/v1/threads/${side.thread.id}`;
-    expect(success(await request(credential(a), "GET", url(a)))).toMatchObject({ id: a.thread.id });
-    expect(success(await request(credential(b), "GET", url(b)))).toMatchObject({ id: b.thread.id });
-    denied(await request(credential(b), "GET", url(a)));
     const keyRepo = new PgApiKeyRepository(database.admin);
-    await expect(keyRepo.revoke(a.owner.scope, a.apiKey.id, currentTime())).resolves.toMatchObject({
-      id: a.apiKey.id,
+    const revocableKey = createApiKeyToken();
+    const revokeTarget = await keyRepo.create({
+      scope: a.owner.scope,
+      createdBy: a.owner.user.id,
+      keyHash: hashApiKey(revocableKey),
+      prefix: revocableKey.slice(0, 12),
+      name: "撤销夹具",
+      scopes: [apiKeyScope("threads:read")],
+      now: currentTime(),
     });
-    denied(await request(credential(a), "GET", url(a)), 401);
+    const credential = (key: string) => ({ authorization: `Bearer ${key}` });
+    const url = (side: Side) => `/v1/threads/${side.thread.id}`;
+    expect(success(await request(credential(revocableKey), "GET", url(a)))).toMatchObject({
+      id: a.thread.id,
+    });
+    expect(success(await request(credential(b.key), "GET", url(b)))).toMatchObject({
+      id: b.thread.id,
+    });
+    denied(await request(credential(b.key), "GET", url(a)));
+    await expect(
+      keyRepo.revoke(a.owner.scope, revokeTarget.id, currentTime()),
+    ).resolves.toMatchObject({ id: revokeTarget.id });
+    denied(await request(credential(revocableKey), "GET", url(a)), 401);
+  });
+
+  it("团队和同名 API 终端用户的对话及运行各自隔离", async () => {
+    const { a, b } = tenants;
+    function represented(side: Side) {
+      return { authorization: `Bearer ${side.key}`, endUser: side.endUser.externalId };
+    }
+    for (const [side, other] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      for (const [actor, scope, conversation, outsider, otherScope] of [
+        [side.owner, side.teamId, side.teamConversation, other.owner, other.teamId],
+        [represented(side), undefined, side.endUser, represented(other), undefined],
+      ] as const) {
+        const list = success<{ items: { id: string }[] }>(
+          await request(actor, "GET", "/v1/threads", undefined, scope),
+        );
+        expect(list.items.map(({ id }) => id)).toEqual([conversation.thread.id]);
+        const path = `/v1/threads/${conversation.thread.id}`;
+        const runs = success<{ items: { id: string }[] }>(
+          await request(actor, "GET", `${path}/runs`, undefined, scope),
+        );
+        expect(runs.items.map(({ id }) => id)).toEqual([conversation.run.id]);
+        const runPath = `${path}/runs/${conversation.run.id}`;
+        expect(success(await request(actor, "GET", runPath, undefined, scope))).toMatchObject({
+          id: conversation.run.id,
+        });
+        denied(await request(outsider, "GET", `${path}/runs`, undefined, otherScope));
+        denied(await request(outsider, "GET", runPath, undefined, otherScope));
+      }
+    }
   });
 });

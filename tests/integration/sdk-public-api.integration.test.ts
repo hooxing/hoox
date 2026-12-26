@@ -58,6 +58,7 @@ import { readUserAppFeatures } from "../../runtime-ts/packages/persistence/src/p
 import {
   createPostgresPool,
   type Pool,
+  withTenantTransaction,
   withTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { PgRunExperienceReadRepository } from "../../runtime-ts/packages/persistence/src/runtime.js";
@@ -522,7 +523,7 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
       );
       const url = `/v1/resource-filesystem/${id}/${version}/${name}`;
       const token = filesystemCapabilities.issueHostVolume({ tenantId: tenantId(thread.tenantId) });
-      return { bytes, id, url, token };
+      return { bytes, id, url, token, tenantId: thread.tenantId };
     }
     const a = await upload(apiKey, "a.txt");
     const b = await upload(otherTenantKey, "b.txt");
@@ -557,6 +558,42 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
       expect(options.headers.get("allow")).toContain("PROPFIND");
       expect((await call(apiKey, "OPTIONS", path)).status).toBe(401);
     }
+
+    const fileTables = [
+      "blob_commits",
+      "blob_incarnations",
+      "blob_lifecycles",
+      "blob_references",
+      "resource_versions",
+      "resources",
+      "thread_attachment_uploads",
+    ] as const;
+    for (const table of fileTables) {
+      const read = `SELECT tenant_id FROM ${table} WHERE tenant_id=$1`;
+      const own = await withTenantTransaction(runtime, { tenantId: a.tenantId }, (client) =>
+        client.query(read, [a.tenantId]),
+      );
+      expect(own.rowCount, table).toBeGreaterThan(0);
+      await withTenantTransaction(runtime, { tenantId: b.tenantId }, async (client) => {
+        expect((await client.query(read, [b.tenantId])).rowCount, table).toBeGreaterThan(0);
+        expect((await client.query(read, [a.tenantId])).rowCount, table).toBe(0);
+      });
+    }
+    const readResource = () =>
+      admin.query(
+        "SELECT visibility,latest_version_id,updated_at FROM resources WHERE tenant_id=$1 AND id=$2",
+        [a.tenantId, a.id],
+      );
+    const before = (await readResource()).rows;
+    expect(before).toMatchObject([{ visibility: "searchable" }]);
+    const deniedUpdate = await withTenantTransaction(runtime, { tenantId: b.tenantId }, (client) =>
+      client.query(
+        "UPDATE resources SET updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2",
+        [a.tenantId, a.id],
+      ),
+    );
+    expect(deniedUpdate.rowCount).toBe(0);
+    expect((await readResource()).rows).toEqual(before);
   });
 
   it("Web 读取真实独立公开开关和绑定，并按实际分页、SSE 信封消费事件", async () => {

@@ -289,9 +289,10 @@ it("控制角色经过后台授权可跨空间读取运行目录", async () => {
       );
       return rows;
     });
-  await expect(read(platformAdmin.user.id)).resolves.toEqual([
-    { tenant_id: a.owner.scope.tenantId, run_id: a.run.id },
-    { tenant_id: b.owner.scope.tenantId, run_id: b.run.id },
-  ]);
+  const all = [a, b]
+    .flatMap((side) => [side.run, side.teamConversation.run, side.endUser.run])
+    .map((run) => ({ tenant_id: run.tenantId, run_id: run.id }))
+    .sort((left, right) => left.tenant_id.localeCompare(right.tenant_id));
+  await expect(read(platformAdmin.user.id)).resolves.toEqual(all);
   await expect(read(b.owner.user.id)).resolves.toEqual([]);
 });

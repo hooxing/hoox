@@ -89,9 +89,6 @@
         "API DELETE /v1/threads/:threadId/runs/:runId",
         "API DELETE /v1/threads/:threadId/runs/:runId/feedback",
         "API GET /v1/agents",
-        "API GET /v1/threads",
-        "API GET /v1/threads/:threadId/runs",
-        "API GET /v1/threads/:threadId/runs/:runId",
         "API GET /v1/threads/:threadId/runs/:runId/feedback",
         "API POST /v1/threads",
         "API PUT /v1/threads/:threadId/runs/:runId/feedback"
@@ -177,6 +174,11 @@
         "API POST /v1/auth/login",
         "API POST /v1/auth/logout",
         "API GET /v1/auth/me"
+      ],
+      "团队和同名 API 终端用户的对话及运行各自隔离": [
+        "API GET /v1/threads",
+        "API GET /v1/threads/:threadId/runs",
+        "API GET /v1/threads/:threadId/runs/:runId"
       ]
     },
     "runtime-ts/apps/api/src/routes/team-invitations.test.ts": {
@@ -243,8 +245,6 @@
         "Admin POST /v1/admin/skill-submissions/:submissionId/submit"
       ],
       "CLI 可请求上线发布，后台会话才能确认或变更归属": [
-        "Admin POST /v1/admin/control/agent-definitions/:definitionId/cli-publications/:requestId",
-        "Admin POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/publish",
         "Admin PUT /v1/admin/control/agent-definitions/:definitionId/cli-ownership"
       ],
       "%s不能调用": ["Admin POST /v1/admin/control/cli-login/revoke"],
@@ -404,17 +404,6 @@
       "运行筛查的人工复核校验运行归属及后台角色": [
         "Admin PATCH /v1/admin/control/run-screenings/:tenantId/runs/:runId"
       ],
-      "评测集、用例和批次仅对所属工作流凭据可见": [
-        "Admin GET /v1/admin/control/evaluation-suites",
-        "Admin POST /v1/admin/control/evaluation-suites",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/cases",
-        "Admin PATCH /v1/admin/control/evaluation-suites/:suiteId/cases",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/cases/export",
-        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batch-preview",
-        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches",
-        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batches"
-      ],
       "只有 Agent 配置读取权限的 CLI 凭据无法读取运行，撤销后也不能读取权限状态": [
         "Admin GET /v1/admin/control/agent-access"
       ],
@@ -439,6 +428,28 @@
         "Admin POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/decline",
         "Admin POST /v1/admin/control/agent-definitions/:definitionId/restore",
         "Admin GET /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId"
+      ],
+      "评测集、用例和批次仅对所属工作流凭据可见": [
+        "Admin GET /v1/admin/control/evaluation-suites",
+        "Admin POST /v1/admin/control/evaluation-suites",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/cases",
+        "Admin PATCH /v1/admin/control/evaluation-suites/:suiteId/cases",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/cases/export",
+        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batch-preview",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches",
+        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batches",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/trajectory"
+      ],
+      "评测导入校验源运行所属空间和内容权限": [
+        "Admin GET /v1/admin/control/evaluations/reviewer-models",
+        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/import-case"
+      ],
+      "用户端绑定预览和 CLI 发布待办按所属工作区授权": [
+        "Admin POST /v1/admin/control/user-app/cli-binding/:definitionId",
+        "Admin GET /v1/admin/control/agent-definitions/:definitionId/cli-publications/:requestId",
+        "Admin POST /v1/admin/control/agent-definitions/:definitionId/cli-publications/:requestId",
+        "Admin POST /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId/publish"
       ]
     }
   },
@@ -451,15 +462,6 @@
       "API PUT /api/auth/*",
       "API QUERY /api/auth/*",
       "API TRACE /api/auth/*"
-    ],
-    "定义与发布沿用 admin-access-token-isolation 和 postgres-cli 的配置流程回归": [
-      "Admin GET /v1/admin/control/agent-definitions/:definitionId/cli-publications/:requestId",
-      "Admin POST /v1/admin/control/user-app/cli-binding/:definitionId"
-    ],
-    "评测沿用 postgres-core 与 postgres-evaluation-thread-import 的套件和批次回归": [
-      "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/trajectory",
-      "Admin GET /v1/admin/control/evaluations/reviewer-models",
-      "Admin POST /v1/admin/control/evaluation-suites/:suiteId/import-case"
     ],
     "模型与记忆供应商沿用 Admin 应用的配置流程回归": [
       "Admin GET /v1/admin/control/memory-providers",

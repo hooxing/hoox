@@ -10,8 +10,8 @@ import {
 } from "@hoox/domain";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
-  createAdminControlApiApp,
   type AdminControlApiDependencies,
+  createAdminControlApiApp,
 } from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { createAdminAccessTokenAuthResolver } from "../../runtime-ts/apps/admin-control-api/src/session-auth.js";
 import {
@@ -109,6 +109,7 @@ beforeAll(async () => {
       new PgRunTrajectoryStore(control, {} as never, undefined),
     ),
     runScreening: screening,
+    userApp: new PgUserAppRepository(control),
     accessTokens,
     identity: {} as AdminControlApiDependencies["identity"],
     modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
@@ -257,13 +258,23 @@ async function createUserAppRun(workspaceAccess: Workspace) {
   );
   expect(snapshot.rows).toEqual([{ definition_id: definitionId }]);
 
+  const cli = await addDelegation(workspaceAccess, "user-app-runs:read");
+  return { side: { ...side, thread, run, workspace }, attemptId, ...cli };
+}
+
+async function addDelegation(
+  { side }: Workspace,
+  permission: "user-app-runs:read" | "user-app:write",
+) {
+  const { owner } = side;
+  const { tenantId } = owner.scope;
   const token = `hoox_at_${randomBytes(32).toString("base64url")}`;
   const proof = createHash("sha256").update(token).digest("hex");
   const cliLogin = "/v1/admin/control/cli-login";
   const anonymous = { authorization: "" };
   const { code } = data<{ code: string }>(
     await request(anonymous, "POST", `${cliLogin}/start`, {
-      name: "用户端运行授权",
+      name: "用户端委托",
       proofHash: proof,
     }),
   );
@@ -273,7 +284,7 @@ async function createUserAppRun(workspaceAccess: Workspace) {
   denied(await request(side.member, "POST", `${cliLogin}/inspect`, { code }), 403);
   const forbiddenScope =
     side === tenants.a ? tenants.b.owner.scope.tenantId : tenants.a.owner.scope.tenantId;
-  const grant = { code, writeAccess: true, delegatedScopes: ["user-app-runs:read"] };
+  const grant = { code, writeAccess: true, delegatedScopes: [permission] };
   denied(
     await request(owner, "POST", `${cliLogin}/approve`, { ...grant, workspaceId: forbiddenScope }),
     404,
@@ -288,7 +299,7 @@ async function createUserAppRun(workspaceAccess: Workspace) {
   expect(data(await request(anonymous, "POST", `${cliLogin}/redeem`, { token }))).toMatchObject({
     status: "authorized",
   });
-  return { side: { ...side, thread, run, workspace }, attemptId, authorization: `Bearer ${token}` };
+  return { authorization: `Bearer ${token}` };
 }
 
 it("后台运行列表按工作流凭据绑定的空间过滤", async () => {
@@ -306,7 +317,12 @@ it("后台运行列表按工作流凭据绑定的空间过滤", async () => {
   const all = data<{ items: { runId: string }[] }>(
     await request(tenants.platformAdmin, "POST", runBase, {}),
   );
-  expect(all.items.map(({ runId }) => runId).sort()).toEqual([a.side.run.id, b.side.run.id].sort());
+  const allRuns = [a.side, b.side].flatMap((side) => [
+    side.run.id,
+    side.teamConversation.run.id,
+    side.endUser.run.id,
+  ]);
+  expect(all.items.map(({ runId }) => runId).sort()).toEqual(allRuns.sort());
 });
 
 it.each(["", "/content", "/trajectory"])("后台运行读取 %s 校验空间和 Attempt", async (suffix) => {
@@ -512,6 +528,13 @@ it("评测集、用例和批次仅对所属工作流凭据可见", async () => {
     expect(
       data(await request(workspace, "POST", `${suite.path}/batch-preview`, suite.body)),
     ).toMatchObject({ suiteId: suite.suiteId, totalCases: 1 });
+    const [batch] = suite.batches;
+    if (!suite.caseId || !batch) throw new Error("缺少评测批次夹具");
+    const trajectory = `/batches/${batch.batchId}/cases/${suite.caseId}/trajectory`;
+    expect(data(await request(workspace, "GET", `${suite.path}${trajectory}`))).toMatchObject({
+      events: [],
+    });
+    denied(await request(other, "GET", `${suite.path}${trajectory}`), 404);
     const exportPath = `/cases/export?format=jsonl&contentVersion=${suite.body.expectedContentVersion}`;
     for (const suffix of ["", "/cases", "/batches"])
       denied(await request(other, "GET", `${suite.path}${suffix}`), 404);
@@ -621,6 +644,122 @@ it("Agent 草稿、修订决策和恢复受工作流空间约束", async () => {
   expect(data(await request(a, "POST", `${path}/restore`, restore))).toMatchObject({
     id: agentA.definitionId,
     status: "published",
+    currentRevisionId: next.id,
+  });
+});
+
+it("评测导入校验源运行所属空间和内容权限", async () => {
+  const { a, b } = workspaces;
+  const admin = tenants.platformAdmin;
+  const root = "/v1/admin/control/evaluation-suites";
+  const reviewerModels = "/v1/admin/control/evaluations/reviewer-models";
+  expect(data(await request(admin, "GET", reviewerModels))).toMatchObject({ contentAccess: true });
+  denied(await request(b.side.member, "GET", reviewerModels), 403);
+  const suite = data<{ suiteId: string; contentVersion: number }>(
+    await request(admin, "POST", root, {
+      name: "运行导入对照",
+      description: "测试导入来源",
+    }),
+    201,
+  );
+  const path = `${root}/${suite.suiteId}/import-case`;
+  const input = {
+    tenantId: a.side.owner.scope.tenantId,
+    runId: a.side.run.id,
+    expectedContentVersion: suite.contentVersion,
+    caseName: "导入的运行",
+    textOnly: true,
+  };
+  const rows = async () => {
+    const result = await database.admin.query(
+      `SELECT s.content_version, c.id,c.name FROM agent_evaluation_suites s
+       LEFT JOIN agent_evaluation_cases c ON c.suite_id=s.id WHERE s.id=$1 ORDER BY c.id`,
+      [suite.suiteId],
+    );
+    return result.rows;
+  };
+  const before = await rows();
+  denied(await request(b.side.member, "POST", path, input), 403);
+  denied(
+    await request(admin, "POST", path, { ...input, tenantId: b.side.owner.scope.tenantId }),
+    404,
+  );
+  expect(await rows()).toEqual(before);
+  expect(data(await request(admin, "POST", path, input), 201)).toMatchObject({
+    suiteId: suite.suiteId,
+    testCase: { name: input.caseName, imported: true },
+  });
+});
+
+it("用户端绑定预览和 CLI 发布待办按所属工作区授权", async () => {
+  const { a, b } = workspaces;
+  const { definitionId, revisionId } = await createAgent(a, "publication");
+  const authorizedA = await addDelegation(a, "user-app:write");
+  const authorizedB = await addDelegation(b, "user-app:write");
+  const { userId } = a.side.owner.scope;
+  const userApp = new PgUserAppRepository(database.control);
+  const initial = await userApp.read(userId);
+  const body = { expectedGeneration: initial.generation };
+  const path = `/v1/admin/control/user-app/cli-binding/${definitionId}`;
+  expect(data(await request(authorizedA, "POST", path, body))).toMatchObject({
+    status: "pending_confirmation",
+    agent: { id: definitionId },
+  });
+  denied(await request(authorizedB, "POST", path, body), 404);
+  denied(await request(a, "POST", path, body), 403);
+  expect(await userApp.read(userId)).toEqual(initial);
+
+  await userApp.save(userId, {
+    ...body,
+    requestId: randomUUID(),
+    agentDefinitionId: definitionId,
+    enabled: true,
+  });
+  const source = await agents.readAdminRevision(userId, definitionId, revisionId);
+  if (!source) throw new Error("缺少绑定 Agent 的版本夹具");
+  const revisions = `${agentBase}/${definitionId}/revisions`;
+  const next = data<{ id: string; definitionGeneration: number }>(
+    await request(a, "POST", revisions, {
+      revisionId: `${definitionId}_next`,
+      expectedGeneration: 1,
+      content: source.content,
+    }),
+    201,
+  );
+  const proposal = data<{ status: string; confirmationUrl: string }>(
+    await request(a, "POST", `${revisions}/${next.id}/publish`, {
+      expectedGeneration: next.definitionGeneration,
+    }),
+  );
+  expect(proposal.status).toBe("pending_confirmation");
+  const requestId = new URL(proposal.confirmationUrl, "http://localhost").searchParams.get(
+    "confirmPublication",
+  );
+  expect(requestId).toBeTruthy();
+  const inspect = `${agentBase}/${definitionId}/cli-publications/${requestId}`;
+  expect(data(await request(a.side.owner, "GET", inspect))).toMatchObject({
+    id: requestId,
+    definitionId,
+    currentVersion: 1,
+    targetVersion: 2,
+  });
+  denied(await request(b.side.owner, "GET", inspect), 404);
+  const publicationState = () =>
+    database.admin.query(
+      "SELECT current_revision_id,generation FROM agent_definitions WHERE id=$1",
+      [definitionId],
+    );
+  const before = (await publicationState()).rows;
+  denied(
+    await request(b, "POST", `${revisions}/${next.id}/publish`, {
+      expectedGeneration: next.definitionGeneration,
+    }),
+    404,
+  );
+  denied(await request(b.side.owner, "POST", inspect, {}), 404);
+  expect((await publicationState()).rows).toEqual(before);
+  expect(data(await request(a.side.owner, "POST", inspect, {}))).toMatchObject({
+    id: definitionId,
     currentRevisionId: next.id,
   });
 });

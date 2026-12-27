@@ -34,6 +34,9 @@ const CHUNK_LEVEL_DIVISOR = 4;
 const DEFAULT_WRITE_ATTEMPTS = 3;
 const DEFAULT_WRITE_CONCURRENCY = 4;
 const DEFAULT_WRITE_ATTEMPT_TIMEOUT_MS = 30_000;
+// 新合包失败后还要执行原分批流程，额外的试传不能占满一次常规写入超时。
+const MIXED_UPLOAD_TIMEOUT_MS = 3_000;
+const HISTORY_DIRECTORY_BATCH = 16;
 const SMALL_FILE_BYTES = 64 * 1024;
 const PACK_BYTES = 2 * 1024 * 1024;
 const INLINE_MANIFEST_BYTES = 48 * 1024;
@@ -117,8 +120,12 @@ interface ManagedResourceFilesystemDependencies {
     list(input: { readonly tenantId: TenantId }): Promise<readonly ResourceFilesystemListEntry[]>;
   };
   readonly history: {
+    listRecentDirectories(input: {
+      readonly tenantId: TenantId;
+    }): Promise<readonly { readonly threadId: string }[] | undefined>;
     listRecentFiles(input: {
       readonly tenantId: TenantId;
+      readonly threadIds?: readonly string[];
     }): Promise<readonly HistoryFilesystemListEntry[] | undefined>;
   };
   readonly blobs: BlobStore;
@@ -338,7 +345,8 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         const keep = snapshot.files.flatMap((file, index) =>
           sameFile(file, existing.get(file.path)) ? [index] : [],
         );
-        // 整棵冷建快照放得进原有单包预算时，无须按单文件阈值拆包。直传失败仍按原规则分批。
+        // 整包与单个大文件等长时直接走原分块流程，避免降级后再次尝试同样大小。
+        const totalBytes = snapshot.files.reduce((sum, file) => sum + file.sizeBytes, 0);
         const direct =
           canUploadDirectly &&
           cold &&
@@ -347,7 +355,10 @@ export class ManagedResourceFilesystemSnapshotMaterializer
           budget.bytes >= PACK_BYTES &&
           snapshot.files.length > 0 &&
           snapshot.files.length <= DEFAULT_MAX_FILES &&
-          snapshot.files.reduce((sum, file) => sum + file.sizeBytes, 0) <= PACK_BYTES;
+          totalBytes <= PACK_BYTES &&
+          snapshot.files.every(
+            (file) => file.sizeBytes <= SMALL_FILE_BYTES || file.sizeBytes < totalBytes,
+          );
         const batches = direct
           ? [snapshot.files.map((_, index) => index)]
           : planBatches(
@@ -531,7 +542,15 @@ export class ManagedResourceFilesystemSnapshotMaterializer
                 budget,
               );
             } else {
-              await this.writeChunkWithRetry(sandbox, directPath, body, signal);
+              const mixed = selected.some((file) => file.sizeBytes > SMALL_FILE_BYTES);
+              await this.writeChunkWithRetry(
+                sandbox,
+                directPath,
+                body,
+                signal,
+                1,
+                mixed ? MIXED_UPLOAD_TIMEOUT_MS : this.writeAttemptTimeoutMs,
+              );
             }
           });
         } catch (error) {
@@ -609,10 +628,12 @@ rm -f ${quoted.join(" ")}`,
     path: string,
     body: Uint8Array,
     signal: AbortSignal,
+    attempts = this.writeAttempts,
+    timeoutLimit = this.writeAttemptTimeoutMs,
   ): Promise<void> {
-    const timeoutMs = Math.min(this.writeAttemptTimeoutMs, this.commandTimeoutMs);
+    const timeoutMs = Math.min(this.writeAttemptTimeoutMs, this.commandTimeoutMs, timeoutLimit);
     let lastError: unknown;
-    for (let attempt = 1; attempt <= this.writeAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
       assertNotAborted(signal);
       try {
         await measureResourceOperation(
@@ -760,15 +781,39 @@ rm -f ${quoted.join(" ")}`,
         select(resourceFile(file), file.versionCreatedAtEpochSeconds);
       }
       assertNotAborted(signal);
-      const historyFiles = await measureResourceOperation("directory", () =>
-        this.dependencies.history.listRecentFiles({ tenantId: scope.tenantId }),
-      );
-      assertNotAborted(signal);
-      for (const file of historyFiles ?? []) {
-        select(
-          resourceFile(file, `${RESOURCE_ROOT}/history/${file.directoryName}/${file.entryName}`),
-          file.lastAttachedAtEpochSeconds,
+      const selectHistory = async (threadIds?: readonly string[]) => {
+        assertNotAborted(signal);
+        const historyFiles = await measureResourceOperation("directory", () =>
+          this.dependencies.history.listRecentFiles({
+            tenantId: scope.tenantId,
+            ...(threadIds === undefined ? {} : { threadIds }),
+          }),
         );
+        assertNotAborted(signal);
+        for (const file of historyFiles ?? []) {
+          select(
+            resourceFile(file, `${RESOURCE_ROOT}/history/${file.directoryName}/${file.entryName}`),
+            file.lastAttachedAtEpochSeconds,
+          );
+        }
+      };
+      if (mode === "bounded") {
+        await selectHistory();
+      } else {
+        // 严格模式首轮超限即失败，按原目录顺序逐批消费。复查仍遍历所有批次以保留旧文件。
+        const directories = await measureResourceOperation("directory", () =>
+          this.dependencies.history.listRecentDirectories({ tenantId: scope.tenantId }),
+        );
+        assertNotAborted(signal);
+        if (directories) {
+          for (let start = 0; start < directories.length; start += HISTORY_DIRECTORY_BATCH) {
+            await selectHistory(
+              directories
+                .slice(start, start + HISTORY_DIRECTORY_BATCH)
+                .map((directory) => directory.threadId),
+            );
+          }
+        }
       }
       candidates.sort((left, right) => {
         if (left.timestamp !== right.timestamp) return right.timestamp - left.timestamp;
@@ -821,7 +866,7 @@ rm -f ${quoted.join(" ")}`,
   ) {
     assertNotAborted(signal);
     const files = await measureResourceOperation("directory", () =>
-      this.dependencies.skills.listSnapshotFiles(input),
+      this.dependencies.skills.listSnapshotFiles({ ...input, signal }),
     );
     assertNotAborted(signal);
     for (const { segments, file } of files) {

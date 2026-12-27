@@ -95,6 +95,7 @@ async function harness() {
     listHiddenSkillKeys: async () => [],
     resources: { list: async () => [], resolve: async () => undefined },
     history: {
+      listRecentDirectories: async () => [],
       listRecentFiles: async () => [],
     },
     blobs: { getBytes } as unknown as BlobStore,

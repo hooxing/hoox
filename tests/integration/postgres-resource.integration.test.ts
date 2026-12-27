@@ -586,6 +586,24 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
     await expect(filesystem.listRecentFiles({ tenantId: tenantB.scope.tenantId })).resolves.toEqual(
       [],
     );
+    await expect(
+      filesystem.listRecentFiles({
+        tenantId: tenantA.scope.tenantId,
+        threadIds: [tenantA.threadId],
+      }),
+    ).resolves.toEqual(files);
+    await expect(
+      filesystem.listRecentFiles({
+        tenantId: tenantA.scope.tenantId,
+        threadIds: [tenantB.threadId],
+      }),
+    ).resolves.toEqual([]);
+    await expect(
+      filesystem.listRecentFiles({
+        tenantId: tenantB.scope.tenantId,
+        threadIds: [tenantA.threadId],
+      }),
+    ).resolves.toEqual([]);
     const cloud = await filesystem.list({ tenantId: tenantA.scope.tenantId });
     const listed = cloud.find((file) => file.versionId === input.resourceVersionId);
     expect(listed?.versionCreatedAtEpochSeconds).toEqual(expect.any(Number));

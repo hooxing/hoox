@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import {
   assertSkillFilesystemEntry,
   assertSkillFilesystemFile,
@@ -149,7 +150,8 @@ export class PgSkillFilesystemCatalog
       ? [input.packages.map(([key]) => key), input.packages.map(([, version]) => version)]
       : [input.hiddenKeys];
     try {
-      return await withTenantTransaction(
+      input.signal?.throwIfAborted();
+      const rows = await withTenantTransaction(
         this.pool,
         { tenantId: input.tenantId },
         async (client) => {
@@ -174,11 +176,13 @@ export class PgSkillFilesystemCatalog
             ORDER BY skill.canonical_key COLLATE "C",version.version COLLATE "C"`,
             values,
           );
-          return snapshotFiles(result.rows, pinned);
+          return result.rows;
         },
         { readOnly: true },
       );
+      return await snapshotFiles(rows, pinned, input.signal);
     } catch (error) {
+      input.signal?.throwIfAborted();
       throw mapPersistenceError(error, "列出 Skill 快照文件");
     }
   }
@@ -250,7 +254,44 @@ export class PgSkillFilesystemCatalog
   }
 }
 
-function snapshotFiles(rows: readonly SnapshotVersionRow[], pinned: boolean) {
+type PackageEntry =
+  | { readonly name: string; readonly children: Map<string, PackageEntry> }
+  | { readonly name: string; readonly segments: readonly string[]; readonly row: SkillFileRow };
+
+function indexPackage(files: readonly SkillFileRow[]) {
+  if (files.length > maxPackageFiles) throw new Error("Skill 包文件数量无效");
+  const root = new Map<string, PackageEntry>();
+  for (const row of files) {
+    const segments = row.normalized_path.split("/");
+    // 目录深度包含包名与版本，不含最后的文件名。超深文件仍沿用 resolveFile 的跳过语义。
+    const directoryDepth = 2 + (segments.length - 1);
+    if (directoryDepth > maxSegments) throw new Error("Skill 快照目录深度超过上限");
+    let entries = root;
+    for (const [index, name] of segments.entries()) {
+      assertSkillFilesystemSegment(name);
+      const existing = entries.get(name);
+      if (index === segments.length - 1) {
+        if (existing) throw new Error("Skill 包文件与目录路径冲突");
+        fileEntry(name, row);
+        entries.set(name, { name, segments, row });
+      } else {
+        if (existing && !("children" in existing)) throw new Error("Skill 包文件与目录路径冲突");
+        const child = existing ?? { name, children: new Map<string, PackageEntry>() };
+        if (!existing) entries.set(name, child);
+        entries = child.children;
+      }
+    }
+  }
+  return root;
+}
+
+async function snapshotFiles(
+  rows: readonly SnapshotVersionRow[],
+  pinned: boolean,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  let firstVersion = true;
   const output: { segments: readonly string[]; file: SkillFilesystemFile }[] = [];
   for (const [key, versions] of Map.groupBy(rows, (row) => row.canonical_key)) {
     const first = versions[0];
@@ -266,29 +307,24 @@ function snapshotFiles(rows: readonly SnapshotVersionRow[], pinned: boolean) {
       });
     }
     for (const { version, files } of versions) {
+      // 事务和连接已经释放。版本之间让同一 Worker 的心跳与取消回调先执行。
+      if (!firstVersion) await setImmediate();
+      firstVersion = false;
+      signal?.throwIfAborted();
       if (!files || !versionPattern.test(version)) continue;
-      if (files.length > maxPackageFiles) throw new Error("Skill 包文件数量无效");
-      const byPath = new Map(files.map((file) => [file.normalized_path, file]));
-      // 额度取决于原来的逐级目录顺序，直接按完整路径排序会改变入选文件。
-      const visit = (directory: readonly string[]) => {
-        if (directory.length + 2 > maxSegments) throw new Error("Skill 快照目录深度超过上限");
-        for (const entry of packageDirectoryEntries(files, directory) ?? []) {
-          const next = [...directory, entry.name];
-          if (entry.kind === "directory") {
-            visit(next);
-            continue;
+      // 额度取决于逐级目录顺序，直接按完整路径排序会改变入选文件。
+      const visit = (entries: Map<string, PackageEntry>) => {
+        for (const entry of [...entries.values()].sort(compareEntries)) {
+          if ("children" in entry) visit(entry.children);
+          else if (
+            entry.segments.length + 2 <= maxSegments &&
+            Buffer.byteLength(entry.segments.join("/"), "utf8") <= maxRelativePathBytes
+          ) {
+            output.push({ segments: [key, version, ...entry.segments], file: blobFile(entry.row) });
           }
-          const path = next.join("/");
-          if (
-            next.length + 2 > maxSegments ||
-            Buffer.byteLength(path, "utf8") > maxRelativePathBytes
-          )
-            continue;
-          const row = byPath.get(path);
-          if (row) output.push({ segments: [key, version, ...next], file: blobFile(row) });
         }
       };
-      visit([]);
+      visit(indexPackage(files));
     }
   }
   return output;
@@ -487,7 +523,7 @@ function startsWithSegments(value: readonly string[], prefix: readonly string[])
   return prefix.every((segment, index) => value[index] === segment);
 }
 
-function compareEntries(left: SkillFilesystemEntry, right: SkillFilesystemEntry): number {
+function compareEntries(left: { readonly name: string }, right: { readonly name: string }): number {
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
 }
 

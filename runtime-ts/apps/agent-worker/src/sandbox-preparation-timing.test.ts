@@ -75,6 +75,7 @@ function createMaterializerFixture(options: { readonly uploadError?: Error } = {
         resolve: async () => undefined,
       },
       history: {
+        listRecentDirectories: async () => [],
         listRecentFiles: async () => [],
       },
       blobs: {

@@ -474,6 +474,7 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
         resources: catalogFor(files),
         blobs,
         history: {
+          listRecentDirectories: async () => [],
           listRecentFiles: async () => [],
         },
         skills: { listSnapshotFiles: async () => [] },

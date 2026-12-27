@@ -66,7 +66,11 @@ function harness(
     readonly writeConcurrency?: number;
     readonly writeAttemptTimeoutMs?: number;
     readonly cloudFiles?: (body: Uint8Array) => readonly ResourceFilesystemListEntry[];
-    readonly historyFiles?: (body: Uint8Array) => readonly HistoryFilesystemListEntry[];
+    readonly historyFiles?: (
+      body: Uint8Array,
+      threadIds?: readonly string[],
+    ) => readonly HistoryFilesystemListEntry[];
+    readonly directoryCount?: number;
     readonly hiddenSkillKeys?: readonly string[];
     readonly readAccess?: () => Promise<{
       generation: string;
@@ -105,8 +109,14 @@ function harness(
         resolve: async () => undefined,
       },
       history: {
-        listRecentFiles: async () =>
-          input.historyFiles?.(resourceBody) ?? [history(resource("资料.txt", resourceBody), 1)],
+        listRecentDirectories: async () =>
+          Array.from({ length: input.directoryCount ?? 1 }, (_, index) => ({
+            threadId: `thread-${index}`,
+          })),
+        listRecentFiles: async ({ threadIds }) =>
+          input.historyFiles?.(resourceBody, threadIds) ?? [
+            history(resource("资料.txt", resourceBody), 1),
+          ],
       },
       blobs: {
         getBytes: reads,
@@ -147,12 +157,14 @@ function harness(
     }),
     runCode: async () => ({ stdout: [], stderr: [] }),
     readFile: async () => "",
-    writeFile: vi.fn(async (path: string, body: string | Uint8Array) => {
-      writes.push({
-        path,
-        body: typeof body === "string" ? new TextEncoder().encode(body) : body,
-      });
-    }),
+    writeFile: vi.fn(
+      async (path: string, body: string | Uint8Array, _control?: { timeoutMs?: number }) => {
+        writes.push({
+          path,
+          body: typeof body === "string" ? new TextEncoder().encode(body) : body,
+        });
+      },
+    ),
     pause: async () => undefined,
     kill: async () => undefined,
   };
@@ -306,9 +318,111 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
     expect(h.reads).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { sizes: [600, 600, 30], expected: [1230, 600, 600, 30] },
+    { sizes: [1536], expected: [1536, 1536, 1536, 1024, 512] },
+  ])("默认重试下超出 1 MiB 即超时，按原批次或分块降级 $sizes", async ({ sizes, expected }) => {
+    const calls: string[] = [];
+    const h = harness({
+      attachmentCount: 0,
+      attachmentBytes: Buffer.alloc(1536 * 1024),
+      hiddenSkillKeys: ["demo"],
+      cloudFiles: (body) => {
+        calls.push("list");
+        return sizes.map((size, index) => resource(`${index}.txt`, body.subarray(0, size * 1024)));
+      },
+      historyFiles: () => [],
+    });
+    h.commandsResult.mockImplementation((kind) => {
+      calls.push(kind);
+      return { stdout: kind === "init" ? "-" : "", stderr: "", exitCode: 0 };
+    });
+    h.sandbox.writeFile.mockImplementation(async (path, body, control) => {
+      const size = Buffer.byteLength(body) / 1024;
+      calls.push(`${path.startsWith("/tmp/") ? "direct" : "stage"}-${size}`);
+      if (size > 1024) throw new Error(`请求超时 ${control?.timeoutMs}`);
+    });
+    await materialize(h);
+    const writes = h.sandbox.writeFile.mock.calls;
+    expect(writes.map(([, body]) => Buffer.byteLength(body) / 1024)).toEqual(expected);
+    if (sizes.length > 1) {
+      expect(calls).toEqual([
+        "list",
+        "direct-1230",
+        "cleanup",
+        "list",
+        "init",
+        "stage-600",
+        "stage-600",
+        "stage-30",
+        "list",
+        "commit",
+        "list",
+      ]);
+      expect(writes[0]?.[2]?.timeoutMs).toBe(3000);
+    } else {
+      expect(
+        writes.every(
+          ([path, , control]) => !path.startsWith("/tmp/") && control?.timeoutMs === 30_000,
+        ),
+      ).toBe(true);
+      expect(h.commands.map(action)).toEqual(["init", "chunk", "chunk", "commit"]);
+    }
+  });
+
+  it("AGS 严格模式按目录顺序分批，超出 512 个可选文件后停止读历史", async () => {
+    const batches: string[][] = [];
+    const files = (body: Uint8Array) =>
+      Array.from({ length: 12 }, (_, index) => resource(`${index}.txt`, body));
+    const h = harness({
+      directoryCount: 5000,
+      cloudFiles: files,
+      historyFiles: (body, ids) => {
+        if (!ids) throw new Error("不应读取全部历史");
+        batches.push([...ids]);
+        return ids.flatMap((threadId) =>
+          files(body).map((file) => ({ ...history(file, 1), threadId, directoryName: threadId })),
+        );
+      },
+    });
+    await expect(materialize(h)).rejects.toThrow("快照文件数量超过上限");
+    expect(batches.map((batch) => batch.length)).toEqual([16, 16, 16]);
+    expect(batches.flat()).toEqual(Array.from({ length: 48 }, (_, i) => `thread-${i}`));
+    expect(h.reads).not.toHaveBeenCalled();
+    expect(h.commands).toHaveLength(0);
+    expect(h.writes).toHaveLength(0);
+  });
+
+  it("AGS 发布前后独立复查每批历史目录，包括末批", async () => {
+    const batches: string[][] = [];
+    const h = harness({
+      directoryCount: 17,
+      cloudFiles: () => [],
+      historyFiles: (body, ids) => {
+        if (!ids) throw new Error("缺少历史目录范围");
+        batches.push([...ids]);
+        return ids.map((threadId) => ({
+          ...history(resource("历史.txt", body), 1),
+          threadId,
+          directoryName: threadId,
+        }));
+      },
+    });
+    await materialize(h);
+    const ids = Array.from({ length: 17 }, (_, i) => `thread-${i}`);
+    expect(batches).toEqual(
+      Array.from({ length: 3 }, () => [ids.slice(0, 16), ids.slice(16)]).flat(),
+    );
+    expect(assembly(h.commands).files).toContainEqual([
+      "history/thread-16/历史.txt",
+      13,
+      expect.any(String),
+    ]);
+  });
+
   it("混合包直传失败后按原大小分批，超过单包容量时直接分批", async () => {
     for (const size of [96 * 1024, 1024 * 1024]) {
-      const h = harness({ attachmentBytes: Buffer.alloc(size), writeAttempts: 1 });
+      const h = harness({ attachmentBytes: Buffer.alloc(size) });
       const write = h.sandbox.writeFile.getMockImplementation();
       if (!write) throw new Error("测试夹具缺少写入接口");
       h.sandbox.writeFile.mockImplementation(async (path, body) => {
@@ -468,7 +582,7 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
   });
 
   it("冷建单包直传失败时清理临时路径并退回原暂存目录", async () => {
-    const h = harness({ writeAttempts: 1 });
+    const h = harness();
     const write = h.sandbox.writeFile.getMockImplementation();
     if (!write) throw new Error("测试夹具没有写入接口");
     h.sandbox.writeFile.mockImplementation(async (path, body) => {
@@ -477,6 +591,7 @@ describe("E2B/AGS ResourceFS 快照传输", () => {
     });
     await materialize(h);
     expect(h.commands.map(action)).toEqual(["cleanup", "init", "commit"]);
+    expect(h.sandbox.writeFile).toHaveBeenCalledTimes(2);
     expect(h.writes[0]?.path).toMatch(/^\/\.hoox-resourcefs-.*\/incoming\/body-0$/u);
   });
 

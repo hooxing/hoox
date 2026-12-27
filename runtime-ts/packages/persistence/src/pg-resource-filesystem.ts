@@ -293,7 +293,9 @@ export class PgResourceFilesystemCatalog
   }
 
   async listRecentFiles(
-    input: Parameters<HistoryFilesystemCatalog["listRecentDirectories"]>[0],
+    input: Parameters<HistoryFilesystemCatalog["listRecentDirectories"]>[0] & {
+      readonly threadIds?: readonly string[];
+    },
   ): Promise<readonly HistoryFilesystemListEntry[] | undefined> {
     try {
       return await withTenantTransaction(
@@ -305,9 +307,10 @@ export class PgResourceFilesystemCatalog
           const result = await client.query<HistoryFileRow & { last_attached_epoch: number }>(
             `${historyFileQuery}
               WHERE entry.tenant_id=$1 AND NOT thread.is_playground AND ${recentDirectory}
+                ${input.threadIds === undefined ? "" : "AND entry.thread_id=ANY($2::text[])"}
               ORDER BY directory.directory_timestamp DESC,directory.thread_id,
                        entry.first_attached_at,entry.directory_entry_name`,
-            [input.tenantId],
+            input.threadIds === undefined ? [input.tenantId] : [input.tenantId, input.threadIds],
           );
           return mapHistoryEntries(input.tenantId, result.rows);
         },

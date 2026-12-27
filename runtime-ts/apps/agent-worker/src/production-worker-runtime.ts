@@ -46,6 +46,7 @@ import {
 } from "@hoox/sandbox";
 import type { RunWorker, RunWorkerResult } from "./run-worker.js";
 import { prepareHistoryEntrypoints } from "./run-worker-resource-probe.js";
+import { recordSandboxProvider } from "./sandbox-preparation-timing.js";
 import type { SandboxResourceFilesystemMaterializerPort } from "./sandbox-resource-filesystem-materializer.js";
 import { workerObservations } from "./telemetry/observations.js";
 import { DEFAULT_PER_TENANT_CLAIM_LIMIT, TenantFairnessScheduler } from "./tenant-fairness.js";
@@ -386,6 +387,7 @@ export class ProviderSandboxSessionRegistry
     readonly requiresBrowser?: boolean;
     readonly phaseTiming?: ExecutionPhaseTimingObserver;
   }): Promise<SandboxAcquireResult> {
+    recordSandboxProvider(this.gateway.providerKey, "cold_create");
     const templateId = this.resolveTemplateId(input.requiresBrowser);
     if (templateId === undefined) {
       return { outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" };
@@ -420,6 +422,7 @@ export class ProviderSandboxSessionRegistry
   async create(
     input: Parameters<ThreadSandboxProviderPort["create"]>[0],
   ): Promise<SandboxAcquireResult> {
+    recordSandboxProvider(this.gateway.providerKey, "cold_create");
     const templateId = this.resolveTemplateId(input.requiresBrowser);
     if (templateId === undefined) {
       return { outcome: "failed", code: "SANDBOX_BROWSER_TEMPLATE_REQUIRED" };
@@ -541,6 +544,7 @@ export class ProviderSandboxSessionRegistry
   async connect(
     input: Parameters<ThreadSandboxProviderPort["connect"]>[0],
   ): Promise<SandboxAcquireResult | { readonly outcome: "not_found" }> {
+    if (!input.forCleanup) recordSandboxProvider(this.gateway.providerKey, "reconnect");
     if (input.providerKey !== this.gateway.providerKey) {
       throw new Error(`Sandbox Provider 路由不匹配: ${input.providerKey}`);
     }

@@ -22,6 +22,8 @@ import {
 } from "./run-worker-resource-probe.js";
 import { reportWorkspaceMaterializeFailure } from "./run-worker-workspace-failures.js";
 
+import { measureSandboxPreparation, recordSandboxProvider } from "./sandbox-preparation-timing.js";
+
 export type EnsureSandboxReady = Parameters<
   AgentSessionFactoryPort["create"]
 >[0]["ensureSandboxReady"];
@@ -114,17 +116,24 @@ export class RunSandboxPreparation<Result> {
       return this.#sandbox;
     }
     context.sandboxPreparation = "pending";
-    this.#preparation = measureExecutionPhase(
+    this.#preparation = measureSandboxPreparation(
+      {
+        tenantId: context.scope.tenantId,
+        threadId: context.scope.threadId,
+        runId: context.scope.runId,
+        attemptId: context.attemptId,
+      },
       preparationTiming && {
         record: (span) =>
           preparationTiming.record({
             ...span,
-            ...(this.#source === undefined ? {} : { sandboxSource: this.#source }),
+            ...(span.phase !== "sandbox_prepare" || this.#source === undefined
+              ? {}
+              : { sandboxSource: this.#source }),
           }),
       },
-      "sandbox_prepare",
-      () => {
-        const prepare = () => this.#prepare(preparationTiming);
+      (timing) => {
+        const prepare = () => this.#prepare(timing);
         return this.input.prepareBudget === undefined
           ? prepare()
           : this.input.prepareBudget.run(this.input.signal, prepare);
@@ -310,6 +319,10 @@ export class RunSandboxPreparation<Result> {
   ): void {
     this.#sandbox = acquisition.session;
     this.#source = acquisition.source;
+    recordSandboxProvider(
+      acquisition.session.providerKey,
+      acquisition.source === "cold_created" ? "cold_create" : "reconnect",
+    );
     this.#resourceFilesystemMounted = acquisition.resourceFilesystemMounted;
     this.input.context.threadSandboxLease = acquisition.lease;
   }
@@ -368,6 +381,7 @@ export class RunSandboxPreparation<Result> {
     }
     this.#sandbox = acquisition.session;
     this.#source = "cold_created";
+    recordSandboxProvider(acquisition.session.providerKey, "cold_create");
     this.#resourceFilesystemMounted = true;
     return true;
   }

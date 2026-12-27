@@ -16,6 +16,7 @@ import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
 import type { SkillContentStore, SkillFilesystemCatalog } from "@hoox/skill";
 import { ConcurrencyBudget } from "./concurrency-budget.js";
+import { measureResourceOperation, recordResourceFileCount } from "./sandbox-preparation-timing.js";
 import { resourceFilesystemCommand } from "./sandbox-resource-filesystem-program.js";
 import { shellSingleQuote } from "./shell-quote.js";
 
@@ -204,6 +205,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     assertNotAborted(input.signal);
     const access = await this.dependencies.readAccess();
     let snapshot = await this.buildSnapshot(input.scope, access, input.signal, input.snapshotMode);
+    recordResourceFileCount(snapshot.files.length);
     await this.assertAccessUnchanged(access);
     const budget = { bytes: this.chunkBytes };
     const changes = { remaining: MAX_VIEW_REFRESHES };
@@ -251,6 +253,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     const { sandbox, signal, access, budget, changes } = input;
     const thread = input.scope.threadId;
     let snapshot = input.snapshot;
+    recordResourceFileCount(snapshot.files.length);
     const staging = `/.hoox-resourcefs-${randomUUID()}`;
     const control = { signal, timeoutMs: this.commandTimeoutMs };
     let initialized = false;
@@ -260,7 +263,11 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     const init = async () => {
       if (initialized) return;
       initialized = true;
-      const result = await sandbox.command(resourceFilesystemCommand("init", staging), control);
+      const result = await resourceCommand(
+        sandbox,
+        resourceFilesystemCommand("init", staging),
+        control,
+      );
       previousRoot = result.stdout.trim();
       if (result.exitCode !== 0 || !/^(?:-|[0-9]+:[0-9]+)$/u.test(previousRoot)) {
         throw new Error("ResourceFS 快照暂存目录创建失败");
@@ -268,7 +275,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     };
     const cleanup = async () => {
       if (!initialized && !directUpload) return;
-      const result = await sandbox.command(resourceFilesystemCommand("cleanup", staging), {
+      const result = await resourceCommand(sandbox, resourceFilesystemCommand("cleanup", staging), {
         timeoutMs: Math.min(this.commandTimeoutMs, 10_000),
       });
       if (result.exitCode !== 0) throw new Error("ResourceFS 快照清理结果未知");
@@ -292,9 +299,11 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         ? await manifestArgs(snapshotView(snapshot, thread), "probe-plan")
         : undefined;
       const result = probeArgs
-        ? await sandbox
-            .command(resourceFilesystemCommand("probe", staging, probeArgs), control)
-            .catch(() => undefined)
+        ? await resourceCommand(
+            sandbox,
+            resourceFilesystemCommand("probe", staging, probeArgs),
+            control,
+          ).catch(() => undefined)
         : undefined;
       assertNotAborted(signal);
       const probe =
@@ -325,6 +334,7 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         if (prune) {
           snapshot = retainSnapshot(snapshot, await this.recheckSnapshot(input, snapshot, access));
         }
+        recordResourceFileCount(snapshot.files.length);
         const view = snapshotView(snapshot, thread);
         const existing = new Map(cached.map((file) => [file.path, file]));
         const keep = snapshot.files.flatMap((file, index) =>
@@ -407,7 +417,8 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         const action = commit ? (initialized ? "commit" : "cold") : "assemble";
         if (!commit) await init();
         assertNotAborted(signal);
-        const result = await sandbox.command(
+        const result = await resourceCommand(
+          sandbox,
           resourceFilesystemCommand(action, staging, [...plan, previousRoot]),
           control,
         );
@@ -433,7 +444,8 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         const latest = await this.recheckSnapshot(input, snapshot, access);
         const retained = retainSnapshot(snapshot, latest);
         if (sameView(snapshot, retained)) {
-          const published = await sandbox.command(
+          const published = await resourceCommand(
+            sandbox,
             resourceFilesystemCommand("publish", staging, [thread, previousRoot]),
             control,
           );
@@ -572,7 +584,8 @@ export class ManagedResourceFilesystemSnapshotMaterializer
     signal: AbortSignal,
   ): Promise<void> {
     const quoted = writes.map((write) => shellSingleQuote(write.path));
-    const assembled = await sandbox.command(
+    const assembled = await resourceCommand(
+      sandbox,
       `set -eu
 cat ${quoted.join(" ")} > ${shellSingleQuote(path)}
 rm -f ${quoted.join(" ")}`,
@@ -584,9 +597,9 @@ rm -f ${quoted.join(" ")}`,
   /** 失败档位留下的分块不能进入最终资源目录；清理是尽力而为，最终仍由 staging 兜底。 */
   private async removeChunks(sandbox: SandboxHandle, writes: readonly ChunkWrite[]): Promise<void> {
     const quoted = writes.map((write) => shellSingleQuote(write.path)).join(" ");
-    await sandbox
-      .command(`rm -f -- ${quoted}`, { timeoutMs: Math.min(this.commandTimeoutMs, 10_000) })
-      .catch(() => undefined);
+    await resourceCommand(sandbox, `rm -f -- ${quoted}`, {
+      timeoutMs: Math.min(this.commandTimeoutMs, 10_000),
+    }).catch(() => undefined);
   }
 
   private async writeChunkWithRetry(
@@ -600,7 +613,11 @@ rm -f ${quoted.join(" ")}`,
     for (let attempt = 1; attempt <= this.writeAttempts; attempt += 1) {
       assertNotAborted(signal);
       try {
-        await sandbox.writeFile(path, body, { signal, timeoutMs });
+        await measureResourceOperation(
+          "upload",
+          () => sandbox.writeFile(path, body, { signal, timeoutMs }),
+          body.byteLength,
+        );
         return;
       } catch (error) {
         lastError = error;
@@ -686,10 +703,12 @@ rm -f ${quoted.join(" ")}`,
       load: () => this.dependencies.blobs.getBytes({ tenantId: scope.tenantId }, stableBlob(file)),
     });
 
-    const currentFiles = await this.dependencies.currentFiles.listCurrentThreadFiles({
-      tenantId: scope.tenantId,
-      threadId: scope.threadId,
-    });
+    const currentFiles = await measureResourceOperation("directory", () =>
+      this.dependencies.currentFiles.listCurrentThreadFiles({
+        tenantId: scope.tenantId,
+        threadId: scope.threadId,
+      }),
+    );
     const currentNames = new Set(
       currentFiles.flatMap((file) =>
         file.historyEntryName === undefined ? [] : [file.historyEntryName],
@@ -714,7 +733,9 @@ rm -f ${quoted.join(" ")}`,
       aliases.set(alias, { path: alias, target: file.path });
     }
     if (mode !== undefined || !access.skillCenter) {
-      for (const segments of await this.dependencies.listAgentSkillPackages(scope)) {
+      for (const segments of await measureResourceOperation("directory", () =>
+        this.dependencies.listAgentSkillPackages(scope),
+      )) {
         await this.collectSkillDirectory(
           scope.tenantId,
           segments,
@@ -731,18 +752,24 @@ rm -f ${quoted.join(" ")}`,
         if (mode === "bounded") candidates.push({ file, timestamp });
         else add(file, false);
       };
-      for (const file of await this.dependencies.resources.list({ tenantId: scope.tenantId })) {
+      for (const file of await measureResourceOperation("directory", () =>
+        this.dependencies.resources.list({ tenantId: scope.tenantId }),
+      )) {
         select(resourceFile(file), file.versionCreatedAtEpochSeconds);
       }
-      const directories = await this.dependencies.history.listRecentDirectories({
-        tenantId: scope.tenantId,
-      });
+      const directories = await measureResourceOperation("directory", () =>
+        this.dependencies.history.listRecentDirectories({
+          tenantId: scope.tenantId,
+        }),
+      );
       for (const directory of directories ?? []) {
         assertNotAborted(signal);
-        const historyFiles = await this.dependencies.history.listThreadFiles({
-          tenantId: scope.tenantId,
-          threadId: directory.threadId,
-        });
+        const historyFiles = await measureResourceOperation("directory", () =>
+          this.dependencies.history.listThreadFiles({
+            tenantId: scope.tenantId,
+            threadId: directory.threadId,
+          }),
+        );
         for (const file of historyFiles ?? []) {
           select(
             resourceFile(file, `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`),
@@ -762,7 +789,11 @@ rm -f ${quoted.join(" ")}`,
     }
 
     if (access.skillCenter) {
-      const hidden = new Set(await this.dependencies.listHiddenSkillKeys(scope));
+      const hidden = new Set(
+        await measureResourceOperation("directory", () =>
+          this.dependencies.listHiddenSkillKeys(scope),
+        ),
+      );
       await this.collectSkillDirectory(
         scope.tenantId,
         [],
@@ -803,7 +834,9 @@ rm -f ${quoted.join(" ")}`,
   ): Promise<void> {
     if (segments.length > MAX_SKILL_DEPTH) throw new Error("E2B Skill 快照目录深度超过上限");
     assertNotAborted(signal);
-    const entries = await this.dependencies.skills.listDirectory({ tenantId, segments });
+    const entries = await measureResourceOperation("directory", () =>
+      this.dependencies.skills.listDirectory({ tenantId, segments }),
+    );
     if (entries === undefined) return;
     for (const entry of entries) {
       assertNotAborted(signal);
@@ -814,7 +847,9 @@ rm -f ${quoted.join(" ")}`,
         continue;
       }
       const path = `${RESOURCE_ROOT}/skills/${next.join("/")}`;
-      const resolved = await this.dependencies.skills.resolveFile({ tenantId, segments: next });
+      const resolved = await measureResourceOperation("directory", () =>
+        this.dependencies.skills.resolveFile({ tenantId, segments: next }),
+      );
       if (resolved === undefined) continue;
       const { source, contentDigest, sizeBytes } = resolved;
       add({
@@ -832,6 +867,10 @@ rm -f ${quoted.join(" ")}`,
       });
     }
   }
+}
+
+function resourceCommand(sandbox: SandboxHandle, ...args: Parameters<SandboxHandle["command"]>) {
+  return measureResourceOperation("command", () => sandbox.command(...args));
 }
 
 function sameFile(file: SnapshotFile, other: SnapshotFile | undefined): boolean {
@@ -925,7 +964,7 @@ function planBatches(
 
 async function loadCheckedFile(file: SnapshotFile, signal: AbortSignal): Promise<Uint8Array> {
   assertNotAborted(signal);
-  const bytes = await file.load();
+  const bytes = await measureResourceOperation("read", () => file.load());
   if (bytes.byteLength !== file.sizeBytes || sha256(bytes) !== file.digest) {
     throw new Error("ResourceFS 快照摘要或大小不匹配");
   }

@@ -196,6 +196,13 @@ describe("外部工具运行骨架", () => {
     }
   });
   it.each([
+    "168.63.129.16",
+    "::ffff:168.63.129.16",
+    "64:ff9b::a83f:8110",
+    "2002:a83f:8110::",
+    "ff02::1",
+    "100.64.0.8",
+    "198.18.0.1",
     "127.0.0.1",
     "::",
     "::1",
@@ -228,6 +235,26 @@ describe("外部工具运行骨架", () => {
     ).rejects.toThrow("EXTERNAL_TARGET_REJECTED");
   });
 
+  it.each([true, false])(
+    "平台主机和解析后的别名始终拒绝，allowPrivate=%s",
+    async (allowPrivate) => {
+      const options = {
+        allowPrivate,
+        platformHosts: ["CONTROL.example."],
+        resolve: async (host: string) =>
+          host === "control.example" ? ["8.8.8.8"] : ["1.1.1.1", "::ffff:8.8.8.8"],
+      };
+      for (const target of ["control.example", "alias.example", "8.8.8.8", "168.63.129.16"]) {
+        await expect(validateExternalHttpsTarget("https://" + target, options)).rejects.toThrow(
+          "EXTERNAL_TARGET_REJECTED",
+        );
+      }
+      await expect(validateExternalHttpsTarget("https://1.1.1.1", options)).resolves.toHaveProperty(
+        "address",
+        "1.1.1.1",
+      );
+    },
+  );
   it("允许私网时保留私网 IPv4 和 IPv6 ULA 服务", async () => {
     const addresses = ["10.0.0.4", "fd00::1", "::ffff:192.168.1.2"];
     await expect(

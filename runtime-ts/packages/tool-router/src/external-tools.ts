@@ -1,8 +1,10 @@
 import { Resolver } from "node:dns";
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { encodeControlledToolReceipt } from "@hoox/context-policy";
 import {
+  bindHttpToolRequest,
   canonicalJson,
   digestCanonical,
   type ExternalToolVersion,
@@ -14,11 +16,12 @@ import {
   type ExternalToolCallContext,
   type ExternalToolTransport,
   ExternalToolTransportError,
-  type ExternalToolTransportResponse,
   type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
+import ipaddr from "ipaddr.js";
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
+import { projectExternalToolResult } from "./external-tool-result.js";
 
 export type ExternalAddressResolver = (hostname: string) => Promise<readonly string[]>;
 
@@ -71,96 +74,49 @@ export function resolveExternalAddresses(
   });
 }
 
-function ipv4Private(address: string): boolean {
-  const n = address.split(".").map(Number);
-  if (n.length !== 4 || n.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return true;
-  const [a = 0, b = 0] = n;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    a >= 224 ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 198 && (b === 18 || b === 19))
-  );
+function canonicalHost(host: string) {
+  return host.toLowerCase().replace(/^\[|\]$|\.$/gu, "");
 }
-function ipv6Value(address: string): bigint | undefined {
-  let value = address.toLowerCase().split("%", 1)[0] ?? "";
-  const lastColon = value.lastIndexOf(":");
-  if (value.includes(".")) {
-    const v4 = value
-      .slice(lastColon + 1)
-      .split(".")
-      .map(Number);
-    if (v4.length !== 4) return;
-    const [a = 0, b = 0, c = 0, d = 0] = v4;
-    value = `${value.slice(0, lastColon)}:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
-  }
-  const [leftRaw = "", rightRaw = ""] = value.split("::");
-  const left = leftRaw ? leftRaw.split(":") : [];
-  const right = rightRaw ? rightRaw.split(":") : [];
-  const groups = value.includes("::")
-    ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
-    : value.split(":");
-  if (groups.length !== 8 || groups.some((part) => !/^[0-9a-f]{1,4}$/u.test(part))) return;
-  return groups.reduce((n, group) => (n << 16n) | BigInt(`0x${group}`), 0n);
+
+function allowedAddress(address: string, allowPrivate: boolean) {
+  if (!isIP(address) || address.includes("%")) return false;
+  // 映射地址按实际的 IPv4 目标检查。隧道、转换及保留网段不受私网开关影响。
+  const ip = ipaddr.process(address);
+  if (ip.toString() === "168.63.129.16" || ip.toString() === "fd00:ec2::254") return false;
+  const range = ip.range();
+  if (range === "private" || range === "uniqueLocal") return allowPrivate;
+  return range === "unicast" && (ip.kind() === "ipv4" || ip.match(ipaddr.IPv6.parse("2000::"), 3));
 }
-function privateAddress(address: string): boolean {
-  const kind = isIP(address);
-  if (kind === 4) return ipv4Private(address);
-  if (kind !== 6) return true;
-  const n = ipv6Value(address);
-  if (n === undefined) return true;
-  const prefix = (bits: bigint, length: number) => n >> BigInt(128 - length) === bits;
-  if (n === 0n || n === 1n || prefix(0x7en, 7) || prefix(0x3fan, 10) || prefix(0xffn, 8))
-    return true;
-  if (prefix(0x3fbn, 10) || prefix(0x20010000n, 32) || prefix(0x64ff9b0000000000000000n, 96)) {
-    if (prefix(0x64ff9b0000000000000000n, 96)) {
-      const embedded = Number(n & 0xffffffffn);
-      return ipv4Private(
-        [embedded >>> 24, (embedded >>> 16) & 255, (embedded >>> 8) & 255, embedded & 255].join(
-          ".",
-        ),
-      );
-    }
-    return true;
-  }
-  if (prefix(0x64ff9b0001n, 48)) return true;
-  const metadataV6 = ipv6Value("fd00:ec2::254");
-  if (n === metadataV6) return true;
-  // 兼容地址及 6to4 隧道仍可能指向 IPv4 私网，按内嵌目标重复执行 IPv4 策略。
-  if (n >> 32n === 0n) {
-    const embedded = Number(n & 0xffffffffn);
-    return ipv4Private(
-      [embedded >>> 24, (embedded >>> 16) & 255, (embedded >>> 8) & 255, embedded & 255].join("."),
-    );
-  }
-  if (prefix(0x2002n, 16)) {
-    const embedded = Number((n >> 80n) & 0xffffffffn);
+
+async function checkPlatformHosts(
+  hostname: string,
+  addresses: readonly string[],
+  hosts: readonly string[],
+  resolve?: ExternalAddressResolver,
+) {
+  const platform = new Set(hosts.map(canonicalHost));
+  if (platform.has(canonicalHost(hostname))) throw new Error("EXTERNAL_TARGET_REJECTED");
+  const destinations = new Set(addresses.map((address) => ipaddr.process(address).toString()));
+  for (const host of platform) {
+    // 部署端点可能通过 hosts 文件或容器解析，按平台客户端实际使用的系统解析器核对别名。
+    const ips = isIP(host)
+      ? [host]
+      : resolve
+        ? await resolve(host)
+        : (await lookup(host, { all: true })).map((item) => item.address);
     if (
-      ipv4Private(
-        [embedded >>> 24, (embedded >>> 16) & 255, (embedded >>> 8) & 255, embedded & 255].join(
-          ".",
-        ),
-      )
+      !ips.length ||
+      ips.some((ip) => !isIP(ip) || destinations.has(ipaddr.process(ip).toString()))
     )
-      return true;
+      throw new Error("EXTERNAL_TARGET_REJECTED");
   }
-  // IPv4-mapped IPv6 follows the mapped IPv4 destination's policy.
-  if (n >> 32n === 0xffffn) {
-    const v4n = Number(n & 0xffffffffn);
-    return ipv4Private([v4n >>> 24, (v4n >>> 16) & 255, (v4n >>> 8) & 255, v4n & 255].join("."));
-  }
-  return false;
 }
 
 export async function validateExternalHttpsTarget(
   input: string,
   options: {
     readonly allowPrivate?: boolean;
+    readonly platformHosts?: readonly string[];
     readonly resolve?: ExternalAddressResolver;
     readonly signal?: AbortSignal;
   } = {},
@@ -183,14 +139,12 @@ export async function validateExternalHttpsTarget(
   if (options.signal?.aborted) throw new Error("EXTERNAL_DNS_CANCELLED");
   if (
     addresses.length === 0 ||
-    addresses.some(
-      (address) =>
-        isIP(address) === 0 ||
-        isAlwaysForbiddenAddress(address) ||
-        (!options.allowPrivate && privateAddress(address)),
-    )
+    addresses.some((address) => !allowedAddress(address, options.allowPrivate === true))
   )
     throw new Error("EXTERNAL_TARGET_REJECTED");
+  if (options.platformHosts?.length)
+    await checkPlatformHosts(hostname, addresses, options.platformHosts, options.resolve);
+  if (options.signal?.aborted) throw new Error("EXTERNAL_DNS_CANCELLED");
   const address = addresses[0];
   if (!address) throw new Error("EXTERNAL_TARGET_REJECTED");
   // Transport must pin one of these checked addresses for the connection and disable redirects.
@@ -202,53 +156,6 @@ export async function validateExternalHttpsTarget(
     address,
     addresses: Object.freeze([...addresses]),
   });
-}
-
-function isHardForbiddenIpv4(a: number, b: number, c: number, d: number): boolean {
-  return (
-    a === 0 ||
-    a === 127 ||
-    a >= 224 ||
-    (a === 169 && b === 254) ||
-    (a === 100 && b === 100 && c === 100 && d === 200)
-  );
-}
-
-function isAlwaysForbiddenAddress(address: string): boolean {
-  if (isIP(address) === 4) {
-    const [a = 0, b = 0, c = 0, d = 0] = address.split(".").map(Number);
-    return isHardForbiddenIpv4(a, b, c, d);
-  }
-  const n = ipv6Value(address);
-  if (n === undefined) return true;
-  const prefix = (bits: bigint, length: number) => n >> BigInt(128 - length) === bits;
-  if (
-    n === 0n ||
-    n === 1n ||
-    prefix(0x3fan, 10) ||
-    prefix(0x3fbn, 10) ||
-    prefix(0x20010000n, 32) ||
-    prefix(0x64ff9b0001n, 48) ||
-    n === ipv6Value("fd00:ec2::254")
-  )
-    return true;
-  // 6to4 的 IPv4 目标紧跟前缀，兼容地址、映射地址与标准 NAT64 则使用末 32 位。
-  const sixToFour = prefix(0x2002n, 16);
-  if (
-    sixToFour ||
-    n >> 32n === 0n ||
-    n >> 32n === 0xffffn ||
-    prefix(0x64ff9b0000000000000000n, 96)
-  ) {
-    const embedded = Number((sixToFour ? n >> 80n : n) & 0xffffffffn);
-    return isHardForbiddenIpv4(
-      embedded >>> 24,
-      (embedded >>> 16) & 255,
-      (embedded >>> 8) & 255,
-      embedded & 255,
-    );
-  }
-  return false;
 }
 
 export function externalToolSchemaToTypeBox(schema: Record<string, unknown>): TSchema {
@@ -306,6 +213,7 @@ export function externalToolSchemaToTypeBox(schema: Record<string, unknown>): TS
 export interface ExternalToolExecutionPorts {
   readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
   readonly allowPrivateAddresses?: boolean;
+  readonly platformHosts?: readonly string[];
   readonly runOrigin?: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks?: Readonly<Record<string, unknown>>;
   readonly resolveAddresses?: ExternalAddressResolver;
@@ -411,6 +319,8 @@ export function createExternalToolAgentTool(
         const deadlineAt = Date.now() + tool.timeoutMs;
         const target = await withDeadline(
           validateExternalHttpsTarget(tool.endpoint, {
+            ...(ports.platformHosts ? { platformHosts: ports.platformHosts } : {}),
+            ...(signal ? { signal } : {}),
             ...(ports.allowPrivateAddresses === undefined
               ? {}
               : { allowPrivate: ports.allowPrivateAddresses }),
@@ -478,108 +388,6 @@ export function createExternalToolAgentTool(
   };
 }
 
-function projectExternalToolResult(
-  tool: ExternalToolVersion,
-  credential: string | undefined,
-  response: ExternalToolTransportResponse,
-  maxModelVisibleBytes = 8192,
-) {
-  const content = (text: string) => [{ type: "text" as const, text }];
-  const bounded = (text: string) => {
-    const cap = Math.max(1, Math.min(8192, maxModelVisibleBytes));
-    const bytes = new TextEncoder().encode(text);
-    const truncated = bytes.byteLength > cap;
-    return {
-      content: content(truncated ? decodeUtf8Prefix(bytes, cap) : text),
-      details: { truncated },
-    };
-  };
-  if (response.body.byteLength === 0) return bounded("外部工具调用已成功，未返回内容。");
-
-  // 即使策略禁止投影正文，无法解释的成功响应仍须对账，不能提前结算为成功。
-  const raw = new TextDecoder().decode(response.body);
-  const isJson = /json/i.test(response.contentType);
-  const parsed: unknown = isJson ? JSON.parse(raw) : undefined;
-  const hasCredential = tool.credentialRef !== null || Boolean(credential);
-  const secrets = [credential, ...(response.authMaterial ?? [])].filter(
-    (value): value is string => value !== undefined && value.length > 0,
-  );
-  const representations = [...new Set(secrets.flatMap(credentialRepresentations))];
-  // 无可重用凭据时保留业务数据；先剔除单次认证材料，再检查剩余投影中的编码回显。
-  const json = !hasCredential && isJson ? redactJson(parsed, secrets) : parsed;
-  const visible = hasCredential ? raw : isJson ? JSON.stringify(json) : redactText(raw, secrets);
-  if (
-    representations.length &&
-    (containsCredentialEcho(visible, representations) ||
-      (isJson && containsCredentialEchoInJson(json, representations)))
-  ) {
-    return {
-      content: content("外部工具调用已成功，但响应疑似包含凭据，正文已扣留，请勿重试。"),
-      details: { withheld: "EXTERNAL_TOOL_CREDENTIAL_ECHO" },
-    };
-  }
-  // 检测不能穷尽任意编码；未命中也不是公开持凭据端点正文的许可。
-  return bounded(hasCredential ? "外部工具调用已成功，响应正文未向模型公开。" : visible);
-}
-
-function credentialRepresentations(secret: string): readonly string[] {
-  const jsonEscaped = JSON.stringify(secret).slice(1, -1);
-  const encoded = Buffer.from(secret, "utf8");
-  const urlEncoded = encodeURIComponent(secret);
-  const base64 = encoded.toString("base64");
-  const base64Url = encoded.toString("base64url");
-  return [
-    secret,
-    [...secret].reverse().join(""),
-    urlEncoded,
-    urlEncoded.replace(/%[0-9a-f]{2}/giu, (part) => part.toLowerCase()),
-    base64,
-    base64.replace(/=+$/u, ""),
-    base64Url,
-    encoded.toString("hex"),
-    encoded.toString("hex").toUpperCase(),
-    jsonEscaped,
-  ].filter((value) => value.length > 0);
-}
-
-function containsCredentialEcho(value: string, representations: readonly string[]): boolean {
-  return representations.some((representation) => value.includes(representation));
-}
-
-function containsCredentialEchoInJson(value: unknown, representations: readonly string[]): boolean {
-  if (typeof value === "string") return containsCredentialEcho(value, representations);
-  if (Array.isArray(value))
-    return value.some((item) => containsCredentialEchoInJson(item, representations));
-  if (value !== null && typeof value === "object")
-    return Object.entries(value).some(
-      ([key, item]) =>
-        containsCredentialEcho(key, representations) ||
-        containsCredentialEchoInJson(item, representations),
-    );
-  return false;
-}
-
-function redactText(value: string, secrets: readonly string[]): string {
-  return secrets.reduce((text, secret) => text.split(secret).join("[凭据已隐藏]"), value);
-}
-
-function redactJson(value: unknown, secrets: readonly string[]): unknown {
-  if (secrets.length === 0) return value;
-  if (typeof value === "string") return redactText(value, secrets);
-  // 时间戳等认证材料可能以 JSON 数字回显，按完整数值匹配剔除。
-  if (typeof value === "number" && secrets.includes(String(value))) return "[凭据已隐藏]";
-  if (Array.isArray(value)) return value.map((item) => redactJson(item, secrets));
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        redactText(key, secrets),
-        redactJson(item, secrets),
-      ]),
-    );
-  }
-  return value;
-}
-
 /** DNS 预检超过整次调用截止时间时以未写出失败结束；底层解析无法取消，但不再等待其结果。 */
 async function withDeadline<T>(promise: Promise<T>, deadlineAt: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -602,19 +410,16 @@ export function validateExternalToolArguments(
   tool: ExternalToolVersion,
   value: unknown,
 ): value is Record<string, unknown> {
+  if (tool.httpSpec) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    try {
+      bindHttpToolRequest(tool.endpoint, tool.httpSpec, value as Record<string, unknown>);
+    } catch {
+      return false;
+    }
+  }
   return Value.Check(
     externalToolSchemaToTypeBox(tool.inputSchema as Record<string, unknown>),
     value,
   );
-}
-function decodeUtf8Prefix(bytes: Uint8Array, maxBytes: number): string {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  for (let end = Math.min(maxBytes, bytes.byteLength); end >= 0; end -= 1) {
-    try {
-      return decoder.decode(bytes.subarray(0, end));
-    } catch {
-      // 截断点落在多字节字符中时向前回退，保证最终编码字节数也不越界。
-    }
-  }
-  return "";
 }

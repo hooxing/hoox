@@ -3,7 +3,13 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import { request } from "node:https";
 import { isIP } from "node:net";
 import { checkServerIdentity, type PeerCertificate, type TLSSocket } from "node:tls";
-import { normalizeExternalToolName, normalizeExternalToolSchema } from "@hoox/domain";
+import {
+  bindHttpToolRequest,
+  type HttpToolMethod,
+  normalizeExternalToolName,
+  normalizeExternalToolSchema,
+  validateExternalToolVersion,
+} from "@hoox/domain";
 import {
   type ExternalToolTransport,
   ExternalToolTransportError,
@@ -119,7 +125,7 @@ export function signHttpToolRequest(input: {
 
 export interface HttpExternalToolTransportOptions {
   /** 仅 Hoox 持有的身份派生根密钥（至少 32 字节），不得分发给任何接收端。 */
-  readonly identityRootKey: Uint8Array;
+  readonly identityRootKey?: Uint8Array;
   /** 覆盖默认信任根；仅用于私有 CA 部署与测试。 */
   readonly ca?: TrustAnchors;
 }
@@ -147,14 +153,20 @@ function interpretableMediaType(type: string): boolean {
 export function createHttpExternalToolTransport(
   options: HttpExternalToolTransportOptions,
 ): ExternalToolTransport {
-  if (options.identityRootKey.byteLength < 32)
+  if (options.identityRootKey && options.identityRootKey.byteLength < 32)
     throw new TypeError("HTTP_TOOL_IDENTITY_ROOT_KEY_INVALID");
-  const identityRootKey = Buffer.from(options.identityRootKey);
+  const identityRootKey = options.identityRootKey && Buffer.from(options.identityRootKey);
   return {
     async invoke(input) {
       const method = input.method;
       // 方法未绑定时绝不推断：同一路径的 GET 查询与 POST 创建可能语义完全不同。
-      if (method !== "GET" && method !== "POST") throw notSent("EXTERNAL_TOOL_REJECTED");
+      const spec = input.tool.httpSpec;
+      if (
+        input.tool.source !== "http" ||
+        !method ||
+        (spec ? method !== spec.method : method !== "GET" && method !== "POST")
+      )
+        throw notSent("EXTERNAL_TOOL_REJECTED");
       if (method === "GET" && input.tool.sideEffect !== "read_only")
         throw notSent("EXTERNAL_TOOL_REJECTED");
       if (
@@ -168,52 +180,81 @@ export function createHttpExternalToolTransport(
       if (input.signal?.aborted || input.deadlineAt <= Date.now())
         throw notSent("EXTERNAL_TOOL_UNAVAILABLE");
 
-      const query = new URLSearchParams(input.target.url.search);
-      let body = Buffer.alloc(0);
-      if (method === "GET") {
-        const fixed = new Set(query.keys());
-        for (const [name, value] of Object.entries(input.arguments).sort(([a], [b]) =>
-          a < b ? -1 : a > b ? 1 : 0,
-        )) {
-          // 模型参数不得覆盖或追加到已发布端点的固定查询键，否则签名会为被改写的范围背书。
-          if (fixed.has(name) || value === null || typeof value === "object")
+      let path: string;
+      let body: Buffer;
+      try {
+        if (spec) {
+          validateExternalToolVersion(input.tool);
+          if (input.target.url.origin !== input.tool.endpoint)
             throw notSent("EXTERNAL_TOOL_REJECTED");
-          if (value === undefined) continue;
-          query.append(name, String(value));
+          const bound = bindHttpToolRequest(input.tool.endpoint, spec, input.arguments);
+          path = bound.path;
+          body = Buffer.from(bound.body);
+        } else {
+          const query = new URLSearchParams(input.target.url.search);
+          body = Buffer.alloc(0);
+          if (method === "GET") {
+            const fixed = new Set(query.keys());
+            for (const [name, value] of Object.entries(input.arguments).sort(([a], [b]) =>
+              a < b ? -1 : a > b ? 1 : 0,
+            )) {
+              // 模型参数不得覆盖或追加到已发布端点的固定查询键，否则签名会为被改写的范围背书。
+              if (fixed.has(name) || value === null || typeof value === "object")
+                throw notSent("EXTERNAL_TOOL_REJECTED");
+              if (value === undefined) continue;
+              query.append(name, String(value));
+            }
+          } else body = Buffer.from(JSON.stringify(input.arguments), "utf8");
+          const queryText = query.toString();
+          path = `${input.target.url.pathname}${queryText ? `?${queryText}` : ""}`;
         }
-      } else body = Buffer.from(JSON.stringify(input.arguments), "utf8");
-      const queryText = query.toString();
-      const path = `${input.target.url.pathname}${queryText ? `?${queryText}` : ""}`;
-
-      const identityKey = deriveIdentityKey(identityRootKey, input.tool.toolVersionId);
-      const identities = [
-        opaqueId(identityKey, "tenant", input.callContext.tenantId),
-        opaqueId(identityKey, "end-user", input.callContext.endUserId),
-        opaqueId(identityKey, "thread", input.callContext.threadId),
-        opaqueId(identityKey, "run", input.callContext.runId),
-      ];
-      const timestamp = String(Date.now());
-      // 线上签名绑定实际请求体的 SHA-256，不重新编码 JSON。
-      const signature = signHttpToolRequest({
-        key: deriveHttpToolSigningKey(input.credential, input.tool.toolVersionId),
-        timestamp,
-        method,
-        path,
-        body,
-        idempotencyKey: input.idempotencyKey,
-        identities,
-      });
+      } catch {
+        throw notSent("EXTERNAL_TOOL_REJECTED");
+      }
       const headers: Record<string, string> = {
         host: input.target.hostHeader,
         "content-type": "application/json",
         "content-length": String(body.byteLength),
-        "x-hoox-signature": `${SIGNATURE_PREFIX}${signature}`,
-        "x-hoox-timestamp": timestamp,
-        "x-hoox-idempotency-key": input.idempotencyKey,
       };
-      IDENTITY_HEADERS.forEach((name, index) => {
-        headers[name] = identities[index] ?? "";
-      });
+      let authMaterial: string[];
+      if (spec && spec.auth.kind !== "hmac_v1") {
+        if (!/^[\x21-\x7e]+$/u.test(input.credential)) throw notSent("EXTERNAL_TOOL_REJECTED");
+        const value = spec.auth.kind === "bearer" ? "Bearer " + input.credential : input.credential;
+        headers[spec.auth.kind === "header" ? spec.auth.name.toLowerCase() : "authorization"] =
+          value;
+        authMaterial = [value];
+      } else {
+        if (!identityRootKey) throw notSent("EXTERNAL_TOOL_REJECTED");
+        const identityKey = deriveIdentityKey(identityRootKey, input.tool.toolVersionId);
+        const identities = [
+          opaqueId(identityKey, "tenant", input.callContext.tenantId),
+          opaqueId(identityKey, "end-user", input.callContext.endUserId),
+          opaqueId(identityKey, "thread", input.callContext.threadId),
+          opaqueId(identityKey, "run", input.callContext.runId),
+        ];
+        const timestamp = String(Date.now());
+        // 线上签名绑定实际请求体的 SHA-256，不重新编码 JSON。
+        const signature = signHttpToolRequest({
+          key: deriveHttpToolSigningKey(input.credential, input.tool.toolVersionId),
+          timestamp,
+          method,
+          path,
+          body,
+          idempotencyKey: input.idempotencyKey,
+          identities,
+        });
+        Object.assign(headers, {
+          "x-hoox-signature": `${SIGNATURE_PREFIX}${signature}`,
+          "x-hoox-timestamp": timestamp,
+          "x-hoox-idempotency-key": input.idempotencyKey,
+        });
+        IDENTITY_HEADERS.forEach((name, index) => {
+          headers[name] = identities[index] ?? "";
+        });
+
+        authMaterial = [signature, timestamp];
+        if (spec) authMaterial.push(SIGNATURE_PREFIX + signature, ...identities);
+      }
       const response = await send({
         target: input.target,
         method,
@@ -225,7 +266,7 @@ export function createHttpExternalToolTransport(
         ...(input.signal === undefined ? {} : { signal: input.signal }),
         ...(options.ca === undefined ? {} : { ca: options.ca }),
       });
-      return { ...response, authMaterial: [signature, timestamp] };
+      return { ...response, authMaterial };
     },
   };
 }
@@ -234,7 +275,7 @@ type Outcome = { readonly error: Error } | { readonly ok: ExternalToolTransportR
 
 function send(input: {
   readonly target: ValidatedExternalTarget;
-  readonly method: "GET" | "POST";
+  readonly method: HttpToolMethod;
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Buffer;

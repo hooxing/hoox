@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { verifyHttpToolSignature } from "@hoox/sdk/verify";
-import { normalizeExternalToolSchema } from "@hoox/domain";
+import { type HttpToolSpec, httpToolModelSchema, normalizeExternalToolSchema } from "@hoox/domain";
 import { ExternalToolTransportError, type ExternalToolTransport } from "@hoox/run-contracts";
 import {
   createHttpExternalToolTransport,
@@ -227,6 +227,107 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     expect(received.req.headers["x-hoox-tenant"]).toMatch(/^[0-9a-f]{64}$/u);
     expect(received.req.headers["x-hoox-tenant"]).not.toBe(guessed);
   });
+
+  it.each(["GET", "POST", "PUT", "PATCH"] as const)(
+    "新版 %s 逐段编码变量，按位置绑定并对实际请求验签",
+    async (method) => {
+      const fixture = await startServer(json(200, { ok: true }));
+      const endpoint = "https://localhost:" + fixture.port;
+      const spec: HttpToolSpec = {
+        format: 1,
+        method,
+        description: tool.description,
+        pathTemplate: "/v1/{id}/items",
+        parameters: [
+          { source: "model", location: "path", type: "string", name: "id", required: true },
+          { source: "fixed", location: "query", type: "string", name: "scope", value: "a+b" },
+          {
+            source: "model",
+            location: method === "GET" ? "query" : "body",
+            type: "boolean",
+            name: "active",
+            required: true,
+          },
+        ],
+        auth: { kind: "hmac_v1" },
+        resultPaths: [],
+      };
+      const normalized = normalizeExternalToolSchema(httpToolModelSchema(endpoint, spec));
+      const input = invocation(fixture.port, {
+        method,
+        arguments: { id: "中 文", active: false },
+        tool: {
+          ...tool,
+          endpoint,
+          httpMethod: method,
+          httpSpec: spec,
+          resultPolicy: "content",
+          inputSchema: normalized.schema,
+          inputSchemaDigest: normalized.digest,
+          sideEffect: method === "GET" ? "read_only" : "write",
+        },
+      });
+      await expect(
+        createHttpExternalToolTransport({ ca: cert }).invoke(input),
+      ).rejects.toMatchObject({ disposition: "not_sent" });
+      await expect(
+        transport().invoke({ ...input, arguments: { id: "..", active: false } }),
+      ).rejects.toMatchObject({ disposition: "not_sent" });
+      const response = await transport().invoke(input);
+      expect(fixture.requests).toHaveLength(1);
+      const received = fixture.requests[0];
+      if (!received) throw new Error("缺少请求");
+      expect(received.req.method).toBe(method);
+      expect(received.req.url).toBe(
+        "/v1/%E4%B8%AD%20%E6%96%87/items?" +
+          (method === "GET" ? "active=false&" : "") +
+          "scope=a%2Bb",
+      );
+      expect(received.body.toString()).toBe(method === "GET" ? "" : '{"active":false}');
+      expect(
+        verifyHttpToolSignature({
+          key: deriveHttpToolSigningKey(credential, tool.toolVersionId),
+          method,
+          path: received.req.url ?? "",
+          body: received.body,
+          headers: received.req.headers,
+        }),
+      ).toBe(true);
+      expect(
+        response.authMaterial?.includes(String(received.req.headers["x-hoox-signature"])),
+      ).toBe(true);
+    },
+  );
+
+  it.each([{ kind: "bearer" }, { kind: "header", name: "X-API-Key" }] as const)(
+    "鉴权 $kind 不要求身份根，也不携带身份头",
+    async (auth) => {
+      const fixture = await startServer(json(200, { ok: true }));
+      const endpoint = "https://localhost:" + fixture.port;
+      const spec: HttpToolSpec = {
+        format: 1,
+        method: "POST",
+        description: tool.description,
+        pathTemplate: "/items",
+        parameters: [
+          { source: "model", location: "body", type: "string", name: "q", required: true },
+        ],
+        auth,
+        resultPaths: [],
+      };
+      const response = await createHttpExternalToolTransport({ ca: cert }).invoke(
+        invocation(fixture.port, {
+          method: "POST",
+          tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "POST", resultPolicy: "content" },
+        }),
+      );
+      const headers = fixture.requests[0]?.req.headers ?? {};
+      const value = auth.kind === "bearer" ? "Bearer " + credential : credential;
+      expect(headers[auth.kind === "bearer" ? "authorization" : "x-api-key"] === value).toBe(true);
+      expect(response.authMaterial?.includes(value)).toBe(true);
+      expect(Object.keys(headers).some((name) => name.startsWith("x-hoox-"))).toBe(false);
+    },
+  );
 
   it("证书不匹配原域名时在写出前失败", async () => {
     const fixture = await startServer(json(200, { ok: true }));

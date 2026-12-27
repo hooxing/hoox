@@ -1,5 +1,7 @@
 import { canonicalJson, digestCanonical } from "./canonical-json.js";
 
+import { type HttpToolMethod, type HttpToolSpec, httpToolModelSchema } from "./http-tool-spec.js";
+
 export type ExternalToolSource = "mcp" | "http";
 export type ExternalToolSideEffect = "read_only" | "write" | "destructive";
 export type ExternalToolJsonSchema = Readonly<Record<string, unknown>>;
@@ -10,7 +12,9 @@ export interface ExternalToolVersion {
   readonly endpoint: string;
   readonly modelToolName: string;
   readonly remoteToolName?: string | null;
-  readonly httpMethod?: "GET" | "POST";
+  readonly httpMethod?: HttpToolMethod;
+  readonly httpSpec?: HttpToolSpec;
+  readonly resultPolicy?: "legacy" | "content";
   readonly description: string;
   readonly inputSchema: ExternalToolJsonSchema;
   readonly inputSchemaDigest: string;
@@ -195,8 +199,33 @@ export function validateExternalToolVersion(input: ExternalToolVersion): Externa
   )
     throw new TypeError("EXTERNAL_TOOL_CREDENTIAL_REF_INVALID");
   if (
+    input.resultPolicy !== undefined &&
+    input.resultPolicy !== "legacy" &&
+    input.resultPolicy !== "content"
+  )
+    throw new TypeError("EXTERNAL_TOOL_RESULT_POLICY_INVALID");
+  if (input.httpSpec !== undefined) {
+    const spec = input.httpSpec;
+    if (
+      input.source !== "http" ||
+      input.resultPolicy !== "content" ||
+      !input.credentialRef ||
+      !/^http__[A-Za-z][A-Za-z0-9_]{0,57}$/u.test(input.modelToolName) ||
+      input.httpMethod !== spec.method ||
+      input.description !== spec.description ||
+      (spec.method === "GET"
+        ? input.sideEffect !== "read_only"
+        : spec.method === "POST"
+          ? input.sideEffect === "destructive"
+          : input.sideEffect !== "write") ||
+      normalizeExternalToolSchema(httpToolModelSchema(input.endpoint, spec)).digest !==
+        input.inputSchemaDigest
+    )
+      throw new TypeError("HTTP_TOOL_SPEC_INVALID");
+  } else if (
     input.source === "http"
-      ? input.httpMethod !== "GET" && input.httpMethod !== "POST"
+      ? (input.httpMethod !== "GET" && input.httpMethod !== "POST") ||
+        input.resultPolicy === "content"
       : input.httpMethod !== undefined
   )
     throw new TypeError("EXTERNAL_TOOL_HTTP_METHOD_INVALID");
@@ -228,7 +257,11 @@ export function validateExternalToolVersion(input: ExternalToolVersion): Externa
   const normalized = normalizeExternalToolSchema(input.inputSchema);
   if (normalized.digest !== input.inputSchemaDigest)
     throw new TypeError("EXTERNAL_TOOL_SCHEMA_DIGEST_MISMATCH");
-  return Object.freeze({ ...input, inputSchema: normalized.schema });
+  return Object.freeze({
+    ...input,
+    ...(input.httpSpec ? { httpSpec: deepFreeze(structuredClone(input.httpSpec)) } : {}),
+    inputSchema: normalized.schema,
+  });
 }
 
 export const EXTERNAL_TOOL_LIMITS = LIMITS;

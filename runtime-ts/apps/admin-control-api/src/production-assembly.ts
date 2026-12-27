@@ -303,7 +303,19 @@ async function assembleRealService(
             configuration.providerSecrets.modelCredentialEncryptionKey,
           ),
         ),
-        (input) => probeMcpEndpoint(input, configuration.externalToolsAllowPrivateAddresses),
+        (input) =>
+          probeMcpEndpoint(
+            input,
+            configuration.externalToolsAllowPrivateAddresses,
+            [
+              configuration.databaseUrl,
+              configuration.skillPublisherDatabaseUrl,
+              configuration.objectStorage.endpoint,
+              configuration.trajectoryObjectStorage.endpoint,
+              configuration.identityApiUrl,
+              configuration.adminWebUrl,
+            ].flatMap((value) => (value ? [new URL(value).hostname] : [])),
+          ),
         (input) => {
           const { credentialRef: _credentialRef, ...preview } = previewHttpToolDeclaration(input);
           return { ...preview, publishable: false };

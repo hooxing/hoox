@@ -1629,6 +1629,15 @@ async function assembleWorkerRuntime(
               httpIdentityRootKey: Buffer.from(configuration.externalToolIdentityRootKey, "utf8"),
             }),
         allowPrivateAddresses: configuration.externalToolsAllowPrivateAddresses,
+        platformHosts: [
+          configuration.databaseUrl,
+          configuration.databaseWorkerCoordinatorUrl,
+          configuration.objectStorage.endpoint,
+          configuration.sandbox.apiUrl,
+          configuration.model.baseUrl === "https://unconfigured.invalid/v1"
+            ? undefined
+            : configuration.model.baseUrl,
+        ].flatMap((value) => (value ? [new URL(value).hostname] : [])),
       },
       async (scope) =>
         await clientToolCallHistory.hasClientToolHistoryForThread({

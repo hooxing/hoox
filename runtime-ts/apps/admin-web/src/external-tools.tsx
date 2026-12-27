@@ -178,7 +178,12 @@ function DraftPanel({
     <div className="admin-page agent-page-wide workspace-page external-page">
       <WorkspacePageHead
         title={draft.displayName}
-        description={t("draftRevisionLabel", draft.serverName, draft.generation)}
+        description={
+          <>
+            {t("draftRevisionLabel", draft.serverName, draft.generation)}
+            {draft.credentialConfigured && <div>{t("httpMcpContent")}</div>}
+          </>
+        }
         parent={{ label: t("navExternalTools"), onBack: back, disabled: action.pending }}
         actions={
           <Button

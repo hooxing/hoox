@@ -210,3 +210,129 @@ export const AdminHttpToolPreviewSchema = Type.Object(
   strict,
 );
 export type AdminHttpToolPreview = Static<typeof AdminHttpToolPreviewSchema>;
+
+const httpMethod = Type.Union([
+  Type.Literal("GET"),
+  Type.Literal("POST"),
+  Type.Literal("PUT"),
+  Type.Literal("PATCH"),
+]);
+const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
+const parameter = {
+  name: Type.String({ minLength: 1, maxLength: 64 }),
+  location: Type.Union([Type.Literal("path"), Type.Literal("query"), Type.Literal("body")]),
+  type: Type.Union([
+    Type.Literal("string"),
+    Type.Literal("number"),
+    Type.Literal("integer"),
+    Type.Literal("boolean"),
+  ]),
+};
+const resultPaths = Type.Array(Type.String({ maxLength: 512 }), { maxItems: 64 });
+const spec = Type.Object(
+  {
+    format: Type.Literal(1),
+    method: httpMethod,
+    description: Type.String({ minLength: 1, maxLength: 2048 }),
+    pathTemplate: Type.String({ maxLength: 2048 }),
+    parameters: Type.Array(
+      Type.Union([
+        Type.Object(
+          {
+            ...parameter,
+            source: Type.Literal("model"),
+            required: Type.Boolean(),
+            description: Type.Optional(Type.String({ maxLength: 2048 })),
+          },
+          strict,
+        ),
+        Type.Object({ ...parameter, source: Type.Literal("fixed"), value: scalar }, strict),
+      ]),
+      { maxItems: 128 },
+    ),
+    auth: Type.Union([
+      Type.Object({ kind: Type.Union([Type.Literal("bearer"), Type.Literal("hmac_v1")]) }, strict),
+      Type.Object(
+        { kind: Type.Literal("header"), name: Type.String({ minLength: 1, maxLength: 128 }) },
+        strict,
+      ),
+    ]),
+    resultPaths,
+  },
+  strict,
+);
+const httpSettings = Type.Object(
+  {
+    displayName: AdminMcpDraftSettingsSchema.properties.displayName,
+    serverName: Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_]{0,57}$" }),
+    endpoint: AdminMcpDraftSettingsSchema.properties.endpoint,
+    timeoutMs: AdminMcpDraftSettingsSchema.properties.timeoutMs,
+    maxResponseBytes: AdminMcpDraftSettingsSchema.properties.maxResponseBytes,
+    sideEffect: Type.Union([Type.Literal("read_only"), Type.Literal("write")]),
+    httpSpec: spec,
+  },
+  strict,
+);
+export type AdminHttpDraftSettings = Static<typeof httpSettings>;
+export const AdminCreateHttpDraftSchema = Type.Object(
+  { draftId: IdSchema, expectedGeneration, settings: httpSettings },
+  strict,
+);
+export type AdminCreateHttpDraft = Static<typeof AdminCreateHttpDraftSchema>;
+export const AdminUpdateHttpDraftSchema = Type.Omit(AdminCreateHttpDraftSchema, ["draftId"]);
+export const AdminHttpDraftDtoSchema = Type.Object(
+  {
+    ...httpSettings.properties,
+    draftId: IdSchema,
+    generation: expectedGeneration,
+    credentialConfigured: Type.Boolean(),
+    candidateVersionId: IdSchema,
+  },
+  strict,
+);
+export type AdminHttpDraftDto = Static<typeof AdminHttpDraftDtoSchema>;
+export const AdminHttpOverviewSchema = Type.Object(
+  {
+    drafts: Type.Array(AdminHttpDraftDtoSchema),
+    batches: Type.Array(
+      Type.Object(
+        {
+          ...AdminExternalToolBatchDtoSchema.properties,
+          method: Type.Optional(httpMethod),
+          pathTemplate: Type.Optional(Type.String()),
+          resultPaths: Type.Optional(resultPaths),
+        },
+        strict,
+      ),
+    ),
+  },
+  strict,
+);
+export type AdminHttpOverview = Static<typeof AdminHttpOverviewSchema>;
+export const AdminHttpTrialSchema = Type.Object(
+  {
+    expectedGeneration,
+    arguments: Type.Record(Type.String(), scalar, { maxProperties: 128 }),
+    confirmWrite: Type.Optional(Type.Literal(true)),
+  },
+  strict,
+);
+export type AdminHttpTrial = Static<typeof AdminHttpTrialSchema>;
+export const AdminHttpTrialResultSchema = Type.Object(
+  {
+    status: Type.Union([
+      Type.Literal("success"),
+      Type.Literal("withheld"),
+      Type.Literal("blocked"),
+      Type.Literal("rejected"),
+      Type.Literal("unavailable"),
+      Type.Literal("unknown"),
+    ]),
+    durationMs: Type.Integer({ minimum: 0 }),
+    content: Type.Optional(Type.String()),
+    truncated: Type.Optional(Type.Boolean()),
+    replayed: Type.Optional(Type.Boolean()),
+  },
+  strict,
+);
+export type AdminHttpTrialResult = Static<typeof AdminHttpTrialResultSchema>;

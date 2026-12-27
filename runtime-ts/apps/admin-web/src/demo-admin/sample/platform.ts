@@ -4,6 +4,7 @@ import { tr } from "../text.js";
 import { agentId, agentList, agentNames, currentRevision, owner } from "./agents.js";
 
 export const access = {
+  canManageHttpTools: true,
   allowed: true,
   actor: { userId: "operations", displayName: owner },
 };

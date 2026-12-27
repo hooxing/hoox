@@ -114,6 +114,7 @@ import {
   readRequiredEnvironmentValue,
   type ServiceAssemblyFactory,
   selectDeclaredEnvironment,
+  externalToolPlatformHosts,
   startServiceProcess,
   stringEnvironmentField,
   tencentAgsCredentialEnvironmentFields,
@@ -474,6 +475,7 @@ export interface WorkerProcessConfiguration {
     proxyScheme?: "http" | "https";
   }>;
   readonly externalToolsAllowPrivateAddresses: boolean;
+  readonly externalToolPlatformHosts: readonly string[];
   readonly externalToolIdentityRootKey?: string;
   readonly model: Readonly<{
     baseUrl: string;
@@ -560,6 +562,7 @@ export function selectWorkerProcessEnvironment(
 
 export function parseWorkerProcessEnvironment(
   source: Readonly<Record<string, string | undefined>>,
+  platformHosts?: readonly string[],
 ): WorkerProcessConfiguration {
   assertProductionInheritedEnvironment(source);
   const memory = parseMem0DevelopmentEnvironment(source);
@@ -786,6 +789,7 @@ export function parseWorkerProcessEnvironment(
         : { apiKey: parsed.values.CUBESANDBOX_API_KEY }),
       ...proxyRouting,
     }),
+    externalToolPlatformHosts: externalToolPlatformHosts(source, platformHosts),
     externalToolsAllowPrivateAddresses:
       parsed.values.EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES ?? false,
     ...(identityRootKey === undefined ? {} : { externalToolIdentityRootKey: identityRootKey }),
@@ -1264,24 +1268,6 @@ const productionWorkerAssembler: ServiceAssemblyFactory<WorkerProcessConfigurati
   },
 };
 
-export function workerExternalPlatformHosts(
-  configuration: WorkerProcessConfiguration,
-): readonly string[] {
-  const hosts = new Set(
-    [
-      configuration.databaseUrl,
-      configuration.databaseWorkerCoordinatorUrl,
-      configuration.objectStorage.endpoint,
-      configuration.sandbox.apiUrl,
-      configuration.model.baseUrl === "https://unconfigured.invalid/v1"
-        ? undefined
-        : configuration.model.baseUrl,
-    ].flatMap((value) => (value ? [new URL(value).hostname] : [])),
-  );
-  if (configuration.sandbox.proxyNodeIp) hosts.add(configuration.sandbox.proxyNodeIp);
-  return [...hosts];
-}
-
 async function assembleWorkerRuntime(
   configuration: WorkerProcessConfiguration,
   runtimeMode: "development" | "production",
@@ -1648,7 +1634,7 @@ async function assembleWorkerRuntime(
               httpIdentityRootKey: Buffer.from(configuration.externalToolIdentityRootKey, "utf8"),
             }),
         allowPrivateAddresses: configuration.externalToolsAllowPrivateAddresses,
-        platformHosts: workerExternalPlatformHosts(configuration),
+        platformHosts: configuration.externalToolPlatformHosts,
       },
       async (scope) =>
         await clientToolCallHistory.hasClientToolHistoryForThread({
@@ -2248,12 +2234,13 @@ function assertProductionWorkerTransport(input: {
 }
 
 export async function startWorkerProcess(input: {
+  readonly platformHosts?: readonly string[];
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly assembler?: ServiceAssemblyFactory<WorkerProcessConfiguration>;
   readonly signalSource?: ProcessSignalSource;
   readonly onShutdownFailure?: (error: Error) => void;
 }): Promise<RunningServiceProcess> {
-  const configuration = parseWorkerProcessEnvironment(input.environment);
+  const configuration = parseWorkerProcessEnvironment(input.environment, input.platformHosts);
   if (configuration.runtimeEnvironment === "production") {
     if (input.assembler !== undefined) {
       // 外部调用方无法把测试 Fake 塞进 production；真实依赖图仅由本模块私有 assembler 取得。

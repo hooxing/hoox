@@ -4,8 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    "types": "./src/index.ts",
-    "default": "./dist/index.js"
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./http-tool-spec": {
+      "types": "./src/http-tool-spec.ts",
+      "default": "./dist/http-tool-spec.js"
+    }
   },
   "types": "./src/index.ts",
   "scripts": {

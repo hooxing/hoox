@@ -83,7 +83,7 @@ export function createAdminSessionAuthResolver(
         !/^[A-Za-z0-9_-]{3,128}$/.test(result.data.userId)
       )
         throw new Error("ADMIN_IDENTITY_INVALID");
-      return { userId: userId(result.data.userId) };
+      return { userId: userId(result.data.userId), adminSession: true };
     },
   };
 }

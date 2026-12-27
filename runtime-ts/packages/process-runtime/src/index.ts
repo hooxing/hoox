@@ -1,4 +1,5 @@
 export * from "./environment.js";
+export * from "./external-tool-hosts.js";
 export * from "./development-environment.js";
 export * from "./development-loopback.js";
 export * from "./lifecycle.js";

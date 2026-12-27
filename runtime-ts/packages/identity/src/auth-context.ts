@@ -3,6 +3,7 @@ import type { AuthPrincipalKind } from "./api-key.js";
 
 export interface AuthPrincipal {
   readonly userId: UserId;
+  readonly adminSession?: true;
   readonly kind?: AuthPrincipalKind;
   /**
    * 固定开发 fixture 与服务凭据携带已绑定的 tenant；生产 JWT 只有受验签保护的 sub。

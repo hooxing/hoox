@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { externalToolPlatformHosts } from "@hoox/process-runtime";
+import { checkHttpToolTarget } from "@hoox/tool-router";
 
 const assemblyMocks = vi.hoisted(() => ({
   startDevelopment: vi.fn(),
@@ -89,6 +91,33 @@ function developmentEnvironment(overrides: Record<string, string> = {}): Record<
 }
 
 describe("后台控制 API 进程入口", () => {
+  it("管理端拒绝 Worker 的独立模型、数据库主机及其别名，不继承连接串", async () => {
+    const source = {
+      ...productionEnvironment(),
+      MODEL_BASE_URL: "https://model.invalid/v1",
+      DATABASE_WORKER_COORDINATOR_URL:
+        "postgresql://worker:placeholder@coordinator.invalid/runtime",
+      DATABASE_URL: "postgresql://worker:placeholder@runtime.invalid/runtime",
+    };
+    const config = parseAdminControlApiProcessEnvironment(
+      selectAdminControlApiProcessEnvironment(source),
+      externalToolPlatformHosts(source),
+    );
+    expect(JSON.stringify(config.externalToolPlatformHosts)).not.toContain("worker:placeholder");
+    for (const host of ["model.invalid", "coordinator.invalid", "runtime.invalid"]) {
+      const policy = {
+        allowPrivate: true,
+        platformHosts: config.externalToolPlatformHosts,
+        resolve: async (name: string) => [
+          name === host || name === "alias.invalid" ? "10.1.2.3" : "10.1.2.4",
+        ],
+      };
+      for (const target of [host, "alias.invalid"])
+        await expect(checkHttpToolTarget(`https://${target}`, 1000, policy)).rejects.toThrow(
+          "EXTERNAL_TARGET_REJECTED",
+        );
+    }
+  });
   it("管理端沿用 Cube 部署地址，仅提取主机和代理地址", () => {
     const config = parseAdminControlApiProcessEnvironment(
       selectAdminControlApiProcessEnvironment({
@@ -97,7 +126,9 @@ describe("后台控制 API 进程入口", () => {
         CUBESANDBOX_PROXY_NODE_IP: "10.0.0.9",
       }),
     );
-    expect(config.cubePlatformHosts).toEqual(["sandbox.invalid", "10.0.0.9"]);
+    expect(config.externalToolPlatformHosts).toEqual(
+      expect.arrayContaining(["sandbox.invalid", "10.0.0.9"]),
+    );
   });
   it.each([
     ["https://admin.example.invalid", "https://admin.example.invalid/"],

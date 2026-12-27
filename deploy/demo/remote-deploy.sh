@@ -57,9 +57,7 @@ nginx_configuration_touched=false
 nginx_scratch_dir=""
 nginx_previous_configuration=""
 nginx_bootstrap_configuration=""
-nginx_previous_admin_token=""
 nginx_previous_https=""
-nginx_admin_token="/etc/nginx/hoox-demo-admin-token.conf"
 nginx_https="/etc/nginx/hoox-demo-https.conf"
 
 if [[ ! -f "$compose_file" || ! -f "$release_dir/postgres-init.sh" ||
@@ -325,7 +323,7 @@ cleanup() {
 backup_nginx_configuration() {
   local source="$1" backup="$nginx_scratch_dir/$2"
   if sudo test -f "$source"; then
-    # sudo 可能审计标准输出；令牌等配置只在文件之间复制。
+    # sudo 可能审计标准输出，配置只在文件之间复制。
     sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 -- "$source" "$backup" || return 1
     printf -v "$2" '%s' "$backup"
   fi
@@ -339,11 +337,6 @@ demo_https() {
 }
 
 restore_nginx() {
-  if [[ -n "$nginx_previous_admin_token" ]]; then
-    sudo install -o root -g root -m 0600 "$nginx_previous_admin_token" "$nginx_admin_token" || return 1
-  else
-    sudo rm -f "$nginx_admin_token" || return 1
-  fi
   if [[ -n "$nginx_previous_https" ]]; then
     sudo install -m 0644 "$nginx_previous_https" "$nginx_https" || return 1
   else
@@ -416,18 +409,10 @@ rollback() {
 }
 # 在替换 Nginx 文件或启动容器之前，校验候选路由及证书与私钥的匹配情况。
 trap cleanup EXIT
-DEV_ADMIN_CONTROL_TOKEN="$(shared_value admin-control.env DEV_ADMIN_CONTROL_TOKEN)"
-if [[ ! "$DEV_ADMIN_CONTROL_TOKEN" =~ ^[A-Za-z0-9._~-]+$ ]] ||
-  (( ${#DEV_ADMIN_CONTROL_TOKEN} < 32 || ${#DEV_ADMIN_CONTROL_TOKEN} > 512 )); then
-  echo "Demo Admin Control Token 格式无效" >&2
-  exit 1
-fi
 new_temporary_file nginx_candidate
 new_temporary_file nginx_compatibility_candidate
 new_temporary_file nginx_https_candidate
-new_temporary_file admin_token_candidate
 new_temporary_file nginx_preflight
-new_temporary_file nginx_preflight_https
 # root 在私有目录内创建 PID 和备份，避免在粘滞目录中打开其他用户预建的文件。
 nginx_scratch_dir="$(mktemp -d "${TMPDIR:-/tmp}/hoox-demo-preflight.XXXXXX")"
 printf -v host_map '%s $host; ' "${hosts[@]}"
@@ -438,15 +423,11 @@ sed -e '/^    app\.hooxing\.cv workspace;$/d' -e '/^    admin\.hooxing\.cv admin
   "$nginx_candidate" >"$nginx_compatibility_candidate"
 sed -e "s/@@BUCKET@@/$bucket/g" -e "s/@@DOMAIN@@/$domain/g" \
   "$release_dir/nginx-https.conf.template" >"$nginx_https_candidate"
-printf 'proxy_set_header Authorization "Bearer %s";\n' "$DEV_ADMIN_CONTROL_TOKEN" \
-  >"$admin_token_candidate"
-sed "s|include $nginx_admin_token;|include \"$admin_token_candidate\";|g" \
-  "$nginx_https_candidate" >"$nginx_preflight_https"
 test_nginx_candidate() {
   local pid_file="$nginx_scratch_dir/$2.pid"
   {
     printf 'error_log stderr;\npid "%s";\nevents {}\nhttp {\n  access_log off;\n' "$pid_file"
-    sed "s|include $nginx_https;|include \"$nginx_preflight_https\";|g" "$1"
+    sed "s|include $nginx_https;|include \"$nginx_https_candidate\";|g" "$1"
     printf '}\n'
   } >"$nginx_preflight"
   sudo nginx -t -c "$nginx_preflight"
@@ -485,7 +466,6 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
 new_temporary_file admin_curl_config
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo.conf nginx_previous_configuration
 backup_nginx_configuration /etc/nginx/conf.d/hoox-demo-bootstrap.conf nginx_bootstrap_configuration
-backup_nginx_configuration "$nginx_admin_token" nginx_previous_admin_token
 backup_nginx_configuration "$nginx_https" nginx_previous_https
 nginx_initial_candidate="$nginx_candidate"
 # 首次切换时保留旧镜像的入口，待新静态服务能实际输出根挂载页面后再开放永久跳转。
@@ -494,7 +474,6 @@ if [[ -z "$nginx_previous_configuration" ]] ||
   nginx_initial_candidate="$nginx_compatibility_candidate"
 fi
 nginx_configuration_touched=true
-sudo install -o root -g root -m 0600 "$admin_token_candidate" "$nginx_admin_token"
 sudo install -m 0644 "$nginx_https_candidate" "$nginx_https"
 sudo install -m 0644 "$nginx_initial_candidate" /etc/nginx/conf.d/hoox-demo.conf
 sudo rm -f /etc/nginx/conf.d/hoox-demo-bootstrap.conf
@@ -805,6 +784,19 @@ for host in "${hosts[@]}"; do
   admin_status="$(demo_https "$host" "$admin_overview" --config "$admin_curl_config" --output /dev/null --write-out '%{http_code}')"
   if [[ "$unauthorized_status" != 401 || "$admin_status" != 200 ]]; then
     echo "Demo 后台鉴权自检失败：$host（无会话 HTTP $unauthorized_status，有会话 HTTP $admin_status）" >&2
+    exit 1
+  fi
+  if ! demo_https "$host" /v1/admin/control/access --config "$admin_curl_config" --fail |
+    python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)["data"]
+    valid = data["allowed"] is True and data["canManageHttpTools"] is True
+except (KeyError, TypeError, ValueError):
+    valid = False
+sys.exit(0 if valid else 1)
+'; then
+    echo "Demo 后台管理员会话自检失败：$host" >&2
     exit 1
   fi
   logout_cookie="$cookie_jar"

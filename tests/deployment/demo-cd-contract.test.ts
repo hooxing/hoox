@@ -242,7 +242,14 @@ describe("Demo 持续部署契约", () => {
     expect(compose).not.toContain("trajectory:");
     expect(compose).toContain("shared/admin-control.env");
     expect(compose).toContain("DEMO_ADMIN_USER_ID: ${DEMO_ADMIN_USER_ID");
-    expect(compose).toContain("DEV_ADMIN_CONTROL_USER_ID: ${DEMO_ADMIN_USER_ID");
+    expect(compose).toContain("network_mode: host");
+    for (const service of ["api", "admin-control"]) {
+      expect(compose).toContain(`  ${service}:\n    <<: *runtime`);
+    }
+    const admin = compose.split("  admin-control:\n")[1]?.split("\n\n")[0];
+    expect(admin).toContain("ADMIN_CONTROL_IDENTITY_API_URL: http://127.0.0.1:3001");
+    expect(admin).toContain('DEV_ADMIN_CONTROL_USER_ID: ""');
+    expect(admin).toContain('DEV_ADMIN_CONTROL_TOKEN: ""');
     expect(compose).toContain("runtime-ts/apps/admin-web/dist");
     expect(compose).toContain('MODEL_WIRE_TRACE_ENABLED: "true"');
     expect(compose).not.toContain("trajectory_data:/opt/hoox/model-wire-traces");
@@ -304,8 +311,8 @@ describe("Demo 持续部署契约", () => {
     );
     expect(deploy).toContain("/api/v1/auth/exchange");
     expect(deploy).toContain("nginx_bootstrap_configuration");
-    expect(deploy).toContain("/etc/nginx/hoox-demo-admin-token.conf");
-    expect(deploy).toContain("-o root -g root -m 0600");
+    expect(deploy).not.toContain("hoox-demo-admin-token.conf");
+    expect(deploy).not.toContain("DEV_ADMIN_CONTROL_TOKEN");
     expect(deploy).toContain('admin_overview="/v1/admin/control/overview"');
     expect(deploy).toContain("admin_access_token");
     expect(deploy).toContain("--force-recreate api admin-control admin-web scheduler worker");
@@ -396,6 +403,7 @@ describe("Demo 持续部署契约", () => {
     expect(session).toContain("error_page 418 = @hoox_demo_cli;");
     expect(session).toContain("if ($hoox_demo_cli_access) { return 418; }");
     expect(session).toContain("auth_request /_hoox_demo_admin_access;");
+    expect(session).toContain("proxy_set_header Authorization $http_authorization;");
     const cli = nginx.split("location @hoox_demo_cli {")[1]?.split("\n    }")[0];
     expect(cli).toContain("proxy_set_header Authorization $http_authorization;");
     expect(cli).not.toContain("hoox-demo-admin-token.conf");
@@ -467,7 +475,7 @@ describe("Demo 持续部署契约", () => {
     expect(nginx).toContain("location = /_hoox_demo_admin_access");
     expect(nginx).toContain("auth_request /_hoox_demo_admin_access");
     expect(nginx).toContain("proxy_set_header Authorization $http_authorization");
-    expect(nginx).toContain("include /etc/nginx/hoox-demo-admin-token.conf");
+    expect(nginx).not.toContain("hoox-demo-admin-token.conf");
     expect(nginx).toContain("proxy_pass http://127.0.0.1:3001/");
     expect(nginx).toContain("proxy_pass http://127.0.0.1:3003");
     expect(nginx).toContain("proxy_pass http://127.0.0.1:4174/");
@@ -484,7 +492,7 @@ describe("Demo 持续部署契约", () => {
     expect(apiExample).toContain("DEV_AUTH_ENABLED=false");
     expect(adminExample).toContain("ADMIN_CONTROL_DATABASE_URL=");
     expect(adminExample).toContain("SKILL_PUBLISHER_DATABASE_URL=");
-    expect(adminExample).toContain("DEV_ADMIN_CONTROL_TOKEN=");
+    expect(adminExample).not.toContain("DEV_ADMIN_CONTROL_TOKEN=");
     expect(source("deploy/demo/infra.env.example")).toContain("SKILL_PUBLISHER_S3_ACCESS_KEY_ID=");
   });
 });

@@ -125,7 +125,7 @@ function baseSharedEnvFiles(): Record<string, string> {
     "infra.env": `POSTGRES_USER=test_user\nPOSTGRES_DB=test_db\nDATABASE_SCHEMA=test_schema\n${webhookFiles.infra}`,
     "migration.env": webhookFiles.migration,
     "api.env": webhookFiles.api,
-    "admin-control.env": `${s3Configuration}${demoPublicOrigin}DEV_ADMIN_CONTROL_TOKEN=test-placeholder-token-with-at-least-32-characters\n`,
+    "admin-control.env": s3Configuration + demoPublicOrigin,
     "scheduler.env": webhookFiles.scheduler,
     "worker.env": "",
     "demo-account.env": "DEMO_ACCOUNT_EMAIL=demo@example.invalid\n",
@@ -262,7 +262,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     const result = deploy("protected-regular");
     expect(result.status, result.stderr).toBe(0);
     expect(result.log).toContain("nginx preflight pid\n");
-    expect(result.log.match(/^nginx backup destination$/gmu)).toHaveLength(3);
+    expect(result.log.match(/^nginx backup destination$/gmu)).toHaveLength(2);
     expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
   });
 
@@ -332,9 +332,13 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(readdirSync(join(result.root, "tmp"))).toEqual([]);
   });
 
-  it("生成两张 TLS 证书共用的路由并逐个核对公网别名", () => {
-    const result = deploy("success");
+  it("已启用根挂载的站点也会更新两张证书共用的 HTTPS 路由并逐个验收", () => {
+    const result = deploy("success", (root) => {
+      writeFileSync(join(root, "nginx-site"), "    app.hooxing.cv workspace;\n");
+      writeFileSync(join(root, "nginx-https"), "include /etc/nginx/hoox-demo-admin-token.conf;\n");
+    });
     expect(result.status, result.stderr).toBe(0);
+    expect(result.log.match(/^nginx reload$/gmu)).toHaveLength(1);
     const site = readFileSync(join(result.root, "nginx-site"), "utf8");
     const routes = readFileSync(join(result.root, "nginx-https"), "utf8");
     expect(site.match(/include \/etc\/nginx\/hoox-demo-https\.conf;/gu)).toHaveLength(2);
@@ -357,6 +361,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
         ...legacyPaths,
         "/api/ready",
         "/v1/admin/control/overview",
+        "/v1/admin/control/access",
         "/api/api/auth/sign-out",
       ]) {
         expect(result.log).toContain(`ingress https://${host}${path}\n`);
@@ -364,10 +369,17 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     }
     expect(routes).toContain("proxy_set_header X-Hoox-Public-Origin https://hooxing.cv;");
     expect(routes).toContain("location ^~ /agent-runtime-demo/");
+    const admin = routes.split("location ^~ /v1/admin/ {")[1]?.split("\n    }")[0];
+    expect(admin).toContain("auth_request /_hoox_demo_admin_access;");
+    expect(admin).toContain("proxy_set_header Authorization $http_authorization;");
+    expect(routes).not.toContain("hoox-demo-admin-token.conf");
+    expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe("old token config\n");
     expect(site + routes).not.toContain("@@");
   });
 
   it.each([
+    ["admin-missing-capability", "后台管理员会话自检失败：admin.hooxing.cv"],
+    ["admin-malformed-access", "后台管理员会话自检失败：admin.hooxing.cv"],
     ["alias-tls-failure", "TLS 或内部路由隔离检查未通过：www.hooxing.cv"],
     ["alias-root-failure", "HTTPS 根入口与预期不符：app.hooxing.cv"],
     ["root-mount-failure", "静态服务根挂载检查失败：workspace"],
@@ -376,6 +388,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(diagnostic);
     expect(result.log).toContain("nginx restore");
+    if (mode !== "alias-tls-failure") expect(result.log).toContain("up image=test/previous");
     expect(readFileSync(join(result.root, "nginx-site"), "utf8")).toBe("old config\n");
     expect(readFileSync(join(result.root, "nginx-https"), "utf8")).toBe("old shared routes\n");
   });
@@ -691,7 +704,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(existsSync(join(result.root, "shared/forward-repair-required"))).toBe(false);
     expect(existsSync(join(result.root, "nginx-bootstrap"))).toBe(false);
     expect(existsSync(join(result.root, "nginx-site"))).toBe(true);
-    expect(existsSync(join(result.root, "nginx-token"))).toBe(true);
+    expect(existsSync(join(result.root, "nginx-token"))).toBe(false);
     expect(realpathSync(join(result.root, "current"))).toBe(
       realpathSync(join(result.root, "releases/candidate")),
     );
@@ -782,7 +795,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(first.root, "nginx-bootstrap"))).toBe(false);
     expect(existsSync(join(first.root, "nginx-site"))).toBe(true);
-    expect(existsSync(join(first.root, "nginx-token"))).toBe(true);
+    expect(existsSync(join(first.root, "nginx-token"))).toBe(false);
     expect(readFileSync(accepted, "utf8")).toBe(repair.composeEnv);
     expect(repair.composeEnv).toContain("HOOX_DEMO_IMAGE=test/repair@sha256:repair");
     expect(realpathSync(join(first.root, "current"))).toBe(realpathSync(repairDir));
@@ -861,6 +874,7 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(result.stderr).toContain("内部路由隔离未生效");
     const commands = readFileSync(join(result.root, "sudo.commands"), "utf8");
     expect(commands).not.toContain("sudo cat ");
+    expect(commands).not.toContain("hoox-demo-admin-token.conf");
     expect(commands).not.toContain(oldToken);
     expect(readFileSync(join(result.root, "sudo.stdout"), "utf8")).toBe("");
     const backups = commands.matchAll(
@@ -869,7 +883,6 @@ describe("Demo 远端发布失败恢复", { timeout: 70_000 }, () => {
     expect(Array.from(backups, ([, source]) => source)).toEqual([
       "/etc/nginx/conf.d/hoox-demo.conf",
       "/etc/nginx/conf.d/hoox-demo-bootstrap.conf",
-      "/etc/nginx/hoox-demo-admin-token.conf",
       "/etc/nginx/hoox-demo-https.conf",
     ]);
     expect(readFileSync(join(result.root, "nginx-token"), "utf8")).toBe(tokenConfiguration);

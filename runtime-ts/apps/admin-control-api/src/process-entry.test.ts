@@ -220,6 +220,18 @@ describe("后台控制 API 进程入口", () => {
       ),
     ).toThrow("WEBHOOK_SECRET_ENCRYPTION_KEY");
   });
+  it("Demo 用空值覆盖旧共享配置后只启用会话和命令行认证", () => {
+    const configuration = parseAdminControlApiProcessEnvironment(
+      developmentEnvironment({
+        DEV_ADMIN_CONTROL_USER_ID: "",
+        DEV_ADMIN_CONTROL_TOKEN: "",
+        ADMIN_CONTROL_IDENTITY_API_URL: "http://127.0.0.1:3001",
+      }),
+    );
+    expect(configuration.developmentAuth).toBeUndefined();
+    expect(configuration.identityApiUrl).toBe("http://127.0.0.1:3001");
+  });
+
   it("空安装可同时省略开发管理员令牌与模型密钥，保留稳定加密根", () => {
     const environment = developmentEnvironment({
       MODEL_CREDENTIAL_ENCRYPTION_KEY: "installation-root-at-least-thirty-two-bytes",

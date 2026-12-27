@@ -222,6 +222,15 @@ curl() {
     fi
     return 0
   fi
+  if [[ "$url" == */v1/admin/control/access ]]; then
+    [[ "$*" == *'--config '* && "$*" == *'--fail'* ]] || return 1
+    case "$host:$MOCK_MODE" in
+      admin.hooxing.cv:admin-missing-capability) printf '{"data":{"allowed":true}}' ;;
+      admin.hooxing.cv:admin-malformed-access) printf 'invalid' ;;
+      *) printf '{"data":{"allowed":true,"canManageHttpTools":true}}' ;;
+    esac
+    return 0
+  fi
   if [[ "$*" == *'/sign-up/email'* ]]; then
     printf 'curl signup\n' >>"$MOCK_LOG"
   elif [[ "$*" == *'/sign-in/email'* ]]; then
@@ -260,6 +269,10 @@ curl() {
 }
 
 python3() {
+  if [[ "$1" == -c ]]; then
+    command python3 "$@"
+    return
+  fi
   cat >/dev/null
   if (( $# > 1 )); then
     printf 'hoox_session_test_placeholder\n'

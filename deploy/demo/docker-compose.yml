@@ -108,7 +108,10 @@ services:
     env_file:
       - ${HOOX_DEMO_ROOT:-/opt/hoox-demo}/shared/admin-control.env
     environment:
-      DEV_ADMIN_CONTROL_USER_ID: ${DEMO_ADMIN_USER_ID:-user_demo_pending}
+      # 覆盖旧版共享配置，回滚窗口内保留原文件。
+      DEV_ADMIN_CONTROL_USER_ID: ""
+      DEV_ADMIN_CONTROL_TOKEN: ""
+      ADMIN_CONTROL_IDENTITY_API_URL: http://127.0.0.1:3001
       HOOX_DEMO_RELEASE_ID: ${HOOX_DEMO_RELEASE_ID:-}
     command: ["node", "runtime-ts/apps/admin-control-api/dist/development-main.js"]
     depends_on:

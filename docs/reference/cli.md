@@ -87,7 +87,7 @@ hoox skill create --input skill-submission.json --json
 hoox skill publish submission_example --input publish-skill.json --json
 ```
 
-MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。响应会显示凭据状态。需要认证的 MCP Server 返回 `pending_credential` 时，把 `credentialSetupUrl` 交给开发者，由开发者在后台填写。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。发布回执包含 Agent YAML 可引用的工具版本。
+MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。响应会显示凭据状态。需要认证的 MCP Server 返回 `pending_credential` 时，把 `credentialSetupUrl` 交给开发者，由开发者在后台填写。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。新发布的 MCP 版本会把接口返回的内容交给 Agent，请不要让接口返回密钥。`hoox catalog tools --json` 的 `batches` 同时包含已发布的 MCP 和 HTTP 工具版本，供 Agent YAML 引用；`drafts` 仅含 MCP 草稿。HTTP 工具的创建、密钥写入、试用和发布只能在后台网页完成，命令行令牌会被拒绝。
 
 Skill 提交请求包括 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。文件按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。新提交的 `versionToken` 为 `0`。首次发布新 Skill 需要设置 `recommended: true`。`hoox skill list --json` 可查询发布状态。
 

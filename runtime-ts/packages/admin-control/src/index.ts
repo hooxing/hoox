@@ -19,6 +19,7 @@ export * from "./evaluation.js";
 export * from "./evaluation-case-draft.js";
 export * from "./evaluation-case-file.js";
 export * from "./external-tools.js";
+export * from "./http-tools.js";
 export * from "./run-compaction-settings.js";
 export * from "./run-explorer.js";
 export * from "./run-screening.js";

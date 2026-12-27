@@ -119,7 +119,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     next: "hoox tool publish <draftId>",
   },
   "tool publish": {
-    summary: "发布 MCP 工具",
+    summary: "发布 MCP 工具（新版本会把接口返回的内容交给 Agent）",
     fields: toolGeneration,
     next: "hoox catalog tools 取版本 ID。",
   },

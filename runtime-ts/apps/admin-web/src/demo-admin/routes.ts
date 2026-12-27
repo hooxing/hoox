@@ -1,3 +1,4 @@
+import { sampleHttpTools } from "./sample/http-tools.js";
 import { modelApi, providers } from "../landing-preview/admin-data.js";
 import { agentList, revision, revisionHistory } from "./sample/agents.js";
 import {
@@ -49,6 +50,7 @@ export const routes: readonly Route[] = [
   get("/branding", () => platform.branding),
   get("/identity", () => platform.identity),
   get("/audits", () => platform.audits),
+  get("/external-tools/http", () => sampleHttpTools),
   get("/web-tools", () => platform.webTools),
   get("/model-providers", () => platform.modelProviders),
   get("/model-catalog/providers", () => ({ items: providers })),

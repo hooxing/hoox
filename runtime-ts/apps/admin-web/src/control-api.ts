@@ -1,5 +1,10 @@
 import { legacy } from "./i18n/message.js";
 import type {
+  AdminCreateHttpDraft,
+  AdminHttpDraftDto,
+  AdminHttpOverview,
+  AdminHttpTrial,
+  AdminHttpTrialResult,
   AdminCreateMcpDraft,
   AdminUpdateMcpDraft,
   AdminSetMcpDraftCredential,
@@ -164,6 +169,7 @@ export interface AdminControlActor {
 export interface AdminControlAccess {
   readonly allowed: boolean;
   readonly canTransferRuntimeConfig?: boolean;
+  readonly canManageHttpTools?: boolean;
   readonly demoReleaseId?: string;
   readonly actor?: AdminControlActor;
 }
@@ -296,13 +302,16 @@ export class AdminControlApi {
     private readonly authorizationHeader: () => string | undefined = adminAuthorizationHeader,
   ) {}
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async request<T>(path: string, init: RequestInit = {}, trialKey?: string): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
     const authorizationHeader = this.authorizationHeader();
     if (authorizationHeader !== undefined) headers.set("Authorization", authorizationHeader);
     let requestFingerprint: string | undefined;
-    if (init.body !== undefined) {
+    if (trialKey !== undefined) {
+      headers.set("Content-Type", "application/json");
+      headers.set("Idempotency-Key", trialKey);
+    } else if (init.body !== undefined) {
       headers.set("Content-Type", "application/json");
       requestFingerprint = await fingerprintWriteRequest(init.method ?? "GET", path, init.body);
       let key = this.pendingIdempotencyKeys.get(requestFingerprint);
@@ -349,6 +358,59 @@ export class AdminControlApi {
       this.pendingIdempotencyKeys.delete(requestFingerprint);
     }
     return (body as SuccessEnvelope<T>).data;
+  }
+
+  listHttpTools(): Promise<AdminHttpOverview> {
+    return this.request("/external-tools/http", { cache: "no-store" });
+  }
+  saveHttpDraft(input: AdminCreateHttpDraft, create: boolean): Promise<AdminHttpDraftDto> {
+    const { draftId, ...body } = input;
+    return this.request(create ? "/external-tools/http-drafts" : httpDraftPath(draftId), {
+      method: create ? "POST" : "PUT",
+      body: JSON.stringify(create ? input : body),
+    });
+  }
+  setHttpCredential(id: string, input: AdminSetMcpDraftCredential): Promise<AdminHttpDraftDto> {
+    return this.request(`${httpDraftPath(id)}/credential`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+  async tryHttpDraft(
+    id: string,
+    input: AdminHttpTrial,
+    actorId?: string,
+  ): Promise<AdminHttpTrialResult> {
+    const path = `${httpDraftPath(id)}/test`;
+    const init = { method: "POST", body: JSON.stringify(input) };
+    if (!input.confirmWrite) return this.request(path, init);
+    const slot = await fingerprintWriteRequest(
+      "http-trial",
+      path,
+      JSON.stringify([actorId, input.expectedGeneration]),
+    );
+    const key = sessionStorage.getItem(slot) ?? this.idempotencyKey();
+    sessionStorage.setItem(slot, key);
+    const clear = () => {
+      if (sessionStorage.getItem(slot) === key) sessionStorage.removeItem(slot);
+    };
+    try {
+      const result = await this.request<AdminHttpTrialResult>(path, init, key);
+      clear();
+      return result;
+    } catch (error) {
+      if (error instanceof AdminApiError && (error.status === 400 || error.status === 409)) clear();
+      throw error;
+    }
+  }
+  publishHttpDraft(
+    id: string,
+    input: AdminExternalToolGeneration,
+  ): Promise<AdminExternalToolBatchDto> {
+    return this.request(`${httpDraftPath(id)}/publish`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 
   listExternalTools(): Promise<AdminExternalToolOverview> {
@@ -948,3 +1010,16 @@ export type ExternalToolApiContract = Pick<
   | "previewHttpTool"
 >;
 export const adminControlOverviewQueryKey = ["admin-control", "overview"] as const;
+
+function httpDraftPath(id: string) {
+  return `/external-tools/http-drafts/${encodeURIComponent(id)}`;
+}
+export type HttpToolApi = Pick<
+  AdminControlApi,
+  | "listHttpTools"
+  | "saveHttpDraft"
+  | "setHttpCredential"
+  | "tryHttpDraft"
+  | "publishHttpDraft"
+  | "revokeToolBatch"
+>;

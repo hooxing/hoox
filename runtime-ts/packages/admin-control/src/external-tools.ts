@@ -79,9 +79,15 @@ export interface ExternalToolCommandContext {
   readonly idempotencyKey: string;
 }
 
+export type RevokeBatchCommand = ExternalToolCommandContext & {
+  readonly batchId: string;
+  readonly reason: string;
+  readonly adminSession?: boolean;
+};
+
 export interface ExternalToolAdminRepositoryPort {
   requireAdmin(actorUserId: string): Promise<void>;
-  overview(actorUserId: string): Promise<AdminExternalToolOverview>;
+  overview(actorUserId: string, includeHttp?: boolean): Promise<AdminExternalToolOverview>;
   createMcpDraft(
     input: ExternalToolCommandContext & {
       readonly draftId: string;
@@ -137,9 +143,7 @@ export interface ExternalToolAdminRepositoryPort {
       readonly leaseOwner: string;
     },
   ): Promise<AdminExternalToolBatchDto>;
-  revokeBatch(
-    input: ExternalToolCommandContext & { readonly batchId: string; readonly reason: string },
-  ): Promise<AdminExternalToolBatchDto>;
+  revokeBatch(input: RevokeBatchCommand): Promise<AdminExternalToolBatchDto>;
 }
 
 export function validateMcpDraftSettings(settings: AdminMcpDraftSettings): AdminMcpDraftSettings {
@@ -184,7 +188,7 @@ export function validateMcpDraftSettings(settings: AdminMcpDraftSettings): Admin
   return Object.freeze({ ...settings, displayName, endpoint: url.toString() });
 }
 
-function validateCredential(credential: string): string {
+export function validateCredential(credential: string): string {
   const bytes = Buffer.byteLength(credential, "utf8");
   if (
     bytes < 1 ||
@@ -204,13 +208,23 @@ const PROBE_TARGET_LIMIT = 2;
 let activeProbes = 0;
 const activeProbeTargets = new Map<string, number>();
 const probeWaiters = new Set<() => void>();
-async function acquireProbeSlot(target: string): Promise<() => void> {
+export async function acquireProbeSlot(target: string, signal?: AbortSignal): Promise<() => void> {
   while (
     activeProbes >= PROBE_GLOBAL_LIMIT ||
     (activeProbeTargets.get(target) ?? 0) >= PROBE_TARGET_LIMIT
   ) {
-    await new Promise<void>((resolve) => probeWaiters.add(resolve));
+    signal?.throwIfAborted();
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        signal?.removeEventListener("abort", wake);
+        probeWaiters.delete(wake);
+        resolve();
+      };
+      probeWaiters.add(wake);
+      signal?.addEventListener("abort", wake, { once: true });
+    });
   }
+  signal?.throwIfAborted();
   activeProbes++;
   activeProbeTargets.set(target, (activeProbeTargets.get(target) ?? 0) + 1);
   let released = false;
@@ -305,8 +319,8 @@ export class ExternalToolAdminService {
     this.httpPreview = httpPreview;
   }
 
-  overview(actorUserId: string): Promise<AdminExternalToolOverview> {
-    return this.repository.overview(actorUserId);
+  overview(actorUserId: string, includeHttp?: boolean): Promise<AdminExternalToolOverview> {
+    return this.repository.overview(actorUserId, includeHttp);
   }
 
   createMcpDraft(
@@ -476,9 +490,7 @@ export class ExternalToolAdminService {
     }
   }
 
-  revokeBatch(
-    input: ExternalToolCommandContext & { readonly batchId: string; readonly reason: string },
-  ): Promise<AdminExternalToolBatchDto> {
+  revokeBatch(input: RevokeBatchCommand): Promise<AdminExternalToolBatchDto> {
     const reason = input.reason.trim();
     if (!reason || Buffer.byteLength(reason, "utf8") > 500)
       throw new ExternalToolAdminError("INVALID", "撤销原因不能为空，且不得超过 500 字节");

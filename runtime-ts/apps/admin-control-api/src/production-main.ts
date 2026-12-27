@@ -1,4 +1,4 @@
-import { runServiceProcessMain } from "@hoox/process-runtime";
+import { externalToolPlatformHosts, runServiceProcessMain } from "@hoox/process-runtime";
 import {
   selectAdminControlApiProcessEnvironment,
   startAdminControlApiProcess,
@@ -10,6 +10,10 @@ await runServiceProcessMain({
   start: async (onShutdownFailure) => {
     const environment = selectAdminControlApiProcessEnvironment(process.env);
     if (environment.RUNTIME_ENV !== "production") throw new Error("PRODUCTION_ADMIN_CONTROL_ONLY");
-    return startAdminControlApiProcess({ environment, onShutdownFailure });
+    return startAdminControlApiProcess({
+      environment,
+      platformHosts: externalToolPlatformHosts(process.env),
+      onShutdownFailure,
+    });
   },
 });

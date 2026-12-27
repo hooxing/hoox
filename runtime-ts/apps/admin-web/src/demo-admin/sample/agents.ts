@@ -4,6 +4,7 @@ import type {
   AgentRevisionDto,
 } from "@hoox/protocol";
 import { agentApi, agentId } from "../../landing-preview/admin-data.js";
+import { sampleToolOption } from "./http-tools.js";
 import { tr } from "../text.js";
 
 export { agentId };
@@ -95,6 +96,7 @@ const summarize = ({ content: _content, ...revision }: (typeof primaryRevisions)
 
 export const agentList = {
   ...primaryList,
+  externalToolOptions: [...primaryList.externalToolOptions, sampleToolOption],
   items: [
     ...primaryList.items,
     ...extras.map(({ definition, revisions }) => ({

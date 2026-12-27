@@ -36,6 +36,43 @@ function requestKeys(fetcher: ReturnType<typeof vi.fn<typeof fetch>>): (string |
 }
 
 describe("后台控制 Web API", () => {
+  it("写入试用断线刷新后复用操作标识，按管理员和修订隔离，明确完成后释放", async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    });
+    try {
+      const sent = new Set<string>();
+      const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+        const key = new Headers(init?.headers).get("Idempotency-Key") ?? "";
+        const replayed = sent.has(key);
+        sent.add(key);
+        if (!replayed) throw new Error("disconnected");
+        return response({ data: { status: "success", durationMs: 1, replayed } });
+      });
+      const confirm = (actorId = "admin-one", expectedGeneration = 1) =>
+        new AdminControlApi(fetcher).tryHttpDraft(
+          "draft_name",
+          { expectedGeneration, confirmWrite: true, arguments: { field: "sample-value" } },
+          actorId,
+        );
+      await expect(confirm()).rejects.toThrow();
+      expect([...stored.entries()]).toEqual([
+        [expect.stringMatching(/^[a-f0-9]{64}$/u), expect.stringMatching(/^[a-f0-9-]{36}$/u)],
+      ]);
+      await expect(confirm()).resolves.toMatchObject({ replayed: true });
+      expect(sent.size).toBe(1);
+      expect(stored.size).toBe(0);
+      await expect(confirm()).rejects.toThrow();
+      await expect(confirm("admin-two")).rejects.toThrow();
+      await expect(confirm("admin-one", 2)).rejects.toThrow();
+      expect(sent.size).toBe(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("Agent YAML 导出将下载守卫的取消信号传到 fetch", async () => {
     const yaml = "schemaVersion: 1\n";
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(yaml));

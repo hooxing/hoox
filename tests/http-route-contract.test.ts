@@ -81,6 +81,7 @@ const admin: Required<AdminControlApiDependencies> = {
   runs: port,
   runScreening: port,
   externalTools: port,
+  httpTools: port,
   agents: port,
   independentEvaluations: port,
   auth: port,

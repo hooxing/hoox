@@ -8,7 +8,10 @@ describe("管理 API 会话认证", () => {
       .fn()
       .mockResolvedValue(Response.json({ data: { userId: "user_administrator" } }));
     const auth = createAdminSessionAuthResolver("http://127.0.0.1:3001", undefined, fetcher);
-    expect(await auth.resolve(context)).toEqual({ userId: "user_administrator" });
+    expect(await auth.resolve(context)).toEqual({
+      userId: "user_administrator",
+      adminSession: true,
+    });
     expect(fetcher).toHaveBeenCalledWith(
       new URL("http://127.0.0.1:3001/v1/auth/admin-principal"),
       expect.objectContaining({

@@ -1,9 +1,12 @@
 import {
   ExternalToolAdminError,
-  ExternalToolAdminService,
   type ExternalToolAdminRepositoryPort,
+  ExternalToolAdminService,
+  type HttpToolAdminRepository,
+  HttpToolAdminService,
 } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
+import type { AdminCreateHttpDraft } from "@hoox/protocol";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { type AdminControlApiDependencies, createAdminControlApiApp } from "./app.js";
@@ -11,6 +14,7 @@ import { type AdminControlApiDependencies, createAdminControlApiApp } from "./ap
 const base = "/v1/admin/control/external-tools";
 const headers = { authorization: "Bearer test-token", "idempotency-key": "command-1" };
 const cliAuthorization = `Bearer hoox_at_${"a".repeat(43)}`;
+const browserHeaders = { ...headers, authorization: "Bearer hoox_session_placeholder" };
 const actorUserId = "user_admin";
 const settings = {
   serverName: "srv",
@@ -57,6 +61,17 @@ afterAll(async () => {
 
 function fixture() {
   const repository = {
+    httpOverview: vi.fn(async () => ({ drafts: [], batches: [] })),
+    saveHttpDraft: vi.fn(async (input: AdminCreateHttpDraft) => ({
+      ...input.settings,
+      draftId: input.draftId,
+      candidateVersionId: "version_one",
+      generation: 1,
+      credentialConfigured: false,
+    })),
+    prepareHttpTrial: vi.fn(async () => ({
+      replay: { status: "success" as const, durationMs: 1, replayed: true },
+    })),
     overview: vi.fn(async () => ({ drafts: [draft], batches: [] })),
     requireAdmin: vi.fn(),
     createMcpDraft: vi.fn(async () => ({ ...draft, credential: "write-only-test" })),
@@ -70,7 +85,7 @@ function fixture() {
     recordProbeAudit: vi.fn(),
     publishMcpBatch: vi.fn(async () => batch),
     revokeBatch: vi.fn(async () => ({ ...batch, revoked: true })),
-  } satisfies ExternalToolAdminRepositoryPort;
+  } satisfies ExternalToolAdminRepositoryPort & Partial<HttpToolAdminRepository>;
   const inputSchema = { type: "object", additionalProperties: false, properties: {} };
   const preview = {
     modelToolName: "http__lookup",
@@ -120,12 +135,19 @@ function fixture() {
     );
     sharedExternalToolApp = createAdminControlApiApp({
       externalTools: service,
+      httpTools: new HttpToolAdminService(delegated as unknown as HttpToolAdminRepository, {
+        trial: vi.fn(),
+        check: vi.fn(),
+      }),
       auth: {
         resolve: async ({ authorization }) =>
-          authorization === headers.authorization || authorization === cliAuthorization
-            ? { userId: userId(actorUserId) }
-            : undefined,
+          authorization === browserHeaders.authorization
+            ? { userId: userId(actorUserId), adminSession: true }
+            : authorization === headers.authorization || authorization === cliAuthorization
+              ? { userId: userId(actorUserId) }
+              : undefined,
       },
+      controlAccess: { resolveRole: async () => "admin" },
       adminWebUrl: "https://web.example.invalid/",
       control: {} as AdminControlApiDependencies["control"],
       identity: {} as AdminControlApiDependencies["identity"],
@@ -156,6 +178,148 @@ function fixture() {
 }
 
 describe("统一后台外部工具 API", () => {
+  it("同一管理员只有网页会话可管理 HTTP 工具，其他令牌仍可按既有权限读取目录", async () => {
+    const { app, repository } = fixture();
+    const path = `${base}/http-drafts/draft_one`;
+    const httpSettings = {
+      displayName: "查询货运进度",
+      serverName: "shipments",
+      endpoint: "https://logistics.example.invalid",
+      timeoutMs: 10000,
+      maxResponseBytes: 65536,
+      sideEffect: "read_only" as const,
+      httpSpec: {
+        format: 1 as const,
+        method: "GET" as const,
+        description: "按单号查询货运状态",
+        pathTemplate: "/shipments/{id}",
+        parameters: [
+          {
+            name: "id",
+            location: "path" as const,
+            source: "model" as const,
+            type: "string" as const,
+            required: true,
+          },
+        ],
+        auth: { kind: "bearer" as const },
+        resultPaths: [],
+      },
+    };
+    for (const input of [
+      { method: "GET" as const, url: `${base}/http` },
+      {
+        method: "POST" as const,
+        url: `${base}/http-drafts`,
+        payload: { draftId: "draft_one", expectedGeneration: 0, settings: httpSettings },
+      },
+      {
+        method: "PUT" as const,
+        url: path,
+        payload: { expectedGeneration: 0, settings: httpSettings },
+      },
+      {
+        method: "PUT" as const,
+        url: `${path}/credential`,
+        payload: { expectedGeneration: 0, credential: "placeholder" },
+      },
+      {
+        method: "POST" as const,
+        url: `${path}/test`,
+        payload: { expectedGeneration: 0, arguments: {}, confirmWrite: true },
+      },
+      { method: "POST" as const, url: `${path}/publish`, payload: { expectedGeneration: 0 } },
+    ]) {
+      for (const authorization of [cliAuthorization, headers.authorization]) {
+        const result = await app.inject({ ...input, headers: { ...headers, authorization } });
+        expect([401, 403], `${input.method} ${input.url}`).toContain(result.statusCode);
+        expect(result.body).not.toContain("placeholder");
+      }
+    }
+    expect(repository.httpOverview).not.toHaveBeenCalled();
+    expect(repository.saveHttpDraft).not.toHaveBeenCalled();
+    expect(repository.prepareHttpTrial).not.toHaveBeenCalled();
+    expect((await app.inject({ url: `${base}/http`, headers: browserHeaders })).statusCode).toBe(
+      200,
+    );
+    for (const auth of [headers, browserHeaders]) {
+      const access = await app.inject({ url: "/v1/admin/control/access", headers: auth });
+      expect(!!access.json().data.canManageHttpTools).toBe(auth === browserHeaders);
+      const revoked = await app.inject({
+        method: "POST",
+        url: `${base}/batches/batch_one/revoke`,
+        headers: auth,
+        payload: { reason: "停用" },
+      });
+      expect(revoked.statusCode).toBe(200);
+      expect(repository.revokeBatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ adminSession: auth === browserHeaders }),
+      );
+    }
+    const cliCatalog = await app.inject({
+      method: "GET",
+      url: base,
+      headers: { ...headers, authorization: cliAuthorization },
+    });
+    expect(cliCatalog.statusCode).toBe(200);
+    expect(repository.overview).toHaveBeenCalledWith(actorUserId, true);
+  });
+  it("HTTP 新建、编辑和试用保留标量类型，修订号禁止隐式转换", async () => {
+    const { app, repository } = fixture();
+    const values = { code: "003", count: 3, ratio: 0.5, enabled: false };
+    const parameters = Object.entries(values).map(([name, value]) => ({
+      name,
+      value,
+      type: name === "count" ? "integer" : typeof value,
+      location: "body",
+      source: "fixed",
+    }));
+    const settings = {
+      displayName: "更新条目",
+      serverName: "records",
+      endpoint: "https://records.example.invalid",
+      timeoutMs: 1000,
+      maxResponseBytes: 4096,
+      sideEffect: "write",
+      httpSpec: {
+        format: 1,
+        method: "POST",
+        description: "更新记录",
+        pathTemplate: "/records",
+        parameters,
+        auth: { kind: "bearer" },
+        resultPaths: [],
+      },
+    };
+    const url = `${base}/http-drafts`;
+    for (const method of ["POST", "PUT"] as const) {
+      const create = method === "POST";
+      const saved = await app.inject({
+        method,
+        url: create ? url : `${url}/draft_one`,
+        headers: browserHeaders,
+        payload: { ...(create ? { draftId: "draft_one" } : {}), settings, expectedGeneration: 0 },
+      });
+      expect(saved.statusCode).toBe(create ? 201 : 200);
+      expect(saved.json().data.httpSpec.parameters).toEqual(parameters);
+      expect(repository.saveHttpDraft).toHaveBeenLastCalledWith(
+        expect.objectContaining({ settings }),
+        create,
+      );
+    }
+    for (const expectedGeneration of [1, "1"]) {
+      const result = await app.inject({
+        method: "POST",
+        url: `${url}/draft_one/test`,
+        headers: browserHeaders,
+        payload: { expectedGeneration, arguments: values, confirmWrite: true },
+      });
+      expect(result.statusCode).toBe(expectedGeneration === 1 ? 200 : 400);
+    }
+    expect(repository.prepareHttpTrial).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ arguments: values }),
+    );
+  });
   it("命令行只创建无凭据草稿并返回后台填写地址", async () => {
     const { app, repository } = fixture();
     const payload = { settings, draftId: draft.draftId, expectedGeneration: 0 };

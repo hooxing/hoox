@@ -19,6 +19,11 @@ it.each([
   });
   expect(document.querySelector("h1 span")?.textContent).toBe(heading);
   expect(document.querySelector("#create h2")?.textContent).toBe(firstSection);
+  const install = document.querySelector("#publish .small")?.textContent;
+  expect(install).toContain("npm install @hooxing/sdk @hooxing/chat-ui");
+  expect(install).toContain(
+    locale === "en" ? "Keep your API key on the backend." : "API Key 只放在后端。",
+  );
   expect(
     [...document.querySelectorAll(".hero .btns a")].map((link) => link.getAttribute("href")),
   ).toEqual(["https://github.com/hooxing/hoox", "/admin-demo/", "/app"]);

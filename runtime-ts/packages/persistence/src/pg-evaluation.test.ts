@@ -6,44 +6,43 @@ function repositoryForRole(role: "admin" | "operator") {
     if (statement.includes("SELECT role"))
       return { rows: [{ role, account_status: "active" }], rowCount: 1 };
     if (statement.includes("SELECT EXISTS")) return { rows: [{ allowed: role === "admin" }] };
-    if (statement.includes("SELECT run.id"))
+    if (statement.includes("FROM agent_evaluation_runs b JOIN agent_revisions"))
       return {
         rows: [
           {
             id: "batch",
-            definition_id: "agent",
-            suite_id: "suite",
-            revision_id: "revision",
             status: "completed",
-            max_concurrency: 1,
             total_cases: 1,
             passed_cases: 1,
             failed_cases: 0,
-            unknown_cases: 0,
             created_at: new Date(0),
-            cancelled_cases: 0,
           },
         ],
-        rowCount: 1,
       };
-    if (statement.includes("SELECT job.case_id"))
+    if (statement === "SELECT * FROM admin_evaluation_cell")
       return {
         rows: [
           {
-            case_id: "case",
-            evaluation_run_id: "batch",
-            case_name: "评分",
-            outcome: "passed",
-            run_id: "run",
-            tenant_id: "tenant",
-            assertion_results: [{ passed: true }],
-            score: "0.9",
             actor_content_access: role === "admin",
-            reason: role === "admin" ? "正文派生的评分理由" : null,
+            is_imported: true,
+            case_name: "评分",
+            assertion_kinds: ["model_score"],
+            run_id: null,
           },
         ],
-        rowCount: 1,
       };
+    if (statement.includes("FROM agent_evaluation_results r"))
+      return {
+        rows: [
+          { outcome: "passed", score: "0.9", assertion_results: [{ passed: true, score: 0.9 }] },
+        ],
+      };
+    if (statement.includes("FROM admin_evaluation_cell_snapshot"))
+      return { rows: [{ case_name: "评分", assertions: [], attachments: [], input_text: "" }] };
+    if (statement.includes("FROM agent_evaluation_model_review_results"))
+      return { rows: [{ assertionIndex: 0, reason: "正文派生的评分理由" }] };
+    if (statement.includes("SELECT body_access"))
+      return { rows: [{ body_access: role === "admin" }] };
     return { rows: [], rowCount: 0 };
   });
   const client = {
@@ -51,22 +50,23 @@ function repositoryForRole(role: "admin" | "operator") {
     release: vi.fn(),
   };
   const pool = { connect: vi.fn(async () => client) };
-  return { repo: new PgEvaluationRepository(pool as never), query };
+  return new PgEvaluationRepository(pool as never);
 }
 
 describe("评测结果正文权限投影", () => {
+  const path = { suiteId: "suite", batchId: "batch", caseId: "case" };
   it("operator 保留分数与结论，但不会收到评分理由", async () => {
-    const { repo } = repositoryForRole("operator");
-    const detail = await repo.readRun("operator-user", "agent", "batch");
-    expect(detail?.results[0]).toMatchObject({ outcome: "passed", score: 0.9 });
-    expect(detail?.results[0]).not.toHaveProperty("reason");
+    const detail = await repositoryForRole("operator").getBatchCase("operator-user", path);
+    expect(detail).toMatchObject({ outcome: "passed", score: 0.9, contentAccess: false });
+    expect(detail).not.toHaveProperty("content");
+    expect(JSON.stringify(detail)).not.toContain("正文派生的评分理由");
   });
-
   it("admin 可读取评分理由", async () => {
-    const { repo } = repositoryForRole("admin");
-    expect((await repo.readRun("admin-user", "agent", "batch"))?.results[0]?.reason).toBe(
-      "正文派生的评分理由",
-    );
+    const detail = await repositoryForRole("admin").getBatchCase("admin-user", path);
+    expect(detail).toMatchObject({
+      contentAccess: true,
+      content: { explanations: [{ reason: "正文派生的评分理由" }] },
+    });
   });
 });
 

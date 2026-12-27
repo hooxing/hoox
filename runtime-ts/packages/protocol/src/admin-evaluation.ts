@@ -217,41 +217,6 @@ export const EvaluationCaseResultSchema = Type.Object(
 );
 export type EvaluationCaseResult = Static<typeof EvaluationCaseResultSchema>;
 
-const EvaluationRunDetailSchema = Type.Object(
-  {
-    contentAccess: Type.Optional(Type.Boolean()),
-    run: EvaluationRunSummarySchema,
-    results: Type.Array(EvaluationCaseResultSchema),
-  },
-  strict,
-);
-export type EvaluationRunDetail = Static<typeof EvaluationRunDetailSchema>;
-
-const EvaluationComparisonSchema = Type.Object(
-  {
-    contentAccess: Type.Boolean(),
-    suiteId: IdSchema,
-    left: EvaluationRunSummarySchema,
-    right: EvaluationRunSummarySchema,
-    leftPassRate: EvaluationPassRateSchema,
-    rightPassRate: EvaluationPassRateSchema,
-    cases: Type.Array(
-      Type.Object(
-        {
-          caseId: IdSchema,
-          caseName: Type.String({ maxLength: 200 }),
-          leftOutcome: Type.Optional(Type.String()),
-          rightOutcome: Type.Optional(Type.String()),
-          changed: Type.Boolean(),
-        },
-        strict,
-      ),
-    ),
-  },
-  strict,
-);
-export type EvaluationComparison = Static<typeof EvaluationComparisonSchema>;
-
 export const EvaluationImportSourceRunsQuerySchema = Type.Object(
   {
     tenantId: Type.Optional(IdSchema),

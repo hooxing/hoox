@@ -2506,16 +2506,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     );
     expect(snapshot.rows[0]).toEqual({ suite_version: "1", content_version: "1" });
 
-    await repo.saveSuite(actor, {
-      ...suite,
-      cases: [
-        {
-          id: "eval_revoked_case",
-          name: "待运行",
-          inputText: "更新后正文",
-          attachments: [],
-          assertions: [{ kind: "text_contains", value: "完成" }],
-        },
+    await repo.independent.updateCases(actor, suite.id, {
+      expectedContentVersion: 1,
+      operations: [
+        { op: "update", caseId: "eval_revoked_case", changes: { inputText: "更新后正文" } },
       ],
     });
     const changed = await sql.query<{ suite_version: string; content_version: string }>(
@@ -2540,9 +2534,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     ]);
     await driver.process(lease);
     expect(await command.execute(lease)).toBe("stale");
-    const final = await repo.readRun(actor, "agent_default", "eval_revoked_batch");
-    expect(final?.run).toMatchObject({ status: "cancelled", cancelledCases: 1 });
-    expect(final?.results[0]?.outcome).toBe("cancelled");
+    expect(await repo.getBatch(actor, suite.id, "eval_revoked_batch")).toMatchObject({
+      status: "cancelled",
+      cancelledCases: 1,
+    });
     await expect(
       repo.getBatchCase(actor, {
         suiteId: suite.id,
@@ -2625,7 +2620,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       { globalLimit: 1, leaseMs: 30000, pollMs: 60000 },
     );
     await late.process(first);
-    expect((await repo.readRun(actor, "agent_default", first.batchId))?.run.failedCases).toBe(0);
+    expect((await repo.getBatch(actor, "eval_limits", first.batchId)).failedCases).toBe(0);
     await driver.process(retry);
     const snapshot = await sql.query(
       `SELECT t.is_evaluation,s.revision_id,r.origin FROM "${schema}".runs r JOIN "${schema}".threads t ON t.tenant_id=r.tenant_id AND t.id=r.thread_id JOIN "${schema}".run_agent_snapshots s ON s.run_id=r.id WHERE r.id=$1`,
@@ -2705,8 +2700,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await repo.cancelIndependentBatch(actor, "eval_limits", "eval_batch");
     await repo.cancelIndependentBatch(actor, "eval_more", "eval_batch2");
     while (await wider.tick()) {}
-    const detail = await repo.readRun(actor, "agent_default", "eval_batch");
-    expect(detail?.run).toMatchObject({ status: "cancelled", cancelledCases: 2 });
+    expect(await repo.getBatch(actor, "eval_limits", "eval_batch")).toMatchObject({
+      status: "cancelled",
+      cancelledCases: 2,
+    });
     expect(
       (await sql.query(`SELECT status FROM "${schema}".runs WHERE id=$1`, [first.plannedRunId]))
         .rows,
@@ -3268,9 +3265,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
           .rows,
       ).toEqual([{ assertion_index: 1 }]);
-      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.status).toBe(
-        "completed",
-      );
+      expect((await repo.getBatch(actor, batch.suiteId, claimed.batchId)).status).toBe("completed");
       return;
     }
     if (scenario === "写账提交未知且结算失败") {
@@ -3293,9 +3288,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           )
         ).rows,
       ).toEqual([{ assertion_index: 0 }, { assertion_index: 1 }]);
-      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.status).toBe(
-        "running",
-      );
+      expect((await repo.getBatch(actor, batch.suiteId, claimed.batchId)).status).toBe("running");
       return;
     }
     if (scenario === "结算凭证不符") {
@@ -3308,9 +3301,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         (await sql.query(`SELECT assertion_index FROM "${schema}".agent_evaluation_model_usage`))
           .rows,
       ).toEqual([{ assertion_index: 1 }]);
-      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.status).toBe(
-        "completed",
-      );
+      expect((await repo.getBatch(actor, batch.suiteId, claimed.batchId)).status).toBe("completed");
       return;
     }
     if (scenario === "第二条响应中断") {
@@ -3345,9 +3336,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         interrupted.resolve();
         await processing;
       }
-      expect((await repo.readRun(actor, "agent_default", claimed.batchId))?.run.unknownCases).toBe(
-        1,
-      );
+      expect((await repo.getBatch(actor, batch.suiteId, claimed.batchId)).unknownCases).toBe(1);
       return;
     }
     await driver.process(claimed);
@@ -3371,25 +3360,43 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         },
       ]);
       expect(
-        (await repo.readRun(actor, "agent_default", claimed.batchId))?.results[0]?.reason,
+        JSON.stringify(
+          await repo.getBatchCase(actor, {
+            suiteId: batch.suiteId,
+            batchId: claimed.batchId,
+            caseId: claimed.caseId,
+          }),
+        ),
       ).not.toContain("查询已完成");
       return;
     }
-    const detail = await repo.readRun(actor, "agent_default", "eval_review_batch");
+    const summary = await repo.getBatch(actor, batch.suiteId, claimed.batchId);
+    const detail = await repo.getBatchCase(actor, {
+      suiteId: batch.suiteId,
+      batchId: claimed.batchId,
+      caseId: claimed.caseId,
+    });
     expect(blocked).toBe(scenario.startsWith("提交后"));
     expect(sent).toBe(scenario === "预留前轮换" ? 0 : 1);
     if (scenario === "预留前轮换") {
-      expect(detail?.run.unknownCases).toBe(1);
+      expect(summary.unknownCases).toBe(1);
       expect(
         (await sql.query(`SELECT * FROM "${schema}".agent_evaluation_model_review_attempts`))
           .rowCount,
       ).toBe(0);
       return;
     }
-    if (scenario === "无效评分") expect(detail?.run.unknownCases).toBe(1);
-    else expect(detail?.results[0]?.score).toBe(0.91);
-    if (scenario === "提交后降权") expect(detail?.results[0]).not.toHaveProperty("reason");
-    else if (scenario !== "无效评分") expect(detail?.results[0]?.reason).toContain("查询已完成");
+    if (scenario === "无效评分") expect(summary.unknownCases).toBe(1);
+    else expect(detail.score).toBe(0.91);
+    if (scenario === "提交后降权") {
+      expect(detail).not.toHaveProperty("content");
+      expect(JSON.stringify(detail)).not.toContain("查询已完成");
+    } else if (scenario !== "无效评分") {
+      expect(detail).toMatchObject({
+        contentAccess: true,
+        content: { explanations: [{ reason: expect.stringContaining("查询已完成") }] },
+      });
+    }
     const facts = await sql.query(
       `SELECT (SELECT count(*)::int FROM "${schema}".agent_evaluation_model_review_attempts) AS attempts,
               (SELECT count(*)::int FROM "${schema}".agent_evaluation_model_usage) AS usage,
@@ -3684,22 +3691,25 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       maxConcurrency: 4,
     });
     for (let i = 0; i < 4; i++) expect(await driver.tick()).toBe(true);
-    const detail = await repo.readRun(actor, "agent_default", "eval_verdicts");
-    expect(detail?.results).toHaveLength(4);
-    expect(detail?.results.every((r) => r.outcome === "running")).toBe(true);
-    for (const item of detail?.results ?? []) {
-      const id = item.runId;
-      if (!id) throw new Error("未创建 Run");
+    const readCase = (caseId: string) =>
+      repo.getBatchCase(actor, { suiteId: "eval_evidence", batchId: "eval_verdicts", caseId });
+    const matrix = await repo.getMatrix(actor, "eval_evidence", { batchIds: "eval_verdicts" });
+    expect(matrix.rows).toHaveLength(4);
+    for (const { caseId } of matrix.rows) {
+      const item = await readCase(caseId);
+      expect(item.outcome).toBe("running");
+      if (!item.run) throw new Error("未创建 Run");
+      const { runId: id, tenantId } = item.run;
       await withTransaction(sql, async (c) => {
         await c.query(`SET LOCAL search_path TO "${schema}"`);
         await c.query("UPDATE runs SET status=$2 WHERE id=$1", [
           id,
-          item.caseName === "run_fail" ? "failed" : "succeeded",
+          item.name === "run_fail" ? "failed" : "succeeded",
         ]);
-        if (item.caseName === "run_fail") return;
+        if (item.name === "run_fail") return;
         await c.query(
           `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,finished_at,created_at,updated_at) SELECT tenant_id,$2,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',$3,now(),now(),now() FROM run_execution_inputs WHERE run_id=$1`,
-          [id, `attempt_${id}`, item.caseName === "unknown" ? 13 : 12],
+          [id, `attempt_${id}`, item.name === "unknown" ? 13 : 12],
         );
         const events = [
           { type: "message.delta", delta: "中间回复" },
@@ -3707,15 +3717,15 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           { type: "tool.started", callId: "call_1", name: "read" },
           ...Array.from({ length: 6 }, () => ({ type: "thinking.delta", delta: "推理" })),
           { type: "message.delta", delta: "最终" },
-          { type: "message.delta", delta: item.caseName === "unknown" ? "正文开头" : "回复" },
+          { type: "message.delta", delta: item.name === "unknown" ? "正文开头" : "回复" },
           { type: "message.completed", stopReason: "stop" },
         ];
         for (const [i, event] of events.entries())
           await c.query(
             `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,payload) VALUES($1,$2,$3,1,'agent_event',$4::jsonb)`,
-            [item.tenantId, `attempt_${id}`, i, JSON.stringify(event)],
+            [tenantId, `attempt_${id}`, i, JSON.stringify(event)],
           );
-        if (item.caseName === "pass") {
+        if (item.name === "pass") {
           // 此处只验证已发布元数据投影，不构造对象存储生命周期夹具。
           await c.query("SET LOCAL session_replication_role=replica");
           await c.query(
@@ -3724,7 +3734,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           );
           await c.query(
             "INSERT INTO artifact_publication_settlements(tenant_id,artifact_id,target) VALUES($1,'artifact_eval','published')",
-            [item.tenantId],
+            [tenantId],
           );
         }
       });
@@ -3733,30 +3743,28 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       `UPDATE "${schema}".agent_evaluation_case_jobs SET next_poll_at=now() WHERE evaluation_run_id='eval_verdicts'`,
     );
     while (await driver.tick()) {}
-    const settled = await repo.readRun(actor, "agent_default", "eval_verdicts");
-    expect(settled?.run).toMatchObject({
+    expect(await repo.getBatch(actor, "eval_evidence", "eval_verdicts")).toMatchObject({
       status: "completed",
       passRate: 1 / 3,
       passedCases: 1,
       failedCases: 2,
       unknownCases: 1,
     });
-    expect(
-      settled?.results
-        .find((c) => c.caseName === "assert_fail")
-        ?.assertionResults.map((a) => a.passed),
-    ).toEqual([true, true, false]);
-    expect(
-      settled?.results.find((c) => c.caseName === "pass")?.assertionResults.map((a) => a.passed),
-    ).toEqual([true, true, true]);
-    expect(settled?.results.find((c) => c.caseName === "unknown")).toMatchObject({
+    const pass = await readCase("eval_pass");
+    expect((await readCase("eval_assert_fail")).assertions.map((a) => a.outcome)).toEqual([
+      "passed",
+      "passed",
+      "failed",
+    ]);
+    expect(pass.assertions.map((a) => a.outcome)).toEqual(["passed", "passed", "passed"]);
+    expect(await readCase("eval_unknown")).toMatchObject({
       outcome: "unknown",
-      assertionResults: [
-        expect.objectContaining({ reason: "评测证据不可用" }),
-        expect.any(Object),
-        expect.any(Object),
-      ],
+      assertions: [{ reasonCode: "evidence_unavailable" }, expect.any(Object), expect.any(Object)],
     });
+    const stored = await sql.query(
+      `SELECT assertion_results FROM "${schema}".agent_evaluation_results WHERE evaluation_run_id='eval_verdicts' AND case_id='eval_unknown'`,
+    );
+    expect(stored.rows[0]?.assertion_results[0]).toMatchObject({ reason: "评测证据不可用" });
     await sql.query(
       `UPDATE "${schema}".agent_evaluation_results SET score=0.91,reason='管理员可读的理由',
          assertion_results='[{"passed":true,"score":0.91,"reason":"管理员断言理由"}]'::jsonb
@@ -3766,17 +3774,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       `UPDATE "${schema}".platform_control_operators SET role='operator' WHERE user_id=$1`,
       [actor],
     );
-    const operatorDetail = await repo.readRun(actor, "agent_default", "eval_verdicts");
-    expect(operatorDetail?.results.find((item) => item.caseName === "pass")).toMatchObject({
-      score: 0.91,
-      assertionResults: [{ passed: true, score: 0.91 }],
-    });
-    expect(operatorDetail?.results.find((item) => item.caseName === "pass")).not.toHaveProperty(
-      "reason",
-    );
-    expect(
-      operatorDetail?.results.find((item) => item.caseName === "pass")?.assertionResults[0],
-    ).not.toHaveProperty("reason");
+    const operatorDetail = await readCase("eval_pass");
+    expect(operatorDetail).toMatchObject({ score: 0.91, contentAccess: false });
+    expect(operatorDetail.assertions[0]).toMatchObject({ outcome: "passed", score: 0.91 });
+    expect(operatorDetail).not.toHaveProperty("reason");
+    expect(operatorDetail.assertions[0]).not.toHaveProperty("reason");
+    expect(JSON.stringify(operatorDetail)).not.toContain("管理员");
     await sql.query(
       `UPDATE "${schema}".platform_control_operators SET role='admin' WHERE user_id=$1`,
       [actor],
@@ -3785,19 +3788,20 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       `SELECT actor_user_id,query_summary->>'reason' AS reason FROM "${schema}".admin_run_content_access_audits WHERE actor_user_id=$1`,
       [actor],
     );
-    expect(audits.rows).toEqual(Array(3).fill({ actor_user_id: actor, reason: "评测结算" }));
-    await repo.saveSuite(actor, {
-      id: "eval_evidence",
-      definitionId: "agent_default",
-      name: "取证内容已更新",
-      description: "",
-      cases: ["pass", "assert_fail", "run_fail", "unknown"].map((id) => ({
-        id: `eval_${id}`,
-        name: id === "pass" ? "内容已变更" : id,
-        inputText: id === "pass" ? "新增后尚未执行的输入" : "输入",
-        attachments: [],
-        assertions,
-      })),
+    expect(audits.rows.filter((row) => row.reason === "评测结算")).toEqual(
+      Array(3).fill({ actor_user_id: actor, reason: "评测结算" }),
+    );
+    expect(audits.rows.filter((row) => row.reason === "评测结果详情")).toHaveLength(7);
+    expect(audits.rows).toHaveLength(10);
+    await repo.independent.updateCases(actor, "eval_evidence", {
+      expectedContentVersion: 1,
+      operations: [
+        {
+          op: "update",
+          caseId: "eval_pass",
+          changes: { name: "内容已变更", inputText: "新增后尚未执行的输入" },
+        },
+      ],
     });
     const eligible = await sql.query<{ count: string }>(
       `SELECT count(*)::text AS count
@@ -3807,7 +3811,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
           AND batch.status='completed' AND batch.suite_version=suite.content_version`,
     );
     expect(eligible.rows[0]?.count).toBe("0");
-    const completedCase = settled?.results.find((item) => item.caseName === "pass");
+    const completedCase = pass.run;
     if (!completedCase?.runId || !completedCase.tenantId) throw new Error("缺少完成用例 Run");
     await sql.query(`UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id=$1`, [
       actor,

@@ -25,6 +25,7 @@ import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js
 import {
   batchStatusLabels,
   batchWaitText,
+  canEditReviewerForError,
   canLaunchEvaluationSuite,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
@@ -36,6 +37,7 @@ import {
   isBatchActive,
   isContentVersionConflict,
   outcomeLabels,
+  preflightErrorTitle,
   readConfirmedEvaluationSuite,
   requireLaunchableEvaluationSuite,
   useEvaluationOperationGuard,
@@ -581,7 +583,11 @@ function AgentInlineEvaluationForm({
     !definitionRevoked && canPublishAgentRevision(selectedBatchRevision, currentRevisionId);
 
   const canLaunchSelected =
-    canLaunchEvaluationSuite(suiteDetail) && selectedRevisionId !== "" && !definitionRevoked;
+    canLaunchEvaluationSuite(suiteDetail) &&
+    selectedRevisionId !== "" &&
+    !definitionRevoked &&
+    !previewQuery.isFetching &&
+    !previewQuery.isError;
 
   return (
     <div className="agent-eval-panel">
@@ -739,7 +745,9 @@ function AgentInlineEvaluationForm({
                       ? t("noPermissionRunSuite")
                       : suiteDetail && suiteDetail.caseCount === 0
                         ? t("suiteHasNoCases")
-                        : undefined
+                        : previewQuery.isError
+                          ? displayError(previewQuery.error, t)
+                          : undefined
                   }
                   onClick={() => {
                     setLaunchError(undefined);
@@ -861,7 +869,26 @@ function AgentInlineEvaluationForm({
               ) : previewQuery.isFetching ? (
                 <Spin size="small" aria-label={t("preflightingBatch")} />
               ) : previewQuery.isError ? (
-                <Alert type="error" showIcon title={displayError(previewQuery.error, t)} />
+                <Alert
+                  type="error"
+                  showIcon
+                  title={preflightErrorTitle(previewQuery.error, suiteDetail, t)}
+                  action={
+                    canEditReviewerForError(previewQuery.error, suiteDetail) && onOpenSuite ? (
+                      <Button
+                        size="small"
+                        onClick={() =>
+                          onOpenSuite(suiteDetail.suiteId, {
+                            definitionId,
+                            ...(selectedRevisionId ? { revisionId: selectedRevisionId } : {}),
+                          })
+                        }
+                      >
+                        {t("goToReviewerSettings")}
+                      </Button>
+                    ) : undefined
+                  }
+                />
               ) : previewQuery.data ? (
                 <>
                   <dl className="agent-eval-preview-dl">

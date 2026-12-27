@@ -1185,6 +1185,8 @@ export const en = {
     ". You can still start the run. The matching assertions will be scored as not passed.",
   missingToolAffects: "{1} (affects {2} test cases)",
   preflightAutoShown: "Select a version and an evaluation suite to see the preflight summary.",
+  suitePreflightErrorTitle: "{1}: {2}",
+  goToReviewerSettings: "Reviewer settings",
   currentAgentResults: "Evaluation results for this agent",
   filterBatchesByVersion: "Filter batches by version",
   compareInEvaluations: "Compare versions in Evaluations →",
@@ -3039,6 +3041,7 @@ export const en = {
   modelFailureTimeout: "Provider timed out",
   modelFailureRejected: "Request rejected by the provider",
   jumpToTraceError: "Jump to the error in the trace ↓",
+  runStoppedNotice: "This run was stopped.",
   fullRunRecord: "Full run record",
   runMetricsPending:
     "This run has not finished. These figures are from when you opened the page; totals are final after it completes.",

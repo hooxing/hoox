@@ -11,6 +11,7 @@ import type {
   EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
 import {
+  canEditReviewerForError,
   canLaunchEvaluationSuite,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
@@ -19,6 +20,7 @@ import {
   formatUsageCosts,
   formatUsageTokens,
   isContentVersionConflict,
+  preflightErrorTitle,
   readConfirmedEvaluationSuite,
   requireLaunchableEvaluationSuite,
   useEvaluationOperationGuard,
@@ -58,6 +60,7 @@ export interface EvaluationLaunchPageProps {
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
   readonly onLaunched: (suiteId: string, batchIds: readonly string[]) => void;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
 }
 
 export function EvaluationLaunchPage(props: EvaluationLaunchPageProps) {
@@ -113,6 +116,7 @@ function EvaluationLaunchForm({
   session,
   onBack,
   onLaunched,
+  onOpenSuite,
   guard,
 }: EvaluationLaunchPageProps & {
   readonly session: string;
@@ -360,9 +364,12 @@ function EvaluationLaunchForm({
             disabled={
               !canLaunchEvaluationSuite(suiteDetail) ||
               targets.length === 0 ||
-              (repeats > 1 && (!preview || previewQuery.isFetching || previewQuery.isError)) ||
+              previewQuery.isFetching ||
+              previewQuery.isError ||
+              (repeats > 1 && !preview) ||
               Boolean(launchedResult)
             }
+            title={previewQuery.isError ? displayError(previewQuery.error, t) : undefined}
             onClick={() => launchMutation.mutate()}
           >
             {launchedResult ? t("startedOpeningMatrix") : t("startRunTargets", targets.length)}
@@ -633,11 +640,15 @@ function EvaluationLaunchForm({
             <Alert
               type={isContentVersionConflict(previewQuery.error) ? "warning" : "error"}
               showIcon
-              title={displayError(previewQuery.error, t)}
+              title={preflightErrorTitle(previewQuery.error, suiteDetail, t)}
               action={
                 isContentVersionConflict(previewQuery.error) ? (
                   <Button size="small" onClick={() => void suiteDetailQuery.refetch()}>
                     {t("refreshLatest")}
+                  </Button>
+                ) : canEditReviewerForError(previewQuery.error, suiteDetail) && onOpenSuite ? (
+                  <Button size="small" onClick={() => onOpenSuite(suiteDetail.suiteId)}>
+                    {t("goToReviewerSettings")}
                   </Button>
                 ) : undefined
               }

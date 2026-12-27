@@ -476,14 +476,52 @@
   margin: 0;
 }
 .sandbox-browser-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
   padding: 18px;
   border-radius: var(--radius-input);
   background: var(--surface-subtle);
 }
+.sandbox-browser-section-head {
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.sandbox-browser-section-head > div {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.sandbox-browser-requirement-pill {
+  flex: none;
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-card);
+  color: var(--ink-secondary);
+}
+.sandbox-browser-input-row {
+  align-items: flex-end;
+  min-width: 0;
+}
 .sandbox-browser-input-row label {
   flex: 1 1 260px;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 100%;
+}
+.sandbox-configuration .sandbox-browser-quick-actions button {
+  min-height: var(--control-h);
+}
+.sandbox-configuration .sandbox-browser-quick-actions button:hover:not(:disabled) {
+  border-color: var(--ink-primary);
+}
+.sandbox-browser-template-warning {
+  padding: 10px 12px;
+  border-radius: var(--radius-input);
+  font-size: 13px;
 }
 .sandbox-browser-checklist {
+  margin: 0;
   padding-inline-start: 20px;
   line-height: 1.8;
   color: var(--ink-secondary);

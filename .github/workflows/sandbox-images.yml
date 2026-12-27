@@ -2,6 +2,15 @@ name: 沙箱镜像构建与冒烟
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_target:
+        description: "发布目标（仅 main 且在 hooxing/hoox 生效；默认 e2b 保持现有行为，选 aliyun 仅发布阿里云镜像且不动 E2B）"
+        required: false
+        type: choice
+        default: e2b
+        options:
+          - e2b
+          - aliyun
   pull_request:
     paths:
       - "deploy/sandbox/**"
@@ -29,6 +38,8 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       archive_sha256: ${{ steps.archive.outputs.sha256 }}
+      aliyun_artifact_id: ${{ steps.upload-aliyun.outputs.artifact-id }}
+      aliyun_archive_sha256: ${{ steps.archive-aliyun.outputs.sha256 }}
     steps:
       - name: 检出代码
         # actions/checkout v4.2.2
@@ -93,8 +104,42 @@ jobs:
           node --check deploy/sandbox/providers/e2b/build.mjs
           node deploy/sandbox/providers/e2b/build.mjs --help >/dev/null
 
+      - name: 构建并冒烟阿里云 Agent Sandbox 浏览器镜像
+        shell: bash
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            -f deploy/sandbox/providers/aliyun/Dockerfile \
+            --build-arg BASE_IMAGE=hoox-office-browser:ci \
+            -t hoox-office-browser-aliyun:ci \
+            deploy/sandbox
+          docker image inspect hoox-office-browser-aliyun:ci | jq -e '.[0] |
+            .Os == "linux" and .Architecture == "amd64" and
+            .Config.User == "root" and .Config.Cmd == ["/sbin/init"]'
+
+          run_aliyun() {
+            docker run --rm --network none --user user --cpus 2 --memory 4g \
+              -v "$PWD/deploy/sandbox/providers/aliyun:/mnt/aliyun:ro" \
+              -v "$PWD/deploy/sandbox/smoke:/mnt/smoke:ro" \
+              -v "$PWD/runtime-ts/managed-skills:/mnt/managed-skills:ro" \
+              -e MANAGED_SKILLS_DIR=/mnt/managed-skills \
+              hoox-office-browser-aliyun:ci /bin/bash "$@"
+          }
+          run_aliyun /mnt/aliyun/smoke.sh
+          run_aliyun /mnt/smoke/run-traced-smoke.sh office
+          run_aliyun /mnt/smoke/run-traced-smoke.sh browser
+
+          image_bytes="$(docker image inspect --format '{{.Size}}' hoox-office-browser-aliyun:ci)"
+          gzip_cmd="gzip"
+          if command -v pigz >/dev/null 2>&1; then
+            gzip_cmd="pigz"
+          fi
+          compressed_bytes="$(docker save hoox-office-browser-aliyun:ci | "$gzip_cmd" -c | wc -c)"
+          printf 'hoox-office-browser-aliyun:ci linux/amd64 docker_size=%s gzip_tar_bytes=%s\n' \
+            "$image_bytes" "$compressed_bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: 打包通过验收的办公版和浏览器版镜像
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && (inputs.publish_target || 'e2b') == 'e2b'
         id: archive
         shell: bash
         run: |
@@ -104,7 +149,7 @@ jobs:
           printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
 
       - name: 上传已验收的镜像包
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && (inputs.publish_target || 'e2b') == 'e2b'
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -114,10 +159,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: 打包通过验收的阿里云镜像
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && inputs.publish_target == 'aliyun'
+        id: archive-aliyun
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/sandbox-aliyun-image.tar.zst"
+          docker save hoox-office-browser-aliyun:ci | zstd -T0 -1 -o "$archive"
+          digest="$(sha256sum "$archive")"
+          printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: 上传已验收的阿里云镜像包
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && inputs.publish_target == 'aliyun'
+        id: upload-aliyun
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sandbox-aliyun-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sandbox-aliyun-image.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
   publish-e2b:
     name: 推送沙箱镜像并注册 E2B 模板
     needs: [build-and-smoke]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && (inputs.publish_target || 'e2b') == 'e2b'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -210,3 +276,91 @@ jobs:
           }
           register_template office "$OFFICE_IMAGE" "hoox-office-base-$IMAGE_TAG" 1024
           register_template browser "$BROWSER_IMAGE" "hoox-office-browser-$IMAGE_TAG" 2048
+
+  publish-aliyun:
+    name: 推送阿里云沙箱镜像
+    needs: [build-and-smoke]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && inputs.publish_target == 'aliyun' && needs.build-and-smoke.outputs.aliyun_artifact_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: write
+    env:
+      IMAGE_REGISTRY: ghcr.io/hooxing
+      IMAGE_NAME: hoox-office-browser-aliyun
+    outputs:
+      image_ref: ${{ steps.push.outputs.image_ref }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: 按 ID 下载本次验收的阿里云镜像包
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build-and-smoke.outputs.aliyun_artifact_id }}
+          path: ${{ runner.temp }}/sandbox-aliyun-image
+          merge-multiple: true
+
+      - name: 核对摘要并解压待发布阿里云镜像
+        id: image
+        shell: bash
+        env:
+          ARCHIVE_SHA256: ${{ needs.build-and-smoke.outputs.aliyun_archive_sha256 }}
+        run: |
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          archive="$RUNNER_TEMP/sandbox-aliyun-image/sandbox-aliyun-image.tar.zst"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | sha256sum --check --strict
+          zstd -d --rm "$archive" -o "$RUNNER_TEMP/sandbox-aliyun-image/image.tar"
+          printf 'tag=%s\n' "${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: 推送已验收的阿里云镜像
+        id: push
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          registry_state="$(mktemp -d)"
+          trap 'rm -rf -- "$registry_state"' EXIT
+          authfile="$registry_state/auth.json"
+          printf '%s' "$GITHUB_TOKEN" | skopeo login --authfile "$authfile" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          archive="$RUNNER_TEMP/sandbox-aliyun-image/image.tar"
+          remote="$IMAGE_REGISTRY/$IMAGE_NAME:$IMAGE_TAG"
+          skopeo copy --authfile "$authfile" --digestfile "$registry_state/digest" \
+            "docker-archive:$archive:$IMAGE_NAME:ci" "docker://$remote"
+          digest="$(cat "$registry_state/digest")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo '无法确认 GHCR 镜像 digest。' >&2
+            exit 1
+          fi
+          printf 'image_ref=%s\n' "$remote" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf '## 已推送的阿里云镜像\n\n- `%s` → `%s`\n' "$remote" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  verify-aliyun:
+    name: 匿名回拉核对阿里云镜像摘要
+    needs: [publish-aliyun]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox' && inputs.publish_target == 'aliyun' && needs.publish-aliyun.outputs.digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: 匿名回拉镜像并核对清单摘要与平台规格
+        shell: bash
+        env:
+          REMOTE: ${{ needs.publish-aliyun.outputs.image_ref }}
+          DIGEST: ${{ needs.publish-aliyun.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          state="$(mktemp -d)"
+          trap 'rm -rf -- "$state"' EXIT
+          if ! skopeo copy --src-no-creds --preserve-digests "docker://$REMOTE" "dir:$state/image"; then
+            echo "匿名回拉失败：$REMOTE。首次创建 GHCR 包时默认私有，请在 GitHub Packages 将 hoox-office-browser-aliyun 设为公开后重跑失败作业。" >&2
+            exit 1
+          fi
+          cd "$state/image"
+          printf '%s  manifest.json\n' "${DIGEST#sha256:}" | sha256sum --check --strict
+          config="$(jq -r '.config.digest | split(":")[1]' manifest.json)"
+          jq -e '.os == "linux" and .architecture == "amd64" and .config.User == "root" and .config.Cmd == ["/sbin/init"]' "$config"
+          compressed="$(jq '[.layers[].size] | add' manifest.json)"
+          unpacked="$(jq -r '.layers[].digest | split(":")[1]' manifest.json | xargs gzip -dc | wc -c)"
+          printf '## 阿里云镜像匿名回拉核对\n\n- `%s@%s`\n- 平台：`linux/amd64`\n- 压缩层大小：`%s` bytes\n- 解压层大小：`%s` bytes\n' \
+            "$REMOTE" "$DIGEST" "$compressed" "$unpacked" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -84,7 +84,9 @@ SOFTWARE.
 
 ## 沙箱预装工具与字体
 
-`deploy/sandbox/` 定义的两版沙箱镜像（`hoox-office-base` 与 `hoox-office-browser`）仅使用合规开源依赖与 SIL OFL 1.1 / Apache-2.0 / Bitstream Vera 字体（`fonts-noto-cjk`、`fonts-liberation`、`fonts-crosextra-carlito`、`fonts-crosextra-caladea`、`fonts-dejavu-core`），刻意避开 AGPL 依赖（不含 `PyMuPDF`、`Ghostscript`）与非自由/非 OFL 商用字体。浏览器版镜像预装 [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser)（Apache License 2.0，`0.45.0`）与 Debian 官方无界面 `chromium`。
+`deploy/sandbox/` 定义的两版基础沙箱镜像（`hoox-office-base` 与 `hoox-office-browser`）仅使用合规开源依赖与 SIL OFL 1.1 / Apache-2.0 / Bitstream Vera 字体（`fonts-noto-cjk`、`fonts-liberation`、`fonts-crosextra-carlito`、`fonts-crosextra-caladea`、`fonts-dejavu-core`），刻意避开 AGPL 依赖（不含 `PyMuPDF`、`Ghostscript`）与非自由/非 OFL 商用字体。浏览器版镜像预装 [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser)（Apache License 2.0，`0.45.0`）与 Debian 官方无界面 `chromium`。
+
+阿里云 Agent Sandbox 适配镜像（`hoox-office-browser-aliyun`，`deploy/sandbox/providers/aliyun/Dockerfile`）在 `hoox-office-browser` 之上仅追加 Debian 13 官方主仓库系统组件 `systemd`、`systemd-sysv`、`openssh-server`、`sudo`、`chrony`、`fuse3` 与 `iptables`（LGPL-2.1+ / GPL-2.0+ / BSD / ISC，不含 AGPL 或非自由组件），各软件包沿用镜像内 `/usr/share/doc/<package>/copyright` 附带的发行版版权与许可证文件。
 
 ## 内置网页抓取
 

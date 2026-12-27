@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hoox 统一沙箱镜像构建脚本：串联 base -> browser -> provider（cube / tencent-ags / e2b）。
+# Hoox 统一沙箱镜像构建脚本：串联 base -> browser -> provider（cube / tencent-ags / e2b / aliyun）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,8 +25,8 @@ usage() {
 
 选项：
   --variant <base|browser>             构建文档版（base）或文档+浏览器版（browser），默认 base
-  --provider <none|cube|tencent-ags|e2b>
-                                       叠加对应云沙箱 envd 适配层，默认 none（仅产出统一基镜像）
+  --provider <none|cube|tencent-ags|e2b|aliyun>
+                                       叠加对应云沙箱适配层，默认 none（仅产出统一基镜像；aliyun 仅支持 --variant browser）
   --tag-prefix <name>                  镜像名前缀，默认 hoox-office
   --tag <tag>                          镜像标签，默认 local
   --platform <os/arch>                 透传给 docker build --platform（如 linux/amd64）
@@ -75,9 +75,14 @@ case "${VARIANT}" in
 esac
 
 case "${PROVIDER}" in
-  none|cube|tencent-ags|e2b) ;;
-  *) echo "--provider 仅支持 none、cube、tencent-ags 或 e2b，当前为：${PROVIDER}" >&2; exit 2 ;;
+  none|cube|tencent-ags|e2b|aliyun) ;;
+  *) echo "--provider 仅支持 none、cube、tencent-ags、e2b 或 aliyun，当前为：${PROVIDER}" >&2; exit 2 ;;
 esac
+
+if [ "${PROVIDER}" = "aliyun" ] && [ "${VARIANT}" != "browser" ]; then
+  echo "--provider aliyun 仅支持 --variant browser（已含办公与浏览器能力），当前为：--variant ${VARIANT}" >&2
+  exit 2
+fi
 
 platform_args=()
 if [ -n "${PLATFORM}" ]; then
@@ -122,6 +127,10 @@ if [ "${PROVIDER}" != "none" ]; then
   provider_tag="${TAG_PREFIX}-${VARIANT}-${PROVIDER}:${TAG_SUFFIX}"
   provider_args=(--build-arg "BASE_IMAGE=${target_image}")
   [ -n "${ENVD_IMAGE}" ] && provider_args+=(--build-arg "ENVD_IMAGE=${ENVD_IMAGE}")
+  if [ "${PROVIDER}" = "aliyun" ]; then
+    [ -n "${APT_MIRROR}" ] && provider_args+=(--build-arg "APT_MIRROR=${APT_MIRROR}")
+    [ -n "${APT_SECURITY_MIRROR}" ] && provider_args+=(--build-arg "APT_SECURITY_MIRROR=${APT_SECURITY_MIRROR}")
+  fi
 
   echo "==> [3] 叠加 ${PROVIDER} 适配层：${provider_tag}"
   docker build "${platform_args[@]}" "${provider_args[@]}" \

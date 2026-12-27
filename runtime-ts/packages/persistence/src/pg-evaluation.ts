@@ -10,8 +10,6 @@ import { digestCanonical } from "@hoox/domain";
 import type {
   AgentRevisionContentDto,
   EvaluationBatchSummary,
-  EvaluationCaseResult,
-  EvaluationComparison,
   EvaluationImportCaseRequest,
   EvaluationImportCaseResult,
   EvaluationImportPreview,
@@ -22,7 +20,6 @@ import type {
   EvaluationReviewerModel,
   EvaluationReviewerModelOption,
   EvaluationReviewerModelOptions,
-  EvaluationRunDetail,
   EvaluationRunSummary,
   EvaluationSuite,
 } from "@hoox/protocol";
@@ -38,7 +35,6 @@ import {
   previewRunForEvaluationImport,
   readProtectedEvaluationAttachment,
   reclaimReleasedEvaluationBlobs,
-  recordEvaluationContentAudit,
   resolveActiveEvaluationContentAccess,
   resolveEvaluationActorRole,
   searchFormalRunsForEvaluationImport,
@@ -1425,146 +1421,6 @@ export class PgEvaluationRepository {
     await refreshEvaluationBatch(client, runId);
   }
 
-  async readRun(
-    actorUserId: string,
-    definitionId: string,
-    runId: string,
-  ): Promise<EvaluationRunDetail | undefined> {
-    return (await this.readRunDetails(actorUserId, definitionId, [runId], true)).get(runId);
-  }
-
-  private async readRunDetails(
-    actorUserId: string,
-    definitionId: string,
-    runIds: readonly string[],
-    includeReasons: boolean,
-  ): Promise<ReadonlyMap<string, EvaluationRunDetail>> {
-    return withTransaction(this.pool, async (client) => {
-      await authorized(client, actorUserId);
-      const runQuery = await client.query(
-        `SELECT run.id,run.definition_id,run.suite_id,run.revision_id,${evaluationBatchStatusSql("run")} AS status,
-                run.max_concurrency,run.total_cases,run.passed_cases,run.failed_cases,
-                run.unknown_cases,run.created_at,
-                count(*) FILTER (WHERE job.status='cancelled')::int AS cancelled_cases
-           FROM agent_evaluation_runs run
-           LEFT JOIN agent_evaluation_case_jobs job ON job.evaluation_run_id=run.id
-          WHERE run.id=ANY($1::text[]) AND run.definition_id=$2 GROUP BY run.id`,
-        [runIds, definitionId],
-      );
-      if (
-        runQuery.rows.length !== new Set(runIds).size ||
-        new Set(runQuery.rows.map((run) => run.suite_id)).size !== 1
-      )
-        return new Map();
-      if (await resolveActiveEvaluationContentAccess(client, actorUserId))
-        for (const rawRun of runQuery.rows) {
-          const sources = await client.query<{
-            readonly source: Pick<
-              NonNullable<EvaluationSuite["cases"][number]["source"]>,
-              "tenantId" | "runId" | "threadId" | "importAuditId"
-            >;
-          }>(
-            `SELECT source FROM admin_evaluation_job_projection
-            WHERE evaluation_run_id=$1 AND is_imported AND source IS NOT NULL`,
-            [rawRun.id],
-          );
-          await recordEvaluationContentAudit(client, {
-            actorUserId,
-            reason: "评测正文读取",
-            definitionId: rawRun.definition_id,
-            suiteId: rawRun.suite_id,
-            evaluationRunId: rawRun.id,
-            cases: sources.rows,
-          });
-        }
-      const results = await client.query(
-        `SELECT job.case_id,
-                job.case_name,
-                job.evaluation_run_id,job.actor_content_access,
-                COALESCE(result.outcome,job.status) AS outcome,
-                job.run_id,job.tenant_id,
-                merged.assertions AS assertion_results,result.score,
-                CASE WHEN $2 AND job.body_access THEN COALESCE(merged.reason,result.reason) END AS reason
-           FROM admin_evaluation_job_projection job
-           LEFT JOIN agent_evaluation_results result
-             ON result.evaluation_run_id=job.evaluation_run_id AND result.case_id=job.case_id
-           LEFT JOIN LATERAL (
-             SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('passed',item->'passed','score',item->'score',
-                       'reason',CASE WHEN $2 AND job.body_access THEN COALESCE(fact.reason,item->>'reason') END)) ORDER BY ordinal) AS assertions,
-                    string_agg(COALESCE(fact.reason,item->>'reason'),'；' ORDER BY ordinal) AS reason
-             FROM jsonb_array_elements(result.assertion_results) WITH ORDINALITY AS entries(item,ordinal)
-             LEFT JOIN agent_evaluation_model_review_results fact ON $2 AND job.body_access AND fact.evaluation_run_id=job.evaluation_run_id
-               AND fact.case_id=job.case_id AND fact.assertion_index=ordinal-1 AND fact.generation=job.generation
-           ) merged ON true
-          WHERE job.evaluation_run_id=ANY($1::text[]) ORDER BY job.case_id`,
-        [runIds, includeReasons],
-      );
-      const finalContentAccess =
-        results.rows[0]?.actor_content_access ??
-        (await resolveActiveEvaluationContentAccess(client, actorUserId));
-      const details = new Map<string, EvaluationRunDetail>();
-      for (const rawRun of runQuery.rows) {
-        const rows = results.rows.filter((row) => row.evaluation_run_id === rawRun.id);
-        details.set(rawRun.id, {
-          contentAccess: finalContentAccess,
-          run: this.mapRun(rawRun, Number(rawRun.cancelled_cases)),
-          results: rows.map((row) => ({
-            caseId: String(row.case_id),
-            caseName: String(row.case_name),
-            outcome: normalizeCaseOutcome(String(row.outcome)),
-            ...(row.run_id == null
-              ? {}
-              : { runId: String(row.run_id), tenantId: String(row.tenant_id) }),
-            assertionResults: Array.isArray(row.assertion_results) ? row.assertion_results : [],
-            ...(row.score == null ? {} : { score: Number(row.score) }),
-            ...(row.reason == null ? {} : { reason: String(row.reason) }),
-          })) as EvaluationCaseResult[],
-        });
-      }
-      return details;
-    });
-  }
-
-  async compareRuns(
-    actorUserId: string,
-    definitionId: string,
-    leftRunId: string,
-    rightRunId: string,
-  ): Promise<EvaluationComparison | undefined> {
-    // 对比复用一次最终授权快照，但不读取自由文本理由。
-    const details = await this.readRunDetails(
-      actorUserId,
-      definitionId,
-      [leftRunId, rightRunId],
-      false,
-    );
-    const left = details.get(leftRunId);
-    const right = details.get(rightRunId);
-    if (!left || !right) return undefined;
-    const leftByCase = new Map(left.results.map((item) => [item.caseId, item]));
-    const rightByCase = new Map(right.results.map((item) => [item.caseId, item]));
-    const caseIds = [...new Set([...leftByCase.keys(), ...rightByCase.keys()])].sort();
-    return {
-      suiteId: left.run.suiteId,
-      contentAccess: left.contentAccess === true,
-      left: left.run,
-      right: right.run,
-      leftPassRate: left.run.passRate,
-      rightPassRate: right.run.passRate,
-      cases: caseIds.map((caseId) => {
-        const leftResult = leftByCase.get(caseId);
-        const rightResult = rightByCase.get(caseId);
-        return {
-          caseId,
-          caseName: leftResult?.caseName ?? rightResult?.caseName ?? caseId,
-          ...(leftResult === undefined ? {} : { leftOutcome: leftResult.outcome }),
-          ...(rightResult === undefined ? {} : { rightOutcome: rightResult.outcome }),
-          changed: leftResult?.outcome !== rightResult?.outcome,
-        };
-      }),
-    };
-  }
-
   private mapRun(row: Record<string, unknown>, cancelledCases: number): EvaluationRunSummary {
     if (!row) throw new TypeError("评测运行不存在");
     const createdAt =
@@ -1584,22 +1440,6 @@ export class PgEvaluationRepository {
       cancelledCases,
       createdAt,
     };
-  }
-}
-
-function normalizeCaseOutcome(value: string): EvaluationCaseResult["outcome"] {
-  switch (value) {
-    case "starting":
-      return "running";
-    case "passed":
-    case "failed":
-    case "unknown":
-    case "cancelled":
-    case "running":
-    case "queued":
-      return value;
-    default:
-      throw new TypeError("评测结果状态无效");
   }
 }
 

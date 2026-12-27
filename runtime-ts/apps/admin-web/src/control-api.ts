@@ -1,5 +1,10 @@
 import { legacy } from "./i18n/message.js";
 import type {
+  AdminCreateHttpDraft,
+  AdminHttpDraftDto,
+  AdminHttpOverview,
+  AdminHttpTrial,
+  AdminHttpTrialResult,
   AdminCreateMcpDraft,
   AdminUpdateMcpDraft,
   AdminSetMcpDraftCredential,
@@ -164,6 +169,7 @@ export interface AdminControlActor {
 export interface AdminControlAccess {
   readonly allowed: boolean;
   readonly canTransferRuntimeConfig?: boolean;
+  readonly canManageHttpTools?: boolean;
   readonly demoReleaseId?: string;
   readonly actor?: AdminControlActor;
 }
@@ -349,6 +355,38 @@ export class AdminControlApi {
       this.pendingIdempotencyKeys.delete(requestFingerprint);
     }
     return (body as SuccessEnvelope<T>).data;
+  }
+
+  listHttpTools(): Promise<AdminHttpOverview> {
+    return this.request("/external-tools/http", { cache: "no-store" });
+  }
+  saveHttpDraft(input: AdminCreateHttpDraft, create: boolean): Promise<AdminHttpDraftDto> {
+    const { draftId, ...body } = input;
+    return this.request(create ? "/external-tools/http-drafts" : httpDraftPath(draftId), {
+      method: create ? "POST" : "PUT",
+      body: JSON.stringify(create ? input : body),
+    });
+  }
+  setHttpCredential(id: string, input: AdminSetMcpDraftCredential): Promise<AdminHttpDraftDto> {
+    return this.request(`${httpDraftPath(id)}/credential`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+  tryHttpDraft(id: string, input: AdminHttpTrial): Promise<AdminHttpTrialResult> {
+    return this.request(`${httpDraftPath(id)}/test`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  publishHttpDraft(
+    id: string,
+    input: AdminExternalToolGeneration,
+  ): Promise<AdminExternalToolBatchDto> {
+    return this.request(`${httpDraftPath(id)}/publish`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 
   listExternalTools(): Promise<AdminExternalToolOverview> {
@@ -948,3 +986,16 @@ export type ExternalToolApiContract = Pick<
   | "previewHttpTool"
 >;
 export const adminControlOverviewQueryKey = ["admin-control", "overview"] as const;
+
+function httpDraftPath(id: string) {
+  return `/external-tools/http-drafts/${encodeURIComponent(id)}`;
+}
+export type HttpToolApi = Pick<
+  AdminControlApi,
+  | "listHttpTools"
+  | "saveHttpDraft"
+  | "setHttpCredential"
+  | "tryHttpDraft"
+  | "publishHttpDraft"
+  | "revokeToolBatch"
+>;

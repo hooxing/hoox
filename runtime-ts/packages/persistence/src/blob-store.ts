@@ -180,6 +180,7 @@ export interface BlobObjectHead {
 }
 
 export interface BlobStore {
+  readonly maxBlobSizeBytes?: number;
   putStaging(
     input: PutStagingBlobInput,
     options?: { readonly signal?: AbortSignal },

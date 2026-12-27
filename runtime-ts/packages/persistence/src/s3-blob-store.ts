@@ -9,6 +9,7 @@ import {
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { MAX_IN_MEMORY_BLOB_SIZE_BYTES } from "./blob-storage-contract.js";
 import {
   applyS3ConditionalWrite,
   isOssEndpoint,
@@ -122,7 +123,7 @@ export interface S3ObjectClient {
 export class S3BlobStore implements BlobStore {
   private readonly prefix: string;
   private readonly maxPresignTtlSeconds: number;
-  private readonly maxBlobSizeBytes: number;
+  readonly maxBlobSizeBytes: number;
 
   constructor(
     private readonly client: S3ObjectClient,
@@ -1856,7 +1857,6 @@ export function encodeRfc5987Value(value: string): string {
   );
 }
 
-const MAX_IN_MEMORY_BLOB_SIZE_BYTES = 32 * 1024 * 1024;
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const OPERATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const REFERENCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;

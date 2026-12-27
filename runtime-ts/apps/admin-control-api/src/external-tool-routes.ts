@@ -1,5 +1,17 @@
-import type { ExternalToolAdminService } from "@hoox/admin-control";
 import {
+  type HttpToolAdminService,
+  type ExternalToolAdminService,
+  ExternalToolAdminError,
+} from "@hoox/admin-control";
+import {
+  type AdminCreateHttpDraft,
+  AdminCreateHttpDraftSchema,
+  AdminUpdateHttpDraftSchema,
+  AdminHttpDraftDtoSchema,
+  AdminHttpOverviewSchema,
+  type AdminHttpTrial,
+  AdminHttpTrialSchema,
+  AdminHttpTrialResultSchema,
   type AdminCreateMcpDraft,
   AdminCreateMcpDraftSchema,
   CliCreateMcpDraftSchema,
@@ -47,6 +59,7 @@ export function registerExternalToolRoutes(
   app: FastifyInstance,
   service: ExternalToolAdminService,
   helpers: {
+    httpTools?: HttpToolAdminService | undefined;
     actor: (request: FastifyRequest) => Promise<string>;
     success: (request: FastifyRequest, data: unknown) => unknown;
     requireJson: (request: FastifyRequest) => void;
@@ -80,7 +93,10 @@ export function registerExternalToolRoutes(
     base,
     { schema: { response: response(AdminExternalToolOverviewSchema) } },
     async (request) => {
-      const overview = await service.overview(await actor(request));
+      const overview = await service.overview(
+        await actor(request),
+        helpers.isCliRequest?.(request),
+      );
       return success(request, {
         ...overview,
         drafts: overview.drafts.map((draft) => draftDto(request, draft)),
@@ -219,5 +235,106 @@ export function registerExternalToolRoutes(
     },
     async (request) =>
       success(request, await service.previewHttpTool(await actor(request), request.body)),
+  );
+  const http = helpers.httpTools;
+  if (!http) return;
+  const browser = async (request: FastifyRequest) => {
+    if (helpers.isCliRequest?.(request))
+      throw new ExternalToolAdminError("NOT_AUTHORIZED", "请在后台网页管理 HTTP 工具");
+  };
+  const drafts = `${base}/http-drafts`;
+  const draft = `${drafts}/:draftId`;
+  app.get(
+    `${base}/http`,
+    { preHandler: browser, schema: { response: response(AdminHttpOverviewSchema) } },
+    async (request) => success(request, await http.overview(await actor(request))),
+  );
+  app.post<{ Body: AdminCreateHttpDraft }>(
+    drafts,
+    {
+      preHandler: browser,
+      preValidation: json(AdminCreateHttpDraftSchema),
+      schema: { body: AdminCreateHttpDraftSchema, response: response(AdminHttpDraftDtoSchema) },
+    },
+    async (request, reply) =>
+      reply
+        .code(201)
+        .send(
+          success(request, await http.save({ ...(await command(request)), ...request.body }, true)),
+        ),
+  );
+  app.put<{ Params: DraftPath; Body: Omit<AdminCreateHttpDraft, "draftId"> }>(
+    draft,
+    {
+      preHandler: browser,
+      preValidation: json(AdminUpdateHttpDraftSchema),
+      schema: {
+        params: draftPath,
+        body: AdminUpdateHttpDraftSchema,
+        response: response(AdminHttpDraftDtoSchema),
+      },
+    },
+    async (request) =>
+      success(
+        request,
+        await http.save({ ...(await command(request)), ...request.params, ...request.body }, false),
+      ),
+  );
+  app.put<{ Params: DraftPath; Body: AdminSetMcpDraftCredential }>(
+    `${draft}/credential`,
+    {
+      preHandler: browser,
+      preValidation: json(AdminSetMcpDraftCredentialSchema),
+      schema: {
+        params: draftPath,
+        body: AdminSetMcpDraftCredentialSchema,
+        response: response(AdminHttpDraftDtoSchema),
+      },
+    },
+    async (request) =>
+      success(
+        request,
+        await http.credential({ ...(await command(request)), ...request.params, ...request.body }),
+      ),
+  );
+  app.post<{ Params: DraftPath; Body: AdminHttpTrial }>(
+    `${draft}/test`,
+    {
+      ...probeTimeoutOptions,
+      preHandler: browser,
+      preValidation: json(AdminHttpTrialSchema),
+      schema: {
+        params: draftPath,
+        body: AdminHttpTrialSchema,
+        response: response(AdminHttpTrialResultSchema),
+      },
+    },
+    async (request) =>
+      success(
+        request,
+        await http.trial({ ...(await command(request)), ...request.params, ...request.body }),
+      ),
+  );
+  app.post<{ Params: DraftPath; Body: AdminExternalToolGeneration }>(
+    `${draft}/publish`,
+    {
+      ...probeTimeoutOptions,
+      preHandler: browser,
+      preValidation: json(AdminExternalToolGenerationSchema),
+      schema: {
+        params: draftPath,
+        body: AdminExternalToolGenerationSchema,
+        response: response(AdminExternalToolBatchDtoSchema),
+      },
+    },
+    async (request, reply) =>
+      reply
+        .code(201)
+        .send(
+          success(
+            request,
+            await http.publish({ ...(await command(request)), ...request.params, ...request.body }),
+          ),
+        ),
   );
 }

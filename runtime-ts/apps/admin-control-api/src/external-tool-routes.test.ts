@@ -1,4 +1,6 @@
 import {
+  HttpToolAdminService,
+  type HttpToolAdminRepository,
   ExternalToolAdminError,
   ExternalToolAdminService,
   type ExternalToolAdminRepositoryPort,
@@ -120,6 +122,10 @@ function fixture() {
     );
     sharedExternalToolApp = createAdminControlApiApp({
       externalTools: service,
+      httpTools: new HttpToolAdminService(delegated as unknown as HttpToolAdminRepository, {
+        trial: vi.fn(),
+        check: vi.fn(),
+      }),
       auth: {
         resolve: async ({ authorization }) =>
           authorization === headers.authorization || authorization === cliAuthorization
@@ -156,6 +162,31 @@ function fixture() {
 }
 
 describe("统一后台外部工具 API", () => {
+  it("HTTP 管理入口拒绝命令行令牌，不转发密钥、样例或发布请求", async () => {
+    const { app } = fixture();
+    const path = `${base}/http-drafts/draft_one`;
+    for (const input of [
+      { method: "GET" as const, url: `${base}/http` },
+      {
+        method: "PUT" as const,
+        url: `${path}/credential`,
+        payload: { expectedGeneration: 0, credential: "placeholder" },
+      },
+      {
+        method: "POST" as const,
+        url: `${path}/test`,
+        payload: { expectedGeneration: 0, arguments: {}, confirmWrite: true },
+      },
+      { method: "POST" as const, url: `${path}/publish`, payload: { expectedGeneration: 0 } },
+    ]) {
+      const result = await app.inject({
+        ...input,
+        headers: { ...headers, authorization: cliAuthorization },
+      });
+      expect([401, 403]).toContain(result.statusCode);
+      expect(result.body).not.toContain("placeholder");
+    }
+  });
   it("命令行只创建无凭据草稿并返回后台填写地址", async () => {
     const { app, repository } = fixture();
     const payload = { settings, draftId: draft.draftId, expectedGeneration: 0 };

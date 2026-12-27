@@ -8,6 +8,7 @@ import {
   EvaluationRedesignError,
   ExternalToolAdminError,
   type ExternalToolAdminService,
+  type HttpToolAdminService,
   type ControlRevision,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
@@ -213,6 +214,7 @@ export interface AdminControlApiDependencies {
   readonly runs?: RunExplorerRouteService;
   readonly runScreening?: RunScreeningRoutesPort;
   readonly externalTools?: ExternalToolAdminService;
+  readonly httpTools?: HttpToolAdminService;
   readonly agents?: AgentDefinitionAdminRepositoryPort;
   readonly independentEvaluations?: IndependentEvaluationAdminPort;
   readonly auth: AuthContextResolver;
@@ -714,6 +716,7 @@ export function createAdminControlApiApp(
   }
   if (dependencies.externalTools) {
     registerExternalToolRoutes(app, dependencies.externalTools, {
+      httpTools: dependencies.httpTools,
       actor,
       success,
       requireJson,
@@ -1082,6 +1085,9 @@ export function createAdminControlApiApp(
           : undefined;
       return success(request, {
         allowed,
+        ...(role === "admin" && isOperator && dependencies.httpTools
+          ? { canManageHttpTools: true }
+          : {}),
         ...(role === "admin" && dependencies.runtimeConfig
           ? { canTransferRuntimeConfig: true }
           : {}),

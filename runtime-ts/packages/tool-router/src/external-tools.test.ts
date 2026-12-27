@@ -4,6 +4,7 @@ import { ExternalToolTransportError } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   createExternalToolAgentTool,
+  runHttpToolTrial,
   validateExternalHttpsTarget,
   validateExternalToolArguments,
 } from "./external-tools.js";
@@ -1051,5 +1052,58 @@ describe("外部工具参数摘要和 Playground Mock 黄金输出", () => {
     { value: new Date(0) },
   ])("拒绝不可编码值及非普通对象 %#", async ({ value }) => {
     await expect(mockTool(value).execute("golden", { value: "ok" })).rejects.toThrow(TypeError);
+  });
+});
+
+describe("HTTP 草稿试用", () => {
+  const input = {
+    tool: {
+      ...toolVersion,
+      credentialRef: "ref",
+      endpoint: "https://api.example.invalid",
+      resultPolicy: "content" as const,
+      httpSpec: {
+        format: 1 as const,
+        method: "POST" as const,
+        description: toolVersion.description,
+        pathTemplate: "/lookup",
+        parameters: [
+          {
+            name: "value",
+            source: "model" as const,
+            location: "body" as const,
+            type: "string" as const,
+            required: true,
+          },
+        ],
+        auth: { kind: "bearer" as const },
+        resultPaths: [],
+      },
+    },
+    arguments: { value: "sample" },
+    trialId: "trial_1",
+    credential: "placeholder-secret",
+  };
+  it("只使用已校验的目标，沿用正式结果处理和未知状态", async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        contentType: "application/json",
+        body: Buffer.from('{"status":"done"}'),
+      })
+      .mockResolvedValueOnce({ contentType: "text/plain", body: Buffer.from(input.credential) })
+      .mockRejectedValueOnce(new Error("interrupted"));
+    const run = (address = "8.8.8.8") =>
+      runHttpToolTrial(input, { resolve: async () => [address] }, { invoke });
+    expect(await run("127.0.0.1")).toEqual({ status: "blocked" });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(await run()).toMatchObject({
+      status: "success",
+      content: expect.stringContaining("done"),
+    });
+    expect(invoke.mock.calls[0]?.[0].target.address).toBe("8.8.8.8");
+    expect(await run()).toEqual({ status: "withheld" });
+    expect(await run()).toEqual({ status: "unknown" });
+    expect(invoke).toHaveBeenCalledTimes(3);
   });
 });

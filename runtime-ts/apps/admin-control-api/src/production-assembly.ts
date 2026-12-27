@@ -13,6 +13,7 @@ import { DEFAULT_AGENT_HARNESS_PROMPT } from "@hoox/prompt-builder";
 import {
   AdminControlService,
   ExternalToolAdminService,
+  HttpToolAdminService,
   type DeploymentSettingDescriptor,
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
@@ -70,7 +71,13 @@ import {
   startServiceProcess,
 } from "@hoox/process-runtime";
 import { probeConfiguredSandbox, SandboxProbeError } from "@hoox/sandbox";
-import { previewHttpToolDeclaration, probeMcpEndpoint, WebProviderClient } from "@hoox/tool-router";
+import {
+  checkHttpToolTarget,
+  runHttpToolTrial,
+  previewHttpToolDeclaration,
+  probeMcpEndpoint,
+  WebProviderClient,
+} from "@hoox/tool-router";
 import { SkillPublicationService } from "@hoox/skill";
 import { type AdminControlApiAppOptions, createAdminControlApiApp } from "./app.js";
 import { createIdentityAdminService } from "./identity-configuration.js";
@@ -264,6 +271,33 @@ async function assembleRealService(
     const userAppFeatures = new PgUserAppFeatureSettingsRepository(controlPool);
     const hasInvitationOrigin =
       readTeamInvitationPublicOrigin(configuration.invitationPublicOrigin) !== undefined;
+    const toolRepository = new PgExternalToolAdminRepository(
+      controlPool,
+      new ExternalToolCredentialCipher(configuration.providerSecrets.modelCredentialEncryptionKey),
+      new ExternalToolDraftCredentialCipher(
+        configuration.providerSecrets.modelCredentialEncryptionKey,
+      ),
+    );
+    const toolPolicy = {
+      allowPrivate: configuration.externalToolsAllowPrivateAddresses,
+      platformHosts: [
+        ...new Set(
+          [
+            configuration.databaseUrl,
+            configuration.skillPublisherDatabaseUrl,
+            configuration.objectStorage.endpoint,
+            configuration.trajectoryObjectStorage.endpoint,
+            configuration.identityApiUrl,
+            configuration.adminWebUrl,
+          ]
+            .flatMap((value) => {
+              const host = value ? new URL(value).hostname : "";
+              return host ? [host] : [];
+            })
+            .concat(configuration.cubePlatformHosts ?? []),
+        ),
+      ],
+    };
     const dependencies = {
       ...(configuration.demoReleaseId === undefined
         ? {}
@@ -293,34 +327,15 @@ async function assembleRealService(
           revision: number,
         ) => sandboxRepository.probeProfile(userId, providerKey, revision, probeSandbox),
       },
+      httpTools: new HttpToolAdminService(toolRepository, {
+        check: async (endpoint, timeoutMs) => {
+          await checkHttpToolTarget(endpoint, timeoutMs, toolPolicy);
+        },
+        trial: (input) => runHttpToolTrial(input, toolPolicy),
+      }),
       externalTools: new ExternalToolAdminService(
-        new PgExternalToolAdminRepository(
-          controlPool,
-          new ExternalToolCredentialCipher(
-            configuration.providerSecrets.modelCredentialEncryptionKey,
-          ),
-          new ExternalToolDraftCredentialCipher(
-            configuration.providerSecrets.modelCredentialEncryptionKey,
-          ),
-        ),
-        (input) =>
-          probeMcpEndpoint(input, configuration.externalToolsAllowPrivateAddresses, [
-            ...new Set(
-              [
-                configuration.databaseUrl,
-                configuration.skillPublisherDatabaseUrl,
-                configuration.objectStorage.endpoint,
-                configuration.trajectoryObjectStorage.endpoint,
-                configuration.identityApiUrl,
-                configuration.adminWebUrl,
-              ]
-                .flatMap((value) => {
-                  const host = value ? new URL(value).hostname : "";
-                  return host ? [host] : [];
-                })
-                .concat(configuration.cubePlatformHosts ?? []),
-            ),
-          ]),
+        toolRepository,
+        (input) => probeMcpEndpoint(input, toolPolicy.allowPrivate, toolPolicy.platformHosts),
         (input) => {
           const { credentialRef: _credentialRef, ...preview } = previewHttpToolDeclaration(input);
           return { ...preview, publishable: false };

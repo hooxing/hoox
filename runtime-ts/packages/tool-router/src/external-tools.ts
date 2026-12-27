@@ -1,3 +1,6 @@
+import { randomBytes } from "node:crypto";
+import type { AdminHttpTrialResult } from "@hoox/protocol";
+import { createHttpExternalToolTransport } from "./http-external-tool.js";
 import { Resolver } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -427,5 +430,65 @@ export function validateExternalToolArguments(
   return Value.Check(
     externalToolSchemaToTypeBox(tool.inputSchema as Record<string, unknown>),
     value,
+  );
+}
+/** 网页试用复用正式请求的目标、签名和结果处理。临时上下文和随机根只在本次调用内有效。 */
+export async function runHttpToolTrial(
+  input: {
+    tool: ExternalToolVersion;
+    credential: string;
+    trialId: string;
+    arguments: Readonly<Record<string, unknown>>;
+  },
+  policy: Parameters<typeof validateExternalHttpsTarget>[1],
+  transport?: ExternalToolTransport,
+): Promise<Omit<AdminHttpTrialResult, "durationMs">> {
+  const { tool, credential, trialId } = input;
+  if (!tool.httpSpec || !validateExternalToolArguments(tool, input.arguments))
+    return { status: "rejected" };
+  const deadlineAt = Date.now() + tool.timeoutMs;
+  let target: ValidatedExternalTarget;
+  try {
+    target = await checkHttpToolTarget(tool.endpoint, tool.timeoutMs, policy);
+  } catch {
+    return { status: "blocked" };
+  }
+  try {
+    const response = await (
+      transport ?? createHttpExternalToolTransport({ identityRootKey: randomBytes(32) })
+    ).invoke({
+      tool,
+      credential,
+      arguments: input.arguments,
+      method: tool.httpSpec.method,
+      target,
+      timeoutMs: tool.timeoutMs,
+      maxResponseBytes: tool.maxResponseBytes,
+      deadlineAt,
+      redirect: "error",
+      idempotencyKey: trialId,
+      callContext: { tenantId: trialId, threadId: trialId, runId: trialId },
+    });
+    const result = projectExternalToolResult(tool, credential, response);
+    if ("withheld" in result.details) return { status: "withheld" };
+    return {
+      status: "success",
+      content: result.content[0]?.text ?? "",
+      truncated: result.details.truncated,
+    };
+  } catch (error) {
+    if (error instanceof ExternalToolTransportError)
+      return { status: error.disposition === "not_sent" ? "unavailable" : "rejected" };
+    return { status: "unknown" };
+  }
+}
+export function checkHttpToolTarget(
+  endpoint: string,
+  timeoutMs: number,
+  policy: Parameters<typeof validateExternalHttpsTarget>[1],
+) {
+  return withDeadline(
+    validateExternalHttpsTarget(endpoint, { ...policy, signal: AbortSignal.timeout(timeoutMs) }),
+    Date.now() + timeoutMs,
   );
 }

@@ -198,17 +198,7 @@ function decodeRpc(body: Uint8Array, contentType: string, expectedId: number): R
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw respondedFailure();
   const envelope = value as RpcEnvelope;
   if (envelope.jsonrpc !== "2.0" || envelope.id !== expectedId) throw respondedFailure();
-  if (envelope.error !== undefined) {
-    const rpcError = envelope.error;
-    if (
-      rpcError === null ||
-      typeof rpcError !== "object" ||
-      typeof (rpcError as Record<string, unknown>).code !== "number" ||
-      typeof (rpcError as Record<string, unknown>).message !== "string"
-    )
-      throw respondedFailure();
-    throw respondedFailure();
-  }
+  if (envelope.error !== undefined) throw respondedFailure();
   if (!Object.hasOwn(envelope, "result")) throw respondedFailure();
   return envelope;
 }

@@ -41,20 +41,6 @@ function list(value: unknown): Record<string, unknown>[] {
   return value.map(record);
 }
 
-// 兼容未返回 argumentStatus 的后台。
-const permitFreeTools = new Set([
-  "skill",
-  "todo_write",
-  "collapse_process_for_final_answer",
-  "run_code",
-  "spawn_agent",
-  "send_message",
-  "followup_task",
-  "wait_agent",
-  "interrupt_agent",
-  "list_agents",
-]);
-
 function partialReasons(
   events: Record<string, unknown>[],
   evidenceGaps: Record<string, unknown> | undefined,
@@ -72,15 +58,11 @@ function partialReasons(
     const content = event.content === undefined ? {} : record(event.content);
     const name = String(content.toolName ?? text.unknownTool);
     const status = content.argumentStatus;
-    if (typeof status === "string") {
-      const reason = Object.hasOwn(argumentGapReasons, status)
+    const reason =
+      typeof status === "string" && Object.hasOwn(argumentGapReasons, status)
         ? argumentGapReasons[status]
         : undefined;
-      return reason ? [text.toolCall(String(event.sequence), name, reason)] : [];
-    }
-    return content.arguments === undefined && !permitFreeTools.has(name)
-      ? [text.toolCall(String(event.sequence), name, undefined)]
-      : [];
+    return reason ? [text.toolCall(String(event.sequence), name, reason)] : [];
   });
   reasons.push(
     missing.length

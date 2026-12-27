@@ -1141,6 +1141,22 @@ function fixture(
                     payload: { type: "milestone.recorded", id: "ms_1", text: "数据已核对。" },
                     occurredAt: baseTime,
                   },
+                  {
+                    sequence: 11,
+                    kind: "agent_event",
+                    payload: {
+                      type: "tool.completed",
+                      name: "http__lookup",
+                      callId: "lookup",
+                      isError: true,
+                      failure: {
+                        code: "EXTERNAL_TOOL_REJECTED",
+                        message: "请求被拒绝",
+                        httpStatus: 422,
+                      },
+                    },
+                    occurredAt: baseTime,
+                  },
                 ]
                   .filter((event) => event.sequence > after)
                   .slice(0, limit),
@@ -4272,6 +4288,16 @@ describe("Fastify API 契约", () => {
           type: "milestone.recorded",
           payload: { id: "ms_1", text: "数据已核对。" },
         },
+        {
+          sequence: 11,
+          type: "tool.completed",
+          payload: {
+            name: "http__lookup",
+            callId: "lookup",
+            isError: true,
+            failure: { code: "EXTERNAL_TOOL_REJECTED", message: "请求被拒绝", httpStatus: 422 },
+          },
+        },
       ],
     });
     const initial = await app.inject({
@@ -4326,9 +4352,11 @@ describe("Fastify API 契约", () => {
     expect(response.headers["content-type"]).toContain("text/event-stream");
     expect(response.headers["x-accel-buffering"]).toBe("no");
     expect(response.body).toContain('"sequence":8');
+    expect(response.body).toContain('"httpStatus":422');
+    expect(response.body).toContain('"isError":true');
     expect(response.body).not.toContain('"sequence":7');
     expect(response.body).toContain('event: end\ndata: {"reason":"settled"}');
-    expect(response.body).toContain("id: attempt_1-10\nevent: run-events");
+    expect(response.body).toContain("id: attempt_1-11\nevent: run-events");
     const fromStart = await app.inject({
       method: "GET",
       url,
@@ -4339,10 +4367,10 @@ describe("Fastify API 契约", () => {
     const alreadyRead = await app.inject({
       method: "GET",
       url,
-      headers: { authorization: "Bearer token-a", "last-event-id": "attempt_1-10" },
+      headers: { authorization: "Bearer token-a", "last-event-id": "attempt_1-11" },
     });
     expect(alreadyRead.statusCode).toBe(200);
-    expect(alreadyRead.body).toContain("id: attempt_1-10\nevent: run-events");
+    expect(alreadyRead.body).toContain("id: attempt_1-11\nevent: run-events");
     expect(alreadyRead.body).toContain('"items":[]');
     expect(
       (await app.inject({ method: "GET", url, headers: { authorization: "Bearer token-b" } }))

@@ -109,7 +109,8 @@ export class PgExternalToolSnapshotReader implements ExternalToolSnapshotReader 
             const encryptedParts = [row.cipher_version, row.nonce, row.ciphertext, row.auth_tag];
             const hasCiphertext = encryptedParts.every((part) => part !== null);
             if (
-              (row.http_spec !== null && !row.credential_configured) ||
+              (row.http_spec !== null &&
+                (row.http_spec.auth.kind !== "none") !== row.credential_configured) ||
               (row.credential_configured && !hasCiphertext) ||
               (!row.credential_configured && encryptedParts.some((part) => part !== null))
             )

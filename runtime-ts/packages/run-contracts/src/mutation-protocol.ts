@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   assertControlledToolObservation,
   encodeControlledToolReceipt,
@@ -30,6 +31,16 @@ export function runtimeMutationDigest(
   });
 }
 
+export function cancelledToolResult(callId: string, name: string) {
+  return {
+    type: "tool.completed",
+    callId,
+    name,
+    isError: true,
+    failure: { code: "TOOL_CANCELLED", message: "用户已停止本次任务。" },
+  } as const;
+}
+
 /**
  * API 已先把 Run 标记为 cancelled 时，只允许原 Worker 用原栅栏提交这一种终态收尾。
  * 该窄门禁止在取消后继续写模型事件、Workspace 或 Rollout；可选 cleanup started 仅用于
@@ -39,7 +50,23 @@ export function isExternalCancellationFinalizationMutation(
   command: RuntimeMutation,
   attemptId: string,
 ): boolean {
-  const [notice, attempt] = command.events;
+  const notice = command.events.at(-2);
+  const attempt = command.events.at(-1);
+  const calls = new Set<string>();
+  for (const event of command.events.slice(0, -2)) {
+    if (event.kind !== "agent_event" || event.payload.type !== "tool.completed") return false;
+    const { callId, name } = event.payload;
+    if (
+      typeof callId !== "string" ||
+      typeof name !== "string" ||
+      !callId ||
+      !name ||
+      calls.has(callId) ||
+      !isDeepStrictEqual(event.payload, cancelledToolResult(callId, name))
+    )
+      return false;
+    calls.add(callId);
+  }
   return (
     command.idempotencyKey === `${attemptId}/final/cancelled` &&
     command.nextAttemptStatus === "cancelled" &&
@@ -51,7 +78,6 @@ export function isExternalCancellationFinalizationMutation(
     command.expectedProjectionVersion === undefined &&
     command.workspaceChange === undefined &&
     command.threadSteer === undefined &&
-    command.events.length === 2 &&
     notice?.kind === "agent_event" &&
     notice.payload.type === "runtime.notice" &&
     notice.payload.code === "CANCELLED" &&

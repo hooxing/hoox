@@ -82,11 +82,18 @@ describe("后台 HTTP 工具", () => {
     const input = { ...command, arguments: { id: "sample" } };
     expect(await service.trial(input)).toEqual({
       status: "unknown",
+      failure: { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" },
       durationMs: expect.any(Number),
     });
     expect(await service.trial(input)).toMatchObject({ replayed: true, status: "unknown" });
     expect(trial).toHaveBeenCalledOnce();
-    expect(finishHttpTrial).toHaveBeenCalledWith("admin", "trial_1", "unknown", expect.any(Number));
+    expect(finishHttpTrial).toHaveBeenCalledWith(
+      "admin",
+      "trial_1",
+      "unknown",
+      expect.any(Number),
+      { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" },
+    );
   });
   it("排队超时记录未发送，释放名额后也不发包", async () => {
     const host = new URL(settings.endpoint).host;
@@ -107,6 +114,7 @@ describe("后台 HTTP 工具", () => {
       await expect(service.trial(input)).resolves.toMatchObject({ status: "unavailable" });
       expect(claimHttpTrial).toHaveBeenCalledExactlyOnceWith(input, {
         status: "unavailable",
+        failure: { code: "EXTERNAL_TOOL_TIMEOUT" },
         durationMs: expect.any(Number),
       });
     } finally {

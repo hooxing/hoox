@@ -227,7 +227,19 @@ export const RunEventDtoSchema = Type.Object(
     sequence: Type.Integer({ minimum: 0 }),
     type: Type.String({ minLength: 1, maxLength: 128 }),
     kind: Type.String({ minLength: 1, maxLength: 128 }),
-    payload: Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.Unknown()),
+    payload: Type.Intersect([
+      Type.Record(Type.String({ minLength: 1, maxLength: 128 }), Type.Unknown()),
+      Type.Object({
+        isError: Type.Optional(Type.Boolean()),
+        failure: Type.Optional(
+          Type.Object({
+            code: Type.String(),
+            message: Type.String(),
+            httpStatus: Type.Optional(Type.Integer({ minimum: 300, maximum: 599 })),
+          }),
+        ),
+      }),
+    ]),
     occurredAt: IsoTimestampSchema,
   },
   { ...strict, $id: "v1.RunEventDto" },

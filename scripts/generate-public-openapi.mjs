@@ -144,7 +144,7 @@ const operations = [
     id: "listRunEvents",
     summary: "分页读取 Run 事件",
     description:
-      "返回最新 Attempt 的事件列表（items[].type 与核心 payload）：message.delta（{delta}，向终端用户展示的正文增量）、message.completed（{stopReason}，正文分段边界）、thinking.started/thinking.delta（{delta}）/thinking.completed（思维链，应忽略或折叠）、activity.preparing（{action}，模型开始组织一次工具调用，只含类别）、tool.started/tool.updated/tool.completed（{callId,name,isError?,presentation?,failure?}）、requires_action（{threadId,runId,callId,toolName,arguments,deadline,question,checkpointId}，客户端工具指令）、run_waiting（{question,checkpointId}）、attempt_state_changed（{status,stage,code?}）、runtime.notice（{level,code,message,source}）、error（{code,message,action?}），以及辅助事件 agent.started/agent.settled/finalization.*/final_answer.committed/todo.updated/queue.updated/compaction.forbidden；未知 type 应忽略。",
+      "返回最新 Attempt 的事件列表（items[].type 与核心 payload）：message.delta（{delta}，向终端用户展示的正文增量）、message.completed（{stopReason}，正文分段边界）、thinking.started/thinking.delta（{delta}）/thinking.completed（思维链，应忽略或折叠）、activity.preparing（{action}，模型开始组织一次工具调用，只含类别）、tool.started/tool.updated/tool.completed（{callId,name,isError?,presentation?,failure?:{code,message,httpStatus?}}）、requires_action（{threadId,runId,callId,toolName,arguments,deadline,question,checkpointId}，客户端工具指令）、run_waiting（{question,checkpointId}）、attempt_state_changed（{status,stage,code?}）、runtime.notice（{level,code,message,source}）、error（{code,message,action?}），以及辅助事件 agent.started/agent.settled/finalization.*/final_answer.committed/todo.updated/queue.updated/compaction.forbidden；未知 type 应忽略。",
     scope: "runs:read",
     params: RunPathSchema,
     query: RunEventListQuerySchema,
@@ -156,7 +156,7 @@ const operations = [
     id: "streamRunEvents",
     summary: "订阅 Run 事件",
     description:
-      "SSE 流返回 event: run-events（{run,page:{attemptId,items,hasMore}}，id 为 {attemptId}-{sequence} 或 -start）与 event: end（{reason:'settled'|'renew'}）。items[].type 只将 message.delta（{delta}）展示给终端用户，thinking.delta（{delta}）忽略或折叠，在 message.completed（{stopReason}）处分段；其余公开事件含 tool.started/tool.updated/tool.completed（{callId,name,isError?,presentation?,failure?}）、requires_action（{threadId,runId,callId,toolName,arguments,deadline,question,checkpointId}）、run_waiting（{question,checkpointId}）、attempt_state_changed（{status,stage,code?}）、runtime.notice（{level,code,message,source}）、error（{code,message,action?}）及辅助生命周期事件，未知 type 应忽略。",
+      "SSE 流返回 event: run-events（{run,page:{attemptId,items,hasMore}}，id 为 {attemptId}-{sequence} 或 -start）与 event: end（{reason:'settled'|'renew'}）。items[].type 只将 message.delta（{delta}）展示给终端用户，thinking.delta（{delta}）忽略或折叠，在 message.completed（{stopReason}）处分段；其余公开事件含 tool.started/tool.updated/tool.completed（{callId,name,isError?,presentation?,failure?:{code,message,httpStatus?}}）、requires_action（{threadId,runId,callId,toolName,arguments,deadline,question,checkpointId}）、run_waiting（{question,checkpointId}）、attempt_state_changed（{status,stage,code?}）、runtime.notice（{level,code,message,source}）、error（{code,message,action?}）及辅助生命周期事件，未知 type 应忽略。",
     scope: "runs:read",
     params: RunPathSchema,
     query: RunEventStreamQuerySchema,

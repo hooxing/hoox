@@ -251,7 +251,12 @@ const spec = Type.Object(
       { maxItems: 128 },
     ),
     auth: Type.Union([
-      Type.Object({ kind: Type.Union([Type.Literal("bearer"), Type.Literal("hmac_v1")]) }, strict),
+      Type.Object(
+        {
+          kind: Type.Union([Type.Literal("none"), Type.Literal("bearer"), Type.Literal("hmac_v1")]),
+        },
+        strict,
+      ),
       Type.Object(
         { kind: Type.Literal("header"), name: Type.String({ minLength: 1, maxLength: 128 }) },
         strict,
@@ -328,6 +333,23 @@ export const AdminHttpTrialResultSchema = Type.Object(
       Type.Literal("unavailable"),
       Type.Literal("unknown"),
     ]),
+    failure: Type.Optional(
+      Type.Object(
+        {
+          code: Type.Union([
+            Type.Literal("EXTERNAL_TOOL_UNAVAILABLE"),
+            Type.Literal("EXTERNAL_TOOL_TIMEOUT"),
+            Type.Literal("EXTERNAL_TOOL_REJECTED"),
+            Type.Literal("EXTERNAL_TOOL_SERVER_ERROR"),
+            Type.Literal("EXTERNAL_TOOL_RESPONSE_LIMIT"),
+            Type.Literal("EXTERNAL_TOOL_INVALID_ARGUMENTS"),
+            Type.Literal("EXTERNAL_TOOL_RESULT_UNKNOWN"),
+          ]),
+          httpStatus: Type.Optional(Type.Integer({ minimum: 300, maximum: 599 })),
+        },
+        strict,
+      ),
+    ),
     durationMs: Type.Integer({ minimum: 0 }),
     content: Type.Optional(Type.String()),
     truncated: Type.Optional(Type.Boolean()),

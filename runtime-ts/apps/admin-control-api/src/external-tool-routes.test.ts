@@ -69,7 +69,7 @@ function fixture() {
       generation: 1,
       credentialConfigured: false,
     })),
-    prepareHttpTrial: vi.fn(async () => ({
+    prepareHttpTrial: vi.fn<HttpToolAdminRepository["prepareHttpTrial"]>(async () => ({
       replay: { status: "success" as const, durationMs: 1, replayed: true },
     })),
     overview: vi.fn(async () => ({ drafts: [draft], batches: [] })),
@@ -263,6 +263,32 @@ describe("统一后台外部工具 API", () => {
     });
     expect(cliCatalog.statusCode).toBe(200);
     expect(repository.overview).toHaveBeenCalledWith(actorUserId, true);
+  });
+  it("试用保留失败分类与状态码，参数错误通过 400 字段错误表达", async () => {
+    const { app, repository } = fixture();
+    const command = {
+      method: "POST" as const,
+      url: `${base}/http-drafts/draft_one/test`,
+      headers: browserHeaders,
+      payload: { expectedGeneration: 1, arguments: {} },
+    };
+    const replay = {
+      status: "rejected" as const,
+      durationMs: 80,
+      replayed: true,
+      failure: { code: "EXTERNAL_TOOL_REJECTED" as const, httpStatus: 422 },
+    };
+    repository.prepareHttpTrial
+      .mockResolvedValueOnce({ replay })
+      .mockRejectedValueOnce(
+        new ExternalToolAdminError("INVALID", "请检查试用参数", "EXTERNAL_TOOL_INVALID_ARGUMENTS"),
+      );
+    expect((await app.inject(command)).json().data).toEqual(replay);
+    const rejected = await app.inject(command);
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().validationErrors).toMatchObject([
+      { path: "arguments", code: "EXTERNAL_TOOL_INVALID_ARGUMENTS" },
+    ]);
   });
   it("HTTP 新建、编辑和试用保留标量类型，修订号禁止隐式转换", async () => {
     const { app, repository } = fixture();

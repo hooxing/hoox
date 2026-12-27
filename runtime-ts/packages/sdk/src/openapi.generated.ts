@@ -68,7 +68,11 @@ export type RunEventDto = {
   sequence: number;
   type: string;
   kind: string;
-  payload: { [key: string]: unknown };
+  payload: { [key: string]: unknown } & {
+    isError?: boolean;
+    failure?: { code: string; message: string; httpStatus?: number; [key: string]: unknown };
+    [key: string]: unknown;
+  };
   occurredAt: string;
 };
 export type UploadedResourceDto = {

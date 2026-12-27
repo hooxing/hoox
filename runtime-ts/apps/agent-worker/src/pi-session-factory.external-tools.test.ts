@@ -193,6 +193,7 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
   const requests: { method: string; path: string; body: Buffer; headers: IncomingHttpHeaders }[] =
     [];
   let onRequest: () => void;
+  let rejectionStatus = 0;
   let disconnect = false;
   const server = createServer();
   const previousCAs = getCACertificates("default");
@@ -255,6 +256,11 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
         return;
       }
       res.setHeader("content-type", "application/json");
+      if (rejectionStatus) {
+        res.writeHead(rejectionStatus);
+        res.end(JSON.stringify({ reason: "最多16天" }));
+        return;
+      }
       res.end(
         JSON.stringify(
           req.url === "/items"
@@ -285,8 +291,113 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
   beforeEach(() => {
     requests.length = 0;
     onRequest = () => {};
+    rejectionStatus = 0;
     disconnect = false;
   });
+  it.each([
+    ["http", "native", 400],
+    ["mcp", "native", 400],
+    ["mcp", "ptc", 400],
+    ["http", "native", 503],
+    ["mcp", "native", 503],
+  ] as const)("%s %s 收到 %i 标记失败，模型正常收尾且只发送一次", async (source, mode, status) => {
+    rejectionStatus = status;
+    const snapshot = version(source, origin);
+    const published =
+      source === "mcp"
+        ? { ...snapshot, tool: { ...snapshot.tool, resultPolicy: "content" as const } }
+        : snapshot;
+    const persistence = new FakeExecutionPersistence();
+    const scope = persistence.addSeed(
+      seed(`rejection-${source}${mode}`, [published], [], undefined, mode),
+    );
+    const { faux, sessions, receipts } = await pi(reader([published]), mode);
+    const name = published.tool.modelToolName;
+    let result: Context["messages"][number] | undefined;
+    faux.setResponses([
+      mode === "ptc"
+        ? toolCall("run_code", { code: `return await tools.${name}({runId:"ask"});` }, "program")
+        : toolCall(name, { runId: "ask" }, "single"),
+      (ctx) => {
+        result = ctx.messages.findLast((m) => m.role === "toolResult");
+        return fauxAssistantMessage("需要调整参数");
+      },
+    ]);
+    expect(await worker(persistence, sessions).execute(scope)).toEqual({ outcome: "succeeded" });
+    expect(requests).toHaveLength(1);
+    expect(faux.state.callCount).toBe(2);
+    expect(result).toMatchObject({ isError: mode === "native" });
+    const message = `HTTP ${status}`;
+    if (source === "mcp" && status === 400) {
+      expect(JSON.stringify(result)).toContain(message);
+      expect(JSON.stringify(result)).toContain("最多16天");
+    } else {
+      expect(result).toMatchObject({ content: [{ type: "text", text: message }] });
+    }
+    expect(receipts.some((r) => r.receipt === encodeControlledToolReceipt(name, "failed"))).toBe(
+      true,
+    );
+    const completed = persistence
+      .record(scope)
+      .events.find(
+        (e) =>
+          e.kind === "agent_event" &&
+          e.payload.type === "tool.completed" &&
+          e.payload.name === name,
+      );
+    expect(completed).toMatchObject({
+      payload: {
+        isError: true,
+        failure: {
+          code: status === 400 ? "EXTERNAL_TOOL_REJECTED" : "EXTERNAL_TOOL_SERVER_ERROR",
+          httpStatus: status,
+          message,
+        },
+      },
+    });
+    expect(JSON.stringify(completed)).not.toContain("最多16天");
+  });
+  it.each(["native", "ptc"] as const)(
+    "%s 参数错误时仍记录失败回执，不发包也不向模型回显原参",
+    async (mode) => {
+      const snapshot = version("http", origin);
+      const name = snapshot.tool.modelToolName;
+      const persistence = new FakeExecutionPersistence();
+      const scope = persistence.addSeed(seed(`invalid-${mode}`, [snapshot], [], undefined, mode));
+      const { faux, sessions, receipts } = await pi(reader([snapshot]), mode);
+      let result = "";
+      faux.setResponses([
+        mode === "ptc"
+          ? toolCall(
+              "run_code",
+              { code: `return await tools.${name}({other:"private-value"});` },
+              "program",
+            )
+          : toolCall(name, { other: "private-value" }, "single"),
+        (ctx) => {
+          result = JSON.stringify(ctx.messages.findLast((m) => m.role === "toolResult"));
+          return fauxAssistantMessage("请补充查询编号");
+        },
+      ]);
+      expect(await worker(persistence, sessions).execute(scope)).toEqual({ outcome: "succeeded" });
+      expect(requests).toHaveLength(0);
+      expect(result).toContain("工具参数不符合");
+      expect(result).not.toContain("private-value");
+      expect(receipts.some((r) => r.receipt === encodeControlledToolReceipt(name, "failed"))).toBe(
+        true,
+      );
+      expect(persistence.record(scope).events).toContainEqual(
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            type: "tool.completed",
+            name,
+            isError: true,
+            failure: expect.objectContaining({ code: "EXTERNAL_TOOL_INVALID_ARGUMENTS" }),
+          }),
+        }),
+      );
+    },
+  );
   it("没有身份根时仍可调用 Bearer 版本，模型只收到指定字段，持久回执不包含正文", async () => {
     const { tool } = version("http", origin);
     const versions: ExternalToolRuntimeSnapshot[] = [

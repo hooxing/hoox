@@ -301,7 +301,8 @@ async function resolveHttpPublish(client: PoolClient, input: HttpDraftCommand) {
     await recordCommand(client, input, request, existing);
     return existing;
   }
-  if (!draft.credentialConfigured) throw new ExternalToolAdminError("INVALID", "请先填写密钥");
+  if (draft.httpSpec.auth.kind !== "none" && !draft.credentialConfigured)
+    throw new ExternalToolAdminError("INVALID", "请先填写密钥");
   return draft;
 }
 
@@ -575,6 +576,8 @@ export class PgExternalToolAdminRepository
       const replay = await lockCommand(client, input, request);
       if (replay !== undefined) return replay as AdminHttpDraftDto;
       const previous = await requireHttpDraft(client, input);
+      if (previous.httpSpec.auth.kind === "none" && input.credential !== null)
+        throw new ExternalToolAdminError("INVALID", "免鉴权工具不能设置密钥");
       if (previous.httpSpec.auth.kind === "bearer" && input.credential?.includes(" "))
         throw new ExternalToolAdminError("INVALID", "请只填写令牌");
       await client.query("DELETE FROM external_tool_draft_credentials WHERE draft_id=$1", [
@@ -615,19 +618,31 @@ export class PgExternalToolAdminRepository
         "SELECT reason FROM external_tool_admin_audits WHERE actor_user_id=$1 AND object_id=$2 AND action='test_finished' ORDER BY audit_id DESC LIMIT 1",
         [input.actorUserId, replay.trialId],
       );
-      const result: Pick<AdminHttpTrialResult, "status" | "durationMs"> = rows[0]
+      const result: Pick<AdminHttpTrialResult, "status" | "durationMs" | "failure"> = rows[0]
         ? JSON.parse(rows[0].reason)
-        : { status: "unknown", durationMs: 0 };
-      return { replay: { status: result.status, durationMs: result.durationMs, replayed: true } };
+        : { status: "unknown", durationMs: 0, failure: { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" } };
+      return {
+        replay: {
+          status: result.status,
+          durationMs: result.durationMs,
+          replayed: true,
+          ...(result.failure ? { failure: result.failure } : {}),
+        },
+      };
     }
     const draft = await requireHttpDraft(client, input, lock);
     if (draft.sideEffect === "write" && input.confirmWrite !== true)
       throw new ExternalToolAdminError("INVALID", "请先确认写入");
-    if (!draft.credentialConfigured) throw new ExternalToolAdminError("INVALID", "请先填写密钥");
+    if (draft.httpSpec.auth.kind !== "none" && !draft.credentialConfigured)
+      throw new ExternalToolAdminError("INVALID", "请先填写密钥");
     try {
       bindHttpToolRequest(draft.endpoint, draft.httpSpec, input.arguments);
     } catch {
-      throw new ExternalToolAdminError("INVALID", "请检查试用参数");
+      throw new ExternalToolAdminError(
+        "INVALID",
+        "请检查试用参数",
+        "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+      );
     }
     return { draft, request };
   }
@@ -665,7 +680,11 @@ export class PgExternalToolAdminRepository
         reason: `HTTP ${draft.draftId} ${draft.generation}`,
       });
       if (notSent) {
-        const result = { status: notSent.status, durationMs: notSent.durationMs };
+        const result = {
+          status: notSent.status,
+          durationMs: notSent.durationMs,
+          failure: notSent.failure,
+        };
         await audit(client, {
           actorUserId: input.actorUserId,
           objectId: trialId,
@@ -676,8 +695,8 @@ export class PgExternalToolAdminRepository
         return { replay: result };
       }
       const tool = httpDraftVersion(draft.draftId, draft.generation, draft);
-      const credential = await this.readDraftCredential(client, input.draftId);
-      return { trialId, tool, credential };
+      if (draft.httpSpec.auth.kind === "none") return { trialId, tool };
+      return { trialId, tool, credential: await this.readDraftCredential(client, input.draftId) };
     });
   }
   async finishHttpTrial(
@@ -685,6 +704,7 @@ export class PgExternalToolAdminRepository
     trialId: string,
     status: AdminHttpTrialResult["status"],
     durationMs: number,
+    failure?: AdminHttpTrialResult["failure"],
   ) {
     await this.admin(actorUserId, "结束 HTTP 试用", (client) =>
       audit(client, {
@@ -697,7 +717,11 @@ export class PgExternalToolAdminRepository
             : status === "unknown"
               ? "failed"
               : "rejected",
-        reason: JSON.stringify({ status, durationMs }),
+        reason: JSON.stringify({
+          status,
+          durationMs,
+          ...(failure ? { failure: { code: failure.code, httpStatus: failure.httpStatus } } : {}),
+        }),
       }),
     );
   }
@@ -713,7 +737,10 @@ export class PgExternalToolAdminRepository
       const draft = await resolveHttpPublish(client, input);
       if ("batchId" in draft) return draft;
       const version = httpDraftVersion(draft.draftId, draft.generation, draft);
-      const credential = await this.readDraftCredential(client, draft.draftId);
+      const credential =
+        draft.httpSpec.auth.kind === "none"
+          ? undefined
+          : await this.readDraftCredential(client, draft.draftId);
       const batchId = generatedId("etb");
       const seq = await client.query<{ sequence: number }>(
         "SELECT COALESCE(max(sequence),0)+1 AS sequence FROM external_tool_publish_batches WHERE draft_id=$1",
@@ -1085,7 +1112,7 @@ export class PgExternalToolAdminRepository
           return validateExternalToolVersion({
             toolVersionId: generatedId("etv"),
             source: "mcp",
-            resultPolicy: credential === undefined ? "legacy" : "content",
+            resultPolicy: "content",
             endpoint: draft.endpoint,
             modelToolName: tool.modelToolName,
             remoteToolName: tool.remoteToolName,

@@ -1460,6 +1460,16 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         ? undefined
         : controller.subscribeInternal((event) => {
             // 在公开事件投影前交给诊断记录器，保留原始增量及消息边界。
+            if (event.type === "tool_execution_end" && event.isError && input.isUserCancelled?.()) {
+              trajectoryRecorder.record("pi", event.type, {
+                ...event,
+                result: {
+                  content: [{ type: "text", text: "用户已停止本次任务。" }],
+                  details: { error: "TOOL_CANCELLED" },
+                },
+              });
+              return;
+            }
             trajectoryRecorder.record("pi", event.type, event);
           });
     // 该订阅先于 RunWorker 的持久订阅注册，只负责证明 Pi 已真实发布 tool.started。

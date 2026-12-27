@@ -4,7 +4,7 @@ import type {
   ToolFailure,
   ToolPresentation,
 } from "@hoox/run-contracts/runtime-agent-event";
-import { projectToolFailure } from "@hoox/tool-router";
+import { externalToolFailure, projectToolFailure } from "@hoox/tool-router";
 
 // 事件协议定义位于 run-contracts；重导出以保持 @hoox/pi-adapter 的既有公开面。
 export type { RuntimeAgentEvent, ToolPresentation } from "@hoox/run-contracts/runtime-agent-event";
@@ -107,7 +107,7 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
     case "tool_execution_end": {
       const details = event.result.details;
       // 缺少模拟值只标记执行轨迹；保留 Pi 的工具响应和错误标记。
-      const mockFailure = playgroundMockFailure(details);
+      const failure = playgroundMockFailure(details) ?? externalToolFailure(details);
       const isPlaygroundMock =
         typeof details === "object" &&
         details !== null &&
@@ -116,10 +116,10 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
         type: "tool.completed",
         callId: event.toolCallId,
         name: event.toolName,
-        isError: event.isError || mockFailure !== undefined,
+        isError: event.isError || failure !== undefined,
         ...(isPlaygroundMock ? { executionMode: "playground_mock" as const } : {}),
-        ...(mockFailure
-          ? { failure: mockFailure }
+        ...(failure
+          ? { failure }
           : event.isError
             ? {
                 failure: projectToolFailure(

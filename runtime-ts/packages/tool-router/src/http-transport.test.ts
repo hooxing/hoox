@@ -3,14 +3,14 @@ import { createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:https";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, type Socket, createServer as tcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { verifyHttpToolSignature } from "@hoox/sdk/verify";
 import { type HttpToolSpec, httpToolModelSchema, normalizeExternalToolSchema } from "@hoox/domain";
-import { ExternalToolTransportError, type ExternalToolTransport } from "@hoox/run-contracts";
+import { type ExternalToolTransport, ExternalToolTransportError } from "@hoox/run-contracts";
+import { verifyHttpToolSignature } from "@hoox/sdk/verify";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   createHttpExternalToolTransport,
   deriveHttpToolSigningKey,
@@ -329,6 +329,64 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     },
   );
 
+  it("免鉴权只带传输头，4xx 原文在既定响应上限内读取", async () => {
+    const fixture = await startServer(json(422, { reason: "最多16天" }));
+    const spec: HttpToolSpec = {
+      format: 1,
+      method: "GET",
+      description: tool.description,
+      pathTemplate: "/weather",
+      parameters: [
+        { source: "model", location: "query", type: "string", name: "q", required: true },
+      ],
+      auth: { kind: "none" },
+      resultPaths: [],
+    };
+    const input = invocation(fixture.port, {
+      tool: {
+        ...tool,
+        endpoint: "https://localhost:" + fixture.port,
+        httpSpec: spec,
+        httpMethod: "GET",
+        resultPolicy: "content",
+        credentialRef: null,
+      },
+    });
+    delete (input as { credential?: string }).credential;
+    const result = await createHttpExternalToolTransport({ ca: cert }).invoke(input);
+    expect(result.rejectedStatus).toBe(422);
+    expect(JSON.parse(Buffer.from(result.body).toString())).toEqual({ reason: "最多16天" });
+    expect(Object.keys(fixture.requests[0]?.req.headers ?? {}).sort()).toEqual([
+      "connection",
+      "content-length",
+      "content-type",
+      "host",
+    ]);
+    await expect(transport().invoke({ ...input, credential })).rejects.toMatchObject({
+      disposition: "not_sent",
+    });
+    expect(fixture.requests).toHaveLength(1);
+  });
+  it("TLS 握手没有完成时区分时限和连接失败", async () => {
+    const sockets = new Set<Socket>();
+    const tcp = tcpServer((socket) => {
+      sockets.add(socket);
+    });
+    await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+    const port = (tcp.address() as AddressInfo).port;
+    try {
+      await expect(
+        transport().invoke(invocation(port, { deadlineAt: Date.now() + 200 })),
+      ).rejects.toMatchObject({ disposition: "not_sent", safeCode: "EXTERNAL_TOOL_TIMEOUT" });
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => tcp.close(() => resolve()));
+    }
+    await expect(transport().invoke(invocation(port))).rejects.toMatchObject({
+      disposition: "not_sent",
+      safeCode: "EXTERNAL_TOOL_UNAVAILABLE",
+    });
+  });
   it("3xx 重定向直接拒绝且不跟随，凭据不转发到跳转目标", async () => {
     const redirected = await startServer(json(200, { leaked: true }));
     const fixture = await startServer((_req, res) => {

@@ -9,6 +9,7 @@ import {
 } from "@hoox/domain";
 import { describe, expect, it } from "vitest";
 import {
+  cancelledToolResult,
   isExternalCancellationFinalizationMutation,
   outboxPayloadDigest,
   rolloutProjectionDigest,
@@ -54,6 +55,33 @@ function cancellationMutation(): RuntimeMutation {
 }
 
 describe("外部取消终态 mutation 窄门", () => {
+  it("只允许在终态前附加固定的工具停止事实，拒绝重复调用和其他事件", () => {
+    const valid = cancellationMutation();
+    const payload = cancelledToolResult("call", "http__lookup");
+    const accepts = (...events: unknown[]) =>
+      isExternalCancellationFinalizationMutation(
+        {
+          ...valid,
+          events: [
+            ...events.map((payload) => ({
+              schemaVersion: 1,
+              kind: "agent_event",
+              sequence: 3,
+              payload,
+            })),
+            ...valid.events,
+          ] as RuntimeMutation["events"],
+        },
+        "attempt-test",
+      );
+    expect(accepts(payload)).toBe(true);
+    expect(accepts(payload, payload)).toBe(false);
+    expect(accepts({ ...payload, isError: false })).toBe(false);
+    expect(accepts({ ...payload, failure: { ...payload.failure, message: "非受控正文" } })).toBe(
+      false,
+    );
+    expect(accepts({ type: "message.delta", delta: "非受控正文" })).toBe(false);
+  });
   it("只接受固定取消终态，并拒绝取消后继续写模型或 Workspace", () => {
     const valid = cancellationMutation();
     expect(isExternalCancellationFinalizationMutation(valid, "attempt-test")).toBe(true);

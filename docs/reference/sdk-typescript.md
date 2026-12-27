@@ -66,6 +66,8 @@ for await (const event of client.streamRunEvents(thread.id, run.id, {
 - SDK 按 Attempt 和递增 sequence 去重；续连使用最近接受的游标作为 `Last-Event-ID`。状态快照可携带 `{attemptId}-start` 或 `pending-start`，不会跳过序号 0。Attempt 变化时接受新 Attempt 的起始序列，注释心跳不产生 SDK 事件。
 - 可持久化批次的 `id`，并在新订阅时传 `lastEventId`。业务应在处理完批次后保存游标；SDK 不替调用方持久化已消费位置。
 
+在分页或流式事件中，遇到 `item.type === "tool.completed"` 时读取 `item.payload.isError`。失败时可用 `item.payload.failure?.code` 和 `item.payload.failure?.httpStatus` 显示[工具失败原因](public-api.md#run-事件类型参考)。用户停止时显示“用户已停止”。单次工具失败后助手仍可能正常回答，请单独读取 Run 的 `status`。
+
 ## 客户端工具
 
 ```ts

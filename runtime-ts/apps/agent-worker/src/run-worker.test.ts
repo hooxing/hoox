@@ -2665,13 +2665,30 @@ describe("Run Worker 双栅栏与恢复状态机", () => {
     };
     session.emit({ type: "tool.started", callId: call.callId, name: call.toolName });
     h.persistence.beforePermitIssueReturn = (input) => {
-      if (input.call.callId === call.callId) h.cancellation.cancel(h.scope);
+      if (input.call.callId === call.callId) {
+        h.persistence.cancelRunExternally(h.scope);
+        h.cancellation.cancel(h.scope);
+      }
     };
 
     await expect(h.factory.toolAuthorizers[0]?.(call)).rejects.toThrow(
       "EXTERNAL_EFFECT_NOT_AUTHORIZED",
     );
     await expect(execution).resolves.toEqual({ outcome: "cancelled" });
+    expect(
+      h.persistence
+        .record(h.scope)
+        .events.filter((e) => e.kind === "agent_event" && e.payload.type === "tool.completed"),
+    ).toMatchObject([
+      {
+        payload: {
+          name: call.toolName,
+          callId: call.callId,
+          isError: true,
+          failure: { code: "TOOL_CANCELLED" },
+        },
+      },
+    ]);
     expect(h.persistence.durableOperations).toContain(`permit:issue:${call.callId}`);
     expect(h.persistence.durableOperations).not.toContain(`permit:consume:${call.callId}`);
   });

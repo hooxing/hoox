@@ -2,6 +2,7 @@ import { digestCanonical } from "@hoox/domain";
 // Run 事件与终态 Thread Context 构造；所有事件在写入前经协议体积校验。
 import type { RuntimeAgentEvent } from "@hoox/pi-adapter";
 import { MODEL_FAILURE_REPLY } from "@hoox/run-contracts";
+import { cancelledToolResult } from "@hoox/run-contracts/mutation-protocol";
 
 import type {
   ExecutionAttemptStatus,
@@ -21,17 +22,26 @@ export function terminalFailureEvents(
   code: StableWorkerErrorCode,
   responseAlreadyProvided: boolean,
 ): readonly RuntimeEventV1[] {
-  if (responseAlreadyProvided) return [attemptEvent(context, status, stage, code)];
-  return [
-    agentEventAt(context.nextEventSequence, {
-      type: "runtime.notice",
-      level: "error",
-      code,
-      message: status === "failed" ? MODEL_FAILURE_REPLY : terminalFailureMessage(status, code),
-      source: "terminal_fallback",
-    }),
-    rawAttemptEvent(context.nextEventSequence + 1, status, stage, code),
-  ];
+  const events: RuntimeEventV1[] = [];
+  let sequence = context.nextEventSequence;
+  if (status === "cancelled") {
+    for (const [callId, gate] of context.toolStartedGates) {
+      if (gate.pendingResult)
+        events.push(agentEventAt(sequence++, cancelledToolResult(callId, gate.name)));
+    }
+  }
+  if (!responseAlreadyProvided)
+    events.push(
+      agentEventAt(sequence++, {
+        type: "runtime.notice",
+        level: "error",
+        code,
+        message: status === "failed" ? MODEL_FAILURE_REPLY : terminalFailureMessage(status, code),
+        source: "terminal_fallback",
+      }),
+    );
+  events.push(rawAttemptEvent(sequence, status, stage, code));
+  return events;
 }
 
 export function terminalFailureMessage(

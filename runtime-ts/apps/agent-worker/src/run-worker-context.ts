@@ -73,6 +73,7 @@ export interface ExecutionContext {
 }
 
 export interface ToolStartedGate {
+  pendingResult?: boolean;
   readonly name: string;
   readonly committed: Promise<void>;
   authorizationRequested: boolean;

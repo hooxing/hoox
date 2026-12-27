@@ -5,6 +5,7 @@ import type { TodoSnapshot } from "@hoox/domain";
  * 编排、持久化与诊断只依赖本定义，不感知内核事件结构。
  */
 export type ToolFailure = {
+  readonly httpStatus?: number;
   readonly code: string;
   readonly message: string;
 };

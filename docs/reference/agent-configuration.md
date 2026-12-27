@@ -72,7 +72,7 @@ revision:
   versionNotes: 初始配置
 ```
 
-`model` 只包含平台已保存的 `providerKey + providerRevision + modelId` 引用；`externalTools` 只包含类型（`mcp` 或 `http`）和已发布 `versionId`；Skill 使用 `skillId + version`。HTTP 工具在后台网页配置密钥、试用和发布，需要对接两个系统时直接建两个工具；接口返回的内容会交给 Agent，请开发者不要让接口返回密钥。API Key、MCP/HTTP Header、凭据密文及其明文均不属于文件 Schema。导出不会读取或回显这些秘密。导入时模型、外部工具和 Tenant 引用必须仍然有效；不匹配或已撤销的引用会被拒绝。导出使用稳定字段序和格式，同一配置再次序列化得到字节相同的 YAML。
+`model` 只包含平台已保存的 `providerKey + providerRevision + modelId` 引用；`externalTools` 只包含类型（`mcp` 或 `http`）和已发布 `versionId`；Skill 使用 `skillId + version`。HTTP 工具在后台网页选择鉴权方式、试用和发布。公开接口可选择无需鉴权，无需填写密钥。需要对接两个系统时直接建两个工具。新发布的 HTTP 工具仅对成功响应按返回字段（`resultPaths`）筛选。4xx 错误正文通过凭据回显检查后，按大小上限将原文交给 Agent。请确保接口的成功和错误响应都不返回密钥。API Key、MCP/HTTP Header、凭据密文及其明文均不属于文件 Schema。导出不会读取或回显这些秘密。导入时模型、外部工具和 Tenant 引用必须仍然有效；不匹配或已撤销的引用会被拒绝。导出使用稳定字段序和格式，同一配置再次序列化得到字节相同的 YAML。
 
 ## 管理接口
 

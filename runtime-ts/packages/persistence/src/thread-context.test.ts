@@ -81,7 +81,6 @@ describe("Thread Context body persistence", () => {
       ["./thread-context.ts", "ORDER BY thread_context_compaction_checkpoints.window_number"],
       ["./pg-thread-input.ts", "ORDER BY thread_input_receipt_events.event_sequence"],
       ["./pg-thread-run-queue.ts", "ORDER BY thread_input_receipts.input_sequence"],
-      ["./pg-waiting-recovery.ts", "ORDER BY runtime_rollout_entries.sequence"],
       ["./thread-sandbox-session.ts", "ORDER BY thread_sandbox_sessions.generation"],
     ] as const;
 

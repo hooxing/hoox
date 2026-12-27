@@ -81,7 +81,7 @@ export interface ExternalToolCommandContext {
 
 export interface ExternalToolAdminRepositoryPort {
   requireAdmin(actorUserId: string): Promise<void>;
-  overview(actorUserId: string): Promise<AdminExternalToolOverview>;
+  overview(actorUserId: string, includeHttp?: boolean): Promise<AdminExternalToolOverview>;
   createMcpDraft(
     input: ExternalToolCommandContext & {
       readonly draftId: string;
@@ -305,8 +305,8 @@ export class ExternalToolAdminService {
     this.httpPreview = httpPreview;
   }
 
-  overview(actorUserId: string): Promise<AdminExternalToolOverview> {
-    return this.repository.overview(actorUserId);
+  overview(actorUserId: string, includeHttp?: boolean): Promise<AdminExternalToolOverview> {
+    return this.repository.overview(actorUserId, includeHttp);
   }
 
   createMcpDraft(

@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { AdminHttpDraftSettings } from "../../runtime-ts/packages/protocol/src/admin-external-tool.js";
+import { HttpToolAdminService } from "../../runtime-ts/packages/admin-control/src/http-tools.js";
 import { normalizeExternalToolSchema } from "@hoox/domain";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -89,7 +91,7 @@ export function externalToolRegistryTests(
     const draft = { actorUserId, draftId: `draft_${suffix}`, expectedGeneration: 0 };
     const create = { ...draft, idempotencyKey: "create-draft", settings };
     const publish = { ...draft, idempotencyKey: "publish-batch" };
-    return { db, control, service, draft, create, publish };
+    return { db, control, repository, service, draft, create, publish };
   }
 
   async function publicationState(db: Pool) {
@@ -106,6 +108,166 @@ export function externalToolRegistryTests(
   }
 
   describe("外部工具注册管理", () => {
+    it("HTTP 草稿按修订试用、发布、选择和撤销，重放不重复发送", async () => {
+      const { repository, db, control, draft, service } = await fixture("http_flow");
+      const check = vi.fn(async () => {});
+      const trial = vi.fn(async () => ({
+        status: "success" as const,
+        content: "private-response",
+      }));
+      const http = new HttpToolAdminService(repository, { check, trial });
+      const operator = await actor(db, "http_operator", "operator");
+      const settings: AdminHttpDraftSettings = {
+        displayName: "更新目录中的条目",
+        serverName: "items",
+        endpoint: "https://catalog.example.invalid",
+        sideEffect: "write",
+        timeoutMs: 10000,
+        maxResponseBytes: 65536,
+        httpSpec: {
+          format: 1,
+          method: "PATCH",
+          pathTemplate: "/items/{id}",
+          description: "更新指定条目",
+          parameters: [
+            { name: "id", type: "string", source: "model", location: "path", required: true },
+          ],
+          auth: { kind: "hmac_v1" },
+          resultPaths: ["data.status"],
+        },
+      };
+      const create = { ...draft, idempotencyKey: "http-create", settings };
+      const saved = await http.save(create, true);
+      expect(saved.credentialConfigured).toBe(false);
+      expect(await http.save(create, true)).toEqual(saved);
+      await expect(http.publish({ ...draft, idempotencyKey: "no-secret" })).rejects.toMatchObject({
+        code: "INVALID",
+      });
+      const credential = randomBytes(32).toString("hex");
+      const configured = await http.credential({
+        ...draft,
+        idempotencyKey: "http-credential",
+        credential,
+      });
+      expect(configured).toMatchObject({ credentialConfigured: true, generation: 1 });
+      expect(configured.candidateVersionId).not.toBe(saved.candidateVersionId);
+      const command = { ...draft, expectedGeneration: 1, idempotencyKey: "http-trial" };
+      const input = {
+        ...command,
+        arguments: { id: "private-argument" },
+        confirmWrite: true as const,
+      };
+      await expect(http.trial({ ...command, arguments: input.arguments })).rejects.toMatchObject({
+        code: "INVALID",
+      });
+      await expect(http.trial({ ...input, arguments: { id: "../" } })).rejects.toMatchObject({
+        code: "INVALID",
+      });
+      for (const patch of [
+        { endpoint: "https://other.example.invalid" },
+        { httpSpec: { ...settings.httpSpec, pathTemplate: "/other/{id}" } },
+        { httpSpec: { ...settings.httpSpec, method: "PUT" as const } },
+        { httpSpec: { ...settings.httpSpec, auth: { kind: "bearer" as const } } },
+      ]) {
+        await expect(
+          http.save({ ...command, settings: { ...settings, ...patch } }, false),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+      }
+      const denied = { code: "NOT_AUTHORIZED" };
+      await expect(http.overview(operator)).rejects.toMatchObject(denied);
+      await expect(http.trial({ ...input, actorUserId: operator })).rejects.toMatchObject(denied);
+      await expect(http.publish({ ...command, actorUserId: operator })).rejects.toMatchObject(
+        denied,
+      );
+      await expect(
+        http.credential({ ...command, actorUserId: operator, credential: null }),
+      ).rejects.toMatchObject(denied);
+      expect(trial).not.toHaveBeenCalled();
+      const results = await Promise.all([http.trial(input), http.trial(input)]);
+      expect(results.filter((r) => r.content === "private-response")).toHaveLength(1);
+      expect(await http.trial(input)).toEqual({
+        status: "success",
+        replayed: true,
+        durationMs: expect.any(Number),
+      });
+      await expect(http.trial({ ...input, arguments: { id: "changed" } })).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      const interrupted = { ...input, idempotencyKey: "http-interrupted" };
+      await repository.claimHttpTrial(interrupted);
+      expect(await http.trial(interrupted)).toMatchObject({ status: "unknown", replayed: true });
+      const publish = { ...command, idempotencyKey: "http-publish" };
+      const [batch, duplicate] = await Promise.all([
+        http.publish(publish),
+        http.publish({ ...publish, idempotencyKey: "other-publish" }),
+      ]);
+      expect(batch).toEqual(duplicate);
+      expect(batch.tools).toMatchObject([
+        { toolVersionId: configured.candidateVersionId, modelToolName: "http__items" },
+      ]);
+      expect(await http.publish(publish)).toEqual(batch);
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(trial).toHaveBeenCalledOnce();
+      const overview = await http.overview(draft.actorUserId);
+      const catalog = await service.overview(draft.actorUserId, true);
+      expect(catalog.batches.find((b) => b.batchId === batch.batchId)).toEqual(batch);
+      expect(catalog.drafts.some((d) => d.draftId === draft.draftId)).toBe(false);
+      expect(overview.batches.find((b) => b.batchId === batch.batchId)).toMatchObject({
+        method: "PATCH",
+        pathTemplate: "/items/{id}",
+        resultPaths: ["data.status"],
+      });
+      const agents = new PgAgentDefinitionRepository(control);
+      const selectable = async () =>
+        (await agents.listDefinitions(operator)).externalToolOptions.some(
+          (t) => t.toolVersionId === configured.candidateVersionId,
+        );
+      expect(await selectable()).toBe(true);
+      const storage = JSON.stringify([
+        overview,
+        (
+          await db.query("SELECT * FROM external_tool_admin_commands WHERE actor_user_id=$1", [
+            draft.actorUserId,
+          ])
+        ).rows,
+        (
+          await db.query("SELECT * FROM external_tool_admin_audits WHERE actor_user_id=$1", [
+            draft.actorUserId,
+          ])
+        ).rows,
+      ]);
+      for (const privateText of [credential, "private-argument", "private-response"])
+        expect(storage.includes(privateText)).toBe(false);
+      await service.revokeBatch({
+        actorUserId: draft.actorUserId,
+        batchId: batch.batchId,
+        idempotencyKey: "revoke-version",
+        reason: "更新接口版本",
+      });
+      expect(await selectable()).toBe(false);
+      await expect(
+        http.publish({ ...publish, idempotencyKey: "publish-revoked" }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const cleared = await http.credential({
+        ...command,
+        idempotencyKey: "clear-http",
+        credential: null,
+      });
+      expect(cleared).toMatchObject({ credentialConfigured: false, generation: 2 });
+      await expect(
+        http.save({ ...command, settings, idempotencyKey: "stale-http" }, false),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const updated = await http.save(
+        {
+          ...command,
+          expectedGeneration: 2,
+          settings: { ...settings, endpoint: "https://other.example.invalid" },
+          idempotencyKey: "edit-http",
+        },
+        false,
+      );
+      expect(updated.generation).toBe(3);
+    });
     it("HTTP 草稿不出现在 MCP 目录，也不能通过 MCP 操作读取、探测、修改或发布", async () => {
       const probe = vi.fn(async () => tools);
       const { db, service, draft, create, publish } = await fixture("source", probe);

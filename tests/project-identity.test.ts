@@ -60,12 +60,14 @@ describe("Hoox 项目身份契约", () => {
   });
 
   it("页面、文档和模型身份统一使用 Hoox", () => {
-    expect(readText("README.md")).toContain("# Hoox");
     for (const readme of ["README.md", "README.en.md"]) {
       const content = readText(readme);
-      for (const host of ["hooxing.cv", "app.hooxing.cv", "admin.hooxing.cv"]) {
-        expect(content).toContain(`href="https://${host}/"`);
-      }
+      expect(content).toContain('alt="Hoox"');
+      expect(content).toContain("hoox-horizontal.svg");
+      expect(content).toContain("hoox-horizontal-dark.svg");
+      expect(content).toContain('href="https://hooxing.cv/');
+      expect(content).toContain('href="https://hooxing.cv/admin-demo/');
+      expect(content).toContain('href="https://app.hooxing.cv/"');
     }
     expect(readText("runtime-ts/apps/web/index.html")).toContain(
       "<title>Hoox：通用型、更好评测、能持续迭代的云端 Agent 平台</title>",

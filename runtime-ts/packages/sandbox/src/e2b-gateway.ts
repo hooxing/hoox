@@ -94,11 +94,35 @@ export interface E2BSdkFacade {
   list(options: E2BSandboxListOptions): Promise<readonly E2BSandboxInfo[]>;
 }
 
-const DEFAULT_SDK: E2BSdkFacade = {
+interface CleanupSdk extends E2BSdkFacade {
+  kill?(id: string, options: E2BSandboxConnectOptions): Promise<boolean>;
+}
+
+const DEFAULT_SDK: CleanupSdk = {
   create: (templateId, options) => E2BSandbox.create(templateId, options),
   connect: (id, options) => E2BSandbox.connect(id, options),
   getInfo: (id, options) => E2BSandbox.getInfo(id, options),
-  list: async (options) => E2BSandbox.list(options).nextItems(options),
+  kill: (id, options) => E2BSandbox.kill(id, options),
+  list: async (options) => {
+    const pages = E2BSandbox.list(options);
+    let entries = await pages.nextItems(options);
+    const requestId = options.query?.metadata?.[CREATE_REQUEST_METADATA];
+    if (!requestId || !pages.hasNext) return entries;
+    // 只保留精确匹配项。后续页失败时不能回退到首页的候选实例。
+    const matches: E2BSandboxInfo[] = [];
+    for (;;) {
+      for (const entry of entries) {
+        if (entry.metadata?.[CREATE_REQUEST_METADATA] === requestId) matches.push(entry);
+        if (matches.length > 1) return matches;
+      }
+      if (!pages.hasNext) return matches;
+      try {
+        entries = await pages.nextItems(options);
+      } catch (error) {
+        throw new SandboxRuntimeError("UNKNOWN", "E2B 对账列表未能完整读取", error);
+      }
+    }
+  },
 };
 
 export interface E2BGatewayOptions {
@@ -111,6 +135,7 @@ export interface E2BGatewayOptions {
 }
 
 export class E2BSandboxGateway implements SandboxGateway {
+  private readonly sdk: CleanupSdk;
   readonly providerKey: "e2b" | "tencent-ags" = "e2b";
   protected readonly preserveMemoryOnPause: boolean = true;
   private readonly apiKey: string;
@@ -122,10 +147,8 @@ export class E2BSandboxGateway implements SandboxGateway {
     | ((event: UncertainLifecycleEvent) => void | Promise<void>)
     | undefined;
 
-  constructor(
-    options: E2BGatewayOptions,
-    private readonly sdk: E2BSdkFacade = DEFAULT_SDK,
-  ) {
+  constructor(options: E2BGatewayOptions, sdk: E2BSdkFacade = DEFAULT_SDK) {
+    this.sdk = sdk;
     const apiKey = options.apiKey?.trim();
     if (!apiKey) throw new SandboxRuntimeError("INVALID_ARGUMENT", "E2B API Key 不能为空");
     if (options.domain !== undefined && !validDomain(options.domain)) {
@@ -316,28 +339,26 @@ export class E2BSandboxGateway implements SandboxGateway {
       });
 
     const cleanup = async () => {
-      let sandbox: E2BSdkSandbox;
       if (created) {
         validateSandboxId(outcome.sandboxId);
         sandboxId = outcome.sandboxId;
-        sandbox = outcome;
-      } else {
-        sandboxId = await this.findCreatedSandbox(requestId, connection);
-        if (sandboxId === undefined) throw outcome;
-        controller.signal.throwIfAborted();
-        sandbox = await this.sdk.connect(sandboxId, {
-          ...connection,
-          timeoutMs: this.connectTtlSeconds * 1_000,
-        });
-        if (sandbox.sandboxId !== sandboxId) {
-          throw new SandboxRuntimeError("PROTOCOL", "E2B 对账连接返回的 Sandbox ID 不一致");
-        }
+        await outcome.kill(connection);
+        return;
       }
+      sandboxId = await this.findCreatedSandbox(requestId, connection);
+      if (sandboxId === undefined) throw outcome;
       controller.signal.throwIfAborted();
-      await sandbox.kill(connection);
+      // connect 会恢复暂停实例，且句柄 ID 来自调用参数。按 ID 查询才能核对供应商回显。
+      const info = await this.sdk.getInfo(sandboxId, connection);
+      if (info.sandboxId !== sandboxId || info.metadata?.[CREATE_REQUEST_METADATA] !== requestId) {
+        throw new SandboxRuntimeError("PROTOCOL", "E2B 对账实例身份不一致");
+      }
+      if (!this.sdk.kill) throw new SandboxRuntimeError("UNKNOWN", "E2B 缺少按 ID 销毁能力");
+      controller.signal.throwIfAborted();
+      await this.sdk.kill(sandboxId, connection);
     };
 
-    // 查询、退避、连接、销毁共用一个期限。即使 SDK 忽略取消，迟到的响应也不能启动下一步。
+    // 查询、退避、销毁共用一个期限。即使 SDK 忽略取消，迟到的响应也不能启动下一步。
     const timeout = Promise.withResolvers<never>();
     const timer = setTimeout(() => {
       controller.abort();
@@ -397,7 +418,8 @@ export class E2BSandboxGateway implements SandboxGateway {
             state: ["running", "paused"],
           },
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof SandboxRuntimeError && error.code === "UNKNOWN") throw error;
         continue;
       }
       const matches = entries.filter(

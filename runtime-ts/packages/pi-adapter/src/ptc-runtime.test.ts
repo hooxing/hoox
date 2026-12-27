@@ -336,7 +336,7 @@ describe("PTC 真实 QuickJS WASM 执行", () => {
     for (const failure of guest.failures)
       expect(failure).toMatchObject({
         code: "EXEC_TIMEOUT",
-        message: "命令执行超时，请检查任务状态",
+        message: "命令执行超时",
         toolName: "fail",
         extras: Array(5).fill("undefined"),
       });

@@ -225,13 +225,12 @@ describe("Provider 连接探针", () => {
     };
 
     const err401 = await captureProbeError();
-    expect(err401.message).toContain("HTTP 401");
-    expect(err401.message).toContain("API Key 无效或未授权");
+    expect(err401.message).toContain("HTTP 401（模型「deepseek-v4-flash」）");
     expect(err401.message).toContain("Incorrect API key provided");
     expect(err401.message).not.toContain(secret);
 
     const err502 = await captureProbeError();
-    expect(err502.message).toBe("模型连接测试失败：HTTP 502（上游服务异常）");
+    expect(err502.message).toBe("模型连接测试失败：HTTP 502（模型「deepseek-v4-flash」）");
 
     const err404 = await captureProbeError();
     expect(err404.message).toContain("HTTP 404");

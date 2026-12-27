@@ -126,8 +126,11 @@ describe("上游模型列表", () => {
 
   it.each([
     [401, "HTTP 401"],
-    [404, "未提供模型列表接口"],
-    [302, "接口返回重定向"],
+    [404, "HTTP 404"],
+    [405, "HTTP 405"],
+    [501, "HTTP 501"],
+    [429, "HTTP 429"],
+    [302, "接口返回重定向，请填写最终 HTTPS 地址"],
   ])("HTTP %i 只返回固定的错误说明", async (status, reason) => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(apiKey, {
@@ -144,7 +147,9 @@ describe("上游模型列表", () => {
       }),
     ).rejects.toSatisfy(
       (error: unknown) =>
-        error instanceof Error && error.message.includes(reason) && !error.message.includes(apiKey),
+        error instanceof Error &&
+        error.message === `获取可用模型失败：${reason}` &&
+        !error.message.includes(apiKey),
     );
     expect(fetcher).toHaveBeenCalledOnce();
   });

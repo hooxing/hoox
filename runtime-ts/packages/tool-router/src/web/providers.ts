@@ -123,7 +123,7 @@ export class WebProviderClient {
               resource_type_filter: [{ type: "web", top_k: count }],
             }
           : { query, max_results: count };
-    const response = await this.post(SEARCH[provider], key, body, signal);
+    const { payload: response } = await this.post(SEARCH[provider], key, body, signal);
     const items = provider === "baidu" ? response.references : response.results;
     if (!Array.isArray(items)) invalidResponse();
     const results: WebSearchResult[] = [];
@@ -164,7 +164,7 @@ export class WebProviderClient {
         if (error instanceof WebToolError || signal.aborted) throw projectWebFailure(error, signal);
         throw targetNetworkFailure(error);
       }
-      const response = await this.post(
+      const { payload: response, status } = await this.post(
         FETCH[provider],
         key,
         provider === "deepseek" ? { url: url.href } : { urls: [url.href], format: "markdown" },
@@ -185,9 +185,7 @@ export class WebProviderClient {
           ? record(response.failed_results[0])
           : {};
         if (typeof failure.error === "string") {
-          const status = /\b404\b|not found/iu.test(failure.error) ? 404 : undefined;
-          if (status !== undefined) throw targetHttpFailure(status);
-          throw rejected(200, { message: failure.error }, key);
+          throw rejected(status, { message: failure.error }, key);
         }
         invalidResponse();
       }
@@ -234,7 +232,7 @@ export class WebProviderClient {
         Object.keys(record(payload.error)).length > 0
       )
         throw rejected(response.status, payload, key);
-      return payload;
+      return { payload, status: response.status };
     } catch (error) {
       throw projectWebFailure(error, signal);
     }

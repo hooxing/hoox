@@ -205,7 +205,7 @@ describe("PTC 子调用的用户展示", () => {
       failure: {
         code: "READ_NOT_FOUND",
         toolName: "read",
-        message: "指定文件或目录不存在，请检查路径",
+        message: "指定文件或目录不存在",
       },
       exit_code: 7,
     });
@@ -229,7 +229,7 @@ describe("PTC 子调用的用户展示", () => {
       {
         name: "read",
         isError: true,
-        failure: { code: "READ_NOT_FOUND", message: "指定文件或目录不存在，请检查路径" },
+        failure: { code: "READ_NOT_FOUND", message: "指定文件或目录不存在" },
       },
       { name: "exec_command", isError: false },
       { name: "todo_write", isError: false },

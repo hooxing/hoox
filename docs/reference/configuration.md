@@ -70,6 +70,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - CubeSandbox 和 E2B 各自需要独立 endpoint、凭据和模板。
 - Scheduler 只获得生命周期管理所需字段；Worker 才获得执行所需字段。
 - Sandbox 内不得注入宿主机数据库、S3、模型或管理面通用凭据。
+- E2B 和腾讯云 AGS 的[创建中断清理](../architecture/overview.md#连续上下文与沙箱生命周期)有独立的 5 秒总时限，包含查询、退避、连接和销毁，不受创建请求的取消信号影响。
 
 ### 模型与上下文
 

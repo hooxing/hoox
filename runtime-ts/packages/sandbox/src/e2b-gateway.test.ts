@@ -99,6 +99,230 @@ describe("E2B Sandbox Provider 适配", () => {
     expect(sdkSandbox.kill).toHaveBeenCalledTimes(1);
   });
 
+  it("SDK 拿到创建响应后取消，仍能直接销毁本次返回的实例", async () => {
+    const abort = new AbortController();
+    const sandbox = fakeSandbox();
+    const list = vi.fn(async () => []);
+    const gateway = new E2BSandboxGateway(
+      { apiKey: API_KEY },
+      fakeFacade({
+        create: async () => {
+          abort.abort("worker_shutdown");
+          return sandbox;
+        },
+        list,
+      }),
+    );
+
+    await expect(
+      gateway.create({ templateId: "agent-template" }, { signal: abort.signal }),
+    ).rejects.toMatchObject({ code: "CANCELLED" });
+    expect(sandbox.kill).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("响应前取消按完整 UUID 对账，忽略其他实例且只创建一次", async () => {
+    const abort = new AbortController();
+    const sandbox = fakeSandbox("owned");
+    let requestId = "";
+    const create = vi.fn<E2BSdkFacade["create"]>(async (_, options) => {
+      requestId = String(options.metadata?.agentRuntimeCreateRequestId);
+      abort.abort("run_timeout");
+      options.signal?.throwIfAborted();
+      throw new Error("未传入取消信号");
+    });
+    const connect = vi.fn<E2BSdkFacade["connect"]>(async (_, options) => {
+      options.signal?.throwIfAborted();
+      return sandbox;
+    });
+    const gateway = new E2BSandboxGateway(
+      { apiKey: API_KEY },
+      fakeFacade({
+        create,
+        connect,
+        list: async (options) => {
+          if ("signal" in options && options.signal instanceof AbortSignal)
+            options.signal.throwIfAborted();
+          return [
+            info("running", "other", `${requestId}-suffix`),
+            info("paused", "owned", requestId),
+          ];
+        },
+      }),
+    );
+    await expect(
+      gateway.create({ templateId: "agent-template" }, { signal: abort.signal }),
+    ).rejects.toMatchObject({ code: "CANCELLED" });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(connect.mock.calls.map(([id]) => id)).toEqual(["owned"]);
+    expect(sandbox.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it("创建响应缺失有效 ID 时保留请求记录，不调用销毁", async () => {
+    const abort = new AbortController();
+    const sandbox = fakeSandbox("");
+    const gateway = new E2BSandboxGateway(
+      { apiKey: API_KEY },
+      fakeFacade({
+        create: async () => {
+          abort.abort();
+          return sandbox;
+        },
+      }),
+    );
+    await expect(
+      gateway.create({ templateId: "agent-template" }, { signal: abort.signal }),
+    ).rejects.toMatchObject({
+      code: "UNKNOWN",
+      event: { stage: "create_response", requestId: expect.any(String) },
+    });
+    expect(sandbox.kill).not.toHaveBeenCalled();
+  });
+
+  it("对账过程中取消会先返回，之后仍能销毁确认归属的实例", async () => {
+    const abort = new AbortController();
+    const record = vi.fn();
+    const sandbox = fakeSandbox("owned");
+    const connected = Promise.withResolvers<E2BSdkSandbox>();
+    const gateway = new E2BSandboxGateway(
+      { apiKey: API_KEY, onUncertainLifecycle: record },
+      fakeFacade({
+        create: async () => {
+          throw new Error("response lost");
+        },
+        list: async (options) => [
+          info("running", "owned", options.query?.metadata?.agentRuntimeCreateRequestId),
+        ],
+        connect: async (_, options) => {
+          abort.abort("run_cancelled");
+          const result = await connected.promise;
+          options.signal?.throwIfAborted();
+          return result;
+        },
+      }),
+    );
+    await expect(
+      gateway.create({ templateId: "agent-template" }, { signal: abort.signal }),
+    ).rejects.toMatchObject({
+      code: "CANCELLED",
+      cause: { event: { stage: "cleanup_after_reconcile", sandboxId: "owned" } },
+    });
+    connected.resolve(sandbox);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sandbox.kill).toHaveBeenCalledTimes(1);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("销毁挂起不阻塞取消，独立期限到达后记录已知 ID", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const abort = new AbortController();
+      const record = vi.fn();
+      const sandbox = fakeSandbox();
+      const kill = vi.fn<E2BSdkSandbox["kill"]>(() => new Promise(() => {}));
+      const gateway = new E2BSandboxGateway(
+        { apiKey: API_KEY, onUncertainLifecycle: record },
+        fakeFacade({
+          create: async () => {
+            abort.abort("worker_shutdown");
+            return { ...sandbox, kill };
+          },
+        }),
+      );
+      const creating = gateway.create(
+        { templateId: "agent-template", ttlSeconds: 90 },
+        { signal: abort.signal, timeoutMs: 90_000 },
+      );
+      const event = {
+        stage: "cleanup_after_create",
+        sandboxId: sandbox.sandboxId,
+        actualTtlSeconds: 90,
+      };
+      await expect(creating).rejects.toMatchObject({
+        code: "CANCELLED",
+        cause: { code: "UNKNOWN", event },
+      });
+      const options = kill.mock.calls[0]?.[0];
+      expect(options?.signal?.aborted).toBe(false);
+      expect(options?.requestTimeoutMs).toBe(5_000);
+      expect(record).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(options?.signal?.aborted).toBe(true);
+      expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(event));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("响应丢失后对账与销毁共用期限，超时后不再使用迟到的连接", async () => {
+    vi.useFakeTimers();
+    try {
+      const sandbox = fakeSandbox("owned");
+      const connected = Promise.withResolvers<E2BSdkSandbox>();
+      const connect = vi.fn<E2BSdkFacade["connect"]>(() => connected.promise);
+      let requestId = "";
+      const gateway = new E2BSandboxGateway(
+        { apiKey: API_KEY },
+        fakeFacade({
+          create: async (_, options) => {
+            requestId = String(options.metadata?.agentRuntimeCreateRequestId);
+            throw new Error("request timeout");
+          },
+          list: async () => {
+            await delay(4_000);
+            return [info("paused", "owned", requestId)];
+          },
+          connect,
+        }),
+      );
+      const creating = gateway.create({ templateId: "agent-template" });
+      const failed = expect(creating).rejects.toMatchObject({
+        code: "UNKNOWN",
+        event: { stage: "cleanup_after_reconcile", sandboxId: "owned" },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await failed;
+      expect(connect.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+      connected.resolve(sandbox);
+      await vi.runAllTimersAsync();
+      expect(sandbox.kill).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["duplicate", "mismatch"])(
+    "对账身份不唯一或连接返回其他 ID 时不销毁 (%s)",
+    async (scenario) => {
+      const sandbox = fakeSandbox("other");
+      let requestId = "";
+      const connect = vi.fn(async () => sandbox);
+      const gateway = new E2BSandboxGateway(
+        { apiKey: API_KEY },
+        fakeFacade({
+          create: async (_, options) => {
+            requestId = String(options.metadata?.agentRuntimeCreateRequestId);
+            throw new Error("request timeout");
+          },
+          list: async () => [
+            info("running", "owned", requestId),
+            info("paused", "other", scenario === "duplicate" ? requestId : undefined),
+          ],
+          connect,
+        }),
+      );
+      await expect(gateway.create({ templateId: "agent-template" })).rejects.toMatchObject({
+        code: "UNKNOWN",
+        event:
+          scenario === "duplicate"
+            ? { stage: "create_response" }
+            : { stage: "cleanup_after_reconcile", sandboxId: "owned" },
+      });
+      expect(connect).toHaveBeenCalledTimes(scenario === "duplicate" ? 0 : 1);
+      expect(sandbox.kill).not.toHaveBeenCalled();
+    },
+  );
+
   it("E2B SDK 把 HTTP 400 timeout 上限包装成 SandboxError 时仍归为参数错误", async () => {
     const list = vi.fn(async () => []);
     const gateway = new E2BSandboxGateway(
@@ -238,7 +462,10 @@ function fakeSandbox(
   sandboxId = "e2b-sandbox",
 ): E2BSdkSandbox & { kill: ReturnType<typeof vi.fn> } {
   const files = new Map<string, string>();
-  const kill = vi.fn(async () => true);
+  const kill = vi.fn<E2BSdkSandbox["kill"]>(async (options) => {
+    options?.signal?.throwIfAborted();
+    return true;
+  });
   return {
     sandboxId,
     commands: {

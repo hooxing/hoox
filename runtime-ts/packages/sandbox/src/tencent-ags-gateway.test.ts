@@ -75,9 +75,11 @@ describe("腾讯云 AGS 兼容边界", () => {
       fakeFacade({ create: async () => sandbox, connect: async () => sandbox, getInfo }),
     );
     const handle = await gateway.create({ templateId: "hoox" });
+    expect(handle.writeFileCreatesParentDirectories).toBe(false);
     await handle.pause();
     expect(sandbox.pause).toHaveBeenCalledWith(expect.not.objectContaining({ keepMemory: true }));
     const resumed = await gateway.connect("sbi-test");
+    expect(resumed.writeFileCreatesParentDirectories).toBe(false);
     await expect(resumed.command("ok")).resolves.toMatchObject({ stdout: "ok" });
   });
 

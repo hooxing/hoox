@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ControlledToolReceiptSource, ToolObservationResult } from "@hoox/context-policy";
@@ -25,6 +25,7 @@ const DEFAULT_MAX_READ_LINES = 2_000;
 const DEFAULT_MAX_READ_BYTES = 50 * 1_024;
 const MAX_INLINE_IMAGE_BYTES = 32 * 1_024 * 1_024;
 const IMAGE_SNIFF_BYTES = 4_100;
+const READ_PROBE_PROTOCOL = "HOOXREAD1";
 const INVALID_ARGUMENT_PATH_PREFIX = "/workspace/.runtime-invalid/";
 const strictSchema = { additionalProperties: false } as const;
 const sandboxActiveFileMutations = new WeakMap<SandboxHandle, Set<string>>();
@@ -391,7 +392,7 @@ function createReadTool(
           async () => {
             assertImmediateContinuation(authorization, signal);
             const probe = await preparedSandbox.command(
-              buildBase64ReadCommand(path, IMAGE_SNIFF_BYTES),
+              buildReadProbeCommand(path, IMAGE_SNIFF_BYTES),
               {
                 ...signalControl(signal),
                 timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -400,29 +401,49 @@ function createReadTool(
             if (probe.exitCode !== 0) {
               throw new FileToolUsageError("READ_NOT_FOUND", "无法读取指定的 Sandbox 文件");
             }
-            const mimeType = detectSupportedImageMimeType(decodeBase64Output(probe.stdout));
+            const probed = parseReadProbeOutput(probe.stdout, probe.stderr, IMAGE_SNIFF_BYTES);
+            const mimeType = detectSupportedImageMimeType(probed.bytes);
             let content: Array<
               | { readonly type: "text"; readonly text: string }
               | { readonly type: "image"; readonly data: string; readonly mimeType: string }
             >;
             let details: Readonly<Record<string, unknown>>;
             if (mimeType === undefined) {
-              const text = await preparedSandbox.readFile(path, {
-                ...signalControl(signal),
-                timeoutMs: DEFAULT_TIMEOUT_MS,
-              });
+              const completeText = probed.complete
+                ? decodeStrictUtf8WithoutBom(probed.bytes)
+                : undefined;
+              let text: string;
+              if (completeText !== undefined) {
+                text = completeText;
+              } else {
+                if (signal?.aborted) {
+                  throw new SandboxRuntimeError("CANCELLED", "文件读取已取消");
+                }
+                text = await preparedSandbox.readFile(path, {
+                  ...signalControl(signal),
+                  timeoutMs: DEFAULT_TIMEOUT_MS,
+                });
+              }
               const projected = projectTextRead(text, params);
               content = [{ type: "text", text: projected.text }];
               details = projected.details;
             } else {
-              const image = await preparedSandbox.command(buildBase64ReadCommand(path), {
-                ...signalControl(signal),
-                timeoutMs: DEFAULT_TIMEOUT_MS,
-              });
-              if (image.exitCode !== 0) {
-                throw new FileToolUsageError("READ_NOT_FOUND", "无法读取指定的 Sandbox 图片");
+              let bytes: Buffer;
+              if (probed.complete) {
+                bytes = probed.bytes;
+              } else {
+                if (signal?.aborted) {
+                  throw new SandboxRuntimeError("CANCELLED", "文件读取已取消");
+                }
+                const image = await preparedSandbox.command(buildBase64ReadCommand(path), {
+                  ...signalControl(signal),
+                  timeoutMs: DEFAULT_TIMEOUT_MS,
+                });
+                if (image.exitCode !== 0) {
+                  throw new FileToolUsageError("READ_NOT_FOUND", "无法读取指定的 Sandbox 图片");
+                }
+                bytes = decodeBase64Output(image.stdout);
               }
-              const bytes = decodeBase64Output(image.stdout);
               if (bytes.byteLength > MAX_INLINE_IMAGE_BYTES) {
                 throw new FileToolUsageError(
                   "READ_IMAGE_TOO_LARGE",
@@ -584,23 +605,47 @@ function createWriteTool(
             "tool_execute",
             async () => {
               assertImmediateContinuation(authorization, signal);
-              const prepared = await preparedSandbox.command(
-                `mkdir -p -- ${shellQuote(posix.dirname(path))}`,
-                {
+              const parentDir = posix.dirname(path);
+              if (preparedSandbox.writeFileCreatesParentDirectories === true) {
+                try {
+                  await preparedSandbox.writeFile(path, params.content, {
+                    ...signalControl(signal),
+                    timeoutMs: DEFAULT_TIMEOUT_MS,
+                  });
+                } catch (writeError) {
+                  // 写入失败后不重试写入；仅在收到非取消/超时错误时做只读祖先检查，
+                  // 保持父目录为文件、损坏符号链接或不可写目录的 WRITE_PARENT_FAILED 分类。
+                  if (
+                    await isParentDirectoryUnavailable(
+                      preparedSandbox,
+                      parentDir,
+                      writeError,
+                      signal,
+                    )
+                  ) {
+                    throw new FileToolUsageError("WRITE_PARENT_FAILED", "无法创建 Sandbox 父目录");
+                  }
+                  throw writeError;
+                }
+              } else {
+                const prepared = await preparedSandbox.command(
+                  `mkdir -p -- ${shellQuote(parentDir)}`,
+                  {
+                    ...signalControl(signal),
+                    timeoutMs: DEFAULT_TIMEOUT_MS,
+                  },
+                );
+                if (prepared.exitCode !== 0) {
+                  throw new FileToolUsageError("WRITE_PARENT_FAILED", "无法创建 Sandbox 父目录");
+                }
+                if (signal?.aborted) {
+                  throw new SandboxRuntimeError("CANCELLED", "文件写入已取消");
+                }
+                await preparedSandbox.writeFile(path, params.content, {
                   ...signalControl(signal),
                   timeoutMs: DEFAULT_TIMEOUT_MS,
-                },
-              );
-              if (prepared.exitCode !== 0) {
-                throw new FileToolUsageError("WRITE_PARENT_FAILED", "无法创建 Sandbox 父目录");
+                });
               }
-              if (signal?.aborted) {
-                throw new SandboxRuntimeError("CANCELLED", "文件写入已取消");
-              }
-              await preparedSandbox.writeFile(path, params.content, {
-                ...signalControl(signal),
-                timeoutMs: DEFAULT_TIMEOUT_MS,
-              });
               const bytes = Buffer.byteLength(params.content, "utf8");
               return {
                 content: [
@@ -749,6 +794,173 @@ async function withSandboxFileMutation<T>(
     return await operation();
   } finally {
     activePaths.delete(path);
+  }
+}
+
+async function isParentDirectoryUnavailable(
+  sandbox: SandboxHandle,
+  parentDir: string,
+  writeError: unknown,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (parentDir === "/" || signal?.aborted) return false;
+  if (
+    !(writeError instanceof SandboxRuntimeError) ||
+    !["UPSTREAM", "INVALID_ARGUMENT", "NOT_FOUND"].includes(writeError.code)
+  ) {
+    return false;
+  }
+  try {
+    const probe = await sandbox.command(buildParentDirectoryCheckCommand(parentDir), {
+      ...signalControl(signal),
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+    });
+    return probe.exitCode === 2;
+  } catch {
+    return false;
+  }
+}
+
+function buildParentDirectoryCheckCommand(parentDir: string): string {
+  const quoted = shellQuote(parentDir);
+  return (
+    `p=${quoted}; ` +
+    `while [ "$p" != "/" ] && [ ! -e "$p" ] && [ ! -L "$p" ]; do ` +
+    `p="\${p%/*}"; [ -n "$p" ] || p="/"; ` +
+    `done; ` +
+    `if [ ! -d "$p" ]; then exit 2; fi; ` +
+    `if [ "$p" != ${quoted} ] && { [ ! -w "$p" ] || [ ! -x "$p" ]; }; then exit 2; fi; ` +
+    `exit 0`
+  );
+}
+
+/**
+ * 探测文件头并尽量在同一次命令中证明小文件完整未截断。
+ * 只有普通文件、读到 EOF、长度不超过上限且读前后 fstat 指纹一致时才输出 COMPLETE 与摘要；
+ * 非普通文件、超限、并发改写或虚拟文件均输出 PARTIAL，由调用方回退到原读取路径。
+ */
+const READ_PROBE_PYTHON_SCRIPT = [
+  "import base64, hashlib, os, stat, sys",
+  "path, limit = sys.argv[1], int(sys.argv[2])",
+  "try:",
+  "  fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)",
+  "except OSError:",
+  "  raise SystemExit(1)",
+  "try:",
+  "  before = os.fstat(fd)",
+  "  if stat.S_ISDIR(before.st_mode):",
+  "    raise SystemExit(1)",
+  "  if not stat.S_ISREG(before.st_mode):",
+  "    data = bytearray()",
+  "    while len(data) < limit:",
+  "      try:",
+  "        chunk = os.read(fd, limit - len(data))",
+  "      except BlockingIOError:",
+  "        break",
+  "      if not chunk:",
+  "        break",
+  "      data.extend(chunk)",
+  "    b64 = base64.b64encode(data).decode('ascii')",
+  `    sys.stdout.write(f"${READ_PROBE_PROTOCOL}:PARTIAL:{len(data)}\\n{b64}\\n${READ_PROBE_PROTOCOL}:END\\n")`,
+  "    raise SystemExit(0)",
+  "  data = bytearray()",
+  "  eof = False",
+  "  while len(data) <= limit:",
+  "    chunk = os.read(fd, limit + 1 - len(data))",
+  "    if not chunk:",
+  "      eof = True",
+  "      break",
+  "    data.extend(chunk)",
+  "  after = os.fstat(fd)",
+  "finally:",
+  "  os.close(fd)",
+  "def fp(s):",
+  "  return f'{s.st_size}:{s.st_dev}:{s.st_ino}:{s.st_mtime_ns}:{s.st_ctime_ns}:{s.st_mode:x}'",
+  "if eof and len(data) <= limit and len(data) == before.st_size and fp(before) == fp(after):",
+  "  b64 = base64.b64encode(data).decode('ascii')",
+  "  digest = hashlib.sha256(data).hexdigest()",
+  `  sys.stdout.write(f"${READ_PROBE_PROTOCOL}:COMPLETE:{len(data)}:{digest}\\n{b64}\\n${READ_PROBE_PROTOCOL}:END:{len(data)}:{digest}\\n")`,
+  "else:",
+  "  prefix = bytes(data[:limit])",
+  "  b64 = base64.b64encode(prefix).decode('ascii')",
+  `  sys.stdout.write(f"${READ_PROBE_PROTOCOL}:PARTIAL:{len(prefix)}\\n{b64}\\n${READ_PROBE_PROTOCOL}:END\\n")`,
+].join("\n");
+
+function buildReadProbeCommand(path: string, byteLimit: number): string {
+  return `exec python3 -c ${shellQuote(READ_PROBE_PYTHON_SCRIPT)} ${shellQuote(path)} ${byteLimit}`;
+}
+
+function parseReadProbeOutput(
+  stdout: string,
+  stderr: string,
+  maxCompleteBytes: number,
+): { readonly complete: boolean; readonly bytes: Buffer } {
+  const prefix = `${READ_PROBE_PROTOCOL}:`;
+  if (!stdout.startsWith(prefix)) {
+    // 未携带完整协议帧时不能凭长度推断 EOF，必须回退到原二次读取路径。
+    return { complete: false, bytes: decodeBase64Output(stdout) };
+  }
+  if (stderr !== "" || !stdout.endsWith("\n")) {
+    throw new Error("Sandbox 文件探测返回了不完整的协议帧");
+  }
+  const lines = stdout.slice(0, -1).split("\n");
+  if (lines.length !== 3) {
+    throw new Error("Sandbox 文件探测返回了无效的协议帧");
+  }
+  const [header, encoded, trailer] = lines as [string, string, string];
+  const completeMatch = new RegExp(
+    `^${READ_PROBE_PROTOCOL}:COMPLETE:([0-9]+):([0-9a-f]{64})$`,
+    "u",
+  ).exec(header);
+  if (completeMatch !== null) {
+    const declaredSize = Number(completeMatch[1]);
+    const declaredDigest = completeMatch[2] ?? "";
+    if (
+      !Number.isSafeInteger(declaredSize) ||
+      declaredSize < 0 ||
+      declaredSize > maxCompleteBytes ||
+      trailer !== `${READ_PROBE_PROTOCOL}:END:${declaredSize}:${declaredDigest}`
+    ) {
+      throw new Error("Sandbox 文件完整探测帧头尾不一致");
+    }
+    const bytes = decodeBase64Output(encoded);
+    if (
+      bytes.byteLength !== declaredSize ||
+      createHash("sha256").update(bytes).digest("hex") !== declaredDigest
+    ) {
+      throw new Error("Sandbox 文件完整探测摘要校验失败");
+    }
+    return { complete: true, bytes };
+  }
+  const partialMatch = new RegExp(`^${READ_PROBE_PROTOCOL}:PARTIAL:([0-9]+)$`, "u").exec(header);
+  if (partialMatch !== null) {
+    const declaredSize = Number(partialMatch[1]);
+    if (
+      !Number.isSafeInteger(declaredSize) ||
+      declaredSize < 0 ||
+      declaredSize > maxCompleteBytes ||
+      trailer !== `${READ_PROBE_PROTOCOL}:END`
+    ) {
+      throw new Error("Sandbox 文件前缀探测帧头尾不一致");
+    }
+    const bytes = decodeBase64Output(encoded);
+    if (bytes.byteLength !== declaredSize) {
+      throw new Error("Sandbox 文件前缀探测长度不一致");
+    }
+    return { complete: false, bytes };
+  }
+  throw new Error("Sandbox 文件探测返回了未知协议状态");
+}
+
+function decodeStrictUtf8WithoutBom(bytes: Buffer): string | undefined {
+  // 带 UTF-8 BOM 或非法字节时不同供应商的 files.read 解码行为可能存在差异，统一回退原路径。
+  if (bytes.byteLength >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return undefined;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
   }
 }
 

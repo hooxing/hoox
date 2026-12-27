@@ -1,6 +1,19 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { ExecutionPhaseTimingObserver } from "@hoox/domain";
 import { parseControlledToolReceipt } from "@hoox/context-policy";
-import type { SandboxHandle } from "@hoox/sandbox";
+import { type SandboxHandle, SandboxRuntimeError } from "@hoox/sandbox";
 import { Value } from "typebox/value";
 import { describe, expect, it, vi } from "vitest";
 import { createObservedSandboxTools, createSandboxTools } from "./tools.js";
@@ -688,7 +701,516 @@ describe("Sandbox 文件工具", () => {
     expect(readFile).not.toHaveBeenCalled();
     expect(parseControlledToolReceipt(tested.receipts[0] ?? "").outcome).toBe("failed");
   });
+
+  describe("协议级请求次数、顺序与错误分类", () => {
+    it("write 对已验证自动建父目录的供应商直接写文件（1 次请求），未验证供应商保留前置 mkdir（2 次请求）", async () => {
+      const root = mkdtempSync(join(tmpdir(), "hoox-write-proto-"));
+      try {
+        const verified = createLocalProtocolSandbox(root, {
+          writeFileCreatesParentDirectories: true,
+        });
+        const verifiedWrite = fixture("write", verified.sandbox);
+        const result = await verifiedWrite.execute(
+          "call_write_verified",
+          { path: join(root, "nested/deep/out.txt"), content: "中文内容" },
+          undefined,
+          () => undefined,
+        );
+        expect(verified.requests).toEqual(["writeFile"]);
+        expect(readFileSync(join(root, "nested/deep/out.txt"), "utf8")).toBe("中文内容");
+        expect(textContent(result)).toContain("Successfully wrote 12 bytes");
+
+        // 符号链接指向已有目录时直接写入，仍为 1 次请求。
+        const targetDir = join(root, "sym-target");
+        mkdirSync(targetDir);
+        symlinkSync(targetDir, join(root, "sym-dir"));
+        verified.requests.length = 0;
+        await verifiedWrite.execute(
+          "call_write_symlink_dir",
+          { path: join(root, "sym-dir/via-link.txt"), content: "ok" },
+          undefined,
+          () => undefined,
+        );
+        expect(verified.requests).toEqual(["writeFile"]);
+        expect(readFileSync(join(targetDir, "via-link.txt"), "utf8")).toBe("ok");
+
+        // 未验证供应商（如 AGS/Cube）保持 mkdir -p + writeFile 两次请求。
+        const unverified = createLocalProtocolSandbox(root, {
+          writeFileCreatesParentDirectories: false,
+        });
+        const unverifiedWrite = fixture("write", unverified.sandbox);
+        await unverifiedWrite.execute(
+          "call_write_unverified",
+          { path: join(root, "legacy/sub/out.txt"), content: "ok" },
+          undefined,
+          () => undefined,
+        );
+        expect(unverified.requests).toEqual(["command", "writeFile"]);
+        expect(readFileSync(join(root, "legacy/sub/out.txt"), "utf8")).toBe("ok");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("write 直写失败时保持父目录为文件、只读目录、损坏符号链接、目标为目录、超时与取消的错误分类且不重试写入", async () => {
+      const root = mkdtempSync(join(tmpdir(), "hoox-write-err-"));
+      const roDir = join(root, "readonly");
+      try {
+        writeFileSync(join(root, "plain-file"), "data");
+        symlinkSync(join(root, "plain-file"), join(root, "link-to-file"));
+        symlinkSync(join(root, "does-not-exist"), join(root, "broken-link"));
+        mkdirSync(join(root, "existing-dir"));
+        mkdirSync(roDir);
+        chmodSync(roDir, 0o555);
+
+        const proto = createLocalProtocolSandbox(root, {
+          writeFileCreatesParentDirectories: true,
+        });
+        const tested = fixture("write", proto.sandbox);
+
+        // 父目录是普通文件 -> WRITE_PARENT_FAILED，且 writeFile 仅调用 1 次。
+        await expect(
+          tested.execute(
+            "call_parent_file",
+            { path: join(root, "plain-file/child.txt"), content: "x" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow("WRITE_PARENT_FAILED");
+        expect(proto.requests).toEqual(["writeFile", "command"]);
+
+        // 父目录是符号链接指向文件 -> WRITE_PARENT_FAILED。
+        proto.requests.length = 0;
+        await expect(
+          tested.execute(
+            "call_parent_link_file",
+            { path: join(root, "link-to-file/child.txt"), content: "x" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow("WRITE_PARENT_FAILED");
+        expect(proto.requests).toEqual(["writeFile", "command"]);
+
+        // 父目录是损坏符号链接 -> WRITE_PARENT_FAILED。
+        proto.requests.length = 0;
+        await expect(
+          tested.execute(
+            "call_parent_broken_link",
+            { path: join(root, "broken-link/child.txt"), content: "x" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow("WRITE_PARENT_FAILED");
+        expect(proto.requests).toEqual(["writeFile", "command"]);
+
+        // 在只读目录下创建不存在的子目录 -> WRITE_PARENT_FAILED（非 root 进程可观察只读权限）。
+        if (process.getuid?.() !== 0) {
+          proto.requests.length = 0;
+          await expect(
+            tested.execute(
+              "call_parent_ro_nested",
+              { path: join(roDir, "sub/child.txt"), content: "x" },
+              undefined,
+              () => undefined,
+            ),
+          ).rejects.toThrow("WRITE_PARENT_FAILED");
+          expect(proto.requests).toEqual(["writeFile", "command"]);
+
+          // 直接写入已存在的只读目录（mkdir -p 原路径本会成功） -> WRITE_UNAVAILABLE。
+          proto.requests.length = 0;
+          await expect(
+            tested.execute(
+              "call_parent_ro_direct",
+              { path: join(roDir, "child.txt"), content: "x" },
+              undefined,
+              () => undefined,
+            ),
+          ).rejects.toThrow("WRITE_UNAVAILABLE");
+          expect(proto.requests).toEqual(["writeFile", "command"]);
+        }
+
+        // 目标本身是目录（父目录有效） -> WRITE_UNAVAILABLE。
+        proto.requests.length = 0;
+        await expect(
+          tested.execute(
+            "call_target_dir",
+            { path: join(root, "existing-dir"), content: "x" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow("WRITE_UNAVAILABLE");
+        expect(proto.requests).toEqual(["writeFile", "command"]);
+
+        // 可写祖先下的瞬时 UPSTREAM 故障不误报为 WRITE_PARENT_FAILED，且不重试写入。
+        const transientProto = createLocalProtocolSandbox(root, {
+          writeFileCreatesParentDirectories: true,
+          writeError: new SandboxRuntimeError("UPSTREAM", "upstream 500"),
+        });
+        const transientTested = fixture("write", transientProto.sandbox);
+        await expect(
+          transientTested.execute(
+            "call_transient",
+            { path: join(root, "fresh-dir/child.txt"), content: "x" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow("WRITE_UNAVAILABLE");
+        expect(transientProto.requests).toEqual(["writeFile", "command"]);
+
+        // TIMEOUT 与 CANCELLED 绝不发后续命令也不重试写入。
+        for (const [code, expected] of [
+          ["TIMEOUT", "WRITE_TIMEOUT"],
+          ["CANCELLED", "WRITE_CANCELLED"],
+        ] as const) {
+          const errProto = createLocalProtocolSandbox(root, {
+            writeFileCreatesParentDirectories: true,
+            writeError: new SandboxRuntimeError(code, code),
+          });
+          await expect(
+            fixture("write", errProto.sandbox).execute(
+              `call_${code}`,
+              { path: join(root, "any/child.txt"), content: "x" },
+              undefined,
+              () => undefined,
+            ),
+          ).rejects.toThrow(expected);
+          expect(errProto.requests).toEqual(["writeFile"]);
+        }
+      } finally {
+        chmodSync(roDir, 0o755);
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("read 对 <=4100 字节小文件与小图片只发 1 次请求，超界、BOM、非法 UTF-8 与特殊文件回退原路径", async () => {
+      const root = mkdtempSync(join(tmpdir(), "hoox-read-proto-"));
+      const unreadable = join(root, "unreadable.txt");
+      try {
+        const emptyPath = join(root, "empty.txt");
+        const smallPath = join(root, "small.txt");
+        const exactBoundaryPath = join(root, "exact-4100.txt");
+        const overBoundaryPath = join(root, "over-4101.txt");
+        const manyLinesSmallPath = join(root, "many-lines.txt");
+        const overLimitPath = join(root, "over-50kb.txt");
+        const bomPath = join(root, "bom.txt");
+        const invalidUtf8Path = join(root, "invalid-utf8.bin");
+        const smallPngPath = join(root, "small.png");
+        const largePngPath = join(root, "large.png");
+        const symlinkToSmallPath = join(root, "link-small.txt");
+        const brokenSymlinkPath = join(root, "broken-link.txt");
+        const dirPath = join(root, "adir");
+
+        writeFileSync(emptyPath, "");
+        writeFileSync(smallPath, "line1\n中文行2\nline3");
+        writeFileSync(exactBoundaryPath, "a".repeat(4_100));
+        writeFileSync(overBoundaryPath, "b".repeat(4_101));
+        writeFileSync(manyLinesSmallPath, "\n".repeat(2_005));
+        writeFileSync(overLimitPath, `${"x".repeat(100)}\n`.repeat(600));
+        writeFileSync(
+          bomPath,
+          Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("bom")]),
+        );
+        writeFileSync(invalidUtf8Path, Buffer.from([0xff, 0xfe, 0x61, 0x62]));
+        const smallPng = Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          Buffer.from("small-png-body"),
+        ]);
+        const largePng = Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          Buffer.alloc(4_200, 0x41),
+        ]);
+        writeFileSync(smallPngPath, smallPng);
+        writeFileSync(largePngPath, largePng);
+        symlinkSync(smallPath, symlinkToSmallPath);
+        symlinkSync(join(root, "nonexistent"), brokenSymlinkPath);
+        mkdirSync(dirPath);
+        writeFileSync(unreadable, "secret");
+        chmodSync(unreadable, 0o000);
+
+        const proto = createLocalProtocolSandbox(root);
+        const tested = fixture("read", proto.sandbox);
+
+        // 1. 空文件：1 次请求。
+        const emptyResult = await tested.execute(
+          "call_empty",
+          { path: emptyPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command"]);
+        expect(textContent(emptyResult)).toBe("");
+        expect(emptyResult.details).toMatchObject({ total_lines: 1, truncated: false });
+
+        // 2. 小文本文件与 offset/limit：1 次请求。
+        proto.requests.length = 0;
+        const smallResult = await tested.execute(
+          "call_small",
+          { path: smallPath, offset: 2, limit: 1 },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command"]);
+        expect(textContent(smallResult)).toBe(
+          "中文行2\n\n[1 more lines in file. Use offset=3 to continue.]",
+        );
+
+        // 3. 恰好 4100 字节边界：证明完整，1 次请求。
+        proto.requests.length = 0;
+        const exactResult = await tested.execute(
+          "call_exact_4100",
+          { path: exactBoundaryPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command"]);
+        expect(textContent(exactResult)).toBe("a".repeat(4_100));
+
+        // 4. 4101 字节：超出探测上限，回退到 readFile（2 次请求）。
+        proto.requests.length = 0;
+        const overResult = await tested.execute(
+          "call_over_4101",
+          { path: overBoundaryPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command", "readFile"]);
+        expect(textContent(overResult)).toBe("b".repeat(4_101));
+
+        // 5. 小于 4100 字节但超过 2000 行：1 次请求且保留行数截断。
+        proto.requests.length = 0;
+        const manyLinesResult = await tested.execute(
+          "call_many_lines",
+          { path: manyLinesSmallPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command"]);
+        expect(manyLinesResult.details).toMatchObject({ truncated: true, truncated_by: "lines" });
+
+        // 6. 超过 50KB：2 次请求并按 50KB 截断。
+        proto.requests.length = 0;
+        const overLimitResult = await tested.execute(
+          "call_over_50kb",
+          { path: overLimitPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command", "readFile"]);
+        expect(overLimitResult.details).toMatchObject({ truncated: true, truncated_by: "bytes" });
+
+        // 7. UTF-8 BOM：回退 readFile（2 次请求），与供应商解码语义一致。
+        proto.requests.length = 0;
+        const bomResult = await tested.execute(
+          "call_bom",
+          { path: bomPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command", "readFile"]);
+        expect(textContent(bomResult)).toBe("bom");
+
+        // 8. 非法 UTF-8：回退 readFile（2 次请求），与供应商解码语义一致。
+        proto.requests.length = 0;
+        const invalidUtf8Result = await tested.execute(
+          "call_invalid_utf8",
+          { path: invalidUtf8Path },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command", "readFile"]);
+        expect(textContent(invalidUtf8Result)).toBe("\uFFFD\uFFFDab");
+
+        // 9. 小图片（<=4100 字节）：1 次请求直接返回图片附件。
+        proto.requests.length = 0;
+        const smallImgResult = await tested.execute(
+          "call_small_png",
+          { path: smallPngPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command"]);
+        expect(smallImgResult.content).toEqual([
+          { type: "text", text: "Read image file [image/png]" },
+          { type: "image", data: smallPng.toString("base64"), mimeType: "image/png" },
+        ]);
+
+        // 10. 大图片（>4100 字节）：2 次 command 请求，不走 readFile。
+        proto.requests.length = 0;
+        const largeImgResult = await tested.execute(
+          "call_large_png",
+          { path: largePngPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command", "command"]);
+        expect(largeImgResult.content).toEqual([
+          { type: "text", text: "Read image file [image/png]" },
+          { type: "image", data: largePng.toString("base64"), mimeType: "image/png" },
+        ]);
+
+        // 11. 符号链接指向小普通文件：1 次请求。
+        proto.requests.length = 0;
+        const symlinkResult = await tested.execute(
+          "call_symlink_small",
+          { path: symlinkToSmallPath },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command"]);
+        expect(textContent(symlinkResult)).toBe("line1\n中文行2\nline3");
+
+        // 12. 特殊文件 /dev/null：不标记 COMPLETE，回退 readFile（2 次请求）。
+        proto.requests.length = 0;
+        const devNullResult = await tested.execute(
+          "call_dev_null",
+          { path: "/dev/null" },
+          undefined,
+          () => undefined,
+        );
+        expect(proto.requests).toEqual(["command", "readFile"]);
+        expect(textContent(devNullResult)).toBe("");
+
+        // 13. 缺失文件、损坏符号链接、目录、不可读文件：均 1 次请求返回 READ_NOT_FOUND。
+        const missingCases = [
+          join(root, "does-not-exist.txt"),
+          brokenSymlinkPath,
+          dirPath,
+          ...(process.getuid?.() === 0 ? [] : [unreadable]),
+        ];
+        for (const [index, targetPath] of missingCases.entries()) {
+          proto.requests.length = 0;
+          await expect(
+            tested.execute(
+              `call_missing_${index}`,
+              { path: targetPath },
+              undefined,
+              () => undefined,
+            ),
+          ).rejects.toThrow("READ_NOT_FOUND");
+          expect(proto.requests).toEqual(["command"]);
+        }
+
+        // 14. 取消信号：在探测返回 PARTIAL 后立即中止，不发起二次 readFile。
+        const abort = new AbortController();
+        const cancelProto = createLocalProtocolSandbox(root, {
+          onAfterCommand: () => abort.abort(),
+        });
+        await expect(
+          fixture("read", cancelProto.sandbox).execute(
+            "call_read_cancel",
+            { path: overBoundaryPath },
+            abort.signal,
+            () => undefined,
+          ),
+        ).rejects.toThrow("READ_CANCELLED");
+        expect(cancelProto.requests).toEqual(["command"]);
+      } finally {
+        chmodSync(unreadable, 0o600);
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("read 探测帧被截断、摘要不匹配或携带 stderr 时失败关闭，不误信残缺内容", async () => {
+      const payload = Buffer.from("hello", "utf8");
+      const validDigest = createHash("sha256").update(payload).digest("hex");
+      const cases = [
+        {
+          stdout: `HOOXREAD1:COMPLETE:5:${validDigest}\n${payload.toString("base64")}`,
+          stderr: "",
+        },
+        {
+          stdout: `HOOXREAD1:COMPLETE:5:${"0".repeat(64)}\n${payload.toString("base64")}\nHOOXREAD1:END:5:${"0".repeat(64)}\n`,
+          stderr: "",
+        },
+        {
+          stdout: `HOOXREAD1:COMPLETE:5:${validDigest}\n${payload.toString("base64")}\nHOOXREAD1:END:5:${validDigest}\n`,
+          stderr: "warning",
+        },
+        {
+          stdout: `HOOXREAD1:COMPLETE:4101:${validDigest}\n${payload.toString("base64")}\nHOOXREAD1:END:4101:${validDigest}\n`,
+          stderr: "",
+        },
+      ];
+      for (const [index, probeOutput] of cases.entries()) {
+        const readFile = vi.fn();
+        const tested = fixture("read", {
+          command: async () => ({ ...probeOutput, exitCode: 0 }),
+          readFile,
+        } as unknown as SandboxHandle);
+        await expect(
+          tested.execute(
+            `call_bad_frame_${index}`,
+            { path: "/workspace/bad.txt" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow("READ_UNAVAILABLE");
+        expect(readFile).not.toHaveBeenCalled();
+      }
+    });
+  });
 });
+
+function createLocalProtocolSandbox(
+  _root: string,
+  options: {
+    readonly writeFileCreatesParentDirectories?: boolean;
+    readonly writeError?: SandboxRuntimeError;
+    readonly onAfterCommand?: () => void;
+  } = {},
+) {
+  const requests: Array<"command" | "readFile" | "writeFile"> = [];
+  const sandbox: SandboxHandle = {
+    id: "protocol-local-sandbox",
+    ...(options.writeFileCreatesParentDirectories === undefined
+      ? {}
+      : { writeFileCreatesParentDirectories: options.writeFileCreatesParentDirectories }),
+    command: async (command, control) => {
+      requests.push("command");
+      if (control?.signal?.aborted) throw new SandboxRuntimeError("CANCELLED", "命令已取消");
+      // Sandbox 均为 Linux（GNU base64 -w0）；macOS 本机跑单测时在协议替身中适配 BSD base64。
+      const effectiveCommand =
+        process.platform === "linux" ? command : command.replaceAll("base64 -w0 -- ", "base64 -i ");
+      const result = spawnSync("/bin/bash", ["-c", effectiveCommand], { encoding: "utf8" });
+      options.onAfterCommand?.();
+      return {
+        stdout: result.stdout ?? "",
+        stderr: result.stderr ?? "",
+        exitCode: result.status ?? 1,
+      };
+    },
+    runCode: async () => ({ stdout: [], stderr: [] }),
+    readFile: async (path, control) => {
+      requests.push("readFile");
+      if (control?.signal?.aborted) throw new SandboxRuntimeError("CANCELLED", "读取已取消");
+      try {
+        // 使用 Fetch Response.text() 模拟 E2B/Cube HTTP GET /files 的 WHATWG UTF-8 解码（含 BOM 与替换字符）。
+        const raw = readFileSync(path);
+        return await new Response(raw).text();
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") throw new SandboxRuntimeError("NOT_FOUND", "文件不存在");
+        throw new SandboxRuntimeError("UPSTREAM", "读取失败");
+      }
+    },
+    writeFile: async (path, data, control) => {
+      requests.push("writeFile");
+      if (control?.signal?.aborted) throw new SandboxRuntimeError("CANCELLED", "写入已取消");
+      if (options.writeError !== undefined) throw options.writeError;
+      try {
+        if (options.writeFileCreatesParentDirectories === true) {
+          mkdirSync(dirname(path), { recursive: true });
+        }
+        writeFileSync(path, data);
+      } catch {
+        throw new SandboxRuntimeError("UPSTREAM", "写入失败");
+      }
+    },
+    pause: async () => undefined,
+    kill: async () => undefined,
+  };
+  return { sandbox, requests };
+}
 
 function immediateAuthorization() {
   return {

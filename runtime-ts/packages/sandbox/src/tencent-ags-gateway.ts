@@ -18,6 +18,7 @@ export interface TencentAgsGatewayOptions extends E2BGatewayOptions {
 export class TencentAgsSandboxGateway extends E2BSandboxGateway {
   override readonly providerKey = "tencent-ags" as const;
   protected override readonly preserveMemoryOnPause = false;
+  protected override readonly writeFileCreatesParentDirectories = false;
   private readonly operationTimeoutMs: number;
 
   constructor(options: TencentAgsGatewayOptions, sdk?: E2BSdkFacade) {

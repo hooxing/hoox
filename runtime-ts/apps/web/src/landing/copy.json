@@ -67,11 +67,12 @@
   "适合不想写前端的团队：换上产品名、Logo 和主色，客户打开链接就能用。": "For teams that don't want to build a frontend: set your name, logo, and color, then share a link.",
   "品牌设置文档": "Branding docs",
   "适合已有网页或 Node 产品：用 TypeScript SDK 或聊天组件放进自己的界面。": "For existing web or Node products: add it to your own UI with the TypeScript SDK or chat widget.",
-  "SDK 文档": "SDK docs",
+  "SDK 接入指南": "SDK integration guide",
   "聊天组件文档": "Chat widget docs",
   "适合任何语言的后端：调用公开 API v1，流式返回进度和结果。": "For backends in any language: call public API v1 and stream progress and results.",
   "API 文档": "API docs",
-  "SDK 和聊天组件还没有发布到 npm，目前从仓库构建使用。API Key 只放在你的后端。": "The SDK and chat widget aren't on npm yet; build them from the repository. Keep the API key on your backend.",
+  "安装 SDK 和聊天组件：": "Install the SDK and chat widget: ",
+  "API Key 只放在后端。": "Keep your API key on the backend.",
   "SDK": "SDK",
   "API": "API"
 }

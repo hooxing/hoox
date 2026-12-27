@@ -29,6 +29,7 @@ import {
   DurableResourceBlobWriter,
   DurableTraceBlobPersistenceAdapter,
   DurableWorkspaceCandidateBlobWriter,
+  MAX_IN_MEMORY_BLOB_SIZE_BYTES,
   PgBlobLifecycleRepository,
   parseS3ConditionalWrite,
   probeS3BlobStore,
@@ -185,7 +186,7 @@ import { ManifestWorkspaceRuntime } from "./workspace-runtime.js";
 /** Artifact 服务请求的 TTL 必须不超过同一 Worker BlobStore 的预签名策略上限。 */
 const WORKER_ARTIFACT_DOWNLOAD_TTL_SECONDS = 60;
 /** Worker 需要读取中心校验过的 Skill 包文件；写侧服务仍保留各自更小的业务配额。 */
-const WORKER_MAX_BLOB_SIZE_BYTES = 32 * 1024 * 1024;
+const WORKER_MAX_BLOB_SIZE_BYTES = MAX_IN_MEMORY_BLOB_SIZE_BYTES;
 
 const workerEnvironmentSchema = Object.freeze({
   ...telemetryEnvironmentFields,

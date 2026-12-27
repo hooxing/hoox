@@ -43,6 +43,22 @@ const cipher = new RunTrajectoryCipher(randomBytes(32).toString("hex"));
 const large = { ...event, event: { ...event.event, event: "x".repeat(65536) } };
 
 describe("PgRunTrajectoryStore", () => {
+  it("按对象存储上限检查 UTF-8 字节，超限时在登记和重试前报告缺口", async () => {
+    const { pool } = poolFixture(async () => ({ rowCount: 1, rows: [] }));
+    const connect = vi.spyOn(pool, "connect");
+    const persistTrace = vi.fn().mockResolvedValue({ outcome: "conflict" });
+    const maxBlobSizeBytes = Buffer.byteLength(JSON.stringify(large.event));
+    const store = new PgRunTrajectoryStore(pool, { maxBlobSizeBytes } as never, { persistTrace });
+    const oversized = { ...large.event, event: `${large.event.event.slice(2)}文` };
+    await expect(store.persist({ ...large, event: oversized })).rejects.toMatchObject({
+      code: "CONSTRAINT_VIOLATION",
+    });
+    expect(connect).not.toHaveBeenCalled();
+    expect(persistTrace).not.toHaveBeenCalled();
+    await expect(store.persist(large)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(persistTrace).toHaveBeenCalledOnce();
+  });
+
   it("按序列化后的 UTF-8 字节分流，64 KiB 含边界与索引一同提交，绑定参数不含明文", async () => {
     const marker = "仅限轨迹正文";
     const base = { ...event.event, event: marker };

@@ -6,14 +6,12 @@
 
 ## 1. 安装 SDK
 
-在一个新目录中，使用 Node.js LTS。npm 正式发布后运行：
+使用 Node.js LTS，在新目录中运行：
 
 ```sh
 npm init -y
 npm install @hooxing/sdk
 ```
-
-正式发布前，可[构建 tarball](sdk-typescript.md#构建与发布-npm-包)，用 `npm install /绝对路径/hooxing-sdk-0.2.0.tgz` 替换安装命令。
 
 ## 2. 发布 Agent，发出第一条消息
 

@@ -66,6 +66,13 @@ function postgresSqlState(error: unknown): string | undefined {
 
 export const pgUniqueViolationCode = "23505";
 
+export function isRetryablePgRollback(error: unknown): boolean {
+  if (error instanceof PersistenceOutcomeUnknownCause || isPgErrorCode(error, "OUTCOME_UNKNOWN"))
+    return false;
+  const state = postgresSqlState(error);
+  return state === "40001" || state === "40P01";
+}
+
 export function hasPgErrorCode(error: unknown): error is { readonly code: unknown } {
   return typeof error === "object" && error !== null && "code" in error;
 }

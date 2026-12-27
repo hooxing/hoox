@@ -1,6 +1,6 @@
 # Hoox 沙箱镜像与自定义指南
 
-`deploy/sandbox/` 维护两版统一沙箱基础镜像，以及 CubeSandbox、E2B、腾讯云 AGS 三个极薄 `envd` 适配层（共用同一份基础镜像，不再维护旧版单一 PPTX 模板）。
+`deploy/sandbox/` 维护两版统一沙箱基础镜像，以及 CubeSandbox、E2B、腾讯云 AGS 三个极薄 `envd` 适配层和阿里云 Agent Sandbox 极速版 MicroVM 适配层（共用同一份基础镜像，不再维护旧版单一 PPTX 模板）。
 
 ## 两版镜像与内存要求
 
@@ -46,11 +46,11 @@ deploy/sandbox/build.sh --variant browser --provider cube --tag v1 \
 
 ---
 
-## 三家沙箱适配与注册
+## 四家沙箱适配与注册
 
-PR 和提交触发的沙箱 CI 负责构建与冒烟验收，镜像发布由部署者手动触发。Hoox 官方仓库提供 E2B 的 GitHub Actions 发布流程。自托管部署者也可自行构建并推送至供应商可访问的 OCI 仓库。ARM 构建机面向 `linux/amd64` 目标时，请为 `deploy/sandbox/build.sh` 追加 `--platform linux/amd64`。
+PR 和提交触发的沙箱 CI 负责构建与冒烟验收，镜像发布由部署者手动触发。Hoox 官方仓库通过同一工作流的 `publish_target` 选项分别提供 E2B 模板注册（默认 `e2b`）和阿里云正式镜像发布（`aliyun`），两条路径互不触发。自托管部署者也可自行构建并推送至供应商可访问的 OCI 仓库。ARM 构建机面向 `linux/amd64` 目标时，请为 `deploy/sandbox/build.sh` 追加 `--platform linux/amd64`。
 
-三家 Provider 共用 `hoox-office-base` / `hoox-office-browser`，只叠加 10–25 行极薄 `envd` 适配层：
+CubeSandbox、E2B 与腾讯云 AGS 共用 `hoox-office-base` / `hoox-office-browser`，只叠加 10–25 行极薄 `envd` 适配层；阿里云 Agent Sandbox 极速版只在 `hoox-office-browser` 之上追加 MicroVM 系统组件，仅维护一个镜像：
 
 ### 1. CubeSandbox（`providers/cube/Dockerfile`）
 
@@ -78,7 +78,7 @@ E2B 构建系统会自动注入官方 `envd`。`providers/e2b/build.mjs` 会自�
 #### 使用 GitHub Actions 发布和注册
 
 1. 仓库管理员在 `hooxing/hoox` 的 **Settings → Secrets and variables → Actions** 新建仓库 secret `E2B_API_KEY`，使用目标 E2B 团队有构建权限的 Key。
-2. CTO 在 **Actions → 沙箱镜像构建与冒烟 → Run workflow** 选择 `main` 后触发。发布任务只在官方仓库的 `main` 手动运行。两版 `linux/amd64` 镜像通过断网验收后推到 `ghcr.io/hooxing/hoox-office-base` 和 `ghcr.io/hooxing/hoox-office-browser`，标签取提交 SHA 的前 12 位。任务按推送得到的 digest 注册 E2B 办公版（2 vCPU、1024 MiB）和浏览器版（2 vCPU、2048 MiB），alias 包含相同的短 SHA。
+2. CTO 在 **Actions → 沙箱镜像构建与冒烟 → Run workflow** 选择 `main`，保持发布目标 `publish_target` 为默认值 `e2b` 后触发。发布任务只在官方仓库的 `main` 手动运行。两版 `linux/amd64` 镜像通过断网验收后推到 `ghcr.io/hooxing/hoox-office-base` 和 `ghcr.io/hooxing/hoox-office-browser`，标签取提交 SHA 的前 12 位。任务按推送得到的 digest 注册 E2B 办公版（2 vCPU、1024 MiB）和浏览器版（2 vCPU、2048 MiB），alias 包含相同的短 SHA。
 3. CTO 在运行摘要查看两个镜像 digest、模板 ID 与 alias。发布成功后，后台管理员按[部署验收与回滚](#新模板的部署验收与回滚)使用新 ID。
 
 E2B 在自己的构建环境拉取 GHCR 镜像。使用匿名拉取时，两份 GHCR 包必须公开。GHCR 首次创建的包默认为私有，管理员可以在首次推送后将两包设为公开，再重跑失败的发布任务。保持私有时，在触发前设置仓库 secrets `E2B_REGISTRY_USERNAME` 与 `E2B_REGISTRY_PASSWORD`，其中密码为对两份镜像有读取权限的经典 PAT（`read:packages`）。已存在的包若拒绝推送，在包设置中授予 `hooxing/hoox` 的 Actions 写权限。GitHub 提供的任务令牌用于推送，私有镜像拉取使用单独的只读凭据。
@@ -159,6 +159,35 @@ docker push ccr.ccs.tencentyun.com/<namespace>/hoox-office-browser-ags:v1
 ```
 
 在腾讯云 AGS 控制台创建 `custom` 沙箱工具并关联该 TCR 镜像，开放 `49983` 端口且探活 `/health`；浏览器版请选择 **≥ 2 GiB 内存**规格（推荐 2C4G）。
+
+### 4. 阿里云 Agent Sandbox 极速版（`providers/aliyun/`）
+
+仅提供基于 `hoox-office-browser` 的单一镜像（已含办公与浏览器能力），叠加阿里云 MicroVM 二代要求的系统组件（`systemd`、`systemd-sysv`、`openssh-server`、`sudo`、`chrony`、`fuse3`、`iptables`），不分发构建期 SSH 主机密钥与 `/etc/machine-id`：
+
+- **获取正式镜像**：维护者在 `hooxing/hoox` 的 **Actions → 沙箱镜像构建与冒烟 → Run workflow** 选择 `main` 与 `publish_target=aliyun` 手动触发（不会触发 E2B 推送或模板注册）。通过断网冒烟的 `linux/amd64` 镜像推送到 `ghcr.io/hooxing/hoox-office-browser-aliyun:<12位短SHA>`（不推 `latest`），并由独立无权限作业匿名回拉核对清单摘要。首次建包在 GHCR 默认私有，需在 GitHub Packages 设为公开后重跑失败的核对作业。
+- **自建镜像**：`deploy/sandbox/build.sh --variant browser --provider aliyun --platform linux/amd64 --tag <tag>`。
+- **内地拉取提示**：中国内地地域拉取 GHCR 等海外仓库可能较慢或超时。对构建稳定性有要求时，建议先将镜像转存到目标地域的阿里云容器镜像服务（ACR 企业版，参见阿里云文档；ACR 个人版不提供拉取性能与可用性 SLA 保障）。
+
+#### 在阿里云控制台创建模板
+
+1. 登录阿里云 Agent Sandbox 控制台，切换目标地域，在左侧「极速版」选择目标 Team（需已开通该地域 MicroVM 运行时权限），进入「沙箱模板 → 创建模板」。
+2. 按下表填写并提交，在模板详情页「基本信息」等待构建状态变为**就绪**，记下**模板 ID**：
+
+| 配置项 | 建议填写 | 说明 |
+| --- | --- | --- |
+| 模板名称 | Team 内唯一（字母或 `_` 开头，1–36 字符） | 例如 `hoox-browser-<短SHA>` |
+| 沙箱运行时 | **MicroVM（二代）** | 控制台可能标 Beta，以页面可选项为准 |
+| 资源规格 | **2 核 vCPU、4 GB 内存、15 GB 磁盘** | 二代磁盘含镜像解压占用（约 2.3 GiB），15 GB 扣平台开销后留有写入余量；单任务办公与浏览器实测 4 GB 可用，并发和大文件未压测 |
+| 镜像来源 | **自定义镜像**，填 `ghcr.io/hooxing/hoox-office-browser-aliyun:<tag>`（或已转存的 ACR 地址） | 若页面将镜像地址与版本分栏，分别填不含标签的地址与 `<tag>`（阿里云控制台文档未明示分栏方式，以页面为准） |
+| 仓库鉴权 | 填写拉取凭据 | 阿里云文档说明公网 OCI 仓库暂不支持无鉴权拉取，即使 GHCR 包已公开也需填 GitHub 用户名与仅含 `read:packages` 的 Personal Access Token (classic)；控制台鉴权入口位置以页面为准。使用同地域已绑定 VPC 的 ACR 企业版时，可按阿里云文档配置内网拉取 |
+| 启动命令 / 就绪命令 | **留空** | 平台以 `systemd` 启动并忽略镜像 `CMD`/`ENTRYPOINT`，无需填 `/sbin/init`；控制台是否允许留空以页面校验为准 |
+
+#### 在 Hoox 管理后台填写
+
+1. 打开「平台管理 → 运行环境 → 沙箱服务 → 供应商配置」，选择「阿里云 Agent Sandbox」。
+2. 选择与模板一致的**地域**（自动推导 `<region>.sandbox.aliyuncs.com`），填写该地域的 **API Key**。
+3. 将**模板 ID** 与可选的**浏览器版模板 ID**（可直接点「复用默认模板」）都填为上述模板 ID，确认「实例存活时间」≥ 300 秒后保存。
+4. 点击「验证连接」（创建并释放真实沙箱，填写浏览器版模板时同时校验 ≥ 2 GiB 内存与无界面 Chromium），通过后勾选启用并点击「应用分配」。
 
 ---
 

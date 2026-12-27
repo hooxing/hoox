@@ -17,6 +17,88 @@ function activeManifestLines(path: string): string[] {
     .filter(Boolean);
 }
 
+type WorkflowContext = Readonly<Record<string, string>>;
+
+/** 最小 GitHub Actions `if:` 表达式求值器，用于证明各发布路径的互斥条件。 */
+function evaluateGhaExpression(expression: string, context: WorkflowContext): unknown {
+  const tokens: string[] = [];
+  const pattern = /'[^']*'|&&|\|\||==|!=|\(|\)|[A-Za-z0-9_.-]+/gu;
+  let cursor = 0;
+  for (const match of expression.matchAll(pattern)) {
+    const gap = expression.slice(cursor, match.index).trim();
+    if (gap.length > 0) throw new Error(`未识别的表达式片段: ${gap}`);
+    tokens.push(match[0]);
+    cursor = (match.index ?? 0) + match[0].length;
+  }
+  const trailing = expression.slice(cursor).trim();
+  if (trailing.length > 0) throw new Error(`未识别的尾随片段: ${trailing}`);
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parseOr(): unknown {
+    let left = parseAnd();
+    while (peek() === "||") {
+      consume();
+      const right = parseAnd();
+      left = left || right;
+    }
+    return left;
+  }
+  function parseAnd(): unknown {
+    let left = parseEq();
+    while (peek() === "&&") {
+      consume();
+      const right = parseEq();
+      left = left && right;
+    }
+    return left;
+  }
+  function parseEq(): unknown {
+    let left = parsePrimary();
+    while (peek() === "==" || peek() === "!=") {
+      const op = consume();
+      const right = parsePrimary();
+      left = op === "==" ? left === right : left !== right;
+    }
+    return left;
+  }
+  function parsePrimary(): unknown {
+    const token = consume();
+    if (token === undefined) throw new Error("表达式提前结束");
+    if (token === "(") {
+      const value = parseOr();
+      if (consume() !== ")") throw new Error("缺少右括号");
+      return value;
+    }
+    if (token.startsWith("'") && token.endsWith("'")) {
+      return token.slice(1, -1);
+    }
+    return context[token] ?? "";
+  }
+
+  const result = parseOr();
+  if (pos !== tokens.length) throw new Error(`未消费的令牌: ${tokens.slice(pos).join(" ")}`);
+  return result;
+}
+
+function extractWorkflowBlock(workflow: string, startMarker: string, endMarker?: string): string {
+  const start = workflow.indexOf(startMarker);
+  if (start === -1) throw new Error(`缺少工作流段落: ${startMarker}`);
+  const afterStart = start + startMarker.length;
+  if (!endMarker) return workflow.slice(afterStart);
+  const end = workflow.indexOf(endMarker, afterStart);
+  if (end === -1) throw new Error(`缺少工作流结束段落: ${endMarker}`);
+  return workflow.slice(afterStart, end);
+}
+
+function extractSingleIf(block: string, label: string): string {
+  const match = block.match(/^\s+if:\s*(.+)$/mu);
+  if (!match?.[1]) throw new Error(`段落缺少 if 条件: ${label}`);
+  return match[1].trim();
+}
+
 describe("统一沙箱双版镜像与文档 Skills 契约", () => {
   it("已移除旧版 CubeSandbox PPTX 模板", () => {
     expect(
@@ -244,49 +326,311 @@ describe("统一沙箱双版镜像与文档 Skills 契约", () => {
     expect(workflow).toContain("http://127.0.0.1:49983/health");
   });
 
-  it("只从官方 main 手动验收、推送并注册 E2B 模板", () => {
+  it("阿里云 Agent Sandbox 适配层只在浏览器版之上叠加 MicroVM 组件且不分发密钥或 machine-id", () => {
+    const dockerfile = readText("deploy/sandbox/providers/aliyun/Dockerfile");
+    const smoke = readText("deploy/sandbox/providers/aliyun/smoke.sh");
+    const notices = readText("THIRD_PARTY_NOTICES.md");
+    const readme = readText("deploy/sandbox/README.md");
+
+    expect(dockerfile).toContain("ARG BASE_IMAGE=hoox-office-browser:local");
+    expect(dockerfile).toMatch(/^FROM \$\{BASE_IMAGE\}$/mu);
+    expect(dockerfile).toMatch(/^USER root$/mu);
+    expect(dockerfile).toMatch(/^WORKDIR \/home\/user$/mu);
+    expect(dockerfile).toMatch(/^CMD \["\/sbin\/init"\]$/mu);
+    expect(dockerfile).toContain("command -v chromium;");
+    expect(dockerfile).toContain("command -v agent-browser;");
+    for (const pkg of [
+      "systemd",
+      "systemd-sysv",
+      "openssh-server",
+      "sudo",
+      "chrony",
+      "fuse3",
+      "iptables",
+    ]) {
+      expect(dockerfile, pkg).toContain(pkg);
+      expect(smoke, pkg).toContain(pkg);
+      expect(notices, pkg).toContain(pkg);
+    }
+    expect(dockerfile).toContain("rm -f /etc/ssh/ssh_host_*");
+    expect(dockerfile).toContain("truncate -s 0 /etc/machine-id");
+    expect(dockerfile).toContain("ExecCondition=/usr/bin/ssh-keygen -A");
+    expect(dockerfile).toContain("! command -v gs");
+    expect(dockerfile).toContain('test -d /workspace && test -z "$(ls -A /workspace)"');
+
+    expect(smoke).toContain('test "$(id -u)" = 1000');
+    expect(smoke).toContain('test "$(sudo -n id -u)" = 0');
+    expect(smoke).toContain('test -z "$(ls -A /workspace)"');
+    expect(smoke).toContain("test ! -s /etc/machine-id");
+    expect(smoke).toContain("/etc/ssh/ssh_host_*");
+    expect(smoke).toContain("sudo -n /usr/sbin/sshd -t");
+    expect(smoke).toContain("chromium --version");
+    expect(smoke).toContain("agent-browser --version");
+
+    const buildSh = fileURLToPath(new URL("deploy/sandbox/build.sh", repositoryRoot));
+    const smokeSh = fileURLToPath(
+      new URL("deploy/sandbox/providers/aliyun/smoke.sh", repositoryRoot),
+    );
+    expect(spawnSync("bash", ["-n", buildSh], { encoding: "utf8" }).status).toBe(0);
+    expect(spawnSync("bash", ["-n", smokeSh], { encoding: "utf8" }).status).toBe(0);
+    const rejectBase = spawnSync("bash", [buildSh, "--variant", "base", "--provider", "aliyun"], {
+      encoding: "utf8",
+    });
+    expect(rejectBase.status).toBe(2);
+    expect(rejectBase.stderr).toContain("--variant browser");
+
+    expect(notices).toContain("hoox-office-browser-aliyun");
+    expect(readme).toContain("ghcr.io/hooxing/hoox-office-browser-aliyun:<tag>");
+    expect(readme).toContain("publish_target=aliyun");
+  });
+
+  it("只从官方 main 手动验收，且 E2B 与阿里云发布路径完全互斥", () => {
     const workflow = readText(".github/workflows/sandbox-images.yml");
-    const [smoke, release] = workflow.split("\n  publish-e2b:\n");
-    const manualMain =
-      "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'hooxing/hoox'";
+    const triggerBlock = extractWorkflowBlock(workflow, "on:\n", "\npermissions:\n");
+    const smoke = extractWorkflowBlock(workflow, "\n  build-and-smoke:\n", "\n  publish-e2b:\n");
+    const releaseE2b = extractWorkflowBlock(
+      workflow,
+      "\n  publish-e2b:\n",
+      "\n  publish-aliyun:\n",
+    );
+    const releaseAliyun = extractWorkflowBlock(
+      workflow,
+      "\n  publish-aliyun:\n",
+      "\n  verify-aliyun:\n",
+    );
+    const verifyAliyun = extractWorkflowBlock(workflow, "\n  verify-aliyun:\n");
+
+    expect(triggerBlock).toContain("publish_target:");
+    expect(triggerBlock).toContain("default: e2b");
+    expect(triggerBlock).toMatch(/options:\n\s+- e2b\n\s+- aliyun/u);
 
     expect(smoke).not.toMatch(/packages: write|E2B_API_KEY|docker (?:login|push)|skopeo/u);
-    const pack = smoke?.indexOf("docker save hoox-office-base:ci hoox-office-browser:ci") ?? -1;
-    expect(pack).toBeGreaterThan(
-      smoke?.indexOf("node deploy/sandbox/providers/e2b/build.mjs --help") ?? -1,
+    expect(smoke).toContain("-f deploy/sandbox/providers/aliyun/Dockerfile");
+    expect(smoke).toContain("run_aliyun /mnt/aliyun/smoke.sh");
+    expect(smoke).toContain("run_aliyun /mnt/smoke/run-traced-smoke.sh office");
+    expect(smoke).toContain("run_aliyun /mnt/smoke/run-traced-smoke.sh browser");
+
+    const aliyunSmokePos = smoke.indexOf("run_aliyun /mnt/smoke/run-traced-smoke.sh browser");
+    const packE2bPos = smoke.indexOf(
+      "docker save hoox-office-base:ci hoox-office-browser:ci | zstd",
     );
-    const [, archive, upload] = smoke?.split(/^ {6}- name: (?:打包通过验收|上传已验收)/mu) ?? [];
-    expect(archive).toContain(manualMain);
-    expect(upload).toContain(manualMain);
+    const packAliyunPos = smoke.indexOf("docker save hoox-office-browser-aliyun:ci | zstd");
+    expect(aliyunSmokePos).toBeGreaterThan(
+      smoke.indexOf("node deploy/sandbox/providers/e2b/build.mjs --help"),
+    );
+    expect(packE2bPos).toBeGreaterThan(aliyunSmokePos);
+    expect(packAliyunPos).toBeGreaterThan(aliyunSmokePos);
+
+    const archiveE2bStep = extractWorkflowBlock(
+      smoke,
+      "- name: 打包通过验收的办公版和浏览器版镜像\n",
+      "- name: 上传已验收的镜像包\n",
+    );
+    const uploadE2bStep = extractWorkflowBlock(
+      smoke,
+      "- name: 上传已验收的镜像包\n",
+      "- name: 打包通过验收的阿里云镜像\n",
+    );
+    const archiveAliyunStep = extractWorkflowBlock(
+      smoke,
+      "- name: 打包通过验收的阿里云镜像\n",
+      "- name: 上传已验收的阿里云镜像包\n",
+    );
+    const uploadAliyunStep = extractWorkflowBlock(smoke, "- name: 上传已验收的阿里云镜像包\n");
+
+    const conditions = {
+      archiveE2b: extractSingleIf(archiveE2bStep, "archive-e2b"),
+      uploadE2b: extractSingleIf(uploadE2bStep, "upload-e2b"),
+      archiveAliyun: extractSingleIf(archiveAliyunStep, "archive-aliyun"),
+      uploadAliyun: extractSingleIf(uploadAliyunStep, "upload-aliyun"),
+      publishE2b: extractSingleIf(releaseE2b, "publish-e2b"),
+      publishAliyun: extractSingleIf(releaseAliyun, "publish-aliyun"),
+      verifyAliyun: extractSingleIf(verifyAliyun, "verify-aliyun"),
+    };
+
+    const scenarios: Array<{
+      name: string;
+      ctx: WorkflowContext;
+      expectE2b: boolean;
+      expectAliyun: boolean;
+    }> = [
+      {
+        name: "PR 构建只做冒烟不发布",
+        ctx: {
+          "github.event_name": "pull_request",
+          "github.ref": "refs/pull/999/merge",
+          "github.repository": "hooxing/hoox",
+        },
+        expectE2b: false,
+        expectAliyun: false,
+      },
+      {
+        name: "main 推送只做冒烟不发布",
+        ctx: {
+          "github.event_name": "push",
+          "github.ref": "refs/heads/main",
+          "github.repository": "hooxing/hoox",
+        },
+        expectE2b: false,
+        expectAliyun: false,
+      },
+      {
+        name: "main 手动触发缺省目标走 E2B 且不触发阿里云",
+        ctx: {
+          "github.event_name": "workflow_dispatch",
+          "github.ref": "refs/heads/main",
+          "github.repository": "hooxing/hoox",
+          "needs.build-and-smoke.outputs.aliyun_artifact_id": "123",
+          "needs.publish-aliyun.outputs.digest": `sha256:${"a".repeat(64)}`,
+        },
+        expectE2b: true,
+        expectAliyun: false,
+      },
+      {
+        name: "main 手动触发显式 e2b 只走 E2B",
+        ctx: {
+          "github.event_name": "workflow_dispatch",
+          "github.ref": "refs/heads/main",
+          "github.repository": "hooxing/hoox",
+          "inputs.publish_target": "e2b",
+          "needs.build-and-smoke.outputs.aliyun_artifact_id": "123",
+          "needs.publish-aliyun.outputs.digest": `sha256:${"a".repeat(64)}`,
+        },
+        expectE2b: true,
+        expectAliyun: false,
+      },
+      {
+        name: "main 手动触发 aliyun 只走阿里云且绝不触发 E2B",
+        ctx: {
+          "github.event_name": "workflow_dispatch",
+          "github.ref": "refs/heads/main",
+          "github.repository": "hooxing/hoox",
+          "inputs.publish_target": "aliyun",
+          "needs.build-and-smoke.outputs.aliyun_artifact_id": "456",
+          "needs.publish-aliyun.outputs.digest": `sha256:${"b".repeat(64)}`,
+        },
+        expectE2b: false,
+        expectAliyun: true,
+      },
+      {
+        name: "非 main 分支手动触发 aliyun 拒绝发布",
+        ctx: {
+          "github.event_name": "workflow_dispatch",
+          "github.ref": "refs/heads/feat/aliyun-sandbox-image",
+          "github.repository": "hooxing/hoox",
+          "inputs.publish_target": "aliyun",
+          "needs.build-and-smoke.outputs.aliyun_artifact_id": "456",
+          "needs.publish-aliyun.outputs.digest": `sha256:${"b".repeat(64)}`,
+        },
+        expectE2b: false,
+        expectAliyun: false,
+      },
+      {
+        name: "Fork 仓库 main 手动触发 aliyun 拒绝发布",
+        ctx: {
+          "github.event_name": "workflow_dispatch",
+          "github.ref": "refs/heads/main",
+          "github.repository": "someone-else/hoox",
+          "inputs.publish_target": "aliyun",
+          "needs.build-and-smoke.outputs.aliyun_artifact_id": "456",
+          "needs.publish-aliyun.outputs.digest": `sha256:${"b".repeat(64)}`,
+        },
+        expectE2b: false,
+        expectAliyun: false,
+      },
+      {
+        name: "未知 publish_target 失败关闭",
+        ctx: {
+          "github.event_name": "workflow_dispatch",
+          "github.ref": "refs/heads/main",
+          "github.repository": "hooxing/hoox",
+          "inputs.publish_target": "both",
+          "needs.build-and-smoke.outputs.aliyun_artifact_id": "456",
+          "needs.publish-aliyun.outputs.digest": `sha256:${"b".repeat(64)}`,
+        },
+        expectE2b: false,
+        expectAliyun: false,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const archiveE2b = Boolean(evaluateGhaExpression(conditions.archiveE2b, scenario.ctx));
+      const uploadE2b = Boolean(evaluateGhaExpression(conditions.uploadE2b, scenario.ctx));
+      const publishE2b = Boolean(evaluateGhaExpression(conditions.publishE2b, scenario.ctx));
+      const archiveAliyun = Boolean(evaluateGhaExpression(conditions.archiveAliyun, scenario.ctx));
+      const uploadAliyun = Boolean(evaluateGhaExpression(conditions.uploadAliyun, scenario.ctx));
+      const publishAliyun = Boolean(evaluateGhaExpression(conditions.publishAliyun, scenario.ctx));
+      const verify = Boolean(evaluateGhaExpression(conditions.verifyAliyun, scenario.ctx));
+
+      expect(archiveE2b, scenario.name).toBe(scenario.expectE2b);
+      expect(uploadE2b, scenario.name).toBe(scenario.expectE2b);
+      expect(publishE2b, scenario.name).toBe(scenario.expectE2b);
+      expect(archiveAliyun, scenario.name).toBe(scenario.expectAliyun);
+      expect(uploadAliyun, scenario.name).toBe(scenario.expectAliyun);
+      expect(publishAliyun, scenario.name).toBe(scenario.expectAliyun);
+      expect(verify, scenario.name).toBe(scenario.expectAliyun);
+      expect(publishE2b && publishAliyun, scenario.name).toBe(false);
+    }
+
     expect(smoke).toContain("artifact_id: $" + "{{ steps.upload.outputs.artifact-id }}");
     expect(smoke).toContain("archive_sha256: $" + "{{ steps.archive.outputs.sha256 }}");
-    expect(release).toContain("needs: [build-and-smoke]");
-    expect(release).toContain(manualMain);
-    expect(release).toMatch(/permissions:\n {6}contents: read\n {6}packages: write\n {4}env:/u);
-    expect(release).toContain(
+    expect(smoke).toContain(
+      "aliyun_artifact_id: $" + "{{ steps.upload-aliyun.outputs.artifact-id }}",
+    );
+    expect(smoke).toContain(
+      "aliyun_archive_sha256: $" + "{{ steps.archive-aliyun.outputs.sha256 }}",
+    );
+
+    expect(releaseE2b).toContain("needs: [build-and-smoke]");
+    expect(releaseE2b).not.toMatch(/aliyun|hoox-office-browser-aliyun/iu);
+    expect(releaseE2b).toMatch(/permissions:\n {6}contents: read\n {6}packages: write\n {4}env:/u);
+    expect(releaseE2b).toContain(
       "artifact-ids: $" + "{{ needs.build-and-smoke.outputs.artifact_id }}",
     );
-    expect(release).toContain("if: needs.build-and-smoke.outputs.artifact_id != ''");
-    expect(release).toContain("merge-multiple: true");
-    expect(release).toContain(
+    expect(releaseE2b).toContain("if: needs.build-and-smoke.outputs.artifact_id != ''");
+    expect(releaseE2b).toContain("merge-multiple: true");
+    expect(releaseE2b).toContain(
       "ARCHIVE_SHA256: $" + "{{ needs.build-and-smoke.outputs.archive_sha256 }}",
     );
-    expect(release).toContain('"$' + '{GITHUB_SHA:0:12}"');
-    expect(release).not.toMatch(/build\.sh|smoke-images\.sh|docker load/u);
-    expect(release).toMatch(
+    expect(releaseE2b).toContain('"$' + '{GITHUB_SHA:0:12}"');
+    expect(releaseE2b).not.toMatch(/build\.sh|smoke-images\.sh|docker load/u);
+    expect(releaseE2b).toMatch(
       /sha256sum --check --strict[\s\S]+zstd -d[\s\S]+skopeo copy[\s\S]+build\.mjs --json/u,
     );
-    expect(release).toContain('"docker-archive:$archive:$image:ci" "docker://$remote"');
-    expect(release).toContain('--digestfile "$registry_state/digest"');
-    expect(release).toContain("GITHUB_TOKEN: ${{ github.token }}");
-    expect(release).toContain("E2B_API_KEY: ${{ secrets.E2B_API_KEY }}");
-    expect(release).toContain('"$IMAGE_REGISTRY" "$image" "$digest" >> "$GITHUB_OUTPUT"');
-    expect(release).toContain(
+    expect(releaseE2b).toContain('"docker-archive:$archive:$image:ci" "docker://$remote"');
+    expect(releaseE2b).toContain('--digestfile "$registry_state/digest"');
+    expect(releaseE2b).toContain("GITHUB_TOKEN: ${{ github.token }}");
+    expect(releaseE2b).toContain("E2B_API_KEY: ${{ secrets.E2B_API_KEY }}");
+    expect(releaseE2b).toContain('"$IMAGE_REGISTRY" "$image" "$digest" >> "$GITHUB_OUTPUT"');
+    expect(releaseE2b).toContain(
       'register_template office "$OFFICE_IMAGE" "hoox-office-base-$IMAGE_TAG" 1024',
     );
-    expect(release).toContain(
+    expect(releaseE2b).toContain(
       'register_template browser "$BROWSER_IMAGE" "hoox-office-browser-$IMAGE_TAG" 2048',
     );
+
+    expect(releaseAliyun).toContain("needs: [build-and-smoke]");
+    expect(releaseAliyun).toMatch(/permissions:\n {6}packages: write\n {4}env:/u);
+    expect(releaseAliyun).toContain("IMAGE_REGISTRY: ghcr.io/hooxing");
+    expect(releaseAliyun).toContain("IMAGE_NAME: hoox-office-browser-aliyun");
+    expect(releaseAliyun).toContain(
+      "artifact-ids: $" + "{{ needs.build-and-smoke.outputs.aliyun_artifact_id }}",
+    );
+    expect(releaseAliyun).toContain(
+      "ARCHIVE_SHA256: $" + "{{ needs.build-and-smoke.outputs.aliyun_archive_sha256 }}",
+    );
+    expect(releaseAliyun).toContain('"$' + '{GITHUB_SHA:0:12}"');
+    expect(releaseAliyun).toContain('"docker-archive:$archive:$IMAGE_NAME:ci" "docker://$remote"');
+    expect(releaseAliyun).not.toMatch(
+      /E2B_API_KEY|E2B_REGISTRY|build\.mjs|hoox-office-base|hoox-office-browser:|:latest|build\.sh|smoke-images\.sh|docker load/u,
+    );
+
+    expect(verifyAliyun).toContain("needs: [publish-aliyun]");
+    expect(verifyAliyun).toContain("permissions: {}");
+    expect(verifyAliyun).toContain("skopeo copy --src-no-creds --preserve-digests");
+    expect(verifyAliyun).toContain("sha256sum --check --strict");
+    expect(verifyAliyun).toContain('.os == "linux" and .architecture == "amd64"');
+    expect(verifyAliyun).not.toMatch(/GITHUB_TOKEN|github\.token|secrets\./u);
   });
 
   it.each([false, true])("E2B 注册 JSON 模式的私有镜像构建失败=%s", (failBuild) => {

@@ -10,7 +10,7 @@
   - 依赖使用精确版本并锁定 `pnpm-lock.yaml`，CI 执行生产依赖漏洞审计；vendored 源码保留来源与许可证（见 [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md)）。
 - **目标环境必须自行验收**：
   - 生产镜像的 runtime-only 闭包、非 root 运行、只读文件系统与 SBOM。
-  - 真实 PostgreSQL 17、S3/OSS、Sandbox（E2B / CubeSandbox / 腾讯云 AGS）、模型端点与网络代理的联合 readiness。
+  - 真实 PostgreSQL 17、S3/OSS、Sandbox（E2B / CubeSandbox / 腾讯云 AGS / 阿里云 Agent Sandbox）、模型端点与网络代理的联合 readiness。
   - Better Auth / 自定义 OIDC 身份、账号恢复、会话撤销与组织级权限。
   - 跨 Tenant 越权矩阵、配额、限流与运维访问审计。
   - 对象存储 / CDN 的 CORS、`nosniff`、CSP、缓存与独立下载 origin。
@@ -45,11 +45,11 @@
 - CLI 模型草稿、用户端绑定预览和 Skill/MCP 管理路由也必须转发到 Admin Control API。模型草稿创建路由为 `POST /v1/admin/control/model-providers/cli-drafts`，用户端绑定预览为 `POST /v1/admin/control/user-app/cli-binding/<definitionId>`。后台为 `hoox_at_` 凭据复核各自的委托权限。开发者使用后台会话填写密钥和确认用户端绑定。
 - CLI 读取和筛查用户端 Run 的代理路由位于 `/v1/admin/control/user-app-runs` 和 `/v1/admin/control/user-app-screenings`。按管理 API 契约转发这些路由，控制面复核界面上单独勾选的委托权限并记录审计。[管理 API OpenAPI](../reference/openapi/admin-v1.json)
 
-### 沙箱镜像与 E2B 模板
+### 沙箱镜像与云端模板
 
-在官方仓库 `main` 上手动运行 GitHub Actions [沙箱镜像构建与冒烟](../../.github/workflows/sandbox-images.yml)，验收后将办公版和浏览器版镜像推送到 GHCR，按镜像摘要注册 E2B 模板。相关 PR 和 `main` 推送只做构建与验收。
+在官方仓库 `main` 上手动运行 GitHub Actions [沙箱镜像构建与冒烟](../../.github/workflows/sandbox-images.yml) 时按 `publish_target` 分别发布：默认 `e2b` 将通过验收的办公版和浏览器版镜像推送到 GHCR 并按摘要注册 E2B 模板；选择 `aliyun` 仅推送 `ghcr.io/hooxing/hoox-office-browser-aliyun:<12位短SHA>` 并匿名回拉核对摘要，不改动 E2B 模板或其他镜像标签。相关 PR 和 `main` 推送只做构建与验收。
 
-从运行摘要取得模板 ID，按[部署验收与回滚指南](../../deploy/sandbox/README.md#新模板的部署验收与回滚)验收后，在[后台沙箱服务](../reference/configuration.md#后台沙箱配置)应用分配。凭据配置见 [E2B 注册指南](../../deploy/sandbox/README.md#使用-github-actions-发布和注册)。
+取得模板 ID 后，按[部署验收与回滚指南](../../deploy/sandbox/README.md#新模板的部署验收与回滚)验收，并在[后台沙箱服务](../reference/configuration.md#后台沙箱配置)应用分配。E2B 凭据配置见 [E2B 注册指南](../../deploy/sandbox/README.md#使用-github-actions-发布和注册)，阿里云模板创建见[阿里云镜像说明](../../deploy/sandbox/README.md#4-阿里云-agent-sandbox-极速版providersaliyun)。
 
 ### Demo 公网入口
 

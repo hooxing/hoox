@@ -271,4 +271,4 @@ AGS 采用到期销毁与主动暂停策略；部署前须执行 `corepack pnpm 
 | `ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID` | Worker | 可选；启用浏览器能力的 Agent 所用浏览器版模板（内存 ≥ 2 GiB） |
 | `ALIYUN_SANDBOX_SESSION_TTL_SECONDS` | Worker | 300–86400，默认 3600；到期自动暂停与自动恢复要求至少 300 秒 |
 
-阿里云适配层显式关闭公网匿名入站（`network.allowPublicTraffic=false`），保留出网默认行为、内存暂停与自动恢复，并拒绝继承全局 `E2B_SANDBOX_URL` 与 `E2B_ACCESS_TOKEN`。部署前可执行 `corepack pnpm test:aliyun:real` 和 `corepack pnpm test:browser:real -- --aliyun` 验证目标地域模板。
+阿里云适配层显式关闭公网匿名入站（`network.allowPublicTraffic=false`），保留出网默认行为、内存暂停与自动恢复，并拒绝继承全局 `E2B_SANDBOX_URL` 与 `E2B_ACCESS_TOKEN`。使用官方镜像 `ghcr.io/hooxing/hoox-office-browser-aliyun:<tag>` 在阿里云控制台创建 MicroVM 二代模板并在后台填写的步骤，见[阿里云 Agent Sandbox 极速版镜像与模板说明](../../deploy/sandbox/README.md#4-阿里云-agent-sandbox-极速版providersaliyun)。部署前可执行 `corepack pnpm test:aliyun:real` 和 `corepack pnpm test:browser:real -- --aliyun` 验证目标地域模板。

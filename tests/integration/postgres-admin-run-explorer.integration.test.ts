@@ -2789,6 +2789,69 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
     15000,
   );
 
+  it("并发提交同一轨迹引用时复用结果，异内容拒绝，跨租户同键独立", async () => {
+    const repository = new PgBlobLifecycleRepository(runtime);
+    const operationId = `trace-${randomBytes(32).toString("hex")}`;
+    const scope = { tenantId: "tenant_a" };
+    const staged = {
+      ...scope,
+      kind: "staging",
+      purpose: "trace",
+      sha256: "a".repeat(64),
+      size: 100000,
+      mediaType: "text/plain; charset=utf-8",
+      uploadId: `trace-${operationId}`,
+    } as const;
+    const input = { scope, operationId, staged };
+    const pending = {
+      ...input,
+      status: "reference_commit_pending",
+      version: 2,
+      expectedPurpose: "trace",
+      expectedSha256: staged.sha256,
+      expectedSize: staged.size,
+    } as const;
+    await repository.create(pending);
+    const { writes } = await withTenantTransaction(migrator, scope, async (client) => {
+      await client.query("LOCK TABLE blob_commits IN EXCLUSIVE MODE");
+      const writes = Promise.allSettled([
+        repository.commitStagedReference(input),
+        repository.commitStagedReference(input),
+      ]);
+      await vi.waitFor(
+        async () => {
+          const blocked = await client.query(
+            `SELECT pid FROM pg_locks WHERE relation='blob_commits'::regclass AND NOT granted
+              AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`,
+          );
+          expect(blocked.rowCount).toBe(2);
+        },
+        { timeout: 5000 },
+      );
+      return { writes };
+    });
+    const results = await writes;
+    const stored = await repository.resolveReferenceCommit(scope, operationId);
+    if (stored.status !== "committed") throw new Error("缺少已提交的轨迹引用");
+    const expected = { status: "fulfilled", value: { referenceId: stored.referenceId } };
+    expect(results).toEqual([expected, expected]);
+    await expect(
+      repository.commitStagedReference({
+        ...input,
+        staged: { ...staged, sha256: "b".repeat(64) },
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const other = {
+      operationId,
+      scope: { tenantId: "tenant_b" },
+      staged: { ...staged, tenantId: "tenant_b" },
+    };
+    await repository.create({ ...pending, ...other });
+    expect((await repository.commitStagedReference(other)).referenceId).not.toBe(
+      stored.referenceId,
+    );
+  });
+
   it("混合轨迹只允许同事务审计读取，跨存储分页及到期回收保持一致", async () => {
     const objects = new Map<string, S3PutObjectInput>();
     const storage: S3ObjectClient = {

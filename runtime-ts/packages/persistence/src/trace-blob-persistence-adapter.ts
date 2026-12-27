@@ -18,6 +18,7 @@ import {
   type StableBlobRef,
   type StagedBlobRef,
 } from "./blob-store.js";
+import { isRetryablePgRollback } from "./errors.js";
 
 export type TraceBlobCommitRepository = BlobCommitStatePort &
   BlobReferenceCommitPort &
@@ -220,6 +221,7 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
             }),
           );
         } catch (error) {
+          if (isRetryablePgRollback(error)) return { outcome: "unavailable" };
           if (permanentTraceFailure(error)) throw error;
           return await this.cas(
             snapshot,

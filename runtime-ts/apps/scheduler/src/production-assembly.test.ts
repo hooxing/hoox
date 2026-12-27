@@ -11,8 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@hoox/persistence/blob", async (importOriginal) => ({
-  parseS3ConditionalWrite: (await importOriginal<typeof import("@hoox/persistence/blob")>())
-    .parseS3ConditionalWrite,
+  ...(await importOriginal<typeof import("@hoox/persistence/blob")>()),
   createS3BlobStore: () => ({}),
   createS3RetiredBlobTombstoneScrubber: () => ({}),
   createS3StableBlobGarbageCollector: () => ({}),

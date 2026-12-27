@@ -138,7 +138,7 @@ describe("trace 导出", () => {
     expect(JSON.parse(await readFile(file, "utf8")).attempts[0].events).toHaveLength(1);
   });
 
-  it.each([false, true])("评测轨迹说明参数缺口及断言影响，旧接口为 %s", async (legacy) => {
+  it.each([false, true])("评测轨迹按后台标记说明缺口，省略状态 %s", async (omitStatus) => {
     const file = join(directory, "partial.json");
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const { pathname } = new URL(String(input));
@@ -151,19 +151,19 @@ describe("trace 导出", () => {
             {
               sequence: 11,
               kind: "tool.started",
-              content: { toolName: "write", ...(!legacy ? { argumentStatus: "limit" } : {}) },
+              content: { toolName: "write", ...(!omitStatus ? { argumentStatus: "limit" } : {}) },
             },
             {
               sequence: 12,
               kind: "tool.started",
               content: {
                 toolName: "skill",
-                ...(!legacy ? { argumentStatus: "not_retained" } : {}),
+                ...(!omitStatus ? { argumentStatus: "not_retained" } : {}),
               },
             },
           ],
           evidenceStatus: "partial",
-          ...(!legacy ? { evidenceGaps: { missingEvents: 0, incompleteArguments: true } } : {}),
+          ...(!omitStatus ? { evidenceGaps: { missingEvents: 0, incompleteArguments: true } } : {}),
         });
       return envelope({
         contentAccess: true,
@@ -180,9 +180,14 @@ describe("trace 导出", () => {
       fetcher,
     );
     const { gaps } = JSON.parse(result.stdout);
-    expect(gaps[0]).toContain("1 次工具调用的参数未完整留存（sequence 11 write");
+    if (omitStatus) {
+      expect(gaps[0]).toContain("有工具调用的参数未完整留存");
+      expect(gaps[0]).not.toContain("sequence");
+    } else {
+      expect(gaps[0]).toContain("1 次工具调用的参数未完整留存（sequence 11 write");
+    }
     expect(gaps[0]).toContain("本用例的断言无需工具参数");
-    expect(gaps[0].includes("超过参数取证上限")).toBe(!legacy);
+    expect(gaps[0].includes("超过参数取证上限")).toBe(!omitStatus);
     expect(gaps[0]).not.toContain("skill");
   });
 });

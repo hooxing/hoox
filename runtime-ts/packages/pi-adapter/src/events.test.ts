@@ -214,9 +214,7 @@ describe("工具展示与安全失败投影", () => {
       callId: "call",
       name: "read",
       isError,
-      ...(isError
-        ? { failure: { code: "READ_NOT_FOUND", message: "指定文件或目录不存在，请检查路径" } }
-        : {}),
+      ...(isError ? { failure: { code: "READ_NOT_FOUND", message: "指定文件或目录不存在" } } : {}),
     });
     expect(JSON.stringify(result)).not.toContain("private-");
   });
@@ -230,7 +228,7 @@ describe("工具展示与安全失败投影", () => {
         result: { content: [{ type: "text", text: "private-secret" }], details: {} },
       }),
     ).toMatchObject({
-      failure: { code: "TOOL_FAILED", message: "工具调用失败，请根据任务状态检查后再决定是否重试" },
+      failure: { code: "TOOL_FAILED", message: "工具调用失败" },
     });
   });
 });

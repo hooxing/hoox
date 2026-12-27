@@ -1,6 +1,6 @@
 SET LOCAL lock_timeout = '5s';
 
-LOCK TABLE external_tool_registration_drafts, external_tool_versions, external_tool_admin_audits IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE external_tool_registration_drafts, external_tool_versions, external_tool_publish_batches, external_tool_admin_audits IN ACCESS EXCLUSIVE MODE;
 DO $$ BEGIN
   IF EXISTS (SELECT FROM external_tool_registration_drafts WHERE source='http')
     OR EXISTS (SELECT FROM external_tool_versions WHERE http_spec IS NOT NULL OR result_policy<>'legacy')
@@ -53,6 +53,7 @@ ALTER TABLE external_tool_admin_audits
     action IN ('draft_saved','credential_changed','probed','published','revoked'));
 
 DROP INDEX external_tool_http_generation_idx;
+ALTER TABLE external_tool_publish_batches DROP COLUMN legacy_batch;
 ALTER TABLE external_tool_versions
   DROP CONSTRAINT external_tool_versions_http_method_check,
   DROP COLUMN http_spec, DROP COLUMN result_policy,

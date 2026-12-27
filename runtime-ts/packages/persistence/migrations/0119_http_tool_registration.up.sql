@@ -42,8 +42,13 @@ ALTER TABLE external_tool_versions
       AND (CASE http_spec->>'method' WHEN 'GET' THEN side_effect='read_only'
            WHEN 'POST' THEN side_effect IN ('read_only','write') ELSE side_effect='write' END)) IS TRUE));
 
+-- 旧批次按序号发布，同一修订可有多批。常量默认值标记存量，新增批次不得自行声明为存量。
+ALTER TABLE external_tool_publish_batches ADD COLUMN legacy_batch boolean NOT NULL DEFAULT true;
+ALTER TABLE external_tool_publish_batches
+  ALTER COLUMN legacy_batch SET DEFAULT false,
+  ADD CONSTRAINT external_tool_new_batch_check CHECK (NOT legacy_batch) NOT VALID;
 CREATE UNIQUE INDEX external_tool_http_generation_idx ON external_tool_publish_batches(draft_id,draft_generation)
-  WHERE source='http';
+  WHERE source='http' AND NOT legacy_batch;
 
 ALTER TABLE external_tool_admin_audits
   DROP CONSTRAINT external_tool_admin_audits_action_check,

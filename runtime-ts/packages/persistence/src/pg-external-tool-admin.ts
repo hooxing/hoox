@@ -345,11 +345,11 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
         const drafts = await client.query<DraftRow>(
           `SELECT ${draftColumns} FROM external_tool_registration_drafts d WHERE d.source='mcp' ORDER BY d.updated_at DESC, d.draft_id`,
         );
-        const batches = await client.query<BatchRow>(
-          "SELECT batch_id,draft_id,sequence,draft_generation::text,display_name,source,server_name,endpoint,created_by,created_at FROM external_tool_publish_batches WHERE source='mcp' ORDER BY created_at DESC, batch_id",
+        const batches = await client.query<BatchRow & { legacy_batch: boolean }>(
+          "SELECT batch_id,draft_id,sequence,draft_generation::text,display_name,source,server_name,endpoint,created_by,created_at,legacy_batch FROM external_tool_publish_batches ORDER BY created_at DESC, batch_id",
         );
         const versions = await client.query<VersionRow>(
-          `${versionSelect} WHERE v.source='mcp' ORDER BY v.model_tool_name`,
+          `${versionSelect} WHERE v.http_spec IS NULL ORDER BY v.model_tool_name`,
         );
         const byBatch = new Map<string, VersionRow[]>();
         for (const row of versions.rows) {
@@ -359,7 +359,9 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
         }
         return {
           drafts: drafts.rows.map(mapDraft),
-          batches: batches.rows.map((row) => mapBatch(row, byBatch.get(row.batch_id) ?? [])),
+          batches: batches.rows
+            .filter((row) => row.source === "mcp" || row.legacy_batch || byBatch.has(row.batch_id))
+            .map((row) => mapBatch(row, byBatch.get(row.batch_id) ?? [])),
         };
       },
       true,

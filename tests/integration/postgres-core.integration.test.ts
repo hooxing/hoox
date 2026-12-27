@@ -863,6 +863,7 @@ async function createExternalToolFixture(suffix: string, registered = false) {
   };
   return {
     manager,
+    adminTools,
     versionId,
     outsideVersionId,
     toolName,
@@ -9029,10 +9030,50 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         VALUES ('old_mcp','mcp','https://tools.example.invalid','mcp__one__read','read',
          '读取','{}',repeat('a',64),1000,512,'read_only',true,'user_http_upgrade')`),
     );
+    // 0118 批次仅按草稿与序号唯一，同一修订可以发布多个 HTTP 批次。
+    await target.pool.query(`INSERT INTO external_tool_registration_drafts(draft_id,source,display_name,server_name,endpoint,timeout_ms,max_response_bytes,side_effect,idempotent,created_by,updated_by)
+      VALUES('old_draft','mcp','旧工具','items','https://tools.example.invalid/items',1000,512,'write',false,'user_http_upgrade','user_http_upgrade');
+      INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by)
+      SELECT 'old_batch_'||n,'old_draft',n,0,'旧工具','http','items','https://tools.example.invalid/items','user_http_upgrade' FROM generate_series(1,2) n;
+      INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,http_method,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,published_by)
+      SELECT 'old_http_'||sequence,source,endpoint,'http__items','POST',display_name,'{}',repeat('b',64),1000,512,'write',false,created_by FROM external_tool_publish_batches;
+      INSERT INTO external_tool_publish_batch_versions(batch_id,tool_version_id)
+      SELECT batch_id,'old_http_'||sequence FROM external_tool_publish_batches`);
     await migrateUp(target.pool, context);
     expect(
-      (await target.pool.query("SELECT http_spec,result_policy FROM external_tool_versions")).rows,
+      (
+        await target.pool.query(
+          "SELECT http_spec,result_policy FROM external_tool_versions WHERE tool_version_id='old_mcp'",
+        )
+      ).rows,
     ).toEqual([{ http_spec: null, result_policy: "legacy" }]);
+    expect(
+      (
+        await target.pool.query(
+          `SELECT batch_id,draft_generation::text,tool_version_id,http_spec,result_policy FROM external_tool_publish_batches
+             JOIN external_tool_publish_batch_versions USING (batch_id) JOIN external_tool_versions USING (tool_version_id) ORDER BY sequence`,
+        )
+      ).rows,
+    ).toEqual([
+      {
+        batch_id: "old_batch_1",
+        draft_generation: "0",
+        tool_version_id: "old_http_1",
+        http_spec: null,
+        result_policy: "legacy",
+      },
+      {
+        batch_id: "old_batch_2",
+        draft_generation: "0",
+        tool_version_id: "old_http_2",
+        http_spec: null,
+        result_policy: "legacy",
+      },
+    ]);
+    await expect(
+      target.pool.query(`INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by,legacy_batch)
+      SELECT 'new_batch',draft_id,3,draft_generation,display_name,source,server_name,endpoint,created_by,true FROM external_tool_publish_batches WHERE batch_id='old_batch_1'`),
+    ).rejects.toMatchObject({ code: "23514" });
     const down = {
       ...context,
       targetVersion: previous,
@@ -9060,15 +9101,52 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       cause: { code: "P0001" },
     });
     expect(
-      (await target.pool.query("SELECT result_policy FROM external_tool_versions")).rows,
+      (
+        await target.pool.query(
+          "SELECT result_policy FROM external_tool_versions WHERE tool_version_id='old_mcp'",
+        )
+      ).rows,
     ).toEqual([{ result_policy: "content" }]);
   }, 60000);
 
+  it("旧 HTTP 批次在管理总览可见且可按批次撤销", async () => {
+    const { manager, adminTools, versionId, outsideVersionId, reader, fence } =
+      await createExternalToolFixture("legacy_overview");
+    const batches = async () => (await adminTools.overview(manager.user.id)).batches;
+    const batch = (await batches()).find((item) => item.batchId === `${versionId}-batch`);
+    expect(batch).toMatchObject({
+      source: "http",
+      revoked: false,
+      tools: [{ toolVersionId: versionId, revoked: false, credentialConfigured: true }],
+    });
+    if (!batch) throw new Error("未找到旧 HTTP 批次");
+    await adminTools.revokeBatch({
+      actorUserId: manager.user.id,
+      batchId: batch.batchId,
+      idempotencyKey: "legacy-http-revoke",
+      reason: "停用旧版",
+    });
+    const after = await batches();
+    expect(after.find((item) => item.batchId === batch.batchId)).toMatchObject({
+      revoked: true,
+      tools: [{ toolVersionId: versionId, revoked: true }],
+    });
+    expect(after.find((item) => item.batchId === `${outsideVersionId}-batch`)).toMatchObject({
+      revoked: false,
+    });
+    await expect(reader.read({ fence, toolVersionIds: [versionId] })).rejects.toMatchObject({
+      code: "EXTERNAL_TOOL_REVOKED",
+    });
+  });
+
   it("外部工具新版快照隐藏旧方法，只向持有效栅栏的新 Worker 提供绑定", async () => {
-    const { reader, fence, versionId, revokeVersion } = await createExternalToolFixture(
-      "registered",
-      true,
-    );
+    const { reader, fence, versionId, revokeVersion, manager, adminTools } =
+      await createExternalToolFixture("registered", true);
+    expect(
+      (await adminTools.overview(manager.user.id)).batches.some(
+        (item) => item.batchId === `${versionId}-batch`,
+      ),
+    ).toBe(false);
     const [snapshot] = await reader.read({ fence, toolVersionIds: [versionId] });
     expect(snapshot?.tool).toMatchObject({
       httpMethod: "PATCH",

@@ -32,6 +32,13 @@ const parameterName = /^[A-Za-z0-9._~-]{1,64}$/u;
 const authenticationKey =
   /^(?:.*[-_.])?(?:api[-_]?key|access[-_]?key|key|token|secret|password|passwd|signature|credential|authorization|sig|auth)$/iu;
 
+const paginationOrSort = /^(?:(?:(?:next|prev|previous)[-_.])?page[-_.]token|sort[-_.]key)$/iu;
+
+function checkQueryName(name: string) {
+  if (authenticationKey.test(name) && !paginationOrSort.test(name))
+    throw new TypeError("查询参数不能包含密钥，请将密钥填到「鉴权」里。");
+}
+
 function onlyKeys(object: object, allowed: readonly string[]) {
   if (
     !object ||
@@ -83,13 +90,8 @@ export function parseHttpToolAddress(address: string) {
   if (match[3] && /%(?![\da-f]{2})|[{}]/iu.test(match[3])) invalid();
   for (const [name, value] of new URLSearchParams(match[3])) {
     checkName(name);
-    if (
-      pathNames.has(name) ||
-      query.has(name) ||
-      authenticationKey.test(name) ||
-      /[\p{Cc}\ufffd]/u.test(value)
-    )
-      invalid();
+    checkQueryName(name);
+    if (pathNames.has(name) || query.has(name) || /[\p{Cc}\ufffd]/u.test(value)) invalid();
     query.set(name, value);
   }
   return { endpoint: url.origin, pathTemplate, pathNames, query };
@@ -181,8 +183,8 @@ export function httpToolModelSchema(endpoint: string, spec: HttpToolSpec) {
     if (p.location === "path") {
       if (!address.pathNames.delete(p.name)) invalid();
     } else if (p.location === "query") {
-      if (authenticationKey.test(p.name) || (spec.method !== "GET" && p.source !== "fixed"))
-        invalid();
+      checkQueryName(p.name);
+      if (spec.method !== "GET" && p.source !== "fixed") invalid();
     } else if (p.location !== "body" || spec.method === "GET") invalid();
     const common = ["name", "type", "source", "location"];
     if (p.source === "model") {

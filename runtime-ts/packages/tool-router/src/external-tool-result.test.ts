@@ -100,6 +100,17 @@ describe("外部工具结果按版本披露", () => {
     expect(receipt).toHaveBeenCalledOnce();
     expect(exchange).toHaveBeenCalledOnce();
   });
+  it("选取字段无损保留原始数字，包括列表与对象内的数字", () => {
+    const values = "[9007199254740991,9007199254740993,-0,1.234567890123456789,1e999]";
+    const text = project(`{"data":{"values":${values}}}`, [
+      "data.values[]",
+      "data",
+      "data.values[1].rawJSON",
+    ]).content[0]?.text;
+    expect(text).toContain(`"data.values[]":${values}`);
+    expect(text).toContain(`"data":{"values":${values}}`);
+    expect(text).toContain(`"data.values[1].rawJSON":null`);
+  });
   it("列表投影只取自有字段，顺序、空数组、缺失与 null 有明确含义", () => {
     const raw = JSON.stringify({
       items: [{ name: "乙", price: 1 }, { name: null }, { other: "不应返回" }],

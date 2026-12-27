@@ -58,6 +58,40 @@ describe("HTTP 工具版本绑定", () => {
       "/?access_token=placeholder",
     ].map((path) => endpoint + path),
   ])("拒绝无效模板 %s", (address) => expect(() => parseHttpToolAddress(address)).toThrow());
+  it.each(["API_KEY", "access-token", "X-API-Key"])(
+    "地址和查询绑定拒绝鉴权项 %s 并指明填写位置",
+    (name) => {
+      expect(() => parseHttpToolAddress(`${endpoint}/?${name}=placeholder`)).toThrow("鉴权");
+      expect(() =>
+        httpToolModelSchema(endpoint, {
+          ...spec,
+          parameters: [
+            ...spec.parameters,
+            { source: "fixed", location: "query", type: "string", name, value: "placeholder" },
+          ],
+        }),
+      ).toThrow("鉴权");
+    },
+  );
+  it("普通分页、排序参数可由模型填写或作为固定查询项", () => {
+    const address = parseHttpToolAddress(`${endpoint}/?sort_key=created`);
+    expect(address.query.get("sort_key")).toBe("created");
+    const querySpec: HttpToolSpec = {
+      ...spec,
+      method: "GET",
+      pathTemplate: "/",
+      parameters: [
+        { source: "model", location: "query", type: "string", name: "page_token", required: false },
+        { source: "fixed", location: "query", type: "string", name: "sort_key", value: "created" },
+      ],
+    };
+    expect(Object.keys(httpToolModelSchema(endpoint, querySpec).properties)).toEqual([
+      "page_token",
+    ]);
+    expect(bindHttpToolRequest(endpoint, querySpec, { page_token: "next" }).path).toBe(
+      "/?page_token=next&sort_key=created",
+    );
+  });
   it("固定值不进入模型输入，字段重排不改变 Schema 字节或摘要", () => {
     const schema = normalizeExternalToolSchema(httpToolModelSchema(endpoint, spec));
     const reversed = normalizeExternalToolSchema(

@@ -8115,7 +8115,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     try {
       await migrateUp(target.pool, target.context);
       await target.pool.query(
-        `INSERT INTO app_users(id,email,display_name,status) VALUES('usr_aliyun_mig','mig@example.invalid','Mig','active')`,
+        `INSERT INTO app_users(id,created_at) VALUES('usr_aliyun_mig',clock_timestamp())`,
       );
       await target.pool.query(
         `INSERT INTO sandbox_provider_profiles(provider_key,revision,configuration,credential,created_by)

@@ -16,6 +16,7 @@ import type {
   TenantBlobScope,
   PutStagingBlobInput,
 } from "./blob-store.js";
+import { isHeadVerifiedPromotedStable } from "./s3-blob-store.js";
 
 export type ResourceBlobCommitRepository = BlobCommitStatePort &
   BlobReferenceCommitPort &
@@ -150,25 +151,30 @@ export class DurableResourceBlobWriter {
     const scope = { tenantId: input.tenantId };
     let snapshot = await this.repository.load(scope, operationId);
     if (snapshot === undefined) {
-      await this.repository
-        .create({
-          operationId,
-          scope,
-          status: "upload_pending",
-          version: 0,
-          expectedPurpose: "resource",
-          expectedSha256: input.sha256,
-          expectedSize: input.body.byteLength,
-        })
-        .catch(() => undefined);
-      snapshot = await this.repository.load(scope, operationId);
+      const initial: BlobCommitSnapshot = {
+        operationId,
+        scope,
+        status: "upload_pending",
+        version: 0,
+        expectedPurpose: "resource",
+        expectedSha256: input.sha256,
+        expectedSize: input.body.byteLength,
+      };
+      try {
+        await this.repository.create(initial);
+        snapshot = initial;
+      } catch {
+        snapshot = await this.repository.load(scope, operationId);
+      }
     }
     if (snapshot === undefined) throw new Error("RESOURCE_BLOB_STATE_UNAVAILABLE");
+    let verifiedPromotedStable: StableBlobRef | undefined;
     for (let step = 0; step < 32; step += 1) {
       if (!matches(snapshot, input)) throw new Error("RESOURCE_BLOB_IDEMPOTENCY_CONFLICT");
-      const result = await this.advance(snapshot, input);
+      const result = await this.advance(snapshot, input, verifiedPromotedStable);
       if ("result" in result) return result.result;
       snapshot = result.snapshot;
+      verifiedPromotedStable = result.verifiedPromotedStable;
     }
     throw new Error("RESOURCE_BLOB_STATE_STALLED");
   }
@@ -236,8 +242,13 @@ export class DurableResourceBlobWriter {
   private async advance(
     snapshot: BlobCommitSnapshot,
     upload?: { readonly body: Uint8Array; readonly mediaType: string },
+    verifiedPromotedStable?: StableBlobRef,
   ): Promise<
-    { readonly snapshot: BlobCommitSnapshot } | { readonly result: PersistResourceBlobResult }
+    | {
+        readonly snapshot: BlobCommitSnapshot;
+        readonly verifiedPromotedStable?: StableBlobRef;
+      }
+    | { readonly result: PersistResourceBlobResult }
   > {
     const scope = snapshot.scope;
     switch (snapshot.status) {
@@ -330,12 +341,21 @@ export class DurableResourceBlobWriter {
       }
       case "allocation_reserved": {
         if (snapshot.allocation === undefined) throw new Error("RESOURCE_BLOB_STATE_INVALID");
-        await this.repository.startPromotion({
+        const started = await this.repository.startPromotion({
           scope,
           operationId: snapshot.operationId,
           expectedSnapshotVersion: snapshot.version,
           allocationId: snapshot.allocation.allocationId,
         });
+        if (started.status === "started") {
+          const nextSnapshot = transitionBlobCommit(snapshot, {
+            type: "promotion_started",
+            authorization: started.authorization,
+          });
+          if (nextSnapshot.version === started.snapshotVersion) {
+            return { snapshot: nextSnapshot };
+          }
+        }
         const reloaded = await this.repository.load(scope, snapshot.operationId);
         if (reloaded === undefined) throw new Error("RESOURCE_BLOB_STATE_UNAVAILABLE");
         return { snapshot: reloaded };
@@ -349,16 +369,26 @@ export class DurableResourceBlobWriter {
           snapshot.staged,
           snapshot.promotionAuthorization,
         );
-        return this.next(
-          snapshot,
-          transitionBlobCommit(snapshot, { type: "promotion_succeeded", stable }),
-        );
+        const desired = transitionBlobCommit(snapshot, { type: "promotion_succeeded", stable });
+        const advanced = await this.next(snapshot, desired);
+        return {
+          snapshot: advanced.snapshot,
+          ...(advanced.committed && isHeadVerifiedPromotedStable(stable)
+            ? { verifiedPromotedStable: stable }
+            : {}),
+        };
       }
       case "stable_object_ready": {
         if (snapshot.stable === undefined || snapshot.referenceId === undefined) {
           throw new Error("RESOURCE_BLOB_STATE_INVALID");
         }
-        if ((await this.blobs.head(scope, snapshot.stable)) === undefined) {
+        // S3BlobStore.promote 在返回前已对同一物理对象完成 HEAD 大小与 SHA-256 校验；
+        // 仅在同一次 persist 循环紧接其后的这一步免去重复 HEAD，恢复与 GC 阻塞重试仍显式 HEAD。
+        const skipDuplicateHead =
+          verifiedPromotedStable !== undefined &&
+          isHeadVerifiedPromotedStable(verifiedPromotedStable) &&
+          sameStableTarget(verifiedPromotedStable, snapshot.stable);
+        if (!skipDuplicateHead && (await this.blobs.head(scope, snapshot.stable)) === undefined) {
           throw new Error("RESOURCE_BLOB_HEAD_UNAVAILABLE");
         }
         const marked = await this.repository.markReferenceStable({
@@ -430,7 +460,10 @@ export class DurableResourceBlobWriter {
     }
   }
 
-  private async next(current: BlobCommitSnapshot, desired: BlobCommitSnapshot) {
+  private async next(
+    current: BlobCommitSnapshot,
+    desired: BlobCommitSnapshot,
+  ): Promise<{ readonly snapshot: BlobCommitSnapshot; readonly committed: boolean }> {
     if (
       await this.repository.compareAndSet({
         scope: current.scope,
@@ -439,12 +472,25 @@ export class DurableResourceBlobWriter {
         next: desired,
       })
     ) {
-      return { snapshot: desired };
+      return { snapshot: desired, committed: true };
     }
     return {
       snapshot: (await this.repository.load(current.scope, current.operationId)) ?? current,
+      committed: false,
     };
   }
+}
+
+function sameStableTarget(left: StableBlobRef, right: StableBlobRef): boolean {
+  return (
+    left.tenantId === right.tenantId &&
+    left.purpose === right.purpose &&
+    left.sha256 === right.sha256 &&
+    left.size === right.size &&
+    left.mediaType === right.mediaType &&
+    left.incarnationId === right.incarnationId &&
+    left.physicalObjectKey === right.physicalObjectKey
+  );
 }
 
 function matches(

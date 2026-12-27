@@ -402,6 +402,60 @@ describe("S3BlobStore", () => {
     expect(client.copyKeys).toHaveLength(1);
   });
 
+  it("promote 并行执行 source 与 destination 的只读 HEAD，并保持先 source 后 destination 的错误归因", async () => {
+    const baseClient = new FakeS3ObjectClient();
+    const state = new InMemoryPromotionAuthorizations();
+    let inFlightHeads = 0;
+    let maxConcurrentHeads = 0;
+    let releaseFirstHead: (() => void) | undefined;
+    const bothHeadsStarted = new Promise<void>((resolve) => {
+      releaseFirstHead = resolve;
+    });
+    const parallelClient: S3ObjectClient = {
+      put: (input, signal) => baseClient.put(input, signal),
+      get: (key) => baseClient.get(key),
+      copy: (input) => baseClient.copy(input),
+      delete: (key) => baseClient.delete(key),
+      presignGet: (input) => baseClient.presignGet(input),
+      head: async (key) => {
+        if (key.includes("/staging/artifact/promote-parallel") || key.includes("/stable/")) {
+          inFlightHeads += 1;
+          maxConcurrentHeads = Math.max(maxConcurrentHeads, inFlightHeads);
+          if (inFlightHeads === 2) {
+            releaseFirstHead?.();
+          }
+          try {
+            if (inFlightHeads === 1) {
+              await Promise.race([
+                bothHeadsStarted,
+                new Promise<void>((resolve) => setTimeout(resolve, 50)),
+              ]);
+            }
+            return await baseClient.head(key);
+          } finally {
+            inFlightHeads -= 1;
+          }
+        }
+        return await baseClient.head(key);
+      },
+    };
+    const store = new S3BlobStore(parallelClient, state, { ...config, prefix: "test" });
+    const scope = { tenantId: "tenant_a" };
+    const staged = await store.putStaging({
+      scope,
+      purpose: "artifact",
+      uploadId: "promote-parallel",
+      body: bytes("deliverable-parallel"),
+      mediaType: "text/plain",
+    });
+    inFlightHeads = 0;
+    maxConcurrentHeads = 0;
+    const { ref: authorization } = state.preparePromotion(staged, "test");
+
+    await store.promote(scope, staged, authorization);
+    expect(maxConcurrentHeads).toBe(2);
+  });
+
   it("COPY 结果 UNKNOWN 后以同一授权恢复到同一物理目标", async () => {
     const client = new FakeS3ObjectClient();
     client.copyUnknownWithoutWrite = true;

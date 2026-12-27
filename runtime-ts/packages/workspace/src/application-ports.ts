@@ -184,6 +184,16 @@ export interface SandboxWorkspacePort {
     | { readonly status: "regular"; readonly body: AsyncIterable<Uint8Array> }
     | { readonly status: "unsafe"; readonly kind: "directory" | "symlink" | "special" }
   >;
+  /** 在单次受控命令内完成普通文件校验与完整读取；缺省时由调用方回退 inspectRegularFile。 */
+  inspectAndReadRegularFile?(
+    sandbox: SandboxSessionIdentity,
+    relativePath: string,
+    control?: { readonly signal?: AbortSignal },
+  ): Promise<
+    | { readonly status: "missing" }
+    | { readonly status: "regular"; readonly bytes: Uint8Array }
+    | { readonly status: "unsafe"; readonly kind: "directory" | "symlink" | "special" }
+  >;
   removeFile(
     sandbox: SandboxSessionIdentity,
     relativePath: string,

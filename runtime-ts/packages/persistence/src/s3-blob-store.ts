@@ -119,6 +119,23 @@ export interface S3ObjectClient {
   presignGet(input: S3PresignInput): Promise<string>;
 }
 
+/**
+ * 仅登记本模块 `S3BlobStore.promote` 在同一次进程内调用中已刚完成 HEAD 完整性校验的
+ * `StableBlobRef`；外部构造、反序列化或恢复加载的对象均不在集合内。
+ */
+const HEAD_VERIFIED_PROMOTED_STABLE_REFS = new WeakSet<object>();
+
+function markHeadVerifiedPromotedStable(stable: StableBlobRef): StableBlobRef {
+  const frozen = Object.freeze({ ...stable });
+  HEAD_VERIFIED_PROMOTED_STABLE_REFS.add(frozen);
+  return frozen;
+}
+
+/** @internal 仅限同包持久适配器识别刚刚经 `S3BlobStore.promote` HEAD 验证的 stable 引用。 */
+export function isHeadVerifiedPromotedStable(stable: StableBlobRef): boolean {
+  return HEAD_VERIFIED_PROMOTED_STABLE_REFS.has(stable);
+}
+
 export class S3BlobStore implements BlobStore {
   private readonly prefix: string;
   private readonly maxPresignTtlSeconds: number;
@@ -268,11 +285,12 @@ export class S3BlobStore implements BlobStore {
         if (completedHead === undefined) {
           throw new Error("已完成 promotion 的物理对象缺失");
         }
+        assertProviderBlobSizeWithin(completedHead.size, this.maxBlobSizeBytes);
         assertStoredDescriptor(completedHead, completedStable);
       } catch (error) {
         throw promotionResultUnknown("已完成 promotion 的 HEAD 未确认对象正确", error);
       }
-      return completedStable;
+      return markHeadVerifiedPromotedStable(completedStable);
     }
     if (claim.status === "reconcile") {
       let reconcileExecution: PromotionExecutionClaim | undefined;
@@ -353,13 +371,19 @@ export class S3BlobStore implements BlobStore {
       throw error;
     }
     const sourceKey = this.keyFor(staged);
-    let stagedHead: S3ObjectMetadata | undefined;
-    try {
-      stagedHead = await this.headObject(sourceKey, options?.signal);
-    } catch (error) {
+    const stable = stableFromAuthorization(staged, persisted);
+    const destinationKey = this.keyFor(stable);
+    // sourceKey 与 destinationKey 均已由规范授权固定，两次只读 HEAD 彼此独立，可并行发出；
+    // 校验顺序与错误归因仍严格保持先 source 后 destination。
+    const [stagedHeadResult, existingResult] = await Promise.allSettled([
+      this.headObject(sourceKey, options?.signal),
+      this.headObject(destinationKey, options?.signal),
+    ]);
+    if (stagedHeadResult.status === "rejected") {
       await this.completePromotionOutcome(scope, execution, "not_copied");
-      throw error;
+      throw stagedHeadResult.reason;
     }
+    const stagedHead = stagedHeadResult.value;
     if (stagedHead === undefined) {
       await this.completePromotionOutcome(scope, execution, "not_copied");
       throw new BlobStoreError("BLOB_NOT_FOUND", "待提交的 staging 对象不存在");
@@ -372,15 +396,11 @@ export class S3BlobStore implements BlobStore {
       throw error;
     }
 
-    const stable = stableFromAuthorization(staged, persisted);
-    const destinationKey = this.keyFor(stable);
-    let existing: S3ObjectMetadata | undefined;
-    try {
-      existing = await this.headObject(destinationKey, options?.signal);
-    } catch (error) {
+    if (existingResult.status === "rejected") {
       await this.completePromotionOutcome(scope, execution, "not_copied");
-      throw error;
+      throw existingResult.reason;
     }
+    const existing = existingResult.value;
     if (existing !== undefined) {
       try {
         assertProviderBlobSizeWithin(existing.size, this.maxBlobSizeBytes);
@@ -390,7 +410,7 @@ export class S3BlobStore implements BlobStore {
         throw error;
       }
       await this.completePromotionOutcome(scope, execution, "succeeded");
-      return stable;
+      return markHeadVerifiedPromotedStable(stable);
     }
 
     let rawIssued: unknown;
@@ -436,7 +456,7 @@ export class S3BlobStore implements BlobStore {
       try {
         if (await this.resolveWriteResult(destinationKey, stable, error, options?.signal)) {
           await this.completePromotionOutcome(scope, execution, "succeeded");
-          return stable;
+          return markHeadVerifiedPromotedStable(stable);
         }
       } catch (verificationError) {
         throw promotionResultUnknown("COPY 后无法确认固定 destination 正确", verificationError);
@@ -451,7 +471,7 @@ export class S3BlobStore implements BlobStore {
       throw promotionResultUnknown("COPY 返回成功但固定 destination 未确认", error);
     }
     await this.completePromotionOutcome(scope, execution, "succeeded");
-    return stable;
+    return markHeadVerifiedPromotedStable(stable);
   }
 
   async head(scope: TenantBlobScope, blob: BlobRef): Promise<BlobObjectHead | undefined> {
@@ -586,6 +606,7 @@ export class S3BlobStore implements BlobStore {
         result: "unknown",
       });
     }
+    assertProviderBlobSizeWithin(metadata.size, this.maxBlobSizeBytes);
     assertStoredDescriptor(metadata, descriptor);
   }
 
@@ -726,7 +747,7 @@ export class S3BlobStore implements BlobStore {
       throw promotionResultUnknown("reconcile HEAD 未确认固定 destination 正确", error);
     }
     await this.completePromotionOutcome(scope, execution, "succeeded");
-    return stable;
+    return markHeadVerifiedPromotedStable(stable);
   }
 }
 

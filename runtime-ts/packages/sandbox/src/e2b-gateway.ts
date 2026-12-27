@@ -111,8 +111,6 @@ export interface E2BGatewayOptions {
 export class E2BSandboxGateway implements SandboxGateway {
   readonly providerKey: "e2b" | "tencent-ags" = "e2b";
   protected readonly preserveMemoryOnPause: boolean = true;
-  /** E2B envd POST /files 契约保证自动创建缺失父目录；兼容供应商需单独验证，不能继承此假设。 */
-  protected readonly writeFileCreatesParentDirectories: boolean = true;
   private readonly apiKey: string;
   private readonly domain: string | undefined;
   private readonly defaultOperationTimeoutMs: number;
@@ -217,7 +215,6 @@ export class E2BSandboxGateway implements SandboxGateway {
       sandbox,
       this.defaultOperationTimeoutMs,
       this.preserveMemoryOnPause,
-      this.writeFileCreatesParentDirectories,
     );
   }
 
@@ -237,7 +234,6 @@ export class E2BSandboxGateway implements SandboxGateway {
       sandbox,
       this.defaultOperationTimeoutMs,
       this.preserveMemoryOnPause,
-      this.writeFileCreatesParentDirectories,
     );
   }
 
@@ -438,7 +434,6 @@ class E2BSandboxHandle implements SandboxHandle {
     private readonly sandbox: E2BSdkSandbox,
     private readonly defaultTimeoutMs: number,
     private readonly preserveMemoryOnPause: boolean,
-    readonly writeFileCreatesParentDirectories: boolean,
   ) {
     registerE2BHandleSdk(this, sandbox);
   }

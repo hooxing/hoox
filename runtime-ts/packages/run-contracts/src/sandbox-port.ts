@@ -33,8 +33,6 @@ export interface CodeOutput {
 
 export interface SandboxHandle {
   readonly id: string;
-  /** 仅对已验证 `writeFile` 会自动创建父目录的供应商置 true；未验证供应商保持前置 mkdir。 */
-  readonly writeFileCreatesParentDirectories?: boolean;
   command(command: string, control?: OperationControl): Promise<CommandOutput>;
   runCode(code: string, control?: OperationControl & { language?: string }): Promise<CodeOutput>;
   readFile(path: string, control?: OperationControl): Promise<string>;

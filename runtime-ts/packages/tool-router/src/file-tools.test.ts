@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ExecutionPhaseTimingObserver } from "@hoox/domain";
 import { parseControlledToolReceipt } from "@hoox/context-policy";
 import { type SandboxHandle, SandboxRuntimeError } from "@hoox/sandbox";
@@ -703,184 +703,106 @@ describe("Sandbox 文件工具", () => {
   });
 
   describe("协议级请求次数、顺序与错误分类", () => {
-    it("write 对已验证自动建父目录的供应商直接写文件（1 次请求），未验证供应商保留前置 mkdir（2 次请求）", async () => {
+    it("write 以命令用户创建父目录，已有目录链接仍可写入", async () => {
       const root = mkdtempSync(join(tmpdir(), "hoox-write-proto-"));
       try {
-        const verified = createLocalProtocolSandbox(root, {
-          writeFileCreatesParentDirectories: true,
-        });
-        const verifiedWrite = fixture("write", verified.sandbox);
-        const result = await verifiedWrite.execute(
-          "call_write_verified",
-          { path: join(root, "nested/deep/out.txt"), content: "中文内容" },
+        const proto = createLocalProtocolSandbox(root);
+        const tested = fixture("write", proto.sandbox);
+        symlinkSync(root, join(root, "link"));
+        const result = await tested.execute(
+          "write_nested",
+          { path: join(root, "link/sub/out.txt"), content: "中文内容" },
           undefined,
           () => undefined,
         );
-        expect(verified.requests).toEqual(["writeFile"]);
-        expect(readFileSync(join(root, "nested/deep/out.txt"), "utf8")).toBe("中文内容");
+        expect(proto.requests).toEqual(["command", "writeFile"]);
+        expect(readFileSync(join(root, "sub/out.txt"), "utf8")).toBe("中文内容");
         expect(textContent(result)).toContain("Successfully wrote 12 bytes");
-
-        // 符号链接指向已有目录时直接写入，仍为 1 次请求。
-        const targetDir = join(root, "sym-target");
-        mkdirSync(targetDir);
-        symlinkSync(targetDir, join(root, "sym-dir"));
-        verified.requests.length = 0;
-        await verifiedWrite.execute(
-          "call_write_symlink_dir",
-          { path: join(root, "sym-dir/via-link.txt"), content: "ok" },
-          undefined,
-          () => undefined,
-        );
-        expect(verified.requests).toEqual(["writeFile"]);
-        expect(readFileSync(join(targetDir, "via-link.txt"), "utf8")).toBe("ok");
-
-        // 未验证供应商（如 AGS/Cube）保持 mkdir -p + writeFile 两次请求。
-        const unverified = createLocalProtocolSandbox(root, {
-          writeFileCreatesParentDirectories: false,
-        });
-        const unverifiedWrite = fixture("write", unverified.sandbox);
-        await unverifiedWrite.execute(
-          "call_write_unverified",
-          { path: join(root, "legacy/sub/out.txt"), content: "ok" },
-          undefined,
-          () => undefined,
-        );
-        expect(unverified.requests).toEqual(["command", "writeFile"]);
-        expect(readFileSync(join(root, "legacy/sub/out.txt"), "utf8")).toBe("ok");
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     });
 
-    it("write 直写失败时保持父目录为文件、只读目录、损坏符号链接、目标为目录、超时与取消的错误分类且不重试写入", async () => {
+    it("write 在发出写请求前识别父目录错误，不从路径猜测取消或超时", async () => {
       const root = mkdtempSync(join(tmpdir(), "hoox-write-err-"));
       const roDir = join(root, "readonly");
+      mkdirSync(roDir);
       try {
-        writeFileSync(join(root, "plain-file"), "data");
+        const cases = ["plain-file", "timeout", "cancel", "abort"];
+        for (const name of cases) writeFileSync(join(root, name), "data");
         symlinkSync(join(root, "plain-file"), join(root, "link-to-file"));
         symlinkSync(join(root, "does-not-exist"), join(root, "broken-link"));
-        mkdirSync(join(root, "existing-dir"));
-        mkdirSync(roDir);
+        cases.push("link-to-file", "broken-link");
         chmodSync(roDir, 0o555);
-
-        const proto = createLocalProtocolSandbox(root, {
-          writeFileCreatesParentDirectories: true,
-        });
-        const tested = fixture("write", proto.sandbox);
-
-        // 父目录是普通文件 -> WRITE_PARENT_FAILED，且 writeFile 仅调用 1 次。
-        await expect(
-          tested.execute(
-            "call_parent_file",
-            { path: join(root, "plain-file/child.txt"), content: "x" },
-            undefined,
-            () => undefined,
-          ),
-        ).rejects.toThrow("WRITE_PARENT_FAILED");
-        expect(proto.requests).toEqual(["writeFile", "command"]);
-
-        // 父目录是符号链接指向文件 -> WRITE_PARENT_FAILED。
-        proto.requests.length = 0;
-        await expect(
-          tested.execute(
-            "call_parent_link_file",
-            { path: join(root, "link-to-file/child.txt"), content: "x" },
-            undefined,
-            () => undefined,
-          ),
-        ).rejects.toThrow("WRITE_PARENT_FAILED");
-        expect(proto.requests).toEqual(["writeFile", "command"]);
-
-        // 父目录是损坏符号链接 -> WRITE_PARENT_FAILED。
-        proto.requests.length = 0;
-        await expect(
-          tested.execute(
-            "call_parent_broken_link",
-            { path: join(root, "broken-link/child.txt"), content: "x" },
-            undefined,
-            () => undefined,
-          ),
-        ).rejects.toThrow("WRITE_PARENT_FAILED");
-        expect(proto.requests).toEqual(["writeFile", "command"]);
-
-        // 在只读目录下创建不存在的子目录 -> WRITE_PARENT_FAILED（非 root 进程可观察只读权限）。
-        if (process.getuid?.() !== 0) {
-          proto.requests.length = 0;
+        symlinkSync(roDir, join(root, "link-to-readonly"));
+        if (process.getuid?.() !== 0) cases.push("readonly/sub", "link-to-readonly/sub");
+        for (const name of cases) {
+          const proto = createLocalProtocolSandbox(root);
           await expect(
-            tested.execute(
-              "call_parent_ro_nested",
-              { path: join(roDir, "sub/child.txt"), content: "x" },
+            fixture("write", proto.sandbox).execute(
+              "write_conflict",
+              { path: join(root, name, "child.txt"), content: "x" },
               undefined,
               () => undefined,
             ),
           ).rejects.toThrow("WRITE_PARENT_FAILED");
-          expect(proto.requests).toEqual(["writeFile", "command"]);
-
-          // 直接写入已存在的只读目录（mkdir -p 原路径本会成功） -> WRITE_UNAVAILABLE。
-          proto.requests.length = 0;
+          expect(proto.requests).toEqual(["command"]);
+        }
+        for (const path of [
+          roDir,
+          ...(process.getuid?.() === 0 ? [] : [join(roDir, "child.txt")]),
+        ]) {
+          const proto = createLocalProtocolSandbox(root);
           await expect(
-            tested.execute(
-              "call_parent_ro_direct",
-              { path: join(roDir, "child.txt"), content: "x" },
+            fixture("write", proto.sandbox).execute(
+              "write_readonly",
+              { path, content: "x" },
               undefined,
               () => undefined,
             ),
           ).rejects.toThrow("WRITE_UNAVAILABLE");
-          expect(proto.requests).toEqual(["writeFile", "command"]);
-        }
-
-        // 目标本身是目录（父目录有效） -> WRITE_UNAVAILABLE。
-        proto.requests.length = 0;
-        await expect(
-          tested.execute(
-            "call_target_dir",
-            { path: join(root, "existing-dir"), content: "x" },
-            undefined,
-            () => undefined,
-          ),
-        ).rejects.toThrow("WRITE_UNAVAILABLE");
-        expect(proto.requests).toEqual(["writeFile", "command"]);
-
-        // 可写祖先下的瞬时 UPSTREAM 故障不误报为 WRITE_PARENT_FAILED，且不重试写入。
-        const transientProto = createLocalProtocolSandbox(root, {
-          writeFileCreatesParentDirectories: true,
-          writeError: new SandboxRuntimeError("UPSTREAM", "upstream 500"),
-        });
-        const transientTested = fixture("write", transientProto.sandbox);
-        await expect(
-          transientTested.execute(
-            "call_transient",
-            { path: join(root, "fresh-dir/child.txt"), content: "x" },
-            undefined,
-            () => undefined,
-          ),
-        ).rejects.toThrow("WRITE_UNAVAILABLE");
-        expect(transientProto.requests).toEqual(["writeFile", "command"]);
-
-        // TIMEOUT 与 CANCELLED 绝不发后续命令也不重试写入。
-        for (const [code, expected] of [
-          ["TIMEOUT", "WRITE_TIMEOUT"],
-          ["CANCELLED", "WRITE_CANCELLED"],
-        ] as const) {
-          const errProto = createLocalProtocolSandbox(root, {
-            writeFileCreatesParentDirectories: true,
-            writeError: new SandboxRuntimeError(code, code),
-          });
-          await expect(
-            fixture("write", errProto.sandbox).execute(
-              `call_${code}`,
-              { path: join(root, "any/child.txt"), content: "x" },
-              undefined,
-              () => undefined,
-            ),
-          ).rejects.toThrow(expected);
-          expect(errProto.requests).toEqual(["writeFile"]);
+          expect(proto.requests).toEqual(["command", "writeFile"]);
         }
       } finally {
         chmodSync(roDir, 0o755);
         rmSync(root, { recursive: true, force: true });
       }
     });
+
+    it("write 即使目标在工作区根下也重新检查父目录，根已被替换时禁止写入", async () => {
+      const command = vi.fn(async () => ({ exitCode: 1, stdout: "", stderr: "" }));
+      const writeFile = vi.fn();
+      await expect(
+        fixture("write", { command, writeFile } as unknown as SandboxHandle).execute(
+          "write_root",
+          { path: "/workspace/out.txt", content: "x" },
+          undefined,
+          () => undefined,
+        ),
+      ).rejects.toThrow("WRITE_PARENT_FAILED");
+      expect(command).toHaveBeenCalledWith("mkdir -p -- '/workspace'", expect.anything());
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
+    it.each(["UPSTREAM", "UNKNOWN", "TIMEOUT", "CANCELLED"] as const)(
+      "write %s 后不探测也不重写",
+      async (code) => {
+        const command = vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
+        const writeFile = vi.fn().mockRejectedValue(new SandboxRuntimeError(code, code));
+        const expected =
+          code === "TIMEOUT" || code === "CANCELLED" ? `WRITE_${code}` : "WRITE_UNAVAILABLE";
+        await expect(
+          fixture("write", { command, writeFile } as unknown as SandboxHandle).execute(
+            "write_failed",
+            { path: "/workspace/out.txt", content: "x" },
+            undefined,
+            () => undefined,
+          ),
+        ).rejects.toThrow(expected);
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(writeFile).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it("read 对 <=4100 字节小文件与小图片只发 1 次请求，超界、BOM、非法 UTF-8 与特殊文件回退原路径", async () => {
       const root = mkdtempSync(join(tmpdir(), "hoox-read-proto-"));
@@ -1154,17 +1076,12 @@ describe("Sandbox 文件工具", () => {
 function createLocalProtocolSandbox(
   _root: string,
   options: {
-    readonly writeFileCreatesParentDirectories?: boolean;
-    readonly writeError?: SandboxRuntimeError;
     readonly onAfterCommand?: () => void;
   } = {},
 ) {
   const requests: Array<"command" | "readFile" | "writeFile"> = [];
   const sandbox: SandboxHandle = {
     id: "protocol-local-sandbox",
-    ...(options.writeFileCreatesParentDirectories === undefined
-      ? {}
-      : { writeFileCreatesParentDirectories: options.writeFileCreatesParentDirectories }),
     command: async (command, control) => {
       requests.push("command");
       if (control?.signal?.aborted) throw new SandboxRuntimeError("CANCELLED", "命令已取消");
@@ -1196,11 +1113,7 @@ function createLocalProtocolSandbox(
     writeFile: async (path, data, control) => {
       requests.push("writeFile");
       if (control?.signal?.aborted) throw new SandboxRuntimeError("CANCELLED", "写入已取消");
-      if (options.writeError !== undefined) throw options.writeError;
       try {
-        if (options.writeFileCreatesParentDirectories === true) {
-          mkdirSync(dirname(path), { recursive: true });
-        }
         writeFileSync(path, data);
       } catch {
         throw new SandboxRuntimeError("UPSTREAM", "写入失败");

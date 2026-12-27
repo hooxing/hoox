@@ -102,7 +102,6 @@ describe("Sandbox 稳定适配契约", () => {
       fakeSdk({ create: async () => sdkSandbox }),
     );
     const sandbox = await gateway.create({ templateId: "fake" });
-    expect(sandbox.writeFileCreatesParentDirectories).toBeUndefined();
     const abort = new AbortController();
     let settled = false;
     const writing = sandbox.writeFile("/tmp/late.txt", "late", { signal: abort.signal });

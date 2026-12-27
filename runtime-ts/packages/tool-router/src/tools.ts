@@ -605,47 +605,23 @@ function createWriteTool(
             "tool_execute",
             async () => {
               assertImmediateContinuation(authorization, signal);
-              const parentDir = posix.dirname(path);
-              if (preparedSandbox.writeFileCreatesParentDirectories === true) {
-                try {
-                  await preparedSandbox.writeFile(path, params.content, {
-                    ...signalControl(signal),
-                    timeoutMs: DEFAULT_TIMEOUT_MS,
-                  });
-                } catch (writeError) {
-                  // 写入失败后不重试写入；仅在收到非取消/超时错误时做只读祖先检查，
-                  // 保持父目录为文件、损坏符号链接或不可写目录的 WRITE_PARENT_FAILED 分类。
-                  if (
-                    await isParentDirectoryUnavailable(
-                      preparedSandbox,
-                      parentDir,
-                      writeError,
-                      signal,
-                    )
-                  ) {
-                    throw new FileToolUsageError("WRITE_PARENT_FAILED", "无法创建 Sandbox 父目录");
-                  }
-                  throw writeError;
-                }
-              } else {
-                const prepared = await preparedSandbox.command(
-                  `mkdir -p -- ${shellQuote(parentDir)}`,
-                  {
-                    ...signalControl(signal),
-                    timeoutMs: DEFAULT_TIMEOUT_MS,
-                  },
-                );
-                if (prepared.exitCode !== 0) {
-                  throw new FileToolUsageError("WRITE_PARENT_FAILED", "无法创建 Sandbox 父目录");
-                }
-                if (signal?.aborted) {
-                  throw new SandboxRuntimeError("CANCELLED", "文件写入已取消");
-                }
-                await preparedSandbox.writeFile(path, params.content, {
+              const prepared = await preparedSandbox.command(
+                `mkdir -p -- ${shellQuote(posix.dirname(path))}`,
+                {
                   ...signalControl(signal),
                   timeoutMs: DEFAULT_TIMEOUT_MS,
-                });
+                },
+              );
+              if (prepared.exitCode !== 0) {
+                throw new FileToolUsageError("WRITE_PARENT_FAILED", "无法创建 Sandbox 父目录");
               }
+              if (signal?.aborted) {
+                throw new SandboxRuntimeError("CANCELLED", "文件写入已取消");
+              }
+              await preparedSandbox.writeFile(path, params.content, {
+                ...signalControl(signal),
+                timeoutMs: DEFAULT_TIMEOUT_MS,
+              });
               const bytes = Buffer.byteLength(params.content, "utf8");
               return {
                 content: [
@@ -795,43 +771,6 @@ async function withSandboxFileMutation<T>(
   } finally {
     activePaths.delete(path);
   }
-}
-
-async function isParentDirectoryUnavailable(
-  sandbox: SandboxHandle,
-  parentDir: string,
-  writeError: unknown,
-  signal: AbortSignal | undefined,
-): Promise<boolean> {
-  if (parentDir === "/" || signal?.aborted) return false;
-  if (
-    !(writeError instanceof SandboxRuntimeError) ||
-    !["UPSTREAM", "INVALID_ARGUMENT", "NOT_FOUND"].includes(writeError.code)
-  ) {
-    return false;
-  }
-  try {
-    const probe = await sandbox.command(buildParentDirectoryCheckCommand(parentDir), {
-      ...signalControl(signal),
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-    });
-    return probe.exitCode === 2;
-  } catch {
-    return false;
-  }
-}
-
-function buildParentDirectoryCheckCommand(parentDir: string): string {
-  const quoted = shellQuote(parentDir);
-  return (
-    `p=${quoted}; ` +
-    `while [ "$p" != "/" ] && [ ! -e "$p" ] && [ ! -L "$p" ]; do ` +
-    `p="\${p%/*}"; [ -n "$p" ] || p="/"; ` +
-    `done; ` +
-    `if [ ! -d "$p" ]; then exit 2; fi; ` +
-    `if [ "$p" != ${quoted} ] && { [ ! -w "$p" ] || [ ! -x "$p" ]; }; then exit 2; fi; ` +
-    `exit 0`
-  );
 }
 
 /**

@@ -68,12 +68,6 @@ describe("E2B Sandbox Provider 适配", () => {
     });
     await sandbox.writeFile("/tmp/a.txt", new TextEncoder().encode("hello"));
     expect(await sandbox.readFile("/tmp/a.txt")).toBe("hello");
-    expect(sandbox.writeFileCreatesParentDirectories).toBe(true);
-    const connected = await new E2BSandboxGateway(
-      { apiKey: API_KEY },
-      fakeFacade({ connect: async () => sdkSandbox }),
-    ).connect("e2b-sandbox");
-    expect(connected.writeFileCreatesParentDirectories).toBe(true);
   });
 
   it("inspect 保留 running、paused 与 not_found 稳定状态", async () => {

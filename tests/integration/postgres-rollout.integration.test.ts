@@ -428,6 +428,11 @@ afterAll(async () => {
       environment: "test",
       targetVersion: 0,
     });
+    const rollback = await migrator.query(
+      `SELECT to_regclass('waiting_recovery_checkpoints')::text AS checkpoint_table,
+              (SELECT count(*)::text FROM runtime_schema_migrations) AS migration_count`,
+    );
+    expect(rollback.rows[0]).toEqual({ checkpoint_table: null, migration_count: "0" });
     await migrator.end();
   }
   if (schemaCreated) await admin.query(`DROP SCHEMA "${schema}" CASCADE`);
@@ -1257,6 +1262,25 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
     ).toBe("not_authorized");
     await withTenantTransaction(migrator, databaseContext, (client) =>
       client.query(
+        "UPDATE run_claims SET expires_at=clock_timestamp()-interval '1 second',released_at=clock_timestamp() WHERE tenant_id=$1 AND attempt_id=$2",
+        [scope.tenantId, scope.attemptId],
+      ),
+    );
+    await expect(
+      repository.append({
+        context,
+        idempotencyKey: `append-expired-fences-${unique}`,
+        entries: [draft("assistant")],
+      }),
+    ).resolves.toMatchObject({ outcome: "not_authorized" });
+    await withTenantTransaction(migrator, databaseContext, (client) =>
+      client.query(
+        "UPDATE run_claims SET released_at=NULL,expires_at=clock_timestamp()+interval '30 minutes' WHERE tenant_id=$1 AND attempt_id=$2",
+        [scope.tenantId, scope.attemptId],
+      ),
+    );
+    await withTenantTransaction(migrator, databaseContext, (client) =>
+      client.query(
         `UPDATE workspace_write_leases SET expires_at=clock_timestamp()+interval '30 minutes'
           WHERE tenant_id=$1 AND workspace_id=$2`,
         [scope.tenantId, workspaceId],
@@ -1337,6 +1361,55 @@ describe("Runtime Rollout PostgreSQL 事实源", () => {
         ),
       );
     }
+  });
+
+  it("等待检查点仅对本租户可见，后续追加保留正文摘要", async () => {
+    const checkpointId = `wait_${unique}`;
+    const waiting = await repository.append({
+      context,
+      idempotencyKey: `wait-entry-${unique}`,
+      entries: [{ kind: "waiting", body: { checkpointId } }],
+    });
+    if (waiting.outcome !== "created" || !waiting.value[0]) throw new Error("等待事件写入失败");
+    const sequence = waiting.value[0].sequence;
+    const previous = (await recovery()).checkpoint;
+    const written = await repository.writeCheckpoint({
+      context,
+      idempotencyKey: `wait-checkpoint-${unique}`,
+      checkpointId,
+      windowStartSequence: sequence,
+      throughSequence: sequence,
+      projection: { turns: [] },
+      replacementHistory: previous?.replacementHistory ?? [],
+    });
+    expect(written.outcome).toBe("created");
+    const inserted = await withTenantTransaction(runtime, databaseContext, (client) =>
+      client.query(
+        `INSERT INTO waiting_recovery_checkpoints(
+           tenant_id,checkpoint_id,attempt_id,attempt_generation,run_id,thread_id,workspace_id,root_run_id,workspace_head_state
+         ) VALUES($1,$2,$3,1,$4,$5,$6,$4,'empty')`,
+        [scope.tenantId, checkpointId, attemptId, scope.runId, scope.threadId, workspaceId],
+      ),
+    );
+    expect(inserted.rowCount).toBe(1);
+    const hidden = await withTenantTransaction(
+      runtime,
+      { tenantId: `foreign_${unique}`, userId: `foreign_user_${unique}` },
+      (client) =>
+        client.query("SELECT 1 FROM waiting_recovery_checkpoints WHERE checkpoint_id=$1", [
+          checkpointId,
+        ]),
+    );
+    expect(hidden.rowCount).toBe(0);
+    const appended = await repository.append({
+      context,
+      idempotencyKey: `wait-append-${unique}`,
+      entries: [draft("assistant")],
+    });
+    expect(appended.outcome).toBe("created");
+    const restored = await recovery();
+    expect(restored.tail).toHaveLength(1);
+    expect(restored.tail[0]?.bodyDigest).toBe(digestCanonical(restored.tail[0]?.body));
   });
 
   it("RLS 与 Runtime ACL 拒绝跨租户读取及事实 UPDATE/DELETE/TRUNCATE", async () => {

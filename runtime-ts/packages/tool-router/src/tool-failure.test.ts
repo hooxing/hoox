@@ -9,7 +9,7 @@ import {
 
 const unknownFailure = {
   code: "TOOL_FAILED",
-  message: "工具调用失败，请根据任务状态检查后再决定是否重试",
+  message: "工具调用失败",
 };
 const encodedError = (code: string) =>
   new Error(
@@ -77,7 +77,7 @@ describe("工具失败安全投影", () => {
     const error = encodedError("DELIVERY_SANDBOX_UNAVAILABLE");
     expect(projectToolFailure(error, "deliver_file")).toEqual({
       code: "DELIVERY_SANDBOX_UNAVAILABLE",
-      message: "无法连接本次运行的沙箱，请检查运行状态后重新运行",
+      message: "无法连接本次运行的沙箱",
     });
     expect(projectToolFailure(error, "exec_command")).toEqual(unknownFailure);
     expect(projectToolFailure(encodedError("INTERNAL_STORAGE_SECRET"), "deliver_file")).toEqual(
@@ -101,7 +101,7 @@ describe("工具失败安全投影", () => {
   it("参数无效的 PTC 错误使用固定提示", () => {
     expect(projectToolFailure(encodedError("PTC_TOOL_INVALID_ARGUMENTS"))).toEqual({
       code: "PTC_TOOL_INVALID_ARGUMENTS",
-      message: "PTC 工具参数无效，请检查参数",
+      message: "PTC 工具参数无效",
     });
   });
 
@@ -209,12 +209,12 @@ describe("工具失败安全投影", () => {
     const error = new PtcToolCallError("exec_command", failure);
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe("PtcToolCallError");
-    expect(error.message).toBe("命令执行超时，请检查任务状态");
+    expect(error.message).toBe("命令执行超时");
     expect(error.toolName).toBe("exec_command");
     expect(error.failure).toEqual({ code: "EXEC_TIMEOUT", message: error.message });
     expect(Object.isFrozen(error.failure)).toBe(true);
     failure.message = "宿主诊断占位";
-    expect(error.failure.message).toBe("命令执行超时，请检查任务状态");
+    expect(error.failure.message).toBe("命令执行超时");
     expect(JSON.stringify(error)).not.toContain("宿主诊断占位");
   });
   it("构造器不读取输入 message/getter/toJSON，仅规范化自有 code 数据字段", () => {
@@ -231,9 +231,9 @@ describe("工具失败安全投影", () => {
     const error = new PtcToolCallError("fail", failure);
     expect(readPtcToolCallError(error)).toEqual({
       toolName: "fail",
-      failure: { code: "EXEC_TIMEOUT", message: "命令执行超时，请检查任务状态" },
+      failure: { code: "EXEC_TIMEOUT", message: "命令执行超时" },
     });
-    expect(error.message).toBe("命令执行超时，请检查任务状态");
+    expect(error.message).toBe("命令执行超时");
     const inherited: ToolFailure = Object.create(null, {
       message: { get: hook },
     });
@@ -298,7 +298,7 @@ describe("工具失败安全投影", () => {
     const error = new HostileSubclass("fail", { code: "EXEC_TIMEOUT", message: "宿主诊断占位" });
     const expected = {
       toolName: "fail",
-      failure: { code: "EXEC_TIMEOUT", message: "命令执行超时，请检查任务状态" },
+      failure: { code: "EXEC_TIMEOUT", message: "命令执行超时" },
     };
     const registered = readPtcToolCallError(error);
     expect(registered).toEqual(expected);

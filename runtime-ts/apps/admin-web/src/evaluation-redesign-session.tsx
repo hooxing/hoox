@@ -7,6 +7,7 @@ import type {
 } from "@hoox/protocol";
 import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { displayError } from "./admin-error-message.js";
 import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -29,6 +30,28 @@ export const evaluationRedesignReauthorize = {
 
 export function isAuthDenied(error: unknown): boolean {
   return error instanceof AdminApiError && (error.status === 401 || error.status === 403);
+}
+
+export function preflightErrorTitle(
+  error: unknown,
+  suite: EvaluationSuiteDetail | undefined,
+  t: AdminTranslate,
+) {
+  const message = displayError(error, t);
+  return suite ? t("suitePreflightErrorTitle", suite.name, message) : message;
+}
+
+export function canEditReviewerForError(
+  error: unknown,
+  suite: EvaluationSuiteDetail | undefined,
+): suite is Extract<EvaluationSuiteDetail, { readonly contentAccess: true }> {
+  return (
+    error instanceof AdminApiError &&
+    error.code?.startsWith("REVIEWER_") === true &&
+    suite?.contentAccess === true &&
+    suite.permissions.canWrite &&
+    suite.status === "active"
+  );
 }
 
 export function isContentVersionConflict(error: unknown): error is EvaluationRedesignApiError & {

@@ -229,11 +229,23 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
         paddingRight: style.paddingRight,
       };
     };
-    const [templateStyle, browserStyle] = await Promise.all([
-      templateInput.evaluate(readInputStyle),
-      browserInput.evaluate(readInputStyle),
-    ]);
-    expect(browserStyle).toEqual(templateStyle);
+    // 等待主题切换后的边框/背景 140ms CSS 过渡收敛，再比较两者的计算样式。
+    const waitAnimations = async (el: HTMLInputElement) => {
+      await Promise.all(
+        el.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+      );
+    };
+    await expect(async () => {
+      await Promise.all([
+        templateInput.evaluate(waitAnimations),
+        browserInput.evaluate(waitAnimations),
+      ]);
+      const [templateStyle, browserStyle] = await Promise.all([
+        templateInput.evaluate(readInputStyle),
+        browserInput.evaluate(readInputStyle),
+      ]);
+      expect(browserStyle).toEqual(templateStyle);
+    }).toPass();
 
     // 验证键盘聚焦态（:focus-visible）与同表单输入框一致（等待 border-color 140ms 过渡收敛）。
     const focusBorderColor = await templateInput.evaluate((el) => {

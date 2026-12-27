@@ -23,7 +23,6 @@ import {
 } from "@hoox/admin-control";
 import {
   discoverProviderModels,
-  formatProtocolHttpStatus,
   formatProtocolTransportError,
   ModelProtocolProbeError,
   probeModelProvider,
@@ -521,9 +520,7 @@ export function createProviderProbes(
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
-        throw new ProviderProbeError(
-          `记忆连接测试失败：${formatProtocolHttpStatus(response.status)}`,
-        );
+        throw new ProviderProbeError(`记忆连接测试失败：HTTP ${response.status}`);
       }
       await response.body?.cancel();
     },

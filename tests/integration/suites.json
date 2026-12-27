@@ -182,9 +182,6 @@
       "files": [
         {
           "file": "postgres-ptc-rollout.integration.test.ts"
-        },
-        {
-          "file": "postgres-waiting-recovery.integration.test.ts"
         }
       ]
     },

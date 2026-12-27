@@ -18,7 +18,6 @@ export { PgBackedSandboxSessionRegistry, PgExecutionPersistence } from "../pg-ru
 export type { PgRunWorkerStateOptions } from "../pg-run-worker-state.js";
 export * from "../pg-runtime-rollout.js";
 export { PgScheduledTaskDueConsumer, PgScheduledTaskRepository } from "../pg-scheduled-tasks.js";
-export * from "../pg-waiting-recovery.js";
 export * from "../pg-worker-tenant-assignment.js";
 export * from "../pg-workspace-candidate.js";
 export * from "../pg-workspace-manifest.js";

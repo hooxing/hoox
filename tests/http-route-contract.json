@@ -386,6 +386,16 @@
         "Admin POST /v1/admin/control/integrations/:tenantId/webhooks/:webhookId/disable",
         "Admin DELETE /v1/admin/control/integrations/:tenantId/webhooks/:webhookId"
       ]
+    },
+    "runtime-ts/apps/admin-control-api/src/external-tool-routes.test.ts": {
+      "HTTP 管理入口拒绝命令行令牌，不转发密钥、样例或发布请求；目录接口按来源区分 CLI": [
+        "Admin GET /v1/admin/control/external-tools/http",
+        "Admin POST /v1/admin/control/external-tools/http-drafts",
+        "Admin PUT /v1/admin/control/external-tools/http-drafts/:draftId",
+        "Admin PUT /v1/admin/control/external-tools/http-drafts/:draftId/credential",
+        "Admin POST /v1/admin/control/external-tools/http-drafts/:draftId/test",
+        "Admin POST /v1/admin/control/external-tools/http-drafts/:draftId/publish"
+      ]
     }
   },
   "exceptions": {}

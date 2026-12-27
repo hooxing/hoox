@@ -157,6 +157,7 @@ export class ManifestWorkspaceRuntime implements WorkspaceRuntimePort {
       "workspace_file_write",
       [
         "inspectRegularFile",
+        "inspectAndReadRegularFile",
         "removeFile",
         "removeDirectory",
         "removeUnexpectedDirectory",

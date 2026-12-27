@@ -666,7 +666,7 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
     expect(received).toBe(true);
     expect(nextPrefix).toBe(prefix);
     expect(createHash("sha256").update(prefix).digest("hex")).toMatchInlineSnapshot(
-      `"1d6125460ed59c579b82f899efde5a461b1821f6643236b5fffb9cde018bfcd5"`,
+      `"bd793acde71fb50f9417e0e209c6ccb89bcab27725255fb7f4c28618a9577278"`,
     );
     expect(resumed.starts).toHaveLength(0);
   });

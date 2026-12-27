@@ -279,9 +279,7 @@ export class PgResourceFilesystemCatalog
                      AND source_run.thread_id=directory.thread_id
                      AND source_run.origin IN ('normal','api')
                 )
-                AND directory.naming_state IN ('ready','fallback')
-                AND directory.file_count > 0
-                AND directory.last_file_at >= clock_timestamp() - interval '6 months'
+                AND ${recentDirectory}
               ORDER BY directory.directory_timestamp DESC,directory.thread_id`,
             [input.tenantId],
           );
@@ -291,6 +289,35 @@ export class PgResourceFilesystemCatalog
       );
     } catch (error) {
       throw mapPersistenceError(error, "列出历史目录");
+    }
+  }
+
+  async listRecentFiles(
+    input: Parameters<HistoryFilesystemCatalog["listRecentDirectories"]>[0] & {
+      readonly threadIds?: readonly string[];
+    },
+  ): Promise<readonly HistoryFilesystemListEntry[] | undefined> {
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        input,
+        async (client) => {
+          if (!(await isHistoryTenant(client, input.tenantId))) return undefined;
+          // historyFileQuery 已限定线程来源，仍须排除逐线程检查中不可见的试用对话。
+          const result = await client.query<HistoryFileRow & { last_attached_epoch: number }>(
+            `${historyFileQuery}
+              WHERE entry.tenant_id=$1 AND NOT thread.is_playground AND ${recentDirectory}
+                ${input.threadIds === undefined ? "" : "AND entry.thread_id=ANY($2::text[])"}
+              ORDER BY directory.directory_timestamp DESC,directory.thread_id,
+                       entry.first_attached_at,entry.directory_entry_name`,
+            input.threadIds === undefined ? [input.tenantId] : [input.tenantId, input.threadIds],
+          );
+          return mapHistoryEntries(input.tenantId, result.rows);
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      throw mapPersistenceError(error, "列出近期历史文件");
     }
   }
 
@@ -576,14 +603,7 @@ export class PgResourceFilesystemCatalog
               ORDER BY entry.first_attached_at,entry.directory_entry_name`,
             [input.tenantId, input.threadId],
           );
-          return Object.freeze(
-            result.rows.map((row) =>
-              Object.freeze({
-                ...mapHistoryFile(input.tenantId, row),
-                lastAttachedAtEpochSeconds: row.last_attached_epoch,
-              }),
-            ),
-          );
+          return mapHistoryEntries(input.tenantId, result.rows);
         },
         { readOnly: true },
       );
@@ -661,6 +681,10 @@ const baseQuery = `SELECT ${resourceSelectColumns} ${resourceSources}`;
 
 // 云盘展示名跟随用户改名；directory_name 是 Agent 可见的文件路径，改名不能移动它。
 const historyTaskName = `CASE WHEN thread.title_source='user' THEN thread.title ELSE directory.directory_name END`;
+
+const recentDirectory = `directory.naming_state IN ('ready','fallback')
+                AND directory.file_count > 0
+                AND directory.last_file_at >= clock_timestamp() - interval '6 months'`;
 
 const historyFileQuery = `SELECT entry.thread_id,directory.directory_name,
                                  ${historyTaskName} AS task_name,
@@ -776,6 +800,20 @@ function mapHistoryLibraryFile(rawTenantId: string, row: HistoryFileRow): Histor
     taskName: row.task_name,
     attachedAt: pgTimestamp(row.last_attached_at),
   });
+}
+
+function mapHistoryEntries(
+  rawTenantId: string,
+  rows: readonly (HistoryFileRow & { last_attached_epoch: number })[],
+) {
+  return Object.freeze(
+    rows.map((row) =>
+      Object.freeze({
+        ...mapHistoryFile(rawTenantId, row),
+        lastAttachedAtEpochSeconds: row.last_attached_epoch,
+      }),
+    ),
+  );
 }
 
 function mapHistoryFile(rawTenantId: string, row: HistoryFileRow): HistoryFilesystemFile {

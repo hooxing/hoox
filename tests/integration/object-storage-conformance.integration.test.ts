@@ -475,13 +475,9 @@ describe.skipIf(!configured)("对象存储兼容性（真实生产 S3 客户端�
         blobs,
         history: {
           listRecentDirectories: async () => [],
-          listThreadIds: async () => [],
-          resolveDirectory: async () => undefined,
-          listThreadFiles: async () => [],
-          resolveHistoryFile: async () => undefined,
-          resolveThreadFile: async () => undefined,
+          listRecentFiles: async () => [],
         },
-        skills: { listDirectory: async () => [], resolveFile: async () => undefined },
+        skills: { listSnapshotFiles: async () => [] },
         skillContents: { read: unusedPromotion },
       });
       await materializer.materialize({

@@ -1016,6 +1016,55 @@ describe("Skill Center PostgreSQL 安装与用户 RLS", () => {
     });
   });
 
+  it("批量快照与逐路径解析一致，精确版本撤销后不再可见", async () => {
+    const snapshot = await filesystem.listSnapshotFiles({
+      tenantId: scopeA.tenantId,
+      hiddenKeys: ["deploy"],
+    });
+    const expected: (typeof snapshot)[number][] = [];
+    const walk = async (segments: string[]): Promise<void> => {
+      const entries = await filesystem.listDirectory({ tenantId: scopeA.tenantId, segments });
+      for (const entry of entries ?? []) {
+        const next = [...segments, entry.name];
+        if (entry.kind === "directory") await walk(next);
+        else {
+          const file = await filesystem.resolveFile({ tenantId: scopeA.tenantId, segments: next });
+          if (!file) throw new Error("缺少已列入目录的 Skill 文件");
+          expected.push({ segments: next, file });
+        }
+      }
+    };
+    await walk(["code-review"]);
+    await walk(["csv-to-pdf"]);
+    expect(snapshot).toEqual(expected);
+    const pinned = await filesystem.listSnapshotFiles({
+      tenantId: scopeA.tenantId,
+      packages: [
+        ["code-review", "0.9.0"],
+        ["deploy", "1.0.0"],
+      ],
+    });
+    expect(pinned.map(({ segments }) => segments.join("/"))).toEqual([
+      "code-review/0.9.0/SKILL.md",
+      "deploy/1.0.0/SKILL.md",
+    ]);
+    await migrator.query(
+      "UPDATE skill_versions SET status='revoked' WHERE skill_id='skill_review' AND version='0.9.0'",
+    );
+    try {
+      await expect(
+        filesystem.listSnapshotFiles({
+          tenantId: scopeA.tenantId,
+          packages: [["code-review", "0.9.0"]],
+        }),
+      ).resolves.toEqual([]);
+    } finally {
+      await migrator.query(
+        "UPDATE skill_versions SET status='available' WHERE skill_id='skill_review' AND version='0.9.0'",
+      );
+    }
+  });
+
   it("受信发布者可导入目录，而 Runtime 只能在认证用户上下文读取", async () => {
     const page = await repository.listCatalog({
       context: scopeA,

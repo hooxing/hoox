@@ -96,14 +96,10 @@ async function harness() {
     resources: { list: async () => [], resolve: async () => undefined },
     history: {
       listRecentDirectories: async () => [],
-      resolveDirectory: async () => undefined,
-      listThreadIds: async () => [],
-      listThreadFiles: async () => [],
-      resolveHistoryFile: async () => undefined,
-      resolveThreadFile: async () => undefined,
+      listRecentFiles: async () => [],
     },
     blobs: { getBytes } as unknown as BlobStore,
-    skills: { listDirectory: async () => [], resolveFile: async () => undefined },
+    skills: { listSnapshotFiles: async () => [] },
     skillContents: { read: async () => new Uint8Array() },
   });
   const sandbox = {
@@ -439,6 +435,8 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
 
   it("冷建合并命令展开期间撤权，交付前修复已准备的视图", async () => {
     const h = await harness();
+    const extra = h.fixture("extra", "混合包.bin", Buffer.alloc(96 * 1024, 42));
+    h.select([h.first, h.second, h.empty, extra]);
     const command = h.sandbox.command.getMockImplementation();
     if (!command) throw new Error("测试传输缺少命令接口");
     h.sandbox.command.mockImplementation(async (cmd, control) => {
@@ -450,6 +448,7 @@ describe.skipIf(process.platform !== "linux")("ResourceFS guest 端到端物化"
     expect(h.sandbox.writeFile).toHaveBeenCalledTimes(1);
     expect(await readdir(join(h.root, "thread-files"))).toEqual(["副本.txt"]);
     await expect(lstat(h.root + h.first.path)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(h.root + extra.path)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("上传前拒绝路径穿越和文件占据父目录", async () => {

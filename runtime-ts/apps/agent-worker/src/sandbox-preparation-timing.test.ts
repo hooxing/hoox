@@ -76,34 +76,24 @@ function createMaterializerFixture(options: { readonly uploadError?: Error } = {
       },
       history: {
         listRecentDirectories: async () => [],
-        listThreadIds: async () => [],
-        resolveDirectory: async () => undefined,
-        listThreadFiles: async () => [],
-        resolveHistoryFile: async () => undefined,
-        resolveThreadFile: async () => undefined,
+        listRecentFiles: async () => [],
       },
       blobs: {
         getBytes: async () => attachmentBytes,
       } as never,
       skills: {
-        listDirectory: async ({ segments }) =>
-          segments.join("/") === `${SENSITIVE_CANARIES.secretSkillName}/1.0.0`
-            ? [
-                {
-                  kind: "file" as const,
-                  name: "SKILL.md",
+        listSnapshotFiles: async (input) =>
+          "packages" in input
+            ? input.packages.map((root) => ({
+                segments: [...root, "SKILL.md"],
+                file: {
+                  source: { kind: "inline" as const, body: skillBytes },
                   mediaType: "text/markdown",
-                  sizeBytes: skillBytes.byteLength,
                   contentDigest: sha256(skillBytes),
+                  sizeBytes: skillBytes.byteLength,
                 },
-              ]
+              }))
             : [],
-        resolveFile: async () => ({
-          source: { kind: "inline" as const, body: skillBytes },
-          mediaType: "text/markdown",
-          contentDigest: sha256(skillBytes),
-          sizeBytes: skillBytes.byteLength,
-        }),
       },
       skillContents: {
         read: async () => skillBytes,

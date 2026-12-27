@@ -31,7 +31,7 @@ const byteProtocols = [
   "benchmark/real-model.mjs:requestDigests:capability",
   "benchmark/real-model.mjs:requestDigests:prefix",
   // 文件、轨迹 Blob、固定 Tool Receipt 的摘要验证实际持久化字节。
-  "runtime-ts/packages/persistence/src/pg-skill-filesystem.ts:readMarketMetadata:digest",
+  "runtime-ts/packages/persistence/src/pg-skill-filesystem.ts:marketMetadata:digest",
   "runtime-ts/packages/persistence/src/run-trajectory-store.ts:persist:sha256",
   "runtime-ts/packages/persistence/src/thread-context.ts:persist:sha256",
   "runtime-ts/packages/pi-adapter/src/rollout-recovery.ts:recoverToolObservation:receiptSha256",

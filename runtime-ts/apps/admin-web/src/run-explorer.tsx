@@ -2235,54 +2235,60 @@ export function RunExplorerDetail({
           </dl>
         )}
 
-        {extractedError && (
-          <section className="run-error-summary-card" role="alert" aria-label={t("errorSummary")}>
-            <div className="run-error-summary-copy">
-              <div className="run-error-summary-head">
-                <strong>
-                  {run?.status === "failed" ? t("runExecutionError") : t("executionError")}
-                </strong>
-                {extractedError.code && (
-                  <>
-                    <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => copyText(extractedError.code ?? "")}
-                    >
-                      {t("copyErrorCode")}
-                    </button>
-                  </>
+        {run?.status === "cancelled" ? (
+          <p className="boundary-note" role="status">
+            {t("runStoppedNotice")}
+          </p>
+        ) : (
+          extractedError && (
+            <section className="run-error-summary-card" role="alert" aria-label={t("errorSummary")}>
+              <div className="run-error-summary-copy">
+                <div className="run-error-summary-head">
+                  <strong>
+                    {run?.status === "failed" ? t("runExecutionError") : t("executionError")}
+                  </strong>
+                  {extractedError.code && (
+                    <>
+                      <code className="run-error-code-pill eval-mono">{extractedError.code}</code>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => copyText(extractedError.code ?? "")}
+                      >
+                        {t("copyErrorCode")}
+                      </button>
+                    </>
+                  )}
+                </div>
+                <div className="run-error-summary-message">
+                  {extractedError.code === undefined && t !== zh
+                    ? t("trajectoryUnknownError")
+                    : operationDetail(extractedError.message, extractedError.code, t)}
+                </div>
+                {modelFailure !== undefined && (
+                  <div className="run-error-summary-message">{modelFailure}</div>
+                )}
+                {extractedError.location && (
+                  <div className="run-error-summary-loc">{extractedError.location}</div>
                 )}
               </div>
-              <div className="run-error-summary-message">
-                {extractedError.code === undefined && t !== zh
-                  ? t("trajectoryUnknownError")
-                  : operationDetail(extractedError.message, extractedError.code, t)}
-              </div>
-              {modelFailure !== undefined && (
-                <div className="run-error-summary-message">{modelFailure}</div>
+              {extractedError.trajectoryRecordId && (
+                <button
+                  type="button"
+                  className="quiet-button run-jump-error-btn"
+                  onClick={() => {
+                    focusSeqRef.current += 1;
+                    setFocusRecordRequest({
+                      recordId: extractedError.trajectoryRecordId ?? "",
+                      seq: focusSeqRef.current,
+                    });
+                  }}
+                >
+                  {t("jumpToTraceError")}
+                </button>
               )}
-              {extractedError.location && (
-                <div className="run-error-summary-loc">{extractedError.location}</div>
-              )}
-            </div>
-            {extractedError.trajectoryRecordId && (
-              <button
-                type="button"
-                className="quiet-button run-jump-error-btn"
-                onClick={() => {
-                  focusSeqRef.current += 1;
-                  setFocusRecordRequest({
-                    recordId: extractedError.trajectoryRecordId ?? "",
-                    seq: focusSeqRef.current,
-                  });
-                }}
-              >
-                {t("jumpToTraceError")}
-              </button>
-            )}
-          </section>
+            </section>
+          )
         )}
 
         {!live && run && ["queued", "running", "waiting"].includes(run.status) && (

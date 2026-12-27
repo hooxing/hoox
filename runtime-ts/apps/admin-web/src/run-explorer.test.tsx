@@ -1103,6 +1103,38 @@ describe("运行详情", () => {
     expect(legacy.textContent).not.toContain("模型调用失败");
   });
 
+  it("已停止运行用中性提示替代红色错误卡片且保留原始轨迹，真实故障保持红色错误卡片", async () => {
+    const cancelledDetail: RunDetailDto = {
+      ...detail(true),
+      run: {
+        ...detail(true).run,
+        status: "cancelled",
+        attempts: detail(true).run.attempts.map((attempt) => ({
+          ...attempt,
+          status: "cancelled",
+        })),
+      },
+    };
+    const api = apiFixture(true);
+    api.getRun.mockResolvedValue(cancelledDetail);
+
+    const zhHost = render(
+      <RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" onBack={vi.fn()} />,
+    );
+    await settle();
+    expect(zhHost.querySelector(".run-error-summary-card")).toBeNull();
+    expect(zhHost.textContent).toContain("这次运行已停止");
+
+    const enHost = render(
+      <UiLocaleProvider initialLocale="en">
+        <RunExplorerDetail api={api} tenantId="tenant_a" runId="run_1" onBack={vi.fn()} />
+      </UiLocaleProvider>,
+    );
+    await settle();
+    expect(enHost.querySelector(".run-error-summary-card")).toBeNull();
+    expect(enHost.textContent).toContain("This run was stopped.");
+  });
+
   it("运行记录列表加载中显示加载状态，不显示「已显示 0 条记录」或空状态", async () => {
     let resolveRuns!: (value: Awaited<ReturnType<RunExplorerApiContract["listRuns"]>>) => void;
     const pendingRuns = new Promise<Awaited<ReturnType<RunExplorerApiContract["listRuns"]>>>(

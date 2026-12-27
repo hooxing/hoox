@@ -770,6 +770,67 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(onLaunched).toHaveBeenCalledWith("suite_refund", ["batch_current"]);
   });
 
+  it("预检失败带评测集名称、禁用发起按钮，且评审错误仅在有写权限时显示「去评审设置」入口", async () => {
+    const onOpenSuite = vi.fn();
+    const reviewerErr = new EvaluationRedesignApiError(
+      "评审模型供应商尚未发布。",
+      400,
+      false,
+      "REVIEWER_UNPUBLISHED",
+    );
+    const api = createRedesignApiFixture({
+      previewBatch: vi.fn(async () => {
+        throw reviewerErr;
+      }),
+    });
+    const agents = createAgentFixture();
+
+    // 独立发起页（repeats=1）：预检失败时禁用发起，带评测集名称，有写权限显示「去评审设置」
+    const launchRoot = render(
+      <MemoryRouter>
+        <EvaluationLaunchPage
+          api={api}
+          agents={agents}
+          initialSuiteId="suite_refund"
+          initialTarget={{ definitionId: "agent_refund", revisionId: "rev_draft" }}
+          onBack={vi.fn()}
+          onLaunched={vi.fn()}
+          onOpenSuite={onOpenSuite}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    expect(launchRoot.textContent).toContain("退款回归：评审模型供应商尚未发布。");
+    expect(button(launchRoot, "发起评测运行（1 个目标）").disabled).toBe(true);
+    act(() => button(launchRoot, "去评审设置").click());
+    expect(onOpenSuite).toHaveBeenCalledWith("suite_refund");
+
+    // 就地发起页：无写权限时隐藏「去评审设置」，但仍禁用发起并显示评测集名称
+    const readonlyApi = createRedesignApiFixture({
+      getSuite: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.suiteVisible.data,
+        permissions: { canWrite: false, canExport: false, canLaunch: true },
+      })),
+      previewBatch: vi.fn(async () => {
+        throw reviewerErr;
+      }),
+    });
+    const inlineRoot = render(
+      <AgentDefinitionsPage
+        api={agents}
+        evaluationRedesignApi={readonlyApi}
+        destination={{ kind: "detail", id: "agent_refund", initialTab: "evaluations" }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+        onOpenSuite={onOpenSuite}
+      />,
+    );
+    await settle();
+    expect(inlineRoot.textContent).toContain("退款回归：评审模型供应商尚未发布。");
+    expect(inlineRoot.textContent).not.toContain("去评审设置");
+    expect(button(inlineRoot, "发起评测").disabled).toBe(true);
+  });
+
   it.each(["令牌切换", "同令牌降权", "离开发起页"])(
     "独立发起在途时%s，迟到响应不能导航或保留批次 ID",
     async (change) => {

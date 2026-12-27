@@ -8014,6 +8014,87 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     }
     expect(counts["tencent-ags"]).toBeGreaterThan(5);
     expect(counts.cube).toBeGreaterThan(counts["tencent-ags"] ?? 0);
+
+    // 阿里云独立供应商：同地域可复用密文、换地域拒绝复用、跨供应商拒绝复用，旧绑定不受新路由影响。
+    const aliyunConfig = {
+      ...configuration,
+      providerKey: "aliyun" as const,
+      displayName: "阿里云北京",
+      endpoint: "cn-beijing.sandbox.aliyuncs.com",
+    };
+    const aliyunRev1 = await control.saveProfile(admin.user.id, {
+      expectedGeneration: 10,
+      configuration: aliyunConfig,
+      apiKey: "aliyun-beijing-placeholder-key",
+    });
+    await control.probeProfile(admin.user.id, "aliyun", aliyunRev1.revision, async (value, key) => {
+      expect(value.endpoint).toBe("cn-beijing.sandbox.aliyuncs.com");
+      expect(key).toBe("aliyun-beijing-placeholder-key");
+    });
+    await control.publishRouting(admin.user.id, {
+      expectedGeneration: 12,
+      configuration: {
+        mode: "single",
+        targets: [{ providerKey: "aliyun", profileRevision: aliyunRev1.revision, weight: 1 }],
+      },
+    });
+    const boundAliyun = await resolver.bind({
+      tenantId: admin.tenant.id,
+      registryId: "aliyun-beijing-registry",
+    });
+    expect(boundAliyun?.configuration.providerKey).toBe("aliyun");
+    expect(boundAliyun?.configuration.endpoint).toBe("cn-beijing.sandbox.aliyuncs.com");
+    expect(boundAliyun?.apiKey).toBe("aliyun-beijing-placeholder-key");
+
+    const aliyunRev2 = await control.saveProfile(admin.user.id, {
+      expectedGeneration: 13,
+      configuration: {
+        ...aliyunConfig,
+        policy: { ...aliyunConfig.policy, templateId: "test-template-v2" },
+      },
+      reuseCredentialFromRevision: aliyunRev1.revision,
+    });
+    expect(aliyunRev2.revision).toBe(2);
+    await expect(
+      control.saveProfile(admin.user.id, {
+        expectedGeneration: 14,
+        configuration: { ...aliyunConfig, endpoint: "cn-shanghai.sandbox.aliyuncs.com" },
+        reuseCredentialFromRevision: aliyunRev2.revision,
+      }),
+    ).rejects.toThrow("更换地域或账号时，请重新填写 API Key");
+    await expect(
+      control.saveProfile(admin.user.id, {
+        expectedGeneration: 14,
+        configuration: aliyunConfig,
+        reuseCredentialFromRevision: 99,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const aliyunRev3 = await control.saveProfile(admin.user.id, {
+      expectedGeneration: 14,
+      configuration: { ...aliyunConfig, endpoint: "cn-shanghai.sandbox.aliyuncs.com" },
+      apiKey: "aliyun-shanghai-placeholder-key",
+    });
+    await control.probeProfile(admin.user.id, "aliyun", aliyunRev3.revision, async () => undefined);
+    await control.publishRouting(admin.user.id, {
+      expectedGeneration: 16,
+      configuration: {
+        mode: "single",
+        targets: [{ providerKey: "aliyun", profileRevision: aliyunRev3.revision, weight: 1 }],
+      },
+    });
+    expect(
+      (
+        await restarted.resolve({
+          tenantId: admin.tenant.id,
+          registryId: "aliyun-beijing-registry",
+        })
+      )?.configuration.endpoint,
+    ).toBe("cn-beijing.sandbox.aliyuncs.com");
+    expect(
+      (await resolver.bind({ tenantId: admin.tenant.id, registryId: "aliyun-shanghai-registry" }))
+        ?.configuration.endpoint,
+    ).toBe("cn-shanghai.sandbox.aliyuncs.com");
+
     await migratorPool.query(`
       DELETE FROM sandbox_configuration_bindings;
       DELETE FROM sandbox_control_audits;
@@ -8028,6 +8109,59 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       viewer.user.id,
     ]);
   }, 120000);
+
+  it("0120 迁移在存在阿里云数据时拒绝回滚，且清理后可正常回退", async () => {
+    const target = await createIsolatedMigrationTarget("aliyun_0120_down_guard");
+    try {
+      await migrateUp(target.pool, target.context);
+      await asTenant(target.pool, "tenant_aliyun_mig", "usr_aliyun_mig", (client) =>
+        client.query(
+          `INSERT INTO app_users(id,created_at) VALUES('usr_aliyun_mig',clock_timestamp())`,
+        ),
+      );
+      await target.pool.query(
+        `INSERT INTO sandbox_provider_profiles(provider_key,revision,configuration,credential,created_by)
+         VALUES('aliyun',1,$1::jsonb,NULL,'usr_aliyun_mig')`,
+        [
+          JSON.stringify({
+            providerKey: "aliyun",
+            displayName: "阿里云",
+            endpoint: "cn-beijing.sandbox.aliyuncs.com",
+            credentialConfigured: false,
+            policy: {
+              templateId: "template-mig",
+              sessionTtlSeconds: 300,
+              operationTimeoutMs: 30000,
+              lifecycleTimeoutMs: 60000,
+              pausedRetentionSeconds: 600,
+              idleAction: "pause",
+            },
+          }),
+        ],
+      );
+      await expect(
+        migrateDown(target.pool, {
+          ...target.context,
+          allowDestructive: true,
+          environment: "test",
+          targetVersion: 119,
+        }),
+      ).rejects.toBeDefined();
+      const remaining = await target.pool.query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM sandbox_provider_profiles WHERE provider_key='aliyun'",
+      );
+      expect(remaining.rows[0]?.count).toBe("1");
+      await target.pool.query("DELETE FROM sandbox_provider_profiles WHERE provider_key='aliyun'");
+      await migrateDown(target.pool, {
+        ...target.context,
+        allowDestructive: true,
+        environment: "test",
+        targetVersion: 119,
+      });
+    } finally {
+      await target.close();
+    }
+  });
 
   it("后台聚合策略支持回滚重建和导入后的角色重绑定", async () => {
     const target = await createIsolatedMigrationTarget("admin_projection");

@@ -13,6 +13,7 @@ import {
   type PiSessionController,
 } from "@hoox/pi-adapter";
 import {
+  AliyunSandboxGateway,
   CubeSandboxGateway,
   E2BSandboxGateway,
   type SandboxGateway,
@@ -20,6 +21,7 @@ import {
   TencentAgsSandboxGateway,
 } from "@hoox/sandbox";
 import {
+  aliyunSmokeConfigFromEnv,
   cubeSmokeConfigFromEnv,
   e2bConfigFromEnv,
   tencentAgsSmokeConfigFromEnv,
@@ -34,20 +36,38 @@ import {
   type RunSkillSnapshot,
 } from "@hoox/skill";
 
+import { browserSmokeResultMatches } from "./browser-smoke-result.js";
+
+const useAliyun = process.argv.includes("--aliyun");
 const useE2B = process.argv.includes("--e2b");
 const useTencentAgs = process.argv.includes("--tencent-ags");
 const allowDefaultTemplate = process.argv.includes("--allow-default-template");
-if (!useE2B && !useTencentAgs && process.env.REAL_PI_BROWSER_SMOKE !== "1") {
+if (!useAliyun && !useE2B && !useTencentAgs && process.env.REAL_PI_BROWSER_SMOKE !== "1") {
   throw new Error(
-    "真实浏览器端到端冒烟默认关闭；请传入 --e2b / --tencent-ags 或设置 REAL_PI_BROWSER_SMOKE=1",
+    "真实浏览器端到端冒烟默认关闭；请传入 --e2b / --tencent-ags / --aliyun 或设置 REAL_PI_BROWSER_SMOKE=1",
   );
 }
 
-const providerName = useTencentAgs ? "Tencent AGS" : useE2B ? "E2B" : "CubeSandbox";
+const providerName = useAliyun
+  ? "Alibaba Cloud Agent Sandbox"
+  : useTencentAgs
+    ? "Tencent AGS"
+    : useE2B
+      ? "E2B"
+      : "CubeSandbox";
 let gateway: SandboxGateway;
 let templateId: string;
 
-if (useTencentAgs) {
+if (useAliyun) {
+  const config = aliyunSmokeConfigFromEnv(process.env);
+  const chosen = config.browserTemplateId ?? (allowDefaultTemplate ? config.templateId : undefined);
+  assert(
+    chosen !== undefined,
+    "缺少 ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID（如需验证默认模板请加 --allow-default-template）",
+  );
+  gateway = new AliyunSandboxGateway({ ...config, defaultOperationTimeoutMs: 90_000 });
+  templateId = chosen;
+} else if (useTencentAgs) {
   const config = tencentAgsSmokeConfigFromEnv(process.env);
   const chosen = config.browserTemplateId ?? (allowDefaultTemplate ? config.templateId : undefined);
   assert(
@@ -219,9 +239,9 @@ echo "BROWSER_WORKFLOW_OK"
 `;
 
 try {
-  console.log(`[1/6] 创建真实 ${providerName} 浏览器沙箱（模板：${templateId}）`);
+  console.log(`[1/6] 创建真实 ${providerName} 浏览器沙箱`);
   sandbox = await gateway.create({ templateId, ttlSeconds: 240 });
-  if (useE2B || useTencentAgs) {
+  if (useAliyun || useE2B || useTencentAgs) {
     const preparation = await sandbox.command(
       'set -eu\n[ ! -L /workspace ]\nsudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /workspace\n[ -d /workspace ]\n[ ! -L /workspace ]',
     );
@@ -265,7 +285,7 @@ try {
     },
     (context) => {
       workflowPassed =
-        lastExecCommandStdoutContains(context, "RESULT_TEXT=DONE:hoox-ok") &&
+        lastExecCommandStdoutContains(context, browserSmokeResultMatches) &&
         lastExecCommandStdoutContains(context, "BROWSER_WORKFLOW_OK");
       return fauxAssistantMessage(fauxToolCall("read", { path: "/workspace/browser/smoke.png" }), {
         stopReason: "toolUse",
@@ -371,7 +391,10 @@ function lastToolResultContainsImage(
   return result.content.some((block) => block.type === "image" && block.mimeType === mimeType);
 }
 
-function lastExecCommandStdoutContains(context: Context, expected: string): boolean {
+function lastExecCommandStdoutContains(
+  context: Context,
+  expected: string | ((stdout: string) => boolean),
+): boolean {
   const result = context.messages.at(-1);
   if (result?.role !== "toolResult" || result.toolName !== "exec_command" || result.isError) {
     return false;
@@ -383,7 +406,7 @@ function lastExecCommandStdoutContains(context: Context, expected: string): bool
       return (
         parsed.exit_code === 0 &&
         typeof parsed.stdout === "string" &&
-        parsed.stdout.includes(expected)
+        (typeof expected === "string" ? parsed.stdout.includes(expected) : expected(parsed.stdout))
       );
     } catch {
       return false;

@@ -1,6 +1,12 @@
+import {
+  SandboxConfigurationValidationError,
+  validateAliyunSandboxDomain,
+  validateAliyunSandboxTtl,
+} from "@hoox/domain/aliyun-sandbox";
 import { createHash } from "node:crypto";
 
-export type ManagedSandboxProviderKey = "cube" | "e2b" | "tencent-ags";
+export { SandboxConfigurationValidationError };
+export type ManagedSandboxProviderKey = "cube" | "e2b" | "tencent-ags" | "aliyun";
 
 /** 启用沙箱浏览器能力时要求的最低容器/微虚拟机内存（2 GiB）。 */
 export const MIN_BROWSER_SANDBOX_MEMORY_MB = 2048;
@@ -8,6 +14,8 @@ export const MIN_BROWSER_SANDBOX_MEMORY_MB = 2048;
 export type SandboxBrowserProbeFailureCode =
   | "BROWSER_MEMORY_INSUFFICIENT"
   | "BROWSER_RUNTIME_UNAVAILABLE";
+
+export type SandboxProbeFailureCode = "ALIYUN_CONFLICTING_E2B_ENV";
 
 export interface SandboxBrowserProbeSummary {
   readonly ready: boolean;
@@ -105,6 +113,7 @@ export interface SandboxControlServicePort {
     readonly healthy: boolean;
     readonly durationMs: number;
     readonly browserProbe?: SandboxBrowserProbeSummary;
+    readonly failureCode?: SandboxProbeFailureCode;
   }>;
 }
 
@@ -120,7 +129,7 @@ export function normalizeSandboxProviderProfile(
     try {
       url = new URL(endpoint);
     } catch {
-      throw new TypeError("沙箱服务地址无效");
+      throw new SandboxConfigurationValidationError("沙箱服务地址无效");
     }
     if (
       !["http:", "https:"].includes(url.protocol) ||
@@ -129,12 +138,13 @@ export function normalizeSandboxProviderProfile(
       url.search ||
       url.hash
     ) {
-      throw new TypeError("沙箱服务地址不能包含凭据、查询或片段");
+      throw new SandboxConfigurationValidationError("沙箱服务地址不能包含凭据、查询或片段");
     }
   } else if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(endpoint)) {
-    throw new TypeError("E2B 兼容沙箱域名不能包含协议、路径或凭据");
+    throw new SandboxConfigurationValidationError("E2B 兼容沙箱域名不能包含协议、路径或凭据");
   }
-  if (typeof input.credentialConfigured !== "boolean") throw new TypeError("沙箱凭据状态无效");
+  if (typeof input.credentialConfigured !== "boolean")
+    throw new SandboxConfigurationValidationError("沙箱凭据状态无效");
   const policy = input.policy;
   const proxy = input.cubeProxy;
   if (
@@ -143,9 +153,13 @@ export function normalizeSandboxProviderProfile(
       !/^[a-z0-9.-]+$/i.test(proxy.host) ||
       !["http", "https"].includes(proxy.scheme))
   )
-    throw new TypeError("Cube 代理地址无效");
+    throw new SandboxConfigurationValidationError("Cube 代理地址无效");
   if (!policy || !["pause", "kill"].includes(policy.idleAction))
-    throw new TypeError("沙箱空闲策略无效");
+    throw new SandboxConfigurationValidationError("沙箱空闲策略无效");
+  if (providerKey === "aliyun") {
+    validateAliyunSandboxDomain(endpoint);
+    validateAliyunSandboxTtl(policy.sessionTtlSeconds);
+  }
   return Object.freeze({
     providerKey,
     displayName,
@@ -179,19 +193,22 @@ export function normalizeSandboxRoutingConfiguration(
   input: SandboxRoutingConfiguration,
 ): SandboxRoutingConfiguration {
   if (!input || !["single", "weighted"].includes(input.mode) || !Array.isArray(input.targets)) {
-    throw new TypeError("沙箱分配策略无效");
+    throw new SandboxConfigurationValidationError("沙箱分配策略无效");
   }
   if (
     input.targets.length < 1 ||
-    input.targets.length > 3 ||
+    input.targets.length > 4 ||
     (input.mode === "single" && input.targets.length !== 1)
   ) {
-    throw new TypeError("单供应商模式必须选择一个目标，多供应商模式最多选择三个目标");
+    throw new SandboxConfigurationValidationError(
+      "单供应商模式必须选择一个目标，多供应商模式最多选择四个目标",
+    );
   }
   const seen = new Set<ManagedSandboxProviderKey>();
   const targets = input.targets.map((target) => {
     const providerKey = normalizeSandboxProviderKey(target.providerKey);
-    if (seen.has(providerKey)) throw new TypeError("沙箱分配目标不能重复");
+    if (seen.has(providerKey))
+      throw new SandboxConfigurationValidationError("沙箱分配目标不能重复");
     seen.add(providerKey);
     return Object.freeze({
       providerKey,
@@ -220,8 +237,8 @@ export function selectSandboxRoutingTarget(
 }
 
 export function normalizeSandboxProviderKey(value: string): ManagedSandboxProviderKey {
-  if (value !== "cube" && value !== "e2b" && value !== "tencent-ags")
-    throw new TypeError("沙箱供应商无效");
+  if (value !== "cube" && value !== "e2b" && value !== "tencent-ags" && value !== "aliyun")
+    throw new SandboxConfigurationValidationError("沙箱供应商无效");
   return value;
 }
 
@@ -235,13 +252,13 @@ function text(value: string, max: number): string {
       (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
     )
   ) {
-    throw new TypeError("沙箱配置文本无效");
+    throw new SandboxConfigurationValidationError("沙箱配置文本无效");
   }
   return value;
 }
 
 function integer(value: number, min: number, max: number): number {
   if (!Number.isSafeInteger(value) || value < min || value > max)
-    throw new TypeError("沙箱配置数值超出范围");
+    throw new SandboxConfigurationValidationError("沙箱配置数值超出范围");
   return value;
 }

@@ -10,7 +10,7 @@
 - Node.js `24.18.0`（与 `.node-version`、`.nvmrc`、`package.json#engines.node` 严格一致）
 - Corepack 与 pnpm `10.15.1`
 - Docker Compose v2（Quickstart 或本地 PostgreSQL 17 / MinIO）
-- 执行对话需要模型 API Key 和 Sandbox（[E2B](https://e2b.dev/)、CubeSandbox 或腾讯云 AGS）；服务启动后在后台配置。
+- 执行对话需要模型 API Key 和 Sandbox（[E2B](https://e2b.dev/)、CubeSandbox、腾讯云 AGS 或阿里云 Agent Sandbox）；服务启动后在后台配置。
 
 ## 方式一：一键 Quickstart（推荐）
 
@@ -179,4 +179,5 @@ corepack pnpm dev:up             # 启动 API、Worker、Scheduler、Web、统�
 - **E2B 冒烟 / 纵向链路**：配置 `E2B_API_KEY`、`E2B_DOMAIN`、`E2B_TEMPLATE_ID` 后运行 `corepack pnpm test:e2b:real` 或 `corepack pnpm test:pi-e2b:real`
 - **CubeSandbox 冒烟 / 纵向链路**：配置 `CUBESANDBOX_*` 后以 `REAL_CUBE_SMOKE=1 corepack pnpm test:cube:real` 或 `REAL_PI_CUBE_SMOKE=1 corepack pnpm test:pi-cube:real` 运行
 - **腾讯云 AGS 冒烟**：配置 `TENCENT_AGS_API_KEY`、`TENCENT_AGS_DOMAIN`、`TENCENT_AGS_TEMPLATE_ID` 后运行 `corepack pnpm test:tencent-ags:real`
-- **沙箱浏览器端到端冒烟**：配置对应供应商的 `*_BROWSER_TEMPLATE_ID`（基于 `hoox-office-browser` 且内存 ≥ 2 GiB）后运行 `corepack pnpm test:browser:real -- --e2b`、`corepack pnpm test:browser:real -- --tencent-ags` 或 `REAL_PI_BROWSER_SMOKE=1 corepack pnpm test:browser:real`
+- **阿里云 Agent Sandbox 冒烟**：配置 `ALIYUN_SANDBOX_API_KEY`、`ALIYUN_SANDBOX_REGION`、`ALIYUN_SANDBOX_TEMPLATE_ID` 后运行 `corepack pnpm test:aliyun:real`
+- **沙箱浏览器端到端冒烟**：配置对应供应商的 `*_BROWSER_TEMPLATE_ID`（基于 `hoox-office-browser` 且内存 ≥ 2 GiB）后运行 `corepack pnpm test:browser:real -- --e2b`、`corepack pnpm test:browser:real -- --tencent-ags`、`corepack pnpm test:browser:real -- --aliyun` 或 `REAL_PI_BROWSER_SMOKE=1 corepack pnpm test:browser:real`

@@ -1,3 +1,4 @@
+import { aliyunSandboxDomain } from "@hoox/domain/aliyun-sandbox";
 import {
   ModelProviderCredentialCipher,
   PgRuntimeControlConfigurationRepository,
@@ -47,6 +48,7 @@ import {
   selectDeclaredEnvironment,
   startServiceProcess,
   stringEnvironmentField,
+  aliyunSandboxCredentialEnvironmentFields,
   tencentAgsCredentialEnvironmentFields,
   urlEnvironmentField,
 } from "@hoox/process-runtime";
@@ -58,6 +60,7 @@ import {
   resolveCubeProxyRouting,
   type SandboxProviderKey,
   SandboxProviderRegistry,
+  AliyunSandboxGateway,
   TencentAgsSandboxGateway,
 } from "@hoox/sandbox";
 import { createProtocolThreadTitleInvoker } from "@hoox/pi-adapter/model-protocol";
@@ -123,6 +126,7 @@ const schedulerEnvironmentSchema = Object.freeze({
   SANDBOX_ENABLED_PROVIDERS: stringEnvironmentField({ maxLength: 64, requiredIn: [] }),
   E2B_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
   E2B_DOMAIN: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  ...aliyunSandboxCredentialEnvironmentFields,
   ...tencentAgsCredentialEnvironmentFields,
   CUBESANDBOX_API_URL: urlEnvironmentField({ requiredIn: [] }),
   CUBESANDBOX_API_KEY: cubeSandboxApiKeyEnvironmentField(8_192),
@@ -220,6 +224,7 @@ export interface SchedulerProcessConfiguration {
     enabledProviderKeys: readonly SandboxProviderKey[];
     e2b?: Readonly<{ apiKey: string; domain?: string }>;
     tencentAgs?: Readonly<{ apiKey: string; domain: string }>;
+    aliyun?: Readonly<{ apiKey: string; domain: string }>;
     apiUrl?: string;
     apiKey?: string;
     proxyNodeIp?: string;
@@ -349,6 +354,17 @@ export function parseSchedulerProcessEnvironment(
         domain: requireOptionalEnvironment(parsed.values.TENCENT_AGS_DOMAIN, "TENCENT_AGS_DOMAIN"),
       })
     : undefined;
+  const aliyun = enabledProviderKeys.includes("aliyun")
+    ? Object.freeze({
+        apiKey: requireOptionalEnvironment(
+          parsed.values.ALIYUN_SANDBOX_API_KEY,
+          "ALIYUN_SANDBOX_API_KEY",
+        ),
+        domain: aliyunSandboxDomain(
+          requireOptionalEnvironment(parsed.values.ALIYUN_SANDBOX_REGION, "ALIYUN_SANDBOX_REGION"),
+        ),
+      })
+    : undefined;
   const configuredProxyScheme = parsed.values.CUBESANDBOX_PROXY_SCHEME;
   if (
     configuredProxyScheme !== undefined &&
@@ -453,6 +469,7 @@ export function parseSchedulerProcessEnvironment(
       defaultProviderKey,
       enabledProviderKeys,
       ...(e2b === undefined ? {} : { e2b }),
+      ...(aliyun === undefined ? {} : { aliyun }),
       ...(tencentAgs === undefined ? {} : { tencentAgs }),
       ...(sandboxApiUrl === undefined ? {} : { apiUrl: sandboxApiUrl }),
       ...(parsed.values.CUBESANDBOX_API_KEY === undefined
@@ -620,6 +637,17 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
           new TencentAgsSandboxGateway({
             apiKey: tencentAgs.apiKey,
             domain: tencentAgs.domain,
+            defaultOperationTimeoutMs: configuration.threadSandbox.lifecycleTimeoutMs,
+          }),
+        );
+      }
+      if (configuration.sandbox.enabledProviderKeys.includes("aliyun")) {
+        const aliyun = configuration.sandbox.aliyun;
+        if (aliyun === undefined) throw new TypeError("阿里云 Agent Sandbox Provider 配置缺失");
+        gateways.push(
+          new AliyunSandboxGateway({
+            apiKey: aliyun.apiKey,
+            domain: aliyun.domain,
             defaultOperationTimeoutMs: configuration.threadSandbox.lifecycleTimeoutMs,
           }),
         );

@@ -147,6 +147,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   [118, "run_trajectory_inline"],
   // 新增列授权写在迁移 SQL 内，快照视图沿用既有授权。
   [119, "http_tool_registration"],
+  // 仅放宽 8 张沙箱相关表的 provider_key CHECK 约束，不新增对象或变更 ACL。
+  [120, "aliyun_sandbox_provider"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

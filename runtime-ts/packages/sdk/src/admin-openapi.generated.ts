@@ -62,11 +62,11 @@ type Schema_96d0a790a4f592b4 = {
     | "validation-artifacts:read"
   >;
 };
-type Schema_092c81af3efa4e74 = {
+type Schema_2a4d601a4e7db04d = {
   canManage: boolean;
   defaultHarnessPrompt: string;
   builtinToolLimit: Array<string>;
-  sandboxBrowserStatus?: Schema_a09f775477b0d5f6;
+  sandboxBrowserStatus?: Schema_be60e0687602fe86;
   pinnedModelOptions: Array<Schema_0d4193c087e50a6f>;
   skillOptions: Array<Schema_e782056a3fedab2b>;
   externalToolOptions: Array<Schema_ef0ffe0c67aa6ff9>;
@@ -582,10 +582,10 @@ type Schema_23da94e2e78c0d9f = {
   questionSetVersion: "full-context-v1" | "full-context-v2" | "full-context-v3";
   versions: Array<Schema_a29cc16d1e3206ed>;
 };
-type Schema_a09f775477b0d5f6 = {
+type Schema_be60e0687602fe86 = {
   status: "ready" | "unverified" | "missing_template" | "unmanaged";
-  configuredProviders: Array<"cube" | "e2b" | "tencent-ags">;
-  missingProviders: Array<"cube" | "e2b" | "tencent-ags">;
+  configuredProviders: Array<"cube" | "e2b" | "tencent-ags" | "aliyun">;
+  missingProviders: Array<"cube" | "e2b" | "tencent-ags" | "aliyun">;
   minMemoryMb: number;
   summary: string;
   probeFailureCode?: "BROWSER_MEMORY_INSUFFICIENT" | "BROWSER_RUNTIME_UNAVAILABLE";
@@ -1653,7 +1653,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_092c81af3efa4e74 };
+    response: { version: "v1"; requestId: string; data: Schema_2a4d601a4e7db04d };
   };
   createAgent: {
     path: Record<string, never>;

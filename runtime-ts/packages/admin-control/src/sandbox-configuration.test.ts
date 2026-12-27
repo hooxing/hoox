@@ -30,6 +30,33 @@ const routing = {
 } as const satisfies SandboxRoutingConfiguration;
 
 describe("后端沙箱配置", () => {
+  it("阿里云保存前检查地域和存活时间，支持四家同时分配", () => {
+    const aliyun = {
+      ...profile,
+      providerKey: "aliyun" as const,
+      endpoint: "cn-shanghai.sandbox.aliyuncs.com",
+    };
+    expect(normalizeSandboxProviderProfile(aliyun)).toEqual(aliyun);
+    expect(() =>
+      normalizeSandboxProviderProfile({ ...aliyun, endpoint: profile.endpoint }),
+    ).toThrow("地域");
+    expect(() =>
+      normalizeSandboxProviderProfile({
+        ...aliyun,
+        policy: { ...profile.policy, sessionTtlSeconds: 299 },
+      }),
+    ).toThrow("300");
+    expect(
+      normalizeSandboxRoutingConfiguration({
+        ...routing,
+        targets: [
+          ...routing.targets,
+          { providerKey: "e2b", profileRevision: 1, weight: 1 },
+          { providerKey: "aliyun", profileRevision: 1, weight: 1 },
+        ],
+      }).targets,
+    ).toHaveLength(4);
+  });
   it("保留各供应商独立策略并冻结投影", () => {
     const normalized = normalizeSandboxProviderProfile(profile);
     expect(normalized).toEqual(profile);

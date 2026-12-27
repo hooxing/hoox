@@ -70,7 +70,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 - CubeSandbox 和 E2B 各自需要独立 endpoint、凭据和模板。
 - Scheduler 只获得生命周期管理所需字段；Worker 才获得执行所需字段。
 - Sandbox 内不得注入宿主机数据库、S3、模型或管理面通用凭据。
-- E2B 和腾讯云 AGS 的[创建中断清理](../architecture/overview.md#连续上下文与沙箱生命周期)有独立的 5 秒总时限，包含分页查询、退避、详情核对和销毁，不受创建请求的取消信号影响。若供应商未在实例详情中返回创建请求 UUID，响应丢失后网关无法确认归属，不会自动销毁该实例。
+- E2B、腾讯云 AGS 和阿里云 Agent Sandbox 的[创建中断清理](../architecture/overview.md#连续上下文与沙箱生命周期)有独立的 5 秒总时限，包含分页查询、退避、详情核对和销毁，不受创建请求的取消信号影响。若供应商未在实例详情中返回创建请求 UUID，响应丢失后网关无法确认归属，不会自动销毁该实例。
 
 ### 模型与上下文
 
@@ -233,13 +233,13 @@ corepack pnpm config:check:production
 
 ## 后台沙箱配置
 
-空安装无需填写 `SANDBOX_*`、`CUBESANDBOX_*`、`E2B_*` 或 `TENCENT_AGS_*`。Worker/Scheduler 常驻等待，模型与沙箱配置可用后自动处理新任务；配置进度显示的是后台保存状态，不替代实际依赖探针。仅启用 E2B 或 AGS 时不要求 Cube URL 和模板。
+空安装无需填写 `SANDBOX_*`、`CUBESANDBOX_*`、`E2B_*`、`TENCENT_AGS_*` 或 `ALIYUN_SANDBOX_*`。Worker/Scheduler 常驻等待，模型与沙箱配置可用后自动处理新任务；配置进度显示的是后台保存状态，不替代实际依赖探针。仅启用 E2B、AGS 或阿里云时不要求 Cube URL 和模板。
 
-后台「平台管理 → 运行环境 → 沙箱服务」支持管理 `cube`、`e2b`、`tencent-ags`，保存连接地址、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用该供应商已有配置版本的密文，不回显密钥。
+后台「平台管理 → 运行环境 → 沙箱服务」支持管理 `cube`、`e2b`、`tencent-ags`、`aliyun`，保存连接地址（阿里云由受支持的极速版地域自动推导）、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用同供应商已有配置版本的密文，不回显密钥；阿里云仅在同一地域下允许沿用上一版密文，更换地域或账号时必须重新填写 API Key（后端在同一事务内核对地域一致才允许复用）。
 
-保存配置后点击「验证连接」，通过后选择单供应商或按权重分配，点击「应用分配」。新配置只影响新实例。验证会创建并释放真实沙箱。若配置了 `browserTemplateId`，还会检查 2 GiB 内存规格（虚拟机 `MemTotal` 允许低至 1900 MiB）及 `agent-browser` 与无界面 Chromium 启动情况。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
+保存配置后点击「验证连接」，通过后选择单供应商或按权重分配，点击「应用分配」。新配置只影响新实例。验证会创建并释放真实沙箱。若配置了 `browserTemplateId`，还会检查 2 GiB 内存规格（虚拟机 `MemTotal` 允许低至 1900 MiB）及 `agent-browser` 与无界面 Chromium 启动情况。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID`、`ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
 
-E2B 和腾讯云 AGS 的 ResourceFS 快照依赖模板提供 Python 3，以及 Linux 对同一文件系统目录的原子交换。使用仓库提供的沙箱镜像可满足模板依赖。刷新失败时 Worker 退役该实例并按工作区恢复规则重新准备。沙箱准备耗时包含现有正文核对、新增内容传输和只读视图切换。
+E2B、腾讯云 AGS 和阿里云 Agent Sandbox 的 ResourceFS 快照依赖模板提供 Python 3，以及 Linux 对同一文件系统目录的原子交换。使用仓库提供的沙箱镜像可满足模板依赖。刷新失败时 Worker 退役该实例并按工作区恢复规则重新准备。沙箱准备耗时包含现有正文核对、新增内容传输和只读视图切换。
 
 在 Worker 日志中筛选 `sandbox_preparation`，按 `source` 和 `provider` 对照 `totalMs` 与创建、接回、初始化、ResourceFS 和工作区物化耗时；`resourceFsMs` 内的 `directoryMs`、`readMs`、`uploadMs`、`commandMs` 可能重叠，`directoryQueries` 含复核时的目录与元数据查询，`files` 为快照文件数，`uploadedBytes` 只计已确认的上传字节。
 
@@ -258,3 +258,17 @@ Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_C
 | `TENCENT_AGS_SESSION_TTL_SECONDS` | Worker | 1–86400，默认 3600；有效上限还受腾讯云账号与工具限制 |
 
 AGS 采用到期销毁与主动暂停策略；部署前须执行 `corepack pnpm test:tencent-ags:real` 并在目标环境完成真实任务验证。仅启用 AGS 时不会要求、装配或探测 Cube 网关。
+
+## 阿里云 Agent Sandbox
+
+推荐通过后台沙箱服务接入；需要保留部署回退时，将 `SANDBOX_ENABLED_PROVIDERS` 设为包含 `aliyun` 的逗号分隔列表；新建沙箱使用 `SANDBOX_DEFAULT_PROVIDER`。配置会在进程启动时读取，不支持请求级切换。
+
+| 变量 | 使用进程 | 规则 |
+| --- | --- | --- |
+| `ALIYUN_SANDBOX_API_KEY` | Worker、Scheduler | 启用阿里云时必填，不回退 E2B 凭据 |
+| `ALIYUN_SANDBOX_REGION` | Worker、Scheduler | 启用阿里云时必填，仅允许极速版官方开服地域 ID，自动推导 `<region>.sandbox.aliyuncs.com` |
+| `ALIYUN_SANDBOX_TEMPLATE_ID` | Worker | 启用阿里云时必填，对应所选地域的模板 ID |
+| `ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID` | Worker | 可选；启用浏览器能力的 Agent 所用浏览器版模板（内存 ≥ 2 GiB） |
+| `ALIYUN_SANDBOX_SESSION_TTL_SECONDS` | Worker | 300–86400，默认 3600；到期自动暂停与自动恢复要求至少 300 秒 |
+
+阿里云适配层显式关闭公网匿名入站（`network.allowPublicTraffic=false`），保留出网默认行为、内存暂停与自动恢复，并拒绝继承全局 `E2B_SANDBOX_URL` 与 `E2B_ACCESS_TOKEN`。部署前可执行 `corepack pnpm test:aliyun:real` 和 `corepack pnpm test:browser:real -- --aliyun` 验证目标地域模板。

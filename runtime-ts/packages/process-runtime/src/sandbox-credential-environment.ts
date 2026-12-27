@@ -1,5 +1,14 @@
 import { stringEnvironmentField } from "./environment.js";
 
+export const aliyunSandboxCredentialEnvironmentFields = Object.freeze({
+  ALIYUN_SANDBOX_API_KEY: stringEnvironmentField({
+    secret: true,
+    maxLength: 8_192,
+    requiredIn: [],
+  }),
+  ALIYUN_SANDBOX_REGION: stringEnvironmentField({ maxLength: 64, requiredIn: [] }),
+});
+
 /**
  * 腾讯云 AGS 凭据字段，Worker 与 Scheduler 共用同一定义。必填性、模板与 TTL 等仍由各进程
  * 按自身 Provider 装配决定，此处只保证同一键的类型、秘密标记与长度上限不分叉。

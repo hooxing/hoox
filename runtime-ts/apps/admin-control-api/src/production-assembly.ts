@@ -209,6 +209,9 @@ async function assembleRealService(
         });
       } catch (error) {
         if (error instanceof SandboxProbeError) {
+          if (error.code === "ALIYUN_CONFLICTING_E2B_ENV") {
+            return { healthy: false, probeFailureCode: error.code };
+          }
           return {
             healthy: false,
             browserReady: false,

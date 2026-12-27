@@ -1,3 +1,4 @@
+import { aliyunSandboxDomain } from "@hoox/domain/aliyun-sandbox";
 import { resolveCubeProxyRouting } from "./config.js";
 import type { CubeGatewayOptions } from "./cube-gateway.js";
 import type { E2BGatewayOptions } from "./e2b-gateway.js";
@@ -36,6 +37,24 @@ export function cubeSmokeConfigFromEnv(
     ...(browserTemplateId === undefined ? {} : { browserTemplateId }),
     apiKey: normalizedOptionalText(env.CUBESANDBOX_API_KEY) ?? null,
     ...proxyRouting,
+  };
+}
+
+export function aliyunSmokeConfigFromEnv(env: NodeJS.ProcessEnv) {
+  const apiKey = normalizedRequiredText(env.ALIYUN_SANDBOX_API_KEY, "缺少 ALIYUN_SANDBOX_API_KEY");
+  const region = normalizedRequiredText(env.ALIYUN_SANDBOX_REGION, "缺少 ALIYUN_SANDBOX_REGION");
+  const templateId = normalizedRequiredText(
+    env.ALIYUN_SANDBOX_TEMPLATE_ID,
+    "缺少 ALIYUN_SANDBOX_TEMPLATE_ID",
+  );
+  const browserTemplateId = normalizedOptionalText(env.ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID);
+  validateTemplateId(templateId);
+  if (browserTemplateId) validateTemplateId(browserTemplateId);
+  return {
+    apiKey,
+    domain: aliyunSandboxDomain(region),
+    templateId,
+    ...(browserTemplateId ? { browserTemplateId } : {}),
   };
 }
 

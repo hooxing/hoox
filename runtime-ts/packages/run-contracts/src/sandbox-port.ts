@@ -1,5 +1,5 @@
 // Sandbox 端口契约：Runtime 编排只依赖这些类型，具体 Provider 适配在 @hoox/sandbox 中实现。
-export type SandboxProviderKey = "cube" | "e2b" | "tencent-ags";
+export type SandboxProviderKey = "cube" | "e2b" | "tencent-ags" | "aliyun";
 
 export interface OperationControl {
   signal?: AbortSignal;

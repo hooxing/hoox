@@ -40,8 +40,8 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
 
   let sandboxBrowserStatus: {
     status: "missing_template" | "ready" | "unverified";
-    configuredProviders: ("cube" | "e2b" | "tencent-ags")[];
-    missingProviders: ("cube" | "e2b" | "tencent-ags")[];
+    configuredProviders: ("cube" | "e2b" | "tencent-ags" | "aliyun")[];
+    missingProviders: ("cube" | "e2b" | "tencent-ags" | "aliyun")[];
     minMemoryMb: number;
     summary: string;
     probeFailureCode?: "BROWSER_MEMORY_INSUFFICIENT";

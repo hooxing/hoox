@@ -288,6 +288,7 @@ export class AdminControlApi {
     healthy: boolean;
     durationMs: number;
     browserProbe?: SandboxProfileRevisionDto["browserProbe"];
+    failureCode?: "ALIYUN_CONFLICTING_E2B_ENV";
   }> {
     return this.request(`/sandbox/profiles/${encodeURIComponent(providerKey)}/${revision}/probe`, {
       method: "POST",

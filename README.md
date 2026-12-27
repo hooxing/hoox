@@ -47,7 +47,7 @@ deploy/selfhost/hoox.sh setup-token
 ```
 
 1. 打开 `http://localhost:8080/admin/`，用上面得到的安装令牌创建管理员。
-2. 按页面提示配置模型和沙箱。沙箱支持 [E2B](https://e2b.dev/)、CubeSandbox 和腾讯云 AGS。
+2. 按页面提示配置模型和沙箱。沙箱支持 [E2B](https://e2b.dev/)、CubeSandbox、腾讯云 AGS 和阿里云 Agent Sandbox。
 3. 打开 `http://localhost:8080/app`，开始对话。
 
 升级、备份和对外访问见[自托管指南](docs/operations/self-hosting.md)。想改源码，见[本地开发](docs/development.md)。

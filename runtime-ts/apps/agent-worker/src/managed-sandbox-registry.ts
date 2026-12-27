@@ -1,5 +1,6 @@
 import type { ResolvedSandboxProfile } from "@hoox/admin-control";
 import {
+  AliyunSandboxSessionRegistry,
   CubeSandboxSessionRegistry,
   E2BSandboxSessionRegistry,
   TencentAgsSandboxSessionRegistry,
@@ -37,21 +38,18 @@ export function createManagedSandboxRegistry(
     domain: endpoint,
     defaultOperationTimeoutMs: policy.operationTimeoutMs,
   };
-  return providerKey === "e2b"
-    ? new E2BSandboxSessionRegistry(
-        options,
-        policy.templateId,
-        policy.sessionTtlSeconds,
-        policy.lifecycleTimeoutMs,
-        materializer,
-        policy.browserTemplateId,
-      )
-    : new TencentAgsSandboxSessionRegistry(
-        options,
-        policy.templateId,
-        policy.sessionTtlSeconds,
-        policy.lifecycleTimeoutMs,
-        materializer,
-        policy.browserTemplateId,
-      );
+  const Registry =
+    providerKey === "e2b"
+      ? E2BSandboxSessionRegistry
+      : providerKey === "aliyun"
+        ? AliyunSandboxSessionRegistry
+        : TencentAgsSandboxSessionRegistry;
+  return new Registry(
+    options,
+    policy.templateId,
+    policy.sessionTtlSeconds,
+    policy.lifecycleTimeoutMs,
+    materializer,
+    policy.browserTemplateId,
+  );
 }

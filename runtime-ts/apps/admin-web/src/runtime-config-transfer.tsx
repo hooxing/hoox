@@ -25,6 +25,7 @@ export function RuntimeConfigTransfer({ api }: { api: AdminControlApiContract })
     cube: "CubeSandbox",
     e2b: "E2B",
     "tencent-ags": t("tencentAgs"),
+    aliyun: t("aliyunSandbox"),
     deepseek: webProviderDisplayName("deepseek", t),
     baidu: webProviderDisplayName("baidu", t),
     tavily: webProviderDisplayName("tavily", t),

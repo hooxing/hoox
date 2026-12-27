@@ -134,6 +134,7 @@ const SandboxBrowserProviderKeySchema = Type.Union([
   Type.Literal("cube"),
   Type.Literal("e2b"),
   Type.Literal("tencent-ags"),
+  Type.Literal("aliyun"),
 ]);
 const SandboxBrowserReadinessSchema = Type.Object(
   {

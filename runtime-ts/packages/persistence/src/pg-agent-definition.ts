@@ -246,6 +246,7 @@ const SANDBOX_PROVIDER_LABELS: Readonly<Record<ManagedSandboxProviderKey, string
   cube: "CubeSandbox",
   e2b: "E2B",
   "tencent-ags": "腾讯云 AGS",
+  aliyun: "阿里云 Agent Sandbox",
 });
 
 async function readSandboxBrowserReadiness(client: PoolClient): Promise<SandboxBrowserReadiness> {

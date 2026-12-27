@@ -9,6 +9,8 @@ import type { AuthContextResolver } from "@hoox/identity/auth";
 import {
   AgentDefinitionAccessError,
   AgentDefinitionValidationError,
+  ModelProviderCredentialCipher,
+  PgSandboxControlRepository,
   UserAppFeatureSettingsError,
 } from "@hoox/persistence/admin";
 import {
@@ -1209,8 +1211,21 @@ describe("后台控制 API", () => {
   );
 
   it("沙箱接口保护身份、严格校验策略且不回显写入密钥", async () => {
-    const configuration = {
-      providerKey: "tencent-ags" as const,
+    const configuration: {
+      providerKey: "cube" | "e2b" | "tencent-ags" | "aliyun";
+      displayName: string;
+      endpoint: string;
+      credentialConfigured: boolean;
+      policy: {
+        templateId: string;
+        sessionTtlSeconds: number;
+        operationTimeoutMs: number;
+        lifecycleTimeoutMs: number;
+        pausedRetentionSeconds: number;
+        idleAction: "pause" | "kill";
+      };
+    } = {
+      providerKey: "tencent-ags",
       displayName: "腾讯云",
       endpoint: "sandbox.example.test",
       credentialConfigured: true,
@@ -1220,7 +1235,7 @@ describe("后台控制 API", () => {
         operationTimeoutMs: 30000,
         lifecycleTimeoutMs: 60000,
         pausedRetentionSeconds: 123,
-        idleAction: "pause" as const,
+        idleAction: "pause",
       },
     };
     const revision = {
@@ -1295,6 +1310,209 @@ describe("后台控制 API", () => {
         .statusCode,
     ).toBe(200);
     expect(sandbox.probeProfile).toHaveBeenCalledWith("user_admin", "tencent-ags", 1);
+    const aliyunWrite = {
+      ...writeConfiguration,
+      providerKey: "aliyun" as const,
+      displayName: "阿里云 Agent Sandbox",
+      endpoint: "cn-beijing.sandbox.aliyuncs.com",
+    };
+    sandbox.saveProfile.mockResolvedValueOnce({
+      ...revision,
+      configuration: { ...aliyunWrite, credentialConfigured: true },
+      apiKey: "aliyun-secret-placeholder",
+    });
+    const aliyunSave = await app.inject({
+      method: "PUT",
+      url: `${path}/profiles`,
+      headers,
+      payload: {
+        expectedGeneration: 1,
+        configuration: aliyunWrite,
+        apiKey: "aliyun-secret-placeholder",
+      },
+    });
+    expect(aliyunSave.statusCode).toBe(200);
+    expect(aliyunSave.body).not.toContain("aliyun-secret-placeholder");
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `${path}/routing`,
+          headers,
+          payload: {
+            expectedGeneration: 1,
+            configuration: {
+              mode: "weighted",
+              targets: [
+                { providerKey: "cube", profileRevision: 1, weight: 1 },
+                { providerKey: "e2b", profileRevision: 1, weight: 1 },
+                { providerKey: "tencent-ags", profileRevision: 1, weight: 1 },
+                { providerKey: "aliyun", profileRevision: 1, weight: 1 },
+              ],
+            },
+          },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: "POST", url: `${path}/profiles/aliyun/1/probe`, headers }))
+        .statusCode,
+    ).toBe(200);
+    expect(sandbox.probeProfile).toHaveBeenCalledWith("user_admin", "aliyun", 1);
+    await app.close();
+  });
+
+  it("沙箱配置保存走真实校验逻辑，返回受控中文原因且不透出内部异常或凭据", async () => {
+    const cipher = new ModelProviderCredentialCipher("api-test-encryption-root-at-least-32-bytes");
+    const storedCredential = cipher.encrypt("sandbox:aliyun", "real-beijing-secret-canary");
+    const client = {
+      release: vi.fn(),
+      query: vi.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes("SELECT role FROM platform_control_operators"))
+          return { rows: [{ role: "admin" }], rowCount: 1 };
+        if (sql.includes("SELECT generation::text FROM sandbox_control_head"))
+          return { rows: [{ generation: "1" }], rowCount: 1 };
+        if (
+          sql.includes(
+            "SELECT * FROM sandbox_provider_profiles WHERE provider_key=$1 AND revision=$2",
+          )
+        ) {
+          const [providerKey, revision] = params as [string, number];
+          if (providerKey === "aliyun" && revision === 1) {
+            return {
+              rows: [
+                {
+                  provider_key: "aliyun",
+                  revision: "1",
+                  configuration: {
+                    providerKey: "aliyun",
+                    displayName: "阿里云北京",
+                    endpoint: "cn-beijing.sandbox.aliyuncs.com",
+                    credentialConfigured: true,
+                    policy: {
+                      templateId: "template-test",
+                      sessionTtlSeconds: 300,
+                      operationTimeoutMs: 30000,
+                      lifecycleTimeoutMs: 60000,
+                      pausedRetentionSeconds: 123,
+                      idleAction: "pause",
+                    },
+                  },
+                  credential: storedCredential,
+                  created_at: new Date("2026-12-26T00:00:00.000Z"),
+                },
+              ],
+              rowCount: 1,
+            };
+          }
+          return { rows: [], rowCount: 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const realRepository = new PgSandboxControlRepository(
+      { connect: async () => client } as never,
+      cipher,
+    );
+    let injectRawTypeError = false;
+    const { app } = fixture({
+      overview: realRepository.overview.bind(realRepository),
+      saveProfile: async (userId, input) => {
+        if (injectRawTypeError) throw new TypeError("unexpected secret-canary-999");
+        return realRepository.saveProfile(userId, input);
+      },
+      publishRouting: realRepository.publishRouting.bind(realRepository),
+      probeProfile: vi.fn(async () => ({
+        healthy: false,
+        durationMs: 12,
+        failureCode: "ALIYUN_CONFLICTING_E2B_ENV" as const,
+      })),
+    });
+    const headers = { authorization: "Bearer admin" };
+    const url = "/v1/admin/control/sandbox/profiles";
+    const base = {
+      providerKey: "aliyun" as const,
+      displayName: "阿里云",
+      endpoint: "cn-beijing.sandbox.aliyuncs.com",
+      policy: {
+        templateId: "template-test",
+        sessionTtlSeconds: 300,
+        operationTimeoutMs: 30000,
+        lifecycleTimeoutMs: 60000,
+        pausedRetentionSeconds: 123,
+        idleAction: "pause" as const,
+      },
+    };
+
+    const lowTtl = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: {
+        expectedGeneration: 1,
+        configuration: { ...base, policy: { ...base.policy, sessionTtlSeconds: 299 } },
+        apiKey: "placeholder-key",
+      },
+    });
+    expect(lowTtl.statusCode).toBe(400);
+    expect(lowTtl.json().error.message).toBe("阿里云 Agent Sandbox 实例存活时间至少为 300 秒");
+
+    const badRegion = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: {
+        expectedGeneration: 1,
+        configuration: { ...base, endpoint: "cn-qingdao.sandbox.aliyuncs.com" },
+        apiKey: "placeholder-key",
+      },
+    });
+    expect(badRegion.statusCode).toBe(400);
+    expect(badRegion.json().error.message).toBe("阿里云 Agent Sandbox 域名与支持的地域不符");
+
+    const crossRegionReuse = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: {
+        expectedGeneration: 1,
+        configuration: { ...base, endpoint: "cn-shanghai.sandbox.aliyuncs.com" },
+        reuseCredentialFromRevision: 1,
+      },
+    });
+    expect(crossRegionReuse.statusCode).toBe(400);
+    expect(crossRegionReuse.json().error.message).toBe("更换地域或账号时，请重新填写 API Key");
+
+    const missingKey = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { expectedGeneration: 1, configuration: base },
+    });
+    expect(missingKey.statusCode).toBe(400);
+    expect(missingKey.json().error.message).toBe("该供应商需要 API Key");
+
+    const probeEnvConflict = await app.inject({
+      method: "POST",
+      url: "/v1/admin/control/sandbox/profiles/aliyun/1/probe",
+      headers,
+    });
+    expect(probeEnvConflict.statusCode).toBe(200);
+    expect(probeEnvConflict.json().data).toMatchObject({
+      healthy: false,
+      failureCode: "ALIYUN_CONFLICTING_E2B_ENV",
+    });
+
+    injectRawTypeError = true;
+    const rawError = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { expectedGeneration: 1, configuration: base, apiKey: "placeholder-key" },
+    });
+    expect(rawError.statusCode).toBe(400);
+    expect(rawError.body).not.toContain("secret-canary-999");
+    expect(rawError.json().error.message).toBe("请求参数无效");
     await app.close();
   });
 

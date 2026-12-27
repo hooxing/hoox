@@ -7,6 +7,7 @@ const Provider = Type.Union([
   Type.Literal("cube"),
   Type.Literal("e2b"),
   Type.Literal("tencent-ags"),
+  Type.Literal("aliyun"),
 ]);
 const SandboxBrowserProbeSchema = Type.Object(
   {
@@ -79,7 +80,7 @@ export const SandboxRoutingDtoSchema = Type.Object(
         },
         strict,
       ),
-      { minItems: 1, maxItems: 3 },
+      { minItems: 1, maxItems: 4 },
     ),
   },
   strict,
@@ -114,6 +115,7 @@ export const SandboxProbeResultDtoSchema = Type.Object(
     healthy: Type.Boolean(),
     durationMs: Type.Integer({ minimum: 0, maximum: 3600000 }),
     browserProbe: Type.Optional(SandboxBrowserProbeSchema),
+    failureCode: Type.Optional(Type.Literal("ALIYUN_CONFLICTING_E2B_ENV")),
   },
   strict,
 );

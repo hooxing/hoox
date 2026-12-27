@@ -212,6 +212,108 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
   };
   await assertDesktopTableFits("验证连接");
 
+  const assertBrowserInputMatchesForm = async (desktopAligned: boolean) => {
+    const templateInput = page.locator('input[name="templateId"]');
+    const browserInput = page.locator('input[name="browserTemplateId"]');
+    const readInputStyle = (el: HTMLInputElement) => {
+      const style = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return {
+        height: Math.round(rect.height),
+        borderRadius: style.borderRadius,
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        borderTopColor: style.borderTopColor,
+        backgroundColor: style.backgroundColor,
+        paddingLeft: style.paddingLeft,
+        paddingRight: style.paddingRight,
+      };
+    };
+    const [templateStyle, browserStyle] = await Promise.all([
+      templateInput.evaluate(readInputStyle),
+      browserInput.evaluate(readInputStyle),
+    ]);
+    expect(browserStyle).toEqual(templateStyle);
+
+    // 验证键盘聚焦态（:focus-visible）与同表单输入框一致（等待 border-color 140ms 过渡收敛）。
+    const focusBorderColor = await templateInput.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--ink-primary)";
+      el.ownerDocument.body.append(probe);
+      const resolved = window.getComputedStyle(probe).color;
+      probe.remove();
+      return resolved;
+    });
+    const readFocusStyle = async (locator: typeof templateInput) => {
+      await locator.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(locator).toHaveCSS("border-top-color", focusBorderColor);
+      return locator.evaluate((el) => {
+        const style = window.getComputedStyle(el);
+        return {
+          borderTopColor: style.borderTopColor,
+          outlineStyle: style.outlineStyle,
+          outlineWidth: style.outlineWidth,
+          outlineColor: style.outlineColor,
+        };
+      });
+    };
+    const templateFocus = await readFocusStyle(templateInput);
+    const browserFocus = await readFocusStyle(browserInput);
+    expect(browserFocus).toEqual(templateFocus);
+    await browserInput.evaluate((el) => el.blur());
+
+    const inputBox = await browserInput.boundingBox();
+    const checklistBox = await page.locator(".sandbox-browser-checklist").boundingBox();
+    const pillBox = await page.locator(".sandbox-browser-requirement-pill").boundingBox();
+    const quickActions = page.locator(".sandbox-browser-quick-actions");
+    const quickActionsBox = await quickActions.boundingBox();
+    const actionButtons = quickActions.locator("button");
+    const firstBtnBox = await actionButtons.nth(0).boundingBox();
+    const secondBtnBox = await actionButtons.nth(1).boundingBox();
+
+    expect(inputBox).not.toBeNull();
+    expect(checklistBox).not.toBeNull();
+    expect(pillBox).not.toBeNull();
+    expect(quickActionsBox).not.toBeNull();
+    expect(firstBtnBox).not.toBeNull();
+    expect(secondBtnBox).not.toBeNull();
+
+    if (inputBox && checklistBox && pillBox && quickActionsBox && firstBtnBox && secondBtnBox) {
+      const sectionOverflow = await page.locator(".sandbox-browser-section").evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(sectionOverflow.scrollWidth).toBeLessThanOrEqual(sectionOverflow.clientWidth + 1);
+
+      const inputRowBottom = Math.max(
+        inputBox.y + inputBox.height,
+        quickActionsBox.y + quickActionsBox.height,
+      );
+      expect(checklistBox.y - inputRowBottom).toBeGreaterThanOrEqual(12);
+
+      if (desktopAligned) {
+        expect(Math.abs(firstBtnBox.y - inputBox.y)).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(firstBtnBox.height - inputBox.height)).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(secondBtnBox.y - inputBox.y)).toBeLessThanOrEqual(1.5);
+        expect(Math.abs(secondBtnBox.height - inputBox.height)).toBeLessThanOrEqual(1.5);
+        const pillRight = pillBox.x + pillBox.width;
+        const actionsRight = quickActionsBox.x + quickActionsBox.width;
+        expect(Math.abs(pillRight - actionsRight)).toBeLessThanOrEqual(2);
+      } else {
+        expect(quickActionsBox.y - (inputBox.y + inputBox.height)).toBeGreaterThanOrEqual(8);
+        const rowBox = await page.locator(".sandbox-browser-input-row").boundingBox();
+        expect(rowBox).not.toBeNull();
+        if (rowBox) {
+          expect(
+            Math.abs(inputBox.x + inputBox.width - (rowBox.x + rowBox.width)),
+          ).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+  };
+
   await page.locator("details > summary").click();
   await page.getByLabel("编辑供应商").selectOption("aliyun");
   const regionSelect = page.locator('select[name="endpoint"]');
@@ -223,16 +325,26 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
   await expect(apiKeyInput).toHaveAttribute("required", "");
   await regionSelect.selectOption("cn-beijing.sandbox.aliyuncs.com");
   await expect(apiKeyInput).not.toHaveAttribute("required", "");
-  await saveScreenshot(page, info, "01-zh-light-desktop.png");
+
+  // 1440px 中文浅色：检查对齐与聚焦态。
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await assertBrowserInputMatchesForm(true);
+  await saveScreenshot(page, info, "01-zh-light-1440.png");
+
+  // 1360px 中文浅色与深色。
+  await page.setViewportSize({ width: 1360, height: 920 });
+  await assertBrowserInputMatchesForm(true);
+  await saveScreenshot(page, info, "02-zh-light-1360.png");
 
   // 触发阿里云探活失败，验证中文人话错误提示与深色主题。
   const aliyunRow = page.locator("tr", { hasText: "阿里云 Agent Sandbox" });
   await aliyunRow.getByRole("button", { name: "验证连接" }).click();
   await expect(page.getByRole("status")).toContainText("连接测试失败");
   await chooseTheme(page, "dark");
-  await saveScreenshot(page, info, "02-zh-dark-desktop.png");
+  await assertBrowserInputMatchesForm(true);
+  await saveScreenshot(page, info, "03-zh-dark-1360.png");
 
-  // 切换英文与浅色主题，验证英文文案、地域列表且 1360px 下验证列不被裁切。
+  // 切换英文：验证 1440 浅色、1360 深色及验证列不被裁切。
   await chooseTheme(page, "light");
   await chooseLanguage(page, "English");
   await expect(page.locator("table").getByText("Alibaba Cloud Agent Sandbox")).toBeVisible();
@@ -241,14 +353,22 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
     page.locator('select[name="endpoint"] option', { hasText: "Beijing (cn-beijing)" }),
   ).toHaveCount(1);
   await assertDesktopTableFits("Verify connection");
-  await saveScreenshot(page, info, "03-en-light-desktop.png");
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await assertBrowserInputMatchesForm(true);
+  await saveScreenshot(page, info, "04-en-light-1440.png");
 
-  // 窄屏（英文深色 + 中文浅色）。
+  await page.setViewportSize({ width: 1360, height: 920 });
   await chooseTheme(page, "dark");
+  await assertBrowserInputMatchesForm(true);
+  await saveScreenshot(page, info, "05-en-dark-1360.png");
+
+  // 窄屏 412px（英文深色 + 中文浅色）。
   await page.setViewportSize({ width: 412, height: 915 });
-  await saveScreenshot(page, info, "04-en-dark-narrow.png");
+  await assertBrowserInputMatchesForm(false);
+  await saveScreenshot(page, info, "06-en-dark-412.png");
 
   await chooseTheme(page, "light");
   await chooseLanguage(page, "中文");
-  await saveScreenshot(page, info, "05-zh-light-narrow.png");
+  await assertBrowserInputMatchesForm(false);
+  await saveScreenshot(page, info, "07-zh-light-412.png");
 });

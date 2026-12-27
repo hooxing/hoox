@@ -548,7 +548,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   ))}
                 </select>
               </label>
-              <form ref={formRef} key={profileFormKey} onSubmit={save}>
+              <form ref={formRef} key={profileFormKey} className="control-form" onSubmit={save}>
                 <fieldset disabled={busy}>
                   {isAliyun && <p>{t("aliyunConfigurationHint")}</p>}
                   <div className="form-grid">

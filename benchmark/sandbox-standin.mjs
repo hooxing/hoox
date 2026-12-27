@@ -23,6 +23,7 @@ function fixtureFile(session, operation, path) {
     stat: JSON.stringify({ type, size }),
     snapshot: JSON.stringify([{ type, size, relativePathB64, fingerprint, contentB64 }]),
     read: `CUBEWS1:${fingerprint}\n${contentB64}\nCUBEWS1:${fingerprint}\n`,
+    inspect_read: `CUBEWS1:${fingerprint}\n${contentB64}\nCUBEWS1:${fingerprint}\n`,
   }[operation];
   return { stdout, exitCode: 0 };
 }
@@ -76,7 +77,7 @@ export function startSandboxStandIn(controlKey) {
           session.file = Buffer.from(stdout);
           stdout = "";
         }
-      } else if (["snapshot", "stat", "read"].includes(op)) {
+      } else if (["snapshot", "stat", "read", "inspect_read"].includes(op)) {
         ({ stdout, exitCode } = fixtureFile(session, op, command.envs.CUBE_WS_REL_B64));
       } else if (op === "remove_file" && command.envs.CUBE_WS_REL_B64 === relativePathB64) {
         delete session.file;

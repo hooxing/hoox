@@ -21,11 +21,20 @@ export class SandboxDeliverFileSource implements DeliverFileSourcePort {
     if (session.sessionId !== input.binding.sandbox.providerSandboxId) {
       return { outcome: "unavailable" as const };
     }
-    const inspected = await workspace.inspectRegularFile(
-      session,
-      relativePath,
-      input.signal === undefined ? {} : { signal: input.signal },
-    );
+    const control = input.signal === undefined ? {} : { signal: input.signal };
+    if (workspace.inspectAndReadRegularFile !== undefined) {
+      const inspected = await workspace.inspectAndReadRegularFile(session, relativePath, control);
+      if (inspected.status === "missing") return { outcome: "not_found" as const };
+      if (inspected.status !== "regular") return { outcome: "not_regular" as const };
+      if (!(inspected.bytes instanceof Uint8Array)) return { outcome: "unavailable" as const };
+      if (inspected.bytes.byteLength > this.maxBytes) return { outcome: "too_large" as const };
+      return Object.freeze({
+        outcome: "found" as const,
+        relativePath,
+        body: Uint8Array.from(inspected.bytes),
+      });
+    }
+    const inspected = await workspace.inspectRegularFile(session, relativePath, control);
     if (inspected.status === "missing") return { outcome: "not_found" as const };
     if (inspected.status !== "regular") return { outcome: "not_regular" as const };
     const chunks: Uint8Array[] = [];

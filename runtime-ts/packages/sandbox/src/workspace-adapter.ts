@@ -240,6 +240,57 @@ export class SandboxWorkspacePort implements WorkspacePort {
     return captured;
   }
 
+  async inspectAndReadRegularFile(
+    sandbox: SandboxSessionIdentity,
+    relativePath: string,
+    control: { readonly signal?: AbortSignal } = {},
+  ): Promise<
+    | { readonly status: "missing" }
+    | { readonly status: "regular"; readonly bytes: Uint8Array }
+    | {
+        readonly status: "unsafe";
+        readonly kind: "directory" | "symlink" | "special";
+      }
+  > {
+    await this.assertCall(sandbox, "known", control.signal);
+    const relative = this.safeRelative(relativePath);
+    const output = await this.command(
+      SECURE_FS_SCRIPT,
+      {
+        CUBE_WS_OP: "inspect_read",
+        CUBE_WS_REL_B64: encodePath(relative),
+        CUBE_WS_MAX_BYTES: String(this.options.maxFileBytes),
+      },
+      "inspect_read_regular_file",
+      control.signal,
+      this.options.maxCommandOutputBytes,
+    );
+    if (output.exitCode === 40) return Object.freeze({ status: "missing" });
+    if (output.exitCode === 42) throw known("FILE_LIMIT_EXCEEDED");
+    // 只有首次 stat 缺失或超限时才向工具报告不存在或超限。打开后发现漂移仍按原 read 失败处理。
+    if (output.exitCode === 41) throw known("FILESYSTEM_STAT_FAILED");
+    if (output.exitCode === 43) throw known("UNSAFE_OR_CHANGED_FILE");
+    if (output.exitCode === 44) throw known("FILESYSTEM_PROTOCOL");
+    if (output.exitCode !== 0) throw known("FILESYSTEM_COMMAND_FAILED");
+    if (output.stderr !== "") throw known("FILESYSTEM_PROTOCOL");
+    if (output.stdout.startsWith("{")) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(output.stdout);
+      } catch {
+        throw known("FILESYSTEM_PROTOCOL");
+      }
+      if (!plainRecord(parsed) || parsed.status !== "unsafe") throw known("FILESYSTEM_PROTOCOL");
+      const kind = entryKind(parsed);
+      if (kind === "file") throw known("FILESYSTEM_PROTOCOL");
+      await this.assertCall(sandbox, "known", control.signal);
+      return Object.freeze({ status: "unsafe", kind });
+    }
+    const read = parseReadOutput(output.stdout, this.options.maxFileBytes);
+    await this.assertCall(sandbox, "known", control.signal);
+    return Object.freeze({ status: "regular", bytes: read.bytes });
+  }
+
   async inspectRegularFile(
     sandbox: SandboxSessionIdentity,
     relativePath: string,
@@ -1226,19 +1277,37 @@ try:
             if len(payload.encode("utf-8")) > max_output: fail(47)
             sys.stdout.write(payload)
 
-        elif OP == "read":
+        elif OP in ("inspect_read", "read"):
             rel = decode_env("CUBE_WS_REL_B64")
             maximum = int(os.environ["CUBE_WS_MAX_BYTES"])
+            inspect = OP == "inspect_read"
+            if inspect:
+                try:
+                    entry = stat_at(root, segments(rel))
+                except FileNotFoundError:
+                    fail(40)
+                except OSError:
+                    fail(41)
+                kind = classify(entry.st_mode)
+                if kind != "FILE_TYPE_FILE":
+                    sys.stdout.write(json.dumps({"status": "unsafe", "type": kind}, separators=(",", ":")))
+                    raise SystemExit(0)
+                if entry.st_size > maximum: fail(42)
             try:
-                fd = open_beneath(root, rel, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+                if inspect: flags |= os.O_NONBLOCK
+                fd = open_beneath(root, rel, flags)
             except FileNotFoundError:
-                fail(40)
+                fail(43 if inspect else 40)
             except OSError:
-                fail(41)
+                fail(43 if inspect else 41)
             try:
                 before = os.fstat(fd)
-                if not stat.S_ISREG(before.st_mode): fail(41)
-                if before.st_size > maximum: fail(42)
+                if not stat.S_ISREG(before.st_mode): fail(43 if inspect else 41)
+                if before.st_size > maximum: fail(43 if inspect else 42)
+                if inspect:
+                    if before.st_size != entry.st_size: fail(44)
+                    if not os.path.samestat(entry, before): fail(43)
                 body = bytearray()
                 while len(body) <= maximum:
                     chunk = os.read(fd, min(65536, maximum + 1 - len(body)))

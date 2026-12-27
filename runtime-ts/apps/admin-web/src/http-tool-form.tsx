@@ -447,11 +447,12 @@ export function HttpToolForm({
                 value={auth}
                 onChange={(e) => setAuth(e.target.value as Spec["auth"]["kind"])}
               >
+                <option value="none">{t("httpNoAuth")}</option>
                 <option value="bearer">Bearer</option>
                 <option value="header">{t("httpHeader")}</option>
                 <option value="hmac_v1">Hoox HMAC v1</option>
               </select>
-              {!locked && <small>{t("httpSecretHint")}</small>}
+              {!locked && auth !== "none" && <small>{t("httpSecretHint")}</small>}
             </label>
             {auth === "header" && (
               <label htmlFor={`${formId}-header`} className="agent-field">

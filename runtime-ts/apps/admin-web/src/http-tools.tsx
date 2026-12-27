@@ -149,7 +149,10 @@ export function HttpToolsPage({ api, actorId }: HttpPageProps) {
                         {d.httpSpec.pathTemplate}
                       </small>
                     </div>
-                    <SecretStatus configured={d.credentialConfigured} />
+                    <SecretStatus
+                      configured={d.credentialConfigured}
+                      noAuth={d.httpSpec.auth.kind === "none"}
+                    />
                     <Button size="small" onClick={() => show(d.draftId)}>
                       {t("manageDraft")}
                     </Button>
@@ -178,11 +181,11 @@ export function HttpToolsPage({ api, actorId }: HttpPageProps) {
     </section>
   );
 }
-function SecretStatus({ configured }: { configured: boolean }) {
+function SecretStatus({ configured, noAuth = false }: { configured: boolean; noAuth?: boolean }) {
   const { t } = useAdminCopy();
   return (
-    <Tag className={configured ? "http-ok" : ""}>
-      {t(configured ? "httpConfigured" : "httpPending")}
+    <Tag className={configured || noAuth ? "http-ok" : ""}>
+      {t(noAuth ? "httpNoAuth" : configured ? "httpConfigured" : "httpPending")}
     </Tag>
   );
 }
@@ -217,6 +220,8 @@ function DraftPanel({
   const [result, setResult] = useState<AdminHttpTrialResult>();
   const [sending, setSending] = useState(false);
   const spec = draft.httpSpec;
+  const noAuth = spec.auth.kind === "none";
+  const ready = noAuth || draft.credentialConfigured;
   const generation = { expectedGeneration: draft.generation };
   const disabled = action.pending || !!secret;
   const write = draft.sideEffect === "write";
@@ -271,7 +276,7 @@ function DraftPanel({
   }
   function tryOnce(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || !draft.credentialConfigured) return;
+    if (disabled || !ready) return;
     const data = new FormData(event.currentTarget);
     const args: TrialArgs = Object.create(null);
     for (const p of spec.parameters) {
@@ -301,7 +306,7 @@ function DraftPanel({
     setResult(undefined);
     setSecret(mode);
   };
-  const canPublish = draft.credentialConfigured && !disabled && !confirm;
+  const canPublish = ready && !disabled && !confirm;
   const hasModelParams = spec.parameters.some((p) => p.source === "model");
   const confirmedRequest = confirm ? bindHttpToolRequest(draft.endpoint, spec, confirm) : undefined;
   const path = draft.endpoint + spec.pathTemplate;
@@ -369,11 +374,13 @@ function DraftPanel({
           )}
           <dt>{t("httpAuth")}</dt>
           <dd>
-            {spec.auth.kind === "header"
-              ? spec.auth.name
-              : spec.auth.kind === "hmac_v1"
-                ? "Hoox HMAC v1"
-                : "Bearer"}
+            {spec.auth.kind === "none"
+              ? t("httpNoAuth")
+              : spec.auth.kind === "header"
+                ? spec.auth.name
+                : spec.auth.kind === "hmac_v1"
+                  ? "Hoox HMAC v1"
+                  : "Bearer"}
           </dd>
           {spec.resultPaths.length > 0 && (
             <>
@@ -388,94 +395,107 @@ function DraftPanel({
             </>
           )}
         </dl>
-        <div className="http-secret tool-form-fields">
-          <Space wrap>
-            <SecretStatus configured={draft.credentialConfigured} />
-            {!secret && (
+        {(!noAuth || batch?.revoked) && (
+          <div className="http-secret tool-form-fields">
+            {!noAuth && (
               <>
-                <Button size="small" disabled={action.pending} onClick={() => openSecret("write")}>
-                  {t(draft.credentialConfigured ? "httpReplace" : "httpSet")}
-                </Button>
-                {draft.credentialConfigured && (
-                  <Button
-                    size="small"
-                    disabled={action.pending}
-                    onClick={() => openSecret("clear")}
+                <Space wrap>
+                  <SecretStatus configured={draft.credentialConfigured} />
+                  {!secret && (
+                    <>
+                      <Button
+                        size="small"
+                        disabled={action.pending}
+                        onClick={() => openSecret("write")}
+                      >
+                        {t(draft.credentialConfigured ? "httpReplace" : "httpSet")}
+                      </Button>
+                      {draft.credentialConfigured && (
+                        <Button
+                          size="small"
+                          disabled={action.pending}
+                          onClick={() => openSecret("clear")}
+                        >
+                          {t("httpClear")}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </Space>
+                {secret === "write" && (
+                  <form
+                    className="tool-form-fields"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const input = e.currentTarget.elements.namedItem(
+                        "credential",
+                      ) as HTMLInputElement;
+                      const value = input.value;
+                      input.value = "";
+                      changeSecret(value);
+                    }}
                   >
-                    {t("httpClear")}
-                  </Button>
+                    <label className="agent-field" htmlFor={fieldId}>
+                      <span>{t("httpSecret")}</span>
+                      <input
+                        id={fieldId}
+                        name="credential"
+                        className="tool-credential"
+                        type="password"
+                        autoComplete="new-password"
+                        required
+                        disabled={action.pending}
+                      />
+                      <small>
+                        {t(
+                          spec.auth.kind === "header"
+                            ? "httpHeaderHint"
+                            : spec.auth.kind === "bearer"
+                              ? "httpBearerHint"
+                              : "httpHmacHint",
+                        )}
+                      </small>
+                    </label>
+                    <Space>
+                      <Button type="primary" htmlType="submit" loading={action.pending}>
+                        {t("httpSaveSecret")}
+                      </Button>
+                      <Button disabled={action.pending} onClick={() => setSecret(undefined)}>
+                        {t("cancel")}
+                      </Button>
+                    </Space>
+                  </form>
+                )}
+                {secret === "clear" && (
+                  <Alert
+                    type="warning"
+                    title={t("httpClearHint")}
+                    action={
+                      <Space>
+                        <Button danger disabled={action.pending} onClick={() => changeSecret(null)}>
+                          {t("confirmClear")}
+                        </Button>
+                        <Button disabled={action.pending} onClick={() => setSecret(undefined)}>
+                          {t("cancel")}
+                        </Button>
+                      </Space>
+                    }
+                  />
+                )}
+                {draft.credentialConfigured && spec.auth.kind === "hmac_v1" && (
+                  <div>
+                    <strong>{t("httpSigningId")}</strong>{" "}
+                    <VersionId id={draft.candidateVersionId} />
+                    <div>
+                      <small>{t("httpSigningHint")}</small>
+                    </div>
+                  </div>
                 )}
               </>
             )}
-          </Space>
-          {secret === "write" && (
-            <form
-              className="tool-form-fields"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const input = e.currentTarget.elements.namedItem("credential") as HTMLInputElement;
-                const value = input.value;
-                input.value = "";
-                changeSecret(value);
-              }}
-            >
-              <label className="agent-field" htmlFor={fieldId}>
-                <span>{t("httpSecret")}</span>
-                <input
-                  id={fieldId}
-                  name="credential"
-                  className="tool-credential"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  disabled={action.pending}
-                />
-                <small>
-                  {t(
-                    spec.auth.kind === "header"
-                      ? "httpHeaderHint"
-                      : spec.auth.kind === "bearer"
-                        ? "httpBearerHint"
-                        : "httpHmacHint",
-                  )}
-                </small>
-              </label>
-              <Space>
-                <Button type="primary" htmlType="submit" loading={action.pending}>
-                  {t("httpSaveSecret")}
-                </Button>
-                <Button disabled={action.pending} onClick={() => setSecret(undefined)}>
-                  {t("cancel")}
-                </Button>
-              </Space>
-            </form>
-          )}
-          {secret === "clear" && (
-            <Alert
-              type="warning"
-              title={t("httpClearHint")}
-              action={
-                <Space>
-                  <Button danger disabled={action.pending} onClick={() => changeSecret(null)}>
-                    {t("confirmClear")}
-                  </Button>
-                  <Button disabled={action.pending} onClick={() => setSecret(undefined)}>
-                    {t("cancel")}
-                  </Button>
-                </Space>
-              }
-            />
-          )}
-          {draft.credentialConfigured && spec.auth.kind === "hmac_v1" && (
-            <div>
-              <strong>{t("httpSigningId")}</strong> <VersionId id={draft.candidateVersionId} />
-              <div>
-                <small>{t("httpSigningHint")}</small>
-              </div>
-            </div>
-          )}
-          {batch?.revoked && <Alert type="warning" title={t("httpPublishedRevoked")} />}
-        </div>
+            {batch?.revoked && <Alert type="warning" title={t("httpPublishedRevoked")} />}
+          </div>
+        )}
       </Card>
       {action.error && (
         <Alert
@@ -485,7 +505,7 @@ function DraftPanel({
         />
       )}
       <Card title={t("httpTry")} extra={<small>{t("httpPublishHint")}</small>}>
-        {draft.credentialConfigured ? (
+        {ready ? (
           <form
             onSubmit={tryOnce}
             onChange={() => {
@@ -564,33 +584,55 @@ function DraftPanel({
     </section>
   );
 }
+const failureCopy = {
+  EXTERNAL_TOOL_UNAVAILABLE: "httpUnavailable",
+  EXTERNAL_TOOL_TIMEOUT: "httpTimeout",
+  EXTERNAL_TOOL_REJECTED: "httpRejected",
+  EXTERNAL_TOOL_SERVER_ERROR: "httpServerError",
+  EXTERNAL_TOOL_RESPONSE_LIMIT: "httpResponseLimit",
+  EXTERNAL_TOOL_INVALID_ARGUMENTS: "httpInvalidArgs",
+  EXTERNAL_TOOL_RESULT_UNKNOWN: "httpUnknown",
+} as const;
+const statusCopy = {
+  withheld: "httpWithheld",
+  unknown: "httpUnknown",
+  blocked: "httpUnavailable",
+  unavailable: "httpUnavailable",
+  rejected: "httpRejected",
+} as const;
 function TrialResult({ result }: { result: AdminHttpTrialResult }) {
   const { t } = useAdminCopy();
-  const notices = {
-    withheld: "httpWithheld",
-    unknown: "httpUnknown",
-    blocked: "httpBlocked",
-    unavailable: "httpBlocked",
-    rejected: "httpRejected",
-  } as const;
+  if (result.status === "success") {
+    return (
+      <div role="status" className="http-result">
+        <strong>{t("httpSuccess", result.durationMs)}</strong>
+        {result.replayed ? (
+          <div>{t("httpReplay")}</div>
+        ) : (
+          <>
+            <div>{t("httpOutput")}</div>
+            <pre>{result.content}</pre>
+            <small>{t("httpWarning")}</small>
+          </>
+        )}
+      </div>
+    );
+  }
+  if (result.content && !result.replayed) {
+    return (
+      <div role="status" className="http-result">
+        <pre>{result.content}</pre>
+      </div>
+    );
+  }
+  const title =
+    result.failure?.httpStatus !== undefined
+      ? `HTTP ${result.failure.httpStatus}`
+      : t(result.failure ? failureCopy[result.failure.code] : statusCopy[result.status]);
   return (
     <div role="status" className="http-result">
-      {result.status === "success" ? (
-        <>
-          <strong>{t("httpSuccess", result.durationMs)}</strong>
-          {result.replayed ? (
-            <div>{t("httpReplay")}</div>
-          ) : (
-            <>
-              <div>{t("httpOutput")}</div>
-              <pre>{result.content}</pre>
-              <small>{t("httpWarning")}</small>
-            </>
-          )}
-        </>
-      ) : (
-        <Alert showIcon type="warning" title={t(notices[result.status])} />
-      )}
+      <Alert showIcon type="warning" title={title} />
+      {result.replayed && <div>{t("httpReplay")}</div>}
     </div>
   );
 }

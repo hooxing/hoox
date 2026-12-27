@@ -223,5 +223,21 @@ describe("托管沙箱连接与探测", () => {
         sessionTtlSeconds: 299,
       }),
     ).rejects.toThrow("300");
+
+    vi.stubEnv("E2B_SANDBOX_URL", "https://conflict.example.invalid");
+    try {
+      await expect(
+        probeConfiguredSandbox({
+          ...input,
+          providerKey: "aliyun",
+          endpoint: "cn-beijing.sandbox.aliyuncs.com",
+        }),
+      ).rejects.toMatchObject({
+        name: "SandboxProbeError",
+        code: "ALIYUN_CONFLICTING_E2B_ENV",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

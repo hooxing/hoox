@@ -3107,10 +3107,12 @@ export const en = {
   aliyunRegion: "Region",
   chooseAliyunRegion: "Select the template region",
   aliyunTemplateId: "Template ID",
-  reenterAliyunApiKey: "Re-enter the API key for the selected region and account",
+  reenterAliyunApiKey: "Re-enter the API key when changing the region or account",
   aliyunConfigurationHint:
-    "Instance lifetime must be at least 300 seconds. Re-enter the API key for the selected region and account each time you save.",
+    "Instance lifetime must be at least 300 seconds. Re-enter the API key when changing the region or account.",
   aliyunMinTtlError: "Alibaba Cloud Agent Sandbox instance lifetime must be at least 300 seconds.",
+  aliyunConflictingE2bEnvError:
+    "Connection test failed: global E2B_SANDBOX_URL or E2B_ACCESS_TOKEN is set on the server. Remove those variables and restart the service before retrying.",
   aliyunProbeError:
     "Connection test failed. Check the API key and confirm the template belongs to the selected region and account.",
   "aliyunRegion.cn-beijing": "Beijing",

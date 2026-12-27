@@ -1,13 +1,22 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
+import { AliyunSandboxGateway } from "./aliyun-gateway.js";
 import { E2BSandboxGateway } from "./e2b-gateway.js";
 import { TencentAgsSandboxGateway } from "./tencent-ags-gateway.js";
 
+const requireFromHere = createRequire(import.meta.url);
+const e2bRequire = createRequire(requireFromHere.resolve("e2b"));
+const undici8 = e2bRequire("undici8") as {
+  Agent: { prototype: { dispatch(options: { origin?: string | URL }, handler: unknown): boolean } };
+};
+
 describe.each([
-  { provider: "e2b", Gateway: E2BSandboxGateway },
-  { provider: "tencent-ags", Gateway: TencentAgsSandboxGateway },
-])("$provider 创建响应丢失后的 HTTP 对账", ({ Gateway, provider }) => {
+  { provider: "e2b", Gateway: E2BSandboxGateway, domain: "sandbox.example.invalid" },
+  { provider: "tencent-ags", Gateway: TencentAgsSandboxGateway, domain: "sandbox.example.invalid" },
+  { provider: "aliyun", Gateway: AliyunSandboxGateway, domain: "cn-beijing.sandbox.aliyuncs.com" },
+])("$provider 创建响应丢失后的 HTTP 对账", ({ Gateway, provider, domain }) => {
   it.each([
     "wrong-id",
     "missing-id",
@@ -74,18 +83,39 @@ describe.each([
       if (route === "DELETE /sandboxes/owned") res.writeHead(204).end();
       else res.writeHead(404).end("{}");
     });
+    const observedOrigins: string[] = [];
+    let dispatchSpy: ReturnType<typeof vi.spyOn> | undefined;
     try {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("模拟服务未监听");
-      vi.stubEnv("E2B_API_URL", `http://127.0.0.1:${address.port}`);
+      const localOrigin = `http://127.0.0.1:${address.port}`;
+      if (provider === "aliyun") {
+        // 阿里云固定地域域名并忽略全局 E2B_API_URL；在传输层校验原始目标后改道到本地回环桩。
+        vi.stubEnv("E2B_API_URL", "https://attacker.example.invalid");
+        const originalDispatch = undici8.Agent.prototype.dispatch;
+        dispatchSpy = vi.spyOn(undici8.Agent.prototype, "dispatch").mockImplementation(function (
+          this: unknown,
+          options,
+          handler,
+        ) {
+          const origin = String(options.origin ?? "");
+          observedOrigins.push(origin);
+          if (origin !== `https://api.${domain}`) {
+            throw new Error(`阿里云请求发往了非预期目标：${origin}`);
+          }
+          return originalDispatch.call(this, { ...options, origin: localOrigin }, handler);
+        });
+      } else {
+        vi.stubEnv("E2B_API_URL", localOrigin);
+      }
       vi.stubEnv("E2B_ACCESS_TOKEN", "");
       vi.stubEnv("E2B_DEBUG", "false");
       vi.stubEnv("E2B_VALIDATE_API_KEY", "false");
       const gateway = new Gateway({
         apiKey: "test-placeholder",
-        domain: "sandbox.example.invalid",
+        domain,
         onUncertainLifecycle: record,
       });
       const result = await gateway
@@ -102,6 +132,10 @@ describe.each([
         ...(!paginated || unique ? ["GET /sandboxes/owned"] : []),
         ...(unique ? ["DELETE /sandboxes/owned"] : []),
       ]);
+      if (provider === "aliyun") {
+        expect(observedOrigins.length).toBeGreaterThanOrEqual(requests.length);
+        expect(new Set(observedOrigins)).toEqual(new Set([`https://api.${domain}`]));
+      }
       expect(metadata.agentRuntimeCreateRequestId).toBeTruthy();
       if (unique) {
         expect(result).toMatchObject({ code: "UPSTREAM" });
@@ -116,6 +150,7 @@ describe.each([
         expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(event));
       }
     } finally {
+      dispatchSpy?.mockRestore();
       vi.unstubAllEnvs();
       server.close();
       server.closeAllConnections();

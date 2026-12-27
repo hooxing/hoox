@@ -13,6 +13,7 @@ import {
   type MemoryProviderConfiguration,
   type ModelProviderConfiguration,
   RunExplorerError,
+  SandboxConfigurationValidationError,
   type SandboxControlServicePort,
 } from "@hoox/admin-control";
 import { DomainError, digestCanonical } from "@hoox/domain";
@@ -1623,6 +1624,14 @@ function validationMessage(
     return "网页工具配置无效；启用的网页服务须配置 API Key";
   if (request.url.startsWith("/v1/admin/control/agent-definitions")) {
     return "Agent 配置字段或当前状态不符合要求";
+  }
+  const isSandboxRoute = request.routeOptions.url?.startsWith("/v1/admin/control/sandbox");
+  if (isSandboxRoute) {
+    // 只放行沙箱路由下我们自己构造的受控校验原因，避免透出内部 TypeError、厂商异常或凭据。
+    if (error instanceof SandboxConfigurationValidationError) return error.message;
+    const schemaMessage = fastifyValidationDetail(error);
+    if (schemaMessage !== undefined) return schemaMessage;
+    return undefined;
   }
   const isModelRoute = request.url.includes("/model-providers");
   const isRuntimeSettingsRoute = request.url.includes("/runtime-settings");

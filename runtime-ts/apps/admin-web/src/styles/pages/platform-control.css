@@ -450,7 +450,7 @@
   display: inline-flex;
 }
 .sandbox-configuration td input[type="number"] {
-  width: 74px;
+  width: 58px;
 }
 .sandbox-configuration :is(button, select):not(.primary-button, .quiet-button) {
   width: fit-content;
@@ -657,9 +657,41 @@
 .sandbox-configuration :is(td, th) {
   white-space: nowrap;
 }
-.sandbox-configuration .sandbox-browser-cell {
-  max-width: 280px;
+.sandbox-configuration .admin-table :is(th, td) {
+  padding-inline: 8px;
+}
+.sandbox-configuration .admin-table :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+.sandbox-configuration .admin-table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+.sandbox-configuration .admin-table td {
+  font-size: 13px;
+}
+.sandbox-configuration .admin-table td:nth-child(2) {
+  max-width: 205px;
   white-space: normal;
+}
+.sandbox-configuration .admin-table td:nth-child(2) > small {
+  overflow-wrap: anywhere;
+}
+.sandbox-configuration .admin-table button:not(.primary-button, .quiet-button) {
+  padding-inline: 10px;
+  font-size: 13px;
+}
+.sandbox-configuration .admin-table select:not(.primary-button, .quiet-button) {
+  padding-inline: 10px 28px;
+  font-size: 13px;
+}
+.sandbox-configuration .sandbox-browser-cell {
+  max-width: 205px;
+  white-space: normal;
+}
+@media (min-width: 960px) {
+  .sandbox-configuration .admin-table {
+    width: 100%;
+  }
 }
 .sandbox-configuration .sandbox-browser-badge.is-error {
   color: var(--color-alert-text);
@@ -734,7 +766,7 @@
   display: none;
 }
 .sandbox-configuration td:last-child button {
-  margin-inline-start: 10px;
+  margin-inline-start: 6px;
 }
 .sandbox-configuration td > small {
   display: block;
@@ -747,7 +779,7 @@
 }
 .sandbox-configuration .sandbox-provider-icon {
   flex: none;
-  font-size: 16px;
+  font-size: 15px;
 }
 .platform-workspace .count,
 .metric-window,
@@ -885,7 +917,7 @@
 }
 .sandbox-configuration td input[type="number"] {
   min-height: 36px;
-  padding: 5px 10px;
+  padding: 5px 8px;
   border: 1px solid var(--border-control);
   border-radius: var(--radius-input);
   background: var(--surface-card);

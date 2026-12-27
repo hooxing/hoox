@@ -119,6 +119,9 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
   const [browserTemplateEdits, setBrowserTemplateEdits] = useState<
     Readonly<Record<string, string>>
   >({});
+  const [aliyunEndpointEdits, setAliyunEndpointEdits] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
   const formRef = useRef<HTMLFormElement>(null);
   const refresh = useCallback(
     async (preserveRouting = false) => {
@@ -153,8 +156,15 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
   const latest = data?.profiles.find((item) => item.configuration.providerKey === providerKey);
   const configured = latest?.configuration;
   const isAliyun = providerKey === "aliyun";
-  const canReuseKey = !isAliyun && configured?.credentialConfigured;
   const profileFormKey = `${providerKey}-${latest?.revision ?? 0}`;
+  const selectedAliyunEndpoint =
+    aliyunEndpointEdits[profileFormKey] ?? (isAliyun ? (configured?.endpoint ?? "") : "");
+  const aliyunRegionChanged =
+    isAliyun &&
+    configured?.credentialConfigured === true &&
+    selectedAliyunEndpoint !== configured.endpoint;
+  const canReuseKey =
+    Boolean(configured?.credentialConfigured) && (!isAliyun || !aliyunRegionChanged);
   const browserTemplateDraft =
     browserTemplateEdits[profileFormKey] ?? configured?.policy.browserTemplateId ?? "";
   const setBrowserTemplateDraft = (nextValue: string) =>
@@ -495,6 +505,9 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                       ) {
                                         return adminNotice("browserCheckMissing");
                                       }
+                                      if (result.failureCode === "ALIYUN_CONFLICTING_E2B_ENV") {
+                                        return adminNotice("aliyunConflictingE2bEnvError");
+                                      }
                                       return adminNotice(
                                         provider.key === "aliyun"
                                           ? "aliyunProbeError"
@@ -557,8 +570,13 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         <select
                           name="endpoint"
                           required
-                          defaultValue={configured?.endpoint ?? ""}
-                          onChange={() => {
+                          value={selectedAliyunEndpoint}
+                          onChange={(event) => {
+                            const nextEndpoint = event.target.value;
+                            setAliyunEndpointEdits((previous) => ({
+                              ...previous,
+                              [profileFormKey]: nextEndpoint,
+                            }));
                             const key = formRef.current?.elements.namedItem("apiKey");
                             if (key instanceof HTMLInputElement) key.value = "";
                           }}
@@ -598,7 +616,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         placeholder={
                           canReuseKey
                             ? t("configuredLeaveBlankKeep")
-                            : isAliyun && configured?.credentialConfigured
+                            : aliyunRegionChanged
                               ? t("reenterAliyunApiKey")
                               : t("enterProviderKey")
                         }

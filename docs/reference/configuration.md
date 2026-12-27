@@ -235,7 +235,7 @@ corepack pnpm config:check:production
 
 空安装无需填写 `SANDBOX_*`、`CUBESANDBOX_*`、`E2B_*`、`TENCENT_AGS_*` 或 `ALIYUN_SANDBOX_*`。Worker/Scheduler 常驻等待，模型与沙箱配置可用后自动处理新任务；配置进度显示的是后台保存状态，不替代实际依赖探针。仅启用 E2B、AGS 或阿里云时不要求 Cube URL 和模板。
 
-后台「平台管理 → 运行环境 → 沙箱服务」支持管理 `cube`、`e2b`、`tencent-ags`、`aliyun`，保存连接地址（阿里云由受支持的极速版地域自动推导）、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。E2B、AGS 与 Cube 凭据留空可复用该供应商已有配置版本的密文；阿里云每次保存都必须重新填写当前账号的 API Key，不复用历史密文，防止将旧密钥发送到新地域或新账号。
+后台「平台管理 → 运行环境 → 沙箱服务」支持管理 `cube`、`e2b`、`tencent-ags`、`aliyun`，保存连接地址（阿里云由受支持的极速版地域自动推导）、密钥、默认模板、可选浏览器版模板（`browserTemplateId`，如 `hoox-office-browser`）和独立运行策略。E2B 与 AGS 的地址为不含协议和路径的域名；Cube 使用完整服务 URL。凭据留空可复用同供应商已有配置版本的密文，不回显密钥；阿里云仅在同一地域下允许沿用上一版密文，更换地域或账号时必须重新填写 API Key（后端在同一事务内核对地域一致才允许复用）。
 
 保存配置后点击「验证连接」，通过后选择单供应商或按权重分配，点击「应用分配」。新配置只影响新实例。验证会创建并释放真实沙箱。若配置了 `browserTemplateId`，还会检查 2 GiB 内存规格（虚拟机 `MemTotal` 允许低至 1900 MiB）及 `agent-browser` 与无界面 Chromium 启动情况。策略包含 TTL、操作超时、创建/恢复超时、暂停保留时间和空闲暂停/销毁，边界见[架构概览](../architecture/overview.md#工具调用模式与-sandbox)。未配置托管沙箱时，Worker 也支持通过可选部署环境变量 `CUBESANDBOX_BROWSER_TEMPLATE_ID`、`E2B_BROWSER_TEMPLATE_ID`、`TENCENT_AGS_BROWSER_TEMPLATE_ID`、`ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID` 指定浏览器版模板。
 

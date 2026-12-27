@@ -2738,10 +2738,11 @@ export const zhCN = {
   aliyunRegion: "地域",
   chooseAliyunRegion: "请选择模板所在地域",
   aliyunTemplateId: "模板 ID",
-  reenterAliyunApiKey: "请重新填写所选地域和账号的 API Key",
-  aliyunConfigurationHint:
-    "实例存活时间至少为 300 秒。每次保存时，请重新填写所选地域和账号的 API Key。",
+  reenterAliyunApiKey: "更换地域或账号时，请重新填写 API Key",
+  aliyunConfigurationHint: "实例存活时间至少为 300 秒。更换地域或账号时，请重新填写 API Key。",
   aliyunMinTtlError: "阿里云 Agent Sandbox 实例存活时间至少为 300 秒。",
+  aliyunConflictingE2bEnvError:
+    "连接测试失败：服务端设置了全局环境变量 E2B_SANDBOX_URL 或 E2B_ACCESS_TOKEN，请先移除并重启服务后再测试。",
   aliyunProbeError: "连接测试失败，请确认 API Key 可用，且模板属于所选地域和账号。",
   "aliyunRegion.cn-beijing": "北京",
   "aliyunRegion.cn-wulanchabu": "乌兰察布",

@@ -10,7 +10,10 @@ const MIN_BROWSER_SANDBOX_MEMORY_MIB = 2048;
 /** Firecracker 等微虚拟机内核会预留约 50-100 MiB，MemTotal 达到 1900 MiB 即视为 2 GiB 规格。 */
 const MIN_BROWSER_VM_MEMINFO_MIB = 1900;
 
-type SandboxProbeFailureCode = "BROWSER_MEMORY_INSUFFICIENT" | "BROWSER_RUNTIME_UNAVAILABLE";
+type SandboxProbeFailureCode =
+  | "BROWSER_MEMORY_INSUFFICIENT"
+  | "BROWSER_RUNTIME_UNAVAILABLE"
+  | "ALIYUN_CONFLICTING_E2B_ENV";
 
 /** 仅承载受控、脱敏的沙箱探活失败码与数值指标，避免向上暴露上游 SDK 凭据。 */
 export class SandboxProbeError extends Error {
@@ -81,6 +84,15 @@ export async function probeConfiguredSandbox(
   },
 ): Promise<SandboxProbeReport> {
   const gateway = createConfiguredSandboxGateway(input);
+  if (
+    input.providerKey === "aliyun" &&
+    (process.env.E2B_SANDBOX_URL || process.env.E2B_ACCESS_TOKEN)
+  ) {
+    throw new SandboxProbeError(
+      "ALIYUN_CONFLICTING_E2B_ENV",
+      "使用阿里云沙箱时请移除服务端全局环境变量 E2B_SANDBOX_URL 和 E2B_ACCESS_TOKEN",
+    );
+  }
   const control = { timeoutMs: Math.min(input.operationTimeoutMs, 30000) };
   const browserControl = { timeoutMs: Math.min(input.operationTimeoutMs, 60000) };
   const lifecycle = { timeoutMs: input.lifecycleTimeoutMs };

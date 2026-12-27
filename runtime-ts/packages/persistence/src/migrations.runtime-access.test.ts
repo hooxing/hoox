@@ -48,6 +48,7 @@ const v116 = m(116, "run_model_call_failures");
 const v117 = m(117, "registration_default");
 const v118 = m(118, "run_trajectory_inline");
 const v119 = m(119, "http_tool_registration");
+const v120 = m(120, "aliyun_sandbox_provider");
 const base = [v43, v44, v45, v46, v47, v48, v49, v50, v51, v52];
 const all = [...base, v53, v54];
 
@@ -134,6 +135,12 @@ describe("迁移运行器的运行时 ACL 处理路径", () => {
     ["轨迹正文重复部署只校验 ACL", { migrations: [v117, v118], pending: [] }, "verify"],
     ["HTTP 工具注册升级直接授权", { migrations: [v118, v119], pending: [v119] }, "verify"],
     ["HTTP 工具注册重复部署只校验 ACL", { migrations: [v118, v119], pending: [] }, "verify"],
+    [
+      "阿里云沙箱供应商约束升级不重绑既有 ACL",
+      { migrations: [v119, v120], pending: [v120] },
+      "verify",
+    ],
+    ["阿里云沙箱供应商约束重复部署只校验 ACL", { migrations: [v119, v120], pending: [] }, "verify"],
     [
       "与 0083 同批升级仍需收敛 ACL",
       { migrations: [v82, v83, v84], pending: [v83, v84] },

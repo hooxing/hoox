@@ -7,7 +7,9 @@ import {
   type ResolvedSandboxProfile,
   type SandboxBrowserProbeFailureCode,
   type SandboxBrowserProbeSummary,
+  SandboxConfigurationValidationError,
   type SandboxControlConfiguration,
+  type SandboxProbeFailureCode,
   type SandboxProviderProfile,
   type SandboxProviderProfileRevision,
   type SandboxRoutingConfiguration,
@@ -56,6 +58,10 @@ function validBrowserFailureCode(value: unknown): SandboxBrowserProbeFailureCode
   return value === "BROWSER_MEMORY_INSUFFICIENT" || value === "BROWSER_RUNTIME_UNAVAILABLE"
     ? value
     : undefined;
+}
+
+function validProbeFailureCode(value: unknown): SandboxProbeFailureCode | undefined {
+  return value === "ALIYUN_CONFLICTING_E2B_ENV" ? value : undefined;
 }
 
 function validBrowserMemoryMb(value: unknown): number | undefined {
@@ -195,12 +201,9 @@ export class PgSandboxControlRepository {
       input.apiKey !== undefined &&
       (input.apiKey.trim() !== input.apiKey || !input.apiKey || input.apiKey.length > 16384)
     )
-      throw new TypeError("沙箱凭据无效");
-    // 账号仅由 API Key 标识，无法从模板或地域证明账号未变。
-    if (configuration.providerKey === "aliyun" && input.reuseCredentialFromRevision !== undefined)
-      throw new TypeError("保存阿里云配置时请重新填写当前账号的 API Key");
+      throw new SandboxConfigurationValidationError("沙箱凭据无效");
     if (input.apiKey !== undefined && input.reuseCredentialFromRevision !== undefined)
-      throw new TypeError("沙箱凭据写入和复用不能同时指定");
+      throw new SandboxConfigurationValidationError("沙箱凭据写入和复用不能同时指定");
     return this.asActor(userId, true, async (client) => {
       const generation = await this.lockGeneration(client, input.expectedGeneration);
       let credential: EncryptedModelProviderCredential | null = null;
@@ -211,11 +214,19 @@ export class PgSandboxControlRepository {
           "SELECT * FROM sandbox_provider_profiles WHERE provider_key=$1 AND revision=$2",
           [configuration.providerKey, input.reuseCredentialFromRevision],
         );
-        if (!previous.rows[0]?.credential) throw new AdminControlServiceError("NOT_FOUND");
-        credential = previous.rows[0].credential;
+        const previousRow = previous.rows[0];
+        if (!previousRow?.credential) throw new AdminControlServiceError("NOT_FOUND");
+        // 同一事务内核对地域一致才允许复用旧密文，防止阿里云旧密钥发到新地域地址。
+        if (
+          configuration.providerKey === "aliyun" &&
+          previousRow.configuration.endpoint !== configuration.endpoint
+        ) {
+          throw new SandboxConfigurationValidationError("更换地域或账号时，请重新填写 API Key");
+        }
+        credential = previousRow.credential;
       }
       if (configuration.providerKey !== "cube" && !credential)
-        throw new TypeError("该供应商需要 API Key");
+        throw new SandboxConfigurationValidationError("该供应商需要 API Key");
       const result = await client.query<ProfileRow>(
         `INSERT INTO sandbox_provider_profiles(provider_key,revision,configuration,credential,created_by)
         VALUES($1,(SELECT COALESCE(MAX(revision),0)+1 FROM sandbox_provider_profiles WHERE provider_key=$1),$2,$3,$4) RETURNING *`,
@@ -278,11 +289,13 @@ export class PgSandboxControlRepository {
       readonly browserReady?: boolean;
       readonly browserMemoryMb?: number;
       readonly failureCode?: SandboxBrowserProbeFailureCode;
+      readonly probeFailureCode?: SandboxProbeFailureCode;
     }>,
   ): Promise<{
     readonly healthy: boolean;
     readonly durationMs: number;
     readonly browserProbe?: SandboxBrowserProbeSummary;
+    readonly failureCode?: SandboxProbeFailureCode;
   }> {
     const row = await this.asActor(userId, true, async (client) => {
       const result = await client.query<ProfileRow>(
@@ -298,6 +311,7 @@ export class PgSandboxControlRepository {
     let browserReady = false;
     let browserMemoryMb: number | undefined;
     let failureCode: SandboxBrowserProbeFailureCode | undefined;
+    let probeFailureCode: SandboxProbeFailureCode | undefined;
     try {
       const outcome = await probe(
         configuration,
@@ -309,10 +323,13 @@ export class PgSandboxControlRepository {
       browserReady = healthy && outcome?.browserReady === true;
       browserMemoryMb = validBrowserMemoryMb(outcome?.browserMemoryMb);
       failureCode = healthy ? undefined : validBrowserFailureCode(outcome?.failureCode);
+      probeFailureCode = healthy ? undefined : validProbeFailureCode(outcome?.probeFailureCode);
     } catch (error) {
       /* 厂商异常可能包含请求凭据，控制面只保留受控枚举失败码与安全数值指标。 */
       if (typeof error === "object" && error !== null) {
-        failureCode = validBrowserFailureCode((error as { readonly code?: unknown }).code);
+        const rawCode = (error as { readonly code?: unknown }).code;
+        failureCode = validBrowserFailureCode(rawCode);
+        probeFailureCode = validProbeFailureCode(rawCode);
         browserMemoryMb = validBrowserMemoryMb(
           (error as { readonly browserMemoryMb?: unknown }).browserMemoryMb,
         );
@@ -351,12 +368,13 @@ export class PgSandboxControlRepository {
       healthy,
       durationMs,
       ...(browserProbe === undefined ? {} : { browserProbe }),
+      ...(probeFailureCode === undefined ? {} : { failureCode: probeFailureCode }),
     };
   }
 
   private async lockGeneration(client: PoolClient, expected?: number): Promise<number> {
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0))
-      throw new TypeError("沙箱配置版本无效");
+      throw new SandboxConfigurationValidationError("沙箱配置版本无效");
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':sandbox-control',0))",
     );

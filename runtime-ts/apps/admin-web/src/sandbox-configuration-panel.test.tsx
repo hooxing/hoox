@@ -82,7 +82,7 @@ function element<T extends Element>(container: Element, selector: string): T {
 }
 beforeEach(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));
 describe("后台沙箱配置界面", () => {
-  it("阿里云从地域生成域名，切换地域清空密钥，保存时不能复用其他账号凭据", async () => {
+  it("阿里云同地域留空沿用密钥，切换地域清空并要求重填，换回原地域恢复沿用，环境变量冲突提示清晰", async () => {
     const { data, api } = fixture();
     data.profiles.push({
       revision: 1,
@@ -106,35 +106,79 @@ describe("后台沙箱配置界面", () => {
     const key = element<HTMLInputElement>(container, 'input[name="apiKey"]');
     expect(endpoint.options).toHaveLength(14);
     expect(endpoint.value).toBe("cn-beijing.sandbox.aliyuncs.com");
-    expect(key.required).toBe(true);
-    expect(key.placeholder).toContain("重新填写");
+    // 同地域编辑：允许留空沿用上一版密钥。
+    expect(key.required).toBe(false);
+    expect(key.placeholder).toContain("已配置，留空保留");
+    await act(async () => element<HTMLButtonElement>(container, 'button[type="submit"]').click());
+    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).toMatchObject({
+      configuration: { providerKey: "aliyun", endpoint: "cn-beijing.sandbox.aliyuncs.com" },
+      reuseCredentialFromRevision: 1,
+    });
+    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).not.toHaveProperty("apiKey");
+
+    // 换地域：清空输入框、变必填、不能沿用旧版本密钥。
     key.value = "test-only";
     act(() => {
       endpoint.value = "cn-shanghai.sandbox.aliyuncs.com";
       endpoint.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(key.value).toBe("");
+    expect(key.required).toBe(true);
+    expect(key.placeholder).toContain("更换地域或账号时，请重新填写 API Key");
+
+    // 换过去再换回原地域：保持清空，且重新允许留空沿用。
+    key.value = "shanghai-draft";
+    act(() => {
+      endpoint.value = "cn-beijing.sandbox.aliyuncs.com";
+      endpoint.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(key.value).toBe("");
+    expect(key.required).toBe(false);
+    await act(async () => element<HTMLButtonElement>(container, 'button[type="submit"]').click());
+    expect(api.saveSandboxProfile.mock.calls[1]?.[0]).toMatchObject({
+      configuration: { providerKey: "aliyun", endpoint: "cn-beijing.sandbox.aliyuncs.com" },
+      reuseCredentialFromRevision: 1,
+    });
+
+    // 再切到上海并填新密钥，同时校验客户端 300 秒下限提示。
+    act(() => {
+      endpoint.value = "cn-shanghai.sandbox.aliyuncs.com";
+      endpoint.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     key.value = "new-placeholder";
     const ttl = element<HTMLInputElement>(container, 'input[name="sessionTtlSeconds"]');
     ttl.value = "299";
     expect(ttl.checkValidity()).toBe(false);
-    // 即使绕过原生校验直接触发提交，客户端也会给出明确提示并阻止发送请求。
     await act(async () => {
       element<HTMLFormElement>(container, "form").dispatchEvent(
         new Event("submit", { bubbles: true, cancelable: true }),
       );
     });
-    expect(api.saveSandboxProfile).not.toHaveBeenCalled();
+    expect(api.saveSandboxProfile).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("300");
     ttl.value = "300";
     await act(async () => element<HTMLButtonElement>(container, 'button[type="submit"]').click());
-    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).toMatchObject({
-      configuration: { providerKey: "aliyun", endpoint: endpoint.value },
+    expect(api.saveSandboxProfile.mock.calls[2]?.[0]).toMatchObject({
+      configuration: { providerKey: "aliyun", endpoint: "cn-shanghai.sandbox.aliyuncs.com" },
       apiKey: "new-placeholder",
     });
-    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).not.toHaveProperty(
+    expect(api.saveSandboxProfile.mock.calls[2]?.[0]).not.toHaveProperty(
       "reuseCredentialFromRevision",
     );
+
+    // 服务端全局 E2B 环境变量冲突时显示明确原因。
+    api.probeSandboxProfile.mockResolvedValueOnce({
+      healthy: false,
+      durationMs: 10,
+      failureCode: "ALIYUN_CONFLICTING_E2B_ENV",
+    });
+    const aliyunRow = Array.from(container.querySelectorAll("tbody tr")).find((row) =>
+      row.textContent?.includes("阿里云 Agent Sandbox"),
+    );
+    const probeButton = aliyunRow?.querySelector("button");
+    if (!probeButton) throw new Error("缺少阿里云验证连接按钮");
+    await act(async () => probeButton.click());
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("E2B_SANDBOX_URL");
     close();
   });
   it("多供应商模式提交所选供应商、版本和权重", async () => {

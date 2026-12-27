@@ -115,6 +115,7 @@ export const SandboxProbeResultDtoSchema = Type.Object(
     healthy: Type.Boolean(),
     durationMs: Type.Integer({ minimum: 0, maximum: 3600000 }),
     browserProbe: Type.Optional(SandboxBrowserProbeSchema),
+    failureCode: Type.Optional(Type.Literal("ALIYUN_CONFLICTING_E2B_ENV")),
   },
   strict,
 );

@@ -189,11 +189,40 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
   await expect(page.locator("table").getByText("阿里云 Agent Sandbox")).toBeVisible();
   await expect(page.locator(".sandbox-provider-icon")).toBeVisible();
 
+  const assertDesktopTableFits = async (verifyLabel: string) => {
+    const scrollContainer = page.locator(".sandbox-configuration .table-scroll");
+    const overflow = await scrollContainer.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
+    const containerBox = await scrollContainer.boundingBox();
+    const verifyButton = page
+      .locator(".sandbox-configuration tbody tr")
+      .last()
+      .getByRole("button", { name: verifyLabel });
+    const buttonBox = await verifyButton.boundingBox();
+    expect(containerBox).not.toBeNull();
+    expect(buttonBox).not.toBeNull();
+    if (containerBox && buttonBox) {
+      expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(
+        containerBox.x + containerBox.width + 1,
+      );
+    }
+  };
+  await assertDesktopTableFits("验证连接");
+
   await page.locator("details > summary").click();
   await page.getByLabel("编辑供应商").selectOption("aliyun");
   const regionSelect = page.locator('select[name="endpoint"]');
+  const apiKeyInput = page.locator('input[name="apiKey"]');
   await expect(regionSelect).toHaveValue("cn-beijing.sandbox.aliyuncs.com");
-  await expect(page.locator('input[name="apiKey"]')).toHaveAttribute("required", "");
+  // 同地域沿用上一版密钥，非必填；换地域清空并变必填；换回原地域恢复沿用。
+  await expect(apiKeyInput).not.toHaveAttribute("required", "");
+  await regionSelect.selectOption("cn-shanghai.sandbox.aliyuncs.com");
+  await expect(apiKeyInput).toHaveAttribute("required", "");
+  await regionSelect.selectOption("cn-beijing.sandbox.aliyuncs.com");
+  await expect(apiKeyInput).not.toHaveAttribute("required", "");
   await saveScreenshot(page, info, "01-zh-light-desktop.png");
 
   // 触发阿里云探活失败，验证中文人话错误提示与深色主题。
@@ -203,7 +232,7 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
   await chooseTheme(page, "dark");
   await saveScreenshot(page, info, "02-zh-dark-desktop.png");
 
-  // 切换英文与浅色主题，验证英文文案与地域列表。
+  // 切换英文与浅色主题，验证英文文案、地域列表且 1360px 下验证列不被裁切。
   await chooseTheme(page, "light");
   await chooseLanguage(page, "English");
   await expect(page.locator("table").getByText("Alibaba Cloud Agent Sandbox")).toBeVisible();
@@ -211,6 +240,7 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
   await expect(
     page.locator('select[name="endpoint"] option', { hasText: "Beijing (cn-beijing)" }),
   ).toHaveCount(1);
+  await assertDesktopTableFits("Verify connection");
   await saveScreenshot(page, info, "03-en-light-desktop.png");
 
   // 窄屏（英文深色 + 中文浅色）。

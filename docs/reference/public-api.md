@@ -221,7 +221,7 @@ for (const item of page.items) {
 
 | 代码 | 含义 |
 | --- | --- |
-| `EXTERNAL_TOOL_REJECTED` | 429 表示对方限制了请求频率，408 和 425 表示对方暂时没有受理请求，均可稍后再试。其他 4xx 请检查参数或权限，避免原样重试。也包括未跟随的重定向和 MCP 明确拒绝。 |
+| `EXTERNAL_TOOL_REJECTED` | 收到 4xx、未跟随重定向或 MCP 明确拒绝。收到 HTTP 错误状态时，事件的 `message` 只含 `HTTP <状态码>`。 |
 | `EXTERNAL_TOOL_SERVER_ERROR` | 只读调用收到 5xx。 |
 | `EXTERNAL_TOOL_TIMEOUT` | 等待超过配置时限，包括建立连接前的等待。 |
 | `EXTERNAL_TOOL_UNAVAILABLE` | 连接失败或出站规则拦截。 |

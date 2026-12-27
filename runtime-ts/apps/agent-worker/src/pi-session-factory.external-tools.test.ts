@@ -327,9 +327,13 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
     expect(requests).toHaveLength(1);
     expect(faux.state.callCount).toBe(2);
     expect(result).toMatchObject({ isError: mode === "native" });
-    const text = JSON.stringify(result);
-    expect(text).toContain(status === 400 ? "原样重试不会成功" : "对方服务出错");
-    expect(text.includes("最多16天")).toBe(source === "mcp" && status === 400);
+    const message = `HTTP ${status}`;
+    if (source === "mcp" && status === 400) {
+      expect(JSON.stringify(result)).toContain(message);
+      expect(JSON.stringify(result)).toContain("最多16天");
+    } else {
+      expect(result).toMatchObject({ content: [{ type: "text", text: message }] });
+    }
     expect(receipts.some((r) => r.receipt === encodeControlledToolReceipt(name, "failed"))).toBe(
       true,
     );
@@ -347,6 +351,7 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
         failure: {
           code: status === 400 ? "EXTERNAL_TOOL_REJECTED" : "EXTERNAL_TOOL_SERVER_ERROR",
           httpStatus: status,
+          message,
         },
       },
     });

@@ -16,6 +16,11 @@ import {
   type ExternalToolTransportResponse,
   type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
+import {
+  ExternalDeliveryUnknown,
+  responseReadFailure,
+  responseStatusFailure,
+} from "./external-tool-failure.js";
 
 export interface HttpToolDefinition {
   readonly endpoint: string;
@@ -130,10 +135,11 @@ export interface HttpExternalToolTransportOptions {
   readonly ca?: TrustAnchors;
 }
 
-const notSent = (code: "EXTERNAL_TOOL_REJECTED" | "EXTERNAL_TOOL_UNAVAILABLE") =>
-  new ExternalToolTransportError("not_sent", code);
-const respondedFailure = () =>
-  new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED");
+const notSent = (
+  code: "EXTERNAL_TOOL_REJECTED" | "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_TIMEOUT",
+) => new ExternalToolTransportError("not_sent", code);
+const respondedFailure = (status?: number) =>
+  new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED", status);
 // 未分类异常由 Router 统一按 UNKNOWN 转入恢复；消息不得包含对端内容。
 const resultUnknown = () => new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
 
@@ -171,14 +177,14 @@ export function createHttpExternalToolTransport(
         throw notSent("EXTERNAL_TOOL_REJECTED");
       if (
         input.redirect !== "error" ||
-        !input.credential ||
+        (spec?.auth.kind === "none" ? input.credential !== undefined : !input.credential) ||
         !IDEMPOTENCY_KEY.test(input.idempotencyKey) ||
         input.target.url.protocol !== "https:" ||
         isIP(input.target.address) === 0
       )
         throw notSent("EXTERNAL_TOOL_REJECTED");
-      if (input.signal?.aborted || input.deadlineAt <= Date.now())
-        throw notSent("EXTERNAL_TOOL_UNAVAILABLE");
+      if (input.deadlineAt <= Date.now()) throw notSent("EXTERNAL_TOOL_TIMEOUT");
+      if (input.signal?.aborted) throw notSent("EXTERNAL_TOOL_UNAVAILABLE");
 
       let path: string;
       let body: Buffer;
@@ -217,7 +223,10 @@ export function createHttpExternalToolTransport(
         "content-length": String(body.byteLength),
       };
       let authMaterial: string[];
-      if (spec && spec.auth.kind !== "hmac_v1") {
+      if (spec?.auth.kind === "none") {
+        authMaterial = [];
+      } else if (!input.credential) throw notSent("EXTERNAL_TOOL_REJECTED");
+      else if (spec && spec.auth.kind !== "hmac_v1") {
         const valid =
           spec.auth.kind === "header"
             ? /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/u.test(input.credential)
@@ -260,6 +269,7 @@ export function createHttpExternalToolTransport(
         if (spec) authMaterial.push(SIGNATURE_PREFIX + signature, ...identities);
       }
       const response = await send({
+        readRejection: input.tool.resultPolicy === "content",
         target: input.target,
         method,
         path,
@@ -278,6 +288,7 @@ export function createHttpExternalToolTransport(
 type Outcome = { readonly error: Error } | { readonly ok: ExternalToolTransportResponse };
 
 function send(input: {
+  readonly readRejection: boolean;
   readonly target: ValidatedExternalTarget;
   readonly method: HttpToolMethod;
   readonly path: string;
@@ -295,10 +306,12 @@ function send(input: {
     let secured = false;
     let req: ClientRequest | undefined;
     let res: IncomingMessage | undefined;
-    const interrupted = () => (secured ? resultUnknown() : notSent("EXTERNAL_TOOL_UNAVAILABLE"));
+    const interrupted = (
+      code: "EXTERNAL_TOOL_TIMEOUT" | "EXTERNAL_TOOL_UNAVAILABLE" = "EXTERNAL_TOOL_UNAVAILABLE",
+    ) => (secured ? new ExternalDeliveryUnknown(code) : notSent(code));
     const onAbort = () => settle({ error: interrupted() });
     const timer = setTimeout(
-      () => settle({ error: interrupted() }),
+      () => settle({ error: interrupted("EXTERNAL_TOOL_TIMEOUT") }),
       Math.max(0, input.deadlineAt - Date.now()),
     );
     // 所有终止路径（请求/响应 error、提前 close、超时、取消、超限）只经此处结算一次。
@@ -308,10 +321,10 @@ function send(input: {
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
       if ("error" in outcome) {
-        // 不再消费的正文直接销毁连接，避免慢速分块正文越过时限与字节预算。
+        const error = responseReadFailure(outcome.error, res?.statusCode);
         res?.destroy();
         req?.destroy();
-        reject(outcome.error);
+        reject(error);
       } else resolve(outcome.ok);
     }
     input.signal?.addEventListener("abort", onAbort, { once: true });
@@ -354,24 +367,25 @@ function send(input: {
     function onResponse(response: IncomingMessage) {
       res = response;
       const status = response.statusCode ?? 0;
-      response.on("error", () => settle({ error: resultUnknown() }));
+      response.on("error", () => settle({ error: interrupted() }));
       response.on("close", () => {
-        if (!response.complete) settle({ error: resultUnknown() });
+        if (!response.complete) settle({ error: interrupted() });
       });
-      if (status < 200 || status >= 300) {
-        // 3xx（拒绝跟随）与 4xx（含 408、429）是对端明确拒绝；5xx 与其他状态无法排除已执行。
-        settle({ error: status >= 300 && status < 500 ? respondedFailure() : resultUnknown() });
+      const failure = responseStatusFailure(status, input.readRejection);
+      if (failure) {
+        settle({ error: failure });
         return;
       }
       if (Number(response.headers["content-length"]) > input.maxResponseBytes) {
-        settle({ error: resultUnknown() });
+        settle({ error: new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT") });
         return;
       }
       const chunks: Buffer[] = [];
       let length = 0;
       response.on("data", (chunk: Buffer) => {
         length += chunk.byteLength;
-        if (length > input.maxResponseBytes) settle({ error: resultUnknown() });
+        if (length > input.maxResponseBytes)
+          settle({ error: new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT") });
         else chunks.push(chunk);
       });
       response.on("end", () => {
@@ -380,6 +394,15 @@ function send(input: {
           return;
         }
         const body = Buffer.concat(chunks);
+        if (status >= 400 && status < 500) {
+          const contentType = mediaType(response.headers["content-type"]);
+          settle(
+            interpretableMediaType(contentType)
+              ? { ok: { body, contentType, rejectedStatus: status } }
+              : { error: respondedFailure(status) },
+          );
+          return;
+        }
         if (
           status === 204 ||
           status === 205 ||

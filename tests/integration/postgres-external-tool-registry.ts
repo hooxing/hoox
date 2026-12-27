@@ -108,6 +108,116 @@ export function externalToolRegistryTests(
   }
 
   describe("外部工具注册管理", () => {
+    it("免鉴权 HTTP 草稿可直接试用发布，重放只返回失败分类，已有版本阻止回退", async () => {
+      const { db, repository, draft, publish } = await fixture("public_catalog");
+      const failure = { code: "EXTERNAL_TOOL_REJECTED" as const, httpStatus: 422 };
+      const trial = vi.fn(async () => ({
+        status: "rejected" as const,
+        failure,
+        content: "private-response",
+        truncated: false,
+      }));
+      const check = vi.fn(async (endpoint: string) => {
+        const url = new URL(endpoint);
+        return {
+          url,
+          hostname: url.hostname,
+          hostHeader: url.host,
+          servername: url.hostname,
+          address: "8.8.8.8",
+          addresses: ["8.8.8.8"],
+        };
+      });
+      const http = new HttpToolAdminService(repository, { check, trial });
+      const saved = await http.save(
+        {
+          ...draft,
+          idempotencyKey: "public-draft",
+          settings: {
+            displayName: "查询公开目录",
+            serverName: "catalog",
+            endpoint: "https://catalog.example.invalid",
+            sideEffect: "read_only",
+            timeoutMs: 10000,
+            maxResponseBytes: 65536,
+            httpSpec: {
+              format: 1,
+              method: "GET",
+              pathTemplate: "/items/{id}",
+              description: "查询条目",
+              parameters: [
+                { name: "id", type: "string", source: "model", location: "path", required: true },
+              ],
+              auth: { kind: "none" },
+              resultPaths: [],
+            },
+          },
+        },
+        true,
+      );
+      expect(saved.credentialConfigured).toBe(false);
+      await expect(
+        http.credential({
+          ...draft,
+          idempotencyKey: "public-credential",
+          credential: randomBytes(32).toString("hex"),
+        }),
+      ).rejects.toMatchObject({ code: "INVALID" });
+      const command = {
+        ...draft,
+        idempotencyKey: "public-trial",
+        arguments: { id: "private-input" },
+      };
+      await expect(http.trial({ ...command, arguments: { id: ".." } })).rejects.toMatchObject({
+        code: "INVALID",
+        argumentFailure: "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+      });
+      expect(check).not.toHaveBeenCalled();
+      expect(await http.trial(command)).toMatchObject({
+        status: "rejected",
+        failure,
+        content: "private-response",
+      });
+      expect(await http.trial(command)).toEqual({
+        status: "rejected",
+        failure,
+        replayed: true,
+        durationMs: expect.any(Number),
+      });
+      expect(trial).toHaveBeenCalledOnce();
+      expect(trial.mock.calls[0]?.at(0)).not.toHaveProperty("credential");
+      const batch = await http.publish(publish);
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(batch.tools).toMatchObject([
+        { toolVersionId: saved.candidateVersionId, credentialConfigured: false },
+      ]);
+      const version = await db.query(
+        `SELECT v.credential_ref, v.credential_configured, v.result_policy, c.tool_version_id AS encrypted
+        FROM external_tool_versions v LEFT JOIN external_tool_credentials c USING(tool_version_id) WHERE v.tool_version_id=$1`,
+        [saved.candidateVersionId],
+      );
+      expect(version.rows).toEqual([
+        {
+          credential_ref: null,
+          credential_configured: false,
+          result_policy: "content",
+          encrypted: null,
+        },
+      ]);
+      const audits = await db.query(
+        "SELECT reason FROM external_tool_admin_audits WHERE actor_user_id=$1",
+        [draft.actorUserId],
+      );
+      expect(JSON.stringify(audits.rows)).not.toContain("private-");
+      await expect(
+        migrateDown(db, {
+          targetVersion: 121,
+          allowDestructive: true,
+          environment: "test",
+          ...migrationSecurity,
+        }),
+      ).rejects.toMatchObject({ code: "UNEXPECTED", cause: { code: "P0001" } });
+    });
     it("HTTP 草稿按修订试用、发布、选择和撤销，重放不重复发送", async () => {
       const { repository, db, control, draft, service } = await fixture("http_flow");
       const checkedTarget = async (endpoint: string) => {

@@ -963,6 +963,7 @@ export class RunWorker {
           scope,
           attemptId: context.attemptId,
           fence: context.fence,
+          isUserCancelled: () => context.stopped === "cancelled",
           ...(run.warnInterruptedExternalCall
             ? { warnInterruptedExternalCall: run.warnInterruptedExternalCall }
             : {}),
@@ -1032,6 +1033,7 @@ export class RunWorker {
       ...(snapshot.recovery?.compatibility
         ? { previousCompatibility: snapshot.recovery.compatibility }
         : {}),
+      isUserCancelled: () => context.stopped === "cancelled",
       ...(run.warnInterruptedExternalCall
         ? { warnInterruptedExternalCall: run.warnInterruptedExternalCall }
         : {}),
@@ -2072,6 +2074,14 @@ export class RunWorker {
       if (isApplied(result)) {
         if (!receiptMatches(context, result, command)) return { outcome: "idempotency_conflict" };
         if (!appliedSnapshotMatches(context, result, input)) return { outcome: "scope_mismatch" };
+        // 取消会先关闭事件入口。仅对已落盘且尚无结果的调用补齐停止事实，涵盖子 Agent。
+        for (const event of recordedEvents) {
+          if (event.kind !== "agent_event") continue;
+          const tool = event.payload;
+          if (tool.type !== "tool.started" && tool.type !== "tool.completed") continue;
+          const gate = context.toolStartedGates.get(tool.callId);
+          if (gate) gate.pendingResult = tool.type === "tool.started";
+        }
         context.attemptVersion = result.attemptVersion;
         context.nextEventSequence = result.nextEventSequence;
         context.databaseNow = result.databaseNow;

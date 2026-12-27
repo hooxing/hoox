@@ -10,6 +10,11 @@ import {
   type ExternalToolTransportResponse,
   type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
+import {
+  ExternalDeliveryUnknown,
+  responseReadFailure,
+  responseStatusFailure,
+} from "./external-tool-failure.js";
 
 import { hasMcpCredentialEcho } from "./external-tool-result.js";
 import { validateExternalHttpsTarget } from "./external-tools.js";
@@ -22,13 +27,15 @@ type RpcEnvelope = {
   readonly error?: unknown;
 };
 
-const notSent = (code: "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_REJECTED") =>
-  new ExternalToolTransportError("not_sent", code);
-const respondedFailure = () =>
-  new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED");
+const notSent = (
+  code: "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_REJECTED" | "EXTERNAL_TOOL_TIMEOUT",
+) => new ExternalToolTransportError("not_sent", code);
+const respondedFailure = (status?: number) =>
+  new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED", status);
 const resultUnknown = () => new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
 
 export interface McpExchangeInput {
+  readonly readRejection?: boolean;
   readonly target: ValidatedExternalTarget;
   readonly body: Uint8Array;
   readonly credential?: string;
@@ -57,11 +64,13 @@ export const exchangeMcpHttp: McpExchange = (input) =>
     let secured = false;
     let req: ReturnType<typeof httpsRequest> | undefined;
     let res: IncomingMessage | undefined;
-    const interrupted = () => (secured ? resultUnknown() : notSent("EXTERNAL_TOOL_UNAVAILABLE"));
+    const interrupted = (
+      code: "EXTERNAL_TOOL_TIMEOUT" | "EXTERNAL_TOOL_UNAVAILABLE" = "EXTERNAL_TOOL_UNAVAILABLE",
+    ) => (secured ? new ExternalDeliveryUnknown(code) : notSent(code));
     const onAbort = () => settle({ error: interrupted() });
     const deadlineAt = Math.min(input.deadlineAt, Date.now() + input.timeoutMs);
     const timer = setTimeout(
-      () => settle({ error: interrupted() }),
+      () => settle({ error: interrupted("EXTERNAL_TOOL_TIMEOUT") }),
       Math.max(0, deadlineAt - Date.now()),
     );
 
@@ -71,14 +80,19 @@ export const exchangeMcpHttp: McpExchange = (input) =>
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
       if ("error" in outcome) {
+        const error = responseReadFailure(outcome.error, res?.statusCode);
         res?.destroy();
         req?.destroy();
-        reject(outcome.error);
+        reject(error);
       } else resolve(outcome.ok);
     }
 
     if (input.signal?.aborted || deadlineAt <= Date.now()) {
-      settle({ error: notSent("EXTERNAL_TOOL_UNAVAILABLE") });
+      settle({
+        error: notSent(
+          input.signal?.aborted ? "EXTERNAL_TOOL_UNAVAILABLE" : "EXTERNAL_TOOL_TIMEOUT",
+        ),
+      });
       return;
     }
     input.signal?.addEventListener("abort", onAbort, { once: true });
@@ -126,24 +140,26 @@ export const exchangeMcpHttp: McpExchange = (input) =>
 
     function onResponse(response: IncomingMessage) {
       res = response;
-      response.on("error", () => settle({ error: resultUnknown() }));
+      response.on("error", () => settle({ error: interrupted() }));
       response.on("close", () => {
-        if (!response.complete) settle({ error: resultUnknown() });
+        if (!response.complete) settle({ error: interrupted() });
       });
       const status = response.statusCode ?? 0;
-      if (status < 200 || status >= 300) {
-        settle({ error: status >= 300 && status < 500 ? respondedFailure() : resultUnknown() });
+      const failure = responseStatusFailure(status, input.readRejection);
+      if (failure) {
+        settle({ error: failure });
         return;
       }
       if (Number(response.headers["content-length"]) > input.maxResponseBytes) {
-        settle({ error: resultUnknown() });
+        settle({ error: new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT") });
         return;
       }
       const chunks: Buffer[] = [];
       let byteLength = 0;
       response.on("data", (chunk: Buffer) => {
         byteLength += chunk.byteLength;
-        if (byteLength > input.maxResponseBytes) settle({ error: resultUnknown() });
+        if (byteLength > input.maxResponseBytes)
+          settle({ error: new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT") });
         else chunks.push(chunk);
       });
       response.on("end", () => {
@@ -390,8 +406,8 @@ export class McpExternalToolTransport implements ExternalToolTransport {
       throw notSent("EXTERNAL_TOOL_REJECTED");
     if (!input.callContext?.tenantId || !input.callContext.threadId || !input.callContext.runId)
       throw notSent("EXTERNAL_TOOL_REJECTED");
-    if (input.signal?.aborted || input.deadlineAt <= Date.now())
-      throw notSent("EXTERNAL_TOOL_UNAVAILABLE");
+    if (input.deadlineAt <= Date.now()) throw notSent("EXTERNAL_TOOL_TIMEOUT");
+    if (input.signal?.aborted) throw notSent("EXTERNAL_TOOL_UNAVAILABLE");
     let body: Uint8Array;
     try {
       body = jsonRpcBody(1, "tools/call", {
@@ -413,15 +429,36 @@ export class McpExternalToolTransport implements ExternalToolTransport {
         ...(input.signal === undefined ? {} : { signal: input.signal }),
         idempotencyKey: input.idempotencyKey,
         callContext: input.callContext,
+        readRejection: input.tool.resultPolicy === "content",
       });
     } catch (error) {
-      if (error instanceof ExternalToolTransportError) throw error;
+      if (error instanceof ExternalToolTransportError || error instanceof ExternalDeliveryUnknown)
+        throw error;
       throw resultUnknown();
     }
-    if (response.body.byteLength > input.maxResponseBytes) throw resultUnknown();
-    if (response.status >= 300 && response.status < 500) throw respondedFailure();
+    const contentType = response.contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    if (response.status >= 300 && response.status < 500) {
+      if (
+        response.status >= 400 &&
+        input.tool.resultPolicy === "content" &&
+        response.body.byteLength <= input.maxResponseBytes &&
+        (contentType.startsWith("text/") ||
+          contentType === "application/json" ||
+          contentType.endsWith("+json"))
+      )
+        return {
+          body: response.body,
+          contentType,
+          rejectedStatus: response.status,
+          ...(input.credential ? { authMaterial: ["Bearer " + input.credential] } : {}),
+        };
+      throw respondedFailure(response.status);
+    }
+    if (response.status >= 500 && response.status < 600)
+      throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_SERVER_ERROR", response.status);
     if (response.status < 200 || response.status >= 500) throw resultUnknown();
-    const contentType = response.contentType.split(";", 1)[0]?.trim().toLowerCase();
+    if (response.body.byteLength > input.maxResponseBytes)
+      throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
     if (contentType !== "application/json" && contentType !== "text/event-stream")
       throw resultUnknown();
     let envelope: RpcEnvelope;
@@ -464,7 +501,8 @@ export class McpExternalToolTransport implements ExternalToolTransport {
         .join("\n");
     } else throw respondedFailure();
     const bytes = new TextEncoder().encode(normalized);
-    if (bytes.byteLength > input.maxResponseBytes) throw resultUnknown();
+    if (bytes.byteLength > input.maxResponseBytes)
+      throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
     return {
       ...(input.tool.resultPolicy === "content" && input.credential
         ? {

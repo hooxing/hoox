@@ -150,6 +150,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 仅放宽 8 张沙箱相关表的 provider_key CHECK 约束，不新增对象或变更 ACL。
   [120, "aliyun_sandbox_provider"],
   [121, "thread_create_reconciliation"],
+  [122, "http_tool_no_auth"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

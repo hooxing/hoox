@@ -83,10 +83,17 @@ function outlineRecord(record: TrajectoryRecord): TrajectoryRecord {
     case "tool": {
       const action = nestedString(detail, "presentation", "action");
       const failureCode = nestedString(detail, "failure", "code");
+      const httpStatus = nestedNumber(detail, "failure", "httpStatus");
       const safe = {
         ...pick(detail, ["callId", "parentCallId", "isError", "executionMode"]),
         ...(action === undefined ? {} : { action }),
         ...(failureCode === undefined ? {} : { failureCode }),
+        ...(httpStatus !== undefined &&
+        Number.isInteger(httpStatus) &&
+        httpStatus >= 300 &&
+        httpStatus <= 599
+          ? { httpStatus }
+          : {}),
       };
       const mocked = detail?.executionMode === "playground_mock";
       return withDetail(

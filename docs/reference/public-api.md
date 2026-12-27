@@ -210,12 +210,27 @@ for (const item of page.items) {
 | `activity.preparing` | `agent_event` | `action`：`search`、`read`、`create`、`write`、`edit`、`deliver`、`command` 或 `other` | 模型开始组织工具调用时更新状态提示 |
 | `tool.arguments.preview` | `agent_event` | `text`：模型正在写入文件或命令的一个完整中文句子，已过滤 | 只适合做一行进度提示，不拼入回复正文 |
 | `milestone.recorded` | `agent_event` | `id`、`text`，可选 `process`（`runId`、`attemptId`、`after`、`before`） | 模型自报的进展节点；节点句子同时保留在 `message.delta` 正文中，可忽略此事件 |
-| `tool.started` / `tool.updated` / `tool.completed` | `agent_event` | `callId`、`name`；`started` 可含 `presentation`、`parentCallId`；`completed` 含 `isError`、可选 `failure`（`{ code, message }`） | 展示工具执行状态或进度 |
+| `tool.started` / `tool.updated` / `tool.completed` | `agent_event` | `callId`、`name`；`started` 可含 `presentation`、`parentCallId`；`completed` 含 `isError`、可选 `failure`（`{ code, message, httpStatus? }`） | 展示工具执行状态或进度 |
 | `requires_action` | `run_waiting` | `threadId`、`runId`、`callId`、`toolName`、`arguments`、`deadline`、`question`、`checkpointId` | 客户端工具调用指令；校验授权执行后回传 `/tool-results` |
 | `run_waiting` | `run_waiting` | `question`、`checkpointId` | 普通等待状态，**不是**客户端工具调用指令 |
 | `attempt_state_changed` | `attempt_state_changed` | `status`、`stage`、可选 `code` | 执行尝试状态变迁，用于状态同步与排障 |
 | `runtime.notice` | `agent_event` | `level`、`code`、`message`、`source` | 服务端生成的终态兜底提示（不伪装为模型回复） |
 | `error` | `agent_event` | `code`（`CONTEXT_TOO_LARGE` / `ABORTED` / `PROVIDER` / `PROTOCOL`）、`message`、可选 `action` | 脱敏后的模型或协议错误 |
+
+`tool.completed` 的 `payload.isError` 标记本次工具调用是否失败。助手仍可完成回复，Run 可以是 `succeeded`。历史运行保持原记录。按 `payload.failure.code` 显示原因，未知代码可回退到 `message`。可用时 `httpStatus` 为数字，事件不含外部接口正文。
+
+| 代码 | 含义 |
+| --- | --- |
+| `EXTERNAL_TOOL_REJECTED` | 对方拒绝请求。收到 4xx 时请检查参数或权限，避免原样重试。也包括未跟随的重定向和 MCP 明确拒绝。 |
+| `EXTERNAL_TOOL_SERVER_ERROR` | 只读调用收到 5xx。 |
+| `EXTERNAL_TOOL_TIMEOUT` | 等待超过配置时限，包括建立连接前的等待。 |
+| `EXTERNAL_TOOL_UNAVAILABLE` | 连接失败或出站规则拦截。 |
+| `EXTERNAL_TOOL_INVALID_ARGUMENTS` | 参数不符合工具约束。 |
+| `EXTERNAL_TOOL_RESPONSE_LIMIT` | 响应超过工具的字节上限。 |
+| `EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT` | 上次写入结果不明，已拦截重复写入。请先用只读接口核实。 |
+| `TOOL_CANCELLED` | 用户已停止任务，工具未完成。 |
+
+写入可能已送达且结果不明时，系统进入恢复流程，不能据此重发。请先到接收端核实结果。
 
 其余辅助生命周期事件（`agent.started`、`agent.settled`、`finalization.started`、`finalization.cancelled`、`final_answer.committed`、`todo.updated`、`queue.updated`、`compaction.forbidden`）及未来新增的未知 `type`，消费方均可按前向兼容原则安全忽略。
 

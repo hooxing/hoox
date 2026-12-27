@@ -27,10 +27,14 @@ export type HttpDraftCommand = ExternalToolCommandContext & {
   expectedGeneration: number;
 };
 export type HttpTrialCommand = HttpDraftCommand & AdminHttpTrial;
-export type UnsentHttpTrial = { status: "blocked" | "unavailable"; durationMs: number };
+export type UnsentHttpTrial = {
+  status: "blocked" | "unavailable";
+  durationMs: number;
+  failure: { code: "EXTERNAL_TOOL_TIMEOUT" | "EXTERNAL_TOOL_UNAVAILABLE" };
+};
 export type HttpTrialClaim =
   | { replay: AdminHttpTrialResult }
-  | { trialId: string; tool: ExternalToolVersion; credential: string };
+  | { trialId: string; tool: ExternalToolVersion; credential?: string };
 export interface HttpToolAdminRepository {
   httpOverview(actorUserId: string): Promise<AdminHttpOverview>;
   saveHttpDraft(
@@ -49,6 +53,7 @@ export interface HttpToolAdminRepository {
     trialId: string,
     status: AdminHttpTrialResult["status"],
     durationMs: number,
+    failure?: AdminHttpTrialResult["failure"],
   ): Promise<void>;
   prepareHttpPublish(
     input: HttpDraftCommand,
@@ -61,7 +66,7 @@ export interface HttpToolNetwork {
     target: ValidatedExternalTarget;
     deadlineAt: number;
     tool: ExternalToolVersion;
-    credential: string;
+    credential?: string;
     trialId: string;
     arguments: AdminHttpTrial["arguments"];
   }): Promise<Omit<AdminHttpTrialResult, "durationMs" | "replayed">>;
@@ -96,7 +101,7 @@ export function httpDraftVersion(
       maxResponseBytes: settings.maxResponseBytes,
       sideEffect: settings.sideEffect,
       idempotent: settings.sideEffect === "read_only",
-      credentialRef: toolVersionId,
+      credentialRef: spec.auth.kind === "none" ? null : toolVersionId,
       resultPolicy: "content",
     });
   } catch {
@@ -150,6 +155,7 @@ export class HttpToolAdminService {
           ? undefined
           : {
               status: expired ? "unavailable" : "blocked",
+              failure: { code: expired ? "EXTERNAL_TOOL_TIMEOUT" : "EXTERNAL_TOOL_UNAVAILABLE" },
               durationMs: Math.max(0, Date.now() - start),
             },
       );
@@ -159,9 +165,9 @@ export class HttpToolAdminService {
         result =
           target && !timeout.aborted && Date.now() < deadlineAt
             ? await this.network.trial({ ...claim, target, deadlineAt, arguments: input.arguments })
-            : { status: "unavailable" };
+            : { status: "unavailable", failure: { code: "EXTERNAL_TOOL_TIMEOUT" } };
       } catch {
-        result = { status: "unknown" };
+        result = { status: "unknown", failure: { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" } };
       }
       const durationMs = Math.max(0, Date.now() - start);
       await this.repository.finishHttpTrial(
@@ -169,6 +175,7 @@ export class HttpToolAdminService {
         claim.trialId,
         result.status,
         durationMs,
+        result.failure,
       );
       return { ...result, durationMs };
     } finally {

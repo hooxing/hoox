@@ -41,7 +41,11 @@ export type ExternalToolAdminErrorCode =
 /** 消息均为受控中文文案，可直接返回给后台；不得拼接凭据、Schema 或远端原文。 */
 export class ExternalToolAdminError extends Error {
   readonly code: ExternalToolAdminErrorCode;
-  constructor(code: ExternalToolAdminErrorCode, message: string) {
+  constructor(
+    code: ExternalToolAdminErrorCode,
+    message: string,
+    readonly argumentFailure?: "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+  ) {
     super(message);
     this.name = "ExternalToolAdminError";
     this.code = code;

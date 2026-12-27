@@ -209,7 +209,7 @@ export function validateExternalToolVersion(input: ExternalToolVersion): Externa
     if (
       input.source !== "http" ||
       input.resultPolicy !== "content" ||
-      !input.credentialRef ||
+      (spec.auth?.kind === "none") !== (input.credentialRef === null) ||
       !/^http__[A-Za-z][A-Za-z0-9_]{0,57}$/u.test(input.modelToolName) ||
       input.httpMethod !== spec.method ||
       input.description !== spec.description ||

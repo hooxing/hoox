@@ -12,21 +12,32 @@ export interface ValidatedExternalTarget {
   readonly addresses: readonly string[];
 }
 
+export type ExternalToolFailureCode =
+  | "EXTERNAL_TOOL_UNAVAILABLE"
+  | "EXTERNAL_TOOL_REJECTED"
+  | "EXTERNAL_TOOL_SERVER_ERROR"
+  | "EXTERNAL_TOOL_TIMEOUT"
+  | "EXTERNAL_TOOL_RESPONSE_LIMIT"
+  | "EXTERNAL_TOOL_INVALID_ARGUMENTS";
+
 export type ExternalToolFailureDisposition = "not_sent" | "responded_failure";
 
 /** 可安全归一化的失败明确排除结果未知；其余传输异常由调用方按 UNKNOWN 处理。 */
 export class ExternalToolTransportError extends Error {
   readonly disposition: ExternalToolFailureDisposition;
-  readonly safeCode: "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_REJECTED";
+  readonly safeCode: ExternalToolFailureCode;
+  readonly httpStatus?: number;
 
   override readonly name = "ExternalToolTransportError";
   constructor(
     disposition: ExternalToolFailureDisposition,
-    safeCode: "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_REJECTED",
+    safeCode: ExternalToolFailureCode,
+    httpStatus?: number,
   ) {
     super(safeCode);
     this.disposition = disposition;
     this.safeCode = safeCode;
+    if (httpStatus !== undefined) this.httpStatus = httpStatus;
   }
 }
 
@@ -58,6 +69,8 @@ export interface ExternalToolTransport {
 }
 
 export interface ExternalToolTransportResponse {
+  /** 仅明确的 4xx 可携带受限正文，投影前不可直接写入轨迹、回执或事件。 */
+  readonly rejectedStatus?: number;
   /** 空正文表示接收端以合法的空成功响应（如 204）结束。 */
   readonly body: Uint8Array;
   readonly contentType: string;

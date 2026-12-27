@@ -4,8 +4,10 @@ import type { ToolObservationResult } from "@hoox/context-policy";
 import { canonicalJson } from "@hoox/domain";
 import {
   createSchemaInvalidArgumentsBridge,
+  externalToolFailure,
   PtcToolCallError,
   projectToolFailure,
+  runtimeToolParameters,
   type ToolFailure,
 } from "@hoox/tool-router";
 import { Type } from "typebox";
@@ -150,7 +152,10 @@ export function createPtcTool(input: {
                 tool.prepareArguments === undefined
                   ? rawArgs
                   : await tool.prepareArguments(rawArgs);
-              if (tool.prepareArguments === undefined && !Value.Check(tool.parameters, prepared))
+              if (
+                tool.prepareArguments === undefined &&
+                !Value.Check(runtimeToolParameters(tool.parameters), prepared)
+              )
                 throw new Error(JSON.stringify({ code: "PTC_TOOL_INVALID_ARGUMENTS" }));
               input.assertContinuationAllowed();
               if (programAbort.signal.aborted) throw new Error("PTC 程序已取消");
@@ -162,12 +167,13 @@ export function createPtcTool(input: {
               );
               input.assertContinuationAllowed();
               const details = result.details;
-              failure = playgroundMockFailure(details);
+              const external = externalToolFailure(details);
+              failure = playgroundMockFailure(details) ?? external;
               isPlaygroundMock =
                 typeof details === "object" &&
                 details !== null &&
                 (details as Readonly<Record<string, unknown>>).executionMode === "mock";
-              isError = false;
+              isError = external !== undefined;
               return result;
             } catch (error) {
               failure = projectToolFailure(error, name);

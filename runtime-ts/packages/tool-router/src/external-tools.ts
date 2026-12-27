@@ -1,6 +1,4 @@
 import { randomBytes } from "node:crypto";
-import type { AdminHttpTrialResult } from "@hoox/protocol";
-import { createHttpExternalToolTransport } from "./http-external-tool.js";
 import { Resolver } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -14,6 +12,7 @@ import {
   type Sha256Digest,
   validateExternalToolVersion,
 } from "@hoox/domain";
+import type { AdminHttpTrialResult } from "@hoox/protocol";
 import {
   type ExternalEffectPermit,
   type ExternalToolCallContext,
@@ -24,7 +23,16 @@ import {
 import ipaddr from "ipaddr.js";
 import { type TSchema, Type } from "typebox";
 import { Value } from "typebox/value";
+import {
+  ExternalDeliveryUnknown,
+  externalFailure,
+  knownExternalFailure,
+} from "./external-tool-failure.js";
 import { projectExternalToolResult } from "./external-tool-result.js";
+import { createHttpExternalToolTransport } from "./http-external-tool.js";
+import { registerRuntimeToolParameters } from "./tool-parameter-schemas.js";
+
+export { externalToolFailure } from "./external-tool-failure.js";
 
 export type ExternalAddressResolver = (hostname: string) => Promise<readonly string[]>;
 
@@ -257,6 +265,8 @@ export function createExternalToolAgentTool(
 ): AgentTool<TSchema, unknown> {
   const tool = validateExternalToolVersion(version);
   const parameters = externalToolSchemaToTypeBox(tool.inputSchema as Record<string, unknown>);
+  // Pi 预校验失败会跳过 execute，丢失受控回执并回显原参。让路由在授权前按发布的完整约束校验。
+  registerRuntimeToolParameters(parameters, Type.Object({}, { additionalProperties: true }));
   let resultUnknown = false;
   return {
     name: tool.modelToolName,
@@ -271,7 +281,9 @@ export function createExternalToolAgentTool(
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
         await ports.recordReceipt({ callId, receipt: receipt("failed") });
         return {
-          content: [{ type: "text", text: "工具参数不符合已发布的输入约束。" }],
+          content: [
+            { type: "text", text: externalFailure("EXTERNAL_TOOL_INVALID_ARGUMENTS").message },
+          ],
           details: { error: "EXTERNAL_TOOL_INVALID_ARGUMENTS" },
         };
       }
@@ -293,11 +305,22 @@ export function createExternalToolAgentTool(
         };
       }
       const argsDigest = digestCanonical(args);
-      const failed = async (code: string) => {
+      const failed = async (
+        code: "PLAYGROUND_MOCK_NOT_CONFIGURED" | ExternalToolTransportError["safeCode"],
+        httpStatus?: number,
+      ) => {
         await ports.recordReceipt({ callId, receipt: receipt("failed") });
         return {
-          content: [{ type: "text" as const, text: "外部工具调用未完成。" }],
-          details: { error: code },
+          content: [
+            {
+              type: "text" as const,
+              text:
+                code === "PLAYGROUND_MOCK_NOT_CONFIGURED"
+                  ? "外部工具调用未完成。"
+                  : externalFailure(code, httpStatus).message,
+            },
+          ],
+          details: { error: code, ...(httpStatus === undefined ? {} : { httpStatus }) },
         };
       };
       if (ports.runOrigin === "playground") {
@@ -353,7 +376,9 @@ export function createExternalToolAgentTool(
         };
       } catch (error) {
         return failed(
-          error instanceof ExternalToolTransportError ? error.safeCode : "EXTERNAL_TOOL_FAILED",
+          error instanceof ExternalToolTransportError
+            ? error.safeCode
+            : "EXTERNAL_TOOL_UNAVAILABLE",
         );
       }
       // 发包许可由 Worker 在此一次性领取。消费失败由 Worker 分类，不能变成可继续的模型结果。
@@ -374,17 +399,29 @@ export function createExternalToolAgentTool(
       try {
         const response = await ports.transport.invoke(invocation);
         if (response.body.byteLength > tool.maxResponseBytes)
-          throw new Error("EXTERNAL_TOOL_RESPONSE_LIMIT");
+          throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
         const result = projectExternalToolResult(
           tool,
           credential,
           response,
           ports.maxModelVisibleBytes,
         );
+        if (response.rejectedStatus !== undefined) {
+          await ports.recordReceipt({ callId, receipt: receipt("failed") });
+          return {
+            ...result,
+            details: {
+              ...result.details,
+              error: "EXTERNAL_TOOL_REJECTED",
+              httpStatus: response.rejectedStatus,
+            },
+          };
+        }
         await ports.recordReceipt({ callId, receipt: receipt("succeeded") });
         return result;
       } catch (error) {
-        if (error instanceof ExternalToolTransportError) return failed(error.safeCode);
+        const reason = knownExternalFailure(tool, error);
+        if (reason) return failed(reason.safeCode, reason.httpStatus);
         resultUnknown = true;
         try {
           await ports.requireRecovery({ callId, code: "EXTERNAL_TOOL_RESULT_UNKNOWN" });
@@ -405,7 +442,7 @@ async function withDeadline<T>(promise: Promise<T>, deadlineAt: number): Promise
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new ExternalToolTransportError("not_sent", "EXTERNAL_TOOL_UNAVAILABLE")),
+          () => reject(new ExternalToolTransportError("not_sent", "EXTERNAL_TOOL_TIMEOUT")),
           Math.max(0, deadlineAt - Date.now()),
         );
       }),
@@ -438,23 +475,25 @@ export async function runHttpToolTrial(
     target: ValidatedExternalTarget;
     deadlineAt: number;
     tool: ExternalToolVersion;
-    credential: string;
+    credential?: string;
     trialId: string;
     arguments: Readonly<Record<string, unknown>>;
   },
   transport?: ExternalToolTransport,
 ): Promise<Omit<AdminHttpTrialResult, "durationMs">> {
   const { tool, credential, trialId, target, deadlineAt } = input;
-  if (target.url.origin !== tool.endpoint) return { status: "blocked" };
-  if (Date.now() >= deadlineAt) return { status: "unavailable" };
+  if (target.url.origin !== tool.endpoint)
+    return { status: "blocked", failure: { code: "EXTERNAL_TOOL_UNAVAILABLE" } };
+  if (Date.now() >= deadlineAt)
+    return { status: "unavailable", failure: { code: "EXTERNAL_TOOL_TIMEOUT" } };
   if (!tool.httpSpec || !validateExternalToolArguments(tool, input.arguments))
-    return { status: "unavailable" };
+    return { status: "unavailable", failure: { code: "EXTERNAL_TOOL_INVALID_ARGUMENTS" } };
   try {
     const response = await (
       transport ?? createHttpExternalToolTransport({ identityRootKey: randomBytes(32) })
     ).invoke({
       tool,
-      credential,
+      ...(credential === undefined ? {} : { credential }),
       arguments: input.arguments,
       method: tool.httpSpec.method,
       target,
@@ -465,7 +504,18 @@ export async function runHttpToolTrial(
       idempotencyKey: trialId,
       callContext: { tenantId: trialId, threadId: trialId, runId: trialId },
     });
+    if (response.body.byteLength > tool.maxResponseBytes)
+      throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
     const result = projectExternalToolResult(tool, credential, response);
+    if (response.rejectedStatus !== undefined) {
+      return {
+        status: "rejected",
+        failure: { code: "EXTERNAL_TOOL_REJECTED", httpStatus: response.rejectedStatus },
+        ...("withheld" in result.details
+          ? {}
+          : { content: result.content[0]?.text ?? "", truncated: result.details.truncated }),
+      };
+    }
     if ("withheld" in result.details) return { status: "withheld" };
     return {
       status: "success",
@@ -473,9 +523,24 @@ export async function runHttpToolTrial(
       truncated: result.details.truncated,
     };
   } catch (error) {
-    if (error instanceof ExternalToolTransportError)
-      return { status: error.disposition === "not_sent" ? "unavailable" : "rejected" };
-    return { status: "unknown" };
+    const reason = knownExternalFailure(tool, error);
+    if (reason)
+      return {
+        status: reason.disposition === "not_sent" ? "unavailable" : "rejected",
+        failure: {
+          code: reason.safeCode,
+          ...(reason.httpStatus === undefined ? {} : { httpStatus: reason.httpStatus }),
+        },
+      };
+    return {
+      status: "unknown",
+      failure: {
+        code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
+        ...(error instanceof ExternalDeliveryUnknown && error.httpStatus !== undefined
+          ? { httpStatus: error.httpStatus }
+          : {}),
+      },
+    };
   }
 }
 export function checkHttpToolTarget(

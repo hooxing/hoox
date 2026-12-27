@@ -44,7 +44,7 @@ import type {
 import { PgRuntimeWebToolsConfigurationRepository } from "@hoox/persistence/run-execution";
 import type { ExecutionFence, RuntimeMutation } from "@hoox/run-contracts";
 import { milestoneId } from "@hoox/run-contracts/milestone";
-import { runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
+import { cancelledToolResult, runtimeMutationDigest } from "@hoox/run-contracts/mutation-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AdminControlApiDependencies } from "../../runtime-ts/apps/admin-control-api/src/app.js";
 import { createApiApp } from "../../runtime-ts/apps/api/src/app.js";
@@ -880,6 +880,7 @@ async function createExternalToolFixture(suffix: string, registered = false) {
     worker,
     reader,
     fence: claimed.fence,
+    attemptId: claimed.snapshot.attempt.attemptId,
     issue,
   };
 }
@@ -9273,6 +9274,98 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     await expect(reader.read({ fence, toolVersionIds: [versionId] })).rejects.toMatchObject({
       code: "EXTERNAL_TOOL_REVOKED",
     });
+  });
+
+  it("用户停止后只允许原执行闭合真实未完成的工具", async () => {
+    const { worker, fence, manager, attemptId, toolName, issue } =
+      await createExternalToolFixture("cancel_tool");
+    await issue();
+    const current = await repositories.runs.get(manager.scope, fence.scope.runId);
+    if (!current) throw new Error("Run 缺失");
+    await repositories.runs.update(
+      manager.scope,
+      transitionRun(current.entity, "cancelled", isoTimestamp(new Date().toISOString())),
+      current.version,
+    );
+    const finalize = (callId: string) => {
+      const command = {
+        schemaVersion: 1,
+        idempotencyKey: `${attemptId}/final/cancelled`,
+        fence,
+        expectedAttemptVersion: 1,
+        nextAttemptStatus: "cancelled",
+        nextStage: "finished",
+        nextRunStatus: "cancelled",
+        releaseFences: true,
+        events: [
+          {
+            schemaVersion: 1,
+            kind: "agent_event",
+            sequence: 1,
+            payload: cancelledToolResult(callId, toolName),
+          },
+          {
+            schemaVersion: 1,
+            kind: "agent_event",
+            sequence: 2,
+            payload: {
+              type: "runtime.notice",
+              level: "error",
+              code: "CANCELLED",
+              message: "任务已取消",
+              source: "terminal_fallback",
+            },
+          },
+          {
+            schemaVersion: 1,
+            kind: "attempt_state_changed",
+            sequence: 3,
+            payload: { status: "cancelled", stage: "finished", code: "CANCELLED" },
+          },
+        ],
+        outbox: [],
+      } as const;
+      return worker.mutate({ ...command, commandDigest: runtimeMutationDigest(command) });
+    };
+    expect(await finalize("never-started")).toMatchObject({ outcome: "conflict" });
+    expect(await finalize("external-cancel_tool-call")).toMatchObject({ outcome: "applied" });
+  });
+
+  it("外部工具失败的结构轨迹保留分类和状态码，剥离诊断与正文", async () => {
+    const { worker, fence, manager, toolName } = await createExternalToolFixture("failure_facts");
+    const unsigned = {
+      schemaVersion: 1 as const,
+      idempotencyKey: "external-failure-event",
+      fence,
+      expectedAttemptVersion: 0,
+      events: [422, 600].map((httpStatus, sequence) => ({
+        schemaVersion: 1 as const,
+        kind: "agent_event" as const,
+        sequence,
+        payload: {
+          type: "tool.completed" as const,
+          callId: `failure-${sequence}`,
+          name: toolName,
+          isError: true,
+          failure: { code: "EXTERNAL_TOOL_REJECTED", httpStatus, message: "private-response" },
+        },
+      })),
+      outbox: [],
+    };
+    expect(
+      await worker.mutate({ ...unsigned, commandDigest: runtimeMutationDigest(unsigned) }),
+    ).toMatchObject({ outcome: "applied" });
+    const projection = await withTransaction(adminControlPool, async (client) => {
+      await client.query("SELECT set_config('app.user_id',$1,true)", [manager.user.id]);
+      return client.query(
+        "SELECT payload->'failure' AS failure FROM admin_run_event_outline WHERE tenant_id=$1 AND run_id=$2 ORDER BY sequence",
+        [fence.scope.tenantId, fence.scope.runId],
+      );
+    });
+    expect(projection.rows).toEqual([
+      { failure: { code: "EXTERNAL_TOOL_REJECTED", httpStatus: 422, message: "" } },
+      { failure: { code: "EXTERNAL_TOOL_REJECTED", message: "" } },
+    ]);
   });
 
   it("外部工具新版快照隐藏旧方法，只向持有效栅栏的新 Worker 提供绑定", async () => {

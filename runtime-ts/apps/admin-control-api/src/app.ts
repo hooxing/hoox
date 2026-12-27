@@ -338,14 +338,16 @@ export function createAdminControlApiApp(
       validationMessage(error, request, failure),
     );
     const fields =
-      error instanceof AgentConfigurationError
-        ? error.errors
-        : error instanceof AdminControlApiFailure ||
-            error instanceof GenerationConflictError ||
-            error instanceof EvaluationRedesignError ||
-            error instanceof AdminControlServiceError
-          ? (error.validationErrors ?? [])
-          : invalidRequestFields(error, request.routeOptions.schema);
+      error instanceof ExternalToolAdminError && error.argumentFailure
+        ? [{ path: "arguments", code: error.argumentFailure, message: error.message }]
+        : error instanceof AgentConfigurationError
+          ? error.errors
+          : error instanceof AdminControlApiFailure ||
+              error instanceof GenerationConflictError ||
+              error instanceof EvaluationRedesignError ||
+              error instanceof AdminControlServiceError
+            ? (error.validationErrors ?? [])
+            : invalidRequestFields(error, request.routeOptions.schema);
     await reply
       .status(response.status)
       .send(fields.length > 0 ? { ...response.body, validationErrors: fields } : response.body);

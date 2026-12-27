@@ -89,6 +89,28 @@ describe("outlineTrajectory", () => {
     expect(outline.records.find((record) => record.kind === "reasoning")?.detail).toBeUndefined();
   });
 
+  it("失败计数与工具标记一致，结构轨迹只附带错误码和合法状态码", () => {
+    for (const httpStatus of [422, 600, 418.5, secret]) {
+      const full = projectTrajectory([
+        agent(1, { type: "tool.started", callId: "c", name: "http__catalog" }),
+        agent(2, {
+          type: "tool.completed",
+          callId: "c",
+          name: "http__catalog",
+          isError: true,
+          failure: { code: "EXTERNAL_TOOL_REJECTED", message: secret, httpStatus },
+        }),
+      ]);
+      expect(full.stats.failedToolCalls).toBe(1);
+      expect(outlineTrajectory(full).records[0]?.detail).toEqual({
+        callId: "c",
+        isError: true,
+        failureCode: "EXTERNAL_TOOL_REJECTED",
+        ...(httpStatus === 422 ? { httpStatus } : {}),
+      });
+    }
+  });
+
   it("数据库剥离正文后的事件仍可投影为同形时间线", () => {
     const outline = outlineTrajectory(
       projectTrajectory([

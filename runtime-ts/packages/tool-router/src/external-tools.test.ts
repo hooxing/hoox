@@ -2,9 +2,10 @@ import { encodeControlledToolReceipt, parseControlledToolReceipt } from "@hoox/c
 import { type ExternalToolVersion, normalizeExternalToolSchema } from "@hoox/domain";
 import { ExternalToolTransportError } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
+import { ExternalDeliveryUnknown } from "./external-tool-failure.js";
 import {
-  createExternalToolAgentTool,
   checkHttpToolTarget,
+  createExternalToolAgentTool,
   runHttpToolTrial,
   validateExternalHttpsTarget,
   validateExternalToolArguments,
@@ -897,7 +898,7 @@ describe("外部工具运行骨架", () => {
       ...base,
       resolveAddresses: () => new Promise<readonly string[]>(() => {}),
     }).execute("dns-timeout", { value: "x" });
-    expect(stalled.details).toMatchObject({ error: "EXTERNAL_TOOL_UNAVAILABLE" });
+    expect(stalled.details).toMatchObject({ error: "EXTERNAL_TOOL_TIMEOUT" });
     expect(receipts.at(-1)).toContain("failed");
     expect(authorizeAndConsume).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
@@ -1085,6 +1086,55 @@ describe("HTTP 草稿试用", () => {
     trialId: "trial_1",
     credential: "placeholder-secret",
   };
+  it("试用区分本地参数、目标拦截、对端拒绝、服务错误、超时、超限与未知写入", async () => {
+    const target = await checkHttpToolTarget(input.tool.endpoint, 1000, {
+      resolve: async () => ["8.8.8.8"],
+    });
+    const invoke = vi.fn();
+    const trial = { ...input, target, deadlineAt: Date.now() + 10000 };
+    expect(await runHttpToolTrial({ ...trial, arguments: {} }, { invoke })).toMatchObject({
+      failure: { code: "EXTERNAL_TOOL_INVALID_ARGUMENTS" },
+    });
+    expect(
+      await runHttpToolTrial(
+        { ...trial, target: { ...target, url: new URL("https://other.invalid") } },
+        { invoke },
+      ),
+    ).toEqual({ status: "blocked", failure: { code: "EXTERNAL_TOOL_UNAVAILABLE" } });
+    expect(invoke).not.toHaveBeenCalled();
+    invoke.mockResolvedValueOnce({
+      body: Buffer.from("最多16天"),
+      contentType: "text/plain",
+      rejectedStatus: 400,
+    });
+    expect(await runHttpToolTrial(trial, { invoke })).toMatchObject({
+      status: "rejected",
+      failure: { code: "EXTERNAL_TOOL_REJECTED", httpStatus: 400 },
+      content: expect.stringContaining("最多16天"),
+      truncated: false,
+    });
+    for (const reason of [
+      new ExternalDeliveryUnknown("EXTERNAL_TOOL_SERVER_ERROR", 503),
+      new ExternalDeliveryUnknown("EXTERNAL_TOOL_TIMEOUT"),
+      new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT"),
+    ]) {
+      invoke.mockRejectedValueOnce(reason).mockRejectedValueOnce(reason);
+      expect(await runHttpToolTrial(trial, { invoke })).toMatchObject({
+        status: "rejected",
+        failure: {
+          code: reason.reason,
+          ...(reason.httpStatus ? { httpStatus: reason.httpStatus } : {}),
+        },
+      });
+      expect(
+        await runHttpToolTrial(
+          { ...trial, tool: { ...input.tool, sideEffect: "write" } },
+          { invoke },
+        ),
+      ).toMatchObject({ status: "unknown", failure: { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" } });
+    }
+    expect(invoke).toHaveBeenCalledTimes(7);
+  });
   it("只使用已校验的目标，沿用正式结果处理和未知状态", async () => {
     const invoke = vi
       .fn()
@@ -1100,7 +1150,10 @@ describe("HTTP 草稿试用", () => {
     const target = await check("8.8.8.8");
     const run = (deadlineAt = Date.now() + 1000) =>
       runHttpToolTrial({ ...input, target, deadlineAt }, { invoke });
-    expect(await run(0)).toEqual({ status: "unavailable" });
+    expect(await run(0)).toEqual({
+      status: "unavailable",
+      failure: { code: "EXTERNAL_TOOL_TIMEOUT" },
+    });
     expect(invoke).not.toHaveBeenCalled();
     expect(await run()).toMatchObject({
       status: "success",
@@ -1108,7 +1161,10 @@ describe("HTTP 草稿试用", () => {
     });
     expect(invoke.mock.calls[0]?.[0].target.address).toBe("8.8.8.8");
     expect(await run()).toEqual({ status: "withheld" });
-    expect(await run()).toEqual({ status: "unknown" });
+    expect(await run()).toEqual({
+      status: "unknown",
+      failure: { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" },
+    });
     expect(invoke).toHaveBeenCalledTimes(3);
   });
 });

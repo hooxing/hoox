@@ -64,6 +64,7 @@ import {
   createWebPiTools,
   type DelegablePiToolName,
   type DeliverFilePiToolExecutorPort,
+  externalToolFailure,
   publicToolParameters,
   runtimeToolParameters,
   type SandboxToolEffectAuthorizer,
@@ -622,6 +623,9 @@ export async function createSafePiSession(
     steeringMode: "all",
     // Rollout 要求 tool_call 后紧接同 ID 的 tool_result；同一轮可以请求多个工具，但执行不能交错。
     toolExecution: "sequential",
+    // Pi 默认把正常返回一律视为成功。只改已知失败的标记，保留模型可读内容和原有轮次控制。
+    afterToolCall: async ({ result }) =>
+      externalToolFailure(result.details) ? { isError: true } : undefined,
     ...(sessionId === undefined ? {} : { sessionId }),
     streamFn: providerGatedStream(
       options,

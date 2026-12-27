@@ -20,6 +20,30 @@ function event(
 }
 
 describe("projectInternalTrajectory", () => {
+  it("PTC 程序成功时，失败的外部子调用独立计数并保留原因", () => {
+    const call = { name: "http__catalog", callId: "child" };
+    const failure = { code: "EXTERNAL_TOOL_REJECTED", httpStatus: 422, message: "对方拒绝" };
+    const projection = projectInternalTrajectory([
+      event(1, 1, "tool_execution_start", { toolName: "run_code", toolCallId: "parent" }),
+      event(2, 2, "runtime_tool_event", {
+        event: { type: "tool.started", ...call, parentCallId: "parent" },
+      }),
+      event(3, 3, "runtime_tool_event", {
+        event: { type: "tool.completed", ...call, isError: true, failure },
+      }),
+      event(4, 4, "tool_execution_end", {
+        toolName: "run_code",
+        toolCallId: "parent",
+        isError: false,
+      }),
+    ]);
+    expect(projection.stats).toMatchObject({ calls: 2, failedCalls: 1 });
+    expect(projection.records[1]).toMatchObject({
+      label: call.name,
+      isError: true,
+      detail: { end: { failure } },
+    });
+  });
   it("错误事件摘要保留错误码与信息，结构化详情可继续展开", () => {
     const projection = projectInternalTrajectory([
       event(1, 10, "error", {

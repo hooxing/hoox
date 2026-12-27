@@ -4,6 +4,7 @@ import {
   normalizeExternalToolSchema,
 } from "@hoox/domain";
 import { describe, expect, it, vi } from "vitest";
+import { ExternalDeliveryUnknown } from "./external-tool-failure.js";
 import { projectExternalToolResult } from "./external-tool-result.js";
 import { createExternalToolAgentTool } from "./external-tools.js";
 import { McpExternalToolTransport } from "./mcp-client.js";
@@ -183,9 +184,50 @@ describe("外部工具结果按版本披露", () => {
       withheld: "EXTERNAL_TOOL_CREDENTIAL_ECHO",
     });
   });
-  it("写入收到不可解释的 JSON 或超限响应后关闸，连续请求均不重发", async () => {
-    for (const body of [Buffer.from("{"), Buffer.alloc(http.maxResponseBytes + 1)]) {
-      const invoke = vi.fn(async () => ({ body, contentType: "application/json" }));
+  it("拒绝正文与成功正文共用字节上限、字段选择和回显检查，旧版不披露正文", () => {
+    const rejection = (raw: string, tool = http) =>
+      projectExternalToolResult(tool, credential, {
+        body: Buffer.from(raw),
+        contentType: "application/json",
+        rejectedStatus: 422,
+      });
+    const raw = JSON.stringify({ reason: "天数最多16天" + "中".repeat(5000) });
+    const result = rejection(raw);
+    const text = result.content[0]?.text ?? "";
+    expect(text).toContain("HTTP 422");
+    expect(text).toContain("原样重试不会成功");
+    expect(text).toContain("不可信");
+    expect(text).toContain("天数最多16天");
+    expect(text).not.toContain("\ufffd");
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8192);
+    expect(text.endsWith("[内容已截断]")).toBe(true);
+    expect(result.details).toEqual({ truncated: true });
+    const filtered = { ...http, httpSpec: { ...spec, resultPaths: ["reason"] } };
+    const echoed = rejection(
+      JSON.stringify({ reason: "隐藏内容", padding: raw, key: credential }),
+      filtered,
+    );
+    expect(echoed.details).toMatchObject({ withheld: "EXTERNAL_TOOL_CREDENTIAL_ECHO" });
+    expect(echoed.content[0]?.text).not.toMatch(/隐藏内容|成功，/u);
+    expect(rejection('{"hidden":"隐藏内容"}', filtered).content[0]?.text).not.toMatch(
+      /隐藏内容|请求已成功/u,
+    );
+    expect(rejection(raw, mcp).content[0]?.text).not.toContain("天数最多");
+    expect(rejection("{").content[0]?.text).toContain("HTTP 422");
+  });
+
+  it("写入后的 5xx、超时、超限、不可解释响应均关闸，连续请求均不重发", async () => {
+    for (const response of [
+      Buffer.from("{"),
+      Buffer.alloc(http.maxResponseBytes + 1),
+      new ExternalDeliveryUnknown("EXTERNAL_TOOL_SERVER_ERROR", 503),
+      new ExternalDeliveryUnknown("EXTERNAL_TOOL_TIMEOUT"),
+      new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT"),
+    ]) {
+      const invoke = vi.fn(async () => {
+        if (response instanceof Error) throw response;
+        return { body: response, contentType: "application/json" };
+      });
       const requireRecovery = vi.fn();
       const agentTool = createExternalToolAgentTool(
         http,

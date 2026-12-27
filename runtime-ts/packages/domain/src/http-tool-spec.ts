@@ -18,7 +18,7 @@ export interface HttpToolSpec {
   readonly pathTemplate: string;
   readonly parameters: readonly Parameter[];
   readonly auth:
-    | { readonly kind: "bearer" | "hmac_v1" }
+    | { readonly kind: "bearer" | "hmac_v1" | "none" }
     | { readonly kind: "header"; readonly name: string };
   readonly resultPaths: readonly string[];
 }
@@ -170,7 +170,8 @@ export function httpToolModelSchema(endpoint: string, spec: HttpToolSpec) {
     checkHeader(spec.auth.name);
   } else {
     onlyKeys(spec.auth, ["kind"]);
-    if (spec.auth.kind !== "bearer" && spec.auth.kind !== "hmac_v1") invalid();
+    if (spec.auth.kind !== "none" && spec.auth.kind !== "bearer" && spec.auth.kind !== "hmac_v1")
+      invalid();
   }
   const names = new Set<string>();
   const properties = new Map<string, object>();

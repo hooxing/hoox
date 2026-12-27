@@ -196,6 +196,23 @@ interface ToolAccumulator {
   readonly updates: InternalTrajectoryValue[];
 }
 
+// PTC 子调用以 runtime_tool_event 记录。与原生调用共用配对、耗时和计数，保留原始子事件。
+function asToolExecution(event: InternalTrajectoryEventV1): InternalTrajectoryEventV1 {
+  if (event.type !== "runtime_tool_event") return event;
+  const tool = objectValue(objectValue(event.event)?.event);
+  if (!tool || typeof tool.callId !== "string" || typeof tool.name !== "string") return event;
+  const type =
+    tool.type === "tool.started"
+      ? "tool_execution_start"
+      : tool.type === "tool.updated"
+        ? "tool_execution_update"
+        : tool.type === "tool.completed"
+          ? "tool_execution_end"
+          : undefined;
+  if (!type) return event;
+  return { ...event, type, event: { ...tool, toolCallId: tool.callId, toolName: tool.name } };
+}
+
 export function projectInternalTrajectory(
   input: readonly InternalTrajectoryEventV1[],
 ): DeepSeekTrajectoryProjection {
@@ -232,7 +249,8 @@ export function projectInternalTrajectory(
     activeAssistant = undefined;
   };
 
-  for (const event of events) {
+  for (const raw of events) {
+    const event = asToolExecution(raw);
     const body = objectValue(event.event);
     if (event.type === "turn_start") {
       finishAssistant();

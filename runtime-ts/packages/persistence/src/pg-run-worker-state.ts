@@ -2624,6 +2624,21 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     ) {
       return { outcome: "conflict" };
     }
+    if (externallyCancelled && command.events.length > 2) {
+      // 只允许闭合本次 Attempt 已持久化、尚无结果的调用，不能凭空补写或覆盖已有结果。
+      const stopped = command.events.slice(0, -2).map((event) => event.payload);
+      const pending = await client.query(
+        `SELECT invocation.call_id FROM effect_invocations invocation
+         JOIN jsonb_to_recordset($3::jsonb) AS stopped("callId" text, name text)
+           ON invocation.call_id=stopped."callId" AND invocation.tool_name=stopped.name
+         WHERE invocation.tenant_id=$1 AND invocation.attempt_id=$2 AND NOT EXISTS (
+           SELECT 1 FROM run_events e WHERE e.tenant_id=$1 AND e.attempt_id=$2
+             AND e.kind='agent_event' AND e.payload->>'type'='tool.completed'
+             AND e.payload->>'callId'=invocation.call_id)`,
+        [command.fence.scope.tenantId, row.attempt_id, JSON.stringify(stopped)],
+      );
+      if (pending.rowCount !== stopped.length) return { outcome: "conflict" };
+    }
     let pauseReason: string | undefined;
     if (command.pauseForFeaturePolicy === true) {
       const scope = command.fence.scope;

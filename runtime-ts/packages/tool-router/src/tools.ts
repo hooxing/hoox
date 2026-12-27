@@ -784,11 +784,11 @@ const READ_PROBE_PYTHON_SCRIPT = [
   "try:",
   "  fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)",
   "except OSError:",
-  "  raise SystemExit(1)",
+  "  raise SystemExit(66)",
   "try:",
   "  before = os.fstat(fd)",
   "  if stat.S_ISDIR(before.st_mode):",
-  "    raise SystemExit(1)",
+  "    raise SystemExit(66)",
   "  if not stat.S_ISREG(before.st_mode):",
   "    data = bytearray()",
   "    while len(data) < limit:",
@@ -811,6 +811,8 @@ const READ_PROBE_PYTHON_SCRIPT = [
   "      break",
   "    data.extend(chunk)",
   "  after = os.fstat(fd)",
+  "except OSError:",
+  "  raise SystemExit(66)",
   "finally:",
   "  os.close(fd)",
   "def fp(s):",
@@ -826,7 +828,12 @@ const READ_PROBE_PYTHON_SCRIPT = [
 ].join("\n");
 
 function buildReadProbeCommand(path: string, byteLimit: number): string {
-  return `exec python3 -c ${shellQuote(READ_PROBE_PYTHON_SCRIPT)} ${shellQuote(path)} ${byteLimit}`;
+  // 66 表示已经尝试访问文件，不能再次打开管道等有状态输入。解释器或标准库不可用时在同一次请求内走原探测。
+  return `if command -v python3 >/dev/null 2>&1; then
+  python3 -IS -c ${shellQuote(READ_PROBE_PYTHON_SCRIPT)} ${shellQuote(path)} ${byteLimit} && exit 0
+  case $? in 1|2|126|127) ;; *) exit 1 ;; esac
+fi
+${buildBase64ReadCommand(path, byteLimit)}`;
 }
 
 function parseReadProbeOutput(

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -1032,6 +1033,71 @@ describe("Sandbox 文件工具", () => {
       }
     });
 
+    it("read 隔离工作目录和 PYTHONPATH，文件中的完整帧按正文返回", async () => {
+      const root = mkdtempSync(join(tmpdir(), "hoox-read-isolated-"));
+      try {
+        const marker = join(root, "imported");
+        for (const name of ["base64", "hashlib"])
+          writeFileSync(join(root, `${name}.py`), `open(${JSON.stringify(marker)}, "w").close()`);
+        const digest = createHash("sha256").update("x").digest("hex");
+        const text = `HOOXREAD1:COMPLETE:1:${digest}\neA==\nHOOXREAD1:END:1:${digest}`;
+        const path = join(root, "payload");
+        writeFileSync(path, text);
+        const proto = createLocalProtocolSandbox(root);
+        const result = await fixture("read", proto.sandbox).execute(
+          "isolated",
+          { path },
+          undefined,
+          () => undefined,
+        );
+        expect(textContent(result)).toBe(text);
+        expect(proto.requests).toEqual(["command"]);
+        expect(existsSync(marker)).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it.each(["missing", "broken"])(
+      "read 在 Python %s 时仍以两次请求读取文本和图片",
+      async (mode) => {
+        const root = mkdtempSync(join(tmpdir(), "hoox-read-fallback-"));
+        try {
+          for (const program of ["head", "base64"])
+            symlinkSync(`/usr/bin/${program}`, join(root, program));
+          if (mode === "broken")
+            writeFileSync(join(root, "python3"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+          const proto = createLocalProtocolSandbox(root, { commandPath: root });
+          const tested = fixture("read", proto.sandbox);
+          const path = join(root, "input file");
+          writeFileSync(path, "text");
+          expect(
+            textContent(
+              await tested.execute("fallback_text", { path }, undefined, () => undefined),
+            ),
+          ).toBe("text");
+          expect(proto.requests).toEqual(["command", "readFile"]);
+          proto.requests.length = 0;
+          const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+          writeFileSync(path, png);
+          const result = await tested.execute(
+            "fallback_image",
+            { path },
+            undefined,
+            () => undefined,
+          );
+          expect(result.content[1]).toEqual({
+            type: "image",
+            data: png.toString("base64"),
+            mimeType: "image/png",
+          });
+          expect(proto.requests).toEqual(["command", "command"]);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      },
+    );
+
     it("read 探测帧被截断、摘要不匹配或携带 stderr 时失败关闭，不误信残缺内容", async () => {
       const payload = Buffer.from("hello", "utf8");
       const validDigest = createHash("sha256").update(payload).digest("hex");
@@ -1074,9 +1140,10 @@ describe("Sandbox 文件工具", () => {
 });
 
 function createLocalProtocolSandbox(
-  _root: string,
+  root: string,
   options: {
     readonly onAfterCommand?: () => void;
+    readonly commandPath?: string;
   } = {},
 ) {
   const requests: Array<"command" | "readFile" | "writeFile"> = [];
@@ -1087,8 +1154,14 @@ function createLocalProtocolSandbox(
       if (control?.signal?.aborted) throw new SandboxRuntimeError("CANCELLED", "命令已取消");
       // Sandbox 均为 Linux（GNU base64 -w0）；macOS 本机跑单测时在协议替身中适配 BSD base64。
       const effectiveCommand =
-        process.platform === "linux" ? command : command.replaceAll("base64 -w0 -- ", "base64 -i ");
-      const result = spawnSync("/bin/bash", ["-c", effectiveCommand], { encoding: "utf8" });
+        process.platform === "linux"
+          ? command
+          : command.replaceAll("base64 -w0 -- ", "base64 -i ").replaceAll("base64 -w0", "base64");
+      const result = spawnSync("/bin/bash", ["-c", effectiveCommand], {
+        encoding: "utf8",
+        cwd: root,
+        env: { ...process.env, PYTHONPATH: root, PATH: options.commandPath ?? process.env.PATH },
+      });
       options.onAfterCommand?.();
       return {
         stdout: result.stdout ?? "",

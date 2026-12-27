@@ -101,7 +101,7 @@ To remove containers and volumes created by this run, execute `corepack pnpm qui
 
 ## Minimal integration examples
 
-Use these install commands once the packages are published to npm. Before publication, you can [build tarballs](docs/reference/sdk-typescript.md#构建与发布-npm-包) and install them in your own project.
+Install the SDK or chat widget directly from npm in your project.
 
 **Server-side SDK**: Use Node.js LTS to run the [minimal SDK example](examples/npm-consumer/run.mjs), which starts a run and streams its reply. See the [backend integration guide](docs/reference/public-api-integration.en.md) for setup, scopes and the file example.
 
@@ -112,7 +112,7 @@ npm install @hooxing/sdk
 **Embeddable chat widget**: Start with the [React example](examples/npm-consumer/main.tsx). Keep your API key server-side and set up a same-origin backend proxy using the [chat embed guide](docs/reference/chat-embed.en.md).
 
 ```sh
-npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
+npm install @hooxing/chat-ui @hooxing/sdk react@18 react-dom@18
 ```
 
 ## Architecture in brief

@@ -131,17 +131,9 @@ SDK 单元测试包含以 OpenAPI 为输入的生成一致性检查。`tests/int
 
 ## 构建与发布 npm 包
 
-从仓库根目录运行：
+仅维护者验证源码改动时需要本地打包：在已安装依赖和 Playwright Chromium 的仓库根目录运行 `corepack pnpm npm:pack`，再分别运行 `corepack pnpm npm:smoke .tmp/npm-tarballs 18` 和 `corepack pnpm npm:smoke .tmp/npm-tarballs 19`，在独立项目中验证两个 React 主版本。
 
-```sh
-corepack pnpm install --frozen-lockfile
-corepack pnpm npm:pack
-corepack pnpm exec playwright install --only-shell chromium
-corepack pnpm npm:smoke .tmp/npm-tarballs 18
-corepack pnpm npm:smoke .tmp/npm-tarballs 19
-```
-
-产物在 `.tmp/npm-tarballs/`；打包和验证命令也接受同一个自定义输出目录。React 18 和 19 各在一个全新的临时项目中安装两份 tarball。GitHub Actions 的「npm 消费者验证」使用当期 Node.js LTS 验证，手动运行还会提供 tarball 下载。它不登录、暂存或发布到 npm。
+GitHub Actions 的「npm 消费者验证」使用当期 Node.js LTS 验证，手动运行还会提供 tarball 下载。它不登录、暂存或发布到 npm。
 
 与 CLI 一样，工作区继续使用 `@hoox`，只有打包清单使用 `@hooxing`。两份 tarball 分别读取各自工作区清单的版本：SDK 已独立使用 `0.2.0`，聊天组件目前随产品使用 `0.1.8`。聊天组件依赖所声明的精确 SDK 版本；更新 SDK 版本时，若要让聊天组件使用新版 SDK，也要更新并校验聊天组件的发布版本。
 

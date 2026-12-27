@@ -966,6 +966,8 @@ export class PgBlobLifecycleRepository
     assertBlobRef(input.scope, input.staged);
     try {
       return await withTenantTransaction(this.pool, input.scope, async (client) => {
+        const commit = await findCommit(client, input.scope.tenantId, input.operationId, true);
+        if (commit === undefined) throw new Error("blob commit 不存在");
         const existing = await client.query(
           `SELECT * FROM blob_references WHERE tenant_id = $1 AND operation_id = $2 FOR UPDATE`,
           [input.scope.tenantId, input.operationId],
@@ -975,8 +977,6 @@ export class PgBlobLifecycleRepository
           assertReferenceMatchesStaged(row, input.staged);
           return { referenceId: String(row.reference_id) };
         }
-        const commit = await findCommit(client, input.scope.tenantId, input.operationId, true);
-        if (commit === undefined) throw new Error("blob commit 不存在");
         const referenceId = randomUUID();
         await client.query(
           `INSERT INTO blob_references(

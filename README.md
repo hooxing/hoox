@@ -99,7 +99,7 @@ corepack pnpm quickstart
 
 ## 最小集成示例
 
-维护者首次发布到 npm 后，按需安装 SDK 或聊天组件；发布前可[从仓库构建 tarball](docs/reference/sdk-typescript.md#构建与发布-npm-包)，装到独立项目试用。
+在你的项目中直接从 npm 安装 SDK 或聊天组件。
 
 **后端调用**：用 Node.js LTS 运行[最小 SDK 示例](examples/npm-consumer/run.mjs)，创建 Run 并流式收取回复。安装、权限和文件示例见[后端接入指南](docs/reference/public-api-integration.md)。
 
@@ -110,7 +110,7 @@ npm install @hooxing/sdk
 **嵌入业务前端**：用 [React 示例](examples/npm-consumer/main.tsx) 挂载聊天组件。API Key 只放在后端，按[嵌入指南](docs/reference/chat-embed.md)设置同源代理。
 
 ```sh
-npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
+npm install @hooxing/chat-ui @hooxing/sdk react@18 react-dom@18
 ```
 
 ## 架构速览

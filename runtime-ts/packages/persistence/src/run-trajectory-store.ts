@@ -4,9 +4,10 @@ import type { CliRunAccess } from "@hoox/admin-control";
 import type { TraceBlobPersistencePort } from "@hoox/context-policy";
 import { digestCanonical } from "@hoox/domain";
 import type { Pool } from "pg";
+import { MAX_IN_MEMORY_BLOB_SIZE_BYTES } from "./blob-storage-contract.js";
 import type { BlobStore, StableBlobGcPort } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
-import { coercedPgErrorCode, mapPersistenceError, PersistenceError } from "./errors.js";
+import { isRetryablePgRollback, mapPersistenceError, PersistenceError } from "./errors.js";
 import { withTenantTransaction } from "./postgres.js";
 import { MAX_INLINE_TRAJECTORY_BYTES, type RunTrajectoryCipher } from "./run-trajectory-cipher.js";
 import { traceBlobOperationId } from "./trace-blob-persistence-adapter.js";
@@ -190,6 +191,11 @@ export class PgRunTrajectoryStore {
     } catch {
       throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹正文无法序列化");
     }
+    if (
+      body.byteLength > MAX_INLINE_TRAJECTORY_BYTES &&
+      body.byteLength > (this.blobs.maxBlobSizeBytes ?? MAX_IN_MEMORY_BLOB_SIZE_BYTES)
+    )
+      throw new PersistenceError("CONSTRAINT_VIOLATION", "运行轨迹正文超过对象大小上限");
     const sha256 = createHash("sha256").update(body).digest("hex");
     // 只有这条路径用唯一键和摘要核验已提交结果，允许在 COMMIT 回包丢失后再试。
     for (let attempt = 0; ; attempt++) {
@@ -198,14 +204,12 @@ export class PgRunTrajectoryStore {
       } catch (error) {
         const mapped = mapPersistenceError(error, "运行轨迹写入");
         const delay = retryDelays[attempt];
-        const state = coercedPgErrorCode(error);
         if (
           delay === undefined ||
           options?.signal?.aborted ||
           (mapped.code !== "UNAVAILABLE" &&
             mapped.code !== "OUTCOME_UNKNOWN" &&
-            state !== "40001" &&
-            state !== "40P01")
+            !isRetryablePgRollback(error))
         )
           throw mapped;
         await sleep(delay, undefined, { signal: options?.signal }).catch(() => undefined);

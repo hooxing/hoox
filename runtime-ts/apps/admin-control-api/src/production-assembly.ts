@@ -57,6 +57,7 @@ import {
 } from "@hoox/persistence/admin";
 import {
   createS3BlobStore,
+  MAX_IN_MEMORY_BLOB_SIZE_BYTES,
   PgBlobLifecycleRepository,
   RUNTIME_BLOB_OBJECT_PREFIX,
 } from "@hoox/persistence/blob";
@@ -223,7 +224,7 @@ async function assembleRealService(
       {
         ...configuration.trajectoryObjectStorage,
         prefix: RUNTIME_BLOB_OBJECT_PREFIX,
-        maxBlobSizeBytes: 32 * 1024 * 1024,
+        maxBlobSizeBytes: MAX_IN_MEMORY_BLOB_SIZE_BYTES,
       },
       new PgBlobLifecycleRepository(controlPool, { objectPrefix: RUNTIME_BLOB_OBJECT_PREFIX }),
     );

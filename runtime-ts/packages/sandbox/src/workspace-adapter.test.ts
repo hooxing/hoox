@@ -189,6 +189,74 @@ describe("CubeSandbox Workspace 适配器契约", () => {
     expect(fake.readPaths).toEqual([]);
   });
 
+  it("inspectAndReadRegularFile 单次命令完成校验与读取，并拒绝类型漂移、超限、并发改写与代际漂移", async () => {
+    const fake = fakeWorkspaceSandbox({ "a.txt": "hello" });
+    let current = BINDING;
+    const adapter = await openWorkspaceAdapterForTesting({
+      capability: { current: async () => current },
+      binding: BINDING,
+      sandbox: fake.sandbox,
+      options: OPTIONS,
+    });
+
+    const regular = await adapter.inspectAndReadRegularFile(IDENTITY, "a.txt");
+    expect(regular.status).toBe("regular");
+    if (regular.status !== "regular") throw new Error("预期 regular");
+    expect(Buffer.from(regular.bytes).toString("utf8")).toBe("hello");
+    expect(fake.operations).toEqual(["inspect_read"]);
+
+    fake.operations.length = 0;
+    await expect(adapter.inspectAndReadRegularFile(IDENTITY, "missing.txt")).resolves.toEqual({
+      status: "missing",
+    });
+    expect(fake.operations).toEqual(["inspect_read"]);
+
+    fake.unsafeEntries.set("link.txt", "FILE_TYPE_SYMLINK");
+    fake.operations.length = 0;
+    await expect(adapter.inspectAndReadRegularFile(IDENTITY, "link.txt")).resolves.toEqual({
+      status: "unsafe",
+      kind: "symlink",
+    });
+    expect(fake.operations).toEqual(["inspect_read"]);
+
+    fake.unsafeAncestors.add("escape/secret.txt");
+    await expect(
+      adapter.inspectAndReadRegularFile(IDENTITY, "escape/secret.txt"),
+    ).rejects.toMatchObject({ result: "known", dependencyCode: "FILESYSTEM_STAT_FAILED" });
+
+    for (const [code, dependencyCode] of [
+      [43, "UNSAFE_OR_CHANGED_FILE"],
+      [44, "FILESYSTEM_PROTOCOL"],
+      [70, "FILESYSTEM_COMMAND_FAILED"],
+    ] as const) {
+      fake.inspectReadExitCode = code;
+      await expect(adapter.inspectAndReadRegularFile(IDENTITY, "a.txt")).rejects.toMatchObject({
+        result: "known",
+        dependencyCode,
+      });
+    }
+    fake.inspectReadExitCode = 0;
+
+    fake.files.set("huge.txt", Buffer.alloc(OPTIONS.maxFileBytes + 1, 0x61));
+    await expect(adapter.inspectAndReadRegularFile(IDENTITY, "huge.txt")).rejects.toMatchObject({
+      result: "known",
+      dependencyCode: "FILE_LIMIT_EXCEEDED",
+    });
+
+    fake.forceFingerprintMismatchOnInspectRead = true;
+    await expect(adapter.inspectAndReadRegularFile(IDENTITY, "a.txt")).rejects.toMatchObject({
+      result: "known",
+      dependencyCode: "FILE_CHANGED_DURING_READ",
+    });
+    fake.forceFingerprintMismatchOnInspectRead = false;
+
+    current = Object.freeze({ ...BINDING, generation: 2 });
+    await expect(adapter.inspectAndReadRegularFile(IDENTITY, "a.txt")).rejects.toMatchObject({
+      result: "known",
+      dependencyCode: "SANDBOX_GENERATION_CHANGED",
+    });
+  });
+
   it("延迟 body 在真正读取前重验 generation 与 scope", async () => {
     const fake = fakeWorkspaceSandbox({ "a.txt": "hello" });
     let current = BINDING;
@@ -363,9 +431,10 @@ describe("CubeSandbox Workspace 适配器契约", () => {
           operation: string,
           relativePath = "",
           additionalEnvironment: Readonly<Record<string, string>> = {},
+          helper = script,
         ) =>
           spawnSync("bash", [], {
-            input: script,
+            input: helper,
             encoding: "utf8",
             env: {
               ...process.env,
@@ -379,6 +448,68 @@ describe("CubeSandbox Workspace 适配器契约", () => {
         const escaped = run("stat", "escape/secret.txt");
         expect(escaped.status).not.toBe(0);
         expect(escaped.stdout).not.toContain("secret");
+
+        const inspectReadOk = run("inspect_read", "inside.txt", { CUBE_WS_MAX_BYTES: "1024" });
+        expect(inspectReadOk.status).toBe(0);
+        expect(inspectReadOk.stdout).toContain(Buffer.from("inside").toString("base64"));
+        const inspectReadEscaped = run("inspect_read", "escape/secret.txt", {
+          CUBE_WS_MAX_BYTES: "1024",
+        });
+        expect(inspectReadEscaped.status).toBe(41);
+        expect(inspectReadEscaped.stdout).not.toContain("secret");
+        const inspectReadDir = run("inspect_read", "tree", { CUBE_WS_MAX_BYTES: "1024" });
+        expect(inspectReadDir.status).toBe(0);
+        expect(JSON.parse(inspectReadDir.stdout)).toEqual({
+          status: "unsafe",
+          type: "FILE_TYPE_DIRECTORY",
+        });
+        expect(run("inspect_read", "missing.txt", { CUBE_WS_MAX_BYTES: "1024" }).status).toBe(40);
+        expect(run("inspect_read", "inside.txt", { CUBE_WS_MAX_BYTES: "3" }).status).toBe(42);
+
+        const limits = { CUBE_WS_MAX_BYTES: "1024" };
+        expect(run("inspect_read", "missing/leaf", limits).status).toBe(41);
+        expect(JSON.parse(run("inspect_read", "escape", limits).stdout).type).toBe(
+          "FILE_TYPE_SYMLINK",
+        );
+        // 固定在 stat 和 openat2 之间替换目标，分别覆盖同 inode 变长、同长度换 inode、消失及超限。
+        for (const [change, code] of [
+          ["os.truncate(target, 7)", 44],
+          ['os.replace(os.path.join(ROOT, "other"), target)', 43],
+          ["os.unlink(target)", 43],
+          ["os.truncate(target, 1025)", 43],
+        ] as const) {
+          writeFileSync(join(root, "race"), "hello");
+          writeFileSync(join(root, "other"), "world");
+          const hook = "                if entry.st_size > maximum: fail(42)";
+          const changed = script.replace(
+            hook,
+            `${hook}\n                target = os.path.join(ROOT, rel)\n                ${change}`,
+          );
+          const result = run("inspect_read", "race", limits, changed);
+          expect(result.status).toBe(code);
+          expect(result.stdout).toBe("");
+        }
+        rmSync(join(root, "race"));
+        rmSync(join(root, "other"));
+        // 无挂载权限的 Linux CI 也要覆盖末级 openat2 返回 EXDEV 的情况。
+        const denied = script.replace(
+          "    result = LIBC.syscall(SYS_OPENAT2,",
+          `    if relative == "inside.txt" and how.resolve & RESOLVE_NO_XDEV: raise OSError(18, "EXDEV")\n    result = LIBC.syscall(SYS_OPENAT2,`,
+        );
+        expect(run("inspect_read", "inside.txt", limits, denied).status).toBe(43);
+        const leaf = join(root, "mounted-file");
+        writeFileSync(leaf, "");
+        const fileMount = spawnSync("mount", ["--bind", join(outside, "secret.txt"), leaf]);
+        if (fileMount.status === 0) {
+          try {
+            const result = run("inspect_read", "mounted-file", limits);
+            expect(result.status).toBe(43);
+            expect(result.stdout).toBe("");
+          } finally {
+            spawnSync("umount", [leaf]);
+          }
+        }
+        rmSync(leaf);
 
         const scanned = run("snapshot", "", {
           CUBE_WS_MAX_ENTRIES: "16",
@@ -458,16 +589,20 @@ function fakeWorkspaceSandbox(initial: Record<string, string>) {
   const operations: string[] = [];
   const readPaths: string[] = [];
   const unsafeAncestors = new Set<string>();
+  const unsafeEntries = new Map<string, string>();
   const state = {
     operations,
     readPaths,
     unsafeAncestors,
+    unsafeEntries,
     temporaryFiles,
     beforeScan: undefined as (() => Promise<void>) | undefined,
     snapshotExitCode: 0,
+    inspectReadExitCode: 0,
     probeExitCode: 0,
     finalizeExitCode: 0,
     forceEmptyMutationAck: false,
+    forceFingerprintMismatchOnInspectRead: false,
     lastScript: "",
   };
   const sandbox: CubeSdkSandbox = {
@@ -515,6 +650,33 @@ function fakeWorkspaceSandbox(initial: Record<string, string>) {
           if (body === undefined) return { stdout: "", stderr: "", exitCode: 40 };
           return {
             stdout: JSON.stringify({ type: "FILE_TYPE_FILE", size: body.byteLength }),
+            stderr: "",
+            exitCode: 0,
+          };
+        }
+        if (operation === "inspect_read") {
+          if (state.inspectReadExitCode !== 0)
+            return { stdout: "", stderr: "", exitCode: state.inspectReadExitCode };
+          const path = decode(env.CUBE_WS_REL_B64);
+          const maximum = Number(env.CUBE_WS_MAX_BYTES ?? "0");
+          if (unsafeAncestors.has(path)) return { stdout: "", stderr: "", exitCode: 41 };
+          const unsafeType = unsafeEntries.get(path);
+          if (unsafeType !== undefined) {
+            return {
+              stdout: JSON.stringify({ status: "unsafe", type: unsafeType }),
+              stderr: "",
+              exitCode: 0,
+            };
+          }
+          const body = files.get(path);
+          if (body === undefined) return { stdout: "", stderr: "", exitCode: 40 };
+          if (body.byteLength > maximum) return { stdout: "", stderr: "", exitCode: 42 };
+          const first = `${body.byteLength}:1:2:3:4:81a4`;
+          const last = state.forceFingerprintMismatchOnInspectRead
+            ? `${body.byteLength}:1:2:9:4:81a4`
+            : first;
+          return {
+            stdout: `CUBEWS1:${first}\n${body.toString("base64")}\nCUBEWS1:${last}\n`,
             stderr: "",
             exitCode: 0,
           };

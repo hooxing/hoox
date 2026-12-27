@@ -70,13 +70,17 @@ describe("hoox 管理工作流", () => {
 
   it.each([
     { batchIds: ["batch_one"], batchId: "batch_one" },
-    { batchIds: ["batch_one", "batch_two"], batchId: undefined },
-  ])("从旧后台回执提取评测批次 ID", async ({ batchIds, batchId }) => {
-    const batches = batchIds.map((id) => ({ batchId: id, status: "queued" }));
+    { batchIds: ["batch_one", "batch_two"] },
+    {},
+  ])("原样输出后台提供的评测批次 ID %j", async (ids) => {
+    const batches = (ids.batchIds ?? ["batch_one"]).map((id) => ({
+      batchId: id,
+      status: "queued",
+    }));
     const fetcher = vi.fn<typeof fetch>(async (url) =>
       String(url).endsWith("/batch-preview")
         ? envelope({ totalRuns: batches.length })
-        : envelope({ batches, missingTools: [] }),
+        : envelope({ batches, missingTools: [], ...ids }),
     );
     const stdout = vi.fn();
     const stderr = vi.fn();
@@ -100,8 +104,7 @@ describe("hoox 管理工作流", () => {
     expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
       batches,
       missingTools: [],
-      batchIds,
-      ...(batchId === undefined ? {} : { batchId }),
+      ...ids,
     });
   });
 

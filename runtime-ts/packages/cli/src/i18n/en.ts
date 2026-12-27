@@ -353,10 +353,7 @@ export const en: Messages = {
     missingEvents: (count) =>
       `The evaluation trace is missing ${plural(count, "persisted event")}, which may affect reviewing the scoring evidence`,
     unknownTool: "unknown tool",
-    toolCall: (sequence, name, reason) =>
-      reason === undefined
-        ? `sequence ${sequence} ${name}`
-        : `sequence ${sequence} ${name} (${reason})`,
+    toolCall: (sequence, name, reason) => `sequence ${sequence} ${name} (${reason})`,
     missingArguments: (calls, impact) =>
       `Arguments of ${plural(calls.length, "tool call")} weren't fully kept (${calls.join(", ")}). ${impact}`,
     someArgumentsMissing: (impact) =>

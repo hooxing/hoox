@@ -206,6 +206,7 @@ export interface WorkerExternalToolConfiguration {
   readonly snapshots: ExternalToolSnapshotReader;
   readonly httpIdentityRootKey?: Uint8Array;
   readonly allowPrivateAddresses: boolean;
+  readonly platformHosts?: readonly string[];
 }
 
 export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
@@ -888,10 +889,14 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     };
     const externalSnapshots = await readExternalSnapshots();
     if (
-      externalSnapshots.some((snapshot) => snapshot.tool.source === "http") &&
+      externalSnapshots.some(
+        ({ tool }) =>
+          tool.source === "http" && (!tool.httpSpec || tool.httpSpec.auth.kind === "hmac_v1"),
+      ) &&
       this.externalToolConfiguration?.httpIdentityRootKey === undefined
     )
       snapshotFailure("EXTERNAL_TOOL_SNAPSHOT_UNAVAILABLE");
+    const identityRootKey = this.externalToolConfiguration?.httpIdentityRootKey;
     const externalTransport: ExternalToolTransport | undefined =
       this.externalToolConfiguration === undefined
         ? undefined
@@ -899,16 +904,15 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
             invoke: (call) =>
               call.tool.source === "mcp"
                 ? new McpExternalToolTransport().invoke(call)
-                : this.externalToolConfiguration?.httpIdentityRootKey === undefined
-                  ? Promise.reject(new Error("EXTERNAL_TOOL_IDENTITY_ROOT_KEY_UNAVAILABLE"))
-                  : createHttpExternalToolTransport({
-                      identityRootKey: this.externalToolConfiguration.httpIdentityRootKey,
-                    }).invoke(call),
+                : createHttpExternalToolTransport(
+                    identityRootKey ? { identityRootKey } : {},
+                  ).invoke(call),
           };
     const externalToolFactory =
       externalSnapshots.length === 0 || externalTransport === undefined
         ? undefined
         : createExternalToolFactory({
+            platformHosts: this.externalToolConfiguration?.platformHosts ?? [],
             ...(this.externalToolConfiguration?.allowPrivateAddresses === undefined
               ? {}
               : { allowPrivateAddresses: this.externalToolConfiguration.allowPrivateAddresses }),

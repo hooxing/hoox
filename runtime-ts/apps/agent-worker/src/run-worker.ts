@@ -140,7 +140,7 @@ type WorkerMutationInput = Omit<
 
 /** 单次 execute 的阶段间共享状态；只活在本次 Attempt 内，不是恢复事实源。 */
 interface ActiveRun {
-  readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
+  readonly warnInterruptedExternalCall?: (version: string, argsDigest: string | null) => boolean;
   readonly scope: ExecutionScope;
   readonly snapshot: ClaimedExecution["snapshot"];
   readonly context: ExecutionContext;
@@ -308,11 +308,17 @@ export class RunWorker {
     const executionAbort = new AbortController();
     const stopSignals = this.#installStopSignals(context, cancellation, executionAbort);
     const interruptedCalls = new Set(claim.snapshot.recovery?.externalCalls);
+    // 版本 ID 可含冒号，末尾分隔符之后才是参数摘要。
+    const interruptedVersions = new Set(
+      [...interruptedCalls].map((key) => key.slice(0, key.lastIndexOf(":"))),
+    );
     const run: ActiveRun = {
       ...(interruptedCalls.size
         ? {
-            warnInterruptedExternalCall: (version: string, digest: string) =>
-              interruptedCalls.has(`${version}:${digest}`),
+            warnInterruptedExternalCall: (version: string, digest: string | null) =>
+              digest === null
+                ? interruptedVersions.has(version)
+                : interruptedCalls.has(`${version}:${digest}`),
           }
         : {}),
       scope,

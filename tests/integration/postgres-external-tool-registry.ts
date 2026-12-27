@@ -106,6 +106,58 @@ export function externalToolRegistryTests(
   }
 
   describe("外部工具注册管理", () => {
+    it("HTTP 草稿不出现在 MCP 目录，也不能通过 MCP 操作读取、探测、修改或发布", async () => {
+      const probe = vi.fn(async () => tools);
+      const { db, service, draft, create, publish } = await fixture("source", probe);
+      const spec = {
+        format: 1,
+        method: "GET",
+        description: "读取条目",
+        pathTemplate: "/items",
+        parameters: [],
+        auth: { kind: "bearer" },
+        resultPaths: [],
+      };
+      const sql = `INSERT INTO external_tool_registration_drafts(draft_id,source,display_name,server_name,endpoint,
+        timeout_ms,max_response_bytes,side_effect,idempotent,created_by,updated_by,http_spec)
+        VALUES($1,'http','条目','items','https://tools.example.invalid',1000,512,'read_only',true,$2,$2,$3)`;
+      await expect(
+        db.query(sql, [
+          draft.draftId,
+          draft.actorUserId,
+          { ...spec, auth: { kind: "bearer", credential: "placeholder" } },
+        ]),
+      ).rejects.toMatchObject({ code: "23514" });
+      await db.query(sql, [draft.draftId, draft.actorUserId, spec]);
+      expect(
+        (await service.overview(draft.actorUserId)).drafts.some(
+          (item) => item.draftId === draft.draftId,
+        ),
+      ).toBe(false);
+      await expect(service.probe(draft)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(service.updateMcpDraft(create)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(
+        service.setDraftCredential({
+          ...draft,
+          idempotencyKey: "source-credential",
+          credential: "placeholder",
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(service.publish(publish)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(probe).not.toHaveBeenCalled();
+      const batch = `INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by)
+          VALUES($1,$2,$3,0,'条目','http','items','https://tools.example.invalid',$4)`;
+      await db.query(batch, ["http_first", draft.draftId, 1, draft.actorUserId]);
+      await expect(
+        db.query(batch, ["http_second", draft.draftId, 2, draft.actorUserId]),
+      ).rejects.toMatchObject({ code: "23505" });
+      expect(
+        (await service.overview(draft.actorUserId)).batches.some(
+          (item) => item.draftId === draft.draftId,
+        ),
+      ).toBe(false);
+    });
+
     it("第二个版本写入失败会回滚整个批次，同一命令可成功重试", async () => {
       const { db, service, create, publish } = await fixture("atomic", async () => [
         tool("first"),
@@ -265,15 +317,15 @@ export function externalToolRegistryTests(
       expect(probeCredentials).toEqual([true]);
       expect(batch.tools.map((t) => t.credentialConfigured)).toEqual([true, true]);
       const versions = await db.query(
-        `SELECT version.source,version.http_method,version.credential_configured
+        `SELECT version.source,version.http_method,version.credential_configured,version.result_policy
          FROM external_tool_versions version
          JOIN external_tool_publish_batch_versions member USING (tool_version_id)
          WHERE member.batch_id=$1`,
         [batch.batchId],
       );
       expect(versions.rows).toEqual([
-        { source: "mcp", http_method: null, credential_configured: true },
-        { source: "mcp", http_method: null, credential_configured: true },
+        { source: "mcp", http_method: null, credential_configured: true, result_policy: "content" },
+        { source: "mcp", http_method: null, credential_configured: true, result_policy: "content" },
       ]);
       const revoke = {
         actorUserId: draft.actorUserId,

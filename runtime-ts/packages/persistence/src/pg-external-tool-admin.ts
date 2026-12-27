@@ -179,11 +179,11 @@ async function readDraft(
 ): Promise<DraftRow | undefined> {
   if (lock)
     await client.query(
-      "SELECT draft_id FROM external_tool_registration_drafts WHERE draft_id=$1 FOR UPDATE",
+      "SELECT draft_id FROM external_tool_registration_drafts WHERE draft_id=$1 AND source='mcp' FOR UPDATE",
       [draftId],
     );
   const result = await client.query<DraftRow>(
-    `SELECT ${draftColumns} FROM external_tool_registration_drafts d WHERE d.draft_id=$1`,
+    `SELECT ${draftColumns} FROM external_tool_registration_drafts d WHERE d.draft_id=$1 AND d.source='mcp'`,
     [draftId],
   );
   return result.rows[0];
@@ -343,13 +343,13 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
       "读取外部工具注册",
       async (client) => {
         const drafts = await client.query<DraftRow>(
-          `SELECT ${draftColumns} FROM external_tool_registration_drafts d ORDER BY d.updated_at DESC, d.draft_id`,
+          `SELECT ${draftColumns} FROM external_tool_registration_drafts d WHERE d.source='mcp' ORDER BY d.updated_at DESC, d.draft_id`,
         );
-        const batches = await client.query<BatchRow>(
-          "SELECT batch_id,draft_id,sequence,draft_generation::text,display_name,source,server_name,endpoint,created_by,created_at FROM external_tool_publish_batches ORDER BY created_at DESC, batch_id",
+        const batches = await client.query<BatchRow & { legacy_batch: boolean }>(
+          "SELECT batch_id,draft_id,sequence,draft_generation::text,display_name,source,server_name,endpoint,created_by,created_at,legacy_batch FROM external_tool_publish_batches ORDER BY created_at DESC, batch_id",
         );
         const versions = await client.query<VersionRow>(
-          `${versionSelect} ORDER BY v.model_tool_name`,
+          `${versionSelect} WHERE v.http_spec IS NULL ORDER BY v.model_tool_name`,
         );
         const byBatch = new Map<string, VersionRow[]>();
         for (const row of versions.rows) {
@@ -359,7 +359,9 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
         }
         return {
           drafts: drafts.rows.map(mapDraft),
-          batches: batches.rows.map((row) => mapBatch(row, byBatch.get(row.batch_id) ?? [])),
+          batches: batches.rows
+            .filter((row) => row.source === "mcp" || row.legacy_batch || byBatch.has(row.batch_id))
+            .map((row) => mapBatch(row, byBatch.get(row.batch_id) ?? [])),
         };
       },
       true,
@@ -451,7 +453,7 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
       await client.query(
         `UPDATE external_tool_registration_drafts SET display_name=$2,server_name=$3,endpoint=$4,timeout_ms=$5,
            max_response_bytes=$6,side_effect=$7,idempotent=$8,generation=generation+1,updated_by=$9,updated_at=clock_timestamp()
-         WHERE draft_id=$1`,
+         WHERE draft_id=$1 AND source='mcp'`,
         [
           input.draftId,
           s.displayName,
@@ -505,7 +507,7 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
       if (input.credential !== null)
         await this.insertDraftCredential(client, input.draftId, input.credential);
       await client.query(
-        "UPDATE external_tool_registration_drafts SET credential_configured=$2,generation=generation+1,updated_by=$3,updated_at=clock_timestamp() WHERE draft_id=$1",
+        "UPDATE external_tool_registration_drafts SET credential_configured=$2,generation=generation+1,updated_by=$3,updated_at=clock_timestamp() WHERE draft_id=$1 AND source='mcp'",
         [input.draftId, input.credential !== null, input.actorUserId],
       );
       await audit(client, {
@@ -692,6 +694,7 @@ export class PgExternalToolAdminRepository implements ExternalToolAdminRepositor
           return validateExternalToolVersion({
             toolVersionId: generatedId("etv"),
             source: "mcp",
+            resultPolicy: credential === undefined ? "legacy" : "content",
             endpoint: draft.endpoint,
             modelToolName: tool.modelToolName,
             remoteToolName: tool.remoteToolName,

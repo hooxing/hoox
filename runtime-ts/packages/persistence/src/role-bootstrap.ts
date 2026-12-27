@@ -3504,7 +3504,10 @@ async function assertAdminControlBoundary(
     updatePolicy.set("agent_evaluation_attachment_commands", new Set(["status", "updated_at"]));
   }
   if (externalToolAdminEnabled)
-    updatePolicy.set("external_tool_registration_drafts", new Set(externalToolDraftUpdateColumns));
+    updatePolicy.set(
+      "external_tool_registration_drafts",
+      new Set(await externalToolDraftUpdateColumns(client, context.schema)),
+    );
   if (externalToolAdminEnabled)
     updatePolicy.set(
       "external_tool_admin_publish_claims",
@@ -4566,19 +4569,27 @@ const skillPublisherPolicyBindings = Object.freeze([
   ["skill_version_files", "skill_version_files_admin_publisher_policy", "publisher"],
 ] as const);
 
-const externalToolDraftUpdateColumns = Object.freeze([
-  "display_name",
-  "server_name",
-  "endpoint",
-  "timeout_ms",
-  "max_response_bytes",
-  "side_effect",
-  "idempotent",
-  "credential_configured",
-  "generation",
-  "updated_by",
-  "updated_at",
-] as const);
+async function externalToolDraftUpdateColumns(client: PoolClient, schema: string) {
+  const result = await client.query(
+    `SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(format('%I.external_tool_registration_drafts',$1::text))
+       AND attname='http_spec' AND attnum>0 AND NOT attisdropped`,
+    [schema],
+  );
+  return [
+    ...(result.rows.length ? ["http_spec"] : []),
+    "display_name",
+    "server_name",
+    "endpoint",
+    "timeout_ms",
+    "max_response_bytes",
+    "side_effect",
+    "idempotent",
+    "credential_configured",
+    "generation",
+    "updated_by",
+    "updated_at",
+  ];
+}
 
 // 外部工具管理面表：Runtime 零 ACL，仅 Admin Control 按白名单持有权限。
 const externalToolAdminTables = Object.freeze([
@@ -5485,7 +5496,7 @@ async function grantAdminControlAccess(
   if (await hasExternalToolAdminState(client, context.schema)) {
     await client.query(
       `GRANT SELECT,INSERT ON TABLE ${schema}.external_tool_registration_drafts TO ${control};
-       GRANT UPDATE(${externalToolDraftUpdateColumns.join(",")})
+       GRANT UPDATE(${(await externalToolDraftUpdateColumns(client, context.schema)).join(",")})
          ON TABLE ${schema}.external_tool_registration_drafts TO ${control};
        GRANT SELECT,INSERT,DELETE ON TABLE ${schema}.external_tool_draft_credentials TO ${control};
        GRANT SELECT,INSERT ON TABLE ${schema}.external_tool_admin_publish_claims TO ${control};

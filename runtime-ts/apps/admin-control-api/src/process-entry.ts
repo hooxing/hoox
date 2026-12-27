@@ -124,6 +124,8 @@ const environmentSchema = Object.freeze({
     secret: true,
     maxLength: 512,
   }),
+  CUBESANDBOX_API_URL: urlEnvironmentField({ requiredIn: optional }),
+  CUBESANDBOX_PROXY_NODE_IP: stringEnvironmentField({ maxLength: 255, requiredIn: optional }),
   EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES: booleanEnvironmentField({ requiredIn: optional }),
   WEBHOOK_SECRET_ENCRYPTION_KEY: stringEnvironmentField({
     requiredIn: optional,
@@ -153,6 +155,7 @@ export const adminControlApiProcessEnvironmentKeys = Object.freeze(Object.keys(e
 
 export interface AdminControlApiProcessConfiguration {
   readonly runtimeEnvironment: RuntimeEnvironment;
+  readonly cubePlatformHosts?: readonly string[];
   readonly externalToolsAllowPrivateAddresses: boolean;
   readonly databaseUrl: string;
   readonly databaseSsl?: Readonly<{ readonly rejectUnauthorized: true }>;
@@ -353,6 +356,12 @@ export function parseAdminControlApiProcessEnvironment(
   }
   return Object.freeze({
     runtimeEnvironment: parsed.runtimeEnvironment,
+    cubePlatformHosts: [
+      ...(parsed.values.CUBESANDBOX_API_URL
+        ? [new URL(parsed.values.CUBESANDBOX_API_URL).hostname]
+        : []),
+      ...(parsed.values.CUBESANDBOX_PROXY_NODE_IP ? [parsed.values.CUBESANDBOX_PROXY_NODE_IP] : []),
+    ],
     externalToolsAllowPrivateAddresses:
       parsed.values.EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES ?? false,
     databaseUrl: productionDatabase?.connectionString ?? configuredDatabaseUrl,

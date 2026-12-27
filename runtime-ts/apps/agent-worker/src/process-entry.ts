@@ -1264,6 +1264,24 @@ const productionWorkerAssembler: ServiceAssemblyFactory<WorkerProcessConfigurati
   },
 };
 
+export function workerExternalPlatformHosts(
+  configuration: WorkerProcessConfiguration,
+): readonly string[] {
+  const hosts = new Set(
+    [
+      configuration.databaseUrl,
+      configuration.databaseWorkerCoordinatorUrl,
+      configuration.objectStorage.endpoint,
+      configuration.sandbox.apiUrl,
+      configuration.model.baseUrl === "https://unconfigured.invalid/v1"
+        ? undefined
+        : configuration.model.baseUrl,
+    ].flatMap((value) => (value ? [new URL(value).hostname] : [])),
+  );
+  if (configuration.sandbox.proxyNodeIp) hosts.add(configuration.sandbox.proxyNodeIp);
+  return [...hosts];
+}
+
 async function assembleWorkerRuntime(
   configuration: WorkerProcessConfiguration,
   runtimeMode: "development" | "production",
@@ -1630,6 +1648,7 @@ async function assembleWorkerRuntime(
               httpIdentityRootKey: Buffer.from(configuration.externalToolIdentityRootKey, "utf8"),
             }),
         allowPrivateAddresses: configuration.externalToolsAllowPrivateAddresses,
+        platformHosts: workerExternalPlatformHosts(configuration),
       },
       async (scope) =>
         await clientToolCallHistory.hasClientToolHistoryForThread({

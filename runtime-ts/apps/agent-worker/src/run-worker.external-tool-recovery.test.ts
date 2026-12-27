@@ -190,6 +190,89 @@ describe("接手后未确认的外部写入", () => {
   });
   const args = { id: "1", note: "原备注" };
 
+  it("仅新格式 HTTP 未决写入按整个版本阻断，主子会话换参也不发送", async () => {
+    const execution = concurrentHarness();
+    execution.persistence.record(execution.scope).recovery = {
+      modelWasStarted: true,
+      continueHistory: false,
+      completedRound: false,
+      externalCalls: [`tv:1:${digestCanonical(args)}`],
+    };
+    const running = execution.worker.execute(execution.scope);
+    try {
+      await execution.start();
+      const invoke = vi.fn(async () => ({ body: Buffer.from("ok"), contentType: "text/plain" }));
+      const authorizeAndConsume = vi.fn(async ({ toolVersionId }: { toolVersionId: string }) => ({
+        permit: { toolVersionId },
+      }));
+      const resolveAddresses = vi.fn(async () => ["8.8.8.8"]);
+      const createTool = (session: number, toolVersionId: string) => {
+        const warnInterruptedExternalCall = execution.inputs[session]?.warnInterruptedExternalCall;
+        if (!warnInterruptedExternalCall) throw new Error("缺少恢复检查");
+        return createExternalToolAgentTool(
+          {
+            toolVersionId,
+            source: "http",
+            httpMethod: "PATCH",
+            modelToolName: "http__update",
+            endpoint: "https://tools.example.invalid",
+            description: "更新记录",
+            inputSchema: schema.schema,
+            inputSchemaDigest: schema.digest,
+            timeoutMs: 1000,
+            maxResponseBytes: 1024,
+            sideEffect: "write",
+            idempotent: false,
+            credentialRef: "ref",
+            resultPolicy: "content",
+            httpSpec: {
+              format: 1,
+              method: "PATCH",
+              description: "更新记录",
+              auth: { kind: "bearer" },
+              pathTemplate: "/items",
+              parameters: ["id", "note"].map((name) => ({
+                name,
+                source: "model",
+                location: "body",
+                type: "string",
+                required: true,
+              })),
+              resultPaths: [],
+            },
+          },
+          {
+            warnInterruptedExternalCall,
+            resolveAddresses,
+            authorizeAndConsume,
+            transport: { invoke },
+            getCallContext: () => execution.scope,
+            persistStarted: vi.fn(),
+            recordReceipt: vi.fn(),
+            requireRecovery: vi.fn(),
+          },
+          "placeholder",
+        );
+      };
+      const root = createTool(0, "tv:1"),
+        child = createTool(1, "tv:1");
+      for (const result of await Promise.all([
+        root.execute("a", args),
+        child.execute("b", { ...args, note: "新备注" }),
+        root.execute("c", { ...args, id: "2" }),
+      ]))
+        expect(result.details).toEqual({ error: "EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT" });
+      expect(resolveAddresses).not.toHaveBeenCalled();
+      expect(authorizeAndConsume).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalled();
+      await createTool(0, "tv").execute("d", args);
+      expect(invoke).toHaveBeenCalledOnce();
+    } finally {
+      execution.triggerUnknown.resolve(false);
+      execution.root.complete();
+      await within(running);
+    }
+  });
   it.each([
     ["mcp", "write"],
     ["mcp", "destructive"],

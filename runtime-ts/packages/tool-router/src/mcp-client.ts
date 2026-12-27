@@ -1,15 +1,17 @@
 import type { IncomingMessage } from "node:http";
 import { request as httpsRequest, type RequestOptions } from "node:https";
-import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import { isIP } from "node:net";
+import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import { normalizeExternalToolName, normalizeExternalToolSchema } from "@hoox/domain";
 import {
-  ExternalToolTransportError,
   type ExternalToolCallContext,
   type ExternalToolTransport,
+  ExternalToolTransportError,
+  type ExternalToolTransportResponse,
   type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
 
+import { hasMcpCredentialEcho } from "./external-tool-result.js";
 import { validateExternalHttpsTarget } from "./external-tools.js";
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -383,7 +385,7 @@ export class McpExternalToolTransport implements ExternalToolTransport {
 
   async invoke(
     input: Parameters<ExternalToolTransport["invoke"]>[0],
-  ): Promise<{ body: Uint8Array; contentType: string }> {
+  ): Promise<ExternalToolTransportResponse> {
     if (input.tool.source !== "mcp" || !input.tool.remoteToolName)
       throw notSent("EXTERNAL_TOOL_REJECTED");
     if (!input.callContext?.tenantId || !input.callContext.threadId || !input.callContext.runId)
@@ -464,6 +466,12 @@ export class McpExternalToolTransport implements ExternalToolTransport {
     const bytes = new TextEncoder().encode(normalized);
     if (bytes.byteLength > input.maxResponseBytes) throw resultUnknown();
     return {
+      ...(input.tool.resultPolicy === "content" && input.credential
+        ? {
+            authMaterial: ["Bearer " + input.credential],
+            credentialEcho: hasMcpCredentialEcho(response.body, envelope, input.credential),
+          }
+        : {}),
       body: bytes,
       contentType: result.structuredContent === undefined ? "text/plain" : "application/json",
     };
@@ -517,12 +525,13 @@ export async function probeMcpEndpoint(
     credential?: string;
   },
   allowPrivate = false,
+  platformHosts: readonly string[] = [],
 ): Promise<readonly McpProbeToolReport[]> {
   const deadlineAt = Date.now() + input.timeoutMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const target = await Promise.race([
-      validateExternalHttpsTarget(input.endpoint, { allowPrivate }),
+      validateExternalHttpsTarget(input.endpoint, { allowPrivate, platformHosts }),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(notSent("EXTERNAL_TOOL_UNAVAILABLE")), input.timeoutMs);
       }),

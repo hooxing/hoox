@@ -7,6 +7,7 @@ import {
   PgWorkerTenantAssignments,
 } from "@hoox/persistence/run-execution";
 import * as sandbox from "@hoox/sandbox";
+import { validateExternalHttpsTarget } from "@hoox/tool-router";
 import { InternalTrajectoryAttemptRecorder } from "@hoox/trajectory";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as modelWireTrace from "./model-wire-trace.js";
@@ -21,6 +22,7 @@ import {
   selectWorkerProcessEnvironment,
   startWorkerLoopAfterDependencyProbes,
   startWorkerProcess,
+  workerExternalPlatformHosts,
 } from "./process-entry.js";
 import { AgentWorkerPollingLoop } from "./production-worker-runtime.js";
 import { resolveRuntimeModelProbeConfiguration } from "./runtime-configured-providers.js";
@@ -66,6 +68,26 @@ function productionEnvironment(): Record<string, string> {
 }
 
 describe("Agent Worker 进程入口", () => {
+  it("Cube API 和代理分离时拒绝独立代理节点及其 DNS 别名", async () => {
+    const configuration = parseWorkerProcessEnvironment({
+      ...productionEnvironment(),
+      CUBESANDBOX_PROXY_NODE_IP: "10.0.0.9",
+      EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES: "true",
+    });
+    const options = {
+      allowPrivate: configuration.externalToolsAllowPrivateAddresses,
+      platformHosts: workerExternalPlatformHosts(configuration),
+      resolve: async (host: string) => (host === "alias.invalid" ? ["10.0.0.9"] : ["10.0.0.8"]),
+    };
+    for (const host of ["10.0.0.9", "alias.invalid"])
+      await expect(validateExternalHttpsTarget(`https://${host}`, options)).rejects.toThrow(
+        "EXTERNAL_TARGET_REJECTED",
+      );
+    await expect(validateExternalHttpsTarget("https://10.0.0.7", options)).resolves.toHaveProperty(
+      "address",
+      "10.0.0.7",
+    );
+  });
   it("S3 必填键缺失或值无效时保留诊断，省略条件写入则不设置覆盖", () => {
     const env = productionEnvironment();
     expect(parseWorkerProcessEnvironment(env).objectStorage).not.toHaveProperty("conditionalWrite");

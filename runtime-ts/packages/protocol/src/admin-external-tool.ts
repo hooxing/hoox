@@ -168,7 +168,7 @@ export const AdminMcpProbeReportSchema = Type.Object(
 );
 export type AdminMcpProbeReport = Static<typeof AdminMcpProbeReportSchema>;
 
-/** HTTP 工具当前只支持预览：持久化契约尚无 HTTP 方法字段前不得发布。 */
+/** 声明预览仅支持 GET、POST，不生成可直接发布的版本。 */
 export const AdminHttpToolPreviewRequestSchema = Type.Union([
   Type.Object(
     {

@@ -61,6 +61,8 @@ const row = {
   credential_ref: null,
   credential_configured: false,
   http_method: "GET",
+  http_spec: null,
+  result_policy: "legacy",
   cipher_version: null,
   nonce: null,
   ciphertext: null,

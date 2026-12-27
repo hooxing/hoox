@@ -664,7 +664,7 @@ afterEach(async () => {
   externalToolFixtureDraftIds.clear();
 });
 
-async function createExternalToolFixture(suffix: string) {
+async function createExternalToolFixture(suffix: string, registered = false) {
   const manager = await createFixture(`external_${suffix}`);
   await migratorPool.query(
     "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'admin','active')",
@@ -704,10 +704,26 @@ async function createExternalToolFixture(suffix: string) {
         validateExternalToolVersion({
           toolVersionId,
           source: "http",
-          endpoint: "https://tools.example.invalid/lookup",
+          ...(registered
+            ? {
+                endpoint: "https://tools.example.invalid",
+                httpMethod: "PATCH",
+                httpSpec: {
+                  format: 1,
+                  method: "PATCH",
+                  description: "测试外部工具",
+                  pathTemplate: "/lookup/{id}",
+                  parameters: [
+                    { source: "fixed", location: "path", name: "id", type: "integer", value: 17 },
+                  ],
+                  auth: { kind: "bearer" },
+                  resultPaths: ["data.status"],
+                },
+                resultPolicy: "content",
+              }
+            : { endpoint: "https://tools.example.invalid/lookup", httpMethod: "POST" }),
           modelToolName: toolName,
           remoteToolName: null,
-          httpMethod: "POST",
           description: "测试外部工具",
           inputSchema: inputSchema.schema,
           inputSchemaDigest: inputSchema.digest,
@@ -724,7 +740,7 @@ async function createExternalToolFixture(suffix: string) {
     const batchId = `${toolVersionId}-batch`;
     await migratorPool.query(
       `INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by)
-         VALUES($1,$2,$3,0,'测试外部工具','http','b5_lookup','https://tools.example.invalid/lookup',$4)`,
+         VALUES($1,$2,$3,$3::integer,'测试外部工具','http','b5_lookup','https://tools.example.invalid/lookup',$4)`,
       [batchId, draftId, ++sequence, manager.user.id],
     );
     await migratorPool.query(
@@ -847,6 +863,7 @@ async function createExternalToolFixture(suffix: string) {
   };
   return {
     manager,
+    adminTools,
     versionId,
     outsideVersionId,
     toolName,
@@ -8992,6 +9009,171 @@ describe("PostgreSQL 迁移与强权限边界", () => {
       [schema],
     );
     expect(method.rows).toEqual([{ data_type: "text" }]);
+  });
+
+  it("外部工具从旧库升级保留原策略，按列授权并保护新格式数据", async () => {
+    const migration = (await loadMigrations()).find(
+      (item) => item.name === "http_tool_registration",
+    );
+    if (!migration) throw new Error("缺少 HTTP 工具迁移");
+    const previous = migration.version - 1;
+    const target = await createIsolatedMigrationTarget("http_upgrade", {
+      throughVersion: previous,
+    });
+    onTestFinished(() => target.close());
+    await migrateUp(target.pool, target.context);
+    const context = { ...target.context, directory: sourceMigrationDirectory };
+    await asTenant(target.pool, "tenant_http_upgrade", "user_http_upgrade", (client) =>
+      client.query(`INSERT INTO app_users(id,created_at) VALUES('user_http_upgrade',clock_timestamp());
+      INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,remote_tool_name,
+        description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,published_by)
+        VALUES ('old_mcp','mcp','https://tools.example.invalid','mcp__one__read','read',
+         '读取','{}',repeat('a',64),1000,512,'read_only',true,'user_http_upgrade')`),
+    );
+    // 0118 批次仅按草稿与序号唯一，同一修订可以发布多个 HTTP 批次。
+    await target.pool.query(`INSERT INTO external_tool_registration_drafts(draft_id,source,display_name,server_name,endpoint,timeout_ms,max_response_bytes,side_effect,idempotent,created_by,updated_by)
+      VALUES('old_draft','mcp','旧工具','items','https://tools.example.invalid/items',1000,512,'write',false,'user_http_upgrade','user_http_upgrade');
+      INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by)
+      SELECT 'old_batch_'||n,'old_draft',n,0,'旧工具','http','items','https://tools.example.invalid/items','user_http_upgrade' FROM generate_series(1,2) n;
+      INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,http_method,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,published_by)
+      SELECT 'old_http_'||sequence,source,endpoint,'http__items','POST',display_name,'{}',repeat('b',64),1000,512,'write',false,created_by FROM external_tool_publish_batches;
+      INSERT INTO external_tool_publish_batch_versions(batch_id,tool_version_id)
+      SELECT batch_id,'old_http_'||sequence FROM external_tool_publish_batches`);
+    await migrateUp(target.pool, context);
+    expect(
+      (
+        await target.pool.query(
+          "SELECT http_spec,result_policy FROM external_tool_versions WHERE tool_version_id='old_mcp'",
+        )
+      ).rows,
+    ).toEqual([{ http_spec: null, result_policy: "legacy" }]);
+    expect(
+      (
+        await target.pool.query(
+          `SELECT batch_id,draft_generation::text,tool_version_id,http_spec,result_policy FROM external_tool_publish_batches
+             JOIN external_tool_publish_batch_versions USING (batch_id) JOIN external_tool_versions USING (tool_version_id) ORDER BY sequence`,
+        )
+      ).rows,
+    ).toEqual([
+      {
+        batch_id: "old_batch_1",
+        draft_generation: "0",
+        tool_version_id: "old_http_1",
+        http_spec: null,
+        result_policy: "legacy",
+      },
+      {
+        batch_id: "old_batch_2",
+        draft_generation: "0",
+        tool_version_id: "old_http_2",
+        http_spec: null,
+        result_policy: "legacy",
+      },
+    ]);
+    await expect(
+      target.pool.query(`INSERT INTO external_tool_publish_batches(batch_id,draft_id,sequence,draft_generation,display_name,source,server_name,endpoint,created_by,legacy_batch)
+      SELECT 'new_batch',draft_id,3,draft_generation,display_name,source,server_name,endpoint,created_by,true FROM external_tool_publish_batches WHERE batch_id='old_batch_1'`),
+    ).rejects.toMatchObject({ code: "23514" });
+    const down = {
+      ...context,
+      targetVersion: previous,
+      allowDestructive: true as const,
+      environment: "test" as const,
+    };
+    await migrateDown(target.pool, down);
+    await migrateUp(target.pool, context);
+    expect(
+      (
+        await target.pool.query(
+          `SELECT
+      has_column_privilege($1,'external_tool_registration_drafts','http_spec','UPDATE') AS draft,
+      has_column_privilege($1,'external_tool_versions','result_policy','UPDATE') AS version,
+      has_column_privilege($2,'external_tool_versions','http_spec','SELECT') AS worker,
+      has_column_privilege($3,'external_tool_registration_drafts','http_spec','SELECT') AS runtime`,
+          [context.adminControlRole, context.workerCoordinatorRole, context.runtimeRole],
+        )
+      ).rows,
+    ).toEqual([{ draft: true, version: false, worker: false, runtime: false }]);
+    await target.pool.query(
+      "UPDATE external_tool_versions SET result_policy='content' WHERE tool_version_id='old_mcp'",
+    );
+    await expect(migrateDown(target.pool, down)).rejects.toMatchObject({
+      cause: { code: "P0001" },
+    });
+    expect(
+      (
+        await target.pool.query(
+          "SELECT result_policy FROM external_tool_versions WHERE tool_version_id='old_mcp'",
+        )
+      ).rows,
+    ).toEqual([{ result_policy: "content" }]);
+  }, 60000);
+
+  it("旧 HTTP 批次在管理总览可见且可按批次撤销", async () => {
+    const { manager, adminTools, versionId, outsideVersionId, reader, fence } =
+      await createExternalToolFixture("legacy_overview");
+    const batches = async () => (await adminTools.overview(manager.user.id)).batches;
+    const batch = (await batches()).find((item) => item.batchId === `${versionId}-batch`);
+    expect(batch).toMatchObject({
+      source: "http",
+      revoked: false,
+      tools: [{ toolVersionId: versionId, revoked: false, credentialConfigured: true }],
+    });
+    if (!batch) throw new Error("未找到旧 HTTP 批次");
+    await adminTools.revokeBatch({
+      actorUserId: manager.user.id,
+      batchId: batch.batchId,
+      idempotencyKey: "legacy-http-revoke",
+      reason: "停用旧版",
+    });
+    const after = await batches();
+    expect(after.find((item) => item.batchId === batch.batchId)).toMatchObject({
+      revoked: true,
+      tools: [{ toolVersionId: versionId, revoked: true }],
+    });
+    expect(after.find((item) => item.batchId === `${outsideVersionId}-batch`)).toMatchObject({
+      revoked: false,
+    });
+    await expect(reader.read({ fence, toolVersionIds: [versionId] })).rejects.toMatchObject({
+      code: "EXTERNAL_TOOL_REVOKED",
+    });
+  });
+
+  it("外部工具新版快照隐藏旧方法，只向持有效栅栏的新 Worker 提供绑定", async () => {
+    const { reader, fence, versionId, revokeVersion, manager, adminTools } =
+      await createExternalToolFixture("registered", true);
+    expect(
+      (await adminTools.overview(manager.user.id)).batches.some(
+        (item) => item.batchId === `${versionId}-batch`,
+      ),
+    ).toBe(false);
+    const [snapshot] = await reader.read({ fence, toolVersionIds: [versionId] });
+    expect(snapshot?.tool).toMatchObject({
+      httpMethod: "PATCH",
+      resultPolicy: "content",
+      httpSpec: { pathTemplate: "/lookup/{id}", resultPaths: ["data.status"] },
+    });
+    expect(snapshot?.credential === "b5-placeholder-credential").toBe(true);
+    const projection = await withTenantTransaction(
+      workerCoordinatorPool,
+      fence.scope,
+      async (client) => {
+        await client.query(
+          `SELECT set_config('app.external_claim_token',$1,true),
+        set_config('app.external_claim_epoch',$2,true),set_config('app.external_lease_epoch',$3,true)`,
+          [fence.runClaim.token, String(fence.runClaim.epoch), String(fence.workspaceLease.epoch)],
+        );
+        return client.query(
+          "SELECT http_method,bound_http_method FROM worker_run_external_tool_snapshots WHERE tool_version_id=$1",
+          [versionId],
+        );
+      },
+    );
+    expect(projection.rows).toEqual([{ http_method: null, bound_http_method: "PATCH" }]);
+    await revokeVersion("撤销新版");
+    await expect(reader.read({ fence, toolVersionIds: [versionId] })).rejects.toMatchObject({
+      code: "EXTERNAL_TOOL_REVOKED",
+    });
   });
 
   it("外部工具快照视图真实 Runtime 即使持有正确证明并切换 Tenant/Run 也不可读密文", async () => {

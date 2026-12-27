@@ -1,4 +1,4 @@
-import type { ExternalToolVersion } from "@hoox/domain";
+import type { ExternalToolVersion, HttpToolMethod } from "@hoox/domain";
 
 import type { ExecutionFence } from "./ports.js";
 
@@ -47,7 +47,7 @@ export interface ExternalToolTransport {
     readonly credential?: string;
     readonly idempotencyKey: string;
     /** HTTP 工具版本绑定的方法；HTTP Transport 在缺失时必须以 `not_sent` 拒绝，不得默认 POST。 */
-    readonly method?: "GET" | "POST";
+    readonly method?: HttpToolMethod;
     readonly timeoutMs: number;
     /** 整次调用（含 DNS 预检）共享的绝对截止时间（Unix 毫秒）；Transport 不得在其后继续等待。 */
     readonly deadlineAt: number;
@@ -63,6 +63,8 @@ export interface ExternalToolTransportResponse {
   readonly contentType: string;
   /** 本次请求携带的认证材料（签名、时间戳等）；调用方必须从模型可见结果中剔除，且不得写入日志。 */
   readonly authMaterial?: readonly string[];
+  /** MCP 在选择工具内容前还须检查完整响应，包括未被选中的内容块。 */
+  readonly credentialEcho?: boolean;
 }
 
 export interface ExternalToolRuntimeSnapshot {

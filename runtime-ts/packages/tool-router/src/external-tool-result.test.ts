@@ -1,0 +1,208 @@
+import {
+  type ExternalToolVersion,
+  type HttpToolSpec,
+  normalizeExternalToolSchema,
+} from "@hoox/domain";
+import { describe, expect, it, vi } from "vitest";
+import { projectExternalToolResult } from "./external-tool-result.js";
+import { createExternalToolAgentTool } from "./external-tools.js";
+import { McpExternalToolTransport } from "./mcp-client.js";
+
+const credential = "placeholder-secret+/";
+const normalized = normalizeExternalToolSchema({ type: "object", additionalProperties: false });
+const mcp: ExternalToolVersion = {
+  toolVersionId: "version",
+  source: "mcp",
+  modelToolName: "mcp__server__items",
+  remoteToolName: "items",
+  endpoint: "https://8.8.8.8",
+  description: "获取条目",
+  timeoutMs: 1000,
+  maxResponseBytes: 65536,
+  inputSchema: normalized.schema,
+  inputSchemaDigest: normalized.digest,
+  sideEffect: "read_only",
+  idempotent: true,
+  credentialRef: "ref",
+};
+const spec: HttpToolSpec = {
+  format: 1,
+  method: "POST",
+  description: mcp.description,
+  pathTemplate: "/items",
+  parameters: [],
+  auth: { kind: "bearer" },
+  resultPaths: [],
+};
+const http: ExternalToolVersion = {
+  ...mcp,
+  source: "http",
+  remoteToolName: null,
+  modelToolName: "http__items",
+  httpMethod: "POST",
+  sideEffect: "write",
+  resultPolicy: "content",
+  httpSpec: spec,
+};
+function project(
+  raw: string,
+  paths: readonly string[] = [],
+  type = "application/json",
+  authMaterial: string[] = [],
+) {
+  return projectExternalToolResult(
+    { ...http, httpSpec: { ...spec, resultPaths: paths } },
+    credential,
+    { body: Buffer.from(raw), contentType: type, authMaterial },
+  );
+}
+
+describe("外部工具结果按版本披露", () => {
+  it.each(["legacy", "content"] as const)("持凭据 MCP 的 %s 策略固定在版本上", (resultPolicy) => {
+    const result = projectExternalToolResult({ ...mcp, resultPolicy }, credential, {
+      body: Buffer.from("条目内容"),
+      contentType: "text/plain",
+    });
+    expect(result.content[0]?.text.includes("条目内容")).toBe(resultPolicy === "content");
+  });
+  it("MCP 优先返回结构化结果前检查整个响应的转义回显", async () => {
+    const exchange = vi.fn(async () => ({
+      status: 200,
+      contentType: "application/json",
+      body: Buffer.from(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            structuredContent: { value: "正常字段" },
+            content: [{ type: "text", text: credential }],
+          },
+        }).replace("placeholder", "\\u0070laceholder"),
+      ),
+    }));
+    const receipt = vi.fn();
+    const tool = createExternalToolAgentTool(
+      { ...mcp, resultPolicy: "content" },
+      {
+        transport: new McpExternalToolTransport(exchange),
+        persistStarted: vi.fn(),
+        recordReceipt: receipt,
+        requireRecovery: vi.fn(),
+        getCallContext: () => ({ tenantId: "t", threadId: "th", runId: "r" }),
+        authorizeAndConsume: async () => ({ permit: { toolVersionId: mcp.toolVersionId } }),
+      },
+      credential,
+    );
+    const result = await tool.execute("call", {});
+    expect(result.details).toEqual({ withheld: "EXTERNAL_TOOL_CREDENTIAL_ECHO" });
+    expect(JSON.stringify(result).includes(credential)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("正常字段");
+    expect(receipt).toHaveBeenCalledOnce();
+    expect(exchange).toHaveBeenCalledOnce();
+  });
+  it("选取字段无损保留原始数字，包括列表与对象内的数字", () => {
+    const values = "[9007199254740991,9007199254740993,-0,1.234567890123456789,1e999]";
+    const text = project(`{"data":{"values":${values}}}`, [
+      "data.values[]",
+      "data",
+      "data.values[1].rawJSON",
+    ]).content[0]?.text;
+    expect(text).toContain(`"data.values[]":${values}`);
+    expect(text).toContain(`"data":{"values":${values}}`);
+    expect(text).toContain(`"data.values[1].rawJSON":null`);
+  });
+  it("列表投影只取自有字段，顺序、空数组、缺失与 null 有明确含义", () => {
+    const raw = JSON.stringify({
+      items: [{ name: "乙", price: 1 }, { name: null }, { other: "不应返回" }],
+      empty: [],
+      data: { nested: [1, "二"] },
+    });
+    const text = project(raw, [
+      "items[].name",
+      "items[0].price",
+      "empty[].name",
+      "data",
+      "toString",
+    ]).content[0]?.text;
+    expect(text).toContain(
+      '{"items[].name":["乙",null,null],"items[0].price":1,"empty[].name":[],"data":{"nested":[1,"二"]},"toString":null}',
+    );
+    expect(text).toContain("未匹配");
+    expect(text).not.toContain("不应返回");
+    expect(project('[{"name":"乙"}]', ["[].name"]).content[0]?.text).toContain(
+      '{"[].name":["乙"]}',
+    );
+  });
+  it("选择路径后未命中或收到纯文本不回退到原文", () => {
+    for (const result of [
+      project('{"hidden":"不应返回"}', ["missing"]),
+      project("不应返回", ["missing"], "text/plain"),
+    ]) {
+      expect(result.content[0]?.text).not.toContain("不应返回");
+      expect(result.content[0]?.text).toContain("请勿重试");
+    }
+    expect(project("", [], "").content[0]?.text).toContain("未返回内容");
+  });
+  it("全量 JSON、文本及 UTF-8 截断均为不可信数据", () => {
+    for (const raw of ['{"items":[1,null]}', '"文字"', "false", "null", "[1,2]"]) {
+      const visible = project(raw).content[0]?.text;
+      expect(visible).toContain("不可信");
+      expect(visible).toContain(raw);
+    }
+    const result = project("中".repeat(5000), [], "text/plain");
+    const text = result.content[0]?.text ?? "";
+    expect(result.details).toEqual({ truncated: true });
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(8192);
+    expect(text.endsWith("[内容已截断]")).toBe(true);
+    expect(text).not.toContain("\ufffd");
+  });
+  it("截断点之后或投影外的回显、认证头、签名与转义键均隐藏整份结果", () => {
+    const signature = "v1=placeholder-signature";
+    const header = "Bearer " + credential;
+    for (const echo of [
+      credential,
+      [...credential].reverse().join(""),
+      encodeURIComponent(credential),
+      Buffer.from(credential).toString("hex"),
+      Buffer.from(header).toString("base64"),
+      signature,
+    ]) {
+      const result = project(
+        JSON.stringify({ selected: "可见内容", padding: "x".repeat(10000), [echo]: true }).replace(
+          "placeholder",
+          "\\u0070laceholder",
+        ),
+        ["selected"],
+        "application/json",
+        [header, signature],
+      );
+      expect(result.details).toEqual({ withheld: "EXTERNAL_TOOL_CREDENTIAL_ECHO" });
+      expect(result.content[0]?.text).not.toContain("可见内容");
+    }
+    expect(project("x".repeat(10000) + credential, [], "text/plain").details).toEqual({
+      withheld: "EXTERNAL_TOOL_CREDENTIAL_ECHO",
+    });
+  });
+  it("写入收到不可解释的 JSON 或超限响应后关闸，连续请求均不重发", async () => {
+    for (const body of [Buffer.from("{"), Buffer.alloc(http.maxResponseBytes + 1)]) {
+      const invoke = vi.fn(async () => ({ body, contentType: "application/json" }));
+      const requireRecovery = vi.fn();
+      const agentTool = createExternalToolAgentTool(
+        http,
+        {
+          transport: { invoke },
+          persistStarted: vi.fn(),
+          recordReceipt: vi.fn(),
+          requireRecovery,
+          getCallContext: () => ({ tenantId: "t", threadId: "th", runId: "r" }),
+          authorizeAndConsume: async () => ({ permit: { toolVersionId: http.toolVersionId } }),
+        },
+        credential,
+      );
+      for (const id of ["a", "b", "c"])
+        await expect(agentTool.execute(id, {})).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(requireRecovery).toHaveBeenCalledOnce();
+    }
+  });
+});

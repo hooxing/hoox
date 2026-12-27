@@ -57,6 +57,7 @@ import {
 } from "@hoox/persistence/admin";
 import {
   createS3BlobStore,
+  MAX_IN_MEMORY_BLOB_SIZE_BYTES,
   PgBlobLifecycleRepository,
   RUNTIME_BLOB_OBJECT_PREFIX,
 } from "@hoox/persistence/blob";
@@ -223,7 +224,7 @@ async function assembleRealService(
       {
         ...configuration.trajectoryObjectStorage,
         prefix: RUNTIME_BLOB_OBJECT_PREFIX,
-        maxBlobSizeBytes: 32 * 1024 * 1024,
+        maxBlobSizeBytes: MAX_IN_MEMORY_BLOB_SIZE_BYTES,
       },
       new PgBlobLifecycleRepository(controlPool, { objectPrefix: RUNTIME_BLOB_OBJECT_PREFIX }),
     );
@@ -303,7 +304,24 @@ async function assembleRealService(
             configuration.providerSecrets.modelCredentialEncryptionKey,
           ),
         ),
-        (input) => probeMcpEndpoint(input, configuration.externalToolsAllowPrivateAddresses),
+        (input) =>
+          probeMcpEndpoint(input, configuration.externalToolsAllowPrivateAddresses, [
+            ...new Set(
+              [
+                configuration.databaseUrl,
+                configuration.skillPublisherDatabaseUrl,
+                configuration.objectStorage.endpoint,
+                configuration.trajectoryObjectStorage.endpoint,
+                configuration.identityApiUrl,
+                configuration.adminWebUrl,
+              ]
+                .flatMap((value) => {
+                  const host = value ? new URL(value).hostname : "";
+                  return host ? [host] : [];
+                })
+                .concat(configuration.cubePlatformHosts ?? []),
+            ),
+          ]),
         (input) => {
           const { credentialRef: _credentialRef, ...preview } = previewHttpToolDeclaration(input);
           return { ...preview, publishable: false };

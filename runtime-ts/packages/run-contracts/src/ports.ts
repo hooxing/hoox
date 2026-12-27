@@ -1240,7 +1240,8 @@ export interface AgentSessionFactoryPort {
       ClaimedExecutionSnapshot["recovery"]
     >["compatibility"];
     readonly personalizationInUserTurn?: true;
-    readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
+    /** 新格式 HTTP 写入传 null，按整个版本拦截。其余版本按规范化参数摘要匹配。 */
+    readonly warnInterruptedExternalCall?: (version: string, argsDigest: string | null) => boolean;
     readonly skillSnapshot?: RunSkillSnapshot;
     readonly agentSnapshot: RunAgentSnapshot;
     /** 仅由已持久化领取快照提供；子工具适配器不得从请求正文推导来源。 */

@@ -145,6 +145,8 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 默认值列与只读视图的授权写在迁移 SQL 内。
   [117, "registration_default"],
   [118, "run_trajectory_inline"],
+  // 新增列授权写在迁移 SQL 内，快照视图沿用既有授权。
+  [119, "http_tool_registration"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

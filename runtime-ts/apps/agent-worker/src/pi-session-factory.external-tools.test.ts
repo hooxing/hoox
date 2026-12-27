@@ -107,6 +107,7 @@ function reader(versions: readonly ExternalToolRuntimeSnapshot[]): ExternalToolS
 async function pi(
   snapshots: ExternalToolSnapshotReader,
   toolCallingMode: "native" | "ptc" = "native",
+  withIdentityRoot = true,
 ) {
   const faux = fauxProvider({ api: "faux-b5", provider: "faux-b5", tokensPerSecond: 100_000 });
   const credentials = new InMemoryCredentialStore();
@@ -152,7 +153,11 @@ async function pi(
     toolCallingMode,
     undefined,
     undefined,
-    { snapshots, allowPrivateAddresses: true, httpIdentityRootKey: rootKey },
+    {
+      snapshots,
+      allowPrivateAddresses: true,
+      ...(withIdentityRoot ? { httpIdentityRootKey: rootKey } : {}),
+    },
   );
   return { faux, sessions, receipts, starts, manifestHashes };
 }
@@ -252,13 +257,15 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify(
-          req.url === "/mcp"
-            ? {
-                jsonrpc: "2.0",
-                id: JSON.parse(body.toString()).id,
-                result: { content: [{ type: "text", text: `MCP 找到 ${credential}` }] },
-              }
-            : { answer: "HTTP 找到", echo: credential },
+          req.url === "/items"
+            ? { answer: "已更新", hidden: "无关字段" }
+            : req.url === "/mcp"
+              ? {
+                  jsonrpc: "2.0",
+                  id: JSON.parse(body.toString()).id,
+                  result: { content: [{ type: "text", text: `MCP 找到 ${credential}` }] },
+                }
+              : { answer: "HTTP 找到", echo: credential },
         ),
       );
     });
@@ -280,6 +287,54 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
     onRequest = () => {};
     disconnect = false;
   });
+  it("没有身份根时仍可调用 Bearer 版本，模型只收到指定字段，持久回执不包含正文", async () => {
+    const { tool } = version("http", origin);
+    const versions: ExternalToolRuntimeSnapshot[] = [
+      {
+        credential,
+        tool: {
+          ...tool,
+          endpoint: origin,
+          httpMethod: "PUT",
+          sideEffect: "write",
+          resultPolicy: "content",
+          httpSpec: {
+            format: 1,
+            method: "PUT",
+            description: tool.description,
+            pathTemplate: "/items",
+            parameters: [
+              { name: "runId", type: "string", source: "model", required: true, location: "body" },
+            ],
+            auth: { kind: "bearer" },
+            resultPaths: ["answer"],
+          },
+        },
+      },
+    ];
+    const persistence = new FakeExecutionPersistence();
+    const scope = persistence.addSeed(seed("external-bearer", versions));
+    const { faux, sessions, receipts } = await pi(reader(versions), "native", false);
+    let result = "";
+    faux.setResponses([
+      toolCall(tool.modelToolName, { runId: "input" }, "call-put"),
+      (ctx) => {
+        result = JSON.stringify(ctx.messages.filter((message) => message.role === "toolResult"));
+        return fauxAssistantMessage("完成");
+      },
+    ]);
+    expect(await worker(persistence, sessions).execute(scope)).toEqual({ outcome: "succeeded" });
+    expect(requests.map((request) => request.method)).toEqual(["PUT"]);
+    expect(requests[0]?.headers.authorization === "Bearer " + credential).toBe(true);
+    expect(requests[0]?.headers["x-hoox-tenant"]).toBeUndefined();
+    expect(result.includes(credential)).toBe(false);
+    expect(result).toContain("已更新");
+    expect(result).not.toContain("无关字段");
+    expect(receipts).toEqual([
+      { callId: "call-put", receipt: encodeControlledToolReceipt(tool.modelToolName, "succeeded") },
+    ]);
+  });
+
   it("MCP 与 HTTP 凭据回显均被扣留，签名身份来自 ExecutionScope", async () => {
     requests.length = 0;
     onRequest = () => {};

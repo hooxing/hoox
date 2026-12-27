@@ -8,6 +8,7 @@ import {
   createS3RetiredBlobTombstoneScrubber,
   createS3StableBlobGarbageCollector,
   DurableTraceBlobPersistenceAdapter,
+  MAX_IN_MEMORY_BLOB_SIZE_BYTES,
   PgBlobLifecycleRepository,
   parseS3ConditionalWrite,
   RUNTIME_BLOB_OBJECT_PREFIX,
@@ -550,7 +551,7 @@ const productionSchedulerAssembler: ServiceAssemblyFactory<SchedulerProcessConfi
         ...configuration.objectStorage,
         prefix: RUNTIME_BLOB_OBJECT_PREFIX,
         maxPresignTtlSeconds: 600,
-        maxBlobSizeBytes: 32 * 1024 * 1024,
+        maxBlobSizeBytes: MAX_IN_MEMORY_BLOB_SIZE_BYTES,
       } as const;
       const blobs = createS3BlobStore(s3Config, blobRepository);
       const gc = createS3StableBlobGarbageCollector(s3Config, blobRepository);

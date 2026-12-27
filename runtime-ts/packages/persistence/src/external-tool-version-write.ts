@@ -14,8 +14,8 @@ export async function insertExternalToolVersion(
   cipher: ExternalToolCredentialCipher,
 ): Promise<void> {
   await client.query(
-    `INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,remote_tool_name,http_method,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,credential_ref,credential_configured,published_by)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16)`,
+    `INSERT INTO external_tool_versions(tool_version_id,source,endpoint,model_tool_name,remote_tool_name,http_method,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,credential_ref,credential_configured,published_by,http_spec,result_policy)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18)`,
     [
       tool.toolVersionId,
       tool.source,
@@ -33,6 +33,8 @@ export async function insertExternalToolVersion(
       tool.credentialRef,
       credential !== undefined,
       actorUserId,
+      tool.httpSpec ? JSON.stringify(tool.httpSpec) : null,
+      tool.resultPolicy ?? "legacy",
     ],
   );
   if (credential !== undefined) {

@@ -7,6 +7,7 @@ export * from "./errors.js";
 export * from "./execution.js";
 export * from "./execution-timing.js";
 export * from "./external-tool.js";
+export * from "./http-tool-spec.js";
 export * from "./identity.js";
 export * from "./ids.js";
 export * from "./personalization.js";

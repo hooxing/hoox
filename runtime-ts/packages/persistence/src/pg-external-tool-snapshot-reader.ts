@@ -1,4 +1,4 @@
-import type { ExternalToolVersion } from "@hoox/domain";
+import { type ExternalToolVersion, validateExternalToolVersion } from "@hoox/domain";
 import {
   type ExternalToolRuntimeSnapshot,
   ExternalToolSnapshotError,
@@ -24,7 +24,9 @@ interface SnapshotRow {
   readonly idempotent: boolean;
   readonly credential_ref: string | null;
   readonly credential_configured: boolean;
-  readonly http_method: "GET" | "POST" | null;
+  readonly http_method: NonNullable<ExternalToolVersion["httpMethod"]> | null;
+  readonly http_spec: NonNullable<ExternalToolVersion["httpSpec"]> | null;
+  readonly result_policy: NonNullable<ExternalToolVersion["resultPolicy"]>;
   readonly cipher_version: number | null;
   readonly nonce: string | null;
   readonly ciphertext: string | null;
@@ -61,7 +63,7 @@ export class PgExternalToolSnapshotReader implements ExternalToolSnapshotReader 
         const result = await client.query<SnapshotRow>(
           `SELECT tool_version_id,revoked,source,endpoint,model_tool_name,remote_tool_name,description,
                 input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,
-                idempotent,credential_ref,credential_configured,http_method,cipher_version,nonce,ciphertext,auth_tag
+                idempotent,credential_ref,credential_configured,bound_http_method AS http_method,http_spec,result_policy,cipher_version,nonce,ciphertext,auth_tag
            FROM worker_run_external_tool_snapshots
           WHERE tenant_id=$1 AND run_id=$2 AND tool_version_id=ANY($3::text[])
             AND thread_id=$4 AND root_run_id=$5 AND workspace_id=$6 AND base_revision_id IS NOT DISTINCT FROM $7
@@ -86,7 +88,9 @@ export class PgExternalToolSnapshotReader implements ExternalToolSnapshotReader 
               throw new Error("EXTERNAL_TOOL_HTTP_METHOD_UNAVAILABLE");
             if (row.source === "mcp" && row.http_method !== null)
               throw new ExternalToolSnapshotError("EXTERNAL_TOOL_SNAPSHOT_INVALID");
-            const tool: ExternalToolVersion = Object.freeze({
+            const tool = validateExternalToolVersion({
+              ...(row.http_spec === null ? {} : { httpSpec: row.http_spec }),
+              resultPolicy: row.result_policy,
               toolVersionId: row.tool_version_id,
               source: row.source,
               endpoint: row.endpoint,
@@ -105,6 +109,7 @@ export class PgExternalToolSnapshotReader implements ExternalToolSnapshotReader 
             const encryptedParts = [row.cipher_version, row.nonce, row.ciphertext, row.auth_tag];
             const hasCiphertext = encryptedParts.every((part) => part !== null);
             if (
+              (row.http_spec !== null && !row.credential_configured) ||
               (row.credential_configured && !hasCiphertext) ||
               (!row.credential_configured && encryptedParts.some((part) => part !== null))
             )

@@ -84,7 +84,7 @@ it("草稿已保存凭据时锁定记录并拒绝修改请求地址", async () =
   });
 
   expect(statements).toContain(
-    "SELECT draft_id FROM external_tool_registration_drafts WHERE draft_id=$1 FOR UPDATE",
+    "SELECT draft_id FROM external_tool_registration_drafts WHERE draft_id=$1 AND source='mcp' FOR UPDATE",
   );
   expect(statements).toContain("ROLLBACK");
   expect(

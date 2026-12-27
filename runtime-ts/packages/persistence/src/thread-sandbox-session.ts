@@ -952,9 +952,13 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     const registryId = `thread-registry-${randomUUID()}`;
     const effectId = `sandbox-effect-${randomUUID()}`;
     const operationId = `${input.attemptId}/sandbox/create/${generation}`;
+    const requestId = randomUUID();
+    let selection:
+      | Awaited<ReturnType<NonNullable<ThreadSandboxProviderPort["prepareCreate"]>>>
+      | undefined;
     let policyKey: string;
     try {
-      const selection = await this.provider.prepareCreate?.({ scope: input.scope, registryId });
+      selection = await this.provider.prepareCreate?.({ scope: input.scope, registryId });
       policyKey = await withRetriedSerializableTenantTransaction(
         this.pool,
         { tenantId: input.scope.tenantId },
@@ -977,9 +981,10 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
             `INSERT INTO sandbox_lifecycle_effects(
                tenant_id,effect_id,operation_id,request_digest,session_id,generation,effect_kind,
                state,run_id,attempt_id,provider_key,expected_session_state,claim_token,claimed_by,
-               claim_generation,claim_expires_at,remote_call_started_at
+               claim_generation,claim_expires_at,remote_call_started_at,
+               create_request_id,create_registry_id,create_version
              ) VALUES ($1,$2,$3,$4,$5,$6,'create','started',$7,$8,$9,NULL,$10,$11,1,
-                       clock_timestamp()+($12::bigint*interval '1 millisecond'),clock_timestamp())`,
+                       clock_timestamp()+($12::bigint*interval '1 millisecond'),clock_timestamp(),$13,$14,$15)`,
             [
               input.scope.tenantId,
               effectId,
@@ -993,6 +998,9 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
               `sandbox-create-claim-${randomUUID()}`,
               input.owner,
               Math.max(this.#transitionWaitMs, selection?.lifecycleTimeoutMs ?? 0),
+              selection?.createVersion ? requestId : null,
+              selection?.createVersion ? registryId : null,
+              selection?.createVersion ?? null,
             ],
           );
           return key;
@@ -1001,7 +1009,22 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     } catch {
       return { outcome: "failed", code: "PERSISTENCE_UNAVAILABLE" };
     }
-    const created = await this.provider.create({
+    const tracking = selection?.createVersion && {
+      requestId,
+      recordId: (id: string) =>
+        withTenantTransaction(this.pool, input.scope, async (client) => {
+          const result = await client.query(
+            `UPDATE sandbox_lifecycle_effects SET provider_sandbox_id=$3
+              WHERE tenant_id=$1 AND effect_id=$2 AND state IN ('started','unknown')
+                AND provider_receipt_digest IS NULL AND provider_sandbox_id IS NULL`,
+            [input.scope.tenantId, effectId, id],
+          );
+          return result.rowCount === 1;
+        }).catch(() => false),
+    };
+    const create = selection?.create ?? this.provider.create.bind(this.provider);
+    const created = await create({
+      ...(tracking && { tracking }),
       ...(input.phaseTiming === undefined ? {} : { phaseTiming: input.phaseTiming }),
       scope: input.scope,
       registryId,
@@ -1016,6 +1039,7 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
             effectId,
             "unknown",
             created.event.providerKey,
+            created.event.sandboxId,
           )
         : this.markCreateTerminal(input.scope.tenantId, effectId, "failed_not_applied")
       ).catch(() => undefined);
@@ -1055,7 +1079,10 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
                 SET state='succeeded',provider_key=$3,provider_sandbox_id=$4,resulting_session_state='running',
                     provider_receipt_digest=$5,claim_token=NULL,claimed_by=NULL,
                     claim_expires_at=NULL,completed_at=clock_timestamp(),updated_at=clock_timestamp()
-              WHERE tenant_id=$1 AND effect_id=$2 AND state='started'`,
+              WHERE tenant_id=$1 AND effect_id=$2 AND provider_receipt_digest IS NULL
+                AND (state='started' OR (state='unknown' AND create_request_id IS NOT NULL))
+                AND (create_request_id IS NULL OR
+                  ((provider_sandbox_id IS NULL OR provider_sandbox_id=$4) AND provider_key=$3))`,
             [
               input.scope.tenantId,
               effectId,
@@ -1098,14 +1125,15 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
         source: "cold_created",
       };
     } catch {
-      await this.provider
-        .settle({
-          scope: input.scope,
-          session: created.session,
-          cleanupIntentId: `${effectId}/orphan`,
-          disposition: "close",
-        })
-        .catch(() => undefined);
+      if (!tracking)
+        await this.provider
+          .settle({
+            scope: input.scope,
+            session: created.session,
+            cleanupIntentId: `${effectId}/orphan`,
+            disposition: "close",
+          })
+          .catch(() => undefined);
       await this.markCreateTerminal(input.scope.tenantId, effectId, "unknown").catch(
         () => undefined,
       );
@@ -1374,14 +1402,16 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
     effectId: string,
     state: "failed_not_applied" | "unknown",
     providerKey?: SandboxProviderKey,
+    sandboxId?: string,
   ): Promise<void> {
     await withTenantTransaction(this.pool, { tenantId }, (client) =>
       client.query(
         `UPDATE sandbox_lifecycle_effects
             SET state=$3,provider_key=COALESCE($4,provider_key),claim_token=NULL,claimed_by=NULL,claim_expires_at=NULL,
+                provider_sandbox_id=COALESCE(provider_sandbox_id,$5),
                 completed_at=clock_timestamp(),updated_at=clock_timestamp()
           WHERE tenant_id=$1 AND effect_id=$2 AND state='started'`,
-        [tenantId, effectId, state, providerKey ?? null],
+        [tenantId, effectId, state, providerKey ?? null, sandboxId ?? null],
       ),
     );
   }

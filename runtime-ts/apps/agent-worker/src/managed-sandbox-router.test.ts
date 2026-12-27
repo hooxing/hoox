@@ -75,6 +75,35 @@ function setup(profileOverride: ResolvedSandboxProfile = profile) {
 }
 
 describe("托管沙箱 Worker 路由", () => {
+  it.each([true, false])("Thread 固定绑定并在初始化期间补记 ID，写入成功=%s", async (saved) => {
+    const { router, resolver, create, handle } = setup();
+    const selected = await router.prepareCreate({ scope, registryId: "tracked" });
+    const receipt = Promise.withResolvers<boolean>();
+    const recordId = vi.fn(() => receipt.promise);
+    const requestId = "fb3fc6b0-985e-4666-9405-33b2f12550e4";
+    const finished = vi.fn();
+    if (!selected.create) throw new Error("没有固定创建能力");
+    const result = selected
+      .create({
+        scope,
+        registryId: "tracked",
+        signal: new AbortController().signal,
+        requiresResourceFilesystem: false,
+        tracking: { requestId, recordId },
+      })
+      .then(finished);
+    await vi.waitFor(() => expect(handle.command).toHaveBeenCalled());
+    expect(recordId).toHaveBeenCalledExactlyOnceWith(handle.id);
+    expect(finished).not.toHaveBeenCalled();
+    expect(resolver.bind).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ threadCreateRequestId: requestId }),
+      expect.anything(),
+    );
+    receipt.resolve(saved);
+    await result;
+    expect(finished).toHaveBeenCalledWith(expect.objectContaining({ outcome: "ready" }));
+  });
   it("阿里云托管 Run 与 Thread 均保留到期暂停和自动恢复", async () => {
     const aliyun: ResolvedSandboxProfile = {
       ...profile,
@@ -128,8 +157,9 @@ describe("托管沙箱 Worker 路由", () => {
 
   it("创建前选定实际供应商，执行配置模板、TTL、超时及 Workspace 能力", async () => {
     const { router, create, resolver, handle } = setup();
-    expect(await router.prepareCreate({ scope, registryId: "managed-registry" })).toEqual({
+    expect(await router.prepareCreate({ scope, registryId: "managed-registry" })).toMatchObject({
       providerKey: "tencent-ags",
+      createVersion: "profile:1",
       lifecycleTimeoutMs: 75000,
     });
     const result = await router.create({

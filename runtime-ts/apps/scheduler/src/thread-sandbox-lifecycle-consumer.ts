@@ -1,5 +1,7 @@
 import { runId, tenantId, threadId } from "@hoox/domain";
 import type {
+  ThreadCreateClaim,
+  ThreadCreateResolution,
   ThreadSandboxLifecycleClaim,
   ThreadSandboxLifecycleResolution,
 } from "@hoox/persistence/maintenance";
@@ -12,7 +14,9 @@ export interface ThreadSandboxLifecycleStore {
     readonly tenantId: string;
     readonly workerId: string;
     readonly leaseMs: number;
-  }): Promise<ThreadSandboxLifecycleClaim | undefined>;
+  }): Promise<ThreadSandboxLifecycleClaim | ThreadCreateClaim | undefined>;
+  authorizeCreateCleanup(claim: ThreadCreateClaim, id: string): Promise<boolean>;
+  resolveCreate(claim: ThreadCreateClaim, result: ThreadCreateResolution): Promise<boolean>;
   markRemoteStarted(claim: ThreadSandboxLifecycleClaim): Promise<boolean>;
   resolve(
     claim: ThreadSandboxLifecycleClaim,
@@ -20,12 +24,40 @@ export interface ThreadSandboxLifecycleStore {
   ): Promise<boolean>;
 }
 
+function withinBudget<T>(operation: Promise<T>, timeoutMs: number) {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error("沙箱创建复查超时")), timeoutMs);
+  return Promise.race([operation, timeout.promise]).finally(() => clearTimeout(timer));
+}
+
 export class ThreadSandboxLifecycleRouterResolver {
   constructor(
     private readonly providers: Pick<SandboxProviderRegistry, "require">,
     private readonly timeoutMs: number,
-    private readonly managed?: Pick<ManagedSandboxGatewayResolver, "session">,
+    private readonly managed?: Pick<ManagedSandboxGatewayResolver, "session" | "registry">,
   ) {}
+
+  async reconcileCreate(
+    claim: ThreadCreateClaim,
+    authorize: (id: string) => Promise<boolean>,
+  ): Promise<ThreadCreateResolution> {
+    if (claim.remainingMs <= 0) return "deadline";
+    if (claim.claimGeneration > 5) return "exhausted";
+    if (!this.managed) return "configuration";
+    const started = performance.now();
+    const limit = Math.min(20_000, claim.remainingMs);
+    try {
+      const { gateway, timeoutMs } = await withinBudget(this.managed.registry(claim), limit);
+      if (!gateway.reconcileCreate) return "configuration";
+      const budget = Math.floor(Math.min(timeoutMs, limit) - (performance.now() - started));
+      if (budget <= 0) return "retry";
+      return await withinBudget(gateway.reconcileCreate(claim, authorize, budget), budget);
+    } catch (error) {
+      return error instanceof SandboxRuntimeError && error.code === "INVALID_ARGUMENT"
+        ? "configuration"
+        : "retry";
+    }
+  }
 
   async execute(claim: ThreadSandboxLifecycleClaim): Promise<ThreadSandboxLifecycleResolution> {
     try {
@@ -79,7 +111,10 @@ export class ThreadSandboxLifecycleConsumer {
 
   constructor(
     private readonly store: ThreadSandboxLifecycleStore,
-    private readonly resolver: Pick<ThreadSandboxLifecycleRouterResolver, "execute" | "reconcile">,
+    private readonly resolver: Pick<
+      ThreadSandboxLifecycleRouterResolver,
+      "execute" | "reconcile" | "reconcileCreate"
+    >,
     private readonly workerId: string,
     private readonly leaseMs: number,
     private readonly metrics?: Pick<PgThreadContinuityMetrics, "record">,
@@ -97,6 +132,12 @@ export class ThreadSandboxLifecycleConsumer {
       leaseMs: this.leaseMs,
     });
     if (claim === undefined || this.stopping) return 0;
+    if (claim.effectKind === "create") {
+      const result = await this.resolver.reconcileCreate(claim, (id) =>
+        this.store.authorizeCreateCleanup(claim, id),
+      );
+      return (await this.store.resolveCreate(claim, result)) ? 1 : 0;
+    }
     if (claim.mode === "execute" && !(await this.store.markRemoteStarted(claim))) return 0;
     const resolution =
       claim.mode === "execute"

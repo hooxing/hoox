@@ -436,6 +436,7 @@ export class ProviderSandboxSessionRegistry
         this.gateway.create(
           {
             templateId,
+            ...(input.tracking && { threadCreateRequestId: input.tracking.requestId }),
             ttlSeconds: this.ttlSeconds,
             ...(volume === undefined ? {} : { volumeMounts: [volume] }),
             lifecycle: this.threadLifecycle,
@@ -443,14 +444,17 @@ export class ProviderSandboxSessionRegistry
           { signal: input.signal, timeoutMs: this.lifecycleTimeoutMs },
         ),
       );
-      await this.prepareCreatedSandbox(
-        input.scope,
-        sandbox,
-        input.signal,
-        input.requiresResourceFilesystem && volume === undefined,
-        volume !== undefined,
-        input.phaseTiming,
-      );
+      await Promise.all([
+        input.tracking?.recordId(sandbox.id),
+        this.prepareCreatedSandbox(
+          input.scope,
+          sandbox,
+          input.signal,
+          input.requiresResourceFilesystem && volume === undefined,
+          volume !== undefined,
+          input.phaseTiming,
+        ),
+      ]);
       return {
         outcome: "ready",
         session: this.bindSession(input.scope, input.registryId, sandbox, "created"),
@@ -929,13 +933,19 @@ export class SandboxSessionRegistryRouter
       tenantId: input.scope.tenantId,
       registryId: input.registryId,
     });
-    if (profile === undefined) this.require(this.defaultProviderKey);
-    return profile === undefined
-      ? { providerKey: this.defaultProviderKey }
-      : {
-          providerKey: profile.configuration.providerKey,
-          lifecycleTimeoutMs: profile.configuration.policy.lifecycleTimeoutMs,
-        };
+    const registry = profile
+      ? this.managedRegistry(profile)
+      : this.require(this.defaultProviderKey);
+    const createVersion = registry.gateway.createVersion?.(profile?.profileRevision);
+    return {
+      providerKey: registry.gateway.providerKey,
+      ...(profile && { lifecycleTimeoutMs: profile.configuration.policy.lifecycleTimeoutMs }),
+      ...(createVersion && {
+        createVersion,
+        create: (request: Parameters<ThreadSandboxProviderPort["create"]>[0]) =>
+          this.createWithRegistry(registry, request),
+      }),
+    };
   }
 
   private async remember(
@@ -978,6 +988,13 @@ export class SandboxSessionRegistryRouter
     });
     const registry =
       profile === undefined ? this.require(this.defaultProviderKey) : this.managedRegistry(profile);
+    return this.createWithRegistry(registry, input);
+  }
+
+  private async createWithRegistry(
+    registry: ProviderSandboxSessionRegistry,
+    input: Parameters<ThreadSandboxProviderPort["create"]>[0],
+  ) {
     const result = await this.remember(registry, registry.create(input));
     if (result.outcome === "not_found") throw new Error("新建沙箱返回不存在");
     return result;

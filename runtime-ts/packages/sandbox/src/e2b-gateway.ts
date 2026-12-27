@@ -1,13 +1,17 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { digestCanonical } from "@hoox/domain";
 import {
   CommandExitError,
+  ConnectionConfig,
   Sandbox as E2BSandbox,
   type SandboxConnectOpts as E2BSandboxConnectOptions,
   type SandboxOpts as E2BSandboxCreateOptions,
   type SandboxInfo as E2BSandboxInfo,
   type SandboxListOpts as E2BSandboxListOptions,
+  SandboxError,
+  SandboxNotFoundError,
   FileType,
 } from "e2b";
 import { mapE2BError } from "./e2b-errors.js";
@@ -91,7 +95,9 @@ export interface E2BSdkFacade {
   create(templateId: string, options: E2BSandboxCreateOptions): Promise<E2BSdkSandbox>;
   connect(id: string, options: E2BSandboxConnectOptions): Promise<E2BSdkSandbox>;
   getInfo(id: string, options: E2BSandboxConnectOptions): Promise<E2BSandboxInfo>;
-  list(options: E2BSandboxListOptions): Promise<readonly E2BSandboxInfo[]>;
+  list(
+    options: E2BSandboxListOptions & { signal?: AbortSignal },
+  ): Promise<readonly E2BSandboxInfo[]>;
 }
 
 interface CleanupSdk extends E2BSdkFacade {
@@ -112,10 +118,11 @@ const DEFAULT_SDK: CleanupSdk = {
     const matches: E2BSandboxInfo[] = [];
     for (;;) {
       for (const entry of entries) {
-        if (entry.metadata?.[CREATE_REQUEST_METADATA] === requestId) matches.push(entry);
-        if (matches.length > 1) return matches;
+        if (matches.length < 2 && entry.metadata?.[CREATE_REQUEST_METADATA] === requestId)
+          matches.push(entry);
       }
       if (!pages.hasNext) return matches;
+      options.signal?.throwIfAborted();
       try {
         entries = await pages.nextItems(options);
       } catch (error) {
@@ -177,7 +184,8 @@ export class E2BSandboxGateway implements SandboxGateway {
       throw new SandboxRuntimeError("CANCELLED", "创建 E2B Sandbox 未开始：已请求取消");
     }
 
-    const requestId = randomUUID();
+    const requestId = input.threadCreateRequestId ?? randomUUID();
+    const tracked = input.threadCreateRequestId !== undefined;
     let sandbox: E2BSdkSandbox;
     try {
       sandbox = await this.sdk.create(input.templateId, {
@@ -212,11 +220,11 @@ export class E2BSandboxGateway implements SandboxGateway {
       ) {
         throw mapped;
       }
-      return this.cleanupCreate(requestId, ttlSeconds, effective.signal, mapped);
+      return this.cleanupCreate(requestId, ttlSeconds, effective.signal, mapped, tracked);
     }
 
     if (effective.signal?.aborted) {
-      return this.cleanupCreate(requestId, ttlSeconds, effective.signal, sandbox);
+      return this.cleanupCreate(requestId, ttlSeconds, effective.signal, sandbox, tracked);
     }
     return new E2BSandboxHandle(
       sandbox,
@@ -319,6 +327,7 @@ export class E2BSandboxGateway implements SandboxGateway {
     actualTtlSeconds: number,
     signal: AbortSignal | undefined,
     outcome: E2BSdkSandbox | SandboxRuntimeError,
+    tracked: boolean,
   ): Promise<never> {
     const controller = new AbortController();
     const connection = this.connection(CREATE_CLEANUP_TIMEOUT_MS, controller.signal);
@@ -339,6 +348,11 @@ export class E2BSandboxGateway implements SandboxGateway {
         actualTtlSeconds,
         occurredAt: new Date().toISOString(),
       });
+
+    if (tracked) {
+      if (created) sandboxId = outcome.sandboxId;
+      throw new SandboxCreateUnknownError("Thread 沙箱创建待复查", outcome, event());
+    }
 
     const cleanup = async () => {
       if (created) {
@@ -403,6 +417,76 @@ export class E2BSandboxGateway implements SandboxGateway {
     throw new SandboxRuntimeError("CANCELLED", "创建 E2B Sandbox 已取消并清理");
   }
 
+  createVersion(revision?: number): string {
+    if (revision !== undefined) return `profile:${revision}`;
+    const endpoint = new URL(
+      new ConnectionConfig(this.connection(this.defaultOperationTimeoutMs)).apiUrl,
+    );
+    return `env:${digestCanonical([endpoint.origin, endpoint.pathname.replace(/\/+$/, "")])}`;
+  }
+
+  async reconcileCreate(
+    input: { requestId: string; sandboxId: string | null; verified: boolean },
+    authorize: (id: string) => Promise<boolean>,
+    timeoutMs: number,
+  ) {
+    const signal = AbortSignal.timeout(timeoutMs);
+    const connection = this.connection(timeoutMs, signal);
+    const absent = async (id: string) => {
+      signal.throwIfAborted();
+      try {
+        const info = await this.sdk.getInfo(id, connection);
+        if (info.sandboxId === id && this.inspectInfo(info) === "not_found") return true;
+        if (info.sandboxId !== id || info.metadata?.[CREATE_REQUEST_METADATA] !== input.requestId)
+          throw new SandboxRuntimeError("PROTOCOL", "沙箱销毁回显身份不一致");
+        return false;
+      } catch (error) {
+        if (error instanceof SandboxNotFoundError) return true;
+        throw error;
+      }
+    };
+    try {
+      if (input.verified && input.sandboxId && (await absent(input.sandboxId))) return "confirmed";
+      const matches = await this.listCreated(input.requestId, connection);
+      if (matches.length > 1) return "multiple";
+      if (!matches.length) return "retry";
+      const id = matches[0]?.sandboxId;
+      if (
+        typeof id !== "string" ||
+        !id.trim() ||
+        id.includes("\0") ||
+        (input.sandboxId !== null && id !== input.sandboxId)
+      )
+        return "identity";
+      signal.throwIfAborted();
+      const info = await this.sdk.getInfo(id, connection);
+      if (info.sandboxId !== id || info.metadata?.[CREATE_REQUEST_METADATA] !== input.requestId)
+        return "identity";
+      signal.throwIfAborted();
+      if (!this.sdk.kill) return "configuration";
+      if (!(await authorize(id))) return "in_use";
+      signal.throwIfAborted();
+      await this.sdk.kill(id, connection);
+      return (await absent(id)) ? "confirmed" : "retry";
+    } catch (error) {
+      if (error instanceof SandboxRuntimeError && error.code === "PROTOCOL") return "identity";
+      const cause = error instanceof SandboxRuntimeError ? (error.cause ?? error) : error;
+      if (cause instanceof SandboxError && cause.message.startsWith("403:"))
+        return "authentication";
+      return mapE2BError(cause, "对账").code === "AUTHENTICATION" ? "authentication" : "retry";
+    }
+  }
+
+  private async listCreated(requestId: string, connection: E2BSandboxConnectOptions) {
+    connection.signal?.throwIfAborted();
+    const entries = await this.sdk.list({
+      ...connection,
+      limit: 10,
+      query: { metadata: { [CREATE_REQUEST_METADATA]: requestId }, state: ["running", "paused"] },
+    });
+    return entries.filter((entry) => entry.metadata?.[CREATE_REQUEST_METADATA] === requestId);
+  }
+
   private async findCreatedSandbox(
     requestId: string,
     connection: E2BSandboxConnectOptions,
@@ -410,23 +494,13 @@ export class E2BSandboxGateway implements SandboxGateway {
     for (const delayMs of [0, 100, 300]) {
       if (delayMs > 0) await delay(delayMs, undefined, { signal: connection.signal });
       connection.signal?.throwIfAborted();
-      let entries: readonly E2BSandboxInfo[];
+      let matches: readonly E2BSandboxInfo[];
       try {
-        entries = await this.sdk.list({
-          ...connection,
-          limit: 10,
-          query: {
-            metadata: { [CREATE_REQUEST_METADATA]: requestId },
-            state: ["running", "paused"],
-          },
-        });
+        matches = await this.listCreated(requestId, connection);
       } catch (error) {
         if (error instanceof SandboxRuntimeError && error.code === "UNKNOWN") throw error;
         continue;
       }
-      const matches = entries.filter(
-        (entry) => entry.metadata?.[CREATE_REQUEST_METADATA] === requestId,
-      );
       if (matches.length > 1) return undefined;
       if (matches[0] !== undefined) {
         const id = matches[0].sandboxId;

@@ -1046,11 +1046,14 @@ export interface ThreadSandboxProviderPort {
   /** 未启用托管配置时使用部署级默认 Provider。 */
   readonly defaultProviderKey: SandboxProviderKey;
   /** 在远端 create intent 前固定新实例配置；不允许在远端调用后重新选择供应商。 */
-  prepareCreate?(input: {
-    readonly scope: ExecutionScope;
-    readonly registryId: string;
-  }): Promise<{ readonly providerKey: SandboxProviderKey; readonly lifecycleTimeoutMs?: number }>;
+  prepareCreate?(input: { readonly scope: ExecutionScope; readonly registryId: string }): Promise<{
+    readonly providerKey: SandboxProviderKey;
+    readonly lifecycleTimeoutMs?: number;
+    readonly createVersion?: string;
+    readonly create?: ThreadSandboxProviderPort["create"];
+  }>;
   create(input: {
+    readonly tracking?: { requestId: string; recordId(id: string): Promise<boolean> };
     readonly scope: ExecutionScope;
     readonly registryId: string;
     readonly signal: AbortSignal;

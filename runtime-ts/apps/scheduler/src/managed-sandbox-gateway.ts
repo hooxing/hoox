@@ -3,6 +3,8 @@ import {
   createConfiguredSandboxGateway,
   type SandboxProviderKey,
   type SandboxProviderRegistry,
+  type RuntimeSandboxGateway,
+  SandboxRuntimeError,
 } from "@hoox/sandbox";
 
 type ResolvedSandboxProfile = NonNullable<
@@ -19,7 +21,7 @@ export class ManagedSandboxGatewayResolver {
     if (profile === undefined)
       return { gateway: this.fallback.require(providerKey), timeoutMs: this.timeoutMs };
     if (profile.configuration.providerKey !== providerKey)
-      throw new Error("持久沙箱供应商绑定不一致");
+      throw new SandboxRuntimeError("INVALID_ARGUMENT", "持久沙箱供应商绑定不一致");
     const { endpoint, policy } = profile.configuration;
     return {
       gateway: createConfiguredSandboxGateway({
@@ -39,12 +41,25 @@ export class ManagedSandboxGatewayResolver {
     tenantId?: string;
     registryId: string;
     providerKey: SandboxProviderKey;
+    version?: string;
   }) {
     if (!input.tenantId) throw new Error("沙箱清理缺少租户身份");
-    return this.resolve(
-      await this.configurations.resolve({ tenantId: input.tenantId, registryId: input.registryId }),
+    const profile = await this.configurations.resolve({
+      tenantId: input.tenantId,
+      registryId: input.registryId,
+    });
+    if (input.version && !profile && !input.version.startsWith("env:"))
+      throw new SandboxRuntimeError("INVALID_ARGUMENT", "沙箱创建配置绑定缺失");
+    const resolved: { gateway: RuntimeSandboxGateway; timeoutMs: number } = this.resolve(
+      profile,
       input.providerKey,
     );
+    if (
+      input.version !== undefined &&
+      resolved.gateway.createVersion?.(profile?.profileRevision) !== input.version
+    )
+      throw new SandboxRuntimeError("INVALID_ARGUMENT", "沙箱创建配置版本不一致");
+    return resolved;
   }
   async session(input: { tenantId: string; sessionId: string; providerKey: SandboxProviderKey }) {
     return this.resolve(await this.configurations.resolveSession(input), input.providerKey);

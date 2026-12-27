@@ -1,11 +1,113 @@
 import { CommandExitError, type SandboxInfo, type SandboxOpts } from "e2b";
 import { describe, expect, it, vi } from "vitest";
+import { AliyunSandboxGateway } from "./aliyun-gateway.js";
 import { E2BSandboxGateway, type E2BSdkFacade, type E2BSdkSandbox } from "./e2b-gateway.js";
 import { SandboxRuntimeError } from "./errors.js";
+import { TencentAgsSandboxGateway } from "./tencent-ags-gateway.js";
 
 const API_KEY = "test-e2b-api-key";
 
 describe("E2B Sandbox Provider 适配", () => {
+  it("Thread 创建收到 ID 后取消只返回待复查身份，不绕过登记栅栏", async () => {
+    const controller = new AbortController();
+    const sandbox = fakeSandbox("owned");
+    const requestId = "19cd28d0-575e-4e66-86c8-d662e514a16d";
+    const list = vi.fn(async () => [info("paused", "other", requestId)]);
+    const gateway = new E2BSandboxGateway(
+      { apiKey: API_KEY },
+      fakeFacade({
+        create: async () => {
+          controller.abort();
+          return sandbox;
+        },
+        list,
+      }),
+    );
+    await expect(
+      gateway.create(
+        { templateId: "template-test", threadCreateRequestId: requestId },
+        { signal: controller.signal },
+      ),
+    ).rejects.toMatchObject({
+      code: "UNKNOWN",
+      event: { requestId, sandboxId: "owned" },
+    });
+    expect(list).not.toHaveBeenCalled();
+    expect(sandbox.kill).not.toHaveBeenCalled();
+    const authorize = vi.fn(async () => true);
+    expect(
+      await gateway.reconcileCreate(
+        { requestId, sandboxId: "owned", verified: false },
+        authorize,
+        1000,
+      ),
+    ).toBe("identity");
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it("Thread 只记录托管修订或实际控制端点，不记录凭据和未生效的环境变量", ({ onTestFinished }) => {
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    for (const name of [
+      "E2B_DOMAIN",
+      "E2B_API_URL",
+      "E2B_DEBUG",
+      "E2B_ACCESS_TOKEN",
+      "E2B_SANDBOX_URL",
+    ])
+      vi.stubEnv(name, undefined);
+    const aliyun = new AliyunSandboxGateway({
+      apiKey: API_KEY,
+      domain: "cn-beijing.sandbox.aliyuncs.com",
+    });
+    const regional = aliyun.createVersion();
+    const gateway = new E2BSandboxGateway({ apiKey: API_KEY });
+    const version = gateway.createVersion();
+    expect(version).toMatch(/^env:[a-f0-9]{64}$/);
+    vi.stubEnv("E2B_DOMAIN", "");
+    vi.stubEnv("E2B_API_URL", "");
+    vi.stubEnv("E2B_ACCESS_TOKEN", "placeholder");
+    expect(version).toEqual(
+      new E2BSandboxGateway({ apiKey: "different-placeholder" }).createVersion(),
+    );
+    expect(version).not.toEqual(
+      new E2BSandboxGateway({ apiKey: API_KEY, domain: "other.invalid" }).createVersion(),
+    );
+    vi.stubEnv("E2B_ACCESS_TOKEN", undefined);
+    vi.stubEnv("E2B_DOMAIN", "other.invalid");
+    vi.stubEnv("E2B_DEBUG", "true");
+    vi.stubEnv("E2B_API_URL", "https://API.E2B.APP:443/");
+    expect(gateway.createVersion()).toBe(version);
+    vi.stubEnv("E2B_API_URL", "https://other.invalid");
+    expect(gateway.createVersion()).not.toBe(version);
+    expect(aliyun.createVersion()).toBe(regional);
+    expect(aliyun.createVersion(1)).toBe("profile:1");
+    expect(gateway.createVersion(2)).toBe("profile:2");
+  });
+
+  it("腾讯云销毁后返回 200 和 stopped 即可确认，重启不再销毁", async () => {
+    const input = { requestId: "request", sandboxId: "owned", verified: false };
+    const owned = info("running", input.sandboxId, input.requestId);
+    const stopped = { ...owned, metadata: { "x-ags-sandbox-state": "stopped" } };
+    const kill = vi.fn(async () => true);
+    const gateway = new TencentAgsSandboxGateway(
+      { apiKey: API_KEY, domain: "ags.example.invalid" },
+      fakeFacade({
+        list: async () => [owned],
+        getInfo: vi.fn().mockResolvedValueOnce(owned).mockResolvedValue(stopped),
+        kill,
+      }),
+    );
+    const authorize = vi.fn(async () => true);
+    expect(await gateway.reconcileCreate(input, authorize, 1000)).toBe("confirmed");
+    expect(await gateway.reconcileCreate({ ...input, verified: true }, authorize, 1000)).toBe(
+      "confirmed",
+    );
+    expect(kill).toHaveBeenCalledOnce();
+    expect(authorize).toHaveBeenCalledOnce();
+  });
+
   it("create 显式透传凭据、TTL、生命周期、环境、Volume 与对账 metadata", async () => {
     const create = vi.fn(fakeFacade().create);
     const gateway = new E2BSandboxGateway(

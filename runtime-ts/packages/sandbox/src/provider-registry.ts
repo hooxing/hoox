@@ -1,3 +1,4 @@
+import type { E2BSandboxGateway } from "./e2b-gateway.js";
 import { SandboxRuntimeError } from "./errors.js";
 import type {
   OperationControl,
@@ -12,6 +13,8 @@ import type {
 } from "./workspace-adapter.js";
 
 export interface RuntimeSandboxGateway extends SandboxGateway {
+  createVersion?: E2BSandboxGateway["createVersion"];
+  reconcileCreate?: E2BSandboxGateway["reconcileCreate"];
   probe(): Promise<void>;
   connectWorkspace(
     capability: TrustedSandboxSessionCapability,

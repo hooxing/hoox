@@ -62,6 +62,20 @@ describe("ManagedSandboxGatewayResolver 阿里云版本与地域隔离", () => {
     });
     expect(bj.gateway.providerKey).toBe("aliyun");
     expect(bj.timeoutMs).toBe(45_000);
+    const original = {
+      tenantId: "tenant-a",
+      registryId: "reg-bj",
+      providerKey: "aliyun" as const,
+      version: bj.gateway.createVersion?.(1) ?? "",
+    };
+    await expect(resolver.registry(original)).resolves.toMatchObject({ timeoutMs: 45_000 });
+    await expect(resolver.registry({ ...original, registryId: "reg-sh" })).rejects.toThrow(
+      "版本不一致",
+    );
+    vi.mocked(configurations.resolve).mockResolvedValueOnce({ ...beijing, profileRevision: 2 });
+    await expect(resolver.registry(original)).rejects.toThrow("版本不一致");
+    vi.mocked(configurations.resolve).mockResolvedValueOnce(undefined);
+    await expect(resolver.registry(original)).rejects.toThrow("绑定缺失");
 
     const sh = await resolver.session({
       tenantId: "tenant-a",

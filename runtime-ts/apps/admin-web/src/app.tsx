@@ -23,7 +23,7 @@ import { ThemeLanguageSwitch } from "@hoox/ui-theme/theme";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConfigProviderProps, MenuProps } from "antd";
-import { App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
+import { Alert, App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
 import { default as enUS } from "antd/es/locale/en_US.js";
 import { default as zhCN } from "antd/es/locale/zh_CN.js";
 import {
@@ -90,6 +90,7 @@ import {
 } from "./evaluation-redesign-api.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
+import { HttpToolsPage } from "./http-tools.js";
 import { ExternalToolsPage } from "./external-tools.js";
 import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { UserName } from "./identifier.js";
@@ -1312,7 +1313,10 @@ function AdminSectionNav({
         <NavLink
           key={path}
           to={{ pathname: path, search: search === "?setup=1" ? search : "" }}
-          end={path !== "/external-tools" && path !== "/evaluations/screening"}
+          end={
+            path !== "/evaluations/screening" &&
+            (path !== "/external-tools" || links.some(([href]) => href === "/external-tools/http"))
+          }
         >
           {title}
         </NavLink>
@@ -2290,6 +2294,9 @@ function AdminPlatform({
                           ...(publicationAccess ? [["/skills", t("skills")] as const] : []),
                           ["/web-tools", t("webTools")],
                           ["/external-tools", t("navMcp")],
+                          ...(access.canManageHttpTools
+                            ? [["/external-tools/http", t("httpTools")] as const]
+                            : []),
                         ]}
                       />
                     }
@@ -2310,7 +2317,23 @@ function AdminPlatform({
                     />
                     <Route
                       path="/external-tools/http-preview"
-                      element={<ExternalToolsPage api={defaultManagementApi} httpPreview />}
+                      element={
+                        access.canManageHttpTools ? (
+                          <Navigate replace to="/external-tools/http" />
+                        ) : (
+                          <ExternalToolsPage api={defaultManagementApi} httpPreview />
+                        )
+                      }
+                    />
+                    <Route
+                      path="/external-tools/http"
+                      element={
+                        access.canManageHttpTools ? (
+                          <HttpToolsPage api={defaultManagementApi} />
+                        ) : (
+                          <Alert type="warning" title={t("httpAccess")} />
+                        )
+                      }
                     />
                   </Route>
                   <Route

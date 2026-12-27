@@ -113,6 +113,7 @@ const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
   ["integrations/webhooks", "报告归档", "Report archive"],
   ["models", "平台默认模型", "Platform default model"],
   ["sandboxes", "新实例分配", "New instance distribution"],
+  ["external-tools/http", "查询车辆可用时间", "Check vehicle availability"],
   ["operations", "累计对话", "Total conversations"],
 ];
 
@@ -140,7 +141,11 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await page.locator(".ant-menu-submenu-title", { hasText: "平台管理" }).click();
   const menu = page.locator(".platform-menu");
   await expect(menu.getByRole("menuitem", { name: "运行环境" })).toBeVisible();
-  for (const hidden of ["工具与 Skill", "管理凭据"]) await expect(menu).not.toContainText(hidden);
+  await expect(menu).not.toContainText("管理凭据");
+  await menu.getByRole("menuitem", { name: "工具与 Skill" }).click();
+  await expect(page.getByRole("heading", { name: "HTTP 工具", exact: true })).toBeVisible();
+  await expect(page.getByText("查询车辆可用时间", { exact: true })).toBeVisible();
+  await expect(page.locator(".admin-section-nav")).not.toContainText("MCP");
 
   await menu.getByRole("menuitem", { name: "运行记录" }).click();
   await page.getByRole("button", { name: "全部有问题" }).click();

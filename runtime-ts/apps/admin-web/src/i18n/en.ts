@@ -554,10 +554,10 @@ export const en = {
     "Uses the platform’s “Run settings” and “Web tools” configuration automatically.",
   selectToolsExplicitly: "Select tools explicitly",
   selectToolsExplicitlyHint:
-    "Start from what the platform enables, then trim built-in tools, web tools, external MCP tools, or client tools as needed.",
+    "Start from what the platform enables, then trim built-in tools, web tools, external tools, or client tools as needed.",
   followingPlatformEnabled: "Following the platform default, which enables {1}",
   followingPlatformHint:
-    ". To pick web tools individually, tighten permissions, or mount external MCP tools, switch to “Select tools explicitly”.",
+    ". To pick web tools individually, tighten permissions, or mount external tools, switch to “Select tools explicitly”.",
   builtinToolCount: { count: 1, one: "{1} built-in tool", other: "{1} built-in tools" },
   webToolsInactive: {
     count: 1,
@@ -571,7 +571,7 @@ export const en = {
     other: "{1} ({2} items, {3} selected)",
   },
   expandToSelect: "Expand to select ▾",
-  publishedExternalTools: "Published external tools (MCP, {1} selected)",
+  publishedExternalTools: "Published external tools ({1} selected)",
   manageExternalTools: "Manage external tools",
   advancedToolSettings: "Advanced tool settings: call mode and client tools (SDK callbacks)",
   clientToolCountSuffix: " · {1}{2} client tools ▾",

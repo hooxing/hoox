@@ -75,3 +75,140 @@
 .external-form-page > .ant-card {
   width: min(690px, 100%);
 }
+
+.http-page {
+  grid-template-columns: minmax(0, 1fr);
+}
+.http-page .agent-field {
+  gap: 6px;
+}
+.http-page small {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.http-page .http-address,
+.http-page .http-actions,
+.http-page .http-param-line,
+.http-page .http-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.http-page .http-address select {
+  width: 100px;
+  flex-shrink: 0;
+}
+.http-page .http-actions {
+  justify-content: space-between;
+}
+.http-page .http-param,
+.http-page .http-result {
+  display: grid;
+  gap: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+  padding: 16px;
+  border-radius: 14px;
+  min-width: 0;
+}
+.http-page .http-param-line {
+  align-items: end;
+  flex-wrap: wrap;
+}
+.http-page .http-param-line .agent-field {
+  flex: 1 1 155px;
+}
+.http-page .http-param-line .agent-field:has(select) {
+  flex: 0 1 166px;
+}
+.http-page .http-checkbox {
+  min-height: 40px;
+}
+.http-page .http-checkbox input {
+  width: 16px;
+  height: 16px;
+}
+.http-page .http-summary {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  gap: 12px;
+  margin: 0 0 16px;
+  line-height: 1.65;
+}
+.http-page .http-summary dt {
+  color: var(--ink-secondary);
+}
+.http-page .http-summary dd {
+  margin: 0;
+}
+.http-page .http-secret {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 16px;
+}
+.http-page .tool-form-fields {
+  max-width: 640px;
+}
+.http-page .http-result {
+  margin-top: 18px;
+}
+.http-page code,
+.http-page pre {
+  font: 13px / 1.65 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.http-page pre {
+  margin: 0;
+  max-height: 460px;
+  overflow: auto;
+}
+.http-page .http-ok {
+  background: var(--color-accent-soft);
+  color: var(--ink-primary);
+  border-color: transparent;
+}
+.http-page .ant-card-head-wrapper,
+.http-page .ant-alert {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.http-page .ant-card-head-title {
+  white-space: normal;
+}
+.http-page .tool-batch + .tool-batch {
+  border-top: 1px solid var(--border-hairline);
+}
+.http-page .ant-card-head-wrapper {
+  padding-block: 12px;
+}
+@media (max-width: 600px) {
+  .http-page .http-address,
+  .http-page .http-param-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .http-page .http-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .http-page .http-summary dd {
+    margin-bottom: 10px;
+  }
+  .http-page .ant-card-body {
+    padding: 16px;
+  }
+  .http-page .ant-card-head {
+    padding-inline: 16px;
+  }
+  .http-page .ant-card-extra {
+    white-space: normal;
+  }
+  .http-page .ant-alert-content {
+    flex-basis: 80%;
+  }
+  .http-page .agent-row-identity {
+    flex-basis: 100%;
+  }
+}

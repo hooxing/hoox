@@ -29,7 +29,7 @@ const pages = [
   "/models",
   "/sandboxes",
 ];
-const exactPages = ["/operations"];
+const exactPages = ["/operations", "/external-tools/http"];
 
 const showcase: AdminShowcase = {
   available: (pathname) => {
@@ -39,7 +39,7 @@ const showcase: AdminShowcase = {
       pages.some((page) => path === page || path.startsWith(`${page}/`))
     );
   },
-  menuTargets: { "/settings": "/sandboxes" },
+  menuTargets: { "/settings": "/sandboxes", "/external-tools": "/external-tools/http" },
   unavailablePage: (
     <p className="sample-unavailable">
       {tr("示例后台没有提供这个页面。", "This page isn’t part of the sample console.")}

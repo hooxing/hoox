@@ -1820,6 +1820,15 @@ export function AgentDefinitionEditor({
                         const selected = configured.externalTools.some(
                           (item) => item.versionId === tool.toolVersionId,
                         );
+                        const duplicate =
+                          !selected &&
+                          externalToolOptions.some(
+                            (other) =>
+                              other.modelToolName === tool.modelToolName &&
+                              configured.externalTools.some(
+                                (item) => item.versionId === other.toolVersionId,
+                              ),
+                          );
                         return (
                           <label
                             key={tool.toolVersionId}
@@ -1829,7 +1838,7 @@ export function AgentDefinitionEditor({
                               <input
                                 type="checkbox"
                                 checked={selected}
-                                disabled={readOnly}
+                                disabled={readOnly || duplicate}
                                 onChange={(event) =>
                                   change("tools", {
                                     ...configured,
@@ -1846,8 +1855,14 @@ export function AgentDefinitionEditor({
                               />
                               <span>
                                 <strong>
-                                  {tool.modelToolName} · {tool.batchName}
+                                  {tool.source.toUpperCase()} · {tool.modelToolName} ·{" "}
+                                  {tool.batchName}
                                 </strong>
+                                {duplicate && (
+                                  <span className="agent-ext-desc">
+                                    {t("httpDuplicateVersion")}
+                                  </span>
+                                )}
                                 {tool.description && (
                                   <span className="agent-ext-desc">{tool.description}</span>
                                 )}
@@ -1883,7 +1898,7 @@ export function AgentDefinitionEditor({
                       {externalToolOptions.length === 0 &&
                         unavailableExternalTools.length === 0 && (
                           <Typography.Text type="secondary">
-                            <ManageExternalToolsLink />
+                            {t("httpSelectable")} <ManageExternalToolsLink />
                           </Typography.Text>
                         )}
                     </div>

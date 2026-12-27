@@ -116,22 +116,35 @@ async function downloadReport() {
   anchor.click();
 }
 
+const stageOffsetsMs = [0, 2_600, 5_500, 9_200] as const;
+const storyStartMs = Date.parse(date);
+
 function apiForReplay(
   startedAt: number,
 ): ComponentProps<typeof AuthenticatedWorkspace>["apiClient"] {
-  let runStart: number | undefined = Number.isFinite(startedAt) ? startedAt : undefined;
-  function phase() {
+  const runStart: number | undefined = Number.isFinite(startedAt) ? startedAt : undefined;
+  // 回放以本次开始时刻为起点，静态终态沿用示例故事日期，避免事件时间落后于系统时钟。
+  const origin = runStart ?? storyStartMs;
+  const at = (offsetMs: number) => new Date(origin + offsetMs).toISOString();
+  function phase(): 0 | 1 | 2 | 3 {
     if (runStart === undefined) return 3;
     const elapsed = Date.now() - runStart;
-    return elapsed < 2600 ? 0 : elapsed < 5500 ? 1 : elapsed < 9200 ? 2 : 3;
+    return elapsed < stageOffsetsMs[1]
+      ? 0
+      : elapsed < stageOffsetsMs[2]
+        ? 1
+        : elapsed < stageOffsetsMs[3]
+          ? 2
+          : 3;
   }
   function run(): Run {
+    const current = phase();
     return {
       id: "ride-replay",
       threadId: thread.id,
-      status: phase() < 3 ? "running" : "succeeded",
-      createdAt: runStart === undefined ? date : new Date(runStart).toISOString(),
-      updatedAt: new Date().toISOString(),
+      status: current < 3 ? "running" : "succeeded",
+      createdAt: at(0),
+      updatedAt: at(stageOffsetsMs[current]),
     };
   }
   function events(): readonly RunEvent[] {
@@ -142,18 +155,19 @@ function apiForReplay(
       demoText("生成带图的 Word 报告"),
     ];
     const list: RunEvent[] = [];
-    function append(type: string, payload: object) {
-      const sequence = list.length + 1;
-      list.push({
-        sequence,
-        eventId: `bike-step-${sequence}`,
-        type,
-        payload,
-        occurredAt: date,
-        kind: "agent_event",
-      });
-    }
     for (let stage = 0; stage <= current; stage++) {
+      const occurredAt = at(stageOffsetsMs[stage] ?? stageOffsetsMs[3]);
+      const append = (type: string, payload: object) => {
+        const sequence = list.length + 1;
+        list.push({
+          sequence,
+          eventId: `bike-step-${sequence}`,
+          type,
+          payload,
+          occurredAt,
+          kind: "agent_event",
+        });
+      };
       append("todo.updated", {
         snapshot: {
           schemaVersion: 1,
@@ -229,7 +243,7 @@ function apiForReplay(
           sequence: 1,
           text: input,
           attachments: [attachment],
-          createdAt: date,
+          createdAt: at(0),
         },
       ];
       if (phase() === 3)
@@ -239,7 +253,7 @@ function apiForReplay(
           runId: run().id,
           sequence: 2,
           text: summary + "\n\n" + deliver,
-          createdAt: date,
+          createdAt: at(stageOffsetsMs[3]),
         });
       return messages;
     },

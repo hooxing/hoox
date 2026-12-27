@@ -77,6 +77,9 @@ export default defineConfig({
       "@hoox/run-contracts": fileURLToPath(
         new URL("./runtime-ts/packages/run-contracts/src/index.ts", import.meta.url),
       ),
+      "@hoox/domain/http-tool-spec": fileURLToPath(
+        new URL("./runtime-ts/packages/domain/src/http-tool-spec.ts", import.meta.url),
+      ),
       "@hoox/domain": fileURLToPath(
         new URL("./runtime-ts/packages/domain/src/index.ts", import.meta.url),
       ),

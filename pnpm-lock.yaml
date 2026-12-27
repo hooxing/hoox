@@ -148,6 +148,9 @@ importers:
       '@hoox/chat-ui':
         specifier: workspace:*
         version: link:../../packages/chat-ui
+      '@hoox/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@hoox/landing-demo':
         specifier: workspace:*
         version: link:../../packages/landing-demo
@@ -457,6 +460,9 @@ importers:
 
   runtime-ts/packages/admin-control:
     dependencies:
+      '@hoox/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@hoox/process-runtime':
         specifier: workspace:*
         version: link:../process-runtime
@@ -6060,6 +6066,7 @@ snapshots:
 
   '@hoox/admin-control@file:runtime-ts/packages/admin-control':
     dependencies:
+      '@hoox/domain': file:runtime-ts/packages/domain
       '@hoox/process-runtime': file:runtime-ts/packages/process-runtime
       '@hoox/protocol': file:runtime-ts/packages/protocol
       '@hoox/run-contracts': file:runtime-ts/packages/run-contracts

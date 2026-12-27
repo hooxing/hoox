@@ -184,7 +184,7 @@ export function validateMcpDraftSettings(settings: AdminMcpDraftSettings): Admin
   return Object.freeze({ ...settings, displayName, endpoint: url.toString() });
 }
 
-function validateCredential(credential: string): string {
+export function validateCredential(credential: string): string {
   const bytes = Buffer.byteLength(credential, "utf8");
   if (
     bytes < 1 ||
@@ -204,7 +204,7 @@ const PROBE_TARGET_LIMIT = 2;
 let activeProbes = 0;
 const activeProbeTargets = new Map<string, number>();
 const probeWaiters = new Set<() => void>();
-async function acquireProbeSlot(target: string): Promise<() => void> {
+export async function acquireProbeSlot(target: string): Promise<() => void> {
   while (
     activeProbes >= PROBE_GLOBAL_LIMIT ||
     (activeProbeTargets.get(target) ?? 0) >= PROBE_TARGET_LIMIT

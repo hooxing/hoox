@@ -145,6 +145,13 @@ describe("deliver_file Tool Router", () => {
   it.each([
     [{ outcome: "too_large" } as const, "DELIVERY_FILE_TOO_LARGE"],
     [new WorkspaceDependencyError("known", "FILE_LIMIT_EXCEEDED"), "DELIVERY_FILE_TOO_LARGE"],
+    [new WorkspaceDependencyError("known", "FILESYSTEM_STAT_FAILED"), "DELIVERY_FILE_READ_FAILED"],
+    [new WorkspaceDependencyError("known", "UNSAFE_OR_CHANGED_FILE"), "DELIVERY_FILE_READ_FAILED"],
+    [new WorkspaceDependencyError("known", "FILESYSTEM_PROTOCOL"), "DELIVERY_FILE_READ_FAILED"],
+    [
+      new WorkspaceDependencyError("known", "FILE_CHANGED_DURING_READ"),
+      "DELIVERY_FILE_READ_FAILED",
+    ],
     [new Error("host-detail-placeholder"), "DELIVERY_FILE_READ_FAILED"],
   ])("区分文件限制和无法读取的情况（%#）", async (read, code) => {
     const { router, publications } = harness(read);

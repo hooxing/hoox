@@ -1066,7 +1066,11 @@ describe("Sandbox 文件工具", () => {
           for (const program of ["head", "base64"])
             symlinkSync(`/usr/bin/${program}`, join(root, program));
           if (mode === "broken")
-            writeFileSync(join(root, "python3"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+            writeFileSync(
+              join(root, "python3"),
+              "#!/bin/sh\necho 'ImportError: broken python' >&2\nexit 1\n",
+              { mode: 0o755 },
+            );
           const proto = createLocalProtocolSandbox(root, { commandPath: root });
           const tested = fixture("read", proto.sandbox);
           const path = join(root, "input file");
@@ -1092,6 +1096,16 @@ describe("Sandbox 文件工具", () => {
             mimeType: "image/png",
           });
           expect(proto.requests).toEqual(["command", "command"]);
+          proto.requests.length = 0;
+          await expect(
+            tested.execute(
+              "fallback_missing",
+              { path: join(root, "missing.txt") },
+              undefined,
+              () => undefined,
+            ),
+          ).rejects.toThrow("READ_NOT_FOUND");
+          expect(proto.requests).toEqual(["command"]);
         } finally {
           rmSync(root, { recursive: true, force: true });
         }

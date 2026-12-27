@@ -588,12 +588,24 @@ function summarizeCompletedWebTools(
   return parts.join(" · ");
 }
 
+function isCancelledEvents(events: readonly RunEvent[]): boolean {
+  return events.some((event) => {
+    const payload = event.payload as Readonly<Record<string, unknown>> | null;
+    return (
+      (event.kind === "attempt_state_changed" && payload?.status === "cancelled") ||
+      (event.type === "runtime.notice" && payload?.code === "CANCELLED")
+    );
+  });
+}
+
 function ToolActivity({
   block,
   live = false,
+  runStopped = false,
 }: {
   readonly block: Extract<ConversationBlock, { type: "tool" }>;
   readonly live?: boolean;
+  readonly runStopped?: boolean;
 }) {
   const { t } = useWorkspaceCopy();
   const title = toolTitle(block, t);
@@ -608,7 +620,9 @@ function ToolActivity({
       ) : (
         <Check size={14} aria-hidden="true" />
       )}
-      <span>{running ? t(toolActionText[block.action].running) : settledToolLabel(block, t)}</span>
+      <span>
+        {running ? t(toolActionText[block.action].running) : settledToolLabel(block, t, runStopped)}
+      </span>
       {title !== undefined && <strong>· {title}</strong>}
       {block.status === "failed" && block.failure !== undefined && (
         <span className="tool-failure-detail">{toolFailureLabel(block.failure, t)}</span>
@@ -617,9 +631,13 @@ function ToolActivity({
   );
 }
 
-function settledToolLabel(block: Extract<ConversationBlock, { type: "tool" }>, t: Translate = zh) {
+function settledToolLabel(
+  block: Extract<ConversationBlock, { type: "tool" }>,
+  t: Translate = zh,
+  runStopped = false,
+) {
   return block.status === "running"
-    ? t("toolResultMissing")
+    ? t(runStopped ? "toolStoppedIncomplete" : "toolResultMissing")
     : t(toolActionText[block.action][block.status]);
 }
 
@@ -667,6 +685,7 @@ function settledActivityTitle(
   items: readonly ConversationBlock[],
   recovering: boolean,
   t: Translate,
+  runStopped = false,
 ): string {
   const last = items.at(-1);
   const thinking = last?.type === "thinking" ? last : undefined;
@@ -679,7 +698,7 @@ function settledActivityTitle(
   const webIsLatest =
     (tool.action === "search" || tool.action === "fetch") && tool.status === "completed";
   const title = toolTitle(tool, t);
-  const toolText = `${settledToolLabel(tool, t)}${title === undefined ? "" : ` · ${title}`}`;
+  const toolText = `${settledToolLabel(tool, t, runStopped)}${title === undefined ? "" : ` · ${title}`}`;
   let text = toolText;
   if (webSummary !== undefined && webIsLatest)
     text = thinkingLabel === undefined ? webSummary : `${webSummary} · ${thinkingLabel}`;
@@ -694,10 +713,12 @@ function settledActivityTitle(
 function ActivityGroup({
   runIsLive,
   recovering,
+  runStopped = false,
   items,
 }: {
   readonly runIsLive: boolean;
   readonly recovering: boolean;
+  readonly runStopped?: boolean;
   readonly items: readonly (
     | Extract<ConversationBlock, { type: "thinking" }>
     | Extract<ConversationBlock, { type: "tool" }>
@@ -709,7 +730,7 @@ function ActivityGroup({
     : undefined;
   const completed = runIsLive ? items.filter((item) => item.status !== "running") : items;
   const activeTitle = active?.type === "tool" ? toolTitle(active, t) : undefined;
-  const completedSummary = settledActivityTitle(completed, recovering, t);
+  const completedSummary = settledActivityTitle(completed, recovering, t, runStopped);
   const summary =
     active?.type === "thinking"
       ? t("thinking")
@@ -721,7 +742,7 @@ function ActivityGroup({
     return <ThinkingActivity block={onlyItem} runIsLive={runIsLive} recovering={recovering} />;
   }
   if (onlyItem?.type === "tool") {
-    return <ToolActivity block={onlyItem} />;
+    return <ToolActivity block={onlyItem} runStopped={runStopped} />;
   }
   return (
     <details className={`activity-group ${active === undefined ? "is-completed" : "is-running"}`}>
@@ -744,7 +765,7 @@ function ActivityGroup({
                 recovering={recovering}
               />
             ) : (
-              <ToolActivity key={item.id} block={item} />
+              <ToolActivity key={item.id} block={item} runStopped={runStopped} />
             ),
           )}
         </div>
@@ -792,14 +813,17 @@ function ProcessDetails({
   blocks,
   runIsLive,
   recovering,
+  runStopped = false,
 }: {
   readonly run: Run;
   readonly blocks: readonly ConversationBlock[];
   readonly runIsLive: boolean;
   readonly recovering: boolean;
+  readonly runStopped?: boolean;
 }) {
   const { t } = useWorkspaceCopy();
   const items = panelBlocks(blocks);
+  const stopped = runStopped || run.status === "cancelled";
   if (items.length === 0) return <small className="pt-panel-note">{t("processEmpty")}</small>;
   return items.map((block) =>
     block.type === "thinking" ? (
@@ -810,7 +834,7 @@ function ProcessDetails({
         recovering={recovering}
       />
     ) : block.type === "tool" ? (
-      <ToolActivity key={block.id} block={block} live={runIsLive} />
+      <ToolActivity key={block.id} block={block} live={runIsLive} runStopped={stopped} />
     ) : block.type === "answer" ? (
       <div className="agent-answer-block" key={block.id}>
         <AssistantMarkdown
@@ -1023,6 +1047,7 @@ function AgentTurn({
   const answerBlocks = collapsed
     ? source.slice(markerIndex + 1).filter((block) => block.type !== "finalization")
     : source.filter((block) => block.type !== "finalization");
+  const runStopped = run.status === "cancelled";
   const renderBlocks = (items: readonly ConversationBlock[]) =>
     buildConversationSections(items).map((section) =>
       section.type === "activity" ? (
@@ -1030,12 +1055,13 @@ function AgentTurn({
           key={section.id}
           runIsLive={runIsLive}
           recovering={recovering}
+          runStopped={runStopped}
           items={section.items}
         />
       ) : section.type === "answer" ? (
         <AnswerBlock key={section.id} run={run} block={section} runIsLive={runIsLive} />
       ) : (
-        <ToolActivity key={section.id} block={section} live={runIsLive} />
+        <ToolActivity key={section.id} block={section} live={runIsLive} runStopped={runStopped} />
       ),
     );
   return (
@@ -1174,7 +1200,10 @@ function eventsInTranscriptInterval(
   });
 }
 
-type LazyProcess = readonly ConversationBlock[] | "loading" | "failed";
+type LazyProcess =
+  | { readonly blocks: readonly ConversationBlock[]; readonly cancelled: boolean }
+  | "loading"
+  | "failed";
 
 /** 只在展开时读取过程；失败后再次展开会重试。 */
 function useLazyProcess() {
@@ -1183,7 +1212,11 @@ function useLazyProcess() {
     if (loaded[key] !== undefined && loaded[key] !== "failed") return;
     setLoaded((current) => ({ ...current, [key]: "loading" }));
     void read().then(
-      (events) => setLoaded((current) => ({ ...current, [key]: buildConversationBlocks(events) })),
+      (events) =>
+        setLoaded((current) => ({
+          ...current,
+          [key]: { blocks: buildConversationBlocks(events), cancelled: isCancelledEvents(events) },
+        })),
       () => setLoaded((current) => ({ ...current, [key]: "failed" })),
     );
   };
@@ -1246,7 +1279,7 @@ function CompactHistoricalTurn({
       return <small className="pt-panel-note">{t("loadingActivity")}</small>;
     // 正文区已经显示的内容不在过程里重复。
     const answers = new Set(shown.map((message) => message.text.trim()));
-    const blocks = process.flatMap((block): ConversationBlock[] => {
+    const blocks = process.blocks.flatMap((block): ConversationBlock[] => {
       if (block.type === "milestone") return [];
       if (block.type !== "answer") return [block];
       if (answers.has(block.text.trim())) return [];
@@ -1266,6 +1299,7 @@ function CompactHistoricalTurn({
         blocks={blocks.length === 0 && key === "history-process" ? saved : blocks}
         runIsLive={false}
         recovering={false}
+        runStopped={process.cancelled}
       />
     );
   };
@@ -1350,7 +1384,8 @@ function HistoricalAgentTurn({
   const run: Run = {
     id: runId,
     threadId: "historical",
-    status: "succeeded",
+    status:
+      loadedEvents !== undefined && isCancelledEvents(loadedEvents) ? "cancelled" : "succeeded",
     createdAt: messages[0]?.createdAt ?? "",
     updatedAt: messages.at(-1)?.createdAt ?? "",
   };

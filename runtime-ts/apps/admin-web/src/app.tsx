@@ -1484,6 +1484,7 @@ function EvaluationLaunchRoute({
         const query = buildEvaluationContextQuery({ definitionId, revisionId, batchIds });
         navigate(`/evaluations/${encodeURIComponent(launchedSuiteId)}${query}`);
       }}
+      onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}${ctxQuery}`)}
     />
   );
 }

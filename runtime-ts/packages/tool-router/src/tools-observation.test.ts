@@ -232,7 +232,7 @@ describe("exec_command", () => {
     await expect(
       tested.execute("call_exec_upstream", { cmd: "false" }, undefined, () => undefined),
     ).rejects.toThrow(
-      JSON.stringify({ code: "EXEC_UNAVAILABLE", message: "CubeSandbox 命令服务暂时不可用" }),
+      JSON.stringify({ code: "EXEC_UNAVAILABLE", message: "沙箱命令服务暂时不可用" }),
     );
     expect(parseControlledToolReceipt(tested.receipts[0] ?? "").outcome).toBe("failed");
   });

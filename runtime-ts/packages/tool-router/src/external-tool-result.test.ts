@@ -4,7 +4,7 @@ import {
   normalizeExternalToolSchema,
 } from "@hoox/domain";
 import { describe, expect, it, vi } from "vitest";
-import { ExternalDeliveryUnknown } from "./external-tool-failure.js";
+import { ExternalDeliveryUnknown, externalFailure } from "./external-tool-failure.js";
 import { projectExternalToolResult } from "./external-tool-result.js";
 import { createExternalToolAgentTool } from "./external-tools.js";
 import { McpExternalToolTransport } from "./mcp-client.js";
@@ -59,6 +59,20 @@ function project(
 }
 
 describe("外部工具结果按版本披露", () => {
+  it.each([
+    [408, "对方暂时没有受理请求，可稍后再试。"],
+    [425, "对方暂时没有受理请求，可稍后再试。"],
+    [429, "对方限制了请求频率，请稍后再试。"],
+    [422, "对方拒绝了请求，请检查参数和权限。原样重试不会成功。"],
+  ] as const)("HTTP %i 保留拒绝分类并按状态提示下一步", (httpStatus, reason) => {
+    const code = "EXTERNAL_TOOL_REJECTED";
+    expect(externalFailure(code, httpStatus)).toEqual({
+      code,
+      httpStatus,
+      message: `HTTP ${httpStatus}。${reason}`,
+    });
+  });
+
   it.each(["legacy", "content"] as const)("持凭据 MCP 的 %s 策略固定在版本上", (resultPolicy) => {
     const result = projectExternalToolResult({ ...mcp, resultPolicy }, credential, {
       body: Buffer.from("条目内容"),

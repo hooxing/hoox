@@ -57,10 +57,18 @@ export function externalFailure(code: keyof typeof messages, status?: number) {
     status !== undefined && Number.isInteger(status) && status >= 300 && status < 600
       ? status
       : undefined;
-  const message =
-    (httpStatus ? "HTTP " + httpStatus + "。" : "") +
-    messages[code] +
-    (httpStatus && httpStatus >= 400 && httpStatus < 500 ? "原样重试不会成功。" : "");
+  let reason = messages[code];
+  if (httpStatus === 408 || httpStatus === 425 || httpStatus === 429) {
+    if (code === "EXTERNAL_TOOL_REJECTED") {
+      reason =
+        httpStatus === 429
+          ? "对方限制了请求频率，请稍后再试。"
+          : "对方暂时没有受理请求，可稍后再试。";
+    }
+  } else if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
+    reason += "原样重试不会成功。";
+  }
+  const message = httpStatus === undefined ? reason : `HTTP ${httpStatus}。${reason}`;
   return { code, message, ...(httpStatus === undefined ? {} : { httpStatus }) };
 }
 

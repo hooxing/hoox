@@ -76,30 +76,6 @@ const unusedExportAllowlist = Object.freeze([
       "测试接缝：把附件处理器以进程内方式注入评测导入集成测试，免去真实 HTTP 代理；生产组装不得引用",
   }),
   Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
-    name: "TestingWaitingRecoveryEffectAdapter",
-    reason:
-      "测试接缝：等待恢复的效果适配器注入接口，仅由 createTestingPgWaitingRecoveryStore 的集成测试实现",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
-    name: "TestingWaitingRecoveryReceiptVerifier",
-    reason:
-      "测试接缝：等待恢复的回执校验器注入接口，仅由 createTestingPgWaitingRecoveryStore 的集成测试实现",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
-    name: "PgWaitingRecoveryStore",
-    reason:
-      "createTestingPgWaitingRecoveryStore 返回值的类型别名，随测试工厂保留；文件注释要求生产组装不得引用",
-  }),
-  Object.freeze({
-    path: "runtime-ts/packages/persistence/src/pg-waiting-recovery.ts",
-    name: "createTestingPgWaitingRecoveryStore",
-    reason:
-      "测试接缝：文件注释明确仅供真实 PostgreSQL 集成测试使用，生产 provider 工厂在真实适配完成前保持不可构造",
-  }),
-  Object.freeze({
     path: "runtime-ts/packages/sdk/src/verify.ts",
     name: "verifyWebhookSignature",
     reason:

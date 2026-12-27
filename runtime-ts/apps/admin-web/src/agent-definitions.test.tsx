@@ -1273,10 +1273,10 @@ describe("后台 Agent 管理", () => {
         "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
       ).click(),
     );
-    expect(container.textContent).toContain("mcp__docs__search · 文档 MCP");
+    expect(container.textContent).toContain("MCP · mcp__docs__search · 文档 MCP");
     expect(container.textContent).not.toContain("inputSchema");
     expect(container.textContent).not.toContain("凭据");
-    act(() => field<HTMLInputElement>(container, "mcp__docs__search").click());
+    act(() => field<HTMLInputElement>(container, "MCP · mcp__docs__search").click());
     act(() => button(container, "保存新草稿").click());
     await settle();
     expect(onSave).toHaveBeenCalledWith(

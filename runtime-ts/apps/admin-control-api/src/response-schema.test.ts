@@ -53,6 +53,7 @@ async function registeredRoutes(): Promise<readonly Route[]> {
       control: port,
       controlAccess: port,
       externalTools: port,
+      httpTools: port,
       identity: port,
       independentEvaluations: port,
       integrations: port,

@@ -31,6 +31,18 @@ export interface SkillFilesystemFile {
   readonly source: SkillFilesystemFileSource;
 }
 
+/** 固定包只列出指定版本，市场按目录遍历顺序返回公开文件和元数据。 */
+export interface SkillFilesystemSnapshotCatalog {
+  listSnapshotFiles(
+    input: { readonly tenantId: TenantId } & (
+      | { readonly packages: readonly (readonly [string, string])[] }
+      | { readonly hiddenKeys: readonly string[] }
+    ),
+  ): Promise<
+    readonly { readonly segments: readonly string[]; readonly file: SkillFilesystemFile }[]
+  >;
+}
+
 /** Skill 市场目录是全局视图；tenantId 只用于建立最小权限 PostgreSQL RLS 上下文。 */
 export interface SkillFilesystemCatalog {
   listDirectory(input: {

@@ -7,6 +7,7 @@ import {
   type SkillFilesystemCatalog,
   type SkillFilesystemEntry,
   type SkillFilesystemFile,
+  type SkillFilesystemSnapshotCatalog,
 } from "@hoox/skill";
 import type { Pool, PoolClient } from "pg";
 import { mapPersistenceError } from "./errors.js";
@@ -15,6 +16,8 @@ import { withTenantTransaction } from "./postgres.js";
 const canonicalKeyPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/u;
 const versionPattern = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/u;
 const maxPackageFiles = 256;
+const maxSegments = 258;
+const maxRelativePathBytes = 1_024;
 
 interface SkillKeyRow {
   readonly canonical_key: string;
@@ -40,6 +43,10 @@ interface SkillFileRow {
   readonly size_bytes: string;
   readonly content_digest: string;
   readonly blob_ref: string;
+}
+
+interface SnapshotVersionRow extends SkillMetadataRow, SkillVersionRow {
+  readonly files: readonly SkillFileRow[] | null;
 }
 
 interface MarketMetadata {
@@ -99,7 +106,9 @@ export async function readRunHiddenSkillKeys(
 }
 
 /** 全局公开 Skill 市场投影；按运行过滤停用项由调用方完成。 */
-export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
+export class PgSkillFilesystemCatalog
+  implements SkillFilesystemCatalog, SkillFilesystemSnapshotCatalog
+{
   constructor(private readonly pool: Pool) {}
 
   async listAgentPackages(input: {
@@ -127,6 +136,51 @@ export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
       (client) => readRunHiddenSkillKeys(client, input),
       { readOnly: true },
     );
+  }
+
+  async listSnapshotFiles(
+    input: Parameters<SkillFilesystemSnapshotCatalog["listSnapshotFiles"]>[0],
+  ) {
+    const pinned = "packages" in input;
+    const filter = pinned
+      ? "(skill.canonical_key,version.version) IN (SELECT * FROM unnest($1::text[], $2::text[]))"
+      : "skill.canonical_key <> ALL($1::text[])";
+    const values = pinned
+      ? [input.packages.map(([key]) => key), input.packages.map(([, version]) => version)]
+      : [input.hiddenKeys];
+    try {
+      return await withTenantTransaction(
+        this.pool,
+        { tenantId: input.tenantId },
+        async (client) => {
+          // 每个版本额外取一项以识别超限。没有文件的可用版本仍须出现在市场元数据中。
+          const result = await client.query<SnapshotVersionRow>(
+            `SELECT skill.canonical_key,skill.display_name,skill.publisher,
+                  recommended.description,skill.recommended_version,
+                  recommended.compatibility,recommended.security_status,version.version,
+                  (SELECT json_agg(descriptor) FROM (
+                     SELECT file.normalized_path,file.media_type,file.size_bytes::text,
+                            file.content_digest,file.blob_ref
+                       FROM skill_version_files file
+                      WHERE file.skill_id=version.skill_id AND file.skill_version=version.version
+                      LIMIT ${maxPackageFiles + 1}
+                  ) descriptor) AS files
+             FROM skills skill
+             JOIN skill_versions recommended
+               ON recommended.skill_id=skill.id AND recommended.version=skill.recommended_version
+              AND recommended.status='available'
+             JOIN skill_versions version ON version.skill_id=skill.id AND version.status='available'
+            WHERE skill.status='active' AND ${filter}
+            ORDER BY skill.canonical_key COLLATE "C",version.version COLLATE "C"`,
+            values,
+          );
+          return snapshotFiles(result.rows, pinned);
+        },
+        { readOnly: true },
+      );
+    } catch (error) {
+      throw mapPersistenceError(error, "列出 Skill 快照文件");
+    }
   }
 
   async listDirectory(
@@ -179,7 +233,7 @@ export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
             return undefined;
           }
           const relativePath = segments.slice(2).join("/");
-          if (Buffer.byteLength(relativePath, "utf8") > 1_024) return undefined;
+          if (Buffer.byteLength(relativePath, "utf8") > maxRelativePathBytes) return undefined;
           const result = await client.query<SkillFileRow>(
             `${versionFilesQuery}
                AND file.normalized_path=$3`,
@@ -194,6 +248,50 @@ export class PgSkillFilesystemCatalog implements SkillFilesystemCatalog {
       throw mapPersistenceError(error, "解析 Skill 虚拟文件系统路径");
     }
   }
+}
+
+function snapshotFiles(rows: readonly SnapshotVersionRow[], pinned: boolean) {
+  const output: { segments: readonly string[]; file: SkillFilesystemFile }[] = [];
+  for (const [key, versions] of Map.groupBy(rows, (row) => row.canonical_key)) {
+    const first = versions[0];
+    if (!first || !canonicalKeyPattern.test(key)) continue;
+    if (!pinned) {
+      const metadata = marketMetadata(
+        first,
+        versions.map((row) => row.version),
+      );
+      output.push({
+        segments: [key, SKILL_FILESYSTEM_METADATA_FILE],
+        file: inlineMetadataFile(metadata),
+      });
+    }
+    for (const { version, files } of versions) {
+      if (!files || !versionPattern.test(version)) continue;
+      if (files.length > maxPackageFiles) throw new Error("Skill 包文件数量无效");
+      const byPath = new Map(files.map((file) => [file.normalized_path, file]));
+      // 额度取决于原来的逐级目录顺序，直接按完整路径排序会改变入选文件。
+      const visit = (directory: readonly string[]) => {
+        if (directory.length + 2 > maxSegments) throw new Error("Skill 快照目录深度超过上限");
+        for (const entry of packageDirectoryEntries(files, directory) ?? []) {
+          const next = [...directory, entry.name];
+          if (entry.kind === "directory") {
+            visit(next);
+            continue;
+          }
+          const path = next.join("/");
+          if (
+            next.length + 2 > maxSegments ||
+            Buffer.byteLength(path, "utf8") > maxRelativePathBytes
+          )
+            continue;
+          const row = byPath.get(path);
+          if (row) output.push({ segments: [key, version, ...next], file: blobFile(row) });
+        }
+      };
+      visit([]);
+    }
+  }
+  return output;
 }
 
 async function listMarketSkills(client: PoolClient): Promise<readonly SkillFilesystemEntry[]> {
@@ -247,6 +345,10 @@ async function readMarketMetadata(
     [canonicalKey],
   );
   const versions = Object.freeze(versionsResult.rows.map((version) => version.version));
+  return marketMetadata(row, versions);
+}
+
+function marketMetadata(row: SkillMetadataRow, versions: readonly string[]): MarketMetadata {
   const body = new TextEncoder().encode(
     `${JSON.stringify({
       schemaVersion: 1,
@@ -366,7 +468,7 @@ function blobFile(row: SkillFileRow): SkillFilesystemFile {
 }
 
 function validSegments(input: readonly string[]): readonly string[] | undefined {
-  if (!Array.isArray(input) || input.length > 258) return undefined;
+  if (!Array.isArray(input) || input.length > maxSegments) return undefined;
   try {
     for (const segment of input) assertSkillFilesystemSegment(segment);
   } catch {

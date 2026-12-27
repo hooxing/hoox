@@ -4,7 +4,6 @@ import { canonicalJson, type TenantId } from "@hoox/domain";
 import type { BlobStore, StableBlobRef } from "@hoox/persistence/blob";
 import {
   type CurrentThreadResourceFilesystemCatalog,
-  type HistoryFilesystemCatalog,
   type HistoryFilesystemListEntry,
   historyFilesystemEntryCollisionName,
   historyFilesystemEntryName,
@@ -14,7 +13,7 @@ import {
 } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import type { SandboxHandle } from "@hoox/sandbox";
-import type { SkillContentStore, SkillFilesystemCatalog } from "@hoox/skill";
+import type { SkillContentStore, SkillFilesystemSnapshotCatalog } from "@hoox/skill";
 import { ConcurrencyBudget } from "./concurrency-budget.js";
 import { measureResourceOperation, recordResourceFileCount } from "./sandbox-preparation-timing.js";
 import { resourceFilesystemCommand } from "./sandbox-resource-filesystem-program.js";
@@ -39,7 +38,6 @@ const SMALL_FILE_BYTES = 64 * 1024;
 const PACK_BYTES = 2 * 1024 * 1024;
 const INLINE_MANIFEST_BYTES = 48 * 1024;
 const MAX_VIEW_REFRESHES = 2;
-const MAX_SKILL_DEPTH = 258;
 const CONTROL_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 
 export interface SandboxResourceFilesystemMaterializerPort {
@@ -53,6 +51,7 @@ export interface SandboxResourceFilesystemMaterializerPort {
 }
 
 interface SnapshotFile {
+  readonly resource?: ResourceFilesystemFile;
   readonly path: string;
   readonly sizeBytes: number;
   readonly load: () => Promise<Uint8Array>;
@@ -117,14 +116,13 @@ interface ManagedResourceFilesystemDependencies {
   readonly resources: Omit<ResourceFilesystemCatalog, "list"> & {
     list(input: { readonly tenantId: TenantId }): Promise<readonly ResourceFilesystemListEntry[]>;
   };
-  readonly history: Omit<HistoryFilesystemCatalog, "listThreadFiles"> & {
-    listThreadFiles(input: {
+  readonly history: {
+    listRecentFiles(input: {
       readonly tenantId: TenantId;
-      readonly threadId: string;
     }): Promise<readonly HistoryFilesystemListEntry[] | undefined>;
   };
   readonly blobs: BlobStore;
-  readonly skills: SkillFilesystemCatalog;
+  readonly skills: SkillFilesystemSnapshotCatalog;
   readonly skillContents: SkillContentStore;
 }
 
@@ -340,20 +338,24 @@ export class ManagedResourceFilesystemSnapshotMaterializer
         const keep = snapshot.files.flatMap((file, index) =>
           sameFile(file, existing.get(file.path)) ? [index] : [],
         );
-        const batches = planBatches(
-          snapshot.files,
-          new Set(keep),
-          Math.min(SMALL_FILE_BYTES, budget.bytes),
-          Math.min(PACK_BYTES, budget.bytes),
-        );
-        // 冷建单包可直写到模板现成的 /tmp 目录，根拥有的暂存树由合并命令创建。
+        // 整棵冷建快照放得进原有单包预算时，无须按单文件阈值拆包。直传失败仍按原规则分批。
         const direct =
           canUploadDirectly &&
           cold &&
           !initialized &&
-          batches.length === 1 &&
+          keep.length === 0 &&
           budget.bytes >= PACK_BYTES &&
-          snapshot.files.every((file) => file.sizeBytes <= SMALL_FILE_BYTES);
+          snapshot.files.length > 0 &&
+          snapshot.files.length <= DEFAULT_MAX_FILES &&
+          snapshot.files.reduce((sum, file) => sum + file.sizeBytes, 0) <= PACK_BYTES;
+        const batches = direct
+          ? [snapshot.files.map((_, index) => index)]
+          : planBatches(
+              snapshot.files,
+              new Set(keep),
+              Math.min(SMALL_FILE_BYTES, budget.bytes),
+              Math.min(PACK_BYTES, budget.bytes),
+            );
         if (direct) directUpload = true;
         else await init();
         try {
@@ -698,6 +700,7 @@ rm -f ${quoted.join(" ")}`,
     };
     const resourceFile = (file: ResourceFilesystemFile, path = file.path): SnapshotFile => ({
       path,
+      resource: file,
       digest: file.object.sha256,
       sizeBytes: file.sizeBytes,
       load: () => this.dependencies.blobs.getBytes({ tenantId: scope.tenantId }, stableBlob(file)),
@@ -733,16 +736,15 @@ rm -f ${quoted.join(" ")}`,
       aliases.set(alias, { path: alias, target: file.path });
     }
     if (mode !== undefined || !access.skillCenter) {
-      for (const segments of await measureResourceOperation("directory", () =>
+      const packages = await measureResourceOperation("directory", () =>
         this.dependencies.listAgentSkillPackages(scope),
-      )) {
-        await this.collectSkillDirectory(
-          scope.tenantId,
-          segments,
+      );
+      if (packages.length > 0)
+        await this.collectSkillFiles(
+          { tenantId: scope.tenantId, packages },
           (file) => add(file, true),
           signal,
         );
-      }
     }
 
     if (access.cloudDrive) {
@@ -757,25 +759,16 @@ rm -f ${quoted.join(" ")}`,
       )) {
         select(resourceFile(file), file.versionCreatedAtEpochSeconds);
       }
-      const directories = await measureResourceOperation("directory", () =>
-        this.dependencies.history.listRecentDirectories({
-          tenantId: scope.tenantId,
-        }),
+      assertNotAborted(signal);
+      const historyFiles = await measureResourceOperation("directory", () =>
+        this.dependencies.history.listRecentFiles({ tenantId: scope.tenantId }),
       );
-      for (const directory of directories ?? []) {
-        assertNotAborted(signal);
-        const historyFiles = await measureResourceOperation("directory", () =>
-          this.dependencies.history.listThreadFiles({
-            tenantId: scope.tenantId,
-            threadId: directory.threadId,
-          }),
+      assertNotAborted(signal);
+      for (const file of historyFiles ?? []) {
+        select(
+          resourceFile(file, `${RESOURCE_ROOT}/history/${file.directoryName}/${file.entryName}`),
+          file.lastAttachedAtEpochSeconds,
         );
-        for (const file of historyFiles ?? []) {
-          select(
-            resourceFile(file, `${RESOURCE_ROOT}/history/${directory.name}/${file.entryName}`),
-            file.lastAttachedAtEpochSeconds,
-          );
-        }
       }
       candidates.sort((left, right) => {
         if (left.timestamp !== right.timestamp) return right.timestamp - left.timestamp;
@@ -789,17 +782,13 @@ rm -f ${quoted.join(" ")}`,
     }
 
     if (access.skillCenter) {
-      const hidden = new Set(
-        await measureResourceOperation("directory", () =>
-          this.dependencies.listHiddenSkillKeys(scope),
-        ),
+      const hiddenKeys = await measureResourceOperation("directory", () =>
+        this.dependencies.listHiddenSkillKeys(scope),
       );
-      await this.collectSkillDirectory(
-        scope.tenantId,
-        [],
+      await this.collectSkillFiles(
+        { tenantId: scope.tenantId, hiddenKeys },
         (file) => add(file, false),
         signal,
-        hidden,
       );
     }
     for (const file of deferred.values()) {
@@ -825,35 +814,21 @@ rm -f ${quoted.join(" ")}`,
     });
   }
 
-  private async collectSkillDirectory(
-    tenantId: TenantId,
-    segments: readonly string[],
+  private async collectSkillFiles(
+    input: Parameters<SkillFilesystemSnapshotCatalog["listSnapshotFiles"]>[0],
     add: (file: SnapshotFile) => void,
     signal: AbortSignal,
-    hidden?: ReadonlySet<string>,
-  ): Promise<void> {
-    if (segments.length > MAX_SKILL_DEPTH) throw new Error("E2B Skill 快照目录深度超过上限");
+  ) {
     assertNotAborted(signal);
-    const entries = await measureResourceOperation("directory", () =>
-      this.dependencies.skills.listDirectory({ tenantId, segments }),
+    const files = await measureResourceOperation("directory", () =>
+      this.dependencies.skills.listSnapshotFiles(input),
     );
-    if (entries === undefined) return;
-    for (const entry of entries) {
+    assertNotAborted(signal);
+    for (const { segments, file } of files) {
       assertNotAborted(signal);
-      if (hidden?.has(entry.name)) continue;
-      const next = [...segments, entry.name];
-      if (entry.kind === "directory") {
-        await this.collectSkillDirectory(tenantId, next, add, signal);
-        continue;
-      }
-      const path = `${RESOURCE_ROOT}/skills/${next.join("/")}`;
-      const resolved = await measureResourceOperation("directory", () =>
-        this.dependencies.skills.resolveFile({ tenantId, segments: next }),
-      );
-      if (resolved === undefined) continue;
-      const { source, contentDigest, sizeBytes } = resolved;
+      const { source, contentDigest, sizeBytes } = file;
       add({
-        path,
+        path: `${RESOURCE_ROOT}/skills/${segments.join("/")}`,
         digest: contentDigest,
         sizeBytes,
         load: async () =>
@@ -977,6 +952,8 @@ async function loadBatch(files: readonly SnapshotFile[], signal: AbortSignal): P
   if (files.length === 1) return await loadCheckedFile(first, signal);
   const output = Buffer.allocUnsafe(files.reduce((total, file) => total + file.sizeBytes, 0));
   let index = 0;
+  // 云盘和历史路径可指向同一稳定对象。只在本包内共享已校验正文，每个路径仍独立展开。
+  const reads = new Map<string, Promise<Uint8Array>>();
   let offset = 0;
   let failure: { readonly error: unknown } | undefined;
   const load = async () => {
@@ -988,13 +965,22 @@ async function loadBatch(files: readonly SnapshotFile[], signal: AbortSignal): P
       const start = offset;
       offset += file.sizeBytes;
       try {
-        output.set(await loadCheckedFile(file, signal), start);
+        assertNotAborted(signal);
+        const key =
+          file.resource &&
+          canonicalJson([file.resource.path, file.sizeBytes, file.resource.object]);
+        let bytes = key === undefined ? undefined : reads.get(key);
+        if (!bytes) {
+          bytes = loadCheckedFile(file, signal);
+          if (key !== undefined) reads.set(key, bytes);
+        }
+        output.set(await bytes, start);
       } catch (error) {
         failure ??= { error };
       }
     }
   };
-  // 每个 2 MiB 包最多并行读取 8 个小对象。所有活跃包和大文件共享 Worker 写入额度。
+  // 每个 2 MiB 包最多并行读取 8 个对象。所有活跃包和大文件共享 Worker 写入额度。
   await Promise.all(Array.from({ length: Math.min(files.length, 8) }, () => load()));
   if (failure !== undefined) throw failure.error;
   return output;

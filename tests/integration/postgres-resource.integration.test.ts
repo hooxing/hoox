@@ -580,6 +580,12 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
         lastAttachedAtEpochSeconds: lastAttachedAt,
       }),
     ]);
+    await expect(filesystem.listRecentFiles({ tenantId: tenantA.scope.tenantId })).resolves.toEqual(
+      files,
+    );
+    await expect(filesystem.listRecentFiles({ tenantId: tenantB.scope.tenantId })).resolves.toEqual(
+      [],
+    );
     const cloud = await filesystem.list({ tenantId: tenantA.scope.tenantId });
     const listed = cloud.find((file) => file.versionId === input.resourceVersionId);
     expect(listed?.versionCreatedAtEpochSeconds).toEqual(expect.any(Number));
@@ -658,6 +664,9 @@ describe("Resource Library PostgreSQL 与 RLS", () => {
     await expect(
       filesystem.listRecentDirectories({ tenantId: tenantA.scope.tenantId }),
     ).resolves.toEqual([]);
+    await expect(filesystem.listRecentFiles({ tenantId: tenantA.scope.tenantId })).resolves.toEqual(
+      [],
+    );
     await admin.query(
       `UPDATE "${schema}".threads SET is_evaluation=false WHERE tenant_id=$1 AND id=$2`,
       [tenantA.scope.tenantId, tenantA.threadId],

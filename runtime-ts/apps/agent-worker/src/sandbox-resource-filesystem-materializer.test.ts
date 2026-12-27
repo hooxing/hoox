@@ -4,6 +4,7 @@ import { resourceId, resourceVersionId, tenantId } from "@hoox/domain";
 import type { HistoryFilesystemListEntry, ResourceFilesystemListEntry } from "@hoox/resource";
 import type { ExecutionScope } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
+import { measureSandboxPreparation } from "./sandbox-preparation-timing.js";
 import { ManagedResourceFilesystemSnapshotMaterializer } from "./sandbox-resource-filesystem-materializer.js";
 
 const scope = Object.freeze({
@@ -104,47 +105,30 @@ function harness(
         resolve: async () => undefined,
       },
       history: {
-        listRecentDirectories: async () => [
-          {
-            threadId: scope.threadId,
-            name: "2026-08-14_测试任务",
-            createdAt: "2026-08-14T00:00:00.000Z",
-            lastFileAt: "2026-08-14T00:00:00.000Z",
-            fileCount: 1,
-          },
-        ],
-        listThreadIds: async () => [scope.threadId],
-        resolveDirectory: async () => undefined,
-        listThreadFiles: async () =>
+        listRecentFiles: async () =>
           input.historyFiles?.(resourceBody) ?? [history(resource("资料.txt", resourceBody), 1)],
-        resolveHistoryFile: async () => undefined,
-        resolveThreadFile: async () => undefined,
       },
       blobs: {
         getBytes: reads,
       } as never,
       skills: {
-        listDirectory: async ({ segments }) => {
-          if (segments.length === 0) return [{ kind: "directory" as const, name: "demo" }];
-          if (["demo", "configured/2.0.0"].includes(segments.join("/"))) {
-            return [
-              {
-                kind: "file" as const,
-                name: "SKILL.md",
-                mediaType: "text/markdown",
-                sizeBytes: skillBody.byteLength,
-                contentDigest: digest(skillBody),
-              },
-            ];
-          }
-          return undefined;
+        listSnapshotFiles: async (input) => {
+          const roots =
+            "packages" in input
+              ? input.packages
+              : input.hiddenKeys.includes("demo")
+                ? []
+                : [["demo"]];
+          return roots.map((root) => ({
+            segments: [...root, "SKILL.md"],
+            file: {
+              mediaType: "text/markdown",
+              sizeBytes: skillBody.byteLength,
+              contentDigest: digest(skillBody),
+              source: { kind: "inline" as const, body: skillBody },
+            },
+          }));
         },
-        resolveFile: async () => ({
-          mediaType: "text/markdown",
-          sizeBytes: skillBody.byteLength,
-          contentDigest: digest(skillBody),
-          source: { kind: "inline" as const, body: skillBody },
-        }),
       },
       skillContents: { read: async () => skillBody },
     },
@@ -204,6 +188,141 @@ function materialize(
 }
 
 describe("E2B/AGS ResourceFS 快照传输", () => {
+  it.each([1, 80, 700])(
+    "冷建 %i 个历史目录只读三轮，混合大小正文单包上传且不重复读取同一版本",
+    async (count) => {
+      const bytes = Buffer.alloc(96 * 1024, 7);
+      const historyFiles = vi.fn((body: Uint8Array) =>
+        Array.from({ length: count }, (_, index) => ({
+          ...history(resource("共享.txt", body.subarray(0, 512)), 1),
+          threadId: `thread-${index}`,
+          directoryName: `目录-${index}`,
+        })),
+      );
+      const readAccess = vi.fn(async () => ({
+        generation: "0",
+        cloudDrive: true,
+        skillCenter: true,
+      }));
+      const h = harness({
+        attachmentBytes: bytes,
+        maxFiles: 100,
+        historyFiles,
+        readAccess,
+        cloudFiles: (body) => [resource("共享.txt", body.subarray(0, 512))],
+      });
+      // 超限时仍保留两个必需文件、100 个可选文件和一份容量提示。
+      const fileCount = count > 98 ? 103 : count + 4;
+      const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+      try {
+        await measureSandboxPreparation({ ...scope, attemptId: "attempt-batch" }, undefined, () =>
+          materialize(h, false, undefined, "bounded"),
+        );
+        expect(JSON.parse(info.mock.calls[0]?.[0])).toMatchObject({
+          directoryQueries: 21,
+          files: fileCount,
+        });
+      } finally {
+        info.mockRestore();
+      }
+      expect(historyFiles).toHaveBeenCalledTimes(3);
+      expect(readAccess).toHaveBeenCalledTimes(6);
+      expect(h.commands.map(action)).toEqual(["cold"]);
+      expect(h.writes).toHaveLength(1);
+      expect(h.reads).toHaveBeenCalledTimes(2);
+      expect(assembly(h.commands).files).toHaveLength(fileCount);
+      if (count <= 98)
+        expect(h.writes[0]?.body.byteLength).toBe(bytes.byteLength + (count + 1) * 512 + 20);
+    },
+  );
+
+  it("上传后历史文件失权时，发布前裁剪已撤销的路径", async () => {
+    const historyFiles = vi
+      .fn<(body: Uint8Array) => readonly HistoryFilesystemListEntry[]>()
+      .mockImplementationOnce((body) => [history(resource("临时.txt", body), 1)])
+      .mockReturnValue([]);
+    const h = harness({ historyFiles });
+    await materialize(h, false, undefined, "bounded");
+    expect(h.commands.map(action)).toEqual(["init", "assemble", "assemble", "publish"]);
+    const plans = h.commands
+      .filter((cmd) => action(cmd) === "assemble")
+      .map((cmd) => assembly([cmd]));
+    expect(plans[0].files).toContainEqual([
+      "history/2026-08-14_测试任务/临时.txt",
+      13,
+      expect.any(String),
+    ]);
+    expect(plans[1].files).not.toContainEqual([
+      "history/2026-08-14_测试任务/临时.txt",
+      13,
+      expect.any(String),
+    ]);
+    expect(plans[1].fromStaging).toBe(true);
+    expect(h.writes).toHaveLength(1);
+  });
+
+  it("冷建发布期间历史版本漂移时，交付前重新准备变更正文", async () => {
+    let round = 0;
+    const h = harness({
+      historyFiles: (body) => [
+        history(resource("文件.txt", ++round <= 2 ? body : body.subarray(0, 3)), 1),
+      ],
+    });
+    await materialize(h, false, undefined, "bounded");
+    expect(h.commands.map(action)).toEqual(["cold", "probe", "init", "assemble", "publish"]);
+    expect(assembly(h.commands.filter((cmd) => action(cmd) === "assemble")).files).toContainEqual([
+      "history/2026-08-14_测试任务/文件.txt",
+      3,
+      expect.any(String),
+    ]);
+    expect(round).toBe(4);
+  });
+
+  it("发布前批量查询期间取消时清理直传包，不启动发布命令", async () => {
+    const controller = new AbortController();
+    let round = 0;
+    const h = harness({
+      historyFiles: () => {
+        if (++round === 2) controller.abort(new Error("取消目录复查"));
+        return [];
+      },
+    });
+    await expect(materialize(h, false, controller.signal, "bounded")).rejects.toThrow(
+      "取消目录复查",
+    );
+    expect(h.commands.map(action)).toEqual(["cleanup"]);
+    expect(h.writes).toHaveLength(1);
+  });
+
+  it("同一路径更换对象代次时不能复用读取结果", async () => {
+    const h = harness({
+      cloudFiles: () => [],
+      historyFiles: (body) => {
+        const entry = history(resource("资料.txt", body), 1);
+        return [{ ...entry, object: { ...entry.object, incarnationId: "incarnation-changed" } }];
+      },
+    });
+    await materialize(h);
+    expect(h.reads).toHaveBeenCalledTimes(2);
+  });
+
+  it("混合包直传失败后按原大小分批，超过单包容量时直接分批", async () => {
+    for (const size of [96 * 1024, 1024 * 1024]) {
+      const h = harness({ attachmentBytes: Buffer.alloc(size), writeAttempts: 1 });
+      const write = h.sandbox.writeFile.getMockImplementation();
+      if (!write) throw new Error("测试夹具缺少写入接口");
+      h.sandbox.writeFile.mockImplementation(async (path, body) => {
+        if (path.startsWith("/tmp/")) throw new Error("直传失败");
+        await write(path, body);
+      });
+      await materialize(h);
+      expect(h.commands.map(action)).toEqual(
+        size < 1024 * 1024 ? ["cleanup", "init", "commit"] : ["init", "commit"],
+      );
+      expect(h.writes).toHaveLength(4);
+    }
+  });
+
   it("同批传输当前附件、云盘、历史与市场 Skill，保留视图路径且供应商不接收对象键", async () => {
     const h = harness();
     await materialize(h);

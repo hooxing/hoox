@@ -95,6 +95,7 @@ function historyFileRow(blobPurpose: "resource" | "workspace") {
     task_name: "采购合同审查",
     directory_entry_name: "采购合同.docx",
     last_attached_at: "2026-08-07T08:00:00.000Z",
+    last_attached_epoch: 123,
     resource_id: "resource-contract",
     version_id: "version-contract",
     name: "采购合同.docx",
@@ -223,6 +224,34 @@ describe("PostgreSQL ResourceFS 稳定 Thread 入口", () => {
       statement.sql.includes("FROM thread_history_file_entries entry"),
     );
     expect(query?.sql).toContain("reference.purpose=version.blob_purpose");
+  });
+
+  it("一次只读事务批量取近期历史文件，并保留来源和可见范围约束", async () => {
+    const client = new ScriptedHistoryLibraryClient();
+    const catalog = new PgResourceFilesystemCatalog(poolFor(client));
+    const files = await catalog.listRecentFiles({ tenantId: tenantId("tenant-a") });
+    expect(files).toMatchObject([
+      {
+        threadId: "thread-contract",
+        directoryName: "采购合同审查",
+        entryName: "采购合同.docx",
+        lastAttachedAtEpochSeconds: 123,
+      },
+    ]);
+    expect(client.statements).toHaveLength(5);
+    expect(client.statements[0]?.sql).toContain("READ ONLY");
+    expect(client.statements[1]?.values).toEqual(["tenant-a", ""]);
+    const query = client.statements[3];
+    expect(query?.values).toEqual(["tenant-a"]);
+    expect(query?.sql).toContain("entry.tenant_id=$1");
+    expect(query?.sql).toContain("NOT thread.is_playground");
+    expect(query?.sql).toContain("directory.naming_state IN ('ready','fallback')");
+    expect(query?.sql).toContain("directory.file_count > 0");
+    expect(query?.sql).toContain("interval '6 months'");
+    expect(query?.sql).toContain("source_run.origin IN ('normal','api')");
+    expect(query?.sql).toContain("publication_run.origin IN ('normal','api')");
+    expect(query?.sql).toContain("resource.visibility='searchable'");
+    expect(query?.sql).toContain("reference.state='stable'");
   });
 
   it("历史文件目录、普通资源目录和直接下载只接受 normal/api 来源", async () => {

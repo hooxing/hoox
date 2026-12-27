@@ -6,6 +6,56 @@ import { SandboxRuntimeError } from "./errors.js";
 const API_KEY = "test-e2b-api-key";
 
 describe("E2B Sandbox Provider 适配", () => {
+  it("Thread 创建收到 ID 后取消只返回待复查身份，不绕过登记栅栏", async () => {
+    const controller = new AbortController();
+    const sandbox = fakeSandbox("owned");
+    const requestId = "19cd28d0-575e-4e66-86c8-d662e514a16d";
+    const list = vi.fn(async () => [info("paused", "other", requestId)]);
+    const gateway = new E2BSandboxGateway(
+      { apiKey: API_KEY },
+      fakeFacade({
+        create: async () => {
+          controller.abort();
+          return sandbox;
+        },
+        list,
+      }),
+    );
+    await expect(
+      gateway.create(
+        { templateId: "template-test", threadCreateRequestId: requestId },
+        { signal: controller.signal },
+      ),
+    ).rejects.toMatchObject({
+      code: "UNKNOWN",
+      event: { requestId, sandboxId: "owned" },
+    });
+    expect(list).not.toHaveBeenCalled();
+    expect(sandbox.kill).not.toHaveBeenCalled();
+    const authorize = vi.fn(async () => true);
+    expect(
+      await gateway.reconcileCreate(
+        { requestId, sandboxId: "owned", verified: false },
+        authorize,
+        1000,
+      ),
+    ).toBe("identity");
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it("Thread 部署配置的连接身份包含凭据和服务端点，不能与托管配置混用", () => {
+    const gateway = new E2BSandboxGateway({ apiKey: API_KEY });
+    const version = gateway.createVersion();
+    expect(version).toMatch(/^env:[a-f0-9]{64}$/);
+    expect(version).not.toEqual(gateway.createVersion(1));
+    expect(version).not.toEqual(
+      new E2BSandboxGateway({ apiKey: "different-placeholder" }).createVersion(),
+    );
+    expect(version).not.toEqual(
+      new E2BSandboxGateway({ apiKey: API_KEY, domain: "other.invalid" }).createVersion(),
+    );
+  });
+
   it("create 显式透传凭据、TTL、生命周期、环境、Volume 与对账 metadata", async () => {
     const create = vi.fn(fakeFacade().create);
     const gateway = new E2BSandboxGateway(

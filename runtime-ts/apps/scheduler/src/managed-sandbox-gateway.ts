@@ -3,6 +3,7 @@ import {
   createConfiguredSandboxGateway,
   type SandboxProviderKey,
   type SandboxProviderRegistry,
+  type RuntimeSandboxGateway,
 } from "@hoox/sandbox";
 
 type ResolvedSandboxProfile = NonNullable<
@@ -39,12 +40,25 @@ export class ManagedSandboxGatewayResolver {
     tenantId?: string;
     registryId: string;
     providerKey: SandboxProviderKey;
+    version?: string;
   }) {
     if (!input.tenantId) throw new Error("沙箱清理缺少租户身份");
-    return this.resolve(
-      await this.configurations.resolve({ tenantId: input.tenantId, registryId: input.registryId }),
+    const profile = await this.configurations.resolve({
+      tenantId: input.tenantId,
+      registryId: input.registryId,
+    });
+    if (input.version && !profile && !input.version.startsWith("env:"))
+      throw new Error("沙箱创建配置绑定缺失");
+    const resolved: { gateway: RuntimeSandboxGateway; timeoutMs: number } = this.resolve(
+      profile,
       input.providerKey,
     );
+    if (
+      input.version !== undefined &&
+      resolved.gateway.createVersion?.(profile?.profileRevision) !== input.version
+    )
+      throw new Error("沙箱创建配置版本不一致");
+    return resolved;
   }
   async session(input: { tenantId: string; sessionId: string; providerKey: SandboxProviderKey }) {
     return this.resolve(await this.configurations.resolveSession(input), input.providerKey);

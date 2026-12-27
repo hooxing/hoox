@@ -31,6 +31,8 @@ const claim = (
 });
 
 class FakeStore implements ThreadSandboxLifecycleStore {
+  authorizeCreateCleanup = vi.fn(async () => true);
+  resolveCreate = vi.fn(async () => true);
   next: ThreadSandboxLifecycleClaim | undefined;
   remoteStarted = 0;
   resolutions: ThreadSandboxLifecycleResolution[] = [];
@@ -70,6 +72,7 @@ describe("Thread Sandbox lifecycle consumer", () => {
     });
     const resolver = new ThreadSandboxLifecycleRouterResolver({ require: requireProvider }, 90000, {
       session,
+      registry: vi.fn(),
     });
     const old = claim({ providerKey: "tencent-ags" });
     await expect(resolver.execute(old)).resolves.toBe("paused");

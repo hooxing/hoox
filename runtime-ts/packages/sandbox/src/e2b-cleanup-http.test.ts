@@ -27,7 +27,22 @@ describe.each([
     "unique",
     "unique-on-next-page",
     "cancel-before-wrong-id",
-  ])("%s", async (scenario) => {
+    "deferred-unique-on-next-page",
+    "deferred-duplicate-on-next-page",
+    "deferred-next-page-error",
+    "deferred-wrong-id",
+    "deferred-wrong-uuid",
+    "deferred-authentication",
+    "deferred-forbidden",
+    "deferred-still-present",
+    "deferred-unconfirmed",
+    "deferred-in-use",
+  ])("%s", async (testName) => {
+    const deferred = testName.startsWith("deferred-");
+    const scenario = testName.replace(/^deferred-/, "");
+    const requestId = "a54b435e-2929-490a-a3ef-fda51cc916dd";
+    let visible = !deferred;
+    let deleted = false;
     const abort = new AbortController();
     const cancelled = scenario === "cancel-before-wrong-id";
     const requests: string[] = [];
@@ -50,6 +65,9 @@ describe.each([
       }
       const owned = { sandboxID: "owned", state: "paused", envdVersion: "0.2.0", metadata };
       if (route === "GET /v2/sandboxes") {
+        if (!visible) return void res.end("[]");
+        if (scenario === "authentication") return void res.writeHead(401).end('{"code":401}');
+        if (scenario === "forbidden") return void res.writeHead(403).end('{"code":403}');
         if (url.searchParams.get("nextToken") === "page-two") {
           if (scenario === "next-page-error") res.writeHead(503).end("{}");
           else res.end(JSON.stringify([{ ...owned, sandboxID: unique ? "owned" : "other" }]));
@@ -61,6 +79,9 @@ describe.each([
         return;
       }
       if (route === "GET /sandboxes/owned" || route === "POST /sandboxes/owned/connect") {
+        if (deleted && scenario === "unconfirmed")
+          return void res.writeHead(503).end('{"message":"not found"}');
+        if (deleted) return void res.writeHead(404).end('{"code":404}');
         res.end(
           JSON.stringify({
             ...owned,
@@ -80,8 +101,11 @@ describe.each([
         );
         return;
       }
-      if (route === "DELETE /sandboxes/owned") res.writeHead(204).end();
-      else res.writeHead(404).end("{}");
+      if (route === "DELETE /sandboxes/owned") {
+        deleted =
+          scenario !== "still-present" || requests.filter((item) => item === route).length > 1;
+        res.writeHead(204).end();
+      } else res.writeHead(404).end("{}");
     });
     const observedOrigins: string[] = [];
     let dispatchSpy: ReturnType<typeof vi.spyOn> | undefined;
@@ -119,8 +143,67 @@ describe.each([
         onUncertainLifecycle: record,
       });
       const result = await gateway
-        .create({ templateId: "test-template" }, { signal: abort.signal })
+        .create(
+          { templateId: "test-template", ...(deferred && { threadCreateRequestId: requestId }) },
+          { signal: abort.signal },
+        )
         .catch((error: unknown) => error);
+      if (deferred) {
+        expect(result).toMatchObject({
+          code: "UNKNOWN",
+          event: { requestId, providerKey: provider },
+        });
+        expect(metadata.agentRuntimeCreateRequestId).toBe(requestId);
+        expect(requests).toEqual(["POST /sandboxes"]);
+        const authorize = vi.fn(async () => scenario !== "in-use");
+        const input = { requestId, sandboxId: null, verified: false };
+        expect(await gateway.reconcileCreate(input, authorize, 2000)).toBe("retry");
+        expect(authorize).not.toHaveBeenCalled();
+        visible = true;
+        const outcome = await gateway.reconcileCreate(input, authorize, 2000);
+        const expected = new Map([
+          ["unique-on-next-page", "confirmed"],
+          ["duplicate-on-next-page", "multiple"],
+          ["next-page-error", "retry"],
+          ["wrong-id", "identity"],
+          ["wrong-uuid", "identity"],
+          ["authentication", "authentication"],
+          ["forbidden", "authentication"],
+          ["still-present", "retry"],
+          ["unconfirmed", "retry"],
+          ["in-use", "in_use"],
+        ]);
+        expect(outcome).toBe(expected.get(scenario));
+        expect(requests.filter((route) => route.startsWith("POST"))).toEqual(["POST /sandboxes"]);
+        if (unique || scenario === "unconfirmed" || scenario === "still-present") {
+          expect(authorize).toHaveBeenCalledExactlyOnceWith("owned");
+          expect(requests.slice(-3)).toEqual([
+            "GET /sandboxes/owned",
+            "DELETE /sandboxes/owned",
+            "GET /sandboxes/owned",
+          ]);
+          expect(
+            await gateway.reconcileCreate(
+              { ...input, sandboxId: "owned", verified: true },
+              authorize,
+              2000,
+            ),
+          ).toBe(scenario === "still-present" ? "confirmed" : outcome);
+          expect(authorize).toHaveBeenCalledTimes(scenario === "still-present" ? 2 : 1);
+          if (scenario === "still-present")
+            expect(requests.slice(-5)).toEqual([
+              "GET /sandboxes/owned",
+              "GET /v2/sandboxes",
+              "GET /sandboxes/owned",
+              "DELETE /sandboxes/owned",
+              "GET /sandboxes/owned",
+            ]);
+        } else {
+          expect(authorize).toHaveBeenCalledTimes(scenario === "in-use" ? 1 : 0);
+          expect(requests.some((route) => route.startsWith("DELETE"))).toBe(false);
+        }
+        return;
+      }
       if (cancelled) {
         expect(result).toMatchObject({ code: "CANCELLED", cause: { code: "UNKNOWN" } });
         await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(1));

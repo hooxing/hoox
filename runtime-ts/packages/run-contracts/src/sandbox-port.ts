@@ -7,6 +7,7 @@ export interface OperationControl {
 }
 
 export interface SandboxCreateInput {
+  readonly threadCreateRequestId?: string;
   templateId: string;
   ttlSeconds?: number;
   env?: Record<string, string>;

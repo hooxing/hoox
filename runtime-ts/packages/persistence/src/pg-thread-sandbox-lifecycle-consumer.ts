@@ -4,7 +4,37 @@ import type { SandboxProviderKey } from "@hoox/run-contracts";
 
 import type { Pool } from "pg";
 import { readSessionSandboxPolicy } from "./pg-sandbox-configuration.js";
-import { withTenantTransaction } from "./postgres.js";
+import { withRetriedSerializableTenantTransaction, withTenantTransaction } from "./postgres.js";
+
+export interface ThreadCreateClaim {
+  effectKind: "create";
+  tenantId: string;
+  attemptId: string;
+  effectId: string;
+  providerKey: SandboxProviderKey;
+  requestId: string;
+  registryId: string;
+  version: string;
+  sandboxId: string | null;
+  verified: boolean;
+  token: string;
+  claimGeneration: number;
+  remainingMs: number;
+}
+
+export type ThreadCreateResolution =
+  | "confirmed"
+  | "retry"
+  | "multiple"
+  | "identity"
+  | "in_use"
+  | "configuration"
+  | "authentication"
+  | "deadline"
+  | "exhausted";
+
+const createFence = `tenant_id=$1 AND effect_id=$2 AND claim_token=$3 AND claim_generation=$4
+  AND state='unknown' AND claim_expires_at>clock_timestamp()`;
 
 export interface ThreadSandboxLifecycleClaim {
   readonly tenantId: string;
@@ -48,11 +78,37 @@ export class PgThreadSandboxLifecycleConsumerStore {
     readonly tenantId: string;
     readonly workerId: string;
     readonly leaseMs: number;
-  }): Promise<ThreadSandboxLifecycleClaim | undefined> {
-    return withTenantTransaction(
+  }): Promise<ThreadSandboxLifecycleClaim | ThreadCreateClaim | undefined> {
+    return withRetriedSerializableTenantTransaction(
       this.pool,
       { tenantId: input.tenantId },
       async (client) => {
+        const create = await client.query<ThreadCreateClaim>(
+          `WITH candidate AS (
+             SELECT effect_id FROM sandbox_lifecycle_effects effect
+              WHERE tenant_id=$1 AND create_request_id IS NOT NULL AND state IN ('started','unknown')
+                AND (claim_expires_at IS NULL OR claim_expires_at<=clock_timestamp())
+                AND (created_at<=clock_timestamp()-interval '15 minutes' OR
+                  (CASE WHEN state='started' THEN claim_expires_at ELSE updated_at END
+                    + CASE claim_generation WHEN 1 THEN 15 WHEN 2 THEN 45 WHEN 3 THEN 120 ELSE 300 END
+                    *interval '1 second' <= clock_timestamp() AND
+                    (state='unknown' OR NOT EXISTS (SELECT 1 FROM run_claims run
+                      WHERE run.tenant_id=$1 AND run.attempt_id=effect.attempt_id
+                        AND run.released_at IS NULL AND run.expires_at>clock_timestamp()))))
+              ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
+           ) UPDATE sandbox_lifecycle_effects SET state='unknown',completed_at=COALESCE(completed_at,clock_timestamp()),
+               claimed_by=$2,claim_token=$3,claim_generation=claim_generation+1,updated_at=clock_timestamp(),
+               claim_expires_at=clock_timestamp()+$4*interval '1 millisecond'
+             WHERE tenant_id=$1 AND effect_id=(SELECT effect_id FROM candidate)
+             RETURNING 'create' AS "effectKind",tenant_id AS "tenantId",attempt_id AS "attemptId",
+               effect_id AS "effectId",provider_key AS "providerKey",create_request_id AS "requestId",
+               create_registry_id AS "registryId",create_version AS version,provider_sandbox_id AS "sandboxId",
+               provider_receipt_digest IS NOT NULL AS verified,claim_token AS token,claim_generation::int AS "claimGeneration",
+               greatest(0,floor(extract(epoch FROM least(created_at+interval '15 minutes',claim_expires_at)
+                 -clock_timestamp())*1000))::int AS "remainingMs"`,
+          [input.tenantId, input.workerId, randomUUID(), input.leaseMs],
+        );
+        if (create.rows[0]) return create.rows[0];
         // 已越过 remote marker 的过期 started 绝不能重放；先固化 UNKNOWN 再参与 query 对账。
         const uncertain = await client.query<{
           session_id: string;
@@ -63,7 +119,7 @@ export class PgThreadSandboxLifecycleConsumerStore {
               SET state='unknown',claim_token=NULL,claimed_by=NULL,claim_expires_at=NULL,
                   completed_at=COALESCE(completed_at,clock_timestamp()),updated_at=clock_timestamp()
             WHERE tenant_id=$1 AND state='started' AND remote_call_started_at IS NOT NULL
-              AND claim_expires_at <= clock_timestamp()
+              AND create_request_id IS NULL AND claim_expires_at <= clock_timestamp()
             RETURNING session_id,generation::text,effect_id`,
           [input.tenantId],
         );
@@ -156,7 +212,7 @@ export class PgThreadSandboxLifecycleConsumerStore {
              FROM sandbox_lifecycle_effects effect
              JOIN thread_sandbox_sessions session
                ON session.tenant_id=effect.tenant_id AND session.session_id=effect.session_id
-            WHERE effect.tenant_id=$1 AND effect.provider_sandbox_id IS NOT NULL
+            WHERE effect.tenant_id=$1 AND effect.provider_sandbox_id IS NOT NULL AND effect.effect_kind<>'create'
               AND (
                 effect.state='pending'
                 OR (effect.state='started' AND effect.remote_call_started_at IS NULL)
@@ -198,8 +254,66 @@ export class PgThreadSandboxLifecycleConsumerStore {
           claimGeneration: Number(row.claim_generation) + 1,
         };
       },
-      { isolationLevel: "SERIALIZABLE" },
     );
+  }
+
+  async authorizeCreateCleanup(claim: ThreadCreateClaim, id: string): Promise<boolean> {
+    return withTenantTransaction(this.pool, claim, async (client) => {
+      const receipt = digestCanonical({ requestId: claim.requestId, id });
+      const result = await client.query(
+        `UPDATE sandbox_lifecycle_effects SET provider_sandbox_id=$5,provider_receipt_digest=$6
+           WHERE ${createFence} AND created_at>clock_timestamp()-interval '15 minutes'
+             AND (provider_sandbox_id IS NULL OR provider_sandbox_id=$5)
+             AND NOT EXISTS (SELECT FROM thread_sandbox_sessions WHERE tenant_id=$1 AND provider_sandbox_id=$5)
+             AND NOT EXISTS (SELECT FROM sandbox_registry WHERE tenant_id=$1 AND provider_sandbox_id=$5)`,
+        [claim.tenantId, claim.effectId, claim.token, claim.claimGeneration, id, receipt],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async resolveCreate(claim: ThreadCreateClaim, result: ThreadCreateResolution): Promise<boolean> {
+    const reason = result === "retry" && claim.claimGeneration >= 5 ? "exhausted" : result;
+    const alert = reason !== "retry" && reason !== "confirmed";
+    const saved = await withTenantTransaction(this.pool, claim, async (client) => {
+      const updated = await client.query(
+        `UPDATE sandbox_lifecycle_effects SET state=$5,claim_token=NULL,claimed_by=NULL,
+           claim_expires_at=NULL,updated_at=clock_timestamp() WHERE ${createFence}
+           AND ($5<>'cleanup_confirmed' OR provider_receipt_digest IS NOT NULL)`,
+        [
+          claim.tenantId,
+          claim.effectId,
+          claim.token,
+          claim.claimGeneration,
+          reason === "retry" ? "unknown" : `cleanup_${reason}`,
+        ],
+      );
+      if (!updated.rowCount) return false;
+      if (alert) {
+        const payload = {
+          code: "SANDBOX_CREATE_CLEANUP",
+          providerKey: claim.providerKey,
+          effectId: claim.effectId,
+          reason,
+        };
+        await client.query(
+          `INSERT INTO runtime_alert_outbox(tenant_id,attempt_id,idempotency_key,code,payload,payload_digest)
+            VALUES ($1,$2,$3,$4,$5,$6)`,
+          [
+            claim.tenantId,
+            claim.attemptId,
+            claim.effectId,
+            payload.code,
+            payload,
+            digestCanonical(payload),
+          ],
+        );
+      }
+      return true;
+    });
+    if (saved && alert)
+      console.warn(`SANDBOX_CREATE_CLEANUP provider=${claim.providerKey} reason=${reason}`);
+    return saved;
   }
 
   async markRemoteStarted(claim: ThreadSandboxLifecycleClaim): Promise<boolean> {

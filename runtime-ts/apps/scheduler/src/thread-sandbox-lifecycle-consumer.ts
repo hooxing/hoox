@@ -1,5 +1,7 @@
 import { runId, tenantId, threadId } from "@hoox/domain";
 import type {
+  ThreadCreateClaim,
+  ThreadCreateResolution,
   ThreadSandboxLifecycleClaim,
   ThreadSandboxLifecycleResolution,
 } from "@hoox/persistence/maintenance";
@@ -12,7 +14,9 @@ export interface ThreadSandboxLifecycleStore {
     readonly tenantId: string;
     readonly workerId: string;
     readonly leaseMs: number;
-  }): Promise<ThreadSandboxLifecycleClaim | undefined>;
+  }): Promise<ThreadSandboxLifecycleClaim | ThreadCreateClaim | undefined>;
+  authorizeCreateCleanup(claim: ThreadCreateClaim, id: string): Promise<boolean>;
+  resolveCreate(claim: ThreadCreateClaim, result: ThreadCreateResolution): Promise<boolean>;
   markRemoteStarted(claim: ThreadSandboxLifecycleClaim): Promise<boolean>;
   resolve(
     claim: ThreadSandboxLifecycleClaim,
@@ -24,8 +28,29 @@ export class ThreadSandboxLifecycleRouterResolver {
   constructor(
     private readonly providers: Pick<SandboxProviderRegistry, "require">,
     private readonly timeoutMs: number,
-    private readonly managed?: Pick<ManagedSandboxGatewayResolver, "session">,
+    private readonly managed?: Pick<ManagedSandboxGatewayResolver, "session" | "registry">,
   ) {}
+
+  async reconcileCreate(
+    claim: ThreadCreateClaim,
+    authorize: (id: string) => Promise<boolean>,
+  ): Promise<ThreadCreateResolution> {
+    if (claim.remainingMs <= 0) return "deadline";
+    if (claim.claimGeneration > 5) return "exhausted";
+    if (!this.managed) return "configuration";
+    const started = performance.now();
+    try {
+      const { gateway, timeoutMs } = await this.managed.registry(claim);
+      const budget = Math.floor(
+        Math.min(timeoutMs, claim.remainingMs - (performance.now() - started)),
+      );
+      if (budget <= 0) return "deadline";
+      if (!gateway.reconcileCreate) return "configuration";
+      return await gateway.reconcileCreate(claim, authorize, budget);
+    } catch {
+      return "configuration";
+    }
+  }
 
   async execute(claim: ThreadSandboxLifecycleClaim): Promise<ThreadSandboxLifecycleResolution> {
     try {
@@ -79,7 +104,10 @@ export class ThreadSandboxLifecycleConsumer {
 
   constructor(
     private readonly store: ThreadSandboxLifecycleStore,
-    private readonly resolver: Pick<ThreadSandboxLifecycleRouterResolver, "execute" | "reconcile">,
+    private readonly resolver: Pick<
+      ThreadSandboxLifecycleRouterResolver,
+      "execute" | "reconcile" | "reconcileCreate"
+    >,
     private readonly workerId: string,
     private readonly leaseMs: number,
     private readonly metrics?: Pick<PgThreadContinuityMetrics, "record">,
@@ -97,6 +125,12 @@ export class ThreadSandboxLifecycleConsumer {
       leaseMs: this.leaseMs,
     });
     if (claim === undefined || this.stopping) return 0;
+    if (claim.effectKind === "create") {
+      const result = await this.resolver.reconcileCreate(claim, (id) =>
+        this.store.authorizeCreateCleanup(claim, id),
+      );
+      return (await this.store.resolveCreate(claim, result)) ? 1 : 0;
+    }
     if (claim.mode === "execute" && !(await this.store.markRemoteStarted(claim))) return 0;
     const resolution =
       claim.mode === "execute"

@@ -717,7 +717,11 @@ export function createAdminControlApiApp(
   if (dependencies.externalTools) {
     registerExternalToolRoutes(app, dependencies.externalTools, {
       httpTools: dependencies.httpTools,
-      actor,
+      principal: async (request) => {
+        const principal = await resolvePrincipal(request);
+        if (!principal) throw new AdminControlApiFailure("unauthorized");
+        return principal;
+      },
       success,
       requireJson,
       idempotencyKey: requireIdempotencyKey,
@@ -1085,7 +1089,7 @@ export function createAdminControlApiApp(
           : undefined;
       return success(request, {
         allowed,
-        ...(role === "admin" && isOperator && dependencies.httpTools
+        ...(role === "admin" && principal.adminSession && dependencies.httpTools
           ? { canManageHttpTools: true }
           : {}),
         ...(role === "admin" && dependencies.runtimeConfig

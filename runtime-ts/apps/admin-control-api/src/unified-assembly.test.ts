@@ -190,6 +190,7 @@ function configuration(): AdminControlApiProcessConfiguration {
   return {
     runtimeEnvironment: "development",
     externalToolsAllowPrivateAddresses: false,
+    externalToolPlatformHosts: ["127.0.0.1"],
     databaseUrl: "postgresql://control:credential@127.0.0.1:5432/runtime",
     skillPublisherDatabaseUrl: "postgresql://publisher:credential@127.0.0.1:5432/runtime",
     databaseSchema: "runtime",
@@ -389,7 +390,7 @@ describe("统一后台 API 固定装配", () => {
   it("内网探测同时排除 Cube API 和独立代理节点", async () => {
     const running = await startProductionAdminControlApiProcess({
       ...productionConfiguration(),
-      cubePlatformHosts: ["sandbox.invalid", "10.0.0.9"],
+      externalToolPlatformHosts: ["127.0.0.1", "sandbox.invalid", "10.0.0.9"],
     });
     try {
       const [dependencies] = mocks.createApp.mock.calls[0] as unknown as [

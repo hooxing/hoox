@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import * as blobPersistence from "@hoox/persistence/blob";
 import { PgSchedulerRetentionHealth } from "@hoox/persistence/maintenance";
 import * as postgres from "@hoox/persistence/postgres";
+import { externalToolPlatformHosts } from "@hoox/process-runtime";
 import {
   PgWorkerDispatchWakeListener,
   PgWorkerTenantAssignments,
@@ -22,7 +23,6 @@ import {
   selectWorkerProcessEnvironment,
   startWorkerLoopAfterDependencyProbes,
   startWorkerProcess,
-  workerExternalPlatformHosts,
 } from "./process-entry.js";
 import { AgentWorkerPollingLoop } from "./production-worker-runtime.js";
 import { resolveRuntimeModelProbeConfiguration } from "./runtime-configured-providers.js";
@@ -68,6 +68,41 @@ function productionEnvironment(): Record<string, string> {
 }
 
 describe("Agent Worker 进程入口", () => {
+  it("Worker 拒绝管理端主机和别名，保留自身平台主机", async () => {
+    const source = {
+      ...productionEnvironment(),
+      ADMIN_CONTROL_IDENTITY_API_URL: "https://identity.invalid",
+      ADMIN_WEB_URL: "https://admin.invalid",
+      ADMIN_CONTROL_DATABASE_URL: "postgresql://control:placeholder@control.invalid/runtime",
+      SKILL_PUBLISHER_DATABASE_URL: "postgresql://control:placeholder@publisher.invalid/runtime",
+      SKILL_PUBLISHER_S3_ENDPOINT: "https://skills.invalid",
+    };
+    const config = parseWorkerProcessEnvironment(
+      selectWorkerProcessEnvironment(source),
+      externalToolPlatformHosts(source),
+    );
+    expect(JSON.stringify(config.externalToolPlatformHosts)).not.toContain("control:placeholder");
+    expect(config.externalToolPlatformHosts).toContain("model.invalid");
+    for (const host of [
+      "identity.invalid",
+      "admin.invalid",
+      "control.invalid",
+      "publisher.invalid",
+      "skills.invalid",
+    ]) {
+      const policy = {
+        allowPrivate: true,
+        platformHosts: config.externalToolPlatformHosts,
+        resolve: async (name: string) => [
+          name === host || name === "alias.invalid" ? "10.1.2.3" : "10.1.2.4",
+        ],
+      };
+      for (const target of [host, "alias.invalid"])
+        await expect(validateExternalHttpsTarget(`https://${target}`, policy)).rejects.toThrow(
+          "EXTERNAL_TARGET_REJECTED",
+        );
+    }
+  });
   it("Cube API 和代理分离时拒绝独立代理节点及其 DNS 别名", async () => {
     const configuration = parseWorkerProcessEnvironment({
       ...productionEnvironment(),
@@ -76,7 +111,7 @@ describe("Agent Worker 进程入口", () => {
     });
     const options = {
       allowPrivate: configuration.externalToolsAllowPrivateAddresses,
-      platformHosts: workerExternalPlatformHosts(configuration),
+      platformHosts: configuration.externalToolPlatformHosts,
       resolve: async (host: string) => (host === "alias.invalid" ? ["10.0.0.9"] : ["10.0.0.8"]),
     };
     for (const host of ["10.0.0.9", "alias.invalid"])

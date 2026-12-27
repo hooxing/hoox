@@ -110,7 +110,18 @@ export function externalToolRegistryTests(
   describe("外部工具注册管理", () => {
     it("HTTP 草稿按修订试用、发布、选择和撤销，重放不重复发送", async () => {
       const { repository, db, control, draft, service } = await fixture("http_flow");
-      const check = vi.fn(async () => {});
+      const checkedTarget = async (endpoint: string) => {
+        const url = new URL(endpoint);
+        return {
+          url,
+          hostname: url.hostname,
+          hostHeader: url.host,
+          servername: url.hostname,
+          address: "8.8.8.8",
+          addresses: ["8.8.8.8"],
+        };
+      };
+      const check = vi.fn(checkedTarget);
       const trial = vi.fn(async () => ({
         status: "success" as const,
         content: "private-response",
@@ -193,10 +204,16 @@ export function externalToolRegistryTests(
       await expect(http.trial({ ...input, arguments: { id: "changed" } })).rejects.toMatchObject({
         code: "CONFLICT",
       });
+      const blocked = { ...input, idempotencyKey: "http-blocked" };
+      check.mockRejectedValueOnce(new Error("blocked"));
+      expect(await http.trial(blocked)).toMatchObject({ status: "blocked" });
+      expect(await http.trial(blocked)).toMatchObject({ status: "blocked", replayed: true });
+      expect(trial).toHaveBeenCalledOnce();
       const interrupted = { ...input, idempotencyKey: "http-interrupted" };
       await repository.claimHttpTrial(interrupted);
       expect(await http.trial(interrupted)).toMatchObject({ status: "unknown", replayed: true });
       const publish = { ...command, idempotencyKey: "http-publish" };
+      check.mockClear();
       const [batch, duplicate] = await Promise.all([
         http.publish(publish),
         http.publish({ ...publish, idempotencyKey: "other-publish" }),
@@ -206,7 +223,11 @@ export function externalToolRegistryTests(
         { toolVersionId: configured.candidateVersionId, modelToolName: "http__items" },
       ]);
       expect(await http.publish(publish)).toEqual(batch);
-      expect(check).toHaveBeenCalledTimes(2);
+      const checks = check.mock.calls.length;
+      expect(checks).toBeGreaterThan(0);
+      check.mockRejectedValue(new Error("DNS unavailable"));
+      expect(await http.publish({ ...publish, idempotencyKey: "existing-http" })).toEqual(batch);
+      expect(check).toHaveBeenCalledTimes(checks);
       expect(trial).toHaveBeenCalledOnce();
       const overview = await http.overview(draft.actorUserId);
       const catalog = await service.overview(draft.actorUserId, true);
@@ -238,16 +259,21 @@ export function externalToolRegistryTests(
       ]);
       for (const privateText of [credential, "private-argument", "private-response"])
         expect(storage.includes(privateText)).toBe(false);
-      await service.revokeBatch({
+      const revokeHttp = {
         actorUserId: draft.actorUserId,
         batchId: batch.batchId,
         idempotencyKey: "revoke-version",
         reason: "更新接口版本",
-      });
+      };
+      await expect(service.revokeBatch(revokeHttp)).rejects.toMatchObject(denied);
+      await service.revokeBatch({ ...revokeHttp, adminSession: true });
+      await expect(service.revokeBatch(revokeHttp)).rejects.toMatchObject(denied);
       expect(await selectable()).toBe(false);
+      expect(await http.publish(publish)).toMatchObject({ batchId: batch.batchId, revoked: true });
       await expect(
         http.publish({ ...publish, idempotencyKey: "publish-revoked" }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(check).toHaveBeenCalledTimes(checks);
       const cleared = await http.credential({
         ...command,
         idempotencyKey: "clear-http",
@@ -267,6 +293,34 @@ export function externalToolRegistryTests(
         false,
       );
       expect(updated.generation).toBe(3);
+      let current = await http.credential({
+        ...command,
+        expectedGeneration: updated.generation,
+        credential,
+        idempotencyKey: "http-reset",
+      });
+      for (const change of ["edit", "replace", "clear"]) {
+        const expectedGeneration = current.generation;
+        check.mockImplementationOnce(async (endpoint) => {
+          const edit = { ...command, expectedGeneration, idempotencyKey: `http-change-${change}` };
+          current =
+            change === "edit"
+              ? await http.save(
+                  { ...edit, settings: { ...settings, endpoint, displayName: "更新后" } },
+                  false,
+                )
+              : await http.credential({
+                  ...edit,
+                  credential: change === "clear" ? null : randomBytes(32).toString("hex"),
+                });
+          return checkedTarget(endpoint);
+        });
+        await expect(
+          http.trial({ ...input, expectedGeneration, idempotencyKey: `http-trial-${change}` }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(current.generation).toBe(expectedGeneration + 1);
+        expect(trial).toHaveBeenCalledOnce();
+      }
     });
     it("HTTP 草稿不出现在 MCP 目录，也不能通过 MCP 操作读取、探测、修改或发布", async () => {
       const probe = vi.fn(async () => tools);

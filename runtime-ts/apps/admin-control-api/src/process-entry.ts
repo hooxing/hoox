@@ -7,6 +7,7 @@ import {
   assertProductionInheritedEnvironment,
   booleanEnvironmentField,
   EnvironmentConfigurationError,
+  externalToolPlatformHosts,
   integerEnvironmentField,
   normalizeDevelopmentLoopbackHost,
   objectStorageEnvironmentFields,
@@ -155,7 +156,7 @@ export const adminControlApiProcessEnvironmentKeys = Object.freeze(Object.keys(e
 
 export interface AdminControlApiProcessConfiguration {
   readonly runtimeEnvironment: RuntimeEnvironment;
-  readonly cubePlatformHosts?: readonly string[];
+  readonly externalToolPlatformHosts: readonly string[];
   readonly externalToolsAllowPrivateAddresses: boolean;
   readonly databaseUrl: string;
   readonly databaseSsl?: Readonly<{ readonly rejectUnauthorized: true }>;
@@ -226,6 +227,7 @@ export function selectAdminControlApiProcessEnvironment(
 
 export function parseAdminControlApiProcessEnvironment(
   source: Readonly<Record<string, string | undefined>>,
+  platformHosts?: readonly string[],
 ): AdminControlApiProcessConfiguration {
   assertProductionInheritedEnvironment(source);
   const parsed = parseStrictEnvironment(source, environmentSchema);
@@ -356,12 +358,7 @@ export function parseAdminControlApiProcessEnvironment(
   }
   return Object.freeze({
     runtimeEnvironment: parsed.runtimeEnvironment,
-    cubePlatformHosts: [
-      ...(parsed.values.CUBESANDBOX_API_URL
-        ? [new URL(parsed.values.CUBESANDBOX_API_URL).hostname]
-        : []),
-      ...(parsed.values.CUBESANDBOX_PROXY_NODE_IP ? [parsed.values.CUBESANDBOX_PROXY_NODE_IP] : []),
-    ],
+    externalToolPlatformHosts: externalToolPlatformHosts(source, platformHosts),
     externalToolsAllowPrivateAddresses:
       parsed.values.EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES ?? false,
     databaseUrl: productionDatabase?.connectionString ?? configuredDatabaseUrl,
@@ -417,12 +414,16 @@ export function parseAdminControlApiProcessEnvironment(
 }
 
 export async function startAdminControlApiProcess(input: {
+  readonly platformHosts?: readonly string[];
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly assembler?: ServiceAssemblyFactory<AdminControlApiProcessConfiguration>;
   readonly signalSource?: ProcessSignalSource;
   readonly onShutdownFailure?: (error: Error) => void;
 }): Promise<RunningServiceProcess> {
-  const configuration = parseAdminControlApiProcessEnvironment(input.environment);
+  const configuration = parseAdminControlApiProcessEnvironment(
+    input.environment,
+    input.platformHosts,
+  );
   const options = {
     ...(input.signalSource === undefined ? {} : { signalSource: input.signalSource }),
     ...(input.onShutdownFailure === undefined

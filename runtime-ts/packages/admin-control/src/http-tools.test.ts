@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AdminCreateHttpDraftSchema, type AdminHttpDraftSettings } from "@hoox/protocol";
 import { Value } from "@sinclair/typebox/value";
+import { acquireProbeSlot, ExternalToolAdminError } from "./external-tools.js";
 import {
   httpDraftVersion,
   HttpToolAdminService,
@@ -71,8 +72,12 @@ describe("后台 HTTP 工具", () => {
       })
       .mockResolvedValueOnce({ replay: { status: "unknown", durationMs: 0, replayed: true } });
     const service = new HttpToolAdminService(
-      { claimHttpTrial, finishHttpTrial } as unknown as HttpToolAdminRepository,
-      { trial, check: vi.fn() },
+      {
+        prepareHttpTrial: async () => settings,
+        claimHttpTrial,
+        finishHttpTrial,
+      } as unknown as HttpToolAdminRepository,
+      { trial, check: vi.fn().mockResolvedValue({}) },
     );
     const input = { ...command, arguments: { id: "sample" } };
     expect(await service.trial(input)).toEqual({
@@ -83,4 +88,73 @@ describe("后台 HTTP 工具", () => {
     expect(trial).toHaveBeenCalledOnce();
     expect(finishHttpTrial).toHaveBeenCalledWith("admin", "trial_1", "unknown", expect.any(Number));
   });
+  it("排队超时记录未发送，释放名额后也不发包", async () => {
+    const host = new URL(settings.endpoint).host;
+    const releaseFirst = await acquireProbeSlot(host);
+    const releaseSecond = await acquireProbeSlot(host);
+    const check = vi.fn();
+    const trial = vi.fn();
+    const claimHttpTrial = vi.fn(async (_input, notSent) => ({ replay: notSent }));
+    const service = new HttpToolAdminService(
+      {
+        prepareHttpTrial: async () => ({ endpoint: settings.endpoint, timeoutMs: 10 }),
+        claimHttpTrial,
+      } as unknown as HttpToolAdminRepository,
+      { check, trial },
+    );
+    const input = { ...command, arguments: { id: "sample" }, confirmWrite: true as const };
+    try {
+      await expect(service.trial(input)).resolves.toMatchObject({ status: "unavailable" });
+      expect(claimHttpTrial).toHaveBeenCalledExactlyOnceWith(input, {
+        status: "unavailable",
+        durationMs: expect.any(Number),
+      });
+    } finally {
+      releaseFirst();
+      releaseSecond();
+    }
+    expect(check).not.toHaveBeenCalled();
+    expect(trial).not.toHaveBeenCalled();
+  });
+  it.each(["清除密钥", "替换密钥", "修改草稿", "取消管理员权限"])(
+    "排队期间%s，出站前重新领取发送权",
+    async (change) => {
+      const host = new URL(settings.endpoint).host;
+      const releaseFirst = await acquireProbeSlot(host);
+      const releaseSecond = await acquireProbeSlot(host);
+      const prepareHttpTrial = vi.fn(async () => settings);
+      let changed = false;
+      const code = change === "取消管理员权限" ? "NOT_AUTHORIZED" : "CONFLICT";
+      const claimHttpTrial = vi.fn(async () => {
+        if (changed) throw new ExternalToolAdminError(code, "已变更");
+        throw new Error("提前领取");
+      });
+      const check = vi.fn().mockResolvedValue({});
+      const trial = vi.fn();
+      const service = new HttpToolAdminService(
+        { prepareHttpTrial, claimHttpTrial } as unknown as HttpToolAdminRepository,
+        { check, trial },
+      );
+      try {
+        const pending = service.trial({
+          ...command,
+          arguments: { id: "sample" },
+          confirmWrite: true,
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(prepareHttpTrial).toHaveBeenCalledOnce();
+        expect(claimHttpTrial).not.toHaveBeenCalled();
+        changed = true;
+        releaseFirst();
+        await expect(pending).rejects.toMatchObject({ code });
+        expect(check.mock.invocationCallOrder[0]).toBeLessThan(
+          claimHttpTrial.mock.invocationCallOrder[0] ?? 0,
+        );
+        expect(trial).not.toHaveBeenCalled();
+      } finally {
+        releaseFirst();
+        releaseSecond();
+      }
+    },
+  );
 });

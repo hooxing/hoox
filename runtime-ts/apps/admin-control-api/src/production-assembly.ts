@@ -281,23 +281,7 @@ async function assembleRealService(
     );
     const toolPolicy = {
       allowPrivate: configuration.externalToolsAllowPrivateAddresses,
-      platformHosts: [
-        ...new Set(
-          [
-            configuration.databaseUrl,
-            configuration.skillPublisherDatabaseUrl,
-            configuration.objectStorage.endpoint,
-            configuration.trajectoryObjectStorage.endpoint,
-            configuration.identityApiUrl,
-            configuration.adminWebUrl,
-          ]
-            .flatMap((value) => {
-              const host = value ? new URL(value).hostname : "";
-              return host ? [host] : [];
-            })
-            .concat(configuration.cubePlatformHosts ?? []),
-        ),
-      ],
+      platformHosts: configuration.externalToolPlatformHosts,
     };
     const dependencies = {
       ...(configuration.demoReleaseId === undefined
@@ -329,10 +313,8 @@ async function assembleRealService(
         ) => sandboxRepository.probeProfile(userId, providerKey, revision, probeSandbox),
       },
       httpTools: new HttpToolAdminService(toolRepository, {
-        check: async (endpoint, timeoutMs) => {
-          await checkHttpToolTarget(endpoint, timeoutMs, toolPolicy);
-        },
-        trial: (input) => runHttpToolTrial(input, toolPolicy),
+        check: (endpoint, timeoutMs) => checkHttpToolTarget(endpoint, timeoutMs, toolPolicy),
+        trial: (input) => runHttpToolTrial(input),
       }),
       externalTools: new ExternalToolAdminService(
         toolRepository,

@@ -2329,7 +2329,10 @@ function AdminPlatform({
                       path="/external-tools/http"
                       element={
                         access.canManageHttpTools ? (
-                          <HttpToolsPage api={defaultManagementApi} />
+                          <HttpToolsPage
+                            api={defaultManagementApi}
+                            actorId={access.actor?.userId}
+                          />
                         ) : (
                           <Alert type="warning" title={t("httpAccess")} />
                         )

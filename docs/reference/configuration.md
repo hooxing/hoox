@@ -177,7 +177,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 `EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES` 默认关闭，同时作用于管理端（MCP 探测、HTTP 试用与发布检查）与 Worker（正式调用），两端应保持一致。仅在部署确实需要访问受控 RFC1918 私网或 IPv6 ULA 服务时，才可设为 `true`；该开关不会放行 IPv4/IPv6 回环地址、链路本地地址、云元数据端点（包括 `169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`、`168.63.129.16`）或被识别为本地用途的 NAT64/Teredo 地址。IPv6 中嵌入的 IPv4 目标同样受限。本机联调可将 HTTPS 服务绑定到受控的私网接口。外部工具仍只允许 HTTPS，DNS 解析结果会在连接前校验并固定到已校验地址，且不跟随重定向。
 
-部署 CubeSandbox 时，向管理 API 和 Worker 提供相同的 `CUBESANDBOX_API_URL`，单独部署代理时也要同时提供 `CUBESANDBOX_PROXY_NODE_IP`。管理端探测与 Worker 调用都会排除已配置的 Cube API、代理节点及其解析地址。开启内网访问前仍须通过出口策略隔离平台内部服务。
+管理 API 和 Worker 从部署环境提取同一组平台主机，排除这些主机及其解析地址。两端应能看到相同的数据库主机（`DATABASE_URL`、`DATABASE_WORKER_COORDINATOR_URL`、`ADMIN_CONTROL_DATABASE_URL`、`SKILL_PUBLISHER_DATABASE_URL`）、对象存储（`S3_ENDPOINT`、`SKILL_PUBLISHER_S3_ENDPOINT`）、模型（`MODEL_BASE_URL`）、身份服务（`ADMIN_CONTROL_IDENTITY_API_URL`）、后台网页（`ADMIN_WEB_URL`）和 CubeSandbox（`CUBESANDBOX_API_URL`、独立代理的 `CUBESANDBOX_PROXY_NODE_IP`）。分开注入配置时，其他进程专用的 URL 只需提供协议和主机，例如 `postgresql://db.example.invalid`，请勿跨进程分发数据库凭据。开启内网访问前仍须通过出口策略隔离平台内部服务。
 
 ## Worker OpenTelemetry 配置
 

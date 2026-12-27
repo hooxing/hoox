@@ -14,6 +14,7 @@ import type {
   AdminHttpTrialResult,
   AdminExternalToolBatchDto,
 } from "@hoox/protocol";
+import type { ValidatedExternalTarget } from "@hoox/run-contracts";
 import {
   acquireProbeSlot,
   ExternalToolAdminError,
@@ -26,6 +27,7 @@ export type HttpDraftCommand = ExternalToolCommandContext & {
   expectedGeneration: number;
 };
 export type HttpTrialCommand = HttpDraftCommand & AdminHttpTrial;
+export type UnsentHttpTrial = { status: "blocked" | "unavailable"; durationMs: number };
 export type HttpTrialClaim =
   | { replay: AdminHttpTrialResult }
   | { trialId: string; tool: ExternalToolVersion; credential: string };
@@ -38,7 +40,10 @@ export interface HttpToolAdminRepository {
   setHttpCredential(
     input: HttpDraftCommand & { credential: string | null },
   ): Promise<AdminHttpDraftDto>;
-  claimHttpTrial(input: HttpTrialCommand): Promise<HttpTrialClaim>;
+  prepareHttpTrial(
+    input: HttpTrialCommand,
+  ): Promise<{ replay: AdminHttpTrialResult } | Pick<AdminHttpDraftDto, "endpoint" | "timeoutMs">>;
+  claimHttpTrial(input: HttpTrialCommand, notSent?: UnsentHttpTrial): Promise<HttpTrialClaim>;
   finishHttpTrial(
     actorUserId: string,
     trialId: string,
@@ -51,8 +56,10 @@ export interface HttpToolAdminRepository {
   publishHttpBatch(input: HttpDraftCommand): Promise<AdminExternalToolBatchDto>;
 }
 export interface HttpToolNetwork {
-  check(endpoint: string, timeoutMs: number): Promise<void>;
+  check(endpoint: string, timeoutMs: number): Promise<ValidatedExternalTarget>;
   trial(input: {
+    target: ValidatedExternalTarget;
+    deadlineAt: number;
     tool: ExternalToolVersion;
     credential: string;
     trialId: string;
@@ -121,26 +128,52 @@ export class HttpToolAdminService {
     return this.repository.setHttpCredential(input);
   }
   async trial(input: HttpTrialCommand): Promise<AdminHttpTrialResult> {
-    const claim = await this.repository.claimHttpTrial(input);
-    if ("replay" in claim) return claim.replay;
-    const release = await acquireProbeSlot(new URL(claim.tool.endpoint).host.toLowerCase());
+    const prepared = await this.repository.prepareHttpTrial(input);
+    if ("replay" in prepared) return prepared.replay;
     const start = Date.now();
-    let result: Omit<AdminHttpTrialResult, "durationMs">;
+    const deadlineAt = start + prepared.timeoutMs;
+    const timeout = AbortSignal.timeout(prepared.timeoutMs);
+    let release: (() => void) | undefined;
+    let target: ValidatedExternalTarget | undefined;
     try {
-      result = await this.network.trial({ ...claim, arguments: input.arguments });
-    } catch {
-      result = { status: "unknown" };
+      try {
+        release = await acquireProbeSlot(new URL(prepared.endpoint).host.toLowerCase(), timeout);
+        const remaining = deadlineAt - Date.now();
+        if (remaining > 0) target = await this.network.check(prepared.endpoint, remaining);
+      } catch {
+        target = undefined;
+      }
+      const expired = timeout.aborted || Date.now() >= deadlineAt;
+      const claim = await this.repository.claimHttpTrial(
+        input,
+        target && !expired
+          ? undefined
+          : {
+              status: expired ? "unavailable" : "blocked",
+              durationMs: Math.max(0, Date.now() - start),
+            },
+      );
+      if ("replay" in claim) return claim.replay;
+      let result: Omit<AdminHttpTrialResult, "durationMs">;
+      try {
+        result =
+          target && !timeout.aborted && Date.now() < deadlineAt
+            ? await this.network.trial({ ...claim, target, deadlineAt, arguments: input.arguments })
+            : { status: "unavailable" };
+      } catch {
+        result = { status: "unknown" };
+      }
+      const durationMs = Math.max(0, Date.now() - start);
+      await this.repository.finishHttpTrial(
+        input.actorUserId,
+        claim.trialId,
+        result.status,
+        durationMs,
+      );
+      return { ...result, durationMs };
     } finally {
-      release();
+      release?.();
     }
-    const durationMs = Math.max(0, Date.now() - start);
-    await this.repository.finishHttpTrial(
-      input.actorUserId,
-      claim.trialId,
-      result.status,
-      durationMs,
-    );
-    return { ...result, durationMs };
   }
   async publish(input: HttpDraftCommand) {
     const draft = await this.repository.prepareHttpPublish(input);

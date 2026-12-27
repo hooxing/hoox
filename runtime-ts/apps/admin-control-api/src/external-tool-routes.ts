@@ -36,7 +36,7 @@ import {
 } from "@hoox/protocol";
 import { type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifySchemaCompiler } from "fastify";
 
 export const EXTERNAL_TOOL_ROUTE_PREFIX = "/v1/admin/control/external-tools";
 const base = EXTERNAL_TOOL_ROUTE_PREFIX;
@@ -51,6 +51,10 @@ const probeTimeoutOptions = {
 const strict = { additionalProperties: false } as const;
 const draftPath = Type.Object({ draftId: IdSchema }, strict);
 const batchPath = Type.Object({ batchId: IdSchema }, strict);
+const strictValidator: FastifySchemaCompiler<unknown> =
+  ({ schema }) =>
+  (data) =>
+    Value.Check(schema as TSchema, data) || { error: new TypeError("外部工具请求字段不符合要求") };
 type DraftPath = { draftId: string };
 type BatchPath = { batchId: string };
 
@@ -60,7 +64,7 @@ export function registerExternalToolRoutes(
   service: ExternalToolAdminService,
   helpers: {
     httpTools?: HttpToolAdminService | undefined;
-    actor: (request: FastifyRequest) => Promise<string>;
+    principal: (request: FastifyRequest) => Promise<{ userId: string; adminSession?: true }>;
     success: (request: FastifyRequest, data: unknown) => unknown;
     requireJson: (request: FastifyRequest) => void;
     idempotencyKey: (request: FastifyRequest) => string;
@@ -69,7 +73,8 @@ export function registerExternalToolRoutes(
     adminWebUrl?: string;
   },
 ): void {
-  const { actor, success, requireJson, idempotencyKey, responseSchemas } = helpers;
+  const { principal, success, requireJson, idempotencyKey, responseSchemas } = helpers;
+  const actor = async (request: FastifyRequest) => (await principal(request)).userId;
   const response = (schema: TSchema) => responseSchemas(successEnvelopeSchema(schema));
   const json = (schema: TSchema) => async (request: FastifyRequest) => {
     requireJson(request);
@@ -214,15 +219,19 @@ export function registerExternalToolRoutes(
         response: response(AdminExternalToolBatchDtoSchema),
       },
     },
-    async (request) =>
-      success(
+    async (request) => {
+      const identity = await principal(request);
+      return success(
         request,
         await service.revokeBatch({
-          ...(await command(request)),
+          actorUserId: identity.userId,
+          idempotencyKey: idempotencyKey(request),
+          adminSession: identity.adminSession === true,
           ...request.params,
           ...request.body,
         }),
-      ),
+      );
+    },
   );
   app.post<{ Body: AdminHttpToolPreviewRequest }>(
     `${base}/http/preview`,
@@ -238,36 +247,47 @@ export function registerExternalToolRoutes(
   );
   const http = helpers.httpTools;
   if (!http) return;
-  const browser = async (request: FastifyRequest) => {
-    if (helpers.isCliRequest?.(request))
+  const browserActor = async (request: FastifyRequest) => {
+    const identity = await principal(request);
+    if (!identity.adminSession)
       throw new ExternalToolAdminError("NOT_AUTHORIZED", "请在后台网页管理 HTTP 工具");
+    return identity.userId;
+  };
+  const browserCommand = async (request: FastifyRequest) => ({
+    actorUserId: await browserActor(request),
+    idempotencyKey: idempotencyKey(request),
+  });
+  const httpJson = {
+    validatorCompiler: strictValidator,
+    preValidation: async (request: FastifyRequest) => requireJson(request),
   };
   const drafts = `${base}/http-drafts`;
   const draft = `${drafts}/:draftId`;
   app.get(
     `${base}/http`,
-    { preHandler: browser, schema: { response: response(AdminHttpOverviewSchema) } },
-    async (request) => success(request, await http.overview(await actor(request))),
+    { schema: { response: response(AdminHttpOverviewSchema) } },
+    async (request) => success(request, await http.overview(await browserActor(request))),
   );
   app.post<{ Body: AdminCreateHttpDraft }>(
     drafts,
     {
-      preHandler: browser,
-      preValidation: json(AdminCreateHttpDraftSchema),
+      ...httpJson,
       schema: { body: AdminCreateHttpDraftSchema, response: response(AdminHttpDraftDtoSchema) },
     },
     async (request, reply) =>
       reply
         .code(201)
         .send(
-          success(request, await http.save({ ...(await command(request)), ...request.body }, true)),
+          success(
+            request,
+            await http.save({ ...(await browserCommand(request)), ...request.body }, true),
+          ),
         ),
   );
   app.put<{ Params: DraftPath; Body: Omit<AdminCreateHttpDraft, "draftId"> }>(
     draft,
     {
-      preHandler: browser,
-      preValidation: json(AdminUpdateHttpDraftSchema),
+      ...httpJson,
       schema: {
         params: draftPath,
         body: AdminUpdateHttpDraftSchema,
@@ -277,14 +297,16 @@ export function registerExternalToolRoutes(
     async (request) =>
       success(
         request,
-        await http.save({ ...(await command(request)), ...request.params, ...request.body }, false),
+        await http.save(
+          { ...(await browserCommand(request)), ...request.params, ...request.body },
+          false,
+        ),
       ),
   );
   app.put<{ Params: DraftPath; Body: AdminSetMcpDraftCredential }>(
     `${draft}/credential`,
     {
-      preHandler: browser,
-      preValidation: json(AdminSetMcpDraftCredentialSchema),
+      ...httpJson,
       schema: {
         params: draftPath,
         body: AdminSetMcpDraftCredentialSchema,
@@ -294,15 +316,18 @@ export function registerExternalToolRoutes(
     async (request) =>
       success(
         request,
-        await http.credential({ ...(await command(request)), ...request.params, ...request.body }),
+        await http.credential({
+          ...(await browserCommand(request)),
+          ...request.params,
+          ...request.body,
+        }),
       ),
   );
   app.post<{ Params: DraftPath; Body: AdminHttpTrial }>(
     `${draft}/test`,
     {
       ...probeTimeoutOptions,
-      preHandler: browser,
-      preValidation: json(AdminHttpTrialSchema),
+      ...httpJson,
       schema: {
         params: draftPath,
         body: AdminHttpTrialSchema,
@@ -312,15 +337,18 @@ export function registerExternalToolRoutes(
     async (request) =>
       success(
         request,
-        await http.trial({ ...(await command(request)), ...request.params, ...request.body }),
+        await http.trial({
+          ...(await browserCommand(request)),
+          ...request.params,
+          ...request.body,
+        }),
       ),
   );
   app.post<{ Params: DraftPath; Body: AdminExternalToolGeneration }>(
     `${draft}/publish`,
     {
       ...probeTimeoutOptions,
-      preHandler: browser,
-      preValidation: json(AdminExternalToolGenerationSchema),
+      ...httpJson,
       schema: {
         params: draftPath,
         body: AdminExternalToolGenerationSchema,
@@ -328,13 +356,15 @@ export function registerExternalToolRoutes(
       },
     },
     async (request, reply) =>
-      reply
-        .code(201)
-        .send(
-          success(
-            request,
-            await http.publish({ ...(await command(request)), ...request.params, ...request.body }),
-          ),
+      reply.code(201).send(
+        success(
+          request,
+          await http.publish({
+            ...(await browserCommand(request)),
+            ...request.params,
+            ...request.body,
+          }),
         ),
+      ),
   );
 }

@@ -870,6 +870,7 @@ async function createExternalToolFixture(suffix: string, registered = false) {
     revokeVersion: (reason: string) =>
       adminTools
         .revokeBatch({
+          adminSession: true,
           actorUserId: manager.user.id,
           batchId: `${versionId}-batch`,
           idempotencyKey: `${versionId}-revoke`,
@@ -9121,6 +9122,7 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     });
     if (!batch) throw new Error("未找到旧 HTTP 批次");
     await adminTools.revokeBatch({
+      adminSession: true,
       actorUserId: manager.user.id,
       batchId: batch.batchId,
       idempotencyKey: "legacy-http-revoke",

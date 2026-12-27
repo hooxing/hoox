@@ -3,6 +3,8 @@ import {
   type HttpToolAdminRepository,
   type HttpTrialCommand,
   type HttpTrialClaim,
+  type UnsentHttpTrial,
+  type RevokeBatchCommand,
   type HttpDraftCommand,
   httpCandidateId,
   httpDraftVersion,
@@ -233,6 +235,11 @@ async function readBatch(
   return mapBatch(row, versions.rows);
 }
 
+function requireBatchSession(batch: AdminExternalToolBatchDto, input: RevokeBatchCommand) {
+  if (batch.source === "http" && !input.adminSession)
+    throw new ExternalToolAdminError("NOT_AUTHORIZED", "请在后台网页管理 HTTP 工具");
+}
+
 interface HttpRow extends DraftRow {
   http_spec: AdminHttpDraftDto["httpSpec"];
   side_effect: AdminHttpDraftDto["sideEffect"];
@@ -272,13 +279,30 @@ function httpPublishRequest(input: HttpDraftCommand) {
     generation: input.expectedGeneration,
   };
 }
-async function httpBatch(client: PoolClient, input: HttpDraftCommand) {
+async function resolveHttpPublish(client: PoolClient, input: HttpDraftCommand) {
+  const request = httpPublishRequest(input);
+  const replay = (await lockCommand(client, input, request)) as
+    | AdminExternalToolBatchDto
+    | undefined;
+  if (replay) {
+    const batch = await readBatch(client, replay.batchId);
+    if (!batch) throw new Error("HTTP 发布批次缺失");
+    return batch;
+  }
+  const draft = await requireHttpDraft(client, input);
   const { rows } = await client.query<{ batch_id: string }>(
     "SELECT batch_id FROM external_tool_publish_batches WHERE source='http' AND NOT legacy_batch AND draft_id=$1 AND draft_generation=$2",
     [input.draftId, input.expectedGeneration],
   );
-  if (rows[0]) return readBatch(client, rows[0].batch_id);
-  return undefined;
+  if (rows[0]) {
+    const existing = await readBatch(client, rows[0].batch_id);
+    if (!existing) throw new Error("HTTP 发布批次缺失");
+    if (existing.revoked) throw new ExternalToolAdminError("CONFLICT", "版本已撤销，请先更新草稿");
+    await recordCommand(client, input, request, existing);
+    return existing;
+  }
+  if (!draft.credentialConfigured) throw new ExternalToolAdminError("INVALID", "请先填写密钥");
+  return draft;
 }
 
 async function lockCommand(
@@ -576,7 +600,7 @@ export class PgExternalToolAdminRepository
     });
   }
 
-  async claimHttpTrial(input: HttpTrialCommand): Promise<HttpTrialClaim> {
+  private async resolveHttpTrial(client: PoolClient, input: HttpTrialCommand, lock: boolean) {
     const request = {
       operation: "http_trial",
       draftId: input.draftId,
@@ -584,29 +608,52 @@ export class PgExternalToolAdminRepository
       confirmWrite: input.confirmWrite,
       arguments: this.draftCipher.fingerprint(input.draftId, digestCanonical(input.arguments)),
     };
+    const read = lock ? lockCommand : readCommand;
+    const replay = (await read(client, input, request)) as { trialId: string } | undefined;
+    if (replay) {
+      const { rows } = await client.query<{ reason: string }>(
+        "SELECT reason FROM external_tool_admin_audits WHERE actor_user_id=$1 AND object_id=$2 AND action='test_finished' ORDER BY audit_id DESC LIMIT 1",
+        [input.actorUserId, replay.trialId],
+      );
+      const result: Pick<AdminHttpTrialResult, "status" | "durationMs"> = rows[0]
+        ? JSON.parse(rows[0].reason)
+        : { status: "unknown", durationMs: 0 };
+      return { replay: { status: result.status, durationMs: result.durationMs, replayed: true } };
+    }
+    const draft = await requireHttpDraft(client, input, lock);
+    if (draft.sideEffect === "write" && input.confirmWrite !== true)
+      throw new ExternalToolAdminError("INVALID", "请先确认写入");
+    if (!draft.credentialConfigured) throw new ExternalToolAdminError("INVALID", "请先填写密钥");
+    try {
+      bindHttpToolRequest(draft.endpoint, draft.httpSpec, input.arguments);
+    } catch {
+      throw new ExternalToolAdminError("INVALID", "请检查试用参数");
+    }
+    return { draft, request };
+  }
+
+  async prepareHttpTrial(input: HttpTrialCommand) {
+    return this.admin(
+      input.actorUserId,
+      "检查 HTTP 试用",
+      async (client) => {
+        const state = await this.resolveHttpTrial(client, input, false);
+        if (state.replay) return { replay: state.replay };
+        const { endpoint, timeoutMs } = state.draft;
+        return { endpoint, timeoutMs };
+      },
+      true,
+    );
+  }
+
+  async claimHttpTrial(
+    input: HttpTrialCommand,
+    notSent?: UnsentHttpTrial,
+  ): Promise<HttpTrialClaim> {
     return this.admin(input.actorUserId, "开始 HTTP 试用", async (client) => {
-      const replay = (await lockCommand(client, input, request)) as { trialId: string } | undefined;
-      if (replay) {
-        const { rows } = await client.query<{ reason: string }>(
-          "SELECT reason FROM external_tool_admin_audits WHERE actor_user_id=$1 AND object_id=$2 AND action='test_finished' ORDER BY audit_id DESC LIMIT 1",
-          [input.actorUserId, replay.trialId],
-        );
-        const result: Pick<AdminHttpTrialResult, "status" | "durationMs"> = rows[0]
-          ? JSON.parse(rows[0].reason)
-          : { status: "unknown", durationMs: 0 };
-        return { replay: { status: result.status, durationMs: result.durationMs, replayed: true } };
-      }
-      const draft = await requireHttpDraft(client, input);
-      if (draft.sideEffect === "write" && input.confirmWrite !== true)
-        throw new ExternalToolAdminError("INVALID", "请先确认写入");
-      if (!draft.credentialConfigured) throw new ExternalToolAdminError("INVALID", "请先填写密钥");
-      const tool = httpDraftVersion(draft.draftId, draft.generation, draft);
-      try {
-        bindHttpToolRequest(draft.endpoint, draft.httpSpec, input.arguments);
-      } catch {
-        throw new ExternalToolAdminError("INVALID", "请检查试用参数");
-      }
-      const credential = await this.readDraftCredential(client, input.draftId);
+      const state = await this.resolveHttpTrial(client, input, true);
+      if (state.replay) return { replay: state.replay };
+      const { draft, request } = state;
       const trialId = `trial_${randomBytes(16).toString("hex")}`;
       // 先提交唯一回执，再交给唯一的发送者。没有结束审计时只报告未知，永不重新认领。
       await recordCommand(client, input, request, { trialId });
@@ -614,9 +661,22 @@ export class PgExternalToolAdminRepository
         actorUserId: input.actorUserId,
         objectId: trialId,
         action: "test_started",
-        outcome: "succeeded",
+        outcome: notSent ? "rejected" : "succeeded",
         reason: `HTTP ${draft.draftId} ${draft.generation}`,
       });
+      if (notSent) {
+        const result = { status: notSent.status, durationMs: notSent.durationMs };
+        await audit(client, {
+          actorUserId: input.actorUserId,
+          objectId: trialId,
+          action: "test_finished",
+          outcome: "rejected",
+          reason: JSON.stringify(result),
+        });
+        return { replay: result };
+      }
+      const tool = httpDraftVersion(draft.draftId, draft.generation, draft);
+      const credential = await this.readDraftCredential(client, input.draftId);
       return { trialId, tool, credential };
     });
   }
@@ -643,34 +703,15 @@ export class PgExternalToolAdminRepository
   }
 
   async prepareHttpPublish(input: HttpDraftCommand) {
-    return this.admin(
-      input.actorUserId,
-      "读取 HTTP 发布配置",
-      async (client) => {
-        const replay = await readCommand(client, input, httpPublishRequest(input));
-        if (replay !== undefined) return replay as AdminExternalToolBatchDto;
-        const draft = await requireHttpDraft(client, input, false);
-        if (!draft.credentialConfigured)
-          throw new ExternalToolAdminError("INVALID", "请先填写密钥");
-        return draft;
-      },
-      true,
+    return this.admin(input.actorUserId, "读取 HTTP 发布配置", (client) =>
+      resolveHttpPublish(client, input),
     );
   }
   async publishHttpBatch(input: HttpDraftCommand) {
     const request = httpPublishRequest(input);
     return this.admin(input.actorUserId, "发布 HTTP 工具", async (client) => {
-      const replay = await lockCommand(client, input, request);
-      if (replay !== undefined) return replay as AdminExternalToolBatchDto;
-      const draft = await requireHttpDraft(client, input);
-      const existing = await httpBatch(client, input);
-      if (existing) {
-        if (existing.revoked)
-          throw new ExternalToolAdminError("CONFLICT", "版本已撤销，请先更新草稿");
-        await recordCommand(client, input, request, existing);
-        return existing;
-      }
-      if (!draft.credentialConfigured) throw new ExternalToolAdminError("INVALID", "请先填写密钥");
+      const draft = await resolveHttpPublish(client, input);
+      if ("batchId" in draft) return draft;
       const version = httpDraftVersion(draft.draftId, draft.generation, draft);
       const credential = await this.readDraftCredential(client, draft.draftId);
       const batchId = generatedId("etb");
@@ -1110,18 +1151,22 @@ export class PgExternalToolAdminRepository
     });
   }
 
-  async revokeBatch(
-    input: ExternalToolCommandContext & { readonly batchId: string; readonly reason: string },
-  ): Promise<AdminExternalToolBatchDto> {
+  async revokeBatch(input: RevokeBatchCommand): Promise<AdminExternalToolBatchDto> {
     const request = { operation: "revoke_batch", batchId: input.batchId, reason: input.reason };
     return this.admin(input.actorUserId, "撤销外部工具批次", async (client) => {
-      const replay = await lockCommand(client, input, request);
-      if (replay !== undefined) return replay as AdminExternalToolBatchDto;
+      const replay = (await lockCommand(client, input, request)) as
+        | AdminExternalToolBatchDto
+        | undefined;
+      if (replay) {
+        requireBatchSession(replay, input);
+        return replay;
+      }
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [
         EXTERNAL_TOOL_REVOCATION_LOCK,
       ]);
       const current = await readBatch(client, input.batchId);
       if (!current) throw new ExternalToolAdminError("NOT_FOUND", "外部工具批次不存在");
+      requireBatchSession(current, input);
       if (current.revoked) throw new ExternalToolAdminError("CONFLICT", "该批次已撤销");
       await client.query(
         `INSERT INTO external_tool_revocations(tool_version_id,reason,actor_user_id)

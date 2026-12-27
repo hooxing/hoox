@@ -20,8 +20,9 @@ import { WorkspacePageHead } from "./workspace-page-head.js";
 const pageClass = "admin-page agent-page-wide workspace-page external-page http-page";
 type Batch = AdminHttpOverview["batches"][number];
 type TrialArgs = AdminHttpTrial["arguments"];
-type DraftProps = { draft: AdminHttpDraftDto; api: HttpToolApi; refresh: () => Promise<void> };
-export function HttpToolsPage({ api }: { api: HttpToolApi }) {
+type HttpPageProps = { api: HttpToolApi; actorId?: string | undefined };
+type DraftProps = HttpPageProps & { draft: AdminHttpDraftDto; refresh: () => Promise<void> };
+export function HttpToolsPage({ api, actorId }: HttpPageProps) {
   const { t } = useAdminCopy();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -95,6 +96,7 @@ export function HttpToolsPage({ api }: { api: HttpToolApi }) {
     return (
       <DraftPanel
         key={`${draft.draftId}:${draft.generation}`}
+        actorId={actorId}
         draft={draft}
         api={api}
         refresh={refresh}
@@ -195,6 +197,7 @@ function VersionId({ id }: { id: string }) {
 function DraftPanel({
   draft,
   api,
+  actorId,
   refresh,
   back,
   edit,
@@ -244,11 +247,15 @@ function DraftPanel({
       setResult(undefined);
       try {
         setResult(
-          await api.tryHttpDraft(draft.draftId, {
-            ...generation,
-            arguments: args,
-            ...(write ? { confirmWrite: true as const } : {}),
-          }),
+          await api.tryHttpDraft(
+            draft.draftId,
+            {
+              ...generation,
+              arguments: args,
+              ...(write ? { confirmWrite: true as const } : {}),
+            },
+            actorId,
+          ),
         );
       } catch (error) {
         if (isWriteDiscarded(error)) return;

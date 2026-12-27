@@ -4,6 +4,7 @@ import { ExternalToolTransportError } from "@hoox/run-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   createExternalToolAgentTool,
+  checkHttpToolTarget,
   runHttpToolTrial,
   validateExternalHttpsTarget,
   validateExternalToolArguments,
@@ -1093,9 +1094,13 @@ describe("HTTP 草稿试用", () => {
       })
       .mockResolvedValueOnce({ contentType: "text/plain", body: Buffer.from(input.credential) })
       .mockRejectedValueOnce(new Error("interrupted"));
-    const run = (address = "8.8.8.8") =>
-      runHttpToolTrial(input, { resolve: async () => [address] }, { invoke });
-    expect(await run("127.0.0.1")).toEqual({ status: "blocked" });
+    const check = (address: string) =>
+      checkHttpToolTarget(input.tool.endpoint, 1000, { resolve: async () => [address] });
+    await expect(check("127.0.0.1")).rejects.toThrow();
+    const target = await check("8.8.8.8");
+    const run = (deadlineAt = Date.now() + 1000) =>
+      runHttpToolTrial({ ...input, target, deadlineAt }, { invoke });
+    expect(await run(0)).toEqual({ status: "unavailable" });
     expect(invoke).not.toHaveBeenCalled();
     expect(await run()).toMatchObject({
       status: "success",

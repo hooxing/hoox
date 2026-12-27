@@ -435,24 +435,20 @@ export function validateExternalToolArguments(
 /** 网页试用复用正式请求的目标、签名和结果处理。临时上下文和随机根只在本次调用内有效。 */
 export async function runHttpToolTrial(
   input: {
+    target: ValidatedExternalTarget;
+    deadlineAt: number;
     tool: ExternalToolVersion;
     credential: string;
     trialId: string;
     arguments: Readonly<Record<string, unknown>>;
   },
-  policy: Parameters<typeof validateExternalHttpsTarget>[1],
   transport?: ExternalToolTransport,
 ): Promise<Omit<AdminHttpTrialResult, "durationMs">> {
-  const { tool, credential, trialId } = input;
+  const { tool, credential, trialId, target, deadlineAt } = input;
+  if (target.url.origin !== tool.endpoint) return { status: "blocked" };
+  if (Date.now() >= deadlineAt) return { status: "unavailable" };
   if (!tool.httpSpec || !validateExternalToolArguments(tool, input.arguments))
-    return { status: "rejected" };
-  const deadlineAt = Date.now() + tool.timeoutMs;
-  let target: ValidatedExternalTarget;
-  try {
-    target = await checkHttpToolTarget(tool.endpoint, tool.timeoutMs, policy);
-  } catch {
-    return { status: "blocked" };
-  }
+    return { status: "unavailable" };
   try {
     const response = await (
       transport ?? createHttpExternalToolTransport({ identityRootKey: randomBytes(32) })

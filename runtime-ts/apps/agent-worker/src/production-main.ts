@@ -1,4 +1,4 @@
-import { runServiceProcessMain } from "@hoox/process-runtime";
+import { externalToolPlatformHosts, runServiceProcessMain } from "@hoox/process-runtime";
 import { selectWorkerProcessEnvironment, startWorkerProcess } from "./process-entry.js";
 
 // 入口只输出稳定类别，不能把配置、连接串或外部错误写入部署日志。
@@ -9,6 +9,10 @@ await runServiceProcessMain({
   start: async (onShutdownFailure) => {
     const environment = selectWorkerProcessEnvironment(process.env);
     if (environment.RUNTIME_ENV !== "production") throw new Error("PRODUCTION_WORKER_ONLY");
-    return startWorkerProcess({ environment, onShutdownFailure });
+    return startWorkerProcess({
+      environment,
+      platformHosts: externalToolPlatformHosts(process.env),
+      onShutdownFailure,
+    });
   },
 });

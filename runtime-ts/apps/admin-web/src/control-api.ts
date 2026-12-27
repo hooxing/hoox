@@ -302,13 +302,16 @@ export class AdminControlApi {
     private readonly authorizationHeader: () => string | undefined = adminAuthorizationHeader,
   ) {}
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async request<T>(path: string, init: RequestInit = {}, trialKey?: string): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
     const authorizationHeader = this.authorizationHeader();
     if (authorizationHeader !== undefined) headers.set("Authorization", authorizationHeader);
     let requestFingerprint: string | undefined;
-    if (init.body !== undefined) {
+    if (trialKey !== undefined) {
+      headers.set("Content-Type", "application/json");
+      headers.set("Idempotency-Key", trialKey);
+    } else if (init.body !== undefined) {
       headers.set("Content-Type", "application/json");
       requestFingerprint = await fingerprintWriteRequest(init.method ?? "GET", path, init.body);
       let key = this.pendingIdempotencyKeys.get(requestFingerprint);
@@ -373,11 +376,32 @@ export class AdminControlApi {
       body: JSON.stringify(input),
     });
   }
-  tryHttpDraft(id: string, input: AdminHttpTrial): Promise<AdminHttpTrialResult> {
-    return this.request(`${httpDraftPath(id)}/test`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
+  async tryHttpDraft(
+    id: string,
+    input: AdminHttpTrial,
+    actorId?: string,
+  ): Promise<AdminHttpTrialResult> {
+    const path = `${httpDraftPath(id)}/test`;
+    const init = { method: "POST", body: JSON.stringify(input) };
+    if (!input.confirmWrite) return this.request(path, init);
+    const slot = await fingerprintWriteRequest(
+      "http-trial",
+      path,
+      JSON.stringify([actorId, input.expectedGeneration]),
+    );
+    const key = sessionStorage.getItem(slot) ?? this.idempotencyKey();
+    sessionStorage.setItem(slot, key);
+    const clear = () => {
+      if (sessionStorage.getItem(slot) === key) sessionStorage.removeItem(slot);
+    };
+    try {
+      const result = await this.request<AdminHttpTrialResult>(path, init, key);
+      clear();
+      return result;
+    } catch (error) {
+      if (error instanceof AdminApiError && (error.status === 400 || error.status === 409)) clear();
+      throw error;
+    }
   }
   publishHttpDraft(
     id: string,

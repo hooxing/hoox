@@ -94,7 +94,8 @@ async function checkPlatformHosts(
   hosts: readonly string[],
   resolve?: ExternalAddressResolver,
 ) {
-  const platform = new Set(hosts.map(canonicalHost));
+  const platform = new Set(hosts.map(canonicalHost).filter(Boolean));
+  if (platform.size === 0) return;
   if (platform.has(canonicalHost(hostname))) throw new Error("EXTERNAL_TARGET_REJECTED");
   const destinations = new Set(addresses.map((address) => ipaddr.process(address).toString()));
   for (const host of platform) {
@@ -106,7 +107,10 @@ async function checkPlatformHosts(
         : (await lookup(host, { all: true })).map((item) => item.address);
     if (
       !ips.length ||
-      ips.some((ip) => !isIP(ip) || destinations.has(ipaddr.process(ip).toString()))
+      ips.some((ip) => {
+        const clean = ip.split("%", 1)[0] ?? "";
+        return !isIP(clean) || destinations.has(ipaddr.process(clean).toString());
+      })
     )
       throw new Error("EXTERNAL_TARGET_REJECTED");
   }

@@ -1630,14 +1630,21 @@ async function assembleWorkerRuntime(
             }),
         allowPrivateAddresses: configuration.externalToolsAllowPrivateAddresses,
         platformHosts: [
-          configuration.databaseUrl,
-          configuration.databaseWorkerCoordinatorUrl,
-          configuration.objectStorage.endpoint,
-          configuration.sandbox.apiUrl,
-          configuration.model.baseUrl === "https://unconfigured.invalid/v1"
-            ? undefined
-            : configuration.model.baseUrl,
-        ].flatMap((value) => (value ? [new URL(value).hostname] : [])),
+          ...new Set(
+            [
+              configuration.databaseUrl,
+              configuration.databaseWorkerCoordinatorUrl,
+              configuration.objectStorage.endpoint,
+              configuration.sandbox.apiUrl,
+              configuration.model.baseUrl === "https://unconfigured.invalid/v1"
+                ? undefined
+                : configuration.model.baseUrl,
+            ].flatMap((value) => {
+              const host = value ? new URL(value).hostname : "";
+              return host ? [host] : [];
+            }),
+          ),
+        ],
       },
       async (scope) =>
         await clientToolCallHistory.hasClientToolHistoryForThread({

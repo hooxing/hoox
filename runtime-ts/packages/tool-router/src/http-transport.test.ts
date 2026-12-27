@@ -329,6 +329,83 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     },
   );
 
+  it("3xx 重定向直接拒绝且不跟随，凭据不转发到跳转目标", async () => {
+    const redirected = await startServer(json(200, { leaked: true }));
+    const fixture = await startServer((_req, res) => {
+      res.writeHead(302, { location: `https://localhost:${redirected.port}/secret` });
+      res.end();
+    });
+    const endpoint = "https://localhost:" + fixture.port;
+    const spec: HttpToolSpec = {
+      format: 1,
+      method: "GET",
+      description: tool.description,
+      pathTemplate: "/items",
+      parameters: [
+        { source: "model", location: "query", type: "string", name: "q", required: true },
+      ],
+      auth: { kind: "bearer" },
+      resultPaths: [],
+    };
+    const error = await failureOf(
+      createHttpExternalToolTransport({ ca: cert }).invoke(
+        invocation(fixture.port, {
+          method: "GET",
+          tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "GET", resultPolicy: "content" },
+        }),
+      ),
+    );
+    expect(error).toMatchObject({ disposition: "responded_failure" });
+    expect(fixture.requests).toHaveLength(1);
+    expect(redirected.requests).toHaveLength(0);
+  });
+
+  it("固定请求头允许值内空格并拒绝含控制字符或首尾空白的凭据", async () => {
+    const fixture = await startServer(json(200, { ok: true }));
+    const endpoint = "https://localhost:" + fixture.port;
+    const spec: HttpToolSpec = {
+      format: 1,
+      method: "POST",
+      description: tool.description,
+      pathTemplate: "/items",
+      parameters: [
+        { source: "model", location: "body", type: "string", name: "q", required: true },
+      ],
+      auth: { kind: "header", name: "X-API-Key" },
+      resultPaths: [],
+    };
+    const headerValue = "ApiKey placeholder-credential";
+    const response = await createHttpExternalToolTransport({ ca: cert }).invoke(
+      invocation(fixture.port, {
+        method: "POST",
+        credential: headerValue,
+        tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "POST", resultPolicy: "content" },
+      }),
+    );
+    expect(fixture.requests[0]?.req.headers["x-api-key"] === headerValue).toBe(true);
+    expect(response.authMaterial?.includes(headerValue)).toBe(true);
+    for (const bad of ["bad\r\nheader", " leading", "trailing "]) {
+      expect(
+        await failureOf(
+          createHttpExternalToolTransport({ ca: cert }).invoke(
+            invocation(fixture.port, {
+              method: "POST",
+              credential: bad,
+              tool: {
+                ...tool,
+                endpoint,
+                httpSpec: spec,
+                httpMethod: "POST",
+                resultPolicy: "content",
+              },
+            }),
+          ),
+        ),
+      ).toMatchObject({ disposition: "not_sent" });
+    }
+    expect(fixture.requests).toHaveLength(1);
+  });
+
   it("证书不匹配原域名时在写出前失败", async () => {
     const fixture = await startServer(json(200, { ok: true }));
     const error = await failureOf(

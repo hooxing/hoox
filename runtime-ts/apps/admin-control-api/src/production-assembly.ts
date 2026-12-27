@@ -304,18 +304,21 @@ async function assembleRealService(
           ),
         ),
         (input) =>
-          probeMcpEndpoint(
-            input,
-            configuration.externalToolsAllowPrivateAddresses,
-            [
-              configuration.databaseUrl,
-              configuration.skillPublisherDatabaseUrl,
-              configuration.objectStorage.endpoint,
-              configuration.trajectoryObjectStorage.endpoint,
-              configuration.identityApiUrl,
-              configuration.adminWebUrl,
-            ].flatMap((value) => (value ? [new URL(value).hostname] : [])),
-          ),
+          probeMcpEndpoint(input, configuration.externalToolsAllowPrivateAddresses, [
+            ...new Set(
+              [
+                configuration.databaseUrl,
+                configuration.skillPublisherDatabaseUrl,
+                configuration.objectStorage.endpoint,
+                configuration.trajectoryObjectStorage.endpoint,
+                configuration.identityApiUrl,
+                configuration.adminWebUrl,
+              ].flatMap((value) => {
+                const host = value ? new URL(value).hostname : "";
+                return host ? [host] : [];
+              }),
+            ),
+          ]),
         (input) => {
           const { credentialRef: _credentialRef, ...preview } = previewHttpToolDeclaration(input);
           return { ...preview, publishable: false };

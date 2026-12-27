@@ -360,6 +360,7 @@ describe("统一后台 API 固定装配", () => {
       expect(mocks.probeMcpEndpoint).toHaveBeenCalledWith(
         expect.objectContaining({ serverName: "srv" }),
         false,
+        ["127.0.0.1"],
       );
       expect(mocks.externalRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
       await expect(
@@ -416,6 +417,7 @@ describe("统一后台 API 固定装配", () => {
       expect(mocks.probeMcpEndpoint).toHaveBeenCalledWith(
         expect.objectContaining({ serverName: "srv" }),
         true,
+        ["127.0.0.1"],
       );
       expect(mocks.externalRepositoryConstructed).toHaveBeenCalledWith(mocks.controlPool);
       expect(firstCall[1]).toEqual(expect.objectContaining({ logger: true }));

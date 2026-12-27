@@ -218,7 +218,11 @@ export function createHttpExternalToolTransport(
       };
       let authMaterial: string[];
       if (spec && spec.auth.kind !== "hmac_v1") {
-        if (!/^[\x21-\x7e]+$/u.test(input.credential)) throw notSent("EXTERNAL_TOOL_REJECTED");
+        const valid =
+          spec.auth.kind === "header"
+            ? /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/u.test(input.credential)
+            : /^[\x21-\x7e]+$/u.test(input.credential);
+        if (!valid) throw notSent("EXTERNAL_TOOL_REJECTED");
         const value = spec.auth.kind === "bearer" ? "Bearer " + input.credential : input.credential;
         headers[spec.auth.kind === "header" ? spec.auth.name.toLowerCase() : "authorization"] =
           value;

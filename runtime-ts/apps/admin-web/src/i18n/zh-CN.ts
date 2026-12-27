@@ -78,6 +78,7 @@ export const zhCN = {
   httpSigningId: "本次验签版本 ID",
   httpSigningHint: "请在接收端配置此版本 ID。草稿修改后需更新。",
   httpTry: "试一次",
+  httpNoTrialParams: "无需填写参数。",
   httpNeedSecret: "请先填写密钥。",
   httpRequestHint: "会向 {1} 发送一次真实请求。",
   httpConfirm: "这会真实写入数据",

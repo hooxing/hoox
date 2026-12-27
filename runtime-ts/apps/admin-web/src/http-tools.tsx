@@ -1,15 +1,15 @@
 import { bindHttpToolRequest } from "@hoox/domain/http-tool-spec";
 import type {
   AdminHttpDraftDto,
-  AdminHttpTrialResult,
   AdminHttpOverview,
   AdminHttpTrial,
+  AdminHttpTrialResult,
 } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Input, Space, Spin, Tag } from "antd";
 import { type FormEvent, useId, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { AdminApiError } from "./api.js";
+import { AdminApiError, isWriteDiscarded } from "./api.js";
 import type { HttpToolApi } from "./control-api.js";
 import { useToolAction } from "./external-tool-forms.js";
 import { HttpToolForm, locations, scalarInput } from "./http-tool-form.js";
@@ -222,6 +222,7 @@ function DraftPanel({
       try {
         await api.setHttpCredential(draft.draftId, { ...generation, credential });
       } catch (error) {
+        if (isWriteDiscarded(error)) return;
         action.setError(
           t(
             error instanceof AdminApiError && error.status === 409
@@ -250,6 +251,7 @@ function DraftPanel({
           }),
         );
       } catch (error) {
+        if (isWriteDiscarded(error)) return;
         if (error instanceof AdminApiError && error.status === 409)
           action.setError(t("httpConflict"));
         else if (error instanceof AdminApiError && error.status === 400)
@@ -293,6 +295,8 @@ function DraftPanel({
     setSecret(mode);
   };
   const canPublish = draft.credentialConfigured && !disabled && !confirm;
+  const hasModelParams = spec.parameters.some((p) => p.source === "model");
+  const confirmedRequest = confirm ? bindHttpToolRequest(draft.endpoint, spec, confirm) : undefined;
   const path = draft.endpoint + spec.pathTemplate;
   return (
     <section className={pageClass}>
@@ -483,6 +487,7 @@ function DraftPanel({
             }}
           >
             <fieldset className="tool-form-fields" disabled={disabled}>
+              {!hasModelParams && <small>{t("httpNoTrialParams")}</small>}
               {spec.parameters.map((p) =>
                 p.source === "fixed" ? null : (
                   <label className="agent-field" key={p.name} htmlFor={`${fieldId}-${p.name}`}>
@@ -519,7 +524,7 @@ function DraftPanel({
                 </Button>
                 <small>{t("httpRequestHint", new URL(draft.endpoint).host)}</small>
               </Space>
-              {confirm && (
+              {confirm && confirmedRequest && (
                 <Alert
                   type="warning"
                   showIcon
@@ -529,9 +534,9 @@ function DraftPanel({
                       <span>{t("httpConfirmHint")}</span>
                       <code>
                         {spec.method} {draft.endpoint}
-                        {bindHttpToolRequest(draft.endpoint, spec, confirm).path}
+                        {confirmedRequest.path}
                       </code>
-                      <pre>{bindHttpToolRequest(draft.endpoint, spec, confirm).body}</pre>
+                      {confirmedRequest.body && <pre>{confirmedRequest.body}</pre>}
                       <Space>
                         <Button type="primary" disabled={disabled} onClick={() => send(confirm)}>
                           {t("httpSend")}
@@ -597,22 +602,26 @@ function Version({
   const action = useToolAction();
   const [revoking, setRevoking] = useState(false);
   const fieldId = useId();
+  const address = [batch.method, `${batch.endpoint}${batch.pathTemplate ?? ""}`]
+    .filter(Boolean)
+    .join(" ");
   return (
     <details className="tool-batch" open={open}>
       <summary>
-        <strong>{batch.displayName}</strong>{" "}
-        <Tag>{t(batch.tools[0]?.sideEffect === "read_only" ? "readOnly" : "writesData")}</Tag>{" "}
-        <Tag className={batch.revoked ? "" : "http-ok"}>
-          {t(batch.revoked ? "revoked" : "published")}
-        </Tag>
+        <span className="http-batch-head">
+          <strong>{batch.displayName}</strong>
+          <span className="http-batch-tags">
+            <Tag>{t(batch.tools[0]?.sideEffect === "read_only" ? "readOnly" : "writesData")}</Tag>
+            <Tag className={batch.revoked ? "" : "http-ok"}>
+              {t(batch.revoked ? "revoked" : "published")}
+            </Tag>
+          </span>
+        </span>
       </summary>
       <dl className="http-summary">
         <dt>{t("httpAddress")}</dt>
         <dd>
-          <code>
-            {batch.method} {batch.endpoint}
-            {batch.pathTemplate}
-          </code>
+          <code>{address}</code>
         </dd>
         {batch.resultPaths?.length ? (
           <>

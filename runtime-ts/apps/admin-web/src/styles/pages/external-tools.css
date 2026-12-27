@@ -180,6 +180,20 @@
 .http-page .tool-batch + .tool-batch {
   border-top: 1px solid var(--border-hairline);
 }
+.http-page .http-batch-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.http-page .http-batch-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .http-page .ant-card-head-wrapper {
   padding-block: 12px;
 }

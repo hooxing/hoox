@@ -112,7 +112,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
     next: "hoox tool publish <draftId>",
   },
   "tool publish": {
-    summary: "Publish an MCP tool",
+    summary: "Publish an MCP tool (new versions pass response content to the agent)",
     fields: toolGeneration,
     next: "Get the version ID with hoox catalog tools.",
   },

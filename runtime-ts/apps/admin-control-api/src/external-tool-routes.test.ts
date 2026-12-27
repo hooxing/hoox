@@ -1,9 +1,9 @@
 import {
-  HttpToolAdminService,
-  type HttpToolAdminRepository,
   ExternalToolAdminError,
-  ExternalToolAdminService,
   type ExternalToolAdminRepositoryPort,
+  ExternalToolAdminService,
+  type HttpToolAdminRepository,
+  HttpToolAdminService,
 } from "@hoox/admin-control";
 import { userId } from "@hoox/domain";
 import type { FastifyInstance, InjectOptions } from "fastify";
@@ -162,11 +162,46 @@ function fixture() {
 }
 
 describe("统一后台外部工具 API", () => {
-  it("HTTP 管理入口拒绝命令行令牌，不转发密钥、样例或发布请求", async () => {
-    const { app } = fixture();
+  it("HTTP 管理入口拒绝命令行令牌，不转发密钥、样例或发布请求；目录接口按来源区分 CLI", async () => {
+    const { app, repository } = fixture();
     const path = `${base}/http-drafts/draft_one`;
+    const httpSettings = {
+      displayName: "查询货运进度",
+      serverName: "shipments",
+      endpoint: "https://logistics.example.invalid",
+      timeoutMs: 10000,
+      maxResponseBytes: 65536,
+      sideEffect: "read_only" as const,
+      httpSpec: {
+        format: 1 as const,
+        method: "GET" as const,
+        description: "按单号查询货运状态",
+        pathTemplate: "/shipments/{id}",
+        parameters: [
+          {
+            name: "id",
+            location: "path" as const,
+            source: "model" as const,
+            type: "string" as const,
+            required: true,
+          },
+        ],
+        auth: { kind: "bearer" as const },
+        resultPaths: [],
+      },
+    };
     for (const input of [
       { method: "GET" as const, url: `${base}/http` },
+      {
+        method: "POST" as const,
+        url: `${base}/http-drafts`,
+        payload: { draftId: "draft_one", expectedGeneration: 0, settings: httpSettings },
+      },
+      {
+        method: "PUT" as const,
+        url: path,
+        payload: { expectedGeneration: 0, settings: httpSettings },
+      },
       {
         method: "PUT" as const,
         url: `${path}/credential`,
@@ -183,9 +218,16 @@ describe("统一后台外部工具 API", () => {
         ...input,
         headers: { ...headers, authorization: cliAuthorization },
       });
-      expect([401, 403]).toContain(result.statusCode);
+      expect([401, 403], `${input.method} ${input.url}`).toContain(result.statusCode);
       expect(result.body).not.toContain("placeholder");
     }
+    const cliCatalog = await app.inject({
+      method: "GET",
+      url: base,
+      headers: { ...headers, authorization: cliAuthorization },
+    });
+    expect(cliCatalog.statusCode).toBe(200);
+    expect(repository.overview).toHaveBeenCalledWith(actorUserId, true);
   });
   it("命令行只创建无凭据草稿并返回后台填写地址", async () => {
     const { app, repository } = fixture();

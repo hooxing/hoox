@@ -84,6 +84,7 @@ export const en = {
   httpSigningHint:
     "Configure this version ID on the receiving end. Update it when the draft changes.",
   httpTry: "Try once",
+  httpNoTrialParams: "No parameters to fill in.",
   httpNeedSecret: "Add a secret first.",
   httpRequestHint: "Sends one real request to {1}.",
   httpConfirm: "This request will write data",

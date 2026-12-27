@@ -366,6 +366,14 @@ const writes: readonly Write[] = [
     path: "user-app?tab=features",
     prepare: async (page, say) => button(page, say("保存功能设置", "Save feature settings")),
   },
+  {
+    name: "试用 HTTP 工具",
+    path: "external-tools/http?draft=vehicle-availability",
+    prepare: async (page, say) => {
+      await page.getByLabel(/branch/u).fill("HZ-WEST-02");
+      return button(page, say("试一次", "Try once"));
+    },
+  },
 ];
 
 for (const lang of ["zh-CN", "en"] as const) {

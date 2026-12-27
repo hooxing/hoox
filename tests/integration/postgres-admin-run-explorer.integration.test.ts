@@ -2841,6 +2841,49 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         staged: { ...staged, sha256: "b".repeat(64) },
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    const conflictOperationId = `trace-${randomBytes(32).toString("hex")}`;
+    const conflictStagedA = { ...staged, uploadId: `trace-${conflictOperationId}` };
+    const conflictStagedB = { ...conflictStagedA, sha256: "b".repeat(64) };
+    await repository.create({
+      ...pending,
+      operationId: conflictOperationId,
+      staged: conflictStagedA,
+    });
+    const { conflictWrites } = await withTenantTransaction(migrator, scope, async (client) => {
+      await client.query("LOCK TABLE blob_commits IN EXCLUSIVE MODE");
+      const conflictWrites = Promise.allSettled([
+        repository.commitStagedReference({
+          scope,
+          operationId: conflictOperationId,
+          staged: conflictStagedA,
+        }),
+        repository.commitStagedReference({
+          scope,
+          operationId: conflictOperationId,
+          staged: conflictStagedB,
+        }),
+      ]);
+      await vi.waitFor(
+        async () => {
+          const blocked = await client.query(
+            `SELECT pid FROM pg_locks WHERE relation='blob_commits'::regclass AND NOT granted
+              AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`,
+          );
+          expect(blocked.rowCount).toBe(2);
+        },
+        { timeout: 5000 },
+      );
+      return { conflictWrites };
+    });
+    const conflictResults = await conflictWrites;
+    const conflictStored = await repository.resolveReferenceCommit(scope, conflictOperationId);
+    if (conflictStored.status !== "committed") throw new Error("缺少并发冲突用例已提交的轨迹引用");
+    expect(conflictResults.filter((result) => result.status === "fulfilled")).toEqual([
+      { status: "fulfilled", value: { referenceId: conflictStored.referenceId } },
+    ]);
+    const rejected = conflictResults.filter((result) => result.status === "rejected");
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toMatchObject({ code: "CONFLICT" });
     const other = {
       operationId,
       scope: { tenantId: "tenant_b" },

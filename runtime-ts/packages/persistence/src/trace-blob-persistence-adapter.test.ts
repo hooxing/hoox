@@ -12,6 +12,21 @@ const input = {
 };
 
 describe("轨迹对象登记", () => {
+  it("正文超过对象存储上限时在登记 commit 和上传前直接返回不可重试", async () => {
+    const createTraceCommit = vi.fn();
+    const putStaging = vi.fn();
+    const adapter = new DurableTraceBlobPersistenceAdapter(
+      { createTraceCommit } as never,
+      { maxBlobSizeBytes: input.body.byteLength - 1, putStaging } as never,
+    );
+    await expect(adapter.persistTrace(input)).resolves.toEqual({
+      outcome: "unavailable",
+      retryable: false,
+    });
+    expect(createTraceCommit).not.toHaveBeenCalled();
+    expect(putStaging).not.toHaveBeenCalled();
+  });
+
   it.each(["40P01", "40001", "OUTCOME_UNKNOWN"])(
     "引用提交 %s 时仅明确回滚允许按原键重试，结果未知先查证",
     async (code) => {

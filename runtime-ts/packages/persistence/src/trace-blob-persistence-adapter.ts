@@ -49,6 +49,12 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
     },
   ): Promise<TraceBlobPersistenceResult> {
     if (input.signal?.aborted) return { outcome: "unknown" };
+    if (
+      this.blobs.maxBlobSizeBytes !== undefined &&
+      input.body.byteLength > this.blobs.maxBlobSizeBytes
+    ) {
+      return { outcome: "unavailable", retryable: false };
+    }
     const operationId = traceBlobOperationId(input.idempotencyKey);
     const scope = { tenantId: input.tenantId };
     const uploadId = `trace-${operationId}`;
@@ -479,6 +485,7 @@ function permanentTraceFailure(error: unknown): TraceBlobPersistenceResult | und
     if (
       code === "42501" ||
       (typeof code === "string" && code.startsWith("28")) ||
+      code === "INVALID_BLOB_ARGUMENT" ||
       code === "TENANT_SCOPE_MISMATCH" ||
       name === "AccessDenied" ||
       code === "AccessDenied" ||

@@ -4,17 +4,15 @@ English · [中文](chat-embed.md)
 
 ## Install and build
 
-Use Node.js LTS. In a new directory, after publication to npm:
+With Node.js LTS installed, run the following in an empty directory:
 
 ```sh
 npm init -y
-npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
-npm install -D vite@7.3.8 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
+npm install @hooxing/chat-ui@0.1.8 @hooxing/sdk@0.2.0 react@18.3.1 react-dom@18.3.1
+npm install -D vite@7.3.8 typescript@5.9.3 @types/react@18.3.12 @types/react-dom@18.3.1
 ```
 
-The widget supports React 18.3 and React 19 from 19.1.1 onward. Use the same version of `react` and `react-dom`, with type declarations for that major. To try the example with React 18.3, use `18.3.1` for both runtime packages, `@types/react@18.3.12` and `@types/react-dom@18.3.1`.
-
-Before publication, [build the tarballs](sdk-typescript.md#构建与发布-npm-包) and replace both `@hooxing` arguments with their `.tgz` paths in the same install command.
+The widget at `0.1.8` requires SDK `0.2.0`. Existing projects can keep React 18.3 or React 19 from 19.1.1 onward. Use the same version of `react` and `react-dom`, with type declarations for that major.
 
 Download [`index.html`](../../examples/npm-consumer/index.html), [`main.tsx`](../../examples/npm-consumer/main.tsx) and [`tsconfig.json`](../../examples/npm-consumer/tsconfig.json) into that directory. Set your published agent ID in `main.tsx`. It imports `@hooxing/chat-ui/styles.css`, which includes the default theme. The package is ESM-only and uses your app's React and React DOM.
 

@@ -6,6 +6,7 @@
 
 ### 新增
 
+- TypeScript SDK `@hooxing/sdk@0.2.0` 和聊天组件 `@hooxing/chat-ui@0.1.8` 已发布到 npm，可直接安装。见[后端接入指南](docs/reference/public-api-integration.md)和[聊天组件接入指南](docs/reference/chat-embed.md)。
 - 后台运行记录可勾选多条，一次加入评测集；运行详情和筛查结果也能加入。评分标准自动起草，可选已有评测集或新建一个。
 
 ### 变更

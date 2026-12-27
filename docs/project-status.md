@@ -30,7 +30,7 @@ Hoox 当前版本为 **`v0.1.8`**，处于 `0.x` 活跃开发阶段。本页说�
 
 - 当前工作区版本为 `0.1.8`（`0.x` 阶段），公共 API、数据库 Schema 和部署契约仍可能调整。
 - development 身份、回环网络限制、固定测试租户和本地账号端点不属于 production 契约。
-- `@hooxing/sdk` 与 `@hooxing/chat-ui` 可[打包并在独立项目安装验证](reference/sdk-typescript.md#构建与发布-npm-包)。首次 npm 发布由维护者执行；发布前请使用 tarball。CLI 安装方式见 [hoox 命令行](reference/cli.md#安装)。
+- [`@hooxing/sdk@0.2.0`](reference/public-api-integration.md) 与 [`@hooxing/chat-ui@0.1.8`](reference/chat-embed.md) 已发布到 npm。聊天组件需要这一版本的 SDK。CLI 安装方式见 [hoox 命令行](reference/cli.md#安装)。
 - vendored 源码适用各自许可证，见 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
 
 ## 后续方向

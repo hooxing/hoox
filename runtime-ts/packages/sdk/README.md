@@ -5,7 +5,7 @@ Hoox 公开 API v1 的无依赖 TypeScript SDK。使用 ESM 和标准 Web API，
 Hoox Public API v1 SDK for Node.js and modern browsers. It ships native ESM and TypeScript declarations with no runtime dependencies. Import `@hooxing/sdk/verify` from Node.js for signature verification.
 
 ```sh
-npm install @hooxing/sdk
+npm install @hooxing/sdk@0.2.0
 ```
 
 API Key 只放在业务后端。后端必须从已验证的登录态派生 `endUser`；浏览器使用同源代理，不传 `apiKey` 或 `endUser`。

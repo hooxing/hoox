@@ -6,17 +6,15 @@
 
 ## 安装与挂载
 
-使用 Node.js LTS，在新目录中安装。npm 正式发布后运行：
+使用 Node.js LTS，在新目录中安装聊天组件及其依赖：
 
 ```sh
 npm init -y
-npm install @hooxing/chat-ui @hooxing/sdk react@^19.1.1 react-dom@^19.1.1
-npm install -D vite@7.3.8 typescript@5.9.3 @types/react@19.1.13 @types/react-dom@19.1.9
+npm install @hooxing/chat-ui@0.1.8 @hooxing/sdk@0.2.0 react@18.3.1 react-dom@18.3.1
+npm install -D vite@7.3.8 typescript@5.9.3 @types/react@18.3.12 @types/react-dom@18.3.1
 ```
 
-已有项目可以继续使用 React 18.3，也可以使用 React 19.1.1 及以上的 19.x。让 `react` 和 `react-dom` 使用同一版本，并安装对应主版本的类型声明。用 React 18.3 从头运行示例时，前两包可固定为 `18.3.1`，类型用 `@types/react@18.3.12` 和 `@types/react-dom@18.3.1`。
-
-正式发布前，可[构建 tarball](sdk-typescript.md#构建与发布-npm-包)。将安装命令里的两个 `@hooxing` 包替换成相应的 `.tgz`，在同一次 `npm install` 中安装。
+聊天组件 `0.1.8` 要求 SDK `0.2.0`。已有项目可以沿用 React 18.3 或 19.1.1 及以上的 19.x，无需降级。让 `react` 和 `react-dom` 使用同一版本，并安装对应主版本的类型声明。
 
 将示例 [`index.html`](../../examples/npm-consumer/index.html)、[`main.tsx`](../../examples/npm-consumer/main.tsx) 和 [`tsconfig.json`](../../examples/npm-consumer/tsconfig.json) 下载到安装目录。在 `main.tsx` 中把 Agent ID 换成已发布的 ID；设置 `locale="zh-CN"` 可切换到中文。示例从 `@hooxing/chat-ui/styles.css` 加载组件与默认主题样式，无需另装主题包。包仅提供 ESM，React 与 React DOM 由宿主提供。
 

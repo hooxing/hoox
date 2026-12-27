@@ -6,14 +6,12 @@ For developers who keep their own login, backend and UI. Send a message and stre
 
 ## 1. Install the SDK
 
-In an empty directory, use Node.js LTS. Once the package is published to npm:
+With Node.js LTS installed, run the following in an empty directory:
 
 ```sh
 npm init -y
-npm install @hooxing/sdk
+npm install @hooxing/sdk@0.2.0
 ```
-
-Before publication, [build the tarball](sdk-typescript.md#构建与发布-npm-包) and replace the install command with `npm install /absolute/path/to/hooxing-sdk-0.2.0.tgz`.
 
 ## 2. Publish an agent and send a message
 

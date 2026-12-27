@@ -102,9 +102,7 @@ describe("托管沙箱 Worker 路由", () => {
     );
     receipt.resolve(saved);
     await result;
-    expect(finished).toHaveBeenCalledWith(
-      expect.objectContaining({ outcome: saved ? "ready" : "unknown" }),
-    );
+    expect(finished).toHaveBeenCalledWith(expect.objectContaining({ outcome: "ready" }));
   });
   it("阿里云托管 Run 与 Thread 均保留到期暂停和自动恢复", async () => {
     const aliyun: ResolvedSandboxProfile = {
@@ -161,7 +159,7 @@ describe("托管沙箱 Worker 路由", () => {
     const { router, create, resolver, handle } = setup();
     expect(await router.prepareCreate({ scope, registryId: "managed-registry" })).toMatchObject({
       providerKey: "tencent-ags",
-      createVersion: expect.stringMatching(/^\d+:[a-f0-9]{64}$/),
+      createVersion: "profile:1",
       lifecycleTimeoutMs: 75000,
     });
     const result = await router.create({

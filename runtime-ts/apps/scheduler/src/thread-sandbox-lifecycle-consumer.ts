@@ -24,6 +24,12 @@ export interface ThreadSandboxLifecycleStore {
   ): Promise<boolean>;
 }
 
+function withinBudget<T>(operation: Promise<T>, timeoutMs: number) {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error("沙箱创建复查超时")), timeoutMs);
+  return Promise.race([operation, timeout.promise]).finally(() => clearTimeout(timer));
+}
+
 export class ThreadSandboxLifecycleRouterResolver {
   constructor(
     private readonly providers: Pick<SandboxProviderRegistry, "require">,
@@ -39,16 +45,17 @@ export class ThreadSandboxLifecycleRouterResolver {
     if (claim.claimGeneration > 5) return "exhausted";
     if (!this.managed) return "configuration";
     const started = performance.now();
+    const limit = Math.min(20_000, claim.remainingMs);
     try {
-      const { gateway, timeoutMs } = await this.managed.registry(claim);
-      const budget = Math.floor(
-        Math.min(timeoutMs, claim.remainingMs - (performance.now() - started)),
-      );
-      if (budget <= 0) return "deadline";
+      const { gateway, timeoutMs } = await withinBudget(this.managed.registry(claim), limit);
       if (!gateway.reconcileCreate) return "configuration";
-      return await gateway.reconcileCreate(claim, authorize, budget);
-    } catch {
-      return "configuration";
+      const budget = Math.floor(Math.min(timeoutMs, limit) - (performance.now() - started));
+      if (budget <= 0) return "retry";
+      return await withinBudget(gateway.reconcileCreate(claim, authorize, budget), budget);
+    } catch (error) {
+      return error instanceof SandboxRuntimeError && error.code === "INVALID_ARGUMENT"
+        ? "configuration"
+        : "retry";
     }
   }
 

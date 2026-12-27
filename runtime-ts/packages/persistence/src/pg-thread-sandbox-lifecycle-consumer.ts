@@ -88,13 +88,14 @@ export class PgThreadSandboxLifecycleConsumerStore {
              SELECT effect_id FROM sandbox_lifecycle_effects effect
               WHERE tenant_id=$1 AND create_request_id IS NOT NULL AND state IN ('started','unknown')
                 AND (claim_expires_at IS NULL OR claim_expires_at<=clock_timestamp())
-                AND (created_at<=clock_timestamp()-interval '15 minutes' OR
+                AND ((state='unknown' AND created_at>statement_timestamp()-interval '15 minutes')
+                  OR NOT EXISTS (SELECT 1 FROM run_claims run
+                    WHERE run.tenant_id=$1 AND run.attempt_id=effect.attempt_id
+                      AND run.released_at IS NULL AND run.expires_at>clock_timestamp()))
+                AND (created_at<=statement_timestamp()-interval '15 minutes' OR
                   (CASE WHEN state='started' THEN claim_expires_at ELSE updated_at END
                     + CASE claim_generation WHEN 1 THEN 15 WHEN 2 THEN 45 WHEN 3 THEN 120 ELSE 300 END
-                    *interval '1 second' <= clock_timestamp() AND
-                    (state='unknown' OR NOT EXISTS (SELECT 1 FROM run_claims run
-                      WHERE run.tenant_id=$1 AND run.attempt_id=effect.attempt_id
-                        AND run.released_at IS NULL AND run.expires_at>clock_timestamp()))))
+                    *interval '1 second' <= clock_timestamp()))
               ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1
            ) UPDATE sandbox_lifecycle_effects SET state='unknown',completed_at=COALESCE(completed_at,clock_timestamp()),
                claimed_by=$2,claim_token=$3,claim_generation=claim_generation+1,updated_at=clock_timestamp(),
@@ -273,7 +274,12 @@ export class PgThreadSandboxLifecycleConsumerStore {
   }
 
   async resolveCreate(claim: ThreadCreateClaim, result: ThreadCreateResolution): Promise<boolean> {
-    const reason = result === "retry" && claim.claimGeneration >= 5 ? "exhausted" : result;
+    const reason =
+      result === "authentication" && claim.claimGeneration < 5
+        ? "retry"
+        : result === "retry" && claim.claimGeneration >= 5
+          ? "exhausted"
+          : result;
     const alert = reason !== "retry" && reason !== "confirmed";
     const saved = await withTenantTransaction(this.pool, claim, async (client) => {
       const updated = await client.query(

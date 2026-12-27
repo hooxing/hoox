@@ -1079,9 +1079,10 @@ export class PgThreadSandboxSessionLifecycle implements ThreadSandboxSessionLife
                 SET state='succeeded',provider_key=$3,provider_sandbox_id=$4,resulting_session_state='running',
                     provider_receipt_digest=$5,claim_token=NULL,claimed_by=NULL,
                     claim_expires_at=NULL,completed_at=clock_timestamp(),updated_at=clock_timestamp()
-              WHERE tenant_id=$1 AND effect_id=$2 AND (state='started' OR
-                (state='unknown' AND create_request_id IS NOT NULL AND provider_receipt_digest IS NULL))
-                AND (create_request_id IS NULL OR (provider_sandbox_id=$4 AND provider_key=$3))`,
+              WHERE tenant_id=$1 AND effect_id=$2 AND provider_receipt_digest IS NULL
+                AND (state='started' OR (state='unknown' AND create_request_id IS NOT NULL))
+                AND (create_request_id IS NULL OR
+                  ((provider_sandbox_id IS NULL OR provider_sandbox_id=$4) AND provider_key=$3))`,
             [
               input.scope.tenantId,
               effectId,

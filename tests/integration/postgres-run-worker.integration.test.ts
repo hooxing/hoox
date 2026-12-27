@@ -50,6 +50,7 @@ import {
   rolloutProjectionDigest,
   runtimeMutationDigest,
 } from "@hoox/run-contracts/mutation-protocol";
+import { E2BSandboxGateway } from "@hoox/sandbox";
 import { FakeSandboxGateway } from "@hoox/sandbox/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
@@ -10735,7 +10736,110 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     });
   });
 
-  async function deferredThread(label: string, pool: Pool = runtime, lost = false) {
+  it("用户在 Thread 沙箱创建途中停止，Run 仍已取消且同一对话下一条消息成功", async () => {
+    const { ProviderSandboxSessionRegistry, SandboxSessionRegistryRouter } = await import(
+      "../../runtime-ts/apps/agent-worker/src/production-worker-runtime.js"
+    );
+    const { thread, tenantScope } = await serialQueueFixture(`stop-create-${suffix}`);
+    const dispatch = async (message: string) => {
+      const run = createRun({
+        id: runId(`stop-create-${message}-${suffix}`),
+        thread,
+        now: thread.createdAt,
+      });
+      await new PgRunDispatchCreation(runtime).createQueuedRun({
+        scope: tenantScope,
+        run,
+        thread,
+        inputText: message,
+        idempotency: { key: run.id, requestHash: requestDigest(run.id) },
+      });
+      const [delivery] = await rebindDispatch(tenantScope.tenantId, run.id);
+      if (!delivery) throw new Error("未派发消息");
+      expect(delivery.scope.runId).toBe(run.id);
+      await runDispatchOutbox.acknowledge({ claim: delivery, outcome: "dispatched" });
+      return delivery.scope as ExecutionScope;
+    };
+    const first = await dispatch("first");
+    const cancellation = new FakeCancellationPort();
+    const create = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        cancellation.cancel(first);
+        throw new Error("创建响应中断");
+      })
+      .mockResolvedValue({ sandboxId: `next-${suffix}` });
+    const gateway = new E2BSandboxGateway(
+      { apiKey: "test-placeholder" },
+      { create, connect: vi.fn(), list: vi.fn(), getInfo: vi.fn() },
+    );
+    const router = new SandboxSessionRegistryRouter("e2b", [
+      new ProviderSandboxSessionRegistry(gateway, "test-template", 600, 30_000, {
+        materialize: vi.fn(),
+      }),
+    ]);
+    const sandboxes = new FakeSandboxRegistry();
+    const threadSandboxes = new PgThreadSandboxSessionLifecycle(runtime, router, {
+      pausedRetentionSeconds: 600,
+      transitionWaitMs: 1000,
+    });
+    const sessions = new FakeSessionFactory(
+      [
+        new ScriptedAgentSession([]),
+        new ScriptedAgentSession([
+          { type: "agent.started" },
+          { type: "message.delta", delta: "完成" },
+          { type: "message.completed", stopReason: "stop" },
+          { type: "agent.settled" },
+        ]),
+      ],
+      true,
+    );
+    const worker = new RunWorker(
+      {
+        persistence: new PgExecutionPersistence(runtime, {
+          threadSandboxSessionReuseEnabled: true,
+          threadSandboxHandoffLeaseMs: 30_000,
+        }),
+        revisions: new FakeRevisionVerifier(),
+        sandboxes,
+        orphanSandboxes: sandboxes,
+        threadSandboxes,
+        sessions,
+        cancellation,
+        clock: new FakeClock(),
+        metrics: new FakeRecoveryMetrics(),
+        threadContextBodies: new FakeThreadContextBodies(),
+      },
+      {
+        workerId: "stop-create",
+        leaseDurationMs: 30_000,
+        heartbeatMs: 10_000,
+        threadSandboxSessionReuseEnabled: true,
+      },
+    );
+    expect(await worker.execute(first)).toEqual({ outcome: "cancelled" });
+    expect(await repositories.runs.get(tenantScope, first.runId)).toMatchObject({
+      entity: { status: "cancelled" },
+    });
+    const pending = await admin.query(
+      `SELECT state FROM "${schema}".sandbox_lifecycle_effects WHERE tenant_id=$1 AND create_request_id IS NOT NULL`,
+      [tenantScope.tenantId],
+    );
+    expect(pending.rows).toEqual([{ state: "unknown" }]);
+    const next = await dispatch("second");
+    expect(await worker.execute(next)).toEqual({ outcome: "succeeded" });
+    expect(await repositories.runs.get(tenantScope, next.runId)).toMatchObject({
+      entity: { status: "succeeded" },
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  async function deferredThread(
+    label: string,
+    pool: Pool = runtime,
+    lost: boolean | "write-error" = false,
+  ) {
     const { scope } = await fixture(`deferred-${label}-${suffix}`);
     const claimed = await persistence.claim({
       scope,
@@ -10774,7 +10878,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           const created = await provider.create(input);
           if (created.outcome !== "ready") throw new Error("模拟创建失败");
           const id = created.session.providerSandboxId;
-          if (!lost) expect(await tracking.recordId(id)).toBe(true);
+          if (lost !== true) expect(await tracking.recordId(id)).toBe(!lost);
           received.resolve(id);
           if (await deliver.promise)
             return { ...created, session: { ...created.session, providerKey: "aliyun" } };
@@ -10827,7 +10931,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     return { id, acquisition, deliver, settle, update, read, next, store, attemptId, scope };
   }
 
-  it.each(["free", "session", "run", "deadline"])(
+  it.each(["free", "session", "run", "deadline", "authentication"])(
     "Thread 丢响应后由租户轮询按 UUID 补回 ID，检查使用状态和期限：%s",
     async (scenario) => {
       const { ThreadSandboxLifecycleConsumer, ThreadSandboxLifecycleRouterResolver } = await import(
@@ -10843,7 +10947,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       const reconcileCreate = vi.fn(
         async (input: { requestId: string }, authorize: (id: string) => Promise<boolean>) => {
           expect(input.requestId).toMatch(/^[a-f0-9-]{36}$/);
-          if (!visible) return "retry";
+          if (!visible) return scenario === "authentication" ? "authentication" : "retry";
           if (!(await authorize(test.id))) return "in_use";
           expect(await test.read()).toMatchObject({
             state: "unknown",
@@ -10892,18 +10996,54 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           ? "created_at=clock_timestamp()-interval '16 minutes'"
           : "updated_at=clock_timestamp()-interval '46 seconds'",
       );
+      if (scenario === "deadline") {
+        expect(await consumer.drainTenant(tenantId)).toBe(0);
+        await admin.query(
+          `UPDATE "${schema}".run_claims SET expires_at=acquired_at+interval '1 millisecond' WHERE attempt_id=$1`,
+          [test.attemptId],
+        );
+      }
       expect(await consumer.drainTenant(tenantId)).toBe(1);
       expect(reconcileCreate).toHaveBeenCalledTimes(scenario === "deadline" ? 1 : 2);
-      expect(kill).toHaveBeenCalledTimes(scenario === "free" ? 1 : 0);
-      const reason =
-        scenario === "free" ? "confirmed" : scenario === "deadline" ? "deadline" : "in_use";
+      const free = scenario === "free" || scenario === "authentication";
+      expect(kill).toHaveBeenCalledTimes(free ? 1 : 0);
+      const reason = free ? "confirmed" : scenario === "deadline" ? "deadline" : "in_use";
       expect(await test.read()).toMatchObject({
         state: `cleanup_${reason}`,
-        reason: scenario === "free" ? null : reason,
+        reason: free ? null : reason,
       });
       expect(await consumer.drainTenant(tenantId)).toBe(0);
     },
   );
+
+  it("Thread 补记 ID 短暂失败由登记补齐，超过 15 分钟仍持有 Run 租约时允许交付", async () => {
+    const { pool, rejectionCount } = withOneTransientStatementFailure(
+      runtime,
+      "UPDATE sandbox_lifecycle_effects SET provider_sandbox_id=$3",
+    );
+    const test = await deferredThread("write-error", pool, "write-error");
+    expect(rejectionCount()).toBe(1);
+    expect(await test.read()).toMatchObject({ provider_sandbox_id: null });
+    await test.update(
+      "created_at=clock_timestamp()-interval '16 minutes',claim_expires_at=clock_timestamp()-interval '16 seconds'",
+    );
+    expect(await test.store.claimNext(test.next)).toBeUndefined();
+    test.deliver.resolve(true);
+    expect((await test.acquisition).outcome).toBe("ready");
+    expect(await test.read()).toMatchObject({
+      state: "succeeded",
+      provider_sandbox_id: test.id,
+      sessions: 1,
+    });
+  });
+
+  it("Thread 登记不能覆盖已经补记的不同 ID", async () => {
+    const test = await deferredThread("id-conflict", runtime, true);
+    await test.update("provider_sandbox_id='other'");
+    test.deliver.resolve(true);
+    expect((await test.acquisition).outcome).toBe("unknown");
+    expect(await test.read()).toMatchObject({ provider_sandbox_id: "other", sessions: 0 });
+  });
 
   it("Thread 会话登记的 COMMIT 响应丢失不直接销毁已交付实例", async () => {
     const lost = withLostCommitResponse(runtime);
@@ -10984,24 +11124,28 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     },
   );
 
-  it("Thread 创建未知按 15、45、120、300 秒退避，用完后只写一条告警", async () => {
-    const test = await deferredThread("budget");
-    test.deliver.resolve(false);
-    expect((await test.acquisition).outcome).toBe("unknown");
-    for (const seconds of [15, 45, 120, 300]) {
-      await test.update(`updated_at=clock_timestamp()-interval '${seconds - 3} seconds'`);
+  it.each(["retry", "authentication"] as const)(
+    "Thread 创建未知按 15、45、120、300 秒退避，用完后只写一条告警：%s",
+    async (outcome) => {
+      const test = await deferredThread(`budget-${outcome}`);
+      test.deliver.resolve(false);
+      expect((await test.acquisition).outcome).toBe("unknown");
+      for (const seconds of [15, 45, 120, 300]) {
+        await test.update(`updated_at=clock_timestamp()-interval '${seconds - 3} seconds'`);
+        expect(await test.store.claimNext(test.next)).toBeUndefined();
+        await test.update(`updated_at=clock_timestamp()-interval '${seconds + 1} seconds'`);
+        const claim = await test.store.claimNext(test.next);
+        if (claim?.effectKind !== "create") throw new Error("未按时领取创建");
+        expect(await test.store.resolveCreate(claim, "confirmed")).toBe(false);
+        expect(await test.store.resolveCreate(claim, outcome)).toBe(true);
+        expect(await test.store.resolveCreate(claim, outcome)).toBe(false);
+      }
+      await test.update("updated_at=clock_timestamp()-interval '1 hour'");
       expect(await test.store.claimNext(test.next)).toBeUndefined();
-      await test.update(`updated_at=clock_timestamp()-interval '${seconds + 1} seconds'`);
-      const claim = await test.store.claimNext(test.next);
-      if (claim?.effectKind !== "create") throw new Error("未按时领取创建");
-      expect(await test.store.resolveCreate(claim, "confirmed")).toBe(false);
-      expect(await test.store.resolveCreate(claim, "retry")).toBe(true);
-      expect(await test.store.resolveCreate(claim, "retry")).toBe(false);
-    }
-    await test.update("updated_at=clock_timestamp()-interval '1 hour'");
-    expect(await test.store.claimNext(test.next)).toBeUndefined();
-    expect(await test.read()).toMatchObject({ state: "cleanup_exhausted", reason: "exhausted" });
-  });
+      const reason = outcome === "retry" ? "exhausted" : outcome;
+      expect(await test.read()).toMatchObject({ state: `cleanup_${reason}`, reason });
+    },
+  );
 
   it("Thread 创建失去 Worker 租约后只有一个 Scheduler 领取，销毁后重启延续已核验 ID", async () => {
     const test = await deferredThread("restart");

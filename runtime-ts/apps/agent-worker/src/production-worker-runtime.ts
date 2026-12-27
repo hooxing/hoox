@@ -444,7 +444,7 @@ export class ProviderSandboxSessionRegistry
           { signal: input.signal, timeoutMs: this.lifecycleTimeoutMs },
         ),
       );
-      const [recorded] = await Promise.all([
+      await Promise.all([
         input.tracking?.recordId(sandbox.id),
         this.prepareCreatedSandbox(
           input.scope,
@@ -455,18 +455,6 @@ export class ProviderSandboxSessionRegistry
           input.phaseTiming,
         ),
       ]);
-      if (input.tracking && !recorded) {
-        throw new SandboxCreateUnknownError(
-          "沙箱创建回执未确认",
-          undefined,
-          fallbackUncertainEvent(
-            this.gateway.providerKey,
-            input.tracking.requestId,
-            this.ttlSeconds,
-            sandbox.id,
-          ),
-        );
-      }
       return {
         outcome: "ready",
         session: this.bindSession(input.scope, input.registryId, sandbox, "created"),

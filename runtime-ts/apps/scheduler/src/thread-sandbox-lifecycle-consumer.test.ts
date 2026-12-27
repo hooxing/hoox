@@ -1,9 +1,11 @@
 import type {
+  ThreadCreateClaim,
   ThreadSandboxLifecycleClaim,
   ThreadSandboxLifecycleResolution,
 } from "@hoox/persistence/maintenance";
 import { FakeSandboxGateway } from "@hoox/sandbox/testing";
 import { describe, expect, it, vi } from "vitest";
+import { ManagedSandboxGatewayResolver } from "./managed-sandbox-gateway.js";
 import {
   ThreadSandboxLifecycleConsumer,
   ThreadSandboxLifecycleRouterResolver,
@@ -58,6 +60,72 @@ class FakeStore implements ThreadSandboxLifecycleStore {
 }
 
 describe("Thread Sandbox lifecycle consumer", () => {
+  const createClaim: ThreadCreateClaim = {
+    ...claim(),
+    effectKind: "create",
+    providerKey: "aliyun",
+    attemptId: "attempt-test",
+    requestId: "request-test",
+    registryId: "registry-test",
+    version: "profile:1",
+    sandboxId: null,
+    verified: false,
+    remainingMs: 90_000,
+    claimGeneration: 2,
+  };
+
+  it("配置读取短暂断连可重试，确定绑定缺失或网关不支持才停止", async () => {
+    const resolve = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("ECONNRESET"))
+      .mockResolvedValue(undefined);
+    const providers = cubeProviders(new FakeSandboxGateway());
+    const managed = new ManagedSandboxGatewayResolver(
+      { resolve } as never,
+      providers as never,
+      90_000,
+    );
+    const resolver = new ThreadSandboxLifecycleRouterResolver(providers, 90_000, managed);
+    const authorize = vi.fn();
+    expect(await resolver.reconcileCreate(createClaim, authorize)).toBe("retry");
+    expect(await resolver.reconcileCreate(createClaim, authorize)).toBe("configuration");
+    expect(await resolver.reconcileCreate({ ...createClaim, version: "env:test" }, authorize)).toBe(
+      "configuration",
+    );
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it("配置读取与远端操作共用 20 秒上限，并受剩余租约和供应商超时限制", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = new Promise<never>(() => {});
+      const reconcileCreate = vi.fn(() => pending);
+      const registry = vi.fn().mockReturnValueOnce(pending);
+      const resolver = new ThreadSandboxLifecycleRouterResolver(
+        cubeProviders(new FakeSandboxGateway()),
+        90_000,
+        { session: vi.fn(), registry },
+      );
+      const authorize = vi.fn();
+      const stalled = resolver.reconcileCreate(createClaim, authorize);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await stalled).toBe("retry");
+      for (const [remainingMs, timeoutMs, limit] of [
+        [90_000, 90_000, 20_000],
+        [8000, 9000, 8000],
+        [9000, 5000, 5000],
+      ] as const) {
+        registry.mockResolvedValueOnce({ gateway: { reconcileCreate }, timeoutMs });
+        const result = resolver.reconcileCreate({ ...createClaim, remainingMs }, authorize);
+        await vi.advanceTimersByTimeAsync(limit);
+        expect(await result).toBe("retry");
+        expect(reconcileCreate).toHaveBeenLastCalledWith(expect.anything(), authorize, limit);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("托管回收使用旧实例绑定的网关和超时，读取失败时不调用默认供应商", async () => {
     const pause = vi.fn(async () => undefined);
     const kill = vi.fn(async () => undefined);

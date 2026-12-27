@@ -7,6 +7,10 @@ ALTER TABLE sandbox_lifecycle_effects
     OR (effect_kind='create' AND attempt_id IS NOT NULL AND create_request_id IS NOT NULL
         AND create_registry_id IS NOT NULL AND create_version IS NOT NULL)),
   DROP CONSTRAINT sandbox_lifecycle_effects_state_check,
+  ADD CONSTRAINT sandbox_lifecycle_effects_state_check CHECK (state IN (
+    'pending','started','succeeded','failed_not_applied','unknown',
+    'cleanup_confirmed','cleanup_multiple','cleanup_identity','cleanup_configuration',
+    'cleanup_authentication','cleanup_in_use','cleanup_exhausted','cleanup_deadline')),
   DROP CONSTRAINT sandbox_lifecycle_effect_state_shape_check,
   ADD CONSTRAINT sandbox_lifecycle_effect_state_shape_check CHECK (
     (state='pending' AND remote_call_started_at IS NULL AND completed_at IS NULL)

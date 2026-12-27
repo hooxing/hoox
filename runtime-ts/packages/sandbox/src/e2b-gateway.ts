@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { digestCanonical } from "@hoox/domain";
 import {
   CommandExitError,
+  ConnectionConfig,
   Sandbox as E2BSandbox,
   type SandboxConnectOpts as E2BSandboxConnectOptions,
   type SandboxOpts as E2BSandboxCreateOptions,
@@ -417,17 +418,11 @@ export class E2BSandboxGateway implements SandboxGateway {
   }
 
   createVersion(revision?: number): string {
-    const { E2B_DOMAIN, E2B_API_URL, E2B_DEBUG, E2B_ACCESS_TOKEN, E2B_SANDBOX_URL } = process.env;
-    const identity = {
-      providerKey: this.providerKey,
-      domain: this.domain ?? E2B_DOMAIN,
-      apiKey: this.apiKey,
-      E2B_API_URL,
-      E2B_DEBUG,
-      E2B_ACCESS_TOKEN,
-      E2B_SANDBOX_URL,
-    };
-    return `${revision ?? "env"}:${digestCanonical(identity)}`;
+    if (revision !== undefined) return `profile:${revision}`;
+    const endpoint = new URL(
+      new ConnectionConfig(this.connection(this.defaultOperationTimeoutMs)).apiUrl,
+    );
+    return `env:${digestCanonical([endpoint.origin, endpoint.pathname.replace(/\/+$/, "")])}`;
   }
 
   async reconcileCreate(
@@ -441,6 +436,7 @@ export class E2BSandboxGateway implements SandboxGateway {
       signal.throwIfAborted();
       try {
         const info = await this.sdk.getInfo(id, connection);
+        if (info.sandboxId === id && this.inspectInfo(info) === "not_found") return true;
         if (info.sandboxId !== id || info.metadata?.[CREATE_REQUEST_METADATA] !== input.requestId)
           throw new SandboxRuntimeError("PROTOCOL", "沙箱销毁回显身份不一致");
         return false;

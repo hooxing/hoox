@@ -77,7 +77,7 @@
         error_page 418 = @hoox_demo_cli;
         if ($hoox_demo_cli_access) { return 418; }
         auth_request /_hoox_demo_admin_access;
-        include /etc/nginx/hoox-demo-admin-token.conf;
+        proxy_set_header Authorization $http_authorization;
         proxy_read_timeout 610s;
         proxy_pass http://127.0.0.1:3003;
         proxy_http_version 1.1;

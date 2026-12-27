@@ -8114,8 +8114,10 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const target = await createIsolatedMigrationTarget("aliyun_0120_down_guard");
     try {
       await migrateUp(target.pool, target.context);
-      await target.pool.query(
-        `INSERT INTO app_users(id,created_at) VALUES('usr_aliyun_mig',clock_timestamp())`,
+      await asTenant(target.pool, "tenant_aliyun_mig", "usr_aliyun_mig", (client) =>
+        client.query(
+          `INSERT INTO app_users(id,created_at) VALUES('usr_aliyun_mig',clock_timestamp())`,
+        ),
       );
       await target.pool.query(
         `INSERT INTO sandbox_provider_profiles(provider_key,revision,configuration,credential,created_by)

@@ -1172,6 +1172,33 @@ describe("生产 Workspace revision 安全下限", () => {
     expect(second).toEqual({ outcome: "unknown", event: unconfirmed });
   });
 
+  it("创建取消先返回时保留在途清理的 UNKNOWN 事实", async () => {
+    const event = {
+      providerKey: "e2b",
+      kind: "sandbox_create_outcome_unknown",
+      stage: "cleanup_after_create",
+      requestId: "request-pending",
+      sandboxId: "sandbox-pending",
+      actualTtlSeconds: 90,
+      occurredAt: new Date(0).toISOString(),
+    } as const;
+    const pending = new SandboxCreateUnknownError("清理中", undefined, event);
+    const create = vi
+      .fn()
+      .mockRejectedValue(new SandboxRuntimeError("CANCELLED", "已取消", pending));
+    const registry = new ProviderSandboxSessionRegistry(
+      { providerKey: "e2b", create } as never,
+      "base",
+    );
+    await expect(
+      registry.acquire({
+        scope: claim().scope as ExecutionScope,
+        signal: new AbortController().signal,
+        requiresResourceFilesystem: false,
+      }),
+    ).resolves.toEqual({ outcome: "unknown", event });
+  });
+
   it("E2B ResourceFS required 缺少受控物化器时仍在远端 create 前失败关闭", async () => {
     const create = vi.fn();
     const registry = new ProviderSandboxSessionRegistry(

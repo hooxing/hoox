@@ -458,6 +458,14 @@ export class ProviderSandboxSessionRegistry
   }
 
   private createFailure(error: unknown): SandboxAcquireResult {
+    // 取消可能先于远端清理结束，不能把仍待确认的创建记为未发生。
+    if (
+      error instanceof SandboxRuntimeError &&
+      error.code === "CANCELLED" &&
+      error.cause instanceof SandboxCreateUnknownError
+    ) {
+      return { outcome: "unknown", event: error.cause.event };
+    }
     if (error instanceof SandboxRuntimeError && error.code === "UNKNOWN") {
       return {
         outcome: "unknown",

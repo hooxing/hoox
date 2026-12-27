@@ -29,8 +29,8 @@ describe("部署 Sandbox Provider 选择", () => {
 
   it.each([
     ["cube", "cube, cube", "SANDBOX_ENABLED_PROVIDERS 必须是非空且不重复的 Provider 列表"],
-    ["cube", "cube,unknown", "SANDBOX_DEFAULT_PROVIDER 只能是 cube、e2b 或 tencent-ags"],
-    ["unknown", "cube,cube", "SANDBOX_DEFAULT_PROVIDER 只能是 cube、e2b 或 tencent-ags"],
+    ["cube", "cube,unknown", "SANDBOX_DEFAULT_PROVIDER 只能是 cube、e2b、tencent-ags 或 aliyun"],
+    ["unknown", "cube,cube", "SANDBOX_DEFAULT_PROVIDER 只能是 cube、e2b、tencent-ags 或 aliyun"],
     ["cube", "e2b", "SANDBOX_DEFAULT_PROVIDER 必须包含在 SANDBOX_ENABLED_PROVIDERS 中"],
   ])("拒绝默认 Provider %s、启用列表 %j", (defaultProvider, enabled, message) => {
     expect(() =>

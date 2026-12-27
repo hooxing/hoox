@@ -1,3 +1,5 @@
+import { validateAliyunSandboxTtl } from "@hoox/domain/aliyun-sandbox";
+import { AliyunSandboxGateway } from "./aliyun-gateway.js";
 import { CubeSandboxGateway } from "./cube-gateway.js";
 import { E2BSandboxGateway } from "./e2b-gateway.js";
 import { TencentAgsSandboxGateway } from "./tencent-ags-gateway.js";
@@ -60,6 +62,7 @@ export function createConfiguredSandboxGateway(input: {
     maxCreateTtlSeconds: input.sessionTtlSeconds,
     connectTtlSeconds: input.sessionTtlSeconds,
   };
+  if (input.providerKey === "aliyun") { validateAliyunSandboxTtl(input.sessionTtlSeconds); return new AliyunSandboxGateway(options); }
   return input.providerKey === "e2b"
     ? new E2BSandboxGateway(options)
     : new TencentAgsSandboxGateway(options);
@@ -87,7 +90,7 @@ export async function probeConfiguredSandbox(
     verifyBrowser: boolean,
   ): Promise<SandboxProbeReport> => {
     const sandbox = await gateway.create(
-      { templateId, ttlSeconds: Math.min(input.sessionTtlSeconds, 300) },
+      { templateId, ttlSeconds: Math.min(input.sessionTtlSeconds, 300), ...(input.providerKey === "aliyun" ? { lifecycle: { onTimeout: "pause" as const, autoResume: true } } : {}) },
       lifecycle,
     );
     let report: SandboxProbeReport = { browserReady: false };

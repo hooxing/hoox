@@ -1,3 +1,4 @@
+import { aliyunSandboxDomain, ALIYUN_SANDBOX_MIN_TTL_SECONDS } from "@hoox/domain/aliyun-sandbox";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import {
   DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
@@ -117,6 +118,7 @@ import {
   externalToolPlatformHosts,
   startServiceProcess,
   stringEnvironmentField,
+  aliyunSandboxCredentialEnvironmentFields,
   tencentAgsCredentialEnvironmentFields,
   urlEnvironmentField,
 } from "@hoox/process-runtime";
@@ -152,6 +154,7 @@ import {
   SandboxSessionRegistryRouter,
   type ScopedCubeVolumePort,
   SystemWorkerClock,
+  AliyunSandboxSessionRegistry,
   TencentAgsSandboxSessionRegistry,
 } from "./production-worker-runtime.js";
 import {
@@ -218,7 +221,15 @@ const workerEnvironmentSchema = Object.freeze({
     maximum: 86_400,
     requiredIn: [],
   }),
+  ...aliyunSandboxCredentialEnvironmentFields,
   ...tencentAgsCredentialEnvironmentFields,
+  ALIYUN_SANDBOX_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
+  ALIYUN_SANDBOX_SESSION_TTL_SECONDS: integerEnvironmentField({
+    minimum: ALIYUN_SANDBOX_MIN_TTL_SECONDS,
+    maximum: 86_400,
+    requiredIn: [],
+  }),
   TENCENT_AGS_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   TENCENT_AGS_BROWSER_TEMPLATE_ID: stringEnvironmentField({ maxLength: 255, requiredIn: [] }),
   TENCENT_AGS_SESSION_TTL_SECONDS: integerEnvironmentField({
@@ -466,6 +477,13 @@ export interface WorkerProcessConfiguration {
       domain: string;
       sessionTtlSeconds: number;
     }>;
+    aliyun?: Readonly<{
+      apiKey: string;
+      templateId: string;
+      browserTemplateId?: string;
+      domain: string;
+      sessionTtlSeconds: number;
+    }>;
     apiUrl?: string;
     templateId?: string;
     browserTemplateId?: string;
@@ -611,6 +629,23 @@ export function parseWorkerProcessEnvironment(
           : { browserTemplateId: parsed.values.TENCENT_AGS_BROWSER_TEMPLATE_ID }),
         sessionTtlSeconds: parsed.values.TENCENT_AGS_SESSION_TTL_SECONDS ?? 3_600,
         domain: requireOptionalEnvironment(parsed.values.TENCENT_AGS_DOMAIN, "TENCENT_AGS_DOMAIN"),
+      })
+    : undefined;
+  const aliyun = enabledProviderKeys.includes("aliyun")
+    ? Object.freeze({
+        apiKey: requireOptionalEnvironment(
+          parsed.values.ALIYUN_SANDBOX_API_KEY,
+          "ALIYUN_SANDBOX_API_KEY",
+        ),
+        templateId: requireOptionalEnvironment(
+          parsed.values.ALIYUN_SANDBOX_TEMPLATE_ID,
+          "ALIYUN_SANDBOX_TEMPLATE_ID",
+        ),
+        ...(parsed.values.ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID === undefined
+          ? {}
+          : { browserTemplateId: parsed.values.ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID }),
+        sessionTtlSeconds: parsed.values.ALIYUN_SANDBOX_SESSION_TTL_SECONDS ?? 3_600,
+        domain: aliyunSandboxDomain(requireOptionalEnvironment(parsed.values.ALIYUN_SANDBOX_REGION, "ALIYUN_SANDBOX_REGION")),
       })
     : undefined;
   const proxyScheme = parsed.values.CUBESANDBOX_PROXY_SCHEME;
@@ -776,6 +811,7 @@ export function parseWorkerProcessEnvironment(
       resourceVolumeDriver:
         parsed.values.CUBESANDBOX_RESOURCE_VOLUME_DRIVER ?? "runtime-resourcefs",
       ...(e2b === undefined ? {} : { e2b }),
+      ...(aliyun === undefined ? {} : { aliyun }),
       ...(tencentAgs === undefined ? {} : { tencentAgs }),
       ...(sandboxApiUrl === undefined ? {} : { apiUrl: sandboxApiUrl }),
       ...(parsed.values.CUBESANDBOX_TEMPLATE_ID === undefined
@@ -1417,6 +1453,7 @@ async function assembleWorkerRuntime(
         configuration.objectStorage.secretAccessKey,
         configuration.sandbox.apiKey,
         configuration.sandbox.e2b?.apiKey,
+        configuration.sandbox.aliyun?.apiKey,
         configuration.sandbox.tencentAgs?.apiKey,
         configuration.externalToolIdentityRootKey,
       ].filter((value): value is string => typeof value === "string" && value.length > 0),
@@ -2074,6 +2111,23 @@ function createConfiguredSandboxRouter(
         configuration.threadSandbox.lifecycleTimeoutMs,
         resourceFilesystemMaterializer,
         tencentAgs.browserTemplateId,
+      ),
+    );
+  }
+  if (configuration.sandbox.enabledProviderKeys.includes("aliyun")) {
+    const aliyun = configuration.sandbox.aliyun;
+    if (aliyun === undefined) throw new TypeError("阿里云 Agent Sandbox Provider 配置缺失");
+    registries.push(
+      new AliyunSandboxSessionRegistry(
+        {
+          apiKey: aliyun.apiKey,
+          domain: aliyun.domain,
+        },
+        aliyun.templateId,
+        aliyun.sessionTtlSeconds,
+        configuration.threadSandbox.lifecycleTimeoutMs,
+        resourceFilesystemMaterializer,
+        aliyun.browserTemplateId,
       ),
     );
   }

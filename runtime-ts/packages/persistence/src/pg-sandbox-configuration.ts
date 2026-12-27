@@ -196,6 +196,9 @@ export class PgSandboxControlRepository {
       (input.apiKey.trim() !== input.apiKey || !input.apiKey || input.apiKey.length > 16384)
     )
       throw new TypeError("沙箱凭据无效");
+    // 账号仅由 API Key 标识，无法从模板或地域证明账号未变。
+    if (configuration.providerKey === "aliyun" && input.reuseCredentialFromRevision !== undefined)
+      throw new TypeError("保存阿里云配置时请重新填写当前账号的 API Key");
     if (input.apiKey !== undefined && input.reuseCredentialFromRevision !== undefined)
       throw new TypeError("沙箱凭据写入和复用不能同时指定");
     return this.asActor(userId, true, async (client) => {

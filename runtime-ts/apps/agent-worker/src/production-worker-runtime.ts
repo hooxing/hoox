@@ -1,3 +1,4 @@
+import { validateAliyunSandboxTtl } from "@hoox/domain/aliyun-sandbox";
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_USER_MAX_CONCURRENT_RUNS_PER_TENANT,
@@ -27,6 +28,8 @@ import type {
   ThreadSandboxProviderPort,
 } from "@hoox/run-contracts";
 import {
+  type AliyunGatewayOptions,
+  AliyunSandboxGateway,
   type CubeGatewayOptions,
   CubeSandboxGateway,
   type CubeVolumeMount,
@@ -521,7 +524,7 @@ export class ProviderSandboxSessionRegistry
             scope,
             sandbox,
             signal,
-            ...(this.gateway.providerKey === "e2b" ? { snapshotMode: "bounded" } : {}),
+            ...(this.gateway.providerKey === "e2b" || this.gateway.providerKey === "aliyun" ? { snapshotMode: "bounded" } : {}),
           }),
         );
       }
@@ -581,7 +584,7 @@ export class ProviderSandboxSessionRegistry
               sandbox,
               signal: input.signal,
               reuse: true,
-              ...(this.gateway.providerKey === "e2b" ? { snapshotMode: "bounded" } : {}),
+              ...(this.gateway.providerKey === "e2b" || this.gateway.providerKey === "aliyun" ? { snapshotMode: "bounded" } : {}),
             }),
           );
         } catch (error) {
@@ -777,6 +780,30 @@ export class E2BSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
     );
   }
 }
+export class AliyunSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
+  constructor(
+    options: AliyunGatewayOptions,
+    templateId: string,
+    ttlSeconds: number,
+    lifecycleTimeoutMs: number,
+    materializer?: SandboxResourceFilesystemMaterializerPort,
+    browserTemplateId?: string,
+  ) {
+    validateAliyunSandboxTtl(ttlSeconds);
+    super(
+      new AliyunSandboxGateway({ ...options, maxCreateTtlSeconds: ttlSeconds }),
+      templateId,
+      ttlSeconds,
+      lifecycleTimeoutMs,
+      materializer,
+      new E2BSandboxBaselineInitializer(lifecycleTimeoutMs),
+      undefined,
+      undefined,
+      browserTemplateId,
+    );
+  }
+}
+
 export class TencentAgsSandboxSessionRegistry extends ProviderSandboxSessionRegistry {
   constructor(
     options: TencentAgsGatewayOptions,

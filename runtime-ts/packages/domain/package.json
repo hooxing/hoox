@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     },
+    "./aliyun-sandbox": {
+      "types": "./src/aliyun-sandbox.ts",
+      "default": "./dist/aliyun-sandbox.js"
+    },
     "./http-tool-spec": {
       "types": "./src/http-tool-spec.ts",
       "default": "./dist/http-tool-spec.js"

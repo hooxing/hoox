@@ -22,6 +22,9 @@ export default defineConfig({
       "@hoox/sandbox/testing": fileURLToPath(
         new URL("./runtime-ts/packages/sandbox/src/testing/fake.ts", import.meta.url),
       ),
+      "@hoox/domain/aliyun-sandbox": fileURLToPath(
+        new URL("./runtime-ts/packages/domain/src/aliyun-sandbox.ts", import.meta.url),
+      ),
       "@hoox/domain/http-tool-spec": fileURLToPath(
         new URL("./runtime-ts/packages/domain/src/http-tool-spec.ts", import.meta.url),
       ),

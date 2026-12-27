@@ -145,6 +145,23 @@ describe("Scheduler 进程入口", () => {
       environment.MODEL_CREDENTIAL_ENCRYPTION_KEY,
     );
   });
+  it("阿里云按地域独立解析，不依赖其他供应商凭据", () => {
+    const env = {
+      ...productionEnvironment(),
+      SANDBOX_DEFAULT_PROVIDER: "aliyun",
+      SANDBOX_ENABLED_PROVIDERS: "aliyun,e2b",
+      E2B_API_KEY: "test-e2b",
+      ALIYUN_SANDBOX_API_KEY: "test-only",
+      ALIYUN_SANDBOX_REGION: "cn-shanghai",
+      
+    };
+    expect(parseSchedulerProcessEnvironment(env).sandbox.aliyun).toEqual({apiKey:"test-only",domain:"cn-shanghai.sandbox.aliyuncs.com",});
+    const {ALIYUN_SANDBOX_API_KEY:_key,...missing}=env;
+    expect(()=>parseSchedulerProcessEnvironment(missing)).toThrow("ALIYUN_SANDBOX_API_KEY");
+    expect(()=>parseSchedulerProcessEnvironment({...env,ALIYUN_SANDBOX_REGION:"example.invalid"})).toThrow("地域");
+    
+  });
+
   it("腾讯云 AGS 与 E2B 使用独立配置，缺少 AGS 凭据时失败关闭", () => {
     const env = {
       ...productionEnvironment(),

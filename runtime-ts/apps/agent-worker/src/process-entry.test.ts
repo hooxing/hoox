@@ -323,6 +323,25 @@ describe("Agent Worker 进程入口", () => {
     vi.unstubAllGlobals();
   });
 
+  it("阿里云按地域独立解析，不依赖其他供应商凭据", () => {
+    const env = {
+      ...productionEnvironment(),
+      SANDBOX_DEFAULT_PROVIDER: "aliyun",
+      SANDBOX_ENABLED_PROVIDERS: "aliyun,e2b",
+      E2B_API_KEY: "test-e2b",
+      ALIYUN_SANDBOX_API_KEY: "test-only",
+      ALIYUN_SANDBOX_REGION: "cn-shanghai",
+      E2B_TEMPLATE_ID: "base",
+      ALIYUN_SANDBOX_TEMPLATE_ID:"example",
+      ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID:"browser",
+    };
+    expect(parseWorkerProcessEnvironment(env).sandbox.aliyun).toEqual({apiKey:"test-only",domain:"cn-shanghai.sandbox.aliyuncs.com",templateId:"example",browserTemplateId:"browser",sessionTtlSeconds:3600});
+    const {ALIYUN_SANDBOX_API_KEY:_key,...missing}=env;
+    expect(()=>parseWorkerProcessEnvironment(missing)).toThrow("ALIYUN_SANDBOX_API_KEY");
+    expect(()=>parseWorkerProcessEnvironment({...env,ALIYUN_SANDBOX_REGION:"example.invalid"})).toThrow("地域");
+    expect(()=>parseWorkerProcessEnvironment({...env,ALIYUN_SANDBOX_SESSION_TTL_SECONDS:"299"})).toThrow("ALIYUN_SANDBOX_SESSION_TTL_SECONDS");
+  });
+
   it("腾讯云 AGS 与 E2B 使用独立配置，缺少 AGS 凭据时失败关闭", () => {
     const env = {
       ...productionEnvironment(),

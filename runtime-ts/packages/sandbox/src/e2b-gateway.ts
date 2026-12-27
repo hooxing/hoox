@@ -136,7 +136,8 @@ export interface E2BGatewayOptions {
 
 export class E2BSandboxGateway implements SandboxGateway {
   private readonly sdk: CleanupSdk;
-  readonly providerKey: "e2b" | "tencent-ags" = "e2b";
+  readonly providerKey: "e2b" | "tencent-ags" | "aliyun" = "e2b";
+  protected readonly network?: E2BSandboxCreateOptions["network"];
   protected readonly preserveMemoryOnPause: boolean = true;
   private readonly apiKey: string;
   private readonly domain: string | undefined;
@@ -183,6 +184,7 @@ export class E2BSandboxGateway implements SandboxGateway {
         ...this.connection(effective.timeoutMs, effective.signal),
         timeoutMs: ttlSeconds * 1_000,
         metadata: { [CREATE_REQUEST_METADATA]: requestId },
+        ...(this.network === undefined ? {} : { network: this.network }),
         ...(input.env === undefined ? {} : { envs: input.env }),
         ...(input.lifecycle === undefined
           ? {}
@@ -435,7 +437,7 @@ export class E2BSandboxGateway implements SandboxGateway {
     return undefined;
   }
 
-  private connection(requestTimeoutMs: number, signal?: AbortSignal): E2BSandboxConnectOptions {
+  protected connection(requestTimeoutMs: number, signal?: AbortSignal): E2BSandboxConnectOptions {
     return {
       apiKey: this.apiKey,
       ...(this.domain === undefined ? {} : { domain: this.domain }),

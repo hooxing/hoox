@@ -1,3 +1,5 @@
+import { AliyunOutlined } from "@ant-design/icons";
+import { ALIYUN_SANDBOX_REGIONS, ALIYUN_SANDBOX_MIN_TTL_SECONDS, aliyunSandboxDomain } from "@hoox/domain/aliyun-sandbox";
 import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
 import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
@@ -19,6 +21,7 @@ const providers = (t: AdminTranslate = zh) =>
     { key: "cube", label: "CubeSandbox" },
     { key: "e2b", label: "E2B" },
     { key: "tencent-ags", label: t("tencentAgs") },
+    { key: "aliyun", label: t("aliyunSandbox") },
   ] as const;
 type ProviderKey = ReturnType<typeof providers>[number]["key"];
 type Target = PublishSandboxRoutingRequest["configuration"]["targets"][number];
@@ -145,6 +148,8 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
   }, [api, fail]);
   const latest = data?.profiles.find((item) => item.configuration.providerKey === providerKey);
   const configured = latest?.configuration;
+  const isAliyun = providerKey === "aliyun";
+  const canReuseKey = !isAliyun && configured?.credentialConfigured;
   const profileFormKey = `${providerKey}-${latest?.revision ?? 0}`;
   const browserTemplateDraft =
     browserTemplateEdits[profileFormKey] ?? configured?.policy.browserTemplateId ?? "";
@@ -220,7 +225,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
       },
       ...(apiKey
         ? { apiKey }
-        : latest?.configuration.credentialConfigured
+        : canReuseKey && latest
           ? { reuseCredentialFromRevision: latest.revision }
           : {}),
     };
@@ -355,7 +360,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                             />
                           </td>
                           <td>
-                            <strong>{provider.label}</strong>
+                            <strong>{provider.key === "aliyun" && <AliyunOutlined aria-hidden="true" />} {provider.label}</strong>
                             <small className="sandbox-browser-sub">
                               {selected?.configuration.policy.templateId}
                             </small>
@@ -463,7 +468,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                       ) {
                                         return t("browserCheckMissing");
                                       }
-                                      return t("connectionTestError");
+                                      return provider.key === "aliyun" ? t("aliyunProbeError") : t("connectionTestError");
                                     }, true)
                                   }
                                 >
@@ -501,6 +506,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
               </label>
               <form ref={formRef} key={profileFormKey} onSubmit={save}>
                 <fieldset disabled={busy}>
+                  {isAliyun && <p>{t("aliyunConfigurationHint")}</p>}
                   <div className="form-grid">
                     <label>
                       {t("name")}
@@ -514,7 +520,21 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         }
                       />
                     </label>
-                    <label>
+                    {isAliyun ? (
+                      <label>
+                        {t("aliyunRegion")}
+                        <select name="endpoint" required defaultValue={configured?.endpoint ?? ""}
+                          onChange={() => {
+                            const key = formRef.current?.elements.namedItem("apiKey");
+                            if (key instanceof HTMLInputElement) key.value = "";
+                          }}>
+                          <option value="" disabled>{t("chooseAliyunRegion")}</option>
+                          {ALIYUN_SANDBOX_REGIONS.map((region) => (
+                            <option key={region} value={aliyunSandboxDomain(region)}>{t(`aliyunRegion.${region}`)} ({region})</option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : <label>
                       {providerKey === "cube" ? t("serviceUrl") : t("serviceDomain")}
                       <input
                         name="endpoint"
@@ -527,7 +547,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                             : "sandbox.example.test"
                         }
                       />
-                    </label>
+                    </label>}
                     <label>
                       API Key
                       <input
@@ -535,15 +555,15 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         type="password"
                         autoComplete="new-password"
                         placeholder={
-                          configured?.credentialConfigured
+                          canReuseKey
                             ? t("configuredLeaveBlankKeep")
                             : t("enterProviderKey")
                         }
-                        required={providerKey !== "cube" && !configured?.credentialConfigured}
+                        required={providerKey !== "cube" && !canReuseKey}
                       />
                     </label>
                     <label>
-                      {t("template")}
+                      {isAliyun ? t("aliyunTemplateId") : t("template")}
                       <input
                         name="templateId"
                         required
@@ -558,7 +578,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         <input
                           name={name}
                           type="number"
-                          min={min}
+                          min={isAliyun && name === "sessionTtlSeconds" ? ALIYUN_SANDBOX_MIN_TTL_SECONDS : min}
                           max={max}
                           required
                           defaultValue={configured?.policy[name] ?? fallback}

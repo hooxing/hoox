@@ -1,6 +1,7 @@
+import { validateAliyunSandboxDomain, validateAliyunSandboxTtl } from "@hoox/domain/aliyun-sandbox";
 import { createHash } from "node:crypto";
 
-export type ManagedSandboxProviderKey = "cube" | "e2b" | "tencent-ags";
+export type ManagedSandboxProviderKey = "cube" | "e2b" | "tencent-ags" | "aliyun";
 
 /** 启用沙箱浏览器能力时要求的最低容器/微虚拟机内存（2 GiB）。 */
 export const MIN_BROWSER_SANDBOX_MEMORY_MB = 2048;
@@ -146,6 +147,7 @@ export function normalizeSandboxProviderProfile(
     throw new TypeError("Cube 代理地址无效");
   if (!policy || !["pause", "kill"].includes(policy.idleAction))
     throw new TypeError("沙箱空闲策略无效");
+  if (providerKey === "aliyun") { validateAliyunSandboxDomain(endpoint); validateAliyunSandboxTtl(policy.sessionTtlSeconds); }
   return Object.freeze({
     providerKey,
     displayName,
@@ -183,10 +185,10 @@ export function normalizeSandboxRoutingConfiguration(
   }
   if (
     input.targets.length < 1 ||
-    input.targets.length > 3 ||
+    input.targets.length > 4 ||
     (input.mode === "single" && input.targets.length !== 1)
   ) {
-    throw new TypeError("单供应商模式必须选择一个目标，多供应商模式最多选择三个目标");
+    throw new TypeError("单供应商模式必须选择一个目标，多供应商模式最多选择四个目标");
   }
   const seen = new Set<ManagedSandboxProviderKey>();
   const targets = input.targets.map((target) => {
@@ -220,7 +222,7 @@ export function selectSandboxRoutingTarget(
 }
 
 export function normalizeSandboxProviderKey(value: string): ManagedSandboxProviderKey {
-  if (value !== "cube" && value !== "e2b" && value !== "tencent-ags")
+  if (value !== "cube" && value !== "e2b" && value !== "tencent-ags" && value !== "aliyun")
     throw new TypeError("沙箱供应商无效");
   return value;
 }

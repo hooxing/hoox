@@ -196,6 +196,15 @@ describe("production 部署配置契约", () => {
     expect(issues.join(" ")).toContain("TENCENT_AGS_API_KEY");
     expect(issues.join(" ")).not.toContain(secret);
   });
+  it("阿里云 示例凭据必须使用占位值且诊断不回显密钥", () => {
+    const secret = "aliyun-private-canary";
+    const issues = validateProductionEnvironmentExample(
+      `${example}\nALIYUN_SANDBOX_API_KEY=${secret}`,
+    );
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.join(" ")).toContain("ALIYUN_SANDBOX_API_KEY");
+    expect(issues.join(" ")).not.toContain(secret);
+  });
 
   it("完整样例只使用占位凭据，且不包含 development 身份", () => {
     expect(expectedProductionEnvironmentKeys).not.toContain("DEV_AUTH_ENABLED");

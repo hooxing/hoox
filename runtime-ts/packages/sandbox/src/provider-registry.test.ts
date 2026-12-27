@@ -5,7 +5,7 @@ import {
   type RuntimeSandboxGateway,
 } from "./index.js";
 
-function gateway(providerKey: "cube" | "e2b" | "tencent-ags"): RuntimeSandboxGateway {
+function gateway(providerKey: "cube" | "e2b" | "tencent-ags" | "aliyun"): RuntimeSandboxGateway {
   return {
     providerKey,
     probe: vi.fn(async () => undefined),
@@ -20,10 +20,12 @@ describe("Sandbox Provider Registry", () => {
     expect(() => registry.default()).toThrow();
   });
 
-  it("腾讯云与 E2B 同时注册时保持恢复路由隔离", () => {
+  it("四个供应商同时注册时保持恢复路由隔离", () => {
     const e2b = gateway("e2b");
     const ags = gateway("tencent-ags");
-    const registry = new SandboxProviderRegistry("tencent-ags", [e2b, ags]);
+    const aliyun = gateway("aliyun");
+    const registry = new SandboxProviderRegistry("tencent-ags", [e2b, ags, aliyun, gateway("cube")]);
+    expect(registry.require("aliyun")).toBe(aliyun);
     expect(registry.default()).toBe(ags);
     expect(registry.require("e2b")).toBe(e2b);
     expect(registry.require("tencent-ags")).toBe(ags);

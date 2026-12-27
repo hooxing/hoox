@@ -46,9 +46,16 @@ for mod in [
 print("OK: Python 核心文档依赖完整且无 PyMuPDF")
 PY
 
-fc-match "Microsoft YaHei" | tee /dev/stderr | grep -qi "Noto Sans CJK"
-fc-match "SimSun" | tee /dev/stderr | grep -qi "Noto Serif CJK"
-fc-match "Calibri" | tee /dev/stderr | grep -qi "Carlito"
+# envd 的 stderr 可能是不可重新打开的管道，直接使用继承的文件描述符。
+echo_to_stderr() {
+  local output
+  output="$(cat)"
+  printf '%s\n' "$output" >&2
+  printf '%s\n' "$output"
+}
+fc-match "Microsoft YaHei" | echo_to_stderr | grep -qi "Noto Sans CJK"
+fc-match "SimSun" | echo_to_stderr | grep -qi "Noto Serif CJK"
+fc-match "Calibri" | echo_to_stderr | grep -qi "Carlito"
 
 echo "==> [2/6] 中文 DOCX 生成、转换与渲染验证"
 node - "${WORK_DIR}/chinese-report.docx" <<'NODE'
@@ -394,7 +401,7 @@ if [ -n "${MANAGED_SKILLS_DIR:-}" ] && [ -d "${MANAGED_SKILLS_DIR}" ]; then
     | grep -F "季度产品复盘" >/dev/null
   python3 "${MANAGED_SKILLS_DIR}/pptx/scripts/office/validate.py" "${WORK_DIR}/chinese-deck.pptx"
   python3 "${MANAGED_SKILLS_DIR}/xlsx/scripts/recalc.py" "${WORK_DIR}/chinese-budget.xlsx" \
-    | tee /dev/stderr | grep -F '"status": "success"' >/dev/null
+    | echo_to_stderr | grep -F '"status": "success"' >/dev/null
   python3 "${MANAGED_SKILLS_DIR}/docx/scripts/office/validate.py" "${WORK_DIR}/chinese-report.docx"
   echo "OK: Anthropic 文档 Skills 脚本在沙箱内运行通过"
 fi

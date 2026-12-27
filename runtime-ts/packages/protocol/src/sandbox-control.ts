@@ -7,6 +7,7 @@ const Provider = Type.Union([
   Type.Literal("cube"),
   Type.Literal("e2b"),
   Type.Literal("tencent-ags"),
+  Type.Literal("aliyun"),
 ]);
 const SandboxBrowserProbeSchema = Type.Object(
   {
@@ -79,7 +80,7 @@ export const SandboxRoutingDtoSchema = Type.Object(
         },
         strict,
       ),
-      { minItems: 1, maxItems: 3 },
+      { minItems: 1, maxItems: 4 },
     ),
   },
   strict,

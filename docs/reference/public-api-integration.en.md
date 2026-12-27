@@ -10,7 +10,7 @@ With Node.js LTS installed, run the following in an empty directory:
 
 ```sh
 npm init -y
-npm install @hooxing/sdk@0.2.0
+npm install @hooxing/sdk
 ```
 
 ## 2. Publish an agent and send a message

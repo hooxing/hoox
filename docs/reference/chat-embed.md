@@ -10,8 +10,8 @@
 
 ```sh
 npm init -y
-npm install @hooxing/chat-ui@0.1.8 @hooxing/sdk@0.2.0 react@18.3.1 react-dom@18.3.1
-npm install -D vite@7.3.8 typescript@5.9.3 @types/react@18.3.12 @types/react-dom@18.3.1
+npm install @hooxing/chat-ui @hooxing/sdk react@18 react-dom@18
+npm install -D vite typescript @types/react@18 @types/react-dom@18
 ```
 
 聊天组件 `0.1.8` 要求 SDK `0.2.0`。已有项目可以沿用 React 18.3 或 19.1.1 及以上的 19.x，无需降级。让 `react` 和 `react-dom` 使用同一版本，并安装对应主版本的类型声明。

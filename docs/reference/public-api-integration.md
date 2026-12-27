@@ -10,7 +10,7 @@
 
 ```sh
 npm init -y
-npm install @hooxing/sdk@0.2.0
+npm install @hooxing/sdk
 ```
 
 ## 2. 发布 Agent，发出第一条消息

@@ -106,13 +106,13 @@ Install the SDK or chat widget directly from npm in your project.
 **Server-side SDK**: Use Node.js LTS to run the [minimal SDK example](examples/npm-consumer/run.mjs), which starts a run and streams its reply. See the [backend integration guide](docs/reference/public-api-integration.en.md) for setup, scopes and the file example.
 
 ```sh
-npm install @hooxing/sdk@0.2.0
+npm install @hooxing/sdk
 ```
 
 **Embeddable chat widget**: Start with the [React example](examples/npm-consumer/main.tsx). Keep your API key server-side and set up a same-origin backend proxy using the [chat embed guide](docs/reference/chat-embed.en.md).
 
 ```sh
-npm install @hooxing/chat-ui@0.1.8 @hooxing/sdk@0.2.0 react@18.3.1 react-dom@18.3.1
+npm install @hooxing/chat-ui @hooxing/sdk react@18 react-dom@18
 ```
 
 ## Architecture in brief

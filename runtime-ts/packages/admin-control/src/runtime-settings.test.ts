@@ -28,7 +28,7 @@ function fixture(role: ControlOperatorRole = "admin") {
     revision: 1,
     versionToken: 1,
     status: "active",
-    configuration,
+    configuration: normalizeRuntimeSettingsConfiguration(configuration),
     probeStatus: "untested",
     createdBy: "admin",
     createdAt: "2026-10-04T00:00:00.000Z",
@@ -103,15 +103,15 @@ describe("运行设置工具调用模式", () => {
     ).toThrow("单用户在 Tenant 内并行 Run 上限");
   });
 
-  it("旧修订读取补充 native，但不改写已存配置", async () => {
+  it("概览与列表直接返回仓储补充 native 后的修订，不改写旧配置", async () => {
     const { repository, service } = fixture();
     const overview = await service.overview("admin");
     const revisions = await service.listRuntimeSettings("admin");
     expect(overview.activeRuntimeSettings?.configuration.toolCallingMode).toBe("native");
     expect(revisions[0]?.configuration.toolCallingMode).toBe("native");
-    expect((await repository.getActiveRuntimeSettings()).configuration).not.toHaveProperty(
-      "toolCallingMode",
-    );
+    expect(overview.activeRuntimeSettings).toBe(await repository.getActiveRuntimeSettings());
+    expect(revisions[0]).toBe(overview.activeRuntimeSettings);
+    expect(configuration).not.toHaveProperty("toolCallingMode");
     expect(repository.saveRuntimeSettingsConfiguration).not.toHaveBeenCalled();
   });
 

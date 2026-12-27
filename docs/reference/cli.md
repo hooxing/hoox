@@ -206,7 +206,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 ### 评测证据与评审
 
-评测轨迹分别报告缺失的持久事件和未完整留存参数的工具调用。参数只为经过副作用许可和客户端挂起的工具调用留存，每次调用的参数上限为 4 KiB。`skill`、`todo_write`、子 Agent 控制等平台内置工具按规则省略参数，不计为缺口。`partial` 时查看 `gaps` 和具体调用的 `argumentStatus`。超限、未记录、过期或有受限字段时，参数取证可能影响工具参数断言的判定和复核。用例的断言结果会注明因证据不足而无法判定的项。
+评测轨迹分别报告缺失的持久事件和未完整留存参数的工具调用。参数只为经过副作用许可和客户端挂起的工具调用留存，每次调用的参数上限为 4 KiB。`skill`、`todo_write`、子 Agent 控制等平台内置工具按规则省略参数，不计为缺口。`partial` 时，命令行按后台返回的 `argumentStatus` 在 `gaps` 中列出具体调用和缺失原因。后台未说明哪次调用缺少参数时，只给出概括提示。超限、未记录、过期或有受限字段时，参数取证可能影响工具参数断言的判定和复核。用例的断言结果会注明因证据不足而无法判定的项。
 
 `hoox eval reviewer-models --json` 列出当前可用的评审模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`，评分标准写入 `reviewer.rubric`。用 `hoox eval update <suiteId> --input update.json` 修改已有套件，用 `hoox eval suite <suiteId> --json` 读取当前的 `reviewer` 设置（`null` 表示未配置），传入它返回的 `contentVersion` 作为 `expectedContentVersion`，在 `changes.reviewer` 写完整配置或用 `null` 清除。修改应用于随后发起的评测批次。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
 
@@ -227,7 +227,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
 
-`hoox eval start <suiteId> --input launch.json --json` 的回执在 `data.batchIds` 按 `data.batches` 的顺序列出所有批次 ID。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
+`hoox eval start <suiteId> --input launch.json --json` 原样输出后台回执中的批次 ID。`data.batchIds` 顺序与 `data.batches` 一致。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
 
 批次状态 `completed` 表示所有用例已结算。评审失败、超时或证据不足可产生终态 `unknown`，用 `eval case` 查看原因。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。多目标运行应逐个等待回执里的批次，再按同一组批次 ID 比较。
 

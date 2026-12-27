@@ -937,16 +937,7 @@ export class AdminControlService {
         : { runtimeEnvironment: this.runtimeEnvironment }),
       ...(activeModel === undefined ? {} : { activeModel: redactedModelRevision(activeModel) }),
       ...(activeMemory === undefined ? {} : { activeMemory: redactedMemoryRevision(activeMemory) }),
-      ...(activeRuntimeSettings === undefined
-        ? {}
-        : {
-            activeRuntimeSettings: {
-              ...activeRuntimeSettings,
-              configuration: normalizeRuntimeSettingsConfiguration(
-                activeRuntimeSettings.configuration,
-              ),
-            },
-          }),
+      ...(activeRuntimeSettings === undefined ? {} : { activeRuntimeSettings }),
       statistics,
       deploymentSettings: this.deploymentSettings,
     });
@@ -990,10 +981,7 @@ export class AdminControlService {
 
   async listRuntimeSettings(actorUserId: string) {
     requireRole(await this.repository.resolveRole(actorUserId), ["viewer", "operator", "admin"]);
-    return (await this.repository.listRuntimeSettings(actorUserId)).map((revision) => ({
-      ...revision,
-      configuration: normalizeRuntimeSettingsConfiguration(revision.configuration),
-    }));
+    return this.repository.listRuntimeSettings(actorUserId);
   }
 
   async listAudits(actorUserId: string, limit = 100) {

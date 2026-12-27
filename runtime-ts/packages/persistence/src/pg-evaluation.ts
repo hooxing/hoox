@@ -867,7 +867,9 @@ export class PgEvaluationRepository {
     const inserted = await client.query(
       `INSERT INTO agent_evaluation_runs(
            id,definition_id,suite_id,suite_version,revision_id,tenant_id,status,max_concurrency,total_cases,created_by,finished_at${input.sampleGroupId ? ",sample_group_id" : ""}
-         ) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $8::integer=0 THEN 'completed' ELSE 'queued' END,$7,$8,$9,CASE WHEN $8=0 THEN clock_timestamp() END${input.sampleGroupId ? ",$10" : ""})`,
+         ) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $8::integer=0 THEN 'completed' ELSE 'queued' END,$7,$8,$9,CASE WHEN $8=0 THEN clock_timestamp() END${input.sampleGroupId ? ",$10" : ""})
+         RETURNING id,definition_id,suite_id,revision_id,status,max_concurrency,total_cases,
+                   passed_cases,failed_cases,unknown_cases,created_at`,
       [
         input.id,
         row.definition_id,
@@ -914,13 +916,7 @@ export class PgEvaluationRepository {
             sha256 text,incarnation_id uuid,physical_object_key text)`,
         [input.id, JSON.stringify(batchPins)],
       );
-    const result = await client.query(
-      `SELECT id,definition_id,suite_id,revision_id,status,max_concurrency,total_cases,
-                passed_cases,failed_cases,unknown_cases,created_at
-           FROM agent_evaluation_runs WHERE id=$1`,
-      [input.id],
-    );
-    return this.mapRun(result.rows[0], 0);
+    return this.mapRun(inserted.rows[0], 0);
   }
 
   importIndependentCase(

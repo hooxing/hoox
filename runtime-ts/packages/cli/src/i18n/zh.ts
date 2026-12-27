@@ -318,10 +318,8 @@ export const zh = {
     },
     missingEvents: (count: number) => `评测轨迹缺少 ${count} 条持久事件，可能影响对评分依据的复核`,
     unknownTool: "未知工具",
-    toolCall: (sequence: string, name: string, reason: string | undefined) =>
-      reason === undefined
-        ? `sequence ${sequence} ${name}`
-        : `sequence ${sequence} ${name}（${reason}）`,
+    toolCall: (sequence: string, name: string, reason: string) =>
+      `sequence ${sequence} ${name}（${reason}）`,
     missingArguments: (calls: readonly string[], impact: string) =>
       `${calls.length} 次工具调用的参数未完整留存（${calls.join("、")}）。${impact}`,
     someArgumentsMissing: (impact: string) =>

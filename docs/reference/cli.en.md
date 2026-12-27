@@ -59,6 +59,8 @@ To turn real user app conversations into cases instead, run `hoox eval draft-cas
 
 Each command that takes `--input` prints an example of the file with `--help`, for instance `hoox agent save --help`. If publishing returns `pending_confirmation`, open `confirmationUrl` in the console to confirm.
 
+`hoox catalog tools --json` lists published MCP and HTTP tool versions for `agent.yaml`. HTTP tools and all external tool secrets are configured, tried, and published in the Admin Console rather than with CLI tokens; responses from newly published MCP and HTTP tool versions are passed to the agent, so keep secrets out of them.
+
 ## Scripting
 
 `--json` prints one JSON object; its fields, error codes and exit codes don't change with the language.

@@ -324,7 +324,7 @@ describe("HTTP 工具管理页面", () => {
   });
 
   it("表单编辑已有草稿时可修改布尔和固定值参数", async () => {
-    const { root, click, fill, fetcher } = await mount(ok({ drafts: [readDraft], batches: [] }), {
+    const { root, click, fetcher } = await mount(ok({ drafts: [readDraft], batches: [] }), {
       path: `/external-tools/http?draft=${readDraft.draftId}`,
     });
     await click("编辑设置");
@@ -332,12 +332,14 @@ describe("HTTP 工具管理页面", () => {
     const inputs = root.querySelectorAll<HTMLInputElement>(
       'input[name]:not([name="displayName"]):not([name="url"]):not([name="slug"]):not([name="timeout"]):not([name="limit"])',
     );
-    const lastParamName = inputs[inputs.length - 1]!;
+    const lastParamName = inputs[inputs.length - 1];
+    if (!lastParamName) throw new Error("缺少新增参数名称输入框");
     enter(lastParamName, "include_history");
-    const typeSelects = [...root.querySelectorAll<HTMLSelectElement>("select")].filter((el) =>
-      [...el.options].some((opt) => opt.value === "boolean"),
-    );
-    select(typeSelects.at(-1)!, "boolean");
+    const typeSelect = [...root.querySelectorAll<HTMLSelectElement>("select")]
+      .filter((el) => [...el.options].some((opt) => opt.value === "boolean"))
+      .at(-1);
+    if (!typeSelect) throw new Error("缺少参数类型选择框");
+    select(typeSelect, "boolean");
     fetcher
       .mockResolvedValueOnce(ok({ ...readDraft, generation: 1 }))
       .mockResolvedValueOnce(ok({ drafts: [{ ...readDraft, generation: 1 }], batches: [] }));

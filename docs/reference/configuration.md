@@ -173,9 +173,9 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 
 ### 外部工具出站地址
 
-`EXTERNAL_TOOL_IDENTITY_ROOT_KEY` 是 Worker 使用的部署级身份根密钥，只用于派生 HTTP 工具请求中的不透明身份标识。生产必填，development 可省略但不会回退到其他密钥；必须独立生成至少 32 个 UTF-8 字节的随机秘密，稳定保存并通过部署秘密管理注入，不得复用模型供应商密钥、模型凭据加密根或外部工具凭据。Worker 启动拒绝以 `replace-` 开头或形如 `<...>` 的公开占位值，以及与 `MODEL_API_KEY` 或 `MODEL_CREDENTIAL_ENCRYPTION_KEY` 相同的值。根 `.env.example` 与生产样例中的该字段只能填写明显占位值；校验错误只报告变量名与错误类别，不回显密钥。
+`EXTERNAL_TOOL_IDENTITY_ROOT_KEY` 是 Worker 使用的部署级身份根密钥，仅在 HTTP 工具使用 Hoox HMAC v1 鉴权时用于派生请求中的不透明身份标识（Bearer 与固定请求头鉴权不依赖该密钥）。生产必填，development 可省略但不会回退到其他密钥；必须独立生成至少 32 个 UTF-8 字节的随机秘密，稳定保存并通过部署秘密管理注入，不得复用模型供应商密钥、模型凭据加密根或外部工具凭据。Worker 启动拒绝以 `replace-` 开头或形如 `<...>` 的公开占位值，以及与 `MODEL_API_KEY` 或 `MODEL_CREDENTIAL_ENCRYPTION_KEY` 相同的值。根 `.env.example` 与生产样例中的该字段只能填写明显占位值；校验错误只报告变量名与错误类别，不回显密钥。
 
-`EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES` 默认关闭。仅在部署确实需要访问受控 RFC1918 私网或 IPv6 ULA 服务时，才可设为 `true`；该开关不会放行 IPv4/IPv6 回环地址、链路本地地址、云元数据端点（包括 `169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`）或被识别为本地用途的 NAT64/Teredo 地址。IPv6 中嵌入的 IPv4 目标同样受限。本机联调可将 HTTPS 服务绑定到受控的私网接口。外部工具仍只允许 HTTPS，DNS 解析结果会在连接前校验并固定到已校验地址，且不跟随重定向。
+`EXTERNAL_TOOLS_ALLOW_PRIVATE_ADDRESSES` 默认关闭，同时作用于管理端（MCP 探测、HTTP 试用与发布检查）与 Worker（正式调用），两端应保持一致。仅在部署确实需要访问受控 RFC1918 私网或 IPv6 ULA 服务时，才可设为 `true`；该开关不会放行 IPv4/IPv6 回环地址、链路本地地址、云元数据端点（包括 `169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`、`168.63.129.16`）或被识别为本地用途的 NAT64/Teredo 地址。IPv6 中嵌入的 IPv4 目标同样受限。本机联调可将 HTTPS 服务绑定到受控的私网接口。外部工具仍只允许 HTTPS，DNS 解析结果会在连接前校验并固定到已校验地址，且不跟随重定向。
 
 部署 CubeSandbox 时，向管理 API 和 Worker 提供相同的 `CUBESANDBOX_API_URL`，单独部署代理时也要同时提供 `CUBESANDBOX_PROXY_NODE_IP`。管理端探测与 Worker 调用都会排除已配置的 Cube API、代理节点及其解析地址。开启内网访问前仍须通过出口策略隔离平台内部服务。
 

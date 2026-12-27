@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { MAX_ATTACHMENTS_PER_INPUT, MAX_RESOURCE_UPLOAD_BYTES } from "@hoox/protocol/upload-limits";
+import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act, createRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -1230,6 +1231,112 @@ describe("工作台展示组件", () => {
     expect(settled).not.toContain("正在写入");
     expect(settled).not.toContain("tool-activity is-running");
     expect(settled).toContain("工具步骤未记录结果");
+
+    const failed = renderToStaticMarkup(
+      <RunTranscript run={{ ...running, status: "failed" }} events={events} />,
+    );
+    expect(failed).toContain("工具步骤未记录结果");
+    expect(failed).not.toContain("已停止，未完成");
+  });
+
+  it("用户主动停止的运行展开过程时，没有结果的步骤显示「已停止，未完成」而非「工具步骤未记录结果」（含英文与历史回看）", async () => {
+    const cancelled: Run = {
+      id: "run_stopped",
+      threadId: "thread_stopped",
+      status: "cancelled",
+      createdAt: "2026-12-27T04:44:23.000Z",
+      updatedAt: "2026-12-27T04:44:27.000Z",
+    };
+    const events: readonly RunEvent[] = [
+      {
+        eventId: "cmd-start",
+        sequence: 1,
+        occurredAt: "2026-12-27T04:44:25.000Z",
+        kind: "agent_event",
+        type: "tool.started",
+        payload: {
+          name: "exec_command",
+          callId: "call_stop_1",
+          presentation: {
+            action: "command",
+            title: "计算从2027年1月1日起每14天一次、共26次的巡检日期",
+          },
+        },
+      },
+      {
+        eventId: "notice-cancel",
+        sequence: 2,
+        occurredAt: "2026-12-27T04:44:27.000Z",
+        kind: "agent_event",
+        type: "runtime.notice",
+        payload: { code: "CANCELLED", message: "任务已取消；未完成或未提交的工作不视为成功。" },
+      },
+      {
+        eventId: "attempt-cancel",
+        sequence: 3,
+        occurredAt: "2026-12-27T04:44:27.000Z",
+        kind: "attempt_state_changed",
+        type: "attempt_state_changed",
+        payload: { status: "cancelled", stage: "finished", code: "CANCELLED" },
+      },
+    ];
+
+    const zhHtml = renderToStaticMarkup(<RunTranscript run={cancelled} events={events} />);
+    expect(zhHtml).toContain("已停止，未完成");
+    expect(zhHtml).not.toContain("工具步骤未记录结果");
+
+    const enHtml = renderToStaticMarkup(
+      <UiLocaleProvider initialLocale="en">
+        <RunTranscript run={cancelled} events={events} />
+      </UiLocaleProvider>,
+    );
+    expect(enHtml).toContain("Stopped before finishing");
+    expect(enHtml).not.toContain("No result recorded for this step");
+
+    // 历史回看（已停止运行后再继续对话后展开旧过程）同样通过事件识别已停止
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(
+          <ThreadTranscript
+            displayDetail="milestones"
+            messages={[
+              {
+                sequence: 1,
+                role: "user",
+                text: "请计算26次巡检安排",
+                createdAt: "2026-12-27T04:44:23.000Z",
+              },
+              {
+                sequence: 2,
+                role: "assistant",
+                runId: "run_stopped",
+                text: "已停止",
+                hasProcess: true,
+                createdAt: "2026-12-27T04:44:27.000Z",
+              },
+            ]}
+            loadRunEvents={async () => events}
+          />,
+        );
+      });
+      const toggle = [...host.querySelectorAll("button")].find((btn) =>
+        btn.textContent?.includes("查看过程"),
+      );
+      expect(toggle).toBeDefined();
+      await act(async () => {
+        toggle?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(host.textContent).toContain("已停止，未完成");
+      expect(host.textContent).not.toContain("工具步骤未记录结果");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 
   it("单个已结束工具活动直接展示，多个活动仍使用执行阶段折叠区", () => {

@@ -1038,7 +1038,7 @@ export async function probeModelProvider(input: ProbeModelProviderInput): Promis
       );
     case "http_error": {
       const snippet = extractSanitizedErrorSnippet(result.rawBody, input.apiKey);
-      const summary = formatProtocolHttpStatus(result.status, input.defaultModelId);
+      const summary = `HTTP ${result.status}（模型「${input.defaultModelId}」）`;
       throw new ModelProtocolProbeError(
         redactProbeMessage(
           snippet === undefined
@@ -1199,10 +1199,7 @@ function discoveryHttpError(status: number): string {
   if (status >= 300 && status < 400) {
     return "获取可用模型失败：接口返回重定向，请填写最终 HTTPS 地址";
   }
-  if (status === 404 || status === 405 || status === 501) {
-    return `获取可用模型失败：HTTP ${status}，此地址未提供模型列表接口，请核对接口地址`;
-  }
-  return `获取可用模型失败：${formatProtocolHttpStatus(status)}`;
+  return `获取可用模型失败：HTTP ${status}`;
 }
 
 function invalidModelListJson(protocol: ModelProviderProtocol): ModelProtocolProbeError {
@@ -1385,29 +1382,6 @@ export function createProtocolThreadTitleInvoker(options: {
         return { ok: false, errorCode: "INVALID_RESPONSE" };
     }
   };
-}
-
-export function formatProtocolHttpStatus(status: number, modelId?: string): string {
-  switch (status) {
-    case 400:
-      return "HTTP 400（请求参数或模型不兼容）";
-    case 401:
-      return "HTTP 401（API Key 无效或未授权）";
-    case 403:
-      return "HTTP 403（无权访问该接口或模型）";
-    case 404:
-      return modelId === undefined
-        ? "HTTP 404（接口地址不存在）"
-        : `HTTP 404（接口地址或默认模型「${modelId}」不存在）`;
-    case 408:
-      return "HTTP 408（上游请求超时）";
-    case 422:
-      return "HTTP 422（请求参数无法处理）";
-    case 429:
-      return "HTTP 429（请求限流或配额不足）";
-    default:
-      return status >= 500 ? `HTTP ${status}（上游服务异常）` : `HTTP ${status}`;
-  }
 }
 
 export function formatProtocolTransportError(

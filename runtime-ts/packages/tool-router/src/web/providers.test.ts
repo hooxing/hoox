@@ -89,7 +89,7 @@ describe("网页供应商协议", () => {
     ]);
   });
 
-  it("将抽取目标域名无法解析与 Tavily 目标 404 区分于供应商故障", async () => {
+  it("保留目标域名解析失败和真实的 HTTP 404", async () => {
     const dnsClient = new WebProviderClient(vi.fn<typeof fetch>(), async () => {
       throw Object.assign(new Error("dns"), { code: "ENOTFOUND" });
     });
@@ -108,21 +108,29 @@ describe("网页供应商协议", () => {
       message: "目标网页不存在或不可用（HTTP 404）",
       upstreamStatus: 404,
     });
-
-    const send = vi.fn<typeof fetch>().mockResolvedValue(
-      Response.json({
-        results: [],
-        failed_results: [{ url: result.url, error: "HTTP 404 Not Found" }],
-      }),
-    );
-    await expect(
-      new WebProviderClient(send, resolve).extract("tavily", key, result.url),
-    ).rejects.toMatchObject({
-      code: "TARGET_HTTP",
-      message: "目标网页不存在或不可用（HTTP 404）",
-      upstreamStatus: 404,
-    });
   });
+
+  it.each(["HTTP 404 Not Found", "API key not found", "request 404 failed"])(
+    "Tavily 单条错误保留服务状态和脱敏原文 %s",
+    async (error) => {
+      const send = vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(
+          {
+            results: [],
+            failed_results: [{ url: result.url, error: `${error} ${key}` }],
+          },
+          { status: 202 },
+        ),
+      );
+      await expect(
+        new WebProviderClient(send, resolve).extract("tavily", key, result.url),
+      ).rejects.toMatchObject({
+        code: "UPSTREAM_HTTP",
+        message: `网页服务返回 HTTP 202：${error} [已隐藏]`,
+        upstreamStatus: 202,
+      });
+    },
+  );
 
   it("HTTP 失败、百度 HTTP 200 业务错误与 Tavily 单条失败均不误报成功", async () => {
     const send = vi

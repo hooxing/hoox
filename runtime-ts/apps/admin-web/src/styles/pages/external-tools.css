@@ -216,6 +216,10 @@
   .http-page .ant-card-head {
     padding-inline: 16px;
   }
+  .http-page .ant-card-head-title {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
   .http-page .ant-card-extra {
     white-space: normal;
   }

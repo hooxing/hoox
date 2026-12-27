@@ -75,6 +75,7 @@ git pull && deploy/selfhost/hoox.sh upgrade   # 构建新镜像、备份、重�
 - 使用已发布镜像时，先把 `deploy/selfhost/.env` 的 `HOOX_IMAGE` 改成新版本，检出同一版本标签（`git fetch --tags && git checkout v<版本>`），再执行 `hoox.sh upgrade`；此时它拉取镜像而不构建。回退时把两处改回旧版本，不需要本机构建。
 - 恢复先完整读取备份的三个文件，任何一个损坏就退出，现有数据不动。
 - 备份和升级期间服务短暂停止。备份包含数据库、文件和**全部密钥**，按秘密保管并另存到本机之外。`HOOX_BACKUP_DIR` 可改备份位置。
+- 升级到迁移 `0118` 时，迁移事务需要对 `run_trajectory_entries` 取得 `ACCESS EXCLUSIVE` 锁，期间会阻塞该表读写。新约束只检查后续写入和更新，历史对象无需搬迁或重写。单次锁等待超过 5 秒会回滚迁移，排除长事务后重试。先完成迁移，再启动新版服务。旧版后台无法读取新写入的数据库正文，仍有此类记录时数据库回退脚本会拒绝执行。
 - 迁移只向前执行。回退版本时先检出旧版本并执行 `docker compose -f deploy/selfhost/docker-compose.yml build`，再恢复升级前的备份，备份之后写入的数据会丢失。
 - `docker compose ... down` 保留数据；加 `--volumes` 会永久删除数据库、文件和密钥。
 

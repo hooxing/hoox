@@ -53,9 +53,9 @@ Hoox 对配置采用“声明键、严格解析、失败关闭”的原则。dev
 - `S3_CONDITIONAL_WRITE` 为可选覆盖，仅接受 `if-none-match` 或 `oss-forbid-overwrite`；不配置时，各客户端按自身 `S3_ENDPOINT` 或 `SKILL_PUBLISHER_S3_ENDPOINT` 主机判断：`*.aliyuncs.com` 使用 OSS 禁止覆盖请求头，其他使用 `If-None-Match: *`。显式值同时作用于 Runtime Blob 与 Skill 发布存储；混合供应商部署通常应省略，反向代理隐藏 OSS 域名时才需显式选择。OSS 类型回退也适用于显式 `oss-forbid-overwrite` 模式，兼容性验证见[部署与生产就绪说明](../operations/production-readiness.md#对象存储与真实对话附件导入前提)。
 - 不要执行 `docker compose down -v`，除非明确要删除本地 MinIO 数据。
 
-逻辑运行轨迹存入共享 trace Blob 存储，默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
+[逻辑运行轨迹](../architecture/overview.md)按单条事件的 UTF-8 JSON 大小存储。≤64 KiB 的正文使用从 `MODEL_CREDENTIAL_ENCRYPTION_KEY` 独立派生的 AES-256-GCM 密钥加密后存入 PostgreSQL。Worker 与 Admin Control 必须使用同一稳定的根密钥，丢失或替换它会导致旧密文无法读取。更大的事件存入共享 trace Blob 存储。两类记录均默认保留 30 天。`RUN_TRAJECTORY_RETENTION_DAYS` 可设为 1–365 天；Scheduler 以 `DATABASE_TRAJECTORY_DIRECTORY_URL` 连接 `DATABASE_TRAJECTORY_DIRECTORY_ROLE` 读取 Tenant ID 目录，再使用 Runtime 身份逐租户清理到期索引与无引用 Blob。删除索引会级联删除数据库正文，清理器无需解密。迁移命令只需目录角色名；不得向生产 Scheduler 注入 Worker Coordinator 凭据。对象删除失败时保留索引供下次周期重试。轨迹仅含去除请求头和凭据字段后的逻辑事件，不含原始 HTTP response/SSE。模型原始 request body 诊断仍由 `MODEL_WIRE_TRACE_ENABLED` 独立控制。
 
-Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入四条。Pi 流式事件记录增量、内容块索引和边界类型，完整助手消息保存在 `message_end`。同一内容块的连续增量合并为一条记录（空闲时最长 5 秒落盘，写入积压时继续合并到 8192 字符），进程异常退出时最多丢失尚未落盘的一段。诊断队列为消息与工具边界保留容量；丢失的事件保留序号缺口，Session 结束时追加 `trajectory_gap` 记录丢失条数，后台运行详情与 trace 导出据此标为不完整。写入失败日志按 Attempt 每 30 秒汇总一条。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
+Worker 在后台按 Session 顺序写入逻辑轨迹，进程内最多并行写入四条。Pi 流式事件记录增量、内容块索引和边界类型，完整助手消息保存在 `message_end`。同一内容块的连续增量合并为一条记录（空闲时最长 5 秒落盘，写入积压时继续合并到 8192 字符），进程异常退出时，尚未提交的记录可能丢失。暂时性写入故障按同一事件键最多再试 3 次，分别等待 25、100、400 毫秒，受原有诊断截止时间约束。权限拒绝和内容冲突不重试。诊断队列为消息与工具边界保留容量；丢失的事件保留序号缺口，Session 结束时追加 `trajectory_gap` 记录丢失条数，后台运行详情与 trace 导出据此标为不完整。写入失败日志按 Attempt 每 30 秒汇总一条。Run 可以先于逻辑轨迹写入完成，Worker 停机时在诊断截止时间内等待未完成的写入。
 
 Scheduler 的 Sandbox 清理、Thread Sandbox 生命周期和标题生成也复用同一只读 Tenant ID 目录，不需要指定租户。`CLEANUP_POLL_INTERVAL_MS` 是两个 Sandbox 轮询的间隔；标题模型部署回退的轮询间隔由 `HISTORY_TITLE_POLL_INTERVAL_MS` 配置。逐租户隔离与并发边界见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 
@@ -164,7 +164,7 @@ Scheduler 还使用同一目录角色查询保留任务的 Tenant ID，并用 Ru
 ### 诊断
 
 - 模型报文诊断默认关闭，因为请求和轨迹可能包含用户内容；只新增保存原始请求正文，不保存原始响应正文。
-- 旧版本地报文/轨迹镜像只允许写入被 Git 忽略的本地路径；后台逻辑轨迹写入 S3/MinIO trace Blob。
+- 旧版本地报文/轨迹镜像只允许写入被 Git 忽略的本地路径；后台逻辑轨迹按[对象存储](#对象存储)一节的规则写入。
 - `RUN_TRAJECTORY_RETENTION_DAYS` 限制后台逻辑轨迹的保留期；原始 request body 诊断使用 `MODEL_WIRE_TRACE_RETENTION_DAYS`（写入时固定 `expires_at`）和 `MODEL_WIRE_TRACE_MAX_BYTES`。Scheduler 启动时运行首轮到期清理，之后每分钟检查到期记录并重试待回收对象，即使诊断开关已关闭也继续清理。
 - 生产默认关闭 `MODEL_WIRE_TRACE_ENABLED`。启用前先执行数据库迁移，并启动连接同一数据库 Schema 和对象存储（S3 Endpoint、Bucket、Region）的 Scheduler。退役墓碑清扫和原始请求到期清理分别在成功推进或确认无待处理项时，由目录角色更新同一存储范围的数据库心跳，每项任务每个 Scheduler 实例最多每分钟尝试写入一次。相关 S3 请求和数据库事务各有 10 秒截止时间。租户级失败记入带 Tenant ID 的日志并留待重试，不阻止其他租户的成功进度续约；心跳不证明每个租户的积压都已清完。
 - 启用开关的 Worker 在开始消费前以及每 30 秒检查心跳。两项心跳均在 5 分钟内才采集；缺失、过期或无法读取时暂停原始请求采集，不影响模型调用和 Run 消费，恢复后自动重新采集。检查 Worker 的「模型原始请求诊断已启用」日志；Scheduler 的启动日志只代表任务已调度，不代表已有有效心跳。
@@ -236,7 +236,7 @@ corepack pnpm config:check:production
 
 E2B 和腾讯云 AGS 的 ResourceFS 快照依赖模板提供 Python 3，以及 Linux 对同一文件系统目录的原子交换。使用仓库提供的沙箱镜像可满足模板依赖。刷新失败时 Worker 退役该实例并按工作区恢复规则重新准备。沙箱准备耗时包含现有正文核对、新增内容传输和只读视图切换。
 
-Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
+Admin Control API、Worker 和 Scheduler 必须使用同一个稳定的 `MODEL_CREDENTIAL_ENCRYPTION_KEY`。该根密钥同时保护轨迹正文及模型、记忆和沙箱凭据，需要备份；Scheduler 不应接收主模型调用密钥作为替代。未配置加密根的 Scheduler 在需要读取加密沙箱配置时失败关闭。历史环境配置继续用于尚未托管的实例；从新建池移除供应商不应删除其历史连接配置。
 
 ## 腾讯云 AGS
 

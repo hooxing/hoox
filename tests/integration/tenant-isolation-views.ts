@@ -77,6 +77,7 @@ const readers = {
     "admin_run_screening_negative_feedback",
     "admin_run_screening_pending",
     "admin_run_screening_terminal_runs",
+    "admin_run_trajectory_content",
     "admin_run_trajectory_directory",
     "admin_runtime_statistics",
     "admin_user_app_run_origins",

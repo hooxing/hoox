@@ -144,6 +144,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [116, "run_model_call_failures"],
   // 默认值列与只读视图的授权写在迁移 SQL 内。
   [117, "registration_default"],
+  [118, "run_trajectory_inline"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

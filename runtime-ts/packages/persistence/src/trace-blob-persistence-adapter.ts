@@ -48,7 +48,7 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
     },
   ): Promise<TraceBlobPersistenceResult> {
     if (input.signal?.aborted) return { outcome: "unknown" };
-    const operationId = normalizeOperationId(input.idempotencyKey);
+    const operationId = traceBlobOperationId(input.idempotencyKey);
     const scope = { tenantId: input.tenantId };
     const uploadId = `trace-${operationId}`;
     try {
@@ -89,7 +89,8 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
       try {
         const inserted = await this.repository.createTraceCommit(initial);
         if (inserted !== undefined) return inserted;
-      } catch {
+      } catch (error) {
+        if (permanentTraceFailure(error)) throw error;
         // 提交结果未知或并发登记时，只按原键读回，不能直接用本地初值发起上传。
       }
     } else {
@@ -97,7 +98,8 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
       if (existing !== undefined) return existing;
       try {
         await this.repository.create(initial);
-      } catch {
+      } catch (error) {
+        if (permanentTraceFailure(error)) throw error;
         // 旧端口也必须以数据库中的快照为准。
       }
     }
@@ -217,7 +219,8 @@ export class DurableTraceBlobPersistenceAdapter implements TraceBlobPersistenceP
               referenceId: reference.referenceId,
             }),
           );
-        } catch {
+        } catch (error) {
+          if (permanentTraceFailure(error)) throw error;
           return await this.cas(
             snapshot,
             transitionBlobCommit(snapshot, { type: "reference_commit_result_unknown" }),
@@ -457,16 +460,47 @@ function completed(snapshot: BlobCommitSnapshot): TraceBlobPersistenceResult {
   };
 }
 
-function normalizeOperationId(value: string): string {
+export function traceBlobOperationId(value: string): string {
   return `trace-${createHash("sha256").update(value, "utf8").digest("hex")}`;
 }
 
-function mapTraceFailure(error: unknown): TraceBlobPersistenceResult {
-  if (error instanceof BlobStoreError) {
-    if (error.code === "BLOB_IDEMPOTENCY_CONFLICT" || error.code === "BLOB_PRECONDITION_FAILED")
+function permanentTraceFailure(error: unknown): TraceBlobPersistenceResult | undefined {
+  // 仅向上游传递永久拒绝标记，禁止把数据库或对象存储的原始异常带出端口。
+  let reason = error;
+  for (let depth = 0; depth < 6 && typeof reason === "object" && reason !== null; depth++) {
+    const { code, name, $metadata, cause } = reason as {
+      code?: string;
+      name?: string;
+      $metadata?: { httpStatusCode?: number };
+      cause?: unknown;
+    };
+    if (
+      code === "42501" ||
+      (typeof code === "string" && code.startsWith("28")) ||
+      code === "TENANT_SCOPE_MISMATCH" ||
+      name === "AccessDenied" ||
+      code === "AccessDenied" ||
+      $metadata?.httpStatusCode === 401 ||
+      $metadata?.httpStatusCode === 403
+    )
+      return { outcome: "unavailable", retryable: false };
+    if (
+      code === "CONFLICT" ||
+      code === "BLOB_INTEGRITY_MISMATCH" ||
+      code === "BLOB_IDEMPOTENCY_CONFLICT" ||
+      code === "BLOB_PRECONDITION_FAILED"
+    )
       return { outcome: "conflict" };
-    if (error.code === "BLOB_RESULT_UNKNOWN") return { outcome: "unknown" };
+    reason = cause;
   }
+  return undefined;
+}
+
+function mapTraceFailure(error: unknown): TraceBlobPersistenceResult {
+  const permanent = permanentTraceFailure(error);
+  if (permanent) return permanent;
+  if (error instanceof BlobStoreError && error.code === "BLOB_RESULT_UNKNOWN")
+    return { outcome: "unknown" };
   return { outcome: "unavailable" };
 }
 

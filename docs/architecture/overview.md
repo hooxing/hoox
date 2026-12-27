@@ -25,9 +25,20 @@ flowchart TB
     Admin --> Object
 ```
 
-PostgreSQL 是业务状态事实源；S3 兼容存储保存 Blob 与逻辑运行轨迹；Sandbox Provider（E2B、CubeSandbox、腾讯云 AGS）提供隔离执行环境；模型 Provider 原生支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种推理协议（混合协议厂商支持模型级覆盖）。外部系统的成功响应不会自动成为业务事实，必须经事务、幂等键、租约与恢复协议收敛。
+PostgreSQL 是业务状态事实源；S3 兼容存储保存 Blob（含大型运行轨迹事件）；Sandbox Provider（E2B、CubeSandbox、腾讯云 AGS）提供隔离执行环境；模型 Provider 原生支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种推理协议（混合协议厂商支持模型级覆盖）。外部系统的成功响应不会自动成为业务事实，必须经事务、幂等键、租约与恢复协议收敛。
 
-逻辑运行轨迹在独立的有界队列中异步记录。写入缺口可通过诊断序号定位，业务状态与评测使用 PostgreSQL 的持久事件。[轨迹配置](../reference/configuration.md#对象存储)
+逻辑运行轨迹在独立的有界队列中异步记录。脱敏事件序列化为 UTF-8 JSON 后，单条原文不超过 64 KiB 时，应用加密正文，与索引在同一 PostgreSQL 事务提交。原文达到 2 KiB 时，应用先尝试 Zstandard 级别 1 压缩，仅在变小时使用压缩结果。格式标记参与 AES-256-GCM 认证，读取端认证通过后才解压，输出上限为索引登记的原文大小，最大 64 KiB。长度与 SHA-256 均按原文核对。更大的事件和已有对象记录沿用 trace Blob 的受审计读取和回收协议。业务状态与评测使用 PostgreSQL 的持久事件。
+
+正文表强制执行 RLS。Runtime 只能插入当前租户的正文，Admin Control 只能通过受限视图读取，读取事务须先登记同一管理员、租户、Run 和 Attempt 的审计。**加密正文会进入数据库备份、WAL 和副本**，须限制这些副本及恢复环境的访问，并保留对应的加密根密钥。在线数据过期不会清除已有备份。
+
+估算在线轨迹空间时，索引表及其索引在合成样本中约占每条 1.1 KiB。另计实际保存的正文载荷、每条 29 字节的加密封装，以及正文表的行、主键和 TOAST 开销。下表按 PostgreSQL 表和索引的实际分配空间折算，未计 WAL、备份、副本和长期膨胀。
+
+| 合成场景 | 索引表 | 正文表（含主键） | 每次运行合计 |
+| --- | ---: | ---: | ---: |
+| 短对话，14 条 | 约 16 KiB | 约 11 KiB | 约 27 KiB |
+| 多工具，234 条，原文约 1 MB，压缩后载荷约 268 KiB | 约 260 KiB | 约 420 KiB | 约 680 KiB |
+
+实际用量随事件数量、内容可压缩性和保留天数变化。[轨迹配置](../reference/configuration.md#对象存储)
 
 ## 核心领域关系
 

@@ -60,7 +60,7 @@ import {
   PgBlobLifecycleRepository,
   RUNTIME_BLOB_OBJECT_PREFIX,
 } from "@hoox/persistence/blob";
-import { PgRunTrajectoryStore } from "@hoox/persistence/trajectory";
+import { PgRunTrajectoryStore, RunTrajectoryCipher } from "@hoox/persistence/trajectory";
 import { createPostgresPool, probePostgres, WebhookSecretCipher } from "@hoox/persistence/postgres";
 import {
   loadProductionTlsCredentials,
@@ -227,7 +227,9 @@ async function assembleRealService(
       },
       new PgBlobLifecycleRepository(controlPool, { objectPrefix: RUNTIME_BLOB_OBJECT_PREFIX }),
     );
-    const trajectoryStore = new PgRunTrajectoryStore(controlPool, trajectoryBlobs, undefined, 30);
+    const trajectoryStore = new PgRunTrajectoryStore(controlPool, trajectoryBlobs, undefined, {
+      cipher: new RunTrajectoryCipher(configuration.providerSecrets.modelCredentialEncryptionKey),
+    });
     const controlPostgresProbe = () => probePostgres(controlPool, input.expectedRole);
     const skillPostgresProbe = () => probePostgres(skillPublisherPool, input.expectedPublisherRole);
     const objectStorageProbe = () => probeS3StableSkillPublisher(activePublisher);

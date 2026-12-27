@@ -19,7 +19,7 @@ export type TraceBlobPersistenceResult =
       readonly referenceId: string;
       readonly blob: StableTraceBlobIdentity;
     }
-  | { readonly outcome: "conflict" | "unavailable" | "unknown" };
+  | { readonly outcome: "conflict" | "unavailable" | "unknown"; readonly retryable?: false };
 
 /** 不可伪造的 stable identity 必须同时绑定租户、用途、incarnation 与物理键。 */
 export interface StableTraceBlobIdentity {

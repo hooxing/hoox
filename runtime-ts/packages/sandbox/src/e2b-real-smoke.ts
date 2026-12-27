@@ -1,24 +1,36 @@
 import { AliyunSandboxGateway, E2BSandboxGateway, TencentAgsSandboxGateway } from "./index.js";
-import { aliyunSmokeConfigFromEnv, e2bConfigFromEnv, tencentAgsSmokeConfigFromEnv } from "./smoke-env.js";
+import {
+  aliyunSmokeConfigFromEnv,
+  e2bConfigFromEnv,
+  tencentAgsSmokeConfigFromEnv,
+} from "./smoke-env.js";
 
 const ags = process.argv.includes("--tencent-ags");
 const aliyun = process.argv.includes("--aliyun");
-const configuration = aliyun ? aliyunSmokeConfigFromEnv(process.env) : ags
-  ? tencentAgsSmokeConfigFromEnv(process.env)
-  : e2bConfigFromEnv(process.env);
+const configuration = aliyun
+  ? aliyunSmokeConfigFromEnv(process.env)
+  : ags
+    ? tencentAgsSmokeConfigFromEnv(process.env)
+    : e2bConfigFromEnv(process.env);
 const options = {
   apiKey: configuration.apiKey,
   ...(configuration.domain === undefined ? {} : { domain: configuration.domain }),
   defaultOperationTimeoutMs: 90_000,
 };
-const gateway = aliyun ? new AliyunSandboxGateway({ ...options, domain: configuration.domain as string, maxCreateTtlSeconds: 300 }) : ags
-  ? new TencentAgsSandboxGateway({ ...options, domain: configuration.domain as string })
-  : new E2BSandboxGateway(options);
+const gateway = aliyun
+  ? new AliyunSandboxGateway({
+      ...options,
+      domain: configuration.domain as string,
+      maxCreateTtlSeconds: 300,
+    })
+  : ags
+    ? new TencentAgsSandboxGateway({ ...options, domain: configuration.domain as string })
+    : new E2BSandboxGateway(options);
 
 const sandbox = await gateway.create({
   templateId: configuration.templateId,
   ttlSeconds: 300,
-  ...(aliyun ? {lifecycle: {onTimeout: "pause" as const, autoResume: true}} : {}),
+  ...(aliyun ? { lifecycle: { onTimeout: "pause" as const, autoResume: true } } : {}),
 });
 try {
   const command = await sandbox.command("printf 'e2b-command-ok'");

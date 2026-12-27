@@ -82,30 +82,59 @@ function element<T extends Element>(container: Element, selector: string): T {
 }
 beforeEach(() => Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }));
 describe("后台沙箱配置界面", () => {
-  it("阿里云从地域生成域名，切换地域清空密钥，保存时不能复用其他账号凭据",async()=>{
-    const {data,api}=fixture();
-    data.profiles.push({revision:1,createdAt:"2026-09-10T00:00:00.000Z",probeStatus:"healthy",configuration:{
-      providerKey:"aliyun",displayName:"阿里云",endpoint:"cn-beijing.sandbox.aliyuncs.com",credentialConfigured:true,policy
-    }});
-    const {container,close}=await mount(api);
-    const select=element<HTMLSelectElement>(container,'select[aria-label="编辑供应商"]');
-    act(()=>{select.value="aliyun";select.dispatchEvent(new Event("change",{bubbles:true}));});
-    const endpoint=element<HTMLSelectElement>(container,'select[name="endpoint"]');
-    const key=element<HTMLInputElement>(container,'input[name="apiKey"]');
+  it("阿里云从地域生成域名，切换地域清空密钥，保存时不能复用其他账号凭据", async () => {
+    const { data, api } = fixture();
+    data.profiles.push({
+      revision: 1,
+      createdAt: "2026-09-10T00:00:00.000Z",
+      probeStatus: "healthy",
+      configuration: {
+        providerKey: "aliyun",
+        displayName: "阿里云",
+        endpoint: "cn-beijing.sandbox.aliyuncs.com",
+        credentialConfigured: true,
+        policy,
+      },
+    });
+    const { container, close } = await mount(api);
+    const select = element<HTMLSelectElement>(container, 'select[aria-label="编辑供应商"]');
+    act(() => {
+      select.value = "aliyun";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const endpoint = element<HTMLSelectElement>(container, 'select[name="endpoint"]');
+    const key = element<HTMLInputElement>(container, 'input[name="apiKey"]');
     expect(endpoint.options).toHaveLength(14);
     expect(endpoint.value).toBe("cn-beijing.sandbox.aliyuncs.com");
     expect(key.required).toBe(true);
-    key.value="test-only";
-    act(()=>{endpoint.value="cn-shanghai.sandbox.aliyuncs.com";endpoint.dispatchEvent(new Event("change",{bubbles:true}));});
+    expect(key.placeholder).toContain("重新填写");
+    key.value = "test-only";
+    act(() => {
+      endpoint.value = "cn-shanghai.sandbox.aliyuncs.com";
+      endpoint.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     expect(key.value).toBe("");
-    key.value="new-placeholder";
-    const ttl=element<HTMLInputElement>(container,'input[name="sessionTtlSeconds"]');
-    ttl.value="299";
+    key.value = "new-placeholder";
+    const ttl = element<HTMLInputElement>(container, 'input[name="sessionTtlSeconds"]');
+    ttl.value = "299";
     expect(ttl.checkValidity()).toBe(false);
-    ttl.value="300";
-    await act(async()=>element<HTMLButtonElement>(container,'button[type="submit"]').click());
-    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).toMatchObject({configuration:{providerKey:"aliyun",endpoint:endpoint.value},apiKey:"new-placeholder"});
-    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).not.toHaveProperty("reuseCredentialFromRevision");
+    // 即使绕过原生校验直接触发提交，客户端也会给出明确提示并阻止发送请求。
+    await act(async () => {
+      element<HTMLFormElement>(container, "form").dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(api.saveSandboxProfile).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("300");
+    ttl.value = "300";
+    await act(async () => element<HTMLButtonElement>(container, 'button[type="submit"]').click());
+    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).toMatchObject({
+      configuration: { providerKey: "aliyun", endpoint: endpoint.value },
+      apiKey: "new-placeholder",
+    });
+    expect(api.saveSandboxProfile.mock.calls[0]?.[0]).not.toHaveProperty(
+      "reuseCredentialFromRevision",
+    );
     close();
   });
   it("多供应商模式提交所选供应商、版本和权重", async () => {

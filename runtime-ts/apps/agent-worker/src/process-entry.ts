@@ -645,7 +645,9 @@ export function parseWorkerProcessEnvironment(
           ? {}
           : { browserTemplateId: parsed.values.ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID }),
         sessionTtlSeconds: parsed.values.ALIYUN_SANDBOX_SESSION_TTL_SECONDS ?? 3_600,
-        domain: aliyunSandboxDomain(requireOptionalEnvironment(parsed.values.ALIYUN_SANDBOX_REGION, "ALIYUN_SANDBOX_REGION")),
+        domain: aliyunSandboxDomain(
+          requireOptionalEnvironment(parsed.values.ALIYUN_SANDBOX_REGION, "ALIYUN_SANDBOX_REGION"),
+        ),
       })
     : undefined;
   const proxyScheme = parsed.values.CUBESANDBOX_PROXY_SCHEME;

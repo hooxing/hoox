@@ -6,7 +6,7 @@ Hoox 当前版本为 **`v0.1.8`**，处于 `0.x` 活跃开发阶段。本页说�
 
 - **[运行配置迁移](reference/configuration.md#运行配置迁移)**：平台管理员可加密导出当前生效的全局运行配置，预览变更后一次导入。
 - **Agent 构建与版本管理**：在 Agent 详情的「配置」编辑指令与 Harness Prompt、绑定模型与 Skill。在「发布与交付」发布版本、绑定用户端或查看 API 接入指引。Revision 快照不可变，发布不影响在途 Run。可撤销版本、显式恢复 Agent。支持 YAML 导入导出及 [`hoox` CLI](reference/cli.md)。
-- **工具与云端沙箱**：在「平台管理 → 工具与 Skill」支持注册、验证、发布和撤销远程 MCP（Streamable HTTP）与 HTTP 工具（`GET`/`POST`/`PUT`/`PATCH`，网页只写密钥、写入确认试用、按版本接入 Agent；支持 Bearer、固定请求头与 Hoox HMAC v1 签名）。支持 **E2B、CubeSandbox、腾讯云 AGS** 三种沙箱供应商及后台单供应商/按权重分配；支持原生工具调用与实验性 QuickJS WASM 程序化编排（PTC）。
+- **工具与云端沙箱**：在「平台管理 → 工具与 Skill」支持注册、验证、发布和撤销远程 MCP（Streamable HTTP）与 HTTP 工具（`GET`/`POST`/`PUT`/`PATCH`，网页只写密钥、写入确认试用、按版本接入 Agent；支持 Bearer、固定请求头与 Hoox HMAC v1 签名）。支持 **E2B、CubeSandbox、腾讯云 AGS、阿里云 Agent Sandbox** 四种沙箱供应商及后台单供应商/按权重分配；支持原生工具调用与实验性 QuickJS WASM 程序化编排（PTC）。
 - **验证与观测**：在 Agent 详情的「验证」试跑或评测版本，结果不阻断发布。试跑可模拟外部工具和客户端工具，评测使用真实工具。「评测集」支持跨 Agent 复用、规则和工具参数断言、真实对话导入（含受保护附件副本与审计）、评审模型打分和多版本对比。后台提供指标、成本、反馈与运行轨迹，Worker 可通过 OTLP/HTTP 导出 OpenTelemetry 数据。
 - **自带白标工作台**：支持单 Agent 绑定与启停、[白标品牌定制](reference/branding.md)（产品名、位图 Logo、主色、页脚与 `artifacts` 模块隐藏）、后台五项用户端功能开关（个性化、云盘、定时任务、技能中心、团队，默认开启可逐项关闭）；支持个人/团队双空间、对话派生团队分支、邀请链接（7 天有效）与邮件邀请；内嵌 Better Auth 登录与自定义 OIDC/OAuth 2.0 身份源，后台与用户端会话分离。
 - **产品集成面**：[公开 API v1](reference/public-api.md)（API Key 作用域、`Hoox-End-User` 终端用户映射、SSE 续连、客户端工具回传、文件上传与 Artifact 交付）、无依赖 [TypeScript SDK](reference/sdk-typescript.md)（含 `@hooxing/sdk/verify` 接收方验签）、React/原生[可嵌入聊天组件 `@hooxing/chat-ui`](reference/chat-embed.md) 与签名 [Webhook](reference/webhooks.md)。

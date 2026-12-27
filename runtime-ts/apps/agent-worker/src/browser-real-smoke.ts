@@ -48,14 +48,23 @@ if (!useAliyun && !useE2B && !useTencentAgs && process.env.REAL_PI_BROWSER_SMOKE
   );
 }
 
-const providerName = useAliyun ? "Alibaba Cloud Agent Sandbox" : useTencentAgs ? "Tencent AGS" : useE2B ? "E2B" : "CubeSandbox";
+const providerName = useAliyun
+  ? "Alibaba Cloud Agent Sandbox"
+  : useTencentAgs
+    ? "Tencent AGS"
+    : useE2B
+      ? "E2B"
+      : "CubeSandbox";
 let gateway: SandboxGateway;
 let templateId: string;
 
 if (useAliyun) {
   const config = aliyunSmokeConfigFromEnv(process.env);
   const chosen = config.browserTemplateId ?? (allowDefaultTemplate ? config.templateId : undefined);
-  assert(chosen !== undefined, "缺少 ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID（如需验证默认模板请加 --allow-default-template）");
+  assert(
+    chosen !== undefined,
+    "缺少 ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID（如需验证默认模板请加 --allow-default-template）",
+  );
   gateway = new AliyunSandboxGateway({ ...config, defaultOperationTimeoutMs: 90_000 });
   templateId = chosen;
 } else if (useTencentAgs) {
@@ -382,7 +391,10 @@ function lastToolResultContainsImage(
   return result.content.some((block) => block.type === "image" && block.mimeType === mimeType);
 }
 
-function lastExecCommandStdoutContains(context: Context, expected: string | ((stdout: string) => boolean)): boolean {
+function lastExecCommandStdoutContains(
+  context: Context,
+  expected: string | ((stdout: string) => boolean),
+): boolean {
   const result = context.messages.at(-1);
   if (result?.role !== "toolResult" || result.toolName !== "exec_command" || result.isError) {
     return false;

@@ -59,6 +59,38 @@ class FakeResolver implements SandboxCleanupResolver {
 }
 
 describe("Sandbox Cleanup Consumer 崩溃窗口", () => {
+  it("阿里云托管清理按创建时绑定的地域与版本执行，不串用当前路由或其他供应商", async () => {
+    const kill = vi.fn(async () => undefined);
+    const connect = vi.fn(async () => ({ kill }));
+    const registry = vi.fn(async () => ({
+      gateway: { connect } as never,
+      timeoutMs: 45_000,
+    }));
+    const requireProvider = vi.fn(() => {
+      throw new Error("不应回退到部署默认供应商");
+    });
+    const resolver = new SandboxCleanupRouterResolver({ require: requireProvider }, 90_000, {
+      registry,
+    });
+    const aliyunClaim = {
+      ...claim,
+      providerKey: "aliyun" as const,
+      providerSandboxId: "aliyun-beijing-1",
+      disposition: "close" as const,
+    };
+    await expect(resolver.settle(aliyunClaim)).resolves.toBe("settled");
+    expect(registry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "tenant-a",
+        registryId: "registry-a",
+        providerKey: "aliyun",
+      }),
+    );
+    expect(connect).toHaveBeenCalledWith("aliyun-beijing-1", { timeoutMs: 45_000 });
+    expect(kill).toHaveBeenCalledWith({ timeoutMs: 45_000, ignoreNotFound: true });
+    expect(requireProvider).not.toHaveBeenCalled();
+  });
+
   it("AGS 清理按持久身份恢复，未启用时保持 unknown", async () => {
     const kill = vi.fn(async () => undefined);
     const requireProvider = vi.fn((key: string) => {

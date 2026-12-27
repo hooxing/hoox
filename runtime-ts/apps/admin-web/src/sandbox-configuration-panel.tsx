@@ -1,6 +1,10 @@
 import { AliyunOutlined } from "@ant-design/icons";
-import { ALIYUN_SANDBOX_REGIONS, ALIYUN_SANDBOX_MIN_TTL_SECONDS, aliyunSandboxDomain } from "@hoox/domain/aliyun-sandbox";
-import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
+import {
+  ALIYUN_SANDBOX_REGIONS,
+  ALIYUN_SANDBOX_MIN_TTL_SECONDS,
+  aliyunSandboxDomain,
+} from "@hoox/domain/aliyun-sandbox";
+import { adminNotice, apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
 import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   PublishSandboxRoutingRequest,
@@ -110,7 +114,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
   const [targets, setTargets] = useState<Target[]>([]);
   const [mode, setMode] = useState<"single" | "weighted">("single");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useAdminNotice("");
   const [error, setError] = useAdminNotice("");
   const [browserTemplateEdits, setBrowserTemplateEdits] = useState<
     Readonly<Record<string, string>>
@@ -156,7 +160,10 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
   const setBrowserTemplateDraft = (nextValue: string) =>
     setBrowserTemplateEdits((previous) => ({ ...previous, [profileFormKey]: nextValue }));
   const browserTemplateLooksDocOnly = looksLikeDocOnlyTemplate(browserTemplateDraft);
-  const perform = async (operation: () => Promise<string>, preserveRouting = false) => {
+  const perform = async (
+    operation: () => Promise<Parameters<typeof setMessage>[0]>,
+    preserveRouting = false,
+  ) => {
     setBusy(true);
     setError("");
     setMessage("");
@@ -206,6 +213,15 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
       pausedRetentionSeconds: Number(form.get("pausedRetentionSeconds")),
       idleAction: text("idleAction") === "kill" ? ("kill" as const) : ("pause" as const),
     };
+    if (
+      isAliyun &&
+      (!Number.isSafeInteger(policy.sessionTtlSeconds) ||
+        policy.sessionTtlSeconds < ALIYUN_SANDBOX_MIN_TTL_SECONDS)
+    ) {
+      setMessage("");
+      setError(adminNotice("aliyunMinTtlError"));
+      return;
+    }
     const input: SaveSandboxProfileRequest = {
       expectedGeneration: data.generation,
       configuration: {
@@ -231,7 +247,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
     };
     void perform(async () => {
       await api.saveSandboxProfile(input);
-      return browserTemplateId ? t("configSavedWithBrowser") : t("configSaved");
+      return adminNotice(browserTemplateId ? "configSavedWithBrowser" : "configSaved");
     });
   };
   const targetHealthy = (target: Target) =>
@@ -253,7 +269,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
             type="button"
             className="quiet-button"
             disabled={busy}
-            onClick={() => void perform(async () => t("configRefreshed"))}
+            onClick={() => void perform(async () => adminNotice("configRefreshed"))}
           >
             {t("refresh")}
           </button>
@@ -277,7 +293,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   expectedGeneration: data.generation,
                   configuration: { mode, targets },
                 });
-                return t("distributionApplied");
+                return adminNotice("distributionApplied");
               });
             }}
           >
@@ -360,7 +376,15 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                             />
                           </td>
                           <td>
-                            <strong>{provider.key === "aliyun" && <AliyunOutlined aria-hidden="true" />} {provider.label}</strong>
+                            <strong className="sandbox-provider-label">
+                              {provider.key === "aliyun" && (
+                                <AliyunOutlined
+                                  className="sandbox-provider-icon"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{provider.label}</span>
+                            </strong>
                             <small className="sandbox-browser-sub">
                               {selected?.configuration.policy.templateId}
                             </small>
@@ -438,15 +462,18 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                         if (result.browserProbe?.ready) {
                                           const memoryText =
                                             result.browserProbe.memoryMb !== undefined
-                                              ? t("liveMemorySuffix", result.browserProbe.memoryMb)
+                                              ? adminNotice(
+                                                  "liveMemorySuffix",
+                                                  result.browserProbe.memoryMb,
+                                                )
                                               : "";
-                                          return t(
+                                          return adminNotice(
                                             "connectionTestPassed",
                                             memoryText,
                                             (result.durationMs / 1000).toFixed(1),
                                           );
                                         }
-                                        return t(
+                                        return adminNotice(
                                           "connectionTestPassedSec",
                                           (result.durationMs / 1000).toFixed(1),
                                         );
@@ -456,7 +483,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                         "BROWSER_MEMORY_INSUFFICIENT"
                                       ) {
                                         const measured = result.browserProbe.memoryMb ?? 0;
-                                        return t(
+                                        return adminNotice(
                                           "browserMemoryCheckError",
                                           measured,
                                           MIN_BROWSER_MEMORY_MB,
@@ -466,9 +493,13 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                                         result.browserProbe?.failureCode ===
                                         "BROWSER_RUNTIME_UNAVAILABLE"
                                       ) {
-                                        return t("browserCheckMissing");
+                                        return adminNotice("browserCheckMissing");
                                       }
-                                      return provider.key === "aliyun" ? t("aliyunProbeError") : t("connectionTestError");
+                                      return adminNotice(
+                                        provider.key === "aliyun"
+                                          ? "aliyunProbeError"
+                                          : "connectionTestError",
+                                      );
                                     }, true)
                                   }
                                 >
@@ -523,31 +554,41 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                     {isAliyun ? (
                       <label>
                         {t("aliyunRegion")}
-                        <select name="endpoint" required defaultValue={configured?.endpoint ?? ""}
+                        <select
+                          name="endpoint"
+                          required
+                          defaultValue={configured?.endpoint ?? ""}
                           onChange={() => {
                             const key = formRef.current?.elements.namedItem("apiKey");
                             if (key instanceof HTMLInputElement) key.value = "";
-                          }}>
-                          <option value="" disabled>{t("chooseAliyunRegion")}</option>
+                          }}
+                        >
+                          <option value="" disabled>
+                            {t("chooseAliyunRegion")}
+                          </option>
                           {ALIYUN_SANDBOX_REGIONS.map((region) => (
-                            <option key={region} value={aliyunSandboxDomain(region)}>{t(`aliyunRegion.${region}`)} ({region})</option>
+                            <option key={region} value={aliyunSandboxDomain(region)}>
+                              {t(`aliyunRegion.${region}`)} ({region})
+                            </option>
                           ))}
                         </select>
                       </label>
-                    ) : <label>
-                      {providerKey === "cube" ? t("serviceUrl") : t("serviceDomain")}
-                      <input
-                        name="endpoint"
-                        required
-                        maxLength={2048}
-                        defaultValue={configured?.endpoint ?? ""}
-                        placeholder={
-                          providerKey === "cube"
-                            ? "https://sandbox.example.test"
-                            : "sandbox.example.test"
-                        }
-                      />
-                    </label>}
+                    ) : (
+                      <label>
+                        {providerKey === "cube" ? t("serviceUrl") : t("serviceDomain")}
+                        <input
+                          name="endpoint"
+                          required
+                          maxLength={2048}
+                          defaultValue={configured?.endpoint ?? ""}
+                          placeholder={
+                            providerKey === "cube"
+                              ? "https://sandbox.example.test"
+                              : "sandbox.example.test"
+                          }
+                        />
+                      </label>
+                    )}
                     <label>
                       API Key
                       <input
@@ -557,7 +598,9 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         placeholder={
                           canReuseKey
                             ? t("configuredLeaveBlankKeep")
-                            : t("enterProviderKey")
+                            : isAliyun && configured?.credentialConfigured
+                              ? t("reenterAliyunApiKey")
+                              : t("enterProviderKey")
                         }
                         required={providerKey !== "cube" && !canReuseKey}
                       />
@@ -578,7 +621,11 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                         <input
                           name={name}
                           type="number"
-                          min={isAliyun && name === "sessionTtlSeconds" ? ALIYUN_SANDBOX_MIN_TTL_SECONDS : min}
+                          min={
+                            isAliyun && name === "sessionTtlSeconds"
+                              ? ALIYUN_SANDBOX_MIN_TTL_SECONDS
+                              : min
+                          }
                           max={max}
                           required
                           defaultValue={configured?.policy[name] ?? fallback}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aliyunSmokeConfigFromEnv,
   cubeSmokeConfigFromEnv,
   e2bConfigFromEnv,
   tencentAgsSmokeConfigFromEnv,
@@ -67,6 +68,38 @@ describe("CubeSandbox 冒烟环境读取", () => {
         CUBESANDBOX_TEMPLATE_ID: "template-test",
       }),
     ).toMatchObject({ proxyNodeIp: "127.0.0.1", proxyScheme: "http" });
+  });
+});
+
+describe("阿里云 Agent Sandbox 冒烟环境读取", () => {
+  it("从地域推导域名，不回退到 E2B 凭据，拒绝不支持的地域", () => {
+    expect(() =>
+      aliyunSmokeConfigFromEnv({
+        E2B_API_KEY: "e2b-secret",
+        ALIYUN_SANDBOX_REGION: "cn-beijing",
+        ALIYUN_SANDBOX_TEMPLATE_ID: "base",
+      }),
+    ).toThrow("ALIYUN_SANDBOX_API_KEY");
+    expect(() =>
+      aliyunSmokeConfigFromEnv({
+        ALIYUN_SANDBOX_API_KEY: "test-aliyun",
+        ALIYUN_SANDBOX_REGION: "cn-qingdao",
+        ALIYUN_SANDBOX_TEMPLATE_ID: "base",
+      }),
+    ).toThrow("地域");
+    expect(
+      aliyunSmokeConfigFromEnv({
+        ALIYUN_SANDBOX_API_KEY: " test-aliyun ",
+        ALIYUN_SANDBOX_REGION: " cn-beijing ",
+        ALIYUN_SANDBOX_TEMPLATE_ID: " base ",
+        ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID: " browser ",
+      }),
+    ).toEqual({
+      apiKey: "test-aliyun",
+      domain: "cn-beijing.sandbox.aliyuncs.com",
+      templateId: "base",
+      browserTemplateId: "browser",
+    });
   });
 });
 

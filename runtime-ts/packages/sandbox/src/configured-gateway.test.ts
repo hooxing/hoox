@@ -21,6 +21,7 @@ const fixture = vi.hoisted(() => {
   });
   return { handle, gateway, factory };
 });
+vi.mock("./aliyun-gateway.js", () => ({ AliyunSandboxGateway: fixture.factory }));
 vi.mock("./cube-gateway.js", () => ({ CubeSandboxGateway: fixture.factory }));
 vi.mock("./e2b-gateway.js", () => ({ E2BSandboxGateway: fixture.factory }));
 vi.mock("./tencent-ags-gateway.js", () => ({ TencentAgsSandboxGateway: fixture.factory }));
@@ -195,5 +196,32 @@ describe("托管沙箱连接与探测", () => {
       browserMemoryMb: 4096,
     } satisfies Partial<SandboxProbeError>);
     expect(fixture.handle.kill).toHaveBeenCalledTimes(1);
+  });
+  it("阿里云探活带自动暂停与自动恢复并校验 300 秒下限", async () => {
+    await probeConfiguredSandbox({
+      ...input,
+      providerKey: "aliyun",
+      endpoint: "cn-beijing.sandbox.aliyuncs.com",
+    });
+    expect(fixture.gateway.create).toHaveBeenCalledWith(
+      {
+        templateId: "test-template",
+        ttlSeconds: 300,
+        lifecycle: { onTimeout: "pause", autoResume: true },
+      },
+      { timeoutMs: 90000 },
+    );
+    expect(fixture.handle.pause).toHaveBeenCalledOnce();
+    expect(fixture.gateway.connect).toHaveBeenCalledWith("probe-sandbox", { timeoutMs: 90000 });
+    expect(fixture.handle.kill).toHaveBeenCalledOnce();
+    expect(fixture.gateway.inspect).toHaveBeenCalledOnce();
+    await expect(
+      probeConfiguredSandbox({
+        ...input,
+        providerKey: "aliyun",
+        endpoint: "cn-beijing.sandbox.aliyuncs.com",
+        sessionTtlSeconds: 299,
+      }),
+    ).rejects.toThrow("300");
   });
 });

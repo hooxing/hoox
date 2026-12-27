@@ -360,7 +360,9 @@ export function parseSchedulerProcessEnvironment(
           parsed.values.ALIYUN_SANDBOX_API_KEY,
           "ALIYUN_SANDBOX_API_KEY",
         ),
-        domain: aliyunSandboxDomain(requireOptionalEnvironment(parsed.values.ALIYUN_SANDBOX_REGION, "ALIYUN_SANDBOX_REGION")),
+        domain: aliyunSandboxDomain(
+          requireOptionalEnvironment(parsed.values.ALIYUN_SANDBOX_REGION, "ALIYUN_SANDBOX_REGION"),
+        ),
       })
     : undefined;
   const configuredProxyScheme = parsed.values.CUBESANDBOX_PROXY_SCHEME;

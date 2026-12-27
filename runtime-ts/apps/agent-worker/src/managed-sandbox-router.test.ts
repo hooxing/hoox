@@ -35,7 +35,7 @@ const profile: ResolvedSandboxProfile = {
   },
 };
 
-function setup(profileOverride:ResolvedSandboxProfile = profile) {
+function setup(profileOverride: ResolvedSandboxProfile = profile) {
   const profile = profileOverride;
   const fallback = new CubeSandboxSessionRegistry(
     { apiUrl: "http://cube.example.test:8080" },
@@ -75,15 +75,33 @@ function setup(profileOverride:ResolvedSandboxProfile = profile) {
 }
 
 describe("托管沙箱 Worker 路由", () => {
-  it("阿里云托管 Run 与 Thread 均保留到期暂停和自动恢复",async()=>{
-    const aliyun:ResolvedSandboxProfile={...profile,configuration:{...profile.configuration,providerKey:"aliyun",endpoint:"cn-shanghai.sandbox.aliyuncs.com"}};
-    const {router,create,connect,resolver,factory}=setup(aliyun);
-    const input = {scope,signal:new AbortController().signal,requiresResourceFilesystem:false};
+  it("阿里云托管 Run 与 Thread 均保留到期暂停和自动恢复", async () => {
+    const aliyun: ResolvedSandboxProfile = {
+      ...profile,
+      configuration: {
+        ...profile.configuration,
+        providerKey: "aliyun",
+        endpoint: "cn-shanghai.sandbox.aliyuncs.com",
+      },
+    };
+    const { router, create, connect, resolver, factory } = setup(aliyun);
+    const input = {
+      scope,
+      signal: new AbortController().signal,
+      requiresResourceFilesystem: false,
+    };
     expect((await router.acquire(input)).outcome).toBe("ready");
-    expect((await router.create({...input,registryId:"test"})).outcome).toBe("ready");
-    expect(create.mock.calls.map(([request])=>request.lifecycle)).toEqual(Array(2).fill({onTimeout:"pause",autoResume:true}));
+    expect((await router.create({ ...input, registryId: "test" })).outcome).toBe("ready");
+    expect(create.mock.calls.map(([request]) => request.lifecycle)).toEqual(
+      Array(2).fill({ onTimeout: "pause", autoResume: true }),
+    );
     resolver.activeProfiles.mockResolvedValue([profile]);
-    await router.connect({...input,registryId:"test",providerKey:"aliyun",providerSandboxId:"managed-remote"});
+    await router.connect({
+      ...input,
+      registryId: "test",
+      providerKey: "aliyun",
+      providerSandboxId: "managed-remote",
+    });
     expect(connect).toHaveBeenCalledOnce();
     expect(factory).toHaveBeenLastCalledWith(aliyun);
   });

@@ -3107,8 +3107,12 @@ export const en = {
   aliyunRegion: "Region",
   chooseAliyunRegion: "Select the template region",
   aliyunTemplateId: "Template ID",
-  aliyunConfigurationHint: "Conversation sandboxes must run for at least 300 seconds. Re-enter the API key for the selected region and account each time you save.",
-  aliyunProbeError: "Connection test failed. Check the API key and confirm the template belongs to the selected region and account.",
+  reenterAliyunApiKey: "Re-enter the API key for the selected region and account",
+  aliyunConfigurationHint:
+    "Instance lifetime must be at least 300 seconds. Re-enter the API key for the selected region and account each time you save.",
+  aliyunMinTtlError: "Alibaba Cloud Agent Sandbox instance lifetime must be at least 300 seconds.",
+  aliyunProbeError:
+    "Connection test failed. Check the API key and confirm the template belongs to the selected region and account.",
   "aliyunRegion.cn-beijing": "Beijing",
   "aliyunRegion.cn-wulanchabu": "Ulanqab",
   "aliyunRegion.cn-zhongwei": "Zhongwei",

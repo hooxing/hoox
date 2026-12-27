@@ -23,6 +23,7 @@ export function parseSandboxProviderSelection(values: {
 }
 
 function parseSandboxProviderKey(value: string): SandboxProviderKey {
-  if (value === "cube" || value === "e2b" || value === "tencent-ags" || value === "aliyun") return value;
+  if (value === "cube" || value === "e2b" || value === "tencent-ags" || value === "aliyun")
+    return value;
   throw new TypeError("SANDBOX_DEFAULT_PROVIDER 只能是 cube、e2b、tencent-ags 或 aliyun");
 }

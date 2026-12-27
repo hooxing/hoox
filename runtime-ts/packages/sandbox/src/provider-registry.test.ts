@@ -24,7 +24,12 @@ describe("Sandbox Provider Registry", () => {
     const e2b = gateway("e2b");
     const ags = gateway("tencent-ags");
     const aliyun = gateway("aliyun");
-    const registry = new SandboxProviderRegistry("tencent-ags", [e2b, ags, aliyun, gateway("cube")]);
+    const registry = new SandboxProviderRegistry("tencent-ags", [
+      e2b,
+      ags,
+      aliyun,
+      gateway("cube"),
+    ]);
     expect(registry.require("aliyun")).toBe(aliyun);
     expect(registry.default()).toBe(ags);
     expect(registry.require("e2b")).toBe(e2b);

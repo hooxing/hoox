@@ -38,8 +38,12 @@ export function createManagedSandboxRegistry(
     domain: endpoint,
     defaultOperationTimeoutMs: policy.operationTimeoutMs,
   };
-  const Registry = providerKey === "e2b" ? E2BSandboxSessionRegistry
-    : providerKey === "aliyun" ? AliyunSandboxSessionRegistry : TencentAgsSandboxSessionRegistry;
+  const Registry =
+    providerKey === "e2b"
+      ? E2BSandboxSessionRegistry
+      : providerKey === "aliyun"
+        ? AliyunSandboxSessionRegistry
+        : TencentAgsSandboxSessionRegistry;
   return new Registry(
     options,
     policy.templateId,

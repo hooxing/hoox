@@ -524,7 +524,9 @@ export class ProviderSandboxSessionRegistry
             scope,
             sandbox,
             signal,
-            ...(this.gateway.providerKey === "e2b" || this.gateway.providerKey === "aliyun" ? { snapshotMode: "bounded" } : {}),
+            ...(this.gateway.providerKey === "e2b" || this.gateway.providerKey === "aliyun"
+              ? { snapshotMode: "bounded" }
+              : {}),
           }),
         );
       }
@@ -584,7 +586,9 @@ export class ProviderSandboxSessionRegistry
               sandbox,
               signal: input.signal,
               reuse: true,
-              ...(this.gateway.providerKey === "e2b" || this.gateway.providerKey === "aliyun" ? { snapshotMode: "bounded" } : {}),
+              ...(this.gateway.providerKey === "e2b" || this.gateway.providerKey === "aliyun"
+                ? { snapshotMode: "bounded" }
+                : {}),
             }),
           );
         } catch (error) {
@@ -791,7 +795,11 @@ export class AliyunSandboxSessionRegistry extends ProviderSandboxSessionRegistry
   ) {
     validateAliyunSandboxTtl(ttlSeconds);
     super(
-      new AliyunSandboxGateway({ ...options, maxCreateTtlSeconds: ttlSeconds }),
+      new AliyunSandboxGateway({
+        ...options,
+        maxCreateTtlSeconds: ttlSeconds,
+        connectTtlSeconds: ttlSeconds,
+      }),
       templateId,
       ttlSeconds,
       lifecycleTimeoutMs,

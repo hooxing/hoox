@@ -47,7 +47,7 @@ deploy/selfhost/hoox.sh setup-token
 ```
 
 1. Open `http://localhost:8080/admin/` and create an admin account with the setup token.
-2. Follow the setup prompts to configure a model and a sandbox ([E2B](https://e2b.dev/), CubeSandbox, or Tencent Cloud AGS).
+2. Follow the setup prompts to configure a model and a sandbox ([E2B](https://e2b.dev/), CubeSandbox, Tencent Cloud AGS, or Alibaba Cloud Agent Sandbox).
 3. Open `http://localhost:8080/app` and start chatting.
 
 For upgrades, backups, and HTTPS access, see the [self-hosting guide (ZH)](docs/operations/self-hosting.md). To develop locally, see [getting started](docs/getting-started.en.md) or the [development guide (ZH)](docs/development.md).

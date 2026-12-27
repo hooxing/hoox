@@ -1209,8 +1209,21 @@ describe("后台控制 API", () => {
   );
 
   it("沙箱接口保护身份、严格校验策略且不回显写入密钥", async () => {
-    const configuration = {
-      providerKey: "tencent-ags" as const,
+    const configuration: {
+      providerKey: "cube" | "e2b" | "tencent-ags" | "aliyun";
+      displayName: string;
+      endpoint: string;
+      credentialConfigured: boolean;
+      policy: {
+        templateId: string;
+        sessionTtlSeconds: number;
+        operationTimeoutMs: number;
+        lifecycleTimeoutMs: number;
+        pausedRetentionSeconds: number;
+        idleAction: "pause" | "kill";
+      };
+    } = {
+      providerKey: "tencent-ags",
       displayName: "腾讯云",
       endpoint: "sandbox.example.test",
       credentialConfigured: true,
@@ -1220,7 +1233,7 @@ describe("后台控制 API", () => {
         operationTimeoutMs: 30000,
         lifecycleTimeoutMs: 60000,
         pausedRetentionSeconds: 123,
-        idleAction: "pause" as const,
+        idleAction: "pause",
       },
     };
     const revision = {
@@ -1295,6 +1308,55 @@ describe("后台控制 API", () => {
         .statusCode,
     ).toBe(200);
     expect(sandbox.probeProfile).toHaveBeenCalledWith("user_admin", "tencent-ags", 1);
+    const aliyunWrite = {
+      ...writeConfiguration,
+      providerKey: "aliyun" as const,
+      displayName: "阿里云 Agent Sandbox",
+      endpoint: "cn-beijing.sandbox.aliyuncs.com",
+    };
+    sandbox.saveProfile.mockResolvedValueOnce({
+      ...revision,
+      configuration: { ...aliyunWrite, credentialConfigured: true },
+      apiKey: "aliyun-secret-placeholder",
+    });
+    const aliyunSave = await app.inject({
+      method: "PUT",
+      url: `${path}/profiles`,
+      headers,
+      payload: {
+        expectedGeneration: 1,
+        configuration: aliyunWrite,
+        apiKey: "aliyun-secret-placeholder",
+      },
+    });
+    expect(aliyunSave.statusCode).toBe(200);
+    expect(aliyunSave.body).not.toContain("aliyun-secret-placeholder");
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `${path}/routing`,
+          headers,
+          payload: {
+            expectedGeneration: 1,
+            configuration: {
+              mode: "weighted",
+              targets: [
+                { providerKey: "cube", profileRevision: 1, weight: 1 },
+                { providerKey: "e2b", profileRevision: 1, weight: 1 },
+                { providerKey: "tencent-ags", profileRevision: 1, weight: 1 },
+                { providerKey: "aliyun", profileRevision: 1, weight: 1 },
+              ],
+            },
+          },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: "POST", url: `${path}/profiles/aliyun/1/probe`, headers }))
+        .statusCode,
+    ).toBe(200);
+    expect(sandbox.probeProfile).toHaveBeenCalledWith("user_admin", "aliyun", 1);
     await app.close();
   });
 

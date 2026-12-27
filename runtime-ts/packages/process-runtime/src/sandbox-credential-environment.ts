@@ -1,7 +1,11 @@
 import { stringEnvironmentField } from "./environment.js";
 
 export const aliyunSandboxCredentialEnvironmentFields = Object.freeze({
-  ALIYUN_SANDBOX_API_KEY: stringEnvironmentField({ secret: true, maxLength: 8_192, requiredIn: [] }),
+  ALIYUN_SANDBOX_API_KEY: stringEnvironmentField({
+    secret: true,
+    maxLength: 8_192,
+    requiredIn: [],
+  }),
   ALIYUN_SANDBOX_REGION: stringEnvironmentField({ maxLength: 64, requiredIn: [] }),
 });
 

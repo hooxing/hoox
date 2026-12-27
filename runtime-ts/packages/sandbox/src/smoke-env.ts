@@ -43,11 +43,19 @@ export function cubeSmokeConfigFromEnv(
 export function aliyunSmokeConfigFromEnv(env: NodeJS.ProcessEnv) {
   const apiKey = normalizedRequiredText(env.ALIYUN_SANDBOX_API_KEY, "缺少 ALIYUN_SANDBOX_API_KEY");
   const region = normalizedRequiredText(env.ALIYUN_SANDBOX_REGION, "缺少 ALIYUN_SANDBOX_REGION");
-  const templateId = normalizedRequiredText(env.ALIYUN_SANDBOX_TEMPLATE_ID, "缺少 ALIYUN_SANDBOX_TEMPLATE_ID");
+  const templateId = normalizedRequiredText(
+    env.ALIYUN_SANDBOX_TEMPLATE_ID,
+    "缺少 ALIYUN_SANDBOX_TEMPLATE_ID",
+  );
   const browserTemplateId = normalizedOptionalText(env.ALIYUN_SANDBOX_BROWSER_TEMPLATE_ID);
   validateTemplateId(templateId);
   if (browserTemplateId) validateTemplateId(browserTemplateId);
-  return { apiKey, domain: aliyunSandboxDomain(region), templateId, ...(browserTemplateId ? {browserTemplateId} : {}) };
+  return {
+    apiKey,
+    domain: aliyunSandboxDomain(region),
+    templateId,
+    ...(browserTemplateId ? { browserTemplateId } : {}),
+  };
 }
 
 export function tencentAgsSmokeConfigFromEnv(env: NodeJS.ProcessEnv): {

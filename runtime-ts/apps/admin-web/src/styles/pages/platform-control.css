@@ -740,6 +740,15 @@
   display: block;
   margin-top: 4px;
 }
+.sandbox-configuration .sandbox-provider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sandbox-configuration .sandbox-provider-icon {
+  flex: none;
+  font-size: 16px;
+}
 .platform-workspace .count,
 .metric-window,
 .memory-active-state,

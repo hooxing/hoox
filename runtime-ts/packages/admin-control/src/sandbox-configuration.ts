@@ -147,7 +147,10 @@ export function normalizeSandboxProviderProfile(
     throw new TypeError("Cube 代理地址无效");
   if (!policy || !["pause", "kill"].includes(policy.idleAction))
     throw new TypeError("沙箱空闲策略无效");
-  if (providerKey === "aliyun") { validateAliyunSandboxDomain(endpoint); validateAliyunSandboxTtl(policy.sessionTtlSeconds); }
+  if (providerKey === "aliyun") {
+    validateAliyunSandboxDomain(endpoint);
+    validateAliyunSandboxTtl(policy.sessionTtlSeconds);
+  }
   return Object.freeze({
     providerKey,
     displayName,

@@ -451,27 +451,46 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
     ]);
     expect(faux.state.callCount).toBe(1);
   });
-  it("PTC 内部外部工具缺少 Playground Mock 时不触达 Transport 或许可", async () => {
+  it.each(["native", "ptc"] as const)("%s 缺少外部工具模拟值时只在轨迹标记失败", async (mode) => {
     const snapshot = version("http", origin, "playground-http-no-mock");
     const persistence = new FakeExecutionPersistence();
-    const base = seed("playground-ptc-no-mock", [snapshot], [], undefined, "ptc");
+    const base = seed("playground-http-no-mock", [snapshot], [], undefined, mode);
     const scope = persistence.addSeed({ ...base, origin: "playground", playgroundMocks: {} });
-    const { faux, sessions } = await pi(reader([snapshot]), "ptc");
+    const { faux, sessions } = await pi(reader([snapshot]), mode);
+    let modelResult: Context["messages"][number] | undefined;
     faux.setResponses([
-      toolCall(
-        "run_code",
-        { code: `return await tools.${snapshot.tool.modelToolName}({runId: "ptc"});` },
-        "program-no-mock",
-      ),
-      fauxAssistantMessage("没有模拟结果"),
+      mode === "ptc"
+        ? toolCall(
+            "run_code",
+            { code: `return await tools.${snapshot.tool.modelToolName}({runId: "mock"});` },
+            "program-no-mock",
+          )
+        : toolCall(snapshot.tool.modelToolName, { runId: "mock" }, "call-no-mock"),
+      (context) => {
+        modelResult = context.messages.findLast((message) => message.role === "toolResult");
+        return fauxAssistantMessage("完成");
+      },
     ]);
-    await worker(persistence, sessions).execute(scope);
+    expect(await worker(persistence, sessions).execute(scope)).toEqual({ outcome: "succeeded" });
+    expect(modelResult).toMatchObject({ role: "toolResult", isError: false });
+    expect(JSON.stringify(modelResult)).toContain("外部工具调用未完成。");
     expect(requests).toHaveLength(0);
     expect(
       persistence.permits.some(
         ({ permit }) => permit.toolVersionId === snapshot.tool.toolVersionId,
       ),
     ).toBe(false);
+    expect(persistence.record(scope).events).toContainEqual(
+      expect.objectContaining({
+        kind: "agent_event",
+        payload: expect.objectContaining({
+          type: "tool.completed",
+          name: snapshot.tool.modelToolName,
+          isError: true,
+          failure: expect.objectContaining({ code: "PLAYGROUND_MOCK_NOT_CONFIGURED" }),
+        }),
+      }),
+    );
   });
 
   it("根 Session 在完整 turn 后挂起，重建 Worker 只消费回执且保持模型前缀字节稳定", async () => {

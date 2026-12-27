@@ -2881,18 +2881,10 @@ function AgentHistory({
                   <Typography.Title level={3}>{t("agentTrialRun")}</Typography.Title>
                   <PlaygroundWorkspace
                     definitionId={id}
-                    revision={
-                      safeActiveData && revisionInfo?.status !== "revoked"
-                        ? revisionInfo
-                        : undefined
-                    }
+                    revision={revisionInfo?.status !== "revoked" ? safeActiveData : undefined}
+                    externalToolOptions={externalToolOptions}
                     runApi={playgroundRunApi}
                     disabled={writeLocked || !safeActiveData || historyReconnecting}
-                    showMocks={
-                      safeActiveData?.content.tools.mode === "configured" &&
-                      (safeActiveData.content.tools.externalTools.length > 0 ||
-                        safeActiveData.content.tools.clientTools.length > 0)
-                    }
                     startRun={(input, key) =>
                       access.write(permissionScope, "evaluation", () =>
                         playgroundStartRun(input, key),

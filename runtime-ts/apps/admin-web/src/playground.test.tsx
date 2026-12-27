@@ -6,6 +6,7 @@ import type { SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import { AdminControlApi } from "./control-api.js";
 import { startPlaygroundRun } from "./playground-api.js";
+import type { RunTimelineRecordDto } from "./run-explorer-api.js";
 import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
 
 const endpoint = "/api/v1/playground/runs";
@@ -22,6 +23,20 @@ const input = {
   message: "测试草稿回答",
   mocks: {},
 };
+const externalToolOptions = [
+  { toolVersionId: "http_v1", modelToolName: "http__lookup", source: "http" },
+  { toolVersionId: "mcp_v2", modelToolName: "mcp__catalog__search", source: "mcp" },
+];
+const tools = {
+  mode: "configured",
+  builtinTools: [],
+  externalTools: externalToolOptions.map(({ toolVersionId, source }) => ({
+    kind: source,
+    versionId: toolVersionId,
+  })),
+  clientTools: [{ name: "client_lookup" }],
+  toolCallingMode: "native",
+};
 
 function response(data: unknown) {
   return Response.json({ data });
@@ -32,17 +47,22 @@ function mount({
   contentAccess = false,
   accept = () => Promise.resolve(response(receipt)),
   disabledAgents = [],
+  withTools = false,
+  records = [],
 }: {
   canManage?: boolean;
   contentAccess?: boolean;
   accept?: () => Promise<Response>;
   disabledAgents?: string[];
+  withTools?: boolean;
+  records?: readonly RunTimelineRecordDto[];
 } = {}) {
   const fetcher = vi.fn<typeof fetch>(async (path) => {
     if (path === "/v1/admin/control/access") return response({ allowed: true });
     if (path === list)
       return response({
         canManage,
+        externalToolOptions,
         items: ["first", "second", ...disabledAgents].map((name) => ({
           definition: {
             id: `agent_${name}`,
@@ -61,6 +81,15 @@ function mount({
             displayName: name,
           })),
         });
+      if (path === `${list}/agent_${name}/revisions/rev_${name}_draft`)
+        return response({
+          id: `rev_${name}_draft`,
+          revision: 3,
+          content: {
+            displayName: name,
+            tools: withTools ? tools : { mode: "platform_default" },
+          },
+        });
     }
     if (path === endpoint) return accept();
     if (path === `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`)
@@ -76,7 +105,7 @@ function mount({
           usage: { inputTokens: 15, cacheReadTokens: 2, outputTokens: 7 },
         },
         contentAccess,
-        timeline: { records: [], stats: {} },
+        timeline: { records, stats: {} },
       });
     if (path === `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}/artifacts`)
       return response({
@@ -103,6 +132,7 @@ async function chooseDraft(page: HTMLElement) {
   select(field<HTMLSelectElement>(page, "Agent"), input.definitionId);
   await settle();
   select(field<HTMLSelectElement>(page, "版本"), input.revisionId);
+  await settle();
   enter(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, input.message);
 }
 
@@ -123,15 +153,94 @@ afterEach(() => localStorage.clear());
 
 describe("后台 Playground", () => {
   it("在 Mock 配置旁提示 Sandbox 命令仍可联网并产生真实外部副作用", async () => {
-    const { page } = mount();
-    await settle();
+    const { page } = mount({ withTools: true });
+    await chooseDraft(page);
     const mocksField = field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）");
     expect(mocksField.closest("details")?.open).toBe(false);
     const helpId = mocksField.getAttribute("aria-describedby");
     expect(helpId).toBeTruthy();
     expect(document.getElementById(helpId ?? "")?.textContent).toContain(
-      "Mock 仅覆盖已登记的外部工具与客户端工具；Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
+      "Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
     );
+  });
+
+  it("提示缺少模拟值的工具，并打开设定、聚焦和填入对应键的示例", async () => {
+    const { page, fetcher } = mount({ withTools: true });
+    await chooseDraft(page);
+    const notice = page.querySelector(".playground-mock-notice");
+    expect(notice?.textContent).toContain("试跑不会实际调用以下工具");
+    for (const name of ["http__lookup", "mcp__catalog__search", "client_lookup"]) {
+      expect(notice?.textContent).toContain(name);
+    }
+    act(() => button(page, "设置模拟返回值").click());
+    const mocksField = field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）");
+    expect(mocksField.closest("details")?.open).toBe(true);
+    expect(document.activeElement).toBe(mocksField);
+    act(() => button(page, "填入示例").click());
+    const example = { http_v1: {}, mcp_v2: {}, client_lookup: {} };
+    expect(JSON.parse(mocksField.value)).toEqual(example);
+    expect(page.querySelector(".playground-mock-notice")).toBeNull();
+    await submit(page);
+    const req = fetcher.mock.calls.find(([path]) => path === endpoint)?.[1];
+    expect(JSON.parse(String(req?.body))).toEqual({ ...input, mocks: example });
+  });
+
+  it("无需模拟工具的版本不显示提示或设置", async () => {
+    const { page } = mount();
+    await chooseDraft(page);
+    expect(page.querySelector(".playground-mock-notice")).toBeNull();
+    expect(page.querySelector(".playground-advanced")).toBeNull();
+  });
+
+  it("只提示未配置的工具，保留自填内容和空值", async () => {
+    const { page } = mount({ withTools: true });
+    await chooseDraft(page);
+    const mocksField = field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）");
+    const partial = '{"http_v1":null,"mcp_v2":false}';
+    enter(mocksField, partial);
+    act(() => button(page, "设置模拟返回值").click());
+    const notice = page.querySelector(".playground-mock-notice");
+    expect(notice?.textContent).toContain("client_lookup");
+    expect(notice?.textContent).not.toContain("http__lookup");
+    expect(notice?.textContent).not.toContain("mcp__catalog__search");
+    expect(page.querySelector(".playground-mock-example")).toBeNull();
+    expect(mocksField.value).toBe(partial);
+    enter(mocksField, '{"http_v1":null,"mcp_v2":false,"client_lookup":0}');
+    expect(page.querySelector(".playground-mock-notice")).toBeNull();
+  });
+
+  it("在试跑工具步骤显示缺少模拟值，保留其他失败详情", async () => {
+    const step = {
+      kind: "tool",
+      status: "failed",
+      startedAt: "2026-12-26T00:00:00Z",
+      summary: "调用工具",
+    };
+    const records = [
+      {
+        ...step,
+        id: "missing-mock",
+        sequence: 1,
+        endSequence: 2,
+        event: "http__lookup",
+        detail: { failure: { code: "PLAYGROUND_MOCK_NOT_CONFIGURED" } },
+      },
+      {
+        ...step,
+        id: "real-failure",
+        sequence: 3,
+        endSequence: 4,
+        event: "read",
+        detail: { failure: { code: "READ_NOT_FOUND", message: "指定文件或目录不存在" } },
+      },
+    ];
+    const { page } = mount({ withTools: true, contentAccess: true, records });
+    await chooseDraft(page);
+    await submit(page);
+    const [missing, real] = page.querySelectorAll(".run-timeline .conversation-action");
+    expect(missing?.textContent).toContain("未设置模拟返回值，试跑未实际调用此工具。");
+    expect(real?.textContent).toContain("指定文件或目录不存在");
+    expect(real?.textContent).not.toContain("未设置模拟返回值");
   });
 
   it("Agent 下拉不列已停用的 Agent", async () => {
@@ -159,7 +268,7 @@ describe("后台 Playground", () => {
   });
 
   it("随本次受理提交 Mock JSON，不自报来源或 Tenant；用受理结果定位 D1 详情", async () => {
-    const { page, fetcher } = mount();
+    const { page, fetcher } = mount({ withTools: true });
     await chooseDraft(page);
     const mocks = { client_lookup: { answer: "simulated" } };
     enter(field<HTMLTextAreaElement>(page, "模拟工具返回值（JSON）"), JSON.stringify(mocks));
@@ -179,6 +288,7 @@ describe("后台 Playground", () => {
     ).toEqual([
       list,
       `${list}/agent_first/revisions`,
+      `${list}/agent_first/revisions/${input.revisionId}`,
       endpoint,
       `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`,
     ]);
@@ -270,7 +380,12 @@ describe("后台 Playground", () => {
         .filter(
           (path) => path !== "/v1/admin/control/access" && path !== "/v1/admin/control/user-app",
         ),
-    ).toEqual([list, `${list}/agent_first/revisions`, endpoint]);
+    ).toEqual([
+      list,
+      `${list}/agent_first/revisions`,
+      `${list}/agent_first/revisions/${input.revisionId}`,
+      endpoint,
+    ]);
   });
 
   it("不使用缺失的会话，也不从不完整的受理结果推算 Tenant", async () => {

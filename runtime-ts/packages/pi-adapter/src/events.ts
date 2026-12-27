@@ -1,5 +1,9 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
-import type { RuntimeAgentEvent, ToolPresentation } from "@hoox/run-contracts/runtime-agent-event";
+import type {
+  RuntimeAgentEvent,
+  ToolFailure,
+  ToolPresentation,
+} from "@hoox/run-contracts/runtime-agent-event";
 import { projectToolFailure } from "@hoox/tool-router";
 
 // 事件协议定义位于 run-contracts；重导出以保持 @hoox/pi-adapter 的既有公开面。
@@ -16,6 +20,19 @@ export type PiAgentEvent =
         { type: "tool.started" | "tool.updated" | "tool.completed" }
       >;
     };
+
+export function playgroundMockFailure(details: unknown): ToolFailure | undefined {
+  const code = "PLAYGROUND_MOCK_NOT_CONFIGURED";
+  if (
+    typeof details === "object" &&
+    details !== null &&
+    "error" in details &&
+    details.error === code
+  ) {
+    return { code, message: "未设置模拟返回值，试跑未实际调用此工具。" };
+  }
+  return undefined;
+}
 
 /** Pi 事件属于可替换内核协议；此处转换后，上层不需要依赖 Pi 的事件结构。 */
 export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
@@ -89,6 +106,8 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
       return { type: "tool.updated", callId: event.toolCallId, name: event.toolName };
     case "tool_execution_end": {
       const details = event.result.details;
+      // 缺少模拟值只标记执行轨迹；保留 Pi 的工具响应和错误标记。
+      const mockFailure = playgroundMockFailure(details);
       const isPlaygroundMock =
         typeof details === "object" &&
         details !== null &&
@@ -97,20 +116,22 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
         type: "tool.completed",
         callId: event.toolCallId,
         name: event.toolName,
-        isError: event.isError,
+        isError: event.isError || mockFailure !== undefined,
         ...(isPlaygroundMock ? { executionMode: "playground_mock" as const } : {}),
-        ...(event.isError
-          ? {
-              failure: projectToolFailure(
-                new Error(
-                  event.result.content.find(
-                    (item: { type: string; text?: string }) => item.type === "text",
-                  )?.text ?? "",
+        ...(mockFailure
+          ? { failure: mockFailure }
+          : event.isError
+            ? {
+                failure: projectToolFailure(
+                  new Error(
+                    event.result.content.find(
+                      (item: { type: string; text?: string }) => item.type === "text",
+                    )?.text ?? "",
+                  ),
+                  event.toolName,
                 ),
-                event.toolName,
-              ),
-            }
-          : {}),
+              }
+            : {}),
       };
     }
     case "turn_end": {

@@ -267,8 +267,12 @@ export class SandboxWorkspacePort implements WorkspacePort {
     );
     if (output.exitCode === 40) return Object.freeze({ status: "missing" });
     if (output.exitCode === 42) throw known("FILE_LIMIT_EXCEEDED");
-    if (output.exitCode === 41) throw known("UNSAFE_OR_CHANGED_FILE");
-    if (output.exitCode !== 0 || output.stderr !== "") throw known("FILESYSTEM_COMMAND_FAILED");
+    // 只有首次 stat 缺失或超限时才向工具报告不存在或超限。打开后发现漂移仍按原 read 失败处理。
+    if (output.exitCode === 41) throw known("FILESYSTEM_STAT_FAILED");
+    if (output.exitCode === 43) throw known("UNSAFE_OR_CHANGED_FILE");
+    if (output.exitCode === 44) throw known("FILESYSTEM_PROTOCOL");
+    if (output.exitCode !== 0) throw known("FILESYSTEM_COMMAND_FAILED");
+    if (output.stderr !== "") throw known("FILESYSTEM_PROTOCOL");
     if (output.stdout.startsWith("{")) {
       let parsed: unknown;
       try {
@@ -1273,68 +1277,37 @@ try:
             if len(payload.encode("utf-8")) > max_output: fail(47)
             sys.stdout.write(payload)
 
-        elif OP == "inspect_read":
+        elif OP in ("inspect_read", "read"):
             rel = decode_env("CUBE_WS_REL_B64")
             maximum = int(os.environ["CUBE_WS_MAX_BYTES"])
-            parts = segments(rel)
-            try:
-                parent, name = open_beneath(root, "/".join(parts[:-1]), DIR_FLAGS), parts[-1]
-            except FileNotFoundError:
-                fail(40)
-            except OSError:
-                fail(41)
-            try:
+            inspect = OP == "inspect_read"
+            if inspect:
                 try:
-                    entry = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                except FileNotFoundError:
-                    fail(40)
-                kind = classify(entry.st_mode)
-                if kind != "FILE_TYPE_FILE":
-                    sys.stdout.write(json.dumps({"status": "unsafe", "type": kind}, separators=(",", ":")))
-                    raise SystemExit(0)
-                if entry.st_size > maximum:
-                    fail(42)
-                try:
-                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=parent)
+                    entry = stat_at(root, segments(rel))
                 except FileNotFoundError:
                     fail(40)
                 except OSError:
                     fail(41)
-                try:
-                    before = os.fstat(fd)
-                    if not stat.S_ISREG(before.st_mode): fail(41)
-                    if before.st_size > maximum: fail(42)
-                    body = bytearray()
-                    while len(body) <= maximum:
-                        chunk = os.read(fd, min(65536, maximum + 1 - len(body)))
-                        if not chunk: break
-                        body.extend(chunk)
-                    after = os.fstat(fd)
-                finally:
-                    os.close(fd)
-            finally:
-                os.close(parent)
-            if len(body) > maximum: fail(42)
-            def fingerprint(value):
-                return f"{value.st_size}:{value.st_dev}:{value.st_ino}:{value.st_mtime_ns}:{value.st_ctime_ns}:{value.st_mode:x}"
-            first, last = fingerprint(before), fingerprint(after)
-            sys.stdout.write("CUBEWS1:" + first + "\n")
-            sys.stdout.write(base64.b64encode(body).decode("ascii") + "\n")
-            sys.stdout.write("CUBEWS1:" + last + "\n")
-
-        elif OP == "read":
-            rel = decode_env("CUBE_WS_REL_B64")
-            maximum = int(os.environ["CUBE_WS_MAX_BYTES"])
+                kind = classify(entry.st_mode)
+                if kind != "FILE_TYPE_FILE":
+                    sys.stdout.write(json.dumps({"status": "unsafe", "type": kind}, separators=(",", ":")))
+                    raise SystemExit(0)
+                if entry.st_size > maximum: fail(42)
             try:
-                fd = open_beneath(root, rel, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+                if inspect: flags |= os.O_NONBLOCK
+                fd = open_beneath(root, rel, flags)
             except FileNotFoundError:
-                fail(40)
+                fail(43 if inspect else 40)
             except OSError:
-                fail(41)
+                fail(43 if inspect else 41)
             try:
                 before = os.fstat(fd)
-                if not stat.S_ISREG(before.st_mode): fail(41)
-                if before.st_size > maximum: fail(42)
+                if not stat.S_ISREG(before.st_mode): fail(43 if inspect else 41)
+                if before.st_size > maximum: fail(43 if inspect else 42)
+                if inspect:
+                    if before.st_size != entry.st_size: fail(44)
+                    if not os.path.samestat(entry, before): fail(43)
                 body = bytearray()
                 while len(body) <= maximum:
                     chunk = os.read(fd, min(65536, maximum + 1 - len(body)))

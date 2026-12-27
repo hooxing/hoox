@@ -222,7 +222,20 @@ describe("CubeSandbox Workspace 适配器契约", () => {
     fake.unsafeAncestors.add("escape/secret.txt");
     await expect(
       adapter.inspectAndReadRegularFile(IDENTITY, "escape/secret.txt"),
-    ).rejects.toMatchObject({ result: "known", dependencyCode: "UNSAFE_OR_CHANGED_FILE" });
+    ).rejects.toMatchObject({ result: "known", dependencyCode: "FILESYSTEM_STAT_FAILED" });
+
+    for (const [code, dependencyCode] of [
+      [43, "UNSAFE_OR_CHANGED_FILE"],
+      [44, "FILESYSTEM_PROTOCOL"],
+      [70, "FILESYSTEM_COMMAND_FAILED"],
+    ] as const) {
+      fake.inspectReadExitCode = code;
+      await expect(adapter.inspectAndReadRegularFile(IDENTITY, "a.txt")).rejects.toMatchObject({
+        result: "known",
+        dependencyCode,
+      });
+    }
+    fake.inspectReadExitCode = 0;
 
     fake.files.set("huge.txt", Buffer.alloc(OPTIONS.maxFileBytes + 1, 0x61));
     await expect(adapter.inspectAndReadRegularFile(IDENTITY, "huge.txt")).rejects.toMatchObject({
@@ -418,9 +431,10 @@ describe("CubeSandbox Workspace 适配器契约", () => {
           operation: string,
           relativePath = "",
           additionalEnvironment: Readonly<Record<string, string>> = {},
+          helper = script,
         ) =>
           spawnSync("bash", [], {
-            input: script,
+            input: helper,
             encoding: "utf8",
             env: {
               ...process.env,
@@ -451,6 +465,51 @@ describe("CubeSandbox Workspace 适配器契约", () => {
         });
         expect(run("inspect_read", "missing.txt", { CUBE_WS_MAX_BYTES: "1024" }).status).toBe(40);
         expect(run("inspect_read", "inside.txt", { CUBE_WS_MAX_BYTES: "3" }).status).toBe(42);
+
+        const limits = { CUBE_WS_MAX_BYTES: "1024" };
+        expect(run("inspect_read", "missing/leaf", limits).status).toBe(41);
+        expect(JSON.parse(run("inspect_read", "escape", limits).stdout).type).toBe(
+          "FILE_TYPE_SYMLINK",
+        );
+        // 固定在 stat 和 openat2 之间替换目标，分别覆盖同 inode 变长、同长度换 inode、消失及超限。
+        for (const [change, code] of [
+          ["os.truncate(target, 7)", 44],
+          ['os.replace(os.path.join(ROOT, "other"), target)', 43],
+          ["os.unlink(target)", 43],
+          ["os.truncate(target, 1025)", 43],
+        ] as const) {
+          writeFileSync(join(root, "race"), "hello");
+          writeFileSync(join(root, "other"), "world");
+          const hook = "                if entry.st_size > maximum: fail(42)";
+          const changed = script.replace(
+            hook,
+            `${hook}\n                target = os.path.join(ROOT, rel)\n                ${change}`,
+          );
+          const result = run("inspect_read", "race", limits, changed);
+          expect(result.status).toBe(code);
+          expect(result.stdout).toBe("");
+        }
+        rmSync(join(root, "race"));
+        rmSync(join(root, "other"));
+        // 无挂载权限的 Linux CI 也要覆盖末级 openat2 返回 EXDEV 的情况。
+        const denied = script.replace(
+          "    result = LIBC.syscall(SYS_OPENAT2,",
+          `    if relative == "inside.txt" and how.resolve & RESOLVE_NO_XDEV: raise OSError(18, "EXDEV")\n    result = LIBC.syscall(SYS_OPENAT2,`,
+        );
+        expect(run("inspect_read", "inside.txt", limits, denied).status).toBe(43);
+        const leaf = join(root, "mounted-file");
+        writeFileSync(leaf, "");
+        const fileMount = spawnSync("mount", ["--bind", join(outside, "secret.txt"), leaf]);
+        if (fileMount.status === 0) {
+          try {
+            const result = run("inspect_read", "mounted-file", limits);
+            expect(result.status).toBe(43);
+            expect(result.stdout).toBe("");
+          } finally {
+            spawnSync("umount", [leaf]);
+          }
+        }
+        rmSync(leaf);
 
         const scanned = run("snapshot", "", {
           CUBE_WS_MAX_ENTRIES: "16",
@@ -539,6 +598,7 @@ function fakeWorkspaceSandbox(initial: Record<string, string>) {
     temporaryFiles,
     beforeScan: undefined as (() => Promise<void>) | undefined,
     snapshotExitCode: 0,
+    inspectReadExitCode: 0,
     probeExitCode: 0,
     finalizeExitCode: 0,
     forceEmptyMutationAck: false,
@@ -595,6 +655,8 @@ function fakeWorkspaceSandbox(initial: Record<string, string>) {
           };
         }
         if (operation === "inspect_read") {
+          if (state.inspectReadExitCode !== 0)
+            return { stdout: "", stderr: "", exitCode: state.inspectReadExitCode };
           const path = decode(env.CUBE_WS_REL_B64);
           const maximum = Number(env.CUBE_WS_MAX_BYTES ?? "0");
           if (unsafeAncestors.has(path)) return { stdout: "", stderr: "", exitCode: 41 };

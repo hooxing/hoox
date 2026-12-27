@@ -2586,8 +2586,12 @@ export const zhCN = {
   selectVersion: "选择版本",
   versionOptionLabel: "版本 {1} · {2}",
   mockToolResults: "模拟工具返回值（JSON）",
+  playgroundMockRequired: "试跑不会实际调用以下工具，请先填写模拟返回值。",
+  openMockSettings: "设置模拟返回值",
+  fillMockExample: "填入示例",
+  playgroundMockMissing: "未设置模拟返回值，试跑未实际调用此工具。",
   mockToolResultsHint:
-    "键使用外部工具版本 ID 或客户端工具名称，值为该工具返回的 JSON。留空对象表示不模拟；配置会随本次运行固定，普通运行不会读取。 Mock 仅覆盖已登记的外部工具与客户端工具；Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
+    "键为外部工具版本 ID 或客户端工具名称，值为模拟返回的 JSON。Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
   mockConfigInvalid: "Mock 配置必须是有效的 JSON 对象。",
   userMessage: "用户消息",
   userMessagePlaceholder: "输入要让这个版本回答的问题",

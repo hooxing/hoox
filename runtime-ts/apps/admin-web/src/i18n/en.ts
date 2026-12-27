@@ -2938,8 +2938,13 @@ export const en = {
   selectVersion: "Select version",
   versionOptionLabel: "Version {1} · {2}",
   mockToolResults: "Mocked tool results (JSON)",
+  playgroundMockRequired:
+    "Trial runs need mock results for these tools because real calls are skipped.",
+  openMockSettings: "Set mock results",
+  fillMockExample: "Fill in example",
+  playgroundMockMissing: "The trial skipped this tool call because no mock result was set.",
   mockToolResultsHint:
-    "Keys are external tool version IDs or client tool names, and values are the JSON the tool returns. An empty object means no mocking. The configuration is fixed for this run and isn’t used by normal runs. Mocks cover only registered external tools and client tools. Sandbox commands (including skill scripts) can still reach the network and may have real side effects.",
+    "Use external tool version IDs or client tool names as keys and mock JSON as values. Sandbox commands (including skill scripts) can still reach the network and may have real side effects.",
   mockConfigInvalid: "The mock configuration must be a valid JSON object.",
   userMessage: "User message",
   userMessagePlaceholder: "Enter a question for this version to answer",

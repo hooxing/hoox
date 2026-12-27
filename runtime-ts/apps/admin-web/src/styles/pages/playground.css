@@ -72,6 +72,16 @@
 .playground-composer .ant-alert {
   grid-column: 1 / -1;
 }
+.playground-mock-notice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.playground-mock-notice p {
+  margin: 0 0 8px;
+}
+.playground-mock-example {
+  margin-top: 8px;
+}
 .playground-trace .run-detail {
   padding: 0;
 }

@@ -2,7 +2,7 @@ import { displayError } from "./admin-error-message.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { zh, useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
-import type { AdminAgentDefinitionList, AdminAgentRevisionHistory } from "@hoox/protocol";
+import type { AdminAgentDefinitionList, AgentRevisionDto } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Input, Spin } from "antd";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
@@ -42,7 +42,7 @@ export function PlaygroundPage({ agentApi, runApi }: PlaygroundProps) {
   return (
     <div className="admin-page agent-page-wide workspace-page playground-page">
       <WorkspacePageHead title="Playground" description={t("playgroundIntro")} />
-      <StandalonePlayground agentApi={agentApi} runApi={runApi} items={list.data.items} />
+      <StandalonePlayground agentApi={agentApi} runApi={runApi} definitions={list.data} />
     </div>
   );
 }
@@ -50,8 +50,8 @@ export function PlaygroundPage({ agentApi, runApi }: PlaygroundProps) {
 function StandalonePlayground({
   agentApi,
   runApi,
-  items,
-}: PlaygroundProps & { readonly items: AdminAgentDefinitionList["items"] }) {
+  definitions,
+}: PlaygroundProps & { readonly definitions: AdminAgentDefinitionList }) {
   const { t } = useAdminCopy();
   const { session } = useAgentSessionIdentity(agentApi);
   const [definitionId, setDefinitionId] = useState("");
@@ -62,16 +62,24 @@ function StandalonePlayground({
     enabled: definitionId !== "",
     gcTime: 0,
   });
+  const selected = history.data?.items.find(
+    (item) => item.id === revisionId && item.status !== "revoked",
+  );
+  const revision = useQuery({
+    queryKey: agentSessionKey(session, "revision", definitionId, revisionId),
+    queryFn: () => agentApi.readAgentRevision(definitionId, revisionId),
+    enabled: selected !== undefined,
+    gcTime: 0,
+  });
 
   return (
     <PlaygroundWorkspace
       key={session}
       definitionId={definitionId}
-      revision={history.data?.items.find(
-        (item) => item.id === revisionId && item.status !== "revoked",
-      )}
+      revision={selected ? revision.data : undefined}
+      externalToolOptions={definitions.externalToolOptions}
       runApi={runApi}
-      disabled={history.isError}
+      disabled={history.isError || revision.isError}
       selectors={(busy) => (
         <>
           <label className="agent-field">
@@ -87,7 +95,7 @@ function StandalonePlayground({
             >
               <option value="">{t("selectAgent")}</option>
               {selectableAgentOptions(
-                items.map((item) =>
+                definitions.items.map((item) =>
                   toAgentOption(
                     item,
                     item.revision?.displayName ??
@@ -133,6 +141,13 @@ function StandalonePlayground({
               action={<Button onClick={() => void history.refetch()}>{t("retry")}</Button>}
             />
           )}
+          {selected && revision.isError && (
+            <Alert
+              type="error"
+              title={displayError(revision.error, t)}
+              action={<Button onClick={() => void revision.refetch()}>{t("retry")}</Button>}
+            />
+          )}
         </>
       )}
     />
@@ -142,44 +157,75 @@ function StandalonePlayground({
 export function PlaygroundWorkspace({
   definitionId,
   revision,
+  externalToolOptions,
   runApi,
   disabled,
-  showMocks = true,
   selectors,
   startRun = startPlaygroundRun,
 }: {
   readonly definitionId: string;
-  readonly revision: AdminAgentRevisionHistory["items"][number] | undefined;
+  readonly revision: AgentRevisionDto | undefined;
+  readonly externalToolOptions: Readonly<AdminAgentDefinitionList["externalToolOptions"]>;
   readonly runApi: RunExplorerApiContract;
   readonly disabled: boolean;
-  readonly showMocks?: boolean;
   readonly selectors: (busy: boolean) => ReactNode;
   readonly startRun?: typeof startPlaygroundRun;
 }) {
-  const { t } = useAdminCopy();
+  const { locale, t } = useAdminCopy();
   const messageId = useId();
   const mocksId = useId();
   const [message, setMessage] = useState("");
-  const [mocksJson, setMocksJson] = useState("{}");
+  const [mocksJson, setMocksJson] = useState("");
+  const advanced = useRef<HTMLDetailsElement>(null);
   const [accepted, setAccepted] = useState<{ receipt: PlaygroundReceipt; version: string }>();
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
   const submission = useRef<{ target: string; key: string } | undefined>(undefined);
+  const tools = revision?.content.tools;
+  const mockTools =
+    tools?.mode === "configured"
+      ? [
+          ...tools.externalTools.map(({ versionId }) => ({
+            key: versionId,
+            name:
+              externalToolOptions.find((option) => option.toolVersionId === versionId)
+                ?.modelToolName ?? versionId,
+          })),
+          ...tools.clientTools.map(({ name }) => ({ key: name, name })),
+        ]
+      : [];
+  const emptyMocks = mocksJson.trim() === "";
   let mocks: Readonly<Record<string, unknown>> | undefined;
   try {
-    const parsed: unknown = JSON.parse(showMocks ? mocksJson : "{}");
+    const parsed: unknown = JSON.parse(mockTools.length && !emptyMocks ? mocksJson : "{}");
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       mocks = parsed as Readonly<Record<string, unknown>>;
     }
   } catch {
     mocks = undefined;
   }
+  const missingMocks = mockTools.filter(({ key }) => !Object.hasOwn(mocks ?? {}, key));
   const ready =
     !busy && !disabled && revision !== undefined && message.trim() !== "" && mocks !== undefined;
 
   function resetSubmission() {
     submission.current = undefined;
     setError(undefined);
+  }
+
+  function openMockSettings() {
+    if (!advanced.current) return;
+    advanced.current.open = true;
+    document.getElementById(mocksId)?.focus();
+  }
+
+  function fillMockExample() {
+    if (!emptyMocks) return;
+    setMocksJson(
+      JSON.stringify(Object.fromEntries(mockTools.map(({ key }) => [key, {}])), null, 2),
+    );
+    resetSubmission();
+    openMockSettings();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -189,7 +235,7 @@ export function PlaygroundWorkspace({
     setError(undefined);
     try {
       // 响应丢失时沿用同一键；修改输入或成功受理后再生成新键。
-      const target = JSON.stringify([definitionId, revision.id, showMocks]);
+      const target = JSON.stringify([definitionId, revision.id]);
       if (submission.current?.target !== target) {
         submission.current = { target, key: crypto.randomUUID() };
       }
@@ -199,7 +245,7 @@ export function PlaygroundWorkspace({
       );
       setAccepted({
         receipt: result,
-        version: t("agentVersionLabel", revision.displayName, revision.revision),
+        version: t("agentVersionLabel", revision.content.displayName, revision.revision),
       });
       setMessage("");
       submission.current = undefined;
@@ -214,8 +260,8 @@ export function PlaygroundWorkspace({
     <div className="playground-workspace">
       <div className="admin-card playground-form" onChange={resetSubmission}>
         {selectors(busy)}
-        {showMocks && (
-          <details className="playground-advanced">
+        {mockTools.length > 0 && (
+          <details className="playground-advanced" ref={advanced}>
             <summary>{t("advancedSettings")}</summary>
             <label className="agent-field" htmlFor={mocksId}>
               <span>{t("mockToolResults")}</span>
@@ -226,12 +272,23 @@ export function PlaygroundWorkspace({
                 value={mocksJson}
                 disabled={busy}
                 onChange={(event) => setMocksJson(event.target.value)}
+                aria-label={t("mockToolResults")}
                 aria-describedby={`${mocksId}-help`}
               />
             </label>
             <p id={`${mocksId}-help`} className="playground-note">
               {t("mockToolResultsHint")}
             </p>
+            {emptyMocks && (
+              <Button
+                className="playground-mock-example"
+                size="small"
+                disabled={busy}
+                onClick={fillMockExample}
+              >
+                {t("fillMockExample")}
+              </Button>
+            )}
           </details>
         )}
         {mocks === undefined && <Alert type="error" showIcon title={t("mockConfigInvalid")} />}
@@ -258,6 +315,22 @@ export function PlaygroundWorkspace({
         onSubmit={(event) => void submit(event)}
         onChange={resetSubmission}
       >
+        {missingMocks.length > 0 && (
+          <Alert
+            className="playground-mock-notice"
+            type="warning"
+            showIcon
+            title={t("playgroundMockRequired")}
+            description={
+              <>
+                <p>{new Intl.ListFormat(locale).format(missingMocks.map(({ name }) => name))}</p>
+                <Button size="small" disabled={busy} onClick={openMockSettings}>
+                  {t("openMockSettings")}
+                </Button>
+              </>
+            }
+          />
+        )}
         <label className="agent-field" htmlFor={messageId}>
           <Input.TextArea
             id={messageId}

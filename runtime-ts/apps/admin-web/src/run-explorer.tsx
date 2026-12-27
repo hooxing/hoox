@@ -500,10 +500,11 @@ function extractRunError(
   const trajError = trajectory?.records.findLast((record) => record.isError);
   const timelineError = detail.timeline.records.findLast(
     (record) =>
-      record.status === "failed" ||
-      record.kind === "error" ||
-      record.kind === "recovery" ||
-      record.event === "error",
+      !isMissingPlaygroundMock(record, run.origin === "playground") &&
+      (record.status === "failed" ||
+        record.kind === "error" ||
+        record.kind === "recovery" ||
+        record.event === "error"),
   );
   const parsedTraj = trajError
     ? extractRecordCodeAndMessage(trajError.detail, trajError.summary)
@@ -1796,12 +1797,29 @@ function toolAction(name: unknown, fallback: string, t: AdminTranslate = zh) {
     : t("stepCallTool");
 }
 
+function isMissingPlaygroundMock(record: RunTimelineRecordDto, playground: boolean): boolean {
+  const failure = record.detail?.failure;
+  const code = "PLAYGROUND_MOCK_NOT_CONFIGURED";
+  return (
+    playground &&
+    record.kind === "tool" &&
+    record.status === "failed" &&
+    (record.detail?.failureCode === code ||
+      (typeof failure === "object" &&
+        failure !== null &&
+        "code" in failure &&
+        failure.code === code))
+  );
+}
+
 function TimelineRecord({
   record,
   showContent,
+  playground,
 }: {
   readonly record: RunTimelineRecordDto;
   readonly showContent: boolean;
+  readonly playground: boolean;
 }) {
   const { t } = useAdminCopy();
   const text = showContent ? detailText(record) : undefined;
@@ -1839,6 +1857,7 @@ function TimelineRecord({
       ) : (
         <div className="conversation-line">{line}</div>
       )}
+      {isMissingPlaygroundMock(record, playground) && <p>{t("playgroundMockMissing")}</p>}
       {record.kind === "assistant" && (text || record.summary) ? (
         <div className="run-reply">
           <AssistantMarkdown locale={localeOf(t)} text={text ?? record.summary} />
@@ -2587,7 +2606,12 @@ function RunAttemptTimeline({
         <>
           <ol className="run-timeline">
             {timeline.records.map((record) => (
-              <TimelineRecord key={record.id} record={record} showContent={detail.contentAccess} />
+              <TimelineRecord
+                key={record.id}
+                record={record}
+                showContent={detail.contentAccess}
+                playground={detail.run.origin === "playground"}
+              />
             ))}
           </ol>
         </>

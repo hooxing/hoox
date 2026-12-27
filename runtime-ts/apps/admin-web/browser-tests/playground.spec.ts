@@ -40,6 +40,11 @@ for (const outcome of ["succeeded", "failed"] as const) {
       if (path.endsWith("/agent-definitions"))
         return send({ items: [{ definition, revision }], canManage: true });
       if (path.endsWith("/revisions")) return send({ items: [revision] });
+      if (path.endsWith(`/revisions/${revision.id}`))
+        return send({
+          ...revision,
+          content: { displayName: revision.displayName, tools: { mode: "platform_default" } },
+        });
       if (path.endsWith("/playground/runs")) return send(receipt);
       if (path.endsWith("/space_lin/run_weather")) {
         const records = stages.slice(0, stage + 1).map(([kind, summary, status], i) => ({

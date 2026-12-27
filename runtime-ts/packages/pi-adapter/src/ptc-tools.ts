@@ -10,7 +10,11 @@ import {
 } from "@hoox/tool-router";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { projectToolPresentation, type RuntimeAgentEvent } from "./events.js";
+import {
+  playgroundMockFailure,
+  projectToolPresentation,
+  type RuntimeAgentEvent,
+} from "./events.js";
 import { runPtcProgram } from "./ptc-runtime.js";
 
 export type ToolCallingMode = "native" | "ptc";
@@ -158,6 +162,7 @@ export function createPtcTool(input: {
               );
               input.assertContinuationAllowed();
               const details = result.details;
+              failure = playgroundMockFailure(details);
               isPlaygroundMock =
                 typeof details === "object" &&
                 details !== null &&
@@ -173,7 +178,7 @@ export function createPtcTool(input: {
                 type: "tool.completed",
                 callId,
                 name,
-                isError,
+                isError: isError || failure !== undefined,
                 ...(isPlaygroundMock ? { executionMode: "playground_mock" as const } : {}),
                 ...(failure === undefined ? {} : { failure }),
               });

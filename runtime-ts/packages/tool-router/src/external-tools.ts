@@ -215,7 +215,7 @@ export function externalToolSchemaToTypeBox(schema: Record<string, unknown>): TS
 }
 
 export interface ExternalToolExecutionPorts {
-  readonly warnInterruptedExternalCall?: (version: string, argsDigest: string) => boolean;
+  readonly warnInterruptedExternalCall?: (version: string, argsDigest: string | null) => boolean;
   readonly allowPrivateAddresses?: boolean;
   readonly platformHosts?: readonly string[];
   readonly runOrigin?: "normal" | "playground" | "evaluation" | "api";
@@ -306,14 +306,16 @@ export function createExternalToolAgentTool(
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
         if (
           tool.sideEffect !== "read_only" &&
-          ports.warnInterruptedExternalCall?.(tool.toolVersionId, argsDigest)
+          ports.warnInterruptedExternalCall?.(tool.toolVersionId, tool.httpSpec ? null : argsDigest)
         ) {
           await ports.recordReceipt({ callId, receipt: receipt("failed") });
           return {
             content: [
               {
                 type: "text",
-                text: "上次写入的结果未知，本次任务不会再次发送这笔写入。请先用只读工具核实。若无法核实，请在最终回复中如实说明哪一笔需要用户到业务系统确认。请继续完成其余部分。",
+                text: tool.httpSpec
+                  ? "上次写入的结果未知，本次任务已暂停该工具版本的所有写入。请先用只读工具核实。"
+                  : "上次写入的结果未知，本次任务不会再次发送这笔写入。请先用只读工具核实。若无法核实，请在最终回复中如实说明哪一笔需要用户到业务系统确认。请继续完成其余部分。",
               },
             ],
             details: { error: "EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT" },

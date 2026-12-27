@@ -313,10 +313,12 @@ async function assembleRealService(
                 configuration.trajectoryObjectStorage.endpoint,
                 configuration.identityApiUrl,
                 configuration.adminWebUrl,
-              ].flatMap((value) => {
-                const host = value ? new URL(value).hostname : "";
-                return host ? [host] : [];
-              }),
+              ]
+                .flatMap((value) => {
+                  const host = value ? new URL(value).hostname : "";
+                  return host ? [host] : [];
+                })
+                .concat(configuration.cubePlatformHosts ?? []),
             ),
           ]),
         (input) => {

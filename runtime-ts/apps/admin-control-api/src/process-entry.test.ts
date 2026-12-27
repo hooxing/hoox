@@ -89,6 +89,16 @@ function developmentEnvironment(overrides: Record<string, string> = {}): Record<
 }
 
 describe("后台控制 API 进程入口", () => {
+  it("管理端沿用 Cube 部署地址，仅提取主机和代理地址", () => {
+    const config = parseAdminControlApiProcessEnvironment(
+      selectAdminControlApiProcessEnvironment({
+        ...productionEnvironment(),
+        CUBESANDBOX_API_URL: "https://sandbox.invalid:3443/api",
+        CUBESANDBOX_PROXY_NODE_IP: "10.0.0.9",
+      }),
+    );
+    expect(config.cubePlatformHosts).toEqual(["sandbox.invalid", "10.0.0.9"]);
+  });
   it.each([
     ["https://admin.example.invalid", "https://admin.example.invalid/"],
     ["https://admin.example.invalid:9443/admin", "https://admin.example.invalid:9443/admin/"],

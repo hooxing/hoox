@@ -56,6 +56,7 @@ export const EvaluationAssertionSchema = Type.Union([
       kind: Type.Literal("tool_called"),
       toolName: Type.String({ minLength: 1, maxLength: 128 }),
       negate: Type.Optional(Type.Boolean()),
+      requireSuccess: Type.Optional(Type.Boolean()),
     },
     strict,
   ),

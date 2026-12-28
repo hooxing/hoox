@@ -4522,7 +4522,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_5d2d45e68e11d3aa"
+                  "$ref": "#/components/schemas/Schema_0e7fec75731095fe"
                 }
               }
             }
@@ -4597,7 +4597,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_b602139b13886696"
+                "$ref": "#/components/schemas/Schema_e54be60ac9cb0172"
               }
             }
           }
@@ -5544,7 +5544,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_7b08c8a80e957ced"
+                  "$ref": "#/components/schemas/Schema_0f65c0a36a59278f"
                 }
               }
             }
@@ -7255,7 +7255,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_200239467df9b925"
+                  "$ref": "#/components/schemas/Schema_7ca40c351918385b"
                 }
               }
             }
@@ -7341,7 +7341,7 @@
                     "maxItems": 20,
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/Schema_d043558f3c063faf"
+                      "$ref": "#/components/schemas/Schema_35849b0c20657dcd"
                     }
                   }
                 }
@@ -12337,7 +12337,7 @@
           }
         }
       },
-      "Schema_287cd07bc79ccb24": {
+      "Schema_2b37c7a94416f3ec": {
         "anyOf": [
           {
             "additionalProperties": false,
@@ -12392,6 +12392,9 @@
                 "type": "string"
               },
               "negate": {
+                "type": "boolean"
+              },
+              "requireSuccess": {
                 "type": "boolean"
               }
             }
@@ -12570,7 +12573,7 @@
           }
         }
       },
-      "Schema_ba78f1ea3cd68b73": {
+      "Schema_053da729a2c9cc53": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments"],
@@ -12593,7 +12596,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_287cd07bc79ccb24"
+              "$ref": "#/components/schemas/Schema_2b37c7a94416f3ec"
             }
           },
           "attachments": {
@@ -12632,7 +12635,7 @@
           }
         }
       },
-      "Schema_eaa0e93d85a4ff6e": {
+      "Schema_0f2f3865f9a558a1": {
         "additionalProperties": false,
         "type": "object",
         "required": ["caseId", "name", "imported", "content"],
@@ -12652,11 +12655,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_ba78f1ea3cd68b73"
+            "$ref": "#/components/schemas/Schema_053da729a2c9cc53"
           }
         }
       },
-      "Schema_cfb03e408ee6b1d1": {
+      "Schema_51883c68e64e4fd0": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -12674,7 +12677,7 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_eaa0e93d85a4ff6e"
+              "$ref": "#/components/schemas/Schema_0f2f3865f9a558a1"
             }
           },
           "nextCursor": {
@@ -12756,7 +12759,7 @@
           }
         }
       },
-      "Schema_5d2d45e68e11d3aa": {
+      "Schema_0e7fec75731095fe": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -12774,7 +12777,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_cfb03e408ee6b1d1"
+                "$ref": "#/components/schemas/Schema_51883c68e64e4fd0"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"
@@ -12811,7 +12814,7 @@
           }
         }
       },
-      "Schema_d0e16076596543c4": {
+      "Schema_889080ca5c727244": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "inputText", "assertions", "attachments"],
@@ -12829,7 +12832,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_287cd07bc79ccb24"
+              "$ref": "#/components/schemas/Schema_2b37c7a94416f3ec"
             }
           },
           "attachments": {
@@ -12862,7 +12865,7 @@
           }
         }
       },
-      "Schema_3f8e5cedbdc104c9": {
+      "Schema_e75c1449bb3ee03b": {
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -12879,7 +12882,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_287cd07bc79ccb24"
+              "$ref": "#/components/schemas/Schema_2b37c7a94416f3ec"
             }
           },
           "attachments": {
@@ -12930,7 +12933,7 @@
         },
         "minProperties": 1
       },
-      "Schema_b602139b13886696": {
+      "Schema_e54be60ac9cb0172": {
         "additionalProperties": false,
         "type": "object",
         "required": ["expectedContentVersion", "operations"],
@@ -12956,7 +12959,7 @@
                       "type": "string"
                     },
                     "value": {
-                      "$ref": "#/components/schemas/Schema_d0e16076596543c4"
+                      "$ref": "#/components/schemas/Schema_889080ca5c727244"
                     }
                   }
                 },
@@ -12976,7 +12979,7 @@
                       "type": "string"
                     },
                     "changes": {
-                      "$ref": "#/components/schemas/Schema_3f8e5cedbdc104c9"
+                      "$ref": "#/components/schemas/Schema_e75c1449bb3ee03b"
                     }
                   }
                 },
@@ -14227,7 +14230,7 @@
           }
         }
       },
-      "Schema_3b586939d36ac6ed": {
+      "Schema_bef84c2ce189b7c6": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -14250,7 +14253,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_287cd07bc79ccb24"
+              "$ref": "#/components/schemas/Schema_2b37c7a94416f3ec"
             }
           },
           "attachments": {
@@ -14384,7 +14387,7 @@
           }
         }
       },
-      "Schema_dbec657de22bfbaa": {
+      "Schema_7e69530f58105078": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -14506,7 +14509,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_3b586939d36ac6ed"
+            "$ref": "#/components/schemas/Schema_bef84c2ce189b7c6"
           }
         }
       },
@@ -14755,7 +14758,7 @@
           }
         }
       },
-      "Schema_7b08c8a80e957ced": {
+      "Schema_0f65c0a36a59278f": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14773,7 +14776,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_dbec657de22bfbaa"
+                "$ref": "#/components/schemas/Schema_7e69530f58105078"
               },
               {
                 "anyOf": [
@@ -17870,7 +17873,7 @@
           }
         ]
       },
-      "Schema_3abe536ab0aba512": {
+      "Schema_f76f74eda1dffa8c": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -17989,7 +17992,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_287cd07bc79ccb24"
+              "$ref": "#/components/schemas/Schema_2b37c7a94416f3ec"
             }
           },
           "priorTurns": {
@@ -18123,7 +18126,7 @@
           }
         }
       },
-      "Schema_200239467df9b925": {
+      "Schema_7ca40c351918385b": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -18152,7 +18155,7 @@
                 "items": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/Schema_3abe536ab0aba512"
+                      "$ref": "#/components/schemas/Schema_f76f74eda1dffa8c"
                     },
                     {
                       "$ref": "#/components/schemas/Schema_67353f68b120e2a6"
@@ -18307,7 +18310,7 @@
           }
         }
       },
-      "Schema_d043558f3c063faf": {
+      "Schema_35849b0c20657dcd": {
         "additionalProperties": false,
         "type": "object",
         "required": ["tenantId", "runId", "assertions"],
@@ -18333,7 +18336,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_287cd07bc79ccb24"
+              "$ref": "#/components/schemas/Schema_2b37c7a94416f3ec"
             }
           },
           "priorTurnCount": {

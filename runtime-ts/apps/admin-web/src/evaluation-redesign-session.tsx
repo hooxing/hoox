@@ -581,6 +581,11 @@ export function summarizeAssertion(
     case "text_regex":
       return t(assertion.negate ? "notRegexLabel" : "regexLabel", assertion.pattern);
     case "tool_called":
+      if (assertion.requireSuccess)
+        return t(
+          assertion.negate ? "noSuccessfulToolLabel" : "successfulToolLabel",
+          assertion.toolName,
+        );
       return t(assertion.negate ? "notToolLabel" : "toolLabel", assertion.toolName);
     case "tool_called_args":
       return t("toolArgsLabel", assertion.toolName, Object.keys(assertion.expectedArgs).join(", "));

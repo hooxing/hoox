@@ -17,7 +17,14 @@ import {
 } from "./evaluation-redesign-api.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
-import { button, enter, render, settle, trackQueryClient } from "./testing/admin-component.js";
+import {
+  button,
+  enter,
+  field,
+  render,
+  settle,
+  trackQueryClient,
+} from "./testing/admin-component.js";
 import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 const timestamp = "2026-11-29T18:00:00.000Z";
@@ -455,6 +462,51 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(document.body.textContent).toContain("不伪造轨迹");
     expect(document.body.textContent).toContain("当前执行记录无可展示的轨迹事件");
     expect(document.body.textContent).toContain("通过");
+  });
+
+  it("操作员可在用例编辑器启用工具成功断言并保存", async () => {
+    const assertions = [{ kind: "tool_called", toolName: "refund" }] as const;
+    const listCases = vi.fn<EvaluationRedesignApiContract["listCases"]>(async () => ({
+      ...evaluationRedesignFixtures.casesVisible.data,
+      items: evaluationRedesignFixtures.casesVisible.data.items.map((item) => ({
+        ...item,
+        content: { ...item.content, assertions: [...assertions] },
+      })),
+    }));
+    const api = createRedesignApiFixture({ listCases });
+    const root = render(
+      <MemoryRouter>
+        <EvaluationSuiteDetailPage
+          api={api}
+          agents={createAgentFixture()}
+          suiteId="suite_refund"
+          defaultTab="cases"
+          onBack={vi.fn()}
+          onOpenLaunch={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await settle();
+    act(() => button(root, "编辑断言").click());
+    const checkbox = field<HTMLInputElement>(root, "必须调用成功");
+    expect(checkbox.checked).toBe(false);
+    act(() => checkbox.click());
+    expect(root.textContent).toContain("成功调用工具 refund");
+    act(() => button(root, "保存变更").click());
+    await settle();
+    expect(api.updateCases).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({
+        operations: [
+          expect.objectContaining({
+            caseId: "case_refund",
+            changes: expect.objectContaining({
+              assertions: [{ ...assertions[0], requireSuccess: true }],
+            }),
+          }),
+        ],
+      }),
+    );
   });
 
   it("用例表格保存遇到版本冲突时保留未提交编辑，拉取新版本后重试成功", async () => {

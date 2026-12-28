@@ -155,6 +155,20 @@ describe("评测改版接口契约", () => {
     ).toBe(false);
   });
 
+  it("工具调用断言允许独立设置成功要求和取反", () => {
+    const tool = { kind: "tool_called", toolName: "refund" };
+    const check = TypeCompiler.Compile(EvaluationRedesignAssertionSchema);
+    for (const fields of [
+      {},
+      { negate: true },
+      { requireSuccess: false },
+      { requireSuccess: true },
+      { negate: true, requireSuccess: true },
+    ])
+      expect(check.Check({ ...tool, ...fields })).toBe(true);
+    expect(check.Check({ ...tool, requireSuccess: "true" })).toBe(false);
+  });
+
   it("工具参数断言拒绝空对象、额外属性与保留键", () => {
     const tool = { kind: "tool_called_args", toolName: "refund" };
     const valid = { ...tool, expectedArgs: { order_id: 123, amount: 50, items: ["one", null] } };

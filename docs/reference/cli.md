@@ -218,13 +218,15 @@ hoox user-screening results <tenantId> <batchId> --json
 | --- | --- |
 | `text_contains` | `value`，可选 `negate` |
 | `text_regex` | `pattern`，可选 `negate` |
-| `tool_called` | `toolName`，可选 `negate` |
+| `tool_called` | `toolName`，可选 `negate` 和 `requireSuccess` |
 | `tool_called_args` | `toolName`、`expectedArgs`（对象） |
 | `artifact_exists` | 可选 `name`、`type` |
 | `model_score` | `minimumScore`（0–1） |
 | `local_grader` | 无，每题最多一条 |
 
 `negate: true` 取反。
+
+`tool_called` 默认只检查是否调用过。设置 `requireSuccess: true` 时，至少一次成功才通过；没有成功但有调用结果未知时返回 `unknown`，否则失败。`negate: true` 只对确定结果取反，`unknown` 不变。成功只表示工具报告调用成功，不证明业务目标达成。
 
 含 `local_grader` 的用例可以照常发起。Agent 成功结束后，脚本评分断言显示「等待脚本评分」，结果为无法判定。使用个人空间凭据和正文读取权限访问 `GET /v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/grader-evidence` 可读取题名、题目输入、最终回复和 HTTP／MCP 工具调用材料。没有收到工具回应时 `response` 为 `null`。材料超过 128 KiB、过期或存在缺口时返回 HTTP 409。
 

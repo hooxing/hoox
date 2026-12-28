@@ -20,7 +20,7 @@ const assertionFields = [
   "Each assertion takes fields according to its kind:",
   "  text_contains: value; optional negate",
   "  text_regex: pattern (RE2); optional negate",
-  "  tool_called: toolName; optional negate",
+  "  tool_called: toolName; optional negate and requireSuccess (default false; when requiring success, unknown if no call succeeded and a call has no known result)",
   "  tool_called_args: toolName, expectedArgs (object)",
   "  artifact_exists: optional name, type",
   "  model_score: minimumScore (0–1); optional rubric, a grading rubric for this assertion only. Without it, the suite's reviewer.rubric is used",

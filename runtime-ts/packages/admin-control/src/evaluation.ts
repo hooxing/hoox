@@ -3,12 +3,16 @@ import type {
   EvaluationCase,
   EvaluationPriorTurn,
   EvaluationRedesignAssertion,
+  EvaluationReviewerModel,
 } from "@hoox/protocol";
 import { compileEvaluationPattern, EvaluationPatternError } from "./evaluation-regex.js";
 
 export interface EvaluationEvidence {
   readonly finalText: string;
-  readonly toolNames: readonly string[];
+  readonly toolCalls: readonly {
+    readonly toolName: string;
+    readonly status: "succeeded" | "failed" | "unknown";
+  }[];
   readonly artifacts: readonly { readonly name: string; readonly type: string }[];
   readonly modelScore?: number;
   readonly attemptId?: string;
@@ -94,7 +98,7 @@ function evaluateArguments(
 ): EvaluationAssertionResult {
   let unavailable = evidence.unavailable === true;
   let limited = false;
-  const called = evidence.toolNames.filter((name) => name === assertion.toolName).length;
+  const called = evidence.toolCalls.filter((call) => call.toolName === assertion.toolName).length;
   const calls =
     evidence.argumentEvidence?.filter((fact) => fact.toolName === assertion.toolName) ?? [];
   unavailable ||= called > calls.length;
@@ -149,10 +153,26 @@ export async function evaluateAssertion(
       passed = compileEvaluationPattern(assertion.pattern).test(evidence.finalText);
       if (assertion.negate) passed = !passed;
       break;
-    case "tool_called":
-      passed = evidence.toolNames.includes(assertion.toolName);
+    case "tool_called": {
+      const calls = evidence.toolCalls.filter((call) => call.toolName === assertion.toolName);
+      if (assertion.requireSuccess) {
+        const succeeded = calls.some((call) => call.status === "succeeded");
+        if (!succeeded && calls.some((call) => call.status === "unknown"))
+          return {
+            passed: false,
+            outcome: "unknown",
+            reason: "工具调用结果未记录",
+            reasonCode: "evidence_unavailable",
+          };
+        return {
+          passed: assertion.negate ? !succeeded : succeeded,
+          reason: succeeded ? "工具调用成功" : "没有成功的工具调用",
+        };
+      }
+      passed = calls.length > 0;
       if (assertion.negate) passed = !passed;
       break;
+    }
     case "artifact_exists":
       passed = evidence.artifacts.some(
         (artifact) =>
@@ -176,13 +196,7 @@ export function evaluationReviewerPrompt(): string {
 export interface EvaluationReviewerPort {
   score(input: {
     readonly rubric: string;
-    readonly model: {
-      readonly providerKey: string;
-      readonly providerRevision: number;
-      readonly modelId: string;
-    };
-    readonly systemPrompt: string;
-    readonly userTurn: string;
+    readonly model: EvaluationReviewerModel;
     readonly assertionIndex: number;
   }): Promise<{
     readonly score: number;
@@ -213,7 +227,7 @@ export interface EvaluationCaseResult {
   }[];
 }
 
-// 前文与回复、工具名和产出共用评审请求的字节预算；前文先让位，避免挤掉被评内容。
+// 前文与回复、工具调用和产出共用评审请求的字节预算；前文先让位，避免挤掉被评内容。
 const maximumReviewerPriorTurnBytes = 16 * 1024;
 
 /** 只保留最近的完整轮次，并写明省略了多少轮；没有前文时返回空对象，请求内容保持不变。 */
@@ -236,39 +250,6 @@ export function reviewerPriorTurns(
   return { priorTurns: kept, ...(omitted > 0 ? { omittedPriorTurns: omitted } : {}) };
 }
 
-export async function scoreEvaluationCase(
-  reviewer: EvaluationReviewerPort,
-  input: {
-    readonly model: {
-      readonly providerKey: string;
-      readonly providerRevision: number;
-      readonly modelId: string;
-    };
-    readonly rubric: string;
-    readonly caseInput: string;
-    readonly finalText: string;
-    readonly toolNames?: readonly string[];
-    readonly artifacts?: readonly { readonly name: string; readonly type: string }[];
-    readonly assertionIndex: number;
-    readonly minimumScore: number;
-  },
-) {
-  return reviewer.score({
-    rubric: input.rubric,
-    model: input.model,
-    systemPrompt: evaluationReviewerPrompt(),
-    assertionIndex: input.assertionIndex,
-    userTurn: JSON.stringify({
-      rubric: input.rubric,
-      assertionIndex: input.assertionIndex,
-      caseInput: input.caseInput,
-      finalReply: input.finalText,
-      toolNames: input.toolNames ?? [],
-      artifacts: input.artifacts ?? [],
-    }),
-  });
-}
-
 export async function evaluateCase(input: {
   readonly testCase: Omit<EvaluationCase, "assertions"> & {
     assertions: readonly EvaluationRedesignAssertion[];
@@ -276,11 +257,7 @@ export async function evaluateCase(input: {
   readonly evidence: Omit<EvaluationEvidence, "modelScore">;
   readonly reviewer?: EvaluationReviewerPort;
   readonly signal?: AbortSignal;
-  readonly reviewerModel?: {
-    readonly providerKey: string;
-    readonly providerRevision: number;
-    readonly modelId: string;
-  };
+  readonly reviewerModel?: EvaluationReviewerModel;
   readonly reviewerRubric?: string;
 }): Promise<EvaluationCaseResult> {
   const assertionResults: EvaluationAssertionResult[] = [];
@@ -297,7 +274,7 @@ export async function evaluateCase(input: {
         (assertion.kind === "tool_called" && !assertion.negate)) &&
       input.evidence.enabledTools &&
       !input.evidence.enabledTools.has(assertion.toolName) &&
-      !input.evidence.toolNames.includes(assertion.toolName)
+      !input.evidence.toolCalls.some((call) => call.toolName === assertion.toolName)
     ) {
       assertionResults.push({
         passed: false,
@@ -336,7 +313,9 @@ export async function evaluateCase(input: {
     }
     if (assertion.kind !== "model_score") {
       try {
-        assertionResults.push(await evaluateAssertion(assertion, input.evidence));
+        const result = await evaluateAssertion(assertion, input.evidence);
+        assertionResults.push(result);
+        unknown ||= result.outcome === "unknown";
       } catch (error) {
         const invalidPattern = error instanceof EvaluationPatternError;
         assertionResults.push({
@@ -361,15 +340,10 @@ export async function evaluateCase(input: {
       continue;
     }
     try {
-      const score = await scoreEvaluationCase(input.reviewer, {
+      const score = await input.reviewer.score({
         model: input.reviewerModel,
         rubric,
-        caseInput: input.testCase.inputText,
-        finalText: input.evidence.finalText,
-        toolNames: input.evidence.toolNames,
-        artifacts: input.evidence.artifacts,
         assertionIndex,
-        minimumScore: assertion.minimumScore,
       });
       if (
         !Number.isFinite(score.score) ||

@@ -736,7 +736,7 @@ export function EvaluationResultDrawer({
 
                       {detail.contentAccess ? (
                         <>
-                          {snapshotAssertion && (
+                          {snapshotAssertion && snapshotAssertion.kind !== "local_grader" && (
                             <div className="eval-assertion-summary">
                               {summarizeAssertion(snapshotAssertion, t)}
                               {item.outcome !== "failed" &&

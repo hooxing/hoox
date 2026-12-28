@@ -1892,6 +1892,8 @@ export const en = {
   assertionToolArgs: "Tool arguments match",
   assertionArtifact: "Produces an artifact",
   assertionScriptGrader: "Script grader",
+  evaluationOutcomeFailed: "Failed",
+  evaluationOutcomeUnknown: "Unable to grade",
   reasonScriptGraderPending: "Waiting for script",
   assertionJudgeScore: "Judge model score",
   reasonMissingTools: "The version under test is missing required tools",

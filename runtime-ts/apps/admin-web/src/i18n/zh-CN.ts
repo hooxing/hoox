@@ -1665,6 +1665,8 @@ export const zhCN = {
   assertionToolArgs: "工具参数匹配",
   assertionArtifact: "产出 Artifact",
   assertionScriptGrader: "脚本评分",
+  evaluationOutcomeFailed: "未通过",
+  evaluationOutcomeUnknown: "无法判定",
   reasonScriptGraderPending: "等待脚本评分",
   assertionJudgeScore: "评审模型评分",
   reasonMissingTools: "被测 Revision 缺少所需工具",

@@ -455,6 +455,11 @@ type Schema_df673f26b7dd7456 = {
   requestId: string;
   data: Schema_c8b777ee478ed0b2 | Schema_e08753920d5e9fdf;
 };
+type Schema_ef4deefa331b8068 = {
+  version: "v1";
+  requestId: string;
+  data: { outcome: "passed" | "failed" | "unknown"; score?: number };
+};
 type Schema_bb9d22d5e20cbf8c = {
   items: Array<Schema_9d2423f76b4ced22>;
   nextCursor?: string;
@@ -2008,6 +2013,13 @@ export interface Operations {
     query: { attemptId?: string; cursor?: string; limit?: number };
     response: Schema_df673f26b7dd7456;
   };
+  submitEvaluationLocalGraderVerdict: {
+    path: { suiteId: string; batchId: string; caseId: string };
+    headers: Record<string, never>;
+    body: { passed: boolean; score?: number; reason: string };
+    query: Record<string, never>;
+    response: Schema_ef4deefa331b8068;
+  };
   listRuns: {
     path: Record<string, never>;
     headers: Record<string, never>;
@@ -2527,6 +2539,13 @@ export const routes = {
     accept: "application/json",
     owner: "admin",
     queryFields: ["attemptId", "cursor", "limit"],
+  },
+  submitEvaluationLocalGraderVerdict: {
+    method: "POST",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/local-grader-verdict",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
   },
   listRuns: {
     method: "POST",

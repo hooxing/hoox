@@ -5829,6 +5829,134 @@
         }
       }
     },
+    "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/local-grader-verdict": {
+      "post": {
+        "operationId": "submitEvaluationLocalGraderVerdict",
+        "x-hoox-permission": "evaluations:run",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "suiteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["passed", "reason"],
+                "properties": {
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "score": {
+                    "minimum": 0,
+                    "maximum": 1,
+                    "type": "number"
+                  },
+                  "reason": {
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_ef4deefa331b8068"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/control/runs": {
       "post": {
         "operationId": "listRuns",
@@ -15214,6 +15342,51 @@
                 "$ref": "#/components/schemas/Schema_e08753920d5e9fdf"
               }
             ]
+          }
+        }
+      },
+      "Schema_ef4deefa331b8068": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["outcome"],
+            "properties": {
+              "outcome": {
+                "anyOf": [
+                  {
+                    "const": "passed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "failed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "unknown",
+                    "type": "string"
+                  }
+                ]
+              },
+              "score": {
+                "minimum": 0,
+                "maximum": 1,
+                "type": "number"
+              }
+            }
           }
         }
       },

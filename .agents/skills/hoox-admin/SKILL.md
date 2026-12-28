@@ -22,6 +22,8 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 
 核验试跑和评测的交付文件时，由开发者在 `hoox login` 授权页勾选「下载本人个人空间里试跑和评测交付的文件」。用 `hoox runs artifacts <tenantId> <runId>` 查看文件列表，用 `hoox runs download <tenantId> <runId> <artifactId> -o <file>` 下载并核验内容。
 
+要按实际工具传参和业务记录评分，使用[脚本评分工作流](references/workflow.md#脚本评分)。评测会真的调用工具，请接测试系统。
+
 确认是 hoox 平台缺陷时，按 `hoox guide issues` 查重并提 issue，只提 issue，不写密钥、客户原文或完整 trace。
 
 完整命令、领域对象与故障处理见 [CLI 工作流参考](references/workflow.md)。

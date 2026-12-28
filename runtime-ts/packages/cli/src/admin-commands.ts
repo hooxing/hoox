@@ -22,6 +22,7 @@ import { missingGrants } from "./grants.js";
 import { messages } from "./i18n/index.js";
 import type { Messages } from "./i18n/zh.js";
 import { hideEmails, type IdentityShape } from "./identity.js";
+import { gradeEvaluationBatch, type GraderContext } from "./local-grader.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { draftRunCases, importRunCases } from "./run-cases.js";
 import { collectTrace, type TraceSource } from "./trace.js";
@@ -35,6 +36,7 @@ type Command = {
   readonly body?: true;
   readonly query?: readonly string[];
   readonly keyed?: true;
+  readonly localGrader?: true;
   readonly wait?: true;
   readonly privateOutput?: true;
   /** 组合多次读取，结果写入 -o 指定的文件。 */
@@ -189,6 +191,12 @@ const table = {
     body: true,
     keyed: true,
   },
+  "eval run": {
+    operation: "launchEvaluationBatches",
+    paths: ["suiteId"],
+    keyed: true,
+    localGrader: true,
+  },
   "eval status": { operation: "getEvaluationBatch", paths: ["suiteId", "batchId"], wait: true },
   "eval batches": { operation: "listEvaluationBatches", paths: ["suiteId"] },
   "eval results": { operation: "getEvaluationMatrix", paths: ["suiteId"] },
@@ -321,6 +329,8 @@ function writesFile(command: Command) {
 }
 
 function signature(name: string, command: Command) {
+  if (command.localGrader)
+    return `hoox ${name} SUITE (--agent AGENT [--revision REV] | --batch BATCH) [--json] -- COMMAND [ARGS...]`;
   return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace || command.runCases === "draft" ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
@@ -359,6 +369,10 @@ function example(name: string, command: Command, names: readonly string[]) {
 function helpForCommand(name: string, command: Command) {
   const names = command.query ?? adminQueryFields(command.operation);
   const text = messages();
+  if (command.localGrader) {
+    const doc = text.docs.commandDocs["eval run"];
+    return `${signature(name, command)}\n\n${doc.summary}\n${doc.fields}\n${text.requiredPermission("evaluations:read, evaluations:run")}\n`;
+  }
   const query = names.length ? text.queryFields(text.list(names)) : "";
   const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
   const options = [
@@ -416,10 +430,12 @@ export function parseAdminCommand(args: readonly string[]) {
     }
     return undefined;
   }
+  const separator = command.localGrader ? args.indexOf("--", 2) : -1;
+  const script = separator < 0 ? [] : args.slice(separator + 1);
   const parsed = (() => {
     try {
       return parseArgs({
-        args: args.slice(2),
+        args: args.slice(2, separator < 0 ? undefined : separator),
         allowPositionals: true,
         strict: true,
         tokens: true,
@@ -434,6 +450,9 @@ export function parseAdminCommand(args: readonly string[]) {
           output: { type: "string", short: "o" },
           dir: { type: "string" },
           "show-email": { type: "boolean" },
+          agent: { type: "string" },
+          revision: { type: "string" },
+          batch: { type: "string" },
         },
       });
     } catch {
@@ -450,9 +469,19 @@ export function parseAdminCommand(args: readonly string[]) {
       operation: String(command.operation),
     } as const;
   const pathKeys = command.paths ?? [];
+  const objectId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/u;
+  const { agent, revision, batch } = values;
+  const grader = command.localGrader ? { agent, revision, batch, script } : undefined;
+  if (positionals.length !== pathKeys.length || positionals.some((value) => !objectId.test(value)))
+    usage();
   if (
-    positionals.length !== pathKeys.length ||
-    positionals.some((value) => !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/u.test(value))
+    grader &&
+    (!script[0] ||
+      (agent === undefined) === (batch === undefined) ||
+      [agent, revision, batch].some((value) => value !== undefined && !objectId.test(value)) ||
+      (batch !== undefined &&
+        (revision !== undefined || values["idempotency-key"] !== undefined)) ||
+      values.query !== undefined)
   )
     usage();
   if (
@@ -460,6 +489,7 @@ export function parseAdminCommand(args: readonly string[]) {
     Boolean(values.output) !== writesFile(command) ||
     (values.dir !== undefined && (!command.directory || !values.dir)) ||
     (values.wait && !command.wait) ||
+    (!grader && [agent, revision, batch].some((value) => value !== undefined)) ||
     (values["show-email"] && !command.identity) ||
     (values["idempotency-key"] !== undefined &&
       (!command.keyed || !idempotencyKeyPattern.test(values["idempotency-key"]))) ||
@@ -487,6 +517,7 @@ export function parseAdminCommand(args: readonly string[]) {
     json,
     command,
     commandName: name,
+    grader,
     tokenFile: values["token-file"],
     // 轮询中断时给出的续查命令；位置参数已按白名单校验，可直接回显。
     resume:
@@ -500,7 +531,10 @@ export function parseAdminCommand(args: readonly string[]) {
     showEmail: values["show-email"] === true,
     path: Object.fromEntries(pathKeys.map((key, index) => [key, positionals[index]])),
     query,
-    key: command.keyed ? (values["idempotency-key"] ?? randomUUID()) : undefined,
+    key:
+      command.keyed && batch === undefined
+        ? (values["idempotency-key"] ?? randomUUID())
+        : undefined,
   } as const;
 }
 
@@ -516,8 +550,37 @@ export async function runAdminCommand(
   read: (path: string) => Promise<string>,
   sleep: (milliseconds: number) => Promise<void>,
   showPlannedRuns: (total: number) => void,
+  graderContext?: GraderContext,
 ) {
-  let body: object | undefined;
+  const run = (invocation: Invocation & { body?: object }) =>
+    runAdminOperation(invocation, client, origin, diagnose, read, sleep, showPlannedRuns);
+  if (!options.grader || !graderContext) return run(options);
+  const suiteId = String(options.path.suiteId);
+  return gradeEvaluationBatch(options.grader, suiteId, client, graderContext, {
+    start: async (body) => (await run({ ...options, command: table["eval start"], body })).data,
+    wait: async (batchId) => {
+      const status = await run({
+        ...options,
+        command: table["eval status"],
+        key: undefined,
+        wait: true,
+        path: { suiteId, batchId },
+      });
+      return { data: status.data, waitTimedOut: "waitTimedOut" in status && status.waitTimedOut };
+    },
+  });
+}
+
+async function runAdminOperation(
+  options: Invocation & { body?: object },
+  client: ResilientAdminClient,
+  origin: URL,
+  diagnose: () => ReturnType<typeof diagnoseEntryRejection>,
+  read: (path: string) => Promise<string>,
+  sleep: (milliseconds: number) => Promise<void>,
+  showPlannedRuns: (total: number) => void,
+) {
+  let body = options.body;
   let skipped: string[] | undefined;
   if (options.inputFile && !options.command.addCases && !options.command.runCases) {
     const text = await read(options.inputFile);

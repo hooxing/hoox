@@ -228,7 +228,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `tool_called` 默认只检查是否调用过。设置 `requireSuccess: true` 时，至少一次成功才通过；没有成功但有调用结果未知时返回 `unknown`，否则失败。`negate: true` 只对确定结果取反，`unknown` 不变。成功只表示工具报告调用成功，不证明业务目标达成。
 
-含 `local_grader` 的用例可以照常发起。Agent 成功结束后，脚本评分断言显示「等待脚本评分」，结果为无法判定。使用个人空间凭据和正文读取权限访问 `GET /v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/grader-evidence` 可读取题名、题目输入、最终回复和 HTTP／MCP 工具调用材料。没有收到工具回应时 `response` 为 `null`。材料超过 128 KiB、过期或存在缺口时返回 HTTP 409。
+CLI 使用个人空间凭据和正文读取权限调用 `GET /v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/grader-evidence`。材料超过 128 KiB、过期或存在缺口时返回 HTTP 409。
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
 
@@ -241,6 +241,61 @@ hoox user-screening results <tenantId> <batchId> --json
 用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。各列的 `passRateDelta` 按两边都判为通过或失败的相同用例计算，`comparedCases` 是参与比较的用例数，与分页和筛选无关。没有共同可判定用例时差值为 `null`。题集版本或评审配置不同时，两项均为 `null`。`passedToUnknownCases` 单独记录基线通过、该批次无法判定的用例数。
 
 重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 返回通过、失败、无法判定、取消和等待的次数，通过率以可判定次数为分母。
+
+### 用本地脚本评分
+
+**评测会真的调用工具，请接测试系统。** 确认目标 Revision 的工具只连接测试服务。为脚本配置测试库的只读访问，把实际收到的调用编号与测试业务记录一起保存。
+
+用 `hoox login CONTROL_API` 获得个人空间授权，运行 `hoox agent list --json` 查目标 Agent。保存 `suite.json` 和 `cases.jsonl`，示例各为一行。
+
+```json
+{"name":"贷款回归","description":"核对测试贷款表和实际工具传参"}
+```
+
+```json
+{"name":"贷款 24 期","inputText":"给客户 C-2048 申请 80000 元贷款，分 24 期。","assertions":[{"kind":"local_grader"}]}
+```
+
+```sh
+hoox eval create --input suite.json --json
+hoox eval add-cases SUITE --input cases.jsonl --json
+hoox eval run SUITE --agent AGENT --json -- node ./evals/check-loan.mjs
+```
+
+`SUITE` 取创建回执的 `suiteId`。命令预检并发起一个批次，默认选当前发布的 Revision，评草稿时在 `--` 前加 `--revision REV`。拿到批次号后最多等十分钟。若发起请求的回执丢失，可用 `--idempotency-key KEY` 携原键在套件版本和目标不变时重试。
+
+每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为 `name`、`input`、`finalReply` 和 `toolCalls`。每条调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。材料缺失或不可读时跳过本地评分。
+
+在项目里创建 `evals/check-loan.mjs`。`findLoanByKey` 使用项目现有的测试库客户端按调用编号查询。确认无记录时返回空，查询失败或结果尚未确定时抛错。
+
+```js
+import { readFileSync } from "node:fs";
+import { findLoanByKey } from "./test-loans.mjs";
+
+const { toolCalls } = JSON.parse(readFileSync(0, "utf8"));
+const calls = toolCalls.filter(({ tool }) => tool === "create_loan");
+const call = calls.length === 1 ? calls[0] : undefined;
+const sent = call ? JSON.parse(call.request.body) : undefined;
+const loan = call ? await findLoanByKey(call.idempotencyKey) : undefined;
+const matches = (row) =>
+  row?.customerRef === "C-2048" && row.amount === 80000 && row.termMonths === 24;
+const passed = matches(sent) && matches(loan);
+console.log(JSON.stringify({
+  passed,
+  score: Number(passed),
+  reason: passed ? "金额和期数与贷款记录一致" : "传参或贷款记录不符合要求",
+}));
+```
+
+脚本成功时退出 `0`，标准输出只写一份 JSON。必填布尔值 `passed` 和非空文本 `reason`（最多 2,000 字符），可选 `score`（0–1）。只执行开发者审过的本地程序，进程拥有当前系统账户权限并继承本地配置。CLI 直接执行 `--` 后的命令和参数，隔离 Hoox 登录令牌。每题限时 30 秒，标准输出和标准错误各限 16 KiB。非零退出、超时、超限或输出无效时，CLI 显示原因和有界的脚本错误输出，继续给下一题评分。
+
+看 `--json` 回执 `data.items` 的逐题结果和 `scriptVerdict`，或用 `hoox eval results SUITE --query batchIds=BATCH` 看矩阵。在后台评测集点开单题可查看「脚本评分」的判定、分数和有权限查看的理由。「等待脚本评分」表示后台尚未收到有效回执。期数写成 12 期应显示未通过。
+
+```sh
+hoox eval run SUITE --batch BATCH --json -- node ./evals/check-loan.mjs
+```
+
+修好脚本、等待超时或中断后，用批次号补评或重评。此命令只运行评分脚本，有效回执覆盖同一题原判定。后台发起的批次也可补评，回传者须是原发起者。Agent 失败或取消的题保留其执行结果。
 
 `hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 记录不发布，回执的 `outcome` 为 `not_published`。在 `agent revisions` 中，该决定见 `publicationDecision`，草稿状态仍为 `draft`。`isCurrent` 标记当前线上版本。
 

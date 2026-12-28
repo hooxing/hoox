@@ -531,15 +531,17 @@ export function EvaluationCasesPanel({
                   value={assertion.kind}
                   options={(
                     Object.keys(assertionKindLabels(t)) as EvaluationRedesignAssertion["kind"][]
-                  )
-                    .filter((kind) => kind !== "local_grader" || kind === assertion.kind)
-                    .map((kind) => ({
-                      value: kind,
-                      label:
-                        kind === assertion.kind
-                          ? assertionKindLabel(assertion, t)
-                          : assertionKindLabels(t)[kind],
-                    }))}
+                  ).map((kind) => ({
+                    value: kind,
+                    disabled:
+                      kind === "local_grader" &&
+                      assertion.kind !== kind &&
+                      assertions.some((entry) => entry.kind === kind),
+                    label:
+                      kind === assertion.kind
+                        ? assertionKindLabel(assertion, t)
+                        : assertionKindLabels(t)[kind],
+                  }))}
                   onChange={(kind) => {
                     setArgsErrors((prev) => {
                       const next = { ...prev };

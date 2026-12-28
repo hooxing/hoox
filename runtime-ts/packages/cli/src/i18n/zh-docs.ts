@@ -265,6 +265,11 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     fields: launchFields,
     next: "hoox eval status <suiteId> <batchId> --wait",
   },
+  "eval run": {
+    summary: "运行评测并用本地脚本判定，或重评已有批次",
+    fields:
+      "默认评测当前发布版本。可用 --idempotency-key <key> 重试同一次发起。--batch 只执行评分脚本。-- 后依次给出命令和参数。评测会真的调用工具，请接测试系统。",
+  },
   "eval status": {
     summary: "查看评测批次状态",
     fields: "completed 表示所有用例已结算，unknown 是已结算但无法判定。--wait 只等待指定批次。",

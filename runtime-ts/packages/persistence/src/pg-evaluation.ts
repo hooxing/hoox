@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   AdminControlServiceError,
   type CliRunAccess,
+  type EvaluationAssertionResult,
   EvaluationRedesignError,
   evaluationFieldError,
+  summarizeEvaluationAssertions,
   validateEvaluationAssertions,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
@@ -1384,6 +1386,82 @@ export class PgEvaluationRepository {
     cli: CliCaseAccess,
   ) {
     return new PgEvaluationDetails(this.pool).localGraderEvidence(actor, params, cli);
+  }
+
+  submitLocalGraderVerdict(
+    actor: string,
+    { suiteId, batchId, caseId }: EvaluationRedesignRequest<"submitLocalGraderVerdict">["params"],
+    verdict: EvaluationRedesignRequest<"submitLocalGraderVerdict">["body"],
+    cliWorkspaceId?: string,
+  ): Promise<EvaluationData<"submitLocalGraderVerdict">> {
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      // 跟 Worker 同序锁批次，重评和用例结算共用一个计数更新顺序。
+      const batch = await client.query<{ status: string }>(
+        `SELECT status FROM agent_evaluation_runs
+         WHERE id=$1 AND suite_id=$2 AND created_by=$3 AND ($4::text IS NULL OR tenant_id=$4)
+         FOR UPDATE`,
+        [batchId, suiteId, actor, cliWorkspaceId ?? null],
+      );
+      if (!batch.rows[0]) throw new EvaluationRedesignError("NOT_FOUND");
+      if (!["completed", "cancelled"].includes(batch.rows[0].status))
+        throw new EvaluationRedesignError("CONFLICT");
+      await client.query(
+        `SELECT set_config('app.evaluation_cell_suite',$1,true),
+          set_config('app.evaluation_cell_batch',$2,true),set_config('app.evaluation_cell_case',$3,true)`,
+        [suiteId, batchId, caseId],
+      );
+      const {
+        rows: [result],
+      } = await client.query<{
+        assertion_results: EvaluationAssertionResult[];
+        assertion_index: number | null;
+        evidence_attempt_id: string;
+      }>(
+        `SELECT r.assertion_results,r.evidence_attempt_id,
+             array_position(c.assertion_kinds,'local_grader')-1 AS assertion_index
+         FROM agent_evaluation_results r JOIN admin_evaluation_cell c
+           ON (c.evaluation_run_id,c.suite_id,c.case_id,c.tenant_id,c.run_id)=
+              (r.evaluation_run_id,r.suite_id,r.case_id,r.tenant_id,r.run_id)
+         WHERE c.status IN ('completed','failed','unknown') AND r.evidence_attempt_id<>''`,
+      );
+      // Worker 仅在成功 Run 取到绑定证据时写入非空 Attempt。
+      const index = result?.assertion_index;
+      if (index == null || !result?.assertion_results[index])
+        throw new EvaluationRedesignError("CONFLICT");
+      await requireEvaluationRole(client, actor);
+      result.assertion_results[index] = { ...verdict, reason: "脚本评分已记录" };
+      const { outcome, score, reason, assertionResults } = summarizeEvaluationAssertions(
+        result.assertion_results,
+      );
+      await client.query(
+        `UPDATE agent_evaluation_results SET outcome=$3,score=$4,reason=$5,assertion_results=$6
+         WHERE evaluation_run_id=$1 AND case_id=$2`,
+        [batchId, caseId, outcome, score ?? null, reason, JSON.stringify(assertionResults)],
+      );
+      await client.query(
+        `UPDATE agent_evaluation_case_jobs SET status=$3,updated_at=clock_timestamp()
+         WHERE evaluation_run_id=$1 AND case_id=$2`,
+        [batchId, caseId, outcome === "passed" ? "completed" : outcome],
+      );
+      await client.query(
+        `INSERT INTO agent_evaluation_script_verdicts
+           (evaluation_run_id,case_id,attempt_id,assertion_index,actor_user_id,passed,score,reason)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          batchId,
+          caseId,
+          result.evidence_attempt_id,
+          index,
+          actor,
+          verdict.passed,
+          verdict.score ?? null,
+          verdict.reason.trim(),
+        ],
+      );
+      await refreshEvaluationBatch(client, batchId);
+      return { outcome, ...(score === undefined ? {} : { score }) };
+    });
   }
 
   getCaseTrajectory(

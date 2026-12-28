@@ -1,4 +1,5 @@
 import { type Static, type TProperties, type TSchema, Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import {
   AdminDeclineAgentRevisionSchema,
   AdminPublishAgentRevisionSchema,
@@ -723,10 +724,19 @@ export const LocalGraderVerdictSchema = Type.Object(
   {
     passed: Type.Boolean(),
     score: Type.Optional(Rate),
-    reason: Type.String({ minLength: 1, maxLength: 2000, pattern: "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$" }),
+    reason: Type.String({
+      minLength: 1,
+      maxLength: 2000,
+      pattern: "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+    }),
   },
   strict,
 );
+export function isLocalGraderVerdict(
+  value: unknown,
+): value is Static<typeof LocalGraderVerdictSchema> {
+  return Value.Check(LocalGraderVerdictSchema, value);
+}
 const CellOutcome = Type.Union([CaseOutcome, Type.Literal("not_in_batch")]);
 const MatrixQuery = Type.Object(
   {

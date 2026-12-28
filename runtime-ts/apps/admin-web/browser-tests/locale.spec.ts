@@ -846,6 +846,122 @@ for (const locale of ["zh-CN", "en"] as const) {
     await capture(page, info, "evaluation-repeat-preview", false, locale);
   });
 
+  test(`${locale}: script grader verdicts show status, score and reason`, async ({
+    page,
+  }, info) => {
+    const { data } = await mockApi(page, true, "light");
+    const zh = locale === "zh-CN";
+    await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+    const suitePath = "/v1/admin/control/evaluation-suites/suite_locale";
+    data[suitePath] = {
+      ...(data[suitePath] as object),
+      name: zh ? "贷款回归" : "Loan regression",
+      caseCount: 3,
+    };
+    const batch = {
+      ...evaluationRedesignFixtures.batch.data,
+      batchId: "batch_script_grader",
+      suiteId: "suite_locale",
+      target: { definitionId: agent.id, revisionId, revisionStatus: "published" },
+      totalCases: 3,
+      passedCases: 1,
+      failedCases: 1,
+      unknownCases: 1,
+      passRate: 0.5,
+    };
+    const cases = [
+      {
+        key: "passed",
+        name: zh ? "金额和期数正确" : "Correct amount and term",
+        label: zh ? "通过" : "Passed",
+        score: 1,
+        reason: zh
+          ? "已核对测试贷款记录，金额与期数正确。"
+          : "The test loan record matches the amount and term.",
+      },
+      {
+        key: "failed",
+        name: zh ? "期数写错" : "Wrong term",
+        label: zh ? "未通过" : "Failed",
+        score: 0,
+        reason: zh
+          ? "贷款记录是 12 期，题目要求 24 期。"
+          : "The loan term is 12 months. The case requires 24.",
+      },
+      {
+        key: "unknown",
+        name: zh ? "测试库暂不可用" : "Test database unavailable",
+        label: zh ? "无法判定" : "Unable to grade",
+        score: undefined,
+        reason: undefined,
+      },
+    ] as const;
+    data[`${suitePath}/batches`] = { items: [batch] };
+    data[`${suitePath}/matrix`] = {
+      baselineBatchId: batch.batchId,
+      columns: [
+        { ...batch, passRateDelta: null, suiteVersionDiffers: false, reviewerConfigDiffers: false },
+      ],
+      rows: cases.map(({ key, name, score }) => ({
+        caseId: `case_${key}`,
+        name,
+        imported: false,
+        cells: [
+          { batchId: batch.batchId, outcome: key, score, change: "unchanged", canOpenDetail: true },
+        ],
+      })),
+    };
+    for (const { key, name, reason, score } of cases) {
+      const fixture = evaluationRedesignFixtures.detailVisible.data;
+      data[`${suitePath}/batches/${batch.batchId}/cases/case_${key}`] = {
+        ...fixture,
+        suiteId: batch.suiteId,
+        batchId: batch.batchId,
+        caseId: `case_${key}`,
+        imported: false,
+        name,
+        outcome: key,
+        score,
+        run: undefined,
+        assertions: [
+          {
+            assertionIndex: 0,
+            outcome: key,
+            score,
+            ...(reason ? {} : { reasonCode: "local_grader_pending" }),
+          },
+        ],
+        content: {
+          assertions: [{ kind: "local_grader" }],
+          inputText: zh
+            ? "请为客户 C-2048 申请 80000 元贷款，分 24 期。"
+            : "Apply for a loan of 80,000 over 24 months for customer C-2048.",
+          finalReply: zh ? "贷款申请已提交。" : "The loan application was submitted.",
+          attachments: [],
+          explanations: reason ? [{ assertionIndex: 0, reason }] : [],
+        },
+      };
+    }
+    await page.goto("/admin/evaluations/suite_locale");
+    await expect(page.getByRole("row", { name: new RegExp(cases[0].name, "u") })).toBeVisible();
+    await capture(page, info, "script-grader-matrix", false, locale);
+    for (const { key, name, label, reason, score } of cases) {
+      await page
+        .getByRole("row", { name: new RegExp(name, "u") })
+        .getByRole("button")
+        .click();
+      const dialog = page.getByRole("dialog");
+      const assertion = dialog.locator(".eval-assertion-card");
+      await expect(assertion).toContainText(zh ? "脚本评分" : "Script grader");
+      await expect(assertion).toContainText(label);
+      if (score !== undefined) await expect(assertion).toContainText(score.toFixed(2));
+      await expect(assertion).toContainText(reason ?? (zh ? "等待脚本评分" : "Waiting for script"));
+      await capture(page, info, `script-grader-${key}`, false, locale);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+    }
+  });
+
   for (const theme of ["light", "dark"] as const)
     test(`${locale}: evaluation matrix compares the full sample group in ${theme}`, async ({
       page,

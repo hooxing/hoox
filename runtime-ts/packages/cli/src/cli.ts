@@ -84,7 +84,8 @@ async function execute(
     for (const secret of secrets) if (secret) result = result.split(secret).join("[REDACTED]");
     return result;
   };
-  let json = args.includes("--json");
+  const separator = args[0] === "eval" && args[1] === "run" ? args.indexOf("--", 2) : -1;
+  let json = args.slice(0, separator < 0 ? undefined : separator).includes("--json");
   try {
     const admin = parseAdminCommand(args);
     if (admin?.help) {
@@ -131,6 +132,7 @@ async function execute(
           ),
         sleep,
         (total) => stderr(`${messages().plannedRuns(total)}\n`),
+        { env, redact, notify: (text) => stderr(`${redact(text)}\n`) },
       ).finally(release);
       const notice =
         admin.command.privateOutput || admin.command.trace

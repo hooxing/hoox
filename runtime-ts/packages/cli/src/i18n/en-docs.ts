@@ -268,6 +268,11 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
     fields: launchFields,
     next: "hoox eval status <suiteId> <batchId> --wait",
   },
+  "eval run": {
+    summary: "Run an evaluation and grade it with a local script, or regrade an existing batch",
+    fields:
+      "The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Evaluations call your tools for real. Connect them to a test system.",
+  },
   "eval status": {
     summary: "Check an evaluation batch",
     fields:

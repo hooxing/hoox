@@ -118,16 +118,40 @@ describe("eval run 本地脚本评分", () => {
         deps,
       ),
       JSON.stringify({ stdout: stdout.mock.calls.at(-1), stderr: stderr.mock.calls.at(-1) }),
-    ).toBe(0);
-    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.items).toMatchObject([
-      { outcome: "unknown", scriptOutcome: "unknown", scriptError: "exit" },
-      { outcome: "passed", scriptVerdict: { passed: true, score: 1, reason: "贷款记录一致" } },
-      { outcome: "failed", scriptVerdict: { passed: false, score: 0, reason: "期数不符" } },
+    ).toBe(7);
+    const firstPayload = JSON.parse(stdout.mock.calls[0]?.[0]);
+    expect(firstPayload.ok).toBe(false);
+    expect(firstPayload.data.items).toMatchObject([
+      {
+        caseId: "case_retry",
+        name: "查询失败",
+        outcome: "unknown",
+        scriptOutcome: "unknown",
+        scriptError: "exit",
+      },
+      {
+        caseId: "case_exact",
+        name: "24 期",
+        outcome: "passed",
+        scriptVerdict: { passed: true, score: 1, reason: "贷款记录一致" },
+      },
+      {
+        caseId: "case_wrong",
+        name: "12 期",
+        outcome: "failed",
+        scriptVerdict: { passed: false, score: 0, reason: "期数不符" },
+      },
     ]);
+    const firstStderr = stderr.mock.calls.map(([line]) => String(line)).join("");
+    expect(firstStderr).toContain("查询失败 · 无法判定 · 脚本退出（2）\n");
+    expect(firstStderr).not.toContain("case_retry");
     expect(stderr).toHaveBeenCalledWith("测试贷款表暂时不可用\n");
+    expect(stderr.mock.calls.at(-1)?.[0]).toBe("1 道题未得到有效脚本判定。\n");
     expect(saved.has("case_retry")).toBe(false);
+
     fetcher.mockClear();
     stdout.mockClear();
+    stderr.mockClear();
     expect(
       await runCli(
         [
@@ -148,15 +172,73 @@ describe("eval run 本地脚本评分", () => {
         deps,
       ),
     ).toBe(0);
-    expect(
-      JSON.parse(stdout.mock.calls[0]?.[0]).data.items.map(
-        (item: { outcome: string }) => item.outcome,
-      ),
-    ).toEqual(["passed", "passed", "failed"]);
+    const secondPayload = JSON.parse(stdout.mock.calls[0]?.[0]);
+    expect(secondPayload.ok).toBe(true);
+    expect(secondPayload.data.items.map((item: { outcome: string }) => item.outcome)).toEqual([
+      "passed",
+      "passed",
+      "failed",
+    ]);
     expect(saved.get("case_retry")?.passed).toBe(true);
     expect(
       fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url)),
     ).toEqual(cases.map(({ id }) => `${env.HOOX_URL}${batch}/cases/${id}/local-grader-verdict`));
+
+    stdout.mockClear();
+    stderr.mockClear();
+    expect(
+      await runCli(
+        [
+          "eval",
+          "run",
+          "suite_loans",
+          "--batch",
+          "batch_loans",
+          "--json",
+          "--",
+          process.execPath,
+          "-e",
+          grader,
+        ],
+        deps,
+      ),
+    ).toBe(7);
+    const regradePayload = JSON.parse(stdout.mock.calls[0]?.[0]);
+    expect(regradePayload.ok).toBe(false);
+    expect(regradePayload.data.items[0]).toMatchObject({
+      caseId: "case_retry",
+      name: "查询失败",
+      outcome: "passed",
+      scriptOutcome: "unknown",
+      scriptError: "exit",
+    });
+    expect(stderr.mock.calls.at(-1)?.[0]).toBe("1 道题未得到有效脚本判定，已保留旧判定。\n");
+
+    stdout.mockClear();
+    stderr.mockClear();
+    expect(
+      await runCli(
+        [
+          "eval",
+          "run",
+          "suite_loans",
+          "--batch",
+          "batch_loans",
+          "--json",
+          "--",
+          process.execPath,
+          "-e",
+          grader,
+        ],
+        { ...deps, env: { ...env, HOOX_LANG: "en" } },
+      ),
+    ).toBe(7);
+    const enStderr = stderr.mock.calls.map(([line]) => String(line)).join("");
+    expect(enStderr).toContain("查询失败 · Unable to grade · Script exited (2)\n");
+    expect(enStderr).not.toContain("case_retry");
+    expect(stderr.mock.calls.at(-1)?.[0]).toBe(
+      "1 case did not receive a valid script verdict; previous verdict was kept.\n",
+    );
   });
 
   it.each([

@@ -272,7 +272,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "eval run": {
     summary: "Run an evaluation and grade it with a local script, or regrade an existing batch",
     fields:
-      "The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Evaluations call your tools for real. Connect them to a test system.",
+      "The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Exits 7 if any case does not receive a valid script verdict; failed cases with valid verdicts do not affect the exit code. Evaluations call your tools for real. Connect them to a test system.",
   },
   "eval status": {
     summary: "Check an evaluation batch",
@@ -514,7 +514,7 @@ push generates an idempotency key. To choose the key yourself, submit a JSON req
 502, 503 and 504 during a deployment restart: read-only requests, --wait and writes with an idempotency key are retried with backoff (about a minute);
 if they still fail, follow retryable and idempotencyKey in the error. Writes without a key aren't retried; check the console first.
 Exit codes: 0 success, 1 bad arguments, 2 validation failed (including missing target or version conflict), 3 authentication or authorization failed,
-4 network or service error, 5 file error, 6 wait timed out, 130 Ctrl+C while waiting, 143 termination signal (SIGTERM) while waiting.
+4 network or service error, 5 file error, 6 wait timed out, 7 grader script did not produce a valid verdict, 130 Ctrl+C while waiting, 143 termination signal (SIGTERM) while waiting.
 130 and 143 mean a --wait command was interrupted on macOS or Linux: only the waiting stops, the task keeps running,
 and you can pick it up with the command shown on stderr. Other commands also exit by signal when interrupted, without that hint.
 `;

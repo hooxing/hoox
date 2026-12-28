@@ -75,6 +75,8 @@ export async function gradeEvaluationBatch(
     if (settled.waitTimedOut) return { data: settled.data, waitTimedOut: true };
 
     const items = [];
+    let ungraded = 0;
+    let keptPrevious = 0;
     let cursor: string | undefined;
     do {
       const { data: matrix } = await client.request("getEvaluationMatrix", {
@@ -107,7 +109,11 @@ export async function gradeEvaluationBatch(
             throw error;
           });
         if (typeof evidence === "number") {
-          if (evidence !== 404) notify(messages().graderNoEvidence(row.caseId));
+          if (evidence !== 404) {
+            notify(messages().graderNoEvidence(row.name));
+            ungraded += 1;
+            if (cell.outcome === "passed" || cell.outcome === "failed") keptPrevious += 1;
+          }
           items.push(evidence === 404 ? previous : { ...previous, scriptOutcome: "unknown" });
           continue;
         }
@@ -115,7 +121,7 @@ export async function gradeEvaluationBatch(
         const verdict = run.status === "ok" ? readVerdict(run.stdout) : undefined;
         if (!verdict) {
           const failure = run.status === "ok" ? "format" : run.status;
-          notify(messages().graderFailed(row.caseId, failure, run.code));
+          notify(messages().graderFailed(row.name, failure, run.code));
           if (run.stderr)
             notify(
               stripVTControlCharacters(run.stderr)
@@ -123,6 +129,8 @@ export async function gradeEvaluationBatch(
                 .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, "")
                 .trimEnd(),
             );
+          ungraded += 1;
+          if (cell.outcome === "passed" || cell.outcome === "failed") keptPrevious += 1;
           items.push({ ...previous, scriptOutcome: "unknown", scriptError: failure });
           continue;
         }
@@ -136,7 +144,11 @@ export async function gradeEvaluationBatch(
       }
       cursor = matrix.nextCursor;
     } while (cursor);
-    return { data: { suiteId, batchId, items } };
+    if (ungraded > 0) notify(messages().graderIncomplete(ungraded, keptPrevious));
+    return {
+      data: { suiteId, batchId, items },
+      ...(ungraded > 0 ? { graderFailed: true as const } : {}),
+    };
   } catch (error) {
     const status = errorStatus(error);
     if (typeof status !== "number" || !(error instanceof Error)) throw error;

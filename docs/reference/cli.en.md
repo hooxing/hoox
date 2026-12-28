@@ -74,5 +74,6 @@ Each command that takes `--input` prints an example of the file with `--help`, f
 | `4` | Network or server error |
 | `5` | File couldn't be read or written |
 | `6` | `--wait` timed out; the task is still running |
+| `7` | One or more cases in `hoox eval run` did not receive a valid script verdict (failed cases with valid verdicts still exit `0`) |
 
 `hoox validate agent.yaml` checks an [agent configuration file](agent-configuration.md) offline, without signing in.

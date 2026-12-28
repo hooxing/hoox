@@ -1668,6 +1668,8 @@ export const zhCN = {
   assertionScriptGraderHint:
     "评测跑完后，用命令行 hoox eval run 运行你的评分脚本，结果会显示在这里。",
   reasonScriptGraderPending: "等待脚本评分",
+  scriptGraderCommandHint: "在命令行运行评分脚本：",
+  copyCommand: "复制命令",
   assertionJudgeScore: "评审模型评分",
   reasonMissingTools: "被测 Revision 缺少所需工具",
   reasonToolArgsMismatch: "工具调用参数不匹配",
@@ -1825,9 +1827,6 @@ export const zhCN = {
   debugInRuns: "在运行记录中调试 ↗",
   loadingCaseResult: "正在加载用例结果详情",
   targetColon: "目标：",
-  batchColon: "批次：",
-  caseColon: "用例：",
-  linkedRunColon: "关联运行：",
   caseRunAndJudgeMetrics: "单用例运行与评审指标",
   modelGenerationTime: "模型生成耗时",
   runTokens: "运行 Token",

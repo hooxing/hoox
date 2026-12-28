@@ -1476,6 +1476,18 @@ describe("批量把真实运行加入评测集", () => {
       [customerUser],
     );
     try {
+      const pendingMatrix = await repo.getMatrix(customerUser, suiteId, { batchIds: batchId });
+      expect(
+        pendingMatrix.rows.map((row) => ({
+          caseId: row.caseId,
+          outcome: row.cells[0]?.outcome,
+          waitingForScript: row.cells[0]?.waitingForScript,
+        })),
+      ).toEqual([
+        { caseId: okCase, outcome: "unknown", waitingForScript: true },
+        { caseId: failedCase, outcome: "failed", waitingForScript: undefined },
+        { caseId: cancelledCase, outcome: "cancelled", waitingForScript: undefined },
+      ]);
       await expect(
         repo.submitLocalGraderVerdict(customerUser, params, approved),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -1483,6 +1495,10 @@ describe("批量把真实运行加入评测集", () => {
         outcome: "failed",
         score: 0,
       });
+      const gradedMatrix = await repo.getMatrix(adminUser, suiteId, { batchIds: batchId });
+      expect(gradedMatrix.rows.find((row) => row.caseId === okCase)?.cells[0]).not.toHaveProperty(
+        "waitingForScript",
+      );
       expect(await repo.getBatch(adminUser, suiteId, batchId)).toMatchObject({
         failedCases: 2,
         unknownCases: 0,

@@ -1895,6 +1895,8 @@ export const en = {
   assertionScriptGraderHint:
     "After the evaluation finishes, run your grading script with hoox eval run in the CLI. Results will appear here.",
   reasonScriptGraderPending: "Waiting for script",
+  scriptGraderCommandHint: "Run your grading script from the CLI:",
+  copyCommand: "Copy command",
   assertionJudgeScore: "Judge model score",
   reasonMissingTools: "The version under test is missing required tools",
   reasonToolArgsMismatch: "Tool call arguments don’t match",
@@ -2061,9 +2063,6 @@ export const en = {
   debugInRuns: "Debug in Runs ↗",
   loadingCaseResult: "Loading test case result",
   targetColon: "Target:",
-  batchColon: "Batch:",
-  caseColon: "Test case:",
-  linkedRunColon: "Linked run:",
   caseRunAndJudgeMetrics: "Run and judge metrics for this test case",
   modelGenerationTime: "Model generation time",
   runTokens: "Run tokens",

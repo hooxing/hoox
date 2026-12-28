@@ -915,7 +915,14 @@ for (const locale of ["zh-CN", "en"] as const) {
         name,
         imported: false,
         cells: [
-          { batchId: batch.batchId, outcome: key, score, change: "unchanged", canOpenDetail: true },
+          {
+            batchId: batch.batchId,
+            outcome: key,
+            score,
+            ...(key === "unknown" ? { waitingForScript: true } : {}),
+            change: "unchanged",
+            canOpenDetail: true,
+          },
         ],
       })),
     };
@@ -936,7 +943,12 @@ for (const locale of ["zh-CN", "en"] as const) {
         name,
         outcome: key,
         score,
-        run: undefined,
+        run: {
+          tenantId: "tenant_locale",
+          runId: `run_${key}`,
+          modelGenerationMs: 1130,
+          attempts: [{ attemptId: `attempt_${key}`, evidenceStatus: "not_recorded" }],
+        },
         assertions: [
           {
             assertionIndex: 0,
@@ -963,6 +975,11 @@ for (const locale of ["zh-CN", "en"] as const) {
         .getByRole("row", { name: new RegExp(cases[0].name, "u") })
         .getByRole("button", { name: cellPattern }),
     ).toHaveAccessibleName(/Updated the incident/u);
+    const waitingCell = page
+      .getByRole("row", { name: new RegExp(cases[2].name, "u") })
+      .getByRole("button", { name: cellPattern });
+    await expect(waitingCell).toContainText(zh ? "等待脚本评分" : "Waiting for script");
+    await expect(waitingCell).not.toContainText(zh ? "无法判定" : "Inconclusive");
     await capture(page, info, "script-grader-matrix", false, locale);
     for (const { key, name, label, reason, score } of cases) {
       await page
@@ -970,11 +987,23 @@ for (const locale of ["zh-CN", "en"] as const) {
         .getByRole("button", { name: cellPattern })
         .click();
       const dialog = page.getByRole("dialog");
+      const meta = dialog.locator(".eval-drawer-meta");
+      await expect(meta).not.toContainText(batch.batchId);
+      await expect(meta).not.toContainText(`case_${key}`);
+      await expect(meta).not.toContainText(`run_${key}`);
       const assertion = dialog.locator(".eval-assertion-card");
       await expect(assertion).toContainText(zh ? "脚本评分" : "Script grader");
       await expect(assertion).toContainText(label);
       if (score !== undefined) await expect(assertion).toContainText(score.toFixed(2));
       await expect(assertion).toContainText(reason ?? (zh ? "等待脚本评分" : "Waiting for script"));
+      if (!reason) {
+        await expect(assertion).toContainText(
+          `hoox eval run ${batch.suiteId} --batch ${batch.batchId} -- node ./evals/grader.mjs`,
+        );
+        await expect(
+          assertion.getByRole("button", { name: zh ? "复制命令" : "Copy command" }),
+        ).toBeVisible();
+      }
       await capture(page, info, `script-grader-${key}`, false, locale);
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();

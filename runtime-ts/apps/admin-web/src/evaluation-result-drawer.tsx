@@ -35,7 +35,7 @@ import { RevisionLabel, type RevisionLabelEntry } from "./evaluation-revision-la
 import { formatTimestamp } from "./format-time.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { Identifier } from "./identifier.js";
+import { CopyIdButton } from "./identifier.js";
 
 type TrajectoryData = EvaluationRedesignResponse<"getCaseTrajectory">["data"];
 type TrajectoryEvent = TrajectoryData["events"][number];
@@ -624,26 +624,6 @@ export function EvaluationResultDrawer({
                 </>
               ) : null}
             </span>
-            <span>
-              {t("batchColon")}
-              <code className="eval-mono">
-                <Identifier value={detail.batchId} />
-              </code>
-            </span>
-            <span>
-              {t("caseColon")}
-              <code className="eval-mono">
-                <Identifier value={detail.caseId} />
-              </code>
-            </span>
-            {detail.run && (
-              <span>
-                {t("linkedRunColon")}
-                <code className="eval-mono">
-                  <Identifier value={detail.run.runId} />
-                </code>
-              </span>
-            )}
           </div>
 
           <section className="eval-kv-strip" aria-label={t("caseRunAndJudgeMetrics")}>
@@ -739,6 +719,22 @@ export function EvaluationResultDrawer({
                           </Tag>
                         )}
                       </div>
+
+                      {item.reasonCode === "local_grader_pending" && (
+                        <div className="eval-grader-command-box">
+                          <div className="eval-grader-command-head">
+                            <span>{t("scriptGraderCommandHint")}</span>
+                            <CopyIdButton
+                              value={`hoox eval run ${detail.suiteId} --batch ${detail.batchId} -- node ./evals/grader.mjs`}
+                              label={t("copyCommand")}
+                              showLabel
+                            />
+                          </div>
+                          <pre className="eval-json-pre eval-grader-command">
+                            {`hoox eval run ${detail.suiteId} --batch ${detail.batchId} -- node ./evals/grader.mjs`}
+                          </pre>
+                        </div>
+                      )}
 
                       {detail.contentAccess ? (
                         <>

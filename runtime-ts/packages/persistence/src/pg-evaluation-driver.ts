@@ -275,7 +275,7 @@ export class PgEvaluationDriver {
         const evidence: EvaluationEvidence = await abortable(
           this.readEvidence(userId, tenantId, plannedRunId, evidenceExpires),
           evidenceSignal,
-        ).catch(() => ({ finalText: "", toolNames: [], artifacts: [], unavailable: true }));
+        ).catch(() => ({ finalText: "", toolCalls: [], artifacts: [], unavailable: true }));
         if (evidence.attemptId !== undefined && !evidence.unavailable)
           judgedAttemptId = evidence.attemptId;
         const revision = snapshot.revision_content;
@@ -307,10 +307,7 @@ export class PgEvaluationDriver {
         let reviewWindow: { expires: number; signal: AbortSignal } | undefined;
         const reviewer: EvaluationReviewerPort | undefined = prepare
           ? {
-              score: async (request) => {
-                if (!snapshot.reviewer_model) throw new Error("review_rubric_missing");
-                const rubric = request.rubric,
-                  model = snapshot.reviewer_model;
+              score: async ({ rubric, model, assertionIndex }) => {
                 if (!reviewWindow) {
                   const expires = performance.now() + REVIEW_TIMEOUT_MS;
                   if (!(await this.extendReviewLease(lease, expires)))
@@ -332,7 +329,7 @@ export class PgEvaluationDriver {
                     evidence,
                     signal,
                     deadline: Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS),
-                    assertionIndex: request.assertionIndex,
+                    assertionIndex,
                   }),
                   signal,
                 ).catch((error: unknown) => {
@@ -341,7 +338,7 @@ export class PgEvaluationDriver {
                 // 预留提交是出站授权的线性化点。此后第一步就是交付已组装的请求；后续撤销按在途处理。
                 const authorized = await this.reserveReview(
                   lease,
-                  request.assertionIndex,
+                  assertionIndex,
                   model,
                   expires,
                 ).catch((error: unknown) => {
@@ -349,7 +346,7 @@ export class PgEvaluationDriver {
                 });
                 if (!authorized) throw new Error("review_unavailable");
                 const pending = send();
-                reserved.add(request.assertionIndex);
+                reserved.add(assertionIndex);
                 let reviewed = await abortable(pending, signal).catch((error: unknown) => {
                   throw new Error(reviewFailureCodeOf(error, signal.aborted));
                 });
@@ -359,7 +356,7 @@ export class PgEvaluationDriver {
                   try {
                     const retryAuthorized = await this.reserveReview(
                       lease,
-                      request.assertionIndex,
+                      assertionIndex,
                       model,
                       expires,
                       true,
@@ -388,10 +385,10 @@ export class PgEvaluationDriver {
                 );
                 if (usages.length) {
                   try {
-                    await this.recordReviewUsage(lease, request.assertionIndex, usages);
+                    await this.recordReviewUsage(lease, assertionIndex, usages);
                   } catch (error) {
                     usageFailures.push({
-                      assertionIndex: request.assertionIndex,
+                      assertionIndex,
                       outcome:
                         error instanceof Error &&
                         error.message === "evaluation_review_append_denied"
@@ -402,7 +399,7 @@ export class PgEvaluationDriver {
                 }
                 if (reviewed.score === undefined || !reviewed.reason)
                   throw new Error(reviewed.reasonCode ?? "review_format_invalid");
-                return { score: reviewed.score, passed: false, reason: reviewed.reason };
+                return { score: reviewed.score, reason: reviewed.reason };
               },
             }
           : undefined;

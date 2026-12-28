@@ -11,13 +11,20 @@ const parse = (format: "csv" | "jsonl", body: string) =>
 
 describe("评测批量文件", () => {
   it.each(["csv", "jsonl"] as const)("%s 往返保留文本但不生成公式单元格", (format) => {
-    const text = renderEvaluationCaseFile(format, [fixture]);
+    const withToolSuccess = {
+      ...fixture,
+      assertions: [
+        ...fixture.assertions,
+        { kind: "tool_called", toolName: "lookup", requireSuccess: true } as const,
+      ],
+    };
+    const text = renderEvaluationCaseFile(format, [withToolSuccess]);
     if (format === "csv") {
       expect(text).toMatch(/^name_json,input_text_json,assertions_json\r\n"""=/u);
       expect(text).toContain('"""\\t+');
     }
     expect(parse(format, text)).toEqual({
-      cases: [fixture],
+      cases: [withToolSuccess],
       report: { valid: true, rowCount: 1, issues: [], hasMoreIssues: false },
     });
   });

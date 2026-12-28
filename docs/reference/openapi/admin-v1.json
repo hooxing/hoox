@@ -4522,7 +4522,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_27c5d158b607e2df"
+                  "$ref": "#/components/schemas/Schema_c6c1533750a12af3"
                 }
               }
             }
@@ -4597,7 +4597,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_147fda1b0a8c68b2"
+                "$ref": "#/components/schemas/Schema_3fc21be30add9951"
               }
             }
           }
@@ -5544,7 +5544,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_eed653de90c26011"
+                  "$ref": "#/components/schemas/Schema_5f8fff4e8339e70c"
                 }
               }
             }
@@ -7155,7 +7155,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_930deb1150804222"
+                  "$ref": "#/components/schemas/Schema_3d708f439cee0299"
                 }
               }
             }
@@ -7241,7 +7241,7 @@
                     "maxItems": 20,
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/Schema_60bcf17683dcb39c"
+                      "$ref": "#/components/schemas/Schema_f25bfb667bc94a17"
                     }
                   }
                 }
@@ -12237,7 +12237,7 @@
           }
         }
       },
-      "Schema_2d826b5ce3b8f9c4": {
+      "Schema_b59f3c5545c66696": {
         "anyOf": [
           {
             "additionalProperties": false,
@@ -12292,6 +12292,9 @@
                 "type": "string"
               },
               "negate": {
+                "type": "boolean"
+              },
+              "requireSuccess": {
                 "type": "boolean"
               }
             }
@@ -12459,7 +12462,7 @@
           }
         }
       },
-      "Schema_088c8012a80573b9": {
+      "Schema_ccc0e5a45826d712": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments"],
@@ -12482,7 +12485,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+              "$ref": "#/components/schemas/Schema_b59f3c5545c66696"
             }
           },
           "attachments": {
@@ -12521,7 +12524,7 @@
           }
         }
       },
-      "Schema_1ba8570c218b6bbf": {
+      "Schema_aba1ab06893b892b": {
         "additionalProperties": false,
         "type": "object",
         "required": ["caseId", "name", "imported", "content"],
@@ -12541,11 +12544,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_088c8012a80573b9"
+            "$ref": "#/components/schemas/Schema_ccc0e5a45826d712"
           }
         }
       },
-      "Schema_9ec32b286fb17108": {
+      "Schema_d0ef405113142dca": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -12563,7 +12566,7 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_1ba8570c218b6bbf"
+              "$ref": "#/components/schemas/Schema_aba1ab06893b892b"
             }
           },
           "nextCursor": {
@@ -12645,7 +12648,7 @@
           }
         }
       },
-      "Schema_27c5d158b607e2df": {
+      "Schema_c6c1533750a12af3": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -12663,7 +12666,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_9ec32b286fb17108"
+                "$ref": "#/components/schemas/Schema_d0ef405113142dca"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"
@@ -12700,7 +12703,7 @@
           }
         }
       },
-      "Schema_28e5828b1f503750": {
+      "Schema_6a9698ffb4dd06ba": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "inputText", "assertions", "attachments"],
@@ -12718,7 +12721,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+              "$ref": "#/components/schemas/Schema_b59f3c5545c66696"
             }
           },
           "attachments": {
@@ -12751,7 +12754,7 @@
           }
         }
       },
-      "Schema_1e56b84886ad5188": {
+      "Schema_4dd34ac7dbb6f848": {
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -12768,7 +12771,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+              "$ref": "#/components/schemas/Schema_b59f3c5545c66696"
             }
           },
           "attachments": {
@@ -12819,7 +12822,7 @@
         },
         "minProperties": 1
       },
-      "Schema_147fda1b0a8c68b2": {
+      "Schema_3fc21be30add9951": {
         "additionalProperties": false,
         "type": "object",
         "required": ["expectedContentVersion", "operations"],
@@ -12845,7 +12848,7 @@
                       "type": "string"
                     },
                     "value": {
-                      "$ref": "#/components/schemas/Schema_28e5828b1f503750"
+                      "$ref": "#/components/schemas/Schema_6a9698ffb4dd06ba"
                     }
                   }
                 },
@@ -12865,7 +12868,7 @@
                       "type": "string"
                     },
                     "changes": {
-                      "$ref": "#/components/schemas/Schema_1e56b84886ad5188"
+                      "$ref": "#/components/schemas/Schema_4dd34ac7dbb6f848"
                     }
                   }
                 },
@@ -14112,7 +14115,7 @@
           }
         }
       },
-      "Schema_3e6a24e5876abd83": {
+      "Schema_b25beae132b91a8f": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -14135,7 +14138,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+              "$ref": "#/components/schemas/Schema_b59f3c5545c66696"
             }
           },
           "attachments": {
@@ -14269,7 +14272,7 @@
           }
         }
       },
-      "Schema_7b6a71f0c1fabd9f": {
+      "Schema_cdd2069fa3961d3d": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -14391,7 +14394,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_3e6a24e5876abd83"
+            "$ref": "#/components/schemas/Schema_b25beae132b91a8f"
           }
         }
       },
@@ -14640,7 +14643,7 @@
           }
         }
       },
-      "Schema_eed653de90c26011": {
+      "Schema_5f8fff4e8339e70c": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14658,7 +14661,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_7b6a71f0c1fabd9f"
+                "$ref": "#/components/schemas/Schema_cdd2069fa3961d3d"
               },
               {
                 "anyOf": [
@@ -17647,7 +17650,7 @@
           }
         ]
       },
-      "Schema_7f5be45001a2d9ef": {
+      "Schema_42eb52ab51d3a8ac": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -17766,7 +17769,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+              "$ref": "#/components/schemas/Schema_b59f3c5545c66696"
             }
           },
           "priorTurns": {
@@ -17900,7 +17903,7 @@
           }
         }
       },
-      "Schema_930deb1150804222": {
+      "Schema_3d708f439cee0299": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -17929,7 +17932,7 @@
                 "items": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/Schema_7f5be45001a2d9ef"
+                      "$ref": "#/components/schemas/Schema_42eb52ab51d3a8ac"
                     },
                     {
                       "$ref": "#/components/schemas/Schema_67353f68b120e2a6"
@@ -18084,7 +18087,7 @@
           }
         }
       },
-      "Schema_60bcf17683dcb39c": {
+      "Schema_f25bfb667bc94a17": {
         "additionalProperties": false,
         "type": "object",
         "required": ["tenantId", "runId", "assertions"],
@@ -18110,7 +18113,7 @@
             "maxItems": 64,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_2d826b5ce3b8f9c4"
+              "$ref": "#/components/schemas/Schema_b59f3c5545c66696"
             }
           },
           "priorTurnCount": {

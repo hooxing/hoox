@@ -7,16 +7,60 @@ import {
   evaluateCase,
   evaluationReviewerPrompt,
   reviewerPriorTurns,
-  scoreEvaluationCase,
 } from "./evaluation.js";
 
 const evidence = {
   finalText: "订单已完成",
-  toolNames: ["lookup"],
+  toolCalls: [{ toolName: "lookup", status: "unknown" }] as const,
   artifacts: [{ name: "invoice", type: "application/pdf" }],
 };
+const reviewerModel = {
+  mode: "pinned",
+  providerKey: "provider_test",
+  providerRevision: 1,
+  modelId: "model_test",
+} as const;
 
 describe("评测确定性断言", () => {
+  it.each([
+    [[], "failed", "passed"],
+    [["failed"], "failed", "passed"],
+    [["failed", "unknown"], "unknown", "unknown"],
+    [["failed", "unknown", "succeeded"], "passed", "failed"],
+  ] as const)(
+    "要求成功时根据匹配的调用 %j 判为 %s（取反为 %s）",
+    async (statuses, outcome, negatedOutcome) => {
+      const assertion = { kind: "tool_called", toolName: "lookup" } as const;
+      const facts = {
+        ...evidence,
+        toolCalls: [
+          { toolName: "other", status: "succeeded" as const },
+          ...statuses.map((status) => ({ toolName: "lookup", status })),
+        ],
+      };
+      await expect(evaluateAssertion(assertion, facts)).resolves.toMatchObject({
+        passed: statuses.length > 0,
+      });
+      for (const negate of [false, true]) {
+        const expected = negate ? negatedOutcome : outcome;
+        await expect(
+          evaluateCase({
+            testCase: {
+              id: "case",
+              name: "工具调用",
+              inputText: "",
+              attachments: [],
+              assertions: [{ ...assertion, requireSuccess: true, negate }],
+            },
+            evidence: facts,
+          }),
+        ).resolves.toMatchObject({
+          outcome: expected,
+          assertionResults: [{ passed: expected === "passed" }],
+        });
+      }
+    },
+  );
   it("在单次调用上比较指定键；不拼接调用、不把缺失和超限判成失败", async () => {
     const args = {
       kind: "tool_called_args" as const,
@@ -76,7 +120,7 @@ describe("评测确定性断言", () => {
     await expect(
       evaluateCase({
         testCase: { ...testCase, assertions: [args, { kind: "model_score", minimumScore: 0.9 }] },
-        evidence: { ...evidence, toolNames: [], unavailable: true, enabledTools: new Set() },
+        evidence: { ...evidence, toolCalls: [], unavailable: true, enabledTools: new Set() },
       }),
     ).resolves.toMatchObject({
       outcome: "failed",
@@ -168,29 +212,6 @@ describe("评测确定性断言", () => {
     }
   });
 
-  it("把评分用例放入评审模型 user turn，并返回替身评分", async () => {
-    const score = vi.fn(async (_input: Parameters<EvaluationReviewerPort["score"]>[0]) => ({
-      score: 0.9,
-      passed: true,
-      reason: "符合标准",
-    }));
-    const result = await scoreEvaluationCase(
-      { score },
-      {
-        model: { providerKey: "provider_test", providerRevision: 2, modelId: "model_test" },
-        rubric: "准确说明结果",
-        caseInput: "特殊输入甲",
-        finalText: "特殊回答乙",
-        assertionIndex: 0,
-        minimumScore: 0.7,
-      },
-    );
-    expect(result.score).toBe(0.9);
-    expect(score.mock.calls[0]?.[0].userTurn).toContain("特殊输入甲");
-    expect(score.mock.calls[0]?.[0].userTurn).toContain("特殊回答乙");
-    expect(score.mock.calls[0]?.[0].systemPrompt).not.toContain("特殊输入甲");
-  });
-
   it("批量评测汇总确定性与替身模型评分结果", async () => {
     const score = vi.fn(async () => ({ score: 0.9, passed: true, reason: "达到标准" }));
     const result = await evaluateCase({
@@ -206,7 +227,7 @@ describe("评测确定性断言", () => {
       },
       evidence: { ...evidence, finalText: "订单完成" },
       reviewer: { score },
-      reviewerModel: { providerKey: "provider_test", providerRevision: 1, modelId: "model_test" },
+      reviewerModel,
       reviewerRubric: "准确性",
     });
     expect(result).toMatchObject({ outcome: "passed", score: 0.9 });
@@ -225,7 +246,7 @@ describe("评测确定性断言", () => {
       },
       evidence,
       reviewer: { score: async () => ({ score: 0.42, passed: false, reason: "未满足标准" }) },
-      reviewerModel: { providerKey: "provider_test", providerRevision: 1, modelId: "model_test" },
+      reviewerModel,
       reviewerRubric: "准确性",
     });
     expect(result).toMatchObject({
@@ -255,11 +276,7 @@ describe("评测确定性断言", () => {
         },
         evidence,
         reviewer: { score },
-        reviewerModel: {
-          providerKey: "provider_test",
-          providerRevision: 1,
-          modelId: "model_test",
-        },
+        reviewerModel,
         ...(reviewerRubric === undefined ? {} : { reviewerRubric }),
       });
     expect(await run("评测集标准")).toMatchObject({ outcome: "passed" });
@@ -312,7 +329,7 @@ describe("评测确定性断言", () => {
       },
       evidence,
       reviewer: { score },
-      reviewerModel: { providerKey: "provider_test", providerRevision: 1, modelId: "model_test" },
+      reviewerModel,
       reviewerRubric: "准确性",
     });
     expect(score).toHaveBeenCalledTimes(3);
@@ -338,7 +355,7 @@ describe("评测确定性断言", () => {
           throw new Error("getaddrinfo ENOTFOUND secret.example.invalid");
         },
       },
-      reviewerModel: { providerKey: "provider_test", providerRevision: 1, modelId: "model_test" },
+      reviewerModel,
       reviewerRubric: "准确性",
     });
     expect(result.outcome).toBe("unknown");

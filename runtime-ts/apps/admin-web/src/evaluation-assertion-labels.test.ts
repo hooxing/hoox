@@ -38,6 +38,11 @@ describe("评测断言说明", () => {
       ["不调用工具 refund", "不调用指定工具"],
       ["Doesn’t call tool refund", "Doesn’t call a specific tool"],
     ],
+    [
+      { kind: "tool_called", toolName: "refund", negate: true, requireSuccess: true },
+      ["未成功调用工具 refund", "不调用指定工具"],
+      ["Doesn’t successfully call refund", "Doesn’t call a specific tool"],
+    ],
   ] as const)("中英文区分取反与否：%o", (assertion, chinese, englishCopy) => {
     expect([summarizeAssertion(assertion, zh), assertionKindLabel(assertion, zh)]).toEqual(chinese);
     expect([

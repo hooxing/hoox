@@ -21,7 +21,7 @@ describe("评测最终回复取文本规则", () => {
     ]);
     expect(result).toEqual({
       finalText: "银行卡退款通常需要 3 个工作日。",
-      toolNames: ["lookup"],
+      toolCalls: [{ toolName: "lookup", status: "unknown" }],
     });
   });
 
@@ -54,7 +54,7 @@ describe("评测最终回复取文本规则", () => {
       { type: "tool.started", payload: {} },
       completed("stop"),
     ]);
-    expect(result).toEqual({ finalText: undefined, toolNames: [] });
+    expect(result).toEqual({ finalText: undefined, toolCalls: [] });
   });
   it("门控未通过时不能把 NULL 载荷判为空回复", () => {
     expect(
@@ -62,7 +62,7 @@ describe("评测最终回复取文本规则", () => {
         { type: "message.delta", payload: null },
         { type: "message.completed", payload: null },
       ]),
-    ).toEqual({ finalText: undefined, toolNames: [] });
+    ).toEqual({ finalText: undefined, toolCalls: [] });
   });
 });
 

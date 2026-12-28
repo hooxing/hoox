@@ -988,7 +988,7 @@ describe("批量把真实运行加入评测集", () => {
     const driver = new PgEvaluationDriver(
       control,
       (request) => command.execute(request),
-      async () => ({ finalText: "欢迎，共 30 家运营中的门店", toolNames: [], artifacts: [] }),
+      async () => ({ finalText: "欢迎，共 30 家运营中的门店", toolCalls: [], artifacts: [] }),
       { globalLimit: 2, leaseMs: 30_000, pollMs: 60_000 },
       async (request) => {
         reviews.push(request);

@@ -97,6 +97,11 @@ it.each(languages)(
         const help = await readHelp(args, language);
         expect(help.help).toContain(`hoox ${args.join(" ")}`);
         if (line.includes(" -o ")) continue;
+        if (args.join(" ") === "eval run") {
+          expect(help.help).toContain("--agent");
+          expect(help.help).toContain("--batch");
+          continue;
+        }
         // 带 --input 的命令给 JSON；其余给一行可照抄的 --query 写法，没有可传参数时不给示例。
         const json = help.help.indexOf("\n{");
         const example = (

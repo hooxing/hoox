@@ -79,7 +79,7 @@ const assertionFields = [
   "每个断言按 kind 填字段：",
   "  text_contains：value；可选 negate",
   "  text_regex：pattern（RE2）；可选 negate",
-  "  tool_called：toolName；可选 negate",
+  "  tool_called：toolName；可选 negate 或 requireSuccess（默认关闭；没有成功调用且有调用结果未知时，无法判定）",
   "  tool_called_args：toolName、expectedArgs（对象）",
   "  artifact_exists：可选 name、type",
   "  model_score：minimumScore（0–1）；可选 rubric，只用于这条断言的评分标准，省略时用评测集的 reviewer.rubric",

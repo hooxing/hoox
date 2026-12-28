@@ -685,7 +685,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
       },
       "REPEATABLE READ",
     );
-    const { finalText, toolNames } = evaluationFinalReply(
+    const { finalText, toolCalls } = evaluationFinalReply(
       events
         .filter((row) => row.kind === "agent_event")
         .map((row) => {
@@ -694,8 +694,8 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
         }),
     );
     if (finalText === undefined) throw new Error("缺少最终回复");
-    if (toolNames.length > 128) throw new Error("评测工具数超过取证预算");
-    const evidence = { finalText, toolNames, artifacts };
+    if (toolCalls.length > 128) throw new Error("评测工具数超过取证预算");
+    const evidence = { finalText, toolCalls, artifacts };
     if (Buffer.byteLength(JSON.stringify(evidence), "utf8") > 32 * 1024)
       throw new Error("评测证据超过 32 KiB JSON 字节预算");
     return { ...evidence, attemptId };

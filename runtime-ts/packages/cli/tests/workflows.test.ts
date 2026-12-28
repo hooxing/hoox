@@ -724,6 +724,37 @@ describe("缺少授权与复用结果说明", () => {
 });
 
 describe("eval save-cases 输入", () => {
+  it("原样发送工具调用断言的成功要求", async () => {
+    const file = join(directory, "cases.json");
+    const body = {
+      expectedContentVersion: 1,
+      operations: [
+        {
+          op: "add",
+          value: {
+            name: "查询订单",
+            inputText: "请查询订单",
+            assertions: [{ kind: "tool_called", toolName: "lookup", requireSuccess: true }],
+          },
+        },
+      ],
+    };
+    await writeFile(file, JSON.stringify(body));
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({
+        suiteId: "suite_example",
+        contentVersion: 2,
+        changedCaseIds: ["case_example"],
+      }),
+    );
+    const result = await run(
+      ["eval", "save-cases", "suite_example", "--input", file, "--json"],
+      fetcher,
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual(body);
+  });
+
   it.each([
     [
       { op: "update", caseId: "case_example", value: { name: "新名称" } },

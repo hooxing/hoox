@@ -1,3 +1,5 @@
+import type { EvaluationEvidence } from "@hoox/admin-control";
+
 // 评测“最终回复”的唯一取文本规则：每个 message.completed 结束一段文本；
 // 只有正常结束的最后一段才可作为证据。结果详情与评分取证共用本函数。
 export interface EvaluationReplyEvent {
@@ -8,16 +10,24 @@ export interface EvaluationReplyEvent {
 
 export function evaluationFinalReply(events: Iterable<EvaluationReplyEvent>): {
   finalText: string | undefined;
-  toolNames: string[];
+  toolCalls: EvaluationEvidence["toolCalls"];
 } {
-  const toolNames: string[] = [];
+  const starts: { toolName: string; callId: string | undefined }[] = [];
+  const errorsByCallId = new Map<string, boolean>();
   let text = "";
   let valid = true;
   let finalText: string | undefined;
   for (const event of events) {
     const payload = event.payload ?? {};
+    const callId = typeof payload.callId === "string" ? payload.callId : undefined;
     if (event.type === "tool.started" && typeof payload.name === "string")
-      toolNames.push(payload.name);
+      starts.push({ toolName: payload.name, callId });
+    if (
+      event.type === "tool.completed" &&
+      callId !== undefined &&
+      typeof payload.isError === "boolean"
+    )
+      errorsByCallId.set(callId, payload.isError);
     if (event.type === "message.delta") {
       finalText = undefined;
       if (typeof payload.delta === "string") text += payload.delta;
@@ -32,7 +42,14 @@ export function evaluationFinalReply(events: Iterable<EvaluationReplyEvent>): {
       valid = true;
     }
   }
-  return { finalText, toolNames };
+  const toolCalls = starts.map(({ toolName, callId }): EvaluationEvidence["toolCalls"][number] => {
+    const isError = callId === undefined ? undefined : errorsByCallId.get(callId);
+    return {
+      toolName,
+      status: isError === undefined ? "unknown" : isError ? "failed" : "succeeded",
+    };
+  });
+  return { finalText, toolCalls };
 }
 
 // Attempt 序号在持久化时连续分配。留存缺口不能作为文字或工具不存在的证据。

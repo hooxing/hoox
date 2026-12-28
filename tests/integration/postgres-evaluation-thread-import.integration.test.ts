@@ -2778,7 +2778,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const driver = new PgEvaluationDriver(
       control,
       (request) => command.execute(request),
-      async () => ({ finalText: "已核对", toolNames: [], artifacts: [] }),
+      async () => ({ finalText: "已核对", toolCalls: [], artifacts: [] }),
       { globalLimit: 1, leaseMs: 30_000, pollMs: 60_000 },
       async (request) => {
         prepared++;
@@ -3101,7 +3101,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const driver = new PgEvaluationDriver(
       control,
       (request) => command.execute(request),
-      async () => ({ finalText: "已核对", toolNames: [], artifacts: [] }),
+      async () => ({ finalText: "已核对", toolCalls: [], artifacts: [] }),
       { globalLimit: 32, leaseMs: 30_000, pollMs: 60_000 },
       async () => async () => ({
         score: 0.95,
@@ -3608,7 +3608,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       const crossDriver = new PgEvaluationDriver(
         control,
         (request) => new PgEvaluationCommand(runtime).execute(request),
-        async () => ({ finalText: "不同输出", toolNames: [], artifacts: [] }),
+        async () => ({ finalText: "不同输出", toolCalls: [], artifacts: [] }),
         { globalLimit: 32, leaseMs: 30_000, pollMs: 60_000 },
       );
       const cross = required(await crossDriver.claim(), "没有跨 Agent 任务");
@@ -4338,7 +4338,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       (x) => command.execute(x),
       async () => ({
         finalText: "已核对",
-        toolNames: ["run_code", "lookup"],
+        toolCalls: [
+          { toolName: "run_code", status: "unknown" },
+          { toolName: "lookup", status: "unknown" },
+        ],
         artifacts: [],
         attemptId,
       }),

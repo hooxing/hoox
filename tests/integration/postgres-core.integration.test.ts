@@ -3106,7 +3106,11 @@ describe("PostgreSQL 迁移与强权限边界", () => {
     const driver = new PgEvaluationDriver(
       scopedPool as never,
       async (input) => command.execute(input),
-      async () => ({ finalText: "订单查询已完成", toolNames: ["orders.lookup"], artifacts: [] }),
+      async () => ({
+        finalText: "订单查询已完成",
+        toolCalls: [{ toolName: "orders.lookup", status: "succeeded" }],
+        artifacts: [],
+      }),
       { globalLimit: 1, leaseMs: 30000, pollMs: 1000 },
       async (input) => {
         const resolved = await config.resolveEvaluationReviewerProvider(

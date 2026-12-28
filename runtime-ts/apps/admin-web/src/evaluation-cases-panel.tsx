@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
+  Checkbox,
   Empty,
   Input,
   InputNumber,
@@ -583,21 +584,41 @@ export function EvaluationCasesPanel({
                   />
                 )}
                 {assertion.kind === "tool_called" && (
-                  <Input
-                    aria-label={t("assertionValue")}
-                    placeholder={t("toolName")}
-                    value={assertion.toolName}
-                    onChange={(event) =>
-                      onChange(
-                        assertions.map((entry, entryIdx) =>
-                          entryIdx === idx ? { ...assertion, toolName: event.target.value } : entry,
-                        ),
-                      )
-                    }
-                  />
+                  <div className="eval-tool-assertion-fields">
+                    <Input
+                      aria-label={t("assertionValue")}
+                      placeholder={t("toolName")}
+                      value={assertion.toolName}
+                      onChange={(event) =>
+                        onChange(
+                          assertions.map((entry, entryIdx) =>
+                            entryIdx === idx
+                              ? { ...assertion, toolName: event.target.value }
+                              : entry,
+                          ),
+                        )
+                      }
+                    />
+                    {!assertion.negate && (
+                      <Checkbox
+                        checked={assertion.requireSuccess ?? false}
+                        onChange={(event) =>
+                          onChange(
+                            assertions.map((entry, entryIdx) =>
+                              entryIdx === idx
+                                ? { ...assertion, requireSuccess: event.target.checked }
+                                : entry,
+                            ),
+                          )
+                        }
+                      >
+                        {t("requireToolSuccess")}
+                      </Checkbox>
+                    )}
+                  </div>
                 )}
                 {assertion.kind === "tool_called_args" && (
-                  <div className="eval-tool-args-fields">
+                  <div className="eval-tool-assertion-fields">
                     <Input
                       aria-label={t("toolName")}
                       placeholder={t("toolNameExact")}

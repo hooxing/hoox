@@ -218,12 +218,14 @@ hoox user-screening results <tenantId> <batchId> --json
 | --- | --- |
 | `text_contains` | `value`，可选 `negate` |
 | `text_regex` | `pattern`，可选 `negate` |
-| `tool_called` | `toolName`，可选 `negate` |
+| `tool_called` | `toolName`，可选 `negate` 或 `requireSuccess` |
 | `tool_called_args` | `toolName`、`expectedArgs`（对象） |
 | `artifact_exists` | 可选 `name`、`type` |
 | `model_score` | `minimumScore`（0–1） |
 
 `negate: true` 取反。
+
+`tool_called` 默认只检查是否调用过。设置 `requireSuccess: true` 时，至少一次成功才通过；没有成功但有调用结果未知时返回 `unknown`，否则失败。不能同时设置 `negate: true`。成功只表示工具报告调用成功，不证明业务目标达成。
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
 

@@ -1006,6 +1006,11 @@ for (const locale of ["zh-CN", "en"] as const) {
     await firstRow.getByRole("button", { name: zh ? "编辑断言" : "Edit assertions" }).click();
     const editorRow = page.locator(".eval-assertion-editor-row").first();
     await expect(editorRow).toContainText(zh ? "脚本评分" : "Script grader");
+    await expect(editorRow).toContainText(
+      zh
+        ? "评测跑完后，用命令行 hoox eval run 运行你的评分脚本，结果会显示在这里。"
+        : "After the evaluation finishes, run your grading script with hoox eval run in the CLI. Results will appear here.",
+    );
     await expect(editorRow.getByRole("textbox")).toHaveCount(0);
     await expect(editorRow.getByRole("spinbutton")).toHaveCount(0);
     await capture(page, info, "script-grader-cases", false, locale);

@@ -712,6 +712,11 @@ export function EvaluationCasesPanel({
                 >
                   {t("removeAssertion")}
                 </Button>
+                {assertion.kind === "local_grader" && (
+                  <Typography.Text type="secondary" style={{ flexBasis: "100%", fontSize: 12 }}>
+                    {t("assertionScriptGraderHint")}
+                  </Typography.Text>
+                )}
               </div>
             );
           })}

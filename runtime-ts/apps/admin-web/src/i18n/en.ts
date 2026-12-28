@@ -1892,6 +1892,8 @@ export const en = {
   assertionToolArgs: "Tool arguments match",
   assertionArtifact: "Produces an artifact",
   assertionScriptGrader: "Script grader",
+  assertionScriptGraderHint:
+    "After the evaluation finishes, run your grading script with hoox eval run in the CLI. Results will appear here.",
   reasonScriptGraderPending: "Waiting for script",
   assertionJudgeScore: "Judge model score",
   reasonMissingTools: "The version under test is missing required tools",
@@ -2071,7 +2073,7 @@ export const en = {
   failedAssertionsAutoExpand:
     "Assertions that didn’t pass expand automatically to show expected and actual values",
   noAssertionsConfigured: "This test case has no assertions.",
-  reasonColon: "Reason:",
+  reasonColon: "Reason: ",
   assertionDetailsRedacted:
     "You don’t have content access, so expected assertion values and judge reasons are redacted for your role.",
   inputAndFinalReply: "Input and final reply",

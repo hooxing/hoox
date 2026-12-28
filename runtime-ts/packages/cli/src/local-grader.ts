@@ -37,7 +37,7 @@ export async function gradeEvaluationBatch(
     readonly agent?: string | undefined;
     readonly revision?: string | undefined;
     readonly batch?: string | undefined;
-    readonly script: readonly string[];
+    readonly script: readonly [string, ...string[]];
   },
   suiteId: string,
   client: ResilientAdminClient,
@@ -50,7 +50,6 @@ export async function gradeEvaluationBatch(
   try {
     const path = { suiteId };
     const [command, ...args] = options.script;
-    if (!command) return invalidResponse();
     let batchId = options.batch;
     if (batchId === undefined) {
       const definitionId = String(options.agent);

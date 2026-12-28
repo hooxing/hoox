@@ -330,7 +330,7 @@ function writesFile(command: Command) {
 
 function signature(name: string, command: Command) {
   if (command.localGrader)
-    return `hoox ${name} SUITE (--agent AGENT [--revision REV] | --batch BATCH) [--json] -- COMMAND [ARGS...]`;
+    return `hoox ${name} SUITE (--agent AGENT [--revision REV] [--idempotency-key <key>] | --batch BATCH) [--token-file <file>] [--json] -- COMMAND [ARGS...]`;
   return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace || command.runCases === "draft" ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
@@ -471,12 +471,12 @@ export function parseAdminCommand(args: readonly string[]) {
   const pathKeys = command.paths ?? [];
   const objectId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/u;
   const { agent, revision, batch } = values;
-  const grader = command.localGrader ? { agent, revision, batch, script } : undefined;
+  const [scriptCommand, ...scriptArgs] = script;
   if (positionals.length !== pathKeys.length || positionals.some((value) => !objectId.test(value)))
     usage();
   if (
-    grader &&
-    (!script[0] ||
+    command.localGrader &&
+    (!scriptCommand ||
       (agent === undefined) === (batch === undefined) ||
       [agent, revision, batch].some((value) => value !== undefined && !objectId.test(value)) ||
       (batch !== undefined &&
@@ -484,6 +484,10 @@ export function parseAdminCommand(args: readonly string[]) {
       values.query !== undefined)
   )
     usage();
+  const grader =
+    command.localGrader && scriptCommand
+      ? { agent, revision, batch, script: [scriptCommand, ...scriptArgs] as const }
+      : undefined;
   if (
     Boolean(values.input) !== Boolean(command.body) ||
     Boolean(values.output) !== writesFile(command) ||

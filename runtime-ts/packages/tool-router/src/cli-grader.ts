@@ -21,7 +21,7 @@ export function runCliGrader(
   args: readonly string[],
   input: string,
   env: NodeJS.ProcessEnv,
-  timeoutMs = 30_000,
+  timeoutMs = 10 * 60_000,
 ): Promise<{
   status: "ok" | "exit" | "timeout" | "output_limit" | "spawn_error";
   stdout: Buffer;
@@ -41,13 +41,25 @@ export function runCliGrader(
     });
     const stdout = outputBuffer();
     const stderr = outputBuffer();
+    const signals = ["SIGINT", "SIGTERM"] as const;
     let settled = false;
+    const onSignal = (signal: NodeJS.Signals) => {
+      release();
+      clearTimeout(timeout);
+      child.kill("SIGKILL");
+      process.kill(process.pid, signal);
+    };
+    const release = () => {
+      for (const signal of signals) process.off(signal, onSignal);
+    };
+    for (const signal of signals) process.on(signal, onSignal);
     function finish(
       status: "ok" | "exit" | "timeout" | "output_limit" | "spawn_error",
       code?: number | string,
     ) {
       if (settled) return;
       settled = true;
+      release();
       clearTimeout(timeout);
       if (status === "timeout" || status === "output_limit") {
         child.kill("SIGKILL");
@@ -66,7 +78,7 @@ export function runCliGrader(
       if (!stdout.append(chunk)) finish("output_limit");
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      if (!stderr.append(chunk)) finish("output_limit");
+      stderr.append(chunk);
     });
     // 提前退出的脚本可能在读完输入前关闭 stdin，由退出状态和输出判断。
     child.stdin.on("error", () => undefined);

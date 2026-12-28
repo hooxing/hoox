@@ -24,7 +24,8 @@ const assertionFields = [
   "  tool_called_args: toolName, expectedArgs (object)",
   "  artifact_exists: optional name, type",
   "  model_score: minimumScore (0–1); optional rubric, a grading rubric for this assertion only. Without it, the suite's reviewer.rubric is used",
-  "negate: true inverts the result. " + reviewerConfig,
+  "  local_grader: no additional fields, at most one per case; run the script with hoox eval run",
+  `negate: true inverts the result. ${reviewerConfig}`,
 ].join("\n");
 
 const examples: (typeof zhDocs)["examples"] = {
@@ -267,6 +268,11 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
     summary: "Start an evaluation",
     fields: launchFields,
     next: "hoox eval status <suiteId> <batchId> --wait",
+  },
+  "eval run": {
+    summary: "Run an evaluation and grade it with a local script, or regrade an existing batch",
+    fields:
+      "The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Evaluations call your tools for real. Connect them to a test system.",
   },
   "eval status": {
     summary: "Check an evaluation batch",

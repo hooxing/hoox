@@ -25,6 +25,7 @@ import {
   type EvaluationRedesignRoute,
   evaluationCaseFileLimits,
   evaluationRedesignRoutes,
+  isLocalGraderVerdict,
 } from "@hoox/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { invalidRequestFields } from "./validation-fields.js";
@@ -47,6 +48,7 @@ export type IndependentEvaluationAdminPort = Pick<
   | "getMatrix"
   | "getBatchCase"
   | "getCaseTrajectory"
+  | "submitLocalGraderVerdict"
   | "getLocalGraderEvidence"
   | "cancelIndependentBatch"
 > & {
@@ -240,7 +242,13 @@ export function registerEvaluationRedesignRoutes(
             }
           : {}),
         ...(!uploadRepo && "body" in definition
-          ? { preValidation: async (request: FastifyRequest) => helpers.requireJson(request) }
+          ? {
+              preValidation: async (request: FastifyRequest) => {
+                helpers.requireJson(request);
+                if (key === "submitLocalGraderVerdict" && !isLocalGraderVerdict(request.body))
+                  throw new EvaluationRedesignError("INVALID_REQUEST");
+              },
+            }
           : {}),
         schema: {
           ...("params" in definition ? { params: definition.params } : {}),
@@ -428,6 +436,9 @@ export function registerEvaluationRedesignRoutes(
     });
     route("getCaseTrajectory", (actor, { params, query }, _reply, request) =>
       repo.getCaseTrajectory(actor, params, query, cliCaseAccess(request)),
+    );
+    route("submitLocalGraderVerdict", (actor, { params, body }, _reply, request) =>
+      repo.submitLocalGraderVerdict(actor, params, body, helpers.cliWorkspace?.(request)),
     );
     route("cancelBatch", (actor, { params }) =>
       repo.cancelIndependentBatch(actor, params.suiteId, params.batchId),

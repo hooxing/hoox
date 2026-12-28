@@ -192,6 +192,12 @@ function FailedAssertionComparison({
 
   if (assertion.kind === "tool_called") {
     const expectedText = summarizeAssertion(assertion, t);
+    const formatCall = (call: EvaluationActualToolCall) => {
+      if (call.status === "succeeded") return t("toolCallStatusSucceeded", call.toolName);
+      if (call.status === "failed") return t("toolCallStatusFailed", call.toolName);
+      if (call.status === "unknown") return t("toolCallStatusUnknown", call.toolName);
+      return call.toolName;
+    };
     return (
       <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
         <div className="eval-diff-row">
@@ -207,7 +213,7 @@ function FailedAssertionComparison({
           {actualToolCalls && (actualToolCalls.length > 0 || completeEvidence) ? (
             <pre className="eval-diff-box is-actual">
               {actualToolCalls.length > 0
-                ? actualToolCalls.map((call) => call.toolName).join("、")
+                ? actualToolCalls.map(formatCall).join("、")
                 : t("noToolsCalledThisRun")}
             </pre>
           ) : (
@@ -736,7 +742,7 @@ export function EvaluationResultDrawer({
 
                       {detail.contentAccess ? (
                         <>
-                          {snapshotAssertion && (
+                          {snapshotAssertion && snapshotAssertion.kind !== "local_grader" && (
                             <div className="eval-assertion-summary">
                               {summarizeAssertion(snapshotAssertion, t)}
                               {item.outcome !== "failed" &&
@@ -753,30 +759,34 @@ export function EvaluationResultDrawer({
                               {explanation.reason}
                             </div>
                           )}
-                          {item.outcome === "failed" && snapshotAssertion && (
-                            <FailedAssertionComparison
-                              assertion={snapshotAssertion}
-                              score={item.score}
-                              finalReply={detail.content.finalReply}
-                              completeEvidence={
-                                detail.evidenceStatus === "available" ||
-                                detailGaps?.missingEvents === 0
-                              }
-                              actualToolCalls={
-                                Array.isArray(p2Content?.actualToolCalls)
-                                  ? p2Content.actualToolCalls
-                                  : undefined
-                              }
-                              actualArtifacts={
-                                Array.isArray(p2Content?.actualArtifacts) &&
-                                (p2Content.actualArtifacts.length > 0 ||
+                          {(item.outcome === "failed" ||
+                            (item.outcome === "unknown" &&
+                              snapshotAssertion?.kind === "tool_called" &&
+                              snapshotAssertion.requireSuccess)) &&
+                            snapshotAssertion && (
+                              <FailedAssertionComparison
+                                assertion={snapshotAssertion}
+                                score={item.score}
+                                finalReply={detail.content.finalReply}
+                                completeEvidence={
                                   detail.evidenceStatus === "available" ||
-                                  detail.evidenceStatus === "partial")
-                                  ? p2Content.actualArtifacts
-                                  : undefined
-                              }
-                            />
-                          )}
+                                  detailGaps?.missingEvents === 0
+                                }
+                                actualToolCalls={
+                                  Array.isArray(p2Content?.actualToolCalls)
+                                    ? p2Content.actualToolCalls
+                                    : undefined
+                                }
+                                actualArtifacts={
+                                  Array.isArray(p2Content?.actualArtifacts) &&
+                                  (p2Content.actualArtifacts.length > 0 ||
+                                    detail.evidenceStatus === "available" ||
+                                    detail.evidenceStatus === "partial")
+                                    ? p2Content.actualArtifacts
+                                    : undefined
+                                }
+                              />
+                            )}
                         </>
                       ) : (
                         <div className="eval-redacted-box">{t("assertionDetailsRedacted")}</div>

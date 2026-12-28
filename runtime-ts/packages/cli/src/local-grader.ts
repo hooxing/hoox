@@ -1,0 +1,160 @@
+import { stripVTControlCharacters } from "node:util";
+import { type EvaluationRedesignRequest, isLocalGraderVerdict } from "@hoox/protocol";
+import { runCliGrader } from "@hoox/tool-router/cli-grader";
+import { invalidResponse, record } from "./client.js";
+import { CliError } from "./errors.js";
+import type { ResilientAdminClient } from "./gateway.js";
+import { messages } from "./i18n/index.js";
+
+export type GraderContext = {
+  readonly env: NodeJS.ProcessEnv;
+  readonly notify: (message: string) => void;
+  readonly redact: (value: string) => string;
+};
+
+type Launch = EvaluationRedesignRequest<"launchBatches">["body"];
+type Verdict = EvaluationRedesignRequest<"submitLocalGraderVerdict">["body"];
+
+function readVerdict(stdout: Buffer): Verdict | undefined {
+  try {
+    const verdict: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(stdout));
+    return isLocalGraderVerdict(verdict)
+      ? { ...verdict, reason: verdict.reason.trim() }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function errorStatus(error: unknown) {
+  return error instanceof Error && error.name === "HooxError" && "status" in error
+    ? error.status
+    : undefined;
+}
+
+export async function gradeEvaluationBatch(
+  options: {
+    readonly agent?: string | undefined;
+    readonly revision?: string | undefined;
+    readonly batch?: string | undefined;
+    readonly script: readonly [string, ...string[]];
+  },
+  suiteId: string,
+  client: ResilientAdminClient,
+  { notify, env, redact }: GraderContext,
+  operations: {
+    start: (body: Launch) => Promise<unknown>;
+    wait: (batchId: string) => Promise<{ data: unknown; waitTimedOut?: boolean }>;
+  },
+) {
+  try {
+    const path = { suiteId };
+    const [command, ...args] = options.script;
+    let batchId = options.batch;
+    if (batchId === undefined) {
+      const definitionId = String(options.agent);
+      const revisionId = options.revision ?? (await loadCurrentRevision(client, definitionId));
+      const { data: suite } = await client.request("getEvaluationSuite", {
+        path,
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!Number.isSafeInteger(suite.contentVersion)) return invalidResponse();
+      const launch = record(
+        await operations.start({
+          expectedContentVersion: suite.contentVersion,
+          targets: [{ definitionId, revisionId }],
+          maxConcurrency: 1,
+        }),
+      );
+      if (typeof launch.batchId !== "string") return invalidResponse();
+      batchId = launch.batchId;
+    }
+    notify(messages().graderBatch(suiteId, batchId));
+    const settled = await operations.wait(batchId);
+    client.deadline = undefined;
+    if (settled.waitTimedOut) return { data: settled.data, waitTimedOut: true };
+
+    const items = [];
+    let cursor: string | undefined;
+    do {
+      const { data: matrix } = await client.request("getEvaluationMatrix", {
+        path,
+        query: { batchIds: batchId, limit: 100, ...(cursor === undefined ? {} : { cursor }) },
+        signal: AbortSignal.timeout(30_000),
+      });
+      for (const row of matrix.rows) {
+        const cell = row.cells.find((item) => item.batchId === batchId);
+        if (!cell || cell.outcome === "not_in_batch") continue;
+        const previous = {
+          caseId: row.caseId,
+          name: row.name,
+          outcome: cell.outcome,
+          ...(cell.score === undefined ? {} : { score: cell.score }),
+        };
+        if (cell.outcome === "cancelled") {
+          items.push(previous);
+          continue;
+        }
+        const casePath = { suiteId, batchId, caseId: row.caseId };
+        const evidence = await client
+          .request("getEvaluationLocalGraderEvidence", {
+            path: casePath,
+            signal: AbortSignal.timeout(30_000),
+          })
+          .catch((error: unknown) => {
+            const status = errorStatus(error);
+            if (status === 404 || status === 409 || status === 403) return status;
+            throw error;
+          });
+        if (typeof evidence === "number") {
+          if (evidence !== 404) notify(messages().graderNoEvidence(row.caseId));
+          items.push(evidence === 404 ? previous : { ...previous, scriptOutcome: "unknown" });
+          continue;
+        }
+        const run = await runCliGrader(command, args, JSON.stringify(evidence.data), env);
+        const verdict = run.status === "ok" ? readVerdict(run.stdout) : undefined;
+        if (!verdict) {
+          const failure = run.status === "ok" ? "format" : run.status;
+          notify(messages().graderFailed(row.caseId, failure, run.code));
+          if (run.stderr)
+            notify(
+              stripVTControlCharacters(run.stderr)
+                // biome-ignore lint/suspicious/noControlCharactersInRegex: 保留换行和制表符，移除其他终端控制字符。
+                .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, "")
+                .trimEnd(),
+            );
+          items.push({ ...previous, scriptOutcome: "unknown", scriptError: failure });
+          continue;
+        }
+        const safeVerdict = { ...verdict, reason: redact(verdict.reason) };
+        const { data } = await client.request("submitEvaluationLocalGraderVerdict", {
+          path: casePath,
+          body: safeVerdict,
+          signal: AbortSignal.timeout(30_000),
+        });
+        items.push({ caseId: row.caseId, name: row.name, ...data, scriptVerdict: safeVerdict });
+      }
+      cursor = matrix.nextCursor;
+    } while (cursor);
+    return { data: { suiteId, batchId, items } };
+  } catch (error) {
+    const status = errorStatus(error);
+    if (typeof status !== "number" || !(error instanceof Error)) throw error;
+    throw new CliError(
+      status === 401 || status === 403 ? "authentication" : status < 500 ? "validation" : "service",
+      "code" in error && typeof error.code === "string" ? error.code : `HTTP_${status}`,
+      error.message,
+    );
+  }
+}
+
+async function loadCurrentRevision(client: ResilientAdminClient, definitionId: string) {
+  const { data } = await client.request("listAgentRevisions", {
+    path: { definitionId },
+    signal: AbortSignal.timeout(30_000),
+  });
+  const { currentRevisionId, status } = data.definition;
+  if (status !== "published" || !currentRevisionId)
+    throw new CliError("validation", "NO_PUBLISHED_REVISION", messages().graderNoRevision);
+  return currentRevisionId;
+}

@@ -88,6 +88,21 @@ export const en: Messages = {
   yamlWritten: "YAML written to the file",
   commandFailed: "The command failed",
   plannedRuns: (total) => `Starting ${plural(total, "evaluation run")}.`,
+  graderBatch: (suiteId, batchId) =>
+    `Evaluation batch ${batchId}. View it in the admin console or run hoox eval results ${suiteId} --query batchIds=${batchId}.`,
+  graderNoRevision:
+    "This Agent has no current published revision. Select a revision with --revision.",
+  graderNoEvidence: (caseId) => `${caseId} · Script grading evidence unavailable`,
+  graderFailed: (caseId, failure, code) =>
+    `${caseId} · Unable to grade · ${
+      {
+        exit: `Script exited (${code ?? "unknown status"})`,
+        timeout: "Script timed out",
+        output_limit: "Script output exceeded the limit",
+        spawn_error: `Script could not start (${code ?? "unknown status"})`,
+        format: "Invalid script output",
+      }[failure]
+    }`,
   privateOutputNotice:
     "The output may contain real end-user conversations. Content reads are audited.",
   interrupted: (resume) =>

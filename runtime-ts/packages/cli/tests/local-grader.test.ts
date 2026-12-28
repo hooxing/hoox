@@ -1,0 +1,177 @@
+import { describe, expect, it, vi } from "vitest";
+import { runCli } from "../src/cli.js";
+
+const suite = "/v1/admin/control/evaluation-suites/suite_loans";
+const batch = `${suite}/batches/batch_loans`;
+const receipt = (data: unknown) => Response.json({ version: "v1", requestId: "req_test", data });
+const cases = [
+  { id: "case_retry", name: "查询失败", termMonths: 24 },
+  { id: "case_exact", name: "24 期", termMonths: 24 },
+  { id: "case_wrong", name: "12 期", termMonths: 12 },
+];
+const grader = `
+  const { name, toolCalls } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  if (process.env.HOOX_TOKEN || process.env.HOOX_CREDENTIAL_DIR) process.exit(99);
+  if (name === "查询失败" && !process.argv.includes("--fixed")) {
+    console.error("测试贷款表暂时不可用");
+    process.exit(2);
+  }
+  const call = toolCalls.find(({ tool }) => tool === "create_loan");
+  const loan = JSON.parse(process.env.TEST_LOANS)[call.idempotencyKey];
+  const sent = JSON.parse(call.request.body);
+  const matches = (row) => row?.customerRef === "C-2048" && row.amount === 80000 && row.termMonths === 24;
+  const passed = matches(sent) && matches(loan) && call.response.status === 201;
+  console.log(JSON.stringify({ passed, score: Number(passed), reason: passed ? "贷款记录一致" : "期数不符" }));
+`;
+const loan = (termMonths: number) => ({ customerRef: "C-2048", amount: 80000, termMonths });
+const env = {
+  HOOX_LANG: "zh",
+  HOOX_URL: "http://127.0.0.1:11994",
+  HOOX_TOKEN: "placeholder",
+  HOOX_CREDENTIAL_DIR: "/example/credentials",
+  TEST_LOANS: JSON.stringify(
+    Object.fromEntries(cases.map((row) => [row.id, loan(row.termMonths)])),
+  ),
+};
+
+describe("eval run 本地脚本评分", () => {
+  it("预检发起、等待、核对期数，修好脚本后同批覆盖判定", async () => {
+    const saved = new Map<string, { passed: boolean; score?: number; reason: string }>();
+    let polls = 0;
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname.endsWith("/agent_loan/revisions")) {
+        return receipt({ definition: { currentRevisionId: "rev_loan", status: "published" } });
+      }
+      if (pathname === suite) return receipt({ contentVersion: 2 });
+      if (pathname === `${suite}/batch-preview` || pathname === `${suite}/batches`) {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          expectedContentVersion: 2,
+          maxConcurrency: 1,
+          targets: [{ definitionId: "agent_loan", revisionId: "rev_loan" }],
+        });
+        if (pathname.endsWith("/batch-preview")) return receipt({ totalRuns: cases.length });
+        expect(new Headers(init?.headers).get("idempotency-key")).toBe("loan-launch-test");
+        return receipt({ batchId: "batch_loans" });
+      }
+      if (pathname === batch) return receipt({ status: ++polls === 1 ? "running" : "completed" });
+      if (pathname === `${suite}/matrix`) {
+        expect(searchParams.get("batchIds")).toBe("batch_loans");
+        return receipt({
+          rows: cases.map(({ id, name }) => ({
+            name,
+            caseId: id,
+            cells: [
+              {
+                batchId: "batch_loans",
+                outcome: !saved.has(id) ? "unknown" : saved.get(id)?.passed ? "passed" : "failed",
+              },
+            ],
+          })),
+        });
+      }
+      const row = cases.find(({ id }) => pathname.startsWith(`${batch}/cases/${id}/`));
+      if (!row) throw new Error("unexpected evaluation request");
+      if (pathname.endsWith("/grader-evidence")) {
+        return receipt({
+          name: row.name,
+          input: "请帮客户申请 8 万元贷款，分 24 期。",
+          finalReply: "已提交。",
+          toolCalls: [
+            {
+              tool: "create_loan",
+              idempotencyKey: row.id,
+              request: {
+                method: "POST",
+                path: "/loans",
+                body: JSON.stringify(loan(row.termMonths)),
+              },
+              response: { status: 201, body: "{}" },
+            },
+          ],
+        });
+      }
+      expect(pathname).toBe(`${batch}/cases/${row.id}/local-grader-verdict`);
+      const verdict = JSON.parse(String(init?.body));
+      saved.set(row.id, verdict);
+      return receipt({ outcome: verdict.passed ? "passed" : "failed", score: verdict.score });
+    });
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    const deps = { env, fetcher, stdout, stderr, sleep: async () => undefined };
+    expect(
+      await runCli(
+        [
+          "eval",
+          "run",
+          "suite_loans",
+          "--agent",
+          "agent_loan",
+          "--json",
+          "--idempotency-key",
+          "loan-launch-test",
+          "--",
+          process.execPath,
+          "-e",
+          grader,
+        ],
+        deps,
+      ),
+      JSON.stringify({ stdout: stdout.mock.calls.at(-1), stderr: stderr.mock.calls.at(-1) }),
+    ).toBe(0);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.items).toMatchObject([
+      { outcome: "unknown", scriptOutcome: "unknown", scriptError: "exit" },
+      { outcome: "passed", scriptVerdict: { passed: true, score: 1, reason: "贷款记录一致" } },
+      { outcome: "failed", scriptVerdict: { passed: false, score: 0, reason: "期数不符" } },
+    ]);
+    expect(stderr).toHaveBeenCalledWith("测试贷款表暂时不可用\n");
+    expect(saved.has("case_retry")).toBe(false);
+    fetcher.mockClear();
+    stdout.mockClear();
+    expect(
+      await runCli(
+        [
+          "eval",
+          "run",
+          "suite_loans",
+          "--batch",
+          "batch_loans",
+          "--json",
+          "--",
+          process.execPath,
+          "-e",
+          grader,
+          "--",
+          "--fixed",
+          "--json",
+        ],
+        deps,
+      ),
+    ).toBe(0);
+    expect(
+      JSON.parse(stdout.mock.calls[0]?.[0]).data.items.map(
+        (item: { outcome: string }) => item.outcome,
+      ),
+    ).toEqual(["passed", "passed", "failed"]);
+    expect(saved.get("case_retry")?.passed).toBe(true);
+    expect(
+      fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url)),
+    ).toEqual(cases.map(({ id }) => `${env.HOOX_URL}${batch}/cases/${id}/local-grader-verdict`));
+  });
+
+  it.each([
+    ["--agent", "agent_loan"],
+    ["--agent", "agent_loan", "--batch", "batch_loans", "--", "node"],
+    ["--batch", "batch_loans", "--revision", "rev_loan", "--", "node"],
+  ])("本地参数不完整或冲突时拒绝请求 %j", async (...args) => {
+    const fetcher = vi.fn<typeof fetch>();
+    expect(
+      await runCli(["eval", "run", "suite_loans", ...args], {
+        env,
+        fetcher,
+        stderr: vi.fn(),
+      }),
+    ).toBe(1);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});

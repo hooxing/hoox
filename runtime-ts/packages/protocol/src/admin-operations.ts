@@ -150,6 +150,7 @@ export const adminOperations = {
   getEvaluationBatchCase: evaluation("getBatchCase", "evaluations:read"),
   getEvaluationLocalGraderEvidence: evaluation("getLocalGraderEvidence", "evaluations:read"),
   getEvaluationCaseTrajectory: evaluation("getCaseTrajectory", "evaluations:read"),
+  submitEvaluationLocalGraderVerdict: evaluation("submitLocalGraderVerdict", "evaluations:run"),
   listRuns: operation("POST", `${control}/runs`, "run:content"),
   getRun: operation("GET", run, "run:content"),
   getRunContent: operation("GET", `${run}/content`, "run:content"),

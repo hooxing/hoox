@@ -5544,7 +5544,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_0f65c0a36a59278f"
+                  "$ref": "#/components/schemas/Schema_b5c66c68695c41e0"
                 }
               }
             }
@@ -5776,6 +5776,134 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Schema_df673f26b7dd7456"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Schema_20b51aedccecec3b"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_bdc58de08421b97e"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_2dc4e6b931c55195"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Schema_f6cfdbf29b3f564a"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/local-grader-verdict": {
+      "post": {
+        "operationId": "submitEvaluationLocalGraderVerdict",
+        "x-hoox-permission": "evaluations:run",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "suiteId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["passed", "reason"],
+                "properties": {
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "score": {
+                    "minimum": 0,
+                    "maximum": 1,
+                    "type": "number"
+                  },
+                  "reason": {
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schema_ef4deefa331b8068"
                 }
               }
             }
@@ -14245,7 +14373,41 @@
           }
         }
       },
-      "Schema_bef84c2ce189b7c6": {
+      "Schema_952f428c3cef41ec": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["toolName"],
+        "properties": {
+          "toolName": {
+            "minLength": 1,
+            "maxLength": 128,
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "const": "succeeded",
+                "type": "string"
+              },
+              {
+                "const": "failed",
+                "type": "string"
+              },
+              {
+                "const": "unknown",
+                "type": "string"
+              }
+            ]
+          },
+          "arguments": {
+            "type": "object",
+            "patternProperties": {
+              "^(.*)$": {}
+            }
+          }
+        }
+      },
+      "Schema_8844422c20679083": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -14327,22 +14489,7 @@
             "maxItems": 128,
             "type": "array",
             "items": {
-              "additionalProperties": false,
-              "type": "object",
-              "required": ["toolName"],
-              "properties": {
-                "toolName": {
-                  "minLength": 1,
-                  "maxLength": 128,
-                  "type": "string"
-                },
-                "arguments": {
-                  "type": "object",
-                  "patternProperties": {
-                    "^(.*)$": {}
-                  }
-                }
-              }
+              "$ref": "#/components/schemas/Schema_952f428c3cef41ec"
             }
           },
           "actualArtifacts": {
@@ -14402,7 +14549,7 @@
           }
         }
       },
-      "Schema_7e69530f58105078": {
+      "Schema_40f5e1379edf1367": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -14524,7 +14671,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_bef84c2ce189b7c6"
+            "$ref": "#/components/schemas/Schema_8844422c20679083"
           }
         }
       },
@@ -14773,7 +14920,7 @@
           }
         }
       },
-      "Schema_0f65c0a36a59278f": {
+      "Schema_b5c66c68695c41e0": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14791,7 +14938,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_7e69530f58105078"
+                "$ref": "#/components/schemas/Schema_40f5e1379edf1367"
               },
               {
                 "anyOf": [
@@ -15214,6 +15361,51 @@
                 "$ref": "#/components/schemas/Schema_e08753920d5e9fdf"
               }
             ]
+          }
+        }
+      },
+      "Schema_ef4deefa331b8068": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["version", "requestId", "data"],
+        "properties": {
+          "version": {
+            "const": "v1",
+            "type": "string"
+          },
+          "requestId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["outcome"],
+            "properties": {
+              "outcome": {
+                "anyOf": [
+                  {
+                    "const": "passed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "failed",
+                    "type": "string"
+                  },
+                  {
+                    "const": "unknown",
+                    "type": "string"
+                  }
+                ]
+              },
+              "score": {
+                "minimum": 0,
+                "maximum": 1,
+                "type": "number"
+              }
+            }
           }
         }
       },

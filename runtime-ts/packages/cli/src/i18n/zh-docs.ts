@@ -83,7 +83,8 @@ const assertionFields = [
   "  tool_called_args：toolName、expectedArgs（对象）",
   "  artifact_exists：可选 name、type",
   "  model_score：minimumScore（0–1）；可选 rubric，只用于这条断言的评分标准，省略时用评测集的 reviewer.rubric",
-  "negate: true 取反。" + reviewerConfig,
+  "  local_grader：无额外字段，每题最多一条；用 hoox eval run 执行脚本",
+  `negate: true 取反。${reviewerConfig}`,
 ].join("\n");
 
 const commandDocs: Record<CommandName, CommandDoc> = {
@@ -264,6 +265,11 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     summary: "发起评测",
     fields: launchFields,
     next: "hoox eval status <suiteId> <batchId> --wait",
+  },
+  "eval run": {
+    summary: "运行评测并用本地脚本判定，或重评已有批次",
+    fields:
+      "默认评测当前发布版本。可用 --idempotency-key <key> 重试同一次发起。--batch 只执行评分脚本。-- 后依次给出命令和参数。评测会真的调用工具，请接测试系统。",
   },
   "eval status": {
     summary: "查看评测批次状态",

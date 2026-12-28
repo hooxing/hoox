@@ -243,6 +243,7 @@ const adminControlTables = new Set([
   "agent_evaluation_attachment_commands",
   "agent_evaluation_runs",
   "agent_evaluation_results",
+  "agent_evaluation_script_verdicts",
   "agent_evaluation_case_jobs",
   "agent_evaluation_review_configs",
   "agent_evaluation_model_review_attempts",
@@ -1900,6 +1901,8 @@ export async function activeTablePolicy(
       policy.set(table, new Set());
     }
   }
+  if (await tableExists(client, schema, "agent_evaluation_script_verdicts"))
+    policy.set("agent_evaluation_script_verdicts", new Set());
   if (await hasIndependentEvaluationState(client, schema)) {
     policy.set("agent_evaluation_commands", new Set());
     policy.set("agent_evaluation_export_audits", new Set());
@@ -3331,6 +3334,10 @@ async function assertAdminControlBoundary(
       allowed.set("agent_evaluation_model_review_results", new Set(["SELECT", "INSERT"]));
     }
   }
+  const scriptVerdictsEnabled =
+    enabled && (await tableExists(client, context.schema, "agent_evaluation_script_verdicts"));
+  if (scriptVerdictsEnabled)
+    allowed.set("agent_evaluation_script_verdicts", new Set(["SELECT", "INSERT"]));
   const independentEvaluationEnabled =
     enabled && (await hasIndependentEvaluationState(client, context.schema));
   if (independentEvaluationEnabled) {
@@ -3484,6 +3491,11 @@ async function assertAdminControlBoundary(
       ]),
     );
   if (agentDefinitionsEnabled) updatePolicy.set("agent_revisions", new Set(["status"]));
+  if (scriptVerdictsEnabled)
+    updatePolicy.set(
+      "agent_evaluation_results",
+      new Set(["outcome", "score", "reason", "assertion_results"]),
+    );
   if (boundEvaluationEvidence)
     updatePolicy.set("agent_evaluation_runs", new Set(evaluationBatchSettlementColumns));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
@@ -5384,6 +5396,12 @@ async function grantAdminControlAccess(
              GRANT UPDATE(${evaluationBatchSettlementColumns.join(",")})
                ON TABLE ${schema}.agent_evaluation_runs TO ${control}`
           : `GRANT UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control}`,
+      );
+    }
+    if (await tableExists(client, context.schema, "agent_evaluation_script_verdicts")) {
+      await client.query(
+        `GRANT UPDATE(outcome,score,reason,assertion_results) ON TABLE ${schema}.agent_evaluation_results TO ${control};
+         GRANT SELECT,INSERT ON TABLE ${schema}.agent_evaluation_script_verdicts TO ${control}`,
       );
     }
     if (await hasAgentEvaluationExecutionState(client, context.schema)) {

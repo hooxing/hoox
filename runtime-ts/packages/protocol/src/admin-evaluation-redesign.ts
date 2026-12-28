@@ -1,4 +1,5 @@
 import { type Static, type TProperties, type TSchema, Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import {
   AdminDeclineAgentRevisionSchema,
   AdminPublishAgentRevisionSchema,
@@ -719,6 +720,23 @@ const BatchCancel = Type.Object(
 );
 
 const CaseOutcome = literals("queued", "running", "passed", "failed", "unknown", "cancelled");
+export const LocalGraderVerdictSchema = Type.Object(
+  {
+    passed: Type.Boolean(),
+    score: Type.Optional(Rate),
+    reason: Type.String({
+      minLength: 1,
+      maxLength: 2000,
+      pattern: "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+    }),
+  },
+  strict,
+);
+export function isLocalGraderVerdict(
+  value: unknown,
+): value is Static<typeof LocalGraderVerdictSchema> {
+  return Value.Check(LocalGraderVerdictSchema, value);
+}
 const CellOutcome = Type.Union([CaseOutcome, Type.Literal("not_in_batch")]);
 const MatrixQuery = Type.Object(
   {
@@ -857,6 +875,7 @@ const CaseDetailContent = Type.Object(
         Type.Object(
           {
             toolName: Type.String({ minLength: 1, maxLength: 128 }),
+            status: Type.Optional(literals("succeeded", "failed", "unknown")),
             arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
           },
           strict,
@@ -1263,6 +1282,19 @@ export const evaluationRedesignRoutes = {
     query: TrajectoryQuery,
     status: 200,
     response: response(TrajectoryPage),
+  },
+  submitLocalGraderVerdict: {
+    method: "POST",
+    path: `${batchCase}/local-grader-verdict`,
+    params: BatchCasePath,
+    body: LocalGraderVerdictSchema,
+    status: 200,
+    response: response(
+      Type.Object(
+        { outcome: literals("passed", "failed", "unknown"), score: Type.Optional(Rate) },
+        strict,
+      ),
+    ),
   },
   publishRevision: {
     method: "POST",

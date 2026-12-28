@@ -11154,6 +11154,12 @@ describe("PostgreSQL 迁移与强权限边界", () => {
         can_use: false,
       },
       {
+        sequence_name: "agent_evaluation_script_verdicts_id_seq",
+        can_select: false,
+        can_update: false,
+        can_use: false,
+      },
+      {
         sequence_name: "external_tool_admin_audits_audit_id_seq",
         can_select: false,
         can_update: false,

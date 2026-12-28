@@ -1377,6 +1377,148 @@ describe("批量把真实运行加入评测集", () => {
     });
   });
 
+  it("仅发起人可重评成功的题，最新判定更新汇总并保留两次审计", async () => {
+    const suiteId = await createSuite("贷款脚本评分");
+    const { contentVersion } = await repo.independent.getSuite(adminUser, suiteId);
+    const saved = await repo.independent.updateCases(adminUser, suiteId, {
+      expectedContentVersion: contentVersion,
+      operations: ["成功", "失败", "取消"].map((name) => ({
+        op: "add",
+        value: {
+          name,
+          inputText: "申请 24 期贷款",
+          attachments: [],
+          assertions: [{ kind: "local_grader" }],
+        },
+      })),
+    });
+    const batch = await repo.launchBatches(
+      adminUser,
+      suiteId,
+      {
+        expectedContentVersion: saved.contentVersion,
+        maxConcurrency: 3,
+        targets: [{ definitionId, revisionId }],
+      },
+      `script-grader-${suffix}`,
+    );
+    const { batchId } = required(batch.batches[0], "缺少贷款评测批次");
+    const command = new PgEvaluationCommand(runtime);
+    let attemptId: string | undefined;
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      async () => ({
+        finalText: "贷款申请已提交。",
+        toolNames: [],
+        toolCalls: [],
+        artifacts: [],
+        ...(attemptId === undefined ? {} : { attemptId }),
+      }),
+      { globalLimit: 3, leaseMs: 30_000, pollMs: 60_000 },
+    );
+    const byCase = new Map<string, NonNullable<Awaited<ReturnType<PgEvaluationDriver["claim"]>>>>();
+    for (let index = 0; index < 3; index += 1) {
+      const lease = required(await driver.claim(), "缺少贷款评测租约");
+      expect(lease.batchId).toBe(batchId);
+      expect(await command.execute(lease)).toBe("active");
+      byCase.set(lease.caseId, lease);
+    }
+    const okCase = required(saved.changedCaseIds[0], "缺少成功用例编号");
+    const failedCase = required(saved.changedCaseIds[1], "缺少失败用例编号");
+    const cancelledCase = required(saved.changedCaseIds[2], "缺少取消用例编号");
+    const ok = required(byCase.get(okCase), "缺少成功用例");
+    const workspace = required(
+      (
+        await query<{ workspace_id: string }>(
+          "SELECT workspace_id FROM run_dispatch_outbox WHERE run_id=$1",
+          [ok.plannedRunId],
+        )
+      )[0],
+      "缺少评测工作区",
+    );
+    const claimed = await new PgExecutionPersistence(runtime).claim({
+      scope: {
+        tenantId: adminTenant,
+        threadId: threadId(ok.plannedRunId),
+        runId: runId(ok.plannedRunId),
+        rootRunId: runId(ok.plannedRunId),
+        workspaceId: workspaceId(workspace.workspace_id),
+      },
+      workerId: "it_script_grader",
+      leaseDurationMs: 30_000,
+    });
+    assert.ok(claimed.outcome === "claimed");
+    attemptId = claimed.snapshot.attempt.attemptId;
+    await query(
+      "UPDATE execution_attempts SET status='succeeded',stage='finished',finished_at=clock_timestamp() WHERE attempt_id=$1",
+      [attemptId],
+    );
+    for (const [caseId, status] of [
+      [okCase, "succeeded"],
+      [failedCase, "failed"],
+      [cancelledCase, "cancelled"],
+    ] as const) {
+      const lease = required(byCase.get(caseId), "缺少用例租约");
+      await query("UPDATE runs SET status=$2 WHERE id=$1", [lease.plannedRunId, status]);
+      await driver.process(lease);
+    }
+    const params = { suiteId, batchId, caseId: okCase };
+    const rejected = { passed: false, score: 0, reason: "贷款记录为 12 期" };
+    const approved = { passed: true, score: 1, reason: "按 24 期核对完成" };
+    expect(await repo.getBatch(adminUser, suiteId, batchId)).toMatchObject({
+      unknownCases: 1,
+      failedCases: 1,
+      cancelledCases: 1,
+    });
+    await query(
+      "INSERT INTO platform_control_operators(user_id,role,status) VALUES($1,'operator','active')",
+      [customerUser],
+    );
+    try {
+      await expect(
+        repo.submitLocalGraderVerdict(customerUser, params, approved),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await repo.submitLocalGraderVerdict(adminUser, params, rejected)).toEqual({
+        outcome: "failed",
+        score: 0,
+      });
+      expect(await repo.getBatch(adminUser, suiteId, batchId)).toMatchObject({
+        failedCases: 2,
+        unknownCases: 0,
+      });
+      expect(await repo.submitLocalGraderVerdict(adminUser, params, approved)).toEqual({
+        outcome: "passed",
+        score: 1,
+      });
+      expect(await repo.getBatch(adminUser, suiteId, batchId)).toMatchObject({
+        passedCases: 1,
+        failedCases: 1,
+        cancelledCases: 1,
+      });
+      for (const caseId of [failedCase, cancelledCase]) {
+        await expect(
+          repo.submitLocalGraderVerdict(adminUser, { ...params, caseId }, approved),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+      }
+      expect(await repo.getBatchCase(adminUser, params)).toMatchObject({
+        content: { explanations: [{ assertionIndex: 0, reason: approved.reason }] },
+      });
+      expect(await repo.getBatchCase(customerUser, params)).not.toHaveProperty("content");
+      expect(
+        await query(
+          "SELECT actor_user_id,passed FROM agent_evaluation_script_verdicts WHERE evaluation_run_id=$1 ORDER BY id",
+          [batchId],
+        ),
+      ).toEqual([
+        { actor_user_id: adminUser, passed: false },
+        { actor_user_id: adminUser, passed: true },
+      ]);
+    } finally {
+      await query("DELETE FROM platform_control_operators WHERE user_id=$1", [customerUser]);
+    }
+  });
+
   it("0115 可以回退再重新应用，回退后原有评测仍可读取", async () => {
     const migrations = await loadMigrations();
     const replay = required(

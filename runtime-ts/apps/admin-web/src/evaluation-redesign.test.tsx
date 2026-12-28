@@ -1957,4 +1957,53 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).toContain("本页 1 个评测集");
     expect(root.textContent).toContain("退款回归");
   });
+
+  it("必须调用工具成功断言在结果抽屉中标明每次实际调用的成败与未知结果", async () => {
+    const detail = evaluationRedesignFixtures.detailVisible.data;
+    const api = createRedesignApiFixture({
+      getBatchCase: vi.fn(async () => ({
+        ...detail,
+        assertions: [
+          { assertionIndex: 0, outcome: "failed" as const },
+          { assertionIndex: 1, outcome: "unknown" as const },
+        ],
+        content: {
+          ...detail.content,
+          assertions: [
+            { kind: "tool_called" as const, toolName: "create_loan", requireSuccess: true },
+            { kind: "tool_called" as const, toolName: "lookup", requireSuccess: true },
+          ],
+          actualToolCalls: [
+            { toolName: "create_loan", status: "failed" as const },
+            { toolName: "lookup", status: "unknown" as const },
+            { toolName: "notify", status: "succeeded" as const },
+          ],
+        },
+      })),
+    });
+    render(
+      <EvaluationResultDrawer
+        open
+        api={api}
+        session="session_fixture"
+        sessionToken="session-token"
+        suiteId="suite_refund"
+        batchId="batch_current"
+        caseId="case_refund"
+        hadContentAccess
+        canPrev={false}
+        canNext={false}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onClose={vi.fn()}
+        onAccessRevoked={vi.fn()}
+      />,
+    );
+    await settle();
+
+    expect(document.body.textContent).toContain("成功调用工具 create_loan");
+    expect(document.body.textContent).toContain(
+      "create_loan（失败）、lookup（结果未知）、notify（成功）",
+    );
+  });
 });

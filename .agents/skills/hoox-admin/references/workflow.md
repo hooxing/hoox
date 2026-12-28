@@ -43,6 +43,15 @@ Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `
 
 要使用终端用户的真实对话，先确认 CLI 另有这项委托权限。使用 `hoox user-runs list` 缩小 Agent、版本和时间范围，从回执取得租户与 Run，再用 `hoox user-runs trace` 导出必要证据。按单一租户使用 `hoox user-screening preview`、`start`、`status` 和 `results`，每批最多 50 条。
 
+## 脚本评分
+
+**评测会真的调用工具，请接测试系统。** 先核对 Agent Revision 的绑定，让业务测试服务保存其收到的调用编号。只用开发者已配置的测试库客户端查询记录。
+
+1. 用 `hoox eval create --input suite.json --json` 建集，取 `data.suiteId`。将贷款题写成 JSONL 一行 `{"name":"贷款 24 期","inputText":"给 C-2048 申请 80000 元贷款，分 24 期。","assertions":[{"kind":"local_grader"}]}`，运行 `hoox eval add-cases SUITE --input cases.jsonl --json`。
+2. 按[贷款脚本示例](https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md#用本地脚本评分)在项目里实现 `evals/check-loan.mjs`。从标准输入读题名、题目、最终回复和工具调用。用 `create_loan` 的 `idempotencyKey` 查测试贷款表，比较实际传参和记录的客户、金额、期数。期数是 12 时输出 `{"passed":false,"score":0,"reason":"贷款期数是 12，题目要求 24"}`。查询报错时把诊断写到标准错误并非零退出。
+3. 从 `hoox agent list --json` 取 AGENT。运行 `hoox eval run SUITE --agent AGENT --json -- node ./evals/check-loan.mjs`，评草稿时在分隔符前加 `--revision REV`。保存批次号和 `data.items`。脚本报错后修好，用 `hoox eval run SUITE --batch BATCH --json -- node ./evals/check-loan.mjs` 重评原批次。
+4. 用 `hoox eval results SUITE --query batchIds=BATCH` 看矩阵，或用 `hoox eval case SUITE BATCH CASE --json` 读单题。后台评测集结果可展开「脚本评分」查看通过、未通过、可选分数和理由。
+
 ## 失败时的处理
 
 - CLI 提示可能是平台问题时，按 `hoox guide issues` 判断、查重并提交 issue。

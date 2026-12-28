@@ -66,6 +66,24 @@ export const zh = {
   yamlWritten: "YAML 已写入指定文件",
   commandFailed: "命令执行失败",
   plannedRuns: (total: number) => `计划启动 ${total} 次评测运行。`,
+  graderBatch: (suiteId: string, batchId: string) =>
+    `评测批次 ${batchId}。在后台评测集查看，或运行 hoox eval results ${suiteId} --query batchIds=${batchId}。`,
+  graderNoRevision: "Agent 没有当前发布版本，请用 --revision 指定要评测的版本。",
+  graderNoEvidence: (caseId: string) => `${caseId} · 无法读取脚本评分材料`,
+  graderFailed: (
+    caseId: string,
+    failure: "exit" | "timeout" | "output_limit" | "spawn_error" | "format",
+    code: number | string | undefined,
+  ) =>
+    `${caseId} · 无法判定 · ${
+      {
+        exit: `脚本退出（${code ?? "未知状态"}）`,
+        timeout: "脚本超时",
+        output_limit: "脚本输出超限",
+        spawn_error: `脚本启动失败（${code ?? "未知状态"}）`,
+        format: "脚本输出格式无效",
+      }[failure]
+    }`,
   privateOutputNotice: "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。",
   interrupted: (resume: string) => `已中断等待，任务不受影响，仍在后台执行。继续查看：${resume}`,
   platformIssueHint:

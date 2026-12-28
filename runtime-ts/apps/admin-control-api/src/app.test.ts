@@ -2392,10 +2392,43 @@ describe("仅提供独立评测路由", () => {
       getBatchCase: vi.fn(),
       getCaseTrajectory: vi.fn(),
       getLocalGraderEvidence: vi.fn(),
+      submitLocalGraderVerdict: vi.fn(),
       cancelIndependentBatch: vi.fn(),
     } satisfies NonNullable<AdminControlApiDependencies["independentEvaluations"]>;
     return independentEvaluations;
   }
+
+  it("脚本判定回传沿用当前操作者并拒绝无效回执", async () => {
+    const evaluations = evaluationFixture();
+    evaluations.submitLocalGraderVerdict.mockResolvedValue({ outcome: "failed", score: 0 });
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+    const url =
+      "/v1/admin/control/evaluation-suites/suite_test/batches/batch_test/cases/case_test/local-grader-verdict";
+    const headers = { authorization: "Bearer admin" };
+    try {
+      for (const payload of [
+        { passed: true, reason: "  " },
+        { passed: true, score: 2, reason: "超过上限" },
+        { passed: "true", reason: "错误布尔值" },
+        { passed: true, reason: "额外字段", actorUserId: "user_other" },
+      ]) {
+        expect((await app.inject({ method: "POST", url, headers, payload })).statusCode).toBe(400);
+      }
+      expect(evaluations.submitLocalGraderVerdict).not.toHaveBeenCalled();
+      const payload = { passed: false, score: 0, reason: "期数不符" };
+      const response = await app.inject({ method: "POST", url, headers, payload });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data).toEqual({ outcome: "failed", score: 0 });
+      expect(evaluations.submitLocalGraderVerdict).toHaveBeenCalledWith(
+        expect.any(String),
+        { suiteId: "suite_test", batchId: "batch_test", caseId: "case_test" },
+        payload,
+        undefined,
+      );
+    } finally {
+      await app.close();
+    }
+  });
 
   it.each([false, true])("评测启动回执返回同序批次 ID，多个目标 %s", async (multiple) => {
     const evaluations = evaluationFixture();

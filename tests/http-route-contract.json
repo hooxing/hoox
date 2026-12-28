@@ -400,6 +400,9 @@
     "runtime-ts/apps/admin-control-api/src/app.test.ts": {
       "脚本评分材料只接受个人空间凭据，响应禁止缓存": [
         "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/grader-evidence"
+      ],
+      "脚本判定回传沿用当前操作者并拒绝无效回执": [
+        "Admin POST /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/local-grader-verdict"
       ]
     }
   },

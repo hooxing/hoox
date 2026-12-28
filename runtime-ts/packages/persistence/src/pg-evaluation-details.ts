@@ -269,7 +269,7 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
      )
      SELECT budget.count,budget.first,budget.last,e.event_type AS type,e.payload,e.arguments
      FROM budget LEFT JOIN admin_evaluation_cell_events e
-       ON e.kind='agent_event' AND e.event_type IN ('tool.started','message.delta','message.completed')
+       ON e.kind='agent_event' AND e.event_type IN ('tool.started','tool.completed','message.delta','message.completed')
      ORDER BY e.sequence`,
   );
   if (!rows[0]) return {};
@@ -282,13 +282,13 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
     )
   )
     return {};
-  const reply = evaluationFinalReply(
+  const { finalText: reply, toolCalls: outcomes } = evaluationFinalReply(
     rows.flatMap(({ type, payload }) => (type === null ? [] : [{ type, payload }])),
-  ).finalText;
+  );
   const calls = rows.filter((event) => event.type === "tool.started");
   const toolCalls =
     calls.length <= 128
-      ? calls.map(({ payload, arguments: args }) => {
+      ? calls.map(({ payload, arguments: args }, index) => {
           const toolName = payload?.name;
           if (
             typeof toolName !== "string" ||
@@ -296,7 +296,12 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
             Array.from(toolName).length > 128
           )
             return undefined;
-          return { toolName, ...(args === null ? {} : { arguments: args }) };
+          const status = outcomes[index]?.status;
+          return {
+            toolName,
+            ...(status === undefined ? {} : { status }),
+            ...(args === null ? {} : { arguments: args }),
+          };
         })
       : undefined;
   return {
@@ -401,6 +406,21 @@ export class PgEvaluationDetails {
                 )
               ).rows
             : [];
+          if (snapshot && attempt && cell.assertion_kinds.includes("local_grader")) {
+            const { rows: verdicts } = await client.query<{
+              assertionIndex: number;
+              reason: string;
+            }>(
+              `SELECT f.assertion_index AS "assertionIndex",f.reason
+               FROM agent_evaluation_script_verdicts f
+               JOIN admin_evaluation_cell c ON (c.evaluation_run_id,c.case_id)=(f.evaluation_run_id,f.case_id)
+               WHERE c.body_access AND f.attempt_id=$1
+               ORDER BY f.id DESC LIMIT 1`,
+              [attempt.attempt_id],
+            );
+            explanations.push(...verdicts);
+            explanations.sort((a, b) => a.assertionIndex - b.assertionIndex);
+          }
           const evidence = snapshot && attempt ? await attemptEvents(client, attempt) : {};
           const artifacts =
             snapshot && attempt && result ? await actualArtifacts(client) : undefined;

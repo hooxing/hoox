@@ -1411,6 +1411,7 @@ describe("批量把真实运行加入评测集", () => {
       async () => ({
         finalText: "贷款申请已提交。",
         toolNames: [],
+        toolCalls: [],
         artifacts: [],
         ...(attemptId === undefined ? {} : { attemptId }),
       }),

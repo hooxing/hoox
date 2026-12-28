@@ -972,6 +972,36 @@ for (const locale of ["zh-CN", "en"] as const) {
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
     }
+    const caseFixture = evaluationRedesignFixtures.casesVisible.data.items[0];
+    if (!caseFixture || !("content" in caseFixture)) throw new Error("missing case fixture");
+    data[`${suitePath}/cases`] = {
+      contentAccess: true,
+      contentVersion: 7,
+      items: cases.map(({ key, name }) => ({
+        ...caseFixture,
+        caseId: `case_${key}`,
+        imported: false,
+        name,
+        content: {
+          ...caseFixture.content,
+          source: undefined,
+          inputText: zh
+            ? "请为客户 C-2048 申请 80000 元贷款，分 24 期。"
+            : "Apply for a loan of 80,000 over 24 months for customer C-2048.",
+          attachments: [],
+          assertions: [{ kind: "local_grader" }],
+        },
+      })),
+    };
+    await page.goto("/admin/evaluations/suite_locale/cases");
+    const firstRow = page.getByRole("row", { name: new RegExp(cases[0].name, "u") });
+    await expect(firstRow).toContainText(zh ? "脚本评分" : "Script grader");
+    await firstRow.getByRole("button", { name: zh ? "编辑断言" : "Edit assertions" }).click();
+    const editorRow = page.locator(".eval-assertion-editor-row").first();
+    await expect(editorRow).toContainText(zh ? "脚本评分" : "Script grader");
+    await expect(editorRow.getByRole("textbox")).toHaveCount(0);
+    await expect(editorRow.getByRole("spinbutton")).toHaveCount(0);
+    await capture(page, info, "script-grader-cases", false, locale);
   });
 
   for (const theme of ["light", "dark"] as const)

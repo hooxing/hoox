@@ -397,19 +397,25 @@ export class PgEvaluationDetails {
            FROM agent_evaluation_model_review_results f JOIN admin_evaluation_cell c
              ON (c.evaluation_run_id,c.suite_id,c.case_id,c.tenant_id,c.run_id,c.generation)=
                 (f.evaluation_run_id,f.suite_id,f.case_id,f.tenant_id,f.run_id,f.generation)
-           WHERE c.body_access
-           UNION ALL
-           SELECT verdict.assertion_index,verdict.reason
-           FROM (
-             SELECT f.assertion_index,f.reason FROM agent_evaluation_script_verdicts f
-             JOIN admin_evaluation_cell c ON (c.evaluation_run_id,c.case_id)=(f.evaluation_run_id,f.case_id)
-             WHERE c.body_access AND f.attempt_id=$1
-             ORDER BY f.id DESC LIMIT 1
-           ) verdict ORDER BY "assertionIndex"`,
-                  [attempt?.attempt_id ?? null],
+           WHERE c.body_access ORDER BY f.assertion_index`,
                 )
               ).rows
             : [];
+          if (snapshot && attempt && cell.assertion_kinds.includes("local_grader")) {
+            const { rows: verdicts } = await client.query<{
+              assertionIndex: number;
+              reason: string;
+            }>(
+              `SELECT f.assertion_index AS "assertionIndex",f.reason
+               FROM agent_evaluation_script_verdicts f
+               JOIN admin_evaluation_cell c ON (c.evaluation_run_id,c.case_id)=(f.evaluation_run_id,f.case_id)
+               WHERE c.body_access AND f.attempt_id=$1
+               ORDER BY f.id DESC LIMIT 1`,
+              [attempt.attempt_id],
+            );
+            explanations.push(...verdicts);
+            explanations.sort((a, b) => a.assertionIndex - b.assertionIndex);
+          }
           const evidence = snapshot && attempt ? await attemptEvents(client, attempt) : {};
           const artifacts =
             snapshot && attempt && result ? await actualArtifacts(client) : undefined;

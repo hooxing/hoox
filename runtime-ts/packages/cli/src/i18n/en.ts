@@ -92,9 +92,9 @@ export const en: Messages = {
     `Evaluation batch ${batchId}. View it in the admin console or run hoox eval results ${suiteId} --query batchIds=${batchId}.`,
   graderNoRevision:
     "This Agent has no current published revision. Select a revision with --revision.",
-  graderNoEvidence: (caseId) => `${caseId} · Script grading evidence unavailable`,
-  graderFailed: (caseId, failure, code) =>
-    `${caseId} · Unable to grade · ${
+  graderNoEvidence: (caseName) => `${caseName} · Script grading evidence unavailable`,
+  graderFailed: (caseName, failure, code) =>
+    `${caseName} · Unable to grade · ${
       {
         exit: `Script exited (${code ?? "unknown status"})`,
         timeout: "Script timed out",
@@ -103,6 +103,12 @@ export const en: Messages = {
         format: "Invalid script output",
       }[failure]
     }`,
+  graderIncomplete: (ungraded, keptPrevious) =>
+    keptPrevious === 0
+      ? `${plural(ungraded, "case")} did not receive a valid script verdict.`
+      : keptPrevious === ungraded
+        ? `${plural(ungraded, "case")} did not receive a valid script verdict; previous ${ungraded === 1 ? "verdict was" : "verdicts were"} kept.`
+        : `${plural(ungraded, "case")} did not receive a valid script verdict (${keptPrevious} kept ${keptPrevious === 1 ? "its" : "their"} previous verdict).`,
   privateOutputNotice:
     "The output may contain real end-user conversations. Content reads are audited.",
   interrupted: (resume) =>

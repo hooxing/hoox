@@ -5442,7 +5442,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_2781a6d97512c49f"
+                      "$ref": "#/components/schemas/Schema_22b55acf78bbb5f5"
                     }
                   }
                 }
@@ -13923,7 +13923,7 @@
           }
         }
       },
-      "Schema_3d8d4ba0e481a874": {
+      "Schema_1c5d9e27cb9091e9": {
         "additionalProperties": false,
         "type": "object",
         "required": ["batchId", "outcome", "change", "canOpenDetail"],
@@ -13974,6 +13974,9 @@
             "minimum": 0,
             "maximum": 1,
             "type": "number"
+          },
+          "waitingForScript": {
+            "type": "boolean"
           },
           "change": {
             "anyOf": [
@@ -14080,7 +14083,7 @@
           }
         }
       },
-      "Schema_94cdef2642158da0": {
+      "Schema_8f4a1453b4481662": {
         "additionalProperties": false,
         "type": "object",
         "required": ["cells", "caseId", "name", "imported"],
@@ -14090,7 +14093,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_3d8d4ba0e481a874"
+              "$ref": "#/components/schemas/Schema_1c5d9e27cb9091e9"
             }
           },
           "sampleRates": {
@@ -14117,7 +14120,7 @@
           }
         }
       },
-      "Schema_afdf6e4d9b431932": {
+      "Schema_4c260061ad6b791d": {
         "additionalProperties": false,
         "type": "object",
         "required": ["cells", "caseId", "imported", "name"],
@@ -14127,7 +14130,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_3d8d4ba0e481a874"
+              "$ref": "#/components/schemas/Schema_1c5d9e27cb9091e9"
             }
           },
           "sampleRates": {
@@ -14153,7 +14156,7 @@
           }
         }
       },
-      "Schema_2781a6d97512c49f": {
+      "Schema_22b55acf78bbb5f5": {
         "additionalProperties": false,
         "type": "object",
         "required": ["baselineBatchId", "columns", "rows"],
@@ -14184,10 +14187,10 @@
             "items": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Schema_94cdef2642158da0"
+                  "$ref": "#/components/schemas/Schema_8f4a1453b4481662"
                 },
                 {
-                  "$ref": "#/components/schemas/Schema_afdf6e4d9b431932"
+                  "$ref": "#/components/schemas/Schema_4c260061ad6b791d"
                 }
               ]
             }

@@ -785,7 +785,11 @@ export function EvaluationMatrixPanel({
                               }}
                             >
                               <div className="eval-cell-top">
-                                <Tag color={outcomeColor}>{outcomeLabels(t)[cell.outcome]}</Tag>
+                                <Tag color={outcomeColor}>
+                                  {cell.outcome === "unknown" && cell.waitingForScript
+                                    ? t("reasonScriptGraderPending")
+                                    : outcomeLabels(t)[cell.outcome]}
+                                </Tag>
                                 {cell.change !== "unchanged" && (
                                   <span
                                     className={`eval-change-badge ${

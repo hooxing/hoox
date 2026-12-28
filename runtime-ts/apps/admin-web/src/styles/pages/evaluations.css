@@ -453,8 +453,16 @@ thead .eval-matrix-sticky-col {
 .eval-drawer-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-2) var(--space-4);
   color: var(--ink-secondary);
+  font-size: var(--text-xs);
+}
+
+.eval-drawer-meta .eval-drawer-run-link.ant-btn.ant-btn-link {
+  height: auto;
+  padding: 0;
   font-size: var(--text-xs);
 }
 
@@ -523,6 +531,25 @@ thead .eval-matrix-sticky-col {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.eval-grader-command-box {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.eval-grader-command-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+}
+
+.eval-grader-command {
+  margin-top: 0;
 }
 
 .eval-reason-box,

@@ -6,7 +6,8 @@ export type ErrorKind =
   | "authentication"
   | "service"
   | "file"
-  | "wait_timeout";
+  | "wait_timeout"
+  | "grader_failed";
 export type FieldError = { path: string; code: string; message: string };
 
 export const exitCodes: Record<ErrorKind, number> = {
@@ -16,6 +17,7 @@ export const exitCodes: Record<ErrorKind, number> = {
   service: 4,
   file: 5,
   wait_timeout: 6,
+  grader_failed: 7,
 };
 
 export class CliError extends Error {

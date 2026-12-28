@@ -2,6 +2,7 @@
 
 import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntdApp } from "antd";
 import { act, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -2005,5 +2006,123 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(document.body.textContent).toContain(
       "create_loan（失败）、lookup（结果未知）、notify（成功）",
     );
+  });
+
+  it("矩阵对等待脚本评分的题显示等待脚本评分，抽屉顶部去裸编号并提供查看运行与可复制补评命令", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const onOpenRun = vi.fn();
+    const baseMatrix = evaluationRedesignFixtures.matrix.data;
+    const baseDetail = evaluationRedesignFixtures.detailVisible.data;
+    const col = baseMatrix.columns[0];
+    if (!col) throw new Error("缺少批次列夹具");
+    const api = createRedesignApiFixture({
+      getMatrix: vi.fn(async () => ({
+        ...baseMatrix,
+        columns: [col],
+        rows: [
+          {
+            caseId: "case_waiting",
+            name: "8 万 24 期贷款申请",
+            imported: false as const,
+            cells: [
+              {
+                batchId: col.batchId,
+                outcome: "unknown" as const,
+                waitingForScript: true,
+                change: "unchanged" as const,
+                canOpenDetail: true,
+              },
+            ],
+          },
+          {
+            caseId: "case_inconclusive",
+            name: "普通无法判定题",
+            imported: false as const,
+            cells: [
+              {
+                batchId: col.batchId,
+                outcome: "unknown" as const,
+                change: "unchanged" as const,
+                canOpenDetail: true,
+              },
+            ],
+          },
+        ],
+      })),
+      getBatchCase: vi.fn(async () => ({
+        ...baseDetail,
+        suiteId: "suite_refund",
+        batchId: col.batchId,
+        caseId: "case_waiting",
+        name: "8 万 24 期贷款申请",
+        outcome: "unknown" as const,
+        run: {
+          tenantId: "tenant_acme",
+          runId: "run_eval_waiting",
+          modelGenerationMs: 1130,
+          attempts: [{ attemptId: "attempt_waiting", evidenceStatus: "available" as const }],
+        },
+        assertions: [
+          {
+            assertionIndex: 0,
+            outcome: "unknown" as const,
+            reasonCode: "local_grader_pending" as const,
+          },
+        ],
+        content: {
+          ...baseDetail.content,
+          assertions: [{ kind: "local_grader" as const }],
+          explanations: [],
+        },
+      })),
+    });
+
+    const root = render(
+      <AntdApp>
+        <MemoryRouter>
+          <EvaluationSuiteDetailPage
+            api={api}
+            agents={createAgentFixture()}
+            suiteId="suite_refund"
+            onBack={vi.fn()}
+            onOpenLaunch={vi.fn()}
+            onOpenRun={onOpenRun}
+          />
+        </MemoryRouter>
+      </AntdApp>,
+    );
+    await settle();
+
+    const rows = Array.from(root.querySelectorAll("tbody tr"));
+    expect(rows[0]?.textContent).toContain("等待脚本评分");
+    expect(rows[0]?.textContent).not.toContain("无法判定");
+    expect(rows[1]?.textContent).toContain("无法判定");
+
+    const trigger = rows[0]?.querySelector<HTMLButtonElement>("button.eval-cell-trigger");
+    if (!trigger) throw new Error("未找到等待脚本评分单元格按钮");
+    act(() => trigger.click());
+    await settle();
+
+    const meta = document.body.querySelector<HTMLElement>(".eval-drawer-meta");
+    if (!meta) throw new Error("未找到抽屉顶部信息区");
+    expect(meta.textContent).not.toContain(col.batchId);
+    expect(meta.textContent).not.toContain("case_waiting");
+    expect(meta.textContent).not.toContain("run_eval_waiting");
+    expect(meta.textContent).not.toContain("批次：");
+    expect(meta.textContent).not.toContain("用例：");
+    expect(meta.textContent).not.toContain("关联运行：");
+
+    const expectedCommand = `hoox eval run suite_refund --batch ${col.batchId} -- node ./evals/grader.mjs`;
+    const assertionCard = document.body.querySelector<HTMLElement>(".eval-assertion-card");
+    if (!assertionCard) throw new Error("未找到断言卡片");
+    expect(assertionCard.textContent).toContain(expectedCommand);
+
+    act(() => button(assertionCard, "复制命令").click());
+    await settle();
+    expect(writeText).toHaveBeenCalledWith(expectedCommand);
+
+    act(() => button(meta, "查看运行").click());
+    expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_waiting");
   });
 });

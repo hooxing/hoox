@@ -757,6 +757,7 @@ const MatrixCell = Type.Object(
     batchId: IdSchema,
     outcome: CellOutcome,
     score: Type.Optional(Rate),
+    waitingForScript: Type.Optional(Type.Boolean()),
     change: literals("unchanged", "changed", "improved", "regressed"),
     changeReason: Type.Optional(literals("status_change", "coverage_change", "passed_to_unknown")),
     canOpenDetail: Type.Boolean(),

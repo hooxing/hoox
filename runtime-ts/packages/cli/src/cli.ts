@@ -168,10 +168,13 @@ async function execute(
         );
         return 0;
       }
+      const graderFailed = "graderFailed" in result && result.graderFailed;
+      const body = "graderFailed" in result ? { data: result.data } : result;
       stdout(
-        `${redact(JSON.stringify({ ok: true, ...result, ...(notice ? { notice } : {}) }, null, json ? undefined : 2))}\n`,
+        `${redact(JSON.stringify({ ok: !graderFailed, ...body, ...(notice ? { notice } : {}) }, null, json ? undefined : 2))}\n`,
       );
-      return "waitTimedOut" in result && result.waitTimedOut ? exitCodes.wait_timeout : 0;
+      if ("waitTimedOut" in result && result.waitTimedOut) return exitCodes.wait_timeout;
+      return graderFailed ? exitCodes.grader_failed : 0;
     }
     if (args[0] === "guide") {
       const rest = args.slice(1).filter((value) => value !== "--json" && value !== "--help");
